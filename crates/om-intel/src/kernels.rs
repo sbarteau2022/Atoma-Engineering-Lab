@@ -898,6 +898,93 @@ impl<'r> Registry<'r> {
     pub const fn entries(&self) -> &'r [Entry] {
         self.entries
     }
+
+    /// SHA-256 over what an entry is to selection and to a measured cost:
+    /// its variant, family, class, backend, device, operations, phases and
+    /// spans, in registry order. A calibration store is filed under it, so a
+    /// registry that gains, loses or re-spans an entry voids the store.
+    pub fn digest(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(b"om-intel-registry-v1");
+        h.update((self.entries.len() as u32).to_le_bytes());
+        let name = |h: &mut Sha256, text: &str| {
+            h.update((text.len() as u32).to_le_bytes());
+            h.update(text.as_bytes());
+        };
+        for e in self.entries {
+            h.update(e.variant.id().0.to_le_bytes());
+            h.update(e.family_name().id().0.to_le_bytes());
+            name(&mut h, e.class.name());
+            name(&mut h, e.backend.name());
+            name(&mut h, e.device.name());
+            h.update((e.operations.len() as u32).to_le_bytes());
+            for o in e.operations {
+                h.update(o.id().0.to_le_bytes());
+            }
+            h.update((e.phases.len() as u32).to_le_bytes());
+            for p in e.phases {
+                let at = Phase::ALL.iter().position(|q| q == p).expect("a phase");
+                h.update([at as u8]);
+            }
+            for v in [e.rows.min, e.rows.max, e.context.min, e.context.max] {
+                h.update(v.to_le_bytes());
+            }
+        }
+        h.finalize().into()
+    }
+}
+
+/// The lossless alternatives for one ask: the fits whose rows are bit-equal,
+/// one family (K-R2). Which of them runs changes cost only, so the choice
+/// among them may be made in motion (`om_regulator::selection`), with the
+/// calibration store's records as seed costs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choices<'r> {
+    pub operation: Operation,
+    pub band: Band,
+    /// The variant that names the family.
+    pub family: KernelVariant,
+    /// By variant id. Never empty.
+    pub entries: Vec<&'r Entry>,
+}
+
+/// Every lossless alternative for `ask`.
+///
+/// Where [`select`] answers, the alternatives are the fits of the answer's
+/// family. Where it refuses because fits have no measured cost or tie
+/// (`H-CALIB-01`), and every fit is of one family, the fits are the
+/// alternatives: nothing but cost separates them, and cost is what the
+/// controller measures. Fits of several families without a ranking stay
+/// refused, since their bits differ and no measurement here may choose
+/// between different bits.
+pub fn choices<'r>(
+    registry: &Registry<'r>,
+    machine: &Machine<'_>,
+    ask: &Ask,
+) -> Result<Choices<'r>, NoVariant> {
+    let mut fits: Vec<&'r Entry> = registry
+        .entries
+        .iter()
+        .filter(|e| e.operations.contains(&ask.operation) && e.fit(machine, ask).is_ok())
+        .collect();
+    fits.sort_by_key(|e| e.variant.id());
+    let family = match select(registry, machine, ask) {
+        Ok(chosen) => chosen.family_name(),
+        Err(refusal) => match fits.first() {
+            Some(first) if fits.iter().all(|e| e.family_name() == first.family_name()) => {
+                first.family_name()
+            }
+            _ => return Err(refusal),
+        },
+    };
+    fits.retain(|e| e.family_name() == family);
+    Ok(Choices {
+        operation: ask.operation,
+        band: ask.band,
+        family,
+        entries: fits,
+    })
 }
 
 /// The module's rule. See the module text.

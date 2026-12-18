@@ -12,8 +12,13 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-transduce = { path = "../om-transduce" }
+sha2 = "0.10.9"
 
 [dev-dependencies]
 # The real checkpoint configuration extracts, read the way a deployment reads
 # them, for the tests of rules that read model facts.
 om-discover = { path = "../om-discover" }
+# The join of the registry, the calibration store and the in-motion
+# controller is tested here (tests/kernel_network.rs); the library does not
+# depend on the regulator.
+om-regulator = { path = "../om-regulator" }

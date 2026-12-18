@@ -10,8 +10,8 @@
 
 use om_discover::from_config_json;
 use om_intel::kernels::{
-    bind, bind_bands, coverage, needs, select, Ask, Entry, Machine, Need, NeedsRefusal, Registry,
-    Unfit, VARIANTS,
+    bind, bind_bands, choices, coverage, needs, select, Ask, Cost, Entry, Machine, Need,
+    NeedsRefusal, Registry, Unfit, VARIANTS,
 };
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, Why};
 use om_intel::{KernelClass, Purpose, SubstrateClass};
@@ -1527,4 +1527,264 @@ fn the_served_kernels_need_the_device_its_shared_memory_and_a_format_they_read()
         e.set_aside,
         vec![(KernelVariant::MlxRmsNorm, Unfit::Weights)]
     );
+}
+
+/// The join of SV-8: the registry names the lossless alternatives of a site,
+/// the calibration store seeds their costs, and the in-motion controller is
+/// keyed by the same operation, band and variant ids
+/// (`evidence/review/kernel-policy-R15.txt`).
+mod in_motion {
+    use super::*;
+    use om_intel::{CalibrationRecord, CalibrationStore, DeviceFingerprint, EngineVersion};
+    use om_ir::regulator::{
+        Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights,
+    };
+    use om_regulator::selection::{
+        Candidate as Choice, Controller, ExplorationShare, LosslessReceipt, Reason, Site, Tuning,
+    };
+
+    fn policy() -> Policy {
+        let weights = Weights::new(Q32_31(1 << 20), Q32_31(0), Q32_31(0), Q32_31(0)).unwrap();
+        Policy::new(
+            PolicyVersion(1),
+            Bases::new(4, 2).unwrap(),
+            Mode::Shadow,
+            ThrottleRule::StrainedBand,
+            128,
+            Calibration::Uncalibrated {
+                value: Q32_31(1 << 30),
+            },
+            Calibration::Uncalibrated { value: weights },
+        )
+        .unwrap()
+    }
+
+    /// The shipped entries and one more: `mlx-qmv` for a decode pass of two
+    /// or more rows, each row given to it alone. That is what the executor
+    /// runs when its joint pass is off (`rows_` false,
+    /// `rt_mlx_model_executor.cpp`), and `rt-qmv-rows` is registered as
+    /// bit-equal to it row for row (R-036). The shipped registry leaves it
+    /// out because nothing ranks the two; this is the registry a build with
+    /// a switch between them would ship.
+    fn with_rows_alone() -> Vec<Entry> {
+        let mut entries = VARIANTS.to_vec();
+        let joint = *entries
+            .iter()
+            .find(|e| e.variant == KernelVariant::RtQmvRows)
+            .unwrap();
+        let alone = *entries
+            .iter()
+            .find(|e| {
+                e.variant == KernelVariant::MlxQmv && e.operations.contains(&Operation::Linear)
+            })
+            .unwrap();
+        entries.push(Entry {
+            phases: joint.phases,
+            rows: joint.rows,
+            ..alone
+        });
+        entries
+    }
+
+    fn linear_ask(model: &ModelFacts, band: Band) -> Ask {
+        let need = needs(model)
+            .unwrap()
+            .into_iter()
+            .find(|n| n.operation == Operation::Linear)
+            .unwrap();
+        Ask {
+            operation: Operation::Linear,
+            band,
+            purpose: Purpose::Serve,
+            layer_kinds: need.kinds,
+            weights: need.weights,
+        }
+    }
+
+    #[test]
+    fn the_shipped_registry_offers_one_variant_per_served_site_so_nothing_is_chosen_in_motion() {
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let model = dense_hybrid();
+        let mut sites = 0;
+        for (phase, rows) in [
+            (Phase::PrefillChunk, 1u32),
+            (Phase::PrefillChunk, 13),
+            (Phase::PrefillChunk, 64),
+            (Phase::Decode, 1),
+            (Phase::Decode, 4),
+            (Phase::Decode, 16),
+        ] {
+            let band = Band::of(phase, rows, 8192).unwrap();
+            for need in needs(&model).unwrap() {
+                let ask = Ask {
+                    operation: need.operation,
+                    band,
+                    purpose: Purpose::Serve,
+                    layer_kinds: need.kinds,
+                    weights: need.weights,
+                };
+                let got = choices(&shipped(), &machine, &ask).unwrap_or_else(|e| panic!("{e}"));
+                assert_eq!(got.entries.len(), 1, "{} {band}", need.operation);
+                assert_eq!(
+                    got.entries[0].variant,
+                    select(&shipped(), &machine, &ask).unwrap().variant
+                );
+                sites += 1;
+            }
+        }
+        assert!(sites >= 6 * 8, "{sites}");
+    }
+
+    #[test]
+    fn two_unranked_variants_of_one_family_are_the_controllers_candidates() {
+        let entries = with_rows_alone();
+        let registry = Registry::new(&entries).unwrap();
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let band = Band::of(Phase::Decode, 4, 1024).unwrap();
+        let ask = linear_ask(&dense_hybrid(), band);
+
+        // The static rule refuses: two fits, no measured cost.
+        let refusal = select(&registry, &machine, &ask).unwrap_err();
+        assert_eq!(refusal.hole(), HoleId::Calib01);
+        assert_eq!(
+            refusal.unranked,
+            vec![KernelVariant::MlxQmv, KernelVariant::RtQmvRows]
+        );
+        // Both are of one family, so they are alternatives, not a refusal.
+        let got = choices(&registry, &machine, &ask).unwrap();
+        assert_eq!(got.family, KernelVariant::MlxQmv);
+        let variants: Vec<KernelVariant> = got.entries.iter().map(|e| e.variant).collect();
+        assert_eq!(
+            variants,
+            vec![KernelVariant::MlxQmv, KernelVariant::RtQmvRows]
+        );
+
+        // One of the two has a record in the store (a planted cost).
+        let mut store =
+            CalibrationStore::new(DeviceFingerprint([1; 32]), EngineVersion(1), &registry);
+        store
+            .insert(
+                &registry,
+                CalibrationRecord {
+                    operation: Operation::Linear,
+                    band,
+                    variant: KernelVariant::RtQmvRows,
+                    ns_per_row: 700,
+                    samples: 8,
+                    at_step: 0,
+                },
+            )
+            .unwrap();
+        let candidates: Vec<Choice> = got
+            .entries
+            .iter()
+            .map(|e| Choice {
+                variant: e.variant.id(),
+                receipt: match e.family {
+                    Family::Own => LosslessReceipt::Bitwise,
+                    Family::EqualTo { .. } => LosslessReceipt::RowInvariant,
+                },
+                seed_cost: store.seed(got.operation, got.band, e.variant),
+            })
+            .collect();
+        let site = Site {
+            operation: got.operation.id(),
+            band: got.band.id(),
+        };
+        let tuning = Tuning::new(ExplorationShare::new(20).unwrap(), 50, 8, 64).unwrap();
+        let mut controller = Controller::new(&policy(), site, candidates, tuning, 1).unwrap();
+        // The seeded variant is chosen; the one with no record is run first.
+        assert_eq!(controller.chosen(), KernelVariant::RtQmvRows.id());
+        let first = controller.decide(0).unwrap();
+        assert_eq!(
+            (first.variant, first.reason),
+            (KernelVariant::MlxQmv.id(), Reason::Unmeasured)
+        );
+        // The receipt names the site and the variant by the registry's ids.
+        let receipt = controller.record(2_100).unwrap();
+        let body = receipt.body();
+        assert_eq!(
+            Operation::from_id(body.site.operation),
+            Some(Operation::Linear)
+        );
+        assert_eq!(Band::from_id(body.site.band).unwrap(), band);
+        assert_eq!(
+            KernelVariant::from_id(body.ran),
+            Some(KernelVariant::MlxQmv)
+        );
+    }
+
+    #[test]
+    fn unranked_variants_of_two_families_stay_refused() {
+        // A registry whose per-matrix dispatch entry also spans the prefill
+        // pieces `mlx-qmm` serves: two fits of two families (their bits may
+        // differ), so no cost measured in motion may choose between them.
+        let mut entries = VARIANTS.to_vec();
+        let qmm = *entries
+            .iter()
+            .find(|e| e.variant == KernelVariant::MlxQmm)
+            .unwrap();
+        let dispatch = *entries
+            .iter()
+            .find(|e| e.variant == KernelVariant::MlxQmatmulDispatch)
+            .unwrap();
+        assert_ne!(qmm.family_name(), dispatch.family_name());
+        entries.push(Entry {
+            rows: qmm.rows,
+            ..dispatch
+        });
+        let registry = Registry::new(&entries).unwrap();
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let ask = linear_ask(
+            &dense_hybrid(),
+            Band::of(Phase::PrefillChunk, 64, 8192).unwrap(),
+        );
+        let refusal = choices(&registry, &machine, &ask).unwrap_err();
+        assert_eq!(refusal.hole(), HoleId::Calib01);
+        assert_eq!(
+            refusal.unranked,
+            vec![KernelVariant::MlxQmm, KernelVariant::MlxQmatmulDispatch]
+        );
+
+        // With a cost on each (planted here, no measurement) the static rule
+        // ranks them, and the alternatives are the winner's family alone.
+        let planted = |ns_per_row: u64| -> &'static [Cost] {
+            Box::leak(Box::new([Cost {
+                class: SubstrateClass {
+                    os: Os::Macos,
+                    arch: Arch::Arm64,
+                },
+                phase: Phase::PrefillChunk,
+                rows: qmm.rows,
+                context: qmm.context,
+                ns_per_row,
+                bytes_per_row: 1,
+                ledger: "planted in this test",
+            }]))
+        };
+        let last = entries.len() - 1;
+        entries[last].costs = planted(800);
+        let at = entries
+            .iter()
+            .position(|e| e.variant == KernelVariant::MlxQmm)
+            .unwrap();
+        entries[at].costs = planted(900);
+        let registry = Registry::new(&entries).unwrap();
+        let got = choices(&registry, &machine, &ask).unwrap();
+        assert_eq!(got.family, KernelVariant::MlxQmatmulDispatch);
+        assert_eq!(got.entries.len(), 1);
+        assert_eq!(got.entries[0].variant, KernelVariant::MlxQmatmulDispatch);
+    }
 }
