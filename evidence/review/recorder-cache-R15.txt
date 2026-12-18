@@ -214,3 +214,66 @@ F4 answered in part: with the digest check on, every reused digest is
 N1 fixed (record.rs field table; engine stamp doc names the free).
 N2 to N5 noted; N4: no operator flag is added until one is asked for, so the
    record.rs doc's "operator" wording stands only for the API.
+
+Part 2 (re-review)
+Reviewer: the same independent subagent as Part 1 (not the author). Date: 2026-12-18.
+Subject: PR 107, branch submit/recorder-cache-fixes, head
+859994b2b1aabf3b1fb7da274445ab3f34ba2528f2d2425bcda5ae767e237916, based on main 2570996. Files:
+record.rs (field table, 3 unit tests), writer.rs (test module made pub(crate)), recorder_cache.rs
+(oracle test), engine.rs (doc), rt_abi.h and rt_executor.h (comments), ONE_MIND.md (§8.8 row).
+
+VERDICT
+Passes. Both blockers are closed (B1 by the record, B2 by tests that catch my mutants), F1 is
+closed with a stated rule and an oracle that catches a planted out-of-range write in the reference
+executor, and the answers to F2 to F4 are acceptable. One NIT is left (N1 below).
+
+ITEM BY ITEM
+B1  Accepted as answered. The breach is on the record in the author's response, the commit cannot
+    be split without rewriting main (which the repository's rules forbid), and the rule going
+    forward is stated: an orchestrator's own packet goes through submit/<topic> and a PR. That is
+    enough for me. This PR itself follows it.
+B2  Closed. record.rs tests: a_poisoned_digest_is_refused_by_name_when_reuse_is_checked (also shows
+    that the unchecked cache returns the poisoned digest), a_checked_reuse_of_a_true_digest_passes_
+    and_counts_as_reused, a_page_outside_the_pool_is_refused_by_name. My mutants planted again:
+    R3 (refusal never fires) caught by the poisoned test; R6 (set_verify_reuse ignores its
+    argument) caught by the poisoned test; R4 (comparison inverted) caught by 5 tests.
+F1  Closed for the reference executor. The write rule is stated in rt_abi.h beside the plan
+    invariants and in rt_executor.h on Executor::execute (comments only; no struct, no ABI
+    version change). The new test a_step_changes_no_page_outside_the_pages_its_rows_land_in reads
+    every pool slot before and after each step (24 and 14 pages, dense and recurrent, prefix cache
+    on) and fails on a slot that changed and is not among the step's pages_appended. Planted in a
+    scratch copy of native/rt/rt_attention_reference.cpp (write_kv_reference), restored after:
+      C1  each sequence with context_len >= page_tokens also adds 1.0 to float 0 of its own first
+          block (a context page): caught, "slot 0 changed outside the step's written pages ...
+          (recurrent=false, pages=24)"; also caught by the digest-check test by name ("a reused
+          page digest no longer matches the page's bytes (index=0, generation=1, stamp=25)") and
+          by two other recorder_cache tests.
+      C2  in a plan of two or more sequences, each sequence also adds 1.0 to float 1 of the next
+          sequence's first block: caught by the oracle (same message) and by the digest check.
+    Limits, stated by the author and accepted: the check is per page (a stray write inside a page
+    the step legitimately writes is invisible to it, and harmless to the cache, whose stamp moved);
+    MLX with overlap on is the Mac's (the §8.8 row now says "on the reference engine" and its next
+    push says the MLX path has not run the check).
+F2  Owed, acceptable: no switch turns the content check on in the driver or server today; the
+    author commits to turning the digest check on with it when one is added.
+F3  Closed: §8.8 row reads "B1-REC C on the reference engine" and names the oracle.
+F4  Acceptable as answered. With the digest check on, every reused digest is compared with a fresh
+    read, which is byte equality per reuse; Part 1's whole-run comparison (8 workloads, identical)
+    stands as the one-off evidence. I agree a test-only cache switch on the served path is not
+    worth adding.
+N1  Mostly fixed: the record.rs field table and the engine stamp doc (names the free) are right
+    now. Left: the doc of Recorder::before (record.rs:289) still says "Reads the context pages";
+    it should say it digests them, reusing unchanged ones. NIT, not blocking.
+N2-N5 Noted by the author; nothing further needed.
+
+WHAT I RAN (worktree from origin/submit/recorder-cache-fixes at 859994b, private target dir, --offline)
+- cargo test -p om-drive -p om-engine-sys: 126 passed, 0 failed (the 118 of Part 1, plus 3 record.rs
+  unit tests, the oracle test, and the rest of what main gained since cb4b2be).
+- cargo clippy -p om-drive -p om-engine-sys --all-targets -D warnings: clean. cargo fmt --all --check:
+  clean. om-freeze verify (13 entries ok), check holes, boundary, doc, prov syn, claims, wiring: ok.
+- Mutants R3, R4, R6 (record.rs) and C1, C2 (rt_attention_reference.cpp), each against the record.rs
+  unit tests and tests/recorder_cache.rs: all caught (above). Source restored; the tree was clean
+  after. Dependent crates were not re-run: the PR changes no non-test Rust code outside record.rs's
+  field table and doc comments, and the two C++ headers change in comments only.
+
+CERTIFIED: PR 107 at 859994b2b1aabf3b1fb7da274445ab3f34ba2528f2d2425bcda5ae767e237916
