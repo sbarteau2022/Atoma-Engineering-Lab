@@ -14,6 +14,7 @@ mod common;
 
 mod http_client;
 mod hw1_options;
+mod index_command;
 mod loop_e2e;
 mod real_endpoint;
 mod recorded_runs;

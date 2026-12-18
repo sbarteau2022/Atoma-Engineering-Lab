@@ -876,6 +876,11 @@ fn run(args: Args) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    // `om-loop index ...` is the telemetry subcommand (om-telemetry owns its arguments).
+    if std::env::args().nth(1).as_deref() == Some("index") {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        return om_telemetry::command::index(&rest);
+    }
     let args = match parse_args() {
         Ok(a) => a,
         Err(why) => return usage(&why),

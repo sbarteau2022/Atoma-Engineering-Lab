@@ -1,0 +1,789 @@
+//! The projection: a run folder in, rows out.
+//!
+//! Provenance: written in this repository (packet OBS-1, 2026-12-18,
+//! `evidence/review/harness-r22.txt` sections 4.1 and 4.2). No source file is
+//! carried.
+//!
+//! [`project_folder`] reads a run folder as `om-loop` writes it
+//! (`crates/om-harness-model/src/main.rs`):
+//!
+//! - `loop.log` and `loop.head` for a run that finished, or `loop.partial.log`
+//!   and `loop.partial.head` for one that ended in an error; a folder holding
+//!   both or neither is refused;
+//! - `plan.bin`, which must be the plan the chain's first entry names.
+//!
+//! It does not read `store/`, `transcript/` or `run.txt`. The words of a
+//! failure are in `run.txt` and are outside the chain; they are not
+//! projected. The trace file of `om_harness::trace` is not part of the folder
+//! `om-loop` writes (it is written only while a caller attaches one, and the
+//! folder has no name or head for it), so it is not projected either.
+//!
+//! **The chain is checked first**, by `om_harness::LoopLog::read_verified`,
+//! the code replay and the recorder use; this crate has no digest logic of
+//! its own. If the chain does not verify, nothing is projected and the
+//! chain's own error is returned unchanged. Only a verified entry is read.
+//!
+//! **Nothing is written** into the folder: every access is a read.
+//!
+//! # What becomes a decision
+//!
+//! One row of `decision` for each of these, in the order the entry holds
+//! them (`ordinal` counts from 0 within one entry), each with the digest of
+//! its entry as `receipt`, the entry's number as `entry_seq`, the digests it
+//! was chosen from in `decision_input`, and `input_seq` naming the `Input`
+//! entry whose clock reading and cancel flag the loop acted on when the chain
+//! holds one for that point:
+//!
+//! ```text
+//! Open entry     open                                 (no input)
+//! Archive entry  archive                              (no input)
+//! Intent entry   intent             BeforeCall(call)
+//! Turn entry     turn_shape         TurnStart
+//!                notice_lead        TurnStart         (if a lead notice was added)
+//!                model_retry        AfterWait(k)      (each failed attempt k that another followed)
+//!                model_gave_up                        (a last failed attempt with no reply after it)
+//!                call_refused | call_gated | call_ran | call_executor_failed
+//!                finish_accepted | finish_refused | recall_served
+//!                                   BeforeCall(i)     (one for each call i)
+//!                notice_tail                          (if a tail notice was added)
+//! Close entry    close
+//! ```
+//!
+//! An `Input` entry is a recorded reading, not a decision, and has a row in
+//! `input` only. A decision the loop takes without recording anything (that
+//! a turn made no call, that a retry was due) is not invented: only what an
+//! entry states is projected.
+
+use crate::rows::{
+    count32, DecisionInputRow, DecisionKind, DecisionRow, InputRow, ModelCallRow, Projection,
+    RunRow, ToolCallRow, TurnRow,
+};
+use crate::schema::refuse;
+use om_harness::{sha256, LoopLog, LoopReceipt};
+use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind};
+use om_ir::harness_loop::{
+    ArgFault, CallRecord, CallRefusal, Disposition, EntryKind, InputPoint, LoopOutcome, LoopPlan,
+    ModelFailureKind, NoticeRole, SchemaWhy, SkipCause, StopReason, SummaryLabel, TurnBody,
+    TurnShape,
+};
+use om_ir::OmError;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+fn failure_name(kind: ModelFailureKind) -> &'static str {
+    match kind {
+        ModelFailureKind::RateLimited => "rate_limited",
+        ModelFailureKind::ServerError => "server_error",
+        ModelFailureKind::Connection => "connection",
+        ModelFailureKind::TimedOut => "timed_out",
+        ModelFailureKind::Unsupported => "unsupported",
+        ModelFailureKind::BadRequest => "bad_request",
+        ModelFailureKind::Auth => "auth",
+        ModelFailureKind::ContextLength => "context_length",
+        ModelFailureKind::Malformed => "malformed",
+        ModelFailureKind::Unrenderable => "unrenderable",
+    }
+}
+
+fn outcome_name(outcome: LoopOutcome) -> String {
+    match outcome {
+        LoopOutcome::Finished => "finished".to_string(),
+        LoopOutcome::IdleLimit => "idle_limit".to_string(),
+        LoopOutcome::TurnLimit => "turn_limit".to_string(),
+        LoopOutcome::TokenCeiling => "token_ceiling".to_string(),
+        LoopOutcome::TimeBudget => "time_budget".to_string(),
+        LoopOutcome::ToolCallLimit => "tool_call_limit".to_string(),
+        LoopOutcome::ContextWindow => "context_window".to_string(),
+        LoopOutcome::Cancelled => "cancelled".to_string(),
+        LoopOutcome::ModelFailed(kind) => format!("model_failed_{}", failure_name(kind)),
+    }
+}
+
+fn summary_label_name(label: SummaryLabel) -> &'static str {
+    match label {
+        SummaryLabel::FinishClaim => "finish_claim",
+        SummaryLabel::PartialLastText => "partial_last_text",
+        SummaryLabel::TimeSummary => "time_summary",
+    }
+}
+
+fn stop_name(stop: StopReason) -> &'static str {
+    match stop {
+        StopReason::Stop => "stop",
+        StopReason::ToolCalls => "tool_calls",
+        StopReason::Length => "length",
+        StopReason::Filtered => "filtered",
+        StopReason::Other => "other",
+    }
+}
+
+fn shape_name(shape: TurnShape) -> &'static str {
+    match shape {
+        TurnShape::Normal => "normal",
+        TurnShape::Summary => "summary",
+    }
+}
+
+fn notice_name(role: NoticeRole) -> (&'static str, Option<i64>) {
+    match role {
+        NoticeRole::TimeWarning => ("time_warning", None),
+        NoticeRole::TimeUp => ("time_up", None),
+        NoticeRole::Schedule(i) => ("schedule", Some(i64::from(i))),
+        NoticeRole::IdleContinue => ("idle_continue", None),
+        NoticeRole::RepeatWarning => ("repeat_warning", None),
+        NoticeRole::Truncated => ("truncated", None),
+        NoticeRole::Archived(i) => ("archived", Some(i64::from(i))),
+    }
+}
+
+fn dispatch_name(dispatch: &Dispatch) -> &'static str {
+    match dispatch {
+        Dispatch::Process => "process",
+        Dispatch::Tool { .. } => "tool",
+    }
+}
+
+fn gate_name(kind: RefusalKind) -> &'static str {
+    match kind {
+        RefusalKind::NoGrant => "no_grant",
+        RefusalKind::GrantExhausted => "grant_exhausted",
+        RefusalKind::ExecutorNotAttached => "executor_not_attached",
+        RefusalKind::ToolNotOffered => "tool_not_offered",
+        RefusalKind::ExecutorFailed => "executor_failed",
+    }
+}
+
+/// How a call ended, and the exit code if it exited.
+fn ended_name(ended: &Ended) -> (&'static str, Option<i64>) {
+    match ended {
+        Ended::Exited(code) => ("exited", Some(i64::from(*code))),
+        Ended::Signaled => ("signaled", None),
+        Ended::TimedOut => ("timed_out", None),
+        Ended::OutputLimit => ("output_limit", None),
+        Ended::ToolReturned => ("tool_returned", None),
+        Ended::ToolFailed => ("tool_failed", None),
+    }
+}
+
+/// The word of a refusal, its integer, and the digest it carries.
+fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>) {
+    match refusal {
+        CallRefusal::UnknownTool => ("unknown_tool".to_string(), None, None),
+        CallRefusal::ArgsMalformed(fault) => (
+            match fault {
+                ArgFault::NotJson => "args_not_json",
+                ArgFault::NotObject => "args_not_object",
+                ArgFault::DuplicateName => "args_duplicate_name",
+            }
+            .to_string(),
+            None,
+            None,
+        ),
+        CallRefusal::Schema { field, why } => (
+            match why {
+                SchemaWhy::Missing => "schema_missing",
+                SchemaWhy::Unknown => "schema_unknown",
+                SchemaWhy::WrongType => "schema_wrong_type",
+                SchemaWhy::OutOfRange => "schema_out_of_range",
+                SchemaWhy::TooLong => "schema_too_long",
+                SchemaWhy::NotText => "schema_not_text",
+            }
+            .to_string(),
+            None,
+            Some(*field),
+        ),
+        CallRefusal::FinishBesideOthers => ("finish_beside_others".to_string(), None, None),
+        CallRefusal::ReplyTruncated => ("reply_truncated".to_string(), None, None),
+        CallRefusal::CallBudget => ("call_budget".to_string(), None, None),
+        CallRefusal::ToolBudget => ("tool_budget".to_string(), None, None),
+        CallRefusal::Denied { argument } => {
+            ("denied".to_string(), Some(i64::from(*argument)), None)
+        }
+        CallRefusal::Skipped(cause) => (
+            match cause {
+                SkipCause::TimeUp => "skipped_time_up",
+                SkipCause::Cancelled => "skipped_cancelled",
+                SkipCause::TokenCeiling => "skipped_token_ceiling",
+            }
+            .to_string(),
+            None,
+            None,
+        ),
+        CallRefusal::NoSuchArchive => ("no_such_archive".to_string(), None, None),
+    }
+}
+
+fn hex_digest(text: &str, path: &Path) -> Result<Digest32, OmError> {
+    let text = text.trim();
+    let bad = || {
+        refuse(
+            "a head file does not hold one SHA-256 in hex",
+            format!("path={}", path.display()),
+        )
+    };
+    if text.len() != 64 || !text.is_ascii() {
+        return Err(bad());
+    }
+    let mut out = [0u8; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| bad())?;
+    }
+    Ok(Digest32(out))
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>, OmError> {
+    fs::read(path).map_err(|e| {
+        refuse(
+            "cannot read a run folder file",
+            format!("path={}, error=\"{e}\"", path.display()),
+        )
+    })
+}
+
+/// The head file and log file of a folder, finished run or error run.
+fn chain_files(folder: &Path) -> Result<(std::path::PathBuf, std::path::PathBuf), OmError> {
+    let finished = (folder.join("loop.log"), folder.join("loop.head"));
+    let partial = (
+        folder.join("loop.partial.log"),
+        folder.join("loop.partial.head"),
+    );
+    let has = |pair: &(std::path::PathBuf, std::path::PathBuf)| pair.0.exists() || pair.1.exists();
+    match (has(&finished), has(&partial)) {
+        (true, false) => Ok(finished),
+        (false, true) => Ok(partial),
+        (true, true) => Err(refuse(
+            "the folder holds both a finished and a partial chain: it is not one run's folder",
+            format!("path={}", folder.display()),
+        )),
+        (false, false) => Err(refuse(
+            "the folder holds no loop.log and no loop.partial.log: it is not a run folder",
+            format!("path={}", folder.display()),
+        )),
+    }
+}
+
+/// Verifies the chain of a run folder and returns what it says as rows.
+///
+/// Every refusal is made before a row exists: a chain that does not verify
+/// returns the chain's own error from `LoopLog::read_verified`.
+pub fn project_folder(folder: &Path) -> Result<Projection, OmError> {
+    let (log_path, head_path) = chain_files(folder)?;
+    let head = hex_digest(
+        &String::from_utf8(read_file(&head_path)?).map_err(|_| {
+            refuse(
+                "a head file is not UTF-8",
+                format!("path={}", head_path.display()),
+            )
+        })?,
+        &head_path,
+    )?;
+    let log = LoopLog::read_verified(&log_path, head)?;
+    let Some(first) = log.entries().first() else {
+        return Err(refuse(
+            "the chain holds no entry",
+            format!("path={}", log_path.display()),
+        ));
+    };
+    let EntryKind::Open {
+        plan: plan_digest,
+        model,
+        window,
+    } = &first.body().kind
+    else {
+        return Err(refuse(
+            "the first entry of a chain is not an Open",
+            format!("path={}", log_path.display()),
+        ));
+    };
+    let plan_path = folder.join("plan.bin");
+    let plan_bytes = read_file(&plan_path)?;
+    if sha256(&plan_bytes) != *plan_digest {
+        return Err(refuse(
+            "plan.bin is not the plan the chain opened with",
+            format!(
+                "path={}, chain_plan={plan_digest}, file_plan={}",
+                plan_path.display(),
+                sha256(&plan_bytes)
+            ),
+        ));
+    }
+    let plan = LoopPlan::decode(&plan_bytes)?;
+    let mut tool_names: BTreeMap<Digest32, String> = BTreeMap::new();
+    for tool in &plan.parts().tools {
+        let name = String::from_utf8(tool.offer.name.clone()).map_err(|_| {
+            refuse(
+                "a tool name in plan.bin is not UTF-8",
+                format!("path={}", plan_path.display()),
+            )
+        })?;
+        tool_names.insert(sha256(&tool.offer.name), name);
+    }
+    Builder::new(log.head(), &tool_names).build(&log, *window, *model, *plan_digest)
+}
+
+struct Builder<'a> {
+    run_id: Digest32,
+    tool_names: &'a BTreeMap<Digest32, String>,
+    out: Projection,
+    /// (turn, point) -> sequence number of the `Input` entry.
+    inputs: BTreeMap<(u32, u8, u32), u64>,
+}
+
+fn point_key(turn: u32, point: InputPoint) -> (u32, u8, u32) {
+    match point {
+        InputPoint::TurnStart => (turn, 1, 0),
+        InputPoint::BeforeCall(i) => (turn, 2, i),
+        InputPoint::AfterWait(a) => (turn, 3, a),
+    }
+}
+
+impl<'a> Builder<'a> {
+    fn new(run_id: Digest32, tool_names: &'a BTreeMap<Digest32, String>) -> Builder<'a> {
+        Builder {
+            run_id,
+            tool_names,
+            out: Projection::default(),
+            inputs: BTreeMap::new(),
+        }
+    }
+
+    fn input_at(&self, turn: u32, point: InputPoint) -> Option<u64> {
+        self.inputs.get(&point_key(turn, point)).copied()
+    }
+
+    fn decide(
+        &mut self,
+        entry: &LoopReceipt,
+        ordinal: &mut u32,
+        turn: Option<u32>,
+        input_seq: Option<u64>,
+        (kind, choice, arg): (DecisionKind, &str, Option<i64>),
+        from: &[(&str, Digest32)],
+    ) {
+        let entry_seq = entry.body().seq;
+        self.out.decisions.push(DecisionRow {
+            run_id: self.run_id,
+            entry_seq,
+            ordinal: *ordinal,
+            turn,
+            input_seq,
+            kind,
+            choice: choice.to_string(),
+            arg,
+            receipt: entry.digest(),
+        });
+        for (role, digest) in from {
+            self.out.decision_inputs.push(DecisionInputRow {
+                run_id: self.run_id,
+                entry_seq,
+                ordinal: *ordinal,
+                role: (*role).to_string(),
+                digest: *digest,
+            });
+        }
+        *ordinal += 1;
+    }
+
+    fn build(
+        mut self,
+        log: &LoopLog,
+        window: u32,
+        model: Digest32,
+        plan: Digest32,
+    ) -> Result<Projection, OmError> {
+        for entry in log.entries() {
+            if let EntryKind::Input {
+                turn,
+                point,
+                elapsed_millis,
+                cancelled,
+            } = &entry.body().kind
+            {
+                let (name, arg) = match point {
+                    InputPoint::TurnStart => ("turn_start", None),
+                    InputPoint::BeforeCall(i) => ("before_call", Some(*i)),
+                    InputPoint::AfterWait(a) => ("after_wait", Some(*a)),
+                };
+                self.inputs
+                    .insert(point_key(*turn, *point), entry.body().seq);
+                self.out.inputs.push(InputRow {
+                    run_id: self.run_id,
+                    entry_seq: entry.body().seq,
+                    receipt: entry.digest(),
+                    turn: *turn,
+                    point: name.to_string(),
+                    point_arg: arg,
+                    elapsed_millis: *elapsed_millis,
+                    cancelled: *cancelled,
+                });
+            }
+        }
+
+        let mut last_turn: Option<&TurnBody> = None;
+        let mut turn_count = 0u32;
+        let mut close = None;
+        for entry in log.entries() {
+            let mut ordinal = 0u32;
+            match &entry.body().kind {
+                EntryKind::Open {
+                    plan: p,
+                    model: m,
+                    window: w,
+                } => self.decide(
+                    entry,
+                    &mut ordinal,
+                    None,
+                    None,
+                    (DecisionKind::Open, "opened", Some(i64::from(*w))),
+                    &[("plan", *p), ("model", *m)],
+                ),
+                EntryKind::Input { .. } => {}
+                EntryKind::Intent {
+                    turn,
+                    call,
+                    executor,
+                    dispatch,
+                    args,
+                } => {
+                    let input = self.input_at(*turn, InputPoint::BeforeCall(*call));
+                    self.decide(
+                        entry,
+                        &mut ordinal,
+                        Some(*turn),
+                        input,
+                        (
+                            DecisionKind::Intent,
+                            dispatch_name(dispatch),
+                            Some(i64::from(*call)),
+                        ),
+                        &[("executor", *executor), ("args", *args)],
+                    );
+                }
+                EntryKind::Archive {
+                    turn,
+                    span,
+                    messages,
+                    pinned,
+                    ..
+                } => self.decide(
+                    entry,
+                    &mut ordinal,
+                    Some(*turn),
+                    None,
+                    (
+                        DecisionKind::Archive,
+                        "archived",
+                        Some(i64::from(*messages)),
+                    ),
+                    &[("span", *span), ("pinned", *pinned)],
+                ),
+                EntryKind::Turn(t) => {
+                    self.turn(entry, t, &mut ordinal)?;
+                    turn_count += 1;
+                    last_turn = Some(t);
+                }
+                EntryKind::Close {
+                    outcome,
+                    turns,
+                    tool_calls,
+                    tokens,
+                    summary,
+                } => {
+                    let name = outcome_name(*outcome);
+                    let from: Vec<(&str, Digest32)> =
+                        summary.iter().map(|s| ("summary", s.digest)).collect();
+                    self.decide(
+                        entry,
+                        &mut ordinal,
+                        None,
+                        None,
+                        (DecisionKind::Close, &name, None),
+                        &from,
+                    );
+                    close = Some((entry.digest(), name, *turns, *tool_calls, *tokens, *summary));
+                }
+            }
+        }
+
+        let open = log
+            .entries()
+            .first()
+            .map(|e| e.digest())
+            .unwrap_or(self.run_id);
+        let (close_receipt, outcome, turns, tool_calls, tokens, summary) = match close {
+            Some((digest, name, turns, calls, tokens, summary)) => {
+                (Some(digest), Some(name), turns, calls, tokens, summary)
+            }
+            None => (
+                None,
+                None,
+                turn_count,
+                last_turn.map_or(0, |t| t.tool_calls_total),
+                last_turn.map_or(0, |t| t.tokens_total),
+                None,
+            ),
+        };
+        self.out.runs.push(RunRow {
+            run_id: self.run_id,
+            open_receipt: open,
+            close_receipt,
+            plan,
+            model,
+            window,
+            entries: log.len() as u64,
+            outcome,
+            turns,
+            tool_calls,
+            tokens,
+            summary_label: summary.map(|s| summary_label_name(s.label).to_string()),
+            summary: summary.map(|s| s.digest),
+        });
+        self.out.normalize();
+        Ok(self.out)
+    }
+
+    fn turn(
+        &mut self,
+        entry: &LoopReceipt,
+        t: &TurnBody,
+        ordinal: &mut u32,
+    ) -> Result<(), OmError> {
+        let seq = entry.body().seq;
+        let receipt = entry.digest();
+        let start = self.input_at(t.turn, InputPoint::TurnStart);
+        self.out.turns.push(TurnRow {
+            run_id: self.run_id,
+            turn: t.turn,
+            entry_seq: seq,
+            receipt,
+            shape: shape_name(t.shape).to_string(),
+            request: t.request,
+            request_len: t.request_len,
+            attempts: count32(t.failures.len() + usize::from(t.reply.is_some()))?,
+            replied: t.reply.is_some(),
+            calls: count32(t.calls.len())?,
+            tokens_total: t.tokens_total,
+            tool_calls_total: t.tool_calls_total,
+            idle_turns: t.idle_turns,
+        });
+        self.decide(
+            entry,
+            ordinal,
+            Some(t.turn),
+            start,
+            (DecisionKind::TurnShape, shape_name(t.shape), None),
+            &[("request", t.request)],
+        );
+        if let Some(role) = t.lead_notice {
+            let (name, arg) = notice_name(role);
+            self.decide(
+                entry,
+                ordinal,
+                Some(t.turn),
+                start,
+                (DecisionKind::NoticeLead, name, arg),
+                &[],
+            );
+        }
+        for (i, kind) in t.failures.iter().enumerate() {
+            let attempt = count32(i + 1)?;
+            self.out.model_calls.push(ModelCallRow {
+                run_id: self.run_id,
+                turn: t.turn,
+                attempt,
+                entry_seq: seq,
+                receipt,
+                request: t.request,
+                failure: Some(failure_name(*kind).to_string()),
+                reply: None,
+                reply_len: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                stop: None,
+            });
+            let retried = i + 1 < t.failures.len() || t.reply.is_some();
+            let (decision, input) = if retried {
+                (
+                    DecisionKind::ModelRetry,
+                    self.input_at(t.turn, InputPoint::AfterWait(attempt)),
+                )
+            } else {
+                (DecisionKind::ModelGaveUp, None)
+            };
+            self.decide(
+                entry,
+                ordinal,
+                Some(t.turn),
+                input,
+                (decision, failure_name(*kind), Some(i64::from(attempt))),
+                &[("request", t.request)],
+            );
+        }
+        if let Some(reply) = &t.reply {
+            self.out.model_calls.push(ModelCallRow {
+                run_id: self.run_id,
+                turn: t.turn,
+                attempt: count32(t.failures.len() + 1)?,
+                entry_seq: seq,
+                receipt,
+                request: t.request,
+                failure: None,
+                reply: Some(reply.digest),
+                reply_len: Some(reply.len),
+                prompt_tokens: Some(reply.usage.prompt_tokens),
+                completion_tokens: Some(reply.usage.completion_tokens),
+                stop: Some(stop_name(reply.stop).to_string()),
+            });
+        }
+        for (index, call) in t.calls.iter().enumerate() {
+            self.call(entry, t.turn, count32(index)?, call, ordinal);
+        }
+        if let Some(role) = t.tail_notice {
+            let (name, arg) = notice_name(role);
+            self.decide(
+                entry,
+                ordinal,
+                Some(t.turn),
+                None,
+                (DecisionKind::NoticeTail, name, arg),
+                &[],
+            );
+        }
+        Ok(())
+    }
+
+    fn call(
+        &mut self,
+        entry: &LoopReceipt,
+        turn: u32,
+        index: u32,
+        call: &CallRecord,
+        ordinal: &mut u32,
+    ) {
+        let mut row = ToolCallRow {
+            run_id: self.run_id,
+            turn,
+            call_index: index,
+            entry_seq: entry.body().seq,
+            receipt: entry.digest(),
+            call_id: call.id,
+            name_digest: call.name,
+            tool_name: self.tool_names.get(&call.name).cloned(),
+            args: call.args,
+            shown: call.shown,
+            disposition: String::new(),
+            detail: None,
+            detail_arg: None,
+            dispatch: None,
+            executor: None,
+            result: None,
+            result_len: None,
+            pass: None,
+        };
+        let mut from: Vec<(&str, Digest32)> = vec![
+            ("call_id", call.id),
+            ("name", call.name),
+            ("args", call.args),
+            ("shown", call.shown),
+        ];
+        let kind;
+        let choice: String;
+        let arg: Option<i64>;
+        match &call.disposition {
+            Disposition::Refused(refusal) => {
+                let (word, n, field) = refusal_name(refusal);
+                row.disposition = "refused".to_string();
+                row.detail = Some(word.clone());
+                row.detail_arg = n;
+                row.result = field;
+                if let Some(f) = field {
+                    from.push(("field", f));
+                }
+                (kind, choice, arg) = (DecisionKind::CallRefused, word, n);
+            }
+            Disposition::Gated {
+                kind: gate,
+                dispatch,
+            } => {
+                row.disposition = "gated".to_string();
+                row.detail = Some(gate_name(*gate).to_string());
+                row.dispatch = Some(dispatch_name(dispatch).to_string());
+                (kind, choice, arg) = (DecisionKind::CallGated, gate_name(*gate).to_string(), None);
+            }
+            Disposition::Ran {
+                dispatch,
+                executor,
+                ended,
+                output,
+                output_len,
+            } => {
+                let (word, code) = ended_name(ended);
+                row.disposition = "ran".to_string();
+                row.detail = Some(word.to_string());
+                row.detail_arg = code;
+                row.dispatch = Some(dispatch_name(dispatch).to_string());
+                row.executor = Some(*executor);
+                row.result = Some(*output);
+                row.result_len = Some(*output_len);
+                from.push(("executor", *executor));
+                from.push(("output", *output));
+                (kind, choice, arg) = (DecisionKind::CallRan, word.to_string(), code);
+            }
+            Disposition::ExecutorFailed { dispatch, executor } => {
+                row.disposition = "executor_failed".to_string();
+                row.dispatch = Some(dispatch_name(dispatch).to_string());
+                row.executor = Some(*executor);
+                from.push(("executor", *executor));
+                (kind, choice, arg) = (
+                    DecisionKind::CallExecutorFailed,
+                    dispatch_name(dispatch).to_string(),
+                    None,
+                );
+            }
+            Disposition::Finished { summary, pass } => {
+                row.disposition = "finished".to_string();
+                row.result = Some(*summary);
+                row.pass = *pass;
+                from.push(("summary", *summary));
+                if let Some(p) = pass {
+                    from.push(("pass", *p));
+                }
+                let word = if pass.is_some() { "passed" } else { "claimed" };
+                row.detail = Some(word.to_string());
+                (kind, choice, arg) = (DecisionKind::FinishAccepted, word.to_string(), None);
+            }
+            Disposition::FinishRefused { findings } => {
+                row.disposition = "finish_refused".to_string();
+                row.result = Some(*findings);
+                from.push(("findings", *findings));
+                (kind, choice, arg) = (
+                    DecisionKind::FinishRefused,
+                    "verifier_refused".to_string(),
+                    None,
+                );
+            }
+            Disposition::Recalled { span, message } => {
+                row.disposition = "recalled".to_string();
+                row.result = Some(*span);
+                row.detail_arg = Some(i64::from(*message));
+                from.push(("span", *span));
+                (kind, choice, arg) = (
+                    DecisionKind::RecallServed,
+                    "served".to_string(),
+                    Some(i64::from(*message)),
+                );
+            }
+        }
+        let input = self.input_at(turn, InputPoint::BeforeCall(index));
+        self.out.tool_calls.push(row);
+        self.decide(
+            entry,
+            ordinal,
+            Some(turn),
+            input,
+            (kind, &choice, arg),
+            &from,
+        );
+    }
+}

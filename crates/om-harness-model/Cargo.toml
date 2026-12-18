@@ -17,6 +17,8 @@ om-frontier = { path = "../om-frontier" }
 # The strict JSON reader and writer of the other edge crate, reused so the
 # workspace has one JSON implementation at its edges.
 om-harness-mcp = { path = "../om-harness-mcp" }
+# `om-loop index`: the projection of run folders into a SQLite file (OBS-1).
+om-telemetry = { path = "../om-telemetry" }
 sha2 = "0.10.9"
 
 [dev-dependencies]
