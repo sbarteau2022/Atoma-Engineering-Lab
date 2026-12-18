@@ -1,0 +1,97 @@
+Kernel design cards (brigade B2, ONE_MIND 3.4.5.1, packets B2-ATT, B2-REC, B2-LIN)
+Reviewer: the orchestrator (engine thread). Authors: one B2 subagent per family.
+Text only; no code. Gate G-B1 (ONE_MIND 8.4.15) checked per point.
+
+PART 1. B2-ATT (PR 100) and B2-REC (PR 101), 2026-12-18
+
+What was checked
+- Scope: each diff changes only the line "(B2-xxx fills this.)" under its own
+  heading plus the generated index size line (git diff origin/main...branch).
+- Doc gates on the merged result: om-freeze verify (13 entries), check holes,
+  boundary, doc, prov syn, claims, wiring; gen_index.py; check_readme.py.
+- Spot checks of citations against the ledger and evidence:
+  R-021 1.063 to 1.590, R-039 C over B 0.96 to 1.06, R-040 G1 0.84 / 1.01 and
+  G2 1.51 / 1.28, R-031 12.86 ms 4-bit step: match section 9.
+  State 20,201,472 bytes per sequence and 422,940,672 weight bytes per 4-bit
+  pass (K-REC.1): found in evidence/m1/bytes/4bit-budget.txt (R-025's
+  evidence), not in the R-025 row text; the card's citation "R-025" is read as
+  "R-025's evidence folder".
+  rt_paged_sdpa.cpp:104 (one pass below 4,096 keys on applegpu_g13g) and the
+  shipped kernel's split read of new_k: match the code at main.
+- Every unmeasured design figure is labelled DESIGN or DERIVED; thresholds the
+  authors drafted (K-ATT-3 0.90 bound and 15 percent precondition, K-ATT-6
+  1.10 per page) are drafts and freeze nothing.
+
+Findings the cards raise, owed elsewhere (not defects of the cards)
+F1 PR-PAGED-4 (draft, not frozen) has arms S_8 and S_16 that cannot launch:
+   paged_sdpa_select_with_blocks requires blocks to be a positive multiple of
+   32 and pass 2 loops blocks / 32 (rt_paged_sdpa.cpp:625, :650). Whoever
+   freezes PR-PAGED-4 drops those arms or changes pass 2 first.
+F2 PR-PAGED-4's base read still names PR-PAGED-3's addressing, which is
+   closed (R-038, R-039). Its base read becomes W if PR-PAGED-5 passes.
+F3 A verify band cannot cross 4,096 keys on the M1: the one-pass / two-pass
+   choice flips there, so paged_sdpa_rows refuses such a band (SPEC-D7 owes it).
+F4 PR-MEM-2's SW arm needs unrotated keys; pages hold keys after RoPE
+   (rt_mlx_model_executor.cpp:1069-1072). PR-MEM-2 owes the answer.
+F5 R-021's verify win was measured with the new_k split read on both sides,
+   the read R-040 priced at 28 to 51 percent; any reuse of R-021 says so.
+F6 (B2-REC) Batching the gated-delta recurrence saves launches, not state
+   bytes (DERIVED in K-REC.1); the 8.8 "Gated-delta layers" row's next push
+   should say so. Seeded sampling cannot be bit-exact on the GPU (no double in
+   Metal); a GPU-only sampler redefines the replay oracle in integers, which is
+   the owner's call (K-REC.5).
+F7 Activations and sampling have no om_ir::kernel::Operation; proposed to
+   B2-NET in the cards.
+F8 The kShifted norm list cites no source in the code (K-REC.2): the fact must
+   be read at attach with its source named (B1-FACTS handover).
+
+Verdict: both CERTIFIED as design text. Merged by the orchestrator (the two
+branches conflict on the generated index line, so the janitor cannot merge
+them cleanly).
+CERTIFIED: PR 100 at b5bfa297b530736cde10ff46b4f9e4ce12ba909d03ea5e498fa942f5803e1359
+CERTIFIED: PR 101 at 2084d55ba3bed94a88f45ccd9cc126f2159f7b396ce211d6db356da9959d17c6
+
+======================================================================
+Part 2: B2-LIN (PR 102, K-LIN-1 to K-LIN-6), reviewed 2026-12-18
+Reviewer: orchestrator (engine thread); author: B2-LIN subagent. Text only.
+
+Checked by recomputation, not by reading the author's numbers:
+- Matrix bytes a decode row: 375,947,264 B codes (R-023, 4-bit) + 11,748,352
+  groups x 2 x 2 B = 46,993,408 B scales and biases (R-032 group count) =
+  422,940,672 B; 8-bit 751,894,528 + 46,993,408 = 798,887,936 B. Adding
+  997,568 B of other floats gives R-023's 47,990,976 B float total. Agrees.
+- Tied head: 248,320 x 1,024 = 254,279,680 weights (per-tensor TSV row 1);
+  4-bit 127,139,840 + 3,973,120 x 4 = 143,032,320 B; 8-bit 270,172,160 B.
+  33.82% of row matrix bytes; 31.05% of 460.7 MB and 32.29% of 836.8 MB
+  (R-032). Agrees.
+- Gather: 1,024 x 4/8 + 16 x 4 = 576 B, 8-bit 1,088 B. Layer matrices
+  751,894,528 - 254,279,680 = 497,614,848 weights. Agrees.
+- Registers of rt_qmv_rows: x_thread[ROWS][16] + sum[ROWS] + result[ROWS][4]
+  = 21 x ROWS floats at 4-bit (rt_qmv_rows.h:34-36). Agrees.
+- Citations re-read: rt_qmv_rows.h:51-53, :70, :76-81, :82;
+  rt_mlx_model_executor.cpp:729, :868-880, :882-891, :918-927; MLX
+  quantized.h:333, :449 (factored return), :620 (per-weight dequantize),
+  :3060 (affine_dequantize). The local mlx 0.32.5 quantized.h has SHA-256
+  3bcdd29b...4cbea, the hash the qmv-rows AUDIT records. All agree.
+
+Findings (none blocks the design text):
+F9  quantized.cpp:2226 and the qmm_splitk / qmv_mma dispatch reading could
+    not be re-read here (the pip package ships kernel headers only). The card
+    gives the file's SHA-256 truncated (242cc50d...e6b2); the full hash belongs
+    in evidence/intake/qmv-rows/AUDIT.txt beside the header's. Owed by the
+    author; until then the K-E2 answer is READ by one reader.
+F10 K-LIN-2/4 cite linear() at rt_mlx_model_executor.cpp:868-880, which
+    holds DEL-2's scale arm. When janitor PR 99 merges, those line numbers
+    move; re-cite in the change that merges it.
+F11 Marlin (arXiv:2408.11743) and Apple's M1 announcement are cited with URL
+    and read date but have no FRONTIER.md id. Owed: add them under A-KERN.
+F12 K-R1 has no field for the dequantization form (K-LIN-6). Sent to B2-NET.
+F13 §3.4.5 item 3 said the head is "about a quarter" of the weight bytes; that
+    is its checkpoint share. Corrected by the orchestrator in the merge to
+    33.8% of a row's matrix bytes (outside the author's heading, so mine).
+F14 The 3.04 us per MLX op (LIT-A-KERN-06, dagger) and the 2.6 TFLOPS knee are
+    used only as bounds and labelled so; no measured claim rests on them.
+
+Verdict: CERTIFIED as design text. Merged by the orchestrator (index line
+conflict with PRs 100 and 101).
+CERTIFIED: PR 102 at 8f411e5a56355c752ac928450436504cc13908c9b62c58a8c5ab75c77856ae9b
