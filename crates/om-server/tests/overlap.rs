@@ -227,6 +227,7 @@ fn ends_leave_nothing(variable: &str) {
     };
     let sched = plan(
         &spec.model.facts(),
+        &attached.facts,
         attached.weights_bytes,
         Some(8 << 30),
         &cfg,
@@ -292,6 +293,7 @@ fn the_overlap_and_the_content_check_refuse_each_other_and_a_late_change() {
     let spec = &attached.spec;
     let sched = plan(
         &spec.model.facts(),
+        &attached.facts,
         attached.weights_bytes,
         Some(8 << 30),
         &cfg,

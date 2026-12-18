@@ -41,7 +41,7 @@ use om_ir::regulator::Mode;
 use om_ir::text::{Span, SpanKind};
 use om_sched::types::{Request, RequestSampling, SchedulerConfig};
 use om_server::backend::PrefixChoice;
-use om_server::mlx::{attach_checkpoint, plan, Attached, MlxConfig, PAGE_TOKENS};
+use om_server::mlx::{attach_checkpoint, plan, Attached, MlxConfig};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -177,8 +177,8 @@ struct Way {
     parts_at: Option<usize>,
 }
 
-fn ways(len: usize) -> Vec<Way> {
-    let page = PAGE_TOKENS as usize;
+/// `page`: the attached page size (`MlxFacts::page_tokens`, packet B1-FACTS).
+fn ways(len: usize, page: usize) -> Vec<Way> {
     // The deepest page edge that leaves at least one id of the case after it.
     let edge = (len - 1) / page * page;
     if edge == 0 {
@@ -245,6 +245,7 @@ fn gate(variable: &str) {
     };
     let sched = plan(
         &attached.spec.model.facts(),
+        &attached.facts,
         attached.weights_bytes,
         Some(8 << 30),
         &cfg,
@@ -253,7 +254,7 @@ fn gate(variable: &str) {
     let tail = other(8);
     let (mut judged, mut pages) = (0, 0);
     for (name, ids) in cases() {
-        let w = ways(ids.len());
+        let w = ways(ids.len(), sched.page_tokens as usize);
         if w.is_empty() {
             println!("{variable} {name}: no page to reuse (ids={})", ids.len());
             continue;
@@ -307,7 +308,11 @@ fn gate(variable: &str) {
             // last, which is never fed back (as on the reference engine,
             // `om-drive/tests/dag.rs`).
             let fed = ids.len() + NEW as usize - 1;
-            assert_eq!(compared, fed / PAGE_TOKENS as usize, "{at}: pages compared");
+            assert_eq!(
+                compared,
+                fed / sched.page_tokens as usize,
+                "{at}: pages compared"
+            );
             println!("{at}: reuse {hit}, {NEW} ids equal, {compared} pages equal");
             judged += 1;
             pages += compared;

@@ -27,7 +27,7 @@ use om_ir::text::{
     Template, TemplateParts, TurnLayout, TurnPiece, Vocabulary, VocabularyParts,
 };
 use om_ir::OmError;
-use om_server::engine::{BackendInfo, EngineKind};
+use om_server::engine::{AttachFact, BackendInfo, EngineKind};
 use om_server::{
     serve, EngineHandle, Event, FinishReason, GenerateRequest, ServerConfig, Submission, TextEdge,
     TextRoute,
@@ -1148,6 +1148,11 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
                     weights_digest: String::new(),
                     row: "none",
                     mlx_version: "none",
+                    facts: vec![AttachFact {
+                        name: "page_tokens",
+                        value: "64".to_string(),
+                        source: "a source".to_string(),
+                    }],
                 },
                 regulator: "off",
                 identity: String::new(),
@@ -1167,6 +1172,18 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
         let (status, body) = models(&srv).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["data"][0]["context_length"], want);
+        // Packet B1-FACTS: each attach fact is returned with its source.
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("http://{}/v1/engine", srv.addr))
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let resp = client(Version::HTTP_11).request(req).await.unwrap();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            parse(&bytes)["engine"]["facts"],
+            serde_json::json!([{"name": "page_tokens", "value": "64", "source": "a source"}])
+        );
         srv.shutdown().await;
     }
     for cfg in [cfg_with(small_edge()), ServerConfig::default()] {

@@ -57,6 +57,7 @@ fn acting_on_the_mlx_engine_refuses_a_two_option_admission_by_name() {
     };
     let sched = plan(
         &attached.spec.model.facts(),
+        &attached.facts,
         attached.weights_bytes,
         Some(8 << 30),
         &cfg,
