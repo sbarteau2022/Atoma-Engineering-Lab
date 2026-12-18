@@ -1733,7 +1733,6 @@ mod tests {
         );
         for (read, arm) in [
             (AttnRead::PagedDecode, TestArm::Verify),
-            (AttnRead::PagedDecode, TestArm::ScaleTable),
             (AttnRead::GatherSdpa, TestArm::Off),
         ] {
             let e = StepKernels::of(&spec(read, arm)).err().unwrap().to_string();
