@@ -47,9 +47,24 @@
 //! - The driver task (`driver`, 1620-1905), which is rebuilt as a separate
 //!   packet, and `set_leaf_first(false)`, kept in the source only to measure a
 //!   rejected design.
-//! - Depth-2 planning (PR-SCHED-1 forbids building it before the host-gap
-//!   measurement): at most one step is in flight, and `RequestStep` with one
-//!   in flight is answered `NoPlan(InFlight)`.
+//!
+//! Depth-2 planning (packet ASYNC-1, ONE_MIND.md §3.4.1.1, owner's word of
+//! 2026-12-18 lifting the PR-SCHED-1 build ban): at most two steps are in
+//! flight. `RequestStep` with any step in flight is answered
+//! `NoPlan(InFlight)`. `RequestStepAhead` with exactly one in flight plans
+//! the step after it, before its result is known, only where that result
+//! cannot change the plan: nothing waits for admission, every running
+//! sequence is in the step in flight and samples in it, none ends there by
+//! length or is cancelled, no recurrent state, no typed index, no drafts, and
+//! the free pages cover every page the step ahead could need. Each sequence
+//! of the step ahead is a relay (`RT_SEQ_RELAY`): its query token is the one
+//! the engine produces for it in the step before. The policy is asked the
+//! same questions, in the same order, that a `RequestStep` after the result
+//! would ask, so the plan is the one depth 1 builds unless a sequence ends in
+//! the step in flight by a stop token, an engine failure or a cancel. Such a
+//! sequence is then in the step ahead too: it is marked to finish, keeps what
+//! it holds until that step completes, and the token that step gives it is
+//! dropped (`SchedStats::late_finishes`). Results come back in plan order.
 
 use crate::abi::{
     PageRef, PlanLimits, Sampling, SeqResult, SeqStep, SnapRef, StepPlan, StepResult, MAX_DRAFTS,
@@ -79,6 +94,10 @@ use om_ir::text::Span;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod typed;
+
+/// Packet ASYNC-1. Steps in flight at most: the step running and the step
+/// planned ahead of its result.
+pub const MAX_IN_FLIGHT: usize = 2;
 
 /// The policy decision point a [`RefusalKind::PolicyAnswer`] names.
 pub const POINT_EVICT: u64 = 2;
@@ -120,6 +139,7 @@ pub(crate) enum InputCode {
     StepResult = 5,
     StepFailed = 6,
     Adopt = 7,
+    RequestStepAhead = 8,
 }
 
 impl Output {
@@ -165,8 +185,9 @@ struct Seq {
     prefix_hit: u32,
     steps: u32,
     /// Set while a step with this sequence is in flight and the request was
-    /// cancelled or expired: the sequence is finished with this reason when
-    /// the step completes.
+    /// cancelled or expired, or (packet ASYNC-1) it ended in a step while
+    /// already in the step planned ahead: the sequence is finished with this
+    /// reason when the last step naming it completes.
     doomed: Option<FinishReason>,
 }
 
@@ -199,6 +220,23 @@ struct CachedSnap {
 /// A lookup's answer: the hit blocks' hashes, their pages, and the
 /// checkpoint at the hit's end for a recurrent model.
 type Hit = (Vec<BlockHash>, Vec<PageRef>, Option<SnapRef>);
+
+/// A fault and the text of the error behind it, where an index gave one
+/// (review B1-DAG F4). The log keeps the typed refusal; the text is kept
+/// beside the latched fault for whoever reads it.
+struct Fault {
+    refusal: Refusal,
+    cause: Option<String>,
+}
+
+impl From<Refusal> for Fault {
+    fn from(refusal: Refusal) -> Fault {
+        Fault {
+            refusal,
+            cause: None,
+        }
+    }
+}
 
 struct InFlightEntry {
     seq_id: u64,
@@ -284,7 +322,9 @@ pub struct SchedulerCore {
     waiting: VecDeque<Request>,
     /// Running sequences in admission order.
     running: Vec<Seq>,
-    in_flight: Option<InFlight>,
+    /// Steps in flight in plan order, at most [`MAX_IN_FLIGHT`]; results come
+    /// back in this order.
+    in_flight: VecDeque<InFlight>,
     /// Logical access counter (not the caller's clock).
     tick: u64,
     /// The caller's last `Tick`.
@@ -305,6 +345,12 @@ pub struct SchedulerCore {
     /// Requests put back by preemption, at the front of `waiting`.
     requeued: BTreeSet<u64>,
     fault: Option<Refusal>,
+    /// The text of the error behind `fault`, when an index gave one. Not in
+    /// the log, which holds the typed refusal.
+    fault_cause: Option<String>,
+    /// The text behind a fault of the input being applied, until the fault
+    /// latches.
+    cause: Option<String>,
     input_chain: Chain,
     decision_chain: Chain,
     pending: Vec<Decision>,
@@ -496,7 +542,7 @@ impl SchedulerCore {
             prompt_ends: BTreeMap::new(),
             waiting: VecDeque::new(),
             running: Vec::new(),
-            in_flight: None,
+            in_flight: VecDeque::new(),
             tick: 0,
             now: 0,
             next_plan_id: 1,
@@ -509,6 +555,8 @@ impl SchedulerCore {
             typed,
             requeued: BTreeSet::new(),
             fault: None,
+            fault_cause: None,
+            cause: None,
             input_chain: Chain::new(),
             decision_chain: Chain::new(),
             pending: Vec::new(),
@@ -556,6 +604,13 @@ impl SchedulerCore {
         self.fault
     }
 
+    /// The text of the error behind the latched fault, when the typed index
+    /// gave one (its lookup refused a path); the refusal itself carries only
+    /// the site and its numbers.
+    pub fn fault_cause(&self) -> Option<&str> {
+        self.fault_cause.as_deref()
+    }
+
     /// The caller's last tick.
     pub fn now(&self) -> u64 {
         self.now
@@ -578,11 +633,26 @@ impl SchedulerCore {
 
     /// Nothing waiting, running or in flight.
     pub fn is_idle(&self) -> bool {
-        self.waiting.is_empty() && self.running.is_empty() && self.in_flight.is_none()
+        self.waiting.is_empty() && self.running.is_empty() && self.in_flight.is_empty()
     }
 
     pub fn has_in_flight(&self) -> bool {
-        self.in_flight.is_some()
+        !self.in_flight.is_empty()
+    }
+
+    /// Packet ASYNC-1. Steps in flight, 0 to [`MAX_IN_FLIGHT`].
+    pub fn in_flight_count(&self) -> usize {
+        self.in_flight.len()
+    }
+
+    /// Packet ASYNC-1. Whether `id` is running and marked to finish when the
+    /// last step naming it completes (cancelled, past its deadline, or ended
+    /// in a step while already in the step planned ahead): the tokens a step
+    /// gives it from now on are dropped.
+    pub fn is_doomed(&self, id: u64) -> bool {
+        self.running
+            .iter()
+            .any(|s| s.req.id == id && s.doomed.is_some())
     }
 
     /// Free pages plus pages held only by the prefix cache (refcount 0).
@@ -717,6 +787,7 @@ impl SchedulerCore {
         self.pending.clear();
         self.io.clear();
         self.finished.clear();
+        self.cause = None;
         let input = self.input_chain.mint(InputBody {
             seq: 0,
             prev: Digest32::ZERO,
@@ -729,6 +800,7 @@ impl SchedulerCore {
             if r.is_fault() {
                 if self.fault.is_none() {
                     self.fault = Some(*r);
+                    self.fault_cause = self.cause.take();
                 }
                 self.pending.push(Decision::Faulted { refusal: *r });
             } else {
@@ -772,6 +844,7 @@ impl SchedulerCore {
             InputEvent::Cancel { request } => self.handle_cancel(request),
             InputEvent::Tick { now } => self.handle_tick(now),
             InputEvent::RequestStep => self.handle_request_step(),
+            InputEvent::RequestStepAhead => self.handle_request_step_ahead(),
             InputEvent::StepResult(result) => self.handle_step_result(result),
             InputEvent::StepFailed { plan_id, status } => self.handle_step_failed(plan_id, status),
             InputEvent::Adopt {
@@ -961,8 +1034,8 @@ impl SchedulerCore {
 
     fn is_in_flight(&self, id: u64) -> bool {
         self.in_flight
-            .as_ref()
-            .is_some_and(|f| f.entries.iter().any(|e| e.seq_id == id))
+            .iter()
+            .any(|f| f.entries.iter().any(|e| e.seq_id == id))
     }
 
     // ----------------------------------------------------------------- tick
@@ -1038,7 +1111,7 @@ impl SchedulerCore {
 
     /// Longest usable cached prefix for `req`: block hashes, pages, snapshot.
     /// Source `lookup`, 760-782.
-    fn lookup(&self, req: &Request) -> Result<Hit, Refusal> {
+    fn lookup(&self, req: &Request) -> Result<Hit, Fault> {
         if !self.cfg.prefix_cache {
             return Ok((Vec::new(), Vec::new(), None));
         }
@@ -1054,7 +1127,10 @@ impl SchedulerCore {
                     |h, p| self.hash_page.get(h) == Some(p),
                     |h| !recurrent || self.snap_cache.contains_key(h),
                 )
-                .map_err(|_| inv(InvariantSite::Dag, req.id, 2))?;
+                .map_err(|e| Fault {
+                    refusal: inv(InvariantSite::Dag, req.id, 2),
+                    cause: Some(e.to_string()),
+                })?;
             // The DAG names blocks by span identity; the pages are keyed by
             // the token chain. Every reused block must be the chain of this
             // prompt, or the index has listed a block it does not own.
@@ -1063,7 +1139,7 @@ impl SchedulerCore {
             for (i, h) in hit.hashes.iter().enumerate() {
                 let ids = &req.prompt[i * pt..(i + 1) * pt];
                 if BlockManager::chain_hash(parent, ids, &req.cache_salt) != *h {
-                    return Err(inv(InvariantSite::Dag, req.id, 6));
+                    return Err(inv(InvariantSite::Dag, req.id, 6).into());
                 }
                 parent = Some(h);
             }
@@ -1364,7 +1440,13 @@ impl SchedulerCore {
             let Some(front) = self.waiting.front() else {
                 break;
             };
-            let (hashes, hit_pages, hit_snap) = self.lookup(front)?;
+            let (hashes, hit_pages, hit_snap) = match self.lookup(front) {
+                Ok(hit) => hit,
+                Err(f) => {
+                    self.cause = f.cause;
+                    return Err(f.refusal);
+                }
+            };
             let (request, prompt_len) = (front.id, front.prompt.len() as u32);
             let was_requeued = self.requeued.contains(&request);
             let hit_tokens = (hit_pages.len() as u32) * pt;
@@ -1547,13 +1629,19 @@ impl SchedulerCore {
     }
 
     fn sampling_of(&self, seq: &Seq) -> Result<Sampling, Refusal> {
+        self.sampling_at(seq, seq.generated)
+    }
+
+    /// The sampling of the token a sequence generates after `generated`
+    /// tokens (a step ahead samples one past what is applied).
+    fn sampling_at(&self, seq: &Seq, generated: u32) -> Result<Sampling, Refusal> {
         let id = seq.req.id;
         let off = self
             .generated_offset
             .get(&id)
             .copied()
             .ok_or_else(|| inv(InvariantSite::RequestMaps, id, 2))?;
-        let gen_idx = off + seq.generated;
+        let gen_idx = off + generated;
         Ok(match seq.req.sampling {
             RequestSampling::Greedy => Sampling::Greedy,
             RequestSampling::Seeded {
@@ -1573,7 +1661,7 @@ impl SchedulerCore {
     // ------------------------------------------------------------ planning
 
     fn handle_request_step(&mut self) -> Result<Output, Refusal> {
-        if self.in_flight.is_some() {
+        if !self.in_flight.is_empty() {
             self.pending.push(Decision::NoPlan {
                 reason: NoPlanReason::InFlight,
             });
@@ -1876,8 +1964,224 @@ impl SchedulerCore {
             limit,
             digest: sha256(&plan.encode()),
         });
-        self.in_flight = Some(InFlight { plan_id, entries });
+        self.in_flight.push_back(InFlight { plan_id, entries });
         Ok(Some(plan))
+    }
+
+    /// Packet ASYNC-1. See the module documentation.
+    fn handle_request_step_ahead(&mut self) -> Result<Output, Refusal> {
+        let plan = match self.in_flight.len() {
+            0 => Err(NoPlanReason::NothingInFlight),
+            1 => self.build_ahead()?.ok_or(NoPlanReason::AheadUnsafe),
+            _ => Err(NoPlanReason::InFlight),
+        };
+        Ok(match plan {
+            Ok(plan) => Output::Plan {
+                plan,
+                finished: Vec::new(),
+            },
+            Err(reason) => {
+                self.pending.push(Decision::NoPlan { reason });
+                Output::NoPlan {
+                    reason,
+                    finished: Vec::new(),
+                }
+            }
+        })
+    }
+
+    /// Packet ASYNC-1. The step after the one in flight, as a `RequestStep`
+    /// after its result would build it, or `None` where that result could
+    /// change it. Every check runs before the policy is asked anything.
+    fn build_ahead(&mut self) -> Result<Option<StepPlan>, Refusal> {
+        let pt = self.cfg.page_tokens;
+        let Some(flight) = self.in_flight.front() else {
+            return Ok(None);
+        };
+        if self.cfg.has_recurrent
+            || self.typed.is_some()
+            || self.policy.draft_rules().is_some()
+            || !self.waiting.is_empty()
+            || flight.entries.len() != self.running.len()
+        {
+            return Ok(None);
+        }
+        // (seq_id, context after the step in flight, pages it needs)
+        let mut next: Vec<(u64, u32, usize)> = Vec::with_capacity(self.running.len());
+        let mut short = 0usize;
+        for seq in &self.running {
+            let id = seq.req.id;
+            let Some(e) = flight.entries.iter().find(|e| e.seq_id == id) else {
+                return Ok(None);
+            };
+            if seq.doomed.is_some()
+                || !e.drafts.is_empty()
+                || seq.pending() != e.query_len
+                || seq.generated + 1 >= seq.req.max_new_tokens
+            {
+                return Ok(None);
+            }
+            let ctx = seq.computed + e.query_len;
+            let need = (ctx + 1).div_ceil(pt) as usize;
+            short += need.saturating_sub(seq.pages.len());
+            next.push((id, ctx, need));
+        }
+        if short > self.free_pages.len() {
+            return Ok(None);
+        }
+        // The decode phase of `build_step`, after the result: every sequence
+        // decodes one token, in admission order.
+        let cap = u64::from(self.cfg.token_budget);
+        let mut budget = cap;
+        let mut chosen: Vec<(u64, u32, usize)> = Vec::new();
+        for &(seq_id, ctx, need) in &next {
+            if chosen.len() >= self.cfg.max_seqs_per_step as usize || budget == 0 {
+                break;
+            }
+            let view = SeqView {
+                seq_id,
+                phase: Phase::Decode,
+                pending: 1,
+                computed: ctx,
+                page_tokens: pt,
+                prefill_chunk: self.cfg.prefill_chunk,
+                recurrent: false,
+                align: false,
+                budget_left: budget,
+                first: chosen.is_empty(),
+                cut: None,
+            };
+            match self.policy.take(&view) {
+                Take::Skip => {
+                    self.pending.push(Decision::Skipped {
+                        seq: seq_id,
+                        reason: SkipReason::Declined,
+                    });
+                    continue;
+                }
+                Take::Query(1) => {}
+                Take::Query(q) => {
+                    return Err(Refusal::new(
+                        RefusalKind::PolicyAnswer,
+                        seq_id,
+                        [POINT_TAKE, u64::from(q), 1],
+                    ));
+                }
+            }
+            if !chosen.is_empty() && budget < 1 {
+                self.pending.push(Decision::Skipped {
+                    seq: seq_id,
+                    reason: SkipReason::OverBudget,
+                });
+                continue;
+            }
+            let i = self
+                .running
+                .iter()
+                .position(|s| s.req.id == seq_id)
+                .ok_or_else(|| inv(InvariantSite::RunningLookup, seq_id, 13))?;
+            let missing = need.saturating_sub(self.running[i].pages.len());
+            if missing > 0 {
+                let mut granted = Vec::with_capacity(missing);
+                for _ in 0..missing {
+                    granted.push(self.pop_page()?);
+                }
+                self.running[i].pages.extend_from_slice(&granted);
+                self.pending.push(Decision::Granted {
+                    seq: seq_id,
+                    pages: granted,
+                });
+            }
+            chosen.push((seq_id, ctx, need));
+            budget -= 1;
+        }
+        if chosen.is_empty() {
+            return Ok(None);
+        }
+        let limit = if chosen.len() >= self.cfg.max_seqs_per_step as usize {
+            PlanLimit::SeqCap
+        } else if budget == 0 {
+            PlanLimit::TokenBudget
+        } else {
+            PlanLimit::Runnable
+        };
+        let mut steps = Vec::with_capacity(chosen.len());
+        let mut entries = Vec::with_capacity(chosen.len());
+        for &(seq_id, ctx, need) in &chosen {
+            let i = self
+                .running
+                .iter()
+                .position(|s| s.req.id == seq_id)
+                .ok_or_else(|| inv(InvariantSite::RunningLookup, seq_id, 14))?;
+            let seq = &self.running[i];
+            let sample = self.sampling_at(seq, seq.generated + 1)?;
+            let pages = seq
+                .pages
+                .get(..need)
+                .ok_or_else(|| inv(InvariantSite::PagesConservation, seq_id, need as u64))?
+                .to_vec();
+            steps.push(SeqStep {
+                seq_id,
+                tokens: vec![0],
+                context_len: ctx,
+                pages,
+                snapshot_in: None,
+                snapshot_out: None,
+                sample,
+                drafts: Vec::new(),
+                emit_logits: false,
+                embed_spans: Vec::new(),
+            });
+            entries.push(InFlightEntry {
+                seq_id,
+                query_len: 1,
+                out: None,
+                drafts: Vec::new(),
+            });
+        }
+        let limits = PlanLimits {
+            page_tokens: pt,
+            page_count: self.cfg.page_count,
+            snapshot_count: self.cfg.snapshot_count,
+            vocab_size: self.cfg.vocab_size,
+            has_recurrent: false,
+        };
+        let plan_id = self.next_plan_id;
+        let relay: Vec<u64> = chosen.iter().map(|c| c.0).collect();
+        let plan = StepPlan::build(plan_id, self.cfg.mode, steps, &limits)
+            .and_then(|p| p.with_relay(&relay))
+            .map_err(|e| {
+                inv(
+                    InvariantSite::PlanInvalid,
+                    e.seq.map_or(u64::MAX, |s| s as u64),
+                    plan_id,
+                )
+            })?;
+        self.next_plan_id += 1;
+        self.stats.steps += 1;
+        self.stats.ahead_steps += 1;
+        self.pending.push(Decision::Planned {
+            plan_id,
+            entries: entries
+                .iter()
+                .map(|e| PlanEntry {
+                    seq_id: e.seq_id,
+                    query_len: e.query_len,
+                })
+                .collect(),
+            token_budget: self.cfg.token_budget,
+            tokens: chosen.len() as u32,
+            limit,
+            digest: sha256(&plan.encode()),
+        });
+        self.in_flight.push_back(InFlight { plan_id, entries });
+        Ok(Some(plan))
+    }
+
+    /// Packet ASYNC-1. Whether a step in flight (after the one whose result
+    /// is being applied, which is already taken off) names `seq_id`.
+    fn in_later_step(&self, seq_id: u64) -> bool {
+        self.is_in_flight(seq_id)
     }
 
     /// Packet B1-LANE. Asks the policy's draft rule for the one sequence of
@@ -2130,7 +2434,7 @@ impl SchedulerCore {
 
     /// The step in flight must be `plan_id`, or the refusal names why not.
     fn check_in_flight(&self, plan_id: u64) -> Result<&InFlight, Refusal> {
-        match &self.in_flight {
+        match self.in_flight.front() {
             None => Err(if self.last_completed == Some(plan_id) {
                 Refusal::new(RefusalKind::PlanAlreadyCompleted, 0, [plan_id, 0, 0])
             } else {
@@ -2255,7 +2559,7 @@ impl SchedulerCore {
 
     fn handle_step_result(&mut self, result: StepResult) -> Result<Output, Refusal> {
         self.validate_result(&result)?;
-        let Some(flight) = self.in_flight.take() else {
+        let Some(flight) = self.in_flight.pop_front() else {
             return Err(inv(InvariantSite::RunningLookup, result.plan_id, 7));
         };
         let by_id: BTreeMap<u64, &SeqResult> = result.seqs.iter().map(|r| (r.seq_id, r)).collect();
@@ -2271,14 +2575,22 @@ impl SchedulerCore {
             let row = by_id
                 .get(&e.seq_id)
                 .ok_or_else(|| inv(InvariantSite::RunningLookup, e.seq_id, 9))?;
+            let later = self.in_later_step(e.seq_id);
             if let Some(reason) = self.running[idx].doomed {
-                done.push(self.finish(idx, reason)?);
-                abnormal = true;
+                if !later {
+                    done.push(self.finish(idx, reason)?);
+                    abnormal = true;
+                }
                 continue;
             }
             if row.status != RT_OK {
-                done.push(self.finish(idx, FinishReason::Engine(row.status))?);
-                abnormal = true;
+                if later {
+                    self.running[idx].doomed = Some(FinishReason::Engine(row.status));
+                    self.stats.late_finishes += 1;
+                } else {
+                    done.push(self.finish(idx, FinishReason::Engine(row.status))?);
+                    abnormal = true;
+                }
                 continue;
             }
             let row_tokens = result
@@ -2437,7 +2749,12 @@ impl SchedulerCore {
                     None
                 };
                 if let Some(reason) = reason {
-                    done.push(self.finish(idx, reason)?);
+                    if later {
+                        seq.doomed = Some(reason);
+                        self.stats.late_finishes += 1;
+                    } else {
+                        done.push(self.finish(idx, reason)?);
+                    }
                 }
             }
         }
@@ -2461,7 +2778,7 @@ impl SchedulerCore {
         if status == RT_OK {
             return Err(Refusal::new(RefusalKind::StepStatusOk, 0, [plan_id, 0, 0]));
         }
-        let Some(flight) = self.in_flight.take() else {
+        let Some(flight) = self.in_flight.pop_front() else {
             return Err(inv(InvariantSite::RunningLookup, plan_id, 11));
         };
         let mut done = Vec::new();
@@ -2474,7 +2791,14 @@ impl SchedulerCore {
             let reason = self.running[idx]
                 .doomed
                 .unwrap_or(FinishReason::StepFailed(status));
-            done.push(self.finish(idx, reason)?);
+            if self.in_later_step(e.seq_id) {
+                if self.running[idx].doomed.is_none() {
+                    self.running[idx].doomed = Some(reason);
+                    self.stats.late_finishes += 1;
+                }
+            } else {
+                done.push(self.finish(idx, reason)?);
+            }
         }
         self.last_completed = Some(plan_id);
         self.pending.push(Decision::StepFailed {
@@ -2759,6 +3083,24 @@ impl Session {
         }
     }
 
+    /// Packet ASYNC-1. Asks for the step after the one in flight. `None`
+    /// means none was planned ahead (see the module documentation); the
+    /// caller asks with [`Self::next_step`] once the step in flight is done.
+    pub fn next_step_ahead(&mut self) -> Result<Option<StepPlan>, Refusal> {
+        match self.apply(InputEvent::RequestStepAhead) {
+            Output::Refused(r) => Err(r),
+            Output::Plan { plan, finished } => {
+                self.stray.extend(finished);
+                Ok(Some(plan))
+            }
+            Output::NoPlan { finished, .. } => {
+                self.stray.extend(finished);
+                Ok(None)
+            }
+            other => Err(unexpected(InputCode::RequestStepAhead, &other)),
+        }
+    }
+
     /// Applies the engine's result for the step in flight.
     pub fn complete_step(&mut self, result: StepResult) -> Result<Vec<Completion>, Refusal> {
         match self.apply(InputEvent::StepResult(result)) {
@@ -2803,6 +3145,8 @@ impl Session {
     }
 }
 
+#[cfg(test)]
+mod ahead_tests;
 #[cfg(test)]
 mod defect_tests;
 #[cfg(test)]

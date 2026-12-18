@@ -490,6 +490,40 @@ fn a_listed_block_that_is_not_this_prompt_s_chain_is_a_typed_fault() {
     assert_eq!(r.detail, [InvariantSite::Dag.code(), 2, 6]);
 }
 
+/// Review B1-DAG F4: when the index's lookup refuses, the latched fault
+/// keeps the index's own text (what disagreed, with its values), not only
+/// the site. Planted: the second request's path states another end for its
+/// first span than the node the first request stored.
+#[test]
+fn a_lookup_the_index_refuses_latches_a_fault_that_keeps_the_index_s_text() {
+    let mut s = session(dag_cfg(false));
+    let (a, a_spans) = chat(100, &[7, 8]);
+    run_one(&mut s, req(1, a, 2), Some(a_spans));
+    let (b, b_spans) = chat(100, &[9, 9, 9]);
+    s.submit_typed(req(2, b, 2), b_spans).unwrap();
+    let path = s.core.typed.as_mut().unwrap().path_mut(2).unwrap();
+    assert_eq!(path[0].end, 4, "the system span ends at 4");
+    path[0].end = 5;
+    let r = s.next_step().unwrap_err();
+    assert_eq!(r.kind, RefusalKind::Invariant);
+    assert_eq!(r.detail, [InvariantSite::Dag.code(), 2, 2]);
+    assert_eq!(s.core().fault(), Some(r));
+    let cause = s
+        .core()
+        .fault_cause()
+        .expect("the index's text is kept")
+        .to_string();
+    assert!(
+        cause.contains("a path disagrees with a node it finds")
+            && cause.contains("held_end=4")
+            && cause.contains("path_end=5"),
+        "{cause}"
+    );
+    // A later input is refused as faulted; the first cause stays.
+    assert_eq!(s.next_step().unwrap_err().kind, RefusalKind::Faulted);
+    assert_eq!(s.core().fault_cause(), Some(cause.as_str()));
+}
+
 #[test]
 fn a_dag_budget_that_cannot_hold_a_chunk_beside_the_decodes_is_refused() {
     // Chunk 6 and 3 other decodes need a budget of 9 (review N1: a budget of

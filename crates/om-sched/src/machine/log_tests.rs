@@ -400,7 +400,7 @@ impl Fuzz {
             both, self.live,
             "the core's requests are not the accepted, unfinished ones"
         );
-        if let Some(f) = &s.core.in_flight {
+        for f in &s.core.in_flight {
             assert!(f.entries.iter().all(|e| r.contains(&e.seq_id)));
         }
         assert_eq!(s.stats().finished as usize, self.done.len());

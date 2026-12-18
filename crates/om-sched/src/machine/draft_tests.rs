@@ -314,6 +314,78 @@ fn a_result_whose_accepted_drafts_are_not_the_planned_ones_is_refused() {
     assert_eq!(next.tokens(), &[part[0].2[3]]);
 }
 
+/// Each time the draft rule was asked: the sequence and its stop tokens.
+type Seen = Rc<std::cell::RefCell<Vec<(u64, Vec<u32>)>>>;
+
+/// A drafting policy that leaves sequence 1 out of every decode step and
+/// keeps what the core showed it each time it was asked for drafts.
+struct SkipsTheFirst {
+    seen: Seen,
+}
+
+impl crate::policy::Policy for SkipsTheFirst {
+    fn id(&self) -> crate::policy::PolicyId {
+        crate::policy::FcfsLazyLru.id()
+    }
+    fn rules(&self) -> &'static str {
+        crate::policy::FcfsLazyLru.rules()
+    }
+    fn admission(&self, v: &AdmissionView) -> Admission {
+        crate::policy::FcfsLazyLru.admission(v)
+    }
+    fn evict(&self, v: &EvictionView<'_>) -> Vec<crate::policy::Victim> {
+        crate::policy::FcfsLazyLru.evict(v)
+    }
+    fn take(&self, v: &SeqView) -> Take {
+        if v.seq_id == 1 && v.phase == crate::policy::Phase::Decode {
+            return Take::Skip;
+        }
+        crate::policy::FcfsLazyLru.take(v)
+    }
+    fn preempt(&self, v: &PreemptView<'_>) -> Option<usize> {
+        crate::policy::FcfsLazyLru.preempt(v)
+    }
+    fn draft_rules(&self) -> Option<String> {
+        Some("test drafter: records the view, drafts nothing".to_string())
+    }
+    fn draft(&self, v: &DraftView<'_>) -> Vec<u32> {
+        self.seen
+            .borrow_mut()
+            .push((v.seq_id, v.stop_tokens.to_vec()));
+        Vec::new()
+    }
+}
+
+/// R15 of B1-LANE, N2: the draft rule is shown the stop tokens of the
+/// sequence it drafts for, which need not be the first running one. Here the
+/// policy declines sequence 1 (the first running) in decode, so the one
+/// sequence of the step is sequence 2, whose stop set is not sequence 1's.
+#[test]
+fn the_draft_view_carries_the_stop_tokens_of_the_drafted_sequence_not_the_first_running() {
+    let seen: Seen = Rc::default();
+    let mut s = session_with(
+        cfg(false, false),
+        Box::new(SkipsTheFirst { seen: seen.clone() }),
+    );
+    let mut a = req(1, vec![1, 2, 3], 10);
+    a.stop_tokens = vec![STOP];
+    s.submit(a).unwrap();
+    let mut b = req(2, vec![4, 5, 6], 10);
+    b.stop_tokens = vec![500, 501];
+    s.submit(b).unwrap();
+    // The prefill of both: two sequences, never drafted.
+    let p = s.next_step().unwrap().unwrap();
+    assert_eq!(p.seqs().len(), 2);
+    s.complete_step(result_of(&p, &verify_answers(&p))).unwrap();
+    assert!(seen.borrow().is_empty());
+    // A decode step of sequence 2 alone, sequence 1 still running first.
+    let p = s.next_step().unwrap().unwrap();
+    assert_eq!(p.seqs().len(), 1);
+    assert_eq!(p.seqs()[0].seq_id, 2);
+    assert_eq!(s.core().running_ids(), vec![1, 2]);
+    assert_eq!(*seen.borrow(), vec![(2, vec![500, 501])]);
+}
+
 #[test]
 fn a_drafting_policy_has_its_own_digest_and_the_default_keeps_its_own() {
     let drafting = DraftPolicy {

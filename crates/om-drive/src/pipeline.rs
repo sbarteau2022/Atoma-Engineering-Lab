@@ -20,13 +20,15 @@ use crate::policy::{
     prefill_choice, refuse, refused_enumeration, speculation_choice, Knowledge, RegSide,
     RegulatedPolicy, Shared,
 };
-use crate::record::{check_record, ForwardLog, ForwardRecord, PreRead, Recorder};
+use crate::record::{
+    alone_band, check_record, ForwardLog, ForwardRecord, PreRead, Recorder, StepKernels,
+};
 use om_core::{CoreLog, Identity};
-use om_engine_sys::engine::{Engine, PoolConfig, StepReport};
-use om_intel::kernels::{needs, Machine, Need, Registry};
+use om_engine_sys::engine::{Engine, Pending, PoolConfig, StepReport};
+use om_intel::kernels::{bind, needs, Machine, Need, Registry};
 use om_intel::resolve::Purpose;
 use om_intel::speculation::{speculation_options, Candidate, Pass};
-use om_ir::core::{Fact, LayerGeometry, PairLayout, PositionGeometry};
+use om_ir::core::{Fact, LayerGeometry, PairLayout, Phase, PositionGeometry};
 use om_ir::model::{
     F32Bits, LayerFacts, ModelFacts, ModelNumerics, PositionFacts, RopeFacts, RopeLayout,
     RotaryPairs,
@@ -43,7 +45,7 @@ use om_sched::record::InputEvent;
 use om_sched::types::Request;
 use om_sched::{Completion, Decision, DecisionLog, InputLog, Output, SchedulerCore};
 use std::cell::RefCell;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 /// How many whole-step failures the pipeline remembers the text of. More
@@ -71,6 +73,24 @@ pub(crate) enum Executed {
     },
     /// The engine (or the mapping) refused the whole plan.
     Failed { status: i32, text: String },
+}
+
+/// Packet ASYNC-1. A plan handed to the engine and not yet finished.
+struct Submitted {
+    plan: StepPlan,
+    state: SubState,
+}
+
+enum SubState {
+    /// Queued on the engine. `pre` is the live context read, at depth 1;
+    /// at depth 2 the context is read from the step captures when the step
+    /// is finished.
+    Engine {
+        pending: Pending,
+        pre: Option<Result<PreRead, OmError>>,
+    },
+    /// The mapping or the engine refused the plan whole at submit.
+    Refused { status: i32, text: String },
 }
 
 /// What a concluded plan means for the scheduler and the caller.
@@ -102,7 +122,16 @@ pub(crate) struct Pipeline {
     /// Built in [`Pipeline::execute`] and written in [`Pipeline::conclude`].
     /// A replay of a step the engine refused does not call `execute`, so
     /// `conclude` builds the records itself when this is empty.
-    pending_forward: Option<Vec<ForwardRecord>>,
+    /// Keyed by plan id, in plan order: at depth 2 the step ahead's
+    /// decision is made at its submit, before the step in flight concludes.
+    pending_forward: VecDeque<(u64, Vec<ForwardRecord>)>,
+    /// Packet ASYNC-1. Steps in flight at most (1 or 2).
+    depth: usize,
+    /// Plans submitted and not finished, in plan order.
+    submitted: VecDeque<Submitted>,
+    /// The tokens the step collected last gave each sequence it ran
+    /// without failing: what the engine relays into the next step.
+    relay_src: BTreeMap<u64, u32>,
     prep: ForwardPrep,
     page_tokens: u32,
     /// The most recent whole-step failures, oldest first, at most
@@ -121,11 +150,12 @@ pub(crate) fn build_engine(
     identity: &Identity,
 ) -> Result<Engine, OmError> {
     let s = &cfg.sched;
+    check_depth(cfg)?;
     let pool = PoolConfig {
         page_tokens: s.page_tokens,
         page_count: s.page_count,
         snapshot_count: s.snapshot_count,
-        max_in_flight: 1,
+        max_in_flight: cfg.pipeline_depth,
     };
     let engine = match &spec.executor {
         Executor::Reference => Engine::reference(
@@ -233,6 +263,18 @@ fn mlx_engine(
     ))
 }
 
+/// Packet ASYNC-1. The steps in flight the scheduler can hold.
+fn check_depth(cfg: &DriveConfig) -> Result<(), OmError> {
+    if !(1..=om_sched::machine::MAX_IN_FLIGHT as u32).contains(&cfg.pipeline_depth) {
+        return Err(refuse(
+            "drive.open",
+            "pipeline_depth must be 1 or 2",
+            format!("pipeline_depth={}", cfg.pipeline_depth),
+        ));
+    }
+    Ok(())
+}
+
 fn check_config(cfg: &DriveConfig) -> Result<(), OmError> {
     if cfg.sched.mode != DetMode::Deterministic {
         return Err(refuse(
@@ -255,6 +297,7 @@ fn check_config(cfg: &DriveConfig) -> Result<(), OmError> {
             "persist=true",
         ));
     }
+    check_depth(cfg)?;
     if cfg.regulator.max_entries() < cfg.sched.max_running {
         return Err(refuse(
             "drive.open",
@@ -276,16 +319,22 @@ impl Pipeline {
         identity: Identity,
         reg: RegSide,
         backend: Backend,
+        kernels: Option<StepKernels>,
         lane: Option<DraftLane>,
     ) -> Result<Pipeline, OmError> {
         let env = ForwardEnv::shipped()?;
-        Pipeline::open_with(cfg, engine, identity, reg, backend, &env, lane)
+        Pipeline::open_with(cfg, engine, identity, reg, backend, &env, kernels, lane)
     }
 
     /// `backend` is the executor `engine` was built with; an acting
-    /// regulator is held to its lossless sets. `lane` turns the draft lane
-    /// on (packet B1-LANE); it is refused on any executor but the reference
-    /// one, and with a regulator too small for two keys per sequence.
+    /// regulator is held to its lossless sets. `kernels` are the kernels the
+    /// run binds, written into every step receipt (K-R3). `lane` turns the
+    /// draft lane on (packet B1-LANE); it is refused on any executor but the
+    /// reference one, and with a regulator too small for two keys per
+    /// sequence.
+    // Each argument is one independent input of the run (the merge of K-R3's
+    // kernels and B1-LANE's lane made it eight).
+    #[allow(clippy::too_many_arguments)]
     pub fn open_with(
         cfg: &DriveConfig,
         engine: Engine,
@@ -293,6 +342,7 @@ impl Pipeline {
         reg: RegSide,
         backend: Backend,
         env: &ForwardEnv,
+        kernels: Option<StepKernels>,
         lane: Option<DraftLane>,
     ) -> Result<Pipeline, OmError> {
         check_config(cfg)?;
@@ -319,6 +369,12 @@ impl Pipeline {
             }
         }
         let mut engine = engine;
+        if cfg.pipeline_depth > 1 {
+            // Two steps in flight: the recorder cannot read a step's pages
+            // live (the next step may already be writing them), so the engine
+            // copies what each step wrote as it finishes (packet ASYNC-1).
+            engine.set_capture(true)?;
+        }
         let pages: Vec<PageRef> = engine
             .alloc_pages(cfg.sched.page_count)?
             .into_iter()
@@ -356,7 +412,7 @@ impl Pipeline {
             core,
             shared,
             engine,
-            rec: Recorder::new(identity, cfg.sched.page_tokens, cfg.ms_per_tick)?,
+            rec: Recorder::new(identity, cfg.sched.page_tokens, cfg.ms_per_tick, kernels)?,
             inputs: InputLog::new(),
             decisions: DecisionLog::new(),
             completions: Vec::new(),
@@ -364,7 +420,10 @@ impl Pipeline {
             lane_key,
             regulated: BTreeSet::new(),
             forward: ForwardLog::new(mode),
-            pending_forward: None,
+            pending_forward: VecDeque::new(),
+            depth: cfg.pipeline_depth as usize,
+            submitted: VecDeque::new(),
+            relay_src: BTreeMap::new(),
             prep,
             page_tokens: cfg.sched.page_tokens,
             failures: VecDeque::new(),
@@ -442,10 +501,16 @@ impl Pipeline {
             ));
         }
         if let Some(f) = self.core.fault() {
+            // The index's own text, when it gave one (review B1-DAG F4).
+            let cause = self
+                .core
+                .fault_cause()
+                .map(|c| format!(", cause=\"{c}\""))
+                .unwrap_or_default();
             return Err(refuse(
                 "drive.apply",
                 "the scheduler latched a fault",
-                format!("fault=\"{f}\""),
+                format!("fault=\"{f}\"{cause}"),
             ));
         }
         let now = self.core.now();
@@ -512,28 +577,47 @@ impl Pipeline {
     }
 
     fn prepare_forward(&mut self, plan: &StepPlan) -> Result<(), OmError> {
-        if self.pending_forward.is_some() {
+        if self.pending_forward.len() >= self.depth
+            || self
+                .pending_forward
+                .iter()
+                .any(|(id, _)| *id == plan.plan_id())
+        {
             return Err(refuse(
                 "drive.forward",
                 "a step's forward decision was not recorded",
-                format!("plan_id={}", plan.plan_id()),
+                format!(
+                    "plan_id={}, pending={:?}",
+                    plan.plan_id(),
+                    self.pending_forward
+                        .iter()
+                        .map(|(id, _)| *id)
+                        .collect::<Vec<_>>()
+                ),
             ));
         }
         let records = self.build_forward(plan)?;
-        self.pending_forward = Some(records);
+        self.pending_forward.push_back((plan.plan_id(), records));
         Ok(())
     }
 
     fn commit_forward(&mut self, plan: &StepPlan) -> Result<(), OmError> {
-        if self.pending_forward.is_none() {
+        if self.pending_forward.is_empty() {
             self.prepare_forward(plan)?;
         }
-        let Some(records) = self.pending_forward.take() else {
-            return Err(refuse(
-                "drive.forward",
-                "a step's forward decision is missing",
-                format!("plan_id={}", plan.plan_id()),
-            ));
+        let records = match self.pending_forward.pop_front() {
+            Some((id, records)) if id == plan.plan_id() => records,
+            other => {
+                return Err(refuse(
+                    "drive.forward",
+                    "a step's forward decision is missing",
+                    format!(
+                        "plan_id={}, next_pending={:?}",
+                        plan.plan_id(),
+                        other.map(|(id, _)| id)
+                    ),
+                ))
+            }
         };
         for record in records {
             self.forward.push(record)?;
@@ -598,6 +682,15 @@ impl Pipeline {
 
     /// Asks [`speculation_options`]. Purpose is verify: this driver runs the
     /// reference oracle, and serving has no throughput kernel.
+    ///
+    /// A verify step (drafts, packet B1-LANE) is not enumerated: the draft
+    /// lane chose its drafts on its own regulator key before the step was
+    /// planned, so the step is the one action `Speculate { draft_len: D }`
+    /// and there is nothing left to offer. Its pass is the verify pass of
+    /// `query_len + D` rows, and the band asked is that pass's, the band the
+    /// recorder names for the step ([`alone_band`]; review B1-LANE F5), not
+    /// the band of a one-row decode. An operation with no variant in it is
+    /// refused naming that band, as a decode step's is.
     fn enumerate(&self, plan: &StepPlan, index: usize) -> Result<EnumOutcome, OmError> {
         let substrate = match &self.prep.substrate {
             Ok(s) => s,
@@ -626,11 +719,50 @@ impl Pipeline {
                 })
             }
         };
-        let pass = pass_of(plan, index)?;
         let machine = Machine {
             substrate,
             accelerator,
         };
+        let seq = &plan.seqs()[index];
+        if seq.draft_count > 0 {
+            let draft_len = u8::try_from(seq.draft_count)
+                .ok()
+                .filter(|d| *d <= MAX_DRAFTS)
+                .ok_or_else(|| {
+                    refuse(
+                        "drive.forward",
+                        "a verify step carries more drafts than a plan action holds",
+                        format!(
+                            "plan_id={}, seq={}, drafts={}, max={MAX_DRAFTS}",
+                            plan.plan_id(),
+                            seq.seq_id,
+                            seq.draft_count
+                        ),
+                    )
+                })?;
+            let band = alone_band(
+                plan.plan_id(),
+                seq.seq_id,
+                Phase::Decode,
+                seq.query_len,
+                seq,
+            )?;
+            return Ok(
+                match bind(&self.prep.registry, &machine, needs, Purpose::Verify, band) {
+                    Ok(_) => EnumOutcome::Offered {
+                        actions: vec![PlanAction::Speculate {
+                            draft_len,
+                            lanes: 0,
+                        }],
+                    },
+                    Err(missing) => EnumOutcome::Refused {
+                        hole: Some(missing.hole()),
+                        cause: missing.to_string(),
+                    },
+                },
+            );
+        }
+        let pass = pass_of(plan, index)?;
         match speculation_options(
             &self.prep.registry,
             &machine,
@@ -649,9 +781,46 @@ impl Pipeline {
     }
 
     /// Runs `plan` on the engine and derives the scheduler's result. Nothing
-    /// is recorded yet. An `Err` is a broken engine contract.
+    /// is recorded yet. An `Err` is a broken engine contract. Depth 1 only:
+    /// [`Pipeline::submit`] then [`Pipeline::finish`]. The test seam's
+    /// fault-injected runs use it.
+    #[cfg(feature = "test-seam")]
     pub fn execute(&mut self, plan: &StepPlan) -> Result<Executed, OmError> {
+        self.submit(plan)?;
+        let (_, executed) = self.finish(plan.plan_id())?;
+        Ok(executed)
+    }
+
+    /// Steps submitted and not finished.
+    pub fn in_flight(&self) -> usize {
+        self.submitted.len()
+    }
+
+    /// Packet ASYNC-1. Hands `plan` to the engine and returns at once. The
+    /// forward decision is made here, before the engine runs; at depth 1 the
+    /// context pages are read here too. A plan the mapping or the engine
+    /// refuses whole is kept as refused and answered by `finish`.
+    pub fn submit(&mut self, plan: &StepPlan) -> Result<(), OmError> {
         self.alive()?;
+        if self.submitted.len() >= self.depth {
+            return Err(refuse(
+                "drive.submit",
+                "a plan was submitted with the pipeline full",
+                format!(
+                    "plan_id={}, depth={}, in_flight={}",
+                    plan.plan_id(),
+                    self.depth,
+                    self.submitted.len()
+                ),
+            ));
+        }
+        if plan.has_relay() && self.depth < 2 {
+            return Err(refuse(
+                "drive.submit",
+                "a plan with relays at pipeline depth 1",
+                format!("plan_id={}", plan.plan_id()),
+            ));
+        }
         // Acting on a set with an option outside the lossless sets refuses
         // here, before the engine runs. The records themselves are written
         // in `conclude`.
@@ -669,49 +838,157 @@ impl Pipeline {
         let (eplan, drafts) = match map::engine_plan_with_drafts(plan, admitted) {
             Ok(p) => p,
             Err(e) => {
-                return Ok(Executed::Failed {
-                    status: RT_UNSUPPORTED,
-                    text: e.to_string(),
-                })
+                self.submitted.push_back(Submitted {
+                    plan: plan.clone(),
+                    state: SubState::Refused {
+                        status: RT_UNSUPPORTED,
+                        text: e.to_string(),
+                    },
+                });
+                return Ok(());
             }
         };
-        // The context pages are read before the step. A page the engine no
-        // longer knows cannot be read; the engine is still asked, so that the
-        // refusal that ends the plan's sequences is its own typed status and
-        // not a guess. If it accepts a plan whose pages could not be read,
-        // the recorder cannot write the step and the contract is broken.
-        let pre = self.rec.before(&mut self.engine, plan);
-        match self.engine.run_drafted(&eplan, &drafts) {
-            Ok(report) => {
-                let pre = pre.map_err(|e| {
-                    refuse(
-                        "drive.engine",
-                        "the engine ran a plan whose context pages could not be read",
-                        format!("plan_id={}, cause=\"{e}\"", plan.plan_id()),
-                    )
-                })?;
-                let result = map::step_result(plan, &report)?;
-                Ok(Executed::Report {
-                    report: Box::new(report),
-                    result,
-                    pre,
-                })
-            }
+        let relay = map::relay_ids(plan);
+        // At depth 1 the context pages are read before the step. A page the
+        // engine no longer knows cannot be read; the engine is still asked,
+        // so that the refusal that ends the plan's sequences is its own
+        // typed status and not a guess. If it accepts a plan whose pages
+        // could not be read, the recorder cannot write the step and the
+        // contract is broken.
+        let pre = (self.depth == 1).then(|| self.rec.before(&mut self.engine, plan));
+        let state = match self.engine.submit(&eplan, &drafts, &relay) {
+            Ok(pending) => SubState::Engine { pending, pre },
             Err(f) => match map::classify(&f) {
-                map::Failed::Step { status, text } => Ok(Executed::Failed {
+                map::Failed::Step { status, text } => SubState::Refused {
                     status,
                     text: match pre {
-                        Ok(_) => text,
-                        Err(e) => format!("{text}; context pages unreadable: {e}"),
+                        Some(Err(e)) => format!("{text}; context pages unreadable: {e}"),
+                        _ => text,
                     },
-                }),
-                map::Failed::Contract { text } => Err(refuse(
-                    "drive.engine",
-                    "the engine's contract broke",
-                    format!("plan_id={}, cause=\"{text}\"", plan.plan_id()),
-                )),
+                },
+                map::Failed::Contract { text } => {
+                    return Err(refuse(
+                        "drive.engine",
+                        "the engine's contract broke",
+                        format!("plan_id={}, cause=\"{text}\"", plan.plan_id()),
+                    ))
+                }
             },
+        };
+        self.submitted.push_back(Submitted {
+            plan: plan.clone(),
+            state,
+        });
+        Ok(())
+    }
+
+    /// Packet ASYNC-1. Replay only: keeps `plan` as refused with the logged
+    /// status, without the engine, after making its forward decision where
+    /// the live run made it (at submit).
+    pub fn submit_as_failed(&mut self, plan: &StepPlan, status: i32) -> Result<(), OmError> {
+        self.alive()?;
+        self.prepare_forward(plan)?;
+        self.submitted.push_back(Submitted {
+            plan: plan.clone(),
+            state: SubState::Refused {
+                status,
+                text: "as logged".to_string(),
+            },
+        });
+        Ok(())
+    }
+
+    /// Packet ASYNC-1. Waits for the oldest step, which must be `plan_id`.
+    /// Returns the plan as the engine ran it (relays resolved) and what it
+    /// produced; nothing is recorded yet.
+    pub fn finish(&mut self, plan_id: u64) -> Result<(StepPlan, Executed), OmError> {
+        self.alive()?;
+        let front = self.submitted.front().map(|s| s.plan.plan_id());
+        if front != Some(plan_id) {
+            return Err(refuse(
+                "drive.finish_step",
+                "the step finished is not the oldest in flight",
+                format!("plan_id={plan_id}, oldest={front:?}"),
+            ));
         }
+        let Some(sub) = self.submitted.pop_front() else {
+            return Err(refuse("drive.finish_step", "no step in flight", ""));
+        };
+        let (pending, pre) = match sub.state {
+            SubState::Refused { status, text } => {
+                // The step did not run, so its rows are no relay's source:
+                // the engine fails a relay whose source position does not
+                // match, and the plan recorded keeps its placeholder.
+                self.relay_src.clear();
+                return Ok((sub.plan, Executed::Failed { status, text }));
+            }
+            SubState::Engine { pending, pre } => (pending, pre),
+        };
+        let report = match self.engine.collect(pending) {
+            Ok(r) => r,
+            Err(f) => {
+                // The engine's relay source after a collection it refused is
+                // not known here: no later relay is trusted.
+                self.relay_src.clear();
+                return match map::classify(&f) {
+                    map::Failed::Step { status, text } => {
+                        Ok((sub.plan, Executed::Failed { status, text }))
+                    }
+                    map::Failed::Contract { text } => Err(refuse(
+                        "drive.engine",
+                        "the engine's contract broke",
+                        format!("plan_id={plan_id}, cause=\"{text}\""),
+                    )),
+                };
+            }
+        };
+        // A relay the host could not resolve has no source the engine could
+        // have used either; an answer OK for it is a broken contract (review
+        // finding 4, `evidence/review/async-depth2-R15.txt`).
+        for (i, (s, got)) in sub.plan.seqs().iter().zip(&report.seqs).enumerate() {
+            if sub.plan.is_relay(i)
+                && got.status == RT_OK
+                && !self.relay_src.contains_key(&s.seq_id)
+            {
+                return Err(refuse(
+                    "drive.engine",
+                    "the engine ran a relay that had no source step",
+                    format!("plan_id={plan_id}, seq_id={}", s.seq_id),
+                ));
+            }
+        }
+        let plan = if sub.plan.has_relay() {
+            sub.plan.resolve_relays(&self.relay_src)
+        } else {
+            sub.plan
+        };
+        self.relay_src = plan
+            .seqs()
+            .iter()
+            .zip(&report.seqs)
+            .filter(|(_, got)| got.status == RT_OK)
+            .filter_map(|(s, got)| got.tokens.last().map(|&t| (s.seq_id, t)))
+            .collect();
+        let pre = match pre {
+            Some(p) => p,
+            None => self.rec.before_captured(&plan),
+        }
+        .map_err(|e| {
+            refuse(
+                "drive.engine",
+                "the engine ran a plan whose context pages could not be read",
+                format!("plan_id={plan_id}, cause=\"{e}\""),
+            )
+        })?;
+        let result = map::step_result(&plan, &report)?;
+        Ok((
+            plan,
+            Executed::Report {
+                report: Box::new(report),
+                result,
+                pre,
+            },
+        ))
     }
 
     /// Records what an executed plan did: the core log's step receipts, the
@@ -757,7 +1034,18 @@ impl Pipeline {
                 result,
                 pre,
             } => {
-                let produced = self.rec.record(&mut self.engine, plan, &report, pre)?;
+                // Packet ASYNC-1: a sequence the scheduler marked to finish
+                // ran in this step only because it was planned ahead; the
+                // scheduler drops its token, so the record does too.
+                let dropped: BTreeSet<u64> = plan
+                    .seqs()
+                    .iter()
+                    .map(|s| s.seq_id)
+                    .filter(|id| self.core.is_doomed(*id))
+                    .collect();
+                let produced = self
+                    .rec
+                    .record(&mut self.engine, plan, &report, pre, &dropped)?;
                 if report.status != RT_OK {
                     // A sequence failed inside a step the engine ran: its own
                     // text is kept beside whole-step failures, so a reply that
@@ -953,7 +1241,7 @@ impl Pipeline {
             dead,
             ..
         } = self;
-        if pending_forward.is_some() {
+        if !pending_forward.is_empty() {
             return Err(refuse(
                 "drive.finish",
                 "a step's forward decision was not recorded",

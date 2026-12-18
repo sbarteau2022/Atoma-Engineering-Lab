@@ -11,7 +11,11 @@ workspace = true
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+# The in-motion controller's types: `calibration::in_motion` builds a
+# controller's candidates from the registry's alternatives and the store.
+om-regulator = { path = "../om-regulator" }
 om-transduce = { path = "../om-transduce" }
+sha2 = "0.10.9"
 
 [dev-dependencies]
 # The real checkpoint configuration extracts, read the way a deployment reads

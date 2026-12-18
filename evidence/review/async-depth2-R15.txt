@@ -1,0 +1,194 @@
+R15 review: ASYNC-1 depth-2 step loop
+Change: branch claude/project-thread-vfgsek, commit 0afcd1c, base main 9639cb3 (git diff 9639cb3..0afcd1c)
+Reviewer: R15 (independent, adversarial). Date: 2026-12-18.
+Method: read the scheduler, engine shell, validator, engine-sys, driver, pipeline, recorder, verify_run and the ONE_MIND rows.
+Planted 26 mutants in a separate worktree (0afcd1c, CARGO_TARGET_DIR=/home/claude/target-r15).
+Wrote and ran two probe tests outside the tracked tree.
+The worktree has been removed; nothing in the checkout was modified.
+
+VERDICT: REJECT. Cause: finding 1 (S1). At pipeline depth 2, the reference server's default,
+Driver::shutdown(ShutdownMode::Cancel) fails with AlreadyCancelling whenever a request is doomed
+between steps. A request is doomed between steps after a cancel or a late stop. The service then
+does not settle and does not write the run record. This was reproduced. Depth 1 is not affected.
+The fix is small. The rest of the design holds up well:
+- 21 of 26 mutants were killed.
+- 1 survivor is equivalent and 3 are near-equivalent.
+- 2 survivors are real test gaps, findings 2 and 3.
+
+CLAIMS CHECKED
+- Ahead plan equals the depth-1 plan where N's result cannot change it: CONFIRMED.
+  build_ahead (crates/om-sched/src/machine.rs:1996) mirrors build_step's decode phase: same SeqView,
+  same order and `first`, need=(ctx+1)/pt, sampling at generated+1.
+  The eligibility conditions are all needed: no waiting; every running seq in N, sampling there, not
+  doomed, >=2 tokens of budget left; free pages >= total shortfall, so no eviction or preemption;
+  no recurrent, typed index or drafts. Mutants M1-M5, M11 and M12 were killed.
+  The entries.len()==running.len() test is redundant with the per-seq lookup (M10 is equivalent).
+- RT_SEQ_RELAY and receipts over the resolved plan: CONFIRMED.
+  The engine resolves from the outputs of the last step it ran, checks status and next_pos==context_len,
+  and clears the flag. The receipt hashes the resolved plan, and the validator enforces the shape.
+  C1, C4, C6 and C7 were killed. The status check (C2) and the per-step clear of relay_src (C3) are
+  defence in depth: the next_pos check and cleared tokens on failed rows already cover them, so those
+  mutants survive as near-equivalent.
+- Step capture: CONFIRMED on the success path. The worker copies the pages before the next step runs.
+  Rust take_capture releases on every successful collect, and RT_CAPTURE_MAX_HELD cannot fill in
+  normal operation. The recorder digests from captures and `before_captured` refuses an unknown page
+  by name (D5 and D6 were killed). The failure path is untested (finding 3).
+- Late finish (stop, engine row failure, cancel, whole-step failure) with the depth-1 completion: CONFIRMED.
+  Probe P2 (whole-step failure of N with N+1 in flight) passes on the real code: all four doomed,
+  finished after N+1 with StepFailed, conservation holds, idle. The token is dropped from the record
+  (D1 killed), and Recorder::finished cross-checks the recorded tokens against the completion.
+- Depth-1 behaviour unchanged: CONFIRMED. At depth 1 nothing is in flight between Driver calls, so the
+  new `dropped` set is always empty there. resolve.rs still reports max_in_flight=1 (see finding 5).
+- verify_run at depth 2: CONFIRMED for normal runs. The depth is inferred from RequestStepAhead,
+  results are taken in plan order, a result out of order is refused, and a plan left in flight at the
+  end of the log is refused (D4 and D7 killed). See finding 4 for a false-reject corner.
+- om-server --pipeline-depth: reference engine defaults to 2; MLX defaults to 1 and takes 2 only with
+  --overlap off. MATCHES the docs.
+- ONE_MIND §3.4.1.1 and §8.4.17: test counts match (8 scheduler, 6 driver, 6 C++ tests).
+  The doc text matches the code, except findings 3 and 5.
+
+FINDINGS
+
+1. [S1] crates/om-drive/src/driver.rs:651-658 (shutdown), with crates/om-sched/src/machine.rs:1009-1010
+   (handle_cancel -> AlreadyCancelling) and crates/om-drive/src/front.rs:527-539.
+   - Defect: Driver::shutdown(Cancel) cancels every id in `self.live` with `?`. At depth 2 a step is
+     still in flight between Driver::step calls, so a live request can already be doomed: cancelled or
+     deadlined while in N+1, or a stop, engine-row or step failure learnt at N while it is in N+1.
+     Cancelling it again returns Refused(AlreadyCancelling) and aborts the shutdown.
+   - Effect in the service: run_service maps this to "the driver could not settle at shutdown". The run
+     record is not written and the replay evidence is lost. The live sinks end with DriverStopped
+     instead of their completions.
+   - Reproduced (probe P1, run on 0afcd1c): 4 requests, 6 steps, cancel(3), shutdown(Cancel).
+     Depth 1 gives Ok(()). Depth 2 gives
+     Err(Refused(Refusal { kind: AlreadyCancelling, request: 3 })).
+     A second probe used a stop token at request 1's 5th token, stepping until core.is_doomed(1), then
+     shutdown(Cancel). It gives Err(Refused(AlreadyCancelling, request 1)).
+   - Related: a client cancel of a late-stopped request gets AlreadyCancelling. The request is not
+     being cancelled; it is completing with Stop.
+   - Fix: skip ids where core.is_doomed(id) in shutdown, or let the scheduler accept a cancel of a doomed
+     request as a no-op. Add both probes as tests.
+
+2. [S2] crates/om-sched/src/machine.rs:2794 (handle_step_failed) has no test with a step ahead in flight.
+   - Mutant M7 makes handle_step_failed finish every sequence at once, even those in the later step.
+     It survives om-sched, async_depth2 and the full om-drive suite.
+   - With that mutation, a whole-step failure of N frees pages and removes sequences that N+1 is still
+     writing. N+1's result then hits RunningLookup and the driver dies.
+   - The real code is correct (probe P2 passes) but nothing guards it. Add P2, quoted below, to
+     ahead_tests.rs.
+
+3. [S2] native/rt/rt_engine.cpp:839 (capture "whatever the step's status") and the om-drive depth-2
+   failure path are untested.
+   - Mutant C5 captures only when t.status==RT_OK. It survives test_engine, async_depth2 and full om-drive.
+   - With C5, any failed row or failed step at depth 2 has no capture. take_capture then fails with
+     INVALID_ARGUMENT, classify treats it as a Contract break, and the driver dies. So any engine row
+     failure on the served default would kill the server.
+   - Cause: reasons.rs, which holds the engine-refusal tests, was pinned to depth 1 (open_serial), and no
+     depth-2 driver test makes a step fail.
+   - The ONE_MIND text says "capture contents, failed rows" are held. The capture of a failed step is not.
+   - Add a C++ check that a failed step's capture is readable, and a depth-2 driver test with a failed row.
+
+4. [S3] crates/om-drive/src/pipeline.rs:918-946, crates/om-sched/src/abi.rs:943-958 (resolve_relays),
+   crates/om-drive/src/run.rs (StepFailed -> submit_as_failed).
+   - The pipeline's relay_src imitates the engine's, but they diverge in two cases.
+   - (a) Step N refused at submit (map or engine refusal): the engine never ran N, so its source is still
+     N-1 and the N+1 relays fail on next_pos with placeholder 0. The pipeline keeps N-1's tokens, so the
+     plan it records as "ran" has stale tokens, not the 0 the engine hashed.
+     The rows fail and are dropped, so this is only cosmetic. But "keeps the placeholder 0" is not true
+     there, and the plan the pipeline records is not the plan the receipt covers.
+   - (b) Collect returns Err after the engine ran N: the pipeline clears its source but the engine kept it.
+     Live, N+1 resolves; in replay N is not given to the engine, so N+1's rows fail and verify_run
+     rejects an honest log. This is practically unreachable today, since collect errors after a run are
+     buffer and binding faults.
+   - Fail loud instead: in finish, refuse when a relay the host could not resolve (or resolved
+     differently) comes back RT_OK from the engine.
+   - Mutant D3 (no clear) survives, so the path is untested.
+
+5. [S3] crates/om-intel/src/resolve.rs:440 vs crates/om-server/src/mlx.rs.
+   - The MLX MemoryPlan still reports max_in_flight=1 under rule AI-P4. The server accepts
+     `--engine mlx --pipeline-depth 2 --overlap off` and then runs 2.
+   - The reported derivation therefore states a value that is not the one served, and depth 2's host
+     memory (two tickets, up to 8 held captures of whole pages) is not in the plan.
+   - Either refuse depth 2 on MLX until ASYNC-M1, or report the depth actually used.
+
+6. [S3] crates/om-sched/src/machine/ahead_tests.rs:273-312 (ahead_is_planned_only_where_the_result_cannot_change_it).
+   - Each AheadUnsafe case is also declined by another rule, so the test does not isolate its condition.
+     For example, the "waiting" case's first step is a prefill chunk.
+   - Mutants M1 (no waiting check), M4 (no page check) and M11 (no doomed check) pass om-sched and
+     async_depth2. Only incidental full-suite tests kill them (om-drive tests/cancel.rs, tests/acting.rs).
+   - Make each case differ from an accepted case in exactly one condition, and add a page-pressure case.
+
+Not findings (checked):
+- end_sequence now runs concurrently with a step that does not name the sequence. It is safe for the
+  reference executor (no-op) and for MLX (returns early with overlap off; overlap on with depth 2 is
+  refused).
+- Recorder.captured is bounded by page_count, because the scheduler never bumps page generations.
+- A late finish makes later page choices, decision logs, regulator events and page digests differ from
+  depth 1. This is acknowledged in the doc, and only tokens and reasons are claimed equal there.
+
+MUTANT TABLE
+(Tests: om-sched = cargo test -p om-sched; d2 = om-drive --test async_depth2; full = cargo test -p om-drive;
+native = run_tests.sh test_engine test_plan_validator. Escalated to the next set when a mutant survived.)
+ M1  build_ahead: drop `!waiting.is_empty()`                        KILLED (full: cancel.rs)
+ M2  drop `generated+1 >= max_new`                                  KILLED (om-sched)
+ M3  drop `pending() != query_len`                                  KILLED (om-sched)
+ M4  drop free-page shortfall check                                 KILLED (full: acting.rs)
+ M5  sample at `generated` (not +1)                                 KILLED (om-sched)
+ M6  stop at N finishes at once though in N+1                       KILLED (om-sched)
+ M7  StepFailed finishes at once though in N+1                      SURVIVED (finding 2)
+ M8  row failure at N finishes at once though in N+1                KILLED (om-sched)
+ M9  doomed seq finished at N though in N+1                         KILLED (om-sched)
+ M10 drop entries.len()==running.len()                              SURVIVED (equivalent: per-seq lookup)
+ M11 drop doomed check in build_ahead                               KILLED (full: cancel.rs)
+ M12 need = ctx/pt (missing +1)                                     KILLED (om-sched)
+ D1  record drops nothing for doomed seqs                           KILLED (d2)
+ D2  pipeline relay_src keeps non-OK rows                           SURVIVED (near-equivalent: failed rows carry no tokens)
+ D3  pipeline relay_src not cleared on collect Err                  SURVIVED (finding 4: path untested)
+ D4  verify_run always depth 1                                      KILLED (d2)
+ D5  recorder never stores captured digests                         KILLED (d2)
+ D6  depth 2 reads context pages live                               KILLED (d2)
+ D7  pipeline does not resolve relays                               KILLED (d2)
+ C1  engine skips next_pos check                                    KILLED (native)
+ C2  engine ignores source status                                   SURVIVED (near-equivalent: failed rows have no token)
+ C3  engine relay_src not cleared per step                          SURVIVED (near-equivalent: next_pos check covers)
+ C4  unresolved relay reported RT_OK                                KILLED (native)
+ C5  capture only when step status OK                               SURVIVED (finding 3)
+ C6  end_sequence refuses for other sequences' steps                KILLED (native)
+ C7  validator drops the placeholder-0 check                        KILLED (native)
+
+Baseline before mutation: om-sched 148 passed; om-drive full suite passed; native test_engine and
+test_plan_validator passed (53 checks in the last suite).
+
+PROBES (kept at /home/claude/r15-work/, outside the repository)
+ P1 /home/claude/r15-work/r15_probe.rs: shutdown(Cancel) after an in-flight cancel, and after a late stop.
+    Fails at depth 2 (finding 1).
+ P2 (appended to ahead_tests.rs temporarily, then reverted): whole-step failure of N with N+1 in flight.
+    Passes on the real code and fails under M7.
+    Text:
+      while s.core().running_ids().len()<4 || any pending()!=1 { step(&mut s) }
+      n=next_step; a=next_step_ahead; fail_step(n, RT_INTERNAL) -> [] and all doomed;
+      complete a with every row RT_INTERNAL -> 4 completions StepFailed(RT_INTERNAL);
+      check_conservation; is_idle.
+
+----------------------------------------------------------------------
+Addendum by the author, 2026-12-18 (fixes on PR 112, after 0afcd1c)
+----------------------------------------------------------------------
+1 (S1) FIXED. Driver::shutdown(Cancel) skips a request already finishing
+  (core.is_doomed); its end is already decided. Test
+  om-drive/tests/async_depth2.rs a_cancel_shutdown_leaves_a_finishing_request_to_its_end
+  (in-flight cancel and late stop; both write a run that verifies). Shown
+  failing with the fix removed (AlreadyCancelling, request 3). A client
+  cancel of a finishing request still answers AlreadyCancelling: the
+  refusal is true (it is finishing) and changes nothing.
+2 (S2) FIXED. ahead_tests.rs a_whole_step_failure_with_a_step_ahead_finishes_after_it (probe P2).
+3 (S2) FIXED in the C++ suite: test_engine.cpp a_failed_step_is_captured_too
+  (kills C5). No Rust test fails a single row at depth 2: recorded in
+  ONE_MIND 3.4.1.1 "Not done".
+4 (S3) FIXED. A step refused at submit clears the pipeline's relay
+  source (the plan recorded keeps the placeholder, as the engine does);
+  an OK answer for a relay the host could not resolve is refused as a
+  broken contract. The guard has no test that reaches it (recorded).
+5 (S3) FIXED in text: AI-P4 row and rule say --pipeline-depth 2
+  overrides the value and that depth 2's host copies are not in the plan.
+6 (S3) FIXED. ahead_tests.rs each_unsafe_condition_alone_declines_the_step_ahead:
+  control plans ahead; waiting, doomed, short pool, budget each decline alone.
+  Mutants M1, M4 (pages) and M11 (doomed) re-planted: each fails it.

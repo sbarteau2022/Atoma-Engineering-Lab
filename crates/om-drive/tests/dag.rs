@@ -297,3 +297,89 @@ fn typed_submits_are_refused_by_name_where_they_mean_nothing() {
     dag.submit_typed(request(1, ids, 2), spans).unwrap();
     finish(&mut dag, 1);
 }
+
+/// A prompt's ids and the typed spans that tile them.
+type Typed = (Vec<u32>, Vec<Span>);
+
+/// Review B1-DAG F5: several live sequences under the DAG index, on the
+/// reference engine. Three requests that share a system and a document run
+/// together from the start, so all three prefill the shared ids at once and
+/// none can reuse (one page per hash is kept and listed, the others' are
+/// not). Then three more that share them run together, each reusing the
+/// kept pages while the other two read them in the same steps. Every reply
+/// equals the reply alone, and every page each fresh run fills is
+/// byte-equal to the page the served cache holds under the same hash.
+#[test]
+fn several_live_sequences_reuse_pages_byte_equal_to_a_fresh_prefill() {
+    for recurrent in [false, true] {
+        let f = Fixture::new(recurrent);
+        let shared = vec![
+            (SpanKind::System, prompt(3, 8)),
+            (SpanKind::Document, prompt(7, 16)),
+        ];
+        let with_user = |user: Vec<u32>| {
+            let mut parts = shared.clone();
+            parts.push((SpanKind::UserTurn, user));
+            typed(&parts)
+        };
+        let shape = Shape {
+            pages: 64,
+            ..Shape::small()
+        };
+        let open = || {
+            let mut cfg = drive_config(&f, shape, Mode::Shadow);
+            cfg.sched.prefix_index = PrefixIndex::Dag;
+            Driver::open(cfg, &f.spec, f.identity.clone()).unwrap()
+        };
+        let mut served = open();
+        let mut replies = BTreeMap::new();
+        // (first id, the hit each of the three must have): together from an
+        // empty cache, none; then, system and document reused, 24 ids, a
+        // page edge and a cut of both chunk plans (8 ids dense, one page of
+        // 4 recurrent).
+        for (first, want_hit) in [(1u64, 0u32), (4, 24)] {
+            let wave: Vec<(u64, Typed)> = (0..3u32)
+                .map(|k| {
+                    let id = first + u64::from(k);
+                    (id, with_user(prompt(17 + id as u32, 4 + k)))
+                })
+                .collect();
+            for (id, p) in &wave {
+                submit(&mut served, *id, p.clone(), 6);
+            }
+            // Step by hand: the three must be live in one step at least.
+            let mut widest = 0;
+            while !served.core().is_idle() {
+                let r = served.step().unwrap();
+                served.check_conservation().unwrap();
+                widest = widest.max(r.sequences);
+                if let om_drive::StepKind::NoPlan(_) = r.kind {
+                    break;
+                }
+            }
+            assert_eq!(
+                widest, 3,
+                "recurrent={recurrent}: requests {first}.. ran together"
+            );
+            let ended = served.take_ended();
+            for (id, p) in wave {
+                let label = format!("request {id}, recurrent={recurrent}");
+                let e = ended.iter().find(|e| e.request == id).unwrap();
+                let Outcome::Completed(c) = &e.outcome else {
+                    panic!("{label} did not complete: {:?}", e.outcome);
+                };
+                assert_eq!(c.prefix_hit_tokens, want_hit, "{label}");
+                replies.insert(id, (p, c.tokens.clone()));
+            }
+        }
+        for (id, (p, tokens)) in replies {
+            let label = format!("request {id}, recurrent={recurrent}");
+            let mut alone = open();
+            submit(&mut alone, id, p.clone(), 6);
+            let (fresh, fresh_hit) = finish(&mut alone, id);
+            assert_eq!(fresh_hit, 0, "{label}");
+            assert_eq!(tokens, fresh, "{label}: the reply served beside others");
+            same_pages(&mut alone, &mut served, p.0.len(), 6, &label);
+        }
+    }
+}

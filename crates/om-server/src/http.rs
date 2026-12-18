@@ -283,6 +283,7 @@ fn backend_json(r: &BackendInfo) -> serde_json::Value {
         engine["max_positions"] = n.into();
     }
     engine["prefix"] = r.prefix.into();
+    engine["pipeline_depth"] = r.pipeline_depth.into();
     engine["ingress"] = r.ingress.into();
     engine["cancel_refusals"] = r.faults.cancel_refusals().into();
     engine["pump_faults"] = r.faults.pump_faults().into();
@@ -782,11 +783,13 @@ mod tests {
             token_budget: 5,
             max_positions: None,
             prefix: "dag",
+            pipeline_depth: 2,
             ingress: 4,
             faults,
         };
         let j = backend_json(&info);
         assert_eq!(j["prefix"], "dag");
+        assert_eq!(j["pipeline_depth"], 2);
         assert_eq!(j["cancel_refusals"], 1);
         assert_eq!(j["pump_faults"], 2);
         assert_eq!(j["lost_faults"], 3);

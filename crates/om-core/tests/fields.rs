@@ -17,8 +17,8 @@ use common::*;
 use om_core::digest::{request_receipt_digest, step_digest};
 use om_core::{CoreLog, Entry, RequestOpen};
 use om_ir::core::{
-    BandId, Launch, LaunchTime, NotReportedReason, OperationId, PageRef, Phase, Reported,
-    RequestDeterministic, RequestField, RequestMeasured, RequestMeasuredField, RowOutput,
+    BandId, KernelChoice, Launch, LaunchTime, NotReportedReason, OperationId, PageRef, Phase,
+    Reported, RequestDeterministic, RequestField, RequestMeasured, RequestMeasuredField, RowOutput,
     SamplingRule, StepDeterministic, StepField, StepMeasured, StepMeasuredField, StepRefusal,
     StopReason, VariantId,
 };
@@ -38,6 +38,7 @@ fn step() -> StepDeterministic {
         plan_id: 99,
         engine_receipt: Digest32([2; 32]),
         band: Reported::Value(BandId(5)),
+        kernels: Reported::NotReported(NotReportedReason::NoKernelRegistry),
         launches: Reported::Value(vec![launch(1000), launch(24)]),
         weight_bytes_read: Reported::Value(1024),
         pages_read: vec![PageRef {
@@ -72,6 +73,13 @@ fn mutate_step(field: StepField, s: &mut StepDeterministic) {
         StepField::PlanId => s.plan_id += 1,
         StepField::EngineReceipt => s.engine_receipt = Digest32([9; 32]),
         StepField::Band => s.band = Reported::Value(BandId(6)),
+        StepField::Kernels => {
+            s.kernels = Reported::Value(vec![KernelChoice {
+                operation: OperationId(3),
+                variant: VariantId(5),
+                bytes_read: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
+            }])
+        }
         StepField::Launches => {
             s.launches = Reported::Value(vec![Launch {
                 operation: OperationId(9),
@@ -124,8 +132,9 @@ fn every_deterministic_step_field_changes_the_digest_alone() {
     assert_eq!(seen.len(), StepField::ALL.len());
     assert_eq!(
         seen.len(),
-        22,
-        "the step receipt of the specification has 22 deterministic fields"
+        23,
+        "the step receipt of the specification has 22 deterministic fields, and the kernels \
+         chosen for the step (K-R3)"
     );
 }
 

@@ -256,7 +256,9 @@ fn page(p: PageRef) -> PageId {
 fn planted(recurrent: bool) {
     let f = Fixture::new(recurrent);
     let alone = solo(&f);
-    let mut d = open(&f, shape(4), Mode::Shadow);
+    // Depth 1: the plant writes pages between steps, which a step in flight
+    // (depth 2) holds pinned.
+    let mut d = open_serial(&f, shape(4), Mode::Shadow);
     for r in requests() {
         d.submit(r).unwrap();
     }

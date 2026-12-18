@@ -1,0 +1,108 @@
+Author's response to sv8-join-R15.txt (PR 111, submit/sv8-join)
+Author: the audit thread that wrote the code under review, 2026-12-18. This is not a review
+and certifies nothing (R15: an author does not certify their own packet). It says what was
+changed for each finding, where the test is, and what is still owed. The reviewer's file,
+evidence/review/sv8-join-R15.txt on submit/sv8-join-review (467408f), is not edited.
+Toolchain for every figure below: rustc and clippy 1.100.1, the version CI runs.
+
+1. The two blockers
+
+B1 The controller oscillated (240 switches in 5,000 steps on 800/1250 against a steady
+   1,000; 61 to 92 on equal means under 10 % noise).
+   Cause: the rule compared two exponentially weighted means, so a run of cheap samples
+   moved a mean across the band. Hysteresis on a mean is no bound on a noisy series.
+   Change (crates/om-regulator/src/selection.rs, SELECTION_VERSION 3): the mean is gone
+   from the decision. Each candidate keeps a window of its last consecutive runs, at most
+   Tuning::window of them. A candidate leads only when the highest cost in its window is
+   below the lowest cost in the chosen variant's window by more than the hysteresis
+   (strict, in u128). A switch needs both windows full and fresh and the dwell passed. The
+   dwell starts at the cool-down, doubles when a choice is left before it held twice the
+   dwell, and halves (never below the cool-down) only after two choices in a row held.
+   Tests (crates/om-regulator/tests/selection.rs; window 8, hysteresis 50/1000, cool-down
+   16, 5,000 steps each):
+   - the reviewer's 800/1250 alternation against 1,000: 0 switches
+   - equal means under 3, 6, 10 and 20 % noise each way, exploration 5 and 10 %, eight
+     streams each (64 runs): 0 switches
+   - a candidate 3 % dearer or 3 % cheaper on average under 10 % noise: 0 switches
+   - square waves of period 4 and 8 (levels shorter than the window): 0 switches
+   - a candidate exactly at the edge of the band (950 against 1,000) does not lead; 949 does
+   What the rule does NOT promise, stated in the module doc and in the tests:
+   - A level that holds for a whole window or longer can be followed. A series that keeps
+     alternating between two such levels is followed ever more rarely, not never: square
+     waves of period 32 and 64 gave 17, 9, 9 and 9 switches in 5,000 steps (following them
+     would be 312 and 156), with the last gap at least 8 times the first.
+   - Period 16, a level exactly as long as the window, is the edge: 9 and 11 switches.
+   - These are planted series in a test. No measured kernel timing is behind them; how
+     real M1 timings are distributed is unknown until SV-8-M1 runs.
+
+B2 Unknown and stale ids were accepted (operation 999, band 65535, variants 9999/9998).
+   Change: Controller::new refuses an operation, band or variant id that om-ir's from_id
+   does not know, each by name with the id; candidates are sorted by variant id inside the
+   controller, so position in the caller's list means nothing (mutant R1 now caught);
+   a duplicate variant, an empty list, a seed of zero or above MAX_COST, a seed with no
+   source and a source with no seed are refused. The join is now library code:
+   om_intel::in_motion(&Choices, Option<&CalibrationStore>) builds the site and the
+   candidates from the registry's own entries, and refuses alternatives of two families,
+   an alternative not shown row invariant in a band that needs it, and a store filed
+   under another registry. Tests: unknown ids in tests/selection.rs; the join and its
+   refusals in crates/om-intel/tests/kernel_network.rs (mod in_motion).
+
+2. The other findings
+
+F1  Tie ruling applied as given ("an exact tie is never broken silently"). `select` and
+    `choices` are unchanged: a tie across two families stays H-CALIB-01, now tested in
+    both entry orders (mutant R15 caught). Inside one family the controller may start on
+    the lower id, and the ledger header says which rule made the first choice
+    (InitialRule: only, lowest-seed, seed-tie-by-lower-id, no-seed-by-lower-id); a tie
+    between two leading candidates is named on the receipt (Tie::LeadersByLowerId).
+F3  LosslessReceipt::{Bitwise, RowInvariant} are gone. The markers are FamilyDefinition
+    and FamilyEqualRows: what an entry is relative to its family's rows, read from the
+    registry entry by om_intel::lossless_receipt, with no claim about the float32 oracle.
+F4  The store is keyed by the model too: StoreKey {device, engine version, weights digest,
+    registry digest}, STORE_VERSION 3, MODEL_MISMATCH refused by name.
+F5  Registry::digest (tag om-intel-registry-v2) now also covers capability, layer kinds,
+    accepted weights, dequantization form, elements, the row-invariance flag and the
+    certified classes. Measured costs and evidence text are left out on purpose. Test:
+    14 single-field changes of one entry give 14 different digests.
+F6  Costs above i64::MAX are refused at the seed, at record and at the store, so the
+    error term cannot wrap; a test compares costs at the largest value (mutant R8 caught).
+F7  Tuning::new refuses hysteresis 0, cool-down 0, a window below 2 and a stale_after
+    below the window.
+F8  The ledger starts with a hashed header (policy, site, tuning, rng seed, source of the
+    seeds, candidates, first choice and its rule); the first receipt chains to it; every
+    receipt carries the tuning, the dwell and the tie. SelectionLedger::replay rebuilds
+    the controller from the header and the measured costs and refuses the first receipt
+    that differs. Test: seven tampered fields, each refused at its sequence number.
+F9  The weaker refusals now show the values: the store's magic refusal prints the bytes
+    read and wanted, REGISTRY_MISMATCH prints both digests.
+F10 Not mine to change: ONE_MIND §8.7 is the engine thread's. The Owed text there should
+    name om_intel::{choices, in_motion} and om_regulator::selection::Controller as
+    library-only. `om-freeze check wiring` passes as the ledger stands.
+F2, F11, F12: no change asked.
+
+3. Mutation run on the fixed code
+
+39 mutants (the reviewer's R1, R8 and R15, and 36 on the new rule, the join, the store key
+and the digest). 37 caught. 2 survive and are stated, not hidden:
+- the dwell doubled with wrapping instead of saturating arithmetic. Reaching it needs a
+  dwell of 2^31 steps, which no test can run.
+- the registry digest without the length prefix of the certified list. The classes
+  themselves are still hashed (removing the certificate changes the digest, tested); the
+  prefix is framing, and I did not construct two entry lists that collide without it.
+
+4. Gates (all on 1.100.1, this tree)
+
+cargo fmt --all -- --check: clean. cargo clippy --workspace --all-targets -- -D warnings:
+clean. cargo test --workspace --no-fail-fast: 1,972 passed, 0 failed. om-freeze verify,
+check holes, boundary, doc, prov syn, claims, wiring, intake parity: ok.
+scripts/docs/check_readme.py: README OK.
+
+5. Still owed, unchanged by this fix
+
+- Nothing on the served path calls the controller, the store or the join (G-WIRE). The
+  shipped registry has one variant per served site, so there is nothing to choose yet.
+  Packet SV-8-M1 (kernel-policy-R15.txt 1.4) is what makes it testable on the M1.
+- Nobody sets EngineVersion yet; SV-8-M1 owes the rule for it.
+- kernel-policy-R15.txt sections 1.1 to 1.3 describe the controller as first submitted
+  (weighted means, CONFIRMING_RUNS). This file and the module doc are the current
+  description of the rule.

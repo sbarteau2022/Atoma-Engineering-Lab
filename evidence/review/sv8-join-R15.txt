@@ -1,0 +1,485 @@
+R15 review: SV-8 join (PR 111, submit/sv8-join): registry, calibration store and in-motion
+controller under one id space; the author's kernel-policy-R15.txt
+Reviewer: independent R15 subagent of the engine thread, 2026-12-18. Not the author of any
+line under review. Author: the audit thread that wrote kernel-policy-R15.txt (commit 335ead1)
+and that file (44164bb).
+Head reviewed: 44164bb6c94fca4868711ecbb20b9ca13abe1e7b01a1877970572967939696e6
+Base: main 6e77ad2 (still the tip of origin/main at review time; it is the merge base, so the
+merge is a fast-forward with no conflict and the scratch merge is the head itself).
+Packet: SV-8 (ONE_MIND §8.4.9), audited under gate G-B1 (§8.4.15) and §3.4.5 (K-R1 to K-R8,
+the running activation: "a hysteresis band and a cool-down, so it cannot oscillate").
+Cloud host, Linux x86_64, no MLX: every cost below is a planted integer, not a kernel timing.
+
+Verdict: NOT CERTIFIED. Two blockers (B1, B2). Everything else is a finding or owed.
+
+==========================================================================================
+What I ran (at the head, own target dir, --offline)
+==========================================================================================
+- cargo test -p om-intel -p om-regulator -p om-server -p om-drive -p om-bench
+  --no-fail-fast: 620 passed, 0 failed, 6 ignored.
+- cargo test --workspace --no-fail-fast: 1,955 passed, 0 failed, 23 ignored (the PR's figure).
+- cargo clippy --workspace --all-targets -- -D warnings: exit 0.
+- cargo fmt --all -- --check: exit 0.
+- om-freeze verify: 13 entries ok. check holes, boundary, doc, prov syn, claims, wiring: ok.
+- native/rt/tests/run_tests.sh (portable, OM_MLX_ROOT unset): 13 suites passed, 0 failed;
+  the four MLX suites reported not run.
+- scripts/docs/gen_index.py --check: exit 0. scripts/docs/check_readme.py: README OK.
+- Two probe test files (not committed; listed under B1, B2, F4, F6, F7) and 16 mutants.
+
+==========================================================================================
+The rule, stated exactly (om-regulator/src/selection.rs at the head)
+==========================================================================================
+Per candidate the controller holds a belief: cost (ns per row, u64, None until measured or
+seeded), measured_at (step of the last run in this controller, None for a seed), runs
+(consecutive runs it rests on, 0 for a seed). Tuning: exploration e/1000, hysteresis h/1000
+(0 <= h < 1000), cooldown c steps, stale_after s steps (s >= 1). Fixed in code, not in Tuning
+or the receipt: CONFIRMING_RUNS = 2 and the EWMA weight 1/4.
+- stale(i): measured_at is None, or step - measured_at > s. confirmed(i): not stale and
+  runs >= 2.
+- challenger: the non-chosen candidate with the lowest belief (ties to the lower index, which
+  is the lower variant id); it wins iff best * 1000 < chosen_belief * (1000 - h), strictly,
+  in u128. No challenger when the chosen variant has no belief.
+- decide(step), in order: the first unmeasured candidate (reason unmeasured); else a winning
+  challenger that is not confirmed (confirm); else with probability e/1000 a uniform other
+  candidate (explore); else the chosen one (exploit).
+- record(measured): measured is the caller's ns per row for the step, nonzero. Belief update:
+  the chosen variant, if fresh, and any variant that also ran on the step before, are
+  blended new = floor((3*old + obs)/4), runs + 1; any other belief is replaced by the sample,
+  runs = 1. Then a switch is made iff (no switch yet, or step - switched_at >= c) and the
+  chosen belief is fresh and a winning challenger is confirmed.
+- Initial choice: the lowest seed; ties, and the no-seed case, to the lower variant id.
+The measurement that drives it is only what the caller passes to record; the controller has
+no clock and no default cost. With the PR's test tuning (h=50, c=4, s=16) the hysteresis is
+5 % of the chosen belief and the cool-down rate-limits switches to one per 4 steps.
+
+==========================================================================================
+BLOCKERS
+==========================================================================================
+B1 The switch rule oscillates on cost series that cross the hysteresis band step to step,
+   including when the two variants' mean costs differ by less than the band. Probe, the
+   PR's own test tuning (h=50, c=4, s=16), two candidates, 5,000 steps, planted streams:
+   - A alternates 800/1,250 ns per row every step (mean 1,025), B constant 1,000,
+     exploration 100/1000: 240 switches, smallest gap 4 steps (the cool-down). Square waves
+     of period 4, 8, 16, 32: 315, 367, 358, 258 switches. A's mean is 2.5 % above B's,
+     inside the 5 % band, so a hysteretic rule should not leave B at all.
+   - Equal means, uniform per-step noise: +-3 % gives 0 switches (the PR's test regime);
+     +-6 %: 14 (exploration 50) and 23 (100); +-10 %: 61 and 92; +-20 %: 124 and 196.
+   - A 3 % worse on average, +-10 % noise, exploration 50: 50 switches, A chosen on 1,282
+     of 5,000 steps.
+   Cause, read: a challenger is ranked on two runs (the first replaces its old belief, the
+   second is blended at 1/4, so the estimate is 0.75 of the first sample plus 0.25 of the
+   second) against the
+   incumbent's EWMA, and the hysteresis compares those point estimates. Whenever two samples
+   of the challenger fall low enough, a mean inside the band crosses it. The cool-down only
+   bounds the rate (gap = c). two_variants_of_equal_cost_under_jitter_do_not_flap uses +-3 %
+   under a 5 % band, the one regime in which two samples cannot cross it, so it does not test
+   the property its name states; the PR body's "0 switches" claim holds only there. §3.4.5
+   asks for hysteresis "so it cannot oscillate", and the orchestrator asked for exactly this
+   check. Not fixed here (R15 does not fix). What would close it: a confirmation whose
+   estimate is as smoothed as the incumbent's (N confirming runs with N in Tuning and in the
+   receipt, or a window mean), or a margin that grows with the measured spread; plus tests
+   whose noise is wider than the band and a challenger whose mean is inside it.
+   Main's controller is worse (the author's probe: 8 switches at +-3 %), so this blocker is
+   against the PR's claim, not a regression against main.
+
+B2 The controller does not refuse an unknown or stale id. Controller::new accepted
+   Site{operation=999, band=65535} with variants 9999 and 9998 and chose 9999 (probe P1); its
+   receipts would name ids that no registry holds. om-regulator already depends on om-ir,
+   whose Operation::from_id, Band::from_id and KernelVariant::from_id would let it refuse by
+   name without depending on om-intel. The join itself exists only in a test
+   (om-intel/tests/kernel_network.rs in_motion): no library function builds a controller's
+   candidates from `choices` and the store, so nothing ties a controller to the registry's
+   alternatives for its site, and the Family to LosslessReceipt mapping (F3) is written in
+   test code only. The "one vocabulary" holds by type, not by check. Mutant R1 (beliefs
+   taken by position from the caller's unsorted list) survives because every test passes
+   candidates already in variant-id order.
+
+==========================================================================================
+Findings
+==========================================================================================
+F1 Ties (focus 2). `select` is unchanged: an exact tie still answers H-CALIB-01 with no
+   tie-break (PR 108's rule; my R14 killed by equal_cost_tie_is_refused_...). `choices` turns
+   select's H-CALIB-01 refusal (unranked or tied) into alternatives when every fit is of one
+   family, and Controller::new then breaks the tie by the lower variant id: equal seeds chose
+   variant 5 over 7, and 2,000 steps of exactly equal measured costs stayed on 5 with no
+   refusal and nothing in the receipt saying it was a tie (probe P4). Defensible, since a
+   family's rows are bit-equal and only cost separates them, and it is stated in the doc of
+   `choices`; but it changes PR 108's rule for the in-motion path, and the PR body does not
+   say so. Owed: an orchestrator ruling before wiring. My R15 (`choices` breaking a tie
+   across two families by id) survived: no test asks `choices` about a tie, only about
+   unranked fits. Owed: that test.
+F2 Served behaviour (focus 4): unchanged. The kernels.rs diff is additive (choices,
+   Registry::digest); `select`, `bind`, `agree` are untouched; om-server and om-drive call
+   neither new function (grep); their suites pass.
+F3 LosslessReceipt is caller-asserted and, in the only join, mislabelled. The type says
+   "Bitwise: every output byte is the oracle's output byte". The in_motion test maps
+   Family::Own to Bitwise, so mlx-qmv is receipted Bitwise; it is certified by PR-MLX-3 rows
+   (R-030, R-034), whose judge is a float32 pass with bounds (kernel-policy-R15.txt 2.3),
+   not bitwise equality with the oracle. What the family rule
+   guarantees is rows bit-equal to the family's definition (K-R2), not to the oracle. Owed:
+   define the receipt against the family's definition, and derive it in library code from
+   Entry (family, row_invariance), not from the caller.
+F4 The store is not keyed by the model. StoreKey is (device, engine version, registry
+   digest); a record is (operation, band, variant). Linear and Head cost per row depends on
+   the model's shapes and quantization, and SV-8 says "on the model's real shapes", so an
+   8-bit model's store would seed a 4-bit model's controller. With exploration 0 a wrong
+   seed decides the whole run (a_wrong_seed_is_found_by_exploration_and_not_without_it).
+   Owed before wiring: the weights digest (or the identity record) in the key.
+F5 Registry::digest covers variant, family, class, backend, device, operations, phases and
+   spans. It omits certified, row_invariance, layer_kinds, weights, form, capability and
+   elements, which fit() reads. Probe Q1: a registry whose rt-qmv-rows entry lost its M1
+   certificate, or its row invariance, has the same digest and decodes the old store. Not a
+   served hazard today (fit() then drops the entry, so its seed is never read), and a
+   changed kernel is meant to be caught by EngineVersion, which nothing on any path assigns.
+   Owed: either hash every field fit() reads or narrow the module text's "a changed kernel
+   never serves a stale number" to what is checked, and say who sets EngineVersion.
+F6 Fixed point and rounding (focus 3). The new code uses no Q32.31: costs are u64 ns per row
+   and thousandths. Products are in u128 (my R8, wrapping u64, survived only because no test
+   uses costs above about 1.8e16 ns; unreachable for real timings). The EWMA floors: from
+   below a belief stalls up to 3 ns short of a constant sample (1,000 with 1,003 measured
+   for 200 steps stays 1,000, probe P5); from above it converges exactly. Negligible at
+   microsecond costs, not at tens of ns. The signed error clamps silently to i64::MIN or MAX
+   (seed u64::MAX, measured 1: error -9.22e18 against a true -1.84e19); unreachable for real
+   timings, but silent. Owed, small: refuse a seed above i64::MAX by name and drop the clamp.
+F7 Degenerate tuning is accepted. Tuning::new refuses h >= 1000 and s = 0 but accepts h = 0
+   and c = 0, which is a controller with neither of the two properties §3.4.5 requires.
+   Owed: refuse both by name, or state why a zero is meaningful.
+F8 Replay. §3.4.4 item 4 and §3.4.5 ask that measured costs be in the receipt so an adaptive
+   run replays. The ledger records each step's measured cost and the tuning, but not the
+   seeds (a seed that never runs still sets the first choice), the rng seed, CONFIRMING_RUNS
+   or the EWMA weight (SELECTION_VERSION stands for the last two), nor the store key the
+   seeds came from. There is no function that rebuilds a ledger and compares heads (the
+   author removed a verify that could not fail). Owed before wiring.
+F9 Loud (G-B1 item 4): the controller's refusals name site and values. Weaker ones in the
+   store: "not a calibration store (magic)" gives no bytes; insert's REGISTRY_MISMATCH gives
+   neither digest; Band::from_id's own text is replaced. Small, owed.
+F10 Wiring (G-WIRE, focus): library-only. Nothing on the served path calls Controller,
+   SelectionTable, CalibrationStore, `choices` or Registry::digest (grep of crates/*/src).
+   §8.7 already lists om-intel::calibration and om-regulator::selection as not wired with
+   their owed text, and those rows stay correct, so the standing order (wired or listed)
+   holds at module level. `check wiring` is module-granular and cannot see `choices` and
+   Registry::digest, new pub functions in a wired module with only test callers. Owed: name
+   them in the calibration row's Owed text when §8.7 is next edited.
+F11 No invented cost: none found. The controller and store hold measurements only; seeds of
+   zero and costs of zero are refused; every cost in the new tests is planted and the file
+   headers say so. No model constant added. CONFIRMING_RUNS, the EWMA weight and the two
+   response bounds are policy constants in code (the bounds hold only for the test tuning,
+   which the doc says).
+F12 Scope: within SV-8's files (om-intel, om-regulator, tests) plus one evidence file and
+   Cargo.lock. om-intel gains a dev-dependency on om-regulator; no cycle (om-regulator does
+   not depend on om-intel). No ONE_MIND or README edit.
+
+==========================================================================================
+The author's kernel-policy-R15.txt (focus 6): the author reviewing their own area
+==========================================================================================
+Read as the author's submission, not as a review. It says so itself (lines 10-13, 354-356)
+and writes no certificate line. Checked against code and ledger:
+- D1 to D5 (main's controller and store): consistent with `git show 6e77ad2:` of both files
+  (string names, StepState fields bound to `_`, StepBudget, caller-supplied prediction and
+  explored flag). D6: asserted by the_shipped_registry_offers_one_variant_per_served_site
+  (passes). D7: rt_mlx_model_executor.cpp:501 sets rows_ only when attn_read_ is
+  PagedDecode, as stated.
+- 1.3 claims about the new rule: true as far as they go; "equal variants under 3 % jitter, 0
+  switches" is true and is the regime B1 shows to be the easy one. "All four tuning values
+  are in every receipt's hashed bytes": true (encode_into).
+- Part 3 arithmetic re-derived: 836.8 MB / 57.3 GB/s = 14.60 ms, 460.7 / 57.3 = 8.04 ms; the
+  shares (91, 81, 82, 68 %), the gaps (3.30, 1.39, 3.77, 1.90, 1.91, 1.87 ms), 1000/27.80 =
+  35.97 and 1000/33.22 = 30.10 ms, the 15.96 and 16.05 ms remainders, 11 % and 16 %, 18 %
+  and 32 %: all reproduce. Inputs found in ONE_MIND (R-014 Copy is written there as 57.3).
+- K-1: the code at :1135 calls swiglu(z, ...), and c_swiglu_ (:1874-1877) computes
+  in[0] * sigmoid(in[0]) * in[1] in in[0]'s type, as stated. The mlx-lm side and the dtype of
+  z were not checked here (no MLX); the finding stays UNVERIFIED, as the author says.
+- 1.4 (SV-8-M1): a plan, not a claim. It does not address B1, F3, F4 or F8, all of which a
+  wired controller would carry onto the served path.
+
+==========================================================================================
+Mutants (mine, each reverted and the file touched; om-intel and om-regulator suites)
+==========================================================================================
+R1  controller beliefs taken by position from the caller's unsorted list ... SURVIVED (B2)
+R2  hysteresis off (keep = 1) ........................... caught (equal_cost_under_jitter)
+R3  hysteresis sign flipped (keep = 1 + h) .............. caught (equal_cost_under_jitter)
+R4  cool-down ignored ......................... caught (no_second_switch_..._cool_down)
+R5  confirming-run count ignored ...................... caught (3 tests, a_seed_alone_...)
+R6  switch while the chosen belief is stale ................. caught (a_seed_alone_...)
+R7  receipt names the chosen variant as the one that ran (id mismatch)
+    ........................... caught (in_motion::two_unranked_variants_of_one_family_...)
+R8  challenger comparison in wrapping u64 (overflow unchecked) .... SURVIVED (F6; equivalent
+    for any cost below about 1.8e16 ns)
+R9  EWMA in wrapping u64 (overflow unchecked) .... caught (the_ewma_weight_is_one_quarter)
+R10 store: registry digest not checked on read (stale registry accepted)
+    .................................. caught (another_device_engine_version_or_registry)
+R11 store: engine version not checked on read ...... caught (another_device_..._registry)
+R12 store: record for a variant the registry does not hold at the site accepted
+    ......................... caught (a_record_the_registry_does_not_hold..., bytes_that...)
+R13 store: band and variant ids swapped in the bytes (id mismatch)
+    .................................. caught (round_trip, bytes_that_are_not_canonical)
+R14 select: exact cost tie broken by id ..... caught (equal_cost_tie_is_refused_..._order)
+R15 choices: a tie across two families broken by id ........................ SURVIVED (F1)
+R16 store: zero sample count accepted ............ caught (a_record_the_registry_does_not)
+13 of 16 caught. "Calibration row for an uncertified variant": the store has no substrate
+class, so it does not check certification at all; that is F5's territory and `choices`
+(fit) is what keeps such a record from being read. Author: 27 planted, 26 caught, one
+removed as dead; I did not re-run the author's list.
+
+==========================================================================================
+Owed (beyond the blockers)
+==========================================================================================
+1. F1 ruling on the in-motion tie rule, and a `choices` tie test (R15).
+2. F3 receipt semantics derived from the registry entry.
+3. F4 model identity in the store key.
+4. F5 digest scope or narrowed text; an owner for EngineVersion.
+5. F6 refuse seeds above i64::MAX; F7 refuse h = 0 and c = 0 or justify them.
+6. F8 seeds, store key and fixed parameters in the ledger, and a replay comparator.
+7. F9 values in the three weak store refusals.
+8. F10 §8.7 Owed text naming `choices` and Registry::digest.
+9. A test with candidates out of id order (R1).
+10. Everything Mac-side in kernel-policy-R15.txt 1.4 and b2-net-R15.txt's six handovers,
+    unchanged by this PR.
+
+Verdict: NOT CERTIFIED. Resubmit with B1 and B2 closed; the findings may ride as owed.
+
+
+##########################################################################################
+Part 2: re-review at the new head
+##########################################################################################
+Reviewer: the same independent R15 subagent that wrote Part 1, 2026-12-18. Not the author of
+any line under review. Nothing in the code was changed by this review.
+Head reviewed: ec83591275ccbe955bfe107358b4c6c315725d2c1648d31714af7e0dea047cfb
+(PR commits since main: 335ead1, 44164bb, 1fdba4b, ec83591). Base: main 6e77ad2, still the
+tip of origin/main and an ancestor of the head, so the merge is a fast-forward.
+The author's answers: evidence/review/sv8-join-response.txt at the head. Each claim there
+was re-measured below, not taken on trust. Every cost is still a planted integer on a cloud
+Linux x86_64 host with no MLX; nothing here is a kernel timing.
+
+Verdict: CERTIFIED. B1 and B2 are closed. No new blocker. The stated limit is acceptable
+under the coordinator's test (section 3). Three new findings (N1 to N3) and one test gap
+(N4) are owed, and N1 and N2 must be closed before the controller is wired.
+
+==========================================================================================
+1. Gates at ec83591 (own CARGO_TARGET_DIR and TMPDIR, --offline, local rustc 1.97)
+==========================================================================================
+- cargo fmt --all -- --check: exit 0.
+- cargo clippy --workspace --all-targets -- -D warnings: exit 0.
+- cargo test --workspace --no-fail-fast: 1,972 passed, 0 failed, 23 ignored, exit 0. That is
+  the author's figure, and 17 more than at 44164bb.
+- CI on ec83591, check run "fmt / clippy / test / freeze": completed, success (rustc
+  1.100.1; the log shows 1972 passed, 0 failed, 23 ignored).
+- om-freeze verify: 13 entries ok, exit 0. check holes, boundary, doc, prov syn, claims,
+  wiring, intake parity: each ok, exit 0.
+- native/rt/tests/run_tests.sh (OM_MLX_ROOT unset): exit 0, 13 suites PASS, 0 FAIL; the four
+  MLX suites reported not run.
+- scripts/docs/gen_index.py --check: exit 0. scripts/docs/check_readme.py: README OK.
+- Two probe files (not committed; scenarios S1 to S7) and 36 mutants of my own.
+
+==========================================================================================
+2. The blockers
+==========================================================================================
+B1 CLOSED. The rule is new (SELECTION_VERSION 3): windows of consecutive runs, a candidate
+   leads only if its window's maximum is below the chosen window's minimum by more than the
+   hysteresis (strict, u128), a switch needs both windows full and fresh and the dwell
+   passed, and the dwell doubles on a choice left early. Re-measured at the test tuning
+   (h 50/1000, cool-down 16, stale 64, window 8), 5,000 steps per run, A = id 5,
+   B = id 7, B steady at 1,000 unless stated:
+   - My Part 1 series, A 800/1250 vs B 1,000: half-period 1, 2 and 4 give 0 switches
+     (Part 1 had 240 to 367). Half-period 8 gives 15 and 22 switches (exploration 50 and
+     100). Half-period 16 gives 9 and 9.
+   - Equal means under uniform noise of 3, 6, 10 and 20 % each way, 4 salts x 2 exploration
+     rates: 0 switches in all 32 runs (Part 1: up to 196).
+   - A 3 % dearer under 10 % noise, 4 salts: 0 switches (Part 1: 50).
+   - Antiphase 940/1060, exploration 100 and 500: 0 switches.
+   - B 15 %, 20 % or 30 % cheaper under 5 to 15 % noise: 1 switch, within 15 steps.
+   So the oscillation on noise and on levels shorter than the window is gone, as claimed.
+B2 CLOSED. Controller::new refused operation 999, band 65535 and variant 9999, each by name
+   with the ids. Candidates are sorted by variant id inside the controller; my R1 (beliefs
+   by position) is now caught by candidates_are_taken_by_variant_id_whatever_order_....
+   The join is library code: om_intel::in_motion builds the site and candidates from the
+   registry's entries and refuses two families, an alternative that is not row-invariant
+   where the band needs it, and a store of another registry (mutants C2 and C3 caught).
+
+==========================================================================================
+3. The stated limit, against the window design
+==========================================================================================
+Probes aimed at the window. "bad" counts switches after which the new choice's planted cost
+over the next `window` steps was not lower than the old choice's. "excess" is the
+controller's total cost against the cheaper fixed arm, in thousandths (negative: it beat
+both fixed arms).
+
+S2, A alternates a cheap level of 800 with a dear level, B steady at 1,000:
+  A's levels (mean)    half 6 or 7    half 8 to 12               half 16 to 64
+  800/1200 (1000)      0 switches     9-14 sw, all bad, -8..+16  9-48 sw, all bad, -21..-40
+  800/1250 (1025)      0, +22..+25    9-14 sw, half bad, 0..+30  9-48 sw, half bad, -11..-35
+  800/1400 (1100)      0, +90..+97    9-14 sw, half bad, +22..74 9-48 sw, half bad, -18..+20
+  800/2000 (1400)      0, +362..+386  9-14 sw, +117..+247        9-48 sw, +48..+146
+  750/1250 (1000)      0 (half 7)     11-14 sw, all bad, 0..+20  10 sw, -26..-34 (half 16)
+  antiphase 800/1200   0 at half 7, 8 and 9; 8 to 11 switches, -28 to -59, at half 16, 32
+S3:
+  - Slow drift of A from 900 to 1,100 over the run: 1 switch, not bad.
+  - Step change, A doubles at step 1,000: left 15 steps later, 1 switch.
+  - A challenger better for exactly one window (B at 900 for 8 or 9 steps every 200, else
+    1,100; A 1,000): 4 to 10 switches, half bad, excess +9 to +40, dwell up to 2,048.
+  - B cheap for exactly 8 runs after each probe, else 1,100: 9 switches, paid exactly what
+    fixed A pays (1000/1000), dwell 4,096.
+  - An adaptive adversary (whichever is chosen pays 3x): 9 switches in 5,000 steps.
+
+A switch needs a full window in which the challenger was cheaper, on every one of its
+runs, by more than the band, than every run in the chosen window. That is the rule as
+written, and mutants W1, W2, W4 and W11 show the tests hold it. Every switch above fell
+where the planted series had such a window. Every stationary series (equal means under
+noise, a challenger 3 % worse, antiphase inside the band) gave 0 switches.
+
+Ruling on the coordinator's test. A switch is fine when a genuinely better variant took
+over for a window; it is a blocker when the means are equal or the challenger is worse on
+average. I read "the means" as the means over the window that justified the switch, which
+is the failure B1 showed: a challenger of equal or worse mean switched to on sampling noise.
+That failure is gone. On that reading the stated limit is acceptable, and I certify on it.
+The literal alternative reading is long-run means. On that reading the S2 rows with mean
+1000 (every switch bad), the rows with A worse on average (switches back to A), and
+S3's one-window challenger (B worse on average) all count. They would be a blocker on
+that reading, and the table above is the evidence for overruling me. Two facts weigh
+against it. No causal rule that answers a real step change in bounded time can tell such
+a series from a real change; the module text says so, and S3's step change is followed in
+15 steps. And the cost is bounded by the dwell: switches fall from tens to single digits
+as the dwell doubles.
+
+What the response file does not state, and is owed (N3): the price of the limit. With the
+challenger's long-run mean 40 % worse and its levels at window to 1.5 x window, the
+controller paid +12 % to +25 % over the better fixed arm.
+
+==========================================================================================
+4. New findings
+==========================================================================================
+N1 The dwell has no ceiling, and a pumped dwell makes the controller deaf to a real
+   slowdown. The dwell doubles (saturating u32) on every choice left before it held twice
+   the dwell, and the halving rule needs two holds in a row. S4: after S1-style alternation
+   at window length pumped the dwell to 2,048, a genuine 4x slowdown of the chosen variant
+   was left after 351 steps. S7: twelve deliberate swaps pumped it to 32,768, and a 4x
+   slowdown right after the next switch was left after 32,767 steps. The stated bound,
+   slowdown_response_bound = 2 x window = 16, is true as written ("once the dwell has
+   passed"), and the module text says the dwell "only grows" under alternation. But neither
+   the response file nor the bound's doc gives the worst case, which is the dwell itself,
+   up to u32::MAX steps. Owed before wiring: a stated dwell ceiling in Tuning (hashed, in
+   the header), a test of the worst-case response under it, and the number in the response
+   or prereg.
+N2 Incumbent lock, the mirror of the module's first bullet. A chosen variant whose window
+   holds one cheap run every `window` runs is never left, whatever its mean. In S2 at half
+   6 or 7, A at 800/2000 (mean 1,400) was kept for all 5,000 steps against a steady 1,000:
+   excess +36 % to +38 %. S6: with a single cheap run every 8 steps, exploration breaks the
+   lock (left after 16 to 81 steps), so it needs a cheap phase of several consecutive runs.
+   The module states this for a candidate ("never switched to, whatever its mean") but not
+   for the chosen variant. Owed: state it, and keep it under the PR-SV8-1 prereg kill
+   criterion (within 0.965 of the better fixed arm), which would catch both N2 and N3 on
+   real timings.
+N3 The cost of the stated limit (section 3) is not stated anywhere. Owed with N2.
+N4 The digest test does not reach the certified classes. My D1, which removes the class
+   names from Registry::digest and keeps the length prefix, survived. The 14-field test
+   changes `certified` to an empty list, which changes the prefix, not the classes. The
+   response says "the classes themselves are still hashed (removing the certificate
+   changes the digest, tested)". The first half is true: kernels.rs hashes os and arch per
+   class. The "tested" half covers the length only. It is the mirror of the author's own
+   surviving prefix mutant. Owed, small: a change that swaps a class and keeps the count.
+
+==========================================================================================
+5. Ties (coordinator's ruling: an exact tie is never broken silently)
+==========================================================================================
+- `select` is unchanged: an exact tie stays H-CALIB-01.
+- `choices` breaks no tie: a tie across two families stays refused, tested in both entry
+  orders (my R15 caught by in_motion::unranked_variants_of_two_families_stay_refused).
+- The controller's first choice names its rule in the hashed header. Probes: equal seeds
+  gave id 5 with SeedTieByLowerId; one seed gave LowestSeed; no seeds gave NoSeedByLowerId.
+- Two leading candidates of equal cost go to the lower id and the receipt says
+  LeadersByLowerId, on confirm and on switch steps (T1, T2 caught).
+- Exactly equal measured costs for 2,000 steps: 0 switches and no tie receipt. No tie was
+  decided: leading is strict (T4 caught), so the choice made under the named initial rule
+  simply stands.
+- Unmeasured candidates run in id order and explore picks by the rng. Neither compares
+  costs, so neither is a tie.
+The ruling holds.
+
+==========================================================================================
+6. Part 1 findings at the new head (F10 skipped: the coordinator writes it)
+==========================================================================================
+F1 CLOSED. See section 5. R15 caught.
+F2 Still true: om-server and om-drive call none of in_motion, Controller,
+   CalibrationStore, lossless_receipt or choices (grep of crates/*/src); their suites pass.
+F3 CLOSED. LosslessReceipt is FamilyDefinition / FamilyEqualRows, derived by
+   om_intel::lossless_receipt from the entry, with no claim about the float32 oracle
+   (C4 caught).
+F4 CLOSED. StoreKey holds the weights digest; STORE_VERSION 3; MODEL_MISMATCH by name (C1
+   caught).
+F5 CLOSED, with N4. Digest v2 covers the fields fit() reads (D2 caught, D1 survived, see
+   N4). EngineVersion still has no owner; the response lists it as owed to SV-8-M1.
+F6 CLOSED. MAX_COST = i64::MAX is enforced at the seed, at record and in the store. A
+   MAX_COST seed was accepted and MAX_COST+1 refused by name with both values. A seed of
+   MAX with a measured 1 gave error -9223372036854775806, exact, with no clamp. R8 and C6
+   caught.
+F7 CLOSED. Tuning::new refuses h = 0, h >= 1000, cool-down 0, window < 2 and stale_after
+   < window.
+F8 CLOSED. The hashed header holds the policy, site, tuning, rng seed, the seeds' source,
+   the candidates, and the first choice with its rule. SelectionLedger::replay of a
+   3,000-step noisy ledger: Ok. P1, P2 and P3 caught.
+F9 CLOSED. The magic refusal prints the bytes read and wanted; REGISTRY_MISMATCH prints
+   both digests.
+F11 No invented cost: still none. Window, dwell and hysteresis are Tuning values, hashed.
+F12 Scope: the same SV-8 files plus the response file and a 5-line author addendum to
+   kernel-policy-R15.txt. That addendum points to the new rule and writes no certificate
+   line. om-intel now has a normal dependency on om-regulator, and there is no cycle:
+   om-regulator does not depend on om-intel.
+
+==========================================================================================
+7. Mutants (36, mine; each file restored and touched; om-intel and om-regulator suites)
+==========================================================================================
+Part 1 survivors replanted:
+R1  beliefs by position from an unsorted list ...... caught (candidates_are_taken_by_...)
+R8  leader compare in wrapping u64 .............. caught (costs_up_to_the_largest_are_...)
+R15 choices breaks a cross-family tie by id ...... caught (in_motion::unranked_..._families)
+Part 1 caught ones replanted: R2 hysteresis off (4 tests), R3 sign flipped (6), R7 receipt
+names the chosen as the one that ran (1): all caught.
+Window logic:
+W1  challenger ranked on its window mean, not max .............................. caught (2)
+W2  chosen floor is its window mean, not min ................................... caught (3)
+W3  a non-chosen window keeps samples across a gap ............................. caught (8)
+W4  confirmed needs one sample, not a full window .............................. caught (10)
+W5  window holds window+1 runs ................................................. caught (2)
+W6  dwell never doubles ........................................................ caught (3)
+W7  dwell halves without the settled check ..................................... caught (2)
+W8  dwell halves below the cool-down ........................................... caught (1)
+W9  cooled reads the cool-down, not the dwell .................................. caught (3)
+W10 switch without the chosen window confirmed ................................. caught (6)
+W11 switch without the leader confirmed ........................................ caught (7)
+W12 chosen window cleared when another ran (no slide) .......................... caught (6)
+W13 regime at 1x dwell instead of 2x ........................................... caught (3)
+Ties: T1 tie at switch not written, T2 equal leaders to the higher id unnamed, T3 seed tie
+labelled lowest-seed, T4 `<=` for leading: all caught.
+Ids and replay: I1 unknown variant accepted, I2 unknown band accepted, P1 replay skips the
+header, P2 rng seed not hashed, P3 seed costs not hashed: all caught.
+Store and join: C1 model not checked on read, C2 store of another registry, C3 row
+invariance off, C4 both markers FamilyDefinition, C5 seeds_from stated with nothing
+seeded, C6 cost above MAX_COST: all caught.
+Digest: D2 row invariance left out: caught. D1 certified classes left out (prefix kept):
+SURVIVED (N4).
+35 of 36 caught. Separately, the author ran 39 and reports 37 caught; I did not re-run that
+list.
+
+==========================================================================================
+8. Wiring
+==========================================================================================
+Library-only, as before. Nothing on the served path calls the controller, the store or the
+join. `om-freeze check wiring` passes. The §8.7 rows for om-intel::calibration and
+om-regulator::selection (not wired) remain correct at module level. The new pub functions
+(om_intel::in_motion, lossless_receipt, digest_of) belong in that row's Owed text, which the
+coordinator writes (F10). The shipped registry has one variant per served site, so the
+controller has nothing to choose until SV-8-M1.
+
+==========================================================================================
+Owed (none blocks this PR)
+==========================================================================================
+1. N1 a dwell ceiling in Tuning, hashed, with a worst-case response test: before wiring.
+2. N2 and N3 stated in the module doc and the response, and held to the PR-SV8-1 prereg
+   kill criterion on real M1 timings: before wiring.
+3. N4 a digest test that swaps a certified class and keeps the count.
+4. EngineVersion's owner and rule (SV-8-M1, as the response says).
+5. F10 the §8.7 Owed text (coordinator).
+6. Everything Mac-side in kernel-policy-R15.txt 1.4 and b2-net-R15.txt's six handovers,
+   unchanged by this PR.
+
+CERTIFIED: PR 111 at ec83591275ccbe955bfe107358b4c6c315725d2c1648d31714af7e0dea047cfb

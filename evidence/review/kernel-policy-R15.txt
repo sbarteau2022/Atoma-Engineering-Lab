@@ -1,0 +1,361 @@
+R15 review: the kernel network, its dynamic policy (SV-8), the kernels' math, and where
+inference time goes
+Reviewer: independent audit thread ("Audit the repo and README adversarially"), 2026-12-18,
+asked by the owner at 06:15Z: run R22 on the kernel network and its policy of choosing
+kernels and optimising in motion, fix what needs it, certify it ready to test, then audit
+the kernels and their math and the inference bottlenecks.
+Audited: main 6e77ad2. Cloud host, Linux x86_64, no MLX, no Metal: nothing in this file is a
+measurement of a kernel. Every figure in Part 3 is DERIVED from ledger rows named beside it.
+
+Interest stated: Part 1's fixes are this reviewer's own code (branch submit/sv8-join,
+commit 335ead1). An author does not certify their own packet (R15), so Part 1 ends in a
+submission to the orchestrator, not in a certificate. Parts 2 and 3 review code and
+measurements this reviewer did not write.
+
+==========================================================================================
+Verdicts
+==========================================================================================
+V-A  Static kernel network (registry, select, bind, agree, receipts v2), as merged by PR 108
+     and certified in b2-net-R15.txt: READY TO TEST on the M1. Nothing here reopens that
+     certificate. What "test" means is the six Mac handovers that review already lists;
+     none has been run.
+V-B  Dynamic policy (SV-8) as it stood on main: NOT READY, and not testable. Seven defects,
+     D1 to D7 below. D1 to D5 are fixed in submit/sv8-join; D6 and D7 cannot be fixed in the
+     cloud and are the packet in Part 1.4.
+V-C  Dynamic policy after submit/sv8-join: the cloud half is ready for the orchestrator's
+     R15. It is NOT ready to test on the served path, because the served path has nothing to
+     choose between (D6) and no switch to act on a choice (D7). Saying otherwise would
+     certify a controller with zero decisions to make.
+V-D  Kernels and math: no arithmetic defect found in the two kernels this repository wrote
+     or in the recurrent layer's normalisation, each checked against MLX 0.32.5's kernel
+     text as ported and mlx-lm 0.32.2's source. One precision difference from mlx-lm's own
+     code (K-1), to be decided on the M1.
+V-E  Bottlenecks: the largest known loss is outside the model step and has not been timed
+     since it was fixed. No speed change since R-035 (2026-12-16) has a timed figure. The
+     next act that moves this project is a sitting, not a kernel.
+
+==========================================================================================
+Part 1. The dynamic policy (SV-8)
+==========================================================================================
+1.1 What was on main (read whole: om-intel/src/{kernels,calibration,registry}.rs,
+    om-regulator/src/selection.rs and its tests, om-server/src/mlx.rs served_kernels/agree)
+
+D1  Three vocabularies that could not be joined. The registry speaks om_ir::kernel
+    (13 operations, bands of phase x rows x context, 14 variants, each with a u16 id that
+    receipts v2 already carry). calibration.rs had its own three operations
+    (attention, feed-forward, decode-step), its own two bands (prefill, decode) and a
+    string for the variant. selection.rs took an opaque string and had no notion of
+    operation or band at all: one controller, one flat list. No function anywhere mapped one
+    to another, and no test crossed two of the three.
+D2  The store could not hold the measurement it exists for. `insert` refused every record
+    whose backend was not Reference, and KernelSetId has one member, ReferenceOracle. An M1
+    time of an MLX kernel was unstorable. Its unit was microseconds per invocation; the
+    registry's Cost is nanoseconds per row. It also stored a "roofline prior": a computed
+    guess, filed beside measurements, in a system whose registry refuses to rank on
+    anything but a measured cost (H-CALIB-01).
+D3  The controller's prediction was whatever the caller passed. `record(predicted, ...)`
+    wrote the caller's number into the receipt; I recorded 123,456,789 and it was sealed.
+    A prediction-error ledger whose prediction is not the predictor's is not one.
+D4  No hysteresis, no cool-down, no confirmation. §3.4.5 requires the first two of any
+    in-motion policy. Probe of the old code (temporary test, since deleted; 1,000 steps,
+    exploration 0 unless said):
+      - both variants slow down 2x together: 12 switches, 6 steps on the slower one;
+      - two equal variants, 3 % jitter: 8 switches;
+      - seed says A, truth says B: 0 of 1,000 steps ever tried B.
+    A switch was taken on the argmin of two EWMAs every step, one of them always stale.
+D5  Dead and misleading parts. StepState carried free memory, queue depth and thermal
+    level; `decide` bound them to `_` under a comment describing a fallback that is not in
+    the code (free memory 0 and 1 GiB give identical ledgers). StepBudget made `decide`
+    refuse every step after the budget, forever: a server would stop choosing at step N.
+    The caller had to pass back an `explored` flag the API never returned (the old test
+    helper guessed it by trying false, then true).
+D6  Nothing to choose. On the shipped registry every served site has exactly one fit and no
+    entry has a cost (new test `the_shipped_registry_offers_one_variant_per_served_site...`
+    asserts it over 6 bands x every need). "Dynamic policy of choosing the proper kernel"
+    describes, today, a function that returns its only argument. The comment at
+    kernels.rs:286-302 says why the second decode attention is left out: registering both
+    would leave two unranked fits.
+D7  No actuator. The one setting selection reaches is attn_read, fixed when the engine is
+    created (mlx.rs served_kernels). `rows_` (joint pass) is fixed in the executor's
+    constructor (rt_mlx_model_executor.cpp:501) and is false whenever the read is gather,
+    so the two lossless switches that exist are welded together and neither moves after
+    start. Nothing on the served path writes or reads the store (§8.7 says so; correct).
+
+Also noted, not changed: om-intel/src/registry.rs is an older, parallel registry
+(KernelSetId, ARCH_RECEIPTS) beside kernels.rs. The store no longer uses it. Whether it is
+dead is the orchestrator's call (a DEL row, §8.9), not this review's.
+
+1.2 R22 for this piece
+Idea       Choose among kernel variants by measured cost on this device, and keep choosing
+           while the run goes on.
+Frontier   (from the reviewer's knowledge, not re-fetched today) FFTW's measuring planner and
+           ATLAS time variants once and keep the winner; cuDNN's find/benchmark mode times
+           convolution algorithms per shape at first use and caches the choice; TVM and
+           Halide autotune offline. MLX itself picks qmv / qmv_mma / qmm per matrix by shape,
+           statically. Two lessons carry: (a) every one of these measures per shape, which
+           is what Band is; (b) cuDNN's benchmark mode is the known cautionary case, since
+           the choice varies run to run and changes result bits unless confined to
+           deterministic algorithms. The family rule here (choose in motion only among
+           variants whose rows are bit-equal) is the right answer to (b) and is ahead of
+           that frontier; re-selection during a run is not something those systems do.
+Limit      Stated in Part 3.4: at one stream a perfect choice for every operation cannot
+           recover more than the step's non-bus time, 18 % (8-bit) and 32 % (4-bit) of the
+           best arm. The choice that is worth multiples is rows per pass.
+Prereg     Owed before any M1 number: PR-SV8-1, sketched in 1.4. Not written here; the
+           plan file is the orchestrator's.
+Next 2-5   1.4, in order.
+
+1.3 What submit/sv8-join changes (commit 335ead1; 10 files, +1,556 / -1,408)
+- selection.rs, version 2. One controller per Site (OperationId, BandId); candidates are
+  VariantIds; SelectionTable holds one per site and refuses an unknown site. `decide(step)`
+  returns the variant and the reason (unmeasured, confirm, explore, exploit);
+  `record(measured)` takes the prediction from the controller's own belief. Rule: a variant
+  with no measurement runs before it is ranked; a challenger must beat the chosen belief by
+  the stated hysteresis, rest on CONFIRMING_RUNS = 2 consecutive runs and be fresh, the
+  chosen belief must be fresh too, and the cool-down must have passed. A belief of a
+  variant not run on the step before is replaced by the new sample, not blended. StepState,
+  StepBudget, the explored flag and the string names are gone. All four tuning values are
+  in every receipt's hashed bytes.
+- calibration.rs, version 2. Keyed by the registry's Operation, Band and KernelVariant;
+  nanoseconds per row; measurements only. `insert` accepts any backend's record and refuses
+  one the registry does not hold for that operation in that band. Filed under device
+  fingerprint, engine version and Registry::digest (new), each refused by name when it
+  differs. `decode_for` accepts the canonical bytes only.
+- kernels.rs, additive. `choices()` returns the lossless alternatives of an ask: where two
+  fits are unranked and of one family they are the controller's candidates; of two families
+  they stay refused with H-CALIB-01. `select` is untouched.
+- Same probe on the new controller: common-mode 2x slowdown, 0 switches and 1 step on the
+  other variant; equal variants under 3 % jitter over 5,000 steps with 5 % exploration,
+  0 switches; a variant that alone slows 2x is left within 3 steps (bound stated: 8); a
+  wrong seed is corrected when exploration is above zero and, by statement and by test,
+  not when it is zero.
+
+Checks on the branch (cloud): cargo fmt --check 0; clippy --workspace --all-targets
+-D warnings 0; cargo test --workspace --no-fail-fast 1,955 passed, 0 failed, 23 ignored
+(main at the first audit: 1,838 with one red); om-freeze verify 13 ok; check holes,
+boundary, doc, prov syn, claims, wiring, intake parity ok; check_readme.py OK.
+Mutants planted by the author on the author's code (so: evidence, not certification):
+27 planted. 23 were caught at once. Three survived until a test was added for each
+(staleness ignored; the chosen belief replaced on a gap; `choices` keeping fits of a
+losing family). The last, a ledger `verify` whose digest check no test could fail because
+nothing outside the module can alter a ledger, was dead code and was removed. The list
+with the catching test of each is in the PR body.
+
+Limits of 1.3, stated so nobody reads more into it:
+- The costs in every new test are planted integers. They show how the rule answers a cost
+  stream. They say nothing about any kernel's speed.
+- The test registry `with_rows_alone` adds an entry the shipped registry does not have.
+  It is what a build with a joint/alone switch would register; it is not on the served path.
+- Tuning values (5 % hysteresis, cool-down 4, stale after 16) are test inputs, not
+  recommendations. R-035's round-to-round spread of 1.4 to 3.4 % is the only measured hint
+  and suggests hysteresis above 3.5 %; the values for the M1 belong in the prereg.
+- ONE_MIND §8.7 and §8.8 rows for calibration and selection stay "not wired". Correct.
+
+1.4 What makes it testable: packet SV-8-M1 (M1, for the owner's agent; fix-and-test)
+a. A switch. Let the executor take "joint rows on/off" per pass instead of once at
+   creation, and separate it from attn_read. Lossless by R-036 property 1 (M rows equal M
+   single steps at M = 2, 4, 8, 16). Register the alone arm (the entry in
+   `with_rows_alone`), with R-036 as its certificate.
+b. A cost source. Metal through MLX's lazy evaluation gives one time per pass, not per
+   operation, and this Mac has no GPU counters (R-040). So the site that can be measured is
+   the pass: time of the pass divided by its rows, filed under Linear for the band, since
+   Linear is what the two arms differ in. The K-E4 design (`qmv_rows_sweep.sh`, §3.4.5.1)
+   is the offline half of the same measurement and should be sat first: it fills the store.
+c. Wire it: at attach, `choices` per served site, seeds from the store, one Controller per
+   site with two or more candidates, `decide` before the pass and `record` after it in
+   om-drive's step loop, selection receipts beside the run record, the store written at
+   stop. A site with one candidate gets no controller.
+d. Prereg PR-SV8-1 before any timed number. Arms: fixed joint, fixed alone, controller.
+   Cells: PR-INF-1-M1's. Pass: reply bytes equal across all three arms in every cell
+   (voids the block if not); the controller's decode tok/s within the 0.965 to 1.035 band
+   of the better fixed arm in every cell; under a planted 2x slowdown of the chosen arm
+   (a test seam in the timing, not in the kernel) it leaves within the stated bound and
+   returns. Kill: controller below 0.965 of the better fixed arm in any cell means the
+   policy costs more than it finds, and the choice goes back to a static cost row.
+e. Only then a second pair. Decode attention (paged against gather) is the obvious one but
+   the registry holds them as two families; they would first need a row-equality
+   certificate at the registry's standard, and PR-PAGED-5's verdict.
+
+==========================================================================================
+Part 2. The kernels and their math: where and how each is computed
+==========================================================================================
+Served path, Qwen3.5-0.8B (the two whitelisted digests), native/rt/rt_mlx_model_executor.cpp
+unless another file is named. "MLX" means the library's own Metal kernel, called, not ours.
+
+Operation            Computed by                                  Where
+Embed                mx::take of quantized rows, then dequantise  :924-926
+Norm (RMS)           mx::fast::rms_norm                           :911
+Linear, 1 row        mx::quantized_matmul -> MLX qmv_fast         :878
+Linear, prefill      mx::quantized_matmul -> MLX per-matrix       :878 (2-16 rows dispatch,
+                     dispatch (qmv_fast / qmv_mma / qmm)          17+ qmm / qmm_splitk)
+Linear, 2+ decode    rt_qmv_rows, OURS (Metal source string run   rt_qmv_rows.h:19-118,
+rows                 through mx::fast::metal_kernel), 8 rows max  called at :888
+Position (RoPE)      mx::fast::rope, not traditional              :1069-1070
+Attention, prefill   mx::fast::scaled_dot_product_attention       :1101-1104
+Attention, decode    rt::paged_sdpa, OURS: MLX's vector SDPA      rt_paged_sdpa.cpp, called
+                     kernels with the K/V address replaced        :1095, :1449, :1545
+Gated-delta update   mx::fast::gated_delta_update, float32 state  :1133, :1187
+SwiGLU, SiLU, gates  mx::compile'd elementwise graphs             :1869-1910
+Head                 mx::quantized_matmul on the last row         :1257, :1384
+Sample (greedy)      mx::argmax on the GPU                        :1259, :1387, :1477
+
+So two kernels are this repository's; everything else is MLX's, composed. Both of ours are
+ports of an MLX kernel with one thing changed. That is the honest size of "our kernels".
+
+2.1 rt_qmv_rows (read line by line)
+The affine product y = sum_i x_i (s w_i + b) is computed as s * sum_i(x_i w_i) + b * sum_i
+x_i per group of 64 weights, which is MLX's factored form (K-LIN-6). 4-bit: the nibbles are
+masked in place (0x000f, 0x00f0, 0x0f00, 0xf000) and x is pre-divided by 16, 256, 4096;
+those divisions are by powers of two and exact, so no rounding is added to MLX's. Group
+index, byte offset and lane layout agree with the header's shape guard (cols a multiple of
+512, out a multiple of 8). Accumulation is float32, output cast to bfloat16 once. The
+weight row is loaded once and applied to all ROWS inputs: that is the entire speed claim.
+Correctness has a certificate (R-036). Speed has none: no ledger row times this kernel, and
+the registry's cost list for it is empty. Per thread it holds ROWS x 16 floats of x plus
+ROWS x 4 results; at ROWS = 8 that is 160 floats, which may or may not stay in registers on
+the M1's GPU. Whether 8 rows in one pass cost near 1x or near 8x of one row is the single
+most valuable unmeasured number in the engine, because Part 3.2 depends on it.
+
+2.2 rt::paged_sdpa
+MLX's sdpa_vector and its two-pass pair with only the key/value address function changed:
+cached keys through the block table, the new key from this step's array. Parity with MLX
+is byte-equal in every sitting that checked it (R-038 64 of 64, R-039 24 of 24, R-040 12 of
+12). It is slower than MLX's read on wall time at 8k and 32k tokens (1.35 to 1.54), the
+frozen block closed it (R-039), and R-040 located the loss in the split read of the new
+key: the diagnostic arm G1, which writes the new key into the pool first and reads all
+keys in one loop, ran at 0.84 and 1.01 of the flat kernel. The served decode attention is
+therefore a kernel the project's own measurements closed, kept because the joint pass
+requires it (:501). PR-PAGED-5 (frozen) and open PR 98 are the way out. This is the right
+next kernel work and it is already queued; nothing to add but priority (Part 3).
+
+2.3 Recurrent (gated-delta) layer, checked against mlx-lm 0.32.2's source
+(mlx_lm/models/gated_delta.py and qwen3_next.py, wheel from PyPI, read today)
+- Normalisation. The reference l2norm adds eps to sum(x^2); rms_norm adds it to mean(x^2).
+  With d the key dimension: x / sqrt(sum + eps) = (1/sqrt d) * x / sqrt(mean + eps/d). So
+  rms_eps = eps/d and k carries 1/sqrt d; q carries a further 1/sqrt d. The executor has
+  gd_rms_eps_ = 1e-6 * inv_d^2, k scale inv_d, q scale inv_d^2 (:494-497). mlx-lm
+  normalize_qk: rms_eps = eps * inv_scale**2, q = inv_scale**2 * rms, k = inv_scale * rms.
+  Equal.
+- Gates. g = exp(-exp(A_log) * softplus(a + dt_bias)) in float32, beta = sigmoid(b)
+  (:1905-1910). mlx-lm compute_g and gated_delta_update: equal, including the float32.
+- State float32 across steps (:1271-1283), for the reason recorded there. Sound: a decay
+  near 1 has 8 mantissa bits in bfloat16.
+- Chunk pinning (:1921-1933): MLX fixes its gated-delta chunk at the first call in the
+  process. The executor forces that first call. Correct and necessary for replay.
+
+K-1 (finding, UNVERIFIED on a device). mlx-lm 0.32.2's gated norm ends in
+`precise_swiglu(h, gate, x)`: silu(gate) and the product are computed in float32 and cast
+to the hidden type once (activations.py:15-18). The executor's gated norm
+(:1135 and :1192) calls the same compiled `c_swiglu_` it uses for the feed-forward
+(:1874-1877), which computes in[0] * sigmoid(in[0]) in the type of in[0]. `z` comes from
+`linear` and is bfloat16, so sigmoid(z) and z * sigmoid(z) are each rounded to 8 mantissa
+bits before the product with the normalised state. mlx-lm rounds once, we round up to
+three times, in every recurrent layer of every step. This is inside what PR-MLX-3 allows
+(its judge is a float32 pass with bounds, and R-030 passed), so it is not a certified
+defect. It is avoidable error in the direction of the one gate that sits at 0.972 of its
+bound (gate 2, 4-bit, chat-b02 position 13, R-030 and R-034). I could not check the array
+types by running it (no MLX here), so the claim is from reading. To settle on the M1:
+print the dtype of `z` and of `res[0]` at :1135; run the 13 cases with silu(z) computed in
+float32; compare each gate's worst margin with R-030. It changes bits, so it changes the
+kernel answer and needs the PR-MLX-3 run again before it could be served.
+
+2.4 Not audited
+The reference (CPU oracle) executor's arithmetic; MoE paths (:966-1018), which neither
+proven checkpoint uses; the torus Metal kernel, which is not on the served path; MLX's own
+kernels beyond what is ported. The fixed-point crates (om-fixed, om-torus) are not part of
+the served forward pass and were not read for this review.
+
+==========================================================================================
+Part 3. Where the time goes, against the machine's limit (all DERIVED)
+==========================================================================================
+Inputs: R-014 STREAM Copy 57.30 GB/s, Triad 46.23 GB/s (CPU; the GPU's read rate is not
+measured, see 3.5). R-032: GPU bytes read per decode step 836.8 MB (8-bit), 460.7 MB
+(4-bit), about 1k context. R-031: step time, same sitting, 8-bit / 4-bit: main 20.01 /
+14.05 ms; token-only 18.78 / 12.86; overlapped 17.90 / 11.81; mlx-lm 15.99 / 9.94.
+R-035: served, one stream, 4,000-byte prompt: 27.80 / 33.22 tok/s, which is 35.97 / 30.10
+ms a token; mlx-lm 52.32 / 84.23, oMLX 62.63 / 102.61.
+
+3.1 One decode token, one stream
+                                        8-bit              4-bit
+Bytes over Copy rate (the bus floor)    14.60 ms           8.04 ms
+mlx-lm step, share of it at the floor   15.99 ms, 91 %     9.94 ms, 81 %
+Our best step arm (overlap)             17.90 ms, 82 %     11.81 ms, 68 %
+  above the floor: ours / mlx-lm        3.30 / 1.39 ms     3.77 / 1.90 ms
+  ours minus mlx-lm                     1.91 ms            1.87 ms
+Served token (R-035) minus main step    15.96 ms           16.05 ms
+
+Three readings, in order of size.
+(i)   16 ms a token was spent outside the model step when R-035 was taken: 44 % of the
+      8-bit token and 53 % of the 4-bit one, and the same at both widths, so it does not
+      scale with weight bytes. That is the server (run record, digests, scheduling), not a
+      kernel. S-7a and B1-REC were written to remove it. Neither has a timed figure. (Two
+      sittings and two prompts are being subtracted here; the size of the term survives
+      that, its second digit does not.)
+(ii)  Against mlx-lm the best step arm carries 1.9 ms more at both widths. A cost that does
+      not move when the bytes halve is per-step and fixed: graph build, dispatch count,
+      command encoding. The executor already prints what would confirm it (RT_PROFILE
+      host_cpu_ms and graph_nodes, :1710-1719). T-S1 (one prebuilt step program) is the
+      packet aimed at it; its ceiling is this 1.9 ms, 11 % and 16 % of the step.
+(iii) mlx-lm itself is at 81 to 91 % of the bus floor. Single-stream decode on this chip is
+      nearly solved by the baseline. No kernel will buy a multiple there.
+
+3.2 Tokens per weight read: where multiples are
+The floor in 3.1 is per pass, not per token. A pass of M rows reads the weights once. In
+R-035 mlx-lm's aggregate went 41.96, 68.53, 92.23 tok/s at 1, 2, 4 streams (2.2x), ours
+stayed flat at 24 because each sequence was its own pass. S-7c and B1-BATCH make the joint
+pass; both are merged and certified for bytes; neither is timed. The same arithmetic is
+what makes a verify pass of M drafted tokens worth building (§8.4.14), and it is the only
+term on this page with headroom above 2x. It rests on 2.1's unmeasured number.
+
+3.3 The rest, smaller or conditional
+- Prefill in pieces of 64 tokens: first token 1,614 ms against 1,235 at 4,000 bytes and
+  0.45 to 0.67 of the baselines at 16,000 (R-035). Larger pieces change which MLX kernel
+  runs and so the bits (R-033); it needs its parity judged, as PR-INF-1-M1b already says.
+- Memory: 4.3 to 4.7 GB resident on an 8 GB machine, swap rising 0.2 to 2.4 GB during our
+  runs (R-035), because the page pool is allocated whole at start. Swap during a timed run
+  taxes every other term here. Sizing the pool to the admitted work is cheap and unbuilt.
+- Long context: K/V is 11.6 % (8-bit) and 16.8 % (4-bit) of step bytes at 32,768 tokens
+  (R-025) and the paged read is 1.35 to 1.54 of MLX's there. Matters only past about 8k.
+- Coded weights, shared scale tables, CPU-split head: measured, no gain (R-025, R-031,
+  R-032). Closed correctly; do not reopen.
+
+3.4 What a perfect per-operation choice could buy
+At most the step's time above the bus floor: 3.30 of 17.90 ms (18 %) at 8-bit, 3.77 of
+11.81 (32 %) at 4-bit, and most of that is 3.1 (ii), which a variant choice does not
+remove. The in-motion controller is therefore worth building for the choice that changes
+rows per pass (joint or alone, and later pass width), not for picking between two
+implementations of one operation. Part 1.4 is ordered accordingly.
+
+3.5 What would falsify this page
+The bus floor uses a CPU STREAM rate for a GPU read. mlx-lm at 91 % of it makes the rate
+plausible, but if the GPU reads faster than 57 GB/s the floor is lower and every "share at
+the floor" falls. A Metal read-rate measurement on the M1 (a blit or a sum over a buffer
+the size of the weights) would replace the assumption with a number. It is small and has
+not been done.
+
+3.6 Order of work that this page argues for
+1. Sit PR-INF-1-M1b (frozen since 2026-12-16; every arm exists). It times S-7a, S-7b and
+   S-7c at once and says how much of 3.1 (i) and 3.2 is already closed.
+2. Sit K-E4's rows sweep (2.1), which also fills the calibration store.
+3. SV-8-M1 (1.4) on the joint/alone pair.
+4. PR-PAGED-5, then un-weld the joint pass from the paged read.
+5. T-S1 for 3.1 (ii), with RT_PROFILE read first to confirm the 1.9 ms is host time.
+K-1 rides with whichever of these next re-runs PR-MLX-3.
+
+Standing-rule check
+R22 (finish to the limit, benchmark the throughput): breached in substance by the queue,
+not by any one packet. Since R-035 seven changes on the served step's path merged (S-7a, S-7b,
+S-7c, B1-REC, B1-BATCH, B1-LANE, B2-NET) with byte certificates and no time. Each is defensible
+alone; together the project has not measured itself against the frontier for two days of
+merges while the frozen block that would do it waits. G-WIRE: the SV-8 parts are honestly
+listed as unwired. No synthetic code: the new tests' costs are planted and say so in each
+file's header. Model-specific constants: none added.
+
+Submission
+Branch submit/sv8-join at 335ead1 plus this file. For the orchestrator's R15 by someone
+other than this thread. No certificate line is written here.
+
+Addendum, 2026-12-18 (author): sections 1.1 to 1.3 describe the controller as first
+submitted. The independent review (sv8-join-R15.txt) rejected that rule; the rule was
+replaced (windows, dominance, dwell). See evidence/review/sv8-join-response.txt and the
+module doc of crates/om-regulator/src/selection.rs for the current rule.

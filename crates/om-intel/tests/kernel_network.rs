@@ -10,19 +10,19 @@
 
 use om_discover::from_config_json;
 use om_intel::kernels::{
-    bind, coverage, needs, select, Ask, Entry, Machine, Need, NeedsRefusal, Registry, Unfit,
-    VARIANTS,
+    bind, bind_bands, choices, coverage, needs, select, Ask, Cost, Entry, Machine, Need,
+    NeedsRefusal, Registry, Unfit, VARIANTS,
 };
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, Why};
 use om_intel::{KernelClass, Purpose, SubstrateClass};
 use om_ir::core::{Fact, Phase};
 use om_ir::kernel::{
-    Band, ContextSpan, Device, Family, KernelVariant, Operation, RowInvariance, RowSpan,
-    WeightAccept,
+    Band, Capability, ContextSpan, DequantForm, Device, Family, KernelVariant, KindSet, Operation,
+    RowInvariance, RowSpan, WeightAccept,
 };
-use om_ir::model::{Dtype, ModelFacts, WeightFormat};
+use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts, WeightFormat};
 use om_ir::regulator::{Decision, DecisionPoint, PlanAction, PlanCost, PlanOption, Q32_31};
-use om_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
+use om_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backend, Backends, Os, Substrate};
 use om_ir::HoleId;
 
 const EXTRACTS: [(&str, &str); 5] = [
@@ -124,6 +124,8 @@ fn each_real_architecture_needs_the_operations_its_layers_state() {
             (MoeRoute, 40, false),
             (MoeExperts, 40, false),
             (Head, 0, true),
+            (Activation, 40, false),
+            (Sample, 0, true),
         ]
     );
     // Nemotron-H: Mamba2 and position-free attention blocks with no
@@ -140,6 +142,8 @@ fn each_real_architecture_needs_the_operations_its_layers_state() {
             (MoeRoute, 23, false),
             (MoeExperts, 23, false),
             (Head, 0, true),
+            (Activation, 23, false),
+            (Sample, 0, true),
         ]
     );
     // Gemma 4 E4B: 35 sliding and 7 global attention layers, all rotary.
@@ -153,6 +157,8 @@ fn each_real_architecture_needs_the_operations_its_layers_state() {
             (AttentionPaged, 7, false),
             (AttentionSliding, 35, false),
             (Head, 0, true),
+            (Activation, 42, false),
+            (Sample, 0, true),
         ]
     );
     // Muse Glimmer: its 13 global layers state no rotation.
@@ -166,6 +172,8 @@ fn each_real_architecture_needs_the_operations_its_layers_state() {
             (AttentionPaged, 13, false),
             (AttentionSliding, 39, false),
             (Head, 0, true),
+            (Activation, 52, false),
+            (Sample, 0, true),
         ]
     );
     // QwQ-32B: a plain dense transformer.
@@ -178,6 +186,8 @@ fn each_real_architecture_needs_the_operations_its_layers_state() {
             (Position, 64, false),
             (AttentionPaged, 64, false),
             (Head, 0, true),
+            (Activation, 64, false),
+            (Sample, 0, true),
         ]
     );
 }
@@ -332,7 +342,15 @@ fn this_build_holds_attention_and_position_for_every_architecture_and_nothing_el
                         (Ok(entry), Some(e)) => assert_eq!(entry.variant, e, "{name}"),
                         (Err(n), None) => {
                             assert_eq!(n.hole(), HoleId::Kernel01, "{name}");
-                            assert!(n.set_aside.is_empty());
+                            // Only the served MLX kernels, which are not the
+                            // oracle, are registered for it.
+                            assert!(n.set_aside.iter().all(|(_, why)| matches!(
+                                why,
+                                Unfit::Class {
+                                    is: KernelClass::Throughput,
+                                    wanted: KernelClass::Oracle
+                                }
+                            )));
                             assert_eq!(n.band, band);
                         }
                         other => panic!("{name} {}: {other:?}", c.need.operation),
@@ -360,12 +378,12 @@ fn no_real_architecture_binds_and_the_refusal_names_the_first_missing_operation(
         assert_eq!(e.operation, Operation::Embed, "{name}");
         assert_eq!(e.band, band);
         assert_eq!(e.hole(), HoleId::Kernel01);
-        assert!(e.set_aside.is_empty() && e.unranked.is_empty());
+        assert!(e.unranked.is_empty());
         assert_eq!(
             e.to_string(),
             "intel.kernel: no oracle variant for embed in band [decode rows=1 \
-             context=4097..=8192 id=0x604d] (hole=H-KERNEL-01, registered for the operation: \
-             none)",
+             context=4097..=8192 id=0x604d] (hole=H-KERNEL-01, mlx-embed: it is of class \
+             throughput, and the purpose needs class oracle)",
             "{name}"
         );
     }
@@ -393,8 +411,19 @@ fn a_substrate_class_with_no_parity_receipt_holds_nothing() {
         attention.answer.as_ref().unwrap_err().to_string(),
         "intel.kernel: no oracle variant for attention_paged in band [decode rows=1 \
          context=4097..=8192 id=0x604d] (hole=H-KERNEL-01, reference-attention: it holds no \
-         parity receipt for substrate class linux/arm64)"
+         parity receipt for substrate class linux/arm64; mlx-sdpa: it is of class throughput, \
+         and the purpose needs class oracle; rt-paged-sdpa: it is of class throughput, and the \
+         purpose needs class oracle)"
     );
+    // mlx-sdpa and rt-paged-sdpa are two entries each; set aside for one
+    // reason, each is named once.
+    let none = attention.answer.as_ref().unwrap_err();
+    for (i, pair) in none.set_aside.iter().enumerate() {
+        assert!(
+            !none.set_aside[i + 1..].contains(pair),
+            "named twice: {pair:?}"
+        );
+    }
 }
 
 // ------------------------------------------------------------ speculation
@@ -441,14 +470,16 @@ fn on_the_shipped_registry_no_real_model_can_step_so_there_is_nothing_to_offer()
         assert_eq!(
             e.to_string(),
             "intel.kernel: no oracle variant for embed in band [decode rows=1 \
-             context=513..=1024 id=0x604a] (hole=H-KERNEL-01, registered for the operation: none)",
+             context=513..=1024 id=0x604a] (hole=H-KERNEL-01, mlx-embed: it is of class \
+             throughput, and the purpose needs class oracle)",
             "{name}"
         );
     }
 }
 
-// NO BUILD SHIPS what follows. The shipped registry holds no weight kernel,
-// so it cannot reach any outcome of the enumerator but "cannot step". The
+// NO BUILD SHIPS what follows. The shipped registry holds no oracle weight
+// kernel and no verify-phase kernel of either class, so it cannot reach any
+// outcome of the enumerator but "cannot step". The
 // entries below are made for the tests of the enumerator's rule. They
 // describe no kernel, hold no parity receipt and are shown row-invariant by
 // no test, and each of their strings says so, so that a refusal printed from
@@ -466,11 +497,14 @@ const STAND: Entry = Entry {
     class: KernelClass::Oracle,
     backend: Backend::Reference,
     device: Device::Cpu,
+    capability: Capability::None,
     operations: &[Operation::AttentionPaged, Operation::AttentionSliding],
+    layer_kinds: KindSet::ALL,
     phases: Phase::ALL,
     rows: RowSpan::ANY,
     context: ContextSpan::ANY,
     weights: WeightAccept::ReadsNone,
+    form: None,
     elements: &[Dtype::F32],
     row_invariance: RowInvariance::Proven { evidence: NO_TEST },
     certified: &[
@@ -524,6 +558,7 @@ fn stand_in(verify_rows: u32) -> Vec<Entry> {
             scale: Dtype::F16,
             bias: Dtype::F16,
         },
+        form: Some(DequantForm::Factored),
         ..STAND
     };
     vec![
@@ -534,6 +569,8 @@ fn stand_in(verify_rows: u32) -> Vec<Entry> {
                 Operation::AttentionSliding,
                 Operation::GatedDeltaUpdate,
                 Operation::Mamba2Update,
+                Operation::Activation,
+                Operation::Sample,
             ],
             ..STAND
         },
@@ -1147,6 +1184,7 @@ fn the_enumerator_gives_the_same_answer_for_any_order_of_the_registry() {
         operation: Operation::Linear,
         band: Band::of(Phase::Verify, 4, 1000).unwrap(),
         purpose: Purpose::Verify,
+        layer_kinds: KindSet::NONE,
         weights: Fact::Known(Q8),
     };
     let registry = Registry::new(&base).unwrap();
@@ -1163,7 +1201,19 @@ fn the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows() {
     // rows their parity runs are recorded in.
     for e in VARIANTS {
         let rows: Vec<&str> = e.certified.iter().map(|(_, row)| *row).collect();
-        assert_eq!(rows, vec!["R-001", "R-003"], "{}", e.variant);
+        let expected: &[&str] = match e.variant {
+            KernelVariant::ReferenceAttention | KernelVariant::ReferencePosition => {
+                &["R-001", "R-003"]
+            }
+            // The joint pass of several rows exists from R-036's pin
+            // (`d2c3cec`) on: R-030, R-033 and R-034 never ran it (card
+            // K-LIN-3 §9).
+            KernelVariant::RtQmvRows => &["R-036"],
+            // A one-sequence served step under load ran them too: R-033.
+            KernelVariant::RtPagedSdpa | KernelVariant::MlxArgmax => &["R-030", "R-033", "R-034"],
+            _ => &["R-030", "R-034"],
+        };
+        assert_eq!(rows, expected, "{}", e.variant);
     }
     for e in stand_in(8) {
         assert!(e.certified.iter().all(|(_, row)| *row == NO_PARITY_RUN));
@@ -1171,5 +1221,704 @@ fn the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows() {
             e.row_invariance,
             RowInvariance::Proven { evidence: NO_TEST }
         );
+    }
+}
+
+/// Review B2-NET N2: the dequantization form of every shipped entry, pinned.
+/// The registry's checks hold the form's rules (a quantized reader states
+/// one, one variant one form, `EqualTo` across forms refused) but not which
+/// form an entry states, so a relabelled form would still check and bind.
+/// Each form is the one its entry's comment reads from the kernel it names:
+/// the embedding's `mx::dequantize` per weight (K-LIN-1); MLX's `qmv`
+/// factored (K-LIN-2), and `rt_qmv_rows` as it (K-LIN-3); the per-matrix
+/// dispatch of 2 to 16 rows by matrix, no one form (AUDIT §3); `qmm` and
+/// `qmm_splitk` per weight (K-LIN-4). Nothing else reads quantized weights.
+#[test]
+fn the_shipped_entries_state_the_dequantization_form_of_the_kernels_they_name() {
+    for e in VARIANTS {
+        let expected = match e.variant {
+            KernelVariant::MlxEmbed | KernelVariant::MlxQmm => Some(DequantForm::PerWeight),
+            KernelVariant::MlxQmv | KernelVariant::RtQmvRows => Some(DequantForm::Factored),
+            KernelVariant::MlxQmatmulDispatch => Some(DequantForm::ByMatrix),
+            _ => None,
+        };
+        assert_eq!(e.form, expected, "{}", e.variant);
+    }
+}
+
+// ------------------------------------------------- the served MLX kernels
+
+/// The M1 of R-003 with the `mlx` feature compiled in. No ledger row printed
+/// this record with both backends; the CPU half is R-003's, the
+/// accelerator half R-006's.
+fn m1_mlx() -> Substrate {
+    Substrate {
+        backends: Backends::of(&[Backend::Reference, Backend::Mlx]),
+        ..m1()
+    }
+}
+
+/// The accelerator record of R-006.
+fn m1_metal() -> Accelerator {
+    Accelerator {
+        kind: AcceleratorKind::Metal,
+        unified_memory: true,
+        working_set_bytes: Some(5_726_633_984),
+        max_buffer_bytes: Some(4_294_967_296),
+        name: Some("Apple M1".into()),
+    }
+}
+
+/// A test input, not a checkpoint's facts: the Qwen3.6 extract's layers
+/// (gated-delta and full attention, rotary) with each sparse feed-forward
+/// made dense, as both proven checkpoints are (`om-server/src/mlx.rs`), and
+/// the weights stated as 4-bit affine, group 64, bfloat16 scales and biases.
+fn dense_hybrid() -> ModelFacts {
+    let mut model = facts("qwen36");
+    for l in &mut model.layers {
+        l.ffn = FfnKind::Dense;
+    }
+    model.numerics.weights = Fact::Known(WeightFormat::Affine {
+        bits: 4,
+        group_size: 64,
+        scale: Dtype::Bf16,
+        bias: Dtype::Bf16,
+    });
+    model
+}
+
+/// What `rt_mlx_model_executor.cpp` runs under the served settings, stated
+/// from its code and independently of the registry:
+///
+/// - `linear` gives a prefill chunk's L rows to `mx::quantized_matmul`
+///   (`:878`), which MLX 0.32.5 dispatches per matrix by L
+///   (`evidence/intake/qmv-rows/AUDIT.txt` §3): L = 1 is `qmv_fast`; from 2
+///   to 16 rows a matrix may go to `qmv_fast`, `qmv_mma` or `qmm` by its
+///   shape (`qmv_mma` takes up to 16 rows, `quantized.cpp` 2226-2229); from
+///   17 every matrix goes to `qmm` or `qmm_splitk`.
+/// - Two or more decode rows go to `linear_rows` (`rt_qmv_rows`).
+/// - The head reads only the last row of a single-sequence pass
+///   (`:1378`, `:1384`), so one row; in a joint decode pass, `linear_rows`.
+/// - `paged_step` is one query row with a context before it (a context of
+///   at least two after the step), on every decode row and on a one-token
+///   prefill chunk that follows another.
+fn executor_runs(op: Operation, phase: Phase, rows: u32, context_after: u32) -> KernelVariant {
+    use KernelVariant::*;
+    match op {
+        Operation::Embed => MlxEmbed,
+        Operation::Norm => MlxRmsNorm,
+        Operation::Linear | Operation::Head if rows == 1 => MlxQmv,
+        Operation::Linear | Operation::Head if phase == Phase::Decode => RtQmvRows,
+        Operation::Head => MlxQmv,
+        Operation::Linear if rows <= 16 => MlxQmatmulDispatch,
+        Operation::Linear => MlxQmm,
+        Operation::Position => MlxRope,
+        Operation::AttentionPaged if phase == Phase::Decode => RtPagedSdpa,
+        Operation::AttentionPaged if rows == 1 && context_after >= 2 => RtPagedSdpa,
+        Operation::AttentionPaged => MlxSdpa,
+        Operation::GatedDeltaUpdate => MlxGatedDelta,
+        Operation::Activation => MlxSwiglu,
+        Operation::Sample => MlxArgmax,
+        other => panic!("the executor runs no {other}"),
+    }
+}
+
+#[test]
+fn every_served_band_selects_the_one_kernel_the_executor_runs_with_no_cost() {
+    let substrate = m1_mlx();
+    let metal = m1_metal();
+    let machine = Machine {
+        substrate: &substrate,
+        accelerator: Some(&metal),
+    };
+    let model_needs = needs(&dense_hybrid()).unwrap();
+    let mut probed = 0;
+    let grid = [
+        (
+            Phase::PrefillChunk,
+            &[1u32, 2, 3, 8, 13, 16, 17, 31, 32, 33, 63, 64][..],
+        ),
+        (Phase::Decode, &[1u32, 2, 3, 4, 8, 9, 16, 32, 33, 100][..]),
+    ];
+    for (phase, rows_list) in grid {
+        for &rows in rows_list {
+            for context in [1u32, 2, 3, 64, 65, 1000, 8192, 262_144] {
+                // A decode step follows a prompt: two tokens at least after it.
+                if context < rows || (phase == Phase::Decode && context < 2) {
+                    continue;
+                }
+                let band = Band::of(phase, rows, context).unwrap();
+                for need in &model_needs {
+                    let got = select(
+                        &shipped(),
+                        &machine,
+                        &Ask {
+                            operation: need.operation,
+                            band,
+                            purpose: Purpose::Serve,
+                            layer_kinds: need.kinds,
+                            weights: need.weights,
+                        },
+                    )
+                    .unwrap_or_else(|e| panic!("{e}"));
+                    let (lo, hi) = band.context().range();
+                    // The band's whole octave is one answer: its ends agree.
+                    assert_eq!(
+                        executor_runs(need.operation, phase, rows, lo.max(1)),
+                        executor_runs(need.operation, phase, rows, hi)
+                    );
+                    assert_eq!(
+                        got.variant,
+                        executor_runs(need.operation, phase, rows, context),
+                        "{} {band}",
+                        need.operation
+                    );
+                    // No cost is measured: the one fit was chosen without one.
+                    assert!(got.costs.is_empty());
+                    probed += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(probed, 1071);
+}
+
+#[test]
+fn serving_binds_every_band_or_names_what_is_missing() {
+    let substrate = m1_mlx();
+    let metal = m1_metal();
+    let machine = Machine {
+        substrate: &substrate,
+        accelerator: Some(&metal),
+    };
+    let bands = [
+        Band::of(Phase::PrefillChunk, 64, 64).unwrap(),
+        Band::of(Phase::Decode, 3, 9000).unwrap(),
+    ];
+    let bound = bind_bands(
+        &shipped(),
+        &machine,
+        &needs(&dense_hybrid()).unwrap(),
+        Purpose::Serve,
+        &bands,
+    )
+    .unwrap();
+    assert_eq!(bound.len(), 2);
+    assert!(bound[1]
+        .1
+        .iter()
+        .any(|(o, e)| *o == Operation::Linear && e.variant == KernelVariant::RtQmvRows));
+
+    // The real Qwen3.6 has sparse feed-forward parts: no served kernel
+    // routes experts, and the refusal names the operation and the band.
+    let mut moe = facts("qwen36");
+    moe.numerics.weights = dense_hybrid().numerics.weights;
+    let e = bind_bands(
+        &shipped(),
+        &machine,
+        &needs(&moe).unwrap(),
+        Purpose::Serve,
+        &bands,
+    )
+    .unwrap_err();
+    assert_eq!(e.operation, Operation::MoeRoute);
+    assert_eq!(e.band, bands[0]);
+    assert_eq!(e.hole(), HoleId::Kernel01);
+    assert_eq!(
+        e.to_string(),
+        "intel.kernel: no throughput variant for moe_route in band [prefill rows=33..=64 \
+         context=33..=64 id=0x5846] (hole=H-KERNEL-01, registered for the operation: none)"
+    );
+
+    // A layer kind the executor does not implement is named.
+    let mut plain = dense_hybrid();
+    plain.layers[0].kind = LayerKind::MlpOnly;
+    let e = bind_bands(
+        &shipped(),
+        &machine,
+        &needs(&plain).unwrap(),
+        Purpose::Serve,
+        &bands,
+    )
+    .unwrap_err();
+    assert_eq!(e.operation, Operation::Norm);
+    assert_eq!(
+        e.set_aside,
+        vec![(
+            KernelVariant::MlxRmsNorm,
+            Unfit::LayerKinds {
+                missing: KindSet::of(&[LayerKind::MlpOnly])
+            }
+        )]
+    );
+    assert!(e
+        .to_string()
+        .contains("mlx-rms-norm: it does not serve the operation in layer kinds mlp_only"));
+}
+
+#[test]
+fn the_served_kernels_need_the_device_its_shared_memory_and_a_format_they_read() {
+    let substrate = m1_mlx();
+    let model_needs = needs(&dense_hybrid()).unwrap();
+    let band = Band::of(Phase::Decode, 1, 100).unwrap();
+    let ask = |op: Operation| {
+        let need = model_needs.iter().find(|n| n.operation == op).unwrap();
+        Ask {
+            operation: op,
+            band,
+            purpose: Purpose::Serve,
+            layer_kinds: need.kinds,
+            weights: need.weights,
+        }
+    };
+    // No accelerator in the record.
+    let e = select(&shipped(), &on(&substrate), &ask(Operation::Linear)).unwrap_err();
+    assert!(e
+        .set_aside
+        .iter()
+        .all(|(_, why)| *why == Unfit::NoDevice(Device::Accelerator(AcceleratorKind::Metal))));
+    // A device that does not share memory with the host: the attention
+    // kernels read pages the host wrote, so they are refused by name.
+    let mut discrete = m1_metal();
+    discrete.unified_memory = false;
+    let machine = Machine {
+        substrate: &substrate,
+        accelerator: Some(&discrete),
+    };
+    let e = select(&shipped(), &machine, &ask(Operation::AttentionPaged)).unwrap_err();
+    assert!(e.set_aside.contains(&(
+        KernelVariant::RtPagedSdpa,
+        Unfit::Capability(Capability::UnifiedMemory)
+    )));
+    assert!(e.to_string().contains(
+        "rt-paged-sdpa: it needs device capability unified_memory and the hardware record does \
+         not state it"
+    ));
+    assert!(select(&shipped(), &machine, &ask(Operation::Linear)).is_ok());
+    // A format no served kernel reads: 6-bit.
+    let metal = m1_metal();
+    let machine = Machine {
+        substrate: &substrate,
+        accelerator: Some(&metal),
+    };
+    let mut six = ask(Operation::Linear);
+    six.weights = Fact::Known(WeightFormat::Affine {
+        bits: 6,
+        group_size: 64,
+        scale: Dtype::Bf16,
+        bias: Dtype::Bf16,
+    });
+    let e = select(&shipped(), &machine, &six).unwrap_err();
+    assert!(e
+        .set_aside
+        .contains(&(KernelVariant::MlxQmv, Unfit::Weights)));
+    // The norm's format is not stated by discovery; the served norm reads
+    // it because the executor checks it at load, and only then.
+    let norm = ask(Operation::Norm);
+    assert_eq!(norm.weights, Fact::Unknown);
+    assert_eq!(
+        select(&shipped(), &machine, &norm).unwrap().variant,
+        KernelVariant::MlxRmsNorm
+    );
+    let mut quantized_norm = norm;
+    quantized_norm.weights = dense_hybrid().numerics.weights;
+    let e = select(&shipped(), &machine, &quantized_norm).unwrap_err();
+    assert_eq!(
+        e.set_aside,
+        vec![(KernelVariant::MlxRmsNorm, Unfit::Weights)]
+    );
+}
+
+/// The join of SV-8: the registry names the lossless alternatives of a site,
+/// the calibration store seeds their costs, and the in-motion controller is
+/// keyed by the same operation, band and variant ids
+/// (`evidence/review/kernel-policy-R15.txt`).
+mod in_motion {
+    use super::*;
+    use om_intel::{
+        in_motion, lossless_receipt, CalibrationRecord, CalibrationStore, DeviceFingerprint,
+        EngineVersion, WeightsDigest, REGISTRY_MISMATCH,
+    };
+    use om_ir::regulator::{
+        Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights,
+    };
+    use om_regulator::selection::{ExplorationShare, InitialRule, LosslessReceipt, Reason, Tuning};
+
+    fn policy() -> Policy {
+        let weights = Weights::new(Q32_31(1 << 20), Q32_31(0), Q32_31(0), Q32_31(0)).unwrap();
+        Policy::new(
+            PolicyVersion(1),
+            Bases::new(4, 2).unwrap(),
+            Mode::Shadow,
+            ThrottleRule::StrainedBand,
+            128,
+            Calibration::Uncalibrated {
+                value: Q32_31(1 << 30),
+            },
+            Calibration::Uncalibrated { value: weights },
+        )
+        .unwrap()
+    }
+
+    /// The shipped entries and one more: `mlx-qmv` for a decode pass of two
+    /// or more rows, each row given to it alone. That is what the executor
+    /// runs when its joint pass is off (`rows_` false,
+    /// `rt_mlx_model_executor.cpp`), and `rt-qmv-rows` is registered as
+    /// bit-equal to it row for row (R-036). The shipped registry leaves it
+    /// out because nothing ranks the two; this is the registry a build with
+    /// a switch between them would ship.
+    fn with_rows_alone() -> Vec<Entry> {
+        let mut entries = VARIANTS.to_vec();
+        let joint = *entries
+            .iter()
+            .find(|e| e.variant == KernelVariant::RtQmvRows)
+            .unwrap();
+        let alone = *entries
+            .iter()
+            .find(|e| {
+                e.variant == KernelVariant::MlxQmv && e.operations.contains(&Operation::Linear)
+            })
+            .unwrap();
+        entries.push(Entry {
+            phases: joint.phases,
+            rows: joint.rows,
+            ..alone
+        });
+        entries
+    }
+
+    fn linear_ask(model: &ModelFacts, band: Band) -> Ask {
+        let need = needs(model)
+            .unwrap()
+            .into_iter()
+            .find(|n| n.operation == Operation::Linear)
+            .unwrap();
+        Ask {
+            operation: Operation::Linear,
+            band,
+            purpose: Purpose::Serve,
+            layer_kinds: need.kinds,
+            weights: need.weights,
+        }
+    }
+
+    #[test]
+    fn the_shipped_registry_offers_one_variant_per_served_site_so_nothing_is_chosen_in_motion() {
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let model = dense_hybrid();
+        let mut sites = 0;
+        for (phase, rows) in [
+            (Phase::PrefillChunk, 1u32),
+            (Phase::PrefillChunk, 13),
+            (Phase::PrefillChunk, 64),
+            (Phase::Decode, 1),
+            (Phase::Decode, 4),
+            (Phase::Decode, 16),
+        ] {
+            let band = Band::of(phase, rows, 8192).unwrap();
+            for need in needs(&model).unwrap() {
+                let ask = Ask {
+                    operation: need.operation,
+                    band,
+                    purpose: Purpose::Serve,
+                    layer_kinds: need.kinds,
+                    weights: need.weights,
+                };
+                let got = choices(&shipped(), &machine, &ask).unwrap_or_else(|e| panic!("{e}"));
+                assert_eq!(got.entries.len(), 1, "{} {band}", need.operation);
+                assert_eq!(
+                    got.entries[0].variant,
+                    select(&shipped(), &machine, &ask).unwrap().variant
+                );
+                sites += 1;
+            }
+        }
+        assert!(sites >= 6 * 8, "{sites}");
+    }
+
+    #[test]
+    fn two_unranked_variants_of_one_family_are_the_controllers_candidates() {
+        let entries = with_rows_alone();
+        let registry = Registry::new(&entries).unwrap();
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let band = Band::of(Phase::Decode, 4, 1024).unwrap();
+        let ask = linear_ask(&dense_hybrid(), band);
+
+        // The static rule refuses: two fits, no measured cost.
+        let refusal = select(&registry, &machine, &ask).unwrap_err();
+        assert_eq!(refusal.hole(), HoleId::Calib01);
+        assert_eq!(
+            refusal.unranked,
+            vec![KernelVariant::MlxQmv, KernelVariant::RtQmvRows]
+        );
+        // Both are of one family, so they are alternatives, not a refusal.
+        let got = choices(&registry, &machine, &ask).unwrap();
+        assert_eq!(got.family, KernelVariant::MlxQmv);
+        let variants: Vec<KernelVariant> = got.entries.iter().map(|e| e.variant).collect();
+        assert_eq!(
+            variants,
+            vec![KernelVariant::MlxQmv, KernelVariant::RtQmvRows]
+        );
+
+        // With no store there is no seed, and the header says how the first
+        // choice was made: by the lower id, named.
+        let bare = in_motion(&got, None).unwrap();
+        assert_eq!(bare.seeds_from, None);
+        assert!(bare.candidates.iter().all(|c| c.seed_cost.is_none()));
+        let tuning = Tuning::new(ExplorationShare::new(20).unwrap(), 50, 8, 64, 8).unwrap();
+        let unseeded = bare.controller(&policy(), tuning, 1).unwrap();
+        assert_eq!(unseeded.chosen(), KernelVariant::MlxQmv.id());
+        assert_eq!(
+            unseeded.ledger().header().initial_rule,
+            InitialRule::NoSeedByLowerId
+        );
+
+        // One of the two has a record in the store (a planted cost).
+        let mut store = CalibrationStore::new(
+            DeviceFingerprint([1; 32]),
+            EngineVersion(1),
+            WeightsDigest([2; 32]),
+            &registry,
+        );
+        store
+            .insert(
+                &registry,
+                CalibrationRecord {
+                    operation: Operation::Linear,
+                    band,
+                    variant: KernelVariant::RtQmvRows,
+                    ns_per_row: 700,
+                    samples: 8,
+                    at_step: 0,
+                },
+            )
+            .unwrap();
+        let joined = in_motion(&got, Some(&store)).unwrap();
+        // The site and the candidates are the registry's own ids, in id
+        // order, each with the marker its entry gives it and the store's
+        // cost for it at this site.
+        assert_eq!(joined.site.operation, Operation::Linear.id());
+        assert_eq!(joined.site.band, band.id());
+        let seen: Vec<_> = joined
+            .candidates
+            .iter()
+            .map(|c| (c.variant, c.receipt, c.seed_cost))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                (
+                    KernelVariant::MlxQmv.id(),
+                    LosslessReceipt::FamilyDefinition,
+                    None
+                ),
+                (
+                    KernelVariant::RtQmvRows.id(),
+                    LosslessReceipt::FamilyEqualRows,
+                    Some(700)
+                ),
+            ]
+        );
+        for e in &got.entries {
+            let c = joined
+                .candidates
+                .iter()
+                .find(|c| c.variant == e.variant.id())
+                .unwrap();
+            assert_eq!(c.receipt, lossless_receipt(e.family));
+        }
+        // Whatever order the alternatives come in.
+        let mut reversed = got.clone();
+        reversed.entries.reverse();
+        assert_eq!(in_motion(&reversed, Some(&store)).unwrap(), joined);
+        // The seeds are tied to the store they came from.
+        assert_eq!(joined.seeds_from, Some(store.key().digest()));
+
+        let mut controller = joined.controller(&policy(), tuning, 1).unwrap();
+        assert_eq!(
+            controller.ledger().header().seeds_from,
+            Some(store.key().digest())
+        );
+        assert_eq!(
+            controller.ledger().header().initial_rule,
+            InitialRule::LowestSeed
+        );
+        // The seeded variant is chosen; the one with no record is run first.
+        assert_eq!(controller.chosen(), KernelVariant::RtQmvRows.id());
+        let first = controller.decide(0).unwrap();
+        assert_eq!(
+            (first.variant, first.reason),
+            (KernelVariant::MlxQmv.id(), Reason::Unmeasured)
+        );
+        // The receipt names the site and the variant by the registry's ids.
+        let receipt = controller.record(2_100).unwrap();
+        let body = receipt.body();
+        assert_eq!(
+            Operation::from_id(body.site.operation),
+            Some(Operation::Linear)
+        );
+        assert_eq!(Band::from_id(body.site.band).unwrap(), band);
+        assert_eq!(
+            KernelVariant::from_id(body.ran),
+            Some(KernelVariant::MlxQmv)
+        );
+
+        // A store with a record for neither candidate at this site seeds
+        // nothing, so nothing is said to come from it.
+        let empty = CalibrationStore::new(
+            DeviceFingerprint([1; 32]),
+            EngineVersion(1),
+            WeightsDigest([2; 32]),
+            &registry,
+        );
+        assert_eq!(in_motion(&got, Some(&empty)).unwrap().seeds_from, None);
+    }
+
+    #[test]
+    fn the_join_refuses_what_it_states() {
+        let entries = with_rows_alone();
+        let registry = Registry::new(&entries).unwrap();
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let band = Band::of(Phase::Decode, 4, 1024).unwrap();
+        let ask = linear_ask(&dense_hybrid(), band);
+        let got = choices(&registry, &machine, &ask).unwrap();
+        let refused = |c: &om_intel::kernels::Choices<'_>, s: Option<&CalibrationStore>| {
+            in_motion(c, s).unwrap_err().to_string()
+        };
+
+        // A store filed under the shipped registry, not the one read.
+        let other = CalibrationStore::new(
+            DeviceFingerprint([1; 32]),
+            EngineVersion(1),
+            WeightsDigest([2; 32]),
+            &shipped(),
+        );
+        let e = refused(&got, Some(&other));
+        assert!(e.contains(REGISTRY_MISMATCH), "{e}");
+        assert!(e.contains("operation=linear"), "{e}");
+
+        // No alternative.
+        let mut none = got.clone();
+        none.entries.clear();
+        assert!(refused(&none, None).contains("no alternative"));
+
+        // An alternative of another family than the one stated.
+        let rope = shipped()
+            .entries()
+            .iter()
+            .find(|e| e.variant == KernelVariant::MlxRope)
+            .unwrap();
+        let mut mixed = got.clone();
+        mixed.entries.push(rope);
+        let e = refused(&mixed, None);
+        assert!(e.contains("an alternative of another family"), "{e}");
+        assert!(e.contains("variant=mlx-rope"), "{e}");
+
+        // An alternative not shown row invariant, in a band that needs it.
+        assert!(band.needs_row_invariance());
+        let mut not_shown = *got.entries[1];
+        not_shown.row_invariance = RowInvariance::NotShown;
+        let mut weak = got.clone();
+        weak.entries[1] = &not_shown;
+        let e = refused(&weak, None);
+        assert!(e.contains("not shown row invariant"), "{e}");
+    }
+
+    #[test]
+    fn unranked_variants_of_two_families_stay_refused() {
+        // A registry whose per-matrix dispatch entry also spans the prefill
+        // pieces `mlx-qmm` serves: two fits of two families (their bits may
+        // differ), so no cost measured in motion may choose between them.
+        let mut entries = VARIANTS.to_vec();
+        let qmm = *entries
+            .iter()
+            .find(|e| e.variant == KernelVariant::MlxQmm)
+            .unwrap();
+        let dispatch = *entries
+            .iter()
+            .find(|e| e.variant == KernelVariant::MlxQmatmulDispatch)
+            .unwrap();
+        assert_ne!(qmm.family_name(), dispatch.family_name());
+        entries.push(Entry {
+            rows: qmm.rows,
+            ..dispatch
+        });
+        let registry = Registry::new(&entries).unwrap();
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let ask = linear_ask(
+            &dense_hybrid(),
+            Band::of(Phase::PrefillChunk, 64, 8192).unwrap(),
+        );
+        let refusal = choices(&registry, &machine, &ask).unwrap_err();
+        assert_eq!(refusal.hole(), HoleId::Calib01);
+        assert_eq!(
+            refusal.unranked,
+            vec![KernelVariant::MlxQmm, KernelVariant::MlxQmatmulDispatch]
+        );
+
+        // With a cost on each (planted here, no measurement) the static rule
+        // ranks them, and the alternatives are the winner's family alone.
+        let planted = |ns_per_row: u64| -> &'static [Cost] {
+            Box::leak(Box::new([Cost {
+                class: SubstrateClass {
+                    os: Os::Macos,
+                    arch: Arch::Arm64,
+                },
+                phase: Phase::PrefillChunk,
+                rows: qmm.rows,
+                context: qmm.context,
+                ns_per_row,
+                bytes_per_row: 1,
+                ledger: "planted in this test",
+            }]))
+        };
+        let last = entries.len() - 1;
+        entries[last].costs = planted(800);
+        let at = entries
+            .iter()
+            .position(|e| e.variant == KernelVariant::MlxQmm)
+            .unwrap();
+        entries[at].costs = planted(900);
+        // An exact tie between the two families is as unranked as no cost
+        // at all: it stays the refusal, in either order of the entries, and
+        // no id breaks it.
+        entries[last].costs = planted(900);
+        entries[at].costs = planted(900);
+        for reversed in [false, true] {
+            let mut tied = entries.clone();
+            if reversed {
+                tied.reverse();
+            }
+            let registry = Registry::new(&tied).unwrap();
+            let refusal = choices(&registry, &machine, &ask).unwrap_err();
+            assert_eq!(refusal.hole(), HoleId::Calib01);
+            assert!(refusal.unranked.is_empty(), "{refusal}");
+            assert_eq!(
+                refusal.tied,
+                vec![KernelVariant::MlxQmm, KernelVariant::MlxQmatmulDispatch]
+            );
+        }
+        entries[last].costs = planted(800);
+        let registry = Registry::new(&entries).unwrap();
+        let got = choices(&registry, &machine, &ask).unwrap();
+        assert_eq!(got.family, KernelVariant::MlxQmatmulDispatch);
+        assert_eq!(got.entries.len(), 1);
+        assert_eq!(got.entries[0].variant, KernelVariant::MlxQmatmulDispatch);
     }
 }

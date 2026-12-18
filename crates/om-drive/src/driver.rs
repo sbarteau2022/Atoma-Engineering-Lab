@@ -34,6 +34,7 @@
 use crate::config::{DriveConfig, EngineSpec};
 use crate::pipeline::{build_engine, Pipeline, Ran, StepFailure};
 use crate::policy::{refuse, RegSide};
+use crate::record::StepKernels;
 use crate::record::MAX_REQUEST_ID;
 use crate::run::{write_run, RunRecord};
 use om_core::Identity;
@@ -43,6 +44,7 @@ use om_ir::substrate::Backend;
 use om_ir::text::Span;
 use om_ir::OmError;
 use om_regulator::RegulatorLog;
+use om_sched::abi::StepPlan;
 use om_sched::record::{InputEvent, NoPlanReason};
 use om_sched::types::Request;
 use om_sched::{Completion, DecisionLog, InputLog, Output, Refusal, SchedulerCore};
@@ -138,6 +140,11 @@ pub struct DriveStats {
     pub submitted: u64,
     pub refused: u64,
     pub ended: u64,
+    /// Packet ASYNC-1. Steps planned ahead, while the step before them ran.
+    pub ahead_planned: u64,
+    /// Packet ASYNC-1. Asks for a step ahead the scheduler declined because
+    /// the step in flight could change it (`NoPlanReason::AheadUnsafe`).
+    pub ahead_declined: u64,
 }
 
 /// How a shutdown treats requests that are still live.
@@ -158,6 +165,9 @@ pub struct Driver {
     produced: Vec<(u64, u32)>,
     stats: DriveStats,
     closed: bool,
+    /// Packet ASYNC-1. The plans handed to the engine and not finished, in
+    /// plan order (at most `pipeline_depth`).
+    flying: VecDeque<StepPlan>,
 }
 
 impl Driver {
@@ -169,8 +179,16 @@ impl Driver {
         spec: &EngineSpec,
         identity: Identity,
     ) -> Result<Driver, OmError> {
+        let kernels = StepKernels::of(spec)?;
         let engine = build_engine(&cfg, spec, &identity)?;
-        Driver::open_on(cfg, engine, identity, spec.executor.backend(), spec.draft)
+        Driver::open_on(
+            cfg,
+            engine,
+            identity,
+            spec.executor.backend(),
+            kernels,
+            spec.draft,
+        )
     }
 
     /// As [`Driver::open`] with an engine the caller built (it must have
@@ -193,8 +211,9 @@ impl Driver {
             ));
         }
         // The narrowest sets (every scheduler point at its default). Off and
-        // Shadow never read them: neither acts on an option.
-        Driver::open_on(cfg, engine, identity, Backend::Mlx, None)
+        // Shadow never read them: neither acts on an option. A caller-built
+        // engine states no spec, so the run binds no kernels.
+        Driver::open_on(cfg, engine, identity, Backend::Mlx, None, None)
     }
 
     /// Opens on an engine built for `backend`, the executor whose lossless
@@ -204,10 +223,11 @@ impl Driver {
         engine: Engine,
         identity: Identity,
         backend: Backend,
+        kernels: Option<StepKernels>,
         lane: Option<crate::lane::DraftLane>,
     ) -> Result<Driver, OmError> {
         let reg = RegSide::live(cfg.regulator);
-        let pipe = Pipeline::open(&cfg, engine, identity, reg, backend, lane)?;
+        let pipe = Pipeline::open(&cfg, engine, identity, reg, backend, kernels, lane)?;
         Ok(Driver {
             pipe,
             cfg,
@@ -216,6 +236,7 @@ impl Driver {
             produced: Vec::new(),
             stats: DriveStats::default(),
             closed: false,
+            flying: VecDeque::new(),
         })
     }
 
@@ -361,47 +382,88 @@ impl Driver {
         }
     }
 
-    /// One turn of the loop: asks the scheduler for a plan, runs it on the
-    /// engine, records it, and applies the result (or the failure).
+    /// One turn of the loop: applies the result (or the failure) of one
+    /// step. With no step in flight it first asks the scheduler for a plan
+    /// and hands it to the engine. At pipeline depth 2 (packet ASYNC-1) it
+    /// then asks for the step after it, which the engine queues behind the
+    /// one running, before it waits for the oldest step's result: the
+    /// scheduler plans while the engine runs.
     pub fn step(&mut self) -> Result<StepReport, DriveError> {
         self.alive()?;
         let ended_before = self.stats.ended;
-        let out = self.apply(InputEvent::RequestStep)?;
-        let plan = match out {
-            Output::Plan { plan, .. } => plan,
-            Output::NoPlan { reason, .. } => {
-                return Ok(StepReport {
-                    kind: StepKind::NoPlan(reason),
-                    plan_id: None,
-                    sequences: 0,
-                    tokens_in: 0,
-                    tokens_out: 0,
-                    ended: (self.stats.ended - ended_before) as u32,
-                })
+        if self.pipe.in_flight() == 0 {
+            let out = self.apply(InputEvent::RequestStep)?;
+            match out {
+                Output::Plan { plan, .. } => {
+                    if let Err(e) = self.pipe.submit(&plan) {
+                        return Err(self.die(&e));
+                    }
+                    self.flying.push_back(plan);
+                }
+                Output::NoPlan { reason, .. } => {
+                    return Ok(StepReport {
+                        kind: StepKind::NoPlan(reason),
+                        plan_id: None,
+                        sequences: 0,
+                        tokens_in: 0,
+                        tokens_out: 0,
+                        ended: (self.stats.ended - ended_before) as u32,
+                    })
+                }
+                Output::Refused(r) => {
+                    return Err(self.die(&refuse(
+                        "drive.step",
+                        "the scheduler refused a step request",
+                        format!("refusal=\"{r}\""),
+                    )))
+                }
+                other => {
+                    return Err(self.die(&refuse(
+                        "drive.step",
+                        "the scheduler answered a step request with another output",
+                        format!("output={other:?}"),
+                    )))
+                }
             }
-            Output::Refused(r) => {
-                return Err(self.die(&refuse(
-                    "drive.step",
-                    "the scheduler refused a step request",
-                    format!("refusal=\"{r}\""),
-                )))
+        }
+        if self.cfg.pipeline_depth > 1 && self.pipe.in_flight() == 1 {
+            match self.apply(InputEvent::RequestStepAhead)? {
+                Output::Plan { plan, .. } => {
+                    if let Err(e) = self.pipe.submit(&plan) {
+                        return Err(self.die(&e));
+                    }
+                    self.stats.ahead_planned += 1;
+                    self.flying.push_back(plan);
+                }
+                Output::NoPlan {
+                    reason: NoPlanReason::AheadUnsafe,
+                    ..
+                } => self.stats.ahead_declined += 1,
+                Output::NoPlan { .. } => {}
+                other => {
+                    return Err(self.die(&refuse(
+                        "drive.step",
+                        "the scheduler answered a request for a step ahead with another output",
+                        format!("output={other:?}"),
+                    )))
+                }
             }
-            other => {
-                return Err(self.die(&refuse(
-                    "drive.step",
-                    "the scheduler answered a step request with another output",
-                    format!("output={other:?}"),
-                )))
-            }
+        }
+        let Some(plan) = self.flying.pop_front() else {
+            return Err(self.die(&refuse(
+                "drive.step",
+                "no step in flight after a plan was submitted",
+                "",
+            )));
         };
         let plan_id = plan.plan_id();
         let sequences = plan.seqs().len() as u32;
         let tokens_in: u32 = plan.seqs().iter().map(|s| s.query_len).sum();
-        let executed = match self.pipe.execute(&plan) {
+        let (ran_plan, executed) = match self.pipe.finish(plan_id) {
             Ok(x) => x,
             Err(e) => return Err(self.die(&e)),
         };
-        let ran = match self.pipe.conclude(&plan, executed) {
+        let ran = match self.pipe.conclude(&ran_plan, executed) {
             Ok(r) => r,
             Err(e) => return Err(self.die(&e)),
         };
@@ -586,11 +648,20 @@ impl Driver {
     /// Stops accepting requests and settles the live ones: [`ShutdownMode::Drain`]
     /// runs them to their end, [`ShutdownMode::Cancel`] cancels each (an input
     /// each) and runs until idle. Afterwards every request has ended.
+    ///
+    /// A request already finishing is not cancelled again: at depth 2 a step
+    /// is in flight between calls, so a request can be finishing (a cancel, a
+    /// deadline, or a stop or engine failure seen one step late) when the
+    /// shutdown starts, and its end is already decided (review finding 1,
+    /// `evidence/review/async-depth2-R15.txt`).
     pub fn shutdown(&mut self, mode: ShutdownMode) -> Result<(), DriveError> {
         self.alive()?;
         if mode == ShutdownMode::Cancel {
             let ids: Vec<u64> = self.live.iter().copied().collect();
             for id in ids {
+                if self.core().is_doomed(id) {
+                    continue;
+                }
                 self.cancel(id)?;
             }
         }

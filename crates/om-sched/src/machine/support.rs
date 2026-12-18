@@ -204,13 +204,16 @@ pub(super) fn fingerprint(c: &SchedulerCore) -> String {
         c.orig_prompt_len,
         c.generated_offset,
         c.times_preempted,
-        c.in_flight.as_ref().map(|f| (
-            f.plan_id,
-            f.entries
-                .iter()
-                .map(|e| (e.seq_id, e.query_len, e.out))
-                .collect::<Vec<_>>()
-        ))
+        c.in_flight
+            .iter()
+            .map(|f| (
+                f.plan_id,
+                f.entries
+                    .iter()
+                    .map(|e| (e.seq_id, e.query_len, e.out))
+                    .collect::<Vec<_>>()
+            ))
+            .collect::<Vec<_>>()
     );
     s
 }
