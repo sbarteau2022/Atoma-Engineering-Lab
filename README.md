@@ -69,7 +69,7 @@ Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokeniz
 
 | Path | Holds |
 |---|---|
-| `crates/` | 20 Rust crates (`om-*`): edge, scheduler, intel, harness, telemetry, regulator, DAG, transducer, gates |
+| `crates/` | 21 Rust crates (`om-*`): edge, scheduler, intel, harness, telemetry, short-term memory, regulator, DAG, transducer, gates |
 | `native/rt/` | C++ engine core, C ABI, CPU oracle, MLX executor behind a feature |
 | `sandbox/` | Unchanged source copies at pinned commits, never built into the workspace |
 | `evidence/` | Receipts per ledger row; `review/` holds one independent review per subject |
