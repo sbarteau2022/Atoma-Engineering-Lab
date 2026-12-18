@@ -16,7 +16,7 @@
 //! ```text
 //! HTTP request -> (transducer, text routes) -> EngineHandle::try_submit
 //!   -> bounded seam channel -> bridge task -> om_drive::ServiceHandle::submit
-//!   -> om_drive::TokenStream -> pump thread -> Event::Token ... Done | failure
+//!   -> om_drive::TokenStream -> follower task -> Event::Token ... Done | failure
 //!   -> HTTP response (collected ids, or a server-sent-event stream)
 //! ```
 //!
@@ -24,10 +24,17 @@
 //!   submissions in the order the edge numbered them and submits each to the
 //!   driver, waiting for the driver's answer before the next, so the driver's
 //!   input log is the edge's order.
-//! - **One pump per live request.** A [`TokenStream`] blocks on a condition
-//!   variable, so each accepted request holds one thread of tokio's blocking
-//!   pool from its submit to its end. [`MAX_LIVE`] bounds the requests the
-//!   scheduler may hold (running plus waiting) below that pool.
+//! - **One async follower per live request, no thread (packet PUMP-1).**
+//!   The submit and its answer are futures
+//!   ([`ServiceHandle::submit_async`]), and each accepted request is carried
+//!   by one tokio task that awaits its [`TokenStream`] (`recv`, `ended`): the
+//!   driver thread wakes it when a step gives the request tokens or ends it.
+//!   A waiting request costs a task and a channel, not a thread, so the
+//!   number of live requests is bounded by the scheduler's own
+//!   `max_running + max_waiting` and by memory, not by tokio's blocking
+//!   pool. (Until 2026-12-18 each request held one blocking thread from
+//!   submit to end and `MAX_LIVE = 256` capped the scheduler below the pool;
+//!   both are gone. ONE_MIND.md §11 records why.)
 //! - **Typed backpressure.** A full ingress and the scheduler's full waiting
 //!   queue are [`Event::Backpressure`] (HTTP 429, `retry-after`), each with
 //!   the house text `site: what (key=value, ...)`. A request the scheduler
@@ -78,14 +85,9 @@ use om_ir::OmError;
 use om_sched::types::{FinishReason as SchedFinish, PrefixIndex, RequestSampling, SchedulerConfig};
 use om_sched::RefusalKind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{JoinError, JoinHandle};
-
-/// Most requests (running plus waiting) the scheduler may hold. Each holds one
-/// thread of tokio's blocking pool (512 by default) while it lives.
-pub const MAX_LIVE: u32 = 256;
 
 fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("{site}: {what} ({detail})"))
@@ -147,9 +149,8 @@ impl Backend {
     /// the edge submits through. Must be called inside a tokio runtime.
     ///
     /// Refuses, naming the cause: a run directory that already holds files
-    /// (a record is written once, never over another) or cannot be made; a
-    /// scheduler that could hold more requests than [`MAX_LIVE`]; and every
-    /// refusal of the engine, the scheduler and the regulator on open.
+    /// (a record is written once, never over another) or cannot be made; and
+    /// every refusal of the engine, the scheduler and the regulator on open.
     pub fn start(
         kind: EngineKind,
         identity: Identity,
@@ -165,16 +166,6 @@ impl Backend {
             max_positions,
             pipeline_depth,
         } = cfg;
-        if u64::from(sched.max_waiting) + u64::from(sched.max_running) > u64::from(MAX_LIVE) {
-            return Err(refuse(
-                "server.backend",
-                "the scheduler could hold more live requests than the pump threads allow",
-                format!(
-                    "max_waiting={}, max_running={}, max_live={MAX_LIVE}",
-                    sched.max_waiting, sched.max_running
-                ),
-            ));
-        }
         prepare_run_dir(run_dir)?;
         let faults = Arc::new(Faults::default());
         let info = BackendInfo {
@@ -432,23 +423,12 @@ async fn submit_one(b: &Bridge, sub: Submission) {
         deadline: None,
         spans: if b.typed { request.spans } else { None },
     };
-    let handle = b.handle.clone();
-    let submitted = tokio::task::spawn_blocking(move || handle.submit(spec)).await;
-    let stream = match submitted {
-        Ok(Ok(stream)) => stream,
-        Ok(Err(e)) => {
-            tell(&events, event_of_submit_error(&e, b.ingress), &b.faults).await;
-            return;
-        }
+    // Awaited to its answer: the bridge takes the next submission only after
+    // this one is applied, so the driver's input log is the edge's order.
+    let stream = match b.handle.submit_async(spec).await {
+        Ok(stream) => stream,
         Err(e) => {
-            tell(
-                &events,
-                Event::EngineFault(format!(
-                    "server.backend: the submit task did not end cleanly (error=\"{e}\")"
-                )),
-                &b.faults,
-            )
-            .await;
+            tell(&events, event_of_submit_error(&e, b.ingress), &b.faults).await;
             return;
         }
     };
@@ -529,8 +509,9 @@ fn settle_cancel(joined: Result<Result<(), SubmitError>, JoinError>, ticket: u64
     eprintln!("om-server: {text}");
 }
 
-/// Counts and says how a pump ended when it did not end by itself, and gives
-/// a client that is still there its one outcome.
+/// Counts and says how a request's follower ended when it did not end by
+/// itself (a panic), and gives a client that is still there its one outcome.
+/// The counter keeps its wire name `pump_faults`.
 async fn settle_pump(
     joined: Result<(), JoinError>,
     ticket: u64,
@@ -539,16 +520,17 @@ async fn settle_pump(
 ) {
     let Err(e) = joined else { return };
     let text = format!(
-        "server.backend: the pump of a request ended abnormally (request={ticket}, error=\"{e}\")"
+        "server.backend: the follower of a request ended abnormally (request={ticket}, error=\"{e}\")"
     );
     faults.count_pump_fault();
     eprintln!("om-server: {text}");
-    // A pump that panicked never sent its last event: this is the only one.
+    // A follower that panicked never sent its last event: this is the only
+    // one.
     tell(events, Event::EngineFault(text), faults).await;
 }
 
-/// Carries one accepted request to its end, and cancels it when its client
-/// goes first.
+/// Carries one accepted request to its end in its own task, and settles that
+/// task if it panicked.
 async fn follow(
     handle: ServiceHandle,
     stream: TokenStream,
@@ -556,61 +538,81 @@ async fn follow(
     faults: Arc<Faults>,
 ) {
     let ticket = stream.ticket();
-    let ended = Arc::new(AtomicBool::new(false));
-    let mut pump = tokio::task::spawn_blocking({
-        let events = events.clone();
-        let ended = Arc::clone(&ended);
-        let faults = Arc::clone(&faults);
-        move || pump(stream, &events, &ended, &faults)
-    });
-    let joined = tokio::select! {
-        joined = &mut pump => joined,
-        () = events.closed() => {
-            if !ended.load(Ordering::SeqCst) {
-                // The client is gone and the request is still live: cancel on
-                // the driver's ordered ingress, then let the pump see the end.
-                let answer = tokio::task::spawn_blocking(move || handle.cancel(ticket)).await;
-                settle_cancel(answer, ticket, &faults);
-            }
-            pump.await
-        }
-    };
-    settle_pump(joined, ticket, &events, &faults).await;
+    let carried = tokio::spawn(carry(handle, stream, events.clone(), Arc::clone(&faults))).await;
+    settle_pump(carried, ticket, &events, &faults).await;
 }
 
-/// Moves a stream's tokens into the event channel, then its end. Runs on a
-/// blocking thread: `next_token` waits on a condition variable.
-fn pump(
+/// What woke the follower.
+enum Woke {
+    /// The stream gave a token, or `None`: the request ended and every token
+    /// was taken.
+    Token(Option<u32>),
+    /// The client went.
+    ClientGone,
+}
+
+/// Moves a stream's tokens into the event channel, then its end, awaiting
+/// both: no thread is held while the request waits for a step. When the
+/// client goes first, the request is cancelled on the driver's ordered
+/// ingress and its end is awaited, so the stream's own drop sends no second
+/// cancel.
+async fn carry(
+    handle: ServiceHandle,
     mut stream: TokenStream,
-    events: &mpsc::Sender<Event>,
-    ended: &AtomicBool,
-    faults: &Faults,
+    events: mpsc::Sender<Event>,
+    faults: Arc<Faults>,
 ) {
-    let mut client_gone = false;
-    while let Some(t) = stream.next_token() {
-        if events.blocking_send(Event::Token(t)).is_err() {
-            client_gone = true;
-            break;
+    let ticket = stream.ticket();
+    loop {
+        let woke = tokio::select! {
+            // Tokens first: a token the request has is delivered before a
+            // departure is acted on, as the pump thread did.
+            biased;
+            t = stream.recv() => Woke::Token(t),
+            () = events.closed() => Woke::ClientGone,
+        };
+        match woke {
+            Woke::Token(Some(t)) => {
+                if events.send(Event::Token(t)).await.is_err() {
+                    break;
+                }
+            }
+            Woke::Token(None) => {
+                let outcome = stream.ended().await;
+                if events
+                    .send(event_of_outcome(&outcome, ticket))
+                    .await
+                    .is_err()
+                {
+                    // The client left between its last token and its end.
+                    departed(&faults, &outcome, ticket);
+                }
+                return;
+            }
+            Woke::ClientGone => break,
         }
     }
-    let ticket = stream.ticket();
-    if client_gone {
-        // The watcher cancels the request; wait for it to end so that the
-        // stream's own drop does not send a second cancel.
-        let outcome = stream.outcome();
-        ended.store(true, Ordering::SeqCst);
-        departed(faults, &outcome, ticket);
-        return;
+    // The client is gone. A request still live is cancelled; one that ended
+    // in the same moment needs no cancel (and would be refused as unknown).
+    if !stream.has_ended() {
+        cancel_departed(&handle, ticket, &faults).await;
     }
-    ended.store(true, Ordering::SeqCst);
-    let outcome = stream.outcome();
-    if events
-        .blocking_send(event_of_outcome(&outcome, ticket))
-        .is_err()
-    {
-        // The client left between its last token and its end.
-        departed(faults, &outcome, ticket);
-    }
+    let outcome = stream.ended().await;
+    departed(&faults, &outcome, ticket);
+}
+
+/// Cancels a departed client's request without holding a thread. A full
+/// ingress is the one case that waits for room, and only then on a blocking
+/// thread, for as long as the driver takes to drain one message.
+async fn cancel_departed(handle: &ServiceHandle, ticket: u64, faults: &Faults) {
+    let answer = match handle.cancel_async(ticket).await {
+        Err(SubmitError::IngressFull) => {
+            let handle = handle.clone();
+            tokio::task::spawn_blocking(move || handle.cancel(ticket)).await
+        }
+        other => Ok(other),
+    };
+    settle_cancel(answer, ticket, faults);
 }
 
 /// How a request whose client has gone ended. Its own end, or the cancel the
@@ -950,7 +952,7 @@ mod tests {
         };
         assert!(
             text.starts_with(
-                "server.backend: the pump of a request ended abnormally (request=9, error=\""
+                "server.backend: the follower of a request ended abnormally (request=9, error=\""
             ) && text.contains("the pump broke"),
             "{text}"
         );

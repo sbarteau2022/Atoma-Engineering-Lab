@@ -1,0 +1,49 @@
+commit=ba49d905b4d83f24c4d36705ef4f6d9c9ed0da4ea39022b7afd34afbf8bb8840
+b0c77ea076b48b96b02d2f6e07c17dc6ea927627f9e1e4bda1adcab05e9b3997  scripts/bench/paged_w.mm
+fce5b3597762a9640d846f323f187105b288e4f46f5b32ad76be6a51e490cfde  native/rt/rt_paged_sdpa.cpp
+arch=applegpu_g13g warmup=5 rounds=30
+PARITY-OK ctx=4096 arm=A_adj blocks=64
+PARITY-OK ctx=4096 arm=A_scat blocks=64
+PARITY-OK ctx=4096 arm=W16_adj blocks=64
+PARITY-OK ctx=4096 arm=W16_scat blocks=64
+PARITY-OK ctx=4096 arm=W64_adj blocks=64
+PARITY-OK ctx=4096 arm=W64_scat blocks=64
+PARITY-OK ctx=4096 arm=C blocks=64
+PARITY-OK ctx=4096 arm=B blocks=64
+REFUSED-AS-PLANTED ctx=4096 write slot one token late: paged_sdpa_write_first: wrong slot: write_token=4097 but the new token is token ctx=4096
+REFUSED-AS-PLANTED ctx=4096 block table one page short: paged_sdpa_write_first: block table too short for ctx + 1 (blocks=64, needed=65)
+FAULTS ctx=4096 refused=2 of 2
+PARITY-OK ctx=8192 arm=A_adj blocks=64
+PARITY-OK ctx=8192 arm=A_scat blocks=64
+PARITY-OK ctx=8192 arm=W16_adj blocks=64
+PARITY-OK ctx=8192 arm=W16_scat blocks=64
+PARITY-OK ctx=8192 arm=W64_adj blocks=64
+PARITY-OK ctx=8192 arm=W64_scat blocks=64
+PARITY-OK ctx=8192 arm=C blocks=64
+PARITY-OK ctx=8192 arm=B blocks=64
+REFUSED-AS-PLANTED ctx=8192 write slot one token late: paged_sdpa_write_first: wrong slot: write_token=8193 but the new token is token ctx=8192
+REFUSED-AS-PLANTED ctx=8192 block table one page short: paged_sdpa_write_first: block table too short for ctx + 1 (blocks=128, needed=129)
+FAULTS ctx=8192 refused=2 of 2
+PARITY-OK ctx=16384 arm=A_adj blocks=64
+PARITY-OK ctx=16384 arm=A_scat blocks=64
+PARITY-OK ctx=16384 arm=W16_adj blocks=64
+PARITY-OK ctx=16384 arm=W16_scat blocks=64
+PARITY-OK ctx=16384 arm=W64_adj blocks=64
+PARITY-OK ctx=16384 arm=W64_scat blocks=64
+PARITY-OK ctx=16384 arm=C blocks=64
+PARITY-OK ctx=16384 arm=B blocks=64
+REFUSED-AS-PLANTED ctx=16384 write slot one token late: paged_sdpa_write_first: wrong slot: write_token=16385 but the new token is token ctx=16384
+REFUSED-AS-PLANTED ctx=16384 block table one page short: paged_sdpa_write_first: block table too short for ctx + 1 (blocks=256, needed=257)
+FAULTS ctx=16384 refused=2 of 2
+PARITY-OK ctx=32768 arm=A_adj blocks=64
+PARITY-OK ctx=32768 arm=A_scat blocks=64
+PARITY-OK ctx=32768 arm=W16_adj blocks=64
+PARITY-OK ctx=32768 arm=W16_scat blocks=64
+PARITY-OK ctx=32768 arm=W64_adj blocks=64
+PARITY-OK ctx=32768 arm=W64_scat blocks=64
+PARITY-OK ctx=32768 arm=C blocks=64
+PARITY-OK ctx=32768 arm=B blocks=64
+REFUSED-AS-PLANTED ctx=32768 write slot one token late: paged_sdpa_write_first: wrong slot: write_token=32769 but the new token is token ctx=32768
+REFUSED-AS-PLANTED ctx=32768 block table one page short: paged_sdpa_write_first: block table too short for ctx + 1 (blocks=512, needed=513)
+FAULTS ctx=32768 refused=2 of 2
+DONE

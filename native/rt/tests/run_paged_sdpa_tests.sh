@@ -30,7 +30,7 @@ if [ ! -f "$MODEL_FILE" ]; then
 fi
 
 clang++ -std=c++20 -O2 -Wall -Wextra -Werror \
-    -Inative/rt -isystem "$MLX_ROOT/include" \
+    -DRT_HAVE_MLX_EXECUTOR -Inative/rt -isystem "$MLX_ROOT/include" \
     native/rt/tests/test_paged_sdpa.cpp \
     native/rt/rt_paged_sdpa.cpp \
     native/rt/rt_attention_reference.cpp \
@@ -38,7 +38,11 @@ clang++ -std=c++20 -O2 -Wall -Wextra -Werror \
     native/rt/rt_content_tag.cpp \
     native/rt/rt_sha256.cpp \
     native/rt/rt_plan_validator.cpp \
-    -L"$MLX_ROOT/lib" -lmlx -Wl,-rpath,"$MLX_ROOT/lib" -lobjc \
+    native/rt/rt_reference_executor.cpp \
+    native/rt/rt_position.cpp \
+    native/rt/rt_snapshot_store.cpp \
+    native/rt/rt_embed_pool.cpp \
+    -L"$MLX_ROOT/lib" -lmlx -Wl,-rpath,"$MLX_ROOT/lib" -lobjc -framework Accelerate \
     -o "$OUT_DIR/test_paged_sdpa"
 
 "$OUT_DIR/test_paged_sdpa" "$MODEL_FILE"

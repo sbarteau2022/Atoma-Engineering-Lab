@@ -1,0 +1,264 @@
+Independent R15 review, PR 115 (PUMP-1: async delivery at the server edge)
+==========================================================================
+Reviewer: independent R15 subagent (did not write the code). 2026-12-18.
+
+Heads
+- Assigned head:      89064bcbf17cf7587357da0d55f1e903d02dbe70379b07127205504ce3599418
+- Head at write-up:   17014b4f5387afeedb2dd74d003bf0fd22cb5a82fd56b0f9db9ad8685cac9677
+  The PR head moved during the review. 17014b4 is a merge commit with two parents:
+  89064bc and main 87cc849750f85538b0f00b1ce24553e9cf6ab1a48a981ff0d31f462d2de172c6.
+  The PR's delta against main is byte-identical before and after that merge:
+  - The +/- lines of `git diff bef3d41 89064bc` and `git diff 87cc849 17014b4` match
+    for crates/, scripts/, evidence/ and README.md.
+  - ONE_MIND.md differs only in the regenerated index's section sizes.
+  The code review below applies to both heads. All gates were run at both heads.
+- Base: at the start, origin/main was bef3d417df93..., equal to the merge base, so a
+  scratch merge was a no-op. Main then moved to 87cc849, and 17014b4 is that merge.
+  17014b4 serves as the base-drift scratch. No ledger row collides: main has R-001 to
+  R-040, and this PR adds R-041.
+
+Gates (cargo +1.100.1, --offline; python3 -I -B)
+                                     89064bc (head)          17014b4 (head = merged with main 87cc849)
+  cargo fmt --all -- --check         ok                      ok
+  clippy --workspace --all-targets   ok (-D warnings)        ok (-D warnings)
+  cargo test --workspace             1987 passed, 0 failed,  2042 passed, 0 failed,
+                                     24 ignored (137 binaries) 25 ignored (141 binaries)
+  om-freeze verify                   ok (13 entries)         ok (13 entries)
+  om-freeze check holes              ok                      ok
+  om-freeze check boundary           ok                      ok
+  om-freeze check doc                ok                      ok
+  om-freeze check prov syn           ok                      ok
+  om-freeze check claims             ok                      ok
+  om-freeze check wiring             ok                      ok
+  om-freeze check intake parity      ok (clean: CI's IR-A-CORE-01 allowance step says to delete the allowance)
+  scripts/docs/gen_index.py --check  ok                      ok
+  scripts/docs/check_readme.py       README OK               README OK
+  scripts/repro/all.sh               (not run)               ok: 26 re-derived, 34 M1, 1 NOT RUN (R-041: no hash or count to re-derive)
+
+What was checked, and how
+1. The async machinery: om-drive/src/front.rs. Read line by line, then probed against a real
+   driver. The probe was a scratch test file, kept out of the tree, on a std-only block_on.
+   - Lost wakeup between a poll and the waker registration: none.
+     - poll_token and poll_outcome test the queue and the end, then store the waker, all under
+       the stream mutex.
+     - Sink::push_all and Sink::end store, then take the waker, under the same mutex, and wake
+       after releasing it.
+     - So a push either lands before the poll's check (the poll sees it) or after the
+       registration (the push takes the waker).
+     - Mutant M2b breaks this ordering and hangs the server suite (table below).
+   - Waker replacement when a task moves: store_waker keeps the latest waker and clones only
+     when will_wake is false. Covered by front::tests::the_latest_waker_is_the_one_woken.
+   - Wake on end:
+     - Cancel, engine error, deadline and the other ends all go through Sink::end.
+     - A driver thread that ends or panics drops its sinks, and Sink::drop ends the stream
+       with DriverStopped, which wakes the client.
+     - Probe P7 drops the Service while an async recv is pending on another thread. The client
+       woke with Completed(Cancelled): Service::drop is a cancel shutdown.
+     - Probe P5 runs shutdown(Cancel) with an async recv pending. The client woke with
+       Cancelled after 50 tokens, and verify_run passed.
+   - Reply slots: the first settle wins, and the Ack's drop after send is a no-op. A slot
+     dropped unanswered answers Closed, blocking or async (unit test; mutant M7).
+   - Ordering: the driver groups a step's tokens by request with order kept (BTreeMap of Vec),
+     pushes them, then ends the stream. poll_token returns queued tokens before None, so the
+     final frame follows the last token. Mutant M6 shows the server suite enforces this.
+   - Cancel races, from probes P2 and P3:
+     - cancel_async after completion is the scheduler's UnknownRequest, which the backend
+       classifies Moot.
+     - A second cancel_async after an accepted first is also UnknownRequest: the first cancel
+       ended the request.
+     - The backend sends one cancel per departed client. carry() awaits the end afterwards, so
+       the stream's own drop sends no second cancel. Pinned by the disconnect tests'
+       count_cancels == 2.
+   - A TokenStream dropped mid-stream from async code: the drop sends Msg::Cancel on the
+     ordered ingress. Probe P4 dropped 32 streams after their first token, each with 300 new
+     tokens, then ran a request needing 40 tokens on the same pool. It completed with all 40,
+     so the pages were freed.
+   - The blocking API is unchanged in behaviour:
+     - submit, cancel and tick keep their send and try_send choices.
+     - The reply slot replaces sync_channel(1) one for one.
+     - The om-drive threaded suite (7 tests) passes, and probe P1 shows async and blocking give
+       byte-equal tokens for the same greedy spec.
+2. Backpressure. MAX_LIVE is gone. Fail-loud admission refusal still exists, in three places,
+   each answered as HTTP 429 with retry-after:
+   - the edge queue (`queue`);
+   - the driver ingress (IngressFull, and submit_async refuses it at once, as submit does);
+   - the scheduler's waiting queue (QueueFull at max_waiting).
+   Nothing new is unbounded per request:
+   - A stream's token queue is bounded by max_new_tokens, as before.
+   - The events channel is bounded.
+   - The number of live requests is bounded only by max_running + max_waiting, which an
+     operator sets, and parse_count accepts any value up to u32::MAX. See S3-4.
+3. Replay and receipts.
+   - The PR does not touch om-drive's record, driver or digests.
+   - The driver's input order is unchanged: the bridge still awaits each submit's answer
+     before the next, now through submit_async in place of spawn_blocking(submit).
+   - A departed client's cancel goes on the same ordered ingress, through cancel_async. Only a
+     full ingress falls back to the blocking cancel.
+   - Departure replay is tested by the existing disconnect tests (HTTP/1.1 and HTTP/2):
+     count_cancels == 2, R1 Cancelled, then verify_run. Both pass at both heads.
+   - The 1,024-request test ends in verify_run, with no departures.
+4. Wiring. The new path is the served path: om-server main, then reference::start or
+   mlx::start, then Backend::start, then bridge, submit_one (submit_async), follow and carry.
+   There is no other route from the edge to the driver. check wiring passes. §8.7 needs no
+   new row (no new crate or module). §8.8 has the "Edge delivery" row and an updated
+   "Driver and pipeline" row.
+5. R-041 re-run, in this cloud container (Linux x86_64, 4 cores).
+   - Method: release builds, scripts/bench/pump_live.sh for the new arm. For OLD, the same
+     script and the same measurement test, grafted onto a worktree at 42539f0 (the PR's OLD
+     arm; only om-drive/src/record.rs differs from main in the three crates, a 7-line change).
+   - Load: about 10 to 13 runnable processes on 4 cores from other agents, so wall time is not
+     comparable with the artifact. Two rounds of 2 repeats, OLD and NEW alternated.
+       live   OLD threads_peak   NEW threads_peak   OLD vm_hwm_kb    NEW vm_hwm_kb
+       64     47-54              10-11              18200-18596      17572-18068
+       252    151-174            10-11              32412-32664      30156-30492
+       1024   (refused by cap)   10-11              -                79052-79312
+       4096   (refused by cap)   10-11              -                277928-279016
+   - Reproduced: NEW threads flat at 10 to 11 (threads_before 7). OLD grows with live requests.
+     NEW peak RSS is 1.7 to 2.4 MB below OLD at 252 live.
+   - Under this load OLD's thread peak is higher than recorded (151 to 174 against 139 to 142),
+     consistent with more requests overlapping when the engine runs slower.
+   - Growth per live request from 252 to 4,096 is 64.6 KB here, against 63.8 KB in the artifact.
+   - The claim is honest and scoped: T-CPU, the reference engine, "not a throughput claim" in
+     the ledger, §3.4.2 and README, and "not yet run on the M1".
+
+Findings (S1 blocks; S2 must be fixed before certifying; S3 is a note)
+No S1. No S2.
+
+S3-1 (test strength) The control test does not test "no OS thread per live request" for
+     tokio's worker threads.
+     - far_more_live_requests_than_blocking_threads_each_get_the_oracle_and_one_end restricts
+       only the blocking pool (max_blocking_threads 2).
+     - Mutants M5a and M5c make each follower block a worker thread in the blocking
+       next_token, and both pass that test.
+     - The thread-count metric of R-041 cannot see that regression either: workers are fixed
+       at 4.
+     - Both mutants are caught only incidentally, by the disconnect tests' cancel count, or
+       as a hang of the whole suite.
+     - The code is correct by inspection. Suggested: a 1-worker runtime with more requests
+       waiting than running, and a later short request that must finish within a bound.
+S3-2 (test strength) Two of the async fault paths fail only as hangs:
+     - the lost-wakeup ordering (M2b);
+     - the unanswered reply slot (M7).
+     No assertion fails for either, so CI would report a job timeout, not a named test.
+     M2a (wake before storing the tokens) survives. It is benign for liveness, because the
+     next push or the end wakes the client, at a cost of up to one step of latency.
+S3-3 (docs) The PR says "one tokio task per live request" in §3.4.2, the §8.8 row and
+     backend.rs. There are two: submit_one spawns follow(), and follow() spawns carry() to
+     turn a panic into a JoinError. This matters for PR-PUMP-2 H4's split of memory into
+     named parts.
+S3-4 (backpressure) With MAX_LIVE gone, no ceiling relates max_waiting to memory.
+     - Measured cost on T-CPU is about 64 KB per live request, not yet attributed.
+     - An operator who sets --ref-max-waiting or --max-waiting to 10^6 is refused only by
+       out-of-memory, not by a typed refusal at start.
+     - The defaults (64 on the reference engine, 128 on MLX) are safe.
+     - Suggested: refuse at start a max_waiting whose cost exceeds a stated budget, once H4
+       attributes the cost.
+S3-5 (async hygiene) TokenStream::drop sends its cancel with a blocking SyncSender::send.
+     - On the served path a stream is dropped un-ended only when its follower panics or is
+       aborted. carry() otherwise awaits the end.
+     - In that case the drop runs on a tokio worker, and blocks it while the ingress is full.
+     - The block is bounded: the driver drains the ingress without the runtime.
+     - The cancel_departed fallback (spawn_blocking cancel on IngressFull) can use one
+       blocking thread per departing client during a storm of departures against a full
+       ingress. This is documented in the code.
+S3-6 (docs) §3.4.2, "Where this can pass the frontier", cites the wrong test as evidence that
+     a run with departures replays: "the 1,024-request test ends in verify_run". That test
+     has no departures. The evidence is the disconnect tests at reference.rs:573-638, which
+     do end in verify_run. The claim is true; fix the citation.
+S3-7 (artifact) evidence/server/pump-live/linux-x86_64.txt is not the script's raw output.
+     - The script prints "repeat=N PUMP_LIVE_RESULT live=...". The artifact drops the
+       PUMP_LIVE_RESULT tag and aligns the columns.
+     - There is no SHA256 beside it, so the repro kit reports R-041 as NOT RUN.
+     - The numbers are consistent with the re-run above.
+S3-8 (scope) The PR also edits standing rule R22 (§2, the owner's 2026-12-18 16:05Z and
+     16:07Z quotes). That edit is outside PUMP-1's code scope. The text quotes the owner
+     verbatim and records that PUMP-1's grounding was written post hoc, which is honest.
+
+PR-PUMP-2 (draft only, not frozen; reviewed as text)
+- H1, "within base + 2": base is not defined. With threads_before as base, the T-CPU data
+  already shows base + 3 to 4 (7 to 10 or 11), so H1 would fail on the platform it was taken
+  from. Define base before freezing, for example the idle thread count after Backend::start.
+- H2, "within 3%" at 3 repeats: R-041's own spread is about 15% at 64 live (66 to 79 ms).
+  Either a 3% band cannot be decided at 3 repeats, or the metric (tokens/s over what window)
+  needs stating. "H2 failing by more than 3% against N" should read "between N and O".
+- H4, "at most 64 KB per live request": the bound sits on the observed value (63.8 KB
+  recorded, 64.6 KB in this re-run). It is already exceeded on T-CPU. State it with a margin,
+  or as an attribution question without a pass line.
+- H3 is sound. The quarter-disconnect cell is the right test of departure replay at load.
+
+Mutant table
+Suites run per mutant:
+- om-drive --lib
+- om-drive --test threaded
+- the reviewer probe
+- om-server --lib
+- om-server --test reference (holds far_more_... and the disconnect tests)
+A suite killed at its time limit is a hang, and a hang counts as caught.
+ M1a  drop the async wake on push (end still wakes)       CAUGHT  front::tests::an_async_stream_is_woken_once_per_step_and_then_by_its_end,
+                                                                   front::tests::the_latest_waker_is_the_one_woken; reference 12 of 15 fail incl. far_more_
+ M1b  drop every async wake (push and end)                CAUGHT  om-drive lib 3 fail; reference 12 of 15 fail
+ M2a  wake before storing the tokens                      SURVIVED all suites green; one om-drive lib failure on the first run not reproduced in 5 reruns (flaky, not counted)
+ M2b  register the waker after releasing the lock         CAUGHT  (hang only) reference suite > 420 s; om-drive suites green
+ M3a  skip the departed-client cancel (carry)             CAUGHT  (timeout) reference > 420 s: disconnect tests wait out 65,000-token requests no longer cancelled
+ M3b  TokenStream drop sends no cancel                    CAUGHT  front::tests::async_submit_and_cancel_refuse_a_full_ingress_and_send_nothing;
+                                                                   threaded a_dropped_stream_sends_a_cancel_down_the_same_ingress, four_clients_two_hundred_requests_...
+ M4a  re-introduce MAX_LIVE = 256 at start                CAUGHT  the_backend_refuses_to_start_naming_the_cause, far_more_...
+ M4b  re-introduce a 256 cap as a semaphore on followers  CAUGHT  far_more_... (timeout Elapsed at 120 s, reference.rs:1092)
+ M5a  follower blocks a worker in next_token (no select)  CAUGHT  a_client_that_disconnects_cancels_its_request_on_http1/2 (reference.rs:626),
+                                                                   or a suite hang; far_more_ alone PASSES (S3-1)
+ M5b  follower spins on a full client channel             CAUGHT  (hang) far_more_ alone > 200 s
+ M5c  next_token inside the select (worker blocked,       CAUGHT  disconnect tests http1/http2 fail; full suite hangs; far_more_ alone PASSES (S3-1)
+      departure kept)
+ M6   end reported before queued tokens                   CAUGHT  8 reference tests incl. far_more_, many_clients_..., shutdown_drains_...; om-drive suites green
+ M7   a dropped reply slot is never settled               CAUGHT  (hang only) om-drive lib > 420 s (a_reply_answers_once_and_an_unanswered_one_is_closed)
+Total: 12 of 13 caught, 4 of them only by a hang or timeout. 1 survived (M2a, benign).
+
+What checked out
+- The waker and reply-slot protocol is race-free by construction: one mutex per stream or slot,
+  the waker taken under the mutex, and the wake given outside it.
+- Every way a request ends wakes its async client. No client waits forever on cancel, shutdown,
+  driver drop or panic (probes P5 and P7, unit tests).
+- The edge's input order and the cancel path are unchanged in what reaches the record. Departure
+  replay is still tested and passes. No receipt or digest code is touched.
+- MAX_LIVE is removed with its refusal and its test, and nothing stale is left: the only
+  mention is backend.rs's history note. The typed 429s remain.
+- The new path is the only served path (main, start, Backend, bridge, follow and carry).
+- R-041's thread result reproduces: new 10 to 11 from 64 to 4,096 live; old 47 to 174 under
+  load. Its claim is scoped to T-CPU and the reference engine, and says it is not a
+  throughput claim.
+- All gates are green at 89064bc and at 17014b4, which is 89064bc merged with current main
+  87cc849.
+
+CERTIFIABLE at 17014b4f5387afeedb2dd74d003bf0fd22cb5a82fd56b0f9db9ad8685cac9677
+
+----------------------------------------------------------------------
+Orchestrator audit and certificate (engine thread, 2026-12-18 19:45Z)
+----------------------------------------------------------------------
+The reviewer above is not the author. I re-ran the gates myself on main
+87cc849 merged with the head 17014b4 (cargo +1.100.1, --offline,
+--no-fail-fast -j 4):
+- fmt ok, clippy -D warnings ok;
+- cargo test --workspace 2,042 passed, 0 failed;
+- om-freeze verify, plus check holes, boundary, doc, prov syn, claims and wiring: all ok;
+- gen_index.py --check ok, check_readme.py ok.
+The reviewer's numbers at the same tree match.
+
+Ruling on the findings. All eight are S3. None blocks, because each is a test or wording
+gap on a protocol the mutant run shows is caught. They are owed in the next change that
+touches the edge, and PR-PUMP-2 must answer the draft notes before it is frozen:
+S3-1 a test on a 1-worker runtime that fails when a follower blocks a worker;
+S3-2 named tests, with a timeout, for M2b and M7, so CI names the failure and does not
+     just report a hang;
+S3-3 "two tokio tasks per live request" (follow + carry) in §3.4.2, the §8.8 row and
+     backend.rs;
+S3-4 a typed ceiling tying max_waiting to memory;
+S3-5 the cancel from TokenStream::drop sent without blocking;
+S3-6 §3.4.2 cites the disconnect tests, not the 1,024-request test, for departure replay;
+S3-7 R-041 artifact as raw script output with a hash, so the repro kit can run it;
+S3-8 noted; the R22 text is the owner's own wording.
+
+MLX: PUMP-1 changes the server edge and om-drive's front. It does not change the engine
+shell, an executor or attach. The om-server and om-drive mlx suites are still to run in
+the next Mac pass. Until then this certificate is MLX-unverified.
+
+CERTIFIED: PR 115 at 17014b4f5387afeedb2dd74d003bf0fd22cb5a82fd56b0f9db9ad8685cac9677

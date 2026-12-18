@@ -619,6 +619,38 @@ const char* kVec2p1Runs = R"METAL(
   }
 )METAL";
 
+// PR-PAGED-5 arm W (write-first). Step one writes the new token's K and V rows into their slot of
+// their page on the GPU: the same bytes, at the same offsets, as the host row write of the served
+// executor (rt_mlx_model_executor.cpp, rt_scatter_kv_rows: K at slot_base + pos * Hkv * D, V at
+// slot_base + (P + pos) * Hkv * D). The pool is an input of both kernels and is written through a
+// const_cast; the read kernel takes the write's token as an input so MLX orders it after the write.
+// F1 (audit, 2026-12-17): writing into an MLX input through const_cast is for the PR-PAGED-5
+// bench only; a served form must own the pool as an output (or a donated buffer) before it ships.
+const char* kWriteNew = R"METAL(
+  const uint e = thread_position_in_grid.x;
+  const uint hd = meta[0];
+  device T* p = const_cast<device T*>(kv_pool);
+  if (e < hd) {
+    p[meta[1] + e] = new_k[e];
+    p[meta[2] + e] = new_v[e];
+  }
+  if (e == 0) {
+    done[0] = 0u;
+  }
+)METAL";
+
+// Step two: the shipped first pass reading every key, the new one included, through the block
+// table; no new_k / new_v path and no branch on the key index. PT is a compile-time page size.
+const char* kHeaderAll = R"METAL(
+template <typename T, int PT, typename BT>
+METAL_FUNC const device T* rt_paged_kv_fast(const device T* pool, const device T* new_kv,
+                                            BT bt, int i, int kvh, int ctx, int P, int page_floats,
+                                            int lane_base, int row_stride, int L, int D) {
+  const uint ui = uint(i);
+  return pool + (uint(bt[ui / uint(PT)]) * uint(page_floats) + uint(lane_base) + (ui % uint(PT)) * uint(row_stride));
+}
+)METAL";
+
 // sdpa_vector_2pass_2. One group per query row. The reduction is 32 simdgroups of 32
 // lanes; it is launched only when the pipeline reports room for all of them.
 const char* kVec2p2 = R"METAL(
@@ -888,6 +920,21 @@ const mx::fast::CustomKernelFunction& vec2p1_runs_kernel() {
         "rt_paged_sdpa_vector_2pass_1_runs",
         {"q", "kv_pool", "new_k", "new_v", "runs", "meta", "scale"},
         {"partials", "sums", "maxs"}, kVec2p1Runs);
+    return k;
+}
+
+const mx::fast::CustomKernelFunction& write_new_kernel() {
+    static const auto k = mx::fast::metal_kernel("rt_paged_write_new", {"kv_pool", "new_k", "new_v", "meta"},
+                                                 {"done"}, kWriteNew);
+    return k;
+}
+
+const mx::fast::CustomKernelFunction& vec2p1_all_kernel() {
+    static const auto k = mx::fast::metal_kernel(
+        "rt_paged_sdpa_vector_2pass_1_all",
+        {"q", "kv_pool", "new_k", "new_v", "block_table", "meta", "scale", "dep"},
+        {"partials", "sums", "maxs"}, std::string("  if (dep[0] != 0u) { return; }\n") + kVec2p1,
+        kHeaderAll);
     return k;
 }
 
@@ -1537,6 +1584,77 @@ mx::array paged_sdpa_runs(const mx::array& q, const mx::array& new_k, const mx::
         {"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}};
     return vec2p2_kernel()({p1[0], p1[1], p1[2]}, {mx::Shape{Hq, L, D}}, {mx::bfloat16},
                            {Hq * p2_threads, L, 1}, {p2_threads, 1, 1}, p2_templ, std::nullopt,
+                           false, s)[0];
+}
+
+mx::array paged_sdpa_write_first(const mx::array& q, const mx::array& new_k, const mx::array& new_v,
+                                 const PagedKvView& kv, uint32_t write_token, float scale,
+                                 const PagedSdpaSelect& sel, mx::StreamOrDevice s) {
+    auto fail = [](const std::string& d) { throw std::invalid_argument("paged_sdpa_write_first: " + d); };
+    if (sel.kind != PagedSdpaSelect::kVector2Pass) fail("only the two-pass vector kernel has a write-first form");
+    if (q.ndim() != 3 || new_k.ndim() != 3 || new_v.ndim() != 3 || new_v.shape() != new_k.shape())
+        fail("expected q [Hq,1,D] and matching new_k/new_v [Hkv,1,D]");
+    const int Hq = q.shape(0), L = q.shape(1), D = q.shape(2);
+    const int Hkv = new_k.shape(0);
+    if (L != 1 || new_k.shape(1) != 1) fail("one new token only (L=" + std::to_string(L) +
+                                            ", n_new=" + std::to_string(new_k.shape(1)) + ")");
+    if (Hkv <= 0 || Hq % Hkv != 0 || Hq / Hkv > 32) fail("invalid head counts");
+    if (new_k.shape(2) != D || !(D == 64 || D == 96 || D == 128 || D == 256)) fail("head dim mismatch or unsupported D");
+    if (q.dtype() != mx::bfloat16 || new_k.dtype() != mx::bfloat16 || new_v.dtype() != mx::bfloat16)
+        fail("q, new_k and new_v must all be bfloat16");
+    validate_kv_view("paged_sdpa_write_first", kv, Hkv, D);
+    const uint32_t P = kv.page_tokens;
+    if (P > 1024 || (P & (P - 1)) != 0) fail("page_tokens must be a power of two in 1..1024 (page_tokens=" + std::to_string(P) + ")");
+    if (write_token != kv.ctx)
+        fail("wrong slot: write_token=" + std::to_string(write_token) + " but the new token is token ctx=" +
+             std::to_string(kv.ctx));
+    const uint32_t N = kv.ctx + 1;
+    const uint64_t blocks_needed = (static_cast<uint64_t>(N) + P - 1) / P;
+    if (static_cast<uint64_t>(kv.block_table->shape(0)) < blocks_needed)
+        fail("block table too short for ctx + 1 (blocks=" + std::to_string(kv.block_table->shape(0)) +
+             ", needed=" + std::to_string(blocks_needed) + ")");
+    mx::array bt = *kv.block_table;
+    bt.eval();
+    const uint32_t blk = kv.ctx / P, pos = kv.ctx % P;
+    const uint32_t page = bt.data<uint32_t>()[blk];
+    if (page >= static_cast<uint32_t>(kv.pool->shape(0)))
+        fail("the new token's page is outside the pool (block=" + std::to_string(blk) + ", page=" +
+             std::to_string(page) + ", pool_pages=" + std::to_string(kv.pool->shape(0)) + ")");
+    const int blocks = sel.blocks;
+    if (blocks <= 0 || blocks % 32 != 0) fail("blocks must be a positive multiple of 32");
+    const uint32_t hd = static_cast<uint32_t>(Hkv) * static_cast<uint32_t>(D);
+    const uint64_t kbase = static_cast<uint64_t>(page) * kv.page_floats + kv.slot_base + static_cast<uint64_t>(pos) * hd;
+    const uint64_t vbase = static_cast<uint64_t>(page) * kv.page_floats + kv.slot_base +
+                           static_cast<uint64_t>(P + pos) * hd;
+    const uint32_t wmeta_vals[3] = {hd, static_cast<uint32_t>(kbase), static_cast<uint32_t>(vbase)};
+    mx::array wmeta(wmeta_vals, mx::Shape{3}, mx::uint32);
+    const auto nk = mx::contiguous(new_k, false, s), nv = mx::contiguous(new_v, false, s);
+    const int wthreads = 256;
+    const auto done = write_new_kernel()({*kv.pool, nk, nv, wmeta}, {mx::Shape{1}}, {mx::uint32},
+                                         {((static_cast<int>(hd) + wthreads - 1) / wthreads) * wthreads, 1, 1},
+                                         {wthreads, 1, 1}, {{"T", mx::bfloat16}}, std::nullopt, false, s)[0];
+    const int gqa = Hq / Hkv;
+    const uint32_t meta_vals[8] = {N, N, P, kv.page_floats, kv.slot_base, static_cast<uint32_t>(Hkv), 1u,
+                                   static_cast<uint32_t>(gqa)};
+    mx::array meta(meta_vals, mx::Shape{8}, mx::uint32);
+    mx::array sc(&scale, mx::Shape{1}, mx::float32);
+    const std::vector<mx::array> ins{q, *kv.pool, nk, nv, *kv.block_table, meta, sc, done};
+    const std::vector<mx::Shape> p1_shapes{mx::Shape{Hq * blocks * D}, mx::Shape{Hq * blocks}, mx::Shape{Hq * blocks}};
+    const std::vector<mx::Dtype> p1_dtypes{mx::bfloat16, mx::float32, mx::float32};
+    const std::vector<std::pair<std::string, mx::fast::TemplateArg>> p1_templ{
+        {"T", mx::bfloat16}, {"D", D}, {"V", D}, {"TK", 4}, {"BLOCKS", blocks}, {"DO_CAUSAL", false},
+        {"PT", static_cast<int>(P)}};
+    const int p2_max = pass2_maximum(D, blocks);
+    const int p2_threads = kLanes * kPass2Simds;
+    if (p2_threads > p2_max) throw std::invalid_argument(pass2_order_refusal("paged_sdpa_write_first", D, blocks, p2_max));
+    const auto p1_limit = pipeline_maximum("vec2p1_all", vec2p1_all_kernel(), ins, p1_shapes, p1_dtypes, p1_templ);
+    if (kLanes * gqa > p1_limit.maximum)
+        fail("launch refused: kernel rt_paged_sdpa_vector_2pass_1_all pipeline_maximum=" +
+             std::to_string(p1_limit.maximum) + " is below " + std::to_string(kLanes * gqa) + " threads");
+    const auto p1 = vec2p1_all_kernel()(ins, p1_shapes, p1_dtypes, {Hkv * kLanes, gqa, blocks}, {kLanes, gqa, 1},
+                                        p1_templ, std::nullopt, false, s);
+    return vec2p2_kernel()({p1[0], p1[1], p1[2]}, {mx::Shape{Hq, 1, D}}, {mx::bfloat16}, {Hq * p2_threads, 1, 1},
+                           {p2_threads, 1, 1}, {{"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}}, std::nullopt,
                            false, s)[0];
 }
 
