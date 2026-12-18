@@ -1,0 +1,42 @@
+R15 review: B1-FACTS (PR 104, submit/b1-facts), model facts read at attach
+Reviewer: orchestrator (engine thread), 2026-12-18. Author: B1-FACTS subagent.
+Packet: ONE_MIND §8.4.15. Gate: G-B1.
+
+Re-run by the reviewer at head 31c1a00 (and again after merging main 197e015):
+- cargo test -p om-discover -p om-server: all suites ok, 0 failed (mlx-feature
+  suites not built in the cloud). om-drive g3_status ok.
+- fmt check ok; clippy -D warnings on om-discover and om-server, all targets, ok.
+- om-freeze verify (13 entries), holes, boundary, doc, prov syn, claims,
+  wiring: all ok.
+
+Reviewer's own planted faults (not the author's list), each reverted after:
+R1 towers: prefixes left unsorted .......................... caught
+R2 read_facts: subset check instead of equality with the row  caught
+R3 towers: a tower key whose value is not an object accepted  caught
+R4 plan_sourced: page size not a multiple of om_intel's ...... caught
+R5 towers: prefix taken without its dot ..................... caught
+Author's list: 17 planted, 15 caught in the cloud; the other two (towers
+hard-coded in attach_checkpoint; start line not printed) are caught only by
+the Mac suites.
+
+Findings (none blocks certification as code; all owed on the Mac or later):
+F1 No Qwen3.5-0.8B config.json is in the repository, so the cloud cannot show
+   that the served checkpoints declare vision_config. If they do not, the first
+   Mac attach refuses by name (discover.towers ... file=<dir>/config.json):
+   loud, not silent. First Mac attach must confirm it.
+F2 Two model literals remain outside the packet's files: Engine::mlx's own
+   Dtype::Bf16 (om-engine-sys) and "vision_tower." at
+   om-core/tests/mlx_real_model.rs:61. The pool types are stated twice
+   (mlx.rs EXECUTOR_POOLS and om-engine-sys). Owed: state once in om-engine-sys.
+F3 Which prefix belongs to which declared tower is not read (the files do not
+   say); any declared tower admits every outside prefix, and the served path
+   pins the set to the admitting PROVEN row. Stated in towers.rs.
+F4 The Mac handover's gated-delta eps 1e-6 was written from memory of the
+   reference sources, unchecked; the handover asks the Mac to confirm it before
+   it enters a family table.
+F5 Not finished under R22: attach on the MLX path has not run since the change
+   (six Mac-only suites). Certified as code; the §8.8 row names what is owed.
+
+Verdict: CERTIFIED. Merged by the orchestrator with the §8.8 "Attach and
+memory plan" row the author proposed.
+CERTIFIED: PR 104 at 31c1a004366bc7185ce9dab463f228f2f7239031e9c81b4205f58b68b9ff8dcc
