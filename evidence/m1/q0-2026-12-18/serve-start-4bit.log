@@ -1,0 +1,16 @@
+== 2026-12-18T16:52:52Z BEFORE
+vm.swapusage: total = 3072.00M  used = 1753.12M  free = 1318.88M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-mtest head bef3d417df935ad048d35236114924e80a1bcc363d3e75f39c104a107c535e11
+== cmd: timeout 120 ~/wdt-mtest/release/om-server --engine mlx --model ~/models/Qwen3.5-0.8B-4bit --tokenizer-dir ~/models/Qwen3.5-0.8B-4bit --run-dir /private/tmp/claude-501/s/979507835553/scratchpad/run-probe --listen 127.0.0.1:4877 --context 2048 --max-running 4
+om-server: tokenizer and chat template loaded from ~/models/Qwen3.5-0.8B-4bit
+om-server: reading ~/models/Qwen3.5-0.8B-4bit and hashing its weight files (om-weights-digest-v1)
+om-server: cannot start the MLX engine from ~/models/Qwen3.5-0.8B-4bit: server.mlx: H-KERNEL-01: a band the server steps in has no served kernel for an operation the model needs (intel.kernel: no throughput variant for embed in band [prefill rows=1 context=0..=1 id=0x5040] (hole=H-KERNEL-01, mlx-embed: backend mlx is not compiled into this build))
+== exit 1
+== 2026-12-18T16:52:55Z AFTER
+vm.swapusage: total = 3072.00M  used = 1753.12M  free = 1318.88M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

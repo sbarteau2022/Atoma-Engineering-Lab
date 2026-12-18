@@ -1,0 +1,55 @@
+== 2026-12-18T16:52:47Z BEFORE
+vm.swapusage: total = 3072.00M  used = 1753.12M  free = 1318.88M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-mtest head bef3d417df935ad048d35236114924e80a1bcc363d3e75f39c104a107c535e11
+== cmd: ~/wdt-mtest/release/om-server intel --model ~/models/Qwen3.5-0.8B-4bit
+machine os=macos arch=arm64 logical_cores=8 perf_cores=4 memory_bytes=8589934592 page_bytes=16384 backends=reference cpu="Apple M1"
+accelerator kind=metal unified_memory=yes working_set_bytes=5726633984 max_buffer_bytes=4294967296 name="Apple M1"
+
+model, as discovery read it from the checkpoint
+  dir=~/models/Qwen3.5-0.8B-4bit
+  model_type="qwen3_5_text" family=listed
+  family facts read from: the source lists no description-side convention for these types and runs their real weights from the configuration alone (mlx-lm 0.32.3 qwen3_next and qwen3_5 tensor naming)
+  layers=24 hidden_size=1024 vocab_size=248320 element_type=bf16
+  6 x full_attention with dense feed-forward
+  18 x gated_delta with dense feed-forward (recurrent state: 5050368 elements per sequence in all)
+  attention layers that own K/V pages: 6
+  model-level numbers
+  norm_eps=0.000001 (bits 0x358637bd)
+  logit_softcap=none
+  tied_embeddings=true
+  rope_scaling=none
+  experts=not applicable
+  weight_format=Affine { bits: 4, group_size: 64, scale: Bf16, bias: Bf16 }
+
+not stated by the checkpoint, taken from the reference
+  logit-softcap(reference-default)
+
+weight files
+  model.safetensors  file_bytes=625229487 tensors=847 tensor_bytes=625124032
+  tensor_bytes=625124032 (all files)
+  BF16: tensors=642 bytes=249175616
+  F32: tensors=18 bytes=1152
+  U32: tensors=187 bytes=375947264
+  manifest_fingerprint=f31ab0d15c355258e5e41fe2b059a1e125b5d94f5b95b7c87955d70ee47ede91 (config bytes, file names and sizes; not a hash of the weights)
+
+tokenizer, as discovery read it from the checkpoint
+  class (AI-X1): byte-pair encoding over bytes; normalizer NFC; split rule ContractionWordDigitPunctSpace
+  pieces=248044 merges=247587 added_tokens=33
+  vocabulary_digest=dbd5f7d743eafcf8d604c3dc7ceda933d350e79493e1a313d865a89916317cc3 (om-vocab-digest-v1)
+  transducer_program=d660b8ea921adfbd19b8bcfd5aec543e71ee6f48ab88222ced10a8f285d65a2a (om-transducer-program-v1, compiler version 2; AI-X2)
+
+weights descriptor, for the engine's loader
+  prefix="language_model." quant_bits=4 quant_group_size=64 quant_rules=0 shards=1
+  the header's rules hold for this model
+
+activation on this machine
+  not resolved: state --purpose verify|serve and --context TOKENS. Nothing is assumed for either.
+== exit 0
+== 2026-12-18T16:52:48Z AFTER
+vm.swapusage: total = 3072.00M  used = 1753.12M  free = 1318.88M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
