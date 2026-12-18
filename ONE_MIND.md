@@ -3770,6 +3770,7 @@ Owner's standing order (2026-12-17): every implementation pushed to main is chec
 | om-core::metric | module | Bytes read per output token, from receipts (P2-37); tests only | Report it in the run record |
 | om-sched::replay | module | Scheduler replay from its input log; tests only | A replay command over a run folder |
 | om-torus::mind_read | module | T-6 mind-read operator (PR-DECOUPLE-1); tests only | T-6 on the served path |
+| om-torus::mind_read_scaled | module | the mind read in scaled integers (one exponent a row, integer mantissas; `evidence/review/mind-read-scaled.txt`); tests only | M-1 the pinned digests on the M1, M-2 the width on a real layer, then T-6 on the served path |
 | om-torus::recall | module | T-B recall read over stored keys; tests only | PR-RECALL-1: recall beside the standard model on the served path |
 | om-regulator::epistemic | module | J-10b expected information a draft gains; tests only | U-1 drafting on the served path |
 | om-regulator::hold | module | J-9 hold state machine of the MTP and speculative loop; tests only | U-1 MTP and speculative loop on the served path |
