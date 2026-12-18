@@ -358,3 +358,49 @@ N4 [note] Mutant E2 (logit-only) and mutant I (sub-ulp restored state) survive. 
    recurrence.
 
 VERDICT: CERTIFIABLE at b58f826
+
+======================================================================
+Part 3: re-check of the N1-N3 fixes at d8a7429 (one commit on b58f826)
+Reviewer: the same R15 reviewer. Date: 2026-12-18.
+Scope: only `git diff b58f826 d8a7429 -- crates ONE_MIND.md`, which changes ragged_invariance.rs
+(+17/-2) and three ONE_MIND lines. The worktree is detached at d8a7429 and clean. The mutant ran in
+a fresh git archive of d8a7429 (/tmp/gbatch-scratch, CARGO_TARGET_DIR=/tmp/gbatch-scratch-target).
+======================================================================
+
+COMMANDS
+- cargo test -q -p om-drive --test ragged_invariance -- --test-threads 1: 4 passed.
+- cargo clippy -q -p om-drive --tests -- -D warnings: exit 0. The toolchain here is cargo 1.97.0 with
+  clippy 0.1.97, not 1.100.1, so a lint new in 1.100.1 would not show here.
+- cargo fmt -p om-drive -- --check: exit 0.
+- check_readme.py: README OK. gen_index.py then git status: no change.
+
+N1 RESOLVED. The prefix test now asserts that the donor's (request 5) pieces covering the first 16
+   tokens differ from the cold run's (request 6). `first16` keeps every piece that starts before
+   token 16, so the piece that crosses 16 counts. Tokens 16-24 still run as 8,8 against 3s, which is
+   what the assertion is meant to show.
+   Mutant: donor at shape(2, 3, 3, true). The dense prefix test fails on the new assertion ("the
+   donor cut the shared prefix as the cold run did"), which reproduces the author's check. The
+   gated-delta prefix test still passes under this mutant. That is correct: with the prefix cache on,
+   the donor's pieces are trimmed to page ends ([3,1,3,1,...]), so it does not cut the way the cold
+   run does ([3,3,3,...]).
+N2 RESOLVED. The reused-page check first requires `warm.pages[&5].contains_key(&k)`, so two missing
+   pages can no longer compare equal. The cold page has to be present for the equality to hold.
+N3 RESOLVED. The gated-delta row and G-BATCH-M4 now agree with rt_mlx_model_executor.cpp:1840-1843:
+   MLX 0.32.5 chooses the chunk once per process, the engine fixes it at 8, and the chunk cannot be
+   pinned per length through MLX. The pin is process-wide and checked at every segment length, and
+   M4's 1-, 4- and 64-token byte test decides whether piece length matters. The planted fault is now
+   a process started with chunk 1. The §11 row was reworded to match.
+
+No new findings.
+
+VERDICT: CERTIFIABLE at d8a7429
+
+----------------------------------------------------------------------
+ORCHESTRATOR (author thread), 2026-12-18
+----------------------------------------------------------------------
+Independent R15 verdicts: Part 1 REJECTED cd786a6; Part 2 CERTIFIABLE b58f826; Part 3 CERTIFIABLE
+d8a7429 (notes N1-N3 fixed). Author re-ran at d8a7429: ragged_invariance 4/4, om-drive suite 0
+failures, clippy +1.100.1 -D warnings clean, fmt clean, gen_index unchanged, README OK. CI
+"fmt / clippy / test / freeze" success at d8a7429; PR mergeable_state clean. Scope: a test, docs
+and two FRONTIER entries; no runtime code changed. Commits after d8a7429 touch only this file.
+CERTIFIED: PR 113 at d8a7429fb4e2e8355350511cace17159d9ebf66ffe7842a1cd1da801b5008f2c
