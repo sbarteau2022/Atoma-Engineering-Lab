@@ -891,3 +891,53 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
   cheap. Whether that is better than compaction on real tasks is what
   PR-CTX-1 measures; until it is run, this is a design with a reason to
   expect a gain, not a result.
+
+
+15. FIRST WAVE: ORCHESTRATOR'S AUDIT (2026-12-18). Not the independent
+    R15; that is the nightly review's, and no CERTIFIED line is written
+    here.
+
+  HW-1   submit/har-hw1 at 3206c84. om-loop gains plan options for the
+         archive, the checker (run_loop_verified), six one-run judges and
+         MCP tools. Audit: the parity test compares a default run with a
+         run recorded from the build before (plan, transcript and store
+         byte-equal; log equal entry by entry but for clock readings and
+         two identities that hold a port and a path, both recomputed and
+         asserted). The campaign receipt leaves every field the record
+         does not hold missing; three judges therefore always refuse
+         today and say what they lack. No invented value found.
+  OBS-1  submit/har-obs1 at 9e07b2e. om-telemetry: schema v1, index and
+         verify from run folders, decision table of 16 kinds, typed
+         queries, `om-loop index`. Audit: chain check is om-harness's
+         own; H-OBS-1 and the no-write half of H-OBS-3 are tested on
+         generated runs and on the three recorded M1 runs; seven planted
+         fault kinds fail. No live sink, so the other half of H-OBS-3 is
+         open. Cloud rate 10,240 to 17,010 rows/s (not a ledger row).
+  MEM-1  submit/har-mem1 at 033e625. om-memory behind feature `edge`:
+         commit, recall, withdraw, verify; BM25; identity record. Audit:
+         19 feature tests rerun by the orchestrator, pass; H-LIB-1 shown
+         three ways (no client in the lock closure, a network namespace
+         with no route, zero network system calls); H-LIB-4 holds in the
+         cloud at 500 entries without a built index. Found by the agent
+         and kept: score bits differ across build order in 4 of 50
+         queries, so the answer digest carries no score. Library only.
+
+  Merged tree (this branch): fmt, clippy -D warnings, 2,105 workspace
+  tests passed and 0 failed, the eight om-freeze checks after the fold,
+  check_readme, gen_index --check. The edge-feature job runs in CI.
+
+  Seams the merge exposed (the case cited in section 14): ONE_MIND 8.7
+  and 8.8 rows, the om-harness-model test list, README crate count,
+  Cargo.toml members and Cargo.lock were each edited by two or three
+  packets and conflicted. Resolved by hand; the count is now 21 crates.
+
+  Weight, as measured: the default lock goes from 84 to 402 packages
+  even though qdrant-edge is optional (a lock lists optional packages).
+  The default build does not compile them. R-2 holds for build time and
+  not for the size of the lock; stated so the owner can object.
+
+  Open after this wave, none hidden: a commit to the memory is not
+  synced to disk until flush (about 2.4 ms each if synced every time;
+  PORT-1 must choose); pair judges are refused, not wired; nothing here
+  was run with a model, only with the protocol peer; nothing was run on
+  the M1 (H-OBS-2, H-LIB-3, H-LIB-4 with an index).
