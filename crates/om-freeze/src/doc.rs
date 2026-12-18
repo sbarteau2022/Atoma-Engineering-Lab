@@ -62,9 +62,13 @@ pub const ALLOWED_ROOT_FILES: &[&str] = &[
 /// `scripts/verify/*.py` by name. `.git` and `target` are the git working
 /// copy and Cargo's build output; they are skipped, not flagged. `.github`
 /// holds the CI workflow (packet H-5, `.github/workflows/gate.yml`); §3.3
-/// lists it. `adjustment-log` holds §11 rows of open pull requests, one
-/// `.row` file each, until `scripts/docs/fold_log.py` folds them into
-/// ONE_MIND.md on main (§3.3); it is empty or absent on main between merges.
+/// lists it. `adjustment-log` holds §11 rows of pull requests, one `.row`
+/// file each, until `scripts/docs/fold_log.py` folds them into ONE_MIND.md
+/// (§3.3): in the CI gate, and on main by `.github/workflows/fold-log.yml`
+/// after the merge, so on main it is present from a merge until that fold
+/// (and until a fold by hand if the workflow fails). G-DOC-1 allows the
+/// directory and does not look inside it; `fold_log.py` refuses anything in
+/// it but `<date>-<topic>.row` files.
 pub const ALLOWED_ROOT_DIRS: &[&str] = &[
     ".git",
     ".github",
@@ -562,5 +566,15 @@ mod tests {
         for pair in ALLOWED_ROOT_DIRS.windows(2) {
             assert!(pair[0] < pair[1], "unsorted: {} {}", pair[0], pair[1]);
         }
+    }
+
+    #[test]
+    fn the_adjustment_log_directory_stays_allowed() {
+        // The §11 row files of a pull request live in `adjustment-log/`
+        // until `scripts/docs/fold_log.py` folds them. The CI gate folds
+        // before `check doc` runs, so the live-root tests never see the
+        // directory there; this pins the allowance on its own (review of
+        // PR 129, S3-9).
+        assert!(ALLOWED_ROOT_DIRS.contains(&"adjustment-log"));
     }
 }

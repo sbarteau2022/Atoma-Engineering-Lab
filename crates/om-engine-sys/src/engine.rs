@@ -181,6 +181,9 @@ pub struct Caps {
     pub page_tokens: u32,
     pub page_count: u32,
     pub snapshot_count: u32,
+    /// Plans the engine holds in flight at most, as its pool was created
+    /// with (`rt_pool_desc.max_in_flight`, read back from the engine).
+    pub max_in_flight: u32,
     /// K+V bytes of one page across all attention layers.
     pub page_bytes: u64,
     /// Bytes of one recurrent snapshot; 0 when the model has no recurrence.
@@ -1339,6 +1342,7 @@ impl Engine {
             page_tokens: caps.page_tokens,
             page_count: caps.page_count,
             snapshot_count: caps.snapshot_count,
+            max_in_flight: caps.max_in_flight,
             page_bytes: caps.page_bytes,
             snapshot_bytes: caps.snapshot_bytes,
             page_dtype: dtype_of(caps.page_dtype)?,
