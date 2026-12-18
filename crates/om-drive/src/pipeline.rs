@@ -916,7 +916,11 @@ impl Pipeline {
         };
         let (pending, pre) = match sub.state {
             SubState::Refused { status, text } => {
-                return Ok((sub.plan, Executed::Failed { status, text }))
+                // The step did not run, so its rows are no relay's source:
+                // the engine fails a relay whose source position does not
+                // match, and the plan recorded keeps its placeholder.
+                self.relay_src.clear();
+                return Ok((sub.plan, Executed::Failed { status, text }));
             }
             SubState::Engine { pending, pre } => (pending, pre),
         };
@@ -938,6 +942,21 @@ impl Pipeline {
                 };
             }
         };
+        // A relay the host could not resolve has no source the engine could
+        // have used either; an answer OK for it is a broken contract (review
+        // finding 4, `evidence/review/async-depth2-R15.txt`).
+        for (i, (s, got)) in sub.plan.seqs().iter().zip(&report.seqs).enumerate() {
+            if sub.plan.is_relay(i)
+                && got.status == RT_OK
+                && !self.relay_src.contains_key(&s.seq_id)
+            {
+                return Err(refuse(
+                    "drive.engine",
+                    "the engine ran a relay that had no source step",
+                    format!("plan_id={plan_id}, seq_id={}", s.seq_id),
+                ));
+            }
+        }
         let plan = if sub.plan.has_relay() {
             sub.plan.resolve_relays(&self.relay_src)
         } else {

@@ -15,7 +15,7 @@
 mod common;
 use common::*;
 use om_core::replay::compare;
-use om_drive::{verify_run, Driver, Outcome};
+use om_drive::{verify_run, Driver, Outcome, ShutdownMode};
 use om_ir::regulator::Mode;
 use om_sched::types::{FinishReason, Request};
 use std::collections::BTreeMap;
@@ -198,6 +198,63 @@ fn a_cancel_between_steps_with_two_in_flight() {
     assert_eq!(cancelled, 1);
     let v = verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
     assert_eq!(v.plans_rerun as u64, run.drive.steps);
+}
+
+// Review finding 1 (`evidence/review/async-depth2-R15.txt`): at depth 2 a
+// request can be finishing between calls (cancelled with its step in flight,
+// or a stop seen one step late). A shutdown that cancels every live request
+// leaves that one to end as decided, and the run is written and verifies.
+#[test]
+fn a_cancel_shutdown_leaves_a_finishing_request_to_its_end() {
+    let f = Fixture::new(false);
+    let free = drive(&f, 1, "async-shut-free", reqs());
+    let open = |reqs: Vec<Request>| {
+        let mut cfg = drive_config(&f, shape(), Mode::Shadow);
+        cfg.pipeline_depth = 2;
+        let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+        for r in reqs {
+            d.submit(r).unwrap();
+        }
+        d
+    };
+    let shut = |mut d: Driver, id: u64, why: FinishReason, name: &str| {
+        assert!(d.core().is_doomed(id), "request {id} is finishing");
+        d.shutdown(ShutdownMode::Cancel).unwrap();
+        let ended = d.take_ended();
+        assert_eq!(ended.len(), 4, "every request ends once");
+        for e in &ended {
+            let Outcome::Completed(c) = &e.outcome else {
+                panic!("{e:?}")
+            };
+            if c.id == id {
+                assert_eq!(c.reason, why, "request {id}");
+            } else {
+                assert_eq!(c.reason, FinishReason::Cancelled, "request {}", c.id);
+            }
+        }
+        let dir = Dir::new(name);
+        let rec = d.finish(&dir.file("run")).unwrap();
+        verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    };
+    // A cancel with its step in flight.
+    let mut d = open(reqs());
+    while d.stats().ahead_planned < 2 {
+        d.step().unwrap();
+    }
+    assert_eq!(d.core().in_flight_count(), 1);
+    d.cancel(3).unwrap();
+    shut(d, 3, FinishReason::Cancelled, "async-shut-cancel");
+    // A stop seen one step late.
+    let mut with_stop = reqs();
+    with_stop[0].stop_tokens = vec![free.ended[&1].0[4]];
+    let mut d = open(with_stop);
+    let mut guard = 0;
+    while !d.core().is_doomed(1) {
+        d.step().unwrap();
+        guard += 1;
+        assert!(guard < 100, "no late stop");
+    }
+    shut(d, 1, FinishReason::Stop, "async-shut-stop");
 }
 
 // More requests than may run at once: the scheduler declines to plan ahead

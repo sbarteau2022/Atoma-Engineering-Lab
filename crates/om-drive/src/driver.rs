@@ -648,11 +648,20 @@ impl Driver {
     /// Stops accepting requests and settles the live ones: [`ShutdownMode::Drain`]
     /// runs them to their end, [`ShutdownMode::Cancel`] cancels each (an input
     /// each) and runs until idle. Afterwards every request has ended.
+    ///
+    /// A request already finishing is not cancelled again: at depth 2 a step
+    /// is in flight between calls, so a request can be finishing (a cancel, a
+    /// deadline, or a stop or engine failure seen one step late) when the
+    /// shutdown starts, and its end is already decided (review finding 1,
+    /// `evidence/review/async-depth2-R15.txt`).
     pub fn shutdown(&mut self, mode: ShutdownMode) -> Result<(), DriveError> {
         self.alive()?;
         if mode == ShutdownMode::Cancel {
             let ids: Vec<u64> = self.live.iter().copied().collect();
             for id in ids {
+                if self.core().is_doomed(id) {
+                    continue;
+                }
                 self.cancel(id)?;
             }
         }

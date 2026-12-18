@@ -268,6 +268,105 @@ fn a_cancel_with_two_steps_in_flight_finishes_after_the_second() {
     assert_eq!(s.stats().cancelled, 1);
 }
 
+/// Four requests running, each having sampled once, and step N planned: the
+/// state in which the step ahead is planned unless one condition breaks.
+fn decoding_with_one_in_flight(reqs: &[Request]) -> (Session, StepPlan) {
+    let mut s = open_with(reqs);
+    while s.core().running_ids().len() < 4 || s.core().running.iter().any(|q| q.pending() != 1) {
+        step(&mut s);
+    }
+    let n = s.next_step().unwrap().unwrap();
+    (s, n)
+}
+
+// Review finding 2 (`evidence/review/async-depth2-R15.txt`): a whole-step
+// failure of N with N+1 in flight dooms every sequence of N and finishes
+// none before N+1 returns, so N+1's pages stay held while it runs.
+#[test]
+fn a_whole_step_failure_with_a_step_ahead_finishes_after_it() {
+    let (mut s, n) = decoding_with_one_in_flight(&workload(|_, _| vec![]));
+    let a = s.next_step_ahead().unwrap().expect("a step ahead");
+    assert!(s.fail_step(n.plan_id(), RT_INTERNAL).unwrap().is_empty());
+    for id in a.seq_ids() {
+        assert!(s.core().is_doomed(id), "request {id}");
+        assert!(
+            s.core().running_ids().contains(&id),
+            "request {id} still runs"
+        );
+    }
+    s.check_conservation().unwrap();
+    // The engine fails every relay of N+1: their source step failed.
+    let failed: Vec<(u64, i32, Vec<u32>)> = a
+        .seq_ids()
+        .into_iter()
+        .map(|id| (id, RT_INTERNAL, vec![]))
+        .collect();
+    let done = s.complete_step(result_of(&a, &failed)).unwrap();
+    assert_eq!(done.len(), 4);
+    for c in &done {
+        assert_eq!(
+            c.reason,
+            FinishReason::StepFailed(RT_INTERNAL),
+            "request {}",
+            c.id
+        );
+    }
+    s.check_conservation().unwrap();
+    assert!(s.core().is_idle());
+}
+
+// Review finding 6: each condition that makes the step ahead unsafe, alone.
+// The control state plans ahead; changing one thing in it declines.
+#[test]
+fn each_unsafe_condition_alone_declines_the_step_ahead() {
+    let ahead = |s: &mut Session| match s.apply(InputEvent::RequestStepAhead) {
+        Output::NoPlan { reason, .. } => Some(reason),
+        Output::Plan { .. } => None,
+        o => panic!("{o:?}"),
+    };
+    let reqs = workload(|_, _| vec![]);
+    // Control.
+    let (mut s, _) = decoding_with_one_in_flight(&reqs);
+    assert_eq!(ahead(&mut s), None);
+    // A request waits for admission.
+    let (mut s, _) = decoding_with_one_in_flight(&reqs);
+    s.submit(req(9, vec![1, 2, 3], 4)).unwrap();
+    assert_eq!(ahead(&mut s), Some(NoPlanReason::AheadUnsafe));
+    // A request in the step in flight is already finishing (cancelled).
+    let (mut s, _) = decoding_with_one_in_flight(&reqs);
+    assert!(s.cancel(2).unwrap().is_empty());
+    assert_eq!(ahead(&mut s), Some(NoPlanReason::AheadUnsafe));
+    // The pool cannot hold the step ahead without evicting: two requests
+    // whose next tokens cross into a new page each (prompts of 3 with 4-token
+    // pages: step N writes position 3, the step ahead needs page 2), with
+    // two pages free (control) or one.
+    let two = |pages: u32| {
+        let mut c = cfg(false, false);
+        c.page_count = pages;
+        let mut s = session(c);
+        s.submit(req(1, vec![1, 2, 3], 8)).unwrap();
+        s.submit(req(2, vec![4, 5, 6], 8)).unwrap();
+        while s.core().running_ids().len() < 2 || s.core().running.iter().any(|q| q.pending() != 1)
+        {
+            step(&mut s);
+        }
+        s.next_step().unwrap().unwrap();
+        s
+    };
+    assert_eq!(ahead(&mut two(4)), None, "control: two pages free");
+    assert_eq!(ahead(&mut two(3)), Some(NoPlanReason::AheadUnsafe));
+    // One token of budget left after step N: the step ahead would pass it.
+    let budget = |max_new: u32| {
+        let mut s = session(cfg(false, false));
+        s.submit(req(1, vec![1, 2, 3], max_new)).unwrap();
+        step(&mut s);
+        s.next_step().unwrap().unwrap();
+        s
+    };
+    assert_eq!(ahead(&mut budget(3)), None, "control: two tokens left");
+    assert_eq!(ahead(&mut budget(2)), Some(NoPlanReason::AheadUnsafe));
+}
+
 // The step ahead is refused, as NoPlan, wherever the result could change it.
 #[test]
 fn ahead_is_planned_only_where_the_result_cannot_change_it() {

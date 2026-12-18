@@ -1285,6 +1285,39 @@ RT_TEST(step_capture_holds_what_a_live_read_gives) {
     rt_engine_destroy(e);
 }
 
+// A step that ran and failed is captured all the same: the driver at depth 2
+// records a failed step from its capture, and a missing one is a broken
+// engine contract there (review finding 3, async-depth2-R15).
+RT_TEST(a_failed_step_is_captured_too) {
+    Waiter w;
+    rt_engine* e = create(&w);
+    CHECK(e != nullptr);
+    if (!e) return;
+    rt_error err{};
+    CHECK(rt_engine_set_capture(e, 1, &err) == RT_OK);
+    rt_engine_caps c{};
+    CHECK(rt_engine_describe(e, &c, &err) == RT_OK);
+    Prefill p = make_prefill(e, false);
+    p.a.drafts = {42};
+    PlanBuf b;
+    build(b, {p.a}, 9);
+    uint64_t t = 0;
+    CHECK(rt_submit(e, &b.plan, &t, &err) == RT_OK);
+    CHECK(wait_done(w, t));
+    ResultBuf r;
+    CHECK(collect_into(e, t, 1, r) == RT_OK);
+    CHECK(r.r.status == RT_UNSUPPORTED);
+    std::vector<uint8_t> cap(c.page_bytes), live(c.page_bytes);
+    for (const rt_page_ref& pg : p.a.pages) {
+        CHECK(rt_capture_read(e, t, RT_CAPTURE_PAGE, pg.index, pg.generation, cap.data(), cap.size(), &err) == RT_OK);
+        CHECK(rt_page_read_raw(e, pg, live.data(), live.size(), &err) == RT_OK);
+        CHECK(cap == live);
+    }
+    CHECK(rt_capture_release(e, t, &err) == RT_OK);
+    CHECK(rt_page_free(e, p.a.pages.data(), 2, &err) == RT_OK);
+    rt_engine_destroy(e);
+}
+
 // Captures are bounded: past RT_CAPTURE_MAX_HELD unreleased ones, submit
 // refuses until one is released.
 RT_TEST(unreleased_captures_bound_submit) {
