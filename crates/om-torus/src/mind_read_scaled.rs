@@ -6,7 +6,8 @@
 //! one should keep the container scale invariant while the other allows for
 //! the inner product to allow determinism within scales". Caller pattern:
 //! `mind_read.rs` (packet V2-2), whose `read_f64` is the oracle here. Callers:
-//! `tests/mind_read_scaled.rs`. Review: `evidence/review/mind-read-scaled.txt`.
+//! `tests/mind_read_scaled.rs`. Review: `evidence/review/mind-read-scaled.txt`;
+//! R15 and its fixes: `evidence/review/mind-read-scaled-R15.txt`.
 //!
 //! # The two parts
 //!
@@ -80,6 +81,9 @@ pub enum Refuse {
     /// An exponent moved outside `±MAX_EXP`, or an output too wide to
     /// renormalise in 128 bits.
     Range,
+    /// A summation order that is not a permutation of `0..d`: an index
+    /// repeated or out of range.
+    Order,
 }
 
 /// The mantissa widths this file accepts.
@@ -423,13 +427,21 @@ impl Table {
     }
 
     /// The score of every atom, `h · key`, as an exact integer with an
-    /// exponent. `order` is the order in which the `d` products are summed;
-    /// the answer does not depend on it, which is the point, and the test
-    /// file checks it.
+    /// exponent. `order` is the order in which the `d` products are summed,
+    /// a permutation of `0..d`; the answer does not depend on it, which is
+    /// the point, and the test file checks it. An `order` that repeats or
+    /// leaves out an index would sum another product set, so it is refused.
     pub fn scores_in_order(&self, h: &Scaled, order: &[usize]) -> Result<Vec<(i64, i32)>, Refuse> {
         self.check(h)?;
         if order.len() != self.d {
             return Err(Refuse::DimMismatch);
+        }
+        let mut seen = vec![false; self.d];
+        for &j in order {
+            match seen.get_mut(j) {
+                Some(s) if !*s => *s = true,
+                _ => return Err(Refuse::Order),
+            }
         }
         Ok(self
             .keys
@@ -549,7 +561,11 @@ pub struct Read {
 impl Read {
     /// The output as a [`Scaled`] vector of the table's width, for the next
     /// integer stage: `num / den` rounded to the nearest, halves to even,
-    /// under one exponent.
+    /// under one exponent chosen as [`Scaled::quantize`] chooses it, so the
+    /// largest mantissa magnitude is in `[2^(bits−2), 2^(bits−1))`. That is
+    /// `quantize` applied to the exact ratio; `quantize(&self.to_f64())`
+    /// can differ from it only where `to_f64`'s rounding to 53 bits moves a
+    /// ratio across a half unit of the table's width.
     pub fn to_scaled(&self) -> Result<Scaled, Refuse> {
         let largest = self.num.iter().map(|n| n.unsigned_abs()).max().unwrap_or(0);
         if largest == 0 {
@@ -565,49 +581,69 @@ impl Read {
             128 - den.leading_zeros() as i32,
         );
         let limit = 1u128 << (self.bits - 1);
-        // largest / den < 2^(ln − ld + 1), so at this shift every quotient
-        // is below the limit; rounding can carry one up to it, and one
-        // binade less always fits.
+        // 2^(ln − ld − 1) < largest / den < 2^(ln − ld + 1), so at this
+        // shift the largest exact quotient is in (2^(bits−3), 2^(bits−1)).
+        // As in `quantize`, the binade is set by the exact value, not by its
+        // rounding: if the exact largest quotient is below 2^(bits−2), take
+        // one binade more, which puts it in [2^(bits−2), 2^(bits−1)).
+        // (Deciding on the rounded value is not the same: a quotient of 3.7
+        // at 4 bits rounds to 4, inside the binade, at one exponent too high.)
         let mut shift = i32::from(self.bits) - 2 - (ln - ld);
-        loop {
-            if (shift > 0 && ln + shift > 126) || (shift < 0 && ld - shift > 126) {
-                return Err(Refuse::Range);
-            }
-            let rounded: Vec<u128> = self
-                .num
+        let floor_bits = u32::from(self.bits) - 2;
+        let below = if shift >= 0 {
+            shl(largest, shift.unsigned_abs())? < shl(den, floor_bits)?
+        } else {
+            largest < shl(den, floor_bits + shift.unsigned_abs())?
+        };
+        if below {
+            shift += 1;
+        }
+        // `num / den · 2^shift`, each rounded to the nearest, halves to even.
+        let round_at = |shift: i32| -> Result<Vec<u128>, Refuse> {
+            self.num
                 .iter()
                 .map(|&n| {
                     let a = n.unsigned_abs();
                     let (p, q) = if shift >= 0 {
-                        (a << shift, den)
+                        (shl(a, shift.unsigned_abs())?, den)
                     } else {
-                        (a, den << -shift)
+                        (a, shl(den, shift.unsigned_abs())?)
                     };
+                    // q < 2^127 (`shl`), so `rest * 2` fits.
                     let (whole, rest) = (p / q, p % q);
                     let up = rest * 2 > q || (rest * 2 == q && whole & 1 == 1);
-                    whole + u128::from(up)
+                    Ok(whole + u128::from(up))
                 })
-                .collect();
-            if rounded.iter().all(|&r| r < limit) {
-                let exp = self
-                    .exp
-                    .checked_sub(shift)
-                    .filter(|e| e.abs() <= MAX_EXP)
-                    .ok_or(Refuse::Range)?;
-                let m = self
-                    .num
-                    .iter()
-                    .zip(&rounded)
-                    .map(|(&n, &r)| if n < 0 { -(r as i64) } else { r as i64 } as i16)
-                    .collect();
-                return Ok(Scaled {
-                    exp,
-                    bits: self.bits,
-                    m,
-                });
-            }
+                .collect()
+        };
+        let mut rounded = round_at(shift)?;
+        // Rounding can carry the largest up to the limit, as in `quantize`:
+        // its quotient was at least 2^(bits−1) − 1/2, so one binade less
+        // rounds it to exactly 2^(bits−2). A second carry would mean the
+        // bounds above are wrong: refused by name, not looped on.
+        if rounded.iter().any(|&r| r >= limit) {
             shift -= 1;
+            rounded = round_at(shift)?;
+            if rounded.iter().any(|&r| r >= limit) {
+                return Err(Refuse::Range);
+            }
         }
+        let exp = self
+            .exp
+            .checked_sub(shift)
+            .filter(|e| e.abs() <= MAX_EXP)
+            .ok_or(Refuse::Range)?;
+        let m = self
+            .num
+            .iter()
+            .zip(&rounded)
+            .map(|(&n, &r)| if n < 0 { -(r as i64) } else { r as i64 } as i16)
+            .collect();
+        Ok(Scaled {
+            exp,
+            bits: self.bits,
+            m,
+        })
     }
 
     /// The output as `f64`, to compare with `read_f64`. A view: nothing in
@@ -619,6 +655,17 @@ impl Read {
             .map(|&n| mul_pow2(n as f64 / den, self.exp))
             .collect()
     }
+}
+
+/// `x · 2^s`, refused as [`Refuse::Range`] unless it is below `2^127`.
+fn shl(x: u128, s: u32) -> Result<u128, Refuse> {
+    if x == 0 {
+        return Ok(0);
+    }
+    if x.leading_zeros() <= s {
+        return Err(Refuse::Range);
+    }
+    Ok(x << s)
 }
 
 /// `x · 2^e` by exact multiplications (no `powi`).
@@ -651,4 +698,31 @@ pub fn bytes_read_per_token(d: usize, atoms: usize, top_k: usize, bits: u8) -> u
 pub fn bytes_read_per_token_indexed(d: usize, top_k: usize, bits: u8) -> usize {
     let row = d * usize::from(bits).div_ceil(8) + 4;
     2 * top_k * row + top_k * 16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sub_num;
+
+    /// Exponents 65 to 127 apart: the unit is 64 binades below the larger
+    /// one, and the other term is floored to it (`>> -up`), toward minus
+    /// infinity. No public read reaches this branch with an effect above
+    /// Q32.31 (evidence/review/mind-read-scaled-R15.txt F6), so it is
+    /// tested here, on the function itself.
+    #[test]
+    fn a_term_65_to_127_binades_below_is_floored_to_the_unit() {
+        // b = 2^30 · 2^0 lies 100 binades below a = 1 · 2^100: unit 36,
+        // b floors to 0 there.
+        assert_eq!(sub_num((1, 100), (1 << 30, 0)), (1u128 << 64, 36));
+        // a = 2^40 · 2^0 against b = −2^100: a floors to 2^4 at unit 36.
+        assert_eq!(sub_num((1 << 40, 0), (-1, 100)), ((1u128 << 64) + 16, 36));
+        // A negative far term floors down, not toward zero:
+        // (−3·2^36 − 1) / 2^36 floors to −4.
+        assert_eq!(
+            sub_num((-(3i64 << 36) - 1, 0), (-1, 100)),
+            ((1u128 << 64) - 4, 36)
+        );
+        // Within 64 binades nothing is floored.
+        assert_eq!(sub_num((1, 64), (-1, 0)), ((1u128 << 64) + 1, 0));
+    }
 }

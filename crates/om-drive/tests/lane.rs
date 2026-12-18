@@ -80,6 +80,13 @@ fn drive(
     reqs: &[Request],
 ) -> (Driver, BTreeMap<u64, Vec<u32>>) {
     let mut d = Driver::open(lane_config(f, s, Mode::Shadow), spec, f.identity.clone()).unwrap();
+    // The digest check reads pages live, so it checks nothing while the
+    // engine captures steps (two in flight). The lane never plans a step
+    // ahead and is served one (packet F3-CAPTURE); under ASYNC-1's depth 2
+    // its runs captured, and mutant R6 of the B1-LANE review survived.
+    if spec.draft.is_some() {
+        assert!(!d.step_capture(), "the digest check reads live pages");
+    }
     d.set_page_digest_check(true);
     for r in reqs {
         d.submit(r.clone()).unwrap();

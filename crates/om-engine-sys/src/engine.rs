@@ -1691,6 +1691,11 @@ impl Engine {
         self.collect(pending)
     }
 
+    /// Whether step capture is on ([`Engine::set_capture`]).
+    pub fn capture(&self) -> bool {
+        self.capture
+    }
+
     /// Turns step capture on or off (`rt_engine_set_capture`, packet
     /// ASYNC-1): with it on, every report carries [`StepReport::capture`].
     /// Only before the first step; the engine refuses with `BUSY` after.

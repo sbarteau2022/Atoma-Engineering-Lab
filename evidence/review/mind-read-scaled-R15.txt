@@ -1,0 +1,399 @@
+Independent review (R15) of PR 116, "om-torus: mind read in scaled integers, with the cost and
+float64 audit". A post-merge review: the owner merged it without an independent review.
+
+Reviewed 2026-12-18 by a session that did not write the submission.
+PR head:  009e767fb09566e6e510e410f583685bdfd88b44100521eb8ad5c77add50eb12
+Merged:   6dff9e37876fbdc04f67eaa0f903213046a826aaa999445daa58714c00fdc565
+Gates run on main 87cc849750f85538b0f00b1ce24553e9cf6ab1a48a981ff0d31f462d2de172c6 (origin/main
+at review, PR 98 on top). `git diff` of the PR head against that main over crates/om-torus and
+evidence/review/mind-read-scaled.txt is empty. ONE_MIND.md's 8.7 row is unchanged since.
+Subject: crates/om-torus/src/mind_read_scaled.rs (654 lines), tests/mind_read_scaled.rs (24 tests,
+1 ignored), tests/platform_math.rs (scan widened), the card, one ONE_MIND.md 8.7 row.
+
+
+VERDICT
+
+No S1: nothing here is unsound on main. The module has no caller on the served path, every gate
+is green, and the central claims hold in the code: the integer inner product cannot overflow and
+does not depend on order, there is no platform math in the decision path, and the top-K order is
+a strict total order with ties to the lower index. Follow-up is required for three S2 findings:
+Read::to_scaled throws away one bit of the width on about half of its outputs (F1); the committed
+tests do not catch three of my planted faults on exactly the properties the card is about, which
+are exactness of read()'s own sum, the tie order and the output sign (F2); and the module is
+missing from the 8.8 inventory that R22 requires (F3).
+
+
+GATES (cloud VM, Linux x86_64, rustc/cargo/clippy 1.100.1, --offline)
+
+  cargo fmt --all -- --check                                  exit 0
+  cargo clippy --workspace --all-targets -- -D warnings       exit 0
+  cargo test -p om-torus                                      ok: lib 64; kernel_vectors 2;
+      metal_constants 2; mind_read_scaled 24 + 1 ignored; mind_read_vectors 3; platform_math 15;
+      recall 4; t5_softmax 3. 0 failed.
+  cargo test --workspace --no-fail-fast                       140 suites, 2,036 passed,
+      0 failed, 24 ignored. One suite (om-drive --test acting_cost) was SIGKILLed in the full
+      run, a memory kill on the shared VM. Run again alone: 7 of 7 passed (238 s). It is
+      not part of this PR. The 2,036 counts those 7.
+  om-freeze verify                                            13 entries ok
+  om-freeze check holes|boundary|doc|prov syn|intake parity|claims|wiring     all ok
+  python3 -I -B scripts/docs/gen_index.py --check             exit 0
+  python3 -I -B scripts/docs/check_readme.py                  README OK
+
+
+FINDINGS
+
+F1  [S2] Read::to_scaled is not normalised, so the "next integer stage" gets bits-1 bits.
+    It picks shift = bits - 2 - (ln - ld) from the bit lengths of the largest numerator and of
+    den. That bounds the quotient above by 2^(bits-1), but below only by 2^(bits-3), so the
+    largest mantissa can land in [2^(bits-3), 2^(bits-2)): one binade below the top binade that
+    Scaled::quantize guarantees and tests (`the_largest_mantissa_sits_in_the_top_binade...`).
+    The rounding is to the nearest at that exponent, but the exponent is one too high. So the
+    error is up to a full unit of the table's width, not half, and the result is a second
+    representation of a vector that quantize would hold differently (Scaled's PartialEq is on
+    the representation). Probe (keys [1,0], [0.9,0], [0.3,0]; values [-5,3], [-1,7], [2,-9];
+    h = [1,0]; bits 4, 8, 12, 16; K 1..3): 7 of 12 outputs had the largest mantissa below the
+    top binade. E.g. 16 bits, K=2: to_scaled = [-6289, 10095]·2^-11, while
+    quantize(to_f64) = [-12578, 20190]·2^-12. At 4 bits, K=2: [-2, 2]·2 against [-3, 5]. The
+    comment "one binade less always fits" reasons from the upper bound only. The existing test
+    `the_scaled_output_vector_is_the_exact_ratio_rounded_once` checks the half-unit gap at the
+    chosen exponent and the limit, not the binade, so it passes. Fix: after rounding, if the
+    largest mantissa is below 2^(bits-2), take shift + 1 and round again (the mirror of the
+    carry step), and add the top-binade assertion to that test.
+    No caller, so nothing served is affected. It matters at M-2, where the width is measured.
+
+F2  [S2] Three planted faults on the card's own properties survive the committed tests (table
+    below: M12, M15, M21). The code is right on all three, both by reading it and by my probes.
+    The tests would not see a regression.
+    (a) Exactness of read()'s sum. H-2's test, `the_scores_do_not_depend_on_the_order_of_
+        summation`, exercises Table::scores_in_order, a separate loop from the sum read()
+        runs (`h.m.iter().zip(&k.m)...sum()`). The ten digest pins are only on the pinned
+        cases, whose scalars are short binary fractions, so their mantissa products are
+        exact even in f32. An f32 accumulation in read() (M15) passes all 24 tests. A pinned
+        digest of read() on non-representable inputs catches it: my probe used d=64, A=128,
+        K=8 at 8 and 16 bits, digesting atoms, weights, num and to_scaled. Either add such a
+        pin (the /3 and /7 cases already in the file would do), or make read() call the
+        function the order test exercises.
+    (b) Tie order. `equal_scores_go_to_the_lower_index` uses 5 atoms. At that size std's
+        select_nth_unstable and sort_unstable fall back to insertion sort, which is stable.
+        Deleting the index tie-break entirely (M12) passes. A 300-atom tie set read at
+        K = 1, 7, 50, 150, 299 catches it.
+    (c) Output sign. No committed test has a negative output element (every value in the
+        pinned file is >= 0), so dropping the sign in to_scaled (M21) passes, the pins
+        included. The F1 probe, which has negative values, catches it.
+    The card's "second pass 28 of 28 caught" is true of the card's own 28 faults. These are
+    three more.
+
+F3  [S2] Not in the 8.8 inventory. R22: "Merged short of that is unfinished, and the inventory
+    (8.8) says so." The 8.8 row "Recall read, mind read" names `om-torus::{recall, mind_read}`,
+    "Q32.31 / f64", and not mind_read_scaled. The 8.7 row is present and truthful ("tests
+    only"; next: M-1, M-2, then T-6 on the served path). `om-freeze check wiring` passes. The
+    card deliberately left ONE_MIND text to the engine thread, so this is the follow-up: add
+    `mind_read_scaled` to that 8.8 row (wired no, benched none, scaled integers 2 to 16 bits,
+    next push M-1/M-2).
+
+F4  [S3] The error figures are observed on five cases, and the card's "as rounding to the last
+    place of a row predicts" reads as a rate it has not derived. The module doc says honestly
+    "measured ... and is not derived here", and the test guard says "not a derived bound". The
+    derivable part is this: each element moves by at most 2^-(bits-1) of its row's largest,
+    since that largest is at least 2^(bits-2) units. The output bound through the softmax is
+    not derived, and none holds once the selection differs from read_f64's. My reviewer probe
+    used random rows (SplitMix64 in (-1,1), d=64, A=256, K=8, 200 reads a width; random data,
+    nothing about a model):
+        bits  same top-K set  same ordered list  worst rel. dist (same set)  (set differs)
+        16    200/200         200/200            2.99e-5                     -
+        12    199/200         198/200            4.34e-4                     3.86e-1
+         8    186/200         143/200            8.92e-3                     5.86e-1
+    So on these inputs, with the set unchanged, the output error is about 2 to 2.3 times
+    2^-bits, not 2^-bits, and a changed set costs up to 59% at 8 bits. Card 4.3 already says
+    the spread of a real layer decides this and owes it as M-2. Keep "predicts" out of any
+    later claim until M-2 is run.
+
+F5  [S3] Byte counts are distinct bytes, not traffic. Card F-2 and 5.1 put read_f64 at
+    (2A+1)·d·8 = 67,117,056 B "before selecting". Scoring then reads every key again, after
+    a validation pass over 2·A·d·8 = 64 MiB, so the traffic is about (3A+2)·d·8, roughly 3
+    times the operator's count, not 2. The scaled count leaves out the query (2d B) and the
+    per-atom score array read() writes and selects over (A entries of 16 B: 64 KiB at
+    A=4096, about 0.8%). Neither changes a conclusion, and the first understates read_f64's
+    cost rather than flattering the new path.
+
+F6  [S3] Small fail-loud and portability notes. None needs a fix before M-1.
+    - Table::scores_in_order (pub) accepts an order that is not a permutation: [1, 1] gave
+      Ok([(8192, -11)]) where [0, 1] gives (6144, -11). An index out of range panics, which
+      is loud; a repeated one is silent. Refuse unless `order` is a permutation of 0..d.
+    - Read's fields are pub and mutable. A Read with den = 0 makes to_scaled divide by zero,
+      a panic, so it is loud. `debug_assert!(z > 0)` is safe because exp_neg(0) is about 2^31.
+    - `MAX_D: usize = 1 << 32` does not compile for a 32-bit target. The workspace has none
+      (no wasm32, i686 or armv7 anywhere in the tree).
+    - sub_num's branch for a term 1 to 63 binades below `unit` (`>> -up`) runs in no test
+      (M27 survives). Its effect is below Q32.31 resolution unless d is near MAX_D and the
+      larger score nearly cancels.
+    - Values must have the keys' width d (mint refuses otherwise), as read_f64 does too.
+      For a W_out whose columns have another length, that is a refusal by name, not a
+      silent error.
+
+
+MUTANT TABLE
+
+Each mutant was planted in crates/om-torus/src/mind_read_scaled.rs alone and run against
+tests/mind_read_scaled.rs and tests/platform_math.rs, as committed. The source was restored
+after each one. "Probe" is a scratch reviewer test, not committed, whose content is described in
+F1 and F2.
+
+  id   fault                                                  committed tests  probe
+  M01  quantize rounds halves up, not to even                 CAUGHT
+  M02  quantize truncates instead of rounding                 CAUGHT
+  M03  quantize half threshold one lower (off by one)         CAUGHT
+  M04  exponent off by one: largest mantissa a binade low     CAUGHT
+  M05  exponent off by one the other way                      survives         equivalent: the
+                                                                               carry loop moves it
+                                                                               back
+  M06  carry guard `<= limit` (i16 wrap at 16 bits)           CAUGHT
+  M07  sign dropped in quantize                               CAUGHT
+  M08  score exponent h.exp - k.exp                           CAUGHT
+  M09  key exponent dropped from the score                    CAUGHT
+  M10  sort order flipped (smallest first)                    CAUGHT
+  M11  ties to the higher index                               CAUGHT
+  M12  tie-break deleted                                      SURVIVES         CAUGHT (300 ties)
+  M13  magnitude compare flipped                              CAUGHT
+  M14  read() score summed in f64                             survives         survives; equivalent
+                                                                               while |sum| < 2^53,
+                                                                               d < 2^23
+  M15  read() score summed in f32                             SURVIVES         CAUGHT (read digest,
+                                                                               non-representable)
+  M16  output numerator through f64                           CAUGHT
+  M17  sqrt(d) one unit high                                  CAUGHT
+  M18  softmax gap scale off by 2                             CAUGHT
+  M19  softmax cap 20 instead of 48                           CAUGHT
+  M20  to_scaled truncates                                    CAUGHT
+  M21  to_scaled sign dropped                                 SURVIVES         CAUGHT
+  M22  to_scaled shift a binade low                           CAUGHT
+  M23  value lift off by one binade                           CAUGHT
+  M24  MAX_TOP_K refusal removed                              CAUGHT
+  M25  platform exp in the softmax                            CAUGHT (platform_math scan)
+  M26  NaN accepted as 0                                      CAUGHT
+  M27  sub_num far term kept unshifted                        survives         survives; branch
+                                                                               untested, effect
+                                                                               below Q32.31 short
+                                                                               of d near 2^32 (F6)
+  M28  mint accepts bits = 17                                 survives         equivalent:
+                                                                               quantize refuses
+                                                                               17 too
+  M29  query width check removed                              CAUGHT
+  M30  Width (d > MAX_D) refusal removed                      survives         not testable
+                                                                               without a 2^32-wide
+                                                                               row
+
+  Committed tests: 22 of 30 caught. Of the 8 survivors, three are real gaps (M12, M15, M21; F2),
+  three are equivalent or equivalent below the stated limits (M05, M14, M28), one is a branch
+  no test reaches whose effect is negligible (M27), and one cannot be tested at this size (M30).
+
+
+WHAT CHECKED OUT
+
+- Overflow. |m| <= 2^15 - 1, so a product is below 2^30, and d <= MAX_D = 2^32 keeps a score
+  below 2^62 in i64. At 16 bits and d = 1024 the bound is 2^40: exact in any order. Weights are
+  at most exp_neg(0), about 2^31, times a mantissa below 2^15, lifted at most 64 binades, summed
+  over K <= 2^12: below 2^123 in i128. The quotient in delta_q31 is guarded before the shift
+  (len + t <= 38 + root_len <= 86 bits). Exponent sums stay inside i32 (|exp| <= 2^20).
+- Order independence. Every operation from the mantissas to Read is an integer operation. The
+  floors at 64 binades (sub_num, the value lift) are fixed by exponents, not by order.
+- Determinism across platforms. The exponent comes from the bits of each f64 (decompose), not
+  from float operations. sqrt(d) is an integer Newton floor. The softmax uses om_fixed's
+  CORDIC exp_neg (k >= 60 gives 0, below the 48-unit cap). Floats appear only in to_f64, a
+  view (division and exact powers of two). The platform_math scan now covers this file and
+  mind_read.rs. M25 shows it bites.
+- Ties. The selection order is score descending, then index ascending, compared exactly
+  (cmp_num across signs, zero and exponents). That is a strict total order, so
+  select_nth_unstable followed by sort_unstable gives one answer whatever the algorithm.
+  Equal scores held under different (v, e) compare Equal and go to the index.
+- Same atoms as read_f64. On all 5 pinned cases, at 8, 12 and 16 bits, and again with h/3 and
+  keys/7, the scaled read's ordered top-K list equals read_f64's selection (30 of 30). Where
+  the two differ, the card says so: the F-4 hand case, where the 16-bit row drops 1.0 beside
+  1e16 (H-2, L-4).
+- Pinned outputs within 1e-9 at 8, 12 and 16 bits (worst 2.428e-10). The non-representable
+  figures 1.526e-5, 2.452e-4 and 3.914e-3 reproduce. Both are stated as five cases only.
+- The findings about read_f64 hold against mind_read.rs at main:
+  - it checks h, every key and every value for finiteness on every call;
+  - it takes top-K with sort_by and then truncate;
+  - its `.exp()` comes from the platform library, and mind_read.rs was missing from the scan
+    before this PR. The scan entry REFERENCE (read_f64, 1) is right, since `sqrt` is not on
+    the list of platform calls;
+  - the F-4 test reproduces: a reordering changes the selected atom.
+  recall.rs and feed.rs are still outside the scan, as the card says.
+- The timing is labelled as it should be: "cloud VM, 4 vCPU Intel Xeon 2.30 GHz ... the VM is
+  shared and noisy", "NOT an M1 number and not a ledger row", "several times cheaper, not 'N
+  times'". The SplitMix64 fill is in an ignored test, named, and no model result is drawn
+  from it. I did not re-time it.
+- Wiring. The only `mind_read_scaled` outside its own file and tests is `pub mod` in lib.rs.
+  The 8.7 row says "tests only". `om-freeze check wiring` ok.
+- No synthetic code and no model constants. MAX_D, MAX_TOP_K, MAX_EXP and DELTA_CAP are
+  derived bounds, each with its derivation at the constant. `check prov syn` ok. Invalid input
+  is refused by name (Empty, DimMismatch, TopK, Input, Bits, Width, Range). The exceptions are
+  F6.
+- H-4, one output on every machine, is argued and not yet shown. The card owes it as M-1 (the
+  ten digests on the M1), and this review does not change that.
+
+FOLLOW-UP REQUIRED: S2 F1 to_scaled is not normalised (loses one bit); S2 F2 tests miss f32 accumulation in read(), a deleted tie-break and a dropped output sign; S2 F3 mind_read_scaled absent from the 8.8 inventory
+
+
+Part 2 (re-check)
+
+Re-check of PR 128, "fix R15 of the scaled mind read (MRS-FIX)". A different agent wrote the fixes;
+this reviewer wrote none of them. Reviewed 2026-12-18.
+Branch submit/mind-read-scaled-fix, head
+  8ac7c41e70a0e763334c8bbb207f2add72523d2b1c4cdacbe09d826d673084a0
+one commit on top of this review's 9e73108 (base main 87cc849). It touches mind_read_scaled.rs
+(+110/-36), tests/mind_read_scaled.rs (+4 tests and helpers), the card mind-read-scaled.txt
+(marked [R15], new section 9) and ONE_MIND.md (one 8.8 row and the regenerated index size). It
+does not touch this file.
+
+
+GATES (cloud VM, Linux x86_64, cargo/rustc/clippy +1.100.1, --offline, my own
+CARGO_TARGET_DIR, -j 4)
+
+  cargo fmt --all -- --check                                  exit 0
+  cargo clippy -j 4 --workspace --all-targets -- -D warnings  exit 0
+  cargo test -j 4 -p om-torus                                 lib 65 (64 + the new sub_num unit
+      test); mind_read_scaled 28 + 1 ignored (was 24 + 1); kernel_vectors 2; metal_constants 2;
+      mind_read_vectors 3; platform_math 15; recall 4; t5_softmax 3. 0 failed.
+  cargo test -j 4 --workspace --no-fail-fast                  141 suites, 2,041 passed, 0 failed,
+      24 ignored, exit 0. That is Part 1's 2,036 plus the 5 new tests. No suite was killed.
+  om-freeze verify                                            13 entries ok
+  om-freeze check holes|boundary|doc|prov syn|intake parity|claims|wiring     all ok
+  gen_index.py --check exit 0; check_readme.py README OK.
+  The PR's own gate figures (card section 9) match these.
+
+
+EACH FINDING
+
+F1 [S2] CLOSED. to_scaled now decides the binade from the exact ratio, with an integer compare
+   of largest·2^shift against den·2^(bits-2), and then runs the quantize carry step once. A
+   second carry is refused as Range instead of looped. I checked the bounds:
+   - after the binade step, the exact largest quotient is in [2^(bits-2), 2^(bits-1));
+   - a carry means it was at least 2^(bits-1) - 1/2, and one binade less rounds it to exactly
+     2^(bits-2);
+   - `shl` refuses only at 2^127 or above, which these quotients cannot reach (|num| < 2^123).
+   This is quantize applied to the exact ratio, which is what F1 asked for.
+   Correction to Part 1: my suggested fix, deciding on the ROUNDED largest, was not enough. The
+   author's counterexample is right (3.7 at 4 bits rounds to 4, inside the binade, at one
+   exponent too high). I planted my rule as F1b below and the new tests catch it.
+   Replanted: the PR 116 to_scaled body, restored whole (F1), is caught by 5 tests, among them
+   `the_output_vector_is_normalised_like_quantize_and_keeps_its_sign` (my probe, with my two
+   quoted values pinned), `to_scaled_is_quantize_of_the_exact_ratio_on_many_reads` (every
+   width from 2 to 16, every K, 12 inputs, more than 1,000 reads, checked in integers) and the
+   top-binade line added to `the_scaled_output_vector_is_the_exact_ratio_rounded_once`.
+
+F2 [S2] CLOSED. Each fault replanted alone. Every listed test failed:
+   (a) M15, read()'s sum in f32: caught by `reads_of_inputs_no_width_holds_exactly_give_their_
+       pinned_integers`. Its six digests are of read() on non-representable inputs:
+       - a d=64, A=128, K=8 table from a fixed modular rule over primes. That is integer
+         arithmetic, then one correctly rounded division and one subtraction, so the bits are
+         the same on every machine;
+       - case-05 with the /3 and /7 inputs, at 16 and 8 bits;
+       - case-02 with the same inputs, at 16 and 12 bits.
+   (b) M12, the tie-break deleted: caught by `three_hundred_equal_scores_go_to_the_lower_
+       indices_in_order` (and by the new pins).
+   (c) M21, the output sign dropped: caught by the F1 tests and the new pins, whose inputs have
+       negative outputs.
+
+F3 [S2] CLOSED. ONE_MIND.md 8.8 has its own row for `om-torus::mind_read_scaled`: wired no, built
+   and tests only, benched none (the cloud timing is "not a ledger row"), not finished under R22,
+   with M-1 (sixteen digests) and M-2 owed. The 8.7 row is unchanged and still true.
+   `check wiring` and `gen_index.py --check` pass.
+
+F4 [S3] CLOSED. Card 4.2 now says "observed, not derived", states what is derived (an element
+   moves by at most 2^-(bits-1) of its row's largest) and quotes Part 1's probe with its caveat.
+F5 [S3] CLOSED. Card F-2 and 5.1 separate distinct bytes from traffic. I recomputed them all:
+   - read_f64 traffic (3A+2+K)·d·8 + 16K = 100,942,336 B, 2.98 times the operator's count;
+   - scaled 16-bit 8,538,752 B and 8-bit 4,310,656 B;
+   - the test asserts the traffic identity and the ratio between 2.98 and 3.
+F6 [S3] CLOSED in part, as the card says.
+   - `Refuse::Order` refuses a repeated index and an index out of range (planted removal: P1
+     below, caught).
+   - sub_num's floor branch now has a unit test on the function. M27 is now caught, and the
+     test's four expected values are right by hand, including the floor toward minus infinity.
+   - Read's pub fields, the 32-bit MAX_D and values of width d stay as notes. Accepted.
+
+
+THE TWO RE-PINNED case-01 DIGESTS (M-1 now needs 16)
+
+Justified and recorded.
+- With the PR 116 to_scaled body restored, the tests give exactly the ten old digests:
+  case-01 16-bit b130bc8e…, case-01 8-bit e12e160f…, and the other eight as pinned now.
+- read() is unchanged by this PR. Only the to_scaled part of each digest moved, and only for
+  case-01, the one pinned case whose output sat one binade above quantize's exponent: the F1
+  defect itself.
+- The old values are named in the test's doc comment and in card H-4 and section 9. The 8.8 row
+  and the card say M-1 owes sixteen digests: ten on the pinned vectors, six new.
+- No M1 receipt or other evidence anywhere in the tree records the old values (grep over the
+  tree finds them only in that comment), so nothing measured is invalidated.
+
+
+MUTANT TABLE (re-check; each planted alone in mind_read_scaled.rs, run against --lib,
+tests/mind_read_scaled.rs and tests/platform_math.rs at the PR head; source restored after each)
+
+  id   fault                                                   result
+  F1   to_scaled restored to the PR 116 body                   CAUGHT (5 tests)
+  F1b  binade decided on the rounded largest (Part 1's rule)   CAUGHT (2 tests)
+  M12  tie-break deleted                                       CAUGHT
+  M15  read() score summed in f32                              CAUGHT (new pins)
+  M21  to_scaled sign dropped                                  CAUGHT (3 tests)
+  M27  sub_num far term kept unshifted                         CAUGHT (new unit test)
+  P1   permutation check in scores_in_order removed            CAUGHT
+  C1   to_scaled carry step removed                            CAUGHT
+  C2   binade test off by one (bits - 3)                       CAUGHT
+  C4   to_scaled truncates                                     CAUGHT
+  M14  read() score summed in f64                              survives: equivalent while
+                                                               |sum| < 2^53 (d < 2^23), as in
+                                                               Part 1
+  C3   binade test `<` made `<=`                               survives: equivalent. At exactly
+                                                               2^(bits-2) it takes a binade too
+                                                               many, the quotient rounds to the
+                                                               limit, and the carry step puts it
+                                                               back
+  C5   to_scaled rounds ties away from even                    survives: no input in the suite
+                                                               gives an exact half at the output
+                                                               width (see R2-1)
+  C6   shl guard admits exactly 2^127                          survives: unreachable from a
+                                                               public read (|num| < 2^123, den
+                                                               < 2^44)
+
+
+NEW NOTES (none blocks)
+
+R2-1 [S3] No test reaches ties-to-even in to_scaled (C5). The helper `assert_quantized_exactly`
+     does check the even choice at a tie, but no exact tie occurs. A hand case would reach it.
+     For example, two equal keys with values 3 and 2 at 3 bits (both exact at exponent 0)
+     give a mean of exactly 2.5, which lies in the binade [2, 4) and must round to 2.
+     Checked at the PR head: it gives [2]·2^0, and with C5 planted it gives [3], so it
+     catches C5. quantize's own ties are tested
+     (`rounding_is_to_nearest_with_halves_to_even`).
+R2-2 [S3] The doc of to_scaled says that `quantize(&to_f64())` can differ from to_scaled near a
+     half unit, and the many-reads test asserts their equality on its inputs. That is stated
+     and named in the test, so a later input that differs fails by name. Accepted as written.
+
+
+VERDICT
+
+All three S2 findings of Part 1 are closed: each fault, planted again, is caught by the new
+tests. The S3 notes are closed or accepted. The re-pin of case-01 is the direct and only
+consequence of the F1 fix and is recorded where M-1 will look.
+
+CERTIFIABLE at 8ac7c41e70a0e763334c8bbb207f2add72523d2b1c4cdacbe09d826d673084a0
+
+
+ORCHESTRATOR (engine thread, 2026-12-18)
+
+Merged PR 128 head 8ac7c41 into main b76edce with --no-ff (merge cc1046c). The only conflict
+was the generated ONE_MIND index; it was regenerated with scripts/docs/gen_index.py, not edited
+by hand. Gates on the merge, toolchain 1.100.1, own CARGO_TARGET_DIR:
+  cargo fmt --all -- --check                              ok
+  cargo clippy --workspace --all-targets -- -D warnings   ok
+  cargo test --workspace --no-fail-fast                   2047 passed, 0 failed
+  om-freeze verify, check holes, boundary, doc, prov syn, claims, wiring   all ok
+  gen_index.py --check, check_readme.py                   ok
+Owed (non-blocking, from R2-1): a tie test at 3 bits with values 3 and 2 in the mind read.
+The change is library code on the mind read path; it does not touch the engine shell, an
+executor or attach, so no M1 suite is owed for this certificate.
+
+CERTIFIED: PR 128 at 8ac7c41e70a0e763334c8bbb207f2add72523d2b1c4cdacbe09d826d673084a0

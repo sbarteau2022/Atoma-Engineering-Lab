@@ -43,7 +43,7 @@ use om_sched::abi::{PageRef, SnapRef, StepPlan, StepResult, RT_OK, RT_UNSUPPORTE
 use om_sched::determinism::Mode as DetMode;
 use om_sched::record::InputEvent;
 use om_sched::types::Request;
-use om_sched::{Completion, Decision, DecisionLog, InputLog, Output, SchedulerCore};
+use om_sched::{Completion, Decision, DecisionLog, InputLog, NoAhead, Output, SchedulerCore};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -125,8 +125,10 @@ pub(crate) struct Pipeline {
     /// Keyed by plan id, in plan order: at depth 2 the step ahead's
     /// decision is made at its submit, before the step in flight concludes.
     pending_forward: VecDeque<(u64, Vec<ForwardRecord>)>,
-    /// Packet ASYNC-1. Steps in flight at most (1 or 2).
+    /// Packet ASYNC-1. Steps in flight at most (1 or 2): `served.depth`.
     depth: usize,
+    /// Packet F3-CAPTURE. The depth asked, the depth served, and why.
+    served: ServedDepth,
     /// Plans submitted and not finished, in plan order.
     submitted: VecDeque<Submitted>,
     /// The tokens the step collected last gave each sequence it ran
@@ -150,12 +152,12 @@ pub(crate) fn build_engine(
     identity: &Identity,
 ) -> Result<Engine, OmError> {
     let s = &cfg.sched;
-    check_depth(cfg)?;
+    let served = served_depth(cfg, spec.draft.is_some())?;
     let pool = PoolConfig {
         page_tokens: s.page_tokens,
         page_count: s.page_count,
         snapshot_count: s.snapshot_count,
-        max_in_flight: cfg.pipeline_depth,
+        max_in_flight: served.depth,
     };
     let engine = match &spec.executor {
         Executor::Reference => Engine::reference(
@@ -282,6 +284,43 @@ fn check_depth(cfg: &DriveConfig) -> Result<(), OmError> {
     Ok(())
 }
 
+/// Packet F3-CAPTURE. The steps in flight a run is served with, and why
+/// that is not what was asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServedDepth {
+    /// `DriveConfig::pipeline_depth`.
+    pub asked: u32,
+    /// The steps in flight the run holds at most: `asked`, or 1 when the
+    /// configuration can never plan a step ahead.
+    pub depth: u32,
+    /// Why the configuration can never plan a step ahead, whatever was
+    /// asked; `None` when some step may be.
+    pub no_ahead: Option<NoAhead>,
+}
+
+/// Packet F3-CAPTURE. The depth `cfg` is served at, `lane` saying whether
+/// the draft lane is on. A configuration the scheduler can never plan a
+/// step ahead for (`om_sched::never_ahead`: a recurrent layer, the typed
+/// prefix index, the draft lane) runs one step in flight: a second would
+/// only cost the engine's step capture (a copy of every page and snapshot
+/// each step writes) and turn the recorder's live page reads, and with them
+/// the page digest check, off. The configuration does
+/// not tell an operator's 2 from the default, so this is not a refusal; the
+/// reason is reported ([`crate::Driver::served_depth`], [`crate::Verified`]).
+pub fn served_depth(cfg: &DriveConfig, lane: bool) -> Result<ServedDepth, OmError> {
+    check_depth(cfg)?;
+    let no_ahead = om_sched::never_ahead(&cfg.sched, lane);
+    Ok(ServedDepth {
+        asked: cfg.pipeline_depth,
+        depth: if no_ahead.is_some() {
+            1
+        } else {
+            cfg.pipeline_depth
+        },
+        no_ahead,
+    })
+}
+
 fn check_config(cfg: &DriveConfig) -> Result<(), OmError> {
     if cfg.sched.mode != DetMode::Deterministic {
         return Err(refuse(
@@ -376,10 +415,13 @@ impl Pipeline {
             }
         }
         let mut engine = engine;
-        if cfg.pipeline_depth > 1 {
+        let served = served_depth(cfg, lane.is_some())?;
+        if served.depth > 1 {
             // Two steps in flight: the recorder cannot read a step's pages
             // live (the next step may already be writing them), so the engine
             // copies what each step wrote as it finishes (packet ASYNC-1).
+            // Never for a configuration that cannot plan a step ahead
+            // (packet F3-CAPTURE): it runs one step in flight.
             engine.set_capture(true)?;
         }
         let pages: Vec<PageRef> = engine
@@ -419,6 +461,17 @@ impl Pipeline {
             None => Box::new(regulated),
         };
         let (core, applied) = SchedulerCore::open(cfg.sched.clone(), pages, snaps, policy)?;
+        if core.never_ahead() != served.no_ahead {
+            return Err(refuse(
+                "drive.open",
+                "the depth served was decided on another reason than the scheduler's",
+                format!(
+                    "served={:?}, scheduler={:?}",
+                    served.no_ahead,
+                    core.never_ahead()
+                ),
+            ));
+        }
         let mut p = Pipeline {
             core,
             shared,
@@ -432,7 +485,8 @@ impl Pipeline {
             regulated: BTreeSet::new(),
             forward: ForwardLog::new(mode),
             pending_forward: VecDeque::new(),
-            depth: cfg.pipeline_depth as usize,
+            depth: served.depth as usize,
+            served,
             submitted: VecDeque::new(),
             relay_src: BTreeMap::new(),
             prep,
@@ -806,6 +860,11 @@ impl Pipeline {
         self.submit(plan)?;
         let (_, executed) = self.finish(plan.plan_id())?;
         Ok(executed)
+    }
+
+    /// Packet F3-CAPTURE. The depth asked, the depth served, and why.
+    pub fn served(&self) -> ServedDepth {
+        self.served
     }
 
     /// Steps submitted and not finished.

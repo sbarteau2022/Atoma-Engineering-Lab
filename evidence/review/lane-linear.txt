@@ -213,3 +213,62 @@ edited afterwards except by a dated amendment that says what and why.
      plus the forest's five words per state); the one-time O(n log n) build
      at the first ask and after a preemption gives the pages up; the core's
      own per-step work outside ask_drafts.
+
+
+6. AFTER THE R15 REVIEW (2026-12-18; review evidence/review/lane-linear-R15.txt,
+   branch submit/lane-linear-review ad0354e: REJECTED at 9c4d18e on F1)
+
+ PR 123 was merged to main by the owner (5f9e72d, 18:40Z) before this review
+ returned. The review found the fix correct (its differential test against
+ main's automaton: 635,475 steps equal; every answer-changing fault caught)
+ and rejected the EVIDENCE. This part answers it; nothing above is rewritten.
+
+ 6.1 F1 (blocking), accepted. Design D-5 promised counters for tokens hashed
+     and tokens compared. 98fd77c shipped only the link-cut counter and
+     asserted the other two bounds on arithmetic in the test; 5.x did not say
+     so. Three cost faults passed every test. Now counted where the work is
+     done:
+       - `fold_prefix` returns the tokens it hashed; `extended_by` returns the
+         tokens it compared. `LaneState.last_ask` (test builds only) records
+         both for the last ask.
+       - `an_ask_through_the_policy_compares_and_hashes_a_page_at_any_length`
+         drives the drafting policy's own ask (regulator live) from 30 to
+         6,000 tokens: compared < 2 pages and hashed <= 1 page at every one
+         of 1,991 asks; with no chain both counts are the whole sequence.
+       - the core counts page hashes into `draft_chain`
+         (`SchedulerCore::draft_chain_pages_hashed`): 0 with the prefix cache
+         on, at most one per full page with it off and one sequence running.
+     The reviewer's three surviving cost faults, re-planted by me (the
+     reviewer re-plants them independently):
+       M14 draft_chain cleared at every ask   caught (om-sched H-3 test)
+       M17 prefix hashed from token 0         caught (2 lane tests)
+       M18 compare from token 0               caught (2 lane tests)
+ 6.2 F2, accepted. `below_one_page_another_salt_is_not_an_extension`; the
+     reviewer's M9 (no salt check) is caught by it.
+ 6.3 F3, accepted. The module comment said "per ask, none of the lane's work
+     grows with the sequence". That was wrong as a per-ask statement: one
+     append can cost a whole splay (the reviewer measured 6,001 forest steps
+     in one append at n = 12,000 on a^n b^n a^n). The comment now says
+     amortized, O(n log n) for a reply, and that one append can cost as much
+     as the sequence is long.
+ 6.4 F4, accepted. The O(log n) amortized bound is ARGUED, not only observed:
+     an append does at most five forest operations (read of q, reparent of q,
+     read of the link, assign to root, and the splay inside each), and each
+     is O(log n) amortized by the standard link-cut analysis (Sleator and
+     Tarjan; no re-rooting is used). The six patterns were a check of the
+     constant, not the proof. The Thue-Morse word, which the reviewer found
+     worse than Fibonacci, is added to the test:
+        4,096: 132,390   16,384: 633,696   65,536: 2,963,246   (4.79x, 4.68x)
+     45 steps per token at 65,536 (Fibonacci 40). Both lines of H-2 hold.
+ 6.5 F5, accepted. The H-3 test now runs 19 configurations: dense and
+     recurrent, cache off and on, each with one sequence, with four running,
+     and with a pool of 12 pages (preemption); the typed DAG index alone and
+     with the small pool; persist; checkpoint stride 2.
+ 6.6 F6 (note), recorded in the code: the regulator's prefix now rests on the
+     core's chain entry being the hash of the tokens before it, not on those
+     tokens (doc comment of prefix_digest_after). F11 (note): the reviewer's
+     host gave 16.6 ms for 65,536 period-2 tokens where 5.5 reports 8.7 ms;
+     both are single runs on shared hosts and neither is a claim.
+ 6.7 Standing after this part: the cost bound is amortized O(n log n) per
+     reply, by argument and by count; the owner's O(n) or O(1) is not met and
+     needs a rule change (5.7). MLX-unverified as before.

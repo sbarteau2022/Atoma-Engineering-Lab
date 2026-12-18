@@ -7,17 +7,23 @@
 //! What is held here, against the same requests at depth 1: every request's
 //! tokens and finish reason; the core log, step for step (engine receipts,
 //! context and appended page digests), when no request ends on a stop
-//! token; `verify_run` on the depth-2 run. Nothing here is a timing: the
-//! overlap's worth is measured on the M1 (packet ASYNC-M1).
+//! token; `verify_run` on the depth-2 run. A configuration that can never
+//! plan a step ahead (a recurrent layer, the typed index, the draft lane) is
+//! served one step in flight, without step capture, and its run is the
+//! depth-1 run (packet F3-CAPTURE). Nothing here is a timing: the overlap's
+//! worth is measured on the M1 (packet ASYNC-M1).
 //!
 //! Provenance: written in this repository.
 
 mod common;
 use common::*;
 use om_core::replay::compare;
-use om_drive::{verify_run, Driver, Outcome, ShutdownMode};
+use om_drive::{
+    verify_run, DraftLane, DraftLength, Driver, EngineSpec, Outcome, ServedDepth, ShutdownMode,
+};
 use om_ir::regulator::Mode;
 use om_sched::types::{FinishReason, Request};
+use om_sched::{InputEvent, NoAhead, PrefixIndex};
 use std::collections::BTreeMap;
 
 /// Four running at once, pages to spare: once the prompts are in, every
@@ -46,12 +52,52 @@ fn reqs() -> Vec<Request> {
 struct Ran {
     run: Run,
     ended: BTreeMap<u64, (Vec<u32>, FinishReason)>,
+    /// Packet F3-CAPTURE: the depth served and whether the engine captured.
+    served: ServedDepth,
+    capture: bool,
 }
 
 fn drive(f: &Fixture, depth: u32, name: &str, reqs: Vec<Request>) -> Ran {
+    drive_on(f, &f.spec, Config::Plain, depth, name, reqs)
+}
+
+/// What a run turns on beside the fixture's model (packet F3-CAPTURE).
+#[derive(Clone, Copy, Debug)]
+enum Config {
+    Plain,
+    /// The typed (DAG) prefix index.
+    Dag,
+    /// The draft lane (`spec` must carry it).
+    Lane,
+}
+
+fn drive_on(
+    f: &Fixture,
+    spec: &EngineSpec,
+    config: Config,
+    depth: u32,
+    name: &str,
+    reqs: Vec<Request>,
+) -> Ran {
     let mut cfg = drive_config(f, shape(), Mode::Shadow);
     cfg.pipeline_depth = depth;
-    let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+    match config {
+        Config::Plain => {}
+        Config::Dag => cfg.sched.prefix_index = PrefixIndex::Dag,
+        // Two regulator entries per running sequence: the pooled key's and
+        // the lane's.
+        Config::Lane => {
+            cfg.regulator = om_drive::regulator_policy(
+                Mode::Shadow,
+                2 * shape().max_running,
+                om_drive::unit_weights().unwrap(),
+            )
+            .unwrap()
+        }
+    }
+    let mut d = Driver::open(cfg, spec, f.identity.clone()).unwrap();
+    let served = d.served_depth();
+    let capture = d.step_capture();
     for r in reqs {
         d.submit(r).unwrap();
     }
@@ -64,7 +110,12 @@ fn drive(f: &Fixture, depth: u32, name: &str, reqs: Vec<Request>) -> Ran {
             other => panic!("request {} did not complete: {other:?}", e.request),
         })
         .collect();
-    Ran { run, ended }
+    Ran {
+        run,
+        ended,
+        served,
+        capture,
+    }
 }
 
 fn finish_run(mut d: Driver, name: &str) -> Run {
@@ -106,6 +157,19 @@ fn depth_two_gives_the_depth_one_run() {
     let f = Fixture::new(false);
     let one = drive(&f, 1, "async-d1", reqs());
     let two = drive(&f, 2, "async-d2", reqs());
+    // Packet F3-CAPTURE: a configuration that may plan ahead is served the
+    // depth asked, and only two steps in flight turn the step capture on.
+    for (ran, depth) in [(&one, 1), (&two, 2)] {
+        assert_eq!(
+            ran.served,
+            ServedDepth {
+                asked: depth,
+                depth,
+                no_ahead: None
+            }
+        );
+        assert_eq!(ran.capture, depth == 2);
+    }
     assert_eq!(one.ended, two.ended);
     assert_eq!(one.run.steps, two.run.steps);
     assert_eq!(one.run.drive.ahead_planned, 0);
@@ -125,8 +189,10 @@ fn depth_two_gives_the_depth_one_run() {
     );
     let v = verify_run(&two.run.record.dir, two.run.record.digest, &f.spec).unwrap();
     assert_eq!(v.plans_rerun as u64, two.run.steps);
+    assert_eq!(v.served, two.served);
     let v1 = verify_run(&one.run.record.dir, one.run.record.digest, &f.spec).unwrap();
     assert_eq!(v1.plans_rerun as u64, one.run.steps);
+    assert_eq!(v1.served, one.served);
 }
 
 // A request that ends on a stop token while it is already in the step
@@ -277,22 +343,95 @@ fn waiting_requests_fall_back_to_depth_one_steps() {
     verify_run(&two.run.record.dir, two.run.record.digest, &f.spec).unwrap();
 }
 
-// A recurrent model never plans ahead (the state of the step in flight is
-// the next step's input) and runs at depth 2 as at depth 1.
+// Packet F3-CAPTURE. A configuration the scheduler can never plan a step
+// ahead for, asked for two steps in flight, is served one and says why: the
+// engine does not capture, the driver never asks for a step ahead, and the
+// run is the depth-1 run: the same tokens and reasons, the same events in
+// the input log, the same decision log byte for byte, the same core log;
+// its replay names the same reason. Before this packet such a run copied
+// every page and snapshot each step wrote, logged one declined request for
+// a step ahead per step (so its input log was not the depth-1 run's and its
+// replay ran at depth 2), and recorded from captures, where the page digest
+// check reads nothing.
+fn served_one_step(recurrent: bool, config: Config, why: NoAhead, name: &str) {
+    let f = Fixture::new(recurrent);
+    let spec = match config {
+        Config::Lane => EngineSpec {
+            draft: Some(DraftLane {
+                length: DraftLength::MatchLength,
+            }),
+            ..f.spec.clone()
+        },
+        _ => f.spec.clone(),
+    };
+    let one = drive_on(&f, &spec, config, 1, &format!("{name}-d1"), reqs());
+    let two = drive_on(&f, &spec, config, 2, &format!("{name}-d2"), reqs());
+    for (ran, asked) in [(&one, 1), (&two, 2)] {
+        assert_eq!(
+            ran.served,
+            ServedDepth {
+                asked,
+                depth: 1,
+                no_ahead: Some(why)
+            },
+            "{name}"
+        );
+        assert!(
+            !ran.capture,
+            "{name}: no step capture at one step in flight"
+        );
+        assert_eq!(ran.run.drive.ahead_planned, 0, "{name}");
+        assert_eq!(ran.run.drive.ahead_declined, 0, "{name}: never asked");
+    }
+    assert_eq!(one.ended, two.ended, "{name}");
+    // The input logs differ only in the engine's measured times, which a
+    // step result carries as inputs: the same events, and none asks ahead.
+    let (a, b) = (read_logs(&one.run.record), read_logs(&two.run.record));
+    let events = |l: &om_sched::InputLog| -> Vec<String> {
+        l.receipts()
+            .iter()
+            .map(|r| match &r.body().event {
+                InputEvent::StepResult(x) => format!("StepResult({})", x.plan_id),
+                e => format!("{e:?}"),
+            })
+            .collect()
+    };
+    assert_eq!(events(&a.inputs), events(&b.inputs), "{name}: input events");
+    assert!(
+        !b.inputs
+            .receipts()
+            .iter()
+            .any(|r| matches!(r.body().event, InputEvent::RequestStepAhead)),
+        "{name}: a request for a step ahead was logged"
+    );
+    assert_eq!(one.run.decisions, two.run.decisions, "{name}: decision log");
+    let report = compare(&a.core, &b.core).unwrap();
+    assert_eq!(report.first_difference, None, "{name}");
+    let v = verify_run(&two.run.record.dir, two.run.record.digest, &spec).unwrap();
+    assert_eq!(
+        v.served,
+        ServedDepth {
+            asked: 1,
+            depth: 1,
+            no_ahead: Some(why)
+        },
+        "{name}: the replay names the reason"
+    );
+}
+
 #[test]
-fn a_recurrent_model_runs_at_depth_two_without_steps_ahead() {
-    let f = Fixture::new(true);
-    let one = drive(&f, 1, "async-rec-d1", reqs());
-    let two = drive(&f, 2, "async-rec-d2", reqs());
-    assert_eq!(one.ended, two.ended);
-    assert_eq!(two.run.drive.ahead_planned, 0);
-    let report = compare(
-        &read_logs(&one.run.record).core,
-        &read_logs(&two.run.record).core,
-    )
-    .unwrap();
-    assert_eq!(report.first_difference, None);
-    verify_run(&two.run.record.dir, two.run.record.digest, &f.spec).unwrap();
+fn a_recurrent_model_asked_for_depth_two_is_served_one_and_says_why() {
+    served_one_step(true, Config::Plain, NoAhead::RecurrentLayers, "f3-rec");
+}
+
+#[test]
+fn the_typed_index_asked_for_depth_two_is_served_one_and_says_why() {
+    served_one_step(false, Config::Dag, NoAhead::TypedIndex, "f3-dag");
+}
+
+#[test]
+fn the_draft_lane_asked_for_depth_two_is_served_one_and_says_why() {
+    served_one_step(false, Config::Lane, NoAhead::DraftLane, "f3-lane");
 }
 
 // The configuration refuses a depth the scheduler cannot hold.

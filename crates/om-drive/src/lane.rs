@@ -37,12 +37,17 @@
 //!
 //! # Cost
 //!
-//! Per ask, none of the lane's work grows with the sequence (LANE-LINEAR,
-//! `evidence/review/lane-linear.txt`). Appending one token to an automaton is
-//! amortized O(log V) for its transitions plus amortized O(log n) for the
-//! most recent end positions, which are one path assignment on a link-cut
-//! forest over the suffix links ([`Recency`]); a walk of that path was as
-//! long as the sequence on periodic text. The prefix chain hash the regulator
+//! Amortized over a sequence, the lane's work per token does not grow with
+//! the sequence beyond a logarithm (LANE-LINEAR,
+//! `evidence/review/lane-linear.txt`): O(n log n) for a reply of n tokens,
+//! not O(n). One append can still cost as much as the sequence is long (a
+//! single splay); the bound is on the sum. Appending one token to an
+//! automaton is amortized O(log V) for its transitions plus amortized
+//! O(log n) for the most recent end positions, which are one path assignment
+//! on a link-cut forest over the suffix links ([`Recency`]: at most five
+//! forest operations per append, each O(log n) amortized by the standard
+//! link-cut analysis); a walk of that path was as long as the sequence on
+//! periodic text. The prefix chain hash the regulator
 //! checks, and the lane's check that the view extends what it holds, start
 //! from the core's chain of the sequence's full pages (`DraftView::chain`):
 //! at most one page of SHA-256 and under two pages of token compares. The
@@ -413,20 +418,20 @@ impl Automaton {
         Some(k * self.page_tokens as usize)
     }
 
-    /// Whether `view` shows the tokens the lane holds, then possibly more.
+    /// Whether `view` shows the tokens the lane holds, then possibly more:
+    /// `Some(tokens compared)` when it does, `None` when it does not.
     /// A chain entry commits to every token before it (SHA-256 chain), so
     /// one entry and the tokens after it stand for the whole comparison.
-    fn extended_by(&self, view: &DraftView<'_>) -> bool {
+    fn extended_by(&self, view: &DraftView<'_>) -> Option<usize> {
         if self.page_tokens != view.page_tokens
             || self.salt != view.salt
             || self.tokens.len() > view.tokens.len()
         {
-            return false;
+            return None;
         }
-        match self.agrees_from(view.chain) {
-            Some(from) => self.tokens[from..] == view.tokens[from..self.tokens.len()],
-            None => false,
-        }
+        let from = self.agrees_from(view.chain)?;
+        let mine = &self.tokens[from..];
+        (mine == &view.tokens[from..self.tokens.len()]).then_some(mine.len())
     }
 }
 
@@ -444,20 +449,33 @@ pub fn prefix_digest(tokens: &[u32], page_tokens: u32, salt: &[u8]) -> Digest32 
 /// The same chain hash as [`prefix_digest`], folded from the core's chain of
 /// the sequence's full pages (`DraftView::chain`) over the tokens after it:
 /// at most one page of hashing when the chain is current (LANE-LINEAR, D-2).
-/// Entries of `chain` past the full pages `tokens` holds are not used.
+/// Entries of `chain` past the full pages `tokens` holds are not used. The
+/// answer rests on the chain entry it starts from being the core's hash of
+/// the tokens before it, not on those tokens themselves.
 pub fn prefix_digest_after(
     chain: &[BlockHash],
     tokens: &[u32],
     page_tokens: u32,
     salt: &[u8],
 ) -> Digest32 {
+    fold_prefix(chain, tokens, page_tokens, salt).0
+}
+
+/// [`prefix_digest_after`] with the number of tokens it hashed.
+fn fold_prefix(
+    chain: &[BlockHash],
+    tokens: &[u32],
+    page_tokens: u32,
+    salt: &[u8],
+) -> (Digest32, usize) {
     let pt = page_tokens.max(1) as usize;
     let k = chain.len().min(tokens.len() / pt);
     let mut parent: Option<BlockHash> = k.checked_sub(1).map(|j| chain[j]);
-    for block in tokens[k * pt..].chunks(pt) {
+    let rest = &tokens[k * pt..];
+    for block in rest.chunks(pt) {
         parent = Some(BlockManager::chain_hash(parent.as_ref(), block, salt));
     }
-    Digest32(parent.unwrap_or([0u8; 32]))
+    (Digest32(parent.unwrap_or([0u8; 32])), rest.len())
 }
 
 // --------------------------------------------------------------- the tables
@@ -662,6 +680,11 @@ pub(crate) struct LaneState {
     automata: BTreeMap<u64, Automaton>,
     pub planned: Option<Planned>,
     pub tables: LaneTables,
+    /// What the last ask cost, counted where the work is done: tokens
+    /// compared against the view (`propose`) and tokens hashed for the
+    /// regulator's prefix (`ask`). `None` where that step did not run.
+    #[cfg(test)]
+    pub last_ask: (Option<usize>, Option<usize>),
 }
 
 impl LaneState {
@@ -674,6 +697,8 @@ impl LaneState {
             automata: BTreeMap::new(),
             planned: None,
             tables: LaneTables::default(),
+            #[cfg(test)]
+            last_ask: (None, None),
         }
     }
 
@@ -690,8 +715,13 @@ impl LaneState {
             .automata
             .entry(view.seq_id)
             .or_insert_with(|| Automaton::new(view.page_tokens, view.salt));
-        if !a.extended_by(view) {
+        let compared = a.extended_by(view);
+        if compared.is_none() {
             *a = Automaton::new(view.page_tokens, view.salt);
+        }
+        #[cfg(test)]
+        {
+            self.last_ask = (compared, None);
         }
         for &t in &view.tokens[a.tokens.len()..] {
             a.push(t);
@@ -766,9 +796,14 @@ impl DraftingPolicy {
             return Ok(Vec::new());
         };
         let header = proposal.header(proposal_digest(&proposal));
+        let (prefix, _hashed) = fold_prefix(view.chain, view.tokens, view.page_tokens, view.salt);
+        #[cfg(test)]
+        {
+            lane.last_ask.1 = Some(_hashed);
+        }
         let at = ProposalBinding {
             model: lane.model,
-            prefix: prefix_digest_after(view.chain, view.tokens, view.page_tokens, view.salt),
+            prefix,
             prefix_len: view.tokens.len() as u32,
             step: u64::from(view.steps),
         };
@@ -1132,7 +1167,7 @@ mod tests {
 
     // ------------------------------------------------- LANE-LINEAR: cost
 
-    /// The six sequences of H-2.
+    /// The six sequences of H-2, and the Thue-Morse word R15 F4 added.
     fn pattern(kind: usize, n: usize) -> Vec<u32> {
         let mut x: u64 = 0x2545_F491_4F6C_DD1D;
         let mut gen = |m: u64| {
@@ -1156,17 +1191,20 @@ mod tests {
                 b
             }
             4 => (0..n).map(|_| gen(4)).collect(),
-            _ => (0..n).map(|_| gen(1000)).collect(),
+            5 => (0..n).map(|_| gen(1000)).collect(),
+            // The Thue-Morse word (R15 F4: the worst found, above Fibonacci).
+            _ => (0..n).map(|i| i.count_ones() % 2).collect(),
         }
     }
 
-    const PATTERNS: [&str; 6] = [
+    const PATTERNS: [&str; 7] = [
         "one repeated token",
         "period 2",
         "period 7",
         "Fibonacci word",
         "generator over 4",
         "generator over 1000",
+        "Thue-Morse word",
     ];
 
     /// H-4a beyond the random sweep: the periodic sequences, whose
@@ -1226,8 +1264,15 @@ mod tests {
                 prefix_digest(t, pt as u32, b"s"),
                 "n={n}"
             );
-            // What the fold hashes: the tokens after the chain.
-            assert!(n - chain.len() * pt <= pt, "n={n}");
+            // What the fold hashes, counted by the fold: the tokens after
+            // the chain, at most a page; everything without a chain.
+            let (digest, hashed) = fold_prefix(&chain, t, pt as u32, b"s");
+            assert_eq!(digest, prefix_digest(t, pt as u32, b"s"), "n={n}");
+            assert!(
+                hashed <= pt && hashed == n - chain.len() * pt,
+                "n={n}: {hashed}"
+            );
+            assert_eq!(fold_prefix(&[], t, pt as u32, b"s").1, n, "n={n}");
             // The lane is asked at some lengths only (here every third).
             if n % 3 == 0 {
                 let v = DraftView {
@@ -1240,15 +1285,70 @@ mod tests {
                     steps: 0,
                     cap: 16,
                 };
-                assert!(a.extended_by(&v), "n={n}");
-                let from = a.agrees_from(&chain).unwrap();
-                assert!(held - from < 2 * pt, "n={n}: compares {}", held - from);
+                let compared = a.extended_by(&v).unwrap_or_else(|| panic!("n={n}"));
+                assert!(compared < 2 * pt, "n={n}: compares {compared}");
                 for &x in &t[held..] {
                     a.push(x);
                 }
                 held = n;
             }
         }
+    }
+
+    /// R15 of LANE-LINEAR, F1: the two per-ask counts taken where the work
+    /// is done, through the drafting policy's own ask, as a sequence grows to
+    /// 6,000 tokens. With the core's chain: under two pages compared and at
+    /// most one hashed. With no chain (what the view carried before the core
+    /// kept one with the prefix cache off): both are the whole sequence.
+    #[test]
+    fn an_ask_through_the_policy_compares_and_hashes_a_page_at_any_length() {
+        let pt = 4usize;
+        let tokens = pattern(2, 6000);
+        let (policy, shared) = live_lane();
+        let cost = |n: usize, chain: &[BlockHash]| {
+            let v = view(&tokens[..n], chain, &[], 16);
+            let drafted = policy.draft(&v);
+            let (compared, hashed) = shared.borrow().lane.as_ref().unwrap().last_ask;
+            (drafted.len(), compared, hashed)
+        };
+        let mut asked = 0usize;
+        // Asked at every third length, as a lane that is not asked every step.
+        for n in (30..=tokens.len()).step_by(3) {
+            let chain = core_chain(&tokens[..n], pt, b"s");
+            let (drafted, compared, hashed) = cost(n, &chain);
+            assert!(drafted > 0, "n={n}: period 7 always has a match");
+            let (compared, hashed) = (compared.unwrap(), hashed.unwrap());
+            assert!(compared < 2 * pt, "n={n}: compared {compared}");
+            assert!(hashed <= pt, "n={n}: hashed {hashed}");
+            asked += 1;
+        }
+        assert!(asked > 1900);
+        // The same ask with no chain costs the sequence: the counts are real.
+        let n = tokens.len();
+        let (_, compared, hashed) = cost(n, &[]);
+        assert_eq!((compared, hashed), (Some(n), Some(n)));
+    }
+
+    /// R15 of LANE-LINEAR, F2: below one page there is no chain entry, and
+    /// the salt check alone tells two requests with the same tokens apart.
+    #[test]
+    fn below_one_page_another_salt_is_not_an_extension() {
+        let mut a = Automaton::new(4, b"s");
+        for t in [1, 2, 3] {
+            a.push(t);
+        }
+        let v = |salt: &'static [u8]| DraftView {
+            seq_id: 1,
+            tokens: &[1, 2, 3],
+            chain: &[],
+            salt,
+            stop_tokens: &[],
+            page_tokens: 4,
+            steps: 0,
+            cap: 16,
+        };
+        assert_eq!(a.extended_by(&v(b"s")), Some(3));
+        assert_eq!(a.extended_by(&v(b"t")), None);
     }
 
     #[test]
@@ -1274,6 +1374,7 @@ mod tests {
                 steps: 0,
                 cap: 16,
             })
+            .is_some()
         };
         assert!(extends(&tokens, b"s", 4));
         assert!(extends(&tokens[..38], b"s", 4));

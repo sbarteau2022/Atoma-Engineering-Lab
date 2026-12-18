@@ -99,6 +99,48 @@ mod typed;
 /// planned ahead of its result.
 pub const MAX_IN_FLIGHT: usize = 2;
 
+/// Packet F3-CAPTURE. Why a configuration can never plan a step ahead,
+/// whatever its requests: the conditions of `build_ahead` that hold for a
+/// whole run. A driver asked for two steps in flight under one of them runs
+/// one, and says which.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoAhead {
+    /// The model has a recurrent layer: the state the step in flight writes
+    /// is the next step's input.
+    RecurrentLayers,
+    /// The typed (DAG) prefix index (`PrefixIndex::Dag`).
+    TypedIndex,
+    /// The policy drafts (the draft lane, packet B1-LANE).
+    DraftLane,
+}
+
+impl NoAhead {
+    /// The name reports and records use.
+    pub fn name(self) -> &'static str {
+        match self {
+            NoAhead::RecurrentLayers => "recurrent_layers",
+            NoAhead::TypedIndex => "typed_index",
+            NoAhead::DraftLane => "draft_lane",
+        }
+    }
+}
+
+/// Packet F3-CAPTURE. The first run-long reason `cfg` can never plan a step
+/// ahead, `None` when some step may be. `drafts` is whether the policy
+/// drafts ([`Policy::draft_rules`] is `Some`). `build_ahead` asks this, so
+/// the two cannot disagree.
+pub fn never_ahead(cfg: &SchedulerConfig, drafts: bool) -> Option<NoAhead> {
+    if cfg.has_recurrent {
+        Some(NoAhead::RecurrentLayers)
+    } else if cfg.prefix_index == PrefixIndex::Dag {
+        Some(NoAhead::TypedIndex)
+    } else if drafts {
+        Some(NoAhead::DraftLane)
+    } else {
+        None
+    }
+}
+
 /// The policy decision point a [`RefusalKind::PolicyAnswer`] names.
 pub const POINT_EVICT: u64 = 2;
 /// See [`POINT_EVICT`].
@@ -327,6 +369,9 @@ pub struct SchedulerCore {
     waiting: VecDeque<Request>,
     /// Running sequences in admission order.
     running: Vec<Seq>,
+    /// Pages hashed into `Seq::draft_chain` so far (LANE-LINEAR): the count
+    /// the "one hash per full page" bound is tested on.
+    draft_chain_hashed: u64,
     /// Steps in flight in plan order, at most [`MAX_IN_FLIGHT`]; results come
     /// back in this order.
     in_flight: VecDeque<InFlight>,
@@ -547,6 +592,7 @@ impl SchedulerCore {
             prompt_ends: BTreeMap::new(),
             waiting: VecDeque::new(),
             running: Vec::new(),
+            draft_chain_hashed: 0,
             in_flight: VecDeque::new(),
             tick: 0,
             now: 0,
@@ -616,6 +662,12 @@ impl SchedulerCore {
         self.fault_cause.as_deref()
     }
 
+    /// Packet F3-CAPTURE. Why this core can never plan a step ahead, or
+    /// `None` (see [`never_ahead`]).
+    pub fn never_ahead(&self) -> Option<NoAhead> {
+        never_ahead(&self.cfg, self.policy.draft_rules().is_some())
+    }
+
     /// The caller's last tick.
     pub fn now(&self) -> u64 {
         self.now
@@ -632,6 +684,13 @@ impl SchedulerCore {
     }
 
     /// Ids of running sequences, in admission order.
+    /// Pages hashed for the draft rule's chain while the prefix cache is
+    /// off (LANE-LINEAR). At most one per full page a sequence computes
+    /// between two of its admissions.
+    pub fn draft_chain_pages_hashed(&self) -> u64 {
+        self.draft_chain_hashed
+    }
+
     pub fn running_ids(&self) -> Vec<u64> {
         self.running.iter().map(|s| s.req.id).collect()
     }
@@ -2004,9 +2063,7 @@ impl SchedulerCore {
         let Some(flight) = self.in_flight.front() else {
             return Ok(None);
         };
-        if self.cfg.has_recurrent
-            || self.typed.is_some()
-            || self.policy.draft_rules().is_some()
+        if self.never_ahead().is_some()
             || !self.waiting.is_empty()
             || flight.entries.len() != self.running.len()
         {
@@ -2234,6 +2291,7 @@ impl SchedulerCore {
                 let h =
                     BlockManager::chain_hash(seq.draft_chain.last(), block, &seq.req.cache_salt);
                 seq.draft_chain.push(h);
+                self.draft_chain_hashed += 1;
             }
         }
         let seq = &self.running[i];
