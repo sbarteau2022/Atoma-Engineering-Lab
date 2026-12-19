@@ -315,6 +315,18 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
       6.3 b stands for arm A and is now bounded: om-loop's context is append-only
       under this template UNTIL a notice is sent.
 
+  6.5 Result 4, POST HOC: the acceptance run of HAR-NOTICE, after the harness thread
+      built it (PR 131, submit/harness-r22 at 5827e91: a held call stays a native call
+      with {} for arguments and its refusal is that call's tool result; a notice inside
+      a tool chain rides at the end of the last tool result). Scratch merge of 5a75ef2
+      with 5827e91, on no branch, same two conflicts as 6.4. Fixture replies.
+        arm A: every reported line as in 6.2; replay 6 of 6 byte-identical.
+        arm B: prepared 6 of 6, refused none; prompt tokens 471 527 588 766 842 901;
+               whole-prefix 5 of 5; requests that rewrite earlier context: none.
+      Both acceptance lines of part 7 hold on this fixture. Still not measured: a served
+      cache, a model, a notice kind other than the held call's on this bench (a time
+      warning needs a run long enough to raise one).
+
 7. NEXT (packets, re-ranked by part 6)
   RELAY-LIVE  the first live runs (4.3): select the environment that allows the API hosts,
               save the keys as secrets, one thread, one task per model. Model ids are read
@@ -330,6 +342,8 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
               since the one before it. Decide the notice's carrier (6.4 a or b) by what
               the report then reads on arm B and on a run with a time warning: "requests
               that rewrite earlier context: none". HAR-ARGS itself is built (PR 131).
+              BUILT by the harness thread (PR 131 at 5827e91); arm B accepted in 6.5;
+              the time-warning run is still owed.
   RELAY-2     recorded agentic load on our own engine: take a live record's requests, run
               them through `om-server --engine reference|mlx` with the recorded reply
               committed token by token (AgentReplay's teacher-forced replay), so the
