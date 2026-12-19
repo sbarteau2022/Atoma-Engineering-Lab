@@ -1,0 +1,75 @@
+Janitor run 2026-12-19 (routine "Daily janitor v5", started 05:38 Central = 11:38 UTC)
+Base: origin/main 846f244 (ONE_MIND §11 fold after PR 124/127).
+
+STEP 0a/0b: MERGES. NOTHING WAS PUSHED TO MAIN.
+A local --no-ff merge stack onto 846f244, in this order, merged with no conflict:
+  PR 137 evidence only (evidence/review/nightly-2026-12-19-R15.txt)          head 6e21e48
+  PR 142 evidence only (evidence/review/nightly-2026-12-19-R15-second.txt)   head ad36ff3
+  PR 130 CERTIFIED at b0fe2f1 (both nightly files)                            head b0fe2f1
+  PR 132 CERTIFIED at 0996e79 (second file); the REJECTED line in the first
+         file names the older head 1b74e8b, so it does not void this one      head 0996e79
+  PR 133 CERTIFIED at 646cc2c, MLX-unverified                                 head 646cc2c
+  PR 134 CERTIFIED at f6282ac                                                 head f6282ac
+  PR 136 CERTIFIED at 67740ed, MLX-unverified                                 head 67740ed
+Gates on the stack's tip (local 772473d), rustc/clippy/rustfmt 1.100.1, all exit 0:
+  test_fold_log.py 31 tests OK; fold_log.py --check; cargo fmt --check;
+  cargo clippy --workspace --all-targets -D warnings;
+  cargo test --workspace --no-fail-fast (142 test binaries, 0 failed);
+  om-freeze verify (13 entries), check holes, boundary, doc, prov syn, claims,
+  wiring, intake parity; check_readme.py (README OK); gen_index.py --check;
+  test_spec_s1_read.sh and spec_s1_reader_mutants.sh (every mutant caught);
+  scripts/repro/all.sh (re-derived 26, M1 34, NOT RUN 1: R-041).
+  Only the tip was gated, not each intermediate merge.
+REFUSED: `git push origin HEAD:main` was blocked by the session's auto-mode
+  permission check (second janitor run in a row). The owner merges these from
+  GitHub or the Mac, in the order above; each merges cleanly in that order.
+NOT MERGED:
+  PR 135: certified at edc831b, current head 4e0f995 (pushed after the
+          certificate; voided, needs a new R15).
+  PR 117: the certificate (second file) says "merge only after MC-1-M1 (1)-(4)
+          pass on the M1"; no nightly-m1 file or submit/m1-nightly-* branch
+          exists for 2026-12-19, so the condition is unmet.
+  PRs 131, 138-141: no CERTIFIED line (harness R22 stack, base not main for 139-141, 131).
+  No evidence/review/nightly-m1-2026-12-19.txt exists: the 03:47 Central M1
+  pass left no result on the remote.
+
+BRANCHES. Delete refused: the cloud proxy drops `git push --delete` (tried on
+submit/docs-upkeep; ref unchanged). Fully contained in origin/main and not the
+head of an open PR, so safe to delete from the Mac:
+  claude/project-thread-2xg1u3 claude/project-thread-bid9cy submit/acting-cost
+  submit/acting-finish-cost submit/async-capture-guard submit/audit-repo-readme
+  submit/ke4-rows-sweep submit/lane-linear submit/lane-linear-2
+  submit/length-history-review submit/m1-q0 submit/mind-read-scaled
+  submit/mind-read-scaled-fix submit/mlx-substrate-backend submit/mlx-substrate-review
+  submit/one-mind-mergeable submit/paged-write-first submit/pool-flux-packet
+After the merges above, also the heads of 137, 142, 130, 132, 133, 134, 136.
+Kept (hold commits not in main): claude/project-thread-h4k6vd, submit/f3-capture-review,
+  submit/har-{code1,hw1,loop2,mem1,obs1,sit1}, submit/harness-code,
+  submit/ke4-rows-sweep{,-2}-review, submit/lane-linear-review, submit/m1-spec-s1-dry,
+  submit/mind-read-scaled-review, submit/one-mind-mergeable-review, submit/paged5-w,
+  submit/pump1-review, submit/recorder-cache-review, submit/sv8-join-review,
+  submit/t-s1-step-program. Review-only branches among these are likely leftovers;
+  not deleted because they hold commits main does not.
+
+STEP 1: DELETIONS. DEL-5 HELD (second run). Its scope covers the R2_adj arm of
+  scripts/bench/paged_gap.mm but not the G2 arm: g2_source() at
+  scripts/bench/paged_gap.mm:196-219 copies rt::kVec2p1Runs, a symbol the row
+  deletes. Applied as written, paged_gap.mm stops building. The orchestrator
+  must widen the row to G2 (or keep the kernel text). Nothing deleted.
+
+STEP 3: SYNTHETIC CODE / MODEL CONSTANTS, over ee1cb6b (PR 99, last docs-upkeep
+  merge) .. stack tip, 10,562 added lines of .rs/.cpp/.h/.mm.
+  No stub, mock outside tests, todo!/unimplemented!, TODO return, or function
+  whose body is a bare literal. One model name in non-comment code:
+  crates/om-intel/src/rule.rs:135, the RuleId::P4 explanation string names
+  "Qwen3.5-0.8B, gated-delta layers" as the only proven checkpoints. It is
+  prose in a rule's reason, not a value the code branches on; noted only.
+  check claims and check prov syn pass.
+
+STEP 2 side finding: `om-freeze check intake parity` now exits 0 with no
+  finding, so gate.yml's IR-A-CORE-01 allowance step prints "intake parity is
+  clean: delete the IR-A-CORE-01 allowance from this step". The workflow file is
+  outside the janitor's scope; the orchestrator should remove the allowance.
+
+STEP 4: README and INDEX: check_readme.py OK and gen_index.py --check clean on
+  both origin/main and the stack tip. No README change.

@@ -20,6 +20,13 @@
 //!                [--verifier engineering_verify]
 //!                [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...]
 //!                [--judge NAME...] [--campaign NAME]
+//!                [--hooks] [--build-tool NAME...] [--stall-limit N]
+//!                [--memory DIR [--memory-recall-k N]]
+//!                [--reset-trigger-permille N [--reset-budget-permille N]
+//!                 [--readback-limit N]]
+//!                [--turns FILE] [--legacy-history]
+//!                [--code [--code-max-seams N]]
+//!                [--summary-grace-seconds N] [--pre-live-plan]
 //!                TASKFILE
 //! ```
 //!
@@ -78,6 +85,250 @@
 //!   `run.txt`; a refusal is a recorded result, not a failure of the
 //!   command. Judges that compare two runs are refused.
 //!
+//! # Run policy options (packet LOOP-2)
+//!
+//! Each is opt-in, as the HW-1 options are: with none of them the plan is
+//! the one the options above make, byte for byte (no policy is encoded).
+//!
+//! - `--hooks`: the loop reads the run control after each model attempt and
+//!   after each tool returns (the readings give the latencies `om-loop index`
+//!   projects) and records `om-server`'s `x-om-request-id` when an answer
+//!   carries one.
+//! - `--build-tool NAME` (repeatable): research, hypothesize, build. The plan
+//!   offers `note_research` (finding, question, source) and
+//!   `state_hypothesis` (claim, refuted_if, test); a call of a named build
+//!   tool is refused until the run holds a research record and a hypothesis
+//!   record, and the refusal names what is missing. NAME must be a tool the
+//!   plan declares (`shell`, `recall`, an `--mcp-tool`).
+//! - `--stall-limit N` (needs `--verifier`): fail forward. Every `finish` is
+//!   an attempt at the verifier's gate; `finish` then takes `answers` (the
+//!   attempt it answers, 0 for the first), `cause` and `changes` beside
+//!   `summary`. The same approach at the same gate is refused naming the
+//!   earlier attempt's receipt, and after N stalled attempts the run closes
+//!   as `Stalled`.
+//! - `--memory DIR` and `--memory-recall-k N` (default 5, 1 ..= 32): the
+//!   embedded short-term memory (`om-memory`'s shard at DIR, named
+//!   `short_term` in the plan), offered as `memory_commit` (summary) and
+//!   `memory_recall` (query). Every answer is kept in the run's store by
+//!   digest, so the run replays with DIR deleted. Needs the build feature
+//!   `edge`; without it the run is refused before anything is written.
+//!
+//! # Reset options (packet CTX-1b)
+//!
+//! Opt-in as well: with none of them the plan is byte for byte the one the
+//! options above make.
+//!
+//! - `--reset-trigger-permille N` (1 ..= 900, the window stop): when a turn
+//!   starts with the last request at N thousandths of the window or more,
+//!   the loop writes the situation report of the run so far, stores it,
+//!   and replaces the whole history with it: the next request holds the
+//!   system message, the tool schemas and the report, nothing else. With
+//!   `--memory` the report is also committed to the short-term memory. The
+//!   plan offers `restate` (`goal`, `gates`, `attempts`, `next_step`): the
+//!   first call after a reset must be it, and it is checked against the
+//!   report's facts; and `report_recall` (`cut`), which reads a section the
+//!   report cut back from the stored facts, uncut. Refused beside
+//!   `--archive-trigger-permille`: one run replaces its history one way.
+//! - `--reset-budget-permille N` (default 100, 1 ..< the trigger): the share
+//!   of the window the report may take, in tokens; the report's bytes are at
+//!   most 4 per token of it (`om_ir::harness_loop::REPORT_BYTES_PER_TOKEN`).
+//!   A report that cannot be rendered within it closes the run as
+//!   `ReportUnrenderable`.
+//! - `--readback-limit N` (default 3, 1 ..= 8): wrong readbacks of one reset
+//!   before the run closes as `ReadbackFailed`.
+//!
+//! # Workspace and graph options (packet CTX-2)
+//!
+//! Opt-in as well: with none of them the plan is byte for byte the one the
+//! options above make.
+//!
+//! - `--workspace DIR --workspace-commit HEX` (40 or 64 lowercase hex
+//!   digits; each needs the other): the plan names a workspace called
+//!   `workspace` at that commit (version 6 of the plan; version 7 when it
+//!   carries exclusions, which it does by default, see below) and offers
+//!   `file_read` (`path`, and optional `first` and `last` lines): it reads
+//!   one file under DIR by its relative path. The loop refuses an absolute
+//!   path, a `..` component, a path that is not canonical and an excluded
+//!   path before DIR is asked; DIR refuses every path with a symbolic link
+//!   in any component (a link to a file inside DIR included, packet CTX-3),
+//!   one that is not a regular file, a missing one and one over 4 MiB, and
+//!   checks after opening a file that it is the file it checked (device and
+//!   inode). Every refusal is receipted. Each file's bytes are stored by digest, and its
+//!   key is SHA-256 of `"om-file-v1" 0 path 0 commit 0 bytes`. DIR's own
+//!   path enters neither the plan nor the record, and the commit is
+//!   declared, not checked against DIR.
+//! - Exclusions (packet CTX-3). Whenever `--workspace` is given the plan
+//!   carries the default set, so a `--workspace` plan is version 7: the
+//!   component names `.git`, `.env`, `.ssh`, `.aws`, `.npmrc` and
+//!   `.netrc`, components beginning `.env.`, `id_rsa` or `id_ed25519`, and
+//!   components ending `.pem` or `.key`. `--workspace-exclude PATH`
+//!   (repeatable) adds a canonical path, which refuses that path and every
+//!   path under it; `--workspace-exclude-name NAME` (repeatable) adds a
+//!   whole component name; `--workspace-no-default-excludes` drops the
+//!   default set (with no other exclusion the plan is version 6 again). The
+//!   match is exact, per `/`-separated component, with no globbing
+//!   (`om_ir::harness_loop::Exclusion`). The loop refuses an excluded path
+//!   before DIR is asked, so its bytes never enter the record, a pinned
+//!   file or a manifest.
+//! - `--slice DECOMP --slice-name NAME` (packet CTX-3; each needs the
+//!   other, and both need `--workspace`): scopes the run to one slice of a
+//!   decomposition (`om_harness::agent::slice`). Before the run opens, the
+//!   workspace's manifest is built under the run's exclusions and must be
+//!   the decomposition's base, and the dispatch check must pass; a refusal
+//!   exits 1 before anything is written. The plan (version 7) carries the
+//!   slice's name, the decomposition's and the resolved slice's digests and
+//!   its rules. `file_read` of a path in neither its interior nor its
+//!   boundary is refused before DIR is asked; the work graph marks each
+//!   file `[interior]` or `[boundary]`; the report names the slice. The
+//!   slice does not police writes inside the run: the run has no write
+//!   tool, and what a slice changed is judged by `om-loop slice submit`.
+//! - `--graph-depth N` (1 ..= 4; needs `--workspace` and
+//!   `--reset-trigger-permille`): at each reset the loop builds the run's
+//!   work graph (proven links over the record and file identity; not a
+//!   parsed code graph), walks N proven links from the open work, puts the
+//!   links it walked first in the report, and hands in each file version it
+//!   reached whole, after the system message and before the report, in path
+//!   order. The plan offers `graph_walk` (`node`, `link`): the proven links
+//!   of one type out of and into one node.
+//! - `--code` (packet CODE-4; needs `--workspace`, and not
+//!   `--legacy-history`): before the run the command builds the code graph
+//!   of the workspace as it stands (`om-code`'s index and link over every
+//!   path the workspace lists under the run's exclusions, each byte read
+//!   through the workspace port; no compiler). The plan is version 10: it
+//!   names the graph's digest and offers `symbol_read` (`path`, `name`: one
+//!   symbol's source with its span and digests) and `seam_walk` (`path`,
+//!   `name`: the sites a change to that symbol's surface reaches, by class,
+//!   at most `--code-max-seams N` of them, 1 ..= 4096, default 256). The
+//!   graph is the whole workspace's also under `--slice`: the slice scopes
+//!   which symbols may be asked about, and a version 2 decomposition (one
+//!   that names symbols) is checked against this graph. A symbol read whose
+//!   file's bytes are no longer the ones the graph was built from is
+//!   refused as stale. C-family files are parsed only by a build with the
+//!   cargo feature `c-family` (off by default); without it they are at
+//!   file level only, and `run.txt` says so with their count.
+//!   `--code-max-seams` without `--code` is refused, as is `--code` without
+//!   `--workspace`.
+//! - `--graph-file-budget-permille N` (default 200; needs `--graph-depth`):
+//!   the pinned files' share of the window, at 4 bytes per token. With the
+//!   report's share it must stay under the trigger. Files past it are cut
+//!   and named.
+//!
+//! # User turns (packet HAR-TURN)
+//!
+//! Opt-in as well: without it the plan is byte for byte the one the options
+//! above make.
+//!
+//! - `--turns FILE` (once): the user turns after the task, in the text
+//!   format of [`om_harness_model::turns_file`] (no JSON): the line
+//!   `om-loop turns v1`, then for each turn a line `turn N LEN` and exactly
+//!   LEN bytes of UTF-8 and a line feed, N counting from 2 (the task is turn
+//!   1). The file is read and checked before anything is written; a fault
+//!   exits 1 naming the byte offset and the turn. The plan (version 8)
+//!   lists the turns and offers `yield_turn` (an optional `reply`): called
+//!   alone, it hands the turn back, and the next turn from the file follows
+//!   its result; with none left the run closes as `TurnsDone`. `finish`
+//!   still ends the whole run. Refused beside `--archive-trigger-permille`,
+//!   which would archive the session's earlier turns out of the history;
+//!   `--reset-trigger-permille` keeps them in its report. A turn source
+//!   other than a file (a port that asks a person) is not offered by this
+//!   command.
+//!
+//! # A prefix-stable history (packets HAR-ARGS and HAR-NOTICE)
+//!
+//! Not opt-in, unlike the options above: every plan this command builds has
+//! the policy of version 9 (`RunPolicy::prefix_stable`), so with no option
+//! the plan is the one of before with that policy added and its digest
+//! differs. Inside a
+//! tool chain every request is the request before it with messages added at
+//! its end; nothing earlier is rewritten, and no user message is added:
+//!
+//! - A call whose arguments are not one strict JSON object is refused as
+//!   before, and stays a native call in the history with its arguments
+//!   replaced by `{}`; its tool result states the arguments' length,
+//!   whether they were UTF-8, their SHA-256 and at most their first 512
+//!   bytes, quoted, then the refusal. Every later request is then one that
+//!   any chat backend reads, this repository's own `om-server` included,
+//!   which refuses a history whose earlier call has arguments that are not
+//!   a JSON object.
+//! - A notice (time warning, time up, scheduled, repeat, truncated) that
+//!   follows a reply whose tool results no request has carried yet rides at
+//!   the end of that reply's last tool result as one framed line, instead of
+//!   a user message. Under a chat template that re-renders every assistant
+//!   turn before the last user message (RELAY-1 result 3 measured it on the
+//!   Qwen3.5 template), a user message inside a tool chain costs every
+//!   cached token since the task. A notice after a reply with no call (idle,
+//!   a cut reply with no call), the archive pointer and the reset's report
+//!   are still user messages.
+//!
+//! A run with no malformed call and no notice sends the same requests as
+//! before, byte for byte.
+//!
+//! - `--legacy-history`: the plan of before (version 1 to 8, byte for
+//!   byte), whose history is the one of plans 1 to 8: a malformed call
+//!   stays native with its arguments as the endpoint sent them, its refusal
+//!   alone is its tool result, and every notice is a user message.
+//!
+//! # The live policy (packet HAR-LIVE)
+//!
+//! Not opt-in either: every plan this command builds without
+//! `--legacy-history` or `--pre-live-plan` is version 11
+//! (`RunPolicy::live`). It is the default because runs against live
+//! providers showed that the plan of before cannot be relied on there: a
+//! provider that returns `reasoning_content` refuses, with HTTP 400, every
+//! later request whose assistant message leaves it out, so the run dies on
+//! its second request; the summary request dropped the tool list and so
+//! shared no prompt prefix with the request before it; and a run given a
+//! wall of 60 seconds took 364. Under version 11:
+//!
+//! - A reply's `message.reasoning_content`, when it is a string, is kept
+//!   with the reply (by digest, like every part of it) and sent back, the
+//!   same string, on that assistant message in every later request. A
+//!   reply without one adds nothing to its message. A member that is not a
+//!   string or null, or a text over 1 MiB, is a `Malformed` reply. A reset
+//!   drops the text with the span it is part of: the situation report
+//!   holds none of it, and the first request after a reset holds no
+//!   assistant message.
+//! - The summary request after the wall offers the same tools as every
+//!   other request. The time-up notice says to answer without them; it
+//!   rides in the last tool result when one is unsent and is a user message
+//!   otherwise. A call the summary reply makes anyway is not run: it is
+//!   recorded as refused (skipped, time up), and the summary is the content
+//!   that came beside it. An empty content is no summary: `run.txt` then
+//!   shows the last non-empty reply text under the label `PartialLastText`,
+//!   or no summary line.
+//! - The wall bounds the run. A model call's limit is
+//!   `min(model-call limit, time left to the wall)`, never under 1 second;
+//!   the wait before a retry is no longer than the time left; the summary
+//!   call's limit is `min(model-call limit, --summary-grace-seconds)`. The
+//!   longest a run can take is therefore
+//!   `wall + 1 s + min(model-call limit, summary grace)`, plus the loop's
+//!   own work between calls and the time of the ports that take no limit
+//!   from the wall (the finish verifier, the memory, the workspace and code
+//!   reads). `run.txt` states the three numbers and the sum.
+//! - The repeat notice states a fact and gives no instruction: which call,
+//!   how many times it was made in the run, how many times in a row it
+//!   returned the same result, and that result's SHA-256. Each distinct
+//!   call (name and arguments) gets one such notice in a run. It refuses
+//!   nothing and counts toward no stall; the attempt rule's refusal of an
+//!   identical retry is a separate rule and is unchanged.
+//!
+//! - `--summary-grace-seconds N`: the limit of the summary call, default 30
+//!   (the summary is at most 512 tokens: 30 seconds is 512 tokens at 20
+//!   tokens a second with 4 seconds for the prompt). 1 to 86400.
+//! - `--pre-live-plan`: the plan of before this policy (version 9, or 10
+//!   with `--code`), byte for byte, and the run of before: the reasoning
+//!   text ignored, the summary request without tools, the summary call and
+//!   every retry wait not bound by the wall, and the repeat notice the fixed
+//!   instruction, given again at every third repeat.
+//!
+//! # Manifests and slices (packet CTX-3)
+//!
+//! `om-loop manifest` and `om-loop slice check | submit | merge` build a
+//! workspace's manifest and check a decomposition, a submission and a
+//! merge (`om_harness_model::slice_command`). `om-loop code digest | seams`
+//! builds a workspace's code graph and lists a symbol's seams
+//! (`om_harness_model::code_command`).
+//!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
 //! (the token itself never appears on a command line or in the output).
 //!
@@ -124,19 +375,31 @@
 //! before sharing them.
 
 use om_frontier::{entry_reason, EntryReason};
+use om_harness::agent::code::CodePort;
 use om_harness::{
-    replay_loop, run_loop, run_loop_verified, sha256, DirStore, Engine, EnginePort, Executor,
-    LoopFault, LoopLog, ModelPort, ProcessConfig, ProcessExecutor, ToolExecutor,
+    replay_loop, run_loop, run_loop_ports, run_loop_verified, sha256, DirStore, Engine, EnginePort,
+    Executor, LoopFault, LoopLog, LoopPorts, ModelPort, ProcessConfig, ProcessExecutor,
+    ToolExecutor,
 };
 use om_harness_mcp::{file_sha256, tool_offer, EngineeringVerifier, McpConfig, McpStdio};
 use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
+use om_harness_model::code_command::{code_command, graph_lines, linked_workspace};
 use om_harness_model::http::Url;
-use om_harness_model::{ExchangeOutcome, HttpConfig, HttpModelPort, WallClock};
+use om_harness_model::slice_command::{
+    canonical_exclusions, commit_hex, exclusion_flag, manifest_command, run_slice, slice_command,
+    WORKSPACE_NAME,
+};
+use om_harness_model::turns_file::parse_turns;
+use om_harness_model::{
+    DirWorkspace, ExchangeOutcome, HttpConfig, HttpModelPort, ShardMemory, WallClock,
+};
 use om_ir::harness::{Capability, CapabilitySet, Digest32};
 use om_ir::harness_loop::{
-    ArchivePolicy, Confinement, EntryKind, FinishVerifier, LoopBudget, LoopPlan, LoopPlanParts,
-    LoopTexts, ParamDecl, ParamType, ProcessTool, RetryPolicy, Sampling, TokenCeiling, ToolDecl,
-    ToolOffer, ToolTarget,
+    ArchivePolicy, AttemptPolicy, CodePolicy, Confinement, EntryKind, Exclusion, FinishVerifier,
+    GraphPolicy, LivePolicy, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, MemoryRef, ParamDecl,
+    ParamType, PhasePolicy, ProcessTool, ResetPolicy, RetryPolicy, RunPolicy, Sampling, SliceRef,
+    TokenCeiling, ToolDecl, ToolOffer, ToolTarget, TurnPolicy, TurnSource, WorkspaceRef,
+    MIN_MODEL_CALL_MILLIS,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -165,7 +428,51 @@ struct Args {
     mcp: Option<McpArgs>,
     judges: Vec<Judge>,
     campaign: Option<String>,
+    hooks: bool,
+    build_tools: Vec<String>,
+    stall_limit: Option<u32>,
+    memory: Option<(PathBuf, u32)>,
+    reset: Option<ResetPolicy>,
+    /// The folder, the commit and the exclusions (packet CTX-3).
+    workspace: Option<(PathBuf, Vec<u8>, Vec<Exclusion>)>,
+    graph: Option<GraphPolicy>,
+    /// `--slice DECOMP --slice-name NAME` (packet CTX-3).
+    slice: Option<(PathBuf, Vec<u8>)>,
+    /// `--turns FILE` (packet HAR-TURN).
+    turns: Option<PathBuf>,
+    /// `--legacy-history` (packets HAR-ARGS and HAR-NOTICE): the plan of
+    /// before, with no prefix-stable policy.
+    legacy_history: bool,
+    /// `--code` with its seam bound (packet CODE-4).
+    code: Option<u32>,
+    /// Packet HAR-LIVE: the summary call's limit in milliseconds, for a
+    /// plan with the live policy; `None` under `--legacy-history` or
+    /// `--pre-live-plan`.
+    live_grace_millis: Option<u64>,
 }
+
+/// The summary call's limit when `--summary-grace-seconds` is not given.
+const DEFAULT_SUMMARY_GRACE_SECONDS: u64 = 30;
+
+/// Most seams one seam walk lists when `--code-max-seams` is not given.
+const DEFAULT_CODE_MAX_SEAMS: u32 = 256;
+
+/// The name the plan gives the memory `--memory` opens.
+const MEMORY_NAME: &[u8] = b"short_term";
+
+/// How many entries one recall asks for when `--memory-recall-k` is not given.
+const DEFAULT_RECALL_K: u32 = 5;
+
+/// The report's share of the window when `--reset-budget-permille` is not
+/// given.
+const DEFAULT_RESET_BUDGET_PERMILLE: u16 = 100;
+
+/// Wrong readbacks of one reset allowed when `--readback-limit` is not given.
+const DEFAULT_READBACK_LIMIT: u32 = 3;
+
+/// The pinned files' share of the window when
+/// `--graph-file-budget-permille` is not given.
+const DEFAULT_GRAPH_FILE_BUDGET_PERMILLE: u16 = 200;
 
 /// `--mcp-server`, its digest and the tools asked of it.
 struct McpArgs {
@@ -200,7 +507,23 @@ fn usage(why: &str) -> ExitCode {
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
          [--cancel-file PATH] [--no-executor] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...] \
-         [--judge NAME...] [--campaign NAME] TASKFILE"
+         [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
+         [--memory DIR [--memory-recall-k N]] \
+         [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
+         [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
+         [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
+         [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]]] \
+         [--turns FILE] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] TASKFILE\n\
+         \n\
+         The plan is version 11 (the live policy) unless --legacy-history or --pre-live-plan is given. It is the \
+         default because a provider that returns reasoning_content refuses every later request that leaves it out, \
+         the summary request of before dropped the tool list (and with it the prompt's prefix), and the wall of \
+         before did not bound the run. Under it a reply's reasoning_content is sent back on its assistant message, \
+         the summary request offers the same tools, the repeat notice states a fact once for each distinct call, and \
+         the longest run is wall + 1 s + min(model-call limit, summary grace), plus the loop's own work and the \
+         ports that take no limit from the wall (verifier, memory, workspace, code).\n  \
+         --summary-grace-seconds N  the limit of the summary call after the wall (default 30, 1 to 86400)\n  \
+         --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte"
     );
     ExitCode::from(2)
 }
@@ -230,6 +553,28 @@ fn parse_args() -> Result<Args, String> {
     let mut mcp_tools: Vec<String> = Vec::new();
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
+    let mut hooks = false;
+    let mut legacy_history = false;
+    let mut pre_live_plan = false;
+    let mut summary_grace_seconds: Option<u64> = None;
+    let mut build_tools: Vec<String> = Vec::new();
+    let mut stall_limit = None;
+    let mut memory_dir: Option<PathBuf> = None;
+    let mut recall_k: Option<u32> = None;
+    let mut reset_trigger: Option<u16> = None;
+    let mut reset_budget: Option<u16> = None;
+    let mut readback_limit: Option<u32> = None;
+    let mut workspace_dir: Option<PathBuf> = None;
+    let mut workspace_commit: Option<Vec<u8>> = None;
+    let mut excludes: Vec<Exclusion> = Vec::new();
+    let mut no_default_excludes = false;
+    let mut slice_file: Option<PathBuf> = None;
+    let mut slice_name: Option<Vec<u8>> = None;
+    let mut graph_depth: Option<u32> = None;
+    let mut graph_file_budget: Option<u16> = None;
+    let mut turns: Option<PathBuf> = None;
+    let mut code = false;
+    let mut code_max_seams: Option<u32> = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -307,6 +652,69 @@ fn parse_args() -> Result<Args, String> {
                 judges.push(judge);
             }
             "--campaign" => campaign = Some(value("--campaign")?),
+            "--hooks" => hooks = true,
+            "--legacy-history" => legacy_history = true,
+            "--pre-live-plan" => pre_live_plan = true,
+            "--summary-grace-seconds" => {
+                summary_grace_seconds = Some(num(
+                    "--summary-grace-seconds",
+                    value("--summary-grace-seconds")?,
+                )?)
+            }
+            "--build-tool" => {
+                let name = value("--build-tool")?;
+                if build_tools.contains(&name) {
+                    return Err(format!("--build-tool {name} is named twice"));
+                }
+                build_tools.push(name);
+            }
+            "--stall-limit" => stall_limit = Some(num("--stall-limit", value("--stall-limit")?)?),
+            "--memory" => memory_dir = Some(PathBuf::from(value("--memory")?)),
+            "--memory-recall-k" => {
+                recall_k = Some(num("--memory-recall-k", value("--memory-recall-k")?)?)
+            }
+            "--reset-trigger-permille" => {
+                reset_trigger = Some(num(
+                    "--reset-trigger-permille",
+                    value("--reset-trigger-permille")?,
+                )?)
+            }
+            "--reset-budget-permille" => {
+                reset_budget = Some(num(
+                    "--reset-budget-permille",
+                    value("--reset-budget-permille")?,
+                )?)
+            }
+            "--readback-limit" => {
+                readback_limit = Some(num("--readback-limit", value("--readback-limit")?)?)
+            }
+            "--workspace" => workspace_dir = Some(PathBuf::from(value("--workspace")?)),
+            "--workspace-commit" => {
+                workspace_commit = Some(commit_hex(&value("--workspace-commit")?)?)
+            }
+            "--workspace-exclude" | "--workspace-exclude-name" => {
+                let flag = a.clone();
+                excludes.push(exclusion_flag(&flag, value(&flag)?)?)
+            }
+            "--workspace-no-default-excludes" => no_default_excludes = true,
+            "--slice" => slice_file = Some(PathBuf::from(value("--slice")?)),
+            "--slice-name" => slice_name = Some(value("--slice-name")?.into_bytes()),
+            "--graph-depth" => graph_depth = Some(num("--graph-depth", value("--graph-depth")?)?),
+            "--graph-file-budget-permille" => {
+                graph_file_budget = Some(num(
+                    "--graph-file-budget-permille",
+                    value("--graph-file-budget-permille")?,
+                )?)
+            }
+            "--code" => code = true,
+            "--code-max-seams" => {
+                code_max_seams = Some(num("--code-max-seams", value("--code-max-seams")?)?)
+            }
+            "--turns" => {
+                if turns.replace(PathBuf::from(value("--turns")?)).is_some() {
+                    return Err("--turns is given twice".to_string());
+                }
+            }
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => {
                 if task.replace(PathBuf::from(other)).is_some() {
@@ -341,6 +749,115 @@ fn parse_args() -> Result<Args, String> {
         }
         (None, _) => return Err("--mcp-server-sha256 and --mcp-tool need --mcp-server".to_string()),
     };
+    if stall_limit.is_some() && verifier.is_none() {
+        return Err(
+            "--stall-limit needs --verifier: the verifier is the gate an attempt is measured at"
+                .to_string(),
+        );
+    }
+    let memory = match (memory_dir, recall_k) {
+        (None, None) => None,
+        (None, Some(_)) => return Err("--memory-recall-k needs --memory".to_string()),
+        (Some(dir), k) => Some((dir, k.unwrap_or(DEFAULT_RECALL_K))),
+    };
+    let reset = match reset_trigger {
+        None if reset_budget.is_some() => {
+            return Err("--reset-budget-permille needs --reset-trigger-permille".to_string())
+        }
+        None if readback_limit.is_some() => {
+            return Err("--readback-limit needs --reset-trigger-permille".to_string())
+        }
+        None => None,
+        Some(_) if archive.is_some() => {
+            return Err(
+                "--reset-trigger-permille and --archive-trigger-permille each replace the history their own way; give one"
+                    .to_string(),
+            )
+        }
+        Some(trigger_permille) => Some(ResetPolicy {
+            trigger_permille,
+            budget_permille: reset_budget.unwrap_or(DEFAULT_RESET_BUDGET_PERMILLE),
+            readback_limit: readback_limit.unwrap_or(DEFAULT_READBACK_LIMIT),
+        }),
+    };
+    if workspace_dir.is_none() && (!excludes.is_empty() || no_default_excludes) {
+        return Err(
+            "--workspace-exclude, --workspace-exclude-name and --workspace-no-default-excludes need --workspace"
+                .to_string(),
+        );
+    }
+    // Canonical: the default set unless dropped, sorted, each once.
+    let excludes = canonical_exclusions(excludes, no_default_excludes)?;
+    let slice = match (slice_file, slice_name) {
+        (None, None) => None,
+        (Some(_), None) | (None, Some(_)) => {
+            return Err("--slice and --slice-name each need the other".to_string())
+        }
+        (Some(_), Some(_)) if workspace_dir.is_none() => {
+            return Err(
+                "--slice needs --workspace: a slice names the workspace's paths".to_string(),
+            )
+        }
+        (Some(file), Some(name)) => Some((file, name)),
+    };
+    let workspace = match (workspace_dir, workspace_commit) {
+        (None, None) => None,
+        (Some(dir), Some(commit)) => Some((dir, commit, excludes)),
+        (Some(_), None) => {
+            return Err(
+                "--workspace needs --workspace-commit, the commit every file key names".to_string(),
+            )
+        }
+        (None, Some(_)) => return Err("--workspace-commit needs --workspace".to_string()),
+    };
+    let graph =
+        match (graph_depth, graph_file_budget) {
+            (None, None) => None,
+            (None, Some(_)) => {
+                return Err("--graph-file-budget-permille needs --graph-depth".to_string())
+            }
+            (Some(_), _) if workspace.is_none() => {
+                return Err(
+                    "--graph-depth needs --workspace: the files it pins are the workspace's"
+                        .to_string(),
+                )
+            }
+            (Some(_), _) if reset.is_none() => return Err(
+                "--graph-depth needs --reset-trigger-permille: the graph is handed in at a reset"
+                    .to_string(),
+            ),
+            (Some(depth), budget) => Some(GraphPolicy {
+                depth,
+                file_budget_permille: budget.unwrap_or(DEFAULT_GRAPH_FILE_BUDGET_PERMILLE),
+            }),
+        };
+    // Packet CODE-4: a symbol flag with no workspace, or under the history
+    // of plans 1 to 8, is refused here, before anything is opened.
+    let code = match (code, code_max_seams) {
+        (false, None) => None,
+        (false, Some(_)) => return Err("--code-max-seams needs --code".to_string()),
+        (true, _) if workspace.is_none() => {
+            return Err(
+                "--code needs --workspace: the code graph is of the workspace's files".to_string(),
+            )
+        }
+        (true, _) if legacy_history => {
+            return Err(
+                "--code and --legacy-history: the symbol tools are of plan version 10, which keeps the prefix-stable history"
+                    .to_string(),
+            )
+        }
+        (true, max) => Some(max.unwrap_or(DEFAULT_CODE_MAX_SEAMS)),
+    };
+    let live_grace_millis = live_grace(legacy_history, pre_live_plan, summary_grace_seconds)?;
+    // Sorted: the plan names its build tools in ascending order.
+    build_tools.sort();
+    if turns.is_some() && archive.is_some() {
+        return Err(
+            "--turns and --archive-trigger-permille: a session's earlier turns would be archived out of the history; give one (--reset-trigger-permille keeps them)"
+                .to_string(),
+        );
+    }
     if campaign.is_some() && judges.is_empty() {
         return Err(
             "--campaign names the campaign of the judged receipt; give a --judge".to_string(),
@@ -370,7 +887,70 @@ fn parse_args() -> Result<Args, String> {
         mcp,
         judges,
         campaign,
+        hooks,
+        build_tools,
+        stall_limit,
+        memory,
+        reset,
+        workspace,
+        graph,
+        slice,
+        turns,
+        legacy_history,
+        code,
+        live_grace_millis,
     })
+}
+
+/// Packet HAR-LIVE: the summary grace of the plan's live policy in
+/// milliseconds, or `None` for a plan without one (`--legacy-history`, whose
+/// history is not prefix-stable, or `--pre-live-plan`).
+fn live_grace(
+    legacy_history: bool,
+    pre_live_plan: bool,
+    seconds: Option<u64>,
+) -> Result<Option<u64>, String> {
+    let old = match (legacy_history, pre_live_plan) {
+        (true, _) => Some("--legacy-history"),
+        (false, true) => Some("--pre-live-plan"),
+        (false, false) => None,
+    };
+    match (old, seconds) {
+        (Some(flag), Some(_)) => Err(format!(
+            "--summary-grace-seconds and {flag}: the summary grace is of plan version 11, which {flag} does not build"
+        )),
+        (Some(_), None) => Ok(None),
+        (None, seconds) => {
+            let seconds = seconds.unwrap_or(DEFAULT_SUMMARY_GRACE_SECONDS);
+            if !(1..=86_400).contains(&seconds) {
+                return Err(format!(
+                    "--summary-grace-seconds is outside 1 to 86400 (given {seconds})"
+                ));
+            }
+            Ok(Some(seconds * 1000))
+        }
+    }
+}
+
+/// Packet HAR-LIVE: the lines `run.txt` states about the wall, for a plan
+/// with the live policy; empty otherwise.
+fn wall_lines(plan: &LoopPlan) -> String {
+    let parts = plan.parts();
+    let Some(live) = parts.policy.live else {
+        return String::new();
+    };
+    let wall = parts.budget.wall_millis;
+    let call = parts.budget.model_call_wall_millis;
+    let grace = live.summary_grace_millis;
+    let summary = call.min(grace);
+    format!(
+        "wall_millis: {wall}\n\
+         model_call_limit_millis: min({call}, time left to the wall), never under {MIN_MODEL_CALL_MILLIS}\n\
+         summary_grace_millis: {grace}\n\
+         summary_call_limit_millis: min({call}, {grace}) = {summary}\n\
+         longest_run_millis: {wall} + {MIN_MODEL_CALL_MILLIS} + {summary} = {} (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)\n",
+        wall + MIN_MODEL_CALL_MILLIS + summary
+    )
 }
 
 /// The longest reply asked for when none is stated: a quarter of the window,
@@ -386,11 +966,24 @@ struct McpTools {
     capabilities: CapabilitySet,
 }
 
+/// A required string parameter.
+fn str_param(name: &[u8], max_bytes: u32, description: &[u8]) -> ParamDecl {
+    ParamDecl {
+        name: name.to_vec(),
+        ty: ParamType::Str { max_bytes },
+        description: description.to_vec(),
+        required: true,
+    }
+}
+
 fn plan_for(
     args: &Args,
     task: Vec<u8>,
+    turns: Option<Vec<Vec<u8>>>,
     max_output_tokens: u32,
     mcp: McpTools,
+    slice: Option<SliceRef>,
+    code: Option<CodePolicy>,
 ) -> Result<LoopPlan, String> {
     let wall = args.wall_seconds * 1000;
     // With a checker the finish wording says what the summary is and that it
@@ -405,16 +998,36 @@ fn plan_for(
             b"The engineering manifest you built, as one JSON object.",
         ),
     };
+    let summary_param = ParamDecl {
+        name: b"summary".to_vec(),
+        ty: ParamType::Str { max_bytes: 8192 },
+        description: summary_description.to_vec(),
+        required: false,
+    };
+    // Under `--stall-limit` every finish is an attempt and says which attempt
+    // it answers, what caused that one to fail and what this one changes.
+    let (finish_description, finish_params) = match args.stall_limit {
+        None => (finish_description.to_vec(), vec![summary_param]),
+        Some(_) => (
+            b"End the task. Call it alone, after you have seen the results you need. Each call is an attempt at the check; if the check finds faults you are shown them and the task goes on. A later attempt names the attempt it answers, what caused that one to fail and what it changes; the same approach twice is refused.".to_vec(),
+            vec![
+                ParamDecl {
+                    name: b"answers".to_vec(),
+                    ty: ParamType::Int { lo: 0, hi: 1_000_000 },
+                    description: b"The number of the attempt this one answers, from 1; 0 for the first attempt.".to_vec(),
+                    required: true,
+                },
+                str_param(b"cause", 4096, b"What made the answered attempt fail, and where. Anything for the first attempt."),
+                str_param(b"changes", 4096, b"What this attempt does differently from the one it answers. Anything for the first attempt."),
+                summary_param,
+            ],
+        ),
+    };
     let finish = ToolDecl {
         offer: ToolOffer {
             name: b"finish".to_vec(),
-            description: finish_description.to_vec(),
-            params: vec![ParamDecl {
-                name: b"summary".to_vec(),
-                ty: ParamType::Str { max_bytes: 8192 },
-                description: summary_description.to_vec(),
-                required: false,
-            }],
+            description: finish_description,
+            params: finish_params,
         },
         target: ToolTarget::Finish,
     };
@@ -468,6 +1081,190 @@ fn plan_for(
         }
     });
     tools.extend(mcp.decls);
+    let phases = if args.build_tools.is_empty() {
+        None
+    } else {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"note_research".to_vec(),
+                description: b"Record one research finding before you build: what you found, the question it answers and where you found it.".to_vec(),
+                params: vec![
+                    str_param(b"finding", 16384, b"What you found."),
+                    str_param(b"question", 16384, b"The question it answers."),
+                    str_param(b"source", 16384, b"Where you found it (a file, a command's output, a document)."),
+                ],
+            },
+            target: ToolTarget::Research,
+        });
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"state_hypothesis".to_vec(),
+                description: b"State one hypothesis before you build: the claim, what result would refute it and the test that would show it. Needs a research record first.".to_vec(),
+                params: vec![
+                    str_param(b"claim", 16384, b"What you believe is true."),
+                    str_param(b"refuted_if", 16384, b"The result that would show the claim is false."),
+                    str_param(b"test", 16384, b"How you will test it."),
+                ],
+            },
+            target: ToolTarget::Hypothesis,
+        });
+        Some(PhasePolicy {
+            build_tools: args
+                .build_tools
+                .iter()
+                .map(|n| n.as_bytes().to_vec())
+                .collect(),
+        })
+    };
+    let memory = args.memory.as_ref().map(|(_, recall_limit)| {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"memory_commit".to_vec(),
+                description: b"Keep a summary in the short-term memory, admitted by this run's record so far and covering the research records it holds.".to_vec(),
+                params: vec![str_param(b"summary", 65536, b"The summary to keep.")],
+            },
+            target: ToolTarget::MemoryCommit,
+        });
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"memory_recall".to_vec(),
+                description: b"Search the short-term memory by keywords. The result lists the best entries, each with the receipt that admitted it.".to_vec(),
+                params: vec![str_param(b"query", 4096, b"Keywords to search for.")],
+            },
+            target: ToolTarget::MemoryRecall,
+        });
+        MemoryRef {
+            name: MEMORY_NAME.to_vec(),
+            recall_limit: *recall_limit,
+        }
+    });
+    if args.reset.is_some() {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"restate".to_vec(),
+                description: b"Read back the situation report after a reset. It must be your first call after one; anything else is refused until it matches the report.".to_vec(),
+                params: vec![
+                    str_param(b"attempts", 65536, b"Each attempt of the report as <number>=pass|fail, with /stalled after a stalled one, comma separated; empty if none."),
+                    str_param(b"gates", 65536, b"Each gate verdict of the report as <attempt>=pass|fail|not_judged, comma separated; empty if none."),
+                    str_param(b"goal", 65536, b"The goal: its text as the report gives it, or sha256=<hex> of it."),
+                    str_param(b"next_step", 65536, b"What you will do next. Kept, not checked."),
+                ],
+            },
+            target: ToolTarget::Restate,
+        });
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"report_recall".to_vec(),
+                description: b"Read back a section the situation report cut, exactly, from the stored facts. Give the cut as the report prints it.".to_vec(),
+                params: vec![str_param(b"cut", 256, b"The cut, as sitrep=<hex> <section>[<first>..=<last>].")],
+            },
+            target: ToolTarget::ReportRecall,
+        });
+    }
+    let workspace = args.workspace.as_ref().map(|(_, commit, exclusions)| {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"file_read".to_vec(),
+                description: b"Read a file of the workspace, by its path relative to the workspace root. Give first and last to read only those lines, from 1. The result names the file's key; the same path at the same commit with the same bytes has the same key.".to_vec(),
+                params: vec![
+                    ParamDecl {
+                        name: b"first".to_vec(),
+                        ty: ParamType::Int { lo: 1, hi: 1 << 20 },
+                        description: b"The first line to show, from 1. Leave it out to start at the first line.".to_vec(),
+                        required: false,
+                    },
+                    ParamDecl {
+                        name: b"last".to_vec(),
+                        ty: ParamType::Int { lo: 1, hi: 1 << 20 },
+                        description: b"The last line to show. Leave it out to end at the last line.".to_vec(),
+                        required: false,
+                    },
+                    str_param(b"path", 4096, b"The path relative to the workspace root, components separated by /."),
+                ],
+            },
+            target: ToolTarget::FileRead,
+        });
+        WorkspaceRef {
+            name: WORKSPACE_NAME.to_vec(),
+            commit: commit.clone(),
+            exclusions: exclusions.clone(),
+        }
+    });
+    if args.graph.is_some() {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"graph_walk".to_vec(),
+                description: b"List the work graph's proven links of one kind out of and into one node, as the record so far proves them. The situation report's work_graph section names the nodes and the link kinds.".to_vec(),
+                params: vec![
+                    str_param(b"link", 64, b"The link kind, as the work_graph section prints it (answers, judged_by, made_of, read, after, from, recalled_by, dropped, same_path)."),
+                    str_param(b"node", 256, b"The node, as the work_graph section prints it (goal, attempt:N, call:T.I, file:<hex>, ...)."),
+                ],
+            },
+            target: ToolTarget::GraphWalk,
+        });
+    }
+    if code.is_some() {
+        let symbol_params = || {
+            vec![
+                str_param(b"name", 4096, b"The symbol's name inside its file, as the code graph gives it: EntryKind, <impl LoopPlan>::encode."),
+                str_param(b"path", 4096, b"The file's path relative to the workspace root, components separated by /."),
+            ]
+        };
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"symbol_read".to_vec(),
+                description: b"Read one symbol's source (a function, a type, an impl block) by its file and its name inside the file. The result names the file's key, the symbol's byte span and its surface and body digests.".to_vec(),
+                params: symbol_params(),
+            },
+            target: ToolTarget::SymbolRead,
+        });
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"seam_walk".to_vec(),
+                description: b"List the places a change to one symbol's surface reaches, as the parsed code graph proves them: matches with no catch-all arm (hard), matches with one (soft), other uses, ABI joins, and whole files where it proves nothing (file).".to_vec(),
+                params: symbol_params(),
+            },
+            target: ToolTarget::SeamWalk,
+        });
+    }
+    let turns = turns.map(|list| {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"yield_turn".to_vec(),
+                description: b"End your answer to the user's current message and hand the turn back. Call it alone. If the user has another message it follows the result; if not, the session ends. finish still ends the whole task.".to_vec(),
+                params: vec![ParamDecl {
+                    name: b"reply".to_vec(),
+                    ty: ParamType::Str { max_bytes: 65536 },
+                    description: b"Your answer to the user's current message.".to_vec(),
+                    required: false,
+                }],
+            },
+            target: ToolTarget::Yield,
+        });
+        TurnPolicy {
+            source: TurnSource::Listed(list),
+        }
+    });
+    let policy = RunPolicy {
+        hooks: args.hooks,
+        phases,
+        attempts: args
+            .stall_limit
+            .map(|stall_limit| AttemptPolicy { stall_limit }),
+        memory,
+        reset: args.reset,
+        workspace,
+        graph: args.graph,
+        slice,
+        turns,
+        prefix_stable: !args.legacy_history,
+        code,
+        live: args
+            .live_grace_millis
+            .map(|summary_grace_millis| LivePolicy {
+                summary_grace_millis,
+            }),
+    };
     LoopPlan::new(LoopPlanParts {
         system: b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec(),
         task,
@@ -510,6 +1307,7 @@ fn plan_for(
             .verifier
             .as_ref()
             .map(|name| FinishVerifier { name: name.clone() }),
+        policy,
     })
     .map_err(|e| e.to_string())
 }
@@ -616,11 +1414,66 @@ fn frontier_line(log: &LoopLog) -> &'static str {
 }
 
 fn run(args: Args) -> Result<(), String> {
+    // The memory first: a build without it refuses before anything is
+    // written.
+    let mut memory = match &args.memory {
+        None => None,
+        Some((dir, _)) => Some(ShardMemory::open(dir, MEMORY_NAME).map_err(|e| e.to_string())?),
+    };
+    let mut workspace = match &args.workspace {
+        None => None,
+        Some((dir, _, _)) => Some(DirWorkspace::open(dir).map_err(|e| e.to_string())?),
+    };
+    // Packet CTX-3: the slice is resolved against the workspace as it is
+    // now, whose manifest must be the decomposition's base.
+    // Packet CODE-4: the code graph of the workspace as it stands, built
+    // before anything is written.
+    let linked = match (args.code, &args.workspace, workspace.as_mut()) {
+        (None, _, _) => None,
+        (Some(_), Some((_, commit, exclusions)), Some(ws)) => {
+            Some(linked_workspace(ws, commit, exclusions)?)
+        }
+        (Some(_), None, _) | (Some(_), Some(_), None) => {
+            return Err("--code needs --workspace".to_string())
+        }
+    };
+    let code_policy = match (&linked, args.code) {
+        (Some(code), Some(max_seams)) => Some(CodePolicy {
+            graph: code.graph_digest(),
+            c_family: code.c_family(),
+            max_seams,
+        }),
+        (None, _) | (Some(_), None) => None,
+    };
+    let slice = match (&args.slice, &args.workspace, workspace.as_mut()) {
+        (None, _, _) => None,
+        (Some((file, name)), Some((_, commit, exclusions)), Some(ws)) => Some(run_slice(
+            ws,
+            commit,
+            exclusions,
+            file,
+            name,
+            linked.as_ref().map(|c| c as &dyn CodePort),
+        )?),
+        (Some(_), None, _) | (Some(_), Some(_), None) => {
+            return Err("--slice needs --workspace".to_string())
+        }
+    };
     let task = fs::read(&args.task)
         .map_err(|e| format!("cannot read the task file {}: {e}", args.task.display()))?;
     if std::str::from_utf8(&task).is_err() {
         return Err("the task file is not UTF-8".to_string());
     }
+    // Packet HAR-TURN: the later turns are read and checked before anything
+    // is written.
+    let turns = match &args.turns {
+        None => None,
+        Some(file) => {
+            let bytes = fs::read(file)
+                .map_err(|e| format!("cannot read the turns file {}: {e}", file.display()))?;
+            Some(parse_turns(&bytes)?)
+        }
+    };
     fs::create_dir_all(&args.out)
         .map_err(|e| format!("cannot create {}: {e}", args.out.display()))?;
     let out = fs::canonicalize(&args.out).map_err(|e| e.to_string())?;
@@ -662,6 +1515,9 @@ fn run(args: Args) -> Result<(), String> {
     let mut config = HttpConfig::new(&args.endpoint, &args.model);
     config.bearer = bearer;
     config.context_window = args.context_window;
+    // Packet HAR-LIVE: the reply's reasoning text is read exactly when the
+    // plan sends it back.
+    config.reasoning = args.live_grace_millis.is_some();
     let (mut port, note) = HttpModelPort::connect(config).map_err(|e| e.to_string())?;
     println!("endpoint: {note}");
     let max_output_tokens = args
@@ -680,7 +1536,15 @@ fn run(args: Args) -> Result<(), String> {
             (tools, Some(executor))
         }
     };
-    let plan = plan_for(&args, task.clone(), max_output_tokens, mcp_tools)?;
+    let plan = plan_for(
+        &args,
+        task.clone(),
+        turns,
+        max_output_tokens,
+        mcp_tools,
+        slice,
+        code_policy,
+    )?;
     write(&out.join("plan.bin"), &plan.encode())?;
 
     let engine = if args.no_executor {
@@ -703,7 +1567,21 @@ fn run(args: Args) -> Result<(), String> {
     let mut tools = EnginePort::new(&engine);
 
     let started = SystemTime::now();
-    let ran = if plan.parts().verifier.is_some() {
+    let ran = if memory.is_some() || workspace.is_some() {
+        let mut checker = EngineeringVerifier;
+        let ports = LoopPorts {
+            verifier: if plan.parts().verifier.is_some() {
+                Some(&mut checker)
+            } else {
+                None
+            },
+            memory: memory.as_mut().map(|m| m as _),
+            workspace: workspace.as_mut().map(|w| w as _),
+            code: linked.as_ref().map(|c| c as &dyn CodePort),
+            turns: None,
+        };
+        run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
+    } else if plan.parts().verifier.is_some() {
         // The one checker `--verifier` accepts.
         let mut checker = EngineeringVerifier;
         run_loop_verified(
@@ -759,6 +1637,9 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&format!("entries_minted: {}\n", abort.log.len()));
             text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
             text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
+            if let Some(code) = &linked {
+                text.push_str(&graph_lines(code));
+            }
             if !abort.log.is_empty() {
                 let head = abort
                     .log
@@ -808,6 +1689,10 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&format!("log_head: {head}\n"));
     text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
     text.push_str(&format!("{replay_text}\n"));
+    text.push_str(&wall_lines(&plan));
+    if let Some(code) = &linked {
+        text.push_str(&graph_lines(code));
+    }
     text.push_str(&format!("frontier: {}\n", frontier_line(&run.log)));
     if !args.judges.is_empty() {
         let host = Url::parse(&args.endpoint)
@@ -880,6 +1765,23 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("index") {
         let rest: Vec<String> = std::env::args().skip(2).collect();
         return om_telemetry::command::index(&rest);
+    }
+    // Packet CTX-3: the manifest and slice subcommands.
+    match std::env::args().nth(1).as_deref() {
+        Some("manifest") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return manifest_command(&rest);
+        }
+        Some("slice") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return slice_command(&rest);
+        }
+        // Packet CODE-4: the code graph subcommand.
+        Some("code") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return code_command(&rest);
+        }
+        Some(_) | None => {}
     }
     let args = match parse_args() {
         Ok(a) => a,

@@ -52,15 +52,69 @@ pub enum DecisionKind {
     FinishAccepted,
     /// A `finish` the verifier refused; the run went on.
     FinishRefused,
-    /// A recall was answered from the archive. `arg` is the message index.
+    /// A recall was answered from the archive (`choice` `served`, `arg` the
+    /// message index) or from a reset's report (`choice` `report`, packet
+    /// CTX-1b).
     RecallServed,
+    /// A typed research or hypothesis record was kept (packet LOOP-2).
+    /// `choice` is `research` or `hypothesis`.
+    NoteKept,
+    /// The memory port answered (packet LOOP-2). `choice` is `commit` or
+    /// `recall`.
+    MemoryAnswered,
+    /// The memory port could not answer. `choice` is `commit` or `recall`.
+    MemoryFailed,
+    /// An attempt at the gate was measured (packet LOOP-2, the `Attempt`
+    /// entry). `choice` is `passed`, `moved`, `not_moved` or `stalled`;
+    /// `arg` is the attempt's number.
+    Attempt,
+    /// The window was reset to a situation report (packet CTX-1b, the `Reset`
+    /// entry). `choice` is `committed`, `commit_failed` or `no_memory`, what
+    /// became of the report at the memory port; `arg` is the reset's number.
+    Reset,
+    /// The readback after a reset matched the report (packet CTX-1b).
+    /// `arg` is the reset's number.
+    ReadbackOk,
+    /// A call was refused by the readback gate (packet CTX-1b). `choice` is
+    /// `readback_due` (another tool was called first; `arg` the reset),
+    /// `readback_wrong` (the readback did not match; `arg` the wrong tries so
+    /// far) or `readback_not_due` (no readback was due).
+    ReadbackRefused,
+    /// A workspace file was read (packet CTX-2). `choice` is `read` (the
+    /// agent asked for a version no reset had handed in) or `asked` (it
+    /// asked again for a version a reset had already handed in); `arg` is
+    /// the last line shown. Handed in and asked for are kept apart.
+    FileRead,
+    /// A reset under a graph policy handed files in (packet CTX-2, the
+    /// `Handed` entry). `choice` is `handed`; `arg` is how many files were
+    /// pinned (the files cut are counted in `arg` of no row: their keys are
+    /// in the entry).
+    FilesHanded,
+    /// A graph walk was answered (packet CTX-2). `arg` is the number of
+    /// chain entries the graph was built from.
+    GraphWalked,
+    /// One symbol was read through the code graph (packet CODE-4).
+    /// `choice` is `read`; `arg` is the symbol's length in bytes.
+    SymbolRead,
+    /// A seam walk was answered from the code graph (packet CODE-4).
+    /// `choice` is `walked`; `arg` is the number of seams the graph gave
+    /// (the answer lists at most the plan's bound of them).
+    SeamWalked,
+    /// A user turn arrived (packet HAR-TURN, the `UserTurn` entry). `choice`
+    /// is `task` (turn 1, the plan's task), `listed` (a turn the plan lists)
+    /// or `port` (a turn the turn port gave); `arg` is the turn's index.
+    UserTurn,
+    /// The model yielded the turn (packet HAR-TURN). `choice` is
+    /// `delivered` (the next user turn followed), `ended` (no turn was left)
+    /// or `source_failed`; `arg` is the user turn the yield answered.
+    Yielded,
     /// The run closed. `choice` is the outcome.
     Close,
 }
 
 impl DecisionKind {
     /// Every kind, in the order of the table in the module docs.
-    pub const ALL: [DecisionKind; 16] = [
+    pub const ALL: [DecisionKind; 30] = [
         DecisionKind::Open,
         DecisionKind::Archive,
         DecisionKind::Intent,
@@ -76,6 +130,20 @@ impl DecisionKind {
         DecisionKind::FinishAccepted,
         DecisionKind::FinishRefused,
         DecisionKind::RecallServed,
+        DecisionKind::NoteKept,
+        DecisionKind::MemoryAnswered,
+        DecisionKind::MemoryFailed,
+        DecisionKind::Attempt,
+        DecisionKind::Reset,
+        DecisionKind::ReadbackOk,
+        DecisionKind::ReadbackRefused,
+        DecisionKind::FileRead,
+        DecisionKind::FilesHanded,
+        DecisionKind::GraphWalked,
+        DecisionKind::SymbolRead,
+        DecisionKind::SeamWalked,
+        DecisionKind::UserTurn,
+        DecisionKind::Yielded,
         DecisionKind::Close,
     ];
 
@@ -97,6 +165,20 @@ impl DecisionKind {
             DecisionKind::FinishAccepted => "finish_accepted",
             DecisionKind::FinishRefused => "finish_refused",
             DecisionKind::RecallServed => "recall_served",
+            DecisionKind::NoteKept => "note_kept",
+            DecisionKind::MemoryAnswered => "memory_answered",
+            DecisionKind::MemoryFailed => "memory_failed",
+            DecisionKind::Attempt => "attempt",
+            DecisionKind::Reset => "reset",
+            DecisionKind::ReadbackOk => "readback_ok",
+            DecisionKind::ReadbackRefused => "readback_refused",
+            DecisionKind::FileRead => "file_read",
+            DecisionKind::FilesHanded => "files_handed",
+            DecisionKind::GraphWalked => "graph_walked",
+            DecisionKind::SymbolRead => "symbol_read",
+            DecisionKind::SeamWalked => "seam_walked",
+            DecisionKind::UserTurn => "user_turn",
+            DecisionKind::Yielded => "yielded",
             DecisionKind::Close => "close",
         }
     }
@@ -140,7 +222,8 @@ pub struct InputRow {
     pub entry_seq: u64,
     pub receipt: Digest32,
     pub turn: u32,
-    /// `turn_start`, `before_call` or `after_wait`.
+    /// `turn_start`, `before_call`, `after_wait`, `after_model`, `after_tool`
+    /// or `before_wait` (packet HAR-LIVE, the failed attempt as its argument).
     pub point: String,
     /// The call index of `before_call`, the attempt of `after_wait`.
     pub point_arg: Option<u32>,
@@ -185,6 +268,13 @@ pub struct ModelCallRow {
     pub prompt_tokens: Option<u32>,
     pub completion_tokens: Option<u32>,
     pub stop: Option<String>,
+    /// The server's request id, from the `Served` entry of this attempt
+    /// (packet LOOP-2).
+    pub request_id: Option<u64>,
+    /// The `AfterModel` reading of this attempt less the reading it started
+    /// from (`TurnStart` for the first attempt, `AfterWait` of the attempt
+    /// before for a retry), when both are in the chain.
+    pub latency_millis: Option<u64>,
 }
 
 /// One call of a turn and what became of it.
@@ -222,6 +312,9 @@ pub struct ToolCallRow {
     pub result_len: Option<u64>,
     /// The pass receipt of a finish a verifier passed.
     pub pass: Option<Digest32>,
+    /// The `AfterTool` reading of this call less its `BeforeCall` reading,
+    /// when both are in the chain (packet LOOP-2).
+    pub latency_millis: Option<u64>,
 }
 
 /// One decision the loop took.
@@ -455,7 +548,9 @@ impl Projection {
             .map_err(w)?;
         }
         let mut st = tx
-            .prepare("INSERT INTO model_call VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")
+            .prepare(
+                "INSERT INTO model_call VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+            )
             .map_err(w)?;
         for r in &self.model_calls {
             let (seq, reply_len) = (
@@ -475,10 +570,12 @@ impl Projection {
                 r.prompt_tokens,
                 r.completion_tokens,
                 r.stop,
+                opt(r.request_id, "model_call.request_id")?,
+                opt(r.latency_millis, "model_call.latency_millis")?,
             ])
             .map_err(w)?;
         }
-        let mut st = tx.prepare("INSERT INTO tool_call VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)").map_err(w)?;
+        let mut st = tx.prepare("INSERT INTO tool_call VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)").map_err(w)?;
         for r in &self.tool_calls {
             let (seq, result_len) = (
                 big(r.entry_seq, "tool_call.entry_seq")?,
@@ -503,6 +600,7 @@ impl Projection {
                 dopt(&r.result),
                 result_len,
                 dopt(&r.pass),
+                opt(r.latency_millis, "tool_call.latency_millis")?,
             ])
             .map_err(w)?;
         }
@@ -613,7 +711,7 @@ impl Projection {
         )?;
         scan(
             conn,
-            "SELECT run_id,turn,attempt,entry_seq,receipt,request,failure,reply,reply_len,prompt_tokens,completion_tokens,stop FROM model_call WHERE (?1 IS NULL OR run_id = ?1) ORDER BY run_id,turn,attempt",
+            "SELECT run_id,turn,attempt,entry_seq,receipt,request,failure,reply,reply_len,prompt_tokens,completion_tokens,stop,request_id,latency_millis FROM model_call WHERE (?1 IS NULL OR run_id = ?1) ORDER BY run_id,turn,attempt",
             key,
             |r| {
                 Ok(ModelCallRow {
@@ -635,13 +733,19 @@ impl Projection {
                         .map(|v| small32(v, "model_call.completion_tokens"))
                         .transpose()?,
                     stop: text_opt(r, 11)?,
+                    request_id: int_opt(r, 12)?
+                        .map(|v| small(v, "model_call.request_id"))
+                        .transpose()?,
+                    latency_millis: int_opt(r, 13)?
+                        .map(|v| small(v, "model_call.latency_millis"))
+                        .transpose()?,
                 })
             },
             &mut p.model_calls,
         )?;
         scan(
             conn,
-            "SELECT run_id,turn,call_index,entry_seq,receipt,call_id,name_digest,tool_name,args,shown,disposition,detail,detail_arg,dispatch,executor,result,result_len,pass FROM tool_call WHERE (?1 IS NULL OR run_id = ?1) ORDER BY run_id,turn,call_index",
+            "SELECT run_id,turn,call_index,entry_seq,receipt,call_id,name_digest,tool_name,args,shown,disposition,detail,detail_arg,dispatch,executor,result,result_len,pass,latency_millis FROM tool_call WHERE (?1 IS NULL OR run_id = ?1) ORDER BY run_id,turn,call_index",
             key,
             |r| {
                 Ok(ToolCallRow {
@@ -665,6 +769,9 @@ impl Projection {
                         .map(|v| small(v, "tool_call.result_len"))
                         .transpose()?,
                     pass: blob_opt(r, 17, "tool_call.pass")?,
+                    latency_millis: int_opt(r, 18)?
+                        .map(|v| small(v, "tool_call.latency_millis"))
+                        .transpose()?,
                 })
             },
             &mut p.tool_calls,

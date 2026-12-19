@@ -1,0 +1,453 @@
+== 2026-12-19T16:38:56Z BEFORE
+vm.swapusage: total = 3072.00M  used = 2188.38M  free = 883.62M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix head 659464b5e82eff8ce093e77efceeb4c4ff53179adc09f86d8e7ffbc027c4e38e
+== cmd: cargo run --release --offline --target aarch64-apple-darwin --manifest-path /Users/alexbutkovich/dev/aud1-checks/m3/Cargo.toml -- /Users/alexbutkovich/models/Qwen3.5-0.8B-4bit
+   Compiling libc v0.2.191
+   Compiling typenum v1.20.1
+   Compiling om-ir v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-ir)
+   Compiling cfg-if v1.0.5
+   Compiling generic-array v0.14.7
+   Compiling smallvec v1.16.6
+   Compiling om-engine-sys v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-engine-sys)
+   Compiling itoa v1.0.19
+   Compiling bytes v1.12.2
+   Compiling pin-project-lite v0.2.19
+   Compiling unicode-general-category v1.1.0
+   Compiling futures-core v0.3.34
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling serde_core v1.0.230
+   Compiling tracing-core v0.1.37
+   Compiling cpufeatures v0.2.17
+   Compiling errno v0.3.15
+   Compiling socket2 v0.6.7
+   Compiling signal-hook-registry v1.4.9
+   Compiling mio v1.2.6
+   Compiling http v1.6.0
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling tokio v1.54.2
+   Compiling digest v0.10.7
+   Compiling hashbrown v0.17.2
+   Compiling sha2 v0.10.9
+   Compiling equivalent v1.0.3
+   Compiling futures-sink v0.3.34
+   Compiling zmij v1.0.23
+   Compiling tracing v0.1.44
+   Compiling httparse v1.10.1
+   Compiling http-body v1.1.0
+   Compiling om-transduce v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-transduce)
+   Compiling om-fixed v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-fixed)
+   Compiling indexmap v2.15.0
+   Compiling om-core v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-core)
+   Compiling slab v0.4.12
+   Compiling fnv v1.0.7
+   Compiling atomic-waker v1.1.2
+   Compiling serde_json v1.0.157
+   Compiling serde v1.0.230
+   Compiling om-dag v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-dag)
+   Compiling om-regulator v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-regulator)
+   Compiling futures-channel v0.3.34
+   Compiling httpdate v1.0.3
+   Compiling om-drive v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-drive)
+   Compiling memchr v2.8.4
+   Compiling om-intel v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-intel)
+   Compiling tokio-util v0.7.20
+   Compiling om-sched v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-sched)
+   Compiling h2 v0.4.21
+   Compiling om-server v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-server)
+   Compiling om-torus v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-torus)
+   Compiling http-body-util v0.1.5
+   Compiling hyper v1.13.1
+   Compiling hyper-util v0.1.22
+   Compiling om-discover v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-discover)
+   Compiling aud1-m3 v0.0.0 (/Users/alexbutkovich/dev/aud1-checks/m3)
+error: linking with `cc` failed: exit status: 1
+  |
+  = note:  "cc" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/aud1-m3/d9ebc0feb33c5b6d/out/rustcrqiaTY/symbols.o" "<8 object files omitted>" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-server/e4c793693d955dab/out/libom_server-e4c793693d955dab.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-discover/2e1ae59c42cac254/out/libom_discover-2e1ae59c42cac254.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/serde/6b67ed09411103da/out/libserde-6b67ed09411103da.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/hyper-util/2a7f284288c1e9e2/out/libhyper_util-2a7f284288c1e9e2.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/hyper/0d7819350ae8b7eb/out/libhyper-0d7819350ae8b7eb.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/httparse/4a47f5863dbc2b8b/out/libhttparse-4a47f5863dbc2b8b.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/futures-channel/6a40788b716ed331/out/libfutures_channel-6a40788b716ed331.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/h2/237e6b276279e642/out/libh2-237e6b276279e642.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/tracing/46d358b92740db66/out/libtracing-46d358b92740db66.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/tracing-core/965bd6a190a7d386/out/libtracing_core-965bd6a190a7d386.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/indexmap/669bd63a73fb6231/out/libindexmap-669bd63a73fb6231.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/equivalent/8dd8bb47548b7f1f/out/libequivalent-8dd8bb47548b7f1f.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/hashbrown/d4d6877e4ea84804/out/libhashbrown-d4d6877e4ea84804.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/slab/29bc02e27d762819/out/libslab-29bc02e27d762819.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/fnv/09f54aade103ea10/out/libfnv-09f54aade103ea10.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/tokio-util/cc26179623d1b33e/out/libtokio_util-cc26179623d1b33e.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/futures-sink/e3e331a07fbc92b9/out/libfutures_sink-e3e331a07fbc92b9.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/httpdate/16549b9989cf135a/out/libhttpdate-16549b9989cf135a.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/atomic-waker/102fdfd7dbe1af26/out/libatomic_waker-102fdfd7dbe1af26.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/http-body-util/8191e7c6fd683c10/out/libhttp_body_util-8191e7c6fd683c10.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/futures-core/78c3f777358fccab/out/libfutures_core-78c3f777358fccab.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/http-body/0699d3fc23741d09/out/libhttp_body-0699d3fc23741d09.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/http/1222ff49694ac41d/out/libhttp-1222ff49694ac41d.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/serde_json/e59086dd3be95db9/out/libserde_json-e59086dd3be95db9.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/memchr/abc2892e98bc4773/out/libmemchr-abc2892e98bc4773.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/zmij/1c8b6c69c2356b2b/out/libzmij-1c8b6c69c2356b2b.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/itoa/fa9ebaf6c0721011/out/libitoa-fa9ebaf6c0721011.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/serde_core/1bfcef20cb33fd14/out/libserde_core-1bfcef20cb33fd14.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-torus/4472fa286b4a9a8c/out/libom_torus-4472fa286b4a9a8c.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/tokio/fe413030f129b776/out/libtokio-fe413030f129b776.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/signal-hook-registry/7a097ae137a9f0b5/out/libsignal_hook_registry-7a097ae137a9f0b5.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/errno/0682560f4120f9fc/out/liberrno-0682560f4120f9fc.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/socket2/94cb0fd5e1567476/out/libsocket2-94cb0fd5e1567476.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/bytes/056d0a93d9cb7431/out/libbytes-056d0a93d9cb7431.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/mio/ba27013822b9e32a/out/libmio-ba27013822b9e32a.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/libc/fd480607f5491fd6/out/liblibc-fd480607f5491fd6.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/pin-project-lite/5e64b495768a014c/out/libpin_project_lite-5e64b495768a014c.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-drive/ef28a1e3ddd92021/out/libom_drive-ef28a1e3ddd92021.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-intel/9c580fc498ead7a2/out/libom_intel-9c580fc498ead7a2.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-regulator/d4104b54a9835976/out/libom_regulator-d4104b54a9835976.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-fixed/e30fd01f2fbf673d/out/libom_fixed-e30fd01f2fbf673d.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-core/93d0d1a0c5dd5f22/out/libom_core-93d0d1a0c5dd5f22.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-sched/2b2418a6cc8776a0/out/libom_sched-2b2418a6cc8776a0.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-dag/4925eeb7d806c58a/out/libom_dag-4925eeb7d806c58a.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-transduce/4a74b3212589dbcd/out/libom_transduce-4a74b3212589dbcd.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/unicode-general-category/91f5d2c5f945b9e4/out/libunicode_general_category-91f5d2c5f945b9e4.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/unicode-normalization-alignments/d59a533fc7079e39/out/libunicode_normalization_alignments-d59a533fc7079e39.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/smallvec/ef8f850f18f938fe/out/libsmallvec-ef8f850f18f938fe.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/sha2/2078017570cdf0a1/out/libsha2-2078017570cdf0a1.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/cfg-if/bf7379c66ba9d3e6/out/libcfg_if-bf7379c66ba9d3e6.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/digest/ef1da4705a7df4f6/out/libdigest-ef1da4705a7df4f6.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/block-buffer/d82eddcb6e3134b5/out/libblock_buffer-d82eddcb6e3134b5.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/crypto-common/65d67f6411165bd7/out/libcrypto_common-65d67f6411165bd7.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/generic-array/0838574f5730c22d/out/libgeneric_array-0838574f5730c22d.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/typenum/aae3668870b249b8/out/libtypenum-aae3668870b249b8.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-ir/c6326a827a61598d/out/libom_ir-c6326a827a61598d.rlib" "<sysroot>/lib/rustlib/aarch64-apple-darwin/lib/{libstd-*,libpanic_unwind-*,libobject-*,libmemchr-*,libaddr2line-*,libgimli-*,libcfg_if-*,librustc_demangle-*,libstd_detect-*,libhashbrown-*,librustc_std_workspace_alloc-*,libminiz_oxide-*,libadler2-*,libunwind-*,liblibc-*,librustc_std_workspace_core-*,liballoc-*,libcore-*,libcompiler_builtins-*}.rlib" "-liconv" "-lmlx" "-framework" "Accelerate" "-lc++" "-framework" "Metal" "-framework" "Foundation" "-lobjc" "-lSystem" "-lc" "-lm" "-arch" "arm64" "-mmacosx-version-min=11.0.0" "-L" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/621c3a45e4280066/out" "-L" "/Users/alexbutkovich/baselines/mlx-lm/lib/python3.12/site-packages/mlx/lib" "-o" "/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/aud1-m3/d9ebc0feb33c5b6d/out/aud1_m3" "-Wl,-dead_strip" "-nodefaultlibs" "-Wl,-rpath,/Users/alexbutkovich/baselines/mlx-lm/lib/python3.12/site-packages/mlx/lib" "-fsanitize=thread"
+  = note: some arguments are omitted. use `--verbose` to show all linker arguments
+  = note: ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[11](dcec51eab96a4e3a-rt_sha256.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[13](dcec51eab96a4e3a-rt_plan_validator.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[14](dcec51eab96a4e3a-rt_page_pool.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[15](dcec51eab96a4e3a-rt_snapshot_store.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[16](dcec51eab96a4e3a-rt_embed_pool.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[17](dcec51eab96a4e3a-rt_attention_reference.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[18](dcec51eab96a4e3a-rt_reference_executor.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[19](dcec51eab96a4e3a-rt_position.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[21](dcec51eab96a4e3a-rt_paged_sdpa.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[22](d987eb145b5356e3-abi_layout.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: object file (/Users/alexbutkovich/dev/targets/mtest/aarch64-apple-darwin/release/build/om-engine-sys/409cdfcc3c561efa/out/libom_engine_sys-409cdfcc3c561efa.rlib[23](e3d243176db40750-rt_accel_metal.o)) was built for newer 'macOS' version (27.2) than being linked (11.0)
+          ld: warning: building for macOS-11.0, but linking with dylib '@rpath/libmlx.dylib' which was built for newer version 27.0
+          Undefined symbols for architecture arm64:
+            "___tsan_atomic64_fetch_add", referenced from:
+                rt_engine::~rt_engine() in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt_engine::~rt_engine() in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt::EmbedPool::~EmbedPool() in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt::EmbedPool::~EmbedPool() in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt::SnapshotStore::~SnapshotStore() in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt::SnapshotStore::~SnapshotStore() in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt::SnapshotStore::~SnapshotStore() in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_atomic64_load", referenced from:
+                rt::(anonymous namespace)::MlxModelExecutor::row_counts() const in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                rt::(anonymous namespace)::MlxModelExecutor::row_counts() const in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+            "___tsan_atomic8_load", referenced from:
+                rt::ContentKey::ContentKey(std::__1::array<unsigned char, 32ul> const&) in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                rt::ContentKey::ContentKey(std::__1::array<unsigned char, 32ul> const&) in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                rt::ContentKey::ContentKey(std::__1::array<unsigned char, 32ul> const&) in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                rt::ContentKey::ContentKey(std::__1::array<unsigned char, 32ul> const&) in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                rt::ContentKey::ContentKey(std::__1::array<unsigned char, 32ul> const&) in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                rt::ContentKey::ContentKey(std::__1::array<unsigned char, 32ul> const&) in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                rt::ContentKey::ContentKey(std::__1::array<unsigned char, 32ul> const&) in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                rt::ContentKey::ContentKey(std::__1::array<unsigned char, 32ul> const&) in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                ...
+            "___tsan_func_entry", referenced from:
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                ___clang_call_terminate in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create_mlx in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_destroy in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt_engine::stop_threads() in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_func_exit", referenced from:
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create_mlx in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_destroy in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt_engine::stop_threads() in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_init", referenced from:
+                _tsan.module_ctor in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _tsan.module_ctor in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _tsan.module_ctor in libom_engine_sys-409cdfcc3c561efa.rlib[11](dcec51eab96a4e3a-rt_sha256.o)
+                _tsan.module_ctor in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                _tsan.module_ctor in libom_engine_sys-409cdfcc3c561efa.rlib[13](dcec51eab96a4e3a-rt_plan_validator.o)
+                _tsan.module_ctor in libom_engine_sys-409cdfcc3c561efa.rlib[14](dcec51eab96a4e3a-rt_page_pool.o)
+                _tsan.module_ctor in libom_engine_sys-409cdfcc3c561efa.rlib[15](dcec51eab96a4e3a-rt_snapshot_store.o)
+                ...
+            "___tsan_memcpy", referenced from:
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create_mlx in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create_mlx in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create_mlx in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_memmove", referenced from:
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_page_alloc in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_memset", referenced from:
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create_mlx in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create_mlx in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_set_overlap in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_set_overlap in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_set_overlap in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_set_overlap in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_read1", referenced from:
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_read16", referenced from:
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_read2", referenced from:
+                rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                ...
+            "___tsan_read4", referenced from:
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_engine_create_mlx in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create_mlx in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_destroy in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_read8", referenced from:
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_unaligned_read16", referenced from:
+                void std::__1::vector<rt_embed_ref, std::__1::allocator<rt_embed_ref>>::__assign_with_size[abi:nqe220106]<std::__1::_ClassicAlgPolicy, rt_embed_ref const*, rt_embed_ref const*>(rt_embed_ref const*, rt_embed_ref const*, long) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                void std::__1::vector<rt_embed_ref, std::__1::allocator<rt_embed_ref>>::__assign_with_size[abi:nqe220106]<std::__1::_ClassicAlgPolicy, rt_embed_ref const*, rt_embed_ref const*>(rt_embed_ref const*, rt_embed_ref const*, long) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                void std::__1::vector<rt_embed_ref, std::__1::allocator<rt_embed_ref>>::__assign_with_size[abi:nqe220106]<std::__1::_ClassicAlgPolicy, rt_embed_ref const*, rt_embed_ref const*>(rt_embed_ref const*, rt_embed_ref const*, long) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                void std::__1::vector<rt_embed_ref, std::__1::allocator<rt_embed_ref>>::__assign_with_size[abi:nqe220106]<std::__1::_ClassicAlgPolicy, rt_embed_ref const*, rt_embed_ref const*>(rt_embed_ref const*, rt_embed_ref const*, long) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt::ContentKey::encrypt_block(unsigned char const*, unsigned char*) const in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                rt::ContentKey::encrypt_block(unsigned char const*, unsigned char*) const in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                void std::__1::vector<unsigned int, std::__1::allocator<unsigned int>>::__assign_with_size[abi:nqe220106]<std::__1::_ClassicAlgPolicy, unsigned int const*, unsigned int const*>(unsigned int const*, unsigned int const*, long) in libom_engine_sys-409cdfcc3c561efa.rlib[13](dcec51eab96a4e3a-rt_plan_validator.o)
+                void std::__1::vector<unsigned int, std::__1::allocator<unsigned int>>::__assign_with_size[abi:nqe220106]<std::__1::_ClassicAlgPolicy, unsigned int const*, unsigned int const*>(unsigned int const*, unsigned int const*, long) in libom_engine_sys-409cdfcc3c561efa.rlib[13](dcec51eab96a4e3a-rt_plan_validator.o)
+                void std::__1::vector<unsigned int, std::__1::allocator<unsigned int>>::__assign_with_size[abi:nqe220106]<std::__1::_ClassicAlgPolicy, unsigned int const*, unsigned int const*>(unsigned int const*, unsigned int const*, long) in libom_engine_sys-409cdfcc3c561efa.rlib[13](dcec51eab96a4e3a-rt_plan_validator.o)
+                void std::__1::vector<unsigned int, std::__1::allocator<unsigned int>>::__assign_with_size[abi:nqe220106]<std::__1::_ClassicAlgPolicy, unsigned int const*, unsigned int const*>(unsigned int const*, unsigned int const*, long) in libom_engine_sys-409cdfcc3c561efa.rlib[13](dcec51eab96a4e3a-rt_plan_validator.o)
+                ...
+            "___tsan_unaligned_read2", referenced from:
+                rt::Diag::kv(char const*, std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>> const&) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+            "___tsan_unaligned_read4", referenced from:
+                rt::ContentKey::ContentKey(std::__1::array<unsigned char, 32ul> const&) in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                rt::ContentKey::encrypt_block(unsigned char const*, unsigned char*) const in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                std::__1::__murmur2_or_cityhash<unsigned long, 64ul>::operator()[abi:nqe220106](void const*, unsigned long) const in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                std::__1::__murmur2_or_cityhash<unsigned long, 64ul>::operator()[abi:nqe220106](void const*, unsigned long) const in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                unsigned int mlx::core::array::item<unsigned int>() in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                std::__1::basic_ostream<char, std::__1::char_traits<char>>& std::__1::__put_character_sequence[abi:nqe220106]<char, std::__1::char_traits<char>>(std::__1::basic_ostream<char, std::__1::char_traits<char>>&, char const*, unsigned long) in libom_engine_sys-409cdfcc3c561efa.rlib[21](dcec51eab96a4e3a-rt_paged_sdpa.o)
+            "___tsan_unaligned_read8", referenced from:
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_unaligned_write16", referenced from:
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create_mlx in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_set_overlap in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_set_capture in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_unaligned_write2", referenced from:
+                (anonymous namespace)::current_exception_text() in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                (anonymous namespace)::current_exception_text() in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt::Diag::kv(char const*, std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>> const&) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt_engine::run_ticket(unsigned long long, (anonymous namespace)::Ticket&) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt_engine::run_ticket(unsigned long long, (anonymous namespace)::Ticket&) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt::(anonymous namespace)::seq_field(unsigned int, char const*) in libom_engine_sys-409cdfcc3c561efa.rlib[13](dcec51eab96a4e3a-rt_plan_validator.o)
+                rt::(anonymous namespace)::seq_field(unsigned int, char const*) in libom_engine_sys-409cdfcc3c561efa.rlib[13](dcec51eab96a4e3a-rt_plan_validator.o)
+                ...
+            "___tsan_unaligned_write4", referenced from:
+                _rt_engine_create_mlx in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_set_overlap in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_set_capture in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_page_alloc in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                std::__1::basic_ostringstream<char, std::__1::char_traits<char>, std::__1::allocator<char>>::basic_ostringstream[abi:nqe220106]() in libom_engine_sys-409cdfcc3c561efa.rlib[21](dcec51eab96a4e3a-rt_paged_sdpa.o)
+                std::__1::basic_ostream<char, std::__1::char_traits<char>>& std::__1::__put_character_sequence[abi:nqe220106]<char, std::__1::char_traits<char>>(std::__1::basic_ostream<char, std::__1::char_traits<char>>&, char const*, unsigned long) in libom_engine_sys-409cdfcc3c561efa.rlib[21](dcec51eab96a4e3a-rt_paged_sdpa.o)
+                std::__1::basic_stringstream<char, std::__1::char_traits<char>, std::__1::allocator<char>>::basic_stringstream[abi:nqe220106]() in libom_engine_sys-409cdfcc3c561efa.rlib[21](dcec51eab96a4e3a-rt_paged_sdpa.o)
+                ...
+            "___tsan_unaligned_write8", referenced from:
+                _rt_engine_kernel_answer in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_vptr_read", referenced from:
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create_mlx in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_describe in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_set_overlap in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_set_overlap in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_vptr_update", referenced from:
+                rt::fail(int, rt::Diag const&) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                std::length_error::length_error[abi:nqe220106](char const*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt::Failure::Failure(int, std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>> const&) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                rt::ContentKey::from_os() in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                std::__1::__shared_ptr_emplace<rt::ContentKey const, std::__1::allocator<rt::ContentKey>>::~__shared_ptr_emplace() in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                std::__1::__shared_ptr_emplace<rt::ContentKey const, std::__1::allocator<rt::ContentKey>>::~__shared_ptr_emplace() in libom_engine_sys-409cdfcc3c561efa.rlib[12](dcec51eab96a4e3a-rt_content_tag.o)
+                rt::make_reference_executor(rt_model_desc const&, unsigned int) in libom_engine_sys-409cdfcc3c561efa.rlib[18](dcec51eab96a4e3a-rt_reference_executor.o)
+                ...
+            "___tsan_write1", referenced from:
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                _rt_engine_create in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_write16", referenced from:
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                submit_impl(char const*, rt_engine*, rt_step_plan const*, rt_embed_ref const*, unsigned int, unsigned long long*, rt_error*) in libom_engine_sys-409cdfcc3c561efa.rlib[10](dcec51eab96a4e3a-rt_engine.o)
+                ...
+            "___tsan_write2", referenced from:
+                void mlx::core::array::init<float*>(float*) in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                void mlx::core::array::init<float*>(float*) in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                void mlx::core::array::init<float*>(float*) in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                void mlx::core::array::init<float*>(float*) in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                void mlx::core::array::init<unsigned int*>(unsigned int*) in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                void mlx::core::array::init<unsigned int*>(unsigned int*) in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                void mlx::core::array::init<unsigned int*>(unsigned int*) in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                void mlx::core::array::init<unsigned int*>(unsigned int*) in libom_engine_sys-409cdfcc3c561efa.rlib[20](dcec51eab96a4e3a-rt_mlx_model_executor.o)
+                ...
+            "___tsan_write4", referenced from:
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                ...
+            "___tsan_write8", referenced from:
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                _rt_substrate_describe in libom_engine_sys-409cdfcc3c561efa.rlib[9](dcec51eab96a4e3a-rt_substrate.o)
+                ...
+          ld: symbol(s) not found for architecture arm64
+          clang: error: linker command failed with exit code 1 (use -v to see invocation)
+          
+
+error: could not compile `aud1-m3` (bin "aud1-m3") due to 1 previous error
+== exit 101
+== 2026-12-19T16:39:31Z AFTER
+vm.swapusage: total = 3072.00M  used = 2188.38M  free = 883.62M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

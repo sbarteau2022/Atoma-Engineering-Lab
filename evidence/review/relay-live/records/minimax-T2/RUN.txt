@@ -1,0 +1,3 @@
+run minimax T2 model=minimaxai/minimax-m3.1-flash window=1000000
+commit 60ed863
+start 2026-12-19T15:27:04Z end 2026-12-19T15:30:06Z om-loop exit 0

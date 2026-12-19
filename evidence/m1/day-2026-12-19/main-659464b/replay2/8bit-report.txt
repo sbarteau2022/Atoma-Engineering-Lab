@@ -1,0 +1,20 @@
+S-2 acceptance, 8bit, width 4
+first concurrent pass: 100 of 100 replies equal the same prompt alone; replies sha256 99b669898f28f1879887c4412633721f58b377465909922c7ac88e48acad8aaa
+second concurrent pass: 100 of 100 replies equal the same prompt alone; replies sha256 99b669898f28f1879887c4412633721f58b377465909922c7ac88e48acad8aaa
+solo replies sha256 99b669898f28f1879887c4412633721f58b377465909922c7ac88e48acad8aaa
+R-030 case new-a: first 13 of 32 tokens equal
+R-030 case new-b: first 0 of 32 tokens equal
+R-030 case new-c: first 4 of 32 tokens equal
+R-030 case held-b: first 18 of 32 tokens equal
+R-030 case held-d: first 19 of 32 tokens equal
+R-030 cases with the same 32 greedy tokens: 8 of 13
+chat replies equal alone and at once: 4 of 4
+1,024-token prompt sent with 3 streams running: first token after 2164 ms
+stream 0: gap before: median 49.9 ms, longest 98.9 ms; during the prefill: 16 tokens, median 133.4 ms, longest 135.7 ms
+stream 1: gap before: median 49.9 ms, longest 123.4 ms; during the prefill: 17 tokens, median 133.4 ms, longest 135.7 ms
+stream 2: gap before: median 49.9 ms, longest 123.4 ms; during the prefill: 16 tokens, median 133.4 ms, longest 135.7 ms
+om-server: run: steps=5272 steps_failed=0 tokens_out=8868 submitted=331 refused=0 ended=331
+om-server: steps enqueued ahead: overlap=on enqueued=3384 used=3257 dropped=127
+om-server: several sequences in one pass: passes=1450 rows=5276
+steps 5272; with two or more sequences 1506; with both prefill and decode 242; widest 4 sequences; largest 256 tokens
+verify-run: verified;  inputs=10877 plans_rerun=5272 plans_failed_as_logged=0 decisions=12706 core_entries=9919 regulator_receipts=10444

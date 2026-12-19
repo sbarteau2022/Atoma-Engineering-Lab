@@ -1,0 +1,501 @@
+//! `om-loop manifest` and `om-loop slice` (packet CTX-3): the manifest of
+//! a workspace directory, and the dispatch check, submission check and
+//! merge of a decomposition into slices ([`om_harness::agent::slice`]).
+//!
+//! ```text
+//! om-loop manifest --workspace DIR --workspace-commit HEX [--workspace-exclude PATH]...
+//!                  [--workspace-exclude-name NAME]... [--workspace-no-default-excludes] OUT
+//! om-loop slice check DECOMP MANIFEST
+//! om-loop slice submit DECOMP BASE_MANIFEST NAME SUBMITTED_MANIFEST
+//! om-loop slice merge DECOMP BASE_MANIFEST NAME=MANIFEST...
+//! ```
+//!
+//! A version 2 decomposition (symbols, packet CODE-4) needs the trees
+//! themselves, because its checks read a code graph
+//! ([`crate::code_command::linked_code`] over the manifest's paths, read
+//! from the directory; the checks refuse a tree whose bytes are not the
+//! manifest's):
+//!
+//! ```text
+//! om-loop slice check DECOMP MANIFEST --workspace DIR
+//! om-loop slice submit DECOMP BASE_MANIFEST NAME SUBMITTED_MANIFEST --workspace DIR --submitted-workspace DIR
+//! om-loop slice merge DECOMP BASE_MANIFEST NAME=MANIFEST@DIR... --workspace DIR [--spliced-out DIR] [--seams-out FILE]
+//! ```
+//!
+//! `--spliced-out DIR` writes each file two slices changed by symbol, as
+//! the merge put it together, under DIR at its workspace path; without it
+//! the output names them by digest only. A merge that spliced a file
+//! builds the code graph of the merged tree (each path read from the tree
+//! the merge took it from, the spliced files from the merge's own bytes)
+//! and proves every spliced file in it
+//! ([`om_harness::agent::slice::splice_check_code`]); a file that is not
+//! proven is a refusal and nothing is written. The merge prints the hard,
+//! FILE and ABI seams in full and the soft and use seams bounded, with the
+//! digest of the full list; `--seams-out FILE` writes the full list. A version 1 decomposition takes
+//! none of these options and behaves as before.
+//!
+//! `manifest` writes the manifest text to OUT and prints its digest. The
+//! exclusions are the run's: the default set unless
+//! `--workspace-no-default-excludes`, plus each declared one. `check`
+//! prints each resolved slice, the uncovered and shared files and the
+//! seams; `submit` prints the slice's change set; `merge` prints each
+//! change set, the moved seams and then the merged manifest after a line
+//! `== merged manifest`. Every output is deterministic text with its
+//! digests, and names no directory. A refusal exits 1 naming the slices
+//! and paths; a usage error exits 2.
+//!
+//! Provenance: written in this repository (packet CTX-3, 2026-12-19). No
+//! code from other repositories.
+
+use crate::code_command::linked_code;
+use crate::workspace::DirWorkspace;
+use om_code::port::LinkedCode;
+use om_harness::agent::code::CodePort;
+use om_harness::agent::slice::{
+    dispatch_check, dispatch_check_code, merge, merge_code, splice_check_code, submission_check,
+    submission_check_code, CodeSubmission, Decomposition, Manifest, Merged,
+};
+use om_harness::agent::workspace::{WorkspacePort, READ_LIMIT};
+use om_ir::harness_loop::{Exclusion, SliceRef, MAX_EXCLUSIONS};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+/// The name a plan, a manifest and a slice give the workspace `om-loop`
+/// opens. The folder itself is known only to the port.
+pub const WORKSPACE_NAME: &[u8] = b"workspace";
+
+/// A commit in hex: 40 digits (SHA-1) or 64 (SHA-256), lowercase.
+pub fn commit_hex(text: &str) -> Result<Vec<u8>, String> {
+    let bytes = text.as_bytes();
+    if !(bytes.len() == 40 || bytes.len() == 64)
+        || !bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err(format!(
+            "--workspace-commit needs 40 or 64 lowercase hex digits, got {text:?}"
+        ));
+    }
+    (0..bytes.len() / 2)
+        .map(|i| {
+            u8::from_str_radix(&text[2 * i..2 * i + 2], 16)
+                .map_err(|_| format!("--workspace-commit needs hex digits, got {text:?}"))
+        })
+        .collect()
+}
+
+/// One `--workspace-exclude PATH` or `--workspace-exclude-name NAME`.
+pub fn exclusion_flag(flag: &str, value: String) -> Result<Exclusion, String> {
+    let rule = match flag {
+        "--workspace-exclude" => Exclusion::Path(value.into_bytes()),
+        "--workspace-exclude-name" => Exclusion::Name(value.into_bytes()),
+        other => return Err(format!("{other} is not an exclusion option")),
+    };
+    match rule.fault() {
+        Some(why) => Err(format!("{flag}: {why}, got {:?}", rule.text())),
+        None => Ok(rule),
+    }
+}
+
+/// The declared exclusions with the default set unless `no_defaults`,
+/// sorted, each once.
+pub fn canonical_exclusions(
+    mut declared: Vec<Exclusion>,
+    no_defaults: bool,
+) -> Result<Vec<Exclusion>, String> {
+    if !no_defaults {
+        declared.extend(Exclusion::defaults());
+    }
+    declared.sort();
+    declared.dedup();
+    if declared.len() > MAX_EXCLUSIONS {
+        return Err(format!(
+            "more than {MAX_EXCLUSIONS} workspace exclusions, got {}",
+            declared.len()
+        ));
+    }
+    Ok(declared)
+}
+
+fn read(path: &Path, what: &str) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|e| format!("cannot read the {what} {}: {e}", path.display()))
+}
+
+fn decomposition(path: &Path) -> Result<Decomposition, String> {
+    Decomposition::parse(&read(path, "decomposition")?).map_err(|e| e.to_string())
+}
+
+fn manifest(path: &Path) -> Result<Manifest, String> {
+    Manifest::parse(&read(path, "manifest")?).map_err(|e| e.to_string())
+}
+
+/// The manifest of `dir` under these exclusions.
+pub fn manifest_of(
+    dir: &mut DirWorkspace,
+    commit: &[u8],
+    exclusions: &[Exclusion],
+) -> Result<Manifest, String> {
+    Manifest::build(dir, WORKSPACE_NAME, commit, exclusions).map_err(|e| e.to_string())
+}
+
+/// The slice a run under `--slice DECOMP --slice-name NAME` carries: the
+/// workspace's manifest must be the decomposition's base, the dispatch
+/// check must pass, and the slice must be one of it. A version 2
+/// decomposition is checked against `code`, the run's code graph, and is
+/// refused without one.
+pub fn run_slice(
+    dir: &mut DirWorkspace,
+    commit: &[u8],
+    exclusions: &[Exclusion],
+    decomp: &Path,
+    name: &[u8],
+    code: Option<&dyn CodePort>,
+) -> Result<SliceRef, String> {
+    let d = decomposition(decomp)?;
+    let base = manifest_of(dir, commit, exclusions)?;
+    let dispatch = match (d.code, code) {
+        (None, _) => dispatch_check(&d, &base),
+        (Some(_), Some(port)) => dispatch_check_code(&d, &base, port),
+        (Some(_), None) => {
+            return Err(
+                "the decomposition names symbols (version 2): give --code, the code graph they are read against"
+                    .to_string(),
+            )
+        }
+    }
+    .map_err(|e| e.to_string())?;
+    match dispatch.slice(name) {
+        Some(s) => Ok(s.slice_ref()),
+        None => Err(format!(
+            "--slice-name {:?} names no slice of the decomposition",
+            String::from_utf8_lossy(name)
+        )),
+    }
+}
+
+/// The code graph of the tree in `dir` whose manifest is `m`.
+fn tree_code(dir: &Path, m: &Manifest) -> Result<LinkedCode, String> {
+    let mut ws = DirWorkspace::open(dir)?;
+    let paths: Vec<Vec<u8>> = m.entries.iter().map(|e| e.path.clone()).collect();
+    linked_code(&mut ws, &paths, &m.commit)
+}
+
+/// The code graph of the merged tree: each path of the merged manifest
+/// read from the tree whose manifest holds it under the same key (the base
+/// first, then each submission), a spliced file from the merge's bytes.
+fn merged_tree_code(
+    merged: &Merged,
+    trees: &mut [(&Manifest, DirWorkspace)],
+) -> Result<LinkedCode, String> {
+    let listed: BTreeSet<String> = merged
+        .manifest
+        .entries
+        .iter()
+        .filter_map(|e| String::from_utf8(e.path.clone()).ok())
+        .collect();
+    LinkedCode::build(&listed, &merged.manifest.commit, &mut |p| {
+        if let Some((_, bytes)) = merged.spliced.iter().find(|(path, _)| path == p.as_bytes()) {
+            return Ok(bytes.clone());
+        }
+        let key = merged.manifest.get(p.as_bytes()).map(|e| e.key);
+        let Some((_, dir)) = trees
+            .iter_mut()
+            .find(|(m, _)| m.get(p.as_bytes()).map(|e| e.key) == key)
+        else {
+            return Err(format!("no tree of the merge holds {p} as merged"));
+        };
+        dir.read(p.as_bytes(), READ_LIMIT)
+            .map_err(|fault| format!("{fault:?}"))
+    })
+    .map_err(|e| e.to_string())
+}
+
+fn finish(result: Result<String, String>) -> ExitCode {
+    match result {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("om-loop: {why}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn usage(command: &str, why: &str) -> ExitCode {
+    eprintln!("om-loop {command}: {why}");
+    eprintln!(
+        "usage: om-loop manifest --workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] \
+         [--workspace-exclude-name NAME...] [--workspace-no-default-excludes] OUT\n       \
+         om-loop slice check DECOMP MANIFEST\n       \
+         om-loop slice submit DECOMP BASE_MANIFEST NAME SUBMITTED_MANIFEST\n       \
+         om-loop slice merge DECOMP BASE_MANIFEST NAME=MANIFEST...\n       \
+         a version 2 decomposition: check ... --workspace DIR; submit ... --workspace DIR --submitted-workspace DIR; \
+         merge DECOMP BASE_MANIFEST NAME=MANIFEST@DIR... --workspace DIR [--spliced-out DIR] [--seams-out FILE]"
+    );
+    ExitCode::from(2)
+}
+
+/// `om-loop manifest ...` (the arguments after `manifest`).
+pub fn manifest_command(args: &[String]) -> ExitCode {
+    let mut dir: Option<PathBuf> = None;
+    let mut commit: Option<Vec<u8>> = None;
+    let mut declared = Vec::new();
+    let mut no_defaults = false;
+    let mut out: Option<PathBuf> = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
+        let step = match a.as_str() {
+            "--workspace" => value("--workspace").map(|v| dir = Some(PathBuf::from(v))),
+            "--workspace-commit" => value("--workspace-commit")
+                .and_then(|v| commit_hex(&v))
+                .map(|c| commit = Some(c)),
+            "--workspace-exclude" | "--workspace-exclude-name" => value(a)
+                .and_then(|v| exclusion_flag(a, v))
+                .map(|e| declared.push(e)),
+            "--workspace-no-default-excludes" => {
+                no_defaults = true;
+                Ok(())
+            }
+            flag if flag.starts_with("--") => Err(format!("unknown option {flag}")),
+            path if out.is_none() => {
+                out = Some(PathBuf::from(path));
+                Ok(())
+            }
+            extra => Err(format!("one OUT file, got a second: {extra:?}")),
+        };
+        if let Err(why) = step {
+            return usage("manifest", &why);
+        }
+    }
+    let (Some(dir), Some(commit), Some(out)) = (dir, commit, out) else {
+        return usage(
+            "manifest",
+            "--workspace, --workspace-commit and OUT are required",
+        );
+    };
+    let exclusions = match canonical_exclusions(declared, no_defaults) {
+        Ok(e) => e,
+        Err(why) => return usage("manifest", &why),
+    };
+    finish((|| {
+        let mut ws = DirWorkspace::open(&dir)?;
+        let m = manifest_of(&mut ws, &commit, &exclusions)?;
+        fs::write(&out, m.text())
+            .map_err(|e| format!("cannot write the manifest {}: {e}", out.display()))?;
+        Ok(format!(
+            "manifest sha256={} files={} exclusions={}\n",
+            m.digest(),
+            m.entries.len(),
+            exclusions.len()
+        ))
+    })())
+}
+
+/// `om-loop slice ...` (the arguments after `slice`).
+pub fn slice_command(args: &[String]) -> ExitCode {
+    // The options of a version 2 decomposition, taken out of the list.
+    let mut base_dir: Option<PathBuf> = None;
+    let mut submitted_dir: Option<PathBuf> = None;
+    let mut spliced_out: Option<PathBuf> = None;
+    let mut seams_out: Option<PathBuf> = None;
+    let mut plain: Vec<&str> = Vec::new();
+    let mut it = args.iter().skip(1);
+    while let Some(a) = it.next() {
+        let slot = match a.as_str() {
+            "--workspace" => &mut base_dir,
+            "--submitted-workspace" => &mut submitted_dir,
+            "--spliced-out" => &mut spliced_out,
+            "--seams-out" => &mut seams_out,
+            flag if flag.starts_with("--") => {
+                return usage("slice", &format!("unknown option {flag}"))
+            }
+            other => {
+                plain.push(other);
+                continue;
+            }
+        };
+        match it.next() {
+            Some(v) if slot.is_none() => *slot = Some(PathBuf::from(v)),
+            Some(_) => return usage("slice", &format!("{a} is given twice")),
+            None => return usage("slice", &format!("{a} needs a value")),
+        }
+    }
+    // What the version of the decomposition allows of those options.
+    let options = |d: &Decomposition, submit: bool, merge: bool| -> Result<(), String> {
+        let given = base_dir.is_some()
+            || submitted_dir.is_some()
+            || spliced_out.is_some()
+            || seams_out.is_some();
+        match d.code {
+            None if given => Err(
+                "--workspace, --submitted-workspace, --spliced-out and --seams-out belong to a version 2 decomposition; this one is version 1"
+                    .to_string(),
+            ),
+            None => Ok(()),
+            Some(_) if base_dir.is_none() => Err(
+                "the decomposition names symbols (version 2): give --workspace DIR, the base tree its code graph is built from"
+                    .to_string(),
+            ),
+            Some(_) if submit && submitted_dir.is_none() => Err(
+                "a version 2 submission needs --submitted-workspace DIR, the submitted tree".to_string(),
+            ),
+            Some(_) if !submit && submitted_dir.is_some() => {
+                Err("--submitted-workspace belongs to slice submit".to_string())
+            }
+            Some(_) if !merge && spliced_out.is_some() => {
+                Err("--spliced-out belongs to slice merge".to_string())
+            }
+            Some(_) if !merge && seams_out.is_some() => {
+                Err("--seams-out belongs to slice merge".to_string())
+            }
+            Some(_) => Ok(()),
+        }
+    };
+    match (args.first().map(String::as_str), plain.as_slice()) {
+        (Some("check"), [decomp, base]) => finish((|| {
+            let d = decomposition(Path::new(decomp))?;
+            let base = manifest(Path::new(base))?;
+            options(&d, false, false)?;
+            let dispatch = match &base_dir {
+                None => dispatch_check(&d, &base),
+                Some(dir) => dispatch_check_code(&d, &base, &tree_code(dir, &base)?),
+            };
+            Ok(dispatch.map_err(|e| e.to_string())?.text())
+        })()),
+        (Some("submit"), [decomp, base, name, submitted]) => finish((|| {
+            let d = decomposition(Path::new(decomp))?;
+            let base = manifest(Path::new(base))?;
+            let submitted = manifest(Path::new(submitted))?;
+            options(&d, true, false)?;
+            let unknown = || format!("{name:?} names no slice of the decomposition");
+            let (dispatch, set) = match (&base_dir, &submitted_dir) {
+                (Some(base_dir), Some(sub_dir)) => {
+                    let base_code = tree_code(base_dir, &base)?;
+                    let dispatch =
+                        dispatch_check_code(&d, &base, &base_code).map_err(|e| e.to_string())?;
+                    let resolved = dispatch.slice(name.as_bytes()).ok_or_else(unknown)?;
+                    let sub_code = tree_code(sub_dir, &submitted)?;
+                    let set =
+                        submission_check_code(&base, resolved, &submitted, &base_code, &sub_code)
+                            .map_err(|e| e.to_string())?;
+                    (dispatch, set)
+                }
+                (None, _) | (Some(_), None) => {
+                    let dispatch = dispatch_check(&d, &base).map_err(|e| e.to_string())?;
+                    let spec = d.slice(name.as_bytes()).ok_or_else(unknown)?;
+                    let set =
+                        submission_check(&base, spec, &submitted).map_err(|e| e.to_string())?;
+                    (dispatch, set)
+                }
+            };
+            Ok(format!(
+                "decomposition sha256={}\nbase sha256={}\nsubmitted sha256={}\n{}",
+                dispatch.decomposition,
+                dispatch.base,
+                submitted.digest(),
+                set.text()
+            ))
+        })()),
+        (Some("merge"), [decomp, base, subs @ ..]) if !subs.is_empty() => {
+            let mut named = Vec::with_capacity(subs.len());
+            for s in subs {
+                let Some((name, path)) = s.split_once('=') else {
+                    return usage(
+                        "slice",
+                        &format!("a submission is NAME=MANIFEST, got {s:?}"),
+                    );
+                };
+                named.push((name.to_string(), path.to_string()));
+            }
+            finish((|| {
+                let d = decomposition(Path::new(decomp))?;
+                let base = manifest(Path::new(base))?;
+                options(&d, false, true)?;
+                let head = format!(
+                    "decomposition sha256={}\nbase sha256={}\n",
+                    d.digest(),
+                    base.digest()
+                );
+                let Some(base_dir) = &base_dir else {
+                    let mut submissions = Vec::with_capacity(named.len());
+                    for (name, path) in &named {
+                        submissions.push((name.as_bytes().to_vec(), manifest(Path::new(path))?));
+                    }
+                    let merged = merge(&d, &base, &submissions).map_err(|e| e.to_string())?;
+                    return Ok(format!(
+                        "{head}{}== merged manifest\n{}",
+                        merged.text(),
+                        merged.manifest.text()
+                    ));
+                };
+                let base_code = tree_code(base_dir, &base)?;
+                let mut trees: Vec<(Vec<u8>, Manifest, LinkedCode)> = Vec::new();
+                for (name, path) in &named {
+                    let Some((file, dir)) = path.rsplit_once('@') else {
+                        return Err(format!(
+                            "a version 2 submission is NAME=MANIFEST@DIR, got {name}={path}"
+                        ));
+                    };
+                    let m = manifest(Path::new(file))?;
+                    let code = tree_code(Path::new(dir), &m)?;
+                    trees.push((name.as_bytes().to_vec(), m, code));
+                }
+                let submissions: Vec<CodeSubmission<'_>> = trees
+                    .iter()
+                    .map(|(slice, manifest, code)| CodeSubmission {
+                        slice: slice.clone(),
+                        manifest,
+                        code,
+                    })
+                    .collect();
+                let mut merged =
+                    merge_code(&d, &base, &base_code, &submissions).map_err(|e| e.to_string())?;
+                if !merged.spliced.is_empty() {
+                    // The spliced files are new bytes: prove them in the
+                    // graph of the merged tree before anything is written.
+                    let mut dirs = vec![(&base, DirWorkspace::open(base_dir)?)];
+                    for ((_, m, _), (_, path)) in trees.iter().zip(&named) {
+                        let dir = path.rsplit_once('@').map_or("", |(_, dir)| dir);
+                        dirs.push((m, DirWorkspace::open(Path::new(dir))?));
+                    }
+                    let merged_code = merged_tree_code(&merged, &mut dirs)?;
+                    splice_check_code(
+                        &d,
+                        &base,
+                        &base_code,
+                        &submissions,
+                        &mut merged,
+                        &merged_code,
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                if let Some(out) = &seams_out {
+                    fs::write(out, merged.seams_text())
+                        .map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+                }
+                if let Some(out) = &spliced_out {
+                    for (path, bytes) in &merged.spliced {
+                        let to = out.join(String::from_utf8_lossy(path).as_ref());
+                        if let Some(parent) = to.parent() {
+                            fs::create_dir_all(parent)
+                                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+                        }
+                        fs::write(&to, bytes)
+                            .map_err(|e| format!("cannot write {}: {e}", to.display()))?;
+                    }
+                }
+                Ok(format!(
+                    "{head}{}== merged manifest\n{}",
+                    merged.text(),
+                    merged.manifest.text()
+                ))
+            })())
+        }
+        (Some("check" | "submit" | "merge"), _) => usage("slice", "wrong number of arguments"),
+        (Some(other), _) => usage("slice", &format!("unknown slice command {other:?}")),
+        (None, _) => usage("slice", "a slice command is required"),
+    }
+}

@@ -37,20 +37,33 @@
 //! ```text
 //! Open entry     open                                 (no input)
 //! Archive entry  archive                              (no input)
+//! Reset entry    reset              TurnStart         (packet CTX-1b)
+//! Handed entry   files_handed                         (packet CTX-2)
+//! UserTurn entry user_turn                            (packet HAR-TURN)
 //! Intent entry   intent             BeforeCall(call)
+//! Attempt entry  attempt            AfterTool(call)   (packet LOOP-2)
 //! Turn entry     turn_shape         TurnStart
 //!                notice_lead        TurnStart         (if a lead notice was added)
 //!                model_retry        AfterWait(k)      (each failed attempt k that another followed)
 //!                model_gave_up                        (a last failed attempt with no reply after it)
 //!                call_refused | call_gated | call_ran | call_executor_failed
 //!                finish_accepted | finish_refused | recall_served
+//!                note_kept | memory_answered | memory_failed
+//!                readback_ok | readback_refused  (packet CTX-1b)
+//!                file_read | graph_walked  (packet CTX-2)
+//!                yielded  (packet HAR-TURN)
 //!                                   BeforeCall(i)     (one for each call i)
 //!                notice_tail                          (if a tail notice was added)
 //! Close entry    close
 //! ```
 //!
 //! An `Input` entry is a recorded reading, not a decision, and has a row in
-//! `input` only. A decision the loop takes without recording anything (that
+//! `input` only. A `Served` entry (packet LOOP-2) is a recorded fact, not a
+//! decision: its request id is the `request_id` of its attempt's
+//! `model_call` row. The latency columns are differences of two recorded
+//! readings and are left empty when either reading is not in the chain
+//! (every plan without hooks).
+//! A decision the loop takes without recording anything (that
 //! a turn made no call, that a retry was due) is not invented: only what an
 //! entry states is projected.
 
@@ -62,12 +75,13 @@ use crate::schema::refuse;
 use om_harness::{sha256, LoopLog, LoopReceipt};
 use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind};
 use om_ir::harness_loop::{
-    ArgFault, CallRecord, CallRefusal, Disposition, EntryKind, InputPoint, LoopOutcome, LoopPlan,
-    ModelFailureKind, NoticeRole, SchemaWhy, SkipCause, StopReason, SummaryLabel, TurnBody,
-    TurnShape,
+    ArgFault, AttemptFault, CallRecord, CallRefusal, CodeFault, Disposition, EntryKind, GateResult,
+    GraphFault, InputPoint, LoopOutcome, LoopPlan, MemoryOp, ModelFailureKind, NoteKind,
+    NoticeRole, PathFault, ResetMemory, SchemaWhy, SkipCause, StopReason, SummaryLabel, TurnBody,
+    TurnFrom, TurnShape, YieldNext,
 };
 use om_ir::OmError;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -97,6 +111,11 @@ fn outcome_name(outcome: LoopOutcome) -> String {
         LoopOutcome::ContextWindow => "context_window".to_string(),
         LoopOutcome::Cancelled => "cancelled".to_string(),
         LoopOutcome::ModelFailed(kind) => format!("model_failed_{}", failure_name(kind)),
+        LoopOutcome::Stalled => "stalled".to_string(),
+        LoopOutcome::ReportUnrenderable => "report_unrenderable".to_string(),
+        LoopOutcome::ReadbackFailed => "readback_failed".to_string(),
+        LoopOutcome::TurnsDone => "turns_done".to_string(),
+        LoopOutcome::TurnSourceFailed => "turn_source_failed".to_string(),
     }
 }
 
@@ -134,6 +153,8 @@ fn notice_name(role: NoticeRole) -> (&'static str, Option<i64>) {
         NoticeRole::RepeatWarning => ("repeat_warning", None),
         NoticeRole::Truncated => ("truncated", None),
         NoticeRole::Archived(i) => ("archived", Some(i64::from(i))),
+        NoticeRole::Reset(i) => ("reset", Some(i64::from(i))),
+        NoticeRole::Pinned(i) => ("pinned", Some(i64::from(i))),
     }
 }
 
@@ -188,6 +209,7 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
                 SchemaWhy::OutOfRange => "schema_out_of_range",
                 SchemaWhy::TooLong => "schema_too_long",
                 SchemaWhy::NotText => "schema_not_text",
+                SchemaWhy::Empty => "schema_empty",
             }
             .to_string(),
             None,
@@ -211,6 +233,95 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
             None,
         ),
         CallRefusal::NoSuchArchive => ("no_such_archive".to_string(), None, None),
+        CallRefusal::PhaseMissing {
+            research,
+            hypothesis,
+        } => (
+            "phase_missing".to_string(),
+            Some(i64::from(u8::from(*research) | u8::from(*hypothesis) << 1)),
+            None,
+        ),
+        CallRefusal::SameApproach { earlier } => {
+            ("same_approach".to_string(), None, Some(*earlier))
+        }
+        CallRefusal::AttemptUnstated(fault) => (
+            match fault {
+                AttemptFault::NamesNone => "attempt_names_none",
+                AttemptFault::NoSuchAttempt => "attempt_no_such_attempt",
+                AttemptFault::NoCause => "attempt_no_cause",
+                AttemptFault::NoChange => "attempt_no_change",
+            }
+            .to_string(),
+            None,
+            None,
+        ),
+        CallRefusal::ReadbackDue { reset } => {
+            ("readback_due".to_string(), Some(i64::from(*reset)), None)
+        }
+        CallRefusal::ReadbackWrong { reset: _, tries } => {
+            ("readback_wrong".to_string(), Some(i64::from(*tries)), None)
+        }
+        CallRefusal::ReadbackNotDue => ("readback_not_due".to_string(), None, None),
+        CallRefusal::NoSuchCut => ("no_such_cut".to_string(), None, None),
+        CallRefusal::PathRefused(fault) => path_fault_name(fault),
+        CallRefusal::GraphRefused { fault, entries } => (
+            match fault {
+                GraphFault::Malformed => "graph_malformed_node",
+                GraphFault::NoSuchNode => "graph_no_such_node",
+                GraphFault::NoSuchLink => "graph_no_such_link",
+            }
+            .to_string(),
+            i64::try_from(*entries).ok(),
+            None,
+        ),
+        CallRefusal::YieldBesideOthers => ("yield_beside_others".to_string(), None, None),
+        // Packet CODE-4. The code graph the refusal names is the plan's,
+        // which the run row holds; the fault's own number or digest is the
+        // row's.
+        CallRefusal::CodeRefused { fault, graph: _ } => match fault {
+            CodeFault::NoSuchFile => ("code_no_such_file".to_string(), None, None),
+            CodeFault::FileLevelOnly => ("code_file_level_only".to_string(), None, None),
+            CodeFault::NoSuchSymbol => ("code_no_such_symbol".to_string(), None, None),
+            CodeFault::Ambiguous { definitions } => (
+                "code_ambiguous".to_string(),
+                Some(i64::from(*definitions)),
+                None,
+            ),
+            CodeFault::Stale { key: _, content } => {
+                ("code_stale".to_string(), None, Some(*content))
+            }
+            CodeFault::OutOfSlice => ("code_out_of_slice".to_string(), None, None),
+            CodeFault::TooLarge { bytes } => {
+                ("code_too_large".to_string(), Some(i64::from(*bytes)), None)
+            }
+            CodeFault::File(f) => {
+                let (word, n, field) = path_fault_name(f);
+                (format!("code_{word}"), n, field)
+            }
+        },
+    }
+}
+
+/// The word of a path fault, its integer, and the digest it carries.
+fn path_fault_name(fault: &PathFault) -> (String, Option<i64>, Option<Digest32>) {
+    match fault {
+        PathFault::Absolute => ("path_absolute".to_string(), None, None),
+        PathFault::DotDot => ("path_dot_dot".to_string(), None, None),
+        PathFault::NotCanonical => ("path_not_canonical".to_string(), None, None),
+        PathFault::Escapes => ("path_escapes".to_string(), None, None),
+        PathFault::NotAFile => ("path_not_a_file".to_string(), None, None),
+        PathFault::Missing => ("path_missing".to_string(), None, None),
+        PathFault::TooLarge => ("path_too_large".to_string(), None, None),
+        PathFault::Unreadable => ("path_unreadable".to_string(), None, None),
+        PathFault::NotText { content } => ("path_not_text".to_string(), None, Some(*content)),
+        PathFault::LineRange { content, lines } => (
+            "path_line_range".to_string(),
+            Some(i64::from(*lines)),
+            Some(*content),
+        ),
+        PathFault::Excluded => ("path_excluded".to_string(), None, None),
+        PathFault::SymlinkComponent => ("path_symlink_component".to_string(), None, None),
+        PathFault::OutOfSlice => ("path_out_of_slice".to_string(), None, None),
     }
 }
 
@@ -326,8 +437,13 @@ struct Builder<'a> {
     run_id: Digest32,
     tool_names: &'a BTreeMap<Digest32, String>,
     out: Projection,
-    /// (turn, point) -> sequence number of the `Input` entry.
-    inputs: BTreeMap<(u32, u8, u32), u64>,
+    /// (turn, point) -> sequence number and elapsed reading of the `Input`
+    /// entry.
+    inputs: BTreeMap<(u32, u8, u32), (u64, u64)>,
+    /// (turn, attempt) -> the request id of a `Served` entry.
+    served: BTreeMap<(u32, u32), u64>,
+    /// Packet CTX-2: the file keys handed in by the resets read so far.
+    handed: BTreeSet<Digest32>,
 }
 
 fn point_key(turn: u32, point: InputPoint) -> (u32, u8, u32) {
@@ -335,6 +451,16 @@ fn point_key(turn: u32, point: InputPoint) -> (u32, u8, u32) {
         InputPoint::TurnStart => (turn, 1, 0),
         InputPoint::BeforeCall(i) => (turn, 2, i),
         InputPoint::AfterWait(a) => (turn, 3, a),
+        InputPoint::AfterModel(a) => (turn, 4, a),
+        InputPoint::AfterTool(i) => (turn, 5, i),
+        InputPoint::BeforeWait(a) => (turn, 6, a),
+    }
+}
+
+fn op_name(op: MemoryOp) -> &'static str {
+    match op {
+        MemoryOp::Commit => "commit",
+        MemoryOp::Recall => "recall",
     }
 }
 
@@ -345,11 +471,37 @@ impl<'a> Builder<'a> {
             tool_names,
             out: Projection::default(),
             inputs: BTreeMap::new(),
+            served: BTreeMap::new(),
+            handed: BTreeSet::new(),
         }
     }
 
     fn input_at(&self, turn: u32, point: InputPoint) -> Option<u64> {
-        self.inputs.get(&point_key(turn, point)).copied()
+        self.inputs
+            .get(&point_key(turn, point))
+            .map(|(seq, _)| *seq)
+    }
+
+    fn elapsed_at(&self, turn: u32, point: InputPoint) -> Option<u64> {
+        self.inputs.get(&point_key(turn, point)).map(|(_, e)| *e)
+    }
+
+    /// `end` less `start`, when both readings are in the chain. Readings
+    /// never go back (the loop keeps the largest), so this never underflows
+    /// on a chain the loop wrote; a hand-made one that goes back has none.
+    fn between(&self, turn: u32, start: InputPoint, end: InputPoint) -> Option<u64> {
+        let (s, e) = (self.elapsed_at(turn, start)?, self.elapsed_at(turn, end)?);
+        e.checked_sub(s)
+    }
+
+    /// The latency of model attempt `attempt` of `turn` (from 1).
+    fn model_latency(&self, turn: u32, attempt: u32) -> Option<u64> {
+        let start = if attempt == 1 {
+            InputPoint::TurnStart
+        } else {
+            InputPoint::AfterWait(attempt - 1)
+        };
+        self.between(turn, start, InputPoint::AfterModel(attempt))
     }
 
     fn decide(
@@ -404,9 +556,14 @@ impl<'a> Builder<'a> {
                     InputPoint::TurnStart => ("turn_start", None),
                     InputPoint::BeforeCall(i) => ("before_call", Some(*i)),
                     InputPoint::AfterWait(a) => ("after_wait", Some(*a)),
+                    InputPoint::AfterModel(a) => ("after_model", Some(*a)),
+                    InputPoint::AfterTool(i) => ("after_tool", Some(*i)),
+                    InputPoint::BeforeWait(a) => ("before_wait", Some(*a)),
                 };
-                self.inputs
-                    .insert(point_key(*turn, *point), entry.body().seq);
+                self.inputs.insert(
+                    point_key(*turn, *point),
+                    (entry.body().seq, *elapsed_millis),
+                );
                 self.out.inputs.push(InputRow {
                     run_id: self.run_id,
                     entry_seq: entry.body().seq,
@@ -417,6 +574,14 @@ impl<'a> Builder<'a> {
                     elapsed_millis: *elapsed_millis,
                     cancelled: *cancelled,
                 });
+            }
+            if let EntryKind::Served {
+                turn,
+                attempt,
+                request_id,
+            } = &entry.body().kind
+            {
+                self.served.insert((*turn, *attempt), *request_id);
             }
         }
 
@@ -438,7 +603,30 @@ impl<'a> Builder<'a> {
                     (DecisionKind::Open, "opened", Some(i64::from(*w))),
                     &[("plan", *p), ("model", *m)],
                 ),
-                EntryKind::Input { .. } => {}
+                EntryKind::Input { .. } | EntryKind::Served { .. } => {}
+                EntryKind::Attempt(a) => {
+                    let input = self.input_at(a.turn, InputPoint::AfterTool(a.call));
+                    let (choice, result) = match a.result {
+                        GateResult::Passed(d) => ("passed", ("pass", d)),
+                        GateResult::Failed(d) if a.stalled => ("stalled", ("findings", d)),
+                        GateResult::Failed(d) if a.moved => ("moved", ("findings", d)),
+                        GateResult::Failed(d) => ("not_moved", ("findings", d)),
+                    };
+                    self.decide(
+                        entry,
+                        &mut ordinal,
+                        Some(a.turn),
+                        input,
+                        (DecisionKind::Attempt, choice, Some(i64::from(a.number))),
+                        &[
+                            ("gate", a.gate),
+                            ("approach", a.approach),
+                            ("cause", a.cause),
+                            ("changes", a.changes),
+                            result,
+                        ],
+                    );
+                }
                 EntryKind::Intent {
                     turn,
                     call,
@@ -478,6 +666,72 @@ impl<'a> Builder<'a> {
                     ),
                     &[("span", *span), ("pinned", *pinned)],
                 ),
+                EntryKind::Reset(r) => {
+                    let input = self.input_at(r.turn, InputPoint::TurnStart);
+                    let mut from =
+                        vec![("facts", r.facts), ("text", r.text), ("dropped", r.dropped)];
+                    let choice = match r.memory {
+                        ResetMemory::None => "no_memory",
+                        ResetMemory::Committed { memory, answer } => {
+                            from.push(("memory", memory));
+                            from.push(("answer", answer));
+                            "committed"
+                        }
+                        ResetMemory::Failed { memory } => {
+                            from.push(("memory", memory));
+                            "commit_failed"
+                        }
+                    };
+                    self.decide(
+                        entry,
+                        &mut ordinal,
+                        Some(r.turn),
+                        input,
+                        (DecisionKind::Reset, choice, Some(i64::from(r.number))),
+                        &from,
+                    );
+                }
+                EntryKind::Handed(h) => {
+                    let mut from = vec![("graph", h.graph), ("neighbourhood", h.neighbourhood)];
+                    for k in &h.handed {
+                        from.push(("handed", *k));
+                        self.handed.insert(*k);
+                    }
+                    for k in &h.cut {
+                        from.push(("cut", *k));
+                    }
+                    self.decide(
+                        entry,
+                        &mut ordinal,
+                        None,
+                        None,
+                        (
+                            DecisionKind::FilesHanded,
+                            "handed",
+                            Some(h.handed.len() as i64),
+                        ),
+                        &from,
+                    );
+                }
+                EntryKind::UserTurn(u) => {
+                    let mut from = vec![("text", u.text)];
+                    let choice = match u.from {
+                        TurnFrom::Plan if u.index == 1 => "task",
+                        TurnFrom::Plan => "listed",
+                        TurnFrom::Port(id) => {
+                            from.push(("port", id));
+                            "port"
+                        }
+                    };
+                    self.decide(
+                        entry,
+                        &mut ordinal,
+                        (u.after_turn > 0).then_some(u.after_turn),
+                        None,
+                        (DecisionKind::UserTurn, choice, Some(i64::from(u.index))),
+                        &from,
+                    );
+                }
                 EntryKind::Turn(t) => {
                     self.turn(entry, t, &mut ordinal)?;
                     turn_count += 1;
@@ -601,6 +855,8 @@ impl<'a> Builder<'a> {
                 prompt_tokens: None,
                 completion_tokens: None,
                 stop: None,
+                request_id: self.served.get(&(t.turn, attempt)).copied(),
+                latency_millis: self.model_latency(t.turn, attempt),
             });
             let retried = i + 1 < t.failures.len() || t.reply.is_some();
             let (decision, input) = if retried {
@@ -621,10 +877,11 @@ impl<'a> Builder<'a> {
             );
         }
         if let Some(reply) = &t.reply {
+            let attempt = count32(t.failures.len() + 1)?;
             self.out.model_calls.push(ModelCallRow {
                 run_id: self.run_id,
                 turn: t.turn,
-                attempt: count32(t.failures.len() + 1)?,
+                attempt,
                 entry_seq: seq,
                 receipt,
                 request: t.request,
@@ -634,6 +891,8 @@ impl<'a> Builder<'a> {
                 prompt_tokens: Some(reply.usage.prompt_tokens),
                 completion_tokens: Some(reply.usage.completion_tokens),
                 stop: Some(stop_name(reply.stop).to_string()),
+                request_id: self.served.get(&(t.turn, attempt)).copied(),
+                latency_millis: self.model_latency(t.turn, attempt),
             });
         }
         for (index, call) in t.calls.iter().enumerate() {
@@ -680,6 +939,11 @@ impl<'a> Builder<'a> {
             result: None,
             result_len: None,
             pass: None,
+            latency_millis: self.between(
+                turn,
+                InputPoint::BeforeCall(index),
+                InputPoint::AfterTool(index),
+            ),
         };
         let mut from: Vec<(&str, Digest32)> = vec![
             ("call_id", call.id),
@@ -700,7 +964,30 @@ impl<'a> Builder<'a> {
                 if let Some(f) = field {
                     from.push(("field", f));
                 }
-                (kind, choice, arg) = (DecisionKind::CallRefused, word, n);
+                let decided = match refusal {
+                    CallRefusal::ReadbackDue { .. }
+                    | CallRefusal::ReadbackWrong { .. }
+                    | CallRefusal::ReadbackNotDue => DecisionKind::ReadbackRefused,
+                    CallRefusal::UnknownTool
+                    | CallRefusal::ArgsMalformed(_)
+                    | CallRefusal::Schema { .. }
+                    | CallRefusal::FinishBesideOthers
+                    | CallRefusal::ReplyTruncated
+                    | CallRefusal::CallBudget
+                    | CallRefusal::ToolBudget
+                    | CallRefusal::Denied { .. }
+                    | CallRefusal::Skipped(_)
+                    | CallRefusal::NoSuchArchive
+                    | CallRefusal::PhaseMissing { .. }
+                    | CallRefusal::SameApproach { .. }
+                    | CallRefusal::AttemptUnstated(_)
+                    | CallRefusal::NoSuchCut
+                    | CallRefusal::PathRefused(_)
+                    | CallRefusal::GraphRefused { .. }
+                    | CallRefusal::CodeRefused { .. }
+                    | CallRefusal::YieldBesideOthers => DecisionKind::CallRefused,
+                };
+                (kind, choice, arg) = (decided, word, n);
             }
             Disposition::Gated {
                 kind: gate,
@@ -774,6 +1061,164 @@ impl<'a> Builder<'a> {
                     Some(i64::from(*message)),
                 );
             }
+            Disposition::Noted { kind: note, record } => {
+                let word = match note {
+                    NoteKind::Research => "research",
+                    NoteKind::Hypothesis => "hypothesis",
+                };
+                row.disposition = "noted".to_string();
+                row.detail = Some(word.to_string());
+                row.result = Some(*record);
+                from.push(("record", *record));
+                (kind, choice, arg) = (DecisionKind::NoteKept, word.to_string(), None);
+            }
+            Disposition::Memory { op, memory, answer } => {
+                row.disposition = "memory".to_string();
+                row.detail = Some(op_name(*op).to_string());
+                row.executor = Some(*memory);
+                row.result = Some(*answer);
+                from.push(("memory", *memory));
+                from.push(("answer", *answer));
+                (kind, choice, arg) =
+                    (DecisionKind::MemoryAnswered, op_name(*op).to_string(), None);
+            }
+            Disposition::MemoryFailed { op, memory } => {
+                row.disposition = "memory_failed".to_string();
+                row.detail = Some(op_name(*op).to_string());
+                row.executor = Some(*memory);
+                from.push(("memory", *memory));
+                (kind, choice, arg) = (DecisionKind::MemoryFailed, op_name(*op).to_string(), None);
+            }
+            Disposition::Restated { reset, next_step } => {
+                row.disposition = "restated".to_string();
+                row.result = Some(*next_step);
+                row.detail_arg = Some(i64::from(*reset));
+                from.push(("next_step", *next_step));
+                (kind, choice, arg) = (
+                    DecisionKind::ReadbackOk,
+                    "restated".to_string(),
+                    Some(i64::from(*reset)),
+                );
+            }
+            Disposition::ReportRecalled { facts, text } => {
+                row.disposition = "report_recalled".to_string();
+                row.result = Some(*text);
+                from.push(("facts", *facts));
+                from.push(("text", *text));
+                (kind, choice, arg) = (DecisionKind::RecallServed, "report".to_string(), None);
+            }
+            Disposition::FileRead {
+                path,
+                key,
+                content,
+                first: _,
+                last,
+            } => {
+                let word = if self.handed.contains(key) {
+                    "asked"
+                } else {
+                    "read"
+                };
+                row.disposition = "file_read".to_string();
+                row.detail = Some(word.to_string());
+                row.detail_arg = Some(i64::from(*last));
+                row.result = Some(*content);
+                from.push(("path", *path));
+                from.push(("key", *key));
+                from.push(("content", *content));
+                (kind, choice, arg) = (
+                    DecisionKind::FileRead,
+                    word.to_string(),
+                    Some(i64::from(*last)),
+                );
+            }
+            Disposition::GraphWalked {
+                entries,
+                graph,
+                answer,
+            } => {
+                row.disposition = "graph_walked".to_string();
+                row.result = Some(*answer);
+                row.detail_arg = i64::try_from(*entries).ok();
+                from.push(("graph", *graph));
+                from.push(("answer", *answer));
+                (kind, choice, arg) = (
+                    DecisionKind::GraphWalked,
+                    "walked".to_string(),
+                    i64::try_from(*entries).ok(),
+                );
+            }
+            Disposition::SymbolRead {
+                path,
+                name,
+                key,
+                file,
+                content,
+                graph,
+                start,
+                end,
+                surface,
+                body,
+            } => {
+                let bytes = i64::from(end.saturating_sub(*start));
+                row.disposition = "symbol_read".to_string();
+                row.detail = Some("read".to_string());
+                row.detail_arg = Some(bytes);
+                row.result = Some(*content);
+                from.push(("path", *path));
+                from.push(("name", *name));
+                from.push(("key", *key));
+                from.push(("file", *file));
+                from.push(("content", *content));
+                from.push(("graph", *graph));
+                from.push(("surface", *surface));
+                from.push(("body", *body));
+                (kind, choice, arg) = (DecisionKind::SymbolRead, "read".to_string(), Some(bytes));
+            }
+            Disposition::SeamWalked {
+                path,
+                name,
+                graph,
+                list,
+                answer,
+                seams,
+                listed: _,
+            } => {
+                row.disposition = "seam_walked".to_string();
+                row.result = Some(*answer);
+                row.detail_arg = Some(i64::from(*seams));
+                from.push(("path", *path));
+                from.push(("name", *name));
+                from.push(("graph", *graph));
+                from.push(("list", *list));
+                from.push(("answer", *answer));
+                (kind, choice, arg) = (
+                    DecisionKind::SeamWalked,
+                    "walked".to_string(),
+                    Some(i64::from(*seams)),
+                );
+            }
+            Disposition::Yielded {
+                user_turn,
+                reply,
+                next,
+            } => {
+                let word = match next {
+                    YieldNext::Delivered => "delivered",
+                    YieldNext::Ended => "ended",
+                    YieldNext::SourceFailed => "source_failed",
+                };
+                row.disposition = "yielded".to_string();
+                row.detail = Some(word.to_string());
+                row.detail_arg = Some(i64::from(*user_turn));
+                row.result = Some(*reply);
+                from.push(("reply", *reply));
+                (kind, choice, arg) = (
+                    DecisionKind::Yielded,
+                    word.to_string(),
+                    Some(i64::from(*user_turn)),
+                );
+            }
         }
         let input = self.input_at(turn, InputPoint::BeforeCall(index));
         self.out.tool_calls.push(row);
@@ -785,5 +1230,30 @@ impl<'a> Builder<'a> {
             (kind, &choice, arg),
             &from,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every notice role has its own word, and a numbered role keeps its
+    /// number.
+    #[test]
+    fn every_notice_role_has_its_own_word() {
+        let roles = [
+            NoticeRole::TimeWarning,
+            NoticeRole::TimeUp,
+            NoticeRole::Schedule(1),
+            NoticeRole::IdleContinue,
+            NoticeRole::RepeatWarning,
+            NoticeRole::Truncated,
+            NoticeRole::Archived(1),
+            NoticeRole::Reset(1),
+            NoticeRole::Pinned(3),
+        ];
+        let words: BTreeSet<&str> = roles.iter().map(|r| notice_name(*r).0).collect();
+        assert_eq!(words.len(), roles.len());
+        assert_eq!(notice_name(NoticeRole::Pinned(3)), ("pinned", Some(3)));
     }
 }

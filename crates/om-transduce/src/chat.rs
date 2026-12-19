@@ -16,10 +16,20 @@
 //!
 //! What the build does not carry is refused by name, before anything is
 //! rendered, with the hole `H-TOKENIZER-01` and a `feature=` key:
-//! `thinking`, `parts`, `image`, `video`, `reasoning_content`, and `tools`,
+//! `thinking`, `parts`, `image`, `video`, and `tools`,
 //! `tool_calls`, `tool_role` under a template that has no tool layout. What the template itself raises on (no messages, no
 //! user query, a system message that is not first) is an invalid request,
 //! with the same order of checks as the template.
+//!
+//! An assistant message's `reasoning_content` field is rendered the way the
+//! checkpoint's own template renders it (packet HAR-LIVE; before it the
+//! field was refused by name). When the field is given it is the turn's
+//! reasoning, trimmed, and the content is taken whole: it is not split at a
+//! closing reasoning mark. After the last user query the turn is the opening
+//! mark, the reasoning, the closing mark and the content; at or before the
+//! last user query the turn is the content alone and the field is dropped,
+//! as the template drops it. A field that is the empty string is still a
+//! field: the content is not split.
 //!
 //! The parity of text and ids with the reference, for a fixed set of
 //! conversations, is `tests/template_parity.rs`; its criterion is
@@ -135,12 +145,13 @@ fn refuse_unbuilt(i: usize, m: &ChatMessage, tools: bool) -> Result<(), OmError>
             format!("message={i}, tool_calls={}", m.tool_calls.len()),
         ));
     }
-    if m.reasoning_content.is_some() {
-        return Err(not_built(
-            "reasoning_content",
-            "the reasoning_content field",
-            format!("message={i}"),
-        ));
+    if m.reasoning_content.is_some() && m.role != Role::Assistant {
+        // The template reads the field on an assistant message only and
+        // drops it anywhere else without a word.
+        return Err(OmError::Invalid(format!(
+            "a message that is not the assistant's carries a reasoning_content field (message={i}, role={})",
+            m.role.name()
+        )));
     }
     if m.role == Role::Tool && !tools {
         return Err(tool_role(i));
@@ -291,11 +302,18 @@ pub fn render_text(template: &Template, request: &ChatRequest) -> Result<Rendere
             Role::System => (template.system(), content, ""),
             Role::User => (template.user(), content, ""),
             Role::Assistant => {
-                let (reasoning, answer) = split_reasoning(
-                    content,
-                    template.reasoning_open(),
-                    template.reasoning_close(),
-                );
+                // The template: a `reasoning_content` that is a string is
+                // the reasoning and the content stays whole; otherwise the
+                // content is split at the closing mark. Either way the
+                // reasoning is then trimmed.
+                let (reasoning, answer) = match &m.reasoning_content {
+                    Some(field) => (jinja_trim(field), content),
+                    None => split_reasoning(
+                        content,
+                        template.reasoning_open(),
+                        template.reasoning_close(),
+                    ),
+                };
                 if i > last_query {
                     (template.assistant_after_query(), answer, reasoning)
                 } else {

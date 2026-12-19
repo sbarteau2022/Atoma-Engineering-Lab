@@ -1,0 +1,15 @@
+== 2026-12-19T18:15:56Z BEFORE
+vm.swapusage: total = 4096.00M  used = 3319.56M  free = 776.44M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix head d10255b3dc7d795ef7753297d26e100de5dc931343a46a7965cc0bfff06ba49a
+== cmd: /Users/alexbutkovich/dev/mc1-checks/mc1-chk-old /Users/alexbutkovich/models/Qwen3.5-0.8B-4bit
+MC1_DUMP tensors=133
+engine OPENED
+== exit 0
+== 2026-12-19T18:15:59Z AFTER
+vm.swapusage: total = 4096.00M  used = 3319.56M  free = 776.44M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

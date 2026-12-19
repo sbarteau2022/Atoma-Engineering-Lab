@@ -18,6 +18,62 @@
 //! an older file's content is to delete it and index the run folders again.
 //! A file that has tables but no version is refused too.
 //!
+//! # Version 6
+//!
+//! Version 6 (packet CODE-4) adds the decision kinds `symbol_read` (a call
+//! of the symbol read tool; `choice` `read`, `arg` the symbol's bytes,
+//! inputs the path, the name, the file's key and bytes, the symbol's
+//! content, the code graph and the symbol's surface and body digests) and
+//! `seam_walked` (a call of the seam walk tool; `choice` `walked`, `arg`
+//! the seams the graph gave, inputs the path, the name, the code graph,
+//! the seam list and the answer), the refusal words `code_*` (`arg` and
+//! `field` as the fault carries them) and the disposition words
+//! `symbol_read` and `seam_walked`. No column is added or changed. A
+//! version 5 file is refused like any other version.
+//!
+//! # Version 5
+//!
+//! Version 5 (packet HAR-TURN) adds the decision kinds `user_turn` (one for
+//! each `UserTurn` entry; `choice` `task`, `listed` or `port`, `arg` the
+//! turn's index, inputs the text and, from a port, the port's identity) and
+//! `yielded` (a call of the yield tool; `choice` `delivered`, `ended` or
+//! `source_failed`, `arg` the user turn it answered, input the reply), the
+//! refusal word `yield_beside_others`, the disposition word `yielded`, and
+//! the outcome words `turns_done` and `turn_source_failed`. No column is
+//! added or changed. A version 4 file is refused like any other version.
+//!
+//! # Version 4
+//!
+//! Version 4 (packet CTX-2) adds the decision kinds `file_read` (choice
+//! `read`, or `asked` for a version a reset had already handed in: what
+//! the harness handed in and what the agent asked for are kept apart),
+//! `files_handed` (one for each `Handed` entry; `arg` the files pinned;
+//! inputs the graph, the neighbourhood, and each handed and cut key) and
+//! `graph_walked`, the notice word `pinned`, the refusal words `path_*`
+//! and `graph_*`, and the disposition words `file_read` and
+//! `graph_walked`. No column is added or changed. A version 3 file is
+//! refused like any other version.
+//!
+//! # Version 3
+//!
+//! Version 3 (packet CTX-1b) adds the decision kinds `reset` (one for each
+//! `Reset` entry, chosen from its facts, report text and dropped span),
+//! `readback_ok` and `readback_refused`, the notice word `reset`, the
+//! refusal word `no_such_cut`, the disposition words `restated` and
+//! `report_recalled`, and the outcome words `report_unrenderable` and
+//! `readback_failed`. No column is added or changed. A version 2 file is
+//! refused like any other version: a version 2 reader would refuse the new
+//! decision kinds when it read them, so the version names the vocabulary.
+//!
+//! # Version 2
+//!
+//! Version 2 (packet LOOP-2) adds `model_call.request_id` (the server's
+//! request id from a `Served` entry), `model_call.latency_millis` and
+//! `tool_call.latency_millis` (derived from the hook readings, below), and
+//! the decision kinds `note_kept`, `memory_answered`, `memory_failed` and
+//! `attempt`. The input points `after_model` and `after_tool` are new words
+//! of `input.point`. A version 1 file is refused like any other version.
+//!
 //! # Version 1
 //!
 //! Every digest is a 32-byte BLOB and every integer an INTEGER; no column
@@ -44,7 +100,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
 /// The schema version this build writes and reads.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 6;
 
 /// `application_id` of a telemetry file: "OMT1" as a big-endian integer.
 pub const APPLICATION_ID: i32 = 0x4F4D_5431;
@@ -116,6 +172,8 @@ CREATE TABLE model_call (
     prompt_tokens     INTEGER,
     completion_tokens INTEGER,
     stop              TEXT,
+    request_id        INTEGER,
+    latency_millis    INTEGER,
     PRIMARY KEY (run_id, turn, attempt)
 ) WITHOUT ROWID;
 
@@ -138,6 +196,7 @@ CREATE TABLE tool_call (
     result      BLOB CHECK (result IS NULL OR length(result) = 32),
     result_len  INTEGER,
     pass        BLOB CHECK (pass IS NULL OR length(pass) = 32),
+    latency_millis INTEGER,
     PRIMARY KEY (run_id, turn, call_index)
 ) WITHOUT ROWID;
 

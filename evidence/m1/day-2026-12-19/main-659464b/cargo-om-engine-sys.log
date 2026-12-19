@@ -1,0 +1,72 @@
+== 2026-12-19T14:51:50Z BEFORE
+vm.swapusage: total = 2048.00M  used = 735.94M  free = 1312.06M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix head 659464b5e82eff8ce093e77efceeb4c4ff53179adc09f86d8e7ffbc027c4e38e
+== cmd: cargo test --release --offline -p om-engine-sys --features mlx --no-fail-fast -- --test-threads=1
+   Compiling om-engine-sys v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-engine-sys)
+    Finished `release` profile [optimized] target(s) in 18.42s
+     Running unittests src/lib.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-engine-sys/d6df0004ed4f1d6e/out/om_engine_sys-d6df0004ed4f1d6e)
+
+running 22 tests
+test abi::tests::a_moved_field_is_named ... ok
+test abi::tests::a_moved_field_of_the_hardware_records_is_named ... ok
+test abi::tests::the_mirror_has_the_layout_the_compiler_gave_the_header ... ok
+test engine::count_tests::a_length_above_u32_is_refused_by_name_and_not_cut ... ok
+test raw::tests::a_description_that_breaks_the_header_s_rules_never_becomes_a_descriptor ... ok
+test raw::tests::a_path_that_is_not_utf8_is_passed_unchanged ... ok
+test raw::tests::every_field_of_every_layer_kind_lands_where_the_header_puts_it ... ok
+test raw::tests::the_checkpoint_path_crosses_byte_for_byte_or_is_refused ... ok
+test raw::tests::the_phase_encoder_and_injections_are_owned_and_pointed_at ... ok
+test sha256::tests::the_published_vectors ... ok
+test tests::a_record_that_cannot_drive_selection_is_refused_with_its_values ... ok
+test tests::a_value_the_platform_did_not_report_is_none_not_zero ... ok
+test tests::an_accelerator_record_keeps_unreported_values_as_none ... ok
+test tests::an_arch_record_with_a_bad_id_or_unknown_kind_is_refused_by_value ... ok
+test tests::the_m1_record_becomes_the_typed_record ... ok
+test tests::this_machine_is_identified ... ok
+test tests::this_machine_s_accelerator_arch_is_reported_or_named_as_unprobed ... ok
+test tests::this_machine_s_accelerator_is_reported_or_named_as_unprobed ... ok
+test weights::tests::geometry_the_checkpoint_does_not_have_is_zero_in_the_c_form ... ok
+test weights::tests::text_with_a_nul_is_refused ... ok
+test weights::tests::the_c_form_carries_every_value_and_owns_its_text ... ok
+test weights::tests::the_header_s_rules_are_checked_against_the_model ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/engine.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-engine-sys/4faaee557efc5e55/out/engine-4faaee557efc5e55)
+
+running 9 tests
+test a_pool_the_header_forbids_is_refused_at_create ... ok
+test a_step_returns_a_token_logits_a_receipt_and_changes_the_pages ... ok
+test caps_are_what_the_header_computes ... ok
+test page_ids_pack_the_generation_above_the_index ... ok
+test run_detailed_keeps_every_status_and_run_is_built_on_it ... ok
+test the_content_check_changes_no_output_and_is_fixed_at_the_first_step ... ok
+test the_engine_s_refusals_come_back_in_its_own_words ... ok
+test the_reference_executor_refuses_the_overlapped_step ... ok
+test two_engines_given_the_same_plan_return_the_same_bytes ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/mlx_define.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-engine-sys/be3b50c8da979a93/out/mlx_define-be3b50c8da979a93)
+
+running 2 tests
+test every_compile_goes_through_the_one_builder_that_sets_the_define ... ok
+test every_source_file_that_reads_the_define_is_compiled_by_this_build ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests om_engine_sys
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== exit 0
+== 2026-12-19T14:52:09Z AFTER
+vm.swapusage: total = 2048.00M  used = 735.94M  free = 1312.06M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

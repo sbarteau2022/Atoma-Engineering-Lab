@@ -1,0 +1,833 @@
+== 2026-12-19T17:54:32Z BEFORE
+vm.swapusage: total = 4096.00M  used = 3519.56M  free = 576.44M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix head d10255b3dc7d795ef7753297d26e100de5dc931343a46a7965cc0bfff06ba49a
+== cmd: cargo test --release --offline -p om-drive --features mlx --no-fail-fast -- --nocapture --test-threads=1
+   Compiling om-drive v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-drive)
+   Compiling om-core v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-core)
+   Compiling om-discover v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-discover)
+    Finished `release` profile [optimized] target(s) in 24.02s
+     Running unittests src/lib.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/8d7616207cbac378/out/om_drive-8d7616207cbac378)
+
+running 54 tests
+test front::tests::a_dropped_sink_wakes_the_async_client_with_driver_stopped ... ok
+test front::tests::a_full_ingress_is_a_typed_refusal_that_sends_nothing ... ok
+test front::tests::a_panicked_driver_thread_is_a_refusal_that_carries_the_panic ... 
+thread '<unnamed>' (209091) panicked at crates/om-drive/src/front.rs:984:13:
+the pool broke at page 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (209092) panicked at crates/om-drive/src/front.rs:994:68:
+plain text
+
+thread '<unnamed>' (209093) panicked at crates/om-drive/src/front.rs:999:13:
+Box<dyn Any>
+ok
+test front::tests::a_reply_answers_once_and_an_unanswered_one_is_closed ... ok
+test front::tests::an_async_stream_is_woken_once_per_step_and_then_by_its_end ... ok
+test front::tests::async_submit_and_cancel_refuse_a_full_ingress_and_send_nothing ... ok
+test front::tests::the_latest_waker_is_the_one_woken ... ok
+test lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name ... ok
+test lane::record_faults::a_lane_on_another_executor_than_the_reference_one_is_refused_by_name ... ok
+test lane::record_faults::the_recorder_refuses_an_engine_answer_that_is_not_the_verify_of_the_plans_drafts ... ok
+test lane::tests::a_fixed_length_outside_the_abi_range_is_refused_by_name ... ok
+test lane::tests::a_lane_chain_that_differs_from_the_cores_is_rebuilt_from_the_view ... ok
+test lane::tests::a_proposal_over_a_stale_prefix_is_refused_by_the_regulator_and_the_lane_abstains ... ok
+test lane::tests::a_rebuild_refuses_every_log_the_live_lane_cannot_write_by_name ... ok
+test lane::tests::a_view_that_does_not_extend_what_the_lane_holds_is_seen_through_the_chain ... ok
+test lane::tests::an_ask_through_the_policy_compares_and_hashes_a_page_at_any_length ... ok
+test lane::tests::below_one_page_another_salt_is_not_an_extension ... ok
+test lane::tests::most_recent_beats_earliest_and_short_matches_abstain ... ok
+test lane::tests::the_cells_bucket_as_the_owner_cell_does ... ok
+test lane::tests::the_lane_prefix_is_the_chain_hash_recomputed_from_the_tokens ... ok
+test lane::tests::the_lane_proposes_what_followed_the_most_recent_match_and_stops_before_a_stop_token ... ok
+test lane::tests::the_match_is_the_longest_and_most_recent_on_every_prefix ... ok
+test lane::tests::the_match_is_the_longest_and_most_recent_on_the_periodic_sequences ... ok
+test lane::tests::the_recency_work_of_n_appends_grows_no_faster_than_n_log_n ... LANE-LINEAR H-2 one repeated token: n=4096 work=12286 bound=3145728
+LANE-LINEAR H-2 one repeated token: n=16384 work=49150 bound=14680064
+LANE-LINEAR H-2 one repeated token: n=65536 work=196606 bound=67108864
+LANE-LINEAR H-2 period 2: n=4096 work=32742 bound=3145728
+LANE-LINEAR H-2 period 2: n=16384 work=131046 bound=14680064
+LANE-LINEAR H-2 period 2: n=65536 work=524262 bound=67108864
+LANE-LINEAR H-2 period 7: n=4096 work=32682 bound=3145728
+LANE-LINEAR H-2 period 7: n=16384 work=130986 bound=14680064
+LANE-LINEAR H-2 period 7: n=65536 work=524202 bound=67108864
+LANE-LINEAR H-2 Fibonacci word: n=4096 work=113462 bound=3145728
+LANE-LINEAR H-2 Fibonacci word: n=16384 work=550090 bound=14680064
+LANE-LINEAR H-2 Fibonacci word: n=65536 work=2593235 bound=67108864
+LANE-LINEAR H-2 generator over 4: n=4096 work=70106 bound=3145728
+LANE-LINEAR H-2 generator over 4: n=16384 work=331888 bound=14680064
+LANE-LINEAR H-2 generator over 4: n=65536 work=1526472 bound=67108864
+LANE-LINEAR H-2 generator over 1000: n=4096 work=16233 bound=3145728
+LANE-LINEAR H-2 generator over 1000: n=16384 work=66372 bound=14680064
+LANE-LINEAR H-2 generator over 1000: n=65536 work=274638 bound=67108864
+LANE-LINEAR H-2 Thue-Morse word: n=4096 work=132390 bound=3145728
+LANE-LINEAR H-2 Thue-Morse word: n=16384 work=633696 bound=14680064
+LANE-LINEAR H-2 Thue-Morse word: n=65536 work=2963246 bound=67108864
+ok
+test lane::tests::with_the_cores_chain_the_prefix_and_the_compare_cost_a_page_at_any_length ... ok
+test policy::tests::a_capped_length_is_longer_than_any_count_and_predicts_the_bound ... ok
+test policy::tests::a_length_equal_to_what_the_request_has_generated_is_not_above_it ... ok
+test policy::tests::a_planned_chunk_is_taken_as_named_and_never_put_to_the_regulator ... ok
+test policy::tests::a_scheduler_point_acts_on_the_reference_and_is_refused_on_mlx ... ok
+test policy::tests::acting_on_two_options_is_refused_by_name_and_names_no_action_to_run ... ok
+test policy::tests::every_error_a_policy_meets_during_an_input_is_kept_in_order ... ok
+test policy::tests::fewer_than_four_longer_lengths_is_the_bound ... ok
+test policy::tests::off_writes_no_forward_class_of_decision ... ok
+test policy::tests::one_option_is_a_count_and_not_a_choice ... ok
+test policy::tests::only_a_stop_or_a_length_end_is_kept ... ok
+test policy::tests::only_lengths_above_what_the_request_has_generated_are_read ... ok
+test policy::tests::seventeen_options_is_too_many_to_ask_not_no_choice ... ok
+test policy::tests::shadow_keeps_the_default_when_the_regulator_proposes_another ... ok
+test policy::tests::shadow_records_the_regulator_answer_beside_the_default ... ok
+test policy::tests::the_asking_request_is_counted_at_its_prediction_too ... ok
+test policy::tests::the_history_keeps_the_last_sixty_four ... ok
+test policy::tests::the_history_policy_is_named_apart_and_extends_the_acting_rules ... ok
+test policy::tests::the_option_set_digest_does_not_depend_on_order ... ok
+test policy::tests::the_rules_text_states_the_constants_the_code_uses ... ok
+test policy::tests::withheld_counts_every_request_at_its_bound_whatever_finished ... ok
+test record::tests::a_checked_reuse_of_a_true_digest_passes_and_counts_as_reused ... ok
+test record::tests::a_page_outside_the_pool_is_refused_by_name ... ok
+test record::tests::a_poisoned_digest_is_refused_by_name_when_reuse_is_checked ... ok
+test record::tests::a_verify_step_is_banded_by_its_pass_at_the_context_after_every_draft ... ok
+test record::tests::kernels_bound_to_the_mlx_executor_off_the_served_settings_are_refused ... ok
+test record::tests::rows_group_in_plan_order_by_the_cap_and_a_group_of_one_runs_alone ... ok
+test writer::tests::a_refusal_of_the_last_operation_is_returned_at_the_end ... ok
+test writer::tests::a_refusal_on_the_writers_thread_reaches_the_next_call_and_ends_the_log ... ok
+test writer::tests::the_writers_log_is_the_one_written_in_line ... ok
+
+test result: ok. 54 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.15s
+
+     Running tests/acting.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/17111b2b7fd89c09/out/acting-17111b2b7fd89c09)
+
+running 5 tests
+test a_draft_or_a_lane_offered_in_acting_is_refused_by_name ... ok
+test a_planted_lossy_option_is_refused_in_acting_before_the_engine_runs_it ... ok
+test a_scheduler_option_outside_the_served_executors_set_is_refused_in_acting_by_name ... ok
+test acting_on_an_engine_the_driver_did_not_build_is_refused_at_open ... ok
+test replies_run_records_and_verify_run_agree_in_off_shadow_and_acting_on_the_s2_shape ... T-A dense: steps off/shadow/acting 65/65/78, arrivals mid-generation 10, preemptions 7, evicted pages 72, prefix hit tokens 116
+T-A dense: acting decisions 83, of them not the default 22 at {Admission}
+T-A hgdn: steps off/shadow/acting 77/77/84, arrivals mid-generation 11, preemptions 16, evicted pages 92, prefix hit tokens 188
+T-A hgdn: acting decisions 55, of them not the default 44 at {Admission}
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+
+     Running tests/acting_cost.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/33bb905133fe6a69/out/acting_cost-33bb905133fe6a69)
+
+running 7 tests
+test length_history_changes_nothing_in_a_roomy_pool ... LENGTH-HISTORY dense seed 1 pages 400 every 1 | stopped early 11/24
+  off       steps  139 tokens_in   880 preempt   0 evicted    0 mean_end   70.2 holds   0
+  withheld  steps  139 tokens_in   880 preempt   0 evicted    0 mean_end   70.2 holds   0
+  in-run    steps  139 tokens_in   880 preempt   0 evicted    0 mean_end   70.2 holds   0
+LENGTH-HISTORY dense seed 2 pages 400 every 1 | stopped early 9/24
+  off       steps  162 tokens_in   919 preempt   0 evicted    0 mean_end   94.3 holds   0
+  withheld  steps  162 tokens_in   919 preempt   0 evicted    0 mean_end   94.3 holds   0
+  in-run    steps  162 tokens_in   919 preempt   0 evicted    0 mean_end   94.3 holds   0
+LENGTH-HISTORY dense seed 3 pages 400 every 1 | stopped early 11/24
+  off       steps  165 tokens_in   886 preempt   0 evicted    0 mean_end   85.7 holds   0
+  withheld  steps  165 tokens_in   886 preempt   0 evicted    0 mean_end   85.7 holds   0
+  in-run    steps  165 tokens_in   886 preempt   0 evicted    0 mean_end   85.7 holds   0
+LENGTH-HISTORY dense seed 4 pages 400 every 1 | stopped early 13/24
+  off       steps  150 tokens_in   851 preempt   0 evicted    0 mean_end   82.0 holds   0
+  withheld  steps  150 tokens_in   851 preempt   0 evicted    0 mean_end   82.0 holds   0
+  in-run    steps  150 tokens_in   851 preempt   0 evicted    0 mean_end   82.0 holds   0
+LENGTH-HISTORY dense seed 5 pages 400 every 1 | stopped early 12/24
+  off       steps  171 tokens_in   971 preempt   0 evicted    0 mean_end   95.5 holds   0
+  withheld  steps  171 tokens_in   971 preempt   0 evicted    0 mean_end   95.5 holds   0
+  in-run    steps  171 tokens_in   971 preempt   0 evicted    0 mean_end   95.5 holds   0
+LENGTH-HISTORY dense seed 6 pages 400 every 1 | stopped early 15/24
+  off       steps  125 tokens_in   750 preempt   0 evicted    0 mean_end   70.6 holds   0
+  withheld  steps  125 tokens_in   750 preempt   0 evicted    0 mean_end   70.6 holds   0
+  in-run    steps  125 tokens_in   750 preempt   0 evicted    0 mean_end   70.6 holds   0
+LENGTH-HISTORY dense seed 7 pages 400 every 1 | stopped early 10/24
+  off       steps  158 tokens_in   934 preempt   0 evicted    0 mean_end   88.3 holds   0
+  withheld  steps  158 tokens_in   934 preempt   0 evicted    0 mean_end   88.3 holds   0
+  in-run    steps  158 tokens_in   934 preempt   0 evicted    0 mean_end   88.3 holds   0
+LENGTH-HISTORY dense seed 8 pages 400 every 1 | stopped early 15/24
+  off       steps  133 tokens_in   841 preempt   0 evicted    0 mean_end   66.8 holds   0
+  withheld  steps  133 tokens_in   841 preempt   0 evicted    0 mean_end   66.8 holds   0
+  in-run    steps  133 tokens_in   841 preempt   0 evicted    0 mean_end   66.8 holds   0
+LENGTH-HISTORY recurrent seed 1 pages 400 every 1 | stopped early 19/24
+  off       steps  137 tokens_in   796 preempt   0 evicted    0 mean_end   69.0 holds   0
+  withheld  steps  137 tokens_in   796 preempt   0 evicted    0 mean_end   69.0 holds   0
+  in-run    steps  137 tokens_in   796 preempt   0 evicted    0 mean_end   69.0 holds   0
+LENGTH-HISTORY recurrent seed 2 pages 400 every 1 | stopped early 15/24
+  off       steps  165 tokens_in   903 preempt   0 evicted    0 mean_end   86.8 holds   0
+  withheld  steps  165 tokens_in   903 preempt   0 evicted    0 mean_end   86.8 holds   0
+  in-run    steps  165 tokens_in   903 preempt   0 evicted    0 mean_end   86.8 holds   0
+LENGTH-HISTORY recurrent seed 3 pages 400 every 1 | stopped early 16/24
+  off       steps  152 tokens_in   803 preempt   0 evicted    0 mean_end   73.5 holds   0
+  withheld  steps  152 tokens_in   803 preempt   0 evicted    0 mean_end   73.5 holds   0
+  in-run    steps  152 tokens_in   803 preempt   0 evicted    0 mean_end   73.5 holds   0
+LENGTH-HISTORY recurrent seed 4 pages 400 every 1 | stopped early 21/24
+  off       steps  123 tokens_in   726 preempt   0 evicted    0 mean_end   66.0 holds   0
+  withheld  steps  123 tokens_in   726 preempt   0 evicted    0 mean_end   66.0 holds   0
+  in-run    steps  123 tokens_in   726 preempt   0 evicted    0 mean_end   66.0 holds   0
+LENGTH-HISTORY recurrent seed 5 pages 400 every 1 | stopped early 18/24
+  off       steps  131 tokens_in   791 preempt   0 evicted    0 mean_end   57.4 holds   0
+  withheld  steps  131 tokens_in   791 preempt   0 evicted    0 mean_end   57.4 holds   0
+  in-run    steps  131 tokens_in   791 preempt   0 evicted    0 mean_end   57.4 holds   0
+LENGTH-HISTORY recurrent seed 6 pages 400 every 1 | stopped early 16/24
+  off       steps  157 tokens_in   804 preempt   0 evicted    0 mean_end   72.9 holds   0
+  withheld  steps  157 tokens_in   804 preempt   0 evicted    0 mean_end   72.9 holds   0
+  in-run    steps  157 tokens_in   804 preempt   0 evicted    0 mean_end   72.9 holds   0
+LENGTH-HISTORY recurrent seed 7 pages 400 every 1 | stopped early 15/24
+  off       steps  165 tokens_in   905 preempt   0 evicted    0 mean_end   90.2 holds   0
+  withheld  steps  165 tokens_in   905 preempt   0 evicted    0 mean_end   90.2 holds   0
+  in-run    steps  165 tokens_in   905 preempt   0 evicted    0 mean_end   90.2 holds   0
+LENGTH-HISTORY recurrent seed 8 pages 400 every 1 | stopped early 15/24
+  off       steps  162 tokens_in   904 preempt   0 evicted    0 mean_end   86.6 holds   0
+  withheld  steps  162 tokens_in   904 preempt   0 evicted    0 mean_end   86.6 holds   0
+  in-run    steps  162 tokens_in   904 preempt   0 evicted    0 mean_end   86.6 holds   0
+ok
+test length_history_changes_nothing_where_every_reply_runs_to_its_cap ... ok
+test length_history_is_refused_outside_acting ... ok
+test length_history_on_the_development_seeds ... LENGTH-HISTORY dense seed 1 pages 28 every 1 | stopped early 11/24
+  off       steps  182 tokens_in  1079 preempt  12 evicted  225 mean_end   81.7 holds   0
+  withheld  steps  224 tokens_in   935 preempt   2 evicted  194 mean_end  108.1 holds 149
+  in-run    steps  226 tokens_in   943 preempt   3 evicted  196 mean_end  108.2 holds 138
+LENGTH-HISTORY dense seed 1 pages 28 every 3 | stopped early 11/24
+  off       steps  180 tokens_in  1047 preempt  11 evicted  218 mean_end   83.5 holds   0
+  withheld  steps  224 tokens_in   935 preempt   2 evicted  194 mean_end  108.1 holds 147
+  in-run    steps  226 tokens_in   943 preempt   3 evicted  196 mean_end  108.2 holds 136
+LENGTH-HISTORY dense seed 1 pages 40 every 1 | stopped early 11/24
+  off       steps  141 tokens_in   898 preempt   2 evicted  173 mean_end   70.6 holds   0
+  withheld  steps  171 tokens_in   912 preempt   0 evicted  177 mean_end   77.4 holds  59
+  in-run    steps  171 tokens_in   912 preempt   0 evicted  177 mean_end   77.4 holds  59
+LENGTH-HISTORY dense seed 1 pages 40 every 3 | stopped early 11/24
+  off       steps  141 tokens_in   899 preempt   2 evicted  174 mean_end   71.2 holds   0
+  withheld  steps  172 tokens_in   912 preempt   0 evicted  177 mean_end   78.2 holds  60
+  in-run    steps  172 tokens_in   912 preempt   0 evicted  177 mean_end   78.2 holds  60
+LENGTH-HISTORY dense seed 2 pages 28 every 1 | stopped early 9/24
+  off       steps  203 tokens_in  1067 preempt  11 evicted  225 mean_end  126.2 holds   0
+  withheld  steps  230 tokens_in  1049 preempt   5 evicted  223 mean_end  138.1 holds 101
+  in-run    steps  230 tokens_in  1049 preempt   5 evicted  223 mean_end  138.1 holds 101
+LENGTH-HISTORY dense seed 2 pages 28 every 3 | stopped early 9/24
+  off       steps  203 tokens_in  1067 preempt  11 evicted  225 mean_end  126.2 holds   0
+  withheld  steps  230 tokens_in  1049 preempt   5 evicted  223 mean_end  138.1 holds 101
+  in-run    steps  230 tokens_in  1049 preempt   5 evicted  223 mean_end  138.1 holds 101
+LENGTH-HISTORY dense seed 2 pages 40 every 1 | stopped early 9/24
+  off       steps  162 tokens_in   919 preempt   0 evicted  181 mean_end   94.3 holds   0
+  withheld  steps  177 tokens_in   919 preempt   0 evicted  180 mean_end  102.3 holds  38
+  in-run    steps  177 tokens_in   919 preempt   0 evicted  180 mean_end  102.3 holds  38
+LENGTH-HISTORY dense seed 2 pages 40 every 3 | stopped early 9/24
+  off       steps  162 tokens_in   919 preempt   0 evicted  181 mean_end   94.3 holds   0
+  withheld  steps  177 tokens_in   919 preempt   0 evicted  180 mean_end  102.3 holds  38
+  in-run    steps  177 tokens_in   919 preempt   0 evicted  180 mean_end  102.3 holds  38
+LENGTH-HISTORY recurrent seed 1 pages 28 every 1 | stopped early 19/24
+  off       steps  168 tokens_in  1028 preempt  15 evicted  208 mean_end   79.7 holds   0
+  withheld  steps  194 tokens_in   844 preempt   0 evicted  172 mean_end   86.9 holds 109
+  in-run    steps  171 tokens_in   844 preempt   0 evicted  172 mean_end   82.8 holds  75
+LENGTH-HISTORY recurrent seed 1 pages 28 every 3 | stopped early 19/24
+  off       steps  168 tokens_in  1028 preempt  15 evicted  208 mean_end   79.7 holds   0
+  withheld  steps  194 tokens_in   844 preempt   0 evicted  172 mean_end   86.9 holds 109
+  in-run    steps  171 tokens_in   844 preempt   0 evicted  172 mean_end   82.8 holds  75
+LENGTH-HISTORY recurrent seed 1 pages 40 every 1 | stopped early 19/24
+  off       steps  140 tokens_in   828 preempt   0 evicted  156 mean_end   69.7 holds   0
+  withheld  steps  144 tokens_in   828 preempt   0 evicted  156 mean_end   71.2 holds  17
+  in-run    steps  143 tokens_in   828 preempt   0 evicted  156 mean_end   69.8 holds   3
+LENGTH-HISTORY recurrent seed 1 pages 40 every 3 | stopped early 19/24
+  off       steps  140 tokens_in   828 preempt   0 evicted  156 mean_end   69.7 holds   0
+  withheld  steps  144 tokens_in   828 preempt   0 evicted  156 mean_end   71.2 holds  17
+  in-run    steps  143 tokens_in   828 preempt   0 evicted  156 mean_end   69.8 holds   3
+LENGTH-HISTORY recurrent seed 2 pages 28 every 1 | stopped early 15/24
+  off       steps  197 tokens_in  1124 preempt  18 evicted  231 mean_end  100.0 holds   0
+  withheld  steps  233 tokens_in   939 preempt   2 evicted  198 mean_end  124.4 holds 127
+  in-run    steps  243 tokens_in   966 preempt   3 evicted  202 mean_end  125.3 holds 133
+LENGTH-HISTORY recurrent seed 2 pages 28 every 3 | stopped early 15/24
+  off       steps  197 tokens_in  1124 preempt  18 evicted  231 mean_end  100.0 holds   0
+  withheld  steps  233 tokens_in   939 preempt   2 evicted  198 mean_end  124.4 holds 127
+  in-run    steps  243 tokens_in   966 preempt   3 evicted  202 mean_end  125.3 holds 133
+LENGTH-HISTORY recurrent seed 2 pages 40 every 1 | stopped early 15/24
+  off       steps  165 tokens_in   903 preempt   0 evicted  170 mean_end   86.8 holds   0
+  withheld  steps  181 tokens_in   903 preempt   0 evicted  173 mean_end   91.2 holds  27
+  in-run    steps  181 tokens_in   903 preempt   0 evicted  173 mean_end   91.2 holds  27
+LENGTH-HISTORY recurrent seed 2 pages 40 every 3 | stopped early 15/24
+  off       steps  165 tokens_in   903 preempt   0 evicted  170 mean_end   86.8 holds   0
+  withheld  steps  181 tokens_in   903 preempt   0 evicted  173 mean_end   91.2 holds  27
+  in-run    steps  181 tokens_in   903 preempt   0 evicted  173 mean_end   91.2 holds  27
+LENGTH-HISTORY TOTALS development seeds 1-2: 16 cases
+  off       steps   2714 tokens_in   15661 preempt  115 end_sum   34095
+  withheld  steps   3109 tokens_in   14658 preempt   18 end_sum   38404
+  in-run    steps   3085 tokens_in   14728 preempt   22 end_sum   38188
+  in-run against withheld: 4 cases with more steps, 4 with more tokens, 8 identical in both
+ok
+test length_history_on_the_hold_out_seeds ... LENGTH-HISTORY dense seed 3 pages 28 every 1 | stopped early 11/24
+  off       steps  193 tokens_in  1024 preempt  10 evicted  218 mean_end   99.2 holds   0
+  withheld  steps  225 tokens_in   942 preempt   1 evicted  201 mean_end  108.5 holds 120
+  in-run    steps  225 tokens_in   942 preempt   1 evicted  201 mean_end  108.5 holds 120
+LENGTH-HISTORY dense seed 3 pages 28 every 3 | stopped early 11/24
+  off       steps  193 tokens_in  1024 preempt  10 evicted  218 mean_end   99.2 holds   0
+  withheld  steps  225 tokens_in   942 preempt   1 evicted  201 mean_end  108.5 holds 120
+  in-run    steps  225 tokens_in   942 preempt   1 evicted  201 mean_end  108.5 holds 120
+LENGTH-HISTORY dense seed 3 pages 40 every 1 | stopped early 11/24
+  off       steps  168 tokens_in   922 preempt   0 evicted  184 mean_end   86.1 holds   0
+  withheld  steps  177 tokens_in   922 preempt   0 evicted  184 mean_end   92.1 holds  31
+  in-run    steps  177 tokens_in   922 preempt   0 evicted  184 mean_end   92.1 holds  31
+LENGTH-HISTORY dense seed 3 pages 40 every 3 | stopped early 11/24
+  off       steps  168 tokens_in   922 preempt   0 evicted  184 mean_end   86.1 holds   0
+  withheld  steps  177 tokens_in   922 preempt   0 evicted  184 mean_end   92.1 holds  31
+  in-run    steps  177 tokens_in   922 preempt   0 evicted  184 mean_end   92.1 holds  31
+LENGTH-HISTORY dense seed 4 pages 28 every 1 | stopped early 13/24
+  off       steps  169 tokens_in   951 preempt   6 evicted  200 mean_end   91.1 holds   0
+  withheld  steps  218 tokens_in   882 preempt   2 evicted  183 mean_end  109.6 holds 124
+  in-run    steps  218 tokens_in   882 preempt   2 evicted  183 mean_end  109.6 holds 124
+LENGTH-HISTORY dense seed 4 pages 28 every 3 | stopped early 13/24
+  off       steps  169 tokens_in   951 preempt   6 evicted  200 mean_end   91.1 holds   0
+  withheld  steps  218 tokens_in   882 preempt   2 evicted  183 mean_end  109.6 holds 124
+  in-run    steps  218 tokens_in   882 preempt   2 evicted  183 mean_end  109.6 holds 124
+LENGTH-HISTORY dense seed 4 pages 40 every 1 | stopped early 13/24
+  off       steps  152 tokens_in   868 preempt   1 evicted  168 mean_end   82.4 holds   0
+  withheld  steps  164 tokens_in   866 preempt   0 evicted  167 mean_end   84.2 holds  20
+  in-run    steps  164 tokens_in   866 preempt   0 evicted  167 mean_end   84.2 holds  20
+LENGTH-HISTORY dense seed 4 pages 40 every 3 | stopped early 13/24
+  off       steps  152 tokens_in   868 preempt   1 evicted  168 mean_end   82.4 holds   0
+  withheld  steps  164 tokens_in   866 preempt   0 evicted  167 mean_end   84.2 holds  20
+  in-run    steps  164 tokens_in   866 preempt   0 evicted  167 mean_end   84.2 holds  20
+LENGTH-HISTORY dense seed 5 pages 28 every 1 | stopped early 12/24
+  off       steps  214 tokens_in  1129 preempt  10 evicted  240 mean_end  107.5 holds   0
+  withheld  steps  258 tokens_in  1053 preempt   4 evicted  223 mean_end  125.2 holds 126
+  in-run    steps  258 tokens_in  1053 preempt   4 evicted  223 mean_end  125.2 holds 126
+LENGTH-HISTORY dense seed 5 pages 28 every 3 | stopped early 12/24
+  off       steps  214 tokens_in  1129 preempt  10 evicted  240 mean_end  107.5 holds   0
+  withheld  steps  258 tokens_in  1053 preempt   4 evicted  223 mean_end  125.2 holds 126
+  in-run    steps  258 tokens_in  1053 preempt   4 evicted  223 mean_end  125.2 holds 126
+LENGTH-HISTORY dense seed 5 pages 40 every 1 | stopped early 12/24
+  off       steps  177 tokens_in  1009 preempt   1 evicted  201 mean_end   96.1 holds   0
+  withheld  steps  180 tokens_in   994 preempt   1 evicted  197 mean_end   96.2 holds   7
+  in-run    steps  180 tokens_in   994 preempt   1 evicted  197 mean_end   96.2 holds   7
+LENGTH-HISTORY dense seed 5 pages 40 every 3 | stopped early 12/24
+  off       steps  177 tokens_in  1009 preempt   1 evicted  201 mean_end   96.1 holds   0
+  withheld  steps  180 tokens_in   994 preempt   1 evicted  197 mean_end   96.2 holds   7
+  in-run    steps  180 tokens_in   994 preempt   1 evicted  197 mean_end   96.2 holds   7
+LENGTH-HISTORY dense seed 6 pages 28 every 1 | stopped early 15/24
+  off       steps  127 tokens_in   790 preempt   2 evicted  159 mean_end   71.9 holds   0
+  withheld  steps  166 tokens_in   769 preempt   0 evicted  155 mean_end   90.7 holds  79
+  in-run    steps  166 tokens_in   769 preempt   0 evicted  155 mean_end   90.7 holds  79
+LENGTH-HISTORY dense seed 6 pages 28 every 3 | stopped early 15/24
+  off       steps  127 tokens_in   790 preempt   2 evicted  159 mean_end   71.9 holds   0
+  withheld  steps  166 tokens_in   769 preempt   0 evicted  155 mean_end   90.7 holds  79
+  in-run    steps  166 tokens_in   769 preempt   0 evicted  155 mean_end   90.7 holds  79
+LENGTH-HISTORY dense seed 6 pages 40 every 1 | stopped early 15/24
+  off       steps  125 tokens_in   749 preempt   0 evicted  138 mean_end   70.5 holds   0
+  withheld  steps  130 tokens_in   754 preempt   0 evicted  139 mean_end   74.5 holds  23
+  in-run    steps  130 tokens_in   754 preempt   0 evicted  139 mean_end   74.5 holds  23
+LENGTH-HISTORY dense seed 6 pages 40 every 3 | stopped early 15/24
+  off       steps  125 tokens_in   749 preempt   0 evicted  138 mean_end   70.5 holds   0
+  withheld  steps  130 tokens_in   754 preempt   0 evicted  139 mean_end   74.5 holds  23
+  in-run    steps  130 tokens_in   754 preempt   0 evicted  139 mean_end   74.5 holds  23
+LENGTH-HISTORY dense seed 7 pages 28 every 1 | stopped early 10/24
+  off       steps  184 tokens_in  1094 preempt  11 evicted  232 mean_end  100.9 holds   0
+  withheld  steps  220 tokens_in  1002 preempt   5 evicted  211 mean_end  113.6 holds 117
+  in-run    steps  220 tokens_in  1002 preempt   5 evicted  211 mean_end  113.6 holds 117
+LENGTH-HISTORY dense seed 7 pages 28 every 3 | stopped early 10/24
+  off       steps  184 tokens_in  1094 preempt  11 evicted  232 mean_end  100.9 holds   0
+  withheld  steps  220 tokens_in  1002 preempt   5 evicted  211 mean_end  113.6 holds 117
+  in-run    steps  220 tokens_in  1002 preempt   5 evicted  211 mean_end  113.6 holds 117
+LENGTH-HISTORY dense seed 7 pages 40 every 1 | stopped early 10/24
+  off       steps  160 tokens_in   950 preempt   0 evicted  188 mean_end   88.4 holds   0
+  withheld  steps  173 tokens_in   950 preempt   0 evicted  188 mean_end   94.2 holds  31
+  in-run    steps  173 tokens_in   950 preempt   0 evicted  188 mean_end   94.2 holds  31
+LENGTH-HISTORY dense seed 7 pages 40 every 3 | stopped early 10/24
+  off       steps  160 tokens_in   950 preempt   0 evicted  188 mean_end   88.4 holds   0
+  withheld  steps  173 tokens_in   950 preempt   0 evicted  188 mean_end   94.2 holds  31
+  in-run    steps  173 tokens_in   950 preempt   0 evicted  188 mean_end   94.2 holds  31
+LENGTH-HISTORY dense seed 8 pages 28 every 1 | stopped early 15/24
+  off       steps  143 tokens_in   943 preempt   7 evicted  199 mean_end   72.0 holds   0
+  withheld  steps  174 tokens_in   927 preempt   4 evicted  195 mean_end   82.9 holds  53
+  in-run    steps  174 tokens_in   927 preempt   4 evicted  195 mean_end   82.9 holds  53
+LENGTH-HISTORY dense seed 8 pages 28 every 3 | stopped early 15/24
+  off       steps  143 tokens_in   943 preempt   7 evicted  199 mean_end   72.0 holds   0
+  withheld  steps  174 tokens_in   927 preempt   4 evicted  195 mean_end   82.9 holds  53
+  in-run    steps  174 tokens_in   927 preempt   4 evicted  195 mean_end   82.9 holds  53
+LENGTH-HISTORY dense seed 8 pages 40 every 1 | stopped early 15/24
+  off       steps  134 tokens_in   875 preempt   1 evicted  171 mean_end   67.5 holds   0
+  withheld  steps  138 tokens_in   859 preempt   1 evicted  167 mean_end   69.9 holds   9
+  in-run    steps  138 tokens_in   859 preempt   1 evicted  167 mean_end   69.9 holds   9
+LENGTH-HISTORY dense seed 8 pages 40 every 3 | stopped early 15/24
+  off       steps  134 tokens_in   875 preempt   1 evicted  171 mean_end   67.5 holds   0
+  withheld  steps  138 tokens_in   859 preempt   1 evicted  167 mean_end   69.9 holds   9
+  in-run    steps  138 tokens_in   859 preempt   1 evicted  167 mean_end   69.9 holds   9
+LENGTH-HISTORY recurrent seed 3 pages 28 every 1 | stopped early 16/24
+  off       steps  162 tokens_in   892 preempt   5 evicted  182 mean_end   77.7 holds   0
+  withheld  steps  193 tokens_in   803 preempt   0 evicted  164 mean_end   90.9 holds 105
+  in-run    steps  193 tokens_in   803 preempt   0 evicted  164 mean_end   90.9 holds 105
+LENGTH-HISTORY recurrent seed 3 pages 28 every 3 | stopped early 16/24
+  off       steps  162 tokens_in   892 preempt   5 evicted  182 mean_end   77.7 holds   0
+  withheld  steps  193 tokens_in   803 preempt   0 evicted  164 mean_end   90.9 holds 105
+  in-run    steps  193 tokens_in   803 preempt   0 evicted  164 mean_end   90.9 holds 105
+LENGTH-HISTORY recurrent seed 3 pages 40 every 1 | stopped early 16/24
+  off       steps  152 tokens_in   803 preempt   0 evicted  151 mean_end   73.5 holds   0
+  withheld  steps  152 tokens_in   783 preempt   0 evicted  147 mean_end   76.2 holds  13
+  in-run    steps  152 tokens_in   783 preempt   0 evicted  147 mean_end   76.2 holds  13
+LENGTH-HISTORY recurrent seed 3 pages 40 every 3 | stopped early 16/24
+  off       steps  152 tokens_in   803 preempt   0 evicted  151 mean_end   73.5 holds   0
+  withheld  steps  152 tokens_in   783 preempt   0 evicted  147 mean_end   76.2 holds  13
+  in-run    steps  152 tokens_in   783 preempt   0 evicted  147 mean_end   76.2 holds  13
+LENGTH-HISTORY recurrent seed 4 pages 28 every 1 | stopped early 21/24
+  off       steps  132 tokens_in   794 preempt   2 evicted  158 mean_end   69.2 holds   0
+  withheld  steps  157 tokens_in   738 preempt   0 evicted  148 mean_end   80.5 holds  81
+  in-run    steps  139 tokens_in   742 preempt   1 evicted  150 mean_end   77.1 holds  48
+LENGTH-HISTORY recurrent seed 4 pages 28 every 3 | stopped early 21/24
+  off       steps  132 tokens_in   794 preempt   2 evicted  158 mean_end   69.2 holds   0
+  withheld  steps  157 tokens_in   738 preempt   0 evicted  148 mean_end   80.5 holds  81
+  in-run    steps  139 tokens_in   742 preempt   1 evicted  150 mean_end   77.1 holds  48
+LENGTH-HISTORY recurrent seed 4 pages 40 every 1 | stopped early 21/24
+  off       steps  123 tokens_in   734 preempt   0 evicted  134 mean_end   66.2 holds   0
+  withheld  steps  129 tokens_in   734 preempt   0 evicted  135 mean_end   68.1 holds  22
+  in-run    steps  123 tokens_in   734 preempt   0 evicted  134 mean_end   66.2 holds   0
+LENGTH-HISTORY recurrent seed 4 pages 40 every 3 | stopped early 21/24
+  off       steps  123 tokens_in   734 preempt   0 evicted  134 mean_end   66.2 holds   0
+  withheld  steps  129 tokens_in   734 preempt   0 evicted  135 mean_end   68.1 holds  22
+  in-run    steps  123 tokens_in   734 preempt   0 evicted  134 mean_end   66.2 holds   0
+LENGTH-HISTORY recurrent seed 5 pages 28 every 1 | stopped early 18/24
+  off       steps  151 tokens_in   981 preempt  14 evicted  190 mean_end   64.9 holds   0
+  withheld  steps  180 tokens_in   828 preempt   3 evicted  166 mean_end   81.1 holds 103
+  in-run    steps  154 tokens_in   824 preempt   2 evicted  168 mean_end   66.2 holds  59
+LENGTH-HISTORY recurrent seed 5 pages 28 every 3 | stopped early 18/24
+  off       steps  152 tokens_in   981 preempt  14 evicted  190 mean_end   65.6 holds   0
+  withheld  steps  180 tokens_in   828 preempt   3 evicted  166 mean_end   81.1 holds 101
+  in-run    steps  154 tokens_in   824 preempt   2 evicted  168 mean_end   66.3 holds  58
+LENGTH-HISTORY recurrent seed 5 pages 40 every 1 | stopped early 18/24
+  off       steps  131 tokens_in   779 preempt   0 evicted  143 mean_end   57.3 holds   0
+  withheld  steps  145 tokens_in   791 preempt   0 evicted  148 mean_end   63.7 holds  48
+  in-run    steps  131 tokens_in   779 preempt   0 evicted  143 mean_end   57.3 holds   0
+LENGTH-HISTORY recurrent seed 5 pages 40 every 3 | stopped early 18/24
+  off       steps  132 tokens_in   779 preempt   0 evicted  143 mean_end   58.0 holds   0
+  withheld  steps  146 tokens_in   791 preempt   0 evicted  148 mean_end   64.4 holds  48
+  in-run    steps  132 tokens_in   779 preempt   0 evicted  143 mean_end   58.0 holds   0
+LENGTH-HISTORY recurrent seed 6 pages 28 every 1 | stopped early 16/24
+  off       steps  157 tokens_in   846 preempt   4 evicted  172 mean_end   74.3 holds   0
+  withheld  steps  186 tokens_in   804 preempt   0 evicted  162 mean_end   93.1 holds  79
+  in-run    steps  185 tokens_in   804 preempt   0 evicted  162 mean_end   93.2 holds  88
+LENGTH-HISTORY recurrent seed 6 pages 28 every 3 | stopped early 16/24
+  off       steps  157 tokens_in   846 preempt   4 evicted  172 mean_end   74.3 holds   0
+  withheld  steps  186 tokens_in   804 preempt   0 evicted  162 mean_end   93.1 holds  79
+  in-run    steps  185 tokens_in   804 preempt   0 evicted  162 mean_end   93.2 holds  88
+LENGTH-HISTORY recurrent seed 6 pages 40 every 1 | stopped early 16/24
+  off       steps  157 tokens_in   804 preempt   0 evicted  149 mean_end   72.9 holds   0
+  withheld  steps  166 tokens_in   804 preempt   0 evicted  149 mean_end   76.5 holds  23
+  in-run    steps  166 tokens_in   804 preempt   0 evicted  149 mean_end   76.5 holds  23
+LENGTH-HISTORY recurrent seed 6 pages 40 every 3 | stopped early 16/24
+  off       steps  157 tokens_in   804 preempt   0 evicted  149 mean_end   72.9 holds   0
+  withheld  steps  166 tokens_in   804 preempt   0 evicted  149 mean_end   76.5 holds  23
+  in-run    steps  166 tokens_in   804 preempt   0 evicted  149 mean_end   76.5 holds  23
+LENGTH-HISTORY recurrent seed 7 pages 28 every 1 | stopped early 15/24
+  off       steps  195 tokens_in  1180 preempt  19 evicted  238 mean_end  114.3 holds   0
+  withheld  steps  213 tokens_in   997 preempt   3 evicted  209 mean_end  116.2 holds  95
+  in-run    steps  213 tokens_in   997 preempt   3 evicted  209 mean_end  116.2 holds  95
+LENGTH-HISTORY recurrent seed 7 pages 28 every 3 | stopped early 15/24
+  off       steps  195 tokens_in  1180 preempt  19 evicted  238 mean_end  114.3 holds   0
+  withheld  steps  213 tokens_in   997 preempt   3 evicted  209 mean_end  116.2 holds  95
+  in-run    steps  213 tokens_in   997 preempt   3 evicted  209 mean_end  116.2 holds  95
+LENGTH-HISTORY recurrent seed 7 pages 40 every 1 | stopped early 15/24
+  off       steps  165 tokens_in   905 preempt   0 evicted  175 mean_end   90.2 holds   0
+  withheld  steps  178 tokens_in   905 preempt   0 evicted  178 mean_end   99.2 holds  38
+  in-run    steps  178 tokens_in   905 preempt   0 evicted  178 mean_end   99.2 holds  38
+LENGTH-HISTORY recurrent seed 7 pages 40 every 3 | stopped early 15/24
+  off       steps  165 tokens_in   905 preempt   0 evicted  175 mean_end   90.2 holds   0
+  withheld  steps  178 tokens_in   905 preempt   0 evicted  178 mean_end   99.2 holds  38
+  in-run    steps  178 tokens_in   905 preempt   0 evicted  178 mean_end   99.2 holds  38
+LENGTH-HISTORY recurrent seed 8 pages 28 every 1 | stopped early 15/24
+  off       steps  197 tokens_in  1158 preempt  17 evicted  240 mean_end   97.6 holds   0
+  withheld  steps  231 tokens_in   947 preempt   2 evicted  199 mean_end  112.6 holds 108
+  in-run    steps  218 tokens_in   938 preempt   3 evicted  197 mean_end  104.2 holds  90
+LENGTH-HISTORY recurrent seed 8 pages 28 every 3 | stopped early 15/24
+  off       steps  197 tokens_in  1158 preempt  17 evicted  240 mean_end   97.6 holds   0
+  withheld  steps  231 tokens_in   947 preempt   2 evicted  199 mean_end  112.6 holds 108
+  in-run    steps  218 tokens_in   938 preempt   3 evicted  197 mean_end  104.2 holds  90
+LENGTH-HISTORY recurrent seed 8 pages 40 every 1 | stopped early 15/24
+  off       steps  162 tokens_in   904 preempt   0 evicted  178 mean_end   86.6 holds   0
+  withheld  steps  180 tokens_in   904 preempt   0 evicted  178 mean_end   92.1 holds  47
+  in-run    steps  173 tokens_in   904 preempt   0 evicted  178 mean_end   88.5 holds  21
+LENGTH-HISTORY recurrent seed 8 pages 40 every 3 | stopped early 15/24
+  off       steps  162 tokens_in   904 preempt   0 evicted  178 mean_end   86.6 holds   0
+  withheld  steps  180 tokens_in   904 preempt   0 evicted  178 mean_end   92.1 holds  47
+  in-run    steps  173 tokens_in   904 preempt   0 evicted  178 mean_end   88.5 holds  21
+LENGTH-HISTORY TOTALS hold-out seeds 3-8: 48 cases
+  off       steps   7662 tokens_in   44168 preempt  220 end_sum   95000
+  withheld  steps   8667 tokens_in   41916 preempt   52 end_sum  105238
+  in-run    steps   8497 tokens_in   41874 preempt   54 end_sum  103393
+  in-run against withheld: 0 cases with more steps, 2 with more tokens, 34 identical in both
+LENGTH-HISTORY H-2 HOLDS (steps 8497 against 8667, tokens 41874 against 1.02 x 41916)
+LENGTH-HISTORY H-3 HOLDS (tokens 41874 against off 44168)
+ok
+test the_tight_pool_cases_the_rule_was_not_chosen_on ... ACTING-COST dense | 16 pages, arrivals every step
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          89        434      343      91       11        83     51.6       89
+  acting       92        399      308      91        8        77     52.6       92
+  acting at admission: 26 decisions, 13 not the default, chose {"admit 0": 13, "admit 1": 13}
+  acting at pages: 5 decisions, 0 not the default, chose {"spill 2": 5}
+  acting at take: 42 decisions, 0 not the default, chose {"take 2": 3, "take 3": 1, "take 4": 1, "take 5": 3, "take 6": 3, "take 7": 6, "take 8": 25}
+ACTING-COST dense | 24 pages, arrivals every 3 steps
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          54        374      281      93        3        63     31.7       54
+  acting       58        342      246      96        0        57     33.1       58
+  acting at admission: 31 decisions, 22 not the default, chose {"admit 0": 22, "admit 1": 9}
+  acting at pages: 10 decisions, 0 not the default, chose {"spill 2": 10}
+  acting at take: 31 decisions, 0 not the default, chose {"take 3": 1, "take 4": 1, "take 5": 1, "take 6": 3, "take 7": 5, "take 8": 20}
+ACTING-COST dense | 20 pages, all at the start
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          65        406      315      91        7        72     37.8       65
+  acting       78        387      295      92        5        70     43.9       78
+  acting at admission: 34 decisions, 22 not the default, chose {"admit 0": 22, "admit 1": 12}
+  acting at pages: 7 decisions, 0 not the default, chose {"spill 2": 7}
+  acting at take: 42 decisions, 0 not the default, chose {"take 2": 2, "take 3": 1, "take 4": 4, "take 5": 2, "take 6": 4, "take 7": 6, "take 8": 23}
+ACTING-COST dense | 30 pages, arrivals every 2 steps
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          48        342      246      96        0        50     27.4       48
+  acting       54        342      246      96        0        51     30.4       54
+  acting at admission: 27 decisions, 16 not the default, chose {"admit 0": 16, "admit 1": 11}
+  acting at pages: 12 decisions, 0 not the default, chose {"spill 2": 12}
+  acting at take: 32 decisions, 0 not the default, chose {"take 2": 1, "take 4": 2, "take 5": 1, "take 6": 3, "take 7": 7, "take 8": 18}
+ACTING-COST recurrent | 16 pages, arrivals every step
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off         108        615      526      89       25       127     64.6      108
+  acting      117        465      373      92        7        89     64.3      117
+  acting at admission: 60 decisions, 48 not the default, chose {"admit 0": 48, "admit 1": 12}
+ACTING-COST recurrent | 24 pages, arrivals every 3 steps
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          66        405      311      94        3        68     37.0       66
+  acting       80        402      307      95        1        66     44.9       80
+  acting at admission: 53 decisions, 42 not the default, chose {"admit 0": 42, "admit 1": 11}
+ACTING-COST recurrent | 20 pages, all at the start
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          77        507      422      85       16        92     44.4       77
+  acting       84        398      304      94        2        68     46.2       84
+  acting at admission: 55 decisions, 44 not the default, chose {"admit 0": 44, "admit 1": 11}
+ACTING-COST recurrent | 30 pages, arrivals every 2 steps
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          59        350      254      96        0        52     33.5       59
+  acting       68        390      294      96        0        59     38.2       68
+  acting at admission: 32 decisions, 22 not the default, chose {"admit 0": 22, "admit 1": 10}
+ok
+test what_acting_changes_against_off_counted_on_the_reference_executor ... ACTING-COST dense | tight pool, arrivals every 2 steps
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          65        406      315      91        7        72     37.8       65
+  acting       78        387      295      92        5        70     43.9       78
+  acting at admission: 34 decisions, 22 not the default, chose {"admit 0": 22, "admit 1": 12}
+  acting at pages: 7 decisions, 0 not the default, chose {"spill 2": 7}
+  acting at take: 42 decisions, 0 not the default, chose {"take 2": 2, "take 3": 1, "take 4": 4, "take 5": 2, "take 6": 4, "take 7": 6, "take 8": 23}
+ACTING-COST dense | roomy pool, arrivals every 2 steps
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          48        342      246      96        0         0     27.4       48
+  acting       48        342      246      96        0         0     27.4       48
+  acting at admission: 11 decisions, 0 not the default, chose {"admit 1": 11}
+  acting at take: 32 decisions, 0 not the default, chose {"take 2": 1, "take 4": 2, "take 5": 2, "take 6": 2, "take 7": 6, "take 8": 19}
+ACTING-COST dense | roomy pool, all at the start
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          48        342      246      96        0         0     27.4       48
+  acting       48        342      246      96        0         0     27.4       48
+  acting at admission: 11 decisions, 0 not the default, chose {"admit 1": 11}
+  acting at take: 32 decisions, 0 not the default, chose {"take 2": 1, "take 4": 2, "take 5": 2, "take 6": 2, "take 7": 6, "take 8": 19}
+ACTING-COST recurrent | tight pool, arrivals every 2 steps
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          77        507      422      85       16        92     44.4       77
+  acting       84        398      304      94        2        68     46.2       84
+  acting at admission: 55 decisions, 44 not the default, chose {"admit 0": 44, "admit 1": 11}
+ACTING-COST recurrent | roomy pool, arrivals every 2 steps
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          57        342      246      96        0         0     33.1       57
+  acting       57        342      246      96        0         0     33.1       57
+  acting at admission: 11 decisions, 0 not the default, chose {"admit 1": 11}
+ACTING-COST recurrent | roomy pool, all at the start
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          57        342      246      96        0         0     33.1       57
+  acting       57        342      246      96        0         0     33.1       57
+  acting at admission: 11 decisions, 0 not the default, chose {"admit 1": 11}
+ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.99s
+
+     Running tests/async_depth2.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/0a261b3bc5119c38/out/async_depth2-0a261b3bc5119c38)
+
+running 9 tests
+test a_cancel_between_steps_with_two_in_flight ... ok
+test a_cancel_shutdown_leaves_a_finishing_request_to_its_end ... ok
+test a_depth_outside_one_and_two_is_refused ... ok
+test a_recurrent_model_asked_for_depth_two_is_served_one_and_says_why ... ok
+test a_stop_token_is_seen_one_step_late ... ok
+test depth_two_gives_the_depth_one_run ... ok
+test the_draft_lane_asked_for_depth_two_is_served_one_and_says_why ... ok
+test the_typed_index_asked_for_depth_two_is_served_one_and_says_why ... ok
+test waiting_requests_fall_back_to_depth_one_steps ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+
+     Running tests/batch_solo.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/43e4fd9d5e5c4210/out/batch_solo-43e4fd9d5e5c4210)
+
+running 4 tests
+test a_page_leaked_between_rows_of_one_plan_is_caught_and_named_dense ... ok
+test a_page_leaked_between_rows_of_one_plan_is_caught_and_named_gated_delta ... ok
+test dense_decode_rows_in_one_plan_equal_their_solo_runs_at_1_2_and_4 ... recurrent=false width=1: plans=59 full_decode_plans=48 first=Some([(1, 1, 6)])
+recurrent=false width=2: plans=31 full_decode_plans=20 first=Some([(1, 1, 7), (2, 1, 13)])
+recurrent=false width=4: plans=18 full_decode_plans=8 first=Some([(1, 1, 10), (2, 1, 16), (3, 1, 24), (4, 1, 35)])
+ok
+test gated_delta_decode_rows_in_one_plan_equal_their_solo_runs_at_1_2_and_4 ... recurrent=true width=1: plans=69 full_decode_plans=49 first=Some([(1, 1, 6)])
+recurrent=true width=2: plans=36 full_decode_plans=21 first=Some([(1, 1, 7), (2, 1, 12)])
+recurrent=true width=4: plans=21 full_decode_plans=6 first=Some([(1, 1, 13), (2, 1, 18), (3, 1, 25), (4, 1, 35)])
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+
+     Running tests/cancel.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/3b76a82258ee31d1/out/cancel-3b76a82258ee31d1)
+
+running 5 tests
+test a_deadline_is_a_tick_and_ends_the_request_typed ... ok
+test a_full_queue_is_a_typed_refusal_and_room_returns_when_work_moves ... ok
+test a_queued_request_cancels_without_touching_the_pool ... ok
+test a_running_request_cancels_and_its_pages_return_at_once ... ok
+test cancels_scattered_through_a_workload_never_break_the_accounting ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests/dag.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/7b519e333870e053/out/dag-7b519e333870e053)
+
+running 6 tests
+test a_changed_document_reuses_its_longest_shared_start ... ok
+test an_untyped_submit_under_the_dag_is_one_span ... ok
+test reuse_after_each_span_kind_gives_the_reply_alone ... ok
+test several_live_sequences_reuse_pages_byte_equal_to_a_fresh_prefill ... ok
+test the_same_ids_under_another_kind_are_not_reused ... ok
+test typed_submits_are_refused_by_name_where_they_mean_nothing ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+
+     Running tests/forward.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/c2e9d9951de3ad80/out/forward-c2e9d9951de3ad80)
+
+running 21 tests
+test a_cause_over_the_limit_is_refused_by_name_and_never_shortened ... ok
+test a_probe_failure_text_over_the_limit_refuses_the_run_instead_of_being_cut ... ok
+test a_shadow_run_stores_the_option_count_and_does_not_pretend_a_choice ... ok
+test acting_on_a_speculation_option_is_refused ... ok
+test forward_log_refuses_version_1 ... ok
+test off_records_no_decision_and_says_off ... ok
+test one_option_is_recorded_by_count_and_is_not_a_choice ... ok
+test prefill_steps_are_not_enumerated_as_decode_steps ... ok
+test probe_and_model_facts_failures_go_into_the_record_with_their_cause ... ok
+test seventeen_options_are_classified_and_recorded_as_too_many_to_ask ... ok
+test shipped_registry_blocks_verify_consultation_on_h_kernel_01_and_off_equals_shadow_bit_for_bit ... ok
+test the_option_set_digest_is_independent_of_order ... ok
+test verify_run_refuses_altered_fields_on_refused_records ... ok
+test verify_run_refuses_an_altered_cause ... ok
+test verify_run_refuses_an_altered_class ... ok
+test verify_run_refuses_an_altered_enumerated ... ok
+test verify_run_refuses_an_altered_hole ... ok
+test verify_run_refuses_an_altered_option_count ... ok
+test verify_run_refuses_an_altered_option_digest ... ok
+test verify_run_refuses_an_altered_regulator_answer ... ok
+test verify_run_refuses_an_altered_taken_answer ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.13s
+
+     Running tests/g3_status.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/bb454edaa12e7942/out/g3_status-bb454edaa12e7942)
+
+running 2 tests
+test the_g3_row_is_outside_every_preregistration_block ... ok
+test the_g3_row_says_item_d_is_open_blocked_on_h_kernel_01_and_carried_by_s_5 ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/greg5.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/2f001d5aea33e20f/out/greg5-2f001d5aea33e20f)
+
+running 2 tests
+test g_reg_5_off_shadow_acting_agree_on_every_request_and_off_equals_shadow ... G-REG-5 workload: requests=14 steps(off/shadow/acting)=65/65/78 tokens_in=406 tokens_out=110 admitted=21 preemptions=7 evicted_pages=72 prefix_hit_tokens=116
+shadow decisions asked (point: asked, proposed-other): {Admission: (16, 4), StepBudget: (45, 0), PageResidency: (13, 0)}
+shadow regulator: receipts=257 decides=74 observes=0 skips(NoDrafts)=141
+verify_run mode=Off: inputs=204 plans_rerun=65 decisions=439 core_entries=162 regulator_receipts=183
+verify_run mode=Shadow: inputs=204 plans_rerun=65 decisions=439 core_entries=162 regulator_receipts=257
+verify_run mode=Acting: inputs=242 plans_rerun=78 decisions=479 core_entries=159 regulator_receipts=261
+log sizes bytes (inputs, decisions, core, regulator, manifest): off=[36809, 74978, 91838, 37239, 19, 356] shadow=[36809, 74978, 91838, 64561, 38718, 356] acting=[42407, 81486, 90981, 66406, 38745, 356]
+ok
+test recurrent_model_runs_and_verifies_in_shadow ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+     Running tests/isolation.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/02f1b26c45ca54ce/out/isolation-02f1b26c45ca54ce)
+
+running 6 tests
+test a_fault_stops_the_driver_and_every_live_request_gets_exactly_one_typed_outcome ... ok
+test a_request_the_scheduler_refuses_mid_run_ends_alone_and_changes_nothing ... ok
+test a_sequence_status_stays_that_sequences_and_ends_only_it ... ok
+test a_whole_step_the_engine_refuses_ends_that_plans_sequence_alone ... poisoned page PageRef { index: 10, generation: 1 }; failure text: engine.submit: the engine refused (status=2 (STALE_REF), message="rt_submit: stale page {index 10, generation 1} (slot generation 2)")
+ok
+test in_a_batch_the_failed_plan_ends_exactly_its_sequences_and_nothing_else_fails_without_cause ... batch: victim=3 page=PageRef { index: 19, generation: 1 } failed={3, 4, 5} failed_plans=[(7, 2)] survivors=6
+ok
+test the_plan_mapping_refuses_what_the_binding_has_no_field_for ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/kernels.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/e06dcb6530802eb8/out/kernels-e06dcb6530802eb8)
+
+running 4 tests
+test a_run_that_binds_kernels_names_them_in_every_step_and_verifies ... ok
+test a_run_that_binds_no_kernels_writes_version_1_byte_for_byte ... ok
+test a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows ... ok
+test each_step_names_the_kernels_of_its_own_band ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+
+     Running tests/lane.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/ace9c441e6d3c8e4/out/lane-ace9c441e6d3c8e4)
+
+running 11 tests
+test a_decode_row_sharing_a_pass_with_a_longer_context_is_banded_by_it ... ok
+test a_dense_run_with_the_lane_gives_the_tokens_of_the_run_without ... ok
+test a_dense_verify_pass_equals_its_solo_steps_bit_for_bit ... ok
+test a_gated_delta_run_with_the_lane_gives_the_tokens_of_the_run_without ... ok
+test a_gated_delta_verify_pass_equals_its_solo_steps_bit_for_bit ... ok
+test a_lane_the_configuration_cannot_hold_is_refused_by_name ... ok
+test a_stop_token_the_lane_would_copy_is_cut_from_the_draft_and_the_run_completes ... ok
+test a_verify_step_whose_band_binds_is_recorded_as_the_one_action_its_plan_carries ... ok
+test draft_rows_on_recycled_pages_keep_every_reused_digest_true ... ok
+test the_prefix_digest_is_the_page_chain_hash ... ok
+test the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_replays ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+
+     Running tests/lane_faults.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/cab2f66825ada727/out/lane_faults-cab2f66825ada727)
+
+running 1 test
+test a_plans_drafts_reach_the_engine_only_as_the_admitted_proposal ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/r22_sched_concurrency_probe.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/15f798b7fa4a87df/out/r22_sched_concurrency_probe-15f798b7fa4a87df)
+
+running 3 tests
+test p1_head_of_line_under_a_small_pool ... ignored
+test p2_steps_against_width ... ignored
+test p3_depth_two_on_dense_and_recurrent ... ignored
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ragged_invariance.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/77e22c51673bfcec/out/ragged_invariance-77e22c51673bfcec)
+
+running 4 tests
+test dense_prefix_reuse_gives_cold_tokens ... recurrent=false prefix: hit_tokens=16 cold cuts=[3, 3, 3, 3, 3, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] warm cuts=[8, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+ok
+test dense_tokens_and_prompt_kv_do_not_depend_on_pieces_or_neighbours ... recurrent=false alone-whole: plans=52 mixed=0 longest_piece=35 states=0 cuts={1: [6, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 2: [13, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 3: [22, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 4: [35, 1, 1, 1, 1, 1, 1, 1, 1, 1]}
+recurrent=false alone-token-by-token: plans=124 mixed=0 longest_piece=1 states=0 cuts={1: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 2: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 3: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 4: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]}
+recurrent=false alone-pieces-of-3: plans=75 mixed=0 longest_piece=3 states=0 cuts={1: [3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 2: [3, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 3: [3, 3, 3, 3, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 4: [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1]}
+recurrent=false four-wide-pieces-of-3: plans=23 mixed=10 longest_piece=3 states=0 cuts={1: [3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 2: [3, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 3: [3, 3, 3, 3, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 4: [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1]}
+recurrent=false four-wide-pieces-of-8: plans=20 mixed=9 longest_piece=8 states=0 cuts={1: [6, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 2: [4, 8, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 3: [1, 8, 8, 5, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 4: [3, 7, 7, 7, 7, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1]}
+ok
+test gated_delta_prefix_reuse_gives_cold_tokens ... recurrent=true prefix: hit_tokens=16 cold cuts=[3, 3, 3, 3, 3, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] warm cuts=[4, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+ok
+test gated_delta_tokens_and_prompt_kv_do_not_depend_on_pieces_or_neighbours ... recurrent=true alone-whole: plans=69 mixed=0 longest_piece=4 states=69 cuts={1: [4, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 2: [4, 4, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 3: [4, 4, 4, 4, 4, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 4: [4, 4, 4, 4, 4, 4, 4, 4, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1]}
+recurrent=true alone-token-by-token: plans=124 mixed=0 longest_piece=1 states=124 cuts={1: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 2: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 3: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 4: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]}
+recurrent=true alone-pieces-of-3: plans=75 mixed=0 longest_piece=3 states=75 cuts={1: [3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 2: [3, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 3: [3, 3, 3, 3, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 4: [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1]}
+recurrent=true four-wide-pieces-of-3: plans=21 mixed=9 longest_piece=4 states=70 cuts={1: [4, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 2: [4, 4, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 3: [4, 4, 4, 4, 4, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 4: [2, 3, 4, 4, 4, 4, 4, 4, 4, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1]}
+recurrent=true four-wide-pieces-of-8: plans=21 mixed=10 longest_piece=4 states=70 cuts={1: [4, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 2: [4, 4, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 3: [2, 4, 4, 4, 4, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 4: [1, 4, 4, 4, 4, 4, 4, 4, 4, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1]}
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+     Running tests/reasons.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/e0dd5235ab3d632b/out/reasons-e0dd5235ab3d632b)
+
+running 3 tests
+test only_the_most_recent_failures_are_kept_and_the_older_ones_are_counted ... ok
+test the_text_of_every_refused_plan_is_kept_not_only_the_last ... ok
+test work_the_driver_has_no_store_for_is_refused_when_the_driver_opens ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/recorder_cache.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/f862844e1c1d7f99/out/recorder_cache-f862844e1c1d7f99)
+
+running 4 tests
+test a_decode_step_digests_at_most_one_new_page_per_sequence ... ok
+test a_step_changes_no_page_outside_the_pages_its_rows_land_in ... ok
+test a_write_behind_the_schedulers_back_is_not_answered_from_the_cache ... ok
+test every_reused_digest_matches_its_page_dense_and_recurrent ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests/records.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/4495728d7f79b588/out/records-4495728d7f79b588)
+
+running 3 tests
+test a_hold_a_cancel_and_a_finish_are_records_with_their_reasons ... ok
+test a_refused_input_is_a_decision_before_it_is_an_error ... ok
+test every_plan_leaves_its_engine_receipt_and_timings_in_two_chained_logs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests/replay_page.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/b9469d73179a4575/out/replay_page-b9469d73179a4575)
+
+running 1 test
+test one_corrupted_page_is_named_at_the_step_that_reads_it ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/seam.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/cbc0555071138644/out/seam-cbc0555071138644)
+
+running 3 tests
+test every_public_item_of_the_seam_is_behind_the_feature_in_the_source ... ok
+test no_other_manifest_in_the_workspace_enables_the_seam ... ok
+test the_feature_exists_and_is_not_a_default ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/smoke.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/c84e833b74936542/out/smoke-c84e833b74936542)
+
+running 3 tests
+test smoke_dense ... [Ended { request: 2, outcome: Completed(Completion { id: 2, tokens: [229, 76, 76, 92], reason: Length, prefix_hit_tokens: 0, steps: 4 }) }, Ended { request: 1, outcome: Completed(Completion { id: 1, tokens: [19, 82, 116, 157, 13], reason: Length, prefix_hit_tokens: 0, steps: 6 }) }]
+DriveStats { steps: 6, steps_failed: 0, tokens_in: 23, tokens_out: 9, submitted: 2, refused: 0, ended: 2, ahead_planned: 3, ahead_declined: 3 }
+ok
+test smoke_hgdn ... [Ended { request: 2, outcome: Completed(Completion { id: 2, tokens: [92, 141, 51, 137], reason: Length, prefix_hit_tokens: 0, steps: 5 }) }, Ended { request: 1, outcome: Completed(Completion { id: 1, tokens: [238, 0, 41, 198, 0], reason: Length, prefix_hit_tokens: 0, steps: 7 }) }]
+ok
+test workload_runs_and_verifies ... Off: steps=65 stats=SchedStats { steps: 65, admitted: 21, finished: 14, prefill_tokens: 315, decode_tokens: 91, prefix_hit_tokens: 116, evicted_pages: 72, host_placements_dropped: 72, cached_snapshots: 0, evicted_snapshots: 0, adopted_blocks: 0, preemptions: 7, rejected: 0, cancelled: 0, ahead_steps: 6, late_finishes: 0 } drive=DriveStats { steps: 65, steps_failed: 0, tokens_in: 406, tokens_out: 110, submitted: 14, refused: 0, ended: 14, ahead_planned: 6, ahead_declined: 59 } reg=183 bytes=[36809, 74978, 91838, 37239, 19, 356]
+Verified { manifest: RunManifest { heads: RunHeads { input: Digest32(b4fe928075fe06eaac27be799fc46821d1094e61a423a01ea7d8c78dff004b2e), decision: Digest32(78f399fcd2a5078b570e2c8c9eba84b11798b53035db7dec162f98cdcf9b2a58), core: Digest32(54d562637f6068f01d43fcdddf74e6ec829232e639883c2ba1da89a485fcbbe5), regulator: Digest32(e357eadc4274422bb33c35991bcbea8eaa4784e10ee467f23713e873cb1fa4b1), forward: Digest32(0000000000000000000000000000000000000000000000000000000000000000) }, identity: Digest32(b1b16eaf6b69ec2e7e56f14f054783a7f5bad2d4e59536d0531f0925b7e24598), sched_policy: Digest32(d0881f6ca1f1f3dd09748412f8fa89585ea78bd4d29a16d9efa38b8c85eb0cc6), regulator_policy: Digest32(e076579ba25fa99d8f22d211cf198dc284c847df1d20913cd80d2c2b8e434dd4), regulator_mode: Off, ms_per_tick: 10, counts: RunCounts { inputs: 204, decisions: 439, core_entries: 162, regulator_receipts: 183, forward_records: 0 } }, inputs: 204, plans_rerun: 65, plans_failed_as_logged: 0, decisions: 439, core_entries: 162, regulator_receipts: 183, forward_records: 0, served: ServedDepth { asked: 2, depth: 2, no_ahead: None } }
+Shadow: steps=65 stats=SchedStats { steps: 65, admitted: 21, finished: 14, prefill_tokens: 315, decode_tokens: 91, prefix_hit_tokens: 116, evicted_pages: 72, host_placements_dropped: 72, cached_snapshots: 0, evicted_snapshots: 0, adopted_blocks: 0, preemptions: 7, rejected: 0, cancelled: 0, ahead_steps: 6, late_finishes: 0 } drive=DriveStats { steps: 65, steps_failed: 0, tokens_in: 406, tokens_out: 110, submitted: 14, refused: 0, ended: 14, ahead_planned: 6, ahead_declined: 59 } reg=257 bytes=[36809, 74978, 91838, 64561, 38718, 356]
+Verified { manifest: RunManifest { heads: RunHeads { input: Digest32(9edd92bc627c8847651f2852a141618e7de91aeb202500f7a49f120e7f503231), decision: Digest32(78f399fcd2a5078b570e2c8c9eba84b11798b53035db7dec162f98cdcf9b2a58), core: Digest32(6278efc11cabc290962ca8986d6d0ec584be779d9786ab9e8acecc130258f13e), regulator: Digest32(1d23701cc81c4d5f684ea8d5d2a2e564a0307927a51c24ea3b0f44bfa41ff7ce), forward: Digest32(2010189a6dee60b12752ff5677ebfa166ba04060dff09987761f143506b781dc) }, identity: Digest32(b1b16eaf6b69ec2e7e56f14f054783a7f5bad2d4e59536d0531f0925b7e24598), sched_policy: Digest32(d0881f6ca1f1f3dd09748412f8fa89585ea78bd4d29a16d9efa38b8c85eb0cc6), regulator_policy: Digest32(e638d6f22011409ded293093bd8aba66aab9ef19b13dd538e1cacb204a165e4b), regulator_mode: Shadow, ms_per_tick: 10, counts: RunCounts { inputs: 204, decisions: 439, core_entries: 162, regulator_receipts: 257, forward_records: 141 } }, inputs: 204, plans_rerun: 65, plans_failed_as_logged: 0, decisions: 439, core_entries: 162, regulator_receipts: 257, forward_records: 141, served: ServedDepth { asked: 2, depth: 2, no_ahead: None } }
+Acting: steps=78 stats=SchedStats { steps: 78, admitted: 19, finished: 14, prefill_tokens: 295, decode_tokens: 92, prefix_hit_tokens: 148, evicted_pages: 70, host_placements_dropped: 70, cached_snapshots: 0, evicted_snapshots: 0, adopted_blocks: 0, preemptions: 5, rejected: 0, cancelled: 0, ahead_steps: 7, late_finishes: 0 } drive=DriveStats { steps: 78, steps_failed: 0, tokens_in: 387, tokens_out: 110, submitted: 14, refused: 0, ended: 14, ahead_planned: 7, ahead_declined: 71 } reg=261 bytes=[42407, 81486, 90981, 66406, 38745, 356]
+Verified { manifest: RunManifest { heads: RunHeads { input: Digest32(8f8a22ed0105fd256f424f2292735b30278872b1ef8ac9559d25f41be2c7787a), decision: Digest32(c134729ca64bd6410ee2254c572599bef8ed1c87b1a7384ec2320bdec07122ef), core: Digest32(ffdf7b32ae059f5a49ef56d14f1d75e3a6f9a0ec7b05a6c0d05791dc8ed6f9f4), regulator: Digest32(a5d4e88682abff1cc8c052d5ec9dd12eab4a59e7ff8ba723af229c149799e398), forward: Digest32(5d7b6c9678193f35a98fc25bfadeb977c98b5d2962aa0c732a7eabbb119faf37) }, identity: Digest32(b1b16eaf6b69ec2e7e56f14f054783a7f5bad2d4e59536d0531f0925b7e24598), sched_policy: Digest32(e0aef06df12912c7d9164aa0c7898fb791114f848a9d929599b4a444d67885d9), regulator_policy: Digest32(c1874ecd6fddcc89276c1444301c4b4487d40a283350a5d7936b5bd4c437c465), regulator_mode: Acting, ms_per_tick: 10, counts: RunCounts { inputs: 242, decisions: 479, core_entries: 159, regulator_receipts: 261, forward_records: 140 } }, inputs: 242, plans_rerun: 78, plans_failed_as_logged: 0, decisions: 479, core_entries: 159, regulator_receipts: 261, forward_records: 140, served: ServedDepth { asked: 2, depth: 2, no_ahead: None } }
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+     Running tests/threaded.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/065e324ad2dae3ba/out/threaded-065e324ad2dae3ba)
+
+running 7 tests
+test a_cancel_by_ticket_gets_the_schedulers_answer_and_its_refusal ... ok
+test a_deadline_is_a_tick_through_the_front_and_ends_the_request_typed ... ok
+test a_dropped_stream_sends_a_cancel_down_the_same_ingress ... dropped-stream cancel seen on attempt 1
+ok
+test a_service_dropped_without_shutdown_joins_its_thread_and_frees_its_clients ... ok
+test backpressure_is_typed_at_the_ingress_and_at_the_queue ... backpressure: IngressFull=11 QueueFull=3 accepted=4
+ok
+test cancel_shutdown_settles_every_live_stream_and_closes_the_door ... ok
+test four_clients_two_hundred_requests_exactly_one_outcome_each_twenty_times ... 20 rounds of 4 clients x 50 requests in 3.686015083s: dropped streams=480, cancels in the logs=426
+ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.88s
+
+     Running tests/verify.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-drive/347e3f34ab83cfbe/out/verify-347e3f34ab83cfbe)
+
+running 7 tests
+test a_denser_sample_of_a_second_run_with_acting_and_recurrent_state ... single-bit flips refused (recurrent, acting), per file: [("inputs.log", 467), ("decisions.log", 968), ("core.log", 1154), ("regulator.log", 562), ("forward.log", 451), ("manifest.bin", 12)]
+ok
+test a_fresh_run_verifies_and_says_what_it_checked ... ok
+test a_planted_state_digest_is_refused_by_the_replay_at_every_step ... ok
+test every_seventh_byte_flipped_in_every_file_is_refused_naming_file_and_position ... file sizes (inputs, decisions, core, regulator, manifest): [13721, 26023, 28281, 18930, 11828, 356]
+single-bit flips refused, per file: [("inputs.log", 1961), ("decisions.log", 3718), ("core.log", 4041), ("regulator.log", 2705), ("forward.log", 1690), ("manifest.bin", 51)]
+ok
+test swapping_two_heads_in_the_manifest_is_refused ... ok
+test the_other_manifest_fields_are_checked_against_the_logs ... ok
+test the_tick_length_is_bound_by_the_replay_when_a_deadline_makes_it_matter ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.25s
+
+   Doc-tests om_drive
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== exit 0
+== 2026-12-19T17:55:49Z AFTER
+vm.swapusage: total = 4096.00M  used = 3503.56M  free = 592.44M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

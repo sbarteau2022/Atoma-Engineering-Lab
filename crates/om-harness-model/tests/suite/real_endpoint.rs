@@ -133,6 +133,7 @@ fn plan(task: &str) -> LoopPlan {
         capabilities: CapabilitySet::empty(),
         archive: None,
         verifier: None,
+        policy: Default::default(),
     })
     .unwrap()
 }
