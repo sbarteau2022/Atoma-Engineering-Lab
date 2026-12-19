@@ -905,10 +905,11 @@ private:
         const int N = x.shape(0), H = x.shape(-1);
         auto flat = mx::reshape(x, {N, H}, *s_);
         std::vector<mx::array> y;
-        for (int at = 0; at < N; at += kQmvRowsMax) {
-            const int to = std::min(N, at + kQmvRowsMax);
-            y.push_back(rt_qmv_rows(N <= kQmvRowsMax ? flat : mx::slice(flat, {at, 0}, {to, H}, *s_), q.weight, q.scales,
-                                    q.biases, q.bits, *s_));
+        // kQmvRowsPerCall rows a launch (rt_qmv_rows.h, H-ROWS-SPILL); each row keeps the bits it has alone.
+        for (int at = 0; at < N; at += kQmvRowsPerCall) {
+            const int to = std::min(N, at + kQmvRowsPerCall);
+            y.push_back(rt_qmv_rows(N <= kQmvRowsPerCall ? flat : mx::slice(flat, {at, 0}, {to, H}, *s_), q.weight,
+                                    q.scales, q.biases, q.bits, *s_));
         }
         return mx::reshape(y.size() == 1 ? y[0] : mx::concatenate(y, 0, *s_), {N, 1, q.weight.shape(0)}, *s_);
     }

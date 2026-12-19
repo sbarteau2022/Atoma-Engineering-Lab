@@ -17,6 +17,15 @@
 namespace rt {
 
 constexpr int kQmvRowsMax = 8;
+// Rows one launch of the kernel takes on the served path (linear_rows). A pass still groups up to kQmvRowsMax rows;
+// linear_rows launches the kernel on them kQmvRowsPerCall at a time. Why 4 (R-042, ONE_MIND.md §6 under PR-SPEC-S1,
+// H-ROWS-SPILL): on the M1 a verify pass of 4 rows took 32.0 ms and one of 8 rows 253.8 ms (8-bit, 128 tokens), each
+// row past 4 adding about 55 ms at either width and context, while a thread here holds x_thread[ROWS][...],
+// result[ROWS][4] and sum[ROWS] (104 floats at 8 rows and 8 bits, 168 at 4 bits). llama.cpp's Metal mat-vec keeps at
+// most 4 activation columns a thread for the same register limit. Each row's arithmetic and order do not depend on
+// ROWS (every loop over m is separate), so a row's bits are the same in a launch of 4 as in one of 8.
+constexpr int kQmvRowsPerCall = 4;
+static_assert(kQmvRowsPerCall >= 1 && kQmvRowsPerCall <= kQmvRowsMax, "a launch takes at most kQmvRowsMax rows");
 
 inline const char* rt_qmv_rows_body() {
     return R"METAL(

@@ -8,7 +8,8 @@
 //! - the run closed without a finish after a repeat warning was shown:
 //!   [`EntryReason::RepeatLimit`];
 //! - otherwise none. A finished run, a cancelled run and a model failure open
-//!   no goal. The agent loop has no typed BLOCKED finish yet (C87 a is ruled,
+//!   no goal, and neither does a session that ended because no user turn
+//!   was left or its turn source failed (packet HAR-TURN). The agent loop has no typed BLOCKED finish yet (C87 a is ruled,
 //!   not built in the loop), so [`EntryReason::Blocked`] comes only from a
 //!   frontier step itself or from the owner.
 
@@ -28,6 +29,19 @@ pub fn entry_reason(log: &LoopLog) -> Option<EntryReason> {
         | LoopOutcome::TimeBudget
         | LoopOutcome::ToolCallLimit
         | LoopOutcome::ContextWindow => {}
+        // Packet LOOP-2: a stalled run closed at the gate after the checker
+        // refused its finish at least once, so it reads as
+        // `CheckerPastBudget` below.
+        LoopOutcome::Stalled => {}
+        // Packet CTX-1b: a run whose report could not be rendered under its
+        // budget, or whose readback failed its limit, closed without a
+        // finish, so it is an open problem like a budget closure.
+        LoopOutcome::ReportUnrenderable | LoopOutcome::ReadbackFailed => {}
+        // Packet HAR-TURN: the session ended because no user turn was left
+        // (the user's choice, not an open problem), or because the turn
+        // source failed (a fault of the source, like a model failure). Neither
+        // opens a goal.
+        LoopOutcome::TurnsDone | LoopOutcome::TurnSourceFailed => return None,
     }
     let mut refused = false;
     let mut repeat = false;

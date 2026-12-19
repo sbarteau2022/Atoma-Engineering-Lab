@@ -21,8 +21,16 @@
 //!   under the served tokenizer and the **prefix a cache would have held**:
 //!   the longest run of leading tokens shared with an earlier request, as a
 //!   share of the later prompts (which also falls with how much each turn
-//!   adds) and as a count of requests that hold an earlier prompt whole
-//!   (which falls only when earlier context was rewritten).
+//!   adds) and as a count of requests that hold an earlier request's
+//!   **context** whole (which falls only when earlier context was
+//!   rewritten). The context is the prompt before its generation prompt:
+//!   the generation prompt is this server opening the reply, not something
+//!   the client sent, and what stands in its place in the next request is
+//!   the reply as the client sends it back. A request that keeps the
+//!   context and goes on otherwise than the generation prompt did (a reply
+//!   with its own reasoning block, or a user turn after a call nobody
+//!   answered) is listed on a line of its own and is not a rewrite
+//!   (`evidence/review/relay-r22.txt` 4.9 a).
 //! - **recall** (`--recall-store`): lane R read against the upstream's reply
 //!   as if this server had been decoding it (the reply as its own model, the
 //!   method of `evidence/review/toroidal-recall-r22.txt` part 4): tokens per
@@ -264,13 +272,21 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
     if let Some(edge) = inputs.text {
         let mut refused: BTreeMap<String, u64> = BTreeMap::new();
         let (mut prepared, mut shared_sum, mut later_sum) = (0u64, 0u64, 0u64);
-        // Later requests whose best earlier request is held whole.
+        // Later requests that hold some earlier request's context whole.
         let (mut whole, mut later) = (0u64, 0u64);
         let mut sizes = Vec::new();
         let mut earlier: Vec<usize> = Vec::new();
-        // Later requests that hold no earlier prompt whole: the exchange, and
-        // how much of the prepared request before it they still begin with.
+        // Where each prepared prompt's generation prompt starts: the ids
+        // before it are the request's context.
+        let mut contexts: Vec<usize> = vec![0; v.exchanges.len()];
+        // Later requests that hold no earlier context whole: the exchange,
+        // and how much of the context of the prepared request before it they
+        // still begin with.
         let mut breaks: Vec<String> = Vec::new();
+        // Later requests that hold an earlier context whole and then leave
+        // its generation prompt: the exchange, and how much of that
+        // generation prompt they keep.
+        let mut tails: Vec<String> = Vec::new();
         for (i, e) in v.exchanges.iter().enumerate() {
             let body = own_body(&e.request).unwrap_or_else(|| e.request.clone());
             match edge.prepare(
@@ -282,34 +298,49 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
                 Ok(p) => {
                     prepared += 1;
                     let ids = p.request.prompt_tokens;
+                    // The chat route always renders a generation prompt, as
+                    // the last span. A prompt with no spans is all context.
+                    contexts[i] = p
+                        .request
+                        .spans
+                        .as_deref()
+                        .and_then(<[_]>::last)
+                        .map_or(ids.len(), |s| s.start as usize);
                     sizes.push(ids.len() as u64);
-                    if !earlier.is_empty() {
-                        // The earlier request sharing the longest prefix, and
-                        // whether all of it is that prefix.
-                        let (best, all) = earlier
+                    if let Some(&before) = earlier.last() {
+                        // What this request shares with each earlier one.
+                        let shared =
+                            |j: usize| common_prefix(&ids, prompts[j].as_deref().unwrap_or(&[]));
+                        let best = earlier.iter().map(|&j| shared(j)).max().unwrap_or(0);
+                        // The longest earlier request whose context is held
+                        // whole: the one this request goes on from.
+                        let from = earlier
                             .iter()
-                            .map(|&j| {
-                                let p = prompts[j].as_deref().unwrap_or(&[]);
-                                let c = common_prefix(&ids, p);
-                                (c, c == p.len())
-                            })
-                            .max()
-                            .unwrap_or((0, false));
+                            .copied()
+                            .filter(|&j| shared(j) >= contexts[j])
+                            .max_by_key(|&j| contexts[j]);
                         shared_sum += best as u64;
                         later_sum += ids.len() as u64;
                         later += 1;
-                        whole += u64::from(all);
-                        if !all {
-                            let before = earlier
-                                .last()
-                                .and_then(|&j| prompts[j].as_deref())
-                                .unwrap_or(&[]);
-                            breaks.push(format!(
+                        whole += u64::from(from.is_some());
+                        match from {
+                            None => breaks.push(format!(
                                 "{}: {} of {}",
                                 i + 1,
-                                common_prefix(&ids, before),
-                                before.len()
-                            ));
+                                shared(before),
+                                contexts[before]
+                            )),
+                            Some(j) => {
+                                let all = prompts[j].as_deref().map_or(0, <[u32]>::len);
+                                if shared(j) < all {
+                                    tails.push(format!(
+                                        "{}: {} of {}",
+                                        i + 1,
+                                        shared(j) - contexts[j],
+                                        all - contexts[j]
+                                    ));
+                                }
+                            }
                         }
                     }
                     prompts[i] = Some(ids);
@@ -347,24 +378,33 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
         );
         let _ = writeln!(out, "  prompt tokens: {}", spread(sizes));
         if later_sum > 0 {
-            let _ = writeln!(
-                out,
-                "  requests after the first that hold an earlier request's whole prompt as their prefix: {whole} of {later}"
-            );
-            let _ = writeln!(
-                out,
-                "  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it){}: {}",
-                if breaks.len() > 32 { " (first 32)" } else { "" },
-                if breaks.is_empty() {
-                    "none".into()
+            let listed = |xs: &[String]| {
+                if xs.is_empty() {
+                    "none".to_string()
                 } else {
-                    breaks
-                        .iter()
+                    xs.iter()
                         .take(32)
                         .map(String::as_str)
                         .collect::<Vec<_>>()
                         .join(", ")
                 }
+            };
+            let first = |xs: &[String]| if xs.len() > 32 { " (first 32)" } else { "" };
+            let _ = writeln!(
+                out,
+                "  requests after the first that hold an earlier request's whole context as their prefix: {whole} of {later}"
+            );
+            let _ = writeln!(
+                out,
+                "  requests that rewrite earlier context (exchange: tokens kept of the context of the prepared request before it){}: {}",
+                first(&breaks),
+                listed(&breaks)
+            );
+            let _ = writeln!(
+                out,
+                "  requests that keep an earlier context whole and do not go on with its generation prompt (exchange: tokens kept of the generation prompt){}: {}",
+                first(&tails),
+                listed(&tails)
             );
             let _ = writeln!(
                 out,

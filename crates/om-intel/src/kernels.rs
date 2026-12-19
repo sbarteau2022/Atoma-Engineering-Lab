@@ -441,8 +441,9 @@ pub const VARIANTS: &[Entry] = &[
         row_invariance: RowInvariance::NotShown,
         ..MLX
     },
-    // Two or more decode rows of one token each: `rt_qmv_rows`, chunked by
-    // `kQmvRowsMax` = 8 (K-LIN-3).
+    // Two or more decode rows of one token each: `rt_qmv_rows`, a pass of up
+    // to `kQmvRowsMax` = 8 rows (K-LIN-3) launched `kQmvRowsPerCall` = 4 rows
+    // at a time (H-ROWS-SPILL).
     Entry {
         variant: KernelVariant::RtQmvRows,
         family: Family::EqualTo {
