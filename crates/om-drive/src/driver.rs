@@ -38,7 +38,7 @@ use crate::record::StepKernels;
 use crate::record::MAX_REQUEST_ID;
 use crate::run::{write_run, RunRecord};
 use om_core::Identity;
-use om_engine_sys::engine::{Engine, OverlapStats};
+use om_engine_sys::engine::{Engine, OverlapStats, StepProgramStats};
 use om_ir::regulator::Mode;
 use om_ir::substrate::Backend;
 use om_ir::text::Span;
@@ -619,6 +619,11 @@ impl Driver {
     /// What became of the steps the engine enqueued ahead (packet S-7b).
     pub fn overlap(&self) -> Result<OverlapStats, OmError> {
         self.pipe.engine.overlap_stats()
+    }
+
+    /// The step program's setting and counts (packet T-S1a).
+    pub fn step_program(&self) -> Result<StepProgramStats, OmError> {
+        self.pipe.engine.step_program_stats()
     }
 
     /// The scheduler's input log so far.

@@ -6,7 +6,7 @@
 //! 2026-12-13, "P2-37: identity record, sealed step and request receipts,
 //! chained log, replay, engine binding").
 
-use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, StepPlan};
+use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, StepPlan, StepProgram};
 use om_ir::core::Fact;
 use om_ir::model::{
     Attention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription,
@@ -338,5 +338,30 @@ fn the_reference_executor_refuses_the_overlapped_step() {
     e.end_sequence(u64::MAX).unwrap();
     assert_eq!(e.overlap_stats().unwrap(), Default::default());
     let m = e.set_overlap(false).unwrap_err().to_string();
+    assert!(m.contains("BUSY"), "{m}");
+}
+
+/// Packet T-S1a. The reference executor has no step program: turning it on
+/// is refused by name, turning it off is not, it counts nothing, and the
+/// setting is fixed once a plan has been submitted.
+#[test]
+fn the_reference_executor_refuses_the_step_program() {
+    let mut e = engine(true);
+    let m = e
+        .set_step_program(StepProgram::Compiled)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        m.contains("UNSUPPORTED") && m.contains("no step program"),
+        "{m}"
+    );
+    e.set_step_program(StepProgram::Off).unwrap();
+    let (plan, _) = prefill(&mut e, Sample::Greedy);
+    e.run(&plan).unwrap();
+    assert_eq!(e.step_program_stats().unwrap(), Default::default());
+    let m = e
+        .set_step_program(StepProgram::Off)
+        .unwrap_err()
+        .to_string();
     assert!(m.contains("BUSY"), "{m}");
 }

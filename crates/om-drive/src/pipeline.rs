@@ -169,6 +169,7 @@ pub(crate) fn build_engine(
         Executor::Mlx(source) => {
             let mut engine = mlx_engine(identity, spec, source, pool)?;
             engine.set_overlap(source.overlap)?;
+            engine.set_step_program(source.step_program)?;
             engine
         }
     };

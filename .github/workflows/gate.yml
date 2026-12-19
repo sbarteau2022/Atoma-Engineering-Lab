@@ -143,3 +143,25 @@ jobs:
 
       - name: Reproduction kit (rows that need no M1)
         run: bash scripts/repro/all.sh
+
+  native:
+    # The C++ engine's own suites under ASan + UBSan (native/rt/tests/run_tests.sh): every portable suite, then the
+    # MLX executor suites against MLX's Linux CPU library at the version the server proves against (the mlx-cpu
+    # wheel, scripts/verify/mlx_cpu_root.sh). The CPU library has no Metal kernels: the paged read and the qmv rows
+    # kernel stay the M1's, and the script names them as not run. Packet T-S1a's bit-equality test
+    # (test_mlx_step_program) runs here on every change (ONE_MIND.md 3.4.5.2).
+    name: native engine suites (portable + MLX CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Portable suites
+        run: OUT_DIR="$RUNNER_TEMP/rt-tests" native/rt/tests/run_tests.sh
+
+      - name: MLX executor suites on MLX's CPU library
+        run: |
+          root=$(scripts/verify/mlx_cpu_root.sh "$RUNNER_TEMP/mlx-cpu")
+          OM_MLX_ROOT="$root" OUT_DIR="$RUNNER_TEMP/rt-mlx-tests" \
+            native/rt/tests/run_tests.sh test_mlx_model_executor test_mlx_step_program

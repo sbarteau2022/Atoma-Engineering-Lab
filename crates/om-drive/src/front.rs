@@ -66,7 +66,7 @@ use crate::driver::{DriveError, DriveStats, Driver, Outcome, ShutdownMode};
 use crate::policy::refuse;
 use crate::run::RunRecord;
 use om_core::Identity;
-use om_engine_sys::engine::OverlapStats;
+use om_engine_sys::engine::{OverlapStats, StepProgramStats};
 use om_ir::text::Span;
 use om_ir::OmError;
 use om_sched::types::{Request, RequestSampling};
@@ -625,6 +625,9 @@ pub struct ShutdownEnd {
     /// Passes that computed several sequences' rows, and those rows
     /// (`Engine::rows_in_one_pass`).
     pub rows: (u64, u64),
+    /// The step program's setting and counts over the whole run (packet
+    /// T-S1a).
+    pub step_program: StepProgramStats,
 }
 
 /// A driver thread and its ingress.
@@ -777,6 +780,7 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
     let stats = driver.stats();
     let overlap = driver.overlap()?;
     let rows = driver.engine_mut().rows_in_one_pass()?;
+    let step_program = driver.step_program()?;
     let record = match dir {
         Some(d) => Some(driver.finish(&d)?),
         None => None,
@@ -786,6 +790,7 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
         stats,
         overlap,
         rows,
+        step_program,
     })
 }
 

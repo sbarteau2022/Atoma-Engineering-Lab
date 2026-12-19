@@ -1,4 +1,4 @@
-// New in this repository (packet T-S1a, ONE_MIND.md 3.4.5.2). PROPOSED.
+// Provenance: written in Atoma-Engineering-Lab for packet T-S1a (ONE_MIND.md 3.4.5.2). No source counterpart. PROPOSED.
 //
 // The MLX device the engine's arrays live on. On Apple hardware that is the GPU (Metal), as before this file. MLX's
 // Linux library (the mlx-cpu wheel of the pinned version) has no GPU: there the same graphs run on its CPU backend.

@@ -15,6 +15,7 @@
 //! shutdown path are real.
 
 use om_drive::{DraftLane, DraftLength};
+use om_engine_sys::engine::StepProgram;
 use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
 use om_ir::harness::Digest32;
 use om_ir::regulator::MAX_DRAFTS;
@@ -40,6 +41,7 @@ const USAGE: &str =
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
                   [--working-reserve BYTES] [--overlap on|off]
+                  [--step-program off|compiled]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
                   [--pipeline-depth 1|2]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
@@ -91,6 +93,11 @@ const USAGE: &str =
                   runs alone has its next step enqueued before the token of
                   this one is read. A step past a reply's end is discarded.
                   The replies are the same either way.
+  --step-program  with --engine mlx: off (default) or compiled. Compiled, a
+                  sequence's single-token step runs as a program traced once
+                  per shape and replayed, not built again each step (packet
+                  T-S1a). The replies are the same either way. Refused with
+                  --overlap on. Not yet measured on the M1.
   --pipeline-depth
                   with --engine: steps in flight, 1 or 2 (packet ASYNC-1). At
                   2 the scheduler plans step N+1 while the engine runs step N,
@@ -640,6 +647,18 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                     v => return Err(format!("--overlap {v}: need on or off")),
                 };
                 engine_flags.push(("--overlap", Some(EngineName::Mlx)));
+            }
+            "--step-program" => {
+                mlx_config.step_program = match args
+                    .next()
+                    .ok_or("--step-program needs off or compiled")?
+                    .as_str()
+                {
+                    "off" => StepProgram::Off,
+                    "compiled" => StepProgram::Compiled,
+                    v => return Err(format!("--step-program {v}: need off or compiled")),
+                };
+                engine_flags.push(("--step-program", Some(EngineName::Mlx)));
             }
             "--pipeline-depth" => {
                 let v = args.next().ok_or("--pipeline-depth needs 1 or 2")?;
@@ -1915,6 +1934,17 @@ async fn run(
                         "om-server: several sequences in one pass: passes={} rows={}",
                         end.rows.0, end.rows.1
                     );
+                    let p = end.step_program;
+                    eprintln!(
+                        "om-server: step program: mode={} programs={} steps={} traces={}",
+                        match p.mode {
+                            StepProgram::Off => "off",
+                            StepProgram::Compiled => "compiled",
+                        },
+                        p.programs,
+                        p.steps,
+                        p.traces
+                    );
                 }
             }
             Err(e) => {
@@ -2410,6 +2440,8 @@ mod tests {
             "off",
             "--overlap",
             "off",
+            "--step-program",
+            "compiled",
         ])
         else {
             panic!("the MLX engine is selected");
@@ -2423,6 +2455,7 @@ mod tests {
                 max_waiting: 9,
                 regulator: RegulatorChoice::Off,
                 overlap: false,
+                step_program: StepProgram::Compiled,
                 ..MlxConfig::default()
             })
         );

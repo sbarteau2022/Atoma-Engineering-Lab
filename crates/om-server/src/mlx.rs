@@ -67,7 +67,7 @@ use crate::engine::{AttachFact, EngineHandle, EngineKind};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, discover_towers, discover_weights, template, vocabulary, Towers};
 use om_drive::{EngineSpec, Executor, MlxSource};
-use om_engine_sys::engine::{AttnRead, MlxSettings, MoePath, TestArm};
+use om_engine_sys::engine::{AttnRead, MlxSettings, MoePath, StepProgram, TestArm};
 use om_engine_sys::weights::{NormOffsets, WeightConventions};
 use om_intel::kernels::{bands_within, bind_bands, needs, BoundBands, Machine, Registry};
 use om_intel::{size_memory, Operator, Purpose};
@@ -389,6 +389,13 @@ pub struct MlxConfig {
     /// The overlapped step (packet S-7b): with one sequence running, its next
     /// step is enqueued before the token of this one is read.
     pub overlap: bool,
+    /// The persistent step program (`--step-program`, packet T-S1a): `Off`
+    /// (the default) builds every step; `Compiled` runs a single-token
+    /// greedy step of one sequence as a program traced once per key and
+    /// replayed. Refused with the overlapped step ([`check_step_program`]):
+    /// nothing has measured the two together. Off by default until the M1
+    /// measures it (MC-T-S1a).
+    pub step_program: StepProgram,
     /// Prefix reuse (`--prefix`, packet DAG-2b): `Off` (the default) or `Dag`.
     /// The page index is refused: it can hand a block that decode steps wrote
     /// to a prompt that would have prefilled it, and then the bytes differ.
@@ -421,6 +428,7 @@ impl Default for MlxConfig {
             queue: 128,
             regulator: RegulatorChoice::Shadow,
             overlap: true,
+            step_program: StepProgram::Off,
             prefix: PrefixChoice::Off,
             checkpoint_stride: None,
             pipeline_depth: 1,
@@ -782,9 +790,12 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                     attn_read: kernels.attn_read,
                     ..settings(&facts)
                 },
-                // Serving sets this from its own flag. `verify-run` leaves it
-                // off, so a record is replayed without the overlapped step.
+                // Serving sets these from its own flags. `verify-run` leaves
+                // them off, so a record is replayed without the overlapped
+                // step and with every step built (a record served through the
+                // step program verifies only if the program changed no bit).
                 overlap: false,
+                step_program: StepProgram::Off,
             })),
             model: checkpoint.description,
             kv_dtype: facts.kv_dtype.value,
@@ -1000,6 +1011,22 @@ pub fn check_overlap(cfg: &MlxConfig, sched: &SchedulerConfig, lane: bool) -> Re
     Ok(())
 }
 
+/// Refuses the step program (T-S1a) with the overlapped step on: the
+/// executor runs a step ahead from the graph of the one before, and the
+/// program reads its state from the pools, so the two are not built
+/// together, and nothing has measured them together.
+pub fn check_step_program(cfg: &MlxConfig) -> Result<(), OmError> {
+    if cfg.step_program == StepProgram::Compiled && cfg.overlap {
+        return Err(OmError::Refused(
+            "server.mlx: --step-program compiled with --overlap on: the step program is not built \
+             for the overlapped step, and nothing has measured the two together (packet T-S1a); \
+             pass --overlap off"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Starts the MLX backend for an attached checkpoint ([`Backend::start`]).
 /// `device_budget_bytes` is the accelerator record's working set.
 pub fn start(
@@ -1018,6 +1045,7 @@ pub fn start(
     } = attached;
     if let Executor::Mlx(source) = &mut spec.executor {
         source.overlap = cfg.overlap;
+        source.step_program = cfg.step_program;
     }
     let planned = plan_sourced(
         &spec.model.facts(),
@@ -1027,11 +1055,23 @@ pub fn start(
         cfg,
     )?;
     check_overlap(cfg, &planned.sched, spec.draft.is_some())?;
+    check_step_program(cfg)?;
     let mut lines = facts.lines();
     if let Executor::Mlx(source) = &spec.executor {
         lines.extend(convention_lines(&source.weights.conventions));
     }
     lines.extend(planned.lines());
+    // Packet T-S1a: GET /v1/engine says which way each single-token step is
+    // built, so a timing read names it.
+    lines.push(AttachFact {
+        name: "step_program",
+        value: match cfg.step_program {
+            StepProgram::Off => "off",
+            StepProgram::Compiled => "compiled",
+        }
+        .to_string(),
+        source: "--step-program".to_string(),
+    });
     let backend = BackendConfig {
         sched: planned.sched,
         ingress: cfg.ingress,
@@ -1052,6 +1092,30 @@ pub fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Packet T-S1a: the step program is off by default and refused with the
+    /// overlapped step on, by name.
+    #[test]
+    fn the_step_program_is_off_by_default_and_refused_with_the_overlap() {
+        let d = MlxConfig::default();
+        assert_eq!(d.step_program, StepProgram::Off);
+        check_step_program(&d).unwrap();
+        let on = MlxConfig {
+            step_program: StepProgram::Compiled,
+            ..MlxConfig::default()
+        };
+        let e = check_step_program(&on).unwrap_err().to_string();
+        assert!(
+            e.starts_with("server.mlx: --step-program compiled with --overlap on")
+                && e.ends_with("pass --overlap off"),
+            "{e}"
+        );
+        check_step_program(&MlxConfig {
+            overlap: false,
+            ..on
+        })
+        .unwrap();
+    }
 
     #[test]
     fn the_weight_conventions_are_reported_with_their_source() {

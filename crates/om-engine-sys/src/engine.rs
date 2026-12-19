@@ -297,6 +297,26 @@ pub struct OverlapStats {
     pub dropped: u64,
 }
 
+/// The persistent step program (`rt_engine_set_step_program`, packet
+/// T-S1a): `Compiled` runs a single-token greedy step of one sequence as a
+/// program traced once per key and replayed after; `Off` builds every step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StepProgram {
+    #[default]
+    Off,
+    Compiled,
+}
+
+/// The step program's setting and counts: `programs` keys traced, `steps`
+/// steps that ran through one, `traces` traces MLX made for them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StepProgramStats {
+    pub mode: StepProgram,
+    pub programs: u64,
+    pub steps: u64,
+    pub traces: u64,
+}
+
 /// How a sequence's last row becomes a token.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sample {
@@ -850,6 +870,19 @@ mod sys {
             rows: *mut u64,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_engine_set_step_program(
+            engine: *mut RtEngine,
+            mode: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_step_program_get(
+            engine: *const RtEngine,
+            mode: *mut u32,
+            programs: *mut u64,
+            steps: *mut u64,
+            traces: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_engine_kernel_answer(
             engine: *const RtEngine,
             out: *mut u8,
@@ -1192,6 +1225,30 @@ mod sys {
         unsafe { rt_engine_rows_get(h.0.as_ptr(), passes, rows, err) }
     }
 
+    pub fn set_step_program(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_step_program(h.0.as_ptr(), mode, err) }
+    }
+
+    pub fn step_program_get(
+        h: &Handle,
+        out: &mut (u32, u64, u64, u64),
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: `h` is live; the four counters and `err` are exclusive
+        // references, each written once by the callee.
+        unsafe {
+            rt_engine_step_program_get(
+                h.0.as_ptr(),
+                &mut out.0,
+                &mut out.1,
+                &mut out.2,
+                &mut out.3,
+                err,
+            )
+        }
+    }
+
     pub fn kernel_answer(h: &Handle, out: &mut [u8; 32], err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live; `out` is 32 writable bytes, which is what the
         // callee writes; `err` is an exclusive reference.
@@ -1493,6 +1550,47 @@ impl Engine {
             return Err(engine_error("rows_in_one_pass", status, &err));
         }
         Ok((passes, rows))
+    }
+
+    /// Turns the persistent step program on or off
+    /// (`rt_engine_set_step_program`, packet T-S1a). The engine refuses with
+    /// `BUSY` once a step has been submitted or with the overlapped step on,
+    /// and with `UNSUPPORTED` on an executor that has no step program.
+    pub fn set_step_program(&mut self, mode: StepProgram) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let raw = match mode {
+            StepProgram::Off => abi::RT_STEP_PROGRAM_OFF,
+            StepProgram::Compiled => abi::RT_STEP_PROGRAM_COMPILED,
+        };
+        let status = sys::set_step_program(&mut self.handle, raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_step_program", status, &err));
+        }
+        Ok(())
+    }
+
+    /// The step program's setting and counts (`rt_engine_step_program_get`).
+    pub fn step_program_stats(&self) -> Result<StepProgramStats, OmError> {
+        let (mut raw, mut err) = ((0u32, 0u64, 0u64, 0u64), blank_error());
+        let status = sys::step_program_get(&self.handle, &mut raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("step_program_stats", status, &err));
+        }
+        let mode = match raw.0 {
+            abi::RT_STEP_PROGRAM_OFF => StepProgram::Off,
+            abi::RT_STEP_PROGRAM_COMPILED => StepProgram::Compiled,
+            other => {
+                return Err(OmError::Refused(format!(
+                    "engine.step_program_stats: the engine reports a mode this crate does not know (mode={other})"
+                )))
+            }
+        };
+        Ok(StepProgramStats {
+            mode,
+            programs: raw.1,
+            steps: raw.2,
+            traces: raw.3,
+        })
     }
 
     /// What the executor's recurrent layer gives for fixed inputs, hashed

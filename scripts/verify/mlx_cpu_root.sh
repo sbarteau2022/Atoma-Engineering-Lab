@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# New in this repository (packet T-S1a, ONE_MIND.md 3.4.5.2). PROPOSED.
+# Provenance: written in Atoma-Engineering-Lab for packet T-S1a (ONE_MIND.md 3.4.5.2). No source counterpart. PROPOSED.
 # Fetches MLX's Linux CPU C++ library (the mlx-cpu wheel) at the version the server proves against
 # (PROVEN_MLX_VERSION in crates/om-server/src/mlx.rs) and unpacks it. Prints the directory to hand to
 # native/rt/tests/run_tests.sh as OM_MLX_ROOT. Linux only: on a Mac the root is the MLX the baselines use.
