@@ -1810,3 +1810,96 @@ mod record_faults {
         assert_eq!(last.body().input_tokens, vec![y0, ys[1], ys[2]]);
     }
 }
+
+/// A planted disagreement at `Pipeline::open`'s cross-check (packet
+/// F3-CAPTURE; review N1). The lane is on, so the scheduler's policy drafts;
+/// the depth served is decided as if it were not, or on another reason. The
+/// open refuses by name instead of running with a depth the scheduler did not
+/// decide.
+#[cfg(test)]
+mod open_faults {
+    use super::common::{sched_config, Fixture, Shape};
+    use crate::config::{regulator_policy, unit_weights, DriveConfig};
+    use crate::pipeline::{build_engine, served_depth, ForwardEnv, Pipeline, ServedDepth};
+    use crate::policy::RegSide;
+    use om_ir::model::Dtype;
+    use om_ir::regulator::Mode;
+    use om_ir::substrate::Backend;
+    use om_sched::NoAhead;
+
+    #[test]
+    fn a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name() {
+        let f = Fixture::new(false);
+        let cfg = DriveConfig {
+            sched: sched_config(&f, Shape::small()),
+            // Two regulator entries per running sequence: the pooled key's and
+            // the lane's.
+            regulator: regulator_policy(Mode::Shadow, 6, unit_weights().unwrap()).unwrap(),
+            ms_per_tick: 1,
+            pipeline_depth: 2,
+            length_history: crate::LengthHistory::Withheld,
+        };
+        let lane = super::DraftLane {
+            length: super::DraftLength::MatchLength,
+        };
+        let spec = crate::EngineSpec {
+            model: f.spec.model.clone(),
+            kv_dtype: Dtype::F32,
+            executor: crate::Executor::Reference,
+            kernels: None,
+            draft: Some(lane),
+        };
+        let env = ForwardEnv::shipped().unwrap();
+        let open = |served| {
+            let engine = build_engine(&cfg, &spec, &f.identity).unwrap();
+            Pipeline::open_served(
+                &cfg,
+                engine,
+                f.identity.clone(),
+                RegSide::live(cfg.regulator),
+                Backend::Reference,
+                &env,
+                None,
+                Some(lane),
+                served,
+            )
+        };
+        // What `open_with` decides: the lane's reason, one step in flight.
+        let honest = served_depth(&cfg, true).unwrap();
+        assert_eq!(
+            honest,
+            ServedDepth {
+                asked: 2,
+                depth: 1,
+                no_ahead: Some(NoAhead::DraftLane)
+            }
+        );
+        assert!(open(honest).is_ok());
+        // Planted: decided as if the lane were off (two steps, no reason), and
+        // on another reason than the lane's.
+        let off = served_depth(&cfg, false).unwrap();
+        assert_eq!(off.no_ahead, None);
+        let other = ServedDepth {
+            no_ahead: Some(NoAhead::RecurrentLayers),
+            ..honest
+        };
+        for (planted, said) in [
+            (off, "served=None, scheduler=Some(DraftLane)"),
+            (
+                other,
+                "served=Some(RecurrentLayers), scheduler=Some(DraftLane)",
+            ),
+        ] {
+            let Err(e) = open(planted) else {
+                panic!("a depth served on another reason was opened: {planted:?}");
+            };
+            let e = e.to_string();
+            assert!(
+                e.starts_with(
+                    "drive.open: the depth served was decided on another reason than the scheduler's"
+                ) && e.contains(said),
+                "{e}"
+            );
+        }
+    }
+}

@@ -367,8 +367,10 @@ pub struct MlxConfig {
     /// Steps in flight (`--pipeline-depth`, packet ASYNC-1). 1 by default:
     /// depth 2 is built and tested on the CPU reference engine only. The
     /// MLX executor's relay and step capture are checked on the M1 by packet
-    /// ASYNC-M1; until then depth 2 is opt-in here and refused with the
-    /// overlapped step, whose interaction with it nothing has measured.
+    /// ASYNC-M1; until then depth 2 is opt-in here, and two steps served
+    /// are refused with the overlapped step, whose interaction with them
+    /// nothing has measured ([`check_overlap`]). A configuration that can
+    /// never plan a step ahead is served 1 whatever is asked (F3-CAPTURE).
     pub pipeline_depth: u32,
 }
 
@@ -940,6 +942,27 @@ pub fn plan_sourced(
     })
 }
 
+/// Refuses the overlapped step (S-7b) with two steps served: nothing has
+/// measured the two together (packet ASYNC-M1). Keyed on the depth served,
+/// not asked (review of F3-CAPTURE, N7): a configuration that can never plan
+/// a step ahead (`om_sched::never_ahead`, the function `om_drive::served_depth`
+/// reads: recurrent layers, the typed index, the draft lane) runs one step in
+/// flight whatever is asked, and the overlapped step at one is the served
+/// default. So on Qwen3.5-0.8B, the only proven checkpoints (gated-delta
+/// layers), `--pipeline-depth 2 --overlap on` starts and is served 1. Not yet
+/// run on the M1.
+pub fn check_overlap(cfg: &MlxConfig, sched: &SchedulerConfig, lane: bool) -> Result<(), OmError> {
+    if cfg.pipeline_depth > 1 && cfg.overlap && om_sched::never_ahead(sched, lane).is_none() {
+        return Err(OmError::Refused(format!(
+            "server.mlx: --pipeline-depth {} with --overlap on: this configuration is served two \
+             steps in flight, and nothing has measured the overlapped step with two (packet \
+             ASYNC-M1); pass --overlap off",
+            cfg.pipeline_depth
+        )));
+    }
+    Ok(())
+}
+
 /// Starts the MLX backend for an attached checkpoint ([`Backend::start`]).
 /// `device_budget_bytes` is the accelerator record's working set.
 pub fn start(
@@ -956,13 +979,6 @@ pub fn start(
         facts,
         kernels: _,
     } = attached;
-    if cfg.pipeline_depth > 1 && cfg.overlap {
-        return Err(OmError::Refused(format!(
-            "server.mlx: --pipeline-depth {} with --overlap on: nothing has measured the \
-             overlapped step with two steps in flight (packet ASYNC-M1); pass --overlap off",
-            cfg.pipeline_depth
-        )));
-    }
     if let Executor::Mlx(source) = &mut spec.executor {
         source.overlap = cfg.overlap;
     }
@@ -973,6 +989,7 @@ pub fn start(
         device_budget_bytes,
         cfg,
     )?;
+    check_overlap(cfg, &planned.sched, spec.draft.is_some())?;
     let mut lines = facts.lines();
     lines.extend(planned.lines());
     let backend = BackendConfig {
@@ -1087,6 +1104,53 @@ mod tests {
                 assert_eq!(s.mode, DetMode::Deterministic);
             }
         }
+    }
+
+    /// Review of F3-CAPTURE, N7: the overlapped step is refused with two
+    /// steps served, not asked. Linux checks the decision; the M1 has not run
+    /// `--pipeline-depth 2 --overlap on` (owed with ASYNC-M1).
+    #[test]
+    fn the_overlap_is_refused_with_two_steps_served_not_asked() {
+        let facts = hybrid();
+        let two = MlxConfig {
+            pipeline_depth: 2,
+            ..MlxConfig::default()
+        };
+        assert!(two.overlap, "the overlapped step is on by default");
+        let recurrent = plan(&facts, &mlx(), 1 << 30, budget(1024), &two).unwrap();
+        assert!(recurrent.has_recurrent);
+        // Gated-delta layers: served 1 whatever is asked, so it starts.
+        check_overlap(&two, &recurrent, false).unwrap();
+        // A configuration that may plan ahead is served 2: refused by name.
+        let dense = SchedulerConfig {
+            has_recurrent: false,
+            snapshot_count: 0,
+            checkpoint_stride: None,
+            ..recurrent.clone()
+        };
+        let e = check_overlap(&two, &dense, false).unwrap_err().to_string();
+        assert!(
+            e.starts_with("server.mlx: --pipeline-depth 2 with --overlap on: this configuration is served two steps in flight")
+                && e.ends_with("pass --overlap off"),
+            "{e}"
+        );
+        // Served 1 another way, or asked 1, or the overlap off: it starts.
+        let dag = SchedulerConfig {
+            prefix_index: om_sched::PrefixIndex::Dag,
+            ..dense.clone()
+        };
+        check_overlap(&two, &dag, false).unwrap();
+        check_overlap(&two, &dense, true).unwrap();
+        let one = MlxConfig {
+            pipeline_depth: 1,
+            ..two.clone()
+        };
+        check_overlap(&one, &dense, false).unwrap();
+        let off = MlxConfig {
+            overlap: false,
+            ..two.clone()
+        };
+        check_overlap(&off, &dense, false).unwrap();
     }
 
     #[test]
