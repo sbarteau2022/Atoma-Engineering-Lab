@@ -9,6 +9,7 @@
 # empty scratch folder; that user's traffic is dropped except TCP to 127.0.0.1:18080,
 # the relay (card 4.6 f). The relay runs as root.
 #
+# RELAY_TIMEOUT=S sets the relay's --timeout-seconds (default 300).
 # Usage: scripts/bench/relay_live.sh LABEL T1|T2 UPSTREAM_URL MODEL_ID CONTEXT_WINDOW OUTROOT
 set -euo pipefail
 label="$1"; task="$2"; url="$3"; model="$4"; window="$5"; outroot="$6"
@@ -37,7 +38,7 @@ case "$url" in
 esac
 "$server" relay --listen "127.0.0.1:$port" --edge-threads 2 --upstream-url "$url" \
   --upstream-model "$model" --context-window "$window" --run-dir "$rec" \
-  --api-key-env RL_KEY_PLACEHOLDER --timeout-seconds 300 2> "$dir/relay.err" &
+  --api-key-env RL_KEY_PLACEHOLDER --timeout-seconds "${RELAY_TIMEOUT:-300}" 2> "$dir/relay.err" &
 relay_pid=$!
 trap 'kill -TERM $relay_pid 2>/dev/null || true' EXIT
 for _ in $(seq 1 100); do grep -q 'listening on ' "$dir/relay.err" && break; sleep 0.1; done
