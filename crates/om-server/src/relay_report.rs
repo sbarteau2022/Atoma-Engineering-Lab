@@ -19,7 +19,10 @@
 //!   refuses are counted by reason: a real client's requests this server
 //!   would not have served. For the ones it prepares, the prompt's tokens
 //!   under the served tokenizer and the **prefix a cache would have held**:
-//!   the longest run of leading tokens shared with an earlier request.
+//!   the longest run of leading tokens shared with an earlier request, as a
+//!   share of the later prompts (which also falls with how much each turn
+//!   adds) and as a count of requests that hold an earlier prompt whole
+//!   (which falls only when earlier context was rewritten).
 //! - **recall** (`--recall-store`): lane R read against the upstream's reply
 //!   as if this server had been decoding it (the reply as its own model, the
 //!   method of `evidence/review/toroidal-recall-r22.txt` part 4): tokens per
@@ -261,6 +264,8 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
     if let Some(edge) = inputs.text {
         let mut refused: BTreeMap<String, u64> = BTreeMap::new();
         let (mut prepared, mut shared_sum, mut later_sum) = (0u64, 0u64, 0u64);
+        // Later requests whose best earlier request is held whole.
+        let (mut whole, mut later) = (0u64, 0u64);
         let mut sizes = Vec::new();
         let mut earlier: Vec<usize> = Vec::new();
         for (i, e) in v.exchanges.iter().enumerate() {
@@ -276,13 +281,21 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
                     let ids = p.request.prompt_tokens;
                     sizes.push(ids.len() as u64);
                     if !earlier.is_empty() {
-                        let best = earlier
+                        // The earlier request sharing the longest prefix, and
+                        // whether all of it is that prefix.
+                        let (best, all) = earlier
                             .iter()
-                            .map(|&j| common_prefix(&ids, prompts[j].as_deref().unwrap_or(&[])))
+                            .map(|&j| {
+                                let p = prompts[j].as_deref().unwrap_or(&[]);
+                                let c = common_prefix(&ids, p);
+                                (c, c == p.len())
+                            })
                             .max()
-                            .unwrap_or(0);
+                            .unwrap_or((0, false));
                         shared_sum += best as u64;
                         later_sum += ids.len() as u64;
+                        later += 1;
+                        whole += u64::from(all);
                     }
                     prompts[i] = Some(ids);
                     earlier.push(i);
@@ -306,8 +319,23 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
             v.exchanges.len(),
             counted(&refused)
         );
+        let in_order: Vec<String> = sizes.iter().take(32).map(u64::to_string).collect();
+        let _ = writeln!(
+            out,
+            "  prompt tokens, prepared requests in order{}: {}",
+            if sizes.len() > 32 { " (first 32)" } else { "" },
+            if in_order.is_empty() {
+                "none".into()
+            } else {
+                in_order.join(" ")
+            }
+        );
         let _ = writeln!(out, "  prompt tokens: {}", spread(sizes));
         if later_sum > 0 {
+            let _ = writeln!(
+                out,
+                "  requests after the first that hold an earlier request's whole prompt as their prefix: {whole} of {later}"
+            );
             let _ = writeln!(
                 out,
                 "  prefix an earlier request already held: {shared_sum} of {later_sum} prompt tokens after the first request ({:.4})",
