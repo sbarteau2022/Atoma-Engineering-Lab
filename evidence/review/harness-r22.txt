@@ -1624,3 +1624,87 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
     not a language server. The C++ grammar is two years old; C++20
     constructs in native/rt that it misreads show up as holes and are
     counted, not hidden.
+
+23. FOURTH WAVE, FIRST HALF (CODE-1, HAR-TURN): ORCHESTRATOR'S AUDIT
+    (2026-12-19). Dispatched on the owner's choice "Build now, bind
+    after night review" (card, 05:23Z). Not the independent R15; no
+    certificate is written here.
+
+  CODE-1 as submitted: submit/har-code1 665bdde
+    - om-ir::code_graph: the types of one file's facts and one
+      canonical binary encoding ("om-code-facts" version 1) with a
+      strict decoder. No serde, no JSON.
+    - New crate om-code: rust_unit (syn), the surface and body digests
+      over a stated token rendering, the standard expression macros
+      read as expressions, every other macro call a hole with claimed
+      references, a bound on nesting and chain length checked before
+      syn is called, and the tool om-code (unit, index).
+    - Cargo.lock gains one package, om-code itself.
+    H-PARSE-1  570 of 570 tracked .rs files parse, none refused.
+    H-PARSE-2  two runs byte-equal; round trip exact; the decoder
+               refuses every truncation, trailing byte, unknown tag
+               and broken order tried.
+    H-PARSE-5  (first part) release index of the repository 2.2 s here.
+    The seam fixture agrees with an independent token scan. It reads
+    two matches on SchemaWhy in sitrep.rs where the probe of section
+    22.4 read one: the second is inside a format! call, which the
+    probe did not open and this build does. The probe's counts in 22.4
+    are therefore low wherever a match sits in a macro.
+    Departures from section 22 that I accept: the hashes are computed
+    in om-code because om-ir has no SHA-256 (om-ir states the exact
+    preimages); a syn node it does not model refuses the whole file
+    instead of leaving a hole; matches! is a match with a catch-all;
+    the surface of an enum, struct or trait is the whole item, which
+    over-states movement and is the safe side.
+    My mutants: a function's surface reduced to its name, and a tuple
+    pattern catching all when any element does. Both killed. The
+    packet's own 16 were all killed after two tests were added.
+    Open, for the nightly review to attack: whether the pre-parse
+    bound covers every construct syn recurses on; the catch-all
+    heuristic for an upper-case lone identifier; two items under
+    different cfg with the same path share one identity.
+
+  HAR-TURN as submitted: submit/har-loop2 86e482f
+    - Plan version 8, used only with a turn policy: turns listed in the
+      plan, or supplied by a turn port after each yield. The task is
+      user turn 1.
+    - A turn is yielded by a call to the plan's one yield tool, alone
+      in its reply. A reply with no call is idle as before.
+    - Entry kind UserTurn, disposition Yielded, outcomes TurnsDone and
+      TurnSourceFailed. Sitrep facts version 5 carry every turn; the
+      report restates the current turn and earlier ones are recalled
+      exactly. The work graph gains the turn node and a for_turn link.
+      Telemetry schema 5. om-loop --turns FILE (a stated text format).
+    - Replay rebuilds the chain with no model and no port.
+    My mutants (5): four killed. One survived: dropping the reading
+    taken after the turn port answers left every test green, so the
+    time a turn source takes could vanish from the record unnoticed. I
+    added a test (5f0f950) and the mutant now fails it. The packet's
+    own 18: 17 killed, 1 equivalent.
+    What I rule on
+    - Turns beside the archive policy are refused. Accepted: the reset
+      is the supported route.
+    - Phases restart at each user turn; the stall count and repeat
+      count are per run. Accepted as stated.
+    Open
+    - A yield must be a tool call. The benchmark's own loop ends a turn
+      when the model answers with no call. A 0.8B model that answers in
+      plain text would sit idle in our arm until the idle limit, and
+      that would count against the harness. The adapter (packet A-2)
+      must either map a no-call reply to a yield at its edge, or the
+      loop needs a policy flag for it. To settle before gate P0.
+    - Tools that appear only in a later turn (the missing-function
+      category) are not supported; that category cannot run in our arm
+      until they are.
+    - The turn port is reached by tests only; no command offers one.
+    - A port that ends at the first yield leaves no identity in the
+      chain.
+
+  Merged tree (submit/harness-r22)
+    fmt and clippy clean; 2,299 tests pass, 0 fail, 25 ignored; the
+    edge build of om-harness-model 98 pass; every om-freeze check, the
+    index check, the readme check and the row check pass.
+    Nothing was run with a model or on the M1.
+
+  Next: CODE-2 (link step, name resolution, compiler cross-check) and
+  CODE-3 (C family, abi link), then CODE-4.
