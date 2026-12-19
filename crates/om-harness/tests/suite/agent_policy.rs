@@ -340,7 +340,7 @@ fn attempts_of(run: &LoopRun) -> Vec<(Digest32, AttemptBody)> {
         .collect()
 }
 
-fn inputs_of(run: &LoopRun) -> Vec<(u32, InputPoint, u64)> {
+pub(crate) fn inputs_of(run: &LoopRun) -> Vec<(u32, InputPoint, u64)> {
     run.log
         .entries()
         .iter()

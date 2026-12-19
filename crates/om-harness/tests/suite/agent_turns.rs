@@ -620,6 +620,54 @@ fn h_turn_3_n_turns_from_a_port_replay_bit_for_bit_with_no_port() {
     assert_eq!(again.log.encode(), run.log.encode());
 }
 
+/// H-TURN-3 (orchestrator's audit): under hooks, a yield answered by a port
+/// is followed by a reading, like every other call that waits on a port,
+/// and a yield answered from the plan's list is not (nothing was waited
+/// on). Without this the time the turn source took is in no record.
+#[test]
+fn h_turn_3_a_yield_answered_by_a_port_is_followed_by_a_reading() {
+    use super::agent_policy::inputs_of;
+    use om_ir::harness_loop::InputPoint;
+    let after_tool = |run: &LoopRun| {
+        inputs_of(run)
+            .iter()
+            .filter(|i| matches!(i.1, InputPoint::AfterTool(_)))
+            .count()
+    };
+    let script = || {
+        HandBuilt::replies(vec![
+            calling(vec![yielding("y1", "r1")]),
+            calling(vec![yielding("y2", "r2")]),
+        ])
+    };
+    let mut rig = Rig::new("turn-port-reading");
+    let from_port = plan(with_hooks(with_port(parts())));
+    let mut source = Source::turns(&["b"]);
+    let ported = run(&mut rig, &from_port, &mut script(), None, Some(&mut source));
+    assert_eq!(
+        ported.outcome,
+        LoopOutcome::TurnsDone,
+        "{:?}",
+        ported.faults
+    );
+    assert_eq!(
+        after_tool(&ported),
+        2,
+        "one reading per yield the port answered"
+    );
+
+    let mut rig = Rig::new("turn-list-reading");
+    let from_list = plan(with_hooks(with_listed(parts(), &["b"])));
+    let listed = run(&mut rig, &from_list, &mut script(), None, None);
+    assert_eq!(
+        listed.outcome,
+        LoopOutcome::TurnsDone,
+        "{:?}",
+        listed.faults
+    );
+    assert_eq!(after_tool(&listed), 0, "a listed turn waits on nothing");
+}
+
 // ------------------------------------------------------------- H-TURN-4
 
 /// H-TURN-4: a one-turn plan in version 8 (no later turn) makes the same
