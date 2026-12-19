@@ -1952,3 +1952,95 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
     139 (ebf1237), 140 (093db68), 141 (99b69a3), each a fixed commit,
     and PR 131 on top. This head is the last push to PR 131; it is
     frozen from here. CODE-3 and CODE-4 go to a new branch on top.
+
+27. CODE-3 (C-FAMILY UNIT FACTS AND THE ABI LINK): ORCHESTRATOR'S AUDIT
+    2026-12-19, branch submit/harness-code (not PR 131, which is
+    frozen at 5827e91). Builder commits 3c874dc and 64c5cd0.
+
+  What was built
+    om-code gains the cargo feature c-family (off by default; its own
+    CI job). With it, tree-sitter 0.27.3 and tree-sitter-cpp 0.23.4,
+    pinned exactly, read .c .h .cc .cpp .hpp .cxx .hh into the same
+    unit facts as the Rust parser (unit facts version 3, graph version
+    2, older bytes refused by number). A file whose tree holds any
+    ERROR or MISSING node is kept at file level with a typed reason.
+    .mm and .metal are always file level (CODE-5). The link step joins
+    each Rust extern "C" name to the C-family declarations of that
+    name; seams gain the class ABI. No compiler, no preprocessor, no
+    JSON, no Python.
+
+  First submission, not accepted
+    On this repository 4 of 116 Rust extern "C" names were proven. The
+    cause: rt_abi.h and three more headers were floored by the
+    `#ifdef __cplusplus / extern "C" {` guard, and a prototype beside
+    its definition counted as two candidates. Two of my three mutants
+    in the standing rule survived (a refused C-family unit did not
+    take proof away; an over-long name was not refused). Sent back.
+
+  Second submission
+    - The linkage guard is recognised by line in its exact form only,
+      once per file, handed to the parser as spaces of the same length
+      so every span is true to the original bytes, and recorded in the
+      facts. Any near miss floors as before.
+    - Declarations of one name group by a signature digest that leaves
+      out the body, the closing semicolon, `extern` and parameter
+      names. Proven now means: one signature, at most one definition,
+      no unparsed C-family file that writes the name. It still does
+      not compare the Rust signature with the C one.
+    - A deterministic angle-depth bound (64) before the parser; the
+      1 MiB byte bound is the real work bound (parse time measured
+      linear in bytes; worst input under the bounds 8.7 to 9.5 s in a
+      debug build).
+    - `--rust-only` gives its own reason (abi_c_family_not_read).
+    - Tests added that kill my two surviving mutants.
+
+  Measured on this repository at 64c5cd0 (builder; two runs byte-equal)
+    C-family files 128: 79 parsed to symbols, 49 at file level (26
+    syntax error, 23 not covered by the grammar). Causes of the 26: 17
+    need a preprocessor (macro call without a semicolon, statements as
+    a macro argument, #ifdef inside an argument list), 9 are grammar
+    gaps (macro between string literals, `= {}` default argument,
+    declaration as an unbraced if body, `operator new(n)` call).
+    ABI names 116: 11 proven, 76 ambiguous, 22 unproven, 7 unresolved.
+    All 76 ambiguous names have two definitions: native/rt and the
+    tracked copy under sandbox/engine-core/native/rt.
+    H-PARSE-7: the lock grows by four packages (403 to 407). The half
+    "none with the feature off" cannot hold as worded, since cargo
+    keeps one lock; what holds is that the feature-off build compiles
+    none of the four.
+
+  My own measurement (same binary, list without sandbox/)
+    37 ABI sites in the graph: 6 proven, 0 ambiguous, 28 unproven, 3
+    unresolved. So the ambiguity is the sandbox copy, and what then
+    keeps a name from proven is the rule that a floored file which
+    writes the name takes proof away: the floored test and source
+    files call these functions. The rule is sound and coarse. An
+    unproven link still names its candidate declaration, and the seam
+    it gives is the file.
+
+  My audit
+    Mutants on the first submission: Z1 (refused unit ignored)
+    survived, Z2 (Rust facts counted as C declarations) killed, Z3
+    (over-long name) survived. On the second: Z1 and Z3 killed by the
+    new tests; W1 (two definitions accepted) killed; W2 (an unparsed
+    writer no longer takes proof away) killed.
+    Builder's mutants: first set 25 (24 killed, 1 equivalent); second
+    set 63 (60 killed, 2 equivalent, 1 dead condition removed).
+    Gates on 64c5cd0, run by me: fmt clean; clippy clean with warnings
+    denied, workspace and om-code with the feature; workspace tests
+    2,388 pass, 0 fail, 26 ignored; om-code with the feature 6 + 131
+    pass, 1 ignored. The om-freeze, index, readme and row checks are
+    the builder's runs, not repeated by me.
+
+  Open
+    - Proven is rare here (11 of 116; 6 of 37 without the sandbox).
+      Two honest ways up, neither built: a list that leaves tracked
+      copies out is the caller's choice (CODE-4 decides the list per
+      slice); telling a call from a declaration inside a floored file
+      needs a parser that survives macros, which this grammar does not.
+    - The Rust and C signatures are joined by name only.
+    - 26 C-family files floored by syntax; 23 .mm and .metal files not
+      covered.
+    - The harness does not call om-code yet. That is CODE-4.
+    - Nothing measured on the M1. All times are debug builds on a
+      cloud machine.
