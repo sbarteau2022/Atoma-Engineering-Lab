@@ -642,6 +642,31 @@ fn a_start_the_relay_cannot_honour_is_refused_by_name() {
     );
     assert!(!err.contains(KEY));
 
+    // Nor to a name that usually means this machine: `localhost` is resolved
+    // when the connection is made, and a hosts file or a resolver can point
+    // it elsewhere (review N-135-1). Only a written loopback address counts.
+    let args = with(&[
+        "--upstream-url",
+        "http://localhost:9/v1",
+        "--api-key-env",
+        "OM_RELAY_TEST_KEY",
+    ]);
+    let out = std::process::Command::new(BIN)
+        .args(&args)
+        .env("OM_RELAY_TEST_KEY", KEY)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("write this machine as 127.0.0.1")
+            && err.contains("localhost included, is resolved and is not trusted"),
+        "{err}"
+    );
+    assert!(!err.contains(KEY));
+    // Refused before the record: nothing was written.
+    assert_eq!(std::fs::read_dir(&run.0).unwrap().count(), 0);
+
     // A directory that holds anything is not written over.
     std::fs::write(run.0.join("kept.txt"), "kept").unwrap();
     let (code, _, err) = run_cli(&with(&["--upstream-url", "http://127.0.0.1:1"]));

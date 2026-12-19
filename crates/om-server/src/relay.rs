@@ -543,6 +543,18 @@ pub struct Relayed {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Unforwardable(pub String);
 
+/// Whether `host` is written as an IPv4 loopback address (127.0.0.0/8).
+///
+/// Only the literal counts. A name is resolved when the connection is made,
+/// and a hosts file or a resolver can point any name, `localhost` included,
+/// at another machine (review N-135-1); checking the resolved addresses here
+/// would not bind the later connection to them. A literal address is
+/// connected to as written, with no lookup.
+fn literal_loopback(host: &str) -> bool {
+    host.parse::<std::net::Ipv4Addr>()
+        .is_ok_and(|a| a.is_loopback())
+}
+
 impl Relay {
     /// Opens the record (and, for a replay, verifies and loads the record it
     /// answers from) before anything listens.
@@ -557,15 +569,11 @@ impl Relay {
         match &cfg.mode {
             Mode::Live { url, bearer, .. } => {
                 // A token is never sent in the clear to another machine.
-                let loopback = url.host == "localhost"
-                    || url
-                        .host
-                        .parse::<std::net::Ipv4Addr>()
-                        .is_ok_and(|a| a.is_loopback());
-                if bearer.is_some() && !url.tls && !loopback {
+                if bearer.is_some() && !url.tls && !literal_loopback(&url.host) {
                     return Err(format!(
                         "{}: a bearer token is not sent over plain http to a host that is not \
-                         this machine; use an https URL",
+                         this machine; use an https URL, or write this machine as 127.0.0.1 \
+                         (a name, localhost included, is resolved and is not trusted)",
                         url.display()
                     ));
                 }
@@ -898,4 +906,34 @@ pub async fn request(
         content_type,
         body,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::literal_loopback;
+
+    /// Review N-135-1: only an address written as IPv4 loopback is this
+    /// machine for the purpose of sending a token in the clear. A name is
+    /// not, whatever it usually resolves to, and neither is a short or
+    /// zero-padded form that some resolvers read as 127.0.0.1.
+    #[test]
+    fn only_a_written_loopback_address_is_this_machine() {
+        for yes in ["127.0.0.1", "127.8.9.1", "127.255.255.254"] {
+            assert!(literal_loopback(yes), "{yes}");
+        }
+        for no in [
+            "localhost",
+            "localhost.localdomain",
+            "ip6-localhost",
+            "127.1",
+            "0127.0.0.1",
+            "0.0.0.0",
+            "128.0.0.1",
+            "10.0.0.1",
+            "127.0.0.1.example.com",
+            "",
+        ] {
+            assert!(!literal_loopback(no), "{no}");
+        }
+    }
 }

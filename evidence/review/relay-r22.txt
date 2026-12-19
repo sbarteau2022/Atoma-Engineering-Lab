@@ -76,7 +76,8 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
   3.6 The key. `--api-key-env` takes the NAME of a variable; the value is read once, sent
       only as the Authorization header (marked sensitive), and written to no file and no
       log line. A value that does not look like a variable name is refused without being
-      echoed. A token is not sent over plain http to a host other than this machine.
+      echoed. A token is not sent over plain http to a host other than this machine
+      (since review N-135-1, part 5.5: only a written IPv4 loopback address counts).
   3.7 TLS is behind the cargo feature `upstream-tls` (rustls, aws-lc-rs, the platform's
       trust roots, HTTPS_PROXY/NO_PROXY honoured), off by default so the default build and
       its lock footprint in CI are unchanged in behaviour. An https URL on a build without
@@ -185,6 +186,20 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
          is now refused by number.
       c. The card, the adjustment row and the PR text said the byte-table format is v3.
          The code writes version 2. The texts are corrected.
+
+  5.5 Nightly review, second run (evidence/review/nightly-2026-12-19-R15-second.txt, PR
+      142): CERTIFIED at edc831b, one non-blocking finding fixed here with tests.
+      N-135-1: the refusal of 3.6 took the host string "localhost" for this machine
+      without resolving it, so a hosts-file or resolver entry pointing that name
+      elsewhere would have been sent the token in the clear. Of the review's two
+      remedies the stricter one is taken: only an address written as IPv4 loopback
+      (127.0.0.0/8) counts. Resolving and checking the addresses at start was not
+      chosen because the connection is made later and resolves again, so the check
+      would not bind it. A token for `http://localhost...` is now refused at start,
+      before the record is opened, and the message says to write 127.0.0.1. Without a
+      token a name is still taken (nothing secret is sent). Tests: the unit test
+      `only_a_written_loopback_address_is_this_machine` and the real-binary refusal in
+      `a_start_the_relay_cannot_honour_is_refused_by_name`.
 
 6. RESULTS (cloud, 2026-12-19; raw output of both runs: evidence/review/relay-r22.out.txt)
   The replies in every run below are the harness crate's protocol peer, a fixture and not
