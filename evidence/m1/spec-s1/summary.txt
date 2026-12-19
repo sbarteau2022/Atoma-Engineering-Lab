@@ -1,0 +1,104 @@
+checkpoint 8bit: 20 rounds after the warm-up; times in ms (p25 median p75)
+  P=128   solo verify   17.810   17.922   18.023   first step after the start   24.363
+  P=128   solo off      17.981   18.152   18.348   first step after the start   24.729
+  P=128   solo verify / solo off = 0.987
+  P=128   M=2  full: pass   22.616   22.668   22.787   =   1.26 steps   next  1.36   cost   1.62   pays above  0.62 accepted
+  P=128   M=2     0: pass   22.674   22.745   22.801   =   1.27 steps   next  1.36   cost   1.63   pays above  0.63 accepted
+  P=128   M=4  full: pass   31.959   32.039   32.096   =   1.79 steps   next  1.36   cost   2.14   pays above  1.14 accepted
+  P=128   M=4     0: pass   31.970   32.061   32.120   =   1.79 steps   next  1.35   cost   2.14   pays above  1.14 accepted
+  P=128   M=4     1: pass   31.969   32.015   32.085   =   1.79 steps   next  1.35   cost   2.14   pays above  1.14 accepted
+  P=128   M=8  full: pass  253.674  253.786  253.886   =  14.16 steps   next  1.36   cost  14.52   pays above 13.52 accepted
+  P=128   M=8     0: pass  253.729  253.840  253.936   =  14.16 steps   next  1.36   cost  14.52   pays above 13.52 accepted
+  P=128   M=8     3: pass  253.773  253.875  254.056   =  14.17 steps   next  1.36   cost  14.53   pays above 13.53 accepted
+  P=128   M=8  a rejected draft token adds +0.04 percent of a single step
+  P=128   M=16 full: pass  505.481  505.685  505.940   =  28.22 steps   next  1.36   cost  28.58   pays above 27.58 accepted
+  P=128   M=16    0: pass  505.221  505.467  505.686   =  28.20 steps   next  1.36   cost  28.56   pays above 27.56 accepted
+  P=128   M=16    7: pass  505.336  505.639  505.734   =  28.21 steps   next  1.36   cost  28.57   pays above 27.57 accepted
+  P=128   M=16 a rejected draft token adds -0.08 percent of a single step
+  P=512   solo verify   18.033   18.109   18.234   first step after the start   24.702
+  P=512   solo off      18.158   18.327   18.482   first step after the start   24.972
+  P=512   solo verify / solo off = 0.988
+  P=512   M=2  full: pass   22.987   23.064   23.181   =   1.27 steps   next  1.35   cost   1.63   pays above  0.63 accepted
+  P=512   M=2     0: pass   23.043   23.179   23.354   =   1.28 steps   next  1.36   cost   1.64   pays above  0.64 accepted
+  P=512   M=4  full: pass   32.533   32.586   32.680   =   1.80 steps   next  1.36   cost   2.16   pays above  1.16 accepted
+  P=512   M=4     0: pass   32.537   32.574   32.686   =   1.80 steps   next  1.36   cost   2.15   pays above  1.15 accepted
+  P=512   M=4     1: pass   32.477   32.559   32.622   =   1.80 steps   next  1.36   cost   2.15   pays above  1.15 accepted
+  P=512   M=8  full: pass  254.755  254.869  255.012   =  14.07 steps   next  1.36   cost  14.43   pays above 13.43 accepted
+  P=512   M=8     0: pass  254.710  254.852  254.952   =  14.07 steps   next  1.36   cost  14.43   pays above 13.43 accepted
+  P=512   M=8     3: pass  254.744  254.845  254.899   =  14.07 steps   next  1.36   cost  14.43   pays above 13.43 accepted
+  P=512   M=8  a rejected draft token adds -0.01 percent of a single step
+  P=512   M=16 full: pass  507.220  507.505  507.745   =  28.02 steps   next  1.36   cost  28.39   pays above 27.39 accepted
+  P=512   M=16    0: pass  507.205  507.482  507.651   =  28.02 steps   next  1.36   cost  28.38   pays above 27.38 accepted
+  P=512   M=16    7: pass  507.088  507.424  507.748   =  28.02 steps   next  1.36   cost  28.38   pays above 27.38 accepted
+  P=512   M=16 a rejected draft token adds -0.01 percent of a single step
+  P=1024  solo verify   18.265   18.393   18.490   first step after the start   25.148
+  P=1024  solo off      18.443   18.583   18.719   first step after the start   25.344
+  P=1024  solo verify / solo off = 0.990
+  P=1024  M=2  full: pass   23.477   23.602   23.699   =   1.28 steps   next  1.35   cost   1.63   pays above  0.63 accepted
+  P=1024  M=2     0: pass   23.453   23.551   23.722   =   1.28 steps   next  1.35   cost   1.63   pays above  0.63 accepted
+  P=1024  M=4  full: pass   33.196   33.247   33.380   =   1.81 steps   next  1.35   cost   2.16   pays above  1.16 accepted
+  P=1024  M=4     0: pass   33.233   33.310   33.365   =   1.81 steps   next  1.35   cost   2.16   pays above  1.16 accepted
+  P=1024  M=4     1: pass   33.245   33.293   33.332   =   1.81 steps   next  1.35   cost   2.16   pays above  1.16 accepted
+  P=1024  M=8  full: pass  256.094  256.148  256.389   =  13.93 steps   next  1.35   cost  14.28   pays above 13.28 accepted
+  P=1024  M=8     0: pass  256.204  256.281  256.325   =  13.93 steps   next  1.36   cost  14.29   pays above 13.29 accepted
+  P=1024  M=8     3: pass  256.133  256.274  256.368   =  13.93 steps   next  1.35   cost  14.29   pays above 13.29 accepted
+  P=1024  M=8  a rejected draft token adds +0.10 percent of a single step
+  P=1024  M=16 full: pass  509.556  509.776  510.014   =  27.72 steps   next  1.36   cost  28.07   pays above 27.07 accepted
+  P=1024  M=16    0: pass  509.601  509.879  510.064   =  27.72 steps   next  1.36   cost  28.08   pays above 27.08 accepted
+  P=1024  M=16    7: pass  509.526  509.852  510.148   =  27.72 steps   next  1.36   cost  28.08   pays above 27.08 accepted
+  P=1024  M=16 a rejected draft token adds +0.04 percent of a single step
+checkpoint 4bit: 20 rounds after the warm-up; times in ms (p25 median p75)
+  P=128   solo verify   11.521   11.614   11.712   first step after the start   16.463
+  P=128   solo off      11.548   11.652   11.768   first step after the start   16.957
+  P=128   solo verify / solo off = 0.997
+  P=128   M=2  full: pass   18.117   18.192   18.244   =   1.57 steps   next  1.41   cost   1.98   pays above  0.98 accepted
+  P=128   M=2     0: pass   18.078   18.143   18.215   =   1.56 steps   next  1.41   cost   1.97   pays above  0.97 accepted
+  P=128   M=4  full: pass   33.410   33.558   33.642   =   2.89 steps   next  1.41   cost   3.30   pays above  2.30 accepted
+  P=128   M=4     0: pass   33.429   33.551   33.667   =   2.89 steps   next  1.41   cost   3.30   pays above  2.30 accepted
+  P=128   M=4     1: pass   33.475   33.529   33.579   =   2.89 steps   next  1.41   cost   3.29   pays above  2.29 accepted
+  P=128   M=8  full: pass  245.359  245.519  245.701   =  21.14 steps   next  1.41   cost  21.55   pays above 20.55 accepted
+  P=128   M=8     0: pass  245.409  245.574  245.789   =  21.14 steps   next  1.41   cost  21.56   pays above 20.56 accepted
+  P=128   M=8     3: pass  245.285  245.531  245.818   =  21.14 steps   next  1.41   cost  21.56   pays above 20.56 accepted
+  P=128   M=8  a rejected draft token adds +0.07 percent of a single step
+  P=128   M=16 full: pass  481.240  481.474  481.944   =  41.46 steps   next  1.42   cost  41.88   pays above 40.88 accepted
+  P=128   M=16    0: pass  480.993  481.182  482.079   =  41.43 steps   next  1.42   cost  41.85   pays above 40.85 accepted
+  P=128   M=16    7: pass  480.921  481.231  481.517   =  41.44 steps   next  1.42   cost  41.86   pays above 40.86 accepted
+  P=128   M=16 a rejected draft token adds -0.17 percent of a single step
+  P=512   solo verify   11.759   11.838   11.938   first step after the start   16.851
+  P=512   solo off      11.748   11.836   11.948   first step after the start   17.198
+  P=512   solo verify / solo off = 1.000
+  P=512   M=2  full: pass   18.476   18.556   18.681   =   1.57 steps   next  1.40   cost   1.97   pays above  0.97 accepted
+  P=512   M=2     0: pass   18.500   18.549   18.703   =   1.57 steps   next  1.41   cost   1.98   pays above  0.98 accepted
+  P=512   M=4  full: pass   33.969   34.070   34.144   =   2.88 steps   next  1.41   cost   3.29   pays above  2.29 accepted
+  P=512   M=4     0: pass   34.011   34.085   34.191   =   2.88 steps   next  1.41   cost   3.29   pays above  2.29 accepted
+  P=512   M=4     1: pass   34.068   34.139   34.288   =   2.88 steps   next  1.42   cost   3.30   pays above  2.30 accepted
+  P=512   M=8  full: pass  246.356  246.549  246.980   =  20.83 steps   next  1.41   cost  21.24   pays above 20.24 accepted
+  P=512   M=8     0: pass  246.350  246.592  246.997   =  20.83 steps   next  1.41   cost  21.24   pays above 20.24 accepted
+  P=512   M=8     3: pass  246.278  246.398  246.697   =  20.81 steps   next  1.41   cost  21.22   pays above 20.22 accepted
+  P=512   M=8  a rejected draft token adds +0.05 percent of a single step
+  P=512   M=16 full: pass  482.900  483.271  484.018   =  40.82 steps   next  1.41   cost  41.24   pays above 40.24 accepted
+  P=512   M=16    0: pass  482.989  483.182  484.021   =  40.82 steps   next  1.41   cost  41.23   pays above 40.23 accepted
+  P=512   M=16    7: pass  482.958  483.148  484.457   =  40.81 steps   next  1.41   cost  41.23   pays above 40.23 accepted
+  P=512   M=16 a rejected draft token adds -0.05 percent of a single step
+  P=1024  solo verify   12.022   12.098   12.193   first step after the start   17.245
+  P=1024  solo off      12.014   12.107   12.216   first step after the start   17.640
+  P=1024  solo verify / solo off = 0.999
+  P=1024  M=2  full: pass   19.038   19.085   19.211   =   1.58 steps   next  1.40   cost   1.98   pays above  0.98 accepted
+  P=1024  M=2     0: pass   18.938   19.010   19.184   =   1.57 steps   next  1.40   cost   1.97   pays above  0.97 accepted
+  P=1024  M=4  full: pass   34.716   34.772   34.918   =   2.87 steps   next  1.41   cost   3.28   pays above  2.28 accepted
+  P=1024  M=4     0: pass   34.680   34.792   34.995   =   2.88 steps   next  1.41   cost   3.28   pays above  2.28 accepted
+  P=1024  M=4     1: pass   34.748   34.857   35.002   =   2.88 steps   next  1.40   cost   3.28   pays above  2.28 accepted
+  P=1024  M=8  full: pass  247.601  247.964  248.361   =  20.50 steps   next  1.41   cost  20.91   pays above 19.91 accepted
+  P=1024  M=8     0: pass  247.705  247.826  248.214   =  20.49 steps   next  1.41   cost  20.90   pays above 19.90 accepted
+  P=1024  M=8     3: pass  247.715  247.926  248.262   =  20.49 steps   next  1.41   cost  20.90   pays above 19.90 accepted
+  P=1024  M=8  a rejected draft token adds -0.16 percent of a single step
+  P=1024  M=16 full: pass  485.385  485.762  486.386   =  40.15 steps   next  1.41   cost  40.57   pays above 39.57 accepted
+  P=1024  M=16    0: pass  485.434  486.029  486.825   =  40.18 steps   next  1.41   cost  40.59   pays above 39.59 accepted
+  P=1024  M=16    7: pass  485.568  485.732  486.693   =  40.15 steps   next  1.41   cost  40.56   pays above 39.56 accepted
+  P=1024  M=16 a rejected draft token adds +0.15 percent of a single step
+
+H1 MISSED (0 of 12 cells): a full pass of 8 or 16 rows costs at most 0.75 M single steps
+K1 no kill (12 of 24 cells): a full pass of M rows costs M single steps or more
+H2 HOLDS (12 of 12 cells): a rejected draft token adds at most 5 percent of a single step (M = 8, 16)
+H3 MISSED (0 of 66 cells): the step after a pass is within 5 percent of a single step
+H4 HOLDS (6 of 6 cells): single steps under the test arm are within 3 percent of single steps without it
