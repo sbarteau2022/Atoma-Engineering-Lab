@@ -159,6 +159,65 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
               is reported beside it with no threshold: 6.1 shows it measures how much a
               turn adds, not whether context was rewritten.
       H-RL4 is unchanged and read on arm A.
+  4.6 ADDENDUM for the live runs of 4.3, written 2026-12-19 after 6.1 to 6.5 and BEFORE
+      any API host is called from any thread (none has been). It fixes what 4.3 left
+      open, so nothing below is chosen after seeing a reply.
+      a. Where. A thread whose own environment is "Atoma lab (model APIs)" (hosts
+         api.reflection.ai and integrate.api.nvidia.com allowed, one Authorization
+         secret saved for each). Its first act is to read its environment; if that is
+         not the one, it stops and says so. This thread runs on the built-in environment
+         and cannot be moved, so it runs nothing live.
+      b. Code. One pushed branch holding this PR's head and the harness branch at
+         5827e91 (plan version 9, prefix-stable history), or main once both are merged.
+         The two merge conflicts are known (Cargo.lock: keep ours; om-harness-model
+         tests/suite/main.rs: keep both mod lines). `om-server` is built with
+         `--features upstream-tls`. The commit id is printed in the results.
+      c. Key. The secret is put into the Authorization header by the environment's
+         proxy, so no key is in any variable, file or record here. `--api-key-env` is
+         given a variable holding a placeholder in the key's format, never a real key.
+         A 401 or 403 from a host stops that host: no retry, reported as found.
+      d. Models. Each host's GET /v1/models is read first and saved raw beside the
+         results. Reflection: the id that names Beam 1.0 (501B-A23B); none or more than
+         one such id stops that host and is put to the owner. NVIDIA: one id for each
+         family the owner named (Kimi 3.1 Pro, Mistral 4 Large, MiniMax, Nemotron, GLM):
+         the id that names the stated version, else the family's entry with the latest
+         `created`; a family with no entry is reported as absent. The chosen ids are
+         committed before the first chat call. `--context-window` is the number the
+         list states, else the number on the provider's own model page (its address
+         recorded); a model with neither is NOT RUN and listed so (the relay does not
+         guess a window, 3.1).
+      e. Runs. Two per model, the same for every model, Beam first, one model at a
+         time, one relay and one run folder per run:
+         T1  the task of scripts/bench/relay_harness.sh ("Create two small files, read
+             them back, and report what they hold."), om-loop defaults (30 turns, 200
+             tool calls, 600 s wall, 300 s per model call, temperature 0) and
+             `--token-ceiling 200000`.
+         T2  "Run the shell command `sleep 15` four times, each in its own call, then
+             call finish and say how many ran.", the same options and
+             `--wall-seconds 60`. om-loop warns when min(wall/5, 30 s) is left, so a
+             model that does the task crosses the warning at 48 s. This is the run
+             with a time warning that HAR-NOTICE still owes (part 7).
+         Spend is bounded by the ceiling: at most 200,000 tokens a run, two runs a
+         model. A run that ends on a budget, a refusal or a provider error is a result
+         and is not repeated with other options.
+      f. Confinement. om-loop's shell tool is UNCONFINED (it is the model's hands). So
+         om-loop runs as an unprivileged user made for the run, with an emptied
+         environment (PATH only: no proxy variable, no token), in an empty scratch
+         folder, reaching only the relay on 127.0.0.1; where the container permits it,
+         that user's outbound traffic other than loopback is dropped. If it cannot be
+         dropped, the residue is stated with the results: a model's script that finds
+         the proxy's address could call the two allowed hosts under the saved keys.
+         The relay itself runs as the thread's own user.
+      g. Read. Per run: `relay-verify`, then `relay-report --tokenizer-dir (the Qwen3.5
+         fixture) --harness-run DIR`. H-RL5 to H-RL8 are read as written in 4.3. Added:
+         H-RL9 (prefix-stable on a live model): on every run the line "requests that
+               rewrite earlier context" reads "none", T2's warned runs included. Kill:
+               any request listed; the exchange number and the tokens kept go to the
+               harness thread as a finding (a carrier of a notice or a refusal that the
+               fixture did not exercise).
+         H-RL10 (replay): each kept record re-drives om-loop under `--replay` to
+               byte-identical requests, T1 on every model. Kill: any miss. T2 is
+               reported with no prediction: its requests depend on the clock.
 
 5. BUILD
   5.1 crates/om-server/src/relay.rs (record, chain, verify, replay, transport),
@@ -328,9 +387,10 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
       warning needs a run long enough to raise one).
 
 7. NEXT (packets, re-ranked by part 6)
-  RELAY-LIVE  the first live runs (4.3): select the environment that allows the API hosts,
-              save the keys as secrets, one thread, one task per model. Model ids are read
-              from each host's /v1/models, not assumed.
+  RELAY-LIVE  the first live runs (4.3, plan fixed in 4.6): a thread on the environment
+              that allows the API hosts and holds the keys as secrets (both saved by the
+              owner, 2026-12-19), two runs per model. Model ids are read from each
+              host's /v1/models, not assumed.
   HAR-ARGS    (harness thread; found by 6.1) a tool call om-loop refuses for malformed
               arguments is kept in the history as plain assistant text, with the refusal
               as the next message, so every later request is servable by any backend
