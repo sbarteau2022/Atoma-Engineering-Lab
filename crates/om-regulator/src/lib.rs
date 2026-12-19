@@ -26,7 +26,10 @@
 //! - [`Regulator`]: the events, each answering one sealed [`Receipt`]; the
 //!   Outcome event (packet SC-1b) scores a settled eviction, `-ln p` of what
 //!   happened against the probability the caller predicted, and changes no
-//!   conviction state;
+//!   conviction state; the Scored event (packet SC-1c) scores one settled
+//!   eviction under each candidate predictor and accumulates per predictor
+//!   the zero probabilities and the sum of finite surprises, from which
+//!   [`Regulator::selected_predictor`] picks the lower (ties to Laplace);
 //! - [`RegulatorLog`] and [`replay`]: the chain, verified against a head the
 //!   caller holds, and the rebuild.
 //!

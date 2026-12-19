@@ -48,9 +48,10 @@ use om_ir::proposal::{ProposalBinding, ProposalHeader, ProposalVerdict};
 use om_ir::regulator::{
     AdmitBody, Calibration, Caps, ConvDef, DecideBody, Decision, EngineTelemetry, EventBody,
     FreeEnergyTerms, Happened, KappaDef, KeyList, Mode, NoSurprise, ObsDef, ObservationSource,
-    ObserveBody, OpDef, OptionTerms, OutcomeBody, OutcomeSurprise, PlanAction, Policy, ProposeBody,
-    ProposerKey, Reading, ReceiptBody, ReleaseBody, SeqId, SkipBody, SkipReason, SpecState,
-    Subject, Surprise, ThrottleRecord, ThrottleRule, Verdict, MAX_OPTIONS,
+    ObserveBody, OpDef, OptionTerms, OutcomeBody, OutcomeSurprise, PlanAction, Policy, Predictor,
+    PredictorScore, ProposeBody, ProposerKey, Reading, ReceiptBody, ReleaseBody, ScoredBody, SeqId,
+    SkipBody, SkipReason, SpecState, Subject, Surprise, ThrottleRecord, ThrottleRule, Verdict,
+    MAX_OPTIONS, MAX_PREDICTORS,
 };
 use om_ir::{HoleId, OmError};
 
@@ -193,6 +194,28 @@ pub struct Regulator {
     op: PredictionOperator,
     head: Digest32,
     next_seq: u64,
+    /// Packet SC-1c. The accumulated surprise of each candidate predictor,
+    /// by tag order (Laplace, cells), over every scored outcome.
+    predictors: [Accumulated; MAX_PREDICTORS],
+}
+
+/// Packet SC-1c. The surprise one predictor has accumulated: the outcomes
+/// it scored, how many it gave probability zero in Q32.31 (each one an
+/// infinite surprise), and the sum of the finite surprises in Q32.31 raw
+/// nats. Integers only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Accumulated {
+    pub scored: u64,
+    pub out_of_range: u64,
+    pub nats_raw: i128,
+}
+
+impl Accumulated {
+    /// The order of two accumulations: more infinite surprises is worse,
+    /// then a larger finite sum.
+    fn key(&self) -> (u64, i128) {
+        (self.out_of_range, self.nats_raw)
+    }
 }
 
 impl Regulator {
@@ -203,7 +226,87 @@ impl Regulator {
             policy,
             head: Digest32::ZERO,
             next_seq: 0,
+            predictors: [Accumulated::default(); MAX_PREDICTORS],
         }
+    }
+
+    /// Packet SC-1c. What `predictor` has accumulated.
+    pub fn accumulated(&self, predictor: Predictor) -> Accumulated {
+        self.predictors[usize::from(predictor.tag() - 1)]
+    }
+
+    /// Packet SC-1c. The predictor with the least accumulated surprise
+    /// (fewest infinite surprises, then the least sum of nats), ties to
+    /// the lower tag, so to Laplace; Laplace before anything is scored.
+    /// Model selection by surprise: it reads only the scored receipts, so
+    /// a replay selects the same predictor at the same point.
+    pub fn selected_predictor(&self) -> Predictor {
+        let mut best = Predictor::Laplace;
+        for p in [Predictor::Cells] {
+            if self.accumulated(p).key() < self.accumulated(best).key() {
+                best = p;
+            }
+        }
+        best
+    }
+
+    /// Event Scored (packet SC-1c): one settled eviction scored under every
+    /// candidate predictor, each line `-ln p` of what happened by
+    /// [`outcome_surprise`], and each predictor's accumulation advanced.
+    /// Receipted in every mode. Refuses what [`ScoredBody::new`] refuses.
+    pub fn score(
+        &mut self,
+        block: Digest32,
+        buckets: (u8, u8),
+        happened: Happened,
+        predictions: &[(Predictor, om_ir::regulator::Q32_31)],
+    ) -> Result<Receipt, OmError> {
+        self.ensure_seq()?;
+        let mut lines = [PredictorScore {
+            predictor: Predictor::Laplace,
+            predicted: om_ir::regulator::Q32_31::ZERO,
+            surprise: OutcomeSurprise::OutOfRange,
+        }; MAX_PREDICTORS];
+        if predictions.len() > MAX_PREDICTORS {
+            return Err(refuse(
+                "regulator.scored",
+                "a scored outcome needs 1 to 2 predictors",
+                format!("count={}", predictions.len()),
+            ));
+        }
+        for (i, (p, q)) in predictions.iter().enumerate() {
+            lines[i] = PredictorScore {
+                predictor: *p,
+                predicted: *q,
+                surprise: outcome_surprise(*q, happened)?,
+            };
+        }
+        let body = ScoredBody::new(
+            om_ir::regulator::DecisionPoint::PageResidency,
+            block,
+            buckets,
+            happened,
+            &lines[..predictions.len()],
+        )?;
+        let mut next = self.predictors;
+        for line in body.scores() {
+            let a = &mut next[usize::from(line.predictor.tag() - 1)];
+            a.scored += 1;
+            match line.surprise {
+                OutcomeSurprise::OutOfRange => a.out_of_range += 1,
+                OutcomeSurprise::Nats(n) => {
+                    a.nats_raw = a.nats_raw.checked_add(i128::from(n.0)).ok_or_else(|| {
+                        refuse(
+                            "regulator.scored",
+                            "the accumulated surprise overflows",
+                            format!("predictor={:?}", line.predictor),
+                        )
+                    })?
+                }
+            }
+        }
+        self.predictors = next;
+        Ok(self.seal_event(EventBody::Scored(body)))
     }
 
     pub fn policy(&self) -> &Policy {
@@ -691,6 +794,19 @@ impl Regulator {
             EventBody::Propose(b) => Ok(self.propose(b.seq, b.key, b.header, b.at)?.receipt),
             EventBody::Outcome(b) => {
                 self.outcome(b.block(), b.buckets(), b.predicted(), b.happened())
+            }
+            EventBody::Scored(b) => {
+                let mut preds =
+                    [(Predictor::Laplace, om_ir::regulator::Q32_31::ZERO); MAX_PREDICTORS];
+                for (i, l) in b.scores().iter().enumerate() {
+                    preds[i] = (l.predictor, l.predicted);
+                }
+                self.score(
+                    b.block(),
+                    b.buckets(),
+                    b.happened(),
+                    &preds[..b.scores().len()],
+                )
             }
             EventBody::Decide(b) => {
                 self.decide(b.subject(), b.decision())?

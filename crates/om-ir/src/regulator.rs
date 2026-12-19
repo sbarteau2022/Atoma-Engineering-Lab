@@ -45,7 +45,7 @@
 //!            kind:u8  conv_def:u8  obs_def:u8  op_def:u8  kappa_def:u8
 //!            policy:digest  prev:digest  seq:u64  payload
 //! kind     = 0x01 admit | 0x02 observe | 0x03 skip | 0x04 release | 0x05 decide
-//!          | 0x06 propose | 0x07 outcome
+//!          | 0x06 propose | 0x07 outcome | 0x08 scored
 //! admit    = seq:u64  count:u8 (1..=8)  key:digest*          (strictly ascending)
 //! observe  = seq:u64  key:digest  source  state  q:u64  mu_prev:opt<u64>
 //!            e:opt<u64>  law:opt<w:u64 dir:u8 z_prev:u64>  reading  surprise
@@ -65,6 +65,15 @@
 //!            (packet B1-LANE: the proposal's header, the state it was used
 //!            in, and the admission rule's verdict; added under version 2,
 //!            which a reader before it refuses as an unknown kind)
+//! scored   = point:u8 (0x03 page residency)  block:digest
+//!            hits_bucket:u8 (0..=64)  age_bucket:u8 (0..=64)
+//!            happened:u8 (0x01 not asked again | 0x02 asked again)
+//!            count:u8 (1..=2)  (predictor:u8 (0x01 laplace | 0x02 cells;
+//!            strictly ascending)  predicted:i64 (Q32.31, 0..=1)  nats)*
+//!            nats = 0x01 why:u8 (0x03 out of range) | 0x02 raw:i64
+//!            (packet SC-1c: one settled eviction scored under every
+//!            candidate predictor; read under versions 2 and 3 and refused
+//!            in a version-1 body, as kind 7)
 //! outcome  = point:u8 (0x03 page residency)  block:digest
 //!            hits_bucket:u8 (0..=64)  age_bucket:u8 (0..=64)
 //!            predicted:i64 (Q32.31, 0..=1)
@@ -92,7 +101,8 @@
 //! subject  = 0x01 engine | 0x02 seq:u64 key:digest
 //! action   = 0x01 requests:u16 | 0x02 tokens:u32 | 0x03 keep:u32 spill:u32
 //!          | 0x04 draft_len:u8 lanes:u8
-//!          | 0x05 rule:u8 (0x01 default order | 0x02 reuse order) count:u32
+//!          | 0x05 rule:u8 (0x01 default order | 0x02 reuse order
+//!                       | 0x03 laplace order, packet SC-1c) count:u32
 //!            (packet SC-1b, as kind 6: read in versions 2 and 3, refused in
 //!            a version-1 body; a reader before it refuses the tag by name)
 //! cost     = tokens:u64  micros:u64  pages:u32  predicted_error:i64
@@ -316,9 +326,24 @@ tagged! {
         /// The scheduler's default order, least recently used first
         /// (`fcfs-lazy-lru`).
         DefaultOrder = 1,
-        /// The reuse order, lowest predicted probability of being asked
-        /// again first (`fcfs-reuse`).
+        /// The calibrated-cells order, lowest learned probability of being
+        /// asked again first (`fcfs-reuse` version 2's order).
         ReuseOrder = 2,
+        /// Packet SC-1c. Laplace's rule order, lowest
+        /// `(hits + 1) / (hits + age + 2)` first (`fcfs-reuse` versions 1
+        /// and 3).
+        LaplaceOrder = 3,
+    }
+}
+tagged! {
+    /// Packet SC-1c. A candidate predictor of whether an evicted block is
+    /// asked again inside its window. The tag order is the tie order: a
+    /// tie in accumulated surprise goes to the lower tag.
+    Predictor {
+        /// Laplace's rule, `(hits + 1) / (hits + age + 2)`.
+        Laplace = 1,
+        /// The calibrated cells, `(r + 1) / (e + 2)`.
+        Cells = 2,
     }
 }
 tagged! {
@@ -343,6 +368,9 @@ pub enum EventKind {
     Propose,
     /// Packet SC-1b. The settled outcome of one eviction.
     Outcome,
+    /// Packet SC-1c. One settled eviction scored under every candidate
+    /// predictor.
+    Scored,
 }
 
 impl EventKind {
@@ -355,6 +383,7 @@ impl EventKind {
             EventKind::Decide => 5,
             EventKind::Propose => 6,
             EventKind::Outcome => 7,
+            EventKind::Scored => 8,
         }
     }
 }
@@ -1594,6 +1623,105 @@ impl OutcomeBody {
     }
 }
 
+/// Packet SC-1c. Most candidate predictors one scored outcome carries.
+pub const MAX_PREDICTORS: usize = 2;
+
+/// Packet SC-1c. One predictor's line of a scored outcome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PredictorScore {
+    pub predictor: Predictor,
+    /// Probability, Q32.31, that the block would be asked again.
+    pub predicted: Q32_31,
+    /// `-ln p` of what happened under this predictor.
+    pub surprise: OutcomeSurprise,
+}
+
+/// Packet SC-1c. One settled eviction scored under every candidate
+/// predictor. Built only by [`ScoredBody::new`] and decoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScoredBody {
+    point: DecisionPoint,
+    block: Digest32,
+    hits_bucket: u8,
+    age_bucket: u8,
+    happened: Happened,
+    len: u8,
+    scores: [PredictorScore; MAX_PREDICTORS],
+}
+
+impl ScoredBody {
+    /// Refuses what [`OutcomeBody::new`] refuses, no predictor or more
+    /// than [`MAX_PREDICTORS`], and predictors that are not strictly
+    /// ascending by tag.
+    pub fn new(
+        point: DecisionPoint,
+        block: Digest32,
+        buckets: (u8, u8),
+        happened: Happened,
+        scores: &[PredictorScore],
+    ) -> Result<ScoredBody, OmError> {
+        if scores.is_empty() || scores.len() > MAX_PREDICTORS {
+            return Err(refuse(
+                "regulator.scored",
+                "a scored outcome needs 1 to 2 predictors",
+                format!("count={}", scores.len()),
+            ));
+        }
+        for (i, sc) in scores.iter().enumerate() {
+            // The checks of one outcome, per predictor.
+            OutcomeBody::new(
+                point,
+                block,
+                buckets.0,
+                buckets.1,
+                sc.predicted,
+                happened,
+                sc.surprise,
+            )
+            .map_err(|e| {
+                refuse(
+                    "regulator.scored",
+                    "a predictor's line breaks a rule",
+                    format!("predictor={:?}, cause=\"{e}\"", sc.predictor),
+                )
+            })?;
+            if i > 0 && scores[i - 1].predictor >= sc.predictor {
+                return Err(refuse(
+                    "regulator.scored",
+                    "the predictors are not strictly ascending",
+                    format!("at={i}"),
+                ));
+            }
+        }
+        let mut arr = [scores[0]; MAX_PREDICTORS];
+        arr[..scores.len()].copy_from_slice(scores);
+        Ok(ScoredBody {
+            point,
+            block,
+            hits_bucket: buckets.0,
+            age_bucket: buckets.1,
+            happened,
+            len: scores.len() as u8,
+            scores: arr,
+        })
+    }
+    pub fn point(&self) -> DecisionPoint {
+        self.point
+    }
+    pub fn block(&self) -> Digest32 {
+        self.block
+    }
+    pub fn buckets(&self) -> (u8, u8) {
+        (self.hits_bucket, self.age_bucket)
+    }
+    pub fn happened(&self) -> Happened {
+        self.happened
+    }
+    pub fn scores(&self) -> &[PredictorScore] {
+        &self.scores[..self.len as usize]
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SkipBody {
     pub seq: SeqId,
@@ -1725,6 +1853,8 @@ pub enum EventBody {
     Propose(ProposeBody),
     /// Packet SC-1b.
     Outcome(OutcomeBody),
+    /// Packet SC-1c.
+    Scored(ScoredBody),
 }
 
 impl EventBody {
@@ -1737,6 +1867,7 @@ impl EventBody {
             EventBody::Decide(_) => EventKind::Decide,
             EventBody::Propose(_) => EventKind::Propose,
             EventBody::Outcome(_) => EventKind::Outcome,
+            EventBody::Scored(_) => EventKind::Scored,
         }
     }
 }
@@ -1779,6 +1910,19 @@ fn put_reading<S: ByteSink + ?Sized>(s: &mut S, r: &Reading) {
 fn put_caps<S: ByteSink + ?Sized>(s: &mut S, c: &Caps) {
     p8(s, c.draft);
     p8(s, c.lanes);
+}
+
+fn put_outcome_surprise<S: ByteSink + ?Sized>(s: &mut S, x: OutcomeSurprise) {
+    match x {
+        OutcomeSurprise::OutOfRange => {
+            p8(s, 0x01);
+            p8(s, 0x03);
+        }
+        OutcomeSurprise::Nats(n) => {
+            p8(s, 0x02);
+            pi64(s, n.0);
+        }
+    }
 }
 
 fn put_keys<S: ByteSink + ?Sized>(s: &mut S, k: &KeyList) {
@@ -1898,6 +2042,19 @@ impl ReceiptBody {
                 p32(s, b.at.prefix_len);
                 p64(s, b.at.step);
                 p8(s, b.verdict.tag());
+            }
+            EventBody::Scored(b) => {
+                p8(s, b.point.tag());
+                pdig(s, &b.block);
+                p8(s, b.hits_bucket);
+                p8(s, b.age_bucket);
+                p8(s, b.happened.tag());
+                p8(s, b.len);
+                for sc in b.scores() {
+                    p8(s, sc.predictor.tag());
+                    pi64(s, sc.predicted.0);
+                    put_outcome_surprise(s, sc.surprise);
+                }
             }
             EventBody::Outcome(b) => {
                 p8(s, b.point.tag());
@@ -2184,6 +2341,38 @@ impl ReceiptBody {
                     at,
                     verdict,
                 })
+            }
+            8 if version != RECEIPT_VERSION_V1 => {
+                let at = r.at();
+                let point = r.tagged::<DecisionPoint>("scored point")?;
+                let block = r.digest("scored block")?;
+                let hits_bucket = r.u8("hits bucket")?;
+                let age_bucket = r.u8("age bucket")?;
+                let happened = r.tagged::<Happened>("what happened")?;
+                let nat = r.at();
+                let n = r.u8("predictor count")? as usize;
+                if n == 0 || n > MAX_PREDICTORS {
+                    return Err(r.refuse_at(
+                        nat,
+                        "a scored outcome needs 1 to 2 predictors",
+                        format!("count={n}"),
+                    ));
+                }
+                let mut scores = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let predictor = r.tagged::<Predictor>("predictor")?;
+                    let predicted = Q32_31(r.i64("predicted probability")?);
+                    let surprise = r.outcome_surprise()?;
+                    scores.push(PredictorScore {
+                        predictor,
+                        predicted,
+                        surprise,
+                    });
+                }
+                EventBody::Scored(
+                    ScoredBody::new(point, block, (hits_bucket, age_bucket), happened, &scores)
+                        .map_err(|e| r.wrap(at, e))?,
+                )
             }
             7 if version != RECEIPT_VERSION_V1 => {
                 let at = r.at();
@@ -3108,6 +3297,22 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Packet SC-1c. The `nats` production of a scored outcome.
+    fn outcome_surprise(&mut self) -> Result<OutcomeSurprise, OmError> {
+        let sat = self.at();
+        match self.u8("outcome surprise tag")? {
+            0x01 => {
+                let wat = self.at();
+                match self.u8("why no surprise")? {
+                    0x03 => Ok(OutcomeSurprise::OutOfRange),
+                    tag => Err(self.unknown_tag("why no surprise", wat, tag)),
+                }
+            }
+            0x02 => Ok(OutcomeSurprise::Nats(Q32_31(self.i64("surprise")?))),
+            tag => Err(self.unknown_tag("outcome surprise tag", sat, tag)),
+        }
+    }
+
     fn decide(&mut self, version: u16) -> Result<DecideBody, OmError> {
         let mode_at = self.at();
         let mode = self.tagged::<Mode>("mode")?;
@@ -3291,7 +3496,8 @@ from_tag!(
     DecisionPoint,
     WeightsVersion,
     VictimRule,
-    Happened
+    Happened,
+    Predictor
 );
 
 #[cfg(test)]
