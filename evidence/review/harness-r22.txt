@@ -1862,3 +1862,93 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
   tool result; a notice after a reply with tool results rides in the
   last one. Plan version 9 is redefined to this before any record of it
   exists. Section 24's text form is superseded when that packet lands.
+
+26. HAR-NOTICE (PREFIX-STABLE HISTORY) AND THE NIGHTLY REVIEW'S TWO
+    MUTANTS: ORCHESTRATOR'S AUDIT (2026-12-19). Not the independent R15
+    review; no certificate. Supersedes the text form of section 24.
+
+  The finding (the recall thread's, PR 135, relay-r22.txt 6.4 and 7)
+    Every harness notice was a message of role user. The measured chat
+    template writes an empty think block at the head of each assistant
+    turn after the last user message that is not a tool response, and
+    omits it before. So each notice moved that point and every
+    assistant turn since the task was rendered again: request 4 kept
+    467 of request 3's 588 prompt tokens. This held for the held-call
+    notice of section 24 and for the seven older notice kinds.
+
+  My ruling, as built (52534c2, builder's packet)
+    Nothing the harness appends inside a tool chain is a user message
+    when a tool result can carry it. Plan version 9 now means
+    prefix-stable history (RunPolicy.prefix_stable); no record of the
+    earlier version 9 exists outside tests. Under it:
+    - a call whose arguments cannot be read stays a native call with
+      the empty object as its arguments; its tool result is one
+      bracketed line (length, UTF-8 flag, SHA-256, at most 512 bytes
+      quoted) and then the refusal's own words;
+    - a notice given while the last reply's results are not yet sent
+      rides at the end of the last tool result as one quoted bracketed
+      line that states the byte count of the result above it;
+    - a reply whose call has an empty or non-UTF-8 id or name, which no
+      history can carry, is refused whole at intake with a typed fault;
+      names in harness text are cut at 64 bytes.
+    NoticeRole::Held and its tag are removed. --legacy-history writes
+    plans 1 to 8 byte for byte.
+    Still user messages, by design: a notice after a reply with no call
+    (idle, a cut reply, time warning, schedule, time up), a notice at
+    the first turn, the archive pointer, the reset's own messages, and
+    real user turns.
+
+  Acceptance (builder's run in a discarded merge with PR 135 at edc831b)
+    Arm A and arm B both: "prepared: 6 of 6; refused by reason: none"
+    and "requests that rewrite earlier context (...): none"; 5 of 5
+    later prompts extend the earlier one in both arms. Request side
+    only, through a fixed-reply fixture: no model, no served cache.
+
+  One departure from my ruling, accepted
+    I asked that a rider change the carrying call's shown digest. For
+    tail notices it does. For lead notices (time warning, schedule,
+    time up) it cannot: the call's receipt is sealed before the clock
+    reading that decides the notice. The next receipt's lead notice and
+    request digest say what was sent. Accepted; stated in run.rs.
+
+  The nightly review's surviving mutants (PR 137)
+    C131 (sitrep audit accepts a readback recorded as matching that
+    differs): test h_ctx_3_the_audit_refuses_a_readback_recorded_as_
+    matching_that_differs; the mutant now fails it.
+    E131 (second identity check after the open dropped): a second seam
+    in read_with and test a_file_replaced_after_the_open_is_refused_by_
+    the_second_walk; the mutant, and the stronger one that drops the
+    whole second walk, now fail.
+
+  My audit
+    Read the rider code. Four mutants of mine: a user turn stops the
+    rider search (killed, h_notice_7); a normal request does not close
+    the rider (killed, h_notice_6); the reset does not close the rider
+    (survived: equivalent, since after a reset no tool result remains
+    to ride in); the summary request does not close it (survived:
+    equivalent, the run ends there, as the builder also found).
+    Builder's 20: 18 killed, one replaced by a simplification, one
+    equivalent.
+    Merged tree (with CODE-2): fmt clean, clippy clean with warnings
+    denied, 2,366 tests pass, 0 fail, 26 ignored; the edge build 92
+    pass, 2 ignored; every om-freeze check, the index check, the readme
+    check and the row check pass.
+
+  Open
+    - A rider is text inside a tool result. A tool whose output forges
+      a bracketed harness line is told from a real one only by position
+      and the stated byte count. To harden: a per-run nonce in the
+      bracket.
+    - The wording of the after-open refusal reuses "swapped between the
+      check and the open".
+    - Only argument faults are held; other malformed replies are
+      refused whole. The sitrep facts do not carry the policy flag.
+    - Measured on the request side only. Whether the served cache is in
+      fact kept must be measured on the engine (M1).
+
+  Review handling from today
+    The nightly review gave PR 131 no verdict (59,000 lines; pushes
+    during the run). It is now five stacked pieces: PR 138 (adfcae9),
+    139 (ebf1237), 140 (093db68), 141 (99b69a3), each a fixed commit,
+    and PR 131 on top. This head is the last push to PR 131; it is
+    frozen from here. CODE-3 and CODE-4 go to a new branch on top.
