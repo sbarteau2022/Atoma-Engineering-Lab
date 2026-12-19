@@ -239,17 +239,19 @@
 //! naming the byte offset: such a line could be taken for the report's own
 //! structure. The task must be changed; it is never escaped silently.
 
+use super::graph::{self, GraphSection};
 use super::log::{LoopLog, LoopReceipt};
 use super::run::approach_digest;
+use super::workspace;
 use crate::digest::sha256;
 use crate::store::{DeliverableStore, DirStore};
 use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind, ToolId};
 use om_ir::harness_loop::{
     decode_note, decode_span, encode_note, note_fields, ArgFault, ArgValue, AttemptFault, CallArgs,
-    CallRecord, CallRefusal, Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, LoopPlan,
-    MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall,
-    NoteKind, ParamType, ResetMemory, SchemaWhy, SkipCause, SummaryLabel, TokenCeiling, ToolTarget,
-    TurnBody, REPORT_BYTES_PER_TOKEN,
+    CallRecord, CallRefusal, Disposition, EntryKind, GateResult, GraphFault, InputPoint,
+    LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply,
+    ModelRequest, NativeCall, NoteKind, ParamType, PathFault, ResetMemory, SchemaWhy, SkipCause,
+    SummaryLabel, TokenCeiling, ToolTarget, TurnBody, REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 use std::fs;
@@ -407,6 +409,23 @@ pub enum CallOutcome {
     Restated { reset: u32, next_step: Digest32 },
     /// A section of a reset's report, recalled uncut (packet CTX-1b).
     ReportRecalled { facts: Digest32, text: Digest32 },
+    /// A workspace file read (packet CTX-2): the relative path (read from
+    /// the store and checked against the receipt's path digest), the
+    /// file's key (recomputed from the path, the plan's commit and the
+    /// stored bytes), the bytes' digest, and the lines shown.
+    FileRead {
+        path: Vec<u8>,
+        key: Digest32,
+        content: Digest32,
+        first: u32,
+        last: u32,
+    },
+    /// A graph walk answered (packet CTX-2).
+    GraphWalked {
+        entries: u64,
+        graph: Digest32,
+        answer: Digest32,
+    },
 }
 
 /// The three ways a call is reported.
@@ -444,7 +463,9 @@ impl CallOutcome {
             | CallOutcome::Noted { .. }
             | CallOutcome::Memory { .. }
             | CallOutcome::Restated { .. }
-            | CallOutcome::ReportRecalled { .. } => CallClass::Ran,
+            | CallOutcome::ReportRecalled { .. }
+            | CallOutcome::FileRead { .. }
+            | CallOutcome::GraphWalked { .. } => CallClass::Ran,
         }
     }
 }
@@ -918,6 +939,14 @@ pub fn facts_from_folder(folder: &Path) -> Result<SitrepFacts, OmError> {
     facts(&log, &plan, &store)
 }
 
+/// The work graph of a run folder (packet CTX-2), read as
+/// [`facts_from_folder`] reads the facts. Writes nothing; no path enters
+/// the graph.
+pub fn graph_from_folder(folder: &Path) -> Result<graph::WorkGraph, OmError> {
+    let (log, plan, store) = open_folder(folder)?;
+    graph::build(&log, &plan, &store)
+}
+
 /// Derives the facts of `folder` again and compares them with `held`.
 pub fn verify_folder(held: &SitrepFacts, folder: &Path) -> Result<(), OmError> {
     let (log, plan, store) = open_folder(folder)?;
@@ -1026,7 +1055,9 @@ fn command_bytes(
     Ok(command)
 }
 
-fn outcome_of(d: &Disposition) -> CallOutcome {
+/// The outcome of a disposition. A file read's path is read from the
+/// store by the caller and handed in as `path` (packet CTX-2).
+fn outcome_of(d: &Disposition, path: Vec<u8>) -> CallOutcome {
     match d {
         Disposition::Refused(r) => CallOutcome::Refused(*r),
         Disposition::Gated { kind, .. } => CallOutcome::Gated(*kind),
@@ -1073,6 +1104,157 @@ fn outcome_of(d: &Disposition) -> CallOutcome {
             facts: *facts,
             text: *text,
         },
+        Disposition::FileRead {
+            key,
+            content,
+            first,
+            last,
+            ..
+        } => CallOutcome::FileRead {
+            path,
+            key: *key,
+            content: *content,
+            first: *first,
+            last: *last,
+        },
+        Disposition::GraphWalked {
+            entries,
+            graph,
+            answer,
+        } => CallOutcome::GraphWalked {
+            entries: *entries,
+            graph: *graph,
+            answer: *answer,
+        },
+    }
+}
+
+/// Packet CTX-2: for a file read, its path, read from the store; the
+/// path's digest, the key (from the path, the plan's commit and the stored
+/// bytes) and the lines shown (from the reply's `first` and `last`) are
+/// checked. A refusal the loop found in the bytes the workspace returned
+/// is found again in the stored bytes. Any other disposition: no path.
+/// The refusals the workspace itself answered cannot be checked without
+/// the workspace, and are reported as recorded.
+fn file_read_path<S: DeliverableStore + ?Sized>(
+    plan: &LoopPlan,
+    native: &NativeCall,
+    d: &Disposition,
+    store: &S,
+    at: &At,
+) -> Result<Vec<u8>, OmError> {
+    let place = |what: &str| refuse(what, format!("entry={}", at.seq));
+    let is_read = plan
+        .parts()
+        .tools
+        .iter()
+        .any(|t| matches!(t.target, ToolTarget::FileRead) && t.offer.name == native.call.name);
+    // As the loop reads them: a line past u32 is u32::MAX, past any file.
+    let line = |name: &[u8]| int_value(native, name).map(|v| u32::try_from(v).unwrap_or(u32::MAX));
+    let stored = |content: &Digest32| -> Result<Vec<u8>, OmError> {
+        let bytes = load(store, content, "file bytes", at)?;
+        if sha256(&bytes) != *content {
+            return Err(place(
+                "the store's file bytes are not the bytes their digest names",
+            ));
+        }
+        Ok(bytes)
+    };
+    match d {
+        Disposition::FileRead {
+            path,
+            key,
+            content,
+            first,
+            last,
+        } => {
+            let Some(ws) = &plan.parts().policy.workspace else {
+                return Err(place("a file read under a plan that names no workspace"));
+            };
+            if !is_read {
+                return Err(place(
+                    "a file read by a tool that is not the plan's file read tool",
+                ));
+            }
+            let path_bytes = load(store, path, "file path", at)?;
+            if sha256(&path_bytes) != *path
+                || text_value(native, b"path") != Some(path_bytes.as_slice())
+            {
+                return Err(place("a file read's stored path is not the reply's path"));
+            }
+            let bytes = stored(content)?;
+            if workspace::file_key(&path_bytes, &ws.commit, &bytes) != *key {
+                return Err(place(
+                    "a file read's key is not the key of its path, the plan's commit and its bytes",
+                ));
+            }
+            match workspace::lines_shown(&bytes, *content, line(b"first"), line(b"last")) {
+                Ok((a, b, _)) if a == *first && b == *last => {}
+                Ok(_) | Err(_) => {
+                    return Err(place(
+                        "a file read's lines shown are not the lines its reply asks of its bytes",
+                    ))
+                }
+            }
+            Ok(path_bytes)
+        }
+        Disposition::Refused(CallRefusal::PathRefused(
+            fault @ (PathFault::NotText { content } | PathFault::LineRange { content, .. }),
+        )) => {
+            if !is_read {
+                return Err(place(
+                    "a path refusal of a tool that is not the plan's file read tool",
+                ));
+            }
+            let bytes = stored(content)?;
+            if workspace::lines_shown(&bytes, *content, line(b"first"), line(b"last"))
+                != Err(*fault)
+            {
+                return Err(place(
+                    "a file read refused in its bytes is not refused that way again from the stored bytes",
+                ));
+            }
+            Ok(Vec::new())
+        }
+        Disposition::Refused(CallRefusal::PathRefused(
+            fault @ (PathFault::Absolute | PathFault::DotDot | PathFault::NotCanonical),
+        )) => {
+            let path = text_value(native, b"path").unwrap_or_default();
+            if !is_read || workspace::check_path(path) != Err(*fault) {
+                return Err(place(
+                    "a path refusal the loop makes before the workspace is not the refusal of the reply's path",
+                ));
+            }
+            Ok(Vec::new())
+        }
+        Disposition::Refused(CallRefusal::PathRefused(
+            PathFault::Escapes
+            | PathFault::NotAFile
+            | PathFault::Missing
+            | PathFault::TooLarge
+            | PathFault::Unreadable,
+        )) => {
+            let path = text_value(native, b"path").unwrap_or_default();
+            if !is_read || workspace::check_path(path).is_err() {
+                return Err(place(
+                    "a workspace refusal of a call the loop would have refused before the workspace",
+                ));
+            }
+            Ok(Vec::new())
+        }
+        Disposition::Refused(_)
+        | Disposition::Gated { .. }
+        | Disposition::Ran { .. }
+        | Disposition::ExecutorFailed { .. }
+        | Disposition::Finished { .. }
+        | Disposition::FinishRefused { .. }
+        | Disposition::Recalled { .. }
+        | Disposition::Noted { .. }
+        | Disposition::Memory { .. }
+        | Disposition::MemoryFailed { .. }
+        | Disposition::Restated { .. }
+        | Disposition::ReportRecalled { .. }
+        | Disposition::GraphWalked { .. } => Ok(Vec::new()),
     }
 }
 
@@ -1277,7 +1459,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         | EntryKind::Close { .. }
         | EntryKind::Attempt(_)
         | EntryKind::Served { .. }
-        | EntryKind::Reset(_) => {
+        | EntryKind::Reset(_)
+        | EntryKind::Handed(_) => {
             return Err(refuse("the first entry is not an Open", "entry=0"));
         }
     };
@@ -1337,12 +1520,65 @@ fn facts_at<S: DeliverableStore + ?Sized>(
     let mut previous: Option<&EntryKind> = None;
     // Packet CTX-1b: the resets, and (deep) the facts each was rendered from.
     let mut resets: Vec<ResetFact> = Vec::new();
-    let mut reset_facts: Vec<SitrepFacts> = Vec::new();
+    let mut reset_facts: Vec<(SitrepFacts, Option<GraphSection>)> = Vec::new();
+    // Packet CTX-2: under a graph policy, the handing each reset's
+    // `Handed` entry must state (deep), and the reset whose entry is due.
+    let graph_policy = parts.policy.graph;
+    let mut handing_due: Option<(u32, u64, Option<graph::Handing>)> = None;
 
     for entry in entries {
         let at = At::of(entry);
+        if let Some((number, _, _)) = &handing_due {
+            let handed = match &entry.body().kind {
+                EntryKind::Handed(_) => true,
+                EntryKind::Open { .. }
+                | EntryKind::Input { .. }
+                | EntryKind::Intent { .. }
+                | EntryKind::Turn(_)
+                | EntryKind::Archive { .. }
+                | EntryKind::Close { .. }
+                | EntryKind::Attempt(_)
+                | EntryKind::Served { .. }
+                | EntryKind::Reset(_) => false,
+            };
+            if !handed {
+                return Err(refuse(
+                    "a reset under a graph policy is not directly followed by its handed entry",
+                    format!("entry={}, reset={number}", at.seq),
+                ));
+            }
+        }
         match &entry.body().kind {
             EntryKind::Open { .. } => {}
+            EntryKind::Handed(h) => {
+                let Some((number, reset_seq, handing)) = handing_due.take() else {
+                    return Err(refuse(
+                        "a handed entry with no reset under a graph policy before it",
+                        format!("entry={}", at.seq),
+                    ));
+                };
+                if h.reset != number || h.entries != reset_seq {
+                    return Err(refuse(
+                        "a handed entry names another reset, or a graph of other entries",
+                        format!("entry={}, reset={number}, handed_reset={}", at.seq, h.reset),
+                    ));
+                }
+                if let Some(want) = handing {
+                    let keys: Vec<Digest32> = want.pinned.iter().map(|(k, _)| *k).collect();
+                    if h.graph != want.graph
+                        || h.neighbourhood != want.neighbourhood.digest()
+                        || h.handed != keys
+                        || h.cut != want.cut
+                        || h.file_bytes != want.file_bytes
+                        || h.budget_bytes != want.budget_bytes
+                    {
+                        return Err(refuse(
+                            "a handed entry is not the handing its reset's graph and file budget give",
+                            format!("entry={}, reset={number}", at.seq),
+                        ));
+                    }
+                }
+            }
             EntryKind::Input {
                 turn,
                 point,
@@ -1551,14 +1787,20 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         "a reset's memory commit does not match whether the plan names a memory",
                     )),
                 }
+                let mut handing = None;
                 if deep {
-                    let prior = facts_at(&log.prefix(at.seq as usize)?, plan, store, false)?;
+                    let before = log.prefix(at.seq as usize)?;
+                    let prior = facts_at(&before, plan, store, false)?;
                     if prior.encode() != facts_bytes {
                         return Err(place(
                             "the facts a reset stored are not the facts the chain before it gives",
                         ));
                     }
-                    let rendered = render(&prior, b.budget_bytes as usize)?;
+                    if let Some(gp) = graph_policy {
+                        handing = Some(graph::at_reset(&prior, &before, plan, store, gp, window)?);
+                    }
+                    let section = handing.as_ref().map(|h| h.section.clone());
+                    let rendered = render_with(&prior, section.as_ref(), b.budget_bytes as usize)?;
                     if sha256(rendered.text.as_bytes()) != b.text
                         || rendered.cuts.len() as u64 != u64::from(b.cuts)
                     {
@@ -1566,7 +1808,10 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             "a reset's report is not the rendering of its facts under its budget",
                         ));
                     }
-                    reset_facts.push(prior);
+                    reset_facts.push((prior, section));
+                }
+                if graph_policy.is_some() {
+                    handing_due = Some((b.number, at.seq, handing));
                 }
                 resets.push(ResetFact {
                     number: b.number,
@@ -1719,7 +1964,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             format!("entry={}, call={index}", at.seq),
                         ));
                     }
-                    let outcome = outcome_of(&record.disposition);
+                    let path = file_read_path(plan, native, &record.disposition, store, &at)?;
+                    let outcome = outcome_of(&record.disposition, path);
                     match &record.disposition {
                         Disposition::Ran { dispatch, .. }
                         | Disposition::ExecutorFailed { dispatch, .. } => {
@@ -1757,7 +2003,9 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
                         | Disposition::Restated { .. }
-                        | Disposition::ReportRecalled { .. } => {}
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::FileRead { .. }
+                        | Disposition::GraphWalked { .. } => {}
                     }
                     if record.name == finish_digest {
                         let detail = match &record.disposition {
@@ -1785,7 +2033,9 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             | Disposition::Memory { .. }
                             | Disposition::MemoryFailed { .. }
                             | Disposition::Restated { .. }
-                            | Disposition::ReportRecalled { .. } => return Err(refuse(
+                            | Disposition::ReportRecalled { .. }
+                            | Disposition::FileRead { .. }
+                            | Disposition::GraphWalked { .. } => return Err(refuse(
                                 "a call of the finish tool has a disposition a finish cannot have",
                                 format!("entry={}, call={index}", at.seq),
                             )),
@@ -1811,7 +2061,9 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
                         | Disposition::Restated { .. }
-                        | Disposition::ReportRecalled { .. } => {
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::FileRead { .. }
+                        | Disposition::GraphWalked { .. } => {
                             if sha256(&native.call.raw_arguments) != record.args {
                                 return Err(place(
                                     "a call the loop answered does not hash its arguments to the receipt's argument digest",
@@ -1839,6 +2091,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         index,
                         t.turn,
                     )?;
+                    // Packet CTX-2: a graph walk.
+                    check_graph_call(plan, deep, log, native, record, store, &at)?;
                     // Phases: a refusal must name what was missing; a build
                     // tool or a hypothesis the loop did not refuse must have
                     // had its records.
@@ -1944,7 +2198,9 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Recalled { .. }
                         | Disposition::Noted { .. }
                         | Disposition::Restated { .. }
-                        | Disposition::ReportRecalled { .. } => None,
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::FileRead { .. }
+                        | Disposition::GraphWalked { .. } => None,
                     };
                     if let Some((op, m, answer)) = memory_call {
                         let Some(mp) = &policy.memory else {
@@ -2026,7 +2282,9 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
                         | Disposition::Restated { .. }
-                        | Disposition::ReportRecalled { .. } => None,
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::FileRead { .. }
+                        | Disposition::GraphWalked { .. } => None,
                     };
                     match (policy.stall_limit, gate) {
                         (Some(_), Some(gate)) => {
@@ -2103,9 +2361,9 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
                         | Disposition::Restated { .. }
-                        | Disposition::ReportRecalled { .. } => {
-                            since.push((record.name, record.args))
-                        }
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::FileRead { .. }
+                        | Disposition::GraphWalked { .. } => since.push((record.name, record.args)),
                     }
                     calls.push(CallFact {
                         turn: t.turn,
@@ -2182,6 +2440,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
             }
         }
         previous = Some(&entry.body().kind);
+    }
+    if let Some((number, _, _)) = handing_due {
+        return Err(refuse(
+            "the chain ends after a reset under a graph policy and before its handed entry",
+            format!("reset={number}"),
+        ));
     }
 
     let turns_used = last_turn.map_or(0, |(t, _)| t.turn);
@@ -2328,7 +2592,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
 fn check_reset_call<S: DeliverableStore + ?Sized>(
     policy: &PolicyFact,
     resets: &mut [ResetFact],
-    reset_facts: &[SitrepFacts],
+    reset_facts: &[(SitrepFacts, Option<GraphSection>)],
     deep: bool,
     native: &NativeCall,
     record: &CallRecord,
@@ -2354,7 +2618,7 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
         if !deep {
             return Ok(None);
         }
-        let held = reset_facts
+        let (held, _) = reset_facts
             .get(reset as usize - 1)
             .ok_or_else(|| place("a readback names a reset whose facts were not rebuilt"))?;
         let field = |name: &[u8]| text_value(native, name).unwrap_or_default();
@@ -2444,10 +2708,11 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
                 let cut = text_value(native, b"cut")
                     .ok_or_else(|| place("a report recall's reply has no cut argument"))
                     .and_then(|c| parse_cut(c).map_err(|why| place(&why)))?;
-                let held = reset_facts.get(i).ok_or_else(|| {
+                let (held, section) = reset_facts.get(i).ok_or_else(|| {
                     place("a report recall names a reset whose facts were not rebuilt")
                 })?;
-                let again = recall_section(held, &cut.section, cut.first, cut.last)?;
+                let again =
+                    recall_section_with(held, section.as_ref(), &cut.section, cut.first, cut.last)?;
                 if cut.facts != *facts || again.as_bytes() != stored.as_slice() {
                     return Err(place(
                         "a recalled section is not the section its cut names, rebuilt from the reset's facts",
@@ -2464,12 +2729,122 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
         | Disposition::Recalled { .. }
         | Disposition::Noted { .. }
         | Disposition::Memory { .. }
-        | Disposition::MemoryFailed { .. } => {
+        | Disposition::MemoryFailed { .. }
+        | Disposition::FileRead { .. }
+        | Disposition::GraphWalked { .. } => {
             if let Some(reset) = due {
                 return Err(place(&format!(
                     "a call went past the loop while the readback of reset {reset} was due"
                 )));
             }
+        }
+    }
+    Ok(())
+}
+
+/// Packet CTX-2: a graph walk names the plan's graph walk tool and a
+/// graph of at most the entries before its turn receipt; deep, the graph
+/// is built again from those entries and the answer, or the refusal, is
+/// found again from the call's arguments.
+fn check_graph_call<S: DeliverableStore + ?Sized>(
+    plan: &LoopPlan,
+    deep: bool,
+    log: &LoopLog,
+    native: &NativeCall,
+    record: &CallRecord,
+    store: &S,
+    at: &At,
+) -> Result<(), OmError> {
+    let place = |what: &str| refuse(what, format!("entry={}", at.seq));
+    let is_walk = plan
+        .parts()
+        .tools
+        .iter()
+        .any(|t| matches!(t.target, ToolTarget::GraphWalk) && t.offer.name == native.call.name);
+    let entries = match &record.disposition {
+        Disposition::GraphWalked { entries, .. }
+        | Disposition::Refused(CallRefusal::GraphRefused { entries, .. }) => *entries,
+        Disposition::Refused(_)
+        | Disposition::Gated { .. }
+        | Disposition::Ran { .. }
+        | Disposition::ExecutorFailed { .. }
+        | Disposition::Finished { .. }
+        | Disposition::FinishRefused { .. }
+        | Disposition::Recalled { .. }
+        | Disposition::Noted { .. }
+        | Disposition::Memory { .. }
+        | Disposition::MemoryFailed { .. }
+        | Disposition::Restated { .. }
+        | Disposition::ReportRecalled { .. }
+        | Disposition::FileRead { .. } => return Ok(()),
+    };
+    if !is_walk || entries > at.seq {
+        return Err(place(
+            "a graph walk by a tool that is not the plan's graph walk tool, or of a graph of entries after its turn receipt",
+        ));
+    }
+    if !deep {
+        return Ok(());
+    }
+    let built = graph::build(&log.prefix(entries as usize)?, plan, store)?;
+    let node = text_value(native, b"node").and_then(graph::Node::parse);
+    let link = text_value(native, b"link").and_then(graph::LinkKind::parse);
+    match (&record.disposition, node, link) {
+        (
+            Disposition::GraphWalked {
+                graph: g, answer, ..
+            },
+            Some(n),
+            Some(k),
+        ) => {
+            let text = load(store, answer, "graph walk answer", at)?;
+            if *g != built.digest()
+                || built.node(&n).is_none()
+                || graph::walk_answer(&built, &n, k).as_bytes() != text.as_slice()
+            {
+                return Err(place(
+                    "a graph walk's answer is not the answer the graph of its entries gives",
+                ));
+            }
+        }
+        (Disposition::Refused(CallRefusal::GraphRefused { fault, .. }), n, k) => {
+            let again = match (n, k) {
+                (None, _) => GraphFault::Malformed,
+                (Some(n), _) if built.node(&n).is_none() => GraphFault::NoSuchNode,
+                (Some(_), None) => GraphFault::NoSuchLink,
+                (Some(_), Some(_)) => {
+                    return Err(place(
+                        "a graph walk refused although its node and link are in the graph",
+                    ))
+                }
+            };
+            if again != *fault {
+                return Err(place(
+                    "a graph walk refused for another fault than its arguments give",
+                ));
+            }
+        }
+        (Disposition::GraphWalked { .. }, None | Some(_), None | Some(_))
+        | (
+            Disposition::Refused(_)
+            | Disposition::Gated { .. }
+            | Disposition::Ran { .. }
+            | Disposition::ExecutorFailed { .. }
+            | Disposition::Finished { .. }
+            | Disposition::FinishRefused { .. }
+            | Disposition::Recalled { .. }
+            | Disposition::Noted { .. }
+            | Disposition::Memory { .. }
+            | Disposition::MemoryFailed { .. }
+            | Disposition::Restated { .. }
+            | Disposition::ReportRecalled { .. }
+            | Disposition::FileRead { .. },
+            None | Some(_),
+            None | Some(_),
+        ) => {
+            return Err(place(
+                "a graph walk answered although its node or link does not parse",
+            ));
         }
     }
     Ok(())
@@ -2655,6 +3030,37 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
         }
         CallRefusal::ReadbackNotDue => e.u8(0x10),
         CallRefusal::NoSuchCut => e.u8(0x11),
+        CallRefusal::PathRefused(f) => {
+            e.u8(0x12);
+            match f {
+                PathFault::Absolute => e.u8(0x01),
+                PathFault::DotDot => e.u8(0x02),
+                PathFault::NotCanonical => e.u8(0x03),
+                PathFault::Escapes => e.u8(0x04),
+                PathFault::NotAFile => e.u8(0x05),
+                PathFault::Missing => e.u8(0x06),
+                PathFault::TooLarge => e.u8(0x07),
+                PathFault::Unreadable => e.u8(0x08),
+                PathFault::NotText { content } => {
+                    e.u8(0x09);
+                    e.digest(content);
+                }
+                PathFault::LineRange { content, lines } => {
+                    e.u8(0x0a);
+                    e.digest(content);
+                    e.u32(*lines);
+                }
+            }
+        }
+        CallRefusal::GraphRefused { fault, entries } => {
+            e.u8(0x13);
+            e.u8(match fault {
+                GraphFault::Malformed => 0x01,
+                GraphFault::NoSuchNode => 0x02,
+                GraphFault::NoSuchLink => 0x03,
+            });
+            e.u64(*entries);
+        }
     }
 }
 
@@ -2794,6 +3200,30 @@ fn put_call_outcome(e: &mut Enc, o: &CallOutcome) {
             e.u8(0x0c);
             e.digest(facts);
             e.digest(text);
+        }
+        CallOutcome::FileRead {
+            path,
+            key,
+            content,
+            first,
+            last,
+        } => {
+            e.u8(0x0d);
+            e.bytes(path);
+            e.digest(key);
+            e.digest(content);
+            e.u32(*first);
+            e.u32(*last);
+        }
+        CallOutcome::GraphWalked {
+            entries,
+            graph,
+            answer,
+        } => {
+            e.u8(0x0e);
+            e.u64(*entries);
+            e.digest(graph);
+            e.digest(answer);
         }
     }
 }
@@ -3576,6 +4006,33 @@ fn refusal_name(r: &CallRefusal) -> String {
         }
         CallRefusal::ReadbackNotDue => "readback_not_due".to_string(),
         CallRefusal::NoSuchCut => "no_such_cut".to_string(),
+        CallRefusal::PathRefused(f) => format!("path_refused {}", path_fault_name(f)),
+        CallRefusal::GraphRefused { fault, entries } => format!(
+            "graph_refused {} (graph of {entries} entries)",
+            match fault {
+                GraphFault::Malformed => "malformed_node",
+                GraphFault::NoSuchNode => "no_such_node",
+                GraphFault::NoSuchLink => "no_such_link",
+            }
+        ),
+    }
+}
+
+/// The name of a path refusal (packet CTX-2).
+pub(crate) fn path_fault_name(f: &PathFault) -> String {
+    match f {
+        PathFault::Absolute => "absolute".to_string(),
+        PathFault::DotDot => "dot_dot".to_string(),
+        PathFault::NotCanonical => "not_canonical".to_string(),
+        PathFault::Escapes => "escapes_the_workspace".to_string(),
+        PathFault::NotAFile => "not_a_file".to_string(),
+        PathFault::Missing => "missing".to_string(),
+        PathFault::TooLarge => "too_large".to_string(),
+        PathFault::Unreadable => "unreadable".to_string(),
+        PathFault::NotText { content } => format!("not_text content sha256={content}"),
+        PathFault::LineRange { content, lines } => {
+            format!("line_range lines={lines} content sha256={content}")
+        }
     }
 }
 
@@ -3670,6 +4127,23 @@ fn call_line(c: &CallFact) -> String {
         CallOutcome::ReportRecalled { facts, text } => {
             format!("report section recalled from sitrep={facts}; text sha256={text}")
         }
+        CallOutcome::FileRead {
+            path,
+            key,
+            content,
+            first,
+            last,
+        } => format!(
+            "read {} lines {first}..={last}; file key sha256={key}; content sha256={content}",
+            quote(path)
+        ),
+        CallOutcome::GraphWalked {
+            entries,
+            graph,
+            answer,
+        } => format!(
+            "graph walked; graph sha256={graph} ({entries} entries); answer sha256={answer}"
+        ),
     };
     format!(
         "  turn {} call {} {}: {}: {}; args sha256={}; shown sha256={}; {}\n",
@@ -4456,6 +4930,31 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
 /// the bytes needed, since a rendering that cut silently would break
 /// H-SIT-3.
 pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmError> {
+    render_with(facts, None, budget_bytes)
+}
+
+/// The sections of a report: under a graph policy (packet CTX-2), the
+/// work graph section first among those that may be cut, then the others.
+fn sections_with(facts: &SitrepFacts, graph: Option<&GraphSection>) -> Vec<Section> {
+    let mut all = Vec::new();
+    if let Some(g) = graph {
+        all.push(Section {
+            name: "work_graph",
+            title: g.title.clone(),
+            items: g.items.clone(),
+        });
+    }
+    all.extend(sections(facts));
+    all
+}
+
+/// [`render`] with the work graph section of a reset under a graph policy
+/// (packet CTX-2). Without one it is [`render`], byte for byte.
+pub fn render_with(
+    facts: &SitrepFacts,
+    graph: Option<&GraphSection>,
+    budget_bytes: usize,
+) -> Result<Rendered, OmError> {
     let digest = facts.digest();
     let goal_text = std::str::from_utf8(&facts.goal.text).map_err(|_| {
         refuse(
@@ -4525,7 +5024,7 @@ pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmEr
         }
     }
 
-    let sections = sections(facts);
+    let sections = sections_with(facts, graph);
 
     // What each section costs at the least: the whole section, or its title
     // and the line announcing all its items cut, whichever is shorter.
@@ -4684,7 +5183,19 @@ pub fn recall_section(
     first: usize,
     last: usize,
 ) -> Result<String, OmError> {
-    let all = sections(facts);
+    recall_section_with(facts, None, name, first, last)
+}
+
+/// [`recall_section`] of a report that holds a work graph section (packet
+/// CTX-2): `work_graph` names it.
+pub fn recall_section_with(
+    facts: &SitrepFacts,
+    graph: Option<&GraphSection>,
+    name: &str,
+    first: usize,
+    last: usize,
+) -> Result<String, OmError> {
+    let all = sections_with(facts, graph);
     let Some(section) = all.iter().find(|s| s.name == name) else {
         return Err(refuse(
             "the report has no section of that name",

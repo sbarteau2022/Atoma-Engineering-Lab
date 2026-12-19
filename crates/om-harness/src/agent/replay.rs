@@ -43,12 +43,14 @@ use super::ports::{
     VerifierPort, VerifyAnswer,
 };
 use super::run::{refuse, run_loop_ports, LoopRun};
+use super::workspace::{WorkspaceFault, WorkspacePort};
 use crate::digest::sha256;
 use crate::executor::{CallLimits, Execution};
 use crate::store::DeliverableStore;
 use om_ir::harness::{Budget, Capability, Command, Digest32, Dispatch, RefusalKind, ToolCall};
 use om_ir::harness_loop::{
-    Disposition, EntryKind, InputPoint, MemoryAnswer, ModelFailureKind, ModelReply, ResetMemory,
+    CallRefusal, Disposition, EntryKind, InputPoint, MemoryAnswer, ModelFailureKind, ModelReply,
+    PathFault, ResetMemory,
 };
 use om_ir::OmError;
 use std::collections::VecDeque;
@@ -255,6 +257,30 @@ impl MemoryPort for RecordedMemory {
     }
 }
 
+/// The workspace in replay (packet CTX-2): the bytes and the refusals the
+/// receipts name, read from the run's store, in call order. No workspace is
+/// opened, so a file changed or gone after the run changes nothing.
+struct RecordedWorkspace {
+    answers: VecDeque<Result<Vec<u8>, WorkspaceFault>>,
+    fault: Option<String>,
+}
+
+impl WorkspacePort for RecordedWorkspace {
+    fn read(&mut self, _: &[u8], _: u64) -> Result<Vec<u8>, WorkspaceFault> {
+        match self.answers.pop_front() {
+            Some(answer) => answer,
+            None => {
+                self.fault.get_or_insert_with(|| {
+                    "the loop asked the workspace more often than the log records".to_string()
+                });
+                Err(WorkspaceFault::Unreadable(
+                    "no recorded workspace answer".to_string(),
+                ))
+            }
+        }
+    }
+}
+
 fn refuse_replay(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.loop.replay: {what} ({detail})"))
 }
@@ -314,6 +340,7 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
     let mut served = VecDeque::new();
     let mut memory_answers = VecDeque::new();
     let mut memory_identity = None;
+    let mut workspace_answers = VecDeque::new();
     let verified = plan.parts().verifier.is_some();
     for entry in entries {
         match &entry.body().kind {
@@ -416,11 +443,40 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                         // the store: no port is asked. A verified finish is
                         // the exception: the port's answer is the stored pass
                         // or the stored findings.
+                        // Packet CTX-2: the workspace's answers, in call
+                        // order: the stored bytes of a read, and of a read
+                        // the loop refused in its bytes; the refusals the
+                        // workspace itself made. A refusal the loop made
+                        // before asking it asked nothing.
+                        Disposition::FileRead { content, .. }
+                        | Disposition::Refused(CallRefusal::PathRefused(
+                            PathFault::NotText { content } | PathFault::LineRange { content, .. },
+                        )) => {
+                            let bytes = load(store, content, "file bytes", turn.turn)?;
+                            workspace_answers.push_back(Ok(bytes));
+                        }
+                        Disposition::Refused(CallRefusal::PathRefused(f)) if f.from_workspace() => {
+                            workspace_answers.push_back(Err(match f {
+                                PathFault::Escapes => WorkspaceFault::Escapes,
+                                PathFault::NotAFile => WorkspaceFault::NotAFile,
+                                PathFault::Missing => WorkspaceFault::Missing,
+                                PathFault::TooLarge => WorkspaceFault::TooLarge,
+                                PathFault::Unreadable
+                                | PathFault::Absolute
+                                | PathFault::DotDot
+                                | PathFault::NotCanonical
+                                | PathFault::NotText { .. }
+                                | PathFault::LineRange { .. } => WorkspaceFault::Unreadable(
+                                    "the workspace could not read the file: the words of the live failure are not in the chain".to_string(),
+                                ),
+                            }));
+                        }
                         Disposition::Refused(_)
                         | Disposition::Recalled { .. }
                         | Disposition::Noted { .. }
                         | Disposition::Restated { .. }
-                        | Disposition::ReportRecalled { .. } => {}
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::GraphWalked { .. } => {}
                         Disposition::Memory { memory, answer, .. } => {
                             memory_identity.get_or_insert(*memory);
                             let bytes = load(store, answer, "memory answer", turn.turn)?;
@@ -466,7 +522,8 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
             | EntryKind::Intent { .. }
             | EntryKind::Archive { .. }
             | EntryKind::Attempt(_)
-            | EntryKind::Close { .. } => {}
+            | EntryKind::Close { .. }
+            | EntryKind::Handed(_) => {}
         }
     }
 
@@ -495,6 +552,10 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         answers: memory_answers,
         fault: None,
     };
+    let mut workspace = RecordedWorkspace {
+        answers: workspace_answers,
+        fault: None,
+    };
     let ports = LoopPorts {
         verifier: verified.then_some(&mut verifier as &mut dyn VerifierPort),
         memory: plan
@@ -503,6 +564,12 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
             .memory
             .is_some()
             .then_some(&mut memory as &mut dyn MemoryPort),
+        workspace: plan
+            .parts()
+            .policy
+            .workspace
+            .is_some()
+            .then_some(&mut workspace as &mut dyn WorkspacePort),
     };
     let run = run_loop_ports(
         plan,
@@ -519,6 +586,7 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         &tools.fault,
         &verifier.fault,
         &memory.fault,
+        &workspace.fault,
     ]
     .into_iter()
     .flatten()
@@ -538,6 +606,23 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                     format!(
                         "entry={index}, reset={}, recorded_facts={}, rebuilt_facts={}, recorded_text={}, rebuilt_text={}",
                         was.number, was.facts, is.facts, was.text, is.text
+                    ),
+                ));
+            }
+        }
+        if let (EntryKind::Handed(was), EntryKind::Handed(is)) =
+            (&recorded.body().kind, &again.body().kind)
+        {
+            if was != is {
+                return Err(refuse_replay(
+                    "a reset's handing rebuilt from the record is not the one recorded",
+                    format!(
+                        "entry={index}, reset={}, recorded_neighbourhood={}, rebuilt_neighbourhood={}, recorded_handed={}, rebuilt_handed={}",
+                        was.reset,
+                        was.neighbourhood,
+                        is.neighbourhood,
+                        was.handed.len(),
+                        is.handed.len()
                     ),
                 ));
             }

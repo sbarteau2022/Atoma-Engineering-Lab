@@ -14,8 +14,8 @@
 use om_ir::harness::Digest32;
 use om_ir::harness::{Ended, RefusalKind};
 use om_ir::harness_loop::{
-    ArgFault, ArgValue, AttemptFault, MemoryAnswer, MemoryOp, Message, NoteKind, ParamType,
-    SchemaWhy, ToolOffer,
+    ArgFault, ArgValue, AttemptFault, GraphFault, MemoryAnswer, MemoryOp, Message, NoteKind,
+    ParamType, PathFault, SchemaWhy, ToolOffer, MAX_WORKSPACE_FILE_BYTES,
 };
 
 fn lossy(bytes: &[u8]) -> String {
@@ -386,6 +386,57 @@ pub(crate) fn restated_text(reset: u32, next_step: &Digest32) -> String {
 /// A report recall that names no section of a report of this run.
 pub(crate) fn no_such_cut_text(why: &str) -> String {
     format!("refused: no such cut section in this run's reports: {why}")
+}
+
+/// A file read the loop or the workspace refused (packet CTX-2).
+pub(crate) fn path_refused_text(path: &[u8], fault: &PathFault) -> String {
+    let why = match fault {
+        PathFault::Absolute => "the path is absolute; name a path relative to the workspace root".to_string(),
+        PathFault::DotDot => "the path holds a '..' component; name a path inside the workspace".to_string(),
+        PathFault::NotCanonical => "the path is empty, too long, not UTF-8, or holds an empty or '.' component, a backslash or a NUL".to_string(),
+        PathFault::Escapes => "the path leaves the workspace through a symbolic link".to_string(),
+        PathFault::NotAFile => "the path names something that is not a regular file".to_string(),
+        PathFault::Missing => "no such file in the workspace".to_string(),
+        PathFault::TooLarge => format!("the file is longer than {MAX_WORKSPACE_FILE_BYTES} bytes"),
+        PathFault::Unreadable => "the workspace could not read the file".to_string(),
+        PathFault::NotText { .. } => "the file is not UTF-8 text".to_string(),
+        PathFault::LineRange { lines, .. } => {
+            format!("the lines asked are not first..=last within the file's {lines} lines")
+        }
+    };
+    format!(
+        "refused: cannot read {}: {why}",
+        String::from_utf8_lossy(path)
+    )
+}
+
+/// A file read answered (packet CTX-2): a header naming the lines, the
+/// file's key and content digest, then the lines.
+pub(crate) fn file_text(
+    path: &str,
+    first: u32,
+    last: u32,
+    lines: u32,
+    key: &Digest32,
+    content: &Digest32,
+    shown: &str,
+) -> String {
+    format!(
+        "file {path} lines {first}..={last} of {lines} (key sha256={key}, content sha256={content})\n{shown}"
+    )
+}
+
+/// A graph walk refused (packet CTX-2).
+pub(crate) fn graph_refused_text(fault: GraphFault, node: &[u8], link: &[u8]) -> String {
+    let why = match fault {
+        GraphFault::Malformed => "the node is not a reference as the report prints one (goal, research:N, hypothesis:N, attempt:N, gate:N, call:T.I, file:<64 hex>, memory:<32 hex>, reset:N)".to_string(),
+        GraphFault::NoSuchNode => format!("{} is not a node of this run's work graph", String::from_utf8_lossy(node)),
+        GraphFault::NoSuchLink => format!(
+            "{} is not a link type; the types are answers, judged_by, made_of, read, after, from, recalled_by, dropped, same_path",
+            String::from_utf8_lossy(link)
+        ),
+    };
+    format!("refused: no graph walk: {why}")
 }
 
 fn hex(bytes: &[u8]) -> String {

@@ -725,6 +725,10 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         // Packet CTX-1b: a matched readback and a report recall are answered
         // by the loop from the store, as a recall is.
         Disposition::Restated { .. } | Disposition::ReportRecalled { .. } => OutcomeClass::Recalled,
+        // Packet CTX-2: a file read is answered from the workspace and a
+        // graph walk from the record; each is stored by digest, as a recall
+        // is.
+        Disposition::FileRead { .. } | Disposition::GraphWalked { .. } => OutcomeClass::Recalled,
     }
 }
 

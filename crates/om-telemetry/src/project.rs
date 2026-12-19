@@ -38,6 +38,7 @@
 //! Open entry     open                                 (no input)
 //! Archive entry  archive                              (no input)
 //! Reset entry    reset              TurnStart         (packet CTX-1b)
+//! Handed entry   files_handed                         (packet CTX-2)
 //! Intent entry   intent             BeforeCall(call)
 //! Attempt entry  attempt            AfterTool(call)   (packet LOOP-2)
 //! Turn entry     turn_shape         TurnStart
@@ -48,6 +49,7 @@
 //!                finish_accepted | finish_refused | recall_served
 //!                note_kept | memory_answered | memory_failed
 //!                readback_ok | readback_refused  (packet CTX-1b)
+//!                file_read | graph_walked  (packet CTX-2)
 //!                                   BeforeCall(i)     (one for each call i)
 //!                notice_tail                          (if a tail notice was added)
 //! Close entry    close
@@ -72,11 +74,12 @@ use om_harness::{sha256, LoopLog, LoopReceipt};
 use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind};
 use om_ir::harness_loop::{
     ArgFault, AttemptFault, CallRecord, CallRefusal, Disposition, EntryKind, GateResult,
-    InputPoint, LoopOutcome, LoopPlan, MemoryOp, ModelFailureKind, NoteKind, NoticeRole,
-    ResetMemory, SchemaWhy, SkipCause, StopReason, SummaryLabel, TurnBody, TurnShape,
+    GraphFault, InputPoint, LoopOutcome, LoopPlan, MemoryOp, ModelFailureKind, NoteKind,
+    NoticeRole, PathFault, ResetMemory, SchemaWhy, SkipCause, StopReason, SummaryLabel, TurnBody,
+    TurnShape,
 };
 use om_ir::OmError;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -147,6 +150,7 @@ fn notice_name(role: NoticeRole) -> (&'static str, Option<i64>) {
         NoticeRole::Truncated => ("truncated", None),
         NoticeRole::Archived(i) => ("archived", Some(i64::from(i))),
         NoticeRole::Reset(i) => ("reset", Some(i64::from(i))),
+        NoticeRole::Pinned(i) => ("pinned", Some(i64::from(i))),
     }
 }
 
@@ -255,6 +259,32 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
         }
         CallRefusal::ReadbackNotDue => ("readback_not_due".to_string(), None, None),
         CallRefusal::NoSuchCut => ("no_such_cut".to_string(), None, None),
+        CallRefusal::PathRefused(fault) => match fault {
+            PathFault::Absolute => ("path_absolute".to_string(), None, None),
+            PathFault::DotDot => ("path_dot_dot".to_string(), None, None),
+            PathFault::NotCanonical => ("path_not_canonical".to_string(), None, None),
+            PathFault::Escapes => ("path_escapes".to_string(), None, None),
+            PathFault::NotAFile => ("path_not_a_file".to_string(), None, None),
+            PathFault::Missing => ("path_missing".to_string(), None, None),
+            PathFault::TooLarge => ("path_too_large".to_string(), None, None),
+            PathFault::Unreadable => ("path_unreadable".to_string(), None, None),
+            PathFault::NotText { content } => ("path_not_text".to_string(), None, Some(*content)),
+            PathFault::LineRange { content, lines } => (
+                "path_line_range".to_string(),
+                Some(i64::from(*lines)),
+                Some(*content),
+            ),
+        },
+        CallRefusal::GraphRefused { fault, entries } => (
+            match fault {
+                GraphFault::Malformed => "graph_malformed_node",
+                GraphFault::NoSuchNode => "graph_no_such_node",
+                GraphFault::NoSuchLink => "graph_no_such_link",
+            }
+            .to_string(),
+            i64::try_from(*entries).ok(),
+            None,
+        ),
     }
 }
 
@@ -375,6 +405,8 @@ struct Builder<'a> {
     inputs: BTreeMap<(u32, u8, u32), (u64, u64)>,
     /// (turn, attempt) -> the request id of a `Served` entry.
     served: BTreeMap<(u32, u32), u64>,
+    /// Packet CTX-2: the file keys handed in by the resets read so far.
+    handed: BTreeSet<Digest32>,
 }
 
 fn point_key(turn: u32, point: InputPoint) -> (u32, u8, u32) {
@@ -402,6 +434,7 @@ impl<'a> Builder<'a> {
             out: Projection::default(),
             inputs: BTreeMap::new(),
             served: BTreeMap::new(),
+            handed: BTreeSet::new(),
         }
     }
 
@@ -616,6 +649,28 @@ impl<'a> Builder<'a> {
                         Some(r.turn),
                         input,
                         (DecisionKind::Reset, choice, Some(i64::from(r.number))),
+                        &from,
+                    );
+                }
+                EntryKind::Handed(h) => {
+                    let mut from = vec![("graph", h.graph), ("neighbourhood", h.neighbourhood)];
+                    for k in &h.handed {
+                        from.push(("handed", *k));
+                        self.handed.insert(*k);
+                    }
+                    for k in &h.cut {
+                        from.push(("cut", *k));
+                    }
+                    self.decide(
+                        entry,
+                        &mut ordinal,
+                        None,
+                        None,
+                        (
+                            DecisionKind::FilesHanded,
+                            "handed",
+                            Some(h.handed.len() as i64),
+                        ),
                         &from,
                     );
                 }
@@ -868,7 +923,9 @@ impl<'a> Builder<'a> {
                     | CallRefusal::PhaseMissing { .. }
                     | CallRefusal::SameApproach { .. }
                     | CallRefusal::AttemptUnstated(_)
-                    | CallRefusal::NoSuchCut => DecisionKind::CallRefused,
+                    | CallRefusal::NoSuchCut
+                    | CallRefusal::PathRefused(_)
+                    | CallRefusal::GraphRefused { .. } => DecisionKind::CallRefused,
                 };
                 (kind, choice, arg) = (decided, word, n);
             }
@@ -989,6 +1046,47 @@ impl<'a> Builder<'a> {
                 from.push(("facts", *facts));
                 from.push(("text", *text));
                 (kind, choice, arg) = (DecisionKind::RecallServed, "report".to_string(), None);
+            }
+            Disposition::FileRead {
+                path,
+                key,
+                content,
+                first: _,
+                last,
+            } => {
+                let word = if self.handed.contains(key) {
+                    "asked"
+                } else {
+                    "read"
+                };
+                row.disposition = "file_read".to_string();
+                row.detail = Some(word.to_string());
+                row.detail_arg = Some(i64::from(*last));
+                row.result = Some(*content);
+                from.push(("path", *path));
+                from.push(("key", *key));
+                from.push(("content", *content));
+                (kind, choice, arg) = (
+                    DecisionKind::FileRead,
+                    word.to_string(),
+                    Some(i64::from(*last)),
+                );
+            }
+            Disposition::GraphWalked {
+                entries,
+                graph,
+                answer,
+            } => {
+                row.disposition = "graph_walked".to_string();
+                row.result = Some(*answer);
+                row.detail_arg = i64::try_from(*entries).ok();
+                from.push(("graph", *graph));
+                from.push(("answer", *answer));
+                (kind, choice, arg) = (
+                    DecisionKind::GraphWalked,
+                    "walked".to_string(),
+                    i64::try_from(*entries).ok(),
+                );
             }
         }
         let input = self.input_at(turn, InputPoint::BeforeCall(index));

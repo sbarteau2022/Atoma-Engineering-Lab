@@ -156,6 +156,13 @@ pub const LOOP_PLAN_VERSION_POLICY: u16 = 4;
 /// reset (packet CTX-1b): version 4 with the `reset` production after the
 /// policy. A plan with no reset keeps its version 1 to 4 bytes.
 pub const LOOP_PLAN_VERSION_RESET: u16 = 5;
+/// The loop plan encoding version of a plan whose [`RunPolicy`] names a
+/// workspace or a work graph (packet CTX-2): version 4, then the reset, the
+/// workspace and the graph policy, each an option. A plan with neither keeps
+/// its version 1 to 5 bytes.
+pub const LOOP_PLAN_VERSION_WORK: u16 = 6;
+/// Deepest walk a graph policy may ask (packet CTX-2).
+pub const MAX_GRAPH_DEPTH: u32 = 4;
 /// Most wrong readbacks a reset policy may allow.
 pub const MAX_READBACK_LIMIT: u32 = 8;
 /// The fixed rule that turns a token budget into a byte budget for the
@@ -239,6 +246,13 @@ pub const MAX_CALL_ARGUMENT_BYTES: usize = 1 << 20;
 pub const MAX_ARGUMENTS: usize = 64;
 /// Longest raw reply, in bytes.
 pub const MAX_RAW_REPLY_BYTES: usize = 32 << 20;
+
+/// Longest workspace file a read may take, in bytes (packet CTX-2).
+pub const MAX_WORKSPACE_FILE_BYTES: u64 = 4 << 20;
+/// Longest workspace path, in bytes.
+pub const MAX_WORKSPACE_PATH_BYTES: usize = 4096;
+/// Most file keys one `Handed` entry may name, handed and cut together.
+pub const MAX_HANDED_FILES: usize = 4096;
 
 /// Most failed model attempts one turn receipt records.
 pub const MAX_RECORDED_FAILURES: usize = 16;
@@ -473,6 +487,18 @@ pub enum ToolTarget {
     /// answered from the facts of that reset, uncut. A plan with a reset
     /// policy declares at most one; a plan without one declares none.
     ReportRecall,
+    /// A read of one file of the plan's workspace, answered by the loop
+    /// through the workspace port (packet CTX-2). It takes exactly `first`
+    /// and `last` (optional integers from 1, a line range) and `path` (a
+    /// required string, relative to the workspace root). A plan with a
+    /// workspace declares exactly one; a plan without one declares none.
+    FileRead,
+    /// The exact proven neighbours of one node of the run's work graph
+    /// (packet CTX-2). It takes exactly two required strings, `link` (a link
+    /// type) and `node` (a node reference as the report prints it). A plan
+    /// with a graph policy declares exactly one; a plan without one declares
+    /// none.
+    GraphWalk,
 }
 
 /// A tool as the plan declares it: the offer and what a call does.
@@ -657,6 +683,35 @@ pub struct ResetPolicy {
     pub readback_limit: u32,
 }
 
+/// The workspace a plan reads files from (packet CTX-2). The plan names it
+/// and the commit its files are read at; the caller hands the loop a
+/// workspace port. Where the workspace lives (a directory) is not in the
+/// plan or the record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceRef {
+    /// 1 to 64 bytes of `[A-Za-z0-9_-]`.
+    pub name: Vec<u8>,
+    /// The commit, as given: 20 bytes (SHA-1) or 32 bytes (SHA-256). It is
+    /// part of every file key.
+    pub commit: Vec<u8>,
+}
+
+/// The work graph at a reset (packet CTX-2, R22 card sections 13a and 13b).
+/// The loop walks the run's proven links from the report's open items, the
+/// last attempt and the newest hypothesis to `depth` links, lists what it
+/// reached in the report, and re-injects the files it reached, pinned after
+/// the system text, within `file_budget_permille` of the window. Needs a
+/// reset policy and a workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GraphPolicy {
+    /// 1 ..= [`MAX_GRAPH_DEPTH`].
+    pub depth: u32,
+    /// The pinned files' budget in thousandths of the window's tokens,
+    /// turned into bytes by [`REPORT_BYTES_PER_TOKEN`]. At least 1, and the
+    /// report's budget and this one together stay under the reset trigger.
+    pub file_budget_permille: u16,
+}
+
 /// What a plan asks of the loop beyond the rules every plan has (packet
 /// LOOP-2). All of it is opt-in: [`RunPolicy::default`] asks nothing, and a
 /// plan that asks nothing has the encoding and the digest it had before.
@@ -673,6 +728,11 @@ pub struct RunPolicy {
     /// Packet CTX-1b. `Some` makes the plan version 5; never beside an
     /// archive policy.
     pub reset: Option<ResetPolicy>,
+    /// Packet CTX-2. `Some` makes the plan version 6.
+    pub workspace: Option<WorkspaceRef>,
+    /// Packet CTX-2. `Some` makes the plan version 6; needs `reset` and
+    /// `workspace`.
+    pub graph: Option<GraphPolicy>,
 }
 
 impl RunPolicy {
@@ -683,6 +743,8 @@ impl RunPolicy {
             && self.attempts.is_none()
             && self.memory.is_none()
             && self.reset.is_none()
+            && self.workspace.is_none()
+            && self.graph.is_none()
     }
 }
 
@@ -757,6 +819,7 @@ impl LoopPlan {
         let mut out = Vec::new();
         out.extend_from_slice(LOOP_PLAN_MAGIC);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.workspace.is_some() || p.policy.graph.is_some() => LOOP_PLAN_VERSION_WORK,
             _ if p.policy.reset.is_some() => LOOP_PLAN_VERSION_RESET,
             _ if !p.policy.is_empty() => LOOP_PLAN_VERSION_POLICY,
             (_, Some(_)) => LOOP_PLAN_VERSION_VERIFIER,
@@ -803,7 +866,10 @@ impl LoopPlan {
         for grant in p.capabilities.grants() {
             out.extend_from_slice(&grant.encode());
         }
-        if version == LOOP_PLAN_VERSION_POLICY || version == LOOP_PLAN_VERSION_RESET {
+        if version == LOOP_PLAN_VERSION_POLICY
+            || version == LOOP_PLAN_VERSION_RESET
+            || version == LOOP_PLAN_VERSION_WORK
+        {
             match &p.archive {
                 None => put_u8(&mut out, 0x01),
                 Some(a) => {
@@ -819,7 +885,9 @@ impl LoopPlan {
                 }
             }
             put_policy(&mut out, &p.policy);
-            if let Some(reset) = &p.policy.reset {
+            if version == LOOP_PLAN_VERSION_WORK {
+                put_work(&mut out, &p.policy);
+            } else if let Some(reset) = &p.policy.reset {
                 put_reset(&mut out, reset);
             }
             return out;
@@ -930,7 +998,7 @@ impl LoopPlan {
         })?;
         let mut policy = RunPolicy::default();
         let (archive, verifier) = match version {
-            LOOP_PLAN_VERSION_POLICY | LOOP_PLAN_VERSION_RESET => {
+            LOOP_PLAN_VERSION_POLICY | LOOP_PLAN_VERSION_RESET | LOOP_PLAN_VERSION_WORK => {
                 let (at, tag) = r.tag("policy plan archive")?;
                 let archive = match tag {
                     0x01 => None,
@@ -949,6 +1017,18 @@ impl LoopPlan {
                 policy = read_policy(&mut r)?;
                 if version == LOOP_PLAN_VERSION_RESET {
                     policy.reset = Some(read_reset(&mut r)?);
+                }
+                if version == LOOP_PLAN_VERSION_WORK {
+                    let work_at = r.at();
+                    read_work(&mut r, &mut policy)?;
+                    if policy.workspace.is_none() && policy.graph.is_none() {
+                        // One plan, one byte string.
+                        return Err(r.refuse_at(
+                            work_at,
+                            "a version 6 plan that names neither a workspace nor a graph policy",
+                            "workspace=none, graph=none",
+                        ));
+                    }
                 }
                 if policy.is_empty() {
                     // One plan, one byte string: a plan that asks nothing
@@ -1031,6 +1111,62 @@ fn read_reset(r: &mut Reader<'_>) -> Result<ResetPolicy, OmError> {
     })
 }
 
+/// The version 6 tail (packet CTX-2): reset, workspace and graph policy,
+/// each an option.
+fn put_work(out: &mut Vec<u8>, p: &RunPolicy) {
+    match &p.reset {
+        None => put_u8(out, 0x01),
+        Some(reset) => {
+            put_u8(out, 0x02);
+            put_reset(out, reset);
+        }
+    }
+    match &p.workspace {
+        None => put_u8(out, 0x01),
+        Some(w) => {
+            put_u8(out, 0x02);
+            put_bytes(out, &w.name);
+            put_bytes(out, &w.commit);
+        }
+    }
+    match &p.graph {
+        None => put_u8(out, 0x01),
+        Some(g) => {
+            put_u8(out, 0x02);
+            out.extend_from_slice(&g.depth.to_le_bytes());
+            out.extend_from_slice(&g.file_budget_permille.to_le_bytes());
+        }
+    }
+}
+
+fn read_work(r: &mut Reader<'_>, policy: &mut RunPolicy) -> Result<(), OmError> {
+    let (at, tag) = r.tag("work plan reset")?;
+    policy.reset = match tag {
+        0x01 => None,
+        0x02 => Some(read_reset(r)?),
+        other => return Err(r.unknown_tag("work plan reset", at, other)),
+    };
+    let (at, tag) = r.tag("work plan workspace")?;
+    policy.workspace = match tag {
+        0x01 => None,
+        0x02 => Some(WorkspaceRef {
+            name: r.text("workspace name", 0, MAX_NAME_BYTES)?,
+            commit: r.text("workspace commit", 0, 32)?,
+        }),
+        other => return Err(r.unknown_tag("work plan workspace", at, other)),
+    };
+    let (at, tag) = r.tag("work plan graph")?;
+    policy.graph = match tag {
+        0x01 => None,
+        0x02 => Some(GraphPolicy {
+            depth: r.u32("graph depth")?,
+            file_budget_permille: r.u16("graph file budget")?,
+        }),
+        other => return Err(r.unknown_tag("work plan graph", at, other)),
+    };
+    Ok(())
+}
+
 fn put_policy(out: &mut Vec<u8>, p: &RunPolicy) {
     put_bool(out, p.hooks);
     match &p.phases {
@@ -1098,6 +1234,8 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         attempts,
         memory,
         reset: None,
+        workspace: None,
+        graph: None,
     })
 }
 
@@ -1120,12 +1258,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_VERIFIER
         && found != LOOP_PLAN_VERSION_POLICY
         && found != LOOP_PLAN_VERSION_RESET
+        && found != LOOP_PLAN_VERSION_WORK
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK}"
             ),
         ));
     }
@@ -1319,6 +1458,34 @@ fn check_tool(index: usize, tool: &ToolDecl, attempts: bool) -> Result<(), Broke
                 ));
             }
         }
+        ToolTarget::FileRead => {
+            let line = |p: &ParamDecl, name: &[u8]| {
+                p.name == name
+                    && matches!(p.ty, ParamType::Int { lo, .. } if lo >= 1)
+                    && !p.required
+            };
+            let ok = if let [f, l, path] = tool.offer.params.as_slice() {
+                line(f, b"first")
+                    && line(l, b"last")
+                    && exactly_strings(std::slice::from_ref(path), &[b"path"])
+            } else {
+                false
+            };
+            if !ok {
+                return Err(broken(
+                    "the file read tool takes exactly first and last (optional integers from 1) and path (a required string)",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
+        ToolTarget::GraphWalk => {
+            if !exactly_strings(&tool.offer.params, &[b"link", b"node"]) {
+                return Err(broken(
+                    "the graph walk tool takes exactly two required strings, link and node",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
         ToolTarget::ReportRecall => {
             if !exactly_strings(&tool.offer.params, &[b"cut"]) {
                 return Err(broken(
@@ -1434,6 +1601,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
     let (mut research, mut hypothesis, mut commit, mut recollect) =
         (0usize, 0usize, 0usize, 0usize);
     let (mut restate, mut report_recall) = (0usize, 0usize);
+    let (mut file_read, mut graph_walk) = (0usize, 0usize);
     for (at, tool) in p.tools.iter().enumerate() {
         check_tool(at, tool, p.policy.attempts.is_some())?;
         match tool.target {
@@ -1443,6 +1611,8 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
             ToolTarget::MemoryRecall => recollect += 1,
             ToolTarget::Restate => restate += 1,
             ToolTarget::ReportRecall => report_recall += 1,
+            ToolTarget::FileRead => file_read += 1,
+            ToolTarget::GraphWalk => graph_walk += 1,
             _ => {}
         }
         if p.tools[..at]
@@ -1502,6 +1672,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
     }
     check_policy(p, research, hypothesis, commit, recollect)?;
     check_reset(p, restate, report_recall)?;
+    check_work(p, file_read, graph_walk)?;
     if let Some(v) = &p.verifier {
         if !valid_name(&v.name) {
             return Err(broken(
@@ -1696,6 +1867,77 @@ fn check_reset(p: &LoopPlanParts, restate: usize, report_recall: usize) -> Resul
     Ok(())
 }
 
+/// The rules of a workspace and a graph policy (packet CTX-2).
+fn check_work(p: &LoopPlanParts, file_read: usize, graph_walk: usize) -> Result<(), Broken> {
+    let policy = &p.policy;
+    if file_read != usize::from(policy.workspace.is_some()) {
+        return Err(broken(
+            "a plan with a workspace declares exactly one file read tool, and a plan without one declares none",
+            format!(
+                "file_read_tools={file_read}, workspace={}",
+                policy.workspace.is_some()
+            ),
+        ));
+    }
+    if graph_walk != usize::from(policy.graph.is_some()) {
+        return Err(broken(
+            "a plan with a graph policy declares exactly one graph walk tool, and a plan without one declares none",
+            format!(
+                "graph_walk_tools={graph_walk}, graph={}",
+                policy.graph.is_some()
+            ),
+        ));
+    }
+    if let Some(w) = &policy.workspace {
+        if !valid_name(&w.name) {
+            return Err(broken(
+                "a workspace name is not 1 to 64 bytes of [A-Za-z0-9_-]",
+                format!("name={}", shown(&w.name)),
+            ));
+        }
+        if w.commit.len() != 20 && w.commit.len() != 32 {
+            return Err(broken(
+                "a workspace commit is not 20 bytes (SHA-1) or 32 bytes (SHA-256)",
+                format!("commit_len={}", w.commit.len()),
+            ));
+        }
+    }
+    let Some(g) = &policy.graph else {
+        return Ok(());
+    };
+    let Some(reset) = &policy.reset else {
+        return Err(broken(
+            "a graph policy needs a reset policy: the walk is made at a reset",
+            "graph=some, reset=none",
+        ));
+    };
+    if policy.workspace.is_none() {
+        return Err(broken(
+            "a graph policy needs a workspace: the files it pins are the workspace's",
+            "graph=some, workspace=none",
+        ));
+    }
+    if g.depth == 0 || g.depth > MAX_GRAPH_DEPTH {
+        return Err(broken(
+            "the graph depth is outside 1 ..= 4",
+            format!("depth={}", g.depth),
+        ));
+    }
+    if g.file_budget_permille == 0
+        || u32::from(g.file_budget_permille) + u32::from(reset.budget_permille)
+            >= u32::from(reset.trigger_permille)
+    {
+        return Err(broken(
+            "the file budget is 0, or with the report budget it reaches the reset trigger (the window after a reset would reset again at once)",
+            format!(
+                "file_budget_permille={}, budget_permille={}, trigger_permille={}",
+                g.file_budget_permille, reset.budget_permille, reset.trigger_permille
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// The rules of a [`RunPolicy`] (packet LOOP-2). `research` and the other
 /// counts are how many tools of each loop-answered target the plan declares.
 fn check_policy(
@@ -1854,6 +2096,8 @@ fn put_tool_decl(out: &mut Vec<u8>, tool: &ToolDecl) {
         ToolTarget::MemoryRecall => put_u8(out, 0x08),
         ToolTarget::Restate => put_u8(out, 0x09),
         ToolTarget::ReportRecall => put_u8(out, 0x0a),
+        ToolTarget::FileRead => put_u8(out, 0x0b),
+        ToolTarget::GraphWalk => put_u8(out, 0x0c),
     }
 }
 
@@ -1975,6 +2219,8 @@ fn read_tool_decl(r: &mut Reader<'_>) -> Result<ToolDecl, OmError> {
         0x08 => ToolTarget::MemoryRecall,
         0x09 => ToolTarget::Restate,
         0x0a => ToolTarget::ReportRecall,
+        0x0b => ToolTarget::FileRead,
+        0x0c => ToolTarget::GraphWalk,
         other => return Err(r.unknown_tag("tool target", at, other)),
     };
     Ok(ToolDecl { offer, target })
@@ -2045,6 +2291,10 @@ pub enum NoticeRole {
     /// The situation report of reset number `n` (from 1) of the run (packet
     /// CTX-1b): after a reset it is the only message beside the system text.
     Reset(u32),
+    /// A file handed in whole at a reset (packet CTX-2), by its position
+    /// (from 1) in the canonical order of the handed files. Its text names
+    /// no reset, so the same files at two resets are the same messages.
+    Pinned(u32),
 }
 
 /// A call as it appears in the history: what the endpoint produced, verbatim
@@ -2119,6 +2369,10 @@ fn put_role(out: &mut Vec<u8>, role: NoticeRole) {
             put_u8(out, 0x08);
             out.extend_from_slice(&n.to_le_bytes());
         }
+        NoticeRole::Pinned(n) => {
+            put_u8(out, 0x09);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
     }
 }
 
@@ -2143,6 +2397,11 @@ fn read_role(r: &mut Reader<'_>) -> Result<NoticeRole, OmError> {
             r,
             "reset number",
             "a report notice names reset 0",
+        )?),
+        0x09 => NoticeRole::Pinned(nonzero_u32(
+            r,
+            "pinned file position",
+            "a pinned file notice names position 0",
         )?),
         other => return Err(r.unknown_tag("notice role", at, other)),
     })
@@ -2853,6 +3112,76 @@ pub enum CallRefusal {
     /// A report recall whose `cut` names no section of a report this run
     /// made, or indices past that section's end.
     NoSuchCut,
+    /// A file read the loop or the workspace refused (packet CTX-2).
+    PathRefused(PathFault),
+    /// A graph walk naming no node or no link of the run's work graph, or
+    /// whose node reference does not parse (packet CTX-2). `entries` is how
+    /// many chain entries the graph was built from.
+    GraphRefused {
+        fault: GraphFault,
+        entries: u64,
+    },
+}
+
+/// Why a file read was refused (packet CTX-2). The first three are found by
+/// the loop before the workspace is asked; the next five are the
+/// workspace's answer; the last two are found by the loop in the bytes the
+/// workspace returned, which are stored under `content` so that replay can
+/// answer the read without the workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathFault {
+    /// The path begins with `/`.
+    Absolute,
+    /// A component of the path is `..`.
+    DotDot,
+    /// The path is empty, holds an empty or `.` component, a backslash, a
+    /// NUL or a byte that is not UTF-8, or is longer than the limit.
+    NotCanonical,
+    /// The path leaves the workspace through a symbolic link.
+    Escapes,
+    /// The path names something that is not a regular file.
+    NotAFile,
+    /// The path names nothing.
+    Missing,
+    /// The file is longer than [`MAX_WORKSPACE_FILE_BYTES`].
+    TooLarge,
+    /// The workspace could not read it; its words are in the run's faults.
+    Unreadable,
+    /// The file is not UTF-8, so it cannot be shown as text.
+    NotText { content: Digest32 },
+    /// The lines asked are past the file's end, or `first` is past `last`.
+    /// `lines` is the file's line count.
+    LineRange { content: Digest32, lines: u32 },
+}
+
+impl PathFault {
+    /// True for the faults the workspace answers (replay reads them from
+    /// the record instead of asking a workspace).
+    pub fn from_workspace(&self) -> bool {
+        match self {
+            PathFault::Escapes
+            | PathFault::NotAFile
+            | PathFault::Missing
+            | PathFault::TooLarge
+            | PathFault::Unreadable => true,
+            PathFault::Absolute
+            | PathFault::DotDot
+            | PathFault::NotCanonical
+            | PathFault::NotText { .. }
+            | PathFault::LineRange { .. } => false,
+        }
+    }
+}
+
+/// Why a graph walk was refused (packet CTX-2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GraphFault {
+    /// The node reference does not parse as the report prints one.
+    Malformed,
+    /// The node is not in the graph.
+    NoSuchNode,
+    /// The link type is not one of the graph's link types.
+    NoSuchLink,
 }
 
 /// Why an attempt was refused as unstated (packet LOOP-2).
@@ -2947,6 +3276,27 @@ pub enum Disposition {
     /// `facts` is the digest of those facts' encoding, `text` of the
     /// section lines shown, uncut.
     ReportRecalled { facts: Digest32, text: Digest32 },
+    /// A file read answered from the plan's workspace (packet CTX-2).
+    /// `path` is SHA-256 of the relative path, whose bytes are in the store
+    /// under it; `key` the file's identity, SHA-256 of
+    /// `"om-file-v1" 0x00 path 0x00 commit 0x00 bytes` (om-harness's `file_key`);
+    /// `content` SHA-256 of the file's bytes, in the store; lines
+    /// `first..=last` (from 1) were shown, `0..=0` for an empty file.
+    FileRead {
+        path: Digest32,
+        key: Digest32,
+        content: Digest32,
+        first: u32,
+        last: u32,
+    },
+    /// A graph walk answered (packet CTX-2): the graph was built from the
+    /// first `entries` entries of the chain, `graph` is its digest and
+    /// `answer` the digest of the text shown, in the store.
+    GraphWalked {
+        entries: u64,
+        graph: Digest32,
+        answer: Digest32,
+    },
 }
 
 /// One call of a turn, by digest. `shown` is the digest of the text the model
@@ -3159,6 +3509,27 @@ pub struct ResetBody {
     pub memory: ResetMemory,
 }
 
+/// What a reset handed in under a graph policy (packet CTX-2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandedBody {
+    /// The reset's number.
+    pub reset: u32,
+    /// The digest of the work graph the neighbourhood was walked in, and
+    /// how many chain entries (those before the `Reset` entry) it was
+    /// built from.
+    pub graph: Digest32,
+    pub entries: u64,
+    /// The digest of the neighbourhood's encoding.
+    pub neighbourhood: Digest32,
+    /// The bytes of the pinned file messages' text, and the file budget.
+    pub file_bytes: u64,
+    pub budget_bytes: u64,
+    /// The keys of the files pinned, in canonical order (path bytes, then
+    /// commit), and of the files reached and not pinned, in the same order.
+    pub handed: Vec<Digest32>,
+    pub cut: Vec<Digest32>,
+}
+
 /// The kinds of entry of the chain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EntryKind {
@@ -3297,6 +3668,18 @@ pub enum EntryKind {
     ///             | 0x03 failed memory:digest)
     /// ```
     Reset(ResetBody),
+    /// What a reset under a graph policy handed in (packet CTX-2), minted
+    /// directly after the `Reset` entry of the same number, so that the
+    /// `Reset` entry keeps the bytes it has without a graph.
+    ///
+    /// ```text
+    /// 0x0a reset:u32 (>= 1) graph:digest (not zero) entries:u64 (>= 1)
+    ///      neighbourhood:digest (not zero) file_bytes:u64 (<= budget_bytes)
+    ///      budget_bytes:u64 (>= 1)
+    ///      handed_count:u32 handed_key:digest* cut_count:u32 cut_key:digest*
+    ///      (handed + cut <= MAX_HANDED_FILES, no key twice)
+    /// ```
+    Handed(HandedBody),
     /// The one typed outcome, last in the chain.
     ///
     /// ```text
@@ -3468,6 +3851,40 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
         }
         CallRefusal::ReadbackNotDue => put_u8(out, 0x10),
         CallRefusal::NoSuchCut => put_u8(out, 0x11),
+        CallRefusal::PathRefused(f) => {
+            put_u8(out, 0x12);
+            match f {
+                PathFault::Absolute => put_u8(out, 0x01),
+                PathFault::DotDot => put_u8(out, 0x02),
+                PathFault::NotCanonical => put_u8(out, 0x03),
+                PathFault::Escapes => put_u8(out, 0x04),
+                PathFault::NotAFile => put_u8(out, 0x05),
+                PathFault::Missing => put_u8(out, 0x06),
+                PathFault::TooLarge => put_u8(out, 0x07),
+                PathFault::Unreadable => put_u8(out, 0x08),
+                PathFault::NotText { content } => {
+                    put_u8(out, 0x09);
+                    put_digest(out, content);
+                }
+                PathFault::LineRange { content, lines } => {
+                    put_u8(out, 0x0a);
+                    put_digest(out, content);
+                    out.extend_from_slice(&lines.to_le_bytes());
+                }
+            }
+        }
+        CallRefusal::GraphRefused { fault, entries } => {
+            put_u8(out, 0x13);
+            put_u8(
+                out,
+                match fault {
+                    GraphFault::Malformed => 0x01,
+                    GraphFault::NoSuchNode => 0x02,
+                    GraphFault::NoSuchLink => 0x03,
+                },
+            );
+            out.extend_from_slice(&entries.to_le_bytes());
+        }
     }
 }
 
@@ -3554,6 +3971,54 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
         },
         0x10 => CallRefusal::ReadbackNotDue,
         0x11 => CallRefusal::NoSuchCut,
+        0x12 => {
+            let (fat, f) = r.tag("path fault")?;
+            CallRefusal::PathRefused(match f {
+                0x01 => PathFault::Absolute,
+                0x02 => PathFault::DotDot,
+                0x03 => PathFault::NotCanonical,
+                0x04 => PathFault::Escapes,
+                0x05 => PathFault::NotAFile,
+                0x06 => PathFault::Missing,
+                0x07 => PathFault::TooLarge,
+                0x08 => PathFault::Unreadable,
+                0x09 => PathFault::NotText {
+                    content: read_nonzero_digest(
+                        r,
+                        "file content",
+                        "a refused file names no content",
+                    )?,
+                },
+                0x0a => PathFault::LineRange {
+                    content: read_nonzero_digest(
+                        r,
+                        "file content",
+                        "a refused file names no content",
+                    )?,
+                    lines: r.u32("file lines")?,
+                },
+                other => return Err(r.unknown_tag("path fault", fat, other)),
+            })
+        }
+        0x13 => {
+            let (fat, f) = r.tag("graph fault")?;
+            let fault = match f {
+                0x01 => GraphFault::Malformed,
+                0x02 => GraphFault::NoSuchNode,
+                0x03 => GraphFault::NoSuchLink,
+                other => return Err(r.unknown_tag("graph fault", fat, other)),
+            };
+            let eat = r.at();
+            let entries = r.u64("graph entries")?;
+            if entries == 0 {
+                return Err(r.refuse_at(
+                    eat,
+                    "a graph refusal names a graph of 0 entries",
+                    "entries=0",
+                ));
+            }
+            CallRefusal::GraphRefused { fault, entries }
+        }
         other => return Err(r.unknown_tag("call refusal", at, other)),
     })
 }
@@ -3639,6 +4104,30 @@ fn put_disposition(out: &mut Vec<u8>, d: &Disposition) {
             put_u8(out, 0x0d);
             put_digest(out, facts);
             put_digest(out, text);
+        }
+        Disposition::FileRead {
+            path,
+            key,
+            content,
+            first,
+            last,
+        } => {
+            put_u8(out, 0x0e);
+            put_digest(out, path);
+            put_digest(out, key);
+            put_digest(out, content);
+            out.extend_from_slice(&first.to_le_bytes());
+            out.extend_from_slice(&last.to_le_bytes());
+        }
+        Disposition::GraphWalked {
+            entries,
+            graph,
+            answer,
+        } => {
+            put_u8(out, 0x0f);
+            out.extend_from_slice(&entries.to_le_bytes());
+            put_digest(out, graph);
+            put_digest(out, answer);
         }
     }
 }
@@ -3762,6 +4251,44 @@ fn read_disposition(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
             facts: read_nonzero_digest(r, "report facts", "a report recall names no facts")?,
             text: r.digest("recalled section text")?,
         },
+        0x0e => {
+            let path = read_nonzero_digest(r, "file path", "a file read names no path")?;
+            let key = read_nonzero_digest(r, "file key", "a file read names no key")?;
+            let content = read_nonzero_digest(r, "file content", "a file read names no content")?;
+            let lat = r.at();
+            let first = r.u32("first line")?;
+            let last = r.u32("last line")?;
+            if (first == 0) != (last == 0) || first > last {
+                return Err(r.refuse_at(
+                    lat,
+                    "a file read's lines are not first..=last from 1, or 0..=0",
+                    format!("first={first}, last={last}"),
+                ));
+            }
+            Disposition::FileRead {
+                path,
+                key,
+                content,
+                first,
+                last,
+            }
+        }
+        0x0f => {
+            let eat = r.at();
+            let entries = r.u64("graph entries")?;
+            if entries == 0 {
+                return Err(r.refuse_at(
+                    eat,
+                    "a graph walk names a graph of 0 entries",
+                    "entries=0",
+                ));
+            }
+            Disposition::GraphWalked {
+                entries,
+                graph: read_nonzero_digest(r, "graph", "a graph walk names no graph")?,
+                answer: r.digest("graph walk answer")?,
+            }
+        }
         other => return Err(r.unknown_tag("disposition", at, other)),
     })
 }
@@ -3991,6 +4518,21 @@ impl LoopEntryBody {
                     ResetMemory::Failed { memory } => {
                         put_u8(&mut out, 0x03);
                         put_digest(&mut out, &memory);
+                    }
+                }
+            }
+            EntryKind::Handed(h) => {
+                put_u8(&mut out, 0x0a);
+                out.extend_from_slice(&h.reset.to_le_bytes());
+                put_digest(&mut out, &h.graph);
+                out.extend_from_slice(&h.entries.to_le_bytes());
+                put_digest(&mut out, &h.neighbourhood);
+                out.extend_from_slice(&h.file_bytes.to_le_bytes());
+                out.extend_from_slice(&h.budget_bytes.to_le_bytes());
+                for keys in [&h.handed, &h.cut] {
+                    out.extend_from_slice(&(keys.len() as u32).to_le_bytes());
+                    for k in keys {
+                        put_digest(&mut out, k);
                     }
                 }
             }
@@ -4230,11 +4772,73 @@ impl LoopEntryBody {
                 }
             }
             0x09 => EntryKind::Reset(read_reset_body(&mut r)?),
+            0x0a => EntryKind::Handed(read_handed_body(&mut r)?),
             other => return Err(r.unknown_tag("entry kind", kat, other)),
         };
         r.finish("loop entry")?;
         Ok(LoopEntryBody { prev, seq, kind })
     }
+}
+
+fn read_handed_body(r: &mut Reader<'_>) -> Result<HandedBody, OmError> {
+    let reset = nonzero_u32(r, "reset number", "a handed entry names reset 0")?;
+    let graph = read_nonzero_digest(r, "graph", "a handed entry names no graph")?;
+    let eat = r.at();
+    let entries = r.u64("graph entries")?;
+    if entries == 0 {
+        return Err(r.refuse_at(
+            eat,
+            "a handed entry names a graph of 0 entries",
+            "entries=0",
+        ));
+    }
+    let neighbourhood =
+        read_nonzero_digest(r, "neighbourhood", "a handed entry names no neighbourhood")?;
+    let fat = r.at();
+    let file_bytes = r.u64("file bytes")?;
+    let budget_bytes = r.u64("file budget bytes")?;
+    if budget_bytes == 0 || file_bytes > budget_bytes {
+        return Err(r.refuse_at(
+            fat,
+            "a handed entry's files are past its budget, or the budget is 0",
+            format!("file_bytes={file_bytes}, budget_bytes={budget_bytes}"),
+        ));
+    }
+    let mut lists: [Vec<Digest32>; 2] = [Vec::new(), Vec::new()];
+    for (i, field) in ["handed files", "cut files"].iter().enumerate() {
+        let cat = r.at();
+        let count = r.u32(field)? as usize;
+        if lists[0].len() + count > MAX_HANDED_FILES {
+            return Err(r.refuse_at(
+                cat,
+                "a handed entry names more files than the limit",
+                format!("count={}, limit={MAX_HANDED_FILES}", lists[0].len() + count),
+            ));
+        }
+        for _ in 0..count {
+            let kat = r.at();
+            let k = read_nonzero_digest(r, "file key", "a handed entry names a zero file key")?;
+            if lists[0].contains(&k) || lists[1].contains(&k) {
+                return Err(r.refuse_at(
+                    kat,
+                    "a handed entry names a file key twice",
+                    format!("key={k}"),
+                ));
+            }
+            lists[i].push(k);
+        }
+    }
+    let [handed, cut] = lists;
+    Ok(HandedBody {
+        reset,
+        graph,
+        entries,
+        neighbourhood,
+        file_bytes,
+        budget_bytes,
+        handed,
+        cut,
+    })
 }
 
 fn read_reset_body(r: &mut Reader<'_>) -> Result<ResetBody, OmError> {
@@ -5368,6 +5972,10 @@ mod tests {
                     role: NoticeRole::Reset(2),
                     text: b"report".to_vec(),
                 },
+                Message::Notice {
+                    role: NoticeRole::Pinned(1),
+                    text: b"file".to_vec(),
+                },
             ],
             tools: vec![offer(
                 "remote",
@@ -5748,6 +6356,55 @@ mod tests {
             facts: d(16),
             text: d(17),
         }));
+        // Packet CTX-2.
+        for fault in [
+            PathFault::Absolute,
+            PathFault::DotDot,
+            PathFault::NotCanonical,
+            PathFault::Escapes,
+            PathFault::NotAFile,
+            PathFault::Missing,
+            PathFault::TooLarge,
+            PathFault::Unreadable,
+            PathFault::NotText { content: d(18) },
+            PathFault::LineRange {
+                content: d(18),
+                lines: 7,
+            },
+        ] {
+            out.push(record(Disposition::Refused(CallRefusal::PathRefused(
+                fault,
+            ))));
+        }
+        for fault in [
+            GraphFault::Malformed,
+            GraphFault::NoSuchNode,
+            GraphFault::NoSuchLink,
+        ] {
+            out.push(record(Disposition::Refused(CallRefusal::GraphRefused {
+                fault,
+                entries: 9,
+            })));
+        }
+        out.push(record(Disposition::FileRead {
+            path: d(19),
+            key: d(20),
+            content: d(21),
+            first: 2,
+            last: 5,
+        }));
+        out.push(record(Disposition::FileRead {
+            path: d(19),
+            key: d(20),
+            content: d(21),
+            first: 0,
+            last: 0,
+        }));
+        out.push(record(Disposition::GraphWalked {
+            entries: 12,
+            graph: d(22),
+            answer: d(23),
+        }));
         out
     }
 
@@ -5769,7 +6426,9 @@ mod tests {
                 stop: StopReason::Filtered,
             }),
             tail_notice: Some(NoticeRole::Truncated),
-            calls: calls(),
+            // One turn holds at most MAX_REPLY_CALLS records; all_entries
+            // splits every disposition over two turns.
+            calls: calls().into_iter().take(MAX_REPLY_CALLS).collect(),
             tokens_total: 1234,
             tool_calls_total: 5,
             idle_turns: 1,
@@ -5871,20 +6530,36 @@ mod tests {
         }
     }
 
+    fn handed_body() -> HandedBody {
+        HandedBody {
+            reset: 2,
+            graph: d(24),
+            entries: 40,
+            neighbourhood: d(25),
+            file_bytes: 300,
+            budget_bytes: 4000,
+            handed: vec![d(26), d(27)],
+            cut: vec![d(28)],
+        }
+    }
+
     fn all_entries() -> Vec<LoopEntryBody> {
-        // Every disposition, over two turns: one turn holds at most
+        // Every disposition, over as many turns as it takes: one turn holds at most
         // MAX_REPLY_CALLS records, and PH-2's two finish forms passed it
         // (certifier, R15, PR #48).
         let every = calls();
-        let cut = MAX_REPLY_CALLS.min(every.len());
-        let mut first_turn = turn();
-        first_turn.calls = every[..cut].to_vec();
-        let mut second_turn = turn();
-        second_turn.calls = every[cut..].to_vec();
         assert!(
-            !second_turn.calls.is_empty(),
+            every.len() > MAX_REPLY_CALLS,
             "the split is needed only past the limit"
         );
+        let turns: Vec<LoopEntryBody> = every
+            .chunks(MAX_REPLY_CALLS)
+            .map(|chunk| {
+                let mut t = turn();
+                t.calls = chunk.to_vec();
+                entry(EntryKind::Turn(t))
+            })
+            .collect();
         let mut out = vec![
             entry(EntryKind::Open {
                 plan: d(1),
@@ -5898,8 +6573,6 @@ mod tests {
                 dispatch: Dispatch::Process,
                 args: d(6),
             }),
-            entry(EntryKind::Turn(first_turn)),
-            entry(EntryKind::Turn(second_turn)),
             entry(EntryKind::Archive {
                 turn: 4,
                 index: 2,
@@ -5909,6 +6582,7 @@ mod tests {
                 pinned: d(8),
             }),
         ];
+        out.extend(turns);
         for point in [
             InputPoint::TurnStart,
             InputPoint::BeforeCall(3),
@@ -5949,6 +6623,13 @@ mod tests {
         for attempt in attempts() {
             out.push(entry(EntryKind::Attempt(attempt)));
         }
+        out.push(entry(EntryKind::Handed(handed_body())));
+        out.push(entry(EntryKind::Handed(HandedBody {
+            handed: Vec::new(),
+            cut: Vec::new(),
+            file_bytes: 0,
+            ..handed_body()
+        })));
         out.push(entry(EntryKind::Served {
             turn: 2,
             attempt: 3,
@@ -6262,6 +6943,8 @@ mod tests {
                 recall_limit: 5,
             }),
             reset: None,
+            workspace: None,
+            graph: None,
         };
         p
     }
@@ -6430,6 +7113,257 @@ mod tests {
             .push(reset_parts().tools[reset_parts().tools.len() - 2].clone());
         let e = message(LoopPlan::new(stray).unwrap_err());
         assert!(e.contains("exactly one restate tool"), "{e}");
+    }
+
+    /// A plan with a workspace and a graph policy (packet CTX-2).
+    fn work_parts() -> LoopPlanParts {
+        let mut p = reset_parts();
+        p.tools.push(ToolDecl {
+            offer: offer(
+                "file_read",
+                vec![
+                    param("first", ParamType::Int { lo: 1, hi: 1 << 20 }, false),
+                    param("last", ParamType::Int { lo: 1, hi: 1 << 20 }, false),
+                    short("path", 4096),
+                ],
+            ),
+            target: ToolTarget::FileRead,
+        });
+        p.tools.push(ToolDecl {
+            offer: offer("graph_walk", vec![short("link", 64), short("node", 200)]),
+            target: ToolTarget::GraphWalk,
+        });
+        p.policy.workspace = Some(WorkspaceRef {
+            name: b"repo".to_vec(),
+            commit: vec![7; 20],
+        });
+        p.policy.graph = Some(GraphPolicy {
+            depth: 2,
+            file_budget_permille: 200,
+        });
+        p
+    }
+
+    /// H-GR-1 (plan half): a plan with a workspace or a graph is version 6
+    /// and round trips; a version 5 plan keeps its bytes.
+    #[test]
+    fn a_plan_with_a_workspace_or_graph_is_version_6_round_trips_and_resists_damage() {
+        let plan = LoopPlan::new(work_parts()).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &[6, 0]);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        assert_eq!(back.encode(), bytes);
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        // A workspace alone, no reset and no graph, is version 6 too.
+        let mut alone = parts();
+        alone
+            .tools
+            .push(work_parts().tools[work_parts().tools.len() - 2].clone());
+        alone.policy.workspace = work_parts().policy.workspace;
+        let alone = LoopPlan::new(alone).unwrap();
+        let alone_bytes = alone.encode();
+        assert_eq!(&alone_bytes[12..14], &[6, 0]);
+        assert_eq!(LoopPlan::decode(&alone_bytes).unwrap(), alone);
+        // The version 5 plan is the one it was before this packet.
+        let v5 = LoopPlan::new(reset_parts()).unwrap().encode();
+        assert_eq!(&v5[12..14], &[5, 0]);
+        let mut lied = v5.clone();
+        lied[12] = 6;
+        assert!(LoopPlan::decode(&lied).is_err());
+    }
+
+    #[test]
+    fn a_work_policy_that_breaks_a_rule_is_refused_naming_it() {
+        let cases: Vec<(&str, Breaker)> = vec![
+            (
+                "exactly one file read tool",
+                Box::new(|p| {
+                    p.tools
+                        .retain(|t| !matches!(t.target, ToolTarget::FileRead))
+                }),
+            ),
+            (
+                "exactly one graph walk tool",
+                Box::new(|p| {
+                    p.tools
+                        .retain(|t| !matches!(t.target, ToolTarget::GraphWalk))
+                }),
+            ),
+            (
+                "workspace name is not",
+                Box::new(|p| p.policy.workspace.as_mut().unwrap().name = b"a/b".to_vec()),
+            ),
+            (
+                "workspace commit is not 20 bytes",
+                Box::new(|p| p.policy.workspace.as_mut().unwrap().commit = vec![1; 21]),
+            ),
+            (
+                "a graph policy needs a reset policy",
+                Box::new(|p| {
+                    p.policy.reset = None;
+                    p.tools.retain(|t| {
+                        !matches!(t.target, ToolTarget::Restate | ToolTarget::ReportRecall)
+                    });
+                }),
+            ),
+            (
+                "graph depth is outside",
+                Box::new(|p| p.policy.graph.as_mut().unwrap().depth = 0),
+            ),
+            (
+                "graph depth is outside",
+                Box::new(|p| p.policy.graph.as_mut().unwrap().depth = 5),
+            ),
+            (
+                "the file budget is 0",
+                Box::new(|p| p.policy.graph.as_mut().unwrap().file_budget_permille = 0),
+            ),
+            (
+                "reaches the reset trigger",
+                Box::new(|p| p.policy.graph.as_mut().unwrap().file_budget_permille = 600),
+            ),
+            (
+                "the file read tool takes exactly first and last",
+                Box::new(|p| {
+                    let t = p
+                        .tools
+                        .iter_mut()
+                        .find(|t| matches!(t.target, ToolTarget::FileRead))
+                        .unwrap();
+                    t.offer.params[0].required = true;
+                }),
+            ),
+            (
+                "the graph walk tool takes exactly two",
+                Box::new(|p| {
+                    let t = p
+                        .tools
+                        .iter_mut()
+                        .find(|t| matches!(t.target, ToolTarget::GraphWalk))
+                        .unwrap();
+                    t.offer.params.pop();
+                }),
+            ),
+        ];
+        assert!(LoopPlan::new(work_parts()).is_ok());
+        for (want, change) in cases {
+            let mut p = work_parts();
+            change(&mut p);
+            let e = message(LoopPlan::new(p).unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        // A graph policy with no workspace.
+        let mut no_ws = work_parts();
+        no_ws.policy.workspace = None;
+        no_ws
+            .tools
+            .retain(|t| !matches!(t.target, ToolTarget::FileRead));
+        let e = message(LoopPlan::new(no_ws).unwrap_err());
+        assert!(e.contains("a graph policy needs a workspace"), "{e}");
+    }
+
+    #[test]
+    fn a_handed_entry_that_breaks_a_rule_is_refused_naming_it() {
+        type Change = fn(&mut HandedBody);
+        let cases: [(&str, Change); 7] = [
+            ("a handed entry names reset 0", |b| b.reset = 0),
+            ("a handed entry names no graph", |b| {
+                b.graph = Digest32::ZERO
+            }),
+            ("a handed entry names a graph of 0 entries", |b| {
+                b.entries = 0
+            }),
+            ("a handed entry names no neighbourhood", |b| {
+                b.neighbourhood = Digest32::ZERO
+            }),
+            ("past its budget", |b| b.file_bytes = b.budget_bytes + 1),
+            ("names a file key twice", |b| b.cut.push(b.handed[0])),
+            ("a zero file key", |b| b.handed.push(Digest32::ZERO)),
+        ];
+        for (want, change) in cases {
+            let mut body = handed_body();
+            change(&mut body);
+            let bytes = entry(EntryKind::Handed(body)).encode();
+            let e = message(LoopEntryBody::decode(&bytes, 0).unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        let mut many = handed_body();
+        many.cut = (0..MAX_HANDED_FILES as u32)
+            .map(|i| {
+                let mut k = [1u8; 32];
+                k[..4].copy_from_slice(&i.to_le_bytes());
+                Digest32(k)
+            })
+            .collect();
+        let e = message(
+            LoopEntryBody::decode(&entry(EntryKind::Handed(many)).encode(), 0).unwrap_err(),
+        );
+        assert!(e.contains("more files than the limit"), "{e}");
+    }
+
+    #[test]
+    fn a_file_read_or_graph_walk_that_breaks_a_rule_is_refused_naming_it() {
+        let bad = [
+            (
+                Disposition::FileRead {
+                    path: d(1),
+                    key: d(2),
+                    content: d(3),
+                    first: 0,
+                    last: 4,
+                },
+                "first..=last from 1, or 0..=0",
+            ),
+            (
+                Disposition::FileRead {
+                    path: d(1),
+                    key: d(2),
+                    content: d(3),
+                    first: 5,
+                    last: 4,
+                },
+                "first..=last from 1, or 0..=0",
+            ),
+            (
+                Disposition::FileRead {
+                    path: Digest32::ZERO,
+                    key: d(2),
+                    content: d(3),
+                    first: 1,
+                    last: 4,
+                },
+                "a file read names no path",
+            ),
+            (
+                Disposition::GraphWalked {
+                    entries: 0,
+                    graph: d(2),
+                    answer: d(3),
+                },
+                "a graph of 0 entries",
+            ),
+            (
+                Disposition::Refused(CallRefusal::GraphRefused {
+                    fault: GraphFault::NoSuchNode,
+                    entries: 0,
+                }),
+                "a graph of 0 entries",
+            ),
+            (
+                Disposition::Refused(CallRefusal::PathRefused(PathFault::NotText {
+                    content: Digest32::ZERO,
+                })),
+                "a refused file names no content",
+            ),
+        ];
+        for (disposition, want) in bad {
+            let mut out = Vec::new();
+            put_disposition(&mut out, &disposition);
+            let mut r = Reader::new(&out, 0);
+            let e = message(read_disposition(&mut r).unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        }
     }
 
     /// H-LOOP-1: a plan that asks nothing keeps its version and its bytes.

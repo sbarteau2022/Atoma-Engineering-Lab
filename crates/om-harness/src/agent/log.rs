@@ -415,6 +415,22 @@ impl LoopLog {
                     }
                     resets_seen = b.number;
                 }
+                EntryKind::Handed(h) => {
+                    let after_its_reset = matches!(
+                        log.entries.last().map(|e| &e.body.kind),
+                        Some(EntryKind::Reset(b)) if b.number == h.reset
+                    );
+                    if !after_its_reset {
+                        return Err(place(
+                            "a handed entry that does not directly follow the reset of its number",
+                        ));
+                    }
+                    if h.entries != index as u64 - 1 {
+                        return Err(place(
+                            "a handed entry's graph is not of the entries before its reset",
+                        ));
+                    }
+                }
                 EntryKind::Archive { turn, index, .. } => {
                     if *turn != turn_seen + 1 {
                         return Err(place(

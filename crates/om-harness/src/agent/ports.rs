@@ -17,6 +17,7 @@
 //! - [`RunControl`]: the clock and the cancel flag as inputs. Every reading
 //!   the loop acts on is recorded in the chain.
 
+use super::workspace::WorkspacePort;
 use crate::engine::Engine;
 use crate::executor::{CallLimits, Execution};
 use om_ir::harness::{Budget, Capability, Command, Digest32, RefusalKind, ToolCall};
@@ -186,6 +187,8 @@ pub struct LoopPorts<'a> {
     pub verifier: Option<&'a mut dyn VerifierPort>,
     /// The memory, for a plan whose policy names one.
     pub memory: Option<&'a mut dyn MemoryPort>,
+    /// The workspace, for a plan whose policy names one (packet CTX-2).
+    pub workspace: Option<&'a mut dyn WorkspacePort>,
 }
 
 /// The tools of an [`Engine`]: its process executor and its tool executors.

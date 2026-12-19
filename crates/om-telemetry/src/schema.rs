@@ -18,6 +18,18 @@
 //! an older file's content is to delete it and index the run folders again.
 //! A file that has tables but no version is refused too.
 //!
+//! # Version 4
+//!
+//! Version 4 (packet CTX-2) adds the decision kinds `file_read` (choice
+//! `read`, or `asked` for a version a reset had already handed in: what
+//! the harness handed in and what the agent asked for are kept apart),
+//! `files_handed` (one for each `Handed` entry; `arg` the files pinned;
+//! inputs the graph, the neighbourhood, and each handed and cut key) and
+//! `graph_walked`, the notice word `pinned`, the refusal words `path_*`
+//! and `graph_*`, and the disposition words `file_read` and
+//! `graph_walked`. No column is added or changed. A version 3 file is
+//! refused like any other version.
+//!
 //! # Version 3
 //!
 //! Version 3 (packet CTX-1b) adds the decision kinds `reset` (one for each
@@ -64,7 +76,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
 /// The schema version this build writes and reads.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// `application_id` of a telemetry file: "OMT1" as a big-endian integer.
 pub const APPLICATION_ID: i32 = 0x4F4D_5431;

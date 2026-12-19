@@ -48,7 +48,12 @@ fn decl(name: &str, params: Vec<ParamDecl>, target: ToolTarget) -> ToolDecl {
 }
 
 /// The reset policy with its two tools.
-fn with_reset(mut p: LoopPlanParts, trigger: u16, budget: u16, limit: u32) -> LoopPlanParts {
+pub(super) fn with_reset(
+    mut p: LoopPlanParts,
+    trigger: u16,
+    budget: u16,
+    limit: u32,
+) -> LoopPlanParts {
     p.tools.push(decl(
         "restate",
         vec![
@@ -73,11 +78,11 @@ fn with_reset(mut p: LoopPlanParts, trigger: u16, budget: u16, limit: u32) -> Lo
 }
 
 /// The task text of `parts()`: the goal a readback restates.
-const GOAL: &str = "Do the task.";
+pub(super) const GOAL: &str = "Do the task.";
 
 // ------------------------------------------------------------------- calls
 
-fn restate(id: &str, goal: &str, gates: &str, attempts: &str) -> NativeCall {
+pub(super) fn restate(id: &str, goal: &str, gates: &str, attempts: &str) -> NativeCall {
     native(
         id,
         "restate",
@@ -96,13 +101,13 @@ fn report_recall(id: &str, cut: &str) -> NativeCall {
 
 /// A reply whose usage puts the next turn past a trigger of 500 permille of
 /// the hand-built window (100 000 tokens).
-fn big(calls: Vec<NativeCall>) -> om_ir::harness_loop::ModelReply {
+pub(super) fn big(calls: Vec<NativeCall>) -> om_ir::harness_loop::ModelReply {
     calling_with(calls, usage(60_000, 10))
 }
 
 // ------------------------------------------------------------------- reading
 
-fn run_with(
+pub(super) fn run_with(
     rig: &mut Rig,
     plan: &LoopPlan,
     model: &mut dyn ModelPort,
@@ -113,6 +118,8 @@ fn run_with(
     let ports = LoopPorts {
         verifier: verifier.map(|v| v as &mut dyn VerifierPort),
         memory: memory.map(|m| m as &mut dyn MemoryPort),
+
+        workspace: None,
     };
     run_loop_ports(
         plan,
@@ -125,21 +132,21 @@ fn run_with(
     .unwrap_or_else(|e| panic!("the run aborted: {e}"))
 }
 
-fn replays(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun) {
+pub(super) fn replays(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun) {
     let again = replay_loop(plan, &run.log, &mut rig.store)
         .unwrap_or_else(|e| panic!("the run does not replay: {e}"));
     assert_eq!(again.log.encode(), run.log.encode());
     assert_eq!(again.log.head(), run.log.head());
 }
 
-fn get(rig: &Rig, digest: &Digest32) -> Vec<u8> {
+pub(super) fn get(rig: &Rig, digest: &Digest32) -> Vec<u8> {
     rig.store
         .get(digest)
         .unwrap()
         .unwrap_or_else(|| panic!("the store does not hold {digest}"))
 }
 
-fn resets_of(run: &LoopRun) -> Vec<ResetBody> {
+pub(super) fn resets_of(run: &LoopRun) -> Vec<ResetBody> {
     run.log
         .entries()
         .iter()
@@ -152,7 +159,7 @@ fn resets_of(run: &LoopRun) -> Vec<ResetBody> {
         .collect()
 }
 
-fn turns_of(run: &LoopRun) -> Vec<TurnBody> {
+pub(super) fn turns_of(run: &LoopRun) -> Vec<TurnBody> {
     run.log
         .entries()
         .iter()
@@ -165,7 +172,7 @@ fn turns_of(run: &LoopRun) -> Vec<TurnBody> {
         .collect()
 }
 
-fn dispositions(run: &LoopRun) -> Vec<Disposition> {
+pub(super) fn dispositions(run: &LoopRun) -> Vec<Disposition> {
     turns_of(run)
         .iter()
         .flat_map(|t| t.calls.iter().map(|c| c.disposition.clone()))
@@ -173,7 +180,7 @@ fn dispositions(run: &LoopRun) -> Vec<Disposition> {
 }
 
 /// The text of the tool result for call `id` in request `n`.
-fn shown_in(model: &HandBuilt, n: usize, id: &str) -> String {
+pub(super) fn shown_in(model: &HandBuilt, n: usize, id: &str) -> String {
     for message in model.requests[n].messages.iter().rev() {
         if let Message::ToolResult { call_id, text } = message {
             if call_id == id.as_bytes() {
@@ -185,7 +192,7 @@ fn shown_in(model: &HandBuilt, n: usize, id: &str) -> String {
 }
 
 /// Rebuilds a chain from entry kinds, as a forger who rewrites the file can.
-fn rechain(log: &LoopLog, kinds: &[EntryKind]) -> (Vec<u8>, Digest32) {
+pub(super) fn rechain(log: &LoopLog, kinds: &[EntryKind]) -> (Vec<u8>, Digest32) {
     let mut out = log.encode()[..13].to_vec();
     let mut prev = Digest32::ZERO;
     for (seq, kind) in kinds.iter().enumerate() {
@@ -204,7 +211,7 @@ fn rechain(log: &LoopLog, kinds: &[EntryKind]) -> (Vec<u8>, Digest32) {
     (out, prev)
 }
 
-fn kinds_of(log: &LoopLog) -> Vec<EntryKind> {
+pub(super) fn kinds_of(log: &LoopLog) -> Vec<EntryKind> {
     log.entries()
         .iter()
         .map(|e| e.body().kind.clone())

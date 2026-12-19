@@ -368,6 +368,8 @@ fn run_with(
     let ports = LoopPorts {
         verifier: verifier.map(|v| v as &mut dyn VerifierPort),
         memory: memory.map(|m| m as &mut dyn MemoryPort),
+
+        workspace: None,
     };
     run_loop_ports(plan, model, &mut tools, clock, &mut rig.store, ports)
         .unwrap_or_else(|e| panic!("the run aborted: {e}"))

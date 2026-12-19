@@ -134,6 +134,36 @@
 //! - `--readback-limit N` (default 3, 1 ..= 8): wrong readbacks of one reset
 //!   before the run closes as `ReadbackFailed`.
 //!
+//! # Workspace and graph options (packet CTX-2)
+//!
+//! Opt-in as well: with none of them the plan is byte for byte the one the
+//! options above make.
+//!
+//! - `--workspace DIR --workspace-commit HEX` (40 or 64 lowercase hex
+//!   digits; each needs the other): the plan names a workspace called
+//!   `workspace` at that commit (version 6 of the plan) and offers
+//!   `file_read` (`path`, and optional `first` and `last` lines): it reads
+//!   one file under DIR by its relative path. The loop refuses an absolute
+//!   path, a `..` component and a path that is not canonical before DIR is
+//!   asked; DIR refuses a path that leaves it through a symbolic link, one
+//!   that is not a regular file, a missing one and one over 4 MiB. Every
+//!   refusal is receipted. Each file's bytes are stored by digest, and its
+//!   key is SHA-256 of `"om-file-v1" 0 path 0 commit 0 bytes`. DIR's own
+//!   path enters neither the plan nor the record, and the commit is
+//!   declared, not checked against DIR.
+//! - `--graph-depth N` (1 ..= 4; needs `--workspace` and
+//!   `--reset-trigger-permille`): at each reset the loop builds the run's
+//!   work graph (proven links over the record and file identity; not a
+//!   parsed code graph), walks N proven links from the open work, puts the
+//!   links it walked first in the report, and hands in each file version it
+//!   reached whole, after the system message and before the report, in path
+//!   order. The plan offers `graph_walk` (`node`, `link`): the proven links
+//!   of one type out of and into one node.
+//! - `--graph-file-budget-permille N` (default 200; needs `--graph-depth`):
+//!   the pinned files' share of the window, at 4 bytes per token. With the
+//!   report's share it must stay under the trigger. Files past it are cut
+//!   and named.
+//!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
 //! (the token itself never appears on a command line or in the output).
 //!
@@ -188,12 +218,15 @@ use om_harness::{
 use om_harness_mcp::{file_sha256, tool_offer, EngineeringVerifier, McpConfig, McpStdio};
 use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
 use om_harness_model::http::Url;
-use om_harness_model::{ExchangeOutcome, HttpConfig, HttpModelPort, ShardMemory, WallClock};
+use om_harness_model::{
+    DirWorkspace, ExchangeOutcome, HttpConfig, HttpModelPort, ShardMemory, WallClock,
+};
 use om_ir::harness::{Capability, CapabilitySet, Digest32};
 use om_ir::harness_loop::{
-    ArchivePolicy, AttemptPolicy, Confinement, EntryKind, FinishVerifier, LoopBudget, LoopPlan,
-    LoopPlanParts, LoopTexts, MemoryRef, ParamDecl, ParamType, PhasePolicy, ProcessTool,
+    ArchivePolicy, AttemptPolicy, Confinement, EntryKind, FinishVerifier, GraphPolicy, LoopBudget,
+    LoopPlan, LoopPlanParts, LoopTexts, MemoryRef, ParamDecl, ParamType, PhasePolicy, ProcessTool,
     ResetPolicy, RetryPolicy, RunPolicy, Sampling, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
+    WorkspaceRef,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -227,6 +260,8 @@ struct Args {
     stall_limit: Option<u32>,
     memory: Option<(PathBuf, u32)>,
     reset: Option<ResetPolicy>,
+    workspace: Option<(PathBuf, Vec<u8>)>,
+    graph: Option<GraphPolicy>,
 }
 
 /// The name the plan gives the memory `--memory` opens.
@@ -241,6 +276,33 @@ const DEFAULT_RESET_BUDGET_PERMILLE: u16 = 100;
 
 /// Wrong readbacks of one reset allowed when `--readback-limit` is not given.
 const DEFAULT_READBACK_LIMIT: u32 = 3;
+
+/// The name the plan gives the workspace `--workspace` opens. The folder
+/// itself is known only to the port; the plan holds this name and the
+/// commit.
+const WORKSPACE_NAME: &[u8] = b"workspace";
+
+/// The pinned files' share of the window when
+/// `--graph-file-budget-permille` is not given.
+const DEFAULT_GRAPH_FILE_BUDGET_PERMILLE: u16 = 200;
+
+/// A commit in hex: 40 digits (SHA-1) or 64 (SHA-256), lowercase.
+fn commit_hex(text: &str) -> Result<Vec<u8>, String> {
+    let bytes = text.as_bytes();
+    if !(bytes.len() == 40 || bytes.len() == 64)
+        || !bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err(format!(
+            "--workspace-commit needs 40 or 64 lowercase hex digits, got {text:?}"
+        ));
+    }
+    (0..bytes.len() / 2)
+        .map(|i| {
+            u8::from_str_radix(&text[2 * i..2 * i + 2], 16)
+                .map_err(|_| format!("--workspace-commit needs hex digits, got {text:?}"))
+        })
+        .collect()
+}
 
 /// `--mcp-server`, its digest and the tools asked of it.
 struct McpArgs {
@@ -277,7 +339,8 @@ fn usage(why: &str) -> ExitCode {
          [--verifier engineering_verify] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...] \
          [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
-         [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] TASKFILE"
+         [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
+         [--workspace DIR --workspace-commit HEX [--graph-depth N [--graph-file-budget-permille N]]] TASKFILE"
     );
     ExitCode::from(2)
 }
@@ -315,6 +378,10 @@ fn parse_args() -> Result<Args, String> {
     let mut reset_trigger: Option<u16> = None;
     let mut reset_budget: Option<u16> = None;
     let mut readback_limit: Option<u32> = None;
+    let mut workspace_dir: Option<PathBuf> = None;
+    let mut workspace_commit: Option<Vec<u8>> = None;
+    let mut graph_depth: Option<u32> = None;
+    let mut graph_file_budget: Option<u16> = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -420,6 +487,17 @@ fn parse_args() -> Result<Args, String> {
             "--readback-limit" => {
                 readback_limit = Some(num("--readback-limit", value("--readback-limit")?)?)
             }
+            "--workspace" => workspace_dir = Some(PathBuf::from(value("--workspace")?)),
+            "--workspace-commit" => {
+                workspace_commit = Some(commit_hex(&value("--workspace-commit")?)?)
+            }
+            "--graph-depth" => graph_depth = Some(num("--graph-depth", value("--graph-depth")?)?),
+            "--graph-file-budget-permille" => {
+                graph_file_budget = Some(num(
+                    "--graph-file-budget-permille",
+                    value("--graph-file-budget-permille")?,
+                )?)
+            }
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => {
                 if task.replace(PathBuf::from(other)).is_some() {
@@ -485,6 +563,37 @@ fn parse_args() -> Result<Args, String> {
             readback_limit: readback_limit.unwrap_or(DEFAULT_READBACK_LIMIT),
         }),
     };
+    let workspace = match (workspace_dir, workspace_commit) {
+        (None, None) => None,
+        (Some(dir), Some(commit)) => Some((dir, commit)),
+        (Some(_), None) => {
+            return Err(
+                "--workspace needs --workspace-commit, the commit every file key names".to_string(),
+            )
+        }
+        (None, Some(_)) => return Err("--workspace-commit needs --workspace".to_string()),
+    };
+    let graph =
+        match (graph_depth, graph_file_budget) {
+            (None, None) => None,
+            (None, Some(_)) => {
+                return Err("--graph-file-budget-permille needs --graph-depth".to_string())
+            }
+            (Some(_), _) if workspace.is_none() => {
+                return Err(
+                    "--graph-depth needs --workspace: the files it pins are the workspace's"
+                        .to_string(),
+                )
+            }
+            (Some(_), _) if reset.is_none() => return Err(
+                "--graph-depth needs --reset-trigger-permille: the graph is handed in at a reset"
+                    .to_string(),
+            ),
+            (Some(depth), budget) => Some(GraphPolicy {
+                depth,
+                file_budget_permille: budget.unwrap_or(DEFAULT_GRAPH_FILE_BUDGET_PERMILLE),
+            }),
+        };
     // Sorted: the plan names its build tools in ascending order.
     build_tools.sort();
     if campaign.is_some() && judges.is_empty() {
@@ -521,6 +630,8 @@ fn parse_args() -> Result<Args, String> {
         stall_limit,
         memory,
         reset,
+        workspace,
+        graph,
     })
 }
 
@@ -729,6 +840,47 @@ fn plan_for(
             target: ToolTarget::ReportRecall,
         });
     }
+    let workspace = args.workspace.as_ref().map(|(_, commit)| {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"file_read".to_vec(),
+                description: b"Read a file of the workspace, by its path relative to the workspace root. Give first and last to read only those lines, from 1. The result names the file's key; the same path at the same commit with the same bytes has the same key.".to_vec(),
+                params: vec![
+                    ParamDecl {
+                        name: b"first".to_vec(),
+                        ty: ParamType::Int { lo: 1, hi: 1 << 20 },
+                        description: b"The first line to show, from 1. Leave it out to start at the first line.".to_vec(),
+                        required: false,
+                    },
+                    ParamDecl {
+                        name: b"last".to_vec(),
+                        ty: ParamType::Int { lo: 1, hi: 1 << 20 },
+                        description: b"The last line to show. Leave it out to end at the last line.".to_vec(),
+                        required: false,
+                    },
+                    str_param(b"path", 4096, b"The path relative to the workspace root, components separated by /."),
+                ],
+            },
+            target: ToolTarget::FileRead,
+        });
+        WorkspaceRef {
+            name: WORKSPACE_NAME.to_vec(),
+            commit: commit.clone(),
+        }
+    });
+    if args.graph.is_some() {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"graph_walk".to_vec(),
+                description: b"List the work graph's proven links of one kind out of and into one node, as the record so far proves them. The situation report's work_graph section names the nodes and the link kinds.".to_vec(),
+                params: vec![
+                    str_param(b"link", 64, b"The link kind, as the work_graph section prints it (answers, judged_by, made_of, read, after, from, recalled_by, dropped, same_path)."),
+                    str_param(b"node", 256, b"The node, as the work_graph section prints it (goal, attempt:N, call:T.I, file:<hex>, ...)."),
+                ],
+            },
+            target: ToolTarget::GraphWalk,
+        });
+    }
     let policy = RunPolicy {
         hooks: args.hooks,
         phases,
@@ -737,6 +889,8 @@ fn plan_for(
             .map(|stall_limit| AttemptPolicy { stall_limit }),
         memory,
         reset: args.reset,
+        workspace,
+        graph: args.graph,
     };
     LoopPlan::new(LoopPlanParts {
         system: b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec(),
@@ -893,6 +1047,10 @@ fn run(args: Args) -> Result<(), String> {
         None => None,
         Some((dir, _)) => Some(ShardMemory::open(dir, MEMORY_NAME).map_err(|e| e.to_string())?),
     };
+    let mut workspace = match &args.workspace {
+        None => None,
+        Some((dir, _)) => Some(DirWorkspace::open(dir).map_err(|e| e.to_string())?),
+    };
     let task = fs::read(&args.task)
         .map_err(|e| format!("cannot read the task file {}: {e}", args.task.display()))?;
     if std::str::from_utf8(&task).is_err() {
@@ -980,7 +1138,7 @@ fn run(args: Args) -> Result<(), String> {
     let mut tools = EnginePort::new(&engine);
 
     let started = SystemTime::now();
-    let ran = if let Some(memory) = memory.as_mut() {
+    let ran = if memory.is_some() || workspace.is_some() {
         let mut checker = EngineeringVerifier;
         let ports = LoopPorts {
             verifier: if plan.parts().verifier.is_some() {
@@ -988,7 +1146,8 @@ fn run(args: Args) -> Result<(), String> {
             } else {
                 None
             },
-            memory: Some(memory),
+            memory: memory.as_mut().map(|m| m as _),
+            workspace: workspace.as_mut().map(|w| w as _),
         };
         run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
     } else if plan.parts().verifier.is_some() {

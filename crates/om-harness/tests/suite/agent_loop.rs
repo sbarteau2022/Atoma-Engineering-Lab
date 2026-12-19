@@ -43,6 +43,7 @@ fn kinds(run: &LoopRun) -> Vec<&'static str> {
             EntryKind::Attempt(_) => "attempt",
             EntryKind::Served { .. } => "served",
             EntryKind::Reset(_) => "reset",
+            EntryKind::Handed(_) => "handed",
             EntryKind::Close { .. } => "close",
         })
         .collect()

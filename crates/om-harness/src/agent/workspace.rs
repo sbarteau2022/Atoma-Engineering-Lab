@@ -1,0 +1,229 @@
+//! The workspace a plan names (packet CTX-2): the port that reads its
+//! files, the file identity, and the path and line rules the loop applies
+//! before and after the port is asked.
+//!
+//! A file's identity is [`file_key`]: SHA-256 of `"om-file-v1" 0x00 path
+//! 0x00 commit 0x00 bytes`. The commit is the plan's declared commit, so
+//! the key names one version of one path at one commit; no parent is in
+//! it. The commit is declared by whoever writes the plan and is not checked
+//! against the directory: a workspace port has no way to prove which
+//! commit its files are at (a hole stated in the R22 card).
+//!
+//! No absolute path enters the plan or the record: the plan names the
+//! workspace (a name and a commit), each read names a path relative to its
+//! root, and the root itself is known only to the port.
+//!
+//! Provenance: written in this repository (packet CTX-2, 2026-12-19). No
+//! code from other repositories.
+
+use crate::digest::sha256;
+use om_ir::harness::Digest32;
+use om_ir::harness_loop::{PathFault, MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_PATH_BYTES};
+
+/// What the workspace answered instead of a file's bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkspaceFault {
+    /// The path leaves the root through a symbolic link.
+    Escapes,
+    /// The path names something that is not a regular file.
+    NotAFile,
+    /// The path names nothing.
+    Missing,
+    /// The file is longer than the limit the loop gave.
+    TooLarge,
+    /// The file could not be read; the words go to the run's faults.
+    Unreadable(String),
+}
+
+impl WorkspaceFault {
+    /// The receipted refusal of this fault.
+    pub fn path_fault(&self) -> PathFault {
+        match self {
+            WorkspaceFault::Escapes => PathFault::Escapes,
+            WorkspaceFault::NotAFile => PathFault::NotAFile,
+            WorkspaceFault::Missing => PathFault::Missing,
+            WorkspaceFault::TooLarge => PathFault::TooLarge,
+            WorkspaceFault::Unreadable(_) => PathFault::Unreadable,
+        }
+    }
+}
+
+/// The files of the workspace a plan names. `read` is asked only with a
+/// path [`check_path`] accepted, and `limit` is
+/// [`MAX_WORKSPACE_FILE_BYTES`]; a file longer than `limit` is
+/// [`WorkspaceFault::TooLarge`]. The loop stores every answer by digest,
+/// so replay never asks a workspace.
+pub trait WorkspacePort {
+    fn read(&mut self, path: &[u8], limit: u64) -> Result<Vec<u8>, WorkspaceFault>;
+}
+
+/// The identity of one version of one workspace file.
+pub fn file_key(path: &[u8], commit: &[u8], bytes: &[u8]) -> Digest32 {
+    let mut pre = Vec::with_capacity(13 + path.len() + commit.len() + bytes.len());
+    pre.extend_from_slice(b"om-file-v1");
+    pre.push(0);
+    pre.extend_from_slice(path);
+    pre.push(0);
+    pre.extend_from_slice(commit);
+    pre.push(0);
+    pre.extend_from_slice(bytes);
+    sha256(&pre)
+}
+
+/// The loop's own path rule, applied before the workspace is asked: a
+/// relative path of UTF-8 components separated by single `/`, none empty,
+/// `.` or `..`, with no backslash or NUL, at most
+/// [`MAX_WORKSPACE_PATH_BYTES`] bytes.
+pub fn check_path(path: &[u8]) -> Result<(), PathFault> {
+    if path.first() == Some(&b'/') {
+        return Err(PathFault::Absolute);
+    }
+    if path.split(|b| *b == b'/').any(|c| c == b"..") {
+        return Err(PathFault::DotDot);
+    }
+    if path.is_empty()
+        || path.len() > MAX_WORKSPACE_PATH_BYTES
+        || std::str::from_utf8(path).is_err()
+        || path.iter().any(|b| *b == b'\\' || *b == 0)
+        || path
+            .split(|b| *b == b'/')
+            .any(|c| c.is_empty() || c == b".")
+    {
+        return Err(PathFault::NotCanonical);
+    }
+    Ok(())
+}
+
+/// The lines of a text: each ends at a `\n`, and a last line without one
+/// counts. An empty text has no line.
+pub fn line_count(text: &str) -> u32 {
+    let n = text.split_inclusive('\n').count();
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// What a read shows: the lines `first..=last` (each `None` meaning the
+/// file's first or last line) of `bytes`, or the refusal. Returns the
+/// lines shown (`0..=0` for an empty file read whole) and their text.
+pub fn lines_shown(
+    bytes: &[u8],
+    content: Digest32,
+    first: Option<u32>,
+    last: Option<u32>,
+) -> Result<(u32, u32, String), PathFault> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Err(PathFault::NotText { content });
+    };
+    let lines = line_count(text);
+    let range = || PathFault::LineRange { content, lines };
+    if lines == 0 {
+        return match (first, last) {
+            (None, None) => Ok((0, 0, String::new())),
+            (Some(_), _) | (_, Some(_)) => Err(range()),
+        };
+    }
+    let a = first.unwrap_or(1);
+    let b = last.unwrap_or(lines);
+    if a == 0 || a > b || b > lines {
+        return Err(range());
+    }
+    let shown: String = text
+        .split_inclusive('\n')
+        .skip(a as usize - 1)
+        .take((b - a + 1) as usize)
+        .collect();
+    Ok((a, b, shown))
+}
+
+/// The bytes of a file's longest allowed read, for the port's `limit`.
+pub const READ_LIMIT: u64 = MAX_WORKSPACE_FILE_BYTES;
+
+/// The text of a file handed in whole at a reset: one header line naming
+/// the path, the commit, the key and the size, then the file. It names no
+/// reset, so the same file at two resets is the same message.
+pub fn pinned_text(path: &str, commit: &[u8], key: &Digest32, text: &str) -> Vec<u8> {
+    let commit_hex: String = commit.iter().map(|b| format!("{b:02x}")).collect();
+    let mut out = format!(
+        "== file {path} at commit {commit_hex} (key sha256={key}, {} bytes, {} lines), whole, as read in this run\n",
+        text.len(),
+        line_count(text)
+    )
+    .into_bytes();
+    out.extend_from_slice(text.as_bytes());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(n: u8) -> Digest32 {
+        Digest32([n; 32])
+    }
+
+    #[test]
+    fn the_path_rule_refuses_each_shape_naming_it() {
+        assert_eq!(check_path(b"src/lib.rs"), Ok(()));
+        assert_eq!(check_path(b"/etc/passwd"), Err(PathFault::Absolute));
+        assert_eq!(check_path(b"a/../b"), Err(PathFault::DotDot));
+        assert_eq!(check_path(b".."), Err(PathFault::DotDot));
+        for bad in [&b""[..], b"a//b", b"a/", b"./a", b"a\\b", b"a\0b", b"\xff"] {
+            assert_eq!(check_path(bad), Err(PathFault::NotCanonical), "{bad:?}");
+        }
+        let long = vec![b'a'; MAX_WORKSPACE_PATH_BYTES + 1];
+        assert_eq!(check_path(&long), Err(PathFault::NotCanonical));
+    }
+
+    #[test]
+    fn lines_are_counted_and_sliced_exactly() {
+        assert_eq!(line_count(""), 0);
+        assert_eq!(line_count("a"), 1);
+        assert_eq!(line_count("a\n"), 1);
+        assert_eq!(line_count("a\nb"), 2);
+        let text = b"one\ntwo\nthree";
+        assert_eq!(
+            lines_shown(text, d(1), None, None),
+            Ok((1, 3, "one\ntwo\nthree".to_string()))
+        );
+        assert_eq!(
+            lines_shown(text, d(1), Some(2), Some(2)),
+            Ok((2, 2, "two\n".to_string()))
+        );
+        assert_eq!(
+            lines_shown(text, d(1), Some(3), Some(4)),
+            Err(PathFault::LineRange {
+                content: d(1),
+                lines: 3
+            })
+        );
+        assert_eq!(
+            lines_shown(text, d(1), Some(3), Some(2)),
+            Err(PathFault::LineRange {
+                content: d(1),
+                lines: 3
+            })
+        );
+        assert_eq!(
+            lines_shown(b"", d(1), None, None),
+            Ok((0, 0, String::new()))
+        );
+        assert!(lines_shown(b"", d(1), Some(1), None).is_err());
+        assert_eq!(
+            lines_shown(b"\xff", d(2), None, None),
+            Err(PathFault::NotText { content: d(2) })
+        );
+    }
+
+    #[test]
+    fn the_key_holds_path_commit_and_bytes_with_separators() {
+        let k = file_key(b"a", b"c", b"x");
+        assert_eq!(k, sha256(b"om-file-v1\0a\0c\0x"));
+        assert_ne!(k, file_key(b"a", b"c", b"y"));
+        assert_ne!(k, file_key(b"a", b"d", b"x"));
+        assert_ne!(k, file_key(b"b", b"c", b"x"));
+        // The separators alone would not keep a path with a NUL apart from
+        // a commit with one: the path rule refuses NUL and a commit is a
+        // fixed 20 or 32 bytes, which is what makes the split unique.
+        assert_eq!(file_key(b"a\0c", b"", b"x"), file_key(b"a", b"c\0", b"x"));
+        assert_eq!(check_path(b"a\0c"), Err(PathFault::NotCanonical));
+    }
+}

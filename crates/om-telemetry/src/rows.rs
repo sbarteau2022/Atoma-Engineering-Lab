@@ -80,13 +80,26 @@ pub enum DecisionKind {
     /// `readback_wrong` (the readback did not match; `arg` the wrong tries so
     /// far) or `readback_not_due` (no readback was due).
     ReadbackRefused,
+    /// A workspace file was read (packet CTX-2). `choice` is `read` (the
+    /// agent asked for a version no reset had handed in) or `asked` (it
+    /// asked again for a version a reset had already handed in); `arg` is
+    /// the last line shown. Handed in and asked for are kept apart.
+    FileRead,
+    /// A reset under a graph policy handed files in (packet CTX-2, the
+    /// `Handed` entry). `choice` is `handed`; `arg` is how many files were
+    /// pinned (the files cut are counted in `arg` of no row: their keys are
+    /// in the entry).
+    FilesHanded,
+    /// A graph walk was answered (packet CTX-2). `arg` is the number of
+    /// chain entries the graph was built from.
+    GraphWalked,
     /// The run closed. `choice` is the outcome.
     Close,
 }
 
 impl DecisionKind {
     /// Every kind, in the order of the table in the module docs.
-    pub const ALL: [DecisionKind; 23] = [
+    pub const ALL: [DecisionKind; 26] = [
         DecisionKind::Open,
         DecisionKind::Archive,
         DecisionKind::Intent,
@@ -109,6 +122,9 @@ impl DecisionKind {
         DecisionKind::Reset,
         DecisionKind::ReadbackOk,
         DecisionKind::ReadbackRefused,
+        DecisionKind::FileRead,
+        DecisionKind::FilesHanded,
+        DecisionKind::GraphWalked,
         DecisionKind::Close,
     ];
 
@@ -137,6 +153,9 @@ impl DecisionKind {
             DecisionKind::Reset => "reset",
             DecisionKind::ReadbackOk => "readback_ok",
             DecisionKind::ReadbackRefused => "readback_refused",
+            DecisionKind::FileRead => "file_read",
+            DecisionKind::FilesHanded => "files_handed",
+            DecisionKind::GraphWalked => "graph_walked",
             DecisionKind::Close => "close",
         }
     }

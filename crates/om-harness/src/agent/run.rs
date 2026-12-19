@@ -106,12 +106,14 @@
 //!   digest). Items a model asks to pin are named by packet PH-1 and are
 //!   not built.
 
+use super::graph::{self, GraphSection, LinkKind, Node};
 use super::log::LoopLog;
 use super::ports::{
     Dispatched, LoopPorts, MemoryPort, ModelPort, RunControl, ToolPort, VerifierPort, VerifyAnswer,
 };
 use super::shown;
 use super::sitrep::{self, SitrepFacts};
+use super::workspace::{self, WorkspaceFault, WorkspacePort};
 use crate::digest::sha256;
 use crate::executor::CallLimits;
 use crate::store::DeliverableStore;
@@ -120,11 +122,11 @@ use om_ir::harness::{Budget, Command, Digest32, Dispatch, Ended, GrantUse, Refus
 use om_ir::harness_loop::{
     decode_span, encode_note, encode_span, note_fields, tool_dispatch, ArchivePolicy, ArgValue,
     AttemptBody, AttemptFault, CallArgs, CallRecord, CallRef, CallRefusal, Confinement,
-    Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp,
-    Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, NoticeRole,
-    NoticeWhen, ParamType, ReplyRecord, ResetBody, ResetMemory, ResetPolicy, SchemaWhy, SkipCause,
-    SummaryLabel, SummaryRecord, TokenCeiling, ToolDecl, ToolTarget, TurnBody, TurnShape,
-    REPORT_BYTES_PER_TOKEN,
+    Disposition, EntryKind, GateResult, GraphFault, HandedBody, InputPoint, LoopOutcome, LoopPlan,
+    MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall,
+    NoteKind, NoticeRole, NoticeWhen, ParamType, ReplyRecord, ResetBody, ResetMemory, ResetPolicy,
+    SchemaWhy, SkipCause, SummaryLabel, SummaryRecord, TokenCeiling, ToolDecl, ToolTarget,
+    TurnBody, TurnShape, REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 
@@ -233,6 +235,9 @@ pub enum FaultSite {
     /// (the run closes `report_unrenderable`), or the memory could not
     /// commit it (the chain records `Failed` and the reset happened).
     Reset { number: u32 },
+    /// A file read of call `call` (packet CTX-2): the workspace could not
+    /// read the file (the chain records the refusal `unreadable`).
+    Workspace { call: u32 },
 }
 
 /// What a turn decided about the run.
@@ -320,6 +325,11 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     /// until a turn after it has completed, so a report is never followed
     /// by a report with no work between.
     restated_turn: Option<u32>,
+    /// Packet CTX-2: present only when the plan names a workspace.
+    workspace: Option<&'a mut dyn WorkspacePort>,
+    /// Packet CTX-2: each reset's work graph section, by number less one;
+    /// `None` without a graph policy.
+    reset_graphs: Vec<Option<GraphSection>>,
 }
 
 /// What the loop keeps of one attempt at the gate.
@@ -422,6 +432,7 @@ pub fn run_loop_verified<S: DeliverableStore + ?Sized>(
     let ports = LoopPorts {
         verifier: Some(verifier),
         memory: None,
+        workspace: None,
     };
     open(plan, model, tools, control, store, ports)?.run()
 }
@@ -450,7 +461,11 @@ fn open<'a, S: DeliverableStore + ?Sized>(
     store: &'a mut S,
     ports: LoopPorts<'a>,
 ) -> Result<Machine<'a, S>, Box<LoopAbort>> {
-    let LoopPorts { verifier, memory } = ports;
+    let LoopPorts {
+        verifier,
+        memory,
+        workspace,
+    } = ports;
     let identity = model.identity();
     if identity == Digest32::ZERO {
         return Err(LoopAbort::unopened(refuse(
@@ -494,6 +509,16 @@ fn open<'a, S: DeliverableStore + ?Sized>(
             }
             Some((port, id))
         }
+    };
+    let workspace = match (&parts.policy.workspace, workspace) {
+        (None, _) => None,
+        (Some(named), None) => {
+            return Err(LoopAbort::unopened(refuse(
+                "the plan names a workspace and no workspace port was given",
+                format!("workspace={}", String::from_utf8_lossy(&named.name)),
+            )))
+        }
+        (Some(_), Some(port)) => Some(port),
     };
     let head = vec![
         Message::System(parts.system.clone()),
@@ -548,6 +573,8 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         readback: None,
         readback_failed: false,
         restated_turn: None,
+        workspace,
+        reset_graphs: Vec::new(),
     })
 }
 
@@ -856,7 +883,21 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 "reset {number}: the byte budget does not fit this machine (budget_bytes={budget_bytes})"
             )));
         };
-        let rendered = match sitrep::render(&facts, budget) {
+        // Packet CTX-2: under a graph policy, the neighbourhood and the files
+        // it hands in, from the chain before the `Reset` entry.
+        let handing = match plan.parts().policy.graph {
+            None => None,
+            Some(gp) => Some(graph::at_reset(
+                &facts,
+                &self.log,
+                plan,
+                &*self.store,
+                gp,
+                self.window,
+            )?),
+        };
+        let section = handing.as_ref().map(|h| h.section.clone());
+        let rendered = match sitrep::render_with(&facts, section.as_ref(), budget) {
             Ok(r) => r,
             Err(e) => {
                 return Ok(Err(format!(
@@ -914,6 +955,24 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             memory,
         }));
         self.messages.truncate(1);
+        if let Some(h) = &handing {
+            self.log.mint(EntryKind::Handed(HandedBody {
+                reset: number,
+                graph: h.graph,
+                entries: h.entries,
+                neighbourhood: h.neighbourhood.digest(),
+                file_bytes: h.file_bytes,
+                budget_bytes: h.budget_bytes,
+                handed: h.pinned.iter().map(|(k, _)| *k).collect(),
+                cut: h.cut.clone(),
+            }));
+            for (i, (_, pinned)) in h.pinned.iter().enumerate() {
+                self.messages.push(Message::Notice {
+                    role: NoticeRole::Pinned(i as u32 + 1),
+                    text: pinned.clone(),
+                });
+            }
+        }
         self.messages.push(Message::Notice {
             role: NoticeRole::Reset(number),
             text,
@@ -921,6 +980,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         self.pinned_len = self.messages.len();
         self.pinned = span_digest(&self.messages)?;
         self.resets.push((facts_digest, facts));
+        self.reset_graphs.push(section);
         self.readback = Some((number, 0));
         Ok(Ok(number))
     }
@@ -1734,12 +1794,14 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     ));
                 };
                 let found = sitrep::parse_cut(cut).and_then(|c| {
-                    let (_, facts) = self
+                    let i = self
                         .resets
                         .iter()
-                        .find(|(d, _)| *d == c.facts)
+                        .position(|(d, _)| *d == c.facts)
                         .ok_or_else(|| format!("no reset of this run stored sitrep={}", c.facts))?;
-                    sitrep::recall_section(facts, &c.section, c.first, c.last)
+                    let facts = &self.resets[i].1;
+                    let section = self.reset_graphs.get(i).and_then(Option::as_ref);
+                    sitrep::recall_section_with(facts, section, &c.section, c.first, c.last)
                         .map(|text| (c.facts, text))
                         .map_err(|e| e.to_string())
                 });
@@ -1763,6 +1825,152 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         ))
                     }
                 }
+            }
+            ToolTarget::FileRead => {
+                // Packet CTX-2: the loop's path rule, then the workspace;
+                // every byte the workspace returns is stored, so replay
+                // answers without it.
+                let Some(path) = text_arg(values, b"path") else {
+                    return Err(refuse(
+                        "a file read passed the schema check and lacks its path",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                let line = |name: &[u8]| {
+                    values.iter().find_map(|(n, v)| match v {
+                        ArgValue::Int(i) if n.as_slice() == name => {
+                            Some(u32::try_from(*i).unwrap_or(u32::MAX))
+                        }
+                        ArgValue::Int(_)
+                        | ArgValue::Str(_)
+                        | ArgValue::Bool(_)
+                        | ArgValue::Null
+                        | ArgValue::Other(_) => None,
+                    })
+                };
+                if let Err(fault) = workspace::check_path(path) {
+                    return Ok(refused(
+                        CallRefusal::PathRefused(fault),
+                        raw,
+                        shown::path_refused_text(path, &fault),
+                    ));
+                }
+                let (Some(ws), Some(port)) = (&parts.policy.workspace, self.workspace.as_mut())
+                else {
+                    return Err(refuse(
+                        "a file read under a plan or a run with no workspace",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                let answer = port.read(path, workspace::READ_LIMIT);
+                let bytes = match answer {
+                    Ok(b) if b.len() as u64 > workspace::READ_LIMIT => {
+                        Err(WorkspaceFault::TooLarge)
+                    }
+                    other => other,
+                };
+                let bytes = match bytes {
+                    Ok(b) => b,
+                    Err(fault) => {
+                        if let WorkspaceFault::Unreadable(words) = &fault {
+                            self.fault(FaultSite::Workspace { call: index }, words.clone());
+                        }
+                        let f = fault.path_fault();
+                        return Ok(refused(
+                            CallRefusal::PathRefused(f),
+                            raw,
+                            shown::path_refused_text(path, &f),
+                        ));
+                    }
+                };
+                let content = self.store.put(&bytes)?;
+                let (first, last, lines_text) =
+                    match workspace::lines_shown(&bytes, content, line(b"first"), line(b"last")) {
+                        Ok(shown) => shown,
+                        Err(f) => {
+                            return Ok(refused(
+                                CallRefusal::PathRefused(f),
+                                raw,
+                                shown::path_refused_text(path, &f),
+                            ))
+                        }
+                    };
+                let path_digest = self.store.put(path)?;
+                let key = workspace::file_key(path, &ws.commit, &bytes);
+                let full = shown::file_text(
+                    &String::from_utf8_lossy(path),
+                    first,
+                    last,
+                    workspace::line_count(&String::from_utf8_lossy(&bytes)),
+                    &key,
+                    &content,
+                    &lines_text,
+                );
+                let text = shown::clip(
+                    &full,
+                    parts.result_clip_bytes as usize,
+                    &content.to_string(),
+                );
+                Ok((
+                    record(
+                        raw,
+                        Disposition::FileRead {
+                            path: path_digest,
+                            key,
+                            content,
+                            first,
+                            last,
+                        },
+                        &text,
+                    ),
+                    text,
+                ))
+            }
+            ToolTarget::GraphWalk => {
+                // Packet CTX-2: the exact proven neighbours, from the graph
+                // of the chain as it stands at this call.
+                let (Some(node_text), Some(link_text)) =
+                    (text_arg(values, b"node"), text_arg(values, b"link"))
+                else {
+                    return Err(refuse(
+                        "a graph walk passed the schema check and lacks its strings",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                let entries = self.log.len() as u64;
+                let built = graph::build(&self.log, plan, &*self.store)?;
+                let fault = match (Node::parse(node_text), LinkKind::parse(link_text)) {
+                    (None, _) => Err(GraphFault::Malformed),
+                    (Some(n), _) if built.node(&n).is_none() => Err(GraphFault::NoSuchNode),
+                    (Some(_), None) => Err(GraphFault::NoSuchLink),
+                    (Some(n), Some(k)) => Ok((n, k)),
+                };
+                let (node, kind) = match fault {
+                    Ok(found) => found,
+                    Err(fault) => {
+                        return Ok(refused(
+                            CallRefusal::GraphRefused { fault, entries },
+                            raw,
+                            shown::graph_refused_text(fault, node_text, link_text),
+                        ))
+                    }
+                };
+                let full = graph::walk_answer(&built, &node, kind);
+                let answer = self.store.put(full.as_bytes())?;
+                let text =
+                    shown::clip(&full, parts.result_clip_bytes as usize, &answer.to_string());
+                Ok((
+                    record(
+                        raw,
+                        Disposition::GraphWalked {
+                            entries,
+                            graph: built.digest(),
+                            answer,
+                        },
+                        &text,
+                    ),
+                    text,
+                ))
             }
             ToolTarget::Research | ToolTarget::Hypothesis => {
                 let kind = if matches!(decl.target, ToolTarget::Research) {
