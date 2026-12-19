@@ -233,7 +233,7 @@ pub fn start(
     run_dir: &Path,
 ) -> Result<(Backend, EngineHandle), OmError> {
     let spec = EngineSpec {
-        draft: cfg.draft,
+        draft: cfg.draft.clone(),
         ..spec
     };
     let backend = BackendConfig {

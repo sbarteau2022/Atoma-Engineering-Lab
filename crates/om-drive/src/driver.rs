@@ -187,7 +187,7 @@ impl Driver {
             identity,
             spec.executor.backend(),
             kernels,
-            spec.draft,
+            spec.draft.clone(),
         )
     }
 

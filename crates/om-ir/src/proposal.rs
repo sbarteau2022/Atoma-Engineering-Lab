@@ -10,8 +10,8 @@
 //! (`om_sched::pages::BlockManager::chain_hash`, the id the page cache and the
 //! DAG use), the policy is the regulator's policy digest, and the expiry is
 //! counted in steps of the sequence, not in milliseconds, so a replay of the
-//! log gives the same verdicts (G-REG-1). The kinds are `Lookup` and
-//! `Prefill` only: the `Mtp` kind is dropped by the owner (AUDIT.txt,
+//! log gives the same verdicts (G-REG-1). The kinds are `Lookup`,
+//! `Prefill` and `Recall` (lane R, the toroidal recall store, 2026-12-19) only: the `Mtp` kind is dropped by the owner (AUDIT.txt,
 //! Amendment 1) and the `Drafter` kind was removed before it (no drafter with
 //! weights of its own).
 //!
@@ -25,7 +25,7 @@
 //!
 //! ```text
 //! proposal = "om-proposal" (11 bytes)  version:u16 (=1)
-//!            kind:u8 (0x01 lookup | 0x02 prefill)
+//!            kind:u8 (0x01 lookup | 0x02 prefill | 0x03 recall)
 //!            model:digest  prefix:digest  prefix_len:u32  policy:digest
 //!            made_at_step:u64  expires_after_steps:u64
 //!            count:u8 (1..=16)  token:u32*
@@ -61,6 +61,9 @@ pub enum ProposalKind {
     /// Reuse of a stored prefix state (the om-dag shared start). No lane of
     /// this kind is built yet; the kind is typed so the envelope is one.
     Prefill,
+    /// A continuation read from a store of earlier sessions (lane R, the
+    /// toroidal recall store, `om_torus::recall_store`).
+    Recall,
 }
 
 impl ProposalKind {
@@ -68,6 +71,7 @@ impl ProposalKind {
         match self {
             ProposalKind::Lookup => 0x01,
             ProposalKind::Prefill => 0x02,
+            ProposalKind::Recall => 0x03,
         }
     }
 
@@ -75,6 +79,7 @@ impl ProposalKind {
         match tag {
             0x01 => Some(ProposalKind::Lookup),
             0x02 => Some(ProposalKind::Prefill),
+            0x03 => Some(ProposalKind::Recall),
             _ => None,
         }
     }
@@ -447,8 +452,12 @@ mod tests {
     }
 
     #[test]
-    fn round_trip_both_kinds() {
-        for kind in [ProposalKind::Lookup, ProposalKind::Prefill] {
+    fn round_trip_every_kind() {
+        for kind in [
+            ProposalKind::Lookup,
+            ProposalKind::Prefill,
+            ProposalKind::Recall,
+        ] {
             let p = Proposal::new(ProposalFields { kind, ..fields() }, vec![5, 6, 7]).unwrap();
             let b = p.encode();
             assert_eq!(Proposal::decode(&b).unwrap(), p);
@@ -507,7 +516,7 @@ mod tests {
         let e = Proposal::decode(&b).unwrap_err().to_string();
         assert!(e.contains("offset=11") && e.contains("version=2"), "{e}");
         let mut b = good.clone();
-        b[13] = 0x03;
+        b[13] = 0x04;
         let e = Proposal::decode(&b).unwrap_err().to_string();
         assert!(e.contains("offset=13") && e.contains("kind"), "{e}");
         let mut b = good.clone();

@@ -1,0 +1,2 @@
+Hello from file one!
+This is a small text file.

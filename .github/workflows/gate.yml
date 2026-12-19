@@ -3,13 +3,6 @@
 # certified: verify, check holes, check boundary, check doc, check prov syn.
 # Linux only; nothing here needs the M1. A step that fails fails the job, and
 # the steps run in this order so the first red step names the cause.
-#
-# `check intake parity` is in the job in a stated form, not as a plain step:
-# it has one true open finding today (row IR-A-CORE-01, which names no
-# sandbox/<record>/ directory). Its step passes only when the checker is clean,
-# or when the one finding it reports is exactly that row. Any other finding,
-# any second finding, or a failure of the checker itself fails the step. When
-# IR-A-CORE-01 is closed the allowance is deleted from the step.
 
 name: gate
 
@@ -91,6 +84,13 @@ jobs:
       - name: Clippy, warnings denied
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # The relay's TLS client is behind a feature the workspace build leaves
+      # off; a feature CI never compiles rots (packet RELAY-1).
+      - name: Clippy and the relay tests with upstream-tls, warnings denied
+        run: |
+          cargo clippy --package om-server --features upstream-tls --all-targets -- -D warnings
+          cargo test --package om-server --features upstream-tls --test relay
+
       - name: Workspace tests
         run: cargo test --workspace
 
@@ -115,27 +115,8 @@ jobs:
       - name: om-freeze check wiring
         run: cargo run --quiet --package om-freeze -- check wiring
 
-      - name: om-freeze check intake parity (one known open finding, IR-A-CORE-01)
-        run: |
-          status=0
-          out=$(cargo run --quiet --package om-freeze -- check intake parity 2>&1) || status=$?
-          printf '%s\n' "$out"
-          if [ "$status" -eq 0 ]; then
-            echo "intake parity is clean: delete the IR-A-CORE-01 allowance from this step"
-            exit 0
-          fi
-          if [ "$status" -ne 1 ]; then
-            echo "the checker failed to run (exit $status)"
-            exit 1
-          fi
-          findings=$(printf '%s\n' "$out" | grep -c '^  row ' || true)
-          known=$(printf '%s\n' "$out" | grep -c '^  row IR-A-CORE-01:' || true)
-          if [ "$findings" -eq 1 ] && [ "$known" -eq 1 ]; then
-            echo "only the known open finding IR-A-CORE-01 is reported"
-            exit 0
-          fi
-          echo "a finding other than IR-A-CORE-01 is reported ($findings findings, $known known)"
-          exit 1
+      - name: om-freeze check intake parity
+        run: cargo run --quiet --package om-freeze -- check intake parity
 
       - name: README and ONE_MIND index current
         run: python3 -I -B scripts/docs/check_readme.py
