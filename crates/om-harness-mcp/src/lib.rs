@@ -97,6 +97,10 @@
 //! - **Deadline and bound.** Each call has a deadline and an output bound
 //!   from the capability; at the deadline the child is killed and the call is
 //!   a timeout; the bound is enforced while reading.
+//! - **Offered as declared.** [`offer::tool_offer`] turns a listed tool into
+//!   the offer the agent loop shows a model, from the subset of JSON Schema
+//!   the loop's typed parameters state exactly; anything else is refused by
+//!   name.
 //! - **Request construction.** Requests are written by [`json::write_string`]
 //!   and typed builders in [`rpc`]; tool arguments must already be one
 //!   canonical compact JSON object ([`rpc::check_arguments`]), so the bytes
@@ -143,6 +147,7 @@ compile_error!("om-harness-mcp spawns child processes by raw path and builds onl
 
 pub mod engineering;
 pub mod json;
+pub mod offer;
 pub mod rpc;
 pub mod stdio;
 
@@ -150,6 +155,7 @@ pub use engineering::{
     engineering_verify, verify_manifest_json, EngineeringVerifier, INPUT_SCHEMA, TOOL_DESCRIPTION,
     TOOL_NAME,
 };
+pub use offer::tool_offer;
 pub use stdio::{
     file_sha256, mcp_tool_id, ListedTool, McpConfig, McpStdio, CLIENT_NAME, IDENTITY_SCHEME,
     PROTOCOL_ACCEPTED, PROTOCOL_REQUESTED, TOOLS_LIST_SCHEME,

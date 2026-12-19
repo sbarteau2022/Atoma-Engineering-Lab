@@ -1,0 +1,177 @@
+H-PARSE-3: the compiler cross-check of the link step's HARD seams
+Packet CODE-2, 2026-12-19. Base commit 99b69a3 with the CODE-2 change applied
+(uncommitted at measurement time; the file name carries the base).
+
+Procedure (the ignored test crates/om-code/tests/suite/oracle.rs; its module
+docs give the command): on a scratch copy of the files `git ls-files --cached
+--others --exclude-standard` lists, for each of the five enums of
+crates/om-ir/src/harness_loop.rs, add a unit variant `OracleProbe`, run
+`cargo check --workspace --all-targets --keep-going --message-format=short`
+(cargo 1.97.0, rustc 1.97.0), collect every error[E0004] site, patch each
+flagged match with a leading `_ => unreachable!(),` arm on the line of its
+opening brace (lines never move) so dependents are checked next round, and
+repeat until no E0004 is left (4 rounds each). No error other than E0004
+appeared. Each compiler site is mapped back to the unpatched file and to the
+innermost match of the unit facts that holds it; it is covered when that
+match is a HARD seam of `om-code seams --enum om-ir::harness_loop::<Enum>`.
+The scratch copy was deleted afterwards.
+
+Summary
+| enum        | compiler sites | HARD seams | recall        | precision      |
+|-------------|----------------|------------|---------------|----------------|
+| EntryKind   | 9              | 9          | 9/9 = 100%    | 9/9 = 100%     |
+| Disposition | 17             | 17         | 17/17 = 100%  | 17/17 = 100%   |
+| CallRefusal | 5              | 11         | 5/5 = 100%    | 5/11 = 45.5%   |
+| SchemaWhy   | 5              | 5          | 5/5 = 100%    | 5/5 = 100%     |
+| LoopOutcome | 6              | 6          | 6/6 = 100%    | 6/6 = 100%     |
+
+Misses: none.
+
+Why six CallRefusal HARD seams are not compiler sites: each is a match over
+`Disposition` (or a tuple holding one) whose arms name a CallRefusal variant
+nested inside `Disposition::Refused(CallRefusal::PathRefused(..))` while
+another arm, `Disposition::Refused(_)`, covers every CallRefusal. The
+catch-all flag of the unit facts reads top-level arms only, so a wildcard
+nested inside a variant's fields is not seen; the seam is HARD where the
+compiler needs nothing. This costs precision, never recall.
+
+Raw data follows: the compiler sites in unpatched coordinates
+(path:line:column, rustc's columns), the graph's HARD seams (path:line and
+byte span of the match), and the lists of misses and unflagged HARD seams.
+
+## EntryKind
+compiler sites: 9  hard seams: 9  soft: 75  file: 0  rounds: 4
+recall: 9/9 = 100.0%  precision: 9/9 = 100.0%
+compiler E0004 sites (unpatched coordinates):
+  crates/om-harness/src/agent/graph.rs:647:31
+  crates/om-harness/src/agent/log.rs:351:19
+  crates/om-harness/src/agent/replay.rs:399:15
+  crates/om-harness/src/agent/sitrep.rs:1562:46
+  crates/om-harness/src/agent/sitrep.rs:1656:32
+  crates/om-harness/src/agent/sitrep.rs:1676:15
+  crates/om-harness/tests/suite/agent_loop.rs:37:24
+  crates/om-ir/src/harness_loop.rs:5110:15
+  crates/om-telemetry/src/project.rs:562:19
+graph HARD seams:
+  crates/om-harness/src/agent/graph.rs:647 (bytes 22900..23395)
+  crates/om-harness/src/agent/log.rs:351 (bytes 12736..17957)
+  crates/om-harness/src/agent/replay.rs:399 (bytes 13988..25073)
+  crates/om-harness/src/agent/sitrep.rs:1562 (bytes 60906..61479)
+  crates/om-harness/src/agent/sitrep.rs:1656 (bytes 65054..65559)
+  crates/om-harness/src/agent/sitrep.rs:1676 (bytes 65835..121213)
+  crates/om-harness/tests/suite/agent_loop.rs:37 (bytes 1307..1864)
+  crates/om-ir/src/harness_loop.rs:5110 (bytes 198092..208437)
+  crates/om-telemetry/src/project.rs:562 (bytes 22491..29285)
+misses (compiler sites not HARD):
+HARD seams the compiler did not flag:
+
+## Disposition
+compiler sites: 17  hard seams: 17  soft: 67  file: 0  rounds: 4
+recall: 17/17 = 100.0%  precision: 17/17 = 100.0%
+compiler E0004 sites (unpatched coordinates):
+  crates/om-harness/src/agent/replay.rs:434:27
+  crates/om-harness/src/agent/sitrep.rs:1144:11
+  crates/om-harness/src/agent/sitrep.rs:1255:11
+  crates/om-harness/src/agent/sitrep.rs:2179:27
+  crates/om-harness/src/agent/sitrep.rs:2222:44
+  crates/om-harness/src/agent/sitrep.rs:2271:27
+  crates/om-harness/src/agent/sitrep.rs:2356:27
+  crates/om-harness/src/agent/sitrep.rs:2489:45
+  crates/om-harness/src/agent/sitrep.rs:2575:42
+  crates/om-harness/src/agent/sitrep.rs:2658:27
+  crates/om-harness/src/agent/sitrep.rs:2967:11
+  crates/om-harness/src/agent/sitrep.rs:3097:25
+  crates/om-harness/src/agent/sitrep.rs:3126:11
+  crates/om-harness/src/trace.rs:711:11
+  crates/om-harness/tests/trace.rs:325:11
+  crates/om-ir/src/harness_loop.rs:4782:11
+  crates/om-telemetry/src/project.rs:926:15
+graph HARD seams:
+  crates/om-harness/src/agent/replay.rs:434 (bytes 15337..23371)
+  crates/om-harness/src/agent/sitrep.rs:1144 (bytes 45460..47821)
+  crates/om-harness/src/agent/sitrep.rs:1255 (bytes 49235..53337)
+  crates/om-harness/src/agent/sitrep.rs:2179 (bytes 89690..91980)
+  crates/om-harness/src/agent/sitrep.rs:2222 (bytes 92072..93950)
+  crates/om-harness/src/agent/sitrep.rs:2271 (bytes 94686..95922)
+  crates/om-harness/src/agent/sitrep.rs:2356 (bytes 99277..104184)
+  crates/om-harness/src/agent/sitrep.rs:2489 (bytes 106765..107847)
+  crates/om-harness/src/agent/sitrep.rs:2575 (bytes 111491..112589)
+  crates/om-harness/src/agent/sitrep.rs:2658 (bytes 116258..117182)
+  crates/om-harness/src/agent/sitrep.rs:2967 (bytes 128211..132839)
+  crates/om-harness/src/agent/sitrep.rs:3097 (bytes 133584..134317)
+  crates/om-harness/src/agent/sitrep.rs:3126 (bytes 134801..137063)
+  crates/om-harness/src/trace.rs:711 (bytes 25652..27615)
+  crates/om-harness/tests/trace.rs:325 (bytes 10495..11522)
+  crates/om-ir/src/harness_loop.rs:4782 (bytes 186928..190758)
+  crates/om-telemetry/src/project.rs:926 (bytes 35763..45179)
+misses (compiler sites not HARD):
+HARD seams the compiler did not flag:
+
+## CallRefusal
+compiler sites: 5  hard seams: 11  soft: 7  file: 0  rounds: 4
+recall: 5/5 = 100.0%  precision: 5/11 = 45.5%
+compiler E0004 sites (unpatched coordinates):
+  crates/om-harness/src/agent/sitrep.rs:3298:11
+  crates/om-harness/src/agent/sitrep.rs:4431:11
+  crates/om-ir/src/harness_loop.rs:4518:11
+  crates/om-telemetry/src/project.rs:192:11
+  crates/om-telemetry/src/project.rs:936:37
+graph HARD seams:
+  crates/om-harness/src/agent/replay.rs:434 (bytes 15337..23371)
+  crates/om-harness/src/agent/sitrep.rs:1255 (bytes 49235..53337)
+  crates/om-harness/src/agent/sitrep.rs:2356 (bytes 99277..104184)
+  crates/om-harness/src/agent/sitrep.rs:2967 (bytes 128211..132839)
+  crates/om-harness/src/agent/sitrep.rs:3097 (bytes 133584..134317)
+  crates/om-harness/src/agent/sitrep.rs:3126 (bytes 134801..137063)
+  crates/om-harness/src/agent/sitrep.rs:3298 (bytes 140327..144082)
+  crates/om-harness/src/agent/sitrep.rs:4431 (bytes 176340..179438)
+  crates/om-ir/src/harness_loop.rs:4518 (bytes 176741..181339)
+  crates/om-telemetry/src/project.rs:192 (bytes 8638..13479)
+  crates/om-telemetry/src/project.rs:936 (bytes 36210..37318)
+misses (compiler sites not HARD):
+HARD seams the compiler did not flag:
+  crates/om-harness/src/agent/replay.rs:434: match &call.disposition {
+  crates/om-harness/src/agent/sitrep.rs:1255: match d {
+  crates/om-harness/src/agent/sitrep.rs:2356: match &record.disposition {
+  crates/om-harness/src/agent/sitrep.rs:2967: match &record.disposition {
+  crates/om-harness/src/agent/sitrep.rs:3097: match &record.disposition {
+  crates/om-harness/src/agent/sitrep.rs:3126: match (&record.disposition, node, link) {
+
+## SchemaWhy
+compiler sites: 5  hard seams: 5  soft: 3  file: 0  rounds: 4
+recall: 5/5 = 100.0%  precision: 5/5 = 100.0%
+compiler E0004 sites (unpatched coordinates):
+  crates/om-harness/src/agent/shown.rs:63:11
+  crates/om-harness/src/agent/sitrep.rs:3311:24
+  crates/om-harness/src/agent/sitrep.rs:4441:19
+  crates/om-ir/src/harness_loop.rs:4536:23
+  crates/om-telemetry/src/project.rs:205:19
+graph HARD seams:
+  crates/om-harness/src/agent/shown.rs:63 (bytes 2589..3001)
+  crates/om-harness/src/agent/sitrep.rs:3311 (bytes 140760..141096)
+  crates/om-harness/src/agent/sitrep.rs:4441 (bytes 176776..177155)
+  crates/om-ir/src/harness_loop.rs:4536 (bytes 177317..177685)
+  crates/om-telemetry/src/project.rs:205 (bytes 9130..9558)
+misses (compiler sites not HARD):
+HARD seams the compiler did not flag:
+
+## LoopOutcome
+compiler sites: 6  hard seams: 6  soft: 6  file: 8  rounds: 4
+recall: 6/6 = 100.0%  precision: 6/6 = 100.0%
+compiler E0004 sites (unpatched coordinates):
+  crates/om-frontier/src/entry.rs:22:11
+  crates/om-harness/src/agent/sitrep.rs:2801:15
+  crates/om-harness/src/agent/sitrep.rs:3252:11
+  crates/om-harness/src/agent/sitrep.rs:4412:11
+  crates/om-ir/src/harness_loop.rs:5214:23
+  crates/om-telemetry/src/project.rs:104:11
+graph HARD seams:
+  crates/om-frontier/src/entry.rs:22 (bytes 1105..2299)
+  crates/om-harness/src/agent/sitrep.rs:2801 (bytes 122430..123708)
+  crates/om-harness/src/agent/sitrep.rs:3252 (bytes 138865..139618)
+  crates/om-harness/src/agent/sitrep.rs:4412 (bytes 175348..176287)
+  crates/om-ir/src/harness_loop.rs:5214 (bytes 202330..203483)
+  crates/om-telemetry/src/project.rs:104 (bytes 5194..6144)
+misses (compiler sites not HARD):
+HARD seams the compiler did not flag:
+

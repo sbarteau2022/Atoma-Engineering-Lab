@@ -1,3 +1,6 @@
+SUPERSEDED 2026-12-19 by Amendment 1 revision 2 in ONE_MIND.md section 6 (after the
+PR-HAR-1 block). Kept as the record of the first draft; it is not a second text.
+
 DRAFT AMENDMENT TO PR-HAR-1  (packet A-2)
 =========================================
 

@@ -209,6 +209,72 @@ fn a_chat_body_becomes_these_ids_the_stop_set_and_the_token_limit() {
     assert_eq!(got.model, None);
 }
 
+/// Packet HAR-LIVE: an assistant message of the history may carry a
+/// `reasoning_content` field (a harness sends back what a provider
+/// returned). The edge reads it and the template renders it as the turn's
+/// reasoning, exactly as it renders reasoning written between the marks in
+/// the content; a null field is no field. Before this packet the request
+/// was refused, naming `feature=reasoning_content`.
+#[test]
+fn a_reasoning_content_field_in_the_history_is_rendered_as_the_turns_reasoning() {
+    let ids = |body: &str| {
+        small_edge()
+            .prepare(TextRoute::ChatCompletions, body.as_bytes(), 100, 100)
+            .unwrap_or_else(|e| panic!("{body}: {e}"))
+            .request
+            .prompt_tokens
+    };
+    let field = ids(
+        r#"{"messages":[{"role":"user","content":"abc"},{"role":"assistant","content":"c","reasoning_content":"b"}],"temperature":0,"max_tokens":4}"#,
+    );
+    // "<x>u:abc;" "<x>A:b|c;" and the generation prompt "<x>a:".
+    assert_eq!(
+        field,
+        [259, 117, 58, 257, 59, 259, 65, 58, 98, 124, 99, 59, 259, 97, 58]
+    );
+    // The same turn with its reasoning between the marks in the content.
+    let marks = ids(
+        r#"{"messages":[{"role":"user","content":"abc"},{"role":"assistant","content":"(b)c"}],"temperature":0,"max_tokens":4}"#,
+    );
+    assert_eq!(field, marks);
+    // A null field is no field: the content is split as before.
+    let null = ids(
+        r#"{"messages":[{"role":"user","content":"abc"},{"role":"assistant","content":"(b)c","reasoning_content":null}],"temperature":0,"max_tokens":4}"#,
+    );
+    assert_eq!(null, marks);
+    // Before the last user query the field is dropped, as the template
+    // drops it: "<x>u:abc;" "<x>a:c;" "<x>u:ab;" "<x>a:".
+    let before = ids(
+        r#"{"messages":[{"role":"user","content":"abc"},{"role":"assistant","content":"c","reasoning_content":"b"},{"role":"user","content":"ab"}],"temperature":0,"max_tokens":4}"#,
+    );
+    assert_eq!(
+        before,
+        [259, 117, 58, 257, 59, 259, 97, 58, 99, 59, 259, 117, 58, 256, 59, 259, 97, 58]
+    );
+    // A field that is not a string is a body the edge does not read, and a
+    // field on a message that is not the assistant's is invalid.
+    let e = refusal(
+        TextRoute::ChatCompletions,
+        r#"{"messages":[{"role":"user","content":"abc"},{"role":"assistant","content":"c","reasoning_content":7}],"temperature":0,"max_tokens":4}"#,
+        100,
+        100,
+    );
+    assert!(matches!(e, OmError::Invalid(_)), "{e}");
+    let e = refusal(
+        TextRoute::ChatCompletions,
+        r#"{"messages":[{"role":"user","content":"abc","reasoning_content":"b"}],"temperature":0,"max_tokens":4}"#,
+        100,
+        100,
+    );
+    assert_eq!(
+        e,
+        OmError::Invalid(
+            "a message that is not the assistant's carries a reasoning_content field (message=0, role=user)"
+                .into()
+        )
+    );
+}
+
 #[test]
 fn a_completion_body_becomes_the_ids_of_its_prompt_with_no_template() {
     let got = small_edge()
