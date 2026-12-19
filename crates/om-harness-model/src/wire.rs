@@ -17,8 +17,11 @@
 //! one) and `"stream": false`. A system message is `role: system`; the task,
 //! and every loop-owned notice, `role: user`; an assistant message carries its
 //! text as `content` and its calls as `tool_calls` with the argument text
-//! exactly as the endpoint produced it; a tool result is `role: tool` with
-//! `tool_call_id` and `content`. A parameter is described as JSON Schema with
+//! exactly as the endpoint produced it, and, when the message holds a
+//! reasoning text (packet HAR-LIVE: only under a plan with a live policy, and
+//! only for a reply that came with one), that text as `reasoning_content`
+//! right after `content`, the same string the endpoint sent; a tool result
+//! is `role: tool` with `tool_call_id` and `content`. A parameter is described as JSON Schema with
 //! `type`, `maxLength` / `minimum` / `maximum` and `description`, `required`
 //! listed and `additionalProperties: false`. A message that is not UTF-8 is
 //! not written: the call fails as `Unrenderable`, never repaired.
@@ -34,8 +37,16 @@
 //! `usage.completion_tokens` integers that fit `u32`. A reply with no `usage`
 //! is refused (C59: the loop never estimates a token count), and so is a
 //! `finish_reason` of `tool_calls` with no call in the message. Members the
-//! reader does not know (`reasoning_content`, `system_fingerprint`, ...) are
-//! ignored.
+//! reader does not know (`system_fingerprint`, ...) are ignored.
+//!
+//! `message.reasoning_content` has two readers. [`parse_reply`] ignores it,
+//! as every plan of version 1 to 10 has it. [`parse_reply_reasoned`] (packet
+//! HAR-LIVE, a plan with a live policy) reads it: absent or null is no
+//! reasoning; a string, the empty one included, is the reply's reasoning
+//! text, kept as the string's own bytes; any other kind, or a string longer
+//! than `MAX_REASONING_BYTES`, is `Malformed`, naming the kind or the
+//! length. Some providers refuse a later request whose assistant message
+//! does not carry the text back, so the loop sends it back.
 //!
 //! A call's `arguments` text is parsed as one strict JSON object by the same
 //! reader. If it is not, the call is kept with its fault (`NotJson`,
@@ -67,7 +78,7 @@ use om_harness::ModelError;
 use om_harness_mcp::json::{self, Node, Value};
 use om_ir::harness_loop::{
     ArgFault, ArgValue, CallArgs, CallRef, Message, ModelFailureKind, ModelReply, ModelRequest,
-    NativeCall, OtherKind, ParamType, StopReason, ToolOffer, Usage,
+    NativeCall, OtherKind, ParamType, StopReason, ToolOffer, Usage, MAX_REASONING_BYTES,
 };
 
 /// What the strict reader says of a repeated member name.
@@ -200,13 +211,29 @@ pub fn render_request(model: &str, request: &ModelRequest) -> Result<Vec<u8>, Mo
                 put_key(&mut out, "content");
                 put_str(&mut out, utf8(text, "a notice", format!("message={i}"))?);
             }
-            Message::Assistant { text, calls } => {
+            Message::Assistant {
+                text,
+                calls,
+                reasoning,
+            } => {
                 put_role(&mut out, "assistant");
                 put_key(&mut out, "content");
                 put_str(
                     &mut out,
                     utf8(text, "an assistant message", format!("message={i}"))?,
                 );
+                if let Some(reasoning) = reasoning {
+                    out.push(b',');
+                    put_key(&mut out, "reasoning_content");
+                    put_str(
+                        &mut out,
+                        utf8(
+                            reasoning,
+                            "an assistant message's reasoning",
+                            format!("message={i}"),
+                        )?,
+                    );
+                }
                 if !calls.is_empty() {
                     out.push(b',');
                     put_key(&mut out, "tool_calls");
@@ -415,8 +442,48 @@ fn count(node: &Node, key: &str, at: &str) -> Result<u32, ModelError> {
         })
 }
 
-/// Reads a `2xx` body as one reply.
+/// Reads a `2xx` body as one reply. `message.reasoning_content` is ignored.
 pub fn parse_reply(body: &[u8]) -> Result<ModelReply, ModelError> {
+    read_reply(body, false)
+}
+
+/// Reads a `2xx` body as one reply, and `message.reasoning_content` as its
+/// reasoning text (packet HAR-LIVE; the module docs state the rule).
+pub fn parse_reply_reasoned(body: &[u8]) -> Result<ModelReply, ModelError> {
+    read_reply(body, true)
+}
+
+/// The reasoning text of a reply's message, read strictly.
+fn read_reasoning(message: &Node) -> Result<Option<Vec<u8>>, ModelError> {
+    let Some(member) = message.get("reasoning_content") else {
+        return Ok(None);
+    };
+    let node = &member.value;
+    if matches!(node.value, Value::Null) {
+        return Ok(None);
+    }
+    let Some(text) = node.as_str() else {
+        return Err(malformed(
+            "message reasoning_content is neither a string nor null",
+            format!(
+                "at=choices[0].message.reasoning_content, kind={}",
+                node.kind()
+            ),
+        ));
+    };
+    if text.len() > MAX_REASONING_BYTES {
+        return Err(malformed(
+            "message reasoning_content is longer than the limit",
+            format!(
+                "at=choices[0].message.reasoning_content, len={}, max={MAX_REASONING_BYTES}",
+                text.len()
+            ),
+        ));
+    }
+    Ok(Some(text.as_bytes().to_vec()))
+}
+
+fn read_reply(body: &[u8], reasoned: bool) -> Result<ModelReply, ModelError> {
     let root = json::parse(body).map_err(|e| {
         malformed(
             "the reply is not strict JSON",
@@ -468,6 +535,11 @@ pub fn parse_reply(body: &[u8]) -> Result<ModelReply, ModelError> {
                 ))
             }
         },
+    };
+    let reasoning = if reasoned {
+        read_reasoning(message)?
+    } else {
+        None
     };
     let mut calls = Vec::new();
     if let Some(member) = message.get("tool_calls") {
@@ -532,6 +604,7 @@ pub fn parse_reply(body: &[u8]) -> Result<ModelReply, ModelError> {
         truncated: stop == StopReason::Length,
         usage,
         raw: body.to_vec(),
+        reasoning,
     })
 }
 

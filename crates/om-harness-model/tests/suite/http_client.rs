@@ -400,3 +400,38 @@ fn a_configuration_that_cannot_be_used_is_refused_at_connect() {
     c.context_window = Some(0);
     assert!(HttpModelPort::connect(c).is_err());
 }
+
+/// LOOP-2 part A: the port reads om-server's `x-om-request-id` from each
+/// answer and forgets it at the next call; a value that is not a decimal
+/// `u64` is absent, and the kept exchange is the same bytes either way.
+#[test]
+fn the_port_reads_the_request_id_of_each_answer_and_forgets_it_at_the_next_call() {
+    let peer = Peer::start(&[
+        "served\t42\ttext\tone",
+        "text\ttwo",
+        "served\tnot-a-number\ttext\tthree",
+        "served\t7\thttp\t503",
+        "reset",
+    ]);
+    let mut port = port_for(&peer);
+    assert_eq!(port.served_id(), None);
+    port.complete(&request(), 5000).unwrap();
+    assert_eq!(port.served_id(), Some(42));
+    port.complete(&request(), 5000).unwrap();
+    assert_eq!(port.served_id(), None, "a plain answer carries no id");
+    port.complete(&request(), 5000).unwrap();
+    assert_eq!(port.served_id(), None, "an unreadable id is absent");
+    assert!(port.complete(&request(), 5000).is_err());
+    assert_eq!(
+        port.served_id(),
+        Some(7),
+        "a refused answer still names its request"
+    );
+    assert!(port.complete(&request(), 5000).is_err());
+    assert_eq!(
+        port.served_id(),
+        None,
+        "no answer, no id: the last one is not kept"
+    );
+    assert_eq!(port.take_exchanges().len(), 5);
+}
