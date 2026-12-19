@@ -729,6 +729,10 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         // graph walk from the record; each is stored by digest, as a recall
         // is.
         Disposition::FileRead { .. } | Disposition::GraphWalked { .. } => OutcomeClass::Recalled,
+        // Packet CODE-4: a symbol read is answered from the workspace and
+        // the code graph, a seam walk from the code graph; each is stored by
+        // digest, as a recall is.
+        Disposition::SymbolRead { .. } | Disposition::SeamWalked { .. } => OutcomeClass::Recalled,
         // Packet HAR-TURN: a yield is answered by the loop from the plan or
         // by the turn port, and its reply is stored by digest, as a recall
         // is; a turn source that failed is an executor that failed.

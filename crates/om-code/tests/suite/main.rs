@@ -11,6 +11,9 @@
 
 mod common;
 
+mod abi;
+#[cfg(feature = "c-family")]
+mod c_family;
 mod cli;
 mod digests;
 mod h_parse;
@@ -20,6 +23,7 @@ mod link_seams;
 mod macros;
 mod manifest;
 mod oracle;
+mod port;
 mod refs;
 mod seam;
 mod spans;

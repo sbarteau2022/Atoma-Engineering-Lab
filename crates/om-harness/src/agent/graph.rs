@@ -623,6 +623,8 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
                 | CallOutcome::ReportRecalled { .. }
                 | CallOutcome::FileRead { .. }
                 | CallOutcome::GraphWalked { .. }
+                | CallOutcome::SymbolRead { .. }
+                | CallOutcome::SeamWalked { .. }
                 | CallOutcome::Yielded { .. } => true,
             };
             if after && k < here && counted {

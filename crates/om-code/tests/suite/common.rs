@@ -3,7 +3,6 @@
 //!
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19.
 
-use om_code::rust_unit;
 use om_harness::agent::workspace::file_key;
 use om_ir::code_graph::{ParseStatus, UnitFacts};
 use std::path::PathBuf;
@@ -46,10 +45,21 @@ pub fn read(path: &str) -> Vec<u8> {
     std::fs::read(root().join(path)).unwrap_or_else(|e| panic!("read {path}: {e}"))
 }
 
-/// The facts of `bytes` named as `path` at commit `test`.
+/// The facts of `bytes` named as `path` at commit `test`, by the path's
+/// extension (Rust, or the C family in a build with the feature).
 pub fn facts_of(path: &str, bytes: &[u8]) -> UnitFacts {
     let key = file_key(path.as_bytes(), b"test", bytes);
-    rust_unit(path, key, bytes).unwrap_or_else(|e| panic!("{e}"))
+    om_code::unit(path, key, bytes).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Whether this run reads `path`: a Rust file always, a C-family file when
+/// the feature is on.
+pub fn is_read(path: &str) -> bool {
+    match om_code::classify(path) {
+        Some(om_code::FileClass::Rust) => true,
+        Some(_) => om_code::c_family_enabled(),
+        None => false,
+    }
 }
 
 /// The facts of a source text that must parse.
@@ -76,8 +86,8 @@ pub fn slice(src: &str, s: om_ir::code_graph::Span) -> &str {
 }
 
 /// Links a workspace given as `(path, text)` pairs: the `Cargo.toml` files
-/// are its manifests, every path is in the manifest list, and every `.rs`
-/// file is parsed. The order of `files` is the order the units are given.
+/// are its manifests, every path is in the manifest list, and every code
+/// file this build reads ([`is_read`]) is parsed. The order of `files` is the order the units are given.
 pub fn link_files(files: &[(&str, &str)]) -> Result<om_code::link::Linked, String> {
     use om_code::link::{line_starts, link, LinkUnit};
     use std::collections::{BTreeMap, BTreeSet};
@@ -90,7 +100,7 @@ pub fn link_files(files: &[(&str, &str)]) -> Result<om_code::link::Linked, Strin
     let ws = om_code::manifest::read_workspace(&manifests, &paths).map_err(|e| e.to_string())?;
     let units = files
         .iter()
-        .filter(|(p, _)| p.ends_with(".rs"))
+        .filter(|(p, _)| is_read(p))
         .map(|(p, t)| {
             let facts = facts_of(p, t.as_bytes());
             let digest = om_code::facts_digest(&facts).expect("facts encode");
@@ -102,7 +112,11 @@ pub fn link_files(files: &[(&str, &str)]) -> Result<om_code::link::Linked, Strin
             }
         })
         .collect();
-    link(&ws, units).map_err(|e| e.to_string())
+    let not_read = files
+        .iter()
+        .filter(|(p, _)| om_code::classify(p).is_some() && !is_read(p))
+        .count();
+    link(&ws, units, not_read).map_err(|e| e.to_string())
 }
 
 /// The symbol named `<root>::<qpath>` of kind `kind`: exactly one.
@@ -149,8 +163,8 @@ pub fn listed_files(test: &str) -> Option<Vec<String>> {
 }
 
 /// Links the repository at `root` from the listed files, in the order
-/// given (`.rs` files and `Cargo.toml` files are read; the rest are only
-/// listed).
+/// given (the code files this build reads and the `Cargo.toml` files are
+/// read; the rest are only listed).
 pub fn link_repo(root: &std::path::Path, listed: &[String]) -> om_code::link::Linked {
     use om_code::link::{line_starts, link, LinkUnit};
     use std::collections::{BTreeMap, BTreeSet};
@@ -168,7 +182,7 @@ pub fn link_repo(root: &std::path::Path, listed: &[String]) -> om_code::link::Li
         om_code::manifest::read_workspace(&manifests, &paths).unwrap_or_else(|e| panic!("{e}"));
     let units = listed
         .iter()
-        .filter(|p| p.ends_with(".rs"))
+        .filter(|p| is_read(p))
         .map(|p| {
             let bytes = std::fs::read(root.join(p)).unwrap_or_else(|e| panic!("read {p}: {e}"));
             let facts = facts_of(p, &bytes);
@@ -181,5 +195,41 @@ pub fn link_repo(root: &std::path::Path, listed: &[String]) -> om_code::link::Li
             }
         })
         .collect();
-    link(&ws, units).unwrap_or_else(|e| panic!("{e}"))
+    let not_read = listed
+        .iter()
+        .filter(|p| om_code::classify(p).is_some() && !is_read(p))
+        .count();
+    link(&ws, units, not_read).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The tracked C-family files of the repository (every extension of the
+/// family, the two the grammar does not cover included), or `None` with a
+/// loud message when git cannot be run here.
+#[cfg(feature = "c-family")]
+pub fn tracked_c_family(test: &str) -> Option<Vec<String>> {
+    let all = listed_files(test)?;
+    Some(
+        all.into_iter()
+            .filter(|p| {
+                matches!(
+                    om_code::classify(p),
+                    Some(om_code::FileClass::CFamily | om_code::FileClass::CFamilyUncovered)
+                )
+            })
+            .filter(|p| root().join(p).is_file())
+            .collect(),
+    )
+}
+
+/// `(kind name, in-file path)` of every symbol, in the unit's order.
+#[cfg(feature = "c-family")]
+pub fn symbols_of(f: &UnitFacts) -> Vec<(String, String)> {
+    (0..f.symbols.len())
+        .map(|i| {
+            (
+                f.symbols[i].kind.name().to_string(),
+                String::from_utf8(f.in_file_path(i).expect("a path")).expect("UTF-8"),
+            )
+        })
+        .collect()
 }

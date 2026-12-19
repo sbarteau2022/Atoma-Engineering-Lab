@@ -150,6 +150,7 @@ fn h_args_each_fault_stays_native_with_empty_arguments_and_its_refusal_is_its_re
                     name: b"echo".to_vec(),
                     raw_arguments: b"{}".to_vec(),
                 }],
+                reasoning: None,
             }
         );
         assert!(matches!(&m[3], Message::ToolResult { call_id, .. } if call_id == b"c1"));
@@ -190,7 +191,7 @@ fn h_args_a_mixed_reply_keeps_every_call_native_and_paired() {
     let mut model = HandBuilt::replies(vec![mixed, finish_reply()]);
     let run = rig.run(&plan, &mut model, &mut Clock::ticking(10));
     let m = &model.requests[1].messages;
-    let Message::Assistant { text, calls } = &m[2] else {
+    let Message::Assistant { text, calls, .. } = &m[2] else {
         panic!("{:?}", m[2]);
     };
     assert_eq!(text, b"Let me look.");

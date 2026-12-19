@@ -366,6 +366,7 @@ fn run_with(
 ) -> LoopRun {
     let mut tools = EnginePort::new(&rig.engine);
     let ports = LoopPorts {
+        code: None,
         verifier: verifier.map(|v| v as &mut dyn VerifierPort),
         memory: memory.map(|m| m as &mut dyn MemoryPort),
 
@@ -618,8 +619,25 @@ fn an_empty_note_field_is_refused_as_empty() {
 /// not asked. Work in between changes the approach.
 #[test]
 fn the_same_approach_at_the_same_gate_is_refused_naming_the_earlier_receipt() {
-    let mut rig = Rig::new("loop2-same");
-    let plan = plan(with_attempts(parts(), 8));
+    same_approach("loop2-same", with_attempts(parts(), 8));
+}
+
+/// Packet HAR-LIVE: the rule is the same under a live policy, whose repeat
+/// notice refuses nothing: the identical retry is still refused, by the
+/// attempt rule, with the same record.
+#[test]
+fn the_same_approach_is_still_refused_under_a_live_policy() {
+    let mut p = with_attempts(parts(), 8);
+    p.policy.prefix_stable = true;
+    p.policy.live = Some(om_ir::harness_loop::LivePolicy {
+        summary_grace_millis: 2_000,
+    });
+    same_approach("live-same", p);
+}
+
+fn same_approach(tag: &str, p: LoopPlanParts) {
+    let mut rig = Rig::new(tag);
+    let plan = plan(p);
     let mut model = HandBuilt::replies(vec![
         calling(vec![attempt("a1", 0, "", "", "fixed")]),
         calling(vec![attempt("a2", 1, "the bound", "nothing", "fixed")]),

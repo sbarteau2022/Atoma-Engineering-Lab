@@ -257,9 +257,11 @@ fn with_no_option_the_plan_is_prefix_stable_and_the_requests_are_the_build_befor
     ));
     let (plan_before, log_before) = read_run(&before);
     let (plan_now, log_now) = read_run(&out);
-    assert_eq!(&plan_now.encode()[12..14], &[9, 0]);
+    assert_eq!(&plan_now.encode()[12..14], &[11, 0]);
     let mut parts = plan_now.parts().clone();
     assert!(parts.policy.prefix_stable);
+    assert!(parts.policy.live.is_some());
+    parts.policy.live = None;
     parts.policy.prefix_stable = false;
     assert_eq!(LoopPlan::new(parts).unwrap(), plan_before);
     let sums = std::fs::read_to_string(out.join("transcript.sha256")).unwrap();

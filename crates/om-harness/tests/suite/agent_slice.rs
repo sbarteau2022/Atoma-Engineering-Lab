@@ -262,7 +262,7 @@ fn the_decomposition_text_refuses_every_malformed_line_by_number() {
     let base = "base ".to_string() + &"0".repeat(64);
     let cases = [
         ("", "a decomposition has no header line (lines=blank_or_comment)"),
-        ("om-decomposition v2\n", "a decomposition does not begin with `om-decomposition v1` (line=1)"),
+        ("om-decomposition v3\n", "a decomposition does not begin with `om-decomposition v1` (line=1)"),
         (
             &format!("om-decomposition v1\n{base}\nslice a\nownership x\n"),
             "an unknown decomposition line (line=4, word=\"ownership\")",

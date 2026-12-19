@@ -75,7 +75,7 @@ use crate::schema::refuse;
 use om_harness::{sha256, LoopLog, LoopReceipt};
 use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind};
 use om_ir::harness_loop::{
-    ArgFault, AttemptFault, CallRecord, CallRefusal, Disposition, EntryKind, GateResult,
+    ArgFault, AttemptFault, CallRecord, CallRefusal, CodeFault, Disposition, EntryKind, GateResult,
     GraphFault, InputPoint, LoopOutcome, LoopPlan, MemoryOp, ModelFailureKind, NoteKind,
     NoticeRole, PathFault, ResetMemory, SchemaWhy, SkipCause, StopReason, SummaryLabel, TurnBody,
     TurnFrom, TurnShape, YieldNext,
@@ -263,25 +263,7 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
         }
         CallRefusal::ReadbackNotDue => ("readback_not_due".to_string(), None, None),
         CallRefusal::NoSuchCut => ("no_such_cut".to_string(), None, None),
-        CallRefusal::PathRefused(fault) => match fault {
-            PathFault::Absolute => ("path_absolute".to_string(), None, None),
-            PathFault::DotDot => ("path_dot_dot".to_string(), None, None),
-            PathFault::NotCanonical => ("path_not_canonical".to_string(), None, None),
-            PathFault::Escapes => ("path_escapes".to_string(), None, None),
-            PathFault::NotAFile => ("path_not_a_file".to_string(), None, None),
-            PathFault::Missing => ("path_missing".to_string(), None, None),
-            PathFault::TooLarge => ("path_too_large".to_string(), None, None),
-            PathFault::Unreadable => ("path_unreadable".to_string(), None, None),
-            PathFault::NotText { content } => ("path_not_text".to_string(), None, Some(*content)),
-            PathFault::LineRange { content, lines } => (
-                "path_line_range".to_string(),
-                Some(i64::from(*lines)),
-                Some(*content),
-            ),
-            PathFault::Excluded => ("path_excluded".to_string(), None, None),
-            PathFault::SymlinkComponent => ("path_symlink_component".to_string(), None, None),
-            PathFault::OutOfSlice => ("path_out_of_slice".to_string(), None, None),
-        },
+        CallRefusal::PathRefused(fault) => path_fault_name(fault),
         CallRefusal::GraphRefused { fault, entries } => (
             match fault {
                 GraphFault::Malformed => "graph_malformed_node",
@@ -293,6 +275,53 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
             None,
         ),
         CallRefusal::YieldBesideOthers => ("yield_beside_others".to_string(), None, None),
+        // Packet CODE-4. The code graph the refusal names is the plan's,
+        // which the run row holds; the fault's own number or digest is the
+        // row's.
+        CallRefusal::CodeRefused { fault, graph: _ } => match fault {
+            CodeFault::NoSuchFile => ("code_no_such_file".to_string(), None, None),
+            CodeFault::FileLevelOnly => ("code_file_level_only".to_string(), None, None),
+            CodeFault::NoSuchSymbol => ("code_no_such_symbol".to_string(), None, None),
+            CodeFault::Ambiguous { definitions } => (
+                "code_ambiguous".to_string(),
+                Some(i64::from(*definitions)),
+                None,
+            ),
+            CodeFault::Stale { key: _, content } => {
+                ("code_stale".to_string(), None, Some(*content))
+            }
+            CodeFault::OutOfSlice => ("code_out_of_slice".to_string(), None, None),
+            CodeFault::TooLarge { bytes } => {
+                ("code_too_large".to_string(), Some(i64::from(*bytes)), None)
+            }
+            CodeFault::File(f) => {
+                let (word, n, field) = path_fault_name(f);
+                (format!("code_{word}"), n, field)
+            }
+        },
+    }
+}
+
+/// The word of a path fault, its integer, and the digest it carries.
+fn path_fault_name(fault: &PathFault) -> (String, Option<i64>, Option<Digest32>) {
+    match fault {
+        PathFault::Absolute => ("path_absolute".to_string(), None, None),
+        PathFault::DotDot => ("path_dot_dot".to_string(), None, None),
+        PathFault::NotCanonical => ("path_not_canonical".to_string(), None, None),
+        PathFault::Escapes => ("path_escapes".to_string(), None, None),
+        PathFault::NotAFile => ("path_not_a_file".to_string(), None, None),
+        PathFault::Missing => ("path_missing".to_string(), None, None),
+        PathFault::TooLarge => ("path_too_large".to_string(), None, None),
+        PathFault::Unreadable => ("path_unreadable".to_string(), None, None),
+        PathFault::NotText { content } => ("path_not_text".to_string(), None, Some(*content)),
+        PathFault::LineRange { content, lines } => (
+            "path_line_range".to_string(),
+            Some(i64::from(*lines)),
+            Some(*content),
+        ),
+        PathFault::Excluded => ("path_excluded".to_string(), None, None),
+        PathFault::SymlinkComponent => ("path_symlink_component".to_string(), None, None),
+        PathFault::OutOfSlice => ("path_out_of_slice".to_string(), None, None),
     }
 }
 
@@ -424,6 +453,7 @@ fn point_key(turn: u32, point: InputPoint) -> (u32, u8, u32) {
         InputPoint::AfterWait(a) => (turn, 3, a),
         InputPoint::AfterModel(a) => (turn, 4, a),
         InputPoint::AfterTool(i) => (turn, 5, i),
+        InputPoint::BeforeWait(a) => (turn, 6, a),
     }
 }
 
@@ -528,6 +558,7 @@ impl<'a> Builder<'a> {
                     InputPoint::AfterWait(a) => ("after_wait", Some(*a)),
                     InputPoint::AfterModel(a) => ("after_model", Some(*a)),
                     InputPoint::AfterTool(i) => ("after_tool", Some(*i)),
+                    InputPoint::BeforeWait(a) => ("before_wait", Some(*a)),
                 };
                 self.inputs.insert(
                     point_key(*turn, *point),
@@ -953,6 +984,7 @@ impl<'a> Builder<'a> {
                     | CallRefusal::NoSuchCut
                     | CallRefusal::PathRefused(_)
                     | CallRefusal::GraphRefused { .. }
+                    | CallRefusal::CodeRefused { .. }
                     | CallRefusal::YieldBesideOthers => DecisionKind::CallRefused,
                 };
                 (kind, choice, arg) = (decided, word, n);
@@ -1114,6 +1146,56 @@ impl<'a> Builder<'a> {
                     DecisionKind::GraphWalked,
                     "walked".to_string(),
                     i64::try_from(*entries).ok(),
+                );
+            }
+            Disposition::SymbolRead {
+                path,
+                name,
+                key,
+                file,
+                content,
+                graph,
+                start,
+                end,
+                surface,
+                body,
+            } => {
+                let bytes = i64::from(end.saturating_sub(*start));
+                row.disposition = "symbol_read".to_string();
+                row.detail = Some("read".to_string());
+                row.detail_arg = Some(bytes);
+                row.result = Some(*content);
+                from.push(("path", *path));
+                from.push(("name", *name));
+                from.push(("key", *key));
+                from.push(("file", *file));
+                from.push(("content", *content));
+                from.push(("graph", *graph));
+                from.push(("surface", *surface));
+                from.push(("body", *body));
+                (kind, choice, arg) = (DecisionKind::SymbolRead, "read".to_string(), Some(bytes));
+            }
+            Disposition::SeamWalked {
+                path,
+                name,
+                graph,
+                list,
+                answer,
+                seams,
+                listed: _,
+            } => {
+                row.disposition = "seam_walked".to_string();
+                row.result = Some(*answer);
+                row.detail_arg = Some(i64::from(*seams));
+                from.push(("path", *path));
+                from.push(("name", *name));
+                from.push(("graph", *graph));
+                from.push(("list", *list));
+                from.push(("answer", *answer));
+                (kind, choice, arg) = (
+                    DecisionKind::SeamWalked,
+                    "walked".to_string(),
+                    Some(i64::from(*seams)),
                 );
             }
             Disposition::Yielded {

@@ -25,6 +25,8 @@
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
 //!                [--turns FILE] [--legacy-history]
+//!                [--code [--code-max-seams N]]
+//!                [--summary-grace-seconds N] [--pre-live-plan]
 //!                TASKFILE
 //! ```
 //!
@@ -188,6 +190,24 @@
 //!   reached whole, after the system message and before the report, in path
 //!   order. The plan offers `graph_walk` (`node`, `link`): the proven links
 //!   of one type out of and into one node.
+//! - `--code` (packet CODE-4; needs `--workspace`, and not
+//!   `--legacy-history`): before the run the command builds the code graph
+//!   of the workspace as it stands (`om-code`'s index and link over every
+//!   path the workspace lists under the run's exclusions, each byte read
+//!   through the workspace port; no compiler). The plan is version 10: it
+//!   names the graph's digest and offers `symbol_read` (`path`, `name`: one
+//!   symbol's source with its span and digests) and `seam_walk` (`path`,
+//!   `name`: the sites a change to that symbol's surface reaches, by class,
+//!   at most `--code-max-seams N` of them, 1 ..= 4096, default 256). The
+//!   graph is the whole workspace's also under `--slice`: the slice scopes
+//!   which symbols may be asked about, and a version 2 decomposition (one
+//!   that names symbols) is checked against this graph. A symbol read whose
+//!   file's bytes are no longer the ones the graph was built from is
+//!   refused as stale. C-family files are parsed only by a build with the
+//!   cargo feature `c-family` (off by default); without it they are at
+//!   file level only, and `run.txt` says so with their count.
+//!   `--code-max-seams` without `--code` is refused, as is `--code` without
+//!   `--workspace`.
 //! - `--graph-file-budget-permille N` (default 200; needs `--graph-depth`):
 //!   the pinned files' share of the window, at 4 bytes per token. With the
 //!   report's share it must stay under the trigger. Files past it are cut
@@ -215,9 +235,10 @@
 //!
 //! # A prefix-stable history (packets HAR-ARGS and HAR-NOTICE)
 //!
-//! Not opt-in, unlike the options above: every plan this command builds is
-//! version 9 (`RunPolicy::prefix_stable`), so with no option the plan is the
-//! one of before with that policy added and its digest differs. Inside a
+//! Not opt-in, unlike the options above: every plan this command builds has
+//! the policy of version 9 (`RunPolicy::prefix_stable`), so with no option
+//! the plan is the one of before with that policy added and its digest
+//! differs. Inside a
 //! tool chain every request is the request before it with messages added at
 //! its end; nothing earlier is rewritten, and no user message is added:
 //!
@@ -247,11 +268,66 @@
 //!   stays native with its arguments as the endpoint sent them, its refusal
 //!   alone is its tool result, and every notice is a user message.
 //!
+//! # The live policy (packet HAR-LIVE)
+//!
+//! Not opt-in either: every plan this command builds without
+//! `--legacy-history` or `--pre-live-plan` is version 11
+//! (`RunPolicy::live`). It is the default because runs against live
+//! providers showed that the plan of before cannot be relied on there: a
+//! provider that returns `reasoning_content` refuses, with HTTP 400, every
+//! later request whose assistant message leaves it out, so the run dies on
+//! its second request; the summary request dropped the tool list and so
+//! shared no prompt prefix with the request before it; and a run given a
+//! wall of 60 seconds took 364. Under version 11:
+//!
+//! - A reply's `message.reasoning_content`, when it is a string, is kept
+//!   with the reply (by digest, like every part of it) and sent back, the
+//!   same string, on that assistant message in every later request. A
+//!   reply without one adds nothing to its message. A member that is not a
+//!   string or null, or a text over 1 MiB, is a `Malformed` reply. A reset
+//!   drops the text with the span it is part of: the situation report
+//!   holds none of it, and the first request after a reset holds no
+//!   assistant message.
+//! - The summary request after the wall offers the same tools as every
+//!   other request. The time-up notice says to answer without them; it
+//!   rides in the last tool result when one is unsent and is a user message
+//!   otherwise. A call the summary reply makes anyway is not run: it is
+//!   recorded as refused (skipped, time up), and the summary is the content
+//!   that came beside it. An empty content is no summary: `run.txt` then
+//!   shows the last non-empty reply text under the label `PartialLastText`,
+//!   or no summary line.
+//! - The wall bounds the run. A model call's limit is
+//!   `min(model-call limit, time left to the wall)`, never under 1 second;
+//!   the wait before a retry is no longer than the time left; the summary
+//!   call's limit is `min(model-call limit, --summary-grace-seconds)`. The
+//!   longest a run can take is therefore
+//!   `wall + 1 s + min(model-call limit, summary grace)`, plus the loop's
+//!   own work between calls and the time of the ports that take no limit
+//!   from the wall (the finish verifier, the memory, the workspace and code
+//!   reads). `run.txt` states the three numbers and the sum.
+//! - The repeat notice states a fact and gives no instruction: which call,
+//!   how many times it was made in the run, how many times in a row it
+//!   returned the same result, and that result's SHA-256. Each distinct
+//!   call (name and arguments) gets one such notice in a run. It refuses
+//!   nothing and counts toward no stall; the attempt rule's refusal of an
+//!   identical retry is a separate rule and is unchanged.
+//!
+//! - `--summary-grace-seconds N`: the limit of the summary call, default 30
+//!   (the summary is at most 512 tokens: 30 seconds is 512 tokens at 20
+//!   tokens a second with 4 seconds for the prompt). 1 to 86400.
+//! - `--pre-live-plan`: the plan of before this policy (version 9, or 10
+//!   with `--code`), byte for byte, and the run of before: the reasoning
+//!   text ignored, the summary request without tools, the summary call and
+//!   every retry wait not bound by the wall, and the repeat notice the fixed
+//!   instruction, given again at every third repeat.
+//!
 //! # Manifests and slices (packet CTX-3)
 //!
 //! `om-loop manifest` and `om-loop slice check | submit | merge` build a
 //! workspace's manifest and check a decomposition, a submission and a
-//! merge (`om_harness_model::slice_command`).
+//! merge (`om_harness_model::slice_command`). `om-loop code digest | seams`
+//! builds a workspace's code graph and lists a symbol's seams
+//! (`om_harness_model::code_command`).
 //!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
 //! (the token itself never appears on a command line or in the output).
@@ -299,6 +375,7 @@
 //! before sharing them.
 
 use om_frontier::{entry_reason, EntryReason};
+use om_harness::agent::code::CodePort;
 use om_harness::{
     replay_loop, run_loop, run_loop_ports, run_loop_verified, sha256, DirStore, Engine, EnginePort,
     Executor, LoopFault, LoopLog, LoopPorts, ModelPort, ProcessConfig, ProcessExecutor,
@@ -306,6 +383,7 @@ use om_harness::{
 };
 use om_harness_mcp::{file_sha256, tool_offer, EngineeringVerifier, McpConfig, McpStdio};
 use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
+use om_harness_model::code_command::{code_command, graph_lines, linked_workspace};
 use om_harness_model::http::Url;
 use om_harness_model::slice_command::{
     canonical_exclusions, commit_hex, exclusion_flag, manifest_command, run_slice, slice_command,
@@ -317,10 +395,11 @@ use om_harness_model::{
 };
 use om_ir::harness::{Capability, CapabilitySet, Digest32};
 use om_ir::harness_loop::{
-    ArchivePolicy, AttemptPolicy, Confinement, EntryKind, Exclusion, FinishVerifier, GraphPolicy,
-    LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, MemoryRef, ParamDecl, ParamType, PhasePolicy,
-    ProcessTool, ResetPolicy, RetryPolicy, RunPolicy, Sampling, SliceRef, TokenCeiling, ToolDecl,
-    ToolOffer, ToolTarget, TurnPolicy, TurnSource, WorkspaceRef,
+    ArchivePolicy, AttemptPolicy, CodePolicy, Confinement, EntryKind, Exclusion, FinishVerifier,
+    GraphPolicy, LivePolicy, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, MemoryRef, ParamDecl,
+    ParamType, PhasePolicy, ProcessTool, ResetPolicy, RetryPolicy, RunPolicy, Sampling, SliceRef,
+    TokenCeiling, ToolDecl, ToolOffer, ToolTarget, TurnPolicy, TurnSource, WorkspaceRef,
+    MIN_MODEL_CALL_MILLIS,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -364,7 +443,19 @@ struct Args {
     /// `--legacy-history` (packets HAR-ARGS and HAR-NOTICE): the plan of
     /// before, with no prefix-stable policy.
     legacy_history: bool,
+    /// `--code` with its seam bound (packet CODE-4).
+    code: Option<u32>,
+    /// Packet HAR-LIVE: the summary call's limit in milliseconds, for a
+    /// plan with the live policy; `None` under `--legacy-history` or
+    /// `--pre-live-plan`.
+    live_grace_millis: Option<u64>,
 }
+
+/// The summary call's limit when `--summary-grace-seconds` is not given.
+const DEFAULT_SUMMARY_GRACE_SECONDS: u64 = 30;
+
+/// Most seams one seam walk lists when `--code-max-seams` is not given.
+const DEFAULT_CODE_MAX_SEAMS: u32 = 256;
 
 /// The name the plan gives the memory `--memory` opens.
 const MEMORY_NAME: &[u8] = b"short_term";
@@ -421,7 +512,18 @@ fn usage(why: &str) -> ExitCode {
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
-         [--graph-depth N [--graph-file-budget-permille N]]] [--turns FILE] [--legacy-history] TASKFILE"
+         [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]]] \
+         [--turns FILE] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] TASKFILE\n\
+         \n\
+         The plan is version 11 (the live policy) unless --legacy-history or --pre-live-plan is given. It is the \
+         default because a provider that returns reasoning_content refuses every later request that leaves it out, \
+         the summary request of before dropped the tool list (and with it the prompt's prefix), and the wall of \
+         before did not bound the run. Under it a reply's reasoning_content is sent back on its assistant message, \
+         the summary request offers the same tools, the repeat notice states a fact once for each distinct call, and \
+         the longest run is wall + 1 s + min(model-call limit, summary grace), plus the loop's own work and the \
+         ports that take no limit from the wall (verifier, memory, workspace, code).\n  \
+         --summary-grace-seconds N  the limit of the summary call after the wall (default 30, 1 to 86400)\n  \
+         --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte"
     );
     ExitCode::from(2)
 }
@@ -453,6 +555,8 @@ fn parse_args() -> Result<Args, String> {
     let mut campaign = None;
     let mut hooks = false;
     let mut legacy_history = false;
+    let mut pre_live_plan = false;
+    let mut summary_grace_seconds: Option<u64> = None;
     let mut build_tools: Vec<String> = Vec::new();
     let mut stall_limit = None;
     let mut memory_dir: Option<PathBuf> = None;
@@ -469,6 +573,8 @@ fn parse_args() -> Result<Args, String> {
     let mut graph_depth: Option<u32> = None;
     let mut graph_file_budget: Option<u16> = None;
     let mut turns: Option<PathBuf> = None;
+    let mut code = false;
+    let mut code_max_seams: Option<u32> = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -548,6 +654,13 @@ fn parse_args() -> Result<Args, String> {
             "--campaign" => campaign = Some(value("--campaign")?),
             "--hooks" => hooks = true,
             "--legacy-history" => legacy_history = true,
+            "--pre-live-plan" => pre_live_plan = true,
+            "--summary-grace-seconds" => {
+                summary_grace_seconds = Some(num(
+                    "--summary-grace-seconds",
+                    value("--summary-grace-seconds")?,
+                )?)
+            }
             "--build-tool" => {
                 let name = value("--build-tool")?;
                 if build_tools.contains(&name) {
@@ -592,6 +705,10 @@ fn parse_args() -> Result<Args, String> {
                     "--graph-file-budget-permille",
                     value("--graph-file-budget-permille")?,
                 )?)
+            }
+            "--code" => code = true,
+            "--code-max-seams" => {
+                code_max_seams = Some(num("--code-max-seams", value("--code-max-seams")?)?)
             }
             "--turns" => {
                 if turns.replace(PathBuf::from(value("--turns")?)).is_some() {
@@ -714,6 +831,25 @@ fn parse_args() -> Result<Args, String> {
                 file_budget_permille: budget.unwrap_or(DEFAULT_GRAPH_FILE_BUDGET_PERMILLE),
             }),
         };
+    // Packet CODE-4: a symbol flag with no workspace, or under the history
+    // of plans 1 to 8, is refused here, before anything is opened.
+    let code = match (code, code_max_seams) {
+        (false, None) => None,
+        (false, Some(_)) => return Err("--code-max-seams needs --code".to_string()),
+        (true, _) if workspace.is_none() => {
+            return Err(
+                "--code needs --workspace: the code graph is of the workspace's files".to_string(),
+            )
+        }
+        (true, _) if legacy_history => {
+            return Err(
+                "--code and --legacy-history: the symbol tools are of plan version 10, which keeps the prefix-stable history"
+                    .to_string(),
+            )
+        }
+        (true, max) => Some(max.unwrap_or(DEFAULT_CODE_MAX_SEAMS)),
+    };
+    let live_grace_millis = live_grace(legacy_history, pre_live_plan, summary_grace_seconds)?;
     // Sorted: the plan names its build tools in ascending order.
     build_tools.sort();
     if turns.is_some() && archive.is_some() {
@@ -761,7 +897,60 @@ fn parse_args() -> Result<Args, String> {
         slice,
         turns,
         legacy_history,
+        code,
+        live_grace_millis,
     })
+}
+
+/// Packet HAR-LIVE: the summary grace of the plan's live policy in
+/// milliseconds, or `None` for a plan without one (`--legacy-history`, whose
+/// history is not prefix-stable, or `--pre-live-plan`).
+fn live_grace(
+    legacy_history: bool,
+    pre_live_plan: bool,
+    seconds: Option<u64>,
+) -> Result<Option<u64>, String> {
+    let old = match (legacy_history, pre_live_plan) {
+        (true, _) => Some("--legacy-history"),
+        (false, true) => Some("--pre-live-plan"),
+        (false, false) => None,
+    };
+    match (old, seconds) {
+        (Some(flag), Some(_)) => Err(format!(
+            "--summary-grace-seconds and {flag}: the summary grace is of plan version 11, which {flag} does not build"
+        )),
+        (Some(_), None) => Ok(None),
+        (None, seconds) => {
+            let seconds = seconds.unwrap_or(DEFAULT_SUMMARY_GRACE_SECONDS);
+            if !(1..=86_400).contains(&seconds) {
+                return Err(format!(
+                    "--summary-grace-seconds is outside 1 to 86400 (given {seconds})"
+                ));
+            }
+            Ok(Some(seconds * 1000))
+        }
+    }
+}
+
+/// Packet HAR-LIVE: the lines `run.txt` states about the wall, for a plan
+/// with the live policy; empty otherwise.
+fn wall_lines(plan: &LoopPlan) -> String {
+    let parts = plan.parts();
+    let Some(live) = parts.policy.live else {
+        return String::new();
+    };
+    let wall = parts.budget.wall_millis;
+    let call = parts.budget.model_call_wall_millis;
+    let grace = live.summary_grace_millis;
+    let summary = call.min(grace);
+    format!(
+        "wall_millis: {wall}\n\
+         model_call_limit_millis: min({call}, time left to the wall), never under {MIN_MODEL_CALL_MILLIS}\n\
+         summary_grace_millis: {grace}\n\
+         summary_call_limit_millis: min({call}, {grace}) = {summary}\n\
+         longest_run_millis: {wall} + {MIN_MODEL_CALL_MILLIS} + {summary} = {} (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)\n",
+        wall + MIN_MODEL_CALL_MILLIS + summary
+    )
 }
 
 /// The longest reply asked for when none is stated: a quarter of the window,
@@ -794,6 +983,7 @@ fn plan_for(
     max_output_tokens: u32,
     mcp: McpTools,
     slice: Option<SliceRef>,
+    code: Option<CodePolicy>,
 ) -> Result<LoopPlan, String> {
     let wall = args.wall_seconds * 1000;
     // With a checker the finish wording says what the summary is and that it
@@ -1013,6 +1203,30 @@ fn plan_for(
             target: ToolTarget::GraphWalk,
         });
     }
+    if code.is_some() {
+        let symbol_params = || {
+            vec![
+                str_param(b"name", 4096, b"The symbol's name inside its file, as the code graph gives it: EntryKind, <impl LoopPlan>::encode."),
+                str_param(b"path", 4096, b"The file's path relative to the workspace root, components separated by /."),
+            ]
+        };
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"symbol_read".to_vec(),
+                description: b"Read one symbol's source (a function, a type, an impl block) by its file and its name inside the file. The result names the file's key, the symbol's byte span and its surface and body digests.".to_vec(),
+                params: symbol_params(),
+            },
+            target: ToolTarget::SymbolRead,
+        });
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"seam_walk".to_vec(),
+                description: b"List the places a change to one symbol's surface reaches, as the parsed code graph proves them: matches with no catch-all arm (hard), matches with one (soft), other uses, ABI joins, and whole files where it proves nothing (file).".to_vec(),
+                params: symbol_params(),
+            },
+            target: ToolTarget::SeamWalk,
+        });
+    }
     let turns = turns.map(|list| {
         tools.push(ToolDecl {
             offer: ToolOffer {
@@ -1044,6 +1258,12 @@ fn plan_for(
         slice,
         turns,
         prefix_stable: !args.legacy_history,
+        code,
+        live: args
+            .live_grace_millis
+            .map(|summary_grace_millis| LivePolicy {
+                summary_grace_millis,
+            }),
     };
     LoopPlan::new(LoopPlanParts {
         system: b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec(),
@@ -1206,11 +1426,35 @@ fn run(args: Args) -> Result<(), String> {
     };
     // Packet CTX-3: the slice is resolved against the workspace as it is
     // now, whose manifest must be the decomposition's base.
+    // Packet CODE-4: the code graph of the workspace as it stands, built
+    // before anything is written.
+    let linked = match (args.code, &args.workspace, workspace.as_mut()) {
+        (None, _, _) => None,
+        (Some(_), Some((_, commit, exclusions)), Some(ws)) => {
+            Some(linked_workspace(ws, commit, exclusions)?)
+        }
+        (Some(_), None, _) | (Some(_), Some(_), None) => {
+            return Err("--code needs --workspace".to_string())
+        }
+    };
+    let code_policy = match (&linked, args.code) {
+        (Some(code), Some(max_seams)) => Some(CodePolicy {
+            graph: code.graph_digest(),
+            c_family: code.c_family(),
+            max_seams,
+        }),
+        (None, _) | (Some(_), None) => None,
+    };
     let slice = match (&args.slice, &args.workspace, workspace.as_mut()) {
         (None, _, _) => None,
-        (Some((file, name)), Some((_, commit, exclusions)), Some(ws)) => {
-            Some(run_slice(ws, commit, exclusions, file, name)?)
-        }
+        (Some((file, name)), Some((_, commit, exclusions)), Some(ws)) => Some(run_slice(
+            ws,
+            commit,
+            exclusions,
+            file,
+            name,
+            linked.as_ref().map(|c| c as &dyn CodePort),
+        )?),
         (Some(_), None, _) | (Some(_), Some(_), None) => {
             return Err("--slice needs --workspace".to_string())
         }
@@ -1271,6 +1515,9 @@ fn run(args: Args) -> Result<(), String> {
     let mut config = HttpConfig::new(&args.endpoint, &args.model);
     config.bearer = bearer;
     config.context_window = args.context_window;
+    // Packet HAR-LIVE: the reply's reasoning text is read exactly when the
+    // plan sends it back.
+    config.reasoning = args.live_grace_millis.is_some();
     let (mut port, note) = HttpModelPort::connect(config).map_err(|e| e.to_string())?;
     println!("endpoint: {note}");
     let max_output_tokens = args
@@ -1296,6 +1543,7 @@ fn run(args: Args) -> Result<(), String> {
         max_output_tokens,
         mcp_tools,
         slice,
+        code_policy,
     )?;
     write(&out.join("plan.bin"), &plan.encode())?;
 
@@ -1329,6 +1577,7 @@ fn run(args: Args) -> Result<(), String> {
             },
             memory: memory.as_mut().map(|m| m as _),
             workspace: workspace.as_mut().map(|w| w as _),
+            code: linked.as_ref().map(|c| c as &dyn CodePort),
             turns: None,
         };
         run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
@@ -1388,6 +1637,9 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&format!("entries_minted: {}\n", abort.log.len()));
             text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
             text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
+            if let Some(code) = &linked {
+                text.push_str(&graph_lines(code));
+            }
             if !abort.log.is_empty() {
                 let head = abort
                     .log
@@ -1437,6 +1689,10 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&format!("log_head: {head}\n"));
     text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
     text.push_str(&format!("{replay_text}\n"));
+    text.push_str(&wall_lines(&plan));
+    if let Some(code) = &linked {
+        text.push_str(&graph_lines(code));
+    }
     text.push_str(&format!("frontier: {}\n", frontier_line(&run.log)));
     if !args.judges.is_empty() {
         let host = Url::parse(&args.endpoint)
@@ -1519,6 +1775,11 @@ fn main() -> ExitCode {
         Some("slice") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return slice_command(&rest);
+        }
+        // Packet CODE-4: the code graph subcommand.
+        Some("code") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return code_command(&rest);
         }
         Some(_) | None => {}
     }

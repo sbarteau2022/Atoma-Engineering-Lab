@@ -38,7 +38,115 @@
 //! hostile-input tests parse a file at each bound, in every family above,
 //! on the parse thread, in a debug build.
 
+//!
+//! # The C family (packet CODE-3)
+//!
+//! `tree-sitter` does not parse by recursive descent, and every walk of
+//! its tree in [`crate::c_family`] is a loop, so no stack depth depends on
+//! the input there. The bounds below keep the work bounded instead, and
+//! give hostile nesting a typed outcome: a file past one of them is kept
+//! at the file floor with the reason `nesting_bound`.
+//!
+//! - [`MAX_C_UNIT_BYTES`]: a file the parser is handed is at most this
+//!   long (a longer one is refused). This is the work bound: the parser's
+//!   time was measured linear in the length on every shape tried, with a
+//!   constant about ten times that of plain declarations on text that
+//!   keeps two readings alive (the evidence file of H-PARSE-7 has the
+//!   table). The longest C-family file tracked here is about a ninth of
+//!   the bound.
+//! - [`MAX_C_BRACKET_DEPTH`], checked on the raw bytes before the parser
+//!   runs ([`bracket_depth`]): `(`, `[` and `{` open, `)`, `]` and `}`
+//!   close (never below zero), wherever they stand. A bracket in a comment
+//!   or a string counts too, so the measure is an upper bound of the code's
+//!   own nesting and can floor a file whose prose is unbalanced; it never
+//!   lets a deeper one through.
+//! - [`MAX_C_TREE_DEPTH`], checked on the syntax tree: nesting that needs
+//!   no bracket (`!!!!x`, `a = b = c`, `*****p`).
+//! - [`MAX_C_ANGLE_DEPTH`], checked on the bytes by [`angle_depth`]
+//!   before the parser runs: `<` opened again and again inside one
+//!   statement with no `>`, the slowest shape measured. It takes that one
+//!   shape out early; it is not what bounds the work (the byte bound is).
+//! - [`MAX_C_SYMBOL_DEPTH`]: namespaces and classes inside one another. A
+//!   symbol's digest reads its whole node, so the work is the file's
+//!   length times this depth at most.
+
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
+
+/// Longest C-family file handed to the parser.
+pub const MAX_C_UNIT_BYTES: usize = 1 << 20;
+/// Deepest bracket nesting a C-family file's bytes may have.
+pub const MAX_C_BRACKET_DEPTH: usize = 256;
+/// Deepest syntax tree a C-family file may have.
+pub const MAX_C_TREE_DEPTH: usize = 2048;
+/// Most symbols (namespaces, classes) that may enclose a C-family symbol.
+pub const MAX_C_SYMBOL_DEPTH: usize = 32;
+
+/// The deepest bracket nesting of `bytes`, or the offset of the first
+/// bracket past [`MAX_C_BRACKET_DEPTH`].
+pub fn bracket_depth(bytes: &[u8]) -> Result<usize, usize> {
+    let mut depth = 0usize;
+    let mut deepest = 0usize;
+    for (i, b) in bytes.iter().enumerate() {
+        match b {
+            b'(' | b'[' | b'{' => {
+                depth += 1;
+                if depth > MAX_C_BRACKET_DEPTH {
+                    return Err(i);
+                }
+                deepest = deepest.max(depth);
+            }
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    Ok(deepest)
+}
+
+/// Most `<` one statement of a C-family file may open without closing.
+pub const MAX_C_ANGLE_DEPTH: usize = 64;
+
+/// The most unclosed `<` any statement of `bytes` holds, or the offset of
+/// the first `<` past [`MAX_C_ANGLE_DEPTH`].
+///
+/// The `<` bytes are taken a run at a time. A run directly followed by
+/// `=` opens nothing (`<=`, `<<=`); otherwise its pairs are shifts and an
+/// odd run opens one. A `>` that does not follow `-` closes one (never
+/// below zero); `;`, `{` and `}` end the statement and the count. A `<` in
+/// a comment or a string counts too: like [`bracket_depth`] the measure is
+/// taken on the bytes and can floor a file whose prose holds that many.
+///
+/// Why it exists: the grammar keeps "template argument list" and "less
+/// than" both alive at every unclosed `<`, and a megabyte of them is the
+/// slowest input measured. The count is taken before the parser runs and
+/// is the same on every machine. It is a filter for that one shape and
+/// states nothing about how the grammar's lexer splits a run.
+pub fn angle_depth(bytes: &[u8]) -> Result<usize, usize> {
+    let mut depth = 0usize;
+    let mut deepest = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'<' => {
+                let run = bytes[i..].iter().take_while(|b| **b == b'<').count();
+                let assigns = bytes.get(i + run) == Some(&b'=');
+                if run % 2 == 1 && !assigns {
+                    depth += 1;
+                    if depth > MAX_C_ANGLE_DEPTH {
+                        return Err(i + run - 1);
+                    }
+                    deepest = deepest.max(depth);
+                }
+                i += run;
+                continue;
+            }
+            b'>' if i == 0 || bytes[i - 1] != b'-' => depth = depth.saturating_sub(1),
+            b';' | b'{' | b'}' => depth = 0,
+            _ => {}
+        }
+        i += 1;
+    }
+    Ok(deepest)
+}
 
 /// Deepest delimiter nesting a file may have.
 pub const MAX_DELIMITER_DEPTH: usize = 128;
@@ -205,6 +313,18 @@ mod tests {
         assert_eq!(reach("x => y z, w").chain, 3);
         assert_eq!(reach("a -> b").chain, 4);
         assert_eq!(reach("((()))").depth, 3);
+    }
+
+    #[test]
+    fn bracket_depth_counts_and_stops_at_the_bound() {
+        assert_eq!(bracket_depth(b""), Ok(0));
+        assert_eq!(bracket_depth(b"f(a[1]) { g(); }"), Ok(2));
+        // A closer with nothing open is not counted below zero.
+        assert_eq!(bracket_depth(b")))(("), Ok(2));
+        let at = "(".repeat(MAX_C_BRACKET_DEPTH);
+        assert_eq!(bracket_depth(at.as_bytes()), Ok(MAX_C_BRACKET_DEPTH));
+        let past = format!("x{}", "{".repeat(MAX_C_BRACKET_DEPTH + 1));
+        assert_eq!(bracket_depth(past.as_bytes()), Err(MAX_C_BRACKET_DEPTH + 1));
     }
 
     #[test]

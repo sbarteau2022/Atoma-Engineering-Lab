@@ -212,6 +212,7 @@ pub(super) fn run_ws(
 ) -> LoopRun {
     let mut tools = EnginePort::new(&rig.engine);
     let ports = LoopPorts {
+        code: None,
         verifier: verifier.map(|v| v as &mut dyn VerifierPort),
         memory: memory.map(|m| m as &mut dyn MemoryPort),
         workspace: Some(files as &mut dyn WorkspacePort),
@@ -335,6 +336,7 @@ fn h_gr_1_a_plan_without_the_new_policy_keeps_its_bytes() {
         &mut Clock::ticking(5),
         &mut rig.store,
         LoopPorts {
+            code: None,
             verifier: None,
             memory: None,
             workspace: None,
@@ -1093,6 +1095,7 @@ fn h_gr_7_path_refusals_are_receipted() {
         &mut Clock::ticking(5),
         &mut rig.store,
         LoopPorts {
+            code: None,
             verifier: None,
             memory: None,
             workspace: None,

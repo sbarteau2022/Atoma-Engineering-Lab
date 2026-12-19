@@ -31,6 +31,46 @@
 //! of workspace functions of that name. The two lists are separate fields of
 //! [`CodeGraph`]; nothing converts one into the other.
 //!
+//! # The C family and the ABI (packet CODE-3)
+//!
+//! A C-family unit is a crate of its own: package `c-family`, target kind
+//! `file`, target its path, so its root is `c-family#file=<path>` and two
+//! files that declare one name hold two symbols. Nothing joins translation
+//! units: no compiler, no `compile_commands`, no preprocessor.
+//!
+//! - An `#include` is a [`LinkKind::Includes`] link and is **never proven**
+//!   (the rules refuse a proven one): which file the line reads depends on
+//!   search paths no tracked byte states. Its standing lists the tracked
+//!   files whose path ends with the written one ([`Standing::Unproven`] for
+//!   one, [`Standing::Ambiguous`] for several); with none it is external
+//!   (angle form) or unresolved.
+//! - A Rust `extern "C"` item and the C-family declarations of the same
+//!   name meet in a [`LinkKind::Abi`] link. It is proven when every parsed
+//!   C-family function of that name is one declaration (the same signature
+//!   digest, see `AbiItem::signature` of [`crate::code_graph`]), at most
+//!   one of them is a definition, no floored or refused C-family file may
+//!   declare it too, and no listed C-family path was left unread. The link
+//!   goes to the definition when there is one, else to the first
+//!   declaration by file path and offset; the other declarations of the
+//!   group are its hops ([`ProvenLink::via`], each the unit and span of a
+//!   C-family symbol). What "proven" states, in full: the name is the same
+//!   byte for byte; both sides are declarations a parser read; and the
+//!   C-family side is one declaration, written the same wherever it is
+//!   repeated, with at most one body. It does **not** state that the Rust
+//!   signature agrees with the C one (nothing compares them), that the two
+//!   are linked into one binary, or that a macro does not rename either.
+//!   Declarations of one name with different signature digests (a real
+//!   conflict between two texts), or two definitions, are
+//!   [`Standing::Ambiguous`]; one declaration group beside a floored file
+//!   that also writes the name is [`Standing::Unproven`]; none is
+//!   [`Standing::Unresolved`] with [`Reason::AbiNoDeclaration`],
+//!   [`Reason::AbiOnlyInFloored`], [`Reason::AbiNameUnreadable`] or, when
+//!   the manifest lists C-family paths nobody read,
+//!   [`Reason::AbiCFamilyNotRead`].
+//! - A C-family file the parser could not prove (a syntax error, a language
+//!   the grammar does not cover) stands [`UnitStanding::Floored`] and has a
+//!   [`HoleKind::FlooredFile`] hole with the identifiers it writes.
+//!
 //! # What the link step does not do (D9)
 //!
 //! No type inference, no trait dispatch, no macro expansion, no evaluation
@@ -41,21 +81,23 @@
 //! # The canonical encoding
 //!
 //! ```text
-//! graph     = "om-code-graph" (13 bytes)  version:u16 (=1)
+//! graph     = "om-code-graph" (13 bytes)  version:u16 (=2)
 //!             unit_count:u32 unit*  crate_count:u32 crate*
 //!             symbol_count:u32 symbol*
 //!             proven_count:u32 proven*  claimed_count:u32 claimed*
 //!             hole_count:u32 hole*
 //! unit      = path:bytes (1 ..= 4096, UTF-8)  file_key:digest  facts:digest
-//!             byte_len:u64  standing:u8
-//! standing  = 0x01 placed (in at least one crate's module tree)
+//!             byte_len:u64  language:u8 (code_graph's)  standing:u8
+//! standing  = 0x01 placed (in at least one crate's module tree; a parsed
+//!                  C-family unit is placed in its own crate)
 //!           | 0x02 unplaced (inside a workspace member, reached by no module
 //!                  declaration)
 //!           | 0x03 refused (the parser refused the file)
+//!           | 0x04 floored (a C-family file kept at file level)
 //! crate     = root:bytes (1 ..= 4096, UTF-8)  package:bytes (1 ..= 4096)
 //!             target_kind:u8  target:bytes (1 ..= 4096)  root_unit:u32
 //! target_kind = 0x01 lib | 0x02 bin | 0x03 test | 0x04 example | 0x05 bench
-//!             | 0x06 build
+//!             | 0x06 build | 0x07 file (a C-family unit)
 //! symbol    = id:digest  kind:u8 (code_graph's symbol kind)  crate:u32
 //!             qpath:bytes (0 ..= 65536, UTF-8)  unit:u32  span  line:u32
 //!             parent:opt
@@ -67,6 +109,7 @@
 //!           | 0x02 by_name count:u32
 //!           | 0x03 external
 //!           | 0x04 unresolved reason:u8
+//!           | 0x05 unproven count:u32 (>= 1) candidate:u32* (ascending)
 //! site      = unit:u32  span  line:u32 (>= 1)
 //! hop       = unit:u32  span
 //! hole      = unit:u32  line:u32 (>= 1)  hole_kind:u8
@@ -74,10 +117,9 @@
 //!             name_count:u32 name:bytes (1 ..= 256, UTF-8)*  (ascending, distinct)
 //! link_kind = 0x01 defines | 0x02 contains | 0x03 imports | 0x04 refers_to
 //!           | 0x05 calls | 0x06 matches_on | 0x07 implements
-//!           | 0x08 same_symbol  (0x09 includes and 0x0a abi are reserved for
-//!                                packet CODE-3 and refused by this build)
+//!           | 0x08 same_symbol | 0x09 includes | 0x0a abi
 //! hole_kind = 0x01 refused_file | 0x02 macro_call | 0x03 module_file
-//!           | 0x04 path_attribute | 0x05 unplaced_file
+//!           | 0x04 path_attribute | 0x05 unplaced_file | 0x06 floored_file
 //! span, opt, path: as in code_graph.
 //! ```
 //!
@@ -92,11 +134,17 @@
 //!   empty qualified path; every other symbol has a non-empty one. Parent
 //!   chains end (no cycle).
 //! - `catch_all` is written for `matches_on` alone.
-//! - An ambiguous claim lists at least two candidates, strictly ascending.
+//! - An ambiguous claim lists at least two candidates, strictly ascending;
+//!   an unproven claim at least one.
+//! - An `includes` link is never proven. A proven `abi` link goes from a
+//!   symbol of a Rust unit to a symbol of a C-family unit.
+//! - A floored unit is a C-family unit.
+//! - Version 1 (packet CODE-2) is refused by its number: its unit record
+//!   has no language.
 
 use crate::code_graph::{
     broken, check_path, put_path, put_span, read_bool, read_opt, read_path, read_span, utf8_within,
-    Broken, CodePath, Span, SymbolKind,
+    Broken, CodePath, Language, Span, SymbolKind,
 };
 use crate::harness::{put_bytes, put_u32, refuse, Digest32, Reader};
 use crate::OmError;
@@ -105,10 +153,10 @@ use std::cmp::Ordering;
 /// First bytes of a graph encoding.
 pub const GRAPH_MAGIC: &[u8; 13] = b"om-code-graph";
 /// The graph encoding version this build writes and reads.
-pub const GRAPH_VERSION: u16 = 1;
-/// Domain of the graph digest: SHA-256 of `"om-code-graph-v1" 0x00` and the
+pub const GRAPH_VERSION: u16 = 2;
+/// Domain of the graph digest: SHA-256 of `"om-code-graph-v2" 0x00` and the
 /// encoding ([`graph_digest_preimage`]).
-pub const GRAPH_DIGEST_DOMAIN: &[u8] = b"om-code-graph-v1";
+pub const GRAPH_DIGEST_DOMAIN: &[u8] = b"om-code-graph-v2";
 /// Most elements of one list of a graph.
 pub const MAX_GRAPH_ELEMENTS: usize = 1 << 24;
 /// Longest unit path, crate root, package or target name, hole detail.
@@ -122,9 +170,8 @@ pub const MAX_HOPS: usize = 64;
 /// How deep the link step follows `use` declarations that lead to other
 /// `use` declarations (re-exports) before it records a hole (D4).
 pub const REEXPORT_DEPTH: usize = 8;
-/// The link kind tags reserved for packet CODE-3 (C family): `includes` and
-/// `abi`. This build refuses them.
-pub const LINK_TAGS_RESERVED: [u8; 2] = [0x09, 0x0a];
+/// The package name of every C-family unit's crate.
+pub const C_FAMILY_PACKAGE: &[u8] = b"c-family";
 
 const SITE: &str = "code_link.decode";
 
@@ -140,6 +187,9 @@ pub enum UnitStanding {
     Unplaced,
     /// The parser refused it ([`HoleKind::RefusedFile`]).
     Refused,
+    /// A C-family file kept at file level ([`HoleKind::FlooredFile`]): no
+    /// symbols, the identifiers it writes.
+    Floored,
 }
 
 impl UnitStanding {
@@ -148,11 +198,22 @@ impl UnitStanding {
             UnitStanding::Placed => 0x01,
             UnitStanding::Unplaced => 0x02,
             UnitStanding::Refused => 0x03,
+            UnitStanding::Floored => 0x04,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            UnitStanding::Placed => "placed",
+            UnitStanding::Unplaced => "unplaced",
+            UnitStanding::Refused => "refused",
+            UnitStanding::Floored => "floored",
         }
     }
 }
 
-/// One `.rs` file of the manifest that lies in a workspace member.
+/// One file of the manifest: a `.rs` file that lies in a workspace member,
+/// or a C-family file anywhere.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GraphUnit {
     /// Repository-relative path, `/`-separated.
@@ -161,6 +222,7 @@ pub struct GraphUnit {
     /// The digest of its unit facts (`om-code`'s `facts_digest`).
     pub facts: Digest32,
     pub byte_len: u64,
+    pub language: Language,
     pub standing: UnitStanding,
 }
 
@@ -173,15 +235,18 @@ pub enum TargetKind {
     Example,
     Bench,
     Build,
+    /// One C-family file (packet CODE-3): not a cargo target.
+    CFile,
 }
 
-const TARGET_KINDS: [TargetKind; 6] = [
+const TARGET_KINDS: [TargetKind; 7] = [
     TargetKind::Lib,
     TargetKind::Bin,
     TargetKind::Test,
     TargetKind::Example,
     TargetKind::Bench,
     TargetKind::Build,
+    TargetKind::CFile,
 ];
 
 impl TargetKind {
@@ -193,6 +258,7 @@ impl TargetKind {
             TargetKind::Example => 0x04,
             TargetKind::Bench => 0x05,
             TargetKind::Build => 0x06,
+            TargetKind::CFile => 0x07,
         }
     }
 
@@ -210,6 +276,7 @@ impl TargetKind {
             TargetKind::Example => "example",
             TargetKind::Bench => "bench",
             TargetKind::Build => "build",
+            TargetKind::CFile => "file",
         }
     }
 }
@@ -290,9 +357,14 @@ pub enum LinkKind {
     /// Two definitions with one identity (`cfg` twins, or two `impl`
     /// blocks of one type in one module, which share the name `<impl T>`).
     SameSymbol,
+    /// A C-family `#include` line to the file it may read. Never proven.
+    Includes,
+    /// A Rust `extern "C"` item to the C-family declaration of the same
+    /// name. Proven by name alone: not signature compatibility.
+    Abi,
 }
 
-const LINK_KINDS: [LinkKind; 8] = [
+const LINK_KINDS: [LinkKind; 10] = [
     LinkKind::Defines,
     LinkKind::Contains,
     LinkKind::Imports,
@@ -301,6 +373,8 @@ const LINK_KINDS: [LinkKind; 8] = [
     LinkKind::MatchesOn,
     LinkKind::Implements,
     LinkKind::SameSymbol,
+    LinkKind::Includes,
+    LinkKind::Abi,
 ];
 
 impl LinkKind {
@@ -314,6 +388,8 @@ impl LinkKind {
             LinkKind::MatchesOn => 0x06,
             LinkKind::Implements => 0x07,
             LinkKind::SameSymbol => 0x08,
+            LinkKind::Includes => 0x09,
+            LinkKind::Abi => 0x0a,
         }
     }
 
@@ -321,7 +397,7 @@ impl LinkKind {
         LINK_KINDS.iter().copied().find(|k| k.tag() == tag)
     }
 
-    pub fn all() -> [LinkKind; 8] {
+    pub fn all() -> [LinkKind; 10] {
         LINK_KINDS
     }
 
@@ -335,6 +411,8 @@ impl LinkKind {
             LinkKind::MatchesOn => "matches_on",
             LinkKind::Implements => "implements",
             LinkKind::SameSymbol => "same_symbol",
+            LinkKind::Includes => "includes",
+            LinkKind::Abi => "abi",
         }
     }
 }
@@ -407,9 +485,27 @@ pub enum Reason {
     /// A name found nowhere in a module that holds an item-level macro
     /// call: the macro may define it (the facts do not expand macros).
     MacroInScope,
+    /// A Rust `extern "C"` name that no tracked C-family file declares and
+    /// no floored one writes.
+    AbiNoDeclaration,
+    /// A Rust `extern "C"` name written only in C-family files kept at file
+    /// level: the declaration may be there, nothing proves it.
+    AbiOnlyInFloored,
+    /// A Rust `extern "C"` item whose linked name is not a literal the
+    /// parser can read.
+    AbiNameUnreadable,
+    /// A quoted `#include` that names no tracked file.
+    IncludeNoFile,
+    /// An `#include` whose operand is a macro, not a path.
+    IncludeComputed,
+    /// A Rust `extern "C"` name with no parsed declaration, in a graph
+    /// whose manifest lists C-family paths that were not read (left out by
+    /// `--rust-only`, or a build without the C-family parser): the
+    /// declaration may be in one of them.
+    AbiCFamilyNotRead,
 }
 
-const REASONS: [Reason; 13] = [
+const REASONS: [Reason; 19] = [
     Reason::NoSuchName,
     Reason::NoSuchMember,
     Reason::AssocNotFound,
@@ -423,6 +519,12 @@ const REASONS: [Reason; 13] = [
     Reason::ExternalGlobInScope,
     Reason::ModuleWithoutFile,
     Reason::MacroInScope,
+    Reason::AbiNoDeclaration,
+    Reason::AbiOnlyInFloored,
+    Reason::AbiNameUnreadable,
+    Reason::IncludeNoFile,
+    Reason::IncludeComputed,
+    Reason::AbiCFamilyNotRead,
 ];
 
 impl Reason {
@@ -441,6 +543,12 @@ impl Reason {
             Reason::ExternalGlobInScope => 0x0b,
             Reason::ModuleWithoutFile => 0x0c,
             Reason::MacroInScope => 0x0d,
+            Reason::AbiNoDeclaration => 0x0e,
+            Reason::AbiOnlyInFloored => 0x0f,
+            Reason::AbiNameUnreadable => 0x10,
+            Reason::IncludeNoFile => 0x11,
+            Reason::IncludeComputed => 0x12,
+            Reason::AbiCFamilyNotRead => 0x13,
         }
     }
 
@@ -448,7 +556,7 @@ impl Reason {
         REASONS.iter().copied().find(|r| r.tag() == tag)
     }
 
-    pub fn all() -> [Reason; 13] {
+    pub fn all() -> [Reason; 19] {
         REASONS
     }
 
@@ -467,6 +575,12 @@ impl Reason {
             Reason::ExternalGlobInScope => "external_glob_in_scope",
             Reason::ModuleWithoutFile => "module_without_file",
             Reason::MacroInScope => "macro_in_scope",
+            Reason::AbiNoDeclaration => "abi_no_declaration",
+            Reason::AbiOnlyInFloored => "abi_only_in_floored",
+            Reason::AbiNameUnreadable => "abi_name_unreadable",
+            Reason::IncludeNoFile => "include_no_file",
+            Reason::IncludeComputed => "include_computed",
+            Reason::AbiCFamilyNotRead => "abi_c_family_not_read",
         }
     }
 }
@@ -484,6 +598,11 @@ pub enum Standing {
     External,
     /// A hole, and why.
     Unresolved { reason: Reason },
+    /// One or more candidates (ascending) that fit what was written, and
+    /// no rule that proves any of them: an `#include` whose written path
+    /// ends a tracked file's path, or an ABI name with one parsed
+    /// declaration and a floored file that also writes the name.
+    Unproven { candidates: Vec<u32> },
 }
 
 impl Standing {
@@ -493,6 +612,7 @@ impl Standing {
             Standing::ByName { .. } => 0x02,
             Standing::External => 0x03,
             Standing::Unresolved { .. } => 0x04,
+            Standing::Unproven { .. } => 0x05,
         }
     }
 
@@ -502,6 +622,7 @@ impl Standing {
             Standing::ByName { .. } => "by_name",
             Standing::External => "external",
             Standing::Unresolved { .. } => "unresolved",
+            Standing::Unproven { .. } => "unproven",
         }
     }
 }
@@ -532,14 +653,18 @@ pub enum HoleKind {
     PathAttribute,
     /// A file no module declaration reaches; the names it writes.
     UnplacedFile,
+    /// A C-family file kept at file level; the identifiers it writes. It
+    /// matches a query by those names only.
+    FlooredFile,
 }
 
-const HOLE_KINDS: [HoleKind; 5] = [
+const HOLE_KINDS: [HoleKind; 6] = [
     HoleKind::RefusedFile,
     HoleKind::MacroCall,
     HoleKind::ModuleFile,
     HoleKind::PathAttribute,
     HoleKind::UnplacedFile,
+    HoleKind::FlooredFile,
 ];
 
 impl HoleKind {
@@ -550,6 +675,7 @@ impl HoleKind {
             HoleKind::ModuleFile => 0x03,
             HoleKind::PathAttribute => 0x04,
             HoleKind::UnplacedFile => 0x05,
+            HoleKind::FlooredFile => 0x06,
         }
     }
 
@@ -564,6 +690,7 @@ impl HoleKind {
             HoleKind::ModuleFile => "module_file",
             HoleKind::PathAttribute => "path_attribute",
             HoleKind::UnplacedFile => "unplaced_file",
+            HoleKind::FlooredFile => "floored_file",
         }
     }
 }
@@ -641,7 +768,7 @@ pub fn claimed_bytes(l: &ClaimedLink) -> Vec<u8> {
     put_path(&mut out, &l.path);
     out.push(l.standing.tag());
     match &l.standing {
-        Standing::Ambiguous { candidates } => {
+        Standing::Ambiguous { candidates } | Standing::Unproven { candidates } => {
             put_u32(&mut out, candidates.len());
             for c in candidates {
                 out.extend_from_slice(&c.to_le_bytes());
@@ -691,6 +818,7 @@ impl CodeGraph {
             out.extend_from_slice(&u.file_key.0);
             out.extend_from_slice(&u.facts.0);
             out.extend_from_slice(&u.byte_len.to_le_bytes());
+            out.push(u.language.tag());
             out.push(u.standing.tag());
         }
         put_u32(&mut out, self.crates.len());
@@ -746,10 +874,15 @@ impl CodeGraph {
             let facts = r.digest("facts digest")?;
             let byte_len = r.u64("byte length")?;
             let at = r.at();
+            let tag = r.u8("unit language")?;
+            let language =
+                Language::from_tag(tag).ok_or_else(|| r.unknown_tag("unit language", at, tag))?;
+            let at = r.at();
             let standing = match r.u8("unit standing")? {
                 0x01 => UnitStanding::Placed,
                 0x02 => UnitStanding::Unplaced,
                 0x03 => UnitStanding::Refused,
+                0x04 => UnitStanding::Floored,
                 t => return Err(r.unknown_tag("unit standing", at, t)),
             };
             units.push(GraphUnit {
@@ -757,6 +890,7 @@ impl CodeGraph {
                 file_key,
                 facts,
                 byte_len,
+                language,
                 standing,
             });
         }
@@ -863,6 +997,14 @@ impl CodeGraph {
                         Reason::from_tag(tag).ok_or_else(|| r.unknown_tag("reason", at, tag))?;
                     Standing::Unresolved { reason }
                 }
+                0x05 => {
+                    let c = count(&mut r, "candidates")?;
+                    let mut candidates = Vec::with_capacity(c.min(4096));
+                    for _ in 0..c {
+                        candidates.push(r.u32("candidate")?);
+                    }
+                    Standing::Unproven { candidates }
+                }
                 t => return Err(r.unknown_tag("claim", at, t)),
             };
             claimed.push(ClaimedLink {
@@ -933,13 +1075,6 @@ fn text(r: &mut Reader<'_>, field: &str, min: usize, max: usize) -> Result<Vec<u
 fn read_kind(r: &mut Reader<'_>) -> Result<(LinkKind, bool), OmError> {
     let at = r.at();
     let tag = r.u8("link kind")?;
-    if LINK_TAGS_RESERVED.contains(&tag) {
-        return Err(r.refuse_at(
-            at,
-            "the link kind tag is reserved for packet CODE-3",
-            format!("tag={tag:#04x}"),
-        ));
-    }
     let kind = LinkKind::from_tag(tag).ok_or_else(|| r.unknown_tag("link kind", at, tag))?;
     let catch_all = if kind == LinkKind::MatchesOn {
         read_bool(r, "catch-all")?
@@ -1033,6 +1168,12 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
         if !utf8_within(&u.path, 1, MAX_NAME_BYTES) {
             return Err(broken(
                 "a unit path is empty, too long or not UTF-8",
+                format!("unit={i}"),
+            ));
+        }
+        if u.standing == UnitStanding::Floored && u.language != Language::CFamily {
+            return Err(broken(
+                "a floored unit is not a C-family unit",
                 format!("unit={i}"),
             ));
         }
@@ -1151,11 +1292,45 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
                 what,
             ));
         }
+        if l.kind == LinkKind::Includes {
+            return Err(broken("an includes link is proven", what));
+        }
+        if l.kind == LinkKind::Abi {
+            let lang = |sym: u32| {
+                g.units
+                    .get(g.symbols[sym as usize].unit as usize)
+                    .map(|u| u.language)
+            };
+            if lang(l.from) != Some(Language::Rust) || lang(l.to) != Some(Language::CFamily) {
+                return Err(broken(
+                    "a proven abi link is not from a Rust symbol to a C-family symbol",
+                    what,
+                ));
+            }
+        }
         if l.via.len() > MAX_HOPS {
             return Err(broken("more hops than the limit", what));
         }
         for h in &l.via {
             check_unit_span(g, h.unit, &h.span, &what)?;
+            if l.kind == LinkKind::Abi {
+                // A hop of an ABI link is another declaration of the same
+                // C-family function: that function symbol's unit and span, not
+                // `to`'s.
+                let other = g.symbols.iter().enumerate().any(|(i, s)| {
+                    i != l.to as usize
+                        && s.unit == h.unit
+                        && s.span == h.span
+                        && matches!(s.kind, SymbolKind::Function | SymbolKind::ExternFn)
+                        && g.units[s.unit as usize].language == Language::CFamily
+                });
+                if !other {
+                    return Err(broken(
+                        "a hop of a proven abi link is not another C-family symbol",
+                        what,
+                    ));
+                }
+            }
         }
     }
     check_strict(&g.proven, proven_bytes, "proven links")?;
@@ -1170,13 +1345,25 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
             ));
         }
         check_path(&l.path, true, "claimed", i)?;
-        if let Standing::Ambiguous { candidates } = &l.standing {
-            if candidates.len() < 2 {
-                return Err(broken(
-                    "an ambiguous link lists fewer than two candidates",
-                    what,
-                ));
+        let listed = match &l.standing {
+            Standing::Ambiguous { candidates } => {
+                if candidates.len() < 2 {
+                    return Err(broken(
+                        "an ambiguous link lists fewer than two candidates",
+                        what,
+                    ));
+                }
+                Some(candidates)
             }
+            Standing::Unproven { candidates } => {
+                if candidates.is_empty() {
+                    return Err(broken("an unproven link lists no candidate", what));
+                }
+                Some(candidates)
+            }
+            _ => None,
+        };
+        if let Some(candidates) = listed {
             for (k, c) in candidates.iter().enumerate() {
                 check_symbol_index(g, *c, &what)?;
                 if k > 0 && candidates[k - 1] >= *c {
@@ -1233,6 +1420,7 @@ mod tests {
             file_key: d(1),
             facts: d(2),
             byte_len: 100,
+            language: Language::Rust,
             standing: UnitStanding::Placed,
         };
         let sym = |id: u8, kind, qpath: &str, parent| GraphSymbol {
@@ -1389,12 +1577,45 @@ mod tests {
             let e = CodeGraph::decode(&b).expect_err("unknown link kind");
             assert!(e.to_string().contains("unknown link kind tag"), "{e}");
         }
-        for reserved in LINK_TAGS_RESERVED {
+        // The two tags packet CODE-2 reserved are link kinds now, and the
+        // rules still refuse them where they do not belong: an includes
+        // link is never proven, and a proven abi link ends in a C-family
+        // unit.
+        let mut b = bytes.clone();
+        b[at] = LinkKind::Includes.tag();
+        let e = CodeGraph::decode(&b).expect_err("a proven include");
+        assert!(e.to_string().contains("an includes link is proven"), "{e}");
+        let mut b = bytes.clone();
+        b[at] = LinkKind::Abi.tag();
+        let e = CodeGraph::decode(&b).expect_err("a proven abi link between Rust units");
+        assert!(
+            e.to_string()
+                .contains("not from a Rust symbol to a C-family symbol"),
+            "{e}"
+        );
+        // The language and standing tags of the first unit.
+        let lang_at = GRAPH_MAGIC.len() + 2 + 4 + 4 + g.units[0].path.len() + 32 + 32 + 8;
+        assert_eq!(bytes[lang_at], Language::Rust.tag());
+        for bad in [0x00u8, 0x03, 0xff] {
             let mut b = bytes.clone();
-            b[at] = reserved;
-            let e = CodeGraph::decode(&b).expect_err("reserved link kind");
-            assert!(e.to_string().contains("reserved for packet CODE-3"), "{e}");
+            b[lang_at] = bad;
+            let e = CodeGraph::decode(&b).expect_err("unknown language");
+            assert!(e.to_string().contains("unknown unit language tag"), "{e}");
         }
+        for bad in [0x00u8, 0x05, 0xff] {
+            let mut b = bytes.clone();
+            b[lang_at + 1] = bad;
+            let e = CodeGraph::decode(&b).expect_err("unknown standing");
+            assert!(e.to_string().contains("unknown unit standing tag"), "{e}");
+        }
+        let mut b = bytes.clone();
+        b[lang_at + 1] = UnitStanding::Floored.tag();
+        let e = CodeGraph::decode(&b).expect_err("a floored Rust unit");
+        assert!(
+            e.to_string()
+                .contains("a floored unit is not a C-family unit"),
+            "{e}"
+        );
         // The claim tag of the last claimed link (an unresolved one): it is
         // the second byte from the end of that link's encoding.
         let mut g = g;
@@ -1521,6 +1742,233 @@ mod tests {
             crate_root(b"om-code", TargetKind::Test, b"suite"),
             b"om-code#test=suite"
         );
-        assert_eq!(graph_digest_preimage(b"z"), b"om-code-graph-v1\0z".to_vec());
+        assert_eq!(
+            crate_root(C_FAMILY_PACKAGE, TargetKind::CFile, b"native/a.h"),
+            b"c-family#file=native/a.h"
+        );
+        assert_eq!(graph_digest_preimage(b"z"), b"om-code-graph-v2\0z".to_vec());
+    }
+
+    /// The sample plus one parsed C-family unit (its own crate, a root
+    /// module and a prototype), one floored one, an include of each
+    /// standing, a proven ABI link and an unproven one.
+    fn mixed() -> CodeGraph {
+        let mut g = sample();
+        let c_unit = |p: &str, standing| GraphUnit {
+            path: p.as_bytes().to_vec(),
+            file_key: d(1),
+            facts: d(2),
+            byte_len: 100,
+            language: Language::CFamily,
+            standing,
+        };
+        g.units.push(c_unit("n/a.h", UnitStanding::Placed));
+        g.units.push(c_unit("n/b.mm", UnitStanding::Floored));
+        g.crates.push(GraphCrate {
+            root: crate_root(C_FAMILY_PACKAGE, TargetKind::CFile, b"n/a.h"),
+            package: C_FAMILY_PACKAGE.to_vec(),
+            kind: TargetKind::CFile,
+            target: b"n/a.h".to_vec(),
+            root_unit: 2,
+        });
+        let c_sym = |id: u8, kind, qpath: &str, parent| GraphSymbol {
+            id: d(id),
+            kind,
+            krate: 1,
+            qpath: qpath.as_bytes().to_vec(),
+            unit: 2,
+            span: sp(0, 50),
+            line: 1,
+            parent,
+        };
+        g.symbols.push(c_sym(6, SymbolKind::Module, "", None));
+        g.symbols
+            .push(c_sym(7, SymbolKind::ExternFn, "om_f", Some(3)));
+        let rust_site = Site {
+            unit: 1,
+            span: sp(10, 20),
+            line: 2,
+        };
+        let c_site = Site {
+            unit: 2,
+            span: sp(0, 9),
+            line: 1,
+        };
+        let name = |n: &str| CodePath {
+            global: false,
+            qself: false,
+            segments: vec![n.as_bytes().to_vec()],
+        };
+        g.proven.push(ProvenLink {
+            kind: LinkKind::Abi,
+            catch_all: false,
+            from: 1,
+            to: 4,
+            site: rust_site,
+            via: vec![],
+        });
+        for (path, standing) in [
+            (
+                name("a.h"),
+                Standing::Unproven {
+                    candidates: vec![3],
+                },
+            ),
+            (name("stdio.h"), Standing::External),
+            (
+                name("gone.h"),
+                Standing::Unresolved {
+                    reason: Reason::IncludeNoFile,
+                },
+            ),
+        ] {
+            g.claimed.push(ClaimedLink {
+                kind: LinkKind::Includes,
+                catch_all: false,
+                from: 3,
+                site: c_site,
+                path,
+                standing,
+            });
+        }
+        g.claimed.push(ClaimedLink {
+            kind: LinkKind::Abi,
+            catch_all: false,
+            from: 2,
+            site: rust_site,
+            path: name("om_g"),
+            standing: Standing::Unproven {
+                candidates: vec![4],
+            },
+        });
+        g.holes.push(FileHole {
+            unit: 3,
+            line: 1,
+            kind: HoleKind::FlooredFile,
+            detail: b"grammar does not cover this language".to_vec(),
+            names: vec![b"om_g".to_vec()],
+        });
+        g.proven.sort_by_key(proven_bytes);
+        g.claimed.sort_by_key(claimed_bytes);
+        g.holes.sort_by_key(hole_bytes);
+        g
+    }
+
+    #[test]
+    fn a_mixed_language_graph_round_trips_and_every_cut_is_refused() {
+        let g = mixed();
+        let bytes = g.encode().expect("encodes");
+        let back = CodeGraph::decode(&bytes).expect("decodes");
+        assert_eq!(back, g);
+        assert_eq!(back.encode().expect("re-encodes"), bytes);
+        for cut in 0..bytes.len() {
+            CodeGraph::decode(&bytes[..cut]).expect_err("a cut must be refused");
+        }
+    }
+
+    #[test]
+    fn c_family_link_rules_are_refused_by_name() {
+        let find = |g: &CodeGraph, kind| {
+            g.proven
+                .iter()
+                .position(|l| l.kind == kind)
+                .expect("the link")
+        };
+        // An include that claims to be proven.
+        let mut g = mixed();
+        let i = find(&g, LinkKind::Abi);
+        g.proven[i].kind = LinkKind::Includes;
+        g.proven.sort_by_key(proven_bytes);
+        refused_with(g, "an includes link is proven");
+        // A proven ABI link the wrong way round, and between two Rust
+        // symbols.
+        let mut g = mixed();
+        let i = find(&g, LinkKind::Abi);
+        let l = &mut g.proven[i];
+        std::mem::swap(&mut l.from, &mut l.to);
+        g.proven.sort_by_key(proven_bytes);
+        refused_with(g, "not from a Rust symbol to a C-family symbol");
+        let mut g = mixed();
+        let i = find(&g, LinkKind::Abi);
+        g.proven[i].to = 2;
+        g.proven.sort_by_key(proven_bytes);
+        refused_with(g, "not from a Rust symbol to a C-family symbol");
+        // A hop of a proven ABI link that is no C-family symbol, and one
+        // that is the target itself.
+        let mut g = mixed();
+        let i = find(&g, LinkKind::Abi);
+        let rust = &g.symbols[g.proven[i].from as usize];
+        g.proven[i].via = vec![Hop {
+            unit: rust.unit,
+            span: rust.span,
+        }];
+        refused_with(
+            g,
+            "a hop of a proven abi link is not another C-family symbol",
+        );
+        let mut g = mixed();
+        let i = find(&g, LinkKind::Abi);
+        let to = &g.symbols[g.proven[i].to as usize];
+        g.proven[i].via = vec![Hop {
+            unit: to.unit,
+            span: to.span,
+        }];
+        refused_with(
+            g,
+            "a hop of a proven abi link is not another C-family symbol",
+        );
+        // An unproven claim with no candidate, with unsorted candidates and
+        // with one out of range.
+        for (candidates, what) in [
+            (vec![], "an unproven link lists no candidate"),
+            (vec![4, 3], "candidates are not strictly ascending"),
+            (vec![9], "a symbol index is out of range"),
+        ] {
+            let mut g = mixed();
+            let i = g
+                .claimed
+                .iter()
+                .position(|l| l.kind == LinkKind::Abi)
+                .expect("the claimed abi link");
+            g.claimed[i].standing = Standing::Unproven { candidates };
+            g.claimed.sort_by_key(claimed_bytes);
+            refused_with(g, what);
+        }
+        // A floored Rust unit.
+        let mut g = mixed();
+        g.units[0].standing = UnitStanding::Floored;
+        refused_with(g, "a floored unit is not a C-family unit");
+    }
+
+    #[test]
+    fn version_one_is_refused_by_number() {
+        let mut bytes = sample().encode().expect("encodes");
+        let at = GRAPH_MAGIC.len();
+        assert_eq!(&bytes[at..at + 2], &2u16.to_le_bytes());
+        bytes[at..at + 2].copy_from_slice(&1u16.to_le_bytes());
+        let e = CodeGraph::decode(&bytes).expect_err("version 1");
+        assert!(e.to_string().contains("version"), "{e}");
+    }
+
+    #[test]
+    fn tags_are_distinct_and_round_trip() {
+        let mut seen = std::collections::BTreeSet::new();
+        for k in LinkKind::all() {
+            assert!(seen.insert(k.tag()), "{}", k.name());
+            assert_eq!(LinkKind::from_tag(k.tag()), Some(k));
+        }
+        assert_eq!(seen.len(), 10);
+        let mut seen = std::collections::BTreeSet::new();
+        for r in Reason::all() {
+            assert!(seen.insert(r.tag()), "{}", r.name());
+            assert_eq!(Reason::from_tag(r.tag()), Some(r));
+        }
+        assert_eq!(seen.len(), 19);
+        for k in HOLE_KINDS {
+            assert_eq!(HoleKind::from_tag(k.tag()), Some(k));
+        }
+        for k in TARGET_KINDS {
+            assert_eq!(TargetKind::from_tag(k.tag()), Some(k));
+        }
     }
 }

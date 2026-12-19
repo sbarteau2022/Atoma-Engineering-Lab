@@ -142,8 +142,8 @@ fn h_turn_9_the_turns_option_runs_a_session_that_replays_and_projects() {
     let (plan, log) = read_run(&out);
     assert_eq!(
         &plan.encode()[12..14],
-        &[9, 0],
-        "the turns plan is version 9: version 8's turns, and the prefix-stable policy every plan of om-loop has since packets HAR-ARGS and HAR-NOTICE"
+        &[11, 0],
+        "the turns plan is version 11: version 8's turns, the prefix-stable policy every plan of om-loop has since packets HAR-ARGS and HAR-NOTICE, and the live policy every plan has since packet HAR-LIVE"
     );
     assert!(plan.parts().policy.prefix_stable);
     let policy = &plan.parts().policy;

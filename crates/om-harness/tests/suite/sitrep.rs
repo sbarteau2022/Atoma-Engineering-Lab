@@ -123,6 +123,7 @@ fn record_policy(
     let mut tools = EnginePort::new(&engine);
     let mut clock = Clock::ticking(7);
     let ports = LoopPorts {
+        code: None,
         verifier: verifier.as_mut().map(|v| v as &mut dyn VerifierPort),
         memory: memory.as_mut().map(|m| m as &mut dyn MemoryPort),
 
@@ -2075,6 +2076,26 @@ fn a_rechained_policy_record_that_breaks_a_cross_check_builds_nothing() {
     let why = facts_from_folder(&folder).unwrap_err().to_string();
     assert!(
         why.contains("a hook reading under a plan that does not ask for hooks"),
+        "{why}"
+    );
+
+    // Packet HAR-LIVE: a reading before a retry wait under a plan with no
+    // live policy.
+    let folder = stalled_run(&dir.path().join("no-live"));
+    rechain(&folder, |b| {
+        let i = b
+            .iter()
+            .position(|e| matches!(e.kind, EntryKind::Input { .. }))
+            .unwrap();
+        let mut extra = b[i].clone();
+        if let EntryKind::Input { point, .. } = &mut extra.kind {
+            *point = InputPoint::BeforeWait(1);
+        }
+        b.insert(i + 1, extra);
+    });
+    let why = facts_from_folder(&folder).unwrap_err().to_string();
+    assert!(
+        why.contains("a reading before a retry wait under a plan with no live policy"),
         "{why}"
     );
 

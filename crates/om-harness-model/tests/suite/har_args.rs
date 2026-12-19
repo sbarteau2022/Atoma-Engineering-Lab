@@ -15,7 +15,7 @@ use om_harness::{replay_loop, DirStore, LoopLog};
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{
     ArgFault, CallRefusal, Disposition, EntryKind, LoopPlan, NoticeRole, TurnBody,
-    LOOP_PLAN_VERSION_PREFIX,
+    LOOP_PLAN_VERSION_LIVE,
 };
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -209,7 +209,7 @@ fn h_args_1_after_a_malformed_call_every_later_request_is_read_by_our_own_edge()
     let (plan, log) = read_run(&held);
     assert_eq!(
         &plan.encode()[12..14],
-        &LOOP_PLAN_VERSION_PREFIX.to_le_bytes()
+        &LOOP_PLAN_VERSION_LIVE.to_le_bytes()
     );
     let (_, native_log) = read_run(&native);
     // The decisions are the same: each call's id, name, arguments and
@@ -436,6 +436,30 @@ fn h_notice_10_a_repeat_warning_rides_in_the_tool_message_through_om_loop() {
     assert_eq!(last["role"], "tool");
     assert_eq!(last["tool_call_id"], "c3");
     let content = last["content"].as_str().unwrap();
+    let (result, rider) = content.split_at(content.rfind('\n').unwrap());
+    // Packet HAR-LIVE: under the default plan the notice is a fact the loop
+    // writes, with no instruction: the call, how often it was made, how
+    // often in a row it returned the same result, and that result's digest
+    // (the text above the rider).
+    assert_eq!(
+        rider,
+        format!(
+            "\n[harness notice: repeat_warning; after the {} bytes of this tool result above; text=\"Notice: the call \\\"shell\\\" with the same arguments has been made 3 times in this run; the last 3 of them returned the same result (result_sha256={}).\"]",
+            result.len(),
+            sha(result.as_bytes())
+        )
+    );
+    assert_eq!(t[2].calls[0].shown, sha(content.as_bytes()));
+
+    // The plan of before packet HAR-LIVE keeps the plan's own text.
+    let peer = Peer::start(&lines);
+    let pre = dir.path().join("pre-live");
+    ok(&om_loop(&peer, &pre, &task, &["--pre-live-plan"]));
+    let (_, log) = read_run(&pre);
+    let t = turns(&log);
+    assert_eq!(t[2].tail_notice, Some(NoticeRole::RepeatWarning));
+    let m = messages(&requests(&pre)[3]);
+    let content = m.last().unwrap()["content"].as_str().unwrap();
     let (result, rider) = content.split_at(content.rfind('\n').unwrap());
     assert_eq!(
         rider,

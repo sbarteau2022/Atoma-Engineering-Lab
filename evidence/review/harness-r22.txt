@@ -1952,3 +1952,269 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
     139 (ebf1237), 140 (093db68), 141 (99b69a3), each a fixed commit,
     and PR 131 on top. This head is the last push to PR 131; it is
     frozen from here. CODE-3 and CODE-4 go to a new branch on top.
+
+27. CODE-3 (C-FAMILY UNIT FACTS AND THE ABI LINK): ORCHESTRATOR'S AUDIT
+    2026-12-19, branch submit/harness-code (not PR 131, which is
+    frozen at 5827e91). Builder commits 3c874dc and 64c5cd0.
+
+  What was built
+    om-code gains the cargo feature c-family (off by default; its own
+    CI job). With it, tree-sitter 0.27.3 and tree-sitter-cpp 0.23.4,
+    pinned exactly, read .c .h .cc .cpp .hpp .cxx .hh into the same
+    unit facts as the Rust parser (unit facts version 3, graph version
+    2, older bytes refused by number). A file whose tree holds any
+    ERROR or MISSING node is kept at file level with a typed reason.
+    .mm and .metal are always file level (CODE-5). The link step joins
+    each Rust extern "C" name to the C-family declarations of that
+    name; seams gain the class ABI. No compiler, no preprocessor, no
+    JSON, no Python.
+
+  First submission, not accepted
+    On this repository 4 of 116 Rust extern "C" names were proven. The
+    cause: rt_abi.h and three more headers were floored by the
+    `#ifdef __cplusplus / extern "C" {` guard, and a prototype beside
+    its definition counted as two candidates. Two of my three mutants
+    in the standing rule survived (a refused C-family unit did not
+    take proof away; an over-long name was not refused). Sent back.
+
+  Second submission
+    - The linkage guard is recognised by line in its exact form only,
+      once per file, handed to the parser as spaces of the same length
+      so every span is true to the original bytes, and recorded in the
+      facts. Any near miss floors as before.
+    - Declarations of one name group by a signature digest that leaves
+      out the body, the closing semicolon, `extern` and parameter
+      names. Proven now means: one signature, at most one definition,
+      no unparsed C-family file that writes the name. It still does
+      not compare the Rust signature with the C one.
+    - A deterministic angle-depth bound (64) before the parser; the
+      1 MiB byte bound is the real work bound (parse time measured
+      linear in bytes; worst input under the bounds 8.7 to 9.5 s in a
+      debug build).
+    - `--rust-only` gives its own reason (abi_c_family_not_read).
+    - Tests added that kill my two surviving mutants.
+
+  Measured on this repository at 64c5cd0 (builder; two runs byte-equal)
+    C-family files 128: 79 parsed to symbols, 49 at file level (26
+    syntax error, 23 not covered by the grammar). Causes of the 26: 17
+    need a preprocessor (macro call without a semicolon, statements as
+    a macro argument, #ifdef inside an argument list), 9 are grammar
+    gaps (macro between string literals, `= {}` default argument,
+    declaration as an unbraced if body, `operator new(n)` call).
+    ABI names 116: 11 proven, 76 ambiguous, 22 unproven, 7 unresolved.
+    All 76 ambiguous names have two definitions: native/rt and the
+    tracked copy under sandbox/engine-core/native/rt.
+    H-PARSE-7: the lock grows by four packages (403 to 407). The half
+    "none with the feature off" cannot hold as worded, since cargo
+    keeps one lock; what holds is that the feature-off build compiles
+    none of the four.
+
+  My own measurement (same binary, list without sandbox/)
+    37 ABI sites in the graph: 6 proven, 0 ambiguous, 28 unproven, 3
+    unresolved. So the ambiguity is the sandbox copy, and what then
+    keeps a name from proven is the rule that a floored file which
+    writes the name takes proof away: the floored test and source
+    files call these functions. The rule is sound and coarse. An
+    unproven link still names its candidate declaration, and the seam
+    it gives is the file.
+
+  My audit
+    Mutants on the first submission: Z1 (refused unit ignored)
+    survived, Z2 (Rust facts counted as C declarations) killed, Z3
+    (over-long name) survived. On the second: Z1 and Z3 killed by the
+    new tests; W1 (two definitions accepted) killed; W2 (an unparsed
+    writer no longer takes proof away) killed.
+    Builder's mutants: first set 25 (24 killed, 1 equivalent); second
+    set 63 (60 killed, 2 equivalent, 1 dead condition removed).
+    Gates on 64c5cd0, run by me: fmt clean; clippy clean with warnings
+    denied, workspace and om-code with the feature; workspace tests
+    2,388 pass, 0 fail, 26 ignored; om-code with the feature 6 + 131
+    pass, 1 ignored. The om-freeze, index, readme and row checks are
+    the builder's runs, not repeated by me.
+
+  Open
+    - Proven is rare here (11 of 116; 6 of 37 without the sandbox).
+      Two honest ways up, neither built: a list that leaves tracked
+      copies out is the caller's choice (CODE-4 decides the list per
+      slice); telling a call from a declaration inside a floored file
+      needs a parser that survives macros, which this grammar does not.
+    - The Rust and C signatures are joined by name only.
+    - 26 C-family files floored by syntax; 23 .mm and .metal files not
+      covered.
+    - The harness does not call om-code yet. That is CODE-4.
+    - Nothing measured on the M1. All times are debug builds on a
+      cloud machine.
+
+28. CODE-4 (THE CODE GRAPH IN THE HARNESS): ORCHESTRATOR'S AUDIT
+    2026-12-19, branch submit/harness-code. Builder commits 2221770
+    and 612d8f4.
+
+  What was built
+    - A code port in om-harness (trait CodePort); om-code implements
+      it over its linked graph; om-loop builds it with --code. The
+      harness does not depend on om-code.
+    - Plan version 10, only when a code policy is asked. Plans 1 to 9
+      are byte for byte as before (parity test with goldens).
+    - Two tools: symbol_read (one symbol's bytes with path, span and
+      digests) and seam_walk (a symbol's seams by class, bounded).
+      Both obey the exclusions and the slice; a file whose bytes
+      differ from the graph's is refused as stale. Answers are tool
+      results, never user messages.
+    - Symbol slices: decomposition text version 2 with interior and
+      boundary symbols; version 1 unchanged. Overlap is refused at
+      symbol level at dispatch; a submission that moves bytes outside
+      its owned symbols is refused; moved seams at merge come from the
+      graph.
+    - Soundness rule, written in the module: the file level is the
+      floor and the symbol level only narrows where the graph proves
+      it. Widened to the file: a by-name method call when a changed
+      type has a method of that name; an unresolved link that writes
+      the changed name; an ambiguous link holding it; a file kept at
+      file level that writes the name; a changed file the two graphs
+      cannot compare.
+
+  First submission, not accepted
+    A file two slices changed by symbol was put together by position
+    and never parsed again. Sent back. Now the merged file is proven
+    in a graph of the merged tree: it must be at symbol level there;
+    every owned symbol must equal its owner's submitted digests; every
+    unowned symbol the base's; the set of definitions must be the one
+    expected; the bytes outside the owned spans must be the base's.
+    An enclosing block with two changing owners inside is held only by
+    the definition count and the outside bytes, and is counted as
+    such in the proof line. The merge's seam text is bounded (hard,
+    FILE and ABI in full; soft and use as counts with the first three
+    sites), with the digest of the full list printed and the full
+    list written on request.
+
+  Measured (builder, tree 16de2c2, debug build, cloud machine)
+    H-PARSE-6: NOT MET. The five enums are 5.5% of harness_loop.rs,
+    but the hard seams' enclosing symbols with the definitions are
+    207,854 of 904,277 bytes in 11 files, 22.9%, against the 20%
+    bound. With soft seams 25.2%.
+    Dogfood, on this packet's own change of three enums: the merge
+    computed 21 hard seams, and they are the compiler's 21
+    non-exhaustive-match errors line for line. The section 20 break
+    is caught without naming the file as boundary by hand.
+    In the same run: 200 FILE seams, 199 of them `.is_empty()` calls
+    kept only because a changed struct has a method of that name; a
+    struct literal missing a new field is a use seam, not a hard one.
+    Graph build 15.6 s; a version 2 merge 31.7 s. No cache.
+
+  My audit
+    Mutants on the first submission: seam_walk not scoped by the
+    slice; the submitted tree's outside digest taken over the base's
+    cuts; the exclusion check skipped for symbol calls. All killed.
+    On the second: body digest not compared in the splice proof; a
+    lost definition accepted. Both killed.
+    Builder's mutants: 30 on the first (29 killed after one test was
+    strengthened; the last was an unreachable second guard, since
+    removed), 15 on the second (all killed).
+    Gates on 612d8f4 are the builder's runs on the final tree:
+    fmt and clippy clean, workspace 2,433 pass, 0 fail, 26 ignored;
+    feature and edge runs pass; every om-freeze check, index, readme,
+    row and repro checks pass. I did not repeat the whole workspace
+    run; CI on the pull request does.
+
+  Open
+    - Symbol pins at a reset are not built. A pin is still a file.
+    - A proven splice is proven as symbols, not as a build.
+    - The method floor is noisy without type inference.
+    - The graph is rebuilt on every command; no cache.
+    - Files the splice did not touch are not hashed again at merge.
+    - Nothing run with a model; nothing on the M1.
+
+29. HAR-LIVE (FOUR FAULTS FOUND BY THE LIVE API RUNS): ORCHESTRATOR'S AUDIT
+
+  2026-12-19. Builder commit c61defc on 31b185c. Source of the faults:
+  the relay card, part 6.6 (eight live API runs), findings F-L1, F-L2,
+  F-L3 and F-L7. F-L6 is the relay's and is not touched here.
+  No CERTIFIED line: the nightly independent review writes those.
+
+  What changed
+    One new plan version, 11: a live policy (summary grace in
+    milliseconds) on top of the stable-prefix policy. om-loop builds
+    it by default; --pre-live-plan gives the version 9 or 10 plan byte
+    for byte. A test pins plan bytes and chain heads of versions 1, 9
+    and 10 taken before the change.
+    F-L1  A reply's reasoning_content (string, at most 1 MiB) is kept
+          on its assistant message and sent back verbatim in every
+          later request. Our own server's edge now renders the field
+          as the checkpoint's template does instead of refusing it.
+    F-L2  The time-up summary request offers the same tools as the
+          request before it, so the earlier bytes are held; calls in
+          its reply are refused and not run.
+    F-L3  Every model call is limited to min(model-call limit,
+          max(time left, 1 s)); the summary call to min(model-call
+          limit, grace); a retry wait to the time left. Longest run =
+          wall + 1 s + min(model-call limit, grace), plus the loop's
+          own work and the ports that have no wall limit. For wall 60
+          and grace 30 that is 91 s; the live run took about 364 s.
+    F-L7  The repeat notice states facts only (call name, times made,
+          how many in a row returned the same result, its digest),
+          once per distinct call. It was never a refusal.
+
+  Measured
+    With reasoning sent back through our own template, each later
+    prompt holds the earlier one except its last 11 bytes (the close
+    of the empty think block). With no reasoning it is held whole.
+    The cure is the template's thinking switch, which is not built.
+
+  My audit
+    Six mutants of mine on run.rs. Killed by the builder's tests: the
+    notice one repeat late; a cancel at the pre-wait reading ignored.
+    Survived: (a) the 1 s floor applied after the minimum, which hands
+    a model port MORE time than the plan's own model-call limit when
+    that limit is under 1 s; (b) a second call that reaches its limit
+    in the same reply overwriting the first notice and being marked
+    as noticed. The code was right in both; no test said so. I added
+    f_l3_the_floor_does_not_raise_a_call_above_the_plans_limit and
+    f_l7_a_second_call_at_its_limit_in_the_same_turn_is_noticed_later;
+    both mutants are now killed. One more (a retry wait of 0 raised to
+    1 ms) changes nothing observable and is left. One pattern matched
+    older code as well and was not run.
+    Builder's mutants: 30, all killed after one added test.
+    Run by me on the final tree: fmt clean; clippy clean on
+    om-harness; tests of om-harness (361), om-harness-model and
+    om-transduce pass. The whole-workspace run (2,462 pass, 0 fail,
+    26 ignored), the feature runs and the om-freeze, index, readme,
+    row and repro checks are the builder's on c61defc; CI repeats
+    them on the pull request.
+
+  Open
+    - Nothing here was run against a provider. Whether Beam accepts
+      these bytes, whether a model offered tools at time-up answers
+      in text, and the wall against a real endpoint need a live run.
+    - The wall bounds a run only as far as the model port honours the
+      limit it is handed; the HTTP port's enforcement was not
+      re-measured.
+    - Only a member named reasoning_content is read.
+    - A reset under the live policy with the workspace or code-graph
+      hand-off is not separately tested.
+    - Main now holds the relay (pull request 135). This branch is
+      based on the frozen piece below it and was not merged with
+      main; expect a Cargo.lock merge when it is retargeted.
+
+  Addendum, same day: the live repeat and finding F-L9
+    The live-runs thread ran head 6361a72 against two providers
+    (relay card 6.8). F-L1 held (the run that died on turn 2 now
+    finishes), F-L3 held (60 s walls ended at 61 s and 92 s), the
+    time-up summary kept 481 of 484 prompt tokens (the remainder is
+    the generation-prompt tail measured above), and the notice is
+    facts only.
+    It found one more, F-L9: a tool call cut by the run's wall was
+    shown "the call timed out (wall_millis=N)" with N the time that
+    was left, a clock reading, so the next request differs on every
+    run and cannot be matched against a recording. Fixed under the
+    live policy by me: such a call is shown the run's wall, a plan
+    constant ("the call was stopped at the run's time limit
+    (run_wall_millis=...)"); a call that reaches its own limit, and
+    every plan without the policy, keep the old text. Test
+    f_l9_a_call_cut_by_the_wall_is_shown_no_clock_reading; my mutant
+    (cut text also at the call's own limit) is killed by it. This
+    changes what a version 11 run shows; version 11 is not merged or
+    certified, so no version was added. Run by me after the change:
+    fmt and workspace clippy clean; om-harness 362, om-harness-model
+    and om-ir tests pass. Not re-run live.
+    Also corrected: a comment said the code policy holds a symbol-pin
+    switch. It does not; symbol pins are not built.

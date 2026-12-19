@@ -133,6 +133,19 @@ pub fn scope_check(path: &[u8], policy: &RunPolicy) -> Result<(), PathFault> {
     Ok(())
 }
 
+/// [`scope_check`] for a symbol call (packet CODE-4): the path rule and
+/// the exclusions, and not the slice's file rules, which the caller asks
+/// at symbol level ([`om_ir::harness_loop::SliceRef::symbol_role`]).
+pub fn scope_check_symbol(path: &[u8], policy: &RunPolicy) -> Result<(), PathFault> {
+    check_path(path)?;
+    if let Some(w) = &policy.workspace {
+        if w.exclusions.iter().any(|e| e.matches(path)) {
+            return Err(PathFault::Excluded);
+        }
+    }
+    Ok(())
+}
+
 /// The lines of a text: each ends at a `\n`, and a last line without one
 /// counts. An empty text has no line.
 pub fn line_count(text: &str) -> u32 {

@@ -11,12 +11,14 @@
 //! The sentences are English and fixed here; the wording of notices the loop
 //! adds on a schedule is plan data instead (C12 b).
 
+use super::code::{CodeSeam, SeamClass, SymbolFact};
 use om_ir::harness::Digest32;
 use om_ir::harness::{Ended, RefusalKind};
 use om_ir::harness_loop::{
     ArgFault, ArgValue, AttemptFault, GraphFault, MemoryAnswer, MemoryOp, Message, NoteKind,
     NoticeRole, ParamType, PathFault, SchemaWhy, ToolOffer, MAX_WORKSPACE_FILE_BYTES,
 };
+use om_ir::harness_loop::{CodeFault, MAX_SYMBOL_READ_BYTES};
 
 fn lossy(bytes: &[u8]) -> String {
     format!("{:?}", String::from_utf8_lossy(bytes))
@@ -210,6 +212,19 @@ pub(crate) fn rider_text(role: NoticeRole, before: usize, text: &[u8]) -> String
     )
 }
 
+/// Packet HAR-LIVE: the repeat notice under a live policy. One sentence of
+/// fact: which call, how many times it was made in the run, how many times
+/// in a row it returned the same result, and that result's SHA-256 (the
+/// digest of the text the model was shown). It gives no instruction: a
+/// repeat the task asked for is not a fault, and what to do next is the
+/// model's to decide.
+pub(crate) fn repeat_fact_text(name: &[u8], made: u32, same: u32, result: &Digest32) -> String {
+    format!(
+        "Notice: the call {} with the same arguments has been made {made} times in this run; the last {same} of them returned the same result (result_sha256={result}).",
+        name_text(name)
+    )
+}
+
 /// Packet HAR-NOTICE: [`unknown_tool_text`] under a prefix-stable plan, the
 /// name shown by [`name_text`].
 pub(crate) fn unknown_tool_name_text(name: &[u8]) -> String {
@@ -279,7 +294,13 @@ pub(crate) fn budget_text(what: &str) -> String {
 
 /// The sentence for a call that an executor answered. `text` is the output as
 /// UTF-8; a result that is not text is described, never repaired (F-3).
-pub(crate) fn ran_text(ended: Ended, output: &[u8], wall_millis: u64, output_bound: u64) -> String {
+pub(crate) fn ran_text(
+    ended: Ended,
+    output: &[u8],
+    wall_millis: u64,
+    output_bound: u64,
+    cut_by_run: Option<u64>,
+) -> String {
     let body = match std::str::from_utf8(output) {
         Ok(t) => t.to_string(),
         Err(e) => format!(
@@ -291,7 +312,12 @@ pub(crate) fn ran_text(ended: Ended, output: &[u8], wall_millis: u64, output_bou
     match ended {
         Ended::Exited(code) => format!("exit_code={code}\n{body}"),
         Ended::Signaled => format!("error: the process ended by a signal\n{body}"),
-        Ended::TimedOut => format!("error: the call timed out (wall_millis={wall_millis})"),
+        Ended::TimedOut => match cut_by_run {
+            Some(run_wall) => format!(
+                "error: the call was stopped at the run's time limit (run_wall_millis={run_wall})"
+            ),
+            None => format!("error: the call timed out (wall_millis={wall_millis})"),
+        },
         Ended::OutputLimit => {
             format!("error: the result passed the output limit (max_output_bytes={output_bound})")
         }
@@ -386,7 +412,18 @@ pub(crate) fn recall_bytes(message: &Message) -> Vec<u8> {
             out.extend_from_slice(b"[notice] ");
             out.extend_from_slice(text);
         }
-        Message::Assistant { text, calls } => {
+        Message::Assistant {
+            text,
+            calls,
+            reasoning,
+        } => {
+            if let Some(reasoning) = reasoning {
+                // Packet HAR-LIVE: the reasoning the endpoint returned with
+                // the reply comes first, as it did in the reply.
+                out.extend_from_slice(b"[assistant reasoning] ");
+                out.extend_from_slice(reasoning);
+                out.extend_from_slice(b"\n");
+            }
             out.extend_from_slice(b"[assistant] ");
             out.extend_from_slice(text);
             for c in calls {
@@ -596,6 +633,104 @@ pub(crate) fn file_text(
     )
 }
 
+/// A symbol read or a seam walk refused (packet CODE-4): the hole, named.
+pub(crate) fn code_refused_text(path: &[u8], name: &[u8], fault: &CodeFault) -> String {
+    let why = match fault {
+        CodeFault::NoSuchFile => "the code graph was not built from this file".to_string(),
+        CodeFault::FileLevelOnly => "the code graph holds this file at file level only (it has no symbols there); read it with the file read tool".to_string(),
+        CodeFault::NoSuchSymbol => "the file holds no symbol of that name; a name is the in-file path, as Type, Type::method or <impl Type>::method".to_string(),
+        CodeFault::Ambiguous { definitions } => format!("the name has {definitions} definitions in the file; read the file by lines"),
+        CodeFault::Stale { key, .. } => format!("the workspace's file (key sha256={key}) is not the one the code graph was built from"),
+        CodeFault::OutOfSlice => "the symbol is outside this run's slice: read only its interior and boundary symbols and paths".to_string(),
+        CodeFault::TooLarge { bytes } => format!("the symbol is {bytes} bytes, longer than {MAX_SYMBOL_READ_BYTES}; read the file by lines"),
+        CodeFault::File(f) => return format!(
+            "refused: no symbol {}::{}: {}",
+            String::from_utf8_lossy(path),
+            String::from_utf8_lossy(name),
+            path_refused_text(path, f)
+                .strip_prefix("refused: ")
+                .unwrap_or("the workspace refused the file")
+        ),
+    };
+    format!(
+        "refused: no symbol {}::{}: {why}",
+        String::from_utf8_lossy(path),
+        String::from_utf8_lossy(name)
+    )
+}
+
+/// A symbol read answered (packet CODE-4): a header naming the symbol, its
+/// byte span, the file's key, the code graph and the symbol's digests, then
+/// the symbol's bytes.
+pub(crate) fn symbol_text(
+    path: &[u8],
+    name: &[u8],
+    fact: &SymbolFact,
+    graph: &Digest32,
+    content: &Digest32,
+    text: &str,
+) -> String {
+    format!(
+        "symbol {}::{} bytes {}..{} (key sha256={}, graph sha256={graph}, surface sha256={}, body sha256={}, content sha256={content})\n{text}",
+        String::from_utf8_lossy(path),
+        String::from_utf8_lossy(name),
+        fact.start,
+        fact.end,
+        fact.file_key,
+        fact.surface,
+        fact.body,
+    )
+}
+
+/// A seam walk answered (packet CODE-4): a header with the counts, then
+/// one line per listed seam in the graph's order.
+pub(crate) fn seams_text(
+    path: &[u8],
+    name: &[u8],
+    graph: &Digest32,
+    seams: u32,
+    listed: &[CodeSeam],
+) -> String {
+    let mut out = format!(
+        "seams of {}::{} (graph sha256={graph}): {seams} seams, {} listed",
+        String::from_utf8_lossy(path),
+        String::from_utf8_lossy(name),
+        listed.len()
+    );
+    if (listed.len() as u64) < u64::from(seams) {
+        out.push_str("; the rest are over this plan's bound or in excluded paths");
+    }
+    out.push('\n');
+    for class in SeamClass::ALL {
+        let n = listed.iter().filter(|s| s.class == class).count();
+        out.push_str(&format!("{} {n}\n", class.name()));
+    }
+    for seam in listed {
+        let within = match &seam.within {
+            Some(w) => format!(" in {}", String::from_utf8_lossy(w)),
+            None => String::new(),
+        };
+        out.push_str(&format!(
+            "{} {}:{}{within}: {}\n",
+            class_word(seam.class),
+            String::from_utf8_lossy(&seam.path),
+            seam.line,
+            seam.why
+        ));
+    }
+    out
+}
+
+fn class_word(class: SeamClass) -> &'static str {
+    match class {
+        SeamClass::Hard => "HARD",
+        SeamClass::Soft => "SOFT",
+        SeamClass::Use => "USE",
+        SeamClass::Abi => "ABI",
+        SeamClass::File => "FILE",
+    }
+}
+
 /// A graph walk refused (packet CTX-2).
 pub(crate) fn graph_refused_text(fault: GraphFault, node: &[u8], link: &[u8]) -> String {
     let why = match fault {
@@ -641,6 +776,34 @@ pub(crate) fn clip(text: &str, limit: usize, digest_hex: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Packet HAR-LIVE: a recalled assistant message shows the reasoning it
+    /// carried, first and under its own mark, and one without reasoning is
+    /// shown as it always was.
+    #[test]
+    fn a_recalled_assistant_message_shows_its_reasoning_first() {
+        let message = |reasoning: Option<&[u8]>| Message::Assistant {
+            text: b"said".to_vec(),
+            calls: vec![om_ir::harness_loop::CallRef {
+                id: b"c1".to_vec(),
+                name: b"echo".to_vec(),
+                raw_arguments: b"{}".to_vec(),
+            }],
+            reasoning: reasoning.map(<[u8]>::to_vec),
+        };
+        assert_eq!(
+            recall_bytes(&message(None)),
+            b"[assistant] said\n[call id=c1 name=echo] {}"
+        );
+        assert_eq!(
+            recall_bytes(&message(Some(b"why"))),
+            b"[assistant reasoning] why\n[assistant] said\n[call id=c1 name=echo] {}"
+        );
+        assert_eq!(
+            recall_bytes(&message(Some(b""))),
+            b"[assistant reasoning] \n[assistant] said\n[call id=c1 name=echo] {}"
+        );
+    }
+
     /// Packet HAR-NOTICE: a name is shown whole up to 64 bytes, and cut at
     /// a character boundary past that, with its length.
     #[test]
@@ -673,6 +836,7 @@ mod tests {
                 name: long.clone().into_bytes(),
                 raw_arguments: b"{}".to_vec(),
             }],
+            reasoning: None,
         }];
         let before = String::from_utf8(pointer_text(b"w", b"recall", 1, &span, false)).unwrap();
         assert!(

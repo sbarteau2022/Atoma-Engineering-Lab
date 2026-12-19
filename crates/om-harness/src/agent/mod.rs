@@ -38,6 +38,7 @@
 //! and skills (C105) are not built. Nothing in this module edits code
 //! (owner decision Q16).
 
+pub mod code;
 pub mod graph;
 pub mod judges;
 pub mod log;
