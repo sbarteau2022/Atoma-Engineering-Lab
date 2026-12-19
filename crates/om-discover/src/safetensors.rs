@@ -12,9 +12,19 @@
 //! that follows the header, and the ranges cover that data exactly, with no
 //! hole and no overlap.
 //!
-//! Not checked: a tensor's byte length against its shape and element type.
-//! The format description read for this intake gives no table of element
-//! sizes, and none is written here from memory.
+//!
+//! A tensor's byte length is checked against its shape and element type
+//! (outside audit 2026-12-19, ONE_MIND.md §8.4.21). The table of element
+//! widths and the rule are the reference implementation's
+//! (`FRONTIER.md` LIT-A-ADAPT-24: `huggingface/safetensors`,
+//! `safetensors/src/tensor.rs`, `Dtype::bitsize` and `Metadata::validate`,
+//! read 2026-12-19): a tensor's bits are its element width times the product
+//! of its dimensions, that count must be a whole number of bytes, and it
+//! must equal the length of the tensor's byte range. A product that does not
+//! fit is refused, and so is an element type the table does not name.
+//! Before this check a header could state a shape of any size over a range
+//! of any length, and a reader that sized its work from the shape would read
+//! past the range.
 
 use crate::cfg::{as_array, as_object, as_str, refuse, show};
 use om_ir::OmError;
@@ -27,6 +37,55 @@ use std::path::Path;
 
 /// The format's limit on the header, in bytes (LIT-A-ADAPT-02).
 pub const MAX_HEADER_BYTES: u64 = 100_000_000;
+
+/// Bits of one element of each element type the format names
+/// (LIT-A-ADAPT-24, `Dtype::bitsize`). `None` for a name the format does not
+/// have.
+pub fn dtype_bits(dtype: &str) -> Option<u64> {
+    Some(match dtype {
+        "F4" => 4,
+        "F6_E2M3" | "F6_E3M2" => 6,
+        "BOOL" | "U8" | "I8" | "F8_E5M2" | "F8_E4M3" | "F8_E8M0" | "F8_E4M3FNUZ"
+        | "F8_E5M2FNUZ" => 8,
+        "I16" | "U16" | "F16" | "BF16" => 16,
+        "I32" | "U32" | "F32" => 32,
+        "I64" | "U64" | "F64" | "C64" => 64,
+        _ => return None,
+    })
+}
+
+/// The bytes a tensor of `dtype` and `shape` occupies, by the reference
+/// rule: element bits times the product of the dimensions, a whole number
+/// of bytes. A scalar (no dimensions) is one element.
+fn expected_bytes(field: &str, shown: &str, dtype: &str, shape: &[u64]) -> Result<u64, OmError> {
+    let bits = dtype_bits(dtype).ok_or_else(|| {
+        refuse(
+            &format!("{field}.dtype"),
+            "is not an element type of the safetensors format",
+            format!("path={shown}, dtype={dtype:?}"),
+        )
+    })?;
+    let overflow = || {
+        refuse(
+            &format!("{field}.shape"),
+            "the tensor's size in bits does not fit in 64 bits",
+            format!("path={shown}, dtype={dtype}, shape={shape:?}"),
+        )
+    };
+    let mut elements = 1u64;
+    for dim in shape {
+        elements = elements.checked_mul(*dim).ok_or_else(overflow)?;
+    }
+    let total_bits = elements.checked_mul(bits).ok_or_else(overflow)?;
+    if total_bits % 8 != 0 {
+        return Err(refuse(
+            &format!("{field}.shape"),
+            "the tensor's size is not a whole number of bytes",
+            format!("path={shown}, dtype={dtype}, shape={shape:?}, bits={total_bits}"),
+        ));
+    }
+    Ok(total_bits / 8)
+}
 
 /// One tensor as its file's header states it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,6 +271,18 @@ pub(crate) fn parse_header(shown: &str, file_bytes: u64, header: &[u8]) -> Resul
                 format!(
                     "path={shown}, begin={}, end={}, data_bytes={data_bytes}",
                     range.0, range.1
+                ),
+            ));
+        }
+        let want = expected_bytes(&field, shown, &dtype, &shape)?;
+        if range.1 - range.0 != want {
+            return Err(refuse(
+                &format!("{field}.data_offsets"),
+                "the tensor's byte range is not the size its shape and element type give",
+                format!(
+                    "path={shown}, dtype={dtype}, shape={shape:?}, range_bytes={}, \
+                     expected_bytes={want}",
+                    range.1 - range.0
                 ),
             ));
         }

@@ -113,32 +113,11 @@ mod ffi {
         message: [c_char; 256],
     }
 
-    /// `rt_substrate`, 136 bytes.
-    #[repr(C)]
-    struct RtSubstrate {
-        os: u32,
-        arch: u32,
-        logical_cores: u32,
-        perf_cores: u32,
-        memory_bytes: u64,
-        page_bytes: u32,
-        backends: u32,
-        known: u32,
-        reserved: u32,
-        cpu_name: [c_char; 96],
-    }
-
-    /// `rt_accel`, 128 bytes.
-    #[repr(C)]
-    struct RtAccel {
-        kind: u32,
-        unified_memory: u32,
-        working_set_bytes: u64,
-        max_buffer_bytes: u64,
-        known: u32,
-        reserved: u32,
-        name: [c_char; 96],
-    }
+    /// `rt_substrate` and `rt_accel` are the checked mirrors in `crate::abi`
+    /// (their offsets are compared with the header's by
+    /// `abi::verify_layout`; outside audit 2026-12-19, ONE_MIND.md 8.4.21).
+    use crate::abi::rt_accel as RtAccel;
+    use crate::abi::rt_substrate as RtSubstrate;
 
     /// `rt_accel_arch` is the checked mirror in `crate::abi` (its offsets are
     /// compared with the header's by `abi::verify_layout`).

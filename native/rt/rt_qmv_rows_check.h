@@ -22,6 +22,24 @@ struct QmvRowsCall {
     int scale_cols;  // groups a matrix row
 };
 
+// The kernels of this family index the matrix, x and y with 32-bit signed offsets (out_row * row_bytes,
+// m * COLS, m * OUT + out_row). Empty when every such offset of the call fits; otherwise the refusal. A matrix whose
+// packed bytes pass 2^31 - 1 would wrap the offset on the GPU, where nothing reports it, so the host refuses it
+// (outside audit 2026-12-19, ONE_MIND.md 8.4.21). No shape served today is near the bound: the largest matrix of the
+// baseline checkpoint is the head, 248320 x 1024 at 8 bits, 254 MB.
+inline std::string qmv_rows_offsets_refusal(long long rows, long long cols, long long out, long long bits) {
+    constexpr long long kMax = 2147483647LL;
+    auto n = [](long long v) { return std::to_string(v); };
+    if (rows < 1 || cols < 1 || out < 1 || bits < 1) return "";  // named by the rules below
+    if (out > (kMax * 8 / bits) / cols) {
+        return "matrix bytes above the kernel's 32-bit offsets (out=" + n(out) + ", cols=" + n(cols) + ", bits=" +
+               n(bits) + ", limit=" + n(kMax) + ")";
+    }
+    if (rows > kMax / cols) return "x values above the kernel's 32-bit offsets (rows=" + n(rows) + ", cols=" + n(cols) + ")";
+    if (rows > kMax / out) return "y values above the kernel's 32-bit offsets (rows=" + n(rows) + ", out=" + n(out) + ")";
+    return "";
+}
+
 // Empty when the call can launch; otherwise the refusal, which starts with the name of the broken rule.
 inline std::string qmv_rows_refusal(const QmvRowsCall& c, int cap) {
     auto n = [](int v) { return std::to_string(v); };
@@ -38,7 +56,7 @@ inline std::string qmv_rows_refusal(const QmvRowsCall& c, int cap) {
         return "group not 64 (scales " + n(c.scale_rows) + "x" + n(c.scale_cols) + " for a matrix " + n(c.out) +
                "x" + n(c.cols) + ")";
     }
-    return "";
+    return qmv_rows_offsets_refusal(c.rows, c.cols, c.out, c.bits);
 }
 
 }  // namespace rt

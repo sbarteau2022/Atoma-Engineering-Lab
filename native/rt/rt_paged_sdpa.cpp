@@ -21,7 +21,9 @@
 #include <cstdio>
 #include <functional>
 #include <iostream>
+#include <cstring>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -1082,32 +1084,72 @@ TileYZ choose_tile(int maximum, int y_full, int z_full) {
 
 #if defined(__APPLE__)
 
+// True when the image path's last component is exactly libmlx.dylib. A
+// substring match would also take "notlibmlx.dylib.bak/other" (outside audit
+// 2026-12-19, ONE_MIND.md 8.4.21).
+bool is_libmlx_image(const char* image) {
+    if (image == nullptr) return false;
+    const char* slash = std::strrchr(image, '/');
+    return std::strcmp(slash == nullptr ? image : slash + 1, "libmlx.dylib") == 0;
+}
+
+// The symbol table walk reads the image dyld mapped for this process. dyld
+// has already accepted the file, so a malformed table here is a fault in the
+// image, and each read is still bounded: a load command must lie inside
+// sizeofcmds and be at least a load_command, and a string offset must lie
+// inside the string table. A broken bound is refused by name, not walked.
 template <typename Fn>
 Fn resolve_mlx_local(const char* symbol) {
     for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
         const char* image = _dyld_get_image_name(i);
-        if (image == nullptr || std::strstr(image, "libmlx.dylib") == nullptr) continue;
+        if (!is_libmlx_image(image)) continue;
         auto* mh = reinterpret_cast<const mach_header_64*>(_dyld_get_image_header(i));
+        if (mh == nullptr || mh->magic != MH_MAGIC_64) {
+            throw std::runtime_error(
+                "paged_sdpa: libmlx image header is not a 64-bit Mach-O header; its symbol "
+                "table is not read");
+        }
         const intptr_t slide = _dyld_get_image_vmaddr_slide(i);
         const uint8_t* cursor = reinterpret_cast<const uint8_t*>(mh) + sizeof(mach_header_64);
+        uint64_t left = mh->sizeofcmds;
         const symtab_command* sym = nullptr;
         const segment_command_64* linkedit = nullptr;
         for (uint32_t c = 0; c < mh->ncmds; ++c) {
+            if (left < sizeof(load_command)) {
+                throw std::runtime_error(
+                    "paged_sdpa: libmlx load commands run past sizeofcmds (command=" +
+                    std::to_string(c) + ", ncmds=" + std::to_string(mh->ncmds) + ")");
+            }
             auto* cmd = reinterpret_cast<const load_command*>(cursor);
-            if (cmd->cmd == LC_SYMTAB) sym = reinterpret_cast<const symtab_command*>(cmd);
-            if (cmd->cmd == LC_SEGMENT_64) {
+            if (cmd->cmdsize < sizeof(load_command) || cmd->cmdsize > left) {
+                throw std::runtime_error(
+                    "paged_sdpa: libmlx load command has a size outside the command area "
+                    "(command=" + std::to_string(c) + ", cmdsize=" +
+                    std::to_string(cmd->cmdsize) + ", left=" + std::to_string(left) + ")");
+            }
+            if (cmd->cmd == LC_SYMTAB && cmd->cmdsize >= sizeof(symtab_command)) {
+                sym = reinterpret_cast<const symtab_command*>(cmd);
+            }
+            if (cmd->cmd == LC_SEGMENT_64 && cmd->cmdsize >= sizeof(segment_command_64)) {
                 auto* seg = reinterpret_cast<const segment_command_64*>(cmd);
-                if (std::strcmp(seg->segname, "__LINKEDIT") == 0) linkedit = seg;
+                if (std::strncmp(seg->segname, "__LINKEDIT", sizeof(seg->segname)) == 0) {
+                    linkedit = seg;
+                }
             }
             cursor += cmd->cmdsize;
+            left -= cmd->cmdsize;
         }
         if (sym == nullptr || linkedit == nullptr) continue;
         const uintptr_t linkedit_base =
             static_cast<uintptr_t>(slide) + linkedit->vmaddr - linkedit->fileoff;
         auto* nl = reinterpret_cast<const nlist_64*>(linkedit_base + sym->symoff);
         const char* strs = reinterpret_cast<const char*>(linkedit_base + sym->stroff);
+        const size_t want = std::strlen(symbol);
         for (uint32_t s = 0; s < sym->nsyms; ++s) {
-            if (std::strcmp(strs + nl[s].n_un.n_strx, symbol) == 0) {
+            const uint32_t at = nl[s].n_un.n_strx;
+            // The name and its terminator must lie inside the string table.
+            if (at >= sym->strsize || sym->strsize - at <= want) continue;
+            if (std::memcmp(strs + at, symbol, want + 1) == 0) {
                 return reinterpret_cast<Fn>(static_cast<uintptr_t>(nl[s].n_value) +
                                             static_cast<uintptr_t>(slide));
             }
@@ -1181,7 +1223,9 @@ std::string pipeline_cache_key(
         if (in.dtype() == mx::bfloat16) key << 'b';
         else if (in.dtype() == mx::float32) key << 'f';
         else if (in.dtype() == mx::uint32) key << 'u';
-        else key << 'x';
+        // Any other type is keyed by its own id and width, so two types this
+        // table does not name never share a row.
+        else key << 'x' << static_cast<int>(in.dtype().val()) << '.' << int(in.dtype().size());
         key << (in.ndim() == 0 ? 's' : in.size() < 8 ? 'c' : 'd');
     }
     for (const auto& [name, arg] : templ) {
@@ -1189,7 +1233,9 @@ std::string pipeline_cache_key(
         if (const auto* i = std::get_if<int>(&arg)) key << *i;
         else if (const auto* b = std::get_if<bool>(&arg)) key << (*b ? 't' : 'f');
         else if (const auto* d = std::get_if<mx::Dtype>(&arg)) {
-            key << ( *d == mx::bfloat16 ? "bf16" : *d == mx::float32 ? "f32" : "other");
+            if (*d == mx::bfloat16) key << "bf16";
+            else if (*d == mx::float32) key << "f32";
+            else key << "other" << static_cast<int>(d->val()) << '.' << int(d->size());
         }
     }
     return key.str();
@@ -1199,7 +1245,18 @@ PagedPipelineMax pipeline_maximum(
     const char* site, const mx::fast::CustomKernelFunction& fn, const std::vector<mx::array>& inputs,
     const std::vector<mx::Shape>& shapes, const std::vector<mx::Dtype>& dtypes,
     const std::vector<std::pair<std::string, mx::fast::TemplateArg>>& templ) {
+    // One process-wide lock covers the table and the capture below. The table
+    // is a plain map, and the capture swaps std::cout's buffer, which is one
+    // per process: two threads inside it would each restore the other's
+    // buffer, and the second would leave std::cout pointing at a destroyed
+    // stringstream (outside audit 2026-12-19, reproduced on the M1 30 of 30;
+    // ONE_MIND.md 8.4.21). Held across the pipeline build: the build runs
+    // once per key, and every later call is one map lookup under the lock.
+    // Limit on record: while the capture is open, text another thread writes
+    // to std::cout lands in the capture and is discarded with it.
+    static std::mutex mu;
     static std::map<std::string, PagedPipelineMax> cache;
+    const std::lock_guard<std::mutex> lock(mu);
     const std::string key = pipeline_cache_key(site, inputs, templ);
     if (const auto it = cache.find(key); it != cache.end()) return it->second;
 

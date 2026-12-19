@@ -1,0 +1,2 @@
+DRY 8bit: 33 passes gave the single steps' ids; no time was recorded
+DRY 4bit: 33 passes gave the single steps' ids; no time was recorded

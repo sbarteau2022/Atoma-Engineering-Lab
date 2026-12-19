@@ -44,9 +44,11 @@
 //! single splay); the bound is on the sum. Appending one token to an
 //! automaton is amortized O(log V) for its transitions plus amortized
 //! O(log n) for the most recent end positions, which are one path assignment
-//! on a link-cut forest over the suffix links ([`Recency`]: at most five
-//! forest operations per append, each O(log n) amortized by the standard
-//! link-cut analysis); a walk of that path was as long as the sequence on
+//! on a link-cut forest over the suffix links ([`Recency`]: at most four
+//! splays or accesses per append, each O(log n) amortized by the standard
+//! link-cut analysis, and at most two nodes attached as leaves with no
+//! access, the new state and a clone, which the same potential charges
+//! O(log n) each); a walk of that path was as long as the sequence on
 //! periodic text. The prefix chain hash the regulator
 //! checks, and the lane's check that the view extends what it holds, start
 //! from the core's chain of the sequence's full pages (`DraftView::chain`):
@@ -500,8 +502,15 @@ impl Automaton {
             return None;
         }
         let from = self.agrees_from(view.chain)?;
-        let mine = &self.tokens[from..];
-        (mine == &view.tokens[from..self.tokens.len()]).then_some(mine.len())
+        // Counted where the comparison is made, one per token looked at.
+        let mut compared = 0;
+        for (mine, theirs) in self.tokens[from..].iter().zip(&view.tokens[from..]) {
+            compared += 1;
+            if mine != theirs {
+                return None;
+            }
+        }
+        Some(compared)
     }
 }
 
@@ -541,11 +550,13 @@ fn fold_prefix(
     let pt = page_tokens.max(1) as usize;
     let k = chain.len().min(tokens.len() / pt);
     let mut parent: Option<BlockHash> = k.checked_sub(1).map(|j| chain[j]);
-    let rest = &tokens[k * pt..];
-    for block in rest.chunks(pt) {
+    // Counted where the hashing is done, one per token handed to the hash.
+    let mut hashed = 0;
+    for block in tokens[k * pt..].chunks(pt) {
         parent = Some(BlockManager::chain_hash(parent.as_ref(), block, salt));
+        hashed += block.len();
     }
-    (Digest32(parent.unwrap_or([0u8; 32])), rest.len())
+    (Digest32(parent.unwrap_or([0u8; 32])), hashed)
 }
 
 // --------------------------------------------------------------- the tables
@@ -760,6 +771,9 @@ pub(crate) struct LaneState {
     /// regulator's prefix (`ask`). `None` where that step did not run.
     #[cfg(test)]
     pub last_ask: (Option<usize>, Option<usize>),
+    /// Tokens the last ask appended to the sequence's automaton.
+    #[cfg(test)]
+    pub last_appended: usize,
 }
 
 impl LaneState {
@@ -780,6 +794,8 @@ impl LaneState {
             tables: LaneTables::default(),
             #[cfg(test)]
             last_ask: (None, None),
+            #[cfg(test)]
+            last_appended: 0,
         }
     }
 
@@ -866,9 +882,14 @@ impl LaneState {
         #[cfg(test)]
         {
             self.last_ask = (compared, None);
+            self.last_appended = 0;
         }
         for &t in &view.tokens[a.tokens.len()..] {
             a.push(t);
+            #[cfg(test)]
+            {
+                self.last_appended += 1;
+            }
         }
         let Some((len, end)) = a.longest_match() else {
             return Ok(None);
@@ -1615,10 +1636,14 @@ mod tests {
         let pt = 4usize;
         let tokens = pattern(2, 6000);
         let (policy, shared) = live_lane();
+        let appended = std::cell::Cell::new(0usize);
         let cost = |n: usize, chain: &[BlockHash]| {
             let v = view(&tokens[..n], chain, &[], 16);
             let drafted = policy.draft(&v);
-            let (compared, hashed) = shared.borrow().lane.as_ref().unwrap().last_ask;
+            let lane = shared.borrow();
+            let lane = lane.lane.as_ref().unwrap();
+            let (compared, hashed) = lane.last_ask;
+            appended.set(lane.last_appended);
             (drafted.len(), compared, hashed)
         };
         let mut asked = 0usize;
@@ -1630,6 +1655,9 @@ mod tests {
             let (compared, hashed) = (compared.unwrap(), hashed.unwrap());
             assert!(compared < 2 * pt, "n={n}: compared {compared}");
             assert!(hashed <= pt, "n={n}: hashed {hashed}");
+            // Only the tokens since the last ask reach the automaton.
+            let want = if asked == 0 { n } else { 3 };
+            assert_eq!(appended.get(), want, "n={n}: appended");
             asked += 1;
         }
         assert!(asked > 1900);
@@ -2091,5 +2119,99 @@ mod record_faults {
         let appended: Vec<u64> = last.body().pages_appended.iter().map(|r| r.id).collect();
         assert_eq!(appended, vec![pages[1].packed(), pages[2].packed()]);
         assert_eq!(last.body().input_tokens, vec![y0, ys[1], ys[2]]);
+    }
+}
+
+/// A planted disagreement at `Pipeline::open`'s cross-check (packet
+/// F3-CAPTURE; review N1). The lane is on, so the scheduler's policy drafts;
+/// the depth served is decided as if it were not, or on another reason. The
+/// open refuses by name instead of running with a depth the scheduler did not
+/// decide.
+#[cfg(test)]
+mod open_faults {
+    use super::common::{sched_config, Fixture, Shape};
+    use crate::config::{regulator_policy, unit_weights, DriveConfig};
+    use crate::pipeline::{build_engine, served_depth, ForwardEnv, Pipeline, ServedDepth};
+    use crate::policy::RegSide;
+    use om_ir::model::Dtype;
+    use om_ir::regulator::Mode;
+    use om_ir::substrate::Backend;
+    use om_sched::NoAhead;
+
+    #[test]
+    fn a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name() {
+        let f = Fixture::new(false);
+        let cfg = DriveConfig {
+            sched: sched_config(&f, Shape::small()),
+            // Two regulator entries per running sequence: the pooled key's and
+            // the lane's.
+            regulator: regulator_policy(Mode::Shadow, 6, unit_weights().unwrap()).unwrap(),
+            ms_per_tick: 1,
+            pipeline_depth: 2,
+            length_history: crate::LengthHistory::Withheld,
+        };
+        let lane = super::DraftLane {
+            length: super::DraftLength::MatchLength,
+            source: super::DraftSource::Session,
+        };
+        let spec = crate::EngineSpec {
+            model: f.spec.model.clone(),
+            kv_dtype: Dtype::F32,
+            executor: crate::Executor::Reference,
+            kernels: None,
+            draft: Some(lane.clone()),
+        };
+        let env = ForwardEnv::shipped().unwrap();
+        let open = |served| {
+            let engine = build_engine(&cfg, &spec, &f.identity).unwrap();
+            Pipeline::open_served(
+                &cfg,
+                engine,
+                f.identity.clone(),
+                RegSide::live(cfg.regulator),
+                Backend::Reference,
+                &env,
+                None,
+                Some(lane.clone()),
+                served,
+            )
+        };
+        // What `open_with` decides: the lane's reason, one step in flight.
+        let honest = served_depth(&cfg, true).unwrap();
+        assert_eq!(
+            honest,
+            ServedDepth {
+                asked: 2,
+                depth: 1,
+                no_ahead: Some(NoAhead::DraftLane)
+            }
+        );
+        assert!(open(honest).is_ok());
+        // Planted: decided as if the lane were off (two steps, no reason), and
+        // on another reason than the lane's.
+        let off = served_depth(&cfg, false).unwrap();
+        assert_eq!(off.no_ahead, None);
+        let other = ServedDepth {
+            no_ahead: Some(NoAhead::RecurrentLayers),
+            ..honest
+        };
+        for (planted, said) in [
+            (off, "served=None, scheduler=Some(DraftLane)"),
+            (
+                other,
+                "served=Some(RecurrentLayers), scheduler=Some(DraftLane)",
+            ),
+        ] {
+            let Err(e) = open(planted) else {
+                panic!("a depth served on another reason was opened: {planted:?}");
+            };
+            let e = e.to_string();
+            assert!(
+                e.starts_with(
+                    "drive.open: the depth served was decided on another reason than the scheduler's"
+                ) && e.contains(said),
+                "{e}"
+            );
+        }
     }
 }

@@ -107,6 +107,15 @@ fn caps_are_what_the_header_computes() {
         (4, 3, 1)
     );
     assert_eq!((c.page_tokens, c.page_count, c.snapshot_count), (4, 8, 4));
+    assert_eq!(c.max_in_flight, 1, "the pool's max_in_flight, read back");
+    for n in [2, 3] {
+        let pool = PoolConfig {
+            max_in_flight: n,
+            ..pool()
+        };
+        let e = Engine::reference(&model(true), Dtype::F32, [7; 32], pool).unwrap();
+        assert_eq!(e.caps().max_in_flight, n);
+    }
     // three attention layers, K and V, 4 tokens, 2 kv heads, head dim 8, f32
     assert_eq!(c.page_bytes, 3 * 2 * 4 * 2 * 8 * 4);
     assert_eq!(c.snapshot_bytes, 256);

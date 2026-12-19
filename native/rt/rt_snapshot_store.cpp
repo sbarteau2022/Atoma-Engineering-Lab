@@ -44,12 +44,27 @@ inline uint16_t f32_to_bf16(float f) {
 
 }  // namespace
 
+// Bytes of the whole store; see PagePool::pool_bytes.
+uint64_t SnapshotStore::store_bytes(uint32_t count, uint64_t floats, bool use_bf16) {
+    const uint64_t one = checked_mul(floats, use_bf16 ? 2u : 4u, "SnapshotStore: floats_per_snapshot * element size");
+    const uint64_t all = checked_mul(one, count, "SnapshotStore: count * snapshot bytes");
+    if (all > uint64_t(PTRDIFF_MAX))
+        fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore: the store is larger than this host can address")
+                                      .kv("bytes", all)
+                                      .kv("limit", uint64_t(PTRDIFF_MAX)));
+    return all;
+}
+
 SnapshotStore::SnapshotStore(uint32_t count, uint64_t floats_per_snapshot, bool use_bf16)
-    : floats_(floats_per_snapshot), use_bf16_(use_bf16), slots_(count) {
+    : floats_((void(store_bytes(count, floats_per_snapshot, use_bf16)), floats_per_snapshot)),
+      use_bf16_(use_bf16),
+      slots_(count) {
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (count > 0 && floats_per_snapshot > 0) {
         const auto dt = use_bf16_ ? mlx::core::bfloat16 : mlx::core::float32;
-        device_pool_ = mlx::core::zeros({int(count), int(floats_per_snapshot)}, dt, mlx::core::Device::gpu);
+        device_pool_ = mlx::core::zeros({checked_int(count, "SnapshotStore: count"),
+                                         checked_int(floats_per_snapshot, "SnapshotStore: floats_per_snapshot")},
+                                        dt, mlx::core::Device::gpu);
         mlx::core::eval(device_pool_);
         mlx::core::synchronize(mlx::core::default_stream(mlx::core::Device::gpu));
     } else if (use_bf16_) {
@@ -109,7 +124,7 @@ std::vector<rt_snapshot_ref> SnapshotStore::alloc(uint32_t count) {
     return out;
 }
 
-void SnapshotStore::free(const rt_snapshot_ref* snaps, uint32_t count) {
+void SnapshotStore::check_free(const rt_snapshot_ref* snaps, uint32_t count) const {
     if (count == 0) return;
     if (snaps == nullptr) {
         fail(RT_INVALID_ARGUMENT, "snapshot free: snaps is NULL with count " + std::to_string(count));
@@ -127,6 +142,22 @@ void SnapshotStore::free(const rt_snapshot_ref* snaps, uint32_t count) {
             fail(RT_INVALID_ARGUMENT, at(i) + snap_name("duplicate", snaps[i]));
         }
     }
+}
+
+void SnapshotStore::check_write(rt_snapshot_ref snap) const {
+    const Slot& s = checked(snap);
+    if (s.pins > 0) fail(RT_BUSY, snap_name("pinned", snap));
+    refuse_immutable(s, snap);
+}
+
+void SnapshotStore::check_write_raw(const void* in, uint64_t bytes) const {
+    const uint64_t esz = use_bf16_ ? 2 : 4;
+    if (in == nullptr && bytes != 0) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::write_raw: in is NULL").kv("bytes", bytes));
+    if (bytes != floats_ * esz) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::write_raw: byte count does not match the snapshot size").kv("got", bytes).kv("expected", floats_ * esz));
+}
+
+void SnapshotStore::free(const rt_snapshot_ref* snaps, uint32_t count) {
+    check_free(snaps, count);
     for (uint32_t i = 0; i < count; ++i) {
         Slot& s = slots_[snaps[i].index];
         s.allocated = false;
@@ -212,6 +243,7 @@ const float* SnapshotStore::data(rt_snapshot_ref snap) const {
 }
 
 void SnapshotStore::read_floats(rt_snapshot_ref snap, float* out, uint64_t floats) const {
+    if (out == nullptr && floats != 0) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::read_floats: out is NULL").kv("floats", floats));
     if (floats != floats_) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::read_floats: element count does not match the snapshot size").kv("got", floats).kv("snapshot_floats", floats_));
     const Slot& s = checked(snap);
     check_digest(s, snap.index, snap.generation);
@@ -229,6 +261,7 @@ void SnapshotStore::read_floats(rt_snapshot_ref snap, float* out, uint64_t float
 }
 
 void SnapshotStore::write_floats(rt_snapshot_ref snap, const float* in, uint64_t floats) {
+    if (in == nullptr && floats != 0) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::write_floats: in is NULL").kv("floats", floats));
     if (floats != floats_) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::write_floats: element count does not match the snapshot size").kv("got", floats).kv("snapshot_floats", floats_));
     Slot& s = checked(snap);
     refuse_immutable(s, snap);
@@ -251,6 +284,7 @@ void SnapshotStore::write_floats(rt_snapshot_ref snap, const float* in, uint64_t
 
 void SnapshotStore::read_raw(rt_snapshot_ref snap, void* out, uint64_t bytes) const {
     const uint64_t esz = use_bf16_ ? 2 : 4;
+    if (out == nullptr && bytes != 0) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::read_raw: out is NULL").kv("bytes", bytes));
     if (bytes != floats_ * esz) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::read_raw: byte count does not match the snapshot size").kv("got", bytes).kv("expected", floats_ * esz));
     const Slot& s = checked(snap);
     check_digest(s, snap.index, snap.generation);
@@ -265,8 +299,7 @@ void SnapshotStore::read_raw(rt_snapshot_ref snap, void* out, uint64_t bytes) co
 }
 
 void SnapshotStore::write_raw(rt_snapshot_ref snap, const void* in, uint64_t bytes) {
-    const uint64_t esz = use_bf16_ ? 2 : 4;
-    if (bytes != floats_ * esz) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::write_raw: byte count does not match the snapshot size").kv("got", bytes).kv("expected", floats_ * esz));
+    check_write_raw(in, bytes);
     Slot& s = checked(snap);
     refuse_immutable(s, snap);
     if (bytes == 0) {

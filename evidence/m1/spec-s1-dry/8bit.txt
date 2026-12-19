@@ -1,0 +1,144 @@
+PR-SPEC-S1 dry
+checkpoint_label 8bit
+weights_digest 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+commit f65789fdb5325193fd998007d5f2ed396119d4afa591edcd4f8fc83d89a877da
+ids_sha256 0c79d00e8d7366c41b2b696c4ad8bdcea1aaba137f3e516397a05a1eb5baa001
+vocab 248320
+arch applegpu_g13g
+attn_read paged-decode
+overlap on
+ignored_prefixes vision_tower.
+page_tokens 64
+rounds 0
+kernel_answer verify 77223f953303d476708f7c401634dda11691987ec37439d398f298fc82bd2cb9
+solo verify 128 0 0 -
+solo verify 128 0 1 -
+solo verify 128 0 2 -
+solo verify 128 0 3 -
+solo verify 128 0 4 -
+solo verify 128 0 5 -
+solo verify 128 0 6 -
+solo verify 128 0 7 -
+solo verify 128 0 8 -
+solo verify 128 0 9 -
+solo verify 128 0 10 -
+solo verify 128 0 11 -
+solo verify 128 0 12 -
+solo verify 128 0 13 -
+solo verify 128 0 14 -
+solo verify 128 0 15 -
+solo verify 512 0 0 -
+solo verify 512 0 1 -
+solo verify 512 0 2 -
+solo verify 512 0 3 -
+solo verify 512 0 4 -
+solo verify 512 0 5 -
+solo verify 512 0 6 -
+solo verify 512 0 7 -
+solo verify 512 0 8 -
+solo verify 512 0 9 -
+solo verify 512 0 10 -
+solo verify 512 0 11 -
+solo verify 512 0 12 -
+solo verify 512 0 13 -
+solo verify 512 0 14 -
+solo verify 512 0 15 -
+solo verify 1024 0 0 -
+solo verify 1024 0 1 -
+solo verify 1024 0 2 -
+solo verify 1024 0 3 -
+solo verify 1024 0 4 -
+solo verify 1024 0 5 -
+solo verify 1024 0 6 -
+solo verify 1024 0 7 -
+solo verify 1024 0 8 -
+solo verify 1024 0 9 -
+solo verify 1024 0 10 -
+solo verify 1024 0 11 -
+solo verify 1024 0 12 -
+solo verify 1024 0 13 -
+solo verify 1024 0 14 -
+solo verify 1024 0 15 -
+pass 128 0 2 full - next -
+pass 128 0 2 0 - next -
+pass 128 0 4 full - next -
+pass 128 0 4 0 - next -
+pass 128 0 4 1 - next -
+pass 128 0 8 full - next -
+pass 128 0 8 0 - next -
+pass 128 0 8 3 - next -
+pass 128 0 16 full - next -
+pass 128 0 16 0 - next -
+pass 128 0 16 7 - next -
+pass 512 0 2 full - next -
+pass 512 0 2 0 - next -
+pass 512 0 4 full - next -
+pass 512 0 4 0 - next -
+pass 512 0 4 1 - next -
+pass 512 0 8 full - next -
+pass 512 0 8 0 - next -
+pass 512 0 8 3 - next -
+pass 512 0 16 full - next -
+pass 512 0 16 0 - next -
+pass 512 0 16 7 - next -
+pass 1024 0 2 full - next -
+pass 1024 0 2 0 - next -
+pass 1024 0 4 full - next -
+pass 1024 0 4 0 - next -
+pass 1024 0 4 1 - next -
+pass 1024 0 8 full - next -
+pass 1024 0 8 0 - next -
+pass 1024 0 8 3 - next -
+pass 1024 0 16 full - next -
+pass 1024 0 16 0 - next -
+pass 1024 0 16 7 - next -
+kernel_answer off 77223f953303d476708f7c401634dda11691987ec37439d398f298fc82bd2cb9
+solo off 128 0 0 -
+solo off 128 0 1 -
+solo off 128 0 2 -
+solo off 128 0 3 -
+solo off 128 0 4 -
+solo off 128 0 5 -
+solo off 128 0 6 -
+solo off 128 0 7 -
+solo off 128 0 8 -
+solo off 128 0 9 -
+solo off 128 0 10 -
+solo off 128 0 11 -
+solo off 128 0 12 -
+solo off 128 0 13 -
+solo off 128 0 14 -
+solo off 128 0 15 -
+solo off 512 0 0 -
+solo off 512 0 1 -
+solo off 512 0 2 -
+solo off 512 0 3 -
+solo off 512 0 4 -
+solo off 512 0 5 -
+solo off 512 0 6 -
+solo off 512 0 7 -
+solo off 512 0 8 -
+solo off 512 0 9 -
+solo off 512 0 10 -
+solo off 512 0 11 -
+solo off 512 0 12 -
+solo off 512 0 13 -
+solo off 512 0 14 -
+solo off 512 0 15 -
+solo off 1024 0 0 -
+solo off 1024 0 1 -
+solo off 1024 0 2 -
+solo off 1024 0 3 -
+solo off 1024 0 4 -
+solo off 1024 0 5 -
+solo off 1024 0 6 -
+solo off 1024 0 7 -
+solo off 1024 0 8 -
+solo off 1024 0 9 -
+solo off 1024 0 10 -
+solo off 1024 0 11 -
+solo off 1024 0 12 -
+solo off 1024 0 13 -
+solo off 1024 0 14 -
+solo off 1024 0 15 -
+end 33
