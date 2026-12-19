@@ -307,7 +307,7 @@ and wire it in". Parts 1 to 4 are written and committed BEFORE any number of par
       - crates/om-torus/src/scope.rs: the prefix-only scope tracker (moved from the bench,
         unchanged logic, 3 unit tests).
       - om-torus recall_store: rule `scope` (tag 5). A store may carry a byte table (id ->
-        token bytes, format v3); a store without one still writes v1/v2 bytes, so every
+        token bytes, format v2); a store without one still writes v1 bytes, so every
         existing digest is unchanged. read_scoped(ctx, cursor, exclude): the exact 3-token
         key first (= freq); on a miss, the last-token bucket (<= 1024 most recent) votes
         through the top 16 scope-kernel scores. ScopeCursor keeps the tracker per sequence
@@ -361,3 +361,19 @@ and wire it in". Parts 1 to 4 are written and committed BEFORE any number of par
       from harness sessions by default (store from A-3 sessions, §8.7 lane R row). H-A2
       fails -> cross-run recall is not the lever on this workload; the store stays per
       session. No tok/s claim, no PR-RECALL-1 cell is read from text-only replay.
+
+9. AUDIT OF THIS PACKET'S CODE (2026-12-19, asked by the owner: "audit this")
+  Read again by the thread on another model before the nightly independent review. Three
+  findings, all fixed with tests (crates/om-torus/tests/recall_store.rs):
+  9.1 ScopeCursor::advance kept its tracker state when the new context had the same length
+      and last token as the fed one but differed earlier. No measured number used such a
+      sequence (parts 6 and 7 walk one stream forward), so no result changes; a served lane
+      whose sequence was re-planned could have typed the wrong scope. The cursor now keeps
+      the fed ids and restarts unless the context extends them
+      (`a_context_that_differs_before_its_last_fed_token_restarts_the_cursor`).
+  9.2 Store::build_with_pieces gave a stream id outside the byte table no bytes, silently.
+      It is refused by number (`a_stream_id_outside_the_byte_table_is_refused_by_number`).
+  9.3 Part 7 and the adjustment row said the byte-table store format is v3. The code
+      writes version 2 (VERSION_PIECES). The texts are corrected.
+  Not findings: the store digest covers the byte table; replay refuses another store, rule
+  or lane; lane R stays off by default and reference-only.

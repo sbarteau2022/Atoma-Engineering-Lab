@@ -392,3 +392,34 @@ fn a_kept_cursor_reads_as_a_fresh_one_and_restarts_when_the_context_does_not_ext
         s.read(&other, Rule::Scope, None)
     );
 }
+
+/// Audit of 2026-12-19: the cursor once compared only the length and the last
+/// fed token, so a context that differed earlier kept the old tracker state
+/// and addressed another scope than a fresh read.
+#[test]
+fn a_context_that_differs_before_its_last_fed_token_restarts_the_cursor() {
+    let s = scoped(&[&[0, 1, 3, 4, 3, 5, 6, 2]]);
+    // Same length, same last token, another scope before it: `(` against `y`.
+    let first: Vec<u32> = vec![4, 3];
+    let second: Vec<u32> = vec![9, 3];
+    let mut kept = s.scope_cursor();
+    kept.advance(&s, &first);
+    kept.advance(&s, &second);
+    let mut fresh = s.scope_cursor();
+    fresh.advance(&s, &second);
+    assert_eq!(format!("{kept:?}"), format!("{fresh:?}"));
+    // And a longer context that keeps the old last token in place.
+    let longer: Vec<u32> = vec![9, 3, 6];
+    let mut kept = s.scope_cursor();
+    kept.advance(&s, &first);
+    kept.advance(&s, &longer);
+    let mut fresh = s.scope_cursor();
+    fresh.advance(&s, &longer);
+    assert_eq!(format!("{kept:?}"), format!("{fresh:?}"));
+}
+
+#[test]
+fn a_stream_id_outside_the_byte_table_is_refused_by_number() {
+    let e = Store::build_with_pieces(CARD_PARAMS, &[vec![1, 2, 99, 3]], pieces()).unwrap_err();
+    assert!(e.to_string().contains("token id 99"), "{e}");
+}

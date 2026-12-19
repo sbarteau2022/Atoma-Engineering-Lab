@@ -77,6 +77,13 @@ jobs:
       - name: Clippy, warnings denied
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # The relay's TLS client is behind a feature the workspace build leaves
+      # off; a feature CI never compiles rots (packet RELAY-1).
+      - name: Clippy and the relay tests with upstream-tls, warnings denied
+        run: |
+          cargo clippy --package om-server --features upstream-tls --all-targets -- -D warnings
+          cargo test --package om-server --features upstream-tls --test relay
+
       - name: Workspace tests
         run: cargo test --workspace
 

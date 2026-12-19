@@ -296,38 +296,41 @@ pub fn scope_address(p: &Params, path: &[u32], out: &mut [u32]) {
 #[derive(Clone, Debug)]
 pub struct ScopeCursor {
     tracker: crate::scope::Tracker,
-    fed: usize,
-    last: Option<u32>,
+    /// Every token fed so far, in order: what a later context must begin
+    /// with for the tracker's state to still be its prefix's.
+    seen: Vec<u32>,
     addr: Vec<u32>,
     path: Vec<u32>,
 }
 
 impl ScopeCursor {
     /// Feeds `ctx`'s tokens past those already fed. A context that does not
-    /// extend the one fed before (it is shorter, or its token at the old end
-    /// differs) restarts the tracker from the first token.
+    /// begin with every token fed before, in order, restarts the tracker from
+    /// the first token, so a kept cursor always reads as a fresh one would
+    /// (found by the audit of 2026-12-19: comparing only the length and the
+    /// last fed token let a context that differed earlier keep stale state).
+    /// A token outside the store's byte table has no bytes; `om-server`
+    /// refuses a table that is not the tokenizer's before it serves.
     pub fn advance(&mut self, store: &Store, ctx: &[u32]) {
-        let extends =
-            self.fed <= ctx.len() && (self.fed == 0 || Some(ctx[self.fed - 1]) == self.last);
+        let extends = ctx.len() >= self.seen.len() && ctx[..self.seen.len()] == self.seen[..];
         if !extends {
             *self = store.scope_cursor();
         }
         if let Some(pieces) = &store.pieces {
-            for &t in &ctx[self.fed..] {
+            for &t in &ctx[self.seen.len()..] {
                 for &b in pieces.get(t).unwrap_or(&[]) {
                     self.tracker.push(b);
                 }
             }
         }
-        self.fed = ctx.len();
-        self.last = ctx.last().copied();
+        self.seen.extend_from_slice(&ctx[self.seen.len()..]);
         self.tracker.path(&mut self.path);
         scope_address(&store.params, &self.path, &mut self.addr);
     }
 
     /// Tokens fed so far.
     pub fn fed(&self) -> usize {
-        self.fed
+        self.seen.len()
     }
 }
 
@@ -460,7 +463,13 @@ impl Store {
             for toks in streams {
                 let mut tr = crate::scope::Tracker::default();
                 for (k, &t) in toks.iter().enumerate() {
-                    for &b in pc.get(t).unwrap_or(&[]) {
+                    let Some(piece) = pc.get(t) else {
+                        return Err(Refuse::Format(format!(
+                            "stream token id {t} is outside the byte table of {} ids",
+                            pc.len()
+                        )));
+                    };
+                    for &b in piece {
                         tr.push(b);
                     }
                     tr.path(&mut path);
@@ -501,8 +510,7 @@ impl Store {
     pub fn scope_cursor(&self) -> ScopeCursor {
         ScopeCursor {
             tracker: crate::scope::Tracker::default(),
-            fed: 0,
-            last: None,
+            seen: Vec::new(),
             addr: vec![0u32; self.params.dims as usize],
             path: Vec::new(),
         }
@@ -650,7 +658,7 @@ impl Store {
     /// to `ctx` (so a served sequence pays only its new tokens' bytes).
     pub fn read_scoped(&self, ctx: &[u32], cur: &ScopeCursor, exclude: Option<u32>) -> Verdict {
         debug_assert_eq!(
-            cur.fed,
+            cur.seen.len(),
             ctx.len(),
             "scope cursor not advanced to the context"
         );
