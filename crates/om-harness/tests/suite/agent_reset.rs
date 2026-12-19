@@ -120,6 +120,7 @@ pub(super) fn run_with(
         memory: memory.map(|m| m as &mut dyn MemoryPort),
 
         workspace: None,
+        turns: None,
     };
     run_loop_ports(
         plan,

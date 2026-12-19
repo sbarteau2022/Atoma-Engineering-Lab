@@ -93,13 +93,21 @@ pub enum DecisionKind {
     /// A graph walk was answered (packet CTX-2). `arg` is the number of
     /// chain entries the graph was built from.
     GraphWalked,
+    /// A user turn arrived (packet HAR-TURN, the `UserTurn` entry). `choice`
+    /// is `task` (turn 1, the plan's task), `listed` (a turn the plan lists)
+    /// or `port` (a turn the turn port gave); `arg` is the turn's index.
+    UserTurn,
+    /// The model yielded the turn (packet HAR-TURN). `choice` is
+    /// `delivered` (the next user turn followed), `ended` (no turn was left)
+    /// or `source_failed`; `arg` is the user turn the yield answered.
+    Yielded,
     /// The run closed. `choice` is the outcome.
     Close,
 }
 
 impl DecisionKind {
     /// Every kind, in the order of the table in the module docs.
-    pub const ALL: [DecisionKind; 26] = [
+    pub const ALL: [DecisionKind; 28] = [
         DecisionKind::Open,
         DecisionKind::Archive,
         DecisionKind::Intent,
@@ -125,6 +133,8 @@ impl DecisionKind {
         DecisionKind::FileRead,
         DecisionKind::FilesHanded,
         DecisionKind::GraphWalked,
+        DecisionKind::UserTurn,
+        DecisionKind::Yielded,
         DecisionKind::Close,
     ];
 
@@ -156,6 +166,8 @@ impl DecisionKind {
             DecisionKind::FileRead => "file_read",
             DecisionKind::FilesHanded => "files_handed",
             DecisionKind::GraphWalked => "graph_walked",
+            DecisionKind::UserTurn => "user_turn",
+            DecisionKind::Yielded => "yielded",
             DecisionKind::Close => "close",
         }
     }

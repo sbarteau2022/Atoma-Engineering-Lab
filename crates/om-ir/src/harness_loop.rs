@@ -166,6 +166,17 @@ pub const LOOP_PLAN_VERSION_WORK: u16 = 6;
 /// exclusion list and the slice. A plan with neither keeps its version 1 to
 /// 6 bytes.
 pub const LOOP_PLAN_VERSION_SCOPE: u16 = 7;
+/// The loop plan encoding version of a plan that takes more than one user
+/// turn in one session (packet HAR-TURN): version 7's tail (the version 6
+/// tail and the scope, each written even when empty), then the turns
+/// production. A plan with no turn policy keeps its version 1 to 7 bytes.
+pub const LOOP_PLAN_VERSION_TURNS: u16 = 8;
+/// Most user turns one session may hold, the task (turn 1) included
+/// (packet HAR-TURN).
+pub const MAX_USER_TURNS: u32 = 1024;
+/// Longest text of one user turn after the first, in bytes (the task's own
+/// limit).
+pub const MAX_USER_TURN_BYTES: usize = MAX_PLAN_TEXT_BYTES;
 /// Deepest walk a graph policy may ask (packet CTX-2).
 pub const MAX_GRAPH_DEPTH: u32 = 4;
 /// Most wrong readbacks a reset policy may allow.
@@ -510,6 +521,13 @@ pub enum ToolTarget {
     /// with a graph policy declares exactly one; a plan without one declares
     /// none.
     GraphWalk,
+    /// The model yields the turn to the user (packet HAR-TURN): its reply
+    /// to the current user turn is done, and the next user turn is asked
+    /// for. It takes at most one parameter, an optional string `reply` (the
+    /// answer handed to the user; absent is the empty reply). A plan with a
+    /// turn policy declares exactly one; a plan without one declares none.
+    /// A reply with no call is not a yield: it stays an idle turn (C42).
+    Yield,
 }
 
 /// A tool as the plan declares it: the offer and what a call does.
@@ -958,6 +976,28 @@ pub struct GraphPolicy {
     pub file_budget_permille: u16,
 }
 
+/// Where the user turns after the first come from (packet HAR-TURN). Turn
+/// 1 is always the plan's task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TurnSource {
+    /// Known up front, in order: turn 2 first. Each is non-empty UTF-8 of
+    /// at most [`MAX_USER_TURN_BYTES`]; with the task they are at most
+    /// [`MAX_USER_TURNS`]. An empty list is a one-turn session.
+    Listed(Vec<Vec<u8>>),
+    /// Supplied one at a time by the run's turn port, each only after the
+    /// turn before it was yielded. `name` (1 to 64 bytes of
+    /// `[A-Za-z0-9_-]`) names the port the plan expects, as a memory's name
+    /// does.
+    Port { name: Vec<u8> },
+}
+
+/// The turn policy of a plan (packet HAR-TURN): the session takes more than
+/// one user turn. `Some` makes the plan version 8.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnPolicy {
+    pub source: TurnSource,
+}
+
 /// What a plan asks of the loop beyond the rules every plan has (packet
 /// LOOP-2). All of it is opt-in: [`RunPolicy::default`] asks nothing, and a
 /// plan that asks nothing has the encoding and the digest it had before.
@@ -981,6 +1021,9 @@ pub struct RunPolicy {
     pub graph: Option<GraphPolicy>,
     /// Packet CTX-3. `Some` makes the plan version 7; needs `workspace`.
     pub slice: Option<SliceRef>,
+    /// Packet HAR-TURN. `Some` makes the plan version 8; never beside an
+    /// archive policy.
+    pub turns: Option<TurnPolicy>,
 }
 
 impl RunPolicy {
@@ -994,6 +1037,7 @@ impl RunPolicy {
             && self.workspace.is_none()
             && self.graph.is_none()
             && self.slice.is_none()
+            && self.turns.is_none()
     }
 
     /// True when the plan needs version 7 (packet CTX-3): its workspace
@@ -1078,6 +1122,7 @@ impl LoopPlan {
         let mut out = Vec::new();
         out.extend_from_slice(LOOP_PLAN_MAGIC);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.turns.is_some() => LOOP_PLAN_VERSION_TURNS,
             _ if p.policy.has_scope() => LOOP_PLAN_VERSION_SCOPE,
             _ if p.policy.workspace.is_some() || p.policy.graph.is_some() => LOOP_PLAN_VERSION_WORK,
             _ if p.policy.reset.is_some() => LOOP_PLAN_VERSION_RESET,
@@ -1130,6 +1175,7 @@ impl LoopPlan {
             || version == LOOP_PLAN_VERSION_RESET
             || version == LOOP_PLAN_VERSION_WORK
             || version == LOOP_PLAN_VERSION_SCOPE
+            || version == LOOP_PLAN_VERSION_TURNS
         {
             match &p.archive {
                 None => put_u8(&mut out, 0x01),
@@ -1146,10 +1192,16 @@ impl LoopPlan {
                 }
             }
             put_policy(&mut out, &p.policy);
-            if version == LOOP_PLAN_VERSION_WORK || version == LOOP_PLAN_VERSION_SCOPE {
+            if version == LOOP_PLAN_VERSION_WORK
+                || version == LOOP_PLAN_VERSION_SCOPE
+                || version == LOOP_PLAN_VERSION_TURNS
+            {
                 put_work(&mut out, &p.policy);
-                if version == LOOP_PLAN_VERSION_SCOPE {
+                if version == LOOP_PLAN_VERSION_SCOPE || version == LOOP_PLAN_VERSION_TURNS {
                     put_scope(&mut out, &p.policy);
+                }
+                if let Some(turns) = &p.policy.turns {
+                    put_turns(&mut out, turns);
                 }
             } else if let Some(reset) = &p.policy.reset {
                 put_reset(&mut out, reset);
@@ -1265,7 +1317,8 @@ impl LoopPlan {
             LOOP_PLAN_VERSION_POLICY
             | LOOP_PLAN_VERSION_RESET
             | LOOP_PLAN_VERSION_WORK
-            | LOOP_PLAN_VERSION_SCOPE => {
+            | LOOP_PLAN_VERSION_SCOPE
+            | LOOP_PLAN_VERSION_TURNS => {
                 let (at, tag) = r.tag("policy plan archive")?;
                 let archive = match tag {
                     0x01 => None,
@@ -1285,7 +1338,14 @@ impl LoopPlan {
                 if version == LOOP_PLAN_VERSION_RESET {
                     policy.reset = Some(read_reset(&mut r)?);
                 }
-                if version == LOOP_PLAN_VERSION_WORK || version == LOOP_PLAN_VERSION_SCOPE {
+                if version == LOOP_PLAN_VERSION_TURNS {
+                    // Version 8: the version 6 and 7 tails, each as written
+                    // (empty is allowed: the turns alone make the version),
+                    // then the turns.
+                    read_work(&mut r, &mut policy)?;
+                    read_scope(&mut r, &mut policy)?;
+                    policy.turns = Some(read_turns(&mut r)?);
+                } else if version == LOOP_PLAN_VERSION_WORK || version == LOOP_PLAN_VERSION_SCOPE {
                     let work_at = r.at();
                     read_work(&mut r, &mut policy)?;
                     if version == LOOP_PLAN_VERSION_SCOPE {
@@ -1554,6 +1614,47 @@ fn read_scope(r: &mut Reader<'_>, policy: &mut RunPolicy) -> Result<(), OmError>
     Ok(())
 }
 
+/// The version 8 tail (packet HAR-TURN), after the version 7 tail:
+///
+/// ```text
+/// turns  = 0x01 listed count:u32 (< MAX_USER_TURNS) text:bytes*  (turn 2 first)
+///        | 0x02 port name:bytes (1 ..= 64, [A-Za-z0-9_-])
+/// ```
+fn put_turns(out: &mut Vec<u8>, t: &TurnPolicy) {
+    match &t.source {
+        TurnSource::Listed(list) => {
+            put_u8(out, 0x01);
+            put_u32(out, list.len());
+            for text in list {
+                put_bytes(out, text);
+            }
+        }
+        TurnSource::Port { name } => {
+            put_u8(out, 0x02);
+            put_bytes(out, name);
+        }
+    }
+}
+
+fn read_turns(r: &mut Reader<'_>) -> Result<TurnPolicy, OmError> {
+    let (at, tag) = r.tag("turn source")?;
+    let source = match tag {
+        0x01 => {
+            let n = r.count("listed user turns", MAX_USER_TURNS as usize - 1)?;
+            let mut list = Vec::with_capacity(n);
+            for _ in 0..n {
+                list.push(r.text("user turn", 0, MAX_USER_TURN_BYTES)?);
+            }
+            TurnSource::Listed(list)
+        }
+        0x02 => TurnSource::Port {
+            name: r.text("turn port name", 0, MAX_NAME_BYTES)?,
+        },
+        other => return Err(r.unknown_tag("turn source", at, other)),
+    };
+    Ok(TurnPolicy { source })
+}
+
 fn put_policy(out: &mut Vec<u8>, p: &RunPolicy) {
     put_bool(out, p.hooks);
     match &p.phases {
@@ -1624,6 +1725,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         workspace: None,
         graph: None,
         slice: None,
+        turns: None,
     })
 }
 
@@ -1648,12 +1750,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_RESET
         && found != LOOP_PLAN_VERSION_WORK
         && found != LOOP_PLAN_VERSION_SCOPE
+        && found != LOOP_PLAN_VERSION_TURNS
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS}"
             ),
         ));
     }
@@ -1883,6 +1986,19 @@ fn check_tool(index: usize, tool: &ToolDecl, attempts: bool) -> Result<(), Broke
                 ));
             }
         }
+        ToolTarget::Yield => {
+            let ok = match tool.offer.params.as_slice() {
+                [] => true,
+                [p] => p.name == b"reply" && matches!(p.ty, ParamType::Str { .. }) && !p.required,
+                _ => false,
+            };
+            if !ok {
+                return Err(broken(
+                    "the yield tool takes at most an optional string parameter named reply",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
         ToolTarget::Tool(_) => {}
         ToolTarget::Recall => {
             let int_named = |p: &ParamDecl, name: &[u8]| {
@@ -1991,6 +2107,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
         (0usize, 0usize, 0usize, 0usize);
     let (mut restate, mut report_recall) = (0usize, 0usize);
     let (mut file_read, mut graph_walk) = (0usize, 0usize);
+    let mut yields = 0usize;
     for (at, tool) in p.tools.iter().enumerate() {
         check_tool(at, tool, p.policy.attempts.is_some())?;
         match tool.target {
@@ -2002,6 +2119,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
             ToolTarget::ReportRecall => report_recall += 1,
             ToolTarget::FileRead => file_read += 1,
             ToolTarget::GraphWalk => graph_walk += 1,
+            ToolTarget::Yield => yields += 1,
             _ => {}
         }
         if p.tools[..at]
@@ -2062,6 +2180,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
     check_policy(p, research, hypothesis, commit, recollect)?;
     check_reset(p, restate, report_recall)?;
     check_work(p, file_read, graph_walk)?;
+    check_turns(p, yields)?;
     if let Some(v) = &p.verifier {
         if !valid_name(&v.name) {
             return Err(broken(
@@ -2197,6 +2316,80 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
             "the result clip is outside 256 ..= 4194304 bytes",
             format!("result_clip_bytes={}", p.result_clip_bytes),
         ));
+    }
+    Ok(())
+}
+
+/// The rules of a turn policy (packet HAR-TURN). `yields` is how many yield
+/// tools the plan declares.
+fn check_turns(p: &LoopPlanParts, yields: usize) -> Result<(), Broken> {
+    let wanted = usize::from(p.policy.turns.is_some());
+    if yields != wanted {
+        return Err(broken(
+            "a plan with a turn policy declares exactly one yield tool, and a plan without one declares none",
+            format!("yield_tools={yields}, turns={}", p.policy.turns.is_some()),
+        ));
+    }
+    let Some(turns) = &p.policy.turns else {
+        return Ok(());
+    };
+    if p.task.is_empty() {
+        return Err(broken(
+            "a plan with a turn policy has an empty task (the task is user turn 1, and a user turn says something)",
+            "task_len=0",
+        ));
+    }
+    if p.archive.is_some() {
+        // An archive moves the oldest messages out of the window, user
+        // turns among them, and its pointer does not restate them: a later
+        // user turn would leave an earlier one recallable only by an index
+        // the model has to guess. A reset restates every turn instead.
+        return Err(broken(
+            "a plan with a turn policy cannot have an archive policy (use a reset policy: its report restates the user turns)",
+            "archive=some, turns=some",
+        ));
+    }
+    if let Some(ph) = &p.policy.phases {
+        if let Some((at, name)) = ph.build_tools.iter().enumerate().find(|(_, name)| {
+            p.tools
+                .iter()
+                .any(|t| t.offer.name == **name && matches!(t.target, ToolTarget::Yield))
+        }) {
+            return Err(broken(
+                "a build tool names the yield tool (a yield builds nothing)",
+                format!("build_tool={at}, name={}", shown(name)),
+            ));
+        }
+    }
+    match &turns.source {
+        TurnSource::Listed(list) => {
+            if list.len() >= MAX_USER_TURNS as usize {
+                return Err(broken(
+                    "more listed user turns than a session may hold (the task is turn 1)",
+                    format!("listed={}, max={}", list.len(), MAX_USER_TURNS - 1),
+                ));
+            }
+            for (i, text) in list.iter().enumerate() {
+                if text.is_empty() || text.len() > MAX_USER_TURN_BYTES || !is_utf8(text) {
+                    return Err(broken(
+                        "a listed user turn is empty, too long or not UTF-8",
+                        format!(
+                            "turn={}, len={}, max={MAX_USER_TURN_BYTES}",
+                            i + 2,
+                            text.len()
+                        ),
+                    ));
+                }
+            }
+        }
+        TurnSource::Port { name } => {
+            if !valid_name(name) {
+                return Err(broken(
+                    "a turn port name is not 1 to 64 bytes of [A-Za-z0-9_-]",
+                    format!("name={}", shown(name)),
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -2563,6 +2756,7 @@ fn put_tool_decl(out: &mut Vec<u8>, tool: &ToolDecl) {
         ToolTarget::ReportRecall => put_u8(out, 0x0a),
         ToolTarget::FileRead => put_u8(out, 0x0b),
         ToolTarget::GraphWalk => put_u8(out, 0x0c),
+        ToolTarget::Yield => put_u8(out, 0x0d),
     }
 }
 
@@ -2686,6 +2880,7 @@ fn read_tool_decl(r: &mut Reader<'_>) -> Result<ToolDecl, OmError> {
         0x0a => ToolTarget::ReportRecall,
         0x0b => ToolTarget::FileRead,
         0x0c => ToolTarget::GraphWalk,
+        0x0d => ToolTarget::Yield,
         other => return Err(r.unknown_tag("tool target", at, other)),
     };
     Ok(ToolDecl { offer, target })
@@ -3586,6 +3781,11 @@ pub enum CallRefusal {
         fault: GraphFault,
         entries: u64,
     },
+    /// A yield beside another call (packet HAR-TURN): the whole turn is
+    /// refused and no call ran, as for a finish beside others. A yield ends
+    /// the model's part of a user turn, so nothing may run after it in the
+    /// same reply, and nothing before it is left half reported.
+    YieldBesideOthers,
 }
 
 /// Why a file read was refused (packet CTX-2). The first three are found by
@@ -3776,6 +3976,52 @@ pub enum Disposition {
         graph: Digest32,
         answer: Digest32,
     },
+    /// The model yielded user turn `user_turn` (packet HAR-TURN). `reply`
+    /// is the digest of the stated reply, in the store; `next` is what the
+    /// turn source answered when asked for turn `user_turn + 1`.
+    Yielded {
+        user_turn: u32,
+        reply: Digest32,
+        next: YieldNext,
+    },
+}
+
+/// What the turn source answered a yield with (packet HAR-TURN).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum YieldNext {
+    /// The next user turn was received: its [`EntryKind::UserTurn`] entry
+    /// is minted before this turn's receipt, and its text follows the
+    /// yield's result in the history.
+    Delivered,
+    /// No turn is left: the run closes `turns_done` after this receipt.
+    Ended,
+    /// The source failed (it refused, answered another turn than the one
+    /// asked, or a text that is empty, too long or not UTF-8). The words
+    /// are in the run's faults; the run closes `turn_source_failed`.
+    SourceFailed,
+}
+
+/// Where a user turn came from (packet HAR-TURN).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnFrom {
+    /// The plan: the task (turn 1) or a listed turn.
+    Plan,
+    /// The run's turn port, by the identity it gave when the run opened.
+    Port(Digest32),
+}
+
+/// A user turn the session received (packet HAR-TURN).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UserTurnBody {
+    /// From 1; turn 1 is the task.
+    pub index: u32,
+    /// The model turn whose yield received it; 0 for turn 1, received at
+    /// open.
+    pub after_turn: u32,
+    /// SHA-256 of the text, which is in the store, and its length.
+    pub text: Digest32,
+    pub text_len: u64,
+    pub from: TurnFrom,
 }
 
 /// One call of a turn, by digest. `shown` is the digest of the text the model
@@ -3870,6 +4116,13 @@ pub enum LoopOutcome {
     /// The plan's number of wrong readbacks after one reset was reached
     /// (packet CTX-1b).
     ReadbackFailed,
+    /// The model yielded and the turn source had no turn left (packet
+    /// HAR-TURN): the session ended from outside, as a turn limit does. Not
+    /// a finish: no claim was made and no verifier was asked.
+    TurnsDone,
+    /// The model yielded and the turn source failed (packet HAR-TURN). The
+    /// words are in the run's faults.
+    TurnSourceFailed,
 }
 
 /// What the summary of a close is (C75 b: labelled, never passed off as a
@@ -4075,6 +4328,8 @@ pub enum EntryKind {
     ///             | 0x0b memory_failed op:u8 memory:digest
     ///             | 0x0c restated reset:u32 (>= 1) next_step:digest
     ///             | 0x0d report_recalled facts:digest (not zero) text:digest
+    ///             | 0x10 yielded user_turn:u32 (>= 1) reply:digest
+    ///               next:(0x01 delivered | 0x02 ended | 0x03 source_failed)
     /// reason = 0x01 unknown_tool | 0x02 args_malformed fault:u8 | 0x03 schema field:digest why:u8
     ///        | 0x04 finish_beside_others | 0x05 reply_truncated | 0x06 call_budget
     ///        | 0x07 tool_budget | 0x08 denied argument:u32 | 0x09 skipped cause:u8
@@ -4083,6 +4338,7 @@ pub enum EntryKind {
     ///        | 0x0d attempt_unstated fault:u8 (1 names_none, 2 no_such_attempt, 3 no_cause, 4 no_change)
     ///        | 0x0e readback_due reset:u32 (>= 1) | 0x0f readback_wrong reset:u32 (>= 1) tries:u32 (>= 1)
     ///        | 0x10 readback_not_due | 0x11 no_such_cut
+    ///        | 0x14 yield_beside_others
     /// why = 0x01 missing .. 0x06 not_text | 0x07 empty
     /// ended = 0x01 exited code:i32 | 0x02 signaled | 0x03 timed_out | 0x04 output_limit
     ///       | 0x05 tool_returned | 0x06 tool_failed
@@ -4159,6 +4415,17 @@ pub enum EntryKind {
     ///      (handed + cut <= MAX_HANDED_FILES, no key twice)
     /// ```
     Handed(HandedBody),
+    /// A user turn the session received (packet HAR-TURN). Turn 1 (the
+    /// task) is minted right after `Open`, under a turn policy only; a later
+    /// turn during the model turn that yielded, after the yield was
+    /// answered and before that turn's receipt.
+    ///
+    /// ```text
+    /// 0x0b index:u32 (>= 1) after_turn:u32 (0 exactly for index 1)
+    ///      text:digest text_len:u64 (1 ..= 1 MiB)
+    ///      from:(0x01 plan | 0x02 port identity:digest (not zero))
+    /// ```
+    UserTurn(UserTurnBody),
     /// The one typed outcome, last in the chain.
     ///
     /// ```text
@@ -4167,6 +4434,7 @@ pub enum EntryKind {
     ///         | 0x05 time_budget | 0x06 tool_call_limit | 0x07 context_window
     ///         | 0x08 cancelled | 0x09 model_failed kind:u8 | 0x0a stalled
     ///         | 0x0b report_unrenderable | 0x0c readback_failed
+    ///         | 0x0d turns_done | 0x0e turn_source_failed
     /// label = 0x01 finish_claim | 0x02 partial_last_text | 0x03 time_summary
     /// ```
     Close {
@@ -4367,6 +4635,7 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
             );
             out.extend_from_slice(&entries.to_le_bytes());
         }
+        CallRefusal::YieldBesideOthers => put_u8(out, 0x14),
     }
 }
 
@@ -4504,6 +4773,7 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
             }
             CallRefusal::GraphRefused { fault, entries }
         }
+        0x14 => CallRefusal::YieldBesideOthers,
         other => return Err(r.unknown_tag("call refusal", at, other)),
     })
 }
@@ -4613,6 +4883,23 @@ fn put_disposition(out: &mut Vec<u8>, d: &Disposition) {
             out.extend_from_slice(&entries.to_le_bytes());
             put_digest(out, graph);
             put_digest(out, answer);
+        }
+        Disposition::Yielded {
+            user_turn,
+            reply,
+            next,
+        } => {
+            put_u8(out, 0x10);
+            out.extend_from_slice(&user_turn.to_le_bytes());
+            put_digest(out, reply);
+            put_u8(
+                out,
+                match next {
+                    YieldNext::Delivered => 0x01,
+                    YieldNext::Ended => 0x02,
+                    YieldNext::SourceFailed => 0x03,
+                },
+            );
         }
     }
 }
@@ -4774,6 +5061,22 @@ fn read_disposition(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
                 answer: r.digest("graph walk answer")?,
             }
         }
+        0x10 => {
+            let user_turn = nonzero_u32(r, "user turn", "a yield names user turn 0")?;
+            let reply = r.digest("yield reply")?;
+            let (nat, n) = r.tag("yield next")?;
+            let next = match n {
+                0x01 => YieldNext::Delivered,
+                0x02 => YieldNext::Ended,
+                0x03 => YieldNext::SourceFailed,
+                other => return Err(r.unknown_tag("yield next", nat, other)),
+            };
+            Disposition::Yielded {
+                user_turn,
+                reply,
+                next,
+            }
+        }
         other => return Err(r.unknown_tag("disposition", at, other)),
     })
 }
@@ -4924,6 +5227,8 @@ impl LoopEntryBody {
                     LoopOutcome::Stalled => put_u8(&mut out, 0x0a),
                     LoopOutcome::ReportUnrenderable => put_u8(&mut out, 0x0b),
                     LoopOutcome::ReadbackFailed => put_u8(&mut out, 0x0c),
+                    LoopOutcome::TurnsDone => put_u8(&mut out, 0x0d),
+                    LoopOutcome::TurnSourceFailed => put_u8(&mut out, 0x0e),
                 }
                 out.extend_from_slice(&turns.to_le_bytes());
                 out.extend_from_slice(&tool_calls.to_le_bytes());
@@ -5018,6 +5323,20 @@ impl LoopEntryBody {
                     out.extend_from_slice(&(keys.len() as u32).to_le_bytes());
                     for k in keys {
                         put_digest(&mut out, k);
+                    }
+                }
+            }
+            EntryKind::UserTurn(u) => {
+                put_u8(&mut out, 0x0b);
+                out.extend_from_slice(&u.index.to_le_bytes());
+                out.extend_from_slice(&u.after_turn.to_le_bytes());
+                put_digest(&mut out, &u.text);
+                out.extend_from_slice(&u.text_len.to_le_bytes());
+                match u.from {
+                    TurnFrom::Plan => put_u8(&mut out, 0x01),
+                    TurnFrom::Port(id) => {
+                        put_u8(&mut out, 0x02);
+                        put_digest(&mut out, &id);
                     }
                 }
             }
@@ -5194,6 +5513,8 @@ impl LoopEntryBody {
                     0x0a => LoopOutcome::Stalled,
                     0x0b => LoopOutcome::ReportUnrenderable,
                     0x0c => LoopOutcome::ReadbackFailed,
+                    0x0d => LoopOutcome::TurnsDone,
+                    0x0e => LoopOutcome::TurnSourceFailed,
                     other => return Err(r.unknown_tag("outcome", oat, other)),
                 };
                 let turns = r.u32("turns")?;
@@ -5258,11 +5579,52 @@ impl LoopEntryBody {
             }
             0x09 => EntryKind::Reset(read_reset_body(&mut r)?),
             0x0a => EntryKind::Handed(read_handed_body(&mut r)?),
+            0x0b => EntryKind::UserTurn(read_user_turn(&mut r)?),
             other => return Err(r.unknown_tag("entry kind", kat, other)),
         };
         r.finish("loop entry")?;
         Ok(LoopEntryBody { prev, seq, kind })
     }
+}
+
+fn read_user_turn(r: &mut Reader<'_>) -> Result<UserTurnBody, OmError> {
+    let index = nonzero_u32(r, "user turn index", "a user turn entry names turn 0")?;
+    let aat = r.at();
+    let after_turn = r.u32("user turn after")?;
+    if (index == 1) != (after_turn == 0) {
+        return Err(r.refuse_at(
+            aat,
+            "a user turn entry's model turn does not fit its index (turn 1 is received at open, every later one after a model turn)",
+            format!("index={index}, after_turn={after_turn}"),
+        ));
+    }
+    let text = r.digest("user turn text")?;
+    let lat = r.at();
+    let text_len = r.u64("user turn length")?;
+    if text_len == 0 || text_len > MAX_USER_TURN_BYTES as u64 {
+        return Err(r.refuse_at(
+            lat,
+            "a user turn entry's text is empty or longer than a user turn may be",
+            format!("text_len={text_len}, max={MAX_USER_TURN_BYTES}"),
+        ));
+    }
+    let (fat, f) = r.tag("user turn source")?;
+    let from = match f {
+        0x01 => TurnFrom::Plan,
+        0x02 => TurnFrom::Port(read_nonzero_digest(
+            r,
+            "turn port identity",
+            "a user turn entry names an all-zero turn port",
+        )?),
+        other => return Err(r.unknown_tag("user turn source", fat, other)),
+    };
+    Ok(UserTurnBody {
+        index,
+        after_turn,
+        text,
+        text_len,
+        from,
+    })
 }
 
 fn read_handed_body(r: &mut Reader<'_>) -> Result<HandedBody, OmError> {
@@ -7007,6 +7369,67 @@ mod tests {
         assert!(e.contains("a reset drops the system text"), "{e}");
     }
 
+    /// H-TURN-2: a user turn entry that breaks a rule is refused at decode,
+    /// naming the rule; a sound one round-trips for both sources.
+    #[test]
+    fn h_turn_2_a_user_turn_entry_that_breaks_a_rule_is_refused_naming_it() {
+        let sound = UserTurnBody {
+            index: 2,
+            after_turn: 3,
+            text: d(30),
+            text_len: 12,
+            from: TurnFrom::Port(d(31)),
+        };
+        for body in [
+            sound,
+            UserTurnBody {
+                index: 1,
+                after_turn: 0,
+                from: TurnFrom::Plan,
+                ..sound
+            },
+        ] {
+            let e = entry(EntryKind::UserTurn(body));
+            assert_eq!(LoopEntryBody::decode(&e.encode(), 0).unwrap(), e);
+        }
+        type Change = fn(&mut UserTurnBody);
+        let cases: [(&str, Change); 7] = [
+            ("a user turn entry names turn 0", |b| b.index = 0),
+            ("does not fit its index", |b| {
+                b.index = 1;
+                b.after_turn = 3
+            }),
+            ("does not fit its index", |b| b.after_turn = 0),
+            ("text is empty or longer", |b| b.text_len = 0),
+            ("text is empty or longer", |b| {
+                b.text_len = MAX_USER_TURN_BYTES as u64 + 1
+            }),
+            ("an all-zero turn port", |b| {
+                b.from = TurnFrom::Port(Digest32::ZERO)
+            }),
+            // Control: the limit itself is sound.
+            ("", |b| b.text_len = MAX_USER_TURN_BYTES as u64),
+        ];
+        for (want, change) in cases {
+            let mut body = sound;
+            change(&mut body);
+            let bytes = entry(EntryKind::UserTurn(body)).encode();
+            match LoopEntryBody::decode(&bytes, 0) {
+                Ok(_) => assert!(want.is_empty(), "{want}: decoded"),
+                Err(e) => {
+                    let e = message(e);
+                    assert!(!want.is_empty() && e.contains(want), "{want}: {e}");
+                }
+            }
+        }
+        let mut bytes = entry(EntryKind::UserTurn(sound)).encode();
+        let at = bytes.len() - 33;
+        assert_eq!(bytes[at], 0x02);
+        bytes[at] = 0x03;
+        let e = message(LoopEntryBody::decode(&bytes, 0).unwrap_err());
+        assert!(e.contains("user turn source"), "{e}");
+    }
+
     fn entry(kind: EntryKind) -> LoopEntryBody {
         LoopEntryBody {
             prev: d(0xaa),
@@ -7431,6 +7854,7 @@ mod tests {
             workspace: None,
             graph: None,
             slice: None,
+            turns: None,
         };
         p
     }

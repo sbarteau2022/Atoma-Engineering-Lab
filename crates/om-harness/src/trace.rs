@@ -91,7 +91,7 @@ use crate::agent::log::LoopLog;
 use crate::digest::sha256;
 use crate::receipt::MAX_BODY_BYTES;
 use om_ir::harness::Digest32;
-use om_ir::harness_loop::{Disposition, EntryKind};
+use om_ir::harness_loop::{Disposition, EntryKind, YieldNext};
 use om_ir::trace::{
     check_entries, GapRecord, OutcomeClass, TokenEntry, TokenSource, TraceStep, Vocab,
     MAX_STEP_TOKENS, MAX_TOKEN_STEP_BODY_BYTES,
@@ -729,6 +729,17 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         // graph walk from the record; each is stored by digest, as a recall
         // is.
         Disposition::FileRead { .. } | Disposition::GraphWalked { .. } => OutcomeClass::Recalled,
+        // Packet HAR-TURN: a yield is answered by the loop from the plan or
+        // by the turn port, and its reply is stored by digest, as a recall
+        // is; a turn source that failed is an executor that failed.
+        Disposition::Yielded {
+            next: YieldNext::SourceFailed,
+            ..
+        } => OutcomeClass::ExecutorFailed,
+        Disposition::Yielded {
+            next: YieldNext::Delivered | YieldNext::Ended,
+            ..
+        } => OutcomeClass::Recalled,
     }
 }
 

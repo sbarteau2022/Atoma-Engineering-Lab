@@ -35,6 +35,10 @@
 //! - `reset -dropped-> call`: the calls whose turns a reset dropped.
 //! - `file -same_path-> file`: a newer version of a path to the version
 //!   read before it.
+//! - `call -for_turn-> user turn` (packet HAR-TURN, only under a turn
+//!   policy): the user turn the model was answering when it made the call,
+//!   the newest `UserTurn` entry before the call's model turn. A user turn
+//!   is a node (`user:<n>`), proven by its entry.
 //!
 //! **Claimed links** are kept apart and are never walked: a hypothesis or
 //! an attempt whose text mentions a path the run read `mentions` the
@@ -97,6 +101,9 @@ pub enum Node {
     /// A memory entry, by its 16-byte id.
     MemoryEntry([u8; 16]),
     Reset(u32),
+    /// A user turn of the session, from 1 (packet HAR-TURN; only under a
+    /// turn policy).
+    UserTurn(u32),
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -131,6 +138,7 @@ impl Node {
             Node::File(k) => format!("file:{k}"),
             Node::MemoryEntry(id) => format!("memory:{}", hex(id)),
             Node::Reset(n) => format!("reset:{n}"),
+            Node::UserTurn(n) => format!("user:{n}"),
         }
     }
 
@@ -158,6 +166,7 @@ impl Node {
             "attempt" => Node::Attempt(positive(rest)?),
             "gate" => Node::GateRow(positive(rest)?),
             "reset" => Node::Reset(positive(rest)?),
+            "user" => Node::UserTurn(positive(rest)?),
             "call" => {
                 let (t, i) = rest.split_once('.')?;
                 Node::Call {
@@ -207,6 +216,10 @@ impl Node {
                 out.push(0x09);
                 out.extend_from_slice(&n.to_le_bytes());
             }
+            Node::UserTurn(n) => {
+                out.push(0x0a);
+                out.extend_from_slice(&n.to_le_bytes());
+            }
         }
     }
 }
@@ -223,10 +236,13 @@ pub enum LinkKind {
     RecalledBy,
     Dropped,
     SamePath,
+    /// Packet HAR-TURN: `call -for_turn-> user turn`, the user turn the
+    /// model was answering when it made the call.
+    ForTurn,
 }
 
 impl LinkKind {
-    pub const ALL: [LinkKind; 9] = [
+    pub const ALL: [LinkKind; 10] = [
         LinkKind::Answers,
         LinkKind::JudgedBy,
         LinkKind::MadeOf,
@@ -236,6 +252,7 @@ impl LinkKind {
         LinkKind::RecalledBy,
         LinkKind::Dropped,
         LinkKind::SamePath,
+        LinkKind::ForTurn,
     ];
 
     pub fn name(&self) -> &'static str {
@@ -249,6 +266,7 @@ impl LinkKind {
             LinkKind::RecalledBy => "recalled_by",
             LinkKind::Dropped => "dropped",
             LinkKind::SamePath => "same_path",
+            LinkKind::ForTurn => "for_turn",
         }
     }
 
@@ -269,6 +287,7 @@ impl LinkKind {
             LinkKind::RecalledBy => 0x07,
             LinkKind::Dropped => 0x08,
             LinkKind::SamePath => 0x09,
+            LinkKind::ForTurn => 0x0a,
         }
     }
 }
@@ -363,6 +382,7 @@ impl WorkGraph {
     /// ref   = 0x01 goal | 0x02 research:u32 | 0x03 hypothesis:u32
     ///       | 0x04 attempt:u32 | 0x05 gate:u32 | 0x06 turn:u32 call:u32
     ///       | 0x07 file:digest | 0x08 memory:16 | 0x09 reset:u32
+    ///       | 0x0a user_turn:u32 (packet HAR-TURN)
     /// at    = seq:u64 receipt:digest
     /// ```
     pub fn encode(&self) -> Vec<u8> {
@@ -602,7 +622,8 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
                 | CallOutcome::Restated { .. }
                 | CallOutcome::ReportRecalled { .. }
                 | CallOutcome::FileRead { .. }
-                | CallOutcome::GraphWalked { .. } => true,
+                | CallOutcome::GraphWalked { .. }
+                | CallOutcome::Yielded { .. } => true,
             };
             if after && k < here && counted {
                 links.push(Link {
@@ -633,7 +654,8 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
             | EntryKind::Close { .. }
             | EntryKind::Attempt(_)
             | EntryKind::Served { .. }
-            | EntryKind::Reset(_) => None,
+            | EntryKind::Reset(_)
+            | EntryKind::UserTurn(_) => None,
         })
         .collect();
     let mut files: Vec<NodeFact> = Vec::new();
@@ -808,6 +830,32 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
         previous_reset = Some(r.at.seq);
     }
     nodes.extend(memory_nodes);
+
+    // Packet HAR-TURN: each user turn is a node, and each call links to the
+    // user turn the model was answering: the newest one received before the
+    // call's model turn (a turn received by a yield of model turn t is
+    // answered from turn t + 1 on).
+    for u in &facts.user_turns {
+        nodes.push(plain(Node::UserTurn(u.index), u.at));
+    }
+    for c in &facts.calls {
+        if let Some(u) = facts
+            .user_turns
+            .iter()
+            .filter(|u| u.after_turn < c.turn)
+            .max_by_key(|u| u.index)
+        {
+            links.push(Link {
+                from: Node::Call {
+                    turn: c.turn,
+                    index: c.index,
+                },
+                kind: LinkKind::ForTurn,
+                to: Node::UserTurn(u.index),
+                proof: vec![c.at, u.at],
+            });
+        }
+    }
 
     // Claimed links: a hypothesis or an attempt that mentions a path read
     // before it. Never walked.

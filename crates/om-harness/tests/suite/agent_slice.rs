@@ -607,7 +607,7 @@ fn h_sl_4_the_merge_takes_each_path_from_its_owner_and_names_moved_seams() {
 /// The run's workspace: two slice files, one outside the slice, one
 /// excluded, and its decomposition (alpha owns src/a.rs and reads src/b.rs,
 /// which beta owns).
-fn sliced_workspace() -> (Files, SliceRef, Vec<Exclusion>) {
+pub(super) fn sliced_workspace() -> (Files, SliceRef, Vec<Exclusion>) {
     let exclusions = vec![Exclusion::Name(b".env".to_vec())];
     let mut files = Files::new(&[
         (".env", "SECRET=1\n"),
@@ -630,7 +630,7 @@ fn sliced_workspace() -> (Files, SliceRef, Vec<Exclusion>) {
     (files, slice, exclusions)
 }
 
-fn sliced_plan(slice: SliceRef, exclusions: Vec<Exclusion>) -> LoopPlan {
+pub(super) fn sliced_plan(slice: SliceRef, exclusions: Vec<Exclusion>) -> LoopPlan {
     let mut p = with_work(with_reset(parts(), 500, 100, 3), Some(DEPTH_2));
     p.policy.workspace.as_mut().unwrap().exclusions = exclusions;
     p.policy.slice = Some(slice);

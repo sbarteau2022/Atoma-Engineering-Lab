@@ -20,6 +20,7 @@ mod agent_policy;
 mod agent_replay;
 mod agent_reset;
 mod agent_slice;
+mod agent_turns;
 mod campaign_judges;
 mod digests;
 mod encoding;

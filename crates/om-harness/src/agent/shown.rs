@@ -106,6 +106,34 @@ pub(crate) fn turn_refused_text() -> &'static str {
      any call ran."
 }
 
+/// Packet HAR-TURN: the yield's own refusal when it shares a reply.
+pub(crate) fn yield_beside_text() -> &'static str {
+    "not yielded: the turn was yielded in the same reply as other calls, before their results \
+     were seen; nothing in this reply ran. Yield on its own."
+}
+
+/// Packet HAR-TURN: every other call of a reply that held a yield.
+pub(crate) fn turn_refused_yield_text() -> &'static str {
+    "not run: this reply held a yield beside other calls, so the whole reply was refused before \
+     any call ran."
+}
+
+/// Packet HAR-TURN: a yield answered with the next user turn, which
+/// follows this result as the user's message.
+pub(crate) fn yield_delivered_text(yielded: u32, next: u32) -> String {
+    format!("yielded user turn {yielded}; user turn {next} follows.")
+}
+
+/// Packet HAR-TURN: a yield the source had no turn for.
+pub(crate) fn yield_ended_text(yielded: u32) -> String {
+    format!("yielded user turn {yielded}; no user turn is left, so the session ends.")
+}
+
+/// Packet HAR-TURN: a yield whose source failed.
+pub(crate) fn yield_failed_text(yielded: u32) -> String {
+    format!("yielded user turn {yielded}; the turn source failed, so the session ends.")
+}
+
 pub(crate) fn truncated_call_text() -> &'static str {
     "refused: the reply was cut by the output limit, so this call was not run; its arguments may \
      be incomplete."

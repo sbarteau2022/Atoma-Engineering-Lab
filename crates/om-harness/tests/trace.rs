@@ -24,7 +24,7 @@ use om_ir::harness_loop::{
     ArgValue, CallArgs, CallRef, Confinement, Disposition, EntryKind, LoopBudget, LoopOutcome,
     LoopPlan, LoopPlanParts, LoopTexts, ModelReply, ModelRequest, NativeCall, ParamDecl, ParamType,
     ProcessTool, RetryPolicy, Sampling, StopReason, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
-    Usage,
+    Usage, YieldNext,
 };
 use om_ir::trace::{
     GapReason, GapRecord, OutcomeClass, RecallKind, TokenEntry, TokenSource, TraceStep, Vocab,
@@ -337,6 +337,11 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         | Disposition::FileRead { .. }
         | Disposition::GraphWalked { .. } => OutcomeClass::Recalled,
         Disposition::MemoryFailed { .. } => OutcomeClass::ExecutorFailed,
+        Disposition::Yielded {
+            next: YieldNext::SourceFailed,
+            ..
+        } => OutcomeClass::ExecutorFailed,
+        Disposition::Yielded { .. } => OutcomeClass::Recalled,
     }
 }
 

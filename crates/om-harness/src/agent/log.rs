@@ -287,6 +287,7 @@ impl LoopLog {
         // Packet CTX-1b: the resets so far, and the latest one read back.
         let mut resets_seen: u32 = 0;
         let mut restated_seen: u32 = 0;
+        let mut user_turns_seen: u32 = 0;
         while pos < bytes.len() {
             let index = log.entries.len();
             let frame_at = pos;
@@ -441,6 +442,21 @@ impl LoopLog {
                         return Err(place("an archive step that is not the next archive"));
                     }
                     archives_seen = *index;
+                }
+                EntryKind::UserTurn(u) => {
+                    // Packet HAR-TURN: turn 1 directly after `Open`; every
+                    // later one in the turn in progress, numbered in order.
+                    let in_place = if u.index == 1 {
+                        index == 1
+                    } else {
+                        u.after_turn == turn_seen + 1
+                    };
+                    if !in_place || u.index != user_turns_seen + 1 {
+                        return Err(place(
+                            "a user turn entry that is not the next user turn, or not in its place (turn 1 directly after Open, a later one in the turn in progress)",
+                        ));
+                    }
+                    user_turns_seen = u.index;
                 }
                 EntryKind::Close { .. } => {}
             }

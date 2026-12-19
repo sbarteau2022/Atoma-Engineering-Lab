@@ -25,6 +25,8 @@
 //!   run.
 //! - [`memory`]: [`ShardMemory`], the memory port over `om-memory`'s
 //!   embedded shard, behind this crate's feature `edge` (packet LOOP-2).
+//! - [`turns_file`]: the file of user turns `om-loop --turns` reads (packet
+//!   HAR-TURN), in a stated text format.
 //!
 //! The crate's program is the harness command `om-loop`: it runs a task
 //! against a served chat route and writes the transcript and the loop log.
@@ -54,6 +56,7 @@ pub mod http;
 pub mod memory;
 pub mod port;
 pub mod slice_command;
+pub mod turns_file;
 pub mod wire;
 pub mod workspace;
 
