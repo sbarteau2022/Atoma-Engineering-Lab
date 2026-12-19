@@ -416,6 +416,41 @@ fn h_ctx_3_the_readback_limit_closes_the_run() {
     replays(&mut rig, &plan, &run);
 }
 
+/// No reset is taken while a readback is due, nor in the turn right after a
+/// matched one, even when the endpoint reports a window past the trigger:
+/// a second report then would restate nothing new and could loop. Added by
+/// the orchestrator's audit (the rule had no test: removing the check left
+/// every other test green).
+#[test]
+fn h_ctx_3_no_second_reset_while_a_readback_is_due_or_just_matched() {
+    // A wrong readback under a full window, then the right one.
+    let mut rig = Rig::new("ctx1b-no-loop-due");
+    let plan = plan(with_reset(parts(), 500, 100, 3));
+    let mut model = HandBuilt::replies(vec![
+        big(vec![echo("e1", "one")]),
+        big(vec![restate("r1", "", "", "")]),
+        calling(vec![restate("r2", GOAL, "", "")]),
+        calling(vec![finish("f1", "done")]),
+    ]);
+    let run = run_with(&mut rig, &plan, &mut model, None, None);
+    assert_eq!(run.outcome, LoopOutcome::Finished, "{:?}", run.faults);
+    assert_eq!(resets_of(&run).len(), 1, "one reset, not one per full turn");
+    replays(&mut rig, &plan, &run);
+
+    // A matched readback under a full window: the next turn works, it does
+    // not reset again.
+    let mut rig = Rig::new("ctx1b-no-loop-matched");
+    let mut model = HandBuilt::replies(vec![
+        big(vec![echo("e1", "one")]),
+        big(vec![restate("r1", GOAL, "", "")]),
+        calling(vec![finish("f1", "done")]),
+    ]);
+    let run = run_with(&mut rig, &plan, &mut model, None, None);
+    assert_eq!(run.outcome, LoopOutcome::Finished, "{:?}", run.faults);
+    assert_eq!(resets_of(&run).len(), 1);
+    replays(&mut rig, &plan, &run);
+}
+
 // ------------------------------------------------------------- H-CTX-4
 
 /// The script of a run with two resets: a reset after turn 1, its readback

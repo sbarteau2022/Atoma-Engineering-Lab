@@ -1134,3 +1134,67 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
       re-indexing the run folders (the database is a projection).
 
   Next: CTX-1b, the reset inside the loop.
+
+18. THE RESET IN THE LOOP (CTX-1b): ORCHESTRATOR'S AUDIT (2026-12-19).
+    Not the independent R15; no certificate is written here.
+
+  Packet as submitted: submit/har-loop2 77aaa4e (two commits on f35ab24).
+    - Plan version 5 only when a reset is asked; other plans keep their
+      bytes. ResetPolicy: trigger and budget in permille of the window,
+      readback limit 1..=8. Archive and reset together are refused.
+    - At a turn start past the trigger the loop builds the facts from the
+      chain so far, stores them, renders them under the budget, stores
+      the text, stores the dropped messages as one span, commits the
+      text to the plan's memory if it names one, mints a Reset entry, and
+      sends the model the system text, the tool offers and the report
+      only.
+    - Budget rule, stated and recorded in the entry, not measured with a
+      tokenizer: tokens = window x budget_permille / 1000; bytes =
+      tokens x 4.
+    - Readback gate: nothing but the restate tool runs until the
+      restatement matches the stored facts; a wrong one is refused with
+      the differences; the limit closes the run (readback_failed). A
+      report that cannot fit closes the run (report_unrenderable); it is
+      never cut silently.
+    - report_recall returns a cut section exactly, by the reference its
+      cut notice gives.
+    - Replay rebuilds each report from the record and refuses, naming
+      the reset, when the digests differ. Sitrep facts version 3 list
+      every earlier reset in the part that is never cut. Telemetry
+      schema 3. om-loop: --reset-trigger-permille,
+      --reset-budget-permille, --readback-limit.
+
+  What I checked myself
+    - Synthetic-code and owner-path search over the diff: nothing.
+    - Read the H-CTX-2 test: it compares the recorded request bytes with
+      system + report and checks the dropped span message by message.
+    - Mutant of mine: the rule "no reset while a readback is due or in
+      the turn after a matched one" removed. It SURVIVED all ten of the
+      packet's tests. I added
+      h_ctx_3_no_second_reset_while_a_readback_is_due_or_just_matched
+      (two real runs, replayed); the mutant now fails it.
+    - Merged tree: fmt, clippy (workspace and edge), cargo test
+      --workspace 2,181 passed 0 failed 25 ignored before my test (2,182
+      with it), edge suite 75 passed 2 ignored, om-freeze verify and the
+      seven checks after the fold, check_readme, gen_index --check,
+      fold_log --check-pr origin/main.
+
+  What this does not show
+    - Whether a model restarted from the report does the work as well as
+      one whose window was compacted. That is PR-CTX-1, and it needs the
+      task set (PR-HAR-1 Amendment 1, still DRAFT) and a model. Nothing
+      here ran with a model or on the M1.
+    - The 4 bytes per token rule is a stated constant. On the M1 the
+      real ratio must be read from the endpoint's own token counts
+      before any judged run.
+
+  Owed
+    - A model that never calls restate is not counted as a wrong
+      readback; the run ends at the idle or turn limit instead.
+    - report_recall is not clipped to the result limit.
+    - The commit at a reset takes no hook reading.
+    - File spans are dropped at a reset and none is pinned (section 13b
+      rule): CTX-2.
+
+  Next: CTX-2 (harness-side work graph, pinned file spans) and CTX-3
+  (scoped slices at dispatch).
