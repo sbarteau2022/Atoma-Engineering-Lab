@@ -45,16 +45,28 @@
 //!   one, [`Standing::Ambiguous`] for several); with none it is external
 //!   (angle form) or unresolved.
 //! - A Rust `extern "C"` item and the C-family declarations of the same
-//!   name meet in a [`LinkKind::Abi`] link. It is proven when exactly one
-//!   parsed C-family symbol declares the name and no floored C-family file
-//!   writes it. What that proves is stated in full: the name is the same
-//!   and both sides are declarations. It does **not** prove that the two
-//!   signatures agree, that the two are linked into one binary, or that a
-//!   macro does not rename either. Several declarations are
-//!   [`Standing::Ambiguous`]; one declaration with a floored file that also
-//!   writes the name is [`Standing::Unproven`]; none is
+//!   name meet in a [`LinkKind::Abi`] link. It is proven when every parsed
+//!   C-family function of that name is one declaration (the same signature
+//!   digest, see `AbiItem::signature` of [`crate::code_graph`]), at most
+//!   one of them is a definition, no floored or refused C-family file may
+//!   declare it too, and no listed C-family path was left unread. The link
+//!   goes to the definition when there is one, else to the first
+//!   declaration by file path and offset; the other declarations of the
+//!   group are its hops ([`ProvenLink::via`], each the unit and span of a
+//!   C-family symbol). What "proven" states, in full: the name is the same
+//!   byte for byte; both sides are declarations a parser read; and the
+//!   C-family side is one declaration, written the same wherever it is
+//!   repeated, with at most one body. It does **not** state that the Rust
+//!   signature agrees with the C one (nothing compares them), that the two
+//!   are linked into one binary, or that a macro does not rename either.
+//!   Declarations of one name with different signature digests (a real
+//!   conflict between two texts), or two definitions, are
+//!   [`Standing::Ambiguous`]; one declaration group beside a floored file
+//!   that also writes the name is [`Standing::Unproven`]; none is
 //!   [`Standing::Unresolved`] with [`Reason::AbiNoDeclaration`],
-//!   [`Reason::AbiOnlyInFloored`] or [`Reason::AbiNameUnreadable`].
+//!   [`Reason::AbiOnlyInFloored`], [`Reason::AbiNameUnreadable`] or, when
+//!   the manifest lists C-family paths nobody read,
+//!   [`Reason::AbiCFamilyNotRead`].
 //! - A C-family file the parser could not prove (a syntax error, a language
 //!   the grammar does not cover) stands [`UnitStanding::Floored`] and has a
 //!   [`HoleKind::FlooredFile`] hole with the identifiers it writes.
@@ -486,9 +498,14 @@ pub enum Reason {
     IncludeNoFile,
     /// An `#include` whose operand is a macro, not a path.
     IncludeComputed,
+    /// A Rust `extern "C"` name with no parsed declaration, in a graph
+    /// whose manifest lists C-family paths that were not read (left out by
+    /// `--rust-only`, or a build without the C-family parser): the
+    /// declaration may be in one of them.
+    AbiCFamilyNotRead,
 }
 
-const REASONS: [Reason; 18] = [
+const REASONS: [Reason; 19] = [
     Reason::NoSuchName,
     Reason::NoSuchMember,
     Reason::AssocNotFound,
@@ -507,6 +524,7 @@ const REASONS: [Reason; 18] = [
     Reason::AbiNameUnreadable,
     Reason::IncludeNoFile,
     Reason::IncludeComputed,
+    Reason::AbiCFamilyNotRead,
 ];
 
 impl Reason {
@@ -530,6 +548,7 @@ impl Reason {
             Reason::AbiNameUnreadable => 0x10,
             Reason::IncludeNoFile => 0x11,
             Reason::IncludeComputed => 0x12,
+            Reason::AbiCFamilyNotRead => 0x13,
         }
     }
 
@@ -537,7 +556,7 @@ impl Reason {
         REASONS.iter().copied().find(|r| r.tag() == tag)
     }
 
-    pub fn all() -> [Reason; 18] {
+    pub fn all() -> [Reason; 19] {
         REASONS
     }
 
@@ -561,6 +580,7 @@ impl Reason {
             Reason::AbiNameUnreadable => "abi_name_unreadable",
             Reason::IncludeNoFile => "include_no_file",
             Reason::IncludeComputed => "include_computed",
+            Reason::AbiCFamilyNotRead => "abi_c_family_not_read",
         }
     }
 }
@@ -1293,6 +1313,24 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
         }
         for h in &l.via {
             check_unit_span(g, h.unit, &h.span, &what)?;
+            if l.kind == LinkKind::Abi {
+                // A hop of an ABI link is another declaration of the same
+                // C-family function: that function symbol's unit and span, not
+                // `to`'s.
+                let other = g.symbols.iter().enumerate().any(|(i, s)| {
+                    i != l.to as usize
+                        && s.unit == h.unit
+                        && s.span == h.span
+                        && matches!(s.kind, SymbolKind::Function | SymbolKind::ExternFn)
+                        && g.units[s.unit as usize].language == Language::CFamily
+                });
+                if !other {
+                    return Err(broken(
+                        "a hop of a proven abi link is not another C-family symbol",
+                        what,
+                    ));
+                }
+            }
         }
     }
     check_strict(&g.proven, proven_bytes, "proven links")?;
@@ -1855,6 +1893,30 @@ mod tests {
         g.proven[i].to = 2;
         g.proven.sort_by_key(proven_bytes);
         refused_with(g, "not from a Rust symbol to a C-family symbol");
+        // A hop of a proven ABI link that is no C-family symbol, and one
+        // that is the target itself.
+        let mut g = mixed();
+        let i = find(&g, LinkKind::Abi);
+        let rust = &g.symbols[g.proven[i].from as usize];
+        g.proven[i].via = vec![Hop {
+            unit: rust.unit,
+            span: rust.span,
+        }];
+        refused_with(
+            g,
+            "a hop of a proven abi link is not another C-family symbol",
+        );
+        let mut g = mixed();
+        let i = find(&g, LinkKind::Abi);
+        let to = &g.symbols[g.proven[i].to as usize];
+        g.proven[i].via = vec![Hop {
+            unit: to.unit,
+            span: to.span,
+        }];
+        refused_with(
+            g,
+            "a hop of a proven abi link is not another C-family symbol",
+        );
         // An unproven claim with no candidate, with unsorted candidates and
         // with one out of range.
         for (candidates, what) in [
@@ -1901,7 +1963,7 @@ mod tests {
             assert!(seen.insert(r.tag()), "{}", r.name());
             assert_eq!(Reason::from_tag(r.tag()), Some(r));
         }
-        assert_eq!(seen.len(), 18);
+        assert_eq!(seen.len(), 19);
         for k in HOLE_KINDS {
             assert_eq!(HoleKind::from_tag(k.tag()), Some(k));
         }

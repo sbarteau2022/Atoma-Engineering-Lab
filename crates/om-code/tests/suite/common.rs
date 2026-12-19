@@ -112,7 +112,11 @@ pub fn link_files(files: &[(&str, &str)]) -> Result<om_code::link::Linked, Strin
             }
         })
         .collect();
-    link(&ws, units).map_err(|e| e.to_string())
+    let not_read = files
+        .iter()
+        .filter(|(p, _)| om_code::classify(p).is_some() && !is_read(p))
+        .count();
+    link(&ws, units, not_read).map_err(|e| e.to_string())
 }
 
 /// The symbol named `<root>::<qpath>` of kind `kind`: exactly one.
@@ -191,7 +195,11 @@ pub fn link_repo(root: &std::path::Path, listed: &[String]) -> om_code::link::Li
             }
         })
         .collect();
-    link(&ws, units).unwrap_or_else(|e| panic!("{e}"))
+    let not_read = listed
+        .iter()
+        .filter(|p| om_code::classify(p).is_some() && !is_read(p))
+        .count();
+    link(&ws, units, not_read).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// The tracked C-family files of the repository (every extension of the

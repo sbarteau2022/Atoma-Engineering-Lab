@@ -99,20 +99,40 @@
 //!    candidate.
 //! 9. Each ABI name of a placed Rust unit (`UnitFacts::abi`) is looked up
 //!    among the ABI names of the parsed C-family units (`c_linkage` and
-//!    `c_unmarked` alike: a declaration and its definition are two). With
-//!    `n` such symbols and `m` C-family units that are refused or are at
-//!    the floor and write the name: `n = 1, m = 0` is a proven `abi` link
-//!    from the Rust item to the C symbol; `n >= 2` is ambiguous; `n = 1,
-//!    m > 0` is unproven; `n = 0` is unresolved
-//!    ([`Reason::AbiOnlyInFloored`] when `m > 0`, else
-//!    [`Reason::AbiNoDeclaration`]). A name the Rust parser could not read,
-//!    or one longer than a path segment, is unresolved
-//!    ([`Reason::AbiNameUnreadable`]). Proven means: the same name, and a
-//!    declaration on each side. No signature is compared, and whether the
-//!    two are linked into one binary is not known here. A Rust export is
-//!    not looked up among Rust imports. The ABI names of Rust files with no
-//!    symbol in the graph (outside every member, or unplaced) are listed
-//!    with the same standing in [`Linked::abi_outside`] and are not links.
+//!    `c_unmarked` alike). The C-family functions of the name are grouped
+//!    by signature digest (`AbiItem::signature`: the declaration's tokens
+//!    without parameter names, body, `extern` and the closing `;`), and
+//!    `m` counts the C-family units that may declare it unseen: a refused
+//!    unit, a unit at the floor that writes the name, and every listed
+//!    C-family path that was not read at all. Then, in this order:
+//!    - a name the Rust parser could not read, or one longer than a path
+//!      segment, is unresolved ([`Reason::AbiNameUnreadable`]);
+//!    - no function: unresolved, [`Reason::AbiCFamilyNotRead`] when a
+//!      listed C-family path was not read, else
+//!      [`Reason::AbiOnlyInFloored`] when `m > 0`, else
+//!      [`Reason::AbiNoDeclaration`];
+//!    - two or more signature digests: ambiguous, **conflicting
+//!      declarations** ([`AbiWhy::ConflictingDeclarations`]): two texts
+//!      declare the name differently, which is a finding about the code;
+//!    - one digest and two or more definitions: ambiguous
+//!      ([`AbiWhy::SeveralDefinitions`]): which body a binary links is not
+//!      known here;
+//!    - one digest, at most one definition, `m > 0`: unproven;
+//!    - one digest, at most one definition, `m = 0`: a proven `abi` link
+//!      from the Rust item to the definition, or with no definition to the
+//!      first declaration by file path and offset; the other declarations
+//!      of the group are the link's hops (more than `MAX_HOPS` of them
+//!      cannot be written, and the name is unproven).
+//!
+//!    Proven means: the same name byte for byte; a declaration a parser
+//!    read on each side; and on the C-family side one declaration, written
+//!    the same wherever it is repeated, with at most one body. The Rust
+//!    signature is **not** compared with the C one, and whether the two
+//!    are linked into one binary is not known here. A Rust export is not
+//!    looked up among Rust imports. Every ABI name is listed with its
+//!    standing in [`Linked::abi_sites`]; those of Rust files with no symbol
+//!    in the graph (outside every member, or unplaced) are listed in
+//!    [`Linked::abi_outside`] and are not links.
 //!
 //! Not done (D9): type inference, trait dispatch, macro expansion, `cfg`
 //! (both sides are kept), privacy, generic parameters and local bindings
@@ -163,19 +183,54 @@ pub fn line_starts(bytes: &[u8]) -> Vec<u32> {
 pub struct Linked {
     pub graph: CodeGraph,
     pub outside: Vec<String>,
+    /// The ABI names of the Rust items in the graph, one for each item,
+    /// ascending: what the graph's `abi` links say, with the reason an
+    /// ambiguous one is ambiguous.
+    pub abi_sites: Vec<AbiSite>,
     pub abi_outside: Vec<AbiOutside>,
+}
+
+/// Why the C-family functions of one name are not one declaration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AbiWhy {
+    /// Their signature digests differ: two texts declare the name
+    /// differently.
+    ConflictingDeclarations,
+    /// One signature digest, two or more bodies.
+    SeveralDefinitions,
+}
+
+impl AbiWhy {
+    pub fn text(self) -> &'static str {
+        match self {
+            AbiWhy::ConflictingDeclarations => "conflicting declarations",
+            AbiWhy::SeveralDefinitions => "several definitions",
+        }
+    }
+}
+
+/// An ABI name of a Rust item that has a symbol in the graph.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AbiSite {
+    pub path: String,
+    pub line: u32,
+    pub name: Vec<u8>,
+    pub role: AbiRole,
+    pub standing: AbiStanding,
 }
 
 /// How an ABI name stands against the C-family units of the manifest
 /// (step 9 of the module documentation).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AbiStanding {
-    /// Exactly one parsed C-family symbol declares the name and no floored
-    /// or refused C-family unit writes it.
+    /// One declaration group with at most one definition, and nothing
+    /// unread that may declare the name (step 9).
     Proven,
-    /// This many parsed C-family symbols declare it.
-    Ambiguous(u32),
-    /// One declares it, and a floored or refused unit may too.
+    /// This many parsed C-family functions carry the name, and why they
+    /// are not one declaration.
+    Ambiguous(u32, AbiWhy),
+    /// One declaration group, and a floored, refused or unread C-family
+    /// file may declare the name too.
     Unproven,
     Unresolved(Reason),
 }
@@ -184,9 +239,19 @@ impl AbiStanding {
     pub fn text(&self) -> String {
         match self {
             AbiStanding::Proven => "proven".to_string(),
-            AbiStanding::Ambiguous(n) => format!("ambiguous:{n}"),
+            AbiStanding::Ambiguous(n, why) => format!("ambiguous:{n} ({})", why.text()),
             AbiStanding::Unproven => "unproven".to_string(),
             AbiStanding::Unresolved(r) => format!("unresolved:{}", r.name()),
+        }
+    }
+
+    /// The class alone: `proven`, `ambiguous`, `unproven` or `unresolved`.
+    pub fn class(&self) -> &'static str {
+        match self {
+            AbiStanding::Proven => "proven",
+            AbiStanding::Ambiguous(..) => "ambiguous",
+            AbiStanding::Unproven => "unproven",
+            AbiStanding::Unresolved(_) => "unresolved",
         }
     }
 }
@@ -1310,7 +1375,16 @@ impl<'a> Linker<'a> {
 /// Links the units of a manifest into one graph. Fails loud, naming the
 /// file and line, when the manifests or the module tree cannot be read; a
 /// path that cannot be resolved is never a failure, it is a claimed link.
-pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
+///
+/// `c_family_not_read` is how many C-family paths the manifest lists that
+/// are not among `units` (left out by `--rust-only`, or listed for a build
+/// without the C-family parser): an ABI name can then not be said to have
+/// no declaration.
+pub fn link(
+    ws: &Workspace,
+    units: Vec<LinkUnit>,
+    c_family_not_read: usize,
+) -> Result<Linked, LinkError> {
     let mut all = units;
     all.sort_by(|a, b| a.path.cmp(&b.path));
     for w in all.windows(2) {
@@ -1549,7 +1623,9 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
         standings.push(standing);
         for h in &u.facts.holes {
             let UnitHoleKind::MacroCall { path } = &h.kind else {
-                // The file floor is one hole of the whole unit, made above.
+                // The file floor is one hole of the whole unit, made above;
+                // a linkage guard is a fact of its unit and no hole of the
+                // graph (nothing in its lines is a name).
                 continue;
             };
             let mut names: Vec<Vec<u8>> = path.segments.clone();
@@ -1899,17 +1975,25 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
     }
 
     // The ABI: Rust `extern "C"` names against C-family declarations.
-    let mut c_decl: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
+    // name -> (symbol, signature digest), ascending by symbol.
+    let mut c_decl: HashMap<Vec<u8>, Vec<(usize, Digest32)>> = HashMap::new();
     for p in &lk.placements {
         let facts = &units[p.unit].facts;
         if facts.language != Language::CFamily {
             continue;
         }
         for a in &facts.abi {
+            let Some(signature) = a.signature else {
+                return Err(LinkError {
+                    file: units[p.unit].path.clone(),
+                    line: 0,
+                    what: "a C-family ABI name carries no signature digest".to_string(),
+                });
+            };
             c_decl
                 .entry(a.name.clone())
                 .or_default()
-                .push(p.local[a.symbol as usize]);
+                .push((p.local[a.symbol as usize], signature));
         }
     }
     for v in c_decl.values_mut() {
@@ -1917,9 +2001,10 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
         v.dedup();
     }
     // The C-family units that may declare a name nobody parsed: a refused
-    // one may hold anything, a floored one what it writes.
-    let mut refused_c = 0u32;
-    let mut floored_writes: HashMap<Vec<u8>, u32> = HashMap::new();
+    // one may hold anything, a floored one what it writes, and a listed
+    // path that was not read anything too.
+    let mut refused_c = 0usize;
+    let mut floored_writes: HashMap<Vec<u8>, usize> = HashMap::new();
     for u in units.iter() {
         if u.facts.language != Language::CFamily {
             continue;
@@ -1934,24 +2019,83 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
             }
         }
     }
-    let abi_class = |role: AbiRole, name: &[u8]| -> (AbiStanding, Vec<usize>) {
-        if role == AbiRole::RustUnreadable || name.len() > MAX_SEGMENT_BYTES {
-            return (
-                AbiStanding::Unresolved(Reason::AbiNameUnreadable),
-                Vec::new(),
-            );
-        }
-        let decls = c_decl.get(name).cloned().unwrap_or_default();
-        let unparsed = floored_writes.get(name).copied().unwrap_or(0) + refused_c;
-        let standing = match (decls.len(), unparsed) {
-            (0, 0) => AbiStanding::Unresolved(Reason::AbiNoDeclaration),
-            (0, _) => AbiStanding::Unresolved(Reason::AbiOnlyInFloored),
-            (1, 0) => AbiStanding::Proven,
-            (1, _) => AbiStanding::Unproven,
-            (n, _) => AbiStanding::Ambiguous(n as u32),
+    // The standing of a name, its candidates (every parsed function of the
+    // name, ascending), and for a proven one the target and the others.
+    struct AbiAnswer {
+        standing: AbiStanding,
+        candidates: Vec<usize>,
+        target: Option<usize>,
+        others: Vec<usize>,
+    }
+    let abi_class = |role: AbiRole, name: &[u8]| -> AbiAnswer {
+        let unresolved = |reason| AbiAnswer {
+            standing: AbiStanding::Unresolved(reason),
+            candidates: Vec::new(),
+            target: None,
+            others: Vec::new(),
         };
-        (standing, decls)
+        if role == AbiRole::RustUnreadable || name.len() > MAX_SEGMENT_BYTES {
+            return unresolved(Reason::AbiNameUnreadable);
+        }
+        let decls = c_decl.get(name).map_or(&[][..], Vec::as_slice);
+        let unparsed =
+            floored_writes.get(name).copied().unwrap_or(0) + refused_c + c_family_not_read;
+        let candidates: Vec<usize> = decls.iter().map(|d| d.0).collect();
+        let Some(first) = decls.first() else {
+            return unresolved(if c_family_not_read > 0 {
+                Reason::AbiCFamilyNotRead
+            } else if unparsed > 0 {
+                Reason::AbiOnlyInFloored
+            } else {
+                Reason::AbiNoDeclaration
+            });
+        };
+        let n = candidates.len() as u32;
+        let answer = |standing| AbiAnswer {
+            standing,
+            candidates: candidates.clone(),
+            target: None,
+            others: Vec::new(),
+        };
+        if decls.iter().any(|d| d.1 != first.1) {
+            return answer(AbiStanding::Ambiguous(n, AbiWhy::ConflictingDeclarations));
+        }
+        let definitions: Vec<usize> = candidates
+            .iter()
+            .copied()
+            .filter(|&c| lk.syms[c].kind == SymbolKind::Function)
+            .collect();
+        if definitions.len() > 1 {
+            return answer(AbiStanding::Ambiguous(n, AbiWhy::SeveralDefinitions));
+        }
+        if unparsed > 0 || candidates.len() - 1 > MAX_HOPS {
+            return answer(AbiStanding::Unproven);
+        }
+        // The definition, else the first declaration by path and offset.
+        let place = |c: usize| {
+            let s = &lk.syms[c];
+            (&units[s.unit].path, s.span.start, s.span.end)
+        };
+        let target = definitions.first().copied().or_else(|| {
+            candidates
+                .iter()
+                .copied()
+                .min_by(|&a, &b| place(a).cmp(&place(b)))
+        });
+        let mut others: Vec<usize> = candidates
+            .iter()
+            .copied()
+            .filter(|c| Some(*c) != target)
+            .collect();
+        others.sort_by(|&a, &b| place(a).cmp(&place(b)));
+        AbiAnswer {
+            standing: AbiStanding::Proven,
+            candidates: candidates.clone(),
+            target,
+            others,
+        }
     };
+    let mut abi_sites: Vec<AbiSite> = Vec::new();
     for p in &lk.placements {
         let facts = &units[p.unit].facts;
         if facts.language != Language::Rust {
@@ -1960,7 +2104,7 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
         for a in &facts.abi {
             let from = p.local[a.symbol as usize];
             let site = lk.site(p.unit, lk.syms[from].span);
-            let (standing, decls) = abi_class(a.role, &a.name);
+            let answer = abi_class(a.role, &a.name);
             // The path of the claim: the name a linker sees, or the item's
             // own name when that one cannot be a path segment.
             let segment = if a.name.len() <= MAX_SEGMENT_BYTES {
@@ -1973,18 +2117,37 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
                 qself: false,
                 segments: vec![segment],
             };
-            let claim = match standing {
-                AbiStanding::Proven => {
-                    proven.push((LinkKind::Abi, false, from, decls[0], site, Vec::new()));
+            abi_sites.push(AbiSite {
+                path: units[p.unit].path.clone(),
+                line: site.line,
+                name: a.name.clone(),
+                role: a.role,
+                standing: answer.standing.clone(),
+            });
+            let claim = match (answer.standing, answer.target) {
+                (AbiStanding::Proven, Some(target)) => {
+                    let via = answer
+                        .others
+                        .iter()
+                        .map(|&o| Hop {
+                            unit: lk.syms[o].unit as u32,
+                            span: lk.syms[o].span,
+                        })
+                        .collect();
+                    proven.push((LinkKind::Abi, false, from, target, site, via));
                     continue;
                 }
-                AbiStanding::Ambiguous(_) => Claim::Ambiguous(decls),
-                AbiStanding::Unproven => Claim::Unproven(decls),
-                AbiStanding::Unresolved(reason) => Claim::Unresolved(reason),
+                (AbiStanding::Unresolved(reason), _) => Claim::Unresolved(reason),
+                (AbiStanding::Ambiguous(..), _) => Claim::Ambiguous(answer.candidates),
+                (AbiStanding::Unproven | AbiStanding::Proven, _) => {
+                    Claim::Unproven(answer.candidates)
+                }
             };
             claimed.push((LinkKind::Abi, false, from, site, path, claim));
         }
     }
+    abi_sites.sort();
+    abi_sites.dedup();
     // The ABI names with no symbol in the graph.
     let mut abi_outside: Vec<AbiOutside> = Vec::new();
     let unplaced = units
@@ -2001,7 +2164,7 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
                 name: a.name.clone(),
                 role: a.role,
                 unplaced,
-                standing: abi_class(a.role, &a.name).0,
+                standing: abi_class(a.role, &a.name).standing,
             });
         }
     }
@@ -2198,6 +2361,7 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
     Ok(Linked {
         graph,
         outside,
+        abi_sites,
         abi_outside,
     })
 }

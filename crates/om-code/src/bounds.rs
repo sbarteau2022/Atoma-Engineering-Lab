@@ -48,10 +48,12 @@
 //! at the file floor with the reason `nesting_bound`.
 //!
 //! - [`MAX_C_UNIT_BYTES`]: a file the parser is handed is at most this
-//!   long (a longer one is refused). The parser's worst case found is
-//!   quadratic in the length, so the bound is what keeps a hostile file's
-//!   cost down; the longest C-family file tracked here is about a ninth of
-//!   it.
+//!   long (a longer one is refused). This is the work bound: the parser's
+//!   time was measured linear in the length on every shape tried, with a
+//!   constant about ten times that of plain declarations on text that
+//!   keeps two readings alive (the evidence file of H-PARSE-7 has the
+//!   table). The longest C-family file tracked here is about a ninth of
+//!   the bound.
 //! - [`MAX_C_BRACKET_DEPTH`], checked on the raw bytes before the parser
 //!   runs ([`bracket_depth`]): `(`, `[` and `{` open, `)`, `]` and `}`
 //!   close (never below zero), wherever they stand. A bracket in a comment
@@ -60,6 +62,10 @@
 //!   lets a deeper one through.
 //! - [`MAX_C_TREE_DEPTH`], checked on the syntax tree: nesting that needs
 //!   no bracket (`!!!!x`, `a = b = c`, `*****p`).
+//! - [`MAX_C_ANGLE_DEPTH`], checked on the bytes by [`angle_depth`]
+//!   before the parser runs: `<` opened again and again inside one
+//!   statement with no `>`, the slowest shape measured. It takes that one
+//!   shape out early; it is not what bounds the work (the byte bound is).
 //! - [`MAX_C_SYMBOL_DEPTH`]: namespaces and classes inside one another. A
 //!   symbol's digest reads its whole node, so the work is the file's
 //!   length times this depth at most.
@@ -92,6 +98,52 @@ pub fn bracket_depth(bytes: &[u8]) -> Result<usize, usize> {
             b')' | b']' | b'}' => depth = depth.saturating_sub(1),
             _ => {}
         }
+    }
+    Ok(deepest)
+}
+
+/// Most `<` one statement of a C-family file may open without closing.
+pub const MAX_C_ANGLE_DEPTH: usize = 64;
+
+/// The most unclosed `<` any statement of `bytes` holds, or the offset of
+/// the first `<` past [`MAX_C_ANGLE_DEPTH`].
+///
+/// The `<` bytes are taken a run at a time. A run directly followed by
+/// `=` opens nothing (`<=`, `<<=`); otherwise its pairs are shifts and an
+/// odd run opens one. A `>` that does not follow `-` closes one (never
+/// below zero); `;`, `{` and `}` end the statement and the count. A `<` in
+/// a comment or a string counts too: like [`bracket_depth`] the measure is
+/// taken on the bytes and can floor a file whose prose holds that many.
+///
+/// Why it exists: the grammar keeps "template argument list" and "less
+/// than" both alive at every unclosed `<`, and a megabyte of them is the
+/// slowest input measured. The count is taken before the parser runs and
+/// is the same on every machine. It is a filter for that one shape and
+/// states nothing about how the grammar's lexer splits a run.
+pub fn angle_depth(bytes: &[u8]) -> Result<usize, usize> {
+    let mut depth = 0usize;
+    let mut deepest = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'<' => {
+                let run = bytes[i..].iter().take_while(|b| **b == b'<').count();
+                let assigns = bytes.get(i + run) == Some(&b'=');
+                if run % 2 == 1 && !assigns {
+                    depth += 1;
+                    if depth > MAX_C_ANGLE_DEPTH {
+                        return Err(i + run - 1);
+                    }
+                    deepest = deepest.max(depth);
+                }
+                i += run;
+                continue;
+            }
+            b'>' if i == 0 || bytes[i - 1] != b'-' => depth = depth.saturating_sub(1),
+            b';' | b'{' | b'}' => depth = 0,
+            _ => {}
+        }
+        i += 1;
     }
     Ok(deepest)
 }

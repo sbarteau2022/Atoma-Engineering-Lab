@@ -254,7 +254,23 @@ fn abi_seams(
         if l.kind != LinkKind::Abi {
             continue;
         }
-        if defs.contains(&l.to) {
+        // The C-family side of the link: its target and the other
+        // declarations of the same function (the link's hops).
+        let mut c_side: Vec<u32> = vec![l.to];
+        for h in &l.via {
+            c_side.extend(
+                g.symbols
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| {
+                        s.unit == h.unit
+                            && s.span == h.span
+                            && matches!(s.kind, SymbolKind::Function | SymbolKind::ExternFn)
+                    })
+                    .map(|(i, _)| i as u32),
+            );
+        }
+        if c_side.iter().any(|c| defs.contains(c)) {
             // The Rust item joined to the changed C-family declaration.
             out.push(Seam {
                 class: SeamClass::Abi,
@@ -263,25 +279,27 @@ fn abi_seams(
                 start: l.site.span.start,
                 end: l.site.span.end,
                 why: format!(
-                    "the Rust extern item {} is joined to it by name (signatures are not compared)",
+                    "the Rust extern item {} is joined to it by name (the Rust signature is not compared with the C one)",
                     qpath_of(g, l.from)
                 ),
             });
         }
         if defs.contains(&l.from) {
-            // The C-family declaration joined to the changed Rust item.
-            if let Some(c) = g.symbols.get(l.to as usize) {
-                out.push(Seam {
-                    class: SeamClass::Abi,
-                    unit: c.unit,
-                    line: c.line,
-                    start: c.span.start,
-                    end: c.span.end,
-                    why: format!(
-                        "the C-family declaration {} is joined to it by name (signatures are not compared)",
-                        qpath_of(g, l.to)
-                    ),
-                });
+            // Every C-family declaration joined to the changed Rust item.
+            for c in &c_side {
+                if let Some(sym) = g.symbols.get(*c as usize) {
+                    out.push(Seam {
+                        class: SeamClass::Abi,
+                        unit: sym.unit,
+                        line: sym.line,
+                        start: sym.span.start,
+                        end: sym.span.end,
+                        why: format!(
+                            "the C-family declaration {} is joined to it by name (the Rust signature is not compared with the C one)",
+                            qpath_of(g, *c)
+                        ),
+                    });
+                }
             }
         }
     }

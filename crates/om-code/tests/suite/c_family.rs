@@ -11,7 +11,8 @@
 
 use crate::common::{facts_of, read, slice, symbols_of, tracked_c_family};
 use om_code::bounds::{
-    bracket_depth, MAX_C_BRACKET_DEPTH, MAX_C_SYMBOL_DEPTH, MAX_C_TREE_DEPTH, MAX_C_UNIT_BYTES,
+    angle_depth, bracket_depth, MAX_C_ANGLE_DEPTH, MAX_C_BRACKET_DEPTH, MAX_C_SYMBOL_DEPTH,
+    MAX_C_TREE_DEPTH, MAX_C_UNIT_BYTES,
 };
 use om_ir::code_graph::{
     AbiRole, FloorReason, HoleKind, IncludeForm, Language, ParseStatus, Place, UnitFacts,
@@ -624,21 +625,24 @@ fn hostile_huge_files_are_refused_at_the_bound_and_parse_below_it() {
     );
     assert_eq!(f.symbols.len(), n);
     assert_eq!(f.abi.len(), n);
-    // The worst case found for the parser: `<` nested with no `>`.
-    let mut angle = "A".to_string();
-    while angle.len() + 2 <= MAX_C_UNIT_BYTES - 4 {
-        angle.push_str("<A");
-    }
-    angle.push_str(" x;\n");
+    // The slowest input found that passes every bound: statements that
+    // each open as many `<` as the angle bound allows. It parses (it is
+    // one long comparison); its time is printed, like the one above, and
+    // the evidence file of H-PARSE-7 compares the two.
+    let one = format!("int x = {}1;\n", "a<".repeat(MAX_C_ANGLE_DEPTH));
+    let slow = one.repeat(MAX_C_UNIT_BYTES / one.len());
+    assert!(slow.len() <= MAX_C_UNIT_BYTES && slow.len() + one.len() > MAX_C_UNIT_BYTES);
+    assert_eq!(angle_depth(slow.as_bytes()), Ok(MAX_C_ANGLE_DEPTH));
     let t = std::time::Instant::now();
-    let f = facts_of("angle.cpp", angle.as_bytes());
+    let f = clean("slow.cpp", &slow);
     eprintln!(
-        "c-family worst case found (nested `<`, {} bytes): {:?}",
-        angle.len(),
+        "c-family slowest input found under the bounds ({} statements of {MAX_C_ANGLE_DEPTH} unclosed `<`, {} bytes): {:?}",
+        MAX_C_UNIT_BYTES / one.len(),
+        slow.len(),
         t.elapsed()
     );
-    assert!(f.file_floor().is_some(), "it is no declaration");
-    assert_eq!(f.status, ParseStatus::Parsed);
+    // It parsed clean; a variable is no symbol of this model.
+    assert!(f.symbols.is_empty() && f.holes.is_empty());
     // A file of the uncovered kind is only scanned, up to a Rust unit's
     // bound.
     let mm = vec![b'a'; om_code::MAX_UNIT_BYTES as usize + 1];
@@ -690,8 +694,15 @@ fn every_tracked_c_family_file_gives_checked_facts_twice_the_same() {
     let mut floored_n = 0usize;
     let mut deepest = 0usize;
     let mut longest = 0usize;
+    let mut angles = 0usize;
+    let mut guarded: Vec<&str> = Vec::new();
     for p in &files {
         let bytes = read(p);
+        let uncovered = p.ends_with(".mm") || p.ends_with(".metal");
+        if !uncovered {
+            // No tracked file the grammar covers is near the angle bound.
+            angles = angles.max(angle_depth(&bytes).expect("inside the bound"));
+        }
         let a = facts_of(p, &bytes);
         let b = facts_of(p, &bytes);
         let ea = a.encode().expect("the facts encode");
@@ -703,7 +714,24 @@ fn every_tracked_c_family_file_gives_checked_facts_twice_the_same() {
             ParseStatus::Parsed,
             "{p}: no tracked file is refused"
         );
-        let uncovered = p.ends_with(".mm") || p.ends_with(".metal");
+        let guard: Vec<_> = a
+            .holes
+            .iter()
+            .filter(|h| h.kind == HoleKind::LinkageGuard)
+            .collect();
+        if !guard.is_empty() {
+            assert_eq!(guard.len(), 2, "{p}");
+            assert!(a.file_floor().is_none(), "{p}: a kept guard parsed clean");
+            // The lines handed over as spaces are the guard's own.
+            for h in &guard {
+                let text = &bytes[h.span.start as usize..h.span.end as usize];
+                let lines: Vec<&[u8]> = text.split(|b| *b == b'\n').collect();
+                assert_eq!(lines.len(), 3, "{p}");
+                assert_eq!(lines[0], b"#ifdef __cplusplus", "{p}");
+                assert!(lines[2].starts_with(b"#endif"), "{p}");
+            }
+            guarded.push(p);
+        }
         match a.file_floor() {
             Some(h) => {
                 floored_n += 1;
@@ -743,9 +771,11 @@ fn every_tracked_c_family_file_gives_checked_facts_twice_the_same() {
     }
     assert_eq!(clean_n + floored_n, files.len());
     eprintln!(
-        "c family here: {} files, {clean_n} parsed to symbols, {floored_n} at file level; deepest bracket nesting of a parsed file {deepest} (bound {MAX_C_BRACKET_DEPTH}); longest file {longest} bytes (bound {MAX_C_UNIT_BYTES})",
-        files.len()
+        "c family here: {} files, {clean_n} parsed to symbols, {floored_n} at file level; deepest bracket nesting of a parsed file {deepest} (bound {MAX_C_BRACKET_DEPTH}); most unclosed angles in a statement {angles} (bound {MAX_C_ANGLE_DEPTH}); longest file {longest} bytes (bound {MAX_C_UNIT_BYTES}); linkage guard kept in {} files: {guarded:?}",
+        files.len(),
+        guarded.len()
     );
+    assert!(angles * 2 <= MAX_C_ANGLE_DEPTH, "the bound has room");
     assert!(deepest * 2 <= MAX_C_BRACKET_DEPTH, "the bound has room");
     assert!(longest * 2 <= MAX_C_UNIT_BYTES, "the bound has room");
 }
@@ -791,4 +821,352 @@ fn include_references_are_include_lines_of_the_file() {
     }
     eprintln!("includes in the files parsed clean: {refs} references, {lines} lines by the scan");
     assert!(refs > 0 && refs <= lines);
+}
+
+// ------------------------------------------------------------ the angle bound
+
+#[test]
+fn the_angle_count_is_a_count_of_the_bytes() {
+    let d = |s: &str| angle_depth(s.as_bytes());
+    assert_eq!(d(""), Ok(0));
+    assert_eq!(d("a < b;"), Ok(1));
+    // A closed pair and a nested one.
+    assert_eq!(d("A<B> x;"), Ok(1));
+    assert_eq!(d("A<B<C>> x; D<E> y;"), Ok(2));
+    // Every statement starts at zero: `;`, `{` and `}` end one.
+    assert_eq!(d("a < b; c < d; e < f;"), Ok(1));
+    assert_eq!(d("if (a < b) { c < d; } e < f"), Ok(1));
+    assert_eq!(d("a < b , c < d , e < f"), Ok(3));
+    // Shifts, `<=`, `<<=` and `<=>` open nothing; `->` closes nothing.
+    assert_eq!(d("a << b << c <= d <<= e <=> f"), Ok(0));
+    assert_eq!(d("a < p->q < r"), Ok(2));
+    assert_eq!(d("a < b > c < d"), Ok(1));
+    // An odd run is shifts and one `<`; an even run is shifts.
+    assert_eq!(d("a <<< b"), Ok(1));
+    assert_eq!(d("a <<<< b"), Ok(0));
+    assert_eq!(d("a <<<= b"), Ok(0));
+    // A `>` with nothing open is not a debt.
+    assert_eq!(d("a > b > c < d"), Ok(1));
+    // The bound: the offset of the `<` that passes it.
+    let run = |n: usize| "a<".repeat(n);
+    assert_eq!(d(&run(MAX_C_ANGLE_DEPTH)), Ok(MAX_C_ANGLE_DEPTH));
+    assert_eq!(
+        d(&run(MAX_C_ANGLE_DEPTH + 1)),
+        Err(2 * MAX_C_ANGLE_DEPTH + 1)
+    );
+    let spaced = "a< <".repeat(MAX_C_ANGLE_DEPTH);
+    assert_eq!(d(&spaced), Err(4 * (MAX_C_ANGLE_DEPTH / 2) + 1));
+    let odd = "a<<<".repeat(MAX_C_ANGLE_DEPTH + 1);
+    assert_eq!(d(&odd), Err(4 * MAX_C_ANGLE_DEPTH + 3));
+}
+
+/// The bound fires before the parser runs: the floor has the reason, the
+/// offset the byte count gives, and no node count (no tree was built).
+/// No clock is read here.
+#[test]
+fn hostile_unclosed_angles_are_a_typed_floor_at_the_bound() {
+    let nest = |n: usize| format!("int x = {}1;\n", "a<".repeat(n));
+    let at = nest(MAX_C_ANGLE_DEPTH);
+    assert_eq!(angle_depth(at.as_bytes()), Ok(MAX_C_ANGLE_DEPTH));
+    clean("t.cpp", &at);
+    let past = nest(MAX_C_ANGLE_DEPTH + 1);
+    let (reason, off, errors, missing, names) = floored("t.cpp", past.as_bytes());
+    assert_eq!(reason, FloorReason::NestingBound);
+    assert_eq!(off as usize, "int x = ".len() + 2 * MAX_C_ANGLE_DEPTH + 1);
+    assert_eq!((errors, missing), (0, 0), "the parser was not run");
+    assert_eq!(names, ["int", "x", "a"]);
+    // The megabyte of them that was the slowest input measured: the same
+    // floor, at the same offset.
+    let mut big = String::from("int x = ");
+    while big.len() + 2 < MAX_C_UNIT_BYTES - 4 {
+        big.push_str("a<");
+    }
+    big.push_str("1;\n");
+    assert!(big.len() <= MAX_C_UNIT_BYTES);
+    let (reason, off, errors, missing, _) = floored("big.cpp", big.as_bytes());
+    assert_eq!(reason, FloorReason::NestingBound);
+    assert_eq!(off as usize, "int x = ".len() + 2 * MAX_C_ANGLE_DEPTH + 1);
+    assert_eq!((errors, missing), (0, 0));
+    // Many statements, each under the bound, are not floored by it; nor
+    // are shifts and comparisons however many there are.
+    let many = "int f(void) { return a < b; }\n".repeat(4 * MAX_C_ANGLE_DEPTH);
+    assert_eq!(angle_depth(many.as_bytes()), Ok(1));
+    clean("t.c", &many);
+    let shifts = format!("int x = {}1;\n", "a << ".repeat(4 * MAX_C_ANGLE_DEPTH));
+    assert_eq!(angle_depth(shifts.as_bytes()), Ok(0));
+    clean("t.c", &shifts);
+    let templates = "std::map<int, std::vector<int>> m;\n".repeat(4 * MAX_C_ANGLE_DEPTH);
+    assert_eq!(angle_depth(templates.as_bytes()), Ok(2));
+    clean("t.cpp", &templates);
+}
+
+// ---------------------------------------------------------- the linkage guard
+
+const OPEN: &str = "#ifdef __cplusplus\nextern \"C\" {\n#endif";
+const CLOSE: &str = "#ifdef __cplusplus\n} /* extern \"C\" */\n#endif";
+
+/// The two guard holes of a unit as the text of their spans.
+fn guard_holes<'a>(f: &UnitFacts, src: &'a str) -> Vec<&'a str> {
+    f.holes
+        .iter()
+        .filter(|h| h.kind == HoleKind::LinkageGuard)
+        .map(|h| {
+            assert!(h.claimed.is_empty() && h.enclosing.is_none());
+            slice(src, h.span)
+        })
+        .collect()
+}
+
+#[test]
+fn the_exact_guard_parses_and_its_declarations_have_c_linkage() {
+    let src = format!(
+        "#ifndef API_H\n#define API_H\n#include <stddef.h>\nint before(void);\n\n{OPEN}\n\nint f(int a);\nstatic int hidden(void);\nstruct s {{ int x; }};\nnamespace n {{ void inner(void); }}\nextern \"C++\" {{ void cxx(void); }}\n\n{CLOSE}\n\nint after(void);\n#endif\n"
+    );
+    let f = clean("api.h", &src);
+    assert_eq!(guard_holes(&f, &src), [OPEN, CLOSE]);
+    assert_eq!(
+        abi_of(&f),
+        [
+            ("before".to_string(), AbiRole::CUnmarked),
+            ("f".to_string(), AbiRole::CLinkage),
+            ("inner".to_string(), AbiRole::CLinkage),
+            ("after".to_string(), AbiRole::CUnmarked)
+        ],
+        "only what stands between the two triples has the guard's linkage; a static function is no ABI name; a namespace inside the guard does not mangle; a C++ linkage block inside it is not C"
+    );
+    // Every span is an offset of the original bytes.
+    for (i, s) in f.symbols.iter().enumerate() {
+        let path = String::from_utf8(f.in_file_path(i).expect("a path")).expect("UTF-8");
+        let want = match path.as_str() {
+            "API_H" => "#define API_H\n",
+            "f" => "int f(int a);",
+            "hidden" => "static int hidden(void);",
+            "s" => "struct s { int x; }",
+            "n" => "namespace n { void inner(void); }",
+            "n::inner" => "void inner(void);",
+            "before" => "int before(void);",
+            "after" => "int after(void);",
+            "cxx" => "void cxx(void);",
+            other => panic!("an unexpected symbol {other}"),
+        };
+        assert_eq!(slice(&src, s.span), want, "{path}");
+        assert_eq!(
+            s.span.start as usize,
+            src.find(want).expect("the text is in the source"),
+            "{path}"
+        );
+    }
+    // A data member is no symbol of this model.
+    assert_eq!(f.symbols.len(), 9);
+    // The digests are those of the same declarations with no guard: the
+    // guard's lines are no token of any symbol.
+    let bare = clean("api.h", "int f(int a);\n");
+    let digests = |u: &UnitFacts| {
+        let i = (0..u.symbols.len())
+            .find(|&i| u.in_file_path(i).expect("a path") == b"f")
+            .expect("f");
+        let a = u
+            .abi
+            .iter()
+            .find(|a| a.name == b"f")
+            .expect("f is an ABI name");
+        (u.symbols[i].surface, a.signature)
+    };
+    assert_eq!(digests(&f), digests(&bare));
+    assert_eq!(abi_of(&bare), [("f".to_string(), AbiRole::CUnmarked)]);
+    // The facts are a function of the original bytes: they round-trip and
+    // a second run gives the same bytes.
+    let bytes = f.encode().expect("encodes");
+    assert_eq!(UnitFacts::decode(&bytes).expect("decodes"), f);
+    assert_eq!(
+        facts_of("api.h", src.as_bytes()).encode().expect("encodes"),
+        bytes
+    );
+}
+
+#[test]
+fn the_guard_is_read_with_other_spacing_line_ends_and_comments() {
+    for (open, close) in [
+        // Nothing but the guard and one declaration, from byte zero.
+        (
+            OPEN.to_string(),
+            "#ifdef __cplusplus\n}\n#endif".to_string(),
+        ),
+        // Spaces and tabs inside the lines, a line comment after each
+        // closing line.
+        (
+            "  #  ifdef\t__cplusplus  \n\textern  \"C\"\t{ \n #endif // c++".to_string(),
+            "#ifdef __cplusplus\n}  // extern \"C\"\n#endif  /* __cplusplus */".to_string(),
+        ),
+        // CRLF line ends.
+        (OPEN.replace('\n', "\r\n"), CLOSE.replace('\n', "\r\n")),
+    ] {
+        let nl = if open.contains('\r') { "\r\n" } else { "\n" };
+        let src = format!("{open}{nl}int f(void);{nl}{close}{nl}");
+        let f = clean("api.h", &src);
+        assert_eq!(
+            guard_holes(&f, &src),
+            [open.as_str(), close.as_str()],
+            "{src:?}"
+        );
+        assert_eq!(
+            abi_of(&f),
+            [("f".to_string(), AbiRole::CLinkage)],
+            "{src:?}"
+        );
+        let s = &f.symbols[0];
+        assert_eq!(slice(&src, s.span), "int f(void);");
+    }
+}
+
+/// Every shape that is not the exact form is left alone: the file is read
+/// as it stands, which the grammar cannot do across the conditional, so it
+/// stays at the floor with a syntax error and no guard hole.
+#[test]
+fn each_near_miss_of_the_guard_stays_at_the_floor() {
+    let decl = "int f(void);";
+    let cases: Vec<(&str, String)> = vec![
+        (
+            "the `#if defined` spelling",
+            format!("#if defined(__cplusplus)\nextern \"C\" {{\n#endif\n{decl}\n{CLOSE}\n"),
+        ),
+        (
+            "two opening triples",
+            format!("{OPEN}\n{OPEN}\n{decl}\n{CLOSE}\n{CLOSE}\n"),
+        ),
+        (
+            "two pairs one after the other",
+            format!("{OPEN}\n{decl}\n{CLOSE}\n{OPEN}\nint g(void);\n{CLOSE}\n"),
+        ),
+        ("no closing triple", format!("{OPEN}\n{decl}\n")),
+        ("no opening triple", format!("{decl}\n{CLOSE}\n")),
+        (
+            "the closing triple first",
+            format!("{CLOSE}\n{decl}\n{OPEN}\n"),
+        ),
+        (
+            "an #else in the opening",
+            format!("#ifdef __cplusplus\nextern \"C\" {{\n#else\n#endif\n{decl}\n{CLOSE}\n"),
+        ),
+        (
+            "a token after the brace",
+            format!("#ifdef __cplusplus\nextern \"C\" {{ int g(void);\n#endif\n{decl}\n{CLOSE}\n"),
+        ),
+        (
+            "a token after the closing brace",
+            format!("{OPEN}\n{decl}\n#ifdef __cplusplus\n}} int g(void);\n#endif\n"),
+        ),
+        (
+            "a comment on the #ifdef line",
+            format!("#ifdef __cplusplus // c++\nextern \"C\" {{\n#endif\n{decl}\n{CLOSE}\n"),
+        ),
+        (
+            "a token after the comment of the closing brace",
+            format!("{OPEN}\n{decl}\n#ifdef __cplusplus\n}} /* c */ int g(void);\n#endif\n"),
+        ),
+        (
+            "a token after the comment of the #endif",
+            format!("{OPEN}\n{decl}\n#ifdef __cplusplus\n}}\n#endif /* c */ int g(void);\n"),
+        ),
+        (
+            "no blank between #ifdef and the name",
+            format!("#ifdef__cplusplus\nextern \"C\" {{\n#endif\n{decl}\n{CLOSE}\n"),
+        ),
+        (
+            "the closing triple in another conditional than the opening",
+            format!("{OPEN}\n{decl}\n#if WIDE\n{CLOSE}\n#endif\n"),
+        ),
+        (
+            "no blank between extern and the literal",
+            format!("#ifdef __cplusplus\nextern\"C\" {{\n#endif\n{decl}\n{CLOSE}\n"),
+        ),
+        (
+            "another macro name",
+            format!("#ifdef __cplusplus_\nextern \"C\" {{\n#endif\n{decl}\n{CLOSE}\n"),
+        ),
+        (
+            "another linkage",
+            format!("#ifdef __cplusplus\nextern \"C++\" {{\n#endif\n{decl}\n{CLOSE}\n"),
+        ),
+        (
+            "a blank line inside the triple",
+            format!("#ifdef __cplusplus\n\nextern \"C\" {{\n#endif\n{decl}\n{CLOSE}\n"),
+        ),
+        (
+            "a line comment that continues onto the next line",
+            format!("{OPEN}\n{decl}\n#ifdef __cplusplus\n}} // done \\\n#endif\n"),
+        ),
+        (
+            "a block comment that does not end on the line",
+            format!("{OPEN}\n{decl}\n#ifdef __cplusplus\n}} /* done\n#endif */\n"),
+        ),
+        (
+            "a block comment that runs over the #endif and ends on its line",
+            format!("{OPEN}\n{decl}\n#ifdef __cplusplus\n}} /* a\n#endif /* b */\n"),
+        ),
+        (
+            "the guard inside a namespace",
+            format!("namespace n {{\n{OPEN}\n{decl}\n{CLOSE}\n}}\n"),
+        ),
+        (
+            "the closing triple inside a function body",
+            format!("{OPEN}\nint g(void) {{\n{CLOSE}\n"),
+        ),
+    ];
+    for (what, src) in &cases {
+        let (reason, _, errors, missing, names) = floored("api.hpp", src.as_bytes());
+        assert_eq!(reason, FloorReason::SyntaxError, "{what}:\n{src}");
+        assert!(errors + missing > 0, "{what}");
+        assert!(
+            names.contains(&"f".to_string()) || names.contains(&"g".to_string()),
+            "{what}"
+        );
+        let f = facts_of("api.hpp", src.as_bytes());
+        assert_eq!(f.holes.len(), 1, "{what}: only the floor");
+    }
+}
+
+#[test]
+fn a_guard_and_a_real_syntax_error_stay_at_the_floor() {
+    // The broken line inside the guard, and after it.
+    for src in [
+        format!("{OPEN}\nint f(void);\nint )( broken;\n{CLOSE}\n"),
+        format!("{OPEN}\nint f(void);\n{CLOSE}\nint )( broken;\n"),
+    ] {
+        let (reason, at, errors, missing, names) = floored("api.h", src.as_bytes());
+        assert_eq!(reason, FloorReason::SyntaxError);
+        assert!(errors + missing > 0);
+        assert_eq!(names, scan_names(src.as_bytes()));
+        let f = facts_of("api.h", src.as_bytes());
+        assert_eq!(f.holes.len(), 1, "only the floor, no guard hole");
+        // The fault is reported in the bytes as they are, not in the
+        // blanked ones. Read as it stands the grammar loses the file at
+        // the closing triple at the latest (that is where the four
+        // tracked guarded headers were lost before the guard was
+        // recognised), so the first fault is never after both.
+        let broken = src.find("int )(").expect("the broken line");
+        let close = src.find(CLOSE).expect("the closing triple");
+        let limit = if broken < close {
+            // A node around the broken tokens may start at `int`.
+            broken + "int )".len()
+        } else {
+            close + CLOSE.len()
+        };
+        assert!((at as usize) < limit, "first fault at byte {at}:\n{src}");
+    }
+}
+
+#[test]
+fn guard_lines_that_are_not_code_are_not_a_guard() {
+    // In a block comment: the file parses as it stands and nothing in it
+    // has C linkage by a guard.
+    // (The closing brace carries no comment here: one would end the
+    // comment around it.)
+    let src = format!("/*\n{OPEN}\n*/\nint f(void);\n/*\n#ifdef __cplusplus\n}}\n#endif\n*/\n");
+    let f = clean("api.h", &src);
+    assert!(guard_holes(&f, &src).is_empty());
+    assert_eq!(abi_of(&f), [("f".to_string(), AbiRole::CUnmarked)]);
+    // No guard at all: no hole, the roles as written.
+    let f = clean("api.h", "int f(void);\n");
+    assert!(f.holes.is_empty());
 }

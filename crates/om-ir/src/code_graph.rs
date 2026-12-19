@@ -101,6 +101,28 @@
 //! identifier, at its first occurrence). Those names are the floor: a
 //! query that asks about one of them widens to this file.
 //!
+//! # The linkage guard (packet CODE-3)
+//!
+//! A C header is often written for both languages with the pair
+//!
+//! ```text
+//! #ifdef __cplusplus
+//! extern "C" {
+//! #endif
+//! ...
+//! #ifdef __cplusplus
+//! }
+//! #endif
+//! ```
+//!
+//! which no grammar can read without running the preprocessor. `om-code`
+//! recognises exactly one such pair by its lines, hands the parser the
+//! file with those six lines blanked (spaces of the same byte length, so
+//! every span is an offset into the original bytes) and records the two
+//! triples as two holes of kind [`HoleKind::LinkageGuard`]: the lines
+//! nobody parsed. A function declared between them carries
+//! [`AbiRole::CLinkage`]. A unit has none or exactly two such holes.
+//!
 //! # ABI names (packet CODE-3)
 //!
 //! [`UnitFacts::abi`] lists the symbols a linker would join by name alone,
@@ -110,8 +132,10 @@
 //! unit, a function declared or defined under `extern "C"`, and one at
 //! file scope with no linkage written (C linkage when the file is compiled
 //! as C, or when an earlier declaration gave it; nothing in the unit can
-//! say). No signature is compared anywhere: a name is all the linker
-//! compares.
+//! say). A C-family item also carries a signature digest
+//! ([`AbiItem::signature`]), by which the link step tells one function
+//! declared several times from two texts that disagree. The Rust
+//! signature is compared with nothing: a name is all the linker compares.
 //!
 //! # The canonical encoding
 //!
@@ -152,11 +176,14 @@
 //! hole      = enclosing:opt  span  hole_kind  claimed_count:u32  claimed*
 //! hole_kind = 0x01 macro_call path
 //!           | 0x02 file_floor reason:u8 at:span errors:u32 missing:u32
+//!           | 0x03 linkage_guard
 //! reason    = 0x01 syntax_error | 0x02 grammar_does_not_cover | 0x03 nul_byte
 //!           | 0x04 not_utf8 | 0x05 nesting_bound | 0x06 name_bound
 //!           | 0x07 not_modelled
 //! claimed   = path  span
 //! abi       = symbol:u32  role:u8  name:bytes (1 ..= 4096, UTF-8)
+//!             signature:digest (only when the role is c_linkage or
+//!             c_unmarked)
 //! role      = 0x01 rust_import | 0x02 rust_export | 0x03 rust_unreadable
 //!           | 0x04 c_linkage | 0x05 c_unmarked
 //! ```
@@ -237,6 +264,8 @@ pub const LANGUAGE_TAG_C_FAMILY: u8 = 0x02;
 /// The hole kind tag of a file-floor hole (the parse-error hole that packet
 /// CODE-1 reserved and packet CODE-3 fills).
 pub const HOLE_TAG_FILE_FLOOR: u8 = 0x02;
+/// The hole kind tag of one half of a recognised linkage guard.
+pub const HOLE_TAG_LINKAGE_GUARD: u8 = 0x03;
 /// The name of an unnamed C++ namespace.
 pub const ANONYMOUS_NAMESPACE: &[u8] = b"<anonymous>";
 
@@ -624,6 +653,11 @@ pub enum HoleKind {
         errors: u32,
         missing: u32,
     },
+    /// One half of the recognised linkage guard of a C-family file (the
+    /// module documentation): three whole lines the parser was handed as
+    /// spaces. The earlier of a unit's two is the opening
+    /// (`extern "C" {`), the later the closing (`}`).
+    LinkageGuard,
 }
 
 /// Why a C-family file is handled at file level.
@@ -763,6 +797,12 @@ pub struct AbiItem {
     pub role: AbiRole,
     /// The name the linker sees.
     pub name: Vec<u8>,
+    /// Only for the roles of a C-family unit, and always there: the digest
+    /// of the declaration's signature tokens as `om-code` renders them (no
+    /// parameter names, no body, no `extern` keyword, no closing `;`), so a
+    /// prototype and the definition it announces share it. `None` for the
+    /// roles of a Rust unit.
+    pub signature: Option<Digest32>,
 }
 
 /// A path-shaped run of tokens inside a hole: an identifier, or identifiers
@@ -970,6 +1010,7 @@ impl UnitFacts {
                     out.extend_from_slice(&errors.to_le_bytes());
                     out.extend_from_slice(&missing.to_le_bytes());
                 }
+                HoleKind::LinkageGuard => out.push(HOLE_TAG_LINKAGE_GUARD),
             }
             put_u32(&mut out, h.claimed.len());
             for c in &h.claimed {
@@ -982,6 +1023,9 @@ impl UnitFacts {
             out.extend_from_slice(&a.symbol.to_le_bytes());
             out.push(a.role.tag());
             put_bytes(&mut out, &a.name);
+            if let Some(s) = &a.signature {
+                out.extend_from_slice(&s.0);
+            }
         }
         Ok(out)
     }
@@ -1083,6 +1127,7 @@ impl UnitFacts {
                         missing,
                     }
                 }
+                HOLE_TAG_LINKAGE_GUARD => HoleKind::LinkageGuard,
                 t => return Err(r.unknown_tag("hole kind", at, t)),
             };
             let c = count(&mut r, "claimed references")?;
@@ -1107,7 +1152,17 @@ impl UnitFacts {
             let tag = r.u8("ABI role")?;
             let role = AbiRole::from_tag(tag).ok_or_else(|| r.unknown_tag("ABI role", at, tag))?;
             let name = text(&mut r, "ABI name", 1, MAX_ABI_NAME_BYTES)?;
-            abi.push(AbiItem { symbol, role, name });
+            let signature = if role.is_rust() {
+                None
+            } else {
+                Some(r.digest("ABI signature digest")?)
+            };
+            abi.push(AbiItem {
+                symbol,
+                role,
+                name,
+                signature,
+            });
         }
         r.finish("unit facts")?;
         let facts = UnitFacts {
@@ -1745,6 +1800,39 @@ fn check_facts(f: &UnitFacts) -> Result<(), Broken> {
                 }
                 true
             }
+            HoleKind::LinkageGuard => {
+                if !c_family {
+                    return Err(broken(
+                        "a linkage-guard hole outside a C-family unit",
+                        format!("hole={i}"),
+                    ));
+                }
+                let guards = f
+                    .holes
+                    .iter()
+                    .filter(|o| o.kind == HoleKind::LinkageGuard)
+                    .count();
+                if guards != 2 || !h.claimed.is_empty() || h.span.start >= h.span.end {
+                    return Err(broken(
+                        "a linkage-guard hole is not one of exactly two, not empty, with no claimed reference",
+                        format!("hole={i}, guards={guards}"),
+                    ));
+                }
+                // No symbol holds a byte of it. This is also what keeps it
+                // at file level: an enclosing symbol contains the hole
+                // (checked above for every hole) and so overlaps it.
+                if let Some(s) = f
+                    .symbols
+                    .iter()
+                    .position(|s| s.span.start < h.span.end && h.span.start < s.span.end)
+                {
+                    return Err(broken(
+                        "a linkage-guard hole overlaps a symbol",
+                        format!("hole={i}, symbol={s}"),
+                    ));
+                }
+                false
+            }
         };
         check_count(h.claimed.len(), "claimed references")?;
         for (k, c) in h.claimed.iter().enumerate() {
@@ -1802,6 +1890,12 @@ fn check_facts(f: &UnitFacts) -> Result<(), Broken> {
                 c_family && matches!(kind, SymbolKind::ExternFn | SymbolKind::Function)
             }
         };
+        if a.signature.is_some() == a.role.is_rust() {
+            return Err(broken(
+                "an ABI signature digest is missing on a C-family role or present on a Rust one",
+                format!("abi={i}, role={}", a.role.name()),
+            ));
+        }
         if !fits {
             return Err(broken(
                 "an ABI role does not fit its unit's language or its symbol's kind",
@@ -1972,11 +2066,13 @@ mod tests {
                     symbol: 1,
                     role: AbiRole::CLinkage,
                     name: b"g".to_vec(),
+                    signature: Some(d(21)),
                 },
                 AbiItem {
                     symbol: 2,
                     role: AbiRole::CUnmarked,
                     name: b"om_f".to_vec(),
+                    signature: Some(d(22)),
                 },
             ],
         }
@@ -2409,10 +2505,11 @@ mod tests {
         assert!(e.to_string().contains("node counts do not fit"), "{e}");
 
         // The ABI role of the last ABI name of the parsed sample: its name
-        // is 4 bytes with a 4-byte length, the role sits before it.
+        // is 4 bytes with a 4-byte length, the role sits before it and the
+        // 32-byte signature digest after it.
         let c = c_sample();
         let bytes = c.encode().expect("encodes");
-        let role_at = bytes.len() - 4 - 4 - 1;
+        let role_at = bytes.len() - 32 - 4 - 4 - 1;
         assert_eq!(bytes[role_at], AbiRole::CUnmarked.tag());
         for bad in [0x00u8, 0x06, 0xff] {
             let mut b = bytes.clone();
@@ -2422,6 +2519,12 @@ mod tests {
         }
         let mut b = bytes.clone();
         b[role_at] = AbiRole::RustExport.tag();
+        // A Rust role carries no signature digest, so the 32 bytes that
+        // follow are left over.
+        let e = UnitFacts::decode(&b).expect_err("a Rust role in a C-family unit");
+        assert!(e.to_string().contains("bytes follow the end"), "{e}");
+        // Without them the role is read and does not fit the unit.
+        b.truncate(b.len() - 32);
         let e = UnitFacts::decode(&b).expect_err("a Rust role in a C-family unit");
         assert!(e.to_string().contains("ABI role does not fit"), "{e}");
 
@@ -2533,11 +2636,25 @@ mod tests {
         let mut f = c_sample();
         f.abi[0].name.clear();
         refused_with(f, "an ABI name is empty");
+        // The signature digest belongs to the C-family roles and to no
+        // other.
+        let mut f = c_sample();
+        f.abi[0].signature = None;
+        refused_with(f, "an ABI signature digest is missing");
+        let mut f = sample();
+        f.abi = vec![AbiItem {
+            symbol: 2,
+            role: AbiRole::RustExport,
+            name: b"f".to_vec(),
+            signature: Some(d(9)),
+        }];
+        refused_with(f, "an ABI signature digest is missing");
         let mut f = sample();
         f.abi = vec![AbiItem {
             symbol: 2,
             role: AbiRole::RustImport,
             name: b"f".to_vec(),
+            signature: None,
         }];
         refused_with(f, "ABI role does not fit");
         let mut f = sample();
@@ -2545,6 +2662,7 @@ mod tests {
             symbol: 2,
             role: AbiRole::RustExport,
             name: b"f".to_vec(),
+            signature: None,
         }];
         f.encode().expect("an export on a function is in order");
         let mut f = UnitFacts::refused(d(1), 10, 1, b"r".to_vec());
@@ -2552,8 +2670,122 @@ mod tests {
             symbol: 0,
             role: AbiRole::RustExport,
             name: b"f".to_vec(),
+            signature: None,
         }];
         refused_with(f, "a refused unit carries facts");
+    }
+
+    fn guarded() -> UnitFacts {
+        let mut f = c_sample();
+        let guard = |a, b| Hole {
+            enclosing: None,
+            span: span(a, b),
+            kind: HoleKind::LinkageGuard,
+            claimed: Vec::new(),
+        };
+        f.holes = vec![guard(101, 115), guard(201, 215)];
+        f
+    }
+
+    #[test]
+    fn a_linkage_guard_is_two_holes_and_every_other_shape_is_refused() {
+        let f = guarded();
+        let bytes = f.encode().expect("two guard holes encode");
+        assert_eq!(UnitFacts::decode(&bytes).expect("decodes"), f);
+        for cut in 0..bytes.len() {
+            assert!(UnitFacts::decode(&bytes[..cut]).is_err(), "cut at {cut}");
+        }
+        // The tag after the last one is unknown.
+        let plain = c_sample().encode().expect("encodes");
+        let at = bytes
+            .iter()
+            .zip(plain.iter())
+            .position(|(a, b)| a != b)
+            .expect("the hole count differs");
+        // hole count (4), enclosing none (1), span (8), then the kind tag.
+        assert_eq!(bytes[at + 4 + 1 + 8], HOLE_TAG_LINKAGE_GUARD);
+        let mut b = bytes.clone();
+        b[at + 4 + 1 + 8] = 0x04;
+        let e = UnitFacts::decode(&b).expect_err("an unknown hole kind");
+        assert!(e.to_string().contains("hole kind"), "{e}");
+
+        let mut one = guarded();
+        one.holes.pop();
+        refused_with(one, "not one of exactly two");
+        let mut three = guarded();
+        three.holes.push(Hole {
+            enclosing: None,
+            span: span(220, 230),
+            kind: HoleKind::LinkageGuard,
+            claimed: Vec::new(),
+        });
+        refused_with(three, "not one of exactly two");
+        let mut empty = guarded();
+        empty.holes[0].span = span(101, 101);
+        refused_with(empty, "not one of exactly two");
+        let mut claims = guarded();
+        claims.holes[0].claimed = vec![ClaimedRef {
+            path: path(&["x"]),
+            span: span(102, 103),
+        }];
+        refused_with(claims, "with no claimed reference");
+        let mut over = guarded();
+        over.holes[0].span = span(90, 115);
+        refused_with(over, "a linkage-guard hole overlaps a symbol");
+        // A guard hole is at file level: one inside a symbol is inside
+        // that symbol's span, which is an overlap.
+        let mut inside = guarded();
+        let (holder, s) = inside
+            .symbols
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (i as u32, s.span))
+            .find(|(_, s)| s.end - s.start >= 4)
+            .expect("a symbol four bytes long");
+        inside.holes[0] = Hole {
+            enclosing: Some(holder),
+            span: span(s.start + 1, s.start + 3),
+            kind: HoleKind::LinkageGuard,
+            claimed: Vec::new(),
+        };
+        inside.holes.sort_by_key(|h| h.span.key());
+        refused_with(inside, "a linkage-guard hole overlaps a symbol");
+        let mut outside = guarded();
+        outside.holes[0].enclosing = Some(holder);
+        refused_with(outside, "an enclosing symbol does not contain the element");
+        let mut rust = sample();
+        rust.holes = guarded().holes;
+        let e = rust.encode().expect_err("a Rust unit has no linkage guard");
+        assert!(
+            e.to_string().contains("outside a C-family unit")
+                || e.to_string().contains("outside the file")
+                || e.to_string().contains("ascending"),
+            "{e}"
+        );
+        // With a file floor the floor is the one hole.
+        let mut floor = guarded();
+        floor.symbols.clear();
+        floor.modules.clear();
+        floor.references.clear();
+        floor.abi.clear();
+        floor.holes.push(Hole {
+            enclosing: None,
+            span: span(0, 300),
+            kind: HoleKind::FileFloor {
+                reason: FloorReason::NulByte,
+                at: span(0, 0),
+                errors: 0,
+                missing: 0,
+            },
+            claimed: Vec::new(),
+        });
+        floor.holes.sort_by_key(|h| h.span.key());
+        let e = floor.encode().expect_err("a floor beside guard holes");
+        assert!(
+            e.to_string().contains("not the unit's one hole")
+                || e.to_string().contains("not one of exactly two"),
+            "{e}"
+        );
     }
 
     #[test]

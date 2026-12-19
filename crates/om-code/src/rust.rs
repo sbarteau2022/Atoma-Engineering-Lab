@@ -1290,6 +1290,7 @@ impl<'a> Collector<'a> {
                 symbol: sym_new[sym],
                 role,
                 name,
+                signature: None,
             })
             .collect();
         abi.sort();

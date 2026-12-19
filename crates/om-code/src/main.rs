@@ -57,7 +57,9 @@
 //! included), 1 on an I/O error or an error of this crate, 2 on a usage
 //! error.
 
-use om_code::link::{graph_digest, line_starts, link, AbiOutside, LinkUnit, Linked};
+use om_code::link::{
+    graph_digest, line_starts, link, AbiOutside, AbiSite, AbiStanding, AbiWhy, LinkUnit, Linked,
+};
 use om_code::manifest::read_workspace;
 use om_code::seams::{enum_seams, refuse_c_family_enum, symbol_seams, Seam, SeamClass};
 use om_code::{
@@ -315,6 +317,24 @@ fn unit(file: &str, commit: &str) -> Result<(), Fail> {
         facts.holes.len()
     );
     println!("expression macros parsed: {}", facts.expr_macros);
+    let guard: Vec<String> = facts
+        .holes
+        .iter()
+        .filter(|h| h.kind == UnitHoleKind::LinkageGuard)
+        .map(|h| {
+            format!(
+                "{}-{}",
+                om_code::line_of(&bytes, h.span.start as usize),
+                om_code::line_of(&bytes, (h.span.end as usize).saturating_sub(1))
+            )
+        })
+        .collect();
+    if !guard.is_empty() {
+        println!(
+            "linkage guard: recognised, lines {} handed to the parser as spaces; the declarations between them have C linkage",
+            guard.join(" and ")
+        );
+    }
     let roles: Vec<String> = ABI_ROLES
         .iter()
         .map(|r| (r, facts.abi.iter().filter(|a| a.role == *r).count()))
@@ -561,7 +581,7 @@ fn link_cmd(root: &str, list: &str, out: &str, commit: &str, rust_only: bool) ->
             line_starts: line_starts(&bytes),
         });
     }
-    let linked = link(&ws, units).map_err(|e| Fail::Error(e.to_string()))?;
+    let linked = link(&ws, units, c_left_out).map_err(|e| Fail::Error(e.to_string()))?;
     let g = &linked.graph;
     let bytes = g
         .encode()
@@ -576,34 +596,11 @@ fn link_cmd(root: &str, list: &str, out: &str, commit: &str, rust_only: bool) ->
 }
 
 /// The ABI lines of `link`: every Rust `extern "C"` name by standing, in
-/// the graph (one for each site) and outside it, and each name with its
+/// the graph (one for each item) and outside it, and each name with its
 /// standing and where it is written.
-fn print_abi(g: &CodeGraph, outside: &[AbiOutside]) {
-    let unit_path = |u: u32| String::from_utf8_lossy(&g.units[u as usize].path).into_owned();
-    let mut rows: BTreeSet<(String, u32, String, String)> = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    for l in g.proven.iter().filter(|l| l.kind == LinkKind::Abi) {
-        if seen.insert((l.site.unit, l.site.span.start, l.site.span.end)) {
-            let name = g.symbols[l.to as usize].qpath.clone();
-            rows.insert((
-                unit_path(l.site.unit),
-                l.site.line,
-                String::from_utf8_lossy(&name).into_owned(),
-                "proven".to_string(),
-            ));
-        }
-    }
-    for l in g.claimed.iter().filter(|l| l.kind == LinkKind::Abi) {
-        let standing = match &l.standing {
-            Standing::Ambiguous { candidates } => format!("ambiguous:{}", candidates.len()),
-            Standing::Unresolved { reason } => format!("unresolved:{}", reason.name()),
-            other => other.name().to_string(),
-        };
-        rows.insert((unit_path(l.site.unit), l.site.line, l.path.text(), standing));
-    }
-    let class = |s: &str| s.split(':').next().unwrap_or(s).to_string();
-    let tally = |standings: Vec<&str>| {
-        let n = |c: &str| standings.iter().filter(|s| class(s) == c).count();
+fn print_abi(sites: &[AbiSite], outside: &[AbiOutside]) {
+    let tally = |standings: &[&AbiStanding]| {
+        let n = |c: &str| standings.iter().filter(|s| s.class() == c).count();
         format!(
             "{} proven, {} ambiguous, {} unproven, {} unresolved",
             n("proven"),
@@ -612,32 +609,54 @@ fn print_abi(g: &CodeGraph, outside: &[AbiOutside]) {
             n("unresolved")
         )
     };
+    let inside: Vec<&AbiStanding> = sites.iter().map(|a| &a.standing).collect();
+    let out: Vec<&AbiStanding> = outside.iter().map(|a| &a.standing).collect();
     println!(
         "abi names in the graph: {} sites; {}",
-        rows.len(),
-        tally(rows.iter().map(|r| r.3.as_str()).collect())
+        sites.len(),
+        tally(&inside)
     );
-    let texts: Vec<String> = outside.iter().map(|a| a.standing.text()).collect();
     println!(
         "abi names outside the graph: {} ({} in files outside every workspace member, {} in unplaced files); {}",
         outside.len(),
         outside.iter().filter(|a| !a.unplaced).count(),
         outside.iter().filter(|a| a.unplaced).count(),
-        tally(texts.iter().map(String::as_str).collect())
+        tally(&out)
     );
-    for r in Reason::all() {
-        let tag = format!("unresolved:{}", r.name());
-        let inside = rows.iter().filter(|x| x.3 == tag).count();
-        let out = texts.iter().filter(|t| **t == tag).count();
-        if inside + out > 0 {
+    for why in [AbiWhy::ConflictingDeclarations, AbiWhy::SeveralDefinitions] {
+        let is = |s: &&AbiStanding| matches!(s, AbiStanding::Ambiguous(_, w) if *w == why);
+        let (a, b) = (
+            inside.iter().filter(|s| is(s)).count(),
+            out.iter().filter(|s| is(s)).count(),
+        );
+        if a + b > 0 {
             println!(
-                "  abi unresolved {}: {inside} in the graph, {out} outside",
+                "  abi ambiguous, {}: {a} in the graph, {b} outside",
+                why.text()
+            );
+        }
+    }
+    for r in Reason::all() {
+        let is = |s: &&AbiStanding| **s == AbiStanding::Unresolved(r);
+        let (a, b) = (
+            inside.iter().filter(|s| is(s)).count(),
+            out.iter().filter(|s| is(s)).count(),
+        );
+        if a + b > 0 {
+            println!(
+                "  abi unresolved {}: {a} in the graph, {b} outside",
                 r.name()
             );
         }
     }
-    for (path, line, name, standing) in &rows {
-        println!("abi {standing} {name} {path}:{line}");
+    for a in sites {
+        println!(
+            "abi {} {} {}:{}",
+            a.standing.text(),
+            String::from_utf8_lossy(&a.name),
+            a.path,
+            a.line
+        );
     }
     for a in outside {
         println!(
@@ -791,7 +810,7 @@ fn print_graph(g: &CodeGraph, linked: &Linked, encoded: usize, digest: &str) {
         .filter(|l| matches!(l.standing, Standing::ByName { .. }))
         .count();
     println!("method calls claimed by name: {by_name}");
-    print_abi(g, &linked.abi_outside);
+    print_abi(&linked.abi_sites, &linked.abi_outside);
     for k in [
         HoleKind::RefusedFile,
         HoleKind::MacroCall,

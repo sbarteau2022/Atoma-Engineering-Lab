@@ -437,6 +437,148 @@ fn without_the_feature_c_family_paths_are_refused_naming_it_or_left_out_by_flag(
     );
 }
 
+/// `--rust-only` in either build: the C-family paths were left out by the
+/// flag, so no ABI name may read as having no declaration. Each one reads
+/// `abi_c_family_not_read`.
+#[test]
+fn rust_only_gives_an_abi_name_the_reason_that_names_the_files_left_out() {
+    let dir = scratch("mixed-rust-only");
+    let root = mixed_root(&dir);
+    let o = bin()
+        .arg("link")
+        .arg(&root)
+        .arg("--list")
+        .arg(dir.join("list.txt"))
+        .arg("--out")
+        .arg(dir.join("g.bin"))
+        .arg("--rust-only")
+        .output()
+        .expect("run om-code");
+    assert!(
+        o.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = stdout(&o);
+    assert_eq!(
+        line(&out, "abi names in the graph: "),
+        "2 sites; 0 proven, 0 ambiguous, 0 unproven, 2 unresolved"
+    );
+    assert_eq!(
+        line(&out, "  abi unresolved abi_c_family_not_read: "),
+        "2 in the graph, 0 outside"
+    );
+    let abi: Vec<&str> = out.lines().filter(|l| l.starts_with("abi ")).collect();
+    assert_eq!(
+        abi,
+        vec![
+            "abi names in the graph: 2 sites; 0 proven, 0 ambiguous, 0 unproven, 2 unresolved",
+            "abi names outside the graph: 0 (0 in files outside every workspace member, 0 in unplaced files); 0 proven, 0 ambiguous, 0 unproven, 0 unresolved",
+            "abi unresolved:abi_c_family_not_read one_decl a/src/lib.rs:2",
+            "abi unresolved:abi_c_family_not_read nowhere a/src/lib.rs:3",
+        ]
+    );
+    assert!(
+        !out.contains("abi_no_declaration"),
+        "nobody looked for a declaration:\n{out}"
+    );
+    assert!(out.contains("3 paths left out (--rust-only)"), "{out}");
+}
+
+#[cfg(feature = "c-family")]
+#[test]
+fn the_guard_and_each_kind_of_ambiguity_are_printed_by_name() {
+    let dir = scratch("mixed-guard");
+    let root = dir.join("root");
+    write(&root, "Cargo.toml", b"[workspace]\nmembers = [\"a\"]\n");
+    write(&root, "a/Cargo.toml", b"[package]\nname = \"a\"\n");
+    write(
+        &root,
+        "a/src/lib.rs",
+        b"extern \"C\" {\n    pub fn guarded(x: i32) -> i32;\n    pub fn two_texts();\n    pub fn two_bodies();\n}\n",
+    );
+    // Lines 1-3 and 7-9 are the guard.
+    write(
+        &root,
+        "native/api.h",
+        b"#ifdef __cplusplus\nextern \"C\" {\n#endif\nint guarded(int x);\nvoid two_texts(void);\nvoid two_bodies(void);\n#ifdef __cplusplus\n} /* extern \"C\" */\n#endif\n",
+    );
+    write(
+        &root,
+        "native/a.c",
+        b"int guarded(int value) { return value; }\nvoid two_texts(int n) {}\nvoid two_bodies(void) {}\n",
+    );
+    write(&root, "native/b.c", b"void two_bodies(void) {}\n");
+    write(
+        &dir,
+        "list.txt",
+        b"Cargo.toml\na/Cargo.toml\na/src/lib.rs\nnative/api.h\nnative/a.c\nnative/b.c\n",
+    );
+    let o = bin()
+        .arg("unit")
+        .arg(root.join("native/api.h"))
+        .output()
+        .expect("run om-code");
+    assert!(o.status.success());
+    let out = stdout(&o);
+    assert_eq!(line(&out, "status: "), "parsed");
+    assert_eq!(
+        line(&out, "linkage guard: "),
+        "recognised, lines 1-3 and 7-9 handed to the parser as spaces; the declarations between them have C linkage"
+    );
+    assert_eq!(line(&out, "abi names: "), "3 (c_linkage 3)");
+    let o = bin()
+        .arg("link")
+        .arg(&root)
+        .arg("--list")
+        .arg(dir.join("list.txt"))
+        .arg("--out")
+        .arg(dir.join("g.bin"))
+        .output()
+        .expect("run om-code");
+    assert!(
+        o.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = stdout(&o);
+    let abi: Vec<&str> = out
+        .lines()
+        .filter(|l| l.starts_with("abi ") || l.starts_with("  abi "))
+        .collect();
+    assert_eq!(
+        abi,
+        vec![
+            "abi names in the graph: 3 sites; 1 proven, 2 ambiguous, 0 unproven, 0 unresolved",
+            "abi names outside the graph: 0 (0 in files outside every workspace member, 0 in unplaced files); 0 proven, 0 ambiguous, 0 unproven, 0 unresolved",
+            "  abi ambiguous, conflicting declarations: 1 in the graph, 0 outside",
+            "  abi ambiguous, several definitions: 1 in the graph, 0 outside",
+            "abi proven guarded a/src/lib.rs:2",
+            "abi ambiguous:2 (conflicting declarations) two_texts a/src/lib.rs:3",
+            "abi ambiguous:3 (several definitions) two_bodies a/src/lib.rs:4",
+        ]
+    );
+    // The prototype is a hop of the proven link: a change to either
+    // declaration is an ABI seam at the Rust item.
+    for name in [
+        "c-family#file=native/api.h::guarded",
+        "c-family#file=native/a.c::guarded",
+    ] {
+        let o = bin()
+            .arg("seams")
+            .arg(dir.join("g.bin"))
+            .args(["--symbol", name])
+            .output()
+            .expect("run om-code");
+        assert!(o.status.success(), "{name}");
+        let out = stdout(&o);
+        assert!(
+            out.lines().any(|l| l.starts_with("abi a/src/lib.rs:2: ")),
+            "{name}:\n{out}"
+        );
+    }
+}
+
 #[cfg(feature = "c-family")]
 #[test]
 fn a_mixed_manifest_indexes_links_and_answers_an_abi_seam() {
@@ -579,7 +721,7 @@ fn a_mixed_manifest_indexes_links_and_answers_an_abi_seam() {
         lines,
         vec![
             "symbol c-family#file=native/api.h::one_decl changes",
-            "abi a/src/lib.rs:2: the Rust extern item one_decl is joined to it by name (signatures are not compared)",
+            "abi a/src/lib.rs:2: the Rust extern item one_decl is joined to it by name (the Rust signature is not compared with the C one)",
             "file native/api.h: line 2: declares one_decl; uses inside C-family function bodies are not facts",
             "seams: 0 hard, 0 soft, 0 use, 1 abi, 1 file",
         ]

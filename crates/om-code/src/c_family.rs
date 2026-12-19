@@ -28,7 +28,8 @@
 //! - its extension is `.mm` or `.metal` (`grammar_does_not_cover`; it is
 //!   never handed to the parser);
 //! - it holds a NUL byte (`nul_byte`) or is not UTF-8 (`not_utf8`);
-//! - its brackets nest past [`bounds::MAX_C_BRACKET_DEPTH`], its syntax
+//! - its brackets nest past [`bounds::MAX_C_BRACKET_DEPTH`], one statement
+//!   opens more unclosed `<` than [`bounds::MAX_C_ANGLE_DEPTH`], its syntax
 //!   tree is deeper than [`bounds::MAX_C_TREE_DEPTH`], or its symbols nest
 //!   past [`bounds::MAX_C_SYMBOL_DEPTH`] (`nesting_bound`);
 //! - the syntax tree holds any `ERROR` or `MISSING` node (`syntax_error`,
@@ -49,10 +50,52 @@
 //! every query widens to it.
 //!
 //! No bound here is a clock: the outcome is a function of the bytes. The
-//! parser's time is not linear in the worst case (nested `<` with no `>`
-//! is the worst found: the hostile-input tests state the time measured at
-//! the byte bound), which is why the byte bound of a parsed C-family unit
-//! is smaller than a Rust unit's.
+//! parser's time was measured linear in the length of the file, with a
+//! constant about ten times larger on text that keeps two readings alive
+//! than on plain declarations, so the byte bound is what bounds the work
+//! (and is smaller than a Rust unit's for that reason). The slowest shape
+//! found is `<` opened again and again with no `>` (the grammar keeps a
+//! template argument list and a comparison both alive);
+//! [`bounds::angle_depth`] counts it on the bytes before the parser runs,
+//! so such a file is at the floor without being parsed. The hostile-input
+//! tests print the times measured at the bounds.
+//!
+//! # The linkage guard
+//!
+//! A header written for both languages wraps its declarations in
+//!
+//! ```text
+//! #ifdef __cplusplus
+//! extern "C" {
+//! #endif
+//! ...
+//! #ifdef __cplusplus
+//! }
+//! #endif
+//! ```
+//!
+//! With the preprocessor not run, the grammar sees an `extern "C" {` whose
+//! brace closes inside another conditional, and the file would stay at the
+//! floor. [`linkage_guard`] recognises the pair by its lines, in this exact
+//! form only: three consecutive lines each; spaces and tabs may lead, trail
+//! and separate the words; the `}` line and the two `#endif` lines may end
+//! in one comment closed on its line; nothing else may stand on them. The
+//! file must hold exactly one opening triple and exactly one closing
+//! triple, the opening first. Then the parser is handed the bytes with
+//! those six lines turned to spaces (the same length, so every span is an
+//! offset into the file as it is), and the guard is kept only if the tree
+//! of those bytes holds no `ERROR` and no `MISSING` node and both triples
+//! lie at file level in the same list (the translation unit or the same
+//! branch of the same conditionals; not in a comment, a namespace, a class
+//! or a body). Otherwise the file is parsed as it is and stands as it did
+//! without this rule. `#if defined(__cplusplus)` is not recognised: no
+//! tracked file of this repository writes it.
+//!
+//! A kept guard is two [`HoleKind::LinkageGuard`] holes (the lines nobody
+//! parsed), and a function declared between them is `c_linkage`: compiled
+//! as C it has C linkage, compiled as C++ it stands inside `extern "C"`.
+//! The digests read the file's own bytes; the blanked lines hold no token
+//! of any symbol.
 //!
 //! # What is collected from a file that parses clean
 //!
@@ -82,9 +125,21 @@
 //!   a macro). It is a claim, never a proven link.
 //! - ABI names ([`AbiItem`]): a function with a plain identifier name,
 //!   outside every class and template and not `static`, is `c_linkage`
-//!   under `extern "C"` and `c_unmarked` at file scope with no linkage
-//!   written. Inside a namespace with no `extern "C"`, and under
-//!   `extern "C++"`, it is neither.
+//!   under `extern "C"` (a block, or the recognised linkage guard) and
+//!   `c_unmarked` at file scope with no linkage written. Inside a namespace
+//!   with no `extern "C"`, and under `extern "C++"`, it is neither. Each
+//!   carries a signature digest, `SHA-256(`[`C_SIGNATURE_DOMAIN`]` 0x00
+//!   tokens)` over the declaration's tokens without its body, its member
+//!   initializer list, its closing `;`, the keyword `extern`, the other
+//!   declarators of the same declaration, and the name each parameter
+//!   declares (at any depth of the parameter list). So `extern int f(int
+//!   a);` and `int f(int b) { .. }` share it: a linker joins by name and a
+//!   parameter's name is no part of what is declared. Everything else is
+//!   kept as written: `f()` and `f(void)`, `unsigned` and `unsigned int`,
+//!   a macro before the type, a default argument are different tokens and
+//!   different digests. It is not the surface digest, which keeps the
+//!   symbol's kind and the parameter names and is what a change is
+//!   measured by.
 //!
 //! Variables (also `extern` ones), enumerators, fields, friend
 //! declarations, `using` declarations and concepts are not symbols.
@@ -122,6 +177,8 @@ use tree_sitter::Node;
 pub const C_SURFACE_DOMAIN: &[u8] = b"om-code-c-surface-v1";
 /// Domain of a C-family body digest.
 pub const C_BODY_DOMAIN: &[u8] = b"om-code-c-body-v1";
+/// Domain of the signature digest of a C-family ABI name.
+pub const C_SIGNATURE_DOMAIN: &[u8] = b"om-code-c-abi-signature-v1";
 
 /// The distinct identifiers `bytes` writes, each with the span of its
 /// first occurrence, in file order. `Err` holds the offset of the first
@@ -284,6 +341,195 @@ fn too_long(file_key: Digest32, bytes: &[u8], bound: usize) -> UnitFacts {
     )
 }
 
+// ------------------------------------------------------------- linkage guard
+
+/// The recognised linkage guard of a file: the byte ranges of its opening
+/// and closing triples of lines (each from the first byte of its first
+/// line to the end of its third, the line break left out).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Guard {
+    pub open: Span,
+    pub close: Span,
+}
+
+fn skip_blank(t: &[u8]) -> &[u8] {
+    let n = t.iter().take_while(|b| matches!(b, b' ' | b'\t')).count();
+    &t[n..]
+}
+
+/// Whether `rest` is nothing, or one comment that ends on this line: `//`
+/// to the end (not ending in a line continuation), or `/* .. */` with
+/// nothing after its first `*/`.
+fn only_a_comment(rest: &[u8]) -> bool {
+    let rest = skip_blank(rest);
+    if rest.is_empty() {
+        return true;
+    }
+    if rest.starts_with(b"//") {
+        return rest.last() != Some(&b'\\');
+    }
+    if rest.starts_with(b"/*") {
+        let body = &rest[2..];
+        return match body.windows(2).position(|w| w == b"*/") {
+            Some(at) => skip_blank(&body[at + 2..]).is_empty(),
+            None => false,
+        };
+    }
+    false
+}
+
+/// What one line of a guard triple is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GuardLine {
+    /// `#ifdef __cplusplus`
+    IfdefCplusplus,
+    /// `extern "C" {`
+    ExternOpen,
+    /// `}` and at most a comment.
+    Close,
+    /// `#endif` and at most a comment.
+    Endif,
+    Other,
+}
+
+fn guard_line(line: &[u8]) -> GuardLine {
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    let mut end = line.len();
+    while end > 0 && matches!(line[end - 1], b' ' | b'\t') {
+        end -= 1;
+    }
+    let t = skip_blank(&line[..end]);
+    if let Some(d) = t.strip_prefix(b"#") {
+        let d = skip_blank(d);
+        if let Some(rest) = d.strip_prefix(b"ifdef") {
+            let name = skip_blank(rest);
+            if name.len() < rest.len() && name == b"__cplusplus" {
+                return GuardLine::IfdefCplusplus;
+            }
+        } else if let Some(rest) = d.strip_prefix(b"endif") {
+            // Nothing, or one comment: a letter right after `endif` is
+            // neither, so another directive name never passes.
+            if only_a_comment(rest) {
+                return GuardLine::Endif;
+            }
+        }
+        return GuardLine::Other;
+    }
+    if let Some(rest) = t.strip_prefix(b"extern") {
+        let lit = skip_blank(rest);
+        if lit.len() < rest.len() {
+            if let Some(brace) = lit.strip_prefix(b"\"C\"") {
+                if skip_blank(brace) == b"{" {
+                    return GuardLine::ExternOpen;
+                }
+            }
+        }
+        return GuardLine::Other;
+    }
+    if let Some(rest) = t.strip_prefix(b"}") {
+        if only_a_comment(rest) {
+            return GuardLine::Close;
+        }
+    }
+    GuardLine::Other
+}
+
+/// The linkage guard of `bytes`, by its lines alone: exactly one opening
+/// triple and exactly one closing triple in the exact form of the module
+/// documentation, the opening first. `None` for every other file. This is
+/// a candidate: [`unit`] keeps it only when the tree of the blanked bytes
+/// confirms it.
+pub fn linkage_guard(bytes: &[u8]) -> Option<Guard> {
+    let mut lines: Vec<(usize, usize, GuardLine)> = Vec::new();
+    let mut start = 0usize;
+    for (i, b) in bytes.iter().enumerate() {
+        if *b == b'\n' {
+            lines.push((start, i, guard_line(&bytes[start..i])));
+            start = i + 1;
+        }
+    }
+    if start < bytes.len() {
+        lines.push((start, bytes.len(), guard_line(&bytes[start..])));
+    }
+    let mut open: Vec<Span> = Vec::new();
+    let mut close: Vec<Span> = Vec::new();
+    for w in lines.windows(3) {
+        if w[0].2 != GuardLine::IfdefCplusplus || w[2].2 != GuardLine::Endif {
+            continue;
+        }
+        // The carriage return of a CRLF line end is part of the line
+        // break, not of the triple.
+        let cr = usize::from(w[2].1 > w[2].0 && bytes[w[2].1 - 1] == b'\r');
+        let span = Span {
+            start: w[0].0 as u32,
+            end: (w[2].1 - cr) as u32,
+        };
+        match w[1].2 {
+            GuardLine::ExternOpen => open.push(span),
+            GuardLine::Close => close.push(span),
+            _ => {}
+        }
+    }
+    match (&open[..], &close[..]) {
+        ([o], [c]) if o.end < c.start => Some(Guard {
+            open: *o,
+            close: *c,
+        }),
+        _ => None,
+    }
+}
+
+/// `bytes` with the guard's lines turned to spaces: the same length, the
+/// line breaks kept.
+fn blanked(bytes: &[u8], guard: &Guard) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    for span in [guard.open, guard.close] {
+        for b in &mut out[span.start as usize..span.end as usize] {
+            if !matches!(*b, b'\n' | b'\r') {
+                *b = b' ';
+            }
+        }
+    }
+    out
+}
+
+/// The innermost node that spans `span`, when it and everything above it
+/// is a file-level list (the translation unit, or a branch of a
+/// preprocessor conditional): its id.
+fn file_level_list(root: Node<'_>, span: Span) -> Option<usize> {
+    let inner = root.descendant_for_byte_range(span.start as usize, span.end as usize)?;
+    let mut n = inner;
+    loop {
+        if !matches!(
+            n.kind(),
+            "translation_unit"
+                | "preproc_if"
+                | "preproc_ifdef"
+                | "preproc_else"
+                | "preproc_elif"
+                | "preproc_elifdef"
+        ) {
+            return None;
+        }
+        match n.parent() {
+            Some(p) => n = p,
+            None => return Some(inner.id()),
+        }
+    }
+}
+
+/// Whether both triples of `guard` lie at file level in the same list of
+/// the tree of the blanked bytes.
+fn guard_confirmed(root: Node<'_>, guard: &Guard) -> bool {
+    match (
+        file_level_list(root, guard.open),
+        file_level_list(root, guard.close),
+    ) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// What the tree holds that keeps a file at the floor, from one walk.
 struct TreeScan {
     errors: u32,
@@ -352,15 +598,43 @@ pub(crate) fn unit(file_key: Digest32, bytes: &[u8]) -> Result<UnitFacts, String
     if let Err(at) = bounds::bracket_depth(bytes) {
         return fl(FloorReason::NestingBound, point(at));
     }
+    if let Err(at) = bounds::angle_depth(bytes) {
+        return fl(FloorReason::NestingBound, point(at));
+    }
     let mut parser = tree_sitter::Parser::new();
     parser
         .set_language(&tree_sitter_cpp::LANGUAGE.into())
         .map_err(|e| format!("the pinned grammar does not load: {e}"))?;
+    if let Some(guard) = linkage_guard(bytes) {
+        let handed = blanked(bytes, &guard);
+        let tree = parser
+            .parse(&handed, None)
+            .ok_or_else(|| "the parser returned no tree".to_string())?;
+        let scan = scan_tree(tree.root_node());
+        if scan.first.is_none() && guard_confirmed(tree.root_node(), &guard) {
+            return collect(file_key, bytes, tree.root_node(), scan, Some(guard));
+        }
+        // Not confirmed: the file is read as it is, as if no line had been
+        // recognised.
+    }
     let tree = parser
         .parse(bytes, None)
         .ok_or_else(|| "the parser returned no tree".to_string())?;
-    let root = tree.root_node();
-    let scan = scan_tree(root);
+    let scan = scan_tree(tree.root_node());
+    collect(file_key, bytes, tree.root_node(), scan, None)
+}
+
+/// The facts of a parsed tree, or the floor its scan or its walk asks for.
+/// `bytes` are the file's own; with a guard the tree is of the blanked
+/// bytes, whose every token has the same offsets and the same text.
+fn collect(
+    file_key: Digest32,
+    bytes: &[u8],
+    root: Node<'_>,
+    scan: TreeScan,
+    guard: Option<Guard>,
+) -> Result<UnitFacts, String> {
+    let fl = |reason, at| Ok(floor(file_key, bytes, reason, at, 0, 0));
     if let Some(first) = scan.first {
         return Ok(floor(
             file_key,
@@ -379,6 +653,7 @@ pub(crate) fn unit(file_key: Digest32, bytes: &[u8]) -> Result<UnitFacts, String
         syms: Vec::new(),
         refs: Vec::new(),
         abi: Vec::new(),
+        guard,
         fault: None,
     };
     c.walk(root);
@@ -447,6 +722,14 @@ fn surface_digest(kind: SymbolKind, rendering: &[u8]) -> Digest32 {
     pre.push(0);
     pre.push(kind.tag());
     pre.push(PIECE);
+    pre.extend_from_slice(rendering);
+    sha256(&pre)
+}
+
+fn signature_digest(rendering: &[u8]) -> Digest32 {
+    let mut pre = Vec::with_capacity(C_SIGNATURE_DOMAIN.len() + 1 + rendering.len());
+    pre.extend_from_slice(C_SIGNATURE_DOMAIN);
+    pre.push(0);
     pre.extend_from_slice(rendering);
     sha256(&pre)
 }
@@ -608,11 +891,69 @@ fn declared<'t>(mut d: Node<'t>) -> Declared<'t> {
     }
 }
 
+/// The function declarator that wraps the declared name of `d`, when `d`
+/// declares a function (the same walk as [`declared`]).
+fn function_declarator<'t>(mut d: Node<'t>) -> Option<Node<'t>> {
+    let mut last = None;
+    loop {
+        let kind = d.kind();
+        if is_name(kind) {
+            return last;
+        }
+        if kind == "structured_binding_declarator" {
+            return None;
+        }
+        if kind == "function_declarator" {
+            last = Some(d);
+        } else if kind != "parenthesized_declarator" {
+            last = None;
+        }
+        d = inner_declarator(d)?;
+    }
+}
+
+/// The ids of the name nodes the parameters under `list` declare, at any
+/// depth (the parameters of a parameter that is a function, too).
+/// Iterative.
+fn parameter_names(list: Node<'_>, out: &mut Vec<usize>) {
+    let mut cur = list.walk();
+    loop {
+        let n = cur.node();
+        if matches!(
+            n.kind(),
+            "parameter_declaration"
+                | "optional_parameter_declaration"
+                | "variadic_parameter_declaration"
+        ) {
+            if let Some(d) = n.child_by_field_name("declarator") {
+                if let Declared::Function(name) | Declared::Other(name) = declared(d) {
+                    if name.kind() == "identifier" {
+                        out.push(name.id());
+                    }
+                }
+            }
+        }
+        if cur.goto_first_child() {
+            continue;
+        }
+        loop {
+            if cur.goto_next_sibling() {
+                break;
+            }
+            if !cur.goto_parent() || cur.node().id() == list.id() {
+                return;
+            }
+        }
+    }
+}
+
 struct Collector<'s> {
     src: &'s [u8],
     syms: Vec<CSym>,
     refs: Vec<CRef>,
-    abi: Vec<(usize, AbiRole, Vec<u8>)>,
+    abi: Vec<(usize, AbiRole, Vec<u8>, Digest32)>,
+    /// The recognised linkage guard.
+    guard: Option<Guard>,
     /// The first construct that keeps the file at the floor.
     fault: Option<(FloorReason, Span)>,
 }
@@ -682,17 +1023,63 @@ impl<'s> Collector<'s> {
         found
     }
 
+    /// Whether `node` stands between the two triples of the recognised
+    /// linkage guard.
+    fn in_guard(&self, node: Node<'_>) -> bool {
+        self.guard.is_some_and(|g| {
+            node.start_byte() >= g.open.end as usize && node.end_byte() <= g.close.start as usize
+        })
+    }
+
+    /// The signature digest of the function `declarator` declares in
+    /// `decl` (the module documentation says which tokens it leaves out).
+    /// `skip` are the body and the other declarators.
+    fn signature(&self, decl: Node<'_>, declarator: Node<'_>, skip: &[usize]) -> Digest32 {
+        let mut skip = skip.to_vec();
+        let mut cur = decl.walk();
+        for child in decl.children(&mut cur) {
+            let is_extern =
+                child.kind() == "storage_class_specifier" && self.text(child) == b"extern";
+            if is_extern || child.kind() == ";" {
+                skip.push(child.id());
+            }
+        }
+        let params =
+            function_declarator(declarator).and_then(|f| f.child_by_field_name("parameters"));
+        if let Some(params) = params {
+            parameter_names(params, &mut skip);
+        }
+        let mut rendering = Vec::new();
+        tokens(decl, self.src, &skip, &mut rendering);
+        signature_digest(&rendering)
+    }
+
     /// Lists a function as an ABI name when a linker could join it by name.
-    fn abi_of(&mut self, id: usize, name: Node<'_>, decl: Node<'_>, ctx: &Ctx) {
+    fn abi_of(
+        &mut self,
+        id: usize,
+        name: Node<'_>,
+        decl: Node<'_>,
+        declarator: Node<'_>,
+        skip: &[usize],
+        ctx: &Ctx,
+    ) {
         if name.kind() != "identifier" || ctx.in_class || ctx.in_template || self.is_static(decl) {
             return;
         }
-        let role = match ctx.linkage {
+        let linkage = if ctx.linkage == Linkage::Unmarked && self.in_guard(decl) {
+            Linkage::C
+        } else {
+            ctx.linkage
+        };
+        let role = match linkage {
             Linkage::C => AbiRole::CLinkage,
             Linkage::Unmarked if !ctx.in_namespace => AbiRole::CUnmarked,
             _ => return,
         };
-        self.abi.push((id, role, self.text(name).to_vec()));
+        let signature = self.signature(decl, declarator, skip);
+        self.abi
+            .push((id, role, self.text(name).to_vec(), signature));
     }
 
     fn fn_name(&self, name: Node<'_>) -> Vec<u8> {
@@ -863,15 +1250,17 @@ impl<'s> Collector<'s> {
                 let text = c.fn_name(name);
                 let id = c.symbol(SymbolKind::ExternFn, text, node, span, skip, false, ctx);
                 if let Some(id) = id {
-                    c.abi_of(id, name, node, ctx);
+                    c.abi_of(id, name, node, d, skip, ctx);
                 }
             }
         });
     }
 
     fn function_definition(&mut self, node: Node<'_>, span: Span, ctx: &Ctx) {
-        let name = node.child_by_field_name("declarator").map(declared);
-        let Some(Declared::Function(name)) = name else {
+        let declarator = node.child_by_field_name("declarator");
+        let (Some(declarator), Some(Declared::Function(name))) =
+            (declarator, declarator.map(declared))
+        else {
             // A body nobody names: this build states no facts for it.
             return self.fail(FloorReason::NotModelled, span_of(node));
         };
@@ -886,7 +1275,7 @@ impl<'s> Collector<'s> {
         let text = self.fn_name(name);
         let id = self.symbol(SymbolKind::Function, text, node, span, &skip, true, ctx);
         if let Some(id) = id {
-            self.abi_of(id, name, node, ctx);
+            self.abi_of(id, name, node, declarator, &skip, ctx);
         }
     }
 
@@ -981,6 +1370,7 @@ impl<'s> Collector<'s> {
             syms,
             refs,
             abi,
+            guard,
             ..
         } = self;
         if refs.len() > MAX_ELEMENTS {
@@ -1042,10 +1432,11 @@ impl<'s> Collector<'s> {
         references.sort_by(om_ir::code_graph::reference_cmp);
         let mut abi: Vec<AbiItem> = abi
             .into_iter()
-            .map(|(sym, role, name)| AbiItem {
+            .map(|(sym, role, name, signature)| AbiItem {
                 symbol: sym_new[sym],
                 role,
                 name,
+                signature: Some(signature),
             })
             .collect();
         abi.sort();
@@ -1060,7 +1451,16 @@ impl<'s> Collector<'s> {
             modules,
             references,
             matches: Vec::new(),
-            holes: Vec::new(),
+            holes: guard
+                .iter()
+                .flat_map(|g| [g.open, g.close])
+                .map(|span| Hole {
+                    enclosing: None,
+                    span,
+                    kind: HoleKind::LinkageGuard,
+                    claimed: Vec::new(),
+                })
+                .collect(),
             abi,
         })
     }

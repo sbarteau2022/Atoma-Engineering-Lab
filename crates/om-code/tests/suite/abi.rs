@@ -6,10 +6,13 @@
 //! workspaces written here and checks each standing of an ABI name and of
 //! an `#include` against what the source text of the test says.
 //!
-//! What a proven `abi` link proves is stated once, here: the name is the
-//! same byte for byte and both sides are declarations a parser read. It
-//! does not prove the signatures agree; nothing in this crate compares
-//! them.
+//! What a proven `abi` link proves is stated once, in the module
+//! documentation of `om_ir::code_link` and of `om_code::link` (step 9):
+//! the name is the same byte for byte, every C-family function of that
+//! name a parser read has one signature digest, at most one of them has a
+//! body, and no C-family file that was not parsed could hold another. It
+//! does not prove the Rust signature agrees with the C one; nothing in
+//! this crate compares the two languages.
 //!
 //! Provenance: written in this repository, packet CODE-3, 2026-12-19.
 
@@ -161,10 +164,58 @@ fn without_the_feature_a_c_family_file_is_refused_naming_the_feature() {
     assert_eq!(f.abi.len(), 1);
 }
 
+/// A build that cannot read the C-family files of the manifest says so
+/// in the reason of every ABI name: nobody looked for a declaration.
+#[cfg(not(feature = "c-family"))]
+#[test]
+fn without_the_feature_an_abi_name_reads_c_family_not_read() {
+    use om_ir::code_link::{LinkKind, Reason, Standing};
+    let l = crate::common::link_files(&[
+        ("Cargo.toml", "[workspace]\nmembers = [\"a\"]\n"),
+        ("a/Cargo.toml", "[package]\nname = \"a\"\n"),
+        ("a/src/lib.rs", "extern \"C\" {\n    fn one();\n}\n"),
+        ("native/api.h", "void one(void);\n"),
+    ])
+    .expect("links");
+    let abi: Vec<_> = l
+        .graph
+        .claimed
+        .iter()
+        .filter(|c| c.kind == LinkKind::Abi)
+        .collect();
+    assert_eq!(abi.len(), 1);
+    assert_eq!(
+        abi[0].standing,
+        Standing::Unresolved {
+            reason: Reason::AbiCFamilyNotRead
+        }
+    );
+    // With no C-family path in the manifest the same name has no
+    // declaration, and that is what is said.
+    let l = crate::common::link_files(&[
+        ("Cargo.toml", "[workspace]\nmembers = [\"a\"]\n"),
+        ("a/Cargo.toml", "[package]\nname = \"a\"\n"),
+        ("a/src/lib.rs", "extern \"C\" {\n    fn one();\n}\n"),
+    ])
+    .expect("links");
+    let abi: Vec<_> = l
+        .graph
+        .claimed
+        .iter()
+        .filter(|c| c.kind == LinkKind::Abi)
+        .collect();
+    assert_eq!(
+        abi[0].standing,
+        Standing::Unresolved {
+            reason: Reason::AbiNoDeclaration
+        }
+    );
+}
+
 #[cfg(feature = "c-family")]
 mod linked {
     use crate::common::{link_files, unit_path};
-    use om_code::link::{graph_digest, AbiStanding, Linked};
+    use om_code::link::{graph_digest, AbiStanding, AbiWhy, Linked};
     use om_code::seams::{
         enum_seams, find_symbols, refuse_c_family_enum, symbol_seams, Seam, SeamClass,
     };
@@ -241,7 +292,7 @@ mod linked {
                 "native/api.h",
                 "int one_decl(int x);\nvoid rust_export(void);\nvoid two_decls(void);\nvoid rival(void);\n",
             ),
-            // The definition of two_decls: a second candidate.
+            // The definition of two_decls: the same signature, one body.
             ("native/impl.c", "void two_decls(void) {}\n"),
             // A file the grammar reads with an error: it writes `rival` and
             // `only_floored`, and nobody can say what it declares.
@@ -268,17 +319,13 @@ mod linked {
             ),
             (
                 "two_decls",
-                "ambiguous [\"c-family#file=native/api.h::two_decls\", \"c-family#file=native/impl.c::two_decls\"]"
-                    .to_string(),
+                "proven -> c-family#file=native/impl.c::two_decls".to_string(),
             ),
             (
                 "rival",
                 "unproven [\"c-family#file=native/api.h::rival\"]".to_string(),
             ),
-            (
-                "only_floored",
-                "unresolved abi_only_in_floored".to_string(),
-            ),
+            ("only_floored", "unresolved abi_only_in_floored".to_string()),
             ("nowhere", "unresolved abi_no_declaration".to_string()),
             ("unreadable", "unresolved abi_name_unreadable".to_string()),
         ]
@@ -298,7 +345,7 @@ mod linked {
             .iter()
             .filter(|l| l.kind == LinkKind::Abi)
             .collect();
-        assert_eq!(proven.len(), 2);
+        assert_eq!(proven.len(), 3);
         for p in proven {
             let from = &g.symbols[p.from as usize];
             let to = &g.symbols[p.to as usize];
@@ -315,10 +362,27 @@ mod linked {
                     SymbolKind::ExternFn
                 }
             );
-            assert_eq!(to.kind, SymbolKind::ExternFn);
             assert_eq!(p.site.unit, from.unit, "the site is the Rust item");
             assert_eq!(p.site.span, from.span);
-            assert!(p.via.is_empty() && !p.catch_all);
+            assert!(!p.catch_all);
+            if from.qpath == b"two_decls" {
+                // Prototype and definition: the link goes to the body and
+                // the prototype is its one hop.
+                assert_eq!(to.kind, SymbolKind::Function);
+                assert_eq!(unit_path(g, to.unit), "native/impl.c");
+                assert_eq!(p.via.len(), 1);
+                assert_eq!(unit_path(g, p.via[0].unit), "native/api.h");
+                let proto = find_symbols(
+                    g,
+                    "c-family#file=native/api.h::two_decls",
+                    Some(SymbolKind::ExternFn),
+                );
+                assert_eq!(proto.len(), 1);
+                assert_eq!(p.via[0].span, g.symbols[proto[0] as usize].span);
+            } else {
+                assert_eq!(to.kind, SymbolKind::ExternFn);
+                assert!(p.via.is_empty());
+            }
             assert_eq!(
                 g.crates[to.krate as usize].package,
                 C_FAMILY_PACKAGE.to_vec()
@@ -472,7 +536,18 @@ mod linked {
             AbiStanding::Unresolved(Reason::AbiOnlyInFloored).text(),
             "unresolved:abi_only_in_floored"
         );
-        assert_eq!(AbiStanding::Ambiguous(3).text(), "ambiguous:3");
+        assert_eq!(
+            AbiStanding::Ambiguous(3, AbiWhy::ConflictingDeclarations).text(),
+            "ambiguous:3 (conflicting declarations)"
+        );
+        assert_eq!(
+            AbiStanding::Ambiguous(2, AbiWhy::SeveralDefinitions).text(),
+            "ambiguous:2 (several definitions)"
+        );
+        assert_eq!(
+            AbiStanding::Unresolved(Reason::AbiCFamilyNotRead).text(),
+            "unresolved:abi_c_family_not_read"
+        );
         assert_eq!(AbiStanding::Unproven.text(), "unproven");
     }
 
@@ -675,14 +750,20 @@ mod linked {
 
     #[test]
     fn an_abi_link_that_is_not_proven_gives_file_seams_not_abi_seams() {
-        let l = linked(&mixed());
-        let g = &l.graph;
-        let two = find_symbols(g, "a::two_decls", Some(SymbolKind::ExternFn));
-        let got = classes(g, &symbol_seams(g, &two));
+        // Two texts for one name: ambiguous, so no ABI seam.
+        let c = linked(&[
+            ("a/src/lib.rs", "extern \"C\" {\n    fn two_texts();\n}\n"),
+            ("native/api.h", "void two_texts(void);\n"),
+            ("native/impl.c", "void two_texts(int n) {}\n"),
+        ]);
+        let two = find_symbols(&c.graph, "a::two_texts", Some(SymbolKind::ExternFn));
+        let got = classes(&c.graph, &symbol_seams(&c.graph, &two));
         assert!(!got.iter().any(|(c, _, _)| *c == SeamClass::Abi), "{got:?}");
         for p in ["native/api.h", "native/impl.c"] {
             assert!(got.contains(&(SeamClass::File, p.into(), 0)), "{got:?}");
         }
+        let l = linked(&mixed());
+        let g = &l.graph;
         let rival = find_symbols(g, "a::rival", Some(SymbolKind::ExternFn));
         let got = classes(g, &symbol_seams(g, &rival));
         for p in ["native/api.h", "native/broken.h"] {
@@ -784,5 +865,452 @@ mod linked {
         };
         assert_ne!(unit(&base, "native/api.h"), unit(&moved, "native/api.h"));
         assert_eq!(unit(&base, "native/impl.c"), unit(&moved, "native/impl.c"));
+    }
+
+    const ONE_IMPORT: &str = "extern \"C\" {\n    fn one();\n}\n";
+
+    /// The standing of the one ABI name of `a/src/lib.rs`.
+    fn standing_of_one(files: &[(&str, &str)]) -> String {
+        let l = linked(files);
+        assert_eq!(l.abi_sites.len(), 1, "{:?}", l.abi_sites);
+        let text = l.abi_sites[0].standing.text();
+        // The printed standing and the graph agree on the class.
+        let got = abi_links(&l.graph);
+        assert_eq!(got.len(), 1);
+        let class = got.values().next().expect("one").split(' ').next();
+        assert_eq!(class, Some(l.abi_sites[0].standing.class()));
+        text
+    }
+
+    #[test]
+    fn a_refused_c_family_unit_keeps_a_parsed_declaration_unproven() {
+        // A file one byte past the byte bound is refused: nobody knows
+        // what it declares, so one parsed declaration proves nothing.
+        let big = format!("/*{}*/\n", "x".repeat(om_code::bounds::MAX_C_UNIT_BYTES));
+        let l = linked(&[
+            ("a/src/lib.rs", ONE_IMPORT),
+            ("native/api.h", "void one(void);\n"),
+            ("native/big.c", &big),
+        ]);
+        let g = &l.graph;
+        let u = g
+            .units
+            .iter()
+            .find(|u| u.path == b"native/big.c")
+            .expect("the unit");
+        assert_eq!(u.standing, UnitStanding::Refused);
+        assert_eq!(
+            abi_links(g).get("one").map(String::as_str),
+            Some("unproven [\"c-family#file=native/api.h::one\"]")
+        );
+        assert_eq!(l.abi_sites[0].standing, AbiStanding::Unproven);
+        // Without the refused file the same declaration is proof.
+        assert_eq!(
+            standing_of_one(&[
+                ("a/src/lib.rs", ONE_IMPORT),
+                ("native/api.h", "void one(void);\n"),
+            ]),
+            "proven"
+        );
+        // A refused file and no declaration at all: the reason names the
+        // unparsed file, not the absence of a declaration.
+        assert_eq!(
+            standing_of_one(&[("a/src/lib.rs", ONE_IMPORT), ("native/big.c", &big)]),
+            "unresolved:abi_only_in_floored"
+        );
+    }
+
+    #[test]
+    fn a_refused_rust_file_takes_no_proof_away() {
+        // Only a C-family file nobody parsed could hold another
+        // declaration of a C function. A Rust file the Rust parser
+        // refuses is no such file.
+        let l = linked(&[
+            ("a/src/lib.rs", ONE_IMPORT),
+            ("a/src/broken.rs", "fn ( {\n"),
+            ("native/api.h", "void one(void);\n"),
+        ]);
+        let g = &l.graph;
+        let u = g
+            .units
+            .iter()
+            .find(|u| u.path == b"a/src/broken.rs")
+            .expect("the unit");
+        assert_eq!(u.standing, UnitStanding::Refused);
+        assert_eq!(u.language, Language::Rust);
+        assert_eq!(
+            abi_links(g).get("one").map(String::as_str),
+            Some("proven -> c-family#file=native/api.h::one")
+        );
+    }
+
+    #[test]
+    fn an_abi_name_longer_than_a_path_segment_is_unreadable() {
+        use om_ir::code_graph::MAX_SEGMENT_BYTES;
+        let name = |n: usize| "n".repeat(n);
+        let lib = |n: usize| {
+            format!(
+                "extern \"C\" {{\n    #[link_name = \"{}\"]\n    fn renamed();\n}}\n",
+                name(n)
+            )
+        };
+        // One byte past the bound: the name cannot be a path segment of a
+        // claim, and it is said to be unreadable (not to have no
+        // declaration: nobody compared it).
+        let past = lib(MAX_SEGMENT_BYTES + 1);
+        let l = linked(&[("a/src/lib.rs", &past)]);
+        assert_eq!(l.abi_sites.len(), 1);
+        assert_eq!(l.abi_sites[0].name.len(), MAX_SEGMENT_BYTES + 1);
+        assert_eq!(
+            l.abi_sites[0].standing.text(),
+            "unresolved:abi_name_unreadable"
+        );
+        assert_eq!(
+            abi_links(&l.graph).get("renamed").map(String::as_str),
+            Some("unresolved abi_name_unreadable")
+        );
+        // At the bound the name is compared like any other.
+        let at = lib(MAX_SEGMENT_BYTES);
+        let header = format!("void {}(void);\n", name(MAX_SEGMENT_BYTES));
+        let l = linked(&[("a/src/lib.rs", &at), ("native/api.h", &header)]);
+        assert_eq!(l.abi_sites[0].standing.text(), "proven");
+        let l = linked(&[("a/src/lib.rs", &at)]);
+        assert_eq!(
+            l.abi_sites[0].standing.text(),
+            "unresolved:abi_no_declaration"
+        );
+    }
+
+    #[test]
+    fn a_prototype_and_its_definition_are_one_declaration() {
+        // Three texts of one function: the parameter is named `a`, `b`
+        // and not at all, and one carries `extern`. One has a body.
+        let l = linked(&[
+            ("a/src/lib.rs", ONE_IMPORT),
+            ("native/api.h", "int one(int a, void (*done)(int code));\n"),
+            (
+                "native/impl.c",
+                "int one(int b, void (*cb)(int)) { cb(b); return b; }\n",
+            ),
+            ("native/other.h", "extern int one(int, void (*)(int));\n"),
+        ]);
+        let g = &l.graph;
+        assert_eq!(l.abi_sites[0].standing, AbiStanding::Proven);
+        let proven: Vec<_> = g
+            .proven
+            .iter()
+            .filter(|p| p.kind == LinkKind::Abi)
+            .collect();
+        assert_eq!(proven.len(), 1);
+        assert_eq!(
+            name_of(g, proven[0].to),
+            "c-family#file=native/impl.c::one",
+            "the link goes to the definition"
+        );
+        let hops: Vec<String> = proven[0].via.iter().map(|h| unit_path(g, h.unit)).collect();
+        assert_eq!(
+            hops,
+            ["native/api.h", "native/other.h"],
+            "the other declarations, by path"
+        );
+        // The surface digests of the three differ (kind and parameter
+        // names are in a surface); the signature digests are one.
+        let abi = |path: &str, text: &str| {
+            let f = crate::common::facts_of(path, text.as_bytes());
+            assert_eq!(f.abi.len(), 1);
+            (
+                f.symbols[f.abi[0].symbol as usize].surface,
+                f.abi[0].signature.expect("a C-family ABI name"),
+            )
+        };
+        let p = abi("native/api.h", "int one(int a, void (*done)(int code));\n");
+        let d = abi(
+            "native/impl.c",
+            "int one(int b, void (*cb)(int)) { cb(b); return b; }\n",
+        );
+        let o = abi("native/other.h", "extern int one(int, void (*)(int));\n");
+        assert_eq!(p.1, d.1);
+        assert_eq!(p.1, o.1);
+        assert_ne!(p.0, d.0);
+        assert_ne!(p.0, o.0);
+    }
+
+    #[test]
+    fn with_no_definition_the_first_declaration_by_path_is_the_target() {
+        let files = [
+            ("a/src/lib.rs", ONE_IMPORT),
+            ("native/z.h", "void one(void);\n"),
+            ("native/m.h", "int pad;\nvoid one(void);\nvoid one(void);\n"),
+        ];
+        let l = linked(&files);
+        let g = &l.graph;
+        let p = g
+            .proven
+            .iter()
+            .find(|p| p.kind == LinkKind::Abi)
+            .expect("proven");
+        let to = &g.symbols[p.to as usize];
+        assert_eq!(unit_path(g, to.unit), "native/m.h");
+        let hops: Vec<(String, u32)> = p
+            .via
+            .iter()
+            .map(|h| (unit_path(g, h.unit), h.span.start))
+            .collect();
+        let first = "int pad;\n".len() as u32;
+        let second = first + "void one(void);\n".len() as u32;
+        assert_eq!(to.span.start, first);
+        assert_eq!(
+            hops,
+            [
+                ("native/m.h".to_string(), second),
+                ("native/z.h".to_string(), 0)
+            ]
+        );
+        // The order the files are given in moves nothing.
+        let mut rev = files.to_vec();
+        rev.reverse();
+        assert_eq!(
+            linked(&rev).graph.encode().expect("encodes"),
+            g.encode().expect("encodes")
+        );
+    }
+
+    #[test]
+    fn declarations_that_differ_are_conflicting_and_two_bodies_are_several() {
+        let conflicting = |h: &str, c: &str| {
+            standing_of_one(&[
+                ("a/src/lib.rs", ONE_IMPORT),
+                ("native/api.h", h),
+                ("native/impl.c", c),
+            ])
+        };
+        // The return type differs.
+        assert_eq!(
+            conflicting("int one(int a);\n", "long one(int a) { return a; }\n"),
+            "ambiguous:2 (conflicting declarations)"
+        );
+        // A parameter type differs, the names agree.
+        assert_eq!(
+            conflicting("void one(int a);\n", "void one(long a) {}\n"),
+            "ambiguous:2 (conflicting declarations)"
+        );
+        // A parameter type differs inside a function-pointer parameter.
+        assert_eq!(
+            conflicting(
+                "void one(void (*cb)(int));\n",
+                "void one(void (*cb)(long)) {}\n"
+            ),
+            "ambiguous:2 (conflicting declarations)"
+        );
+        // The arity differs.
+        assert_eq!(
+            conflicting("void one(void);\n", "void one(int n) {}\n"),
+            "ambiguous:2 (conflicting declarations)"
+        );
+        // A specifier other than `extern` is part of the signature.
+        assert_eq!(
+            conflicting("void one(void);\n", "inline void one(void) {}\n"),
+            "ambiguous:2 (conflicting declarations)"
+        );
+        // A name that is a type, not a parameter name, is kept.
+        assert_eq!(
+            conflicting("void one(alpha);\n", "void one(beta);\n"),
+            "ambiguous:2 (conflicting declarations)"
+        );
+        // One signature, two bodies: which one a binary links is not a
+        // fact of the bytes.
+        assert_eq!(
+            conflicting("void one(void) {}\n", "void one(void) {}\n"),
+            "ambiguous:2 (several definitions)"
+        );
+        // Conflict is said before the count of bodies.
+        assert_eq!(
+            conflicting("void one(void) {}\n", "void one(int n) {}\n"),
+            "ambiguous:2 (conflicting declarations)"
+        );
+        // Two branches of a conditional that both define it.
+        assert_eq!(
+            standing_of_one(&[
+                ("a/src/lib.rs", ONE_IMPORT),
+                (
+                    "native/impl.c",
+                    "#ifdef FAST\nvoid one(void) {}\n#else\nvoid one(void) {}\n#endif\n"
+                ),
+            ]),
+            "ambiguous:2 (several definitions)"
+        );
+    }
+
+    #[test]
+    fn one_group_and_a_file_nobody_parsed_is_unproven_with_every_candidate() {
+        let l = linked(&[
+            ("a/src/lib.rs", ONE_IMPORT),
+            ("native/api.h", "void one(void);\n"),
+            ("native/impl.c", "void one(void) {}\n"),
+            ("native/broken.h", "void one(void);\nint )( broken;\n"),
+        ]);
+        let g = &l.graph;
+        let claim = g
+            .claimed
+            .iter()
+            .find(|c| c.kind == LinkKind::Abi)
+            .expect("an abi claim");
+        let Standing::Unproven { candidates } = &claim.standing else {
+            panic!("the claim stands as {:?}", claim.standing);
+        };
+        let mut names: Vec<String> = candidates.iter().map(|c| name_of(g, *c)).collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "c-family#file=native/api.h::one",
+                "c-family#file=native/impl.c::one"
+            ],
+            "both parsed declarations are candidates; the floored file is the doubt"
+        );
+        // A floored file that does not write the name takes nothing away.
+        assert_eq!(
+            standing_of_one(&[
+                ("a/src/lib.rs", ONE_IMPORT),
+                ("native/api.h", "void one(void);\n"),
+                ("native/impl.c", "void one(void) {}\n"),
+                ("native/broken.h", "int )( broken;\n"),
+            ]),
+            "proven"
+        );
+    }
+
+    #[test]
+    fn more_declarations_than_a_link_has_hops_is_unproven() {
+        use om_ir::code_link::MAX_HOPS;
+        let build = |n: usize| {
+            let paths: Vec<String> = (0..n).map(|i| format!("native/h{i:03}.h")).collect();
+            let mut files = vec![("a/src/lib.rs", ONE_IMPORT)];
+            for p in &paths {
+                files.push((p.as_str(), "void one(void);\n"));
+            }
+            let l = linked(&files);
+            let hops = l
+                .graph
+                .proven
+                .iter()
+                .find(|p| p.kind == LinkKind::Abi)
+                .map(|p| p.via.len());
+            (l.abi_sites[0].standing.text(), hops)
+        };
+        // The target and MAX_HOPS others: every one fits.
+        assert_eq!(build(MAX_HOPS + 1), ("proven".to_string(), Some(MAX_HOPS)));
+        // One more cannot be listed, so the link is not called proven.
+        assert_eq!(build(MAX_HOPS + 2), ("unproven".to_string(), None));
+    }
+
+    #[test]
+    fn a_change_to_any_declaration_of_the_group_is_an_abi_seam() {
+        let l = linked(&[
+            ("a/src/lib.rs", "pub mod ffi;\n"),
+            (
+                "a/src/ffi.rs",
+                "extern \"C\" {\n    pub fn one(x: i32) -> i32;\n}\n",
+            ),
+            ("native/api.h", "\nint one(int x);\n"),
+            ("native/impl.c", "\n\nint one(int x) { return x; }\n"),
+        ]);
+        let g = &l.graph;
+        for (name, kind) in [
+            ("c-family#file=native/api.h::one", SymbolKind::ExternFn),
+            ("c-family#file=native/impl.c::one", SymbolKind::Function),
+        ] {
+            let c = find_symbols(g, name, Some(kind));
+            assert_eq!(c.len(), 1, "{name}");
+            let got = classes(g, &symbol_seams(g, &c));
+            assert!(
+                got.contains(&(SeamClass::Abi, "a/src/ffi.rs".into(), 2)),
+                "{name}: {got:?}"
+            );
+        }
+        // The Rust item changed: both C declarations are ABI seams.
+        let r = find_symbols(g, "a::ffi::one", Some(SymbolKind::ExternFn));
+        let got = classes(g, &symbol_seams(g, &r));
+        assert!(
+            got.contains(&(SeamClass::Abi, "native/api.h".into(), 2)),
+            "{got:?}"
+        );
+        assert!(
+            got.contains(&(SeamClass::Abi, "native/impl.c".into(), 3)),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn c_family_paths_that_were_not_read_are_the_reason_and_take_proof_away() {
+        use om_code::link::{line_starts, link, LinkUnit};
+        use std::collections::{BTreeMap, BTreeSet};
+        // The same units, linked with a count of C-family paths the
+        // caller left out (what `--rust-only` passes).
+        let with = |not_read: usize| {
+            let files = [
+                ("Cargo.toml", WS),
+                ("a/Cargo.toml", A),
+                (
+                    "a/src/lib.rs",
+                    "extern \"C\" {\n    fn one();\n    fn nowhere();\n}\n",
+                ),
+                ("native/api.h", "void one(void);\n"),
+            ];
+            let paths: BTreeSet<String> = files.iter().map(|(p, _)| p.to_string()).collect();
+            let manifests: BTreeMap<String, String> = files[..2]
+                .iter()
+                .map(|(p, t)| (p.to_string(), t.to_string()))
+                .collect();
+            let ws = om_code::manifest::read_workspace(&manifests, &paths).expect("workspace");
+            let units = files[2..]
+                .iter()
+                .map(|(p, t)| {
+                    let facts = crate::common::facts_of(p, t.as_bytes());
+                    LinkUnit {
+                        path: p.to_string(),
+                        facts_digest: om_code::facts_digest(&facts).expect("encodes"),
+                        facts,
+                        line_starts: line_starts(t.as_bytes()),
+                    }
+                })
+                .collect();
+            let l = link(&ws, units, not_read).expect("links");
+            let got = abi_links(&l.graph);
+            (
+                got.get("one").cloned().expect("one"),
+                got.get("nowhere").cloned().expect("nowhere"),
+            )
+        };
+        assert_eq!(
+            with(0),
+            (
+                "proven -> c-family#file=native/api.h::one".to_string(),
+                "unresolved abi_no_declaration".to_string()
+            )
+        );
+        assert_eq!(
+            with(1),
+            (
+                "unproven [\"c-family#file=native/api.h::one\"]".to_string(),
+                "unresolved abi_c_family_not_read".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn a_guarded_header_gives_c_linkage_names_that_link_like_any_other() {
+        let header = "#ifdef __cplusplus\nextern \"C\" {\n#endif\nvoid one(void);\n#ifdef __cplusplus\n}\n#endif\n";
+        let f = crate::common::facts_of("native/api.h", header.as_bytes());
+        assert_eq!(f.abi.len(), 1);
+        assert_eq!(f.abi[0].role, AbiRole::CLinkage);
+        assert_eq!(
+            standing_of_one(&[
+                ("a/src/lib.rs", ONE_IMPORT),
+                ("native/api.h", header),
+                ("native/impl.cpp", "extern \"C\" void one(void) {}\n"),
+            ]),
+            "proven"
+        );
     }
 }
