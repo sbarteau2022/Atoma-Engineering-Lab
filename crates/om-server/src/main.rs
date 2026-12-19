@@ -190,8 +190,11 @@ const USAGE: &str =
                   calls nothing. Every recorded outcome is answered again,
                   faults included (with the status the live server gave),
                   in the order recorded for the same bytes; past the end the
-                  last one stands. A request the record does not hold is a
-                  404 replay_miss.
+                  last one stands. A recorded client_gone has no answer to
+                  give (the live client left with nothing), so that exchange
+                  is held until this client leaves too or the server is
+                  stopped. A request the record does not hold is a 404
+                  replay_miss.
   relay-verify    check a relay record: every file against its digest in
                   relay.log, the chain, and relay.head. Prints the head.
   relay-report    what a relay record says about this server and the harness
