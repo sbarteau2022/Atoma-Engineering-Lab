@@ -42,8 +42,13 @@
 //!
 //! # Stated limits
 //!
-//! - **One step in flight.** Depth-2 planning is forbidden (PR-SCHED-1) and
-//!   not built; the engine is run synchronously.
+//! - **At most two steps in flight, often one.** Depth 2 (packet ASYNC-1,
+//!   ONE_MIND.md §3.4.1.1) plans step N+1 while N runs only where N's result
+//!   cannot change the plan, and is served only where some step may be
+//!   planned ahead ([`served_depth`]): never for a model with recurrent
+//!   layers, the typed prefix index or the draft lane, which run at depth 1.
+//!   Ingress, planning, the engine wait and delivery share the one driver
+//!   thread; only the record writer ([`record`]) runs on a thread of its own.
 //! - **No async, no store.** Pages are never restored from a store; a prefix
 //!   hit is read as context. A configuration with `persist` is refused at
 //!   open: the persistence work the scheduler would ask for has nowhere to
