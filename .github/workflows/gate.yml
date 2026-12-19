@@ -177,6 +177,13 @@ jobs:
       - name: Cache the Cargo registry and the target directory
         uses: Swatinem/rust-cache@v2
 
+      # The harness tests build om-server with `cargo build --offline`
+      # (tests/suite/common/mod.rs), so every workspace crate must be in the
+      # registry before they run, not only what om-memory's build fetched; a
+      # cold cache (a changed Cargo.lock) otherwise fails them on a download.
+      - name: Fetch every workspace dependency
+        run: cargo fetch --locked
+
       - name: Clippy om-memory with the edge feature, warnings denied
         run: cargo clippy -p om-memory --features edge --all-targets -- -D warnings
 
