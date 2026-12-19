@@ -1,0 +1,17 @@
+/Users/alexbutkovich/baselines/mlx-lm/lib/python3.12/site-packages/mlx_lm/server.py:1894: UserWarning: mlx_lm.server is not recommended for production as it only implements basic security checks.
+  warnings.warn(
+2026-12-19 10:23:52,990 - INFO - Starting httpd at 127.0.0.1 on port 4811...
+2026-12-19 10:23:54,066 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-19 10:23:54,066 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-19 10:23:54,066 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-19 10:23:54,066 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [19/Dec/2026 10:23:54] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-19 10:23:55,164 - INFO - Prompt processing progress: 997/998
+2026-12-19 10:23:55,190 - INFO - Prompt processing progress: 998/998
+2026-12-19 10:23:58,243 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-19 10:23:58,243 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-19 10:23:58,243 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-19 10:23:58,243 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [19/Dec/2026 10:23:58] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-19 10:23:59,467 - INFO - Prompt processing progress: 1092/1093
+2026-12-19 10:23:59,481 - INFO - Prompt processing progress: 1093/1093

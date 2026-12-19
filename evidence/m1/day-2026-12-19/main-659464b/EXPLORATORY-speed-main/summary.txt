@@ -1,0 +1,11 @@
+EXPLORATORY, swap 2017.25 MB at start, not a sitting
+4bit mlxlm   first token ms  median  1242.79  low  1237.53  high  1263.23  rounds 5
+4bit mlxlm   decode tok/s    median    82.37  low    79.80  high    85.27  rounds 5
+4bit ours    first token ms  median  1390.02  low  1377.93  high  1442.92  rounds 5
+4bit ours    decode tok/s    median    75.06  low    74.63  high    76.83  rounds 5
+8bit mlxlm   first token ms  median  1252.44  low  1236.79  high  1261.65  rounds 5
+8bit mlxlm   decode tok/s    median    50.90  low    50.27  high    51.90  rounds 5
+8bit ours    first token ms  median  1471.54  low  1448.19  high  1475.46  rounds 5
+8bit ours    decode tok/s    median    49.88  low    49.57  high    51.22  rounds 5
+8bit decode mlxlm / ours median paired ratio 1.0219  by round 0.9979 1.0326 1.0219 1.0404 0.9884
+4bit decode mlxlm / ours median paired ratio 1.1036  by round 1.0446 1.1036 1.1132 1.1099 1.0782

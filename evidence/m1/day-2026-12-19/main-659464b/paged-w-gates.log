@@ -1,0 +1,70 @@
+== 2026-12-19T16:39:31Z BEFORE
+vm.swapusage: total = 3072.00M  used = 2188.38M  free = 883.62M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix head 659464b5e82eff8ce093e77efceeb4c4ff53179adc09f86d8e7ffbc027c4e38e
+== cmd: scripts/bench/paged_w.sh --gates-only
+commit=659464b5e82eff8ce093e77efceeb4c4ff53179adc09f86d8e7ffbc027c4e38e
+bf536422db6c942eeaea1b3b2fae20814468d5f5087554bb74336b2a27ad8f07  scripts/bench/paged_w.mm
+11b61ac83d128b7cc6239d41cde028dadb65e74518524bda63ffe7492ce4a475  native/rt/rt_paged_sdpa.cpp
+arch=applegpu_g13g warmup=5 rounds=30
+PARITY-OK ctx=4096 arm=A_adj blocks=64
+PARITY-OK ctx=4096 arm=A_scat blocks=64
+PARITY-OK ctx=4096 arm=W16_adj blocks=64
+PARITY-OK ctx=4096 arm=W16_scat blocks=64
+PARITY-OK ctx=4096 arm=W64_adj blocks=64
+PARITY-OK ctx=4096 arm=W64_scat blocks=64
+PARITY-OK ctx=4096 arm=W64_read_adj blocks=64
+PARITY-OK ctx=4096 arm=W64_read_scat blocks=64
+PARITY-OK ctx=4096 arm=C blocks=64
+PARITY-OK ctx=4096 arm=B blocks=64
+REFUSED-AS-PLANTED ctx=4096 write slot one token late: paged_sdpa_write_first: wrong slot: write_token=4097 but the new token is token ctx=4096
+REFUSED-AS-PLANTED ctx=4096 block table one page short: paged_sdpa_write_first: block table too short for ctx + 1 (blocks=64, needed=65)
+FAULTS ctx=4096 refused=2 of 2
+PARITY-OK ctx=8192 arm=A_adj blocks=64
+PARITY-OK ctx=8192 arm=A_scat blocks=64
+PARITY-OK ctx=8192 arm=W16_adj blocks=64
+PARITY-OK ctx=8192 arm=W16_scat blocks=64
+PARITY-OK ctx=8192 arm=W64_adj blocks=64
+PARITY-OK ctx=8192 arm=W64_scat blocks=64
+PARITY-OK ctx=8192 arm=W64_read_adj blocks=64
+PARITY-OK ctx=8192 arm=W64_read_scat blocks=64
+PARITY-OK ctx=8192 arm=C blocks=64
+PARITY-OK ctx=8192 arm=B blocks=64
+REFUSED-AS-PLANTED ctx=8192 write slot one token late: paged_sdpa_write_first: wrong slot: write_token=8193 but the new token is token ctx=8192
+REFUSED-AS-PLANTED ctx=8192 block table one page short: paged_sdpa_write_first: block table too short for ctx + 1 (blocks=128, needed=129)
+FAULTS ctx=8192 refused=2 of 2
+PARITY-OK ctx=16384 arm=A_adj blocks=64
+PARITY-OK ctx=16384 arm=A_scat blocks=64
+PARITY-OK ctx=16384 arm=W16_adj blocks=64
+PARITY-OK ctx=16384 arm=W16_scat blocks=64
+PARITY-OK ctx=16384 arm=W64_adj blocks=64
+PARITY-OK ctx=16384 arm=W64_scat blocks=64
+PARITY-OK ctx=16384 arm=W64_read_adj blocks=64
+PARITY-OK ctx=16384 arm=W64_read_scat blocks=64
+PARITY-OK ctx=16384 arm=C blocks=64
+PARITY-OK ctx=16384 arm=B blocks=64
+REFUSED-AS-PLANTED ctx=16384 write slot one token late: paged_sdpa_write_first: wrong slot: write_token=16385 but the new token is token ctx=16384
+REFUSED-AS-PLANTED ctx=16384 block table one page short: paged_sdpa_write_first: block table too short for ctx + 1 (blocks=256, needed=257)
+FAULTS ctx=16384 refused=2 of 2
+PARITY-OK ctx=32768 arm=A_adj blocks=64
+PARITY-OK ctx=32768 arm=A_scat blocks=64
+PARITY-OK ctx=32768 arm=W16_adj blocks=64
+PARITY-OK ctx=32768 arm=W16_scat blocks=64
+PARITY-OK ctx=32768 arm=W64_adj blocks=64
+PARITY-OK ctx=32768 arm=W64_scat blocks=64
+PARITY-OK ctx=32768 arm=W64_read_adj blocks=64
+PARITY-OK ctx=32768 arm=W64_read_scat blocks=64
+PARITY-OK ctx=32768 arm=C blocks=64
+PARITY-OK ctx=32768 arm=B blocks=64
+REFUSED-AS-PLANTED ctx=32768 write slot one token late: paged_sdpa_write_first: wrong slot: write_token=32769 but the new token is token ctx=32768
+REFUSED-AS-PLANTED ctx=32768 block table one page short: paged_sdpa_write_first: block table too short for ctx + 1 (blocks=512, needed=513)
+FAULTS ctx=32768 refused=2 of 2
+DONE
+== exit 0
+== 2026-12-19T16:39:37Z AFTER
+vm.swapusage: total = 4096.00M  used = 2828.94M  free = 1267.06M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

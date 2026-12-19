@@ -1,0 +1,8 @@
+   Compiling om-core v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-core)
+   Compiling om-drive v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-drive)
+   Compiling om-sched v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-sched)
+   Compiling om-intel v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-intel)
+   Compiling om-server v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-server)
+   Compiling om-discover v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-discover)
+   Compiling om-torus v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-torus)
+    Finished `release` profile [optimized] target(s) in 10.04s
