@@ -293,3 +293,75 @@ fn identities_of_a_rendering_are_equal_across_two_runs_and_follow_the_chain() {
     );
     assert_ne!(one.identities[0], as_system);
 }
+
+fn reasoned(text: &str, reasoning: &str) -> ChatMessage {
+    let mut m = msg(Role::Assistant, text);
+    m.reasoning_content = Some(reasoning.to_string());
+    m
+}
+
+/// Packet HAR-LIVE: a `reasoning_content` field is the turn's reasoning,
+/// trimmed, and the content is then taken whole. It fills the slot only
+/// after the last user query, like reasoning split out of the content.
+/// Each expected text is written out by hand from the layouts above.
+#[test]
+fn a_reasoning_content_field_is_the_reasoning_and_the_content_is_not_split() {
+    let render = |messages: Vec<ChatMessage>| {
+        render_text(&template(false), &ChatRequest::new(messages, false))
+            .unwrap()
+            .text
+    };
+    // After the last query: the field fills the slot.
+    assert_eq!(
+        render(vec![msg(Role::User, "a"), reasoned("c", "b")]),
+        "<x>u:a;<x>A:b|c;"
+    );
+    // The same turn written with marks in its content renders the same.
+    assert_eq!(
+        render(vec![msg(Role::User, "a"), msg(Role::Assistant, "(b)c")]),
+        "<x>u:a;<x>A:b|c;"
+    );
+    // The field is trimmed like split reasoning; the content is trimmed as
+    // every content is.
+    assert_eq!(
+        render(vec![msg(Role::User, "a"), reasoned(" c ", " \n b \n")]),
+        "<x>u:a;<x>A:b|c;"
+    );
+    // With the field, marks in the content are content: nothing is split.
+    assert_eq!(
+        render(vec![msg(Role::User, "a"), reasoned("(z)c", "b")]),
+        "<x>u:a;<x>A:b|(z)c;"
+    );
+    // An empty field is still a field: the slot is empty and the content
+    // is not split.
+    assert_eq!(
+        render(vec![msg(Role::User, "a"), reasoned("(z)c", "")]),
+        "<x>u:a;<x>A:|(z)c;"
+    );
+    // At or before the last query the field is dropped, and the content is
+    // still whole.
+    assert_eq!(
+        render(vec![
+            msg(Role::User, "a"),
+            reasoned("(z)c", "b"),
+            msg(Role::User, "a"),
+            reasoned("c", "b"),
+        ]),
+        "<x>u:a;<x>a:(z)c;<x>u:a;<x>A:b|c;"
+    );
+}
+
+#[test]
+fn a_reasoning_content_field_on_a_message_that_is_not_the_assistants_is_invalid() {
+    for (role, name) in [(Role::User, "user"), (Role::System, "system")] {
+        let mut first = msg(role, "a");
+        first.reasoning_content = Some("b".into());
+        let request = ChatRequest::new(vec![first, msg(Role::User, "a")], false);
+        assert_eq!(
+            render_text(&template(false), &request).unwrap_err(),
+            OmError::Invalid(format!(
+                "a message that is not the assistant's carries a reasoning_content field (message=0, role={name})"
+            ))
+        );
+    }
+}

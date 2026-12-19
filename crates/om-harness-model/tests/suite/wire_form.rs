@@ -6,10 +6,12 @@
 //! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
 //! recorder").
 
-use om_harness_model::wire::{parse_arguments, parse_reply, render_request, status_failure};
+use om_harness_model::wire::{
+    parse_arguments, parse_reply, parse_reply_reasoned, render_request, status_failure,
+};
 use om_ir::harness_loop::{
     ArgFault, ArgValue, CallArgs, CallRef, Message, ModelFailureKind, ModelRequest, NoticeRole,
-    OtherKind, ParamDecl, ParamType, Sampling, StopReason, ToolOffer,
+    OtherKind, ParamDecl, ParamType, Sampling, StopReason, ToolOffer, MAX_REASONING_BYTES,
 };
 use serde_json::{json, Value};
 
@@ -67,6 +69,7 @@ fn request() -> ModelRequest {
                         raw_arguments: b"{not json".to_vec(),
                     },
                 ],
+                reasoning: None,
             },
             Message::ToolResult {
                 call_id: b"call_1".to_vec(),
@@ -79,6 +82,7 @@ fn request() -> ModelRequest {
             Message::Assistant {
                 text: b"plain words".to_vec(),
                 calls: vec![],
+                reasoning: None,
             },
         ],
         tools: vec![offer()],
@@ -164,6 +168,7 @@ fn text_that_is_not_utf8_is_unrenderable_and_never_repaired() {
                     name: b"n".to_vec(),
                     raw_arguments: vec![0x80],
                 }],
+                reasoning: None,
             }],
             ..request()
         },
@@ -554,5 +559,149 @@ fn only_the_typed_context_length_code_on_a_client_error_is_a_context_failure() {
     assert_eq!(
         kind(500, br#"{"error":{"code":"context_length_exceeded"}}"#),
         ServerError
+    );
+}
+
+// ------------------------------------------------- packet HAR-LIVE: reasoning
+
+/// The reasoning reader takes `message.reasoning_content` when it is a
+/// string, byte for byte after JSON unescaping, and nothing when the member
+/// is absent or null. The reader of before ignores the member whatever it
+/// holds.
+#[test]
+fn reasoning_content_is_read_verbatim_only_by_the_reasoning_reader() {
+    for (member, want) in [
+        ("", None),
+        (r#","reasoning_content":null"#, None),
+        (r#","reasoning_content":"""#, Some(String::new())),
+        (
+            r#","reasoning_content":"  two\nlines \"q\" \\ \u00e9 \ud83d\ude00  ""#,
+            Some("  two\nlines \"q\" \\ \u{e9} \u{1f600}  ".to_string()),
+        ),
+    ] {
+        let body = reply_with(&format!(r#"{{"content":"x"{member}}}"#), "\"stop\"", USAGE);
+        let r = parse_reply_reasoned(&body).unwrap();
+        assert_eq!(r.reasoning, want.map(String::into_bytes), "{member}");
+        assert_eq!(r.text, b"x");
+        assert_eq!(parse_reply(&body).unwrap().reasoning, None, "{member}");
+    }
+}
+
+/// A `reasoning_content` that is not a string, or is longer than the bound,
+/// is a malformed reply naming the member; the reader of before, which keeps
+/// none of it, takes the reply.
+#[test]
+fn reasoning_content_of_another_kind_or_over_the_bound_is_malformed() {
+    for (value, words) in [
+        ("7", "message reasoning_content is neither a string nor null (at=choices[0].message.reasoning_content, kind=integer)"),
+        ("[\"a\"]", "message reasoning_content is neither a string nor null (at=choices[0].message.reasoning_content, kind=array)"),
+        ("{}", "message reasoning_content is neither a string nor null (at=choices[0].message.reasoning_content, kind=object)"),
+        ("true", "message reasoning_content is neither a string nor null (at=choices[0].message.reasoning_content, kind=boolean)"),
+    ] {
+        let body = reply_with(
+            &format!(r#"{{"content":"x","reasoning_content":{value}}}"#),
+            "\"stop\"",
+            USAGE,
+        );
+        let err = parse_reply_reasoned(&body).unwrap_err();
+        assert_eq!(err.kind, ModelFailureKind::Malformed);
+        assert!(err.detail.contains(words), "{value}: {}", err.detail);
+        assert!(parse_reply(&body).is_ok(), "{value}");
+    }
+    let with = |len: usize| {
+        reply_with(
+            &format!(
+                r#"{{"content":"x","reasoning_content":"{}"}}"#,
+                "r".repeat(len)
+            ),
+            "\"stop\"",
+            USAGE,
+        )
+    };
+    let at = parse_reply_reasoned(&with(MAX_REASONING_BYTES)).unwrap();
+    assert_eq!(at.reasoning.unwrap().len(), MAX_REASONING_BYTES);
+    let err = parse_reply_reasoned(&with(MAX_REASONING_BYTES + 1)).unwrap_err();
+    assert_eq!(err.kind, ModelFailureKind::Malformed);
+    assert!(
+        err.detail.contains(&format!(
+            "message reasoning_content is longer than the limit (at=choices[0].message.reasoning_content, len={}, max={MAX_REASONING_BYTES})",
+            MAX_REASONING_BYTES + 1
+        )),
+        "{}",
+        err.detail
+    );
+}
+
+/// An assistant message with reasoning is rendered with a
+/// `reasoning_content` member after its content, and what was read from a
+/// reply is what is sent back: the member's string, parsed, is the reply's
+/// string. A message without reasoning has no such member.
+#[test]
+fn reasoning_is_rendered_on_its_assistant_message_as_it_was_read() {
+    let text = "  two\nlines \"q\" \\ \u{e9} \u{1f600} \u{7}  ";
+    let body = reply_with(
+        &serde_json::to_string(&json!({"content": "said", "reasoning_content": text})).unwrap(),
+        "\"stop\"",
+        USAGE,
+    );
+    let read = parse_reply_reasoned(&body).unwrap();
+    let q = ModelRequest {
+        messages: vec![
+            Message::User(b"the task".to_vec()),
+            Message::Assistant {
+                text: read.text.clone(),
+                calls: vec![CallRef {
+                    id: b"c1".to_vec(),
+                    name: b"echo".to_vec(),
+                    raw_arguments: b"{}".to_vec(),
+                }],
+                reasoning: read.reasoning.clone(),
+            },
+            Message::Assistant {
+                text: b"bare".to_vec(),
+                calls: vec![],
+                reasoning: None,
+            },
+            Message::Assistant {
+                text: b"empty".to_vec(),
+                calls: vec![],
+                reasoning: Some(Vec::new()),
+            },
+        ],
+        ..request()
+    };
+    let sent = render_request("m", &q).unwrap();
+    let v: Value = serde_json::from_slice(&sent).unwrap();
+    let m = v["messages"].as_array().unwrap();
+    assert_eq!(m[1]["reasoning_content"], text);
+    let mut keys: Vec<&String> = m[1].as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["content", "reasoning_content", "role", "tool_calls"]);
+    assert!(m[2].get("reasoning_content").is_none());
+    assert_eq!(m[3]["reasoning_content"], "");
+    // In the bytes the member follows the content and precedes the calls.
+    let s = String::from_utf8(sent).unwrap();
+    let (content, reasoning, calls) = (
+        s.find("\"content\":\"said\"").unwrap(),
+        s.find("\"reasoning_content\":\"  two").unwrap(),
+        s.find("\"tool_calls\"").unwrap(),
+    );
+    assert!(content < reasoning && reasoning < calls);
+
+    let bad = ModelRequest {
+        messages: vec![Message::Assistant {
+            text: vec![],
+            calls: vec![],
+            reasoning: Some(vec![b'a', 0xc3]),
+        }],
+        ..request()
+    };
+    let err = render_request("m", &bad).unwrap_err();
+    assert_eq!(err.kind, ModelFailureKind::Unrenderable);
+    assert!(
+        err.detail.contains("an assistant message's reasoning")
+            && err.detail.contains("is not UTF-8"),
+        "{}",
+        err.detail
     );
 }

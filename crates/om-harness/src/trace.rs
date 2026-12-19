@@ -91,7 +91,7 @@ use crate::agent::log::LoopLog;
 use crate::digest::sha256;
 use crate::receipt::MAX_BODY_BYTES;
 use om_ir::harness::Digest32;
-use om_ir::harness_loop::{Disposition, EntryKind};
+use om_ir::harness_loop::{Disposition, EntryKind, YieldNext};
 use om_ir::trace::{
     check_entries, GapRecord, OutcomeClass, TokenEntry, TokenSource, TraceStep, Vocab,
     MAX_STEP_TOKENS, MAX_TOKEN_STEP_BODY_BYTES,
@@ -725,6 +725,25 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         // Packet CTX-1b: a matched readback and a report recall are answered
         // by the loop from the store, as a recall is.
         Disposition::Restated { .. } | Disposition::ReportRecalled { .. } => OutcomeClass::Recalled,
+        // Packet CTX-2: a file read is answered from the workspace and a
+        // graph walk from the record; each is stored by digest, as a recall
+        // is.
+        Disposition::FileRead { .. } | Disposition::GraphWalked { .. } => OutcomeClass::Recalled,
+        // Packet CODE-4: a symbol read is answered from the workspace and
+        // the code graph, a seam walk from the code graph; each is stored by
+        // digest, as a recall is.
+        Disposition::SymbolRead { .. } | Disposition::SeamWalked { .. } => OutcomeClass::Recalled,
+        // Packet HAR-TURN: a yield is answered by the loop from the plan or
+        // by the turn port, and its reply is stored by digest, as a recall
+        // is; a turn source that failed is an executor that failed.
+        Disposition::Yielded {
+            next: YieldNext::SourceFailed,
+            ..
+        } => OutcomeClass::ExecutorFailed,
+        Disposition::Yielded {
+            next: YieldNext::Delivered | YieldNext::Ended,
+            ..
+        } => OutcomeClass::Recalled,
     }
 }
 

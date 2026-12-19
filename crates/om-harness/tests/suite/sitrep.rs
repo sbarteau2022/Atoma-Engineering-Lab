@@ -123,8 +123,12 @@ fn record_policy(
     let mut tools = EnginePort::new(&engine);
     let mut clock = Clock::ticking(7);
     let ports = LoopPorts {
+        code: None,
         verifier: verifier.as_mut().map(|v| v as &mut dyn VerifierPort),
         memory: memory.as_mut().map(|m| m as &mut dyn MemoryPort),
+
+        workspace: None,
+        turns: None,
     };
     let run = run_loop_ports(&plan, &mut model, &mut tools, &mut clock, &mut store, ports)
         .unwrap_or_else(|abort| panic!("the loop could not finish: {}", abort.error));
@@ -1607,15 +1611,16 @@ fn an_entry_kind_this_reader_does_not_know_fails_loud_naming_the_kind() {
     let folder = clean(dir.path());
     let bytes = fs::read(folder.join("loop.log")).unwrap();
     let all = frames(&bytes);
-    // Keep the Open entry and append a well-chained entry of kind 0x0a
-    // (0x09 is the Reset entry of packet CTX-1b; 0x09 was the unknown tag
-    // here before it).
+    // Keep the Open entry and append a well-chained entry of kind 0x0c
+    // (0x09 is the Reset entry of packet CTX-1b, 0x0a the Handed entry of
+    // packet CTX-2 and 0x0b the UserTurn entry of packet HAR-TURN; each was
+    // the unknown tag here before it).
     let mut body = Vec::new();
     body.extend_from_slice(b"om-loop-entry");
     body.extend_from_slice(&1u16.to_le_bytes());
     body.extend_from_slice(&all[0].2 .0);
     body.extend_from_slice(&1u64.to_le_bytes());
-    body.push(0x0a);
+    body.push(0x0c);
     body.extend_from_slice(&[0u8; 8]);
     let digest = sha256(&body);
     let mut log = bytes[..all[0].0 + 36 + all[0].1.len()].to_vec();
@@ -1626,7 +1631,7 @@ fn an_entry_kind_this_reader_does_not_know_fails_loud_naming_the_kind() {
     fs::write(folder.join("loop.head"), format!("{digest}\n")).unwrap();
     let why = facts_from_folder(&folder).unwrap_err().to_string();
     assert!(
-        why.contains("unknown entry kind tag") && why.contains("tag=0x0a"),
+        why.contains("unknown entry kind tag") && why.contains("tag=0x0c"),
         "{why}"
     );
 }
@@ -2071,6 +2076,26 @@ fn a_rechained_policy_record_that_breaks_a_cross_check_builds_nothing() {
     let why = facts_from_folder(&folder).unwrap_err().to_string();
     assert!(
         why.contains("a hook reading under a plan that does not ask for hooks"),
+        "{why}"
+    );
+
+    // Packet HAR-LIVE: a reading before a retry wait under a plan with no
+    // live policy.
+    let folder = stalled_run(&dir.path().join("no-live"));
+    rechain(&folder, |b| {
+        let i = b
+            .iter()
+            .position(|e| matches!(e.kind, EntryKind::Input { .. }))
+            .unwrap();
+        let mut extra = b[i].clone();
+        if let EntryKind::Input { point, .. } = &mut extra.kind {
+            *point = InputPoint::BeforeWait(1);
+        }
+        b.insert(i + 1, extra);
+    });
+    let why = facts_from_folder(&folder).unwrap_err().to_string();
+    assert!(
+        why.contains("a reading before a retry wait under a plan with no live policy"),
         "{why}"
     );
 

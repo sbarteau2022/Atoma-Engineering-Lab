@@ -71,6 +71,11 @@ pub struct HttpConfig {
     pub context_window: Option<u32>,
     /// Wall budget of the `/v1/models` probe.
     pub probe_millis: u64,
+    /// Read a reply's `reasoning_content` as its reasoning text (packet
+    /// HAR-LIVE): true exactly for a plan with a live policy, which sends
+    /// the text back. False reads the reply as every plan of version 1 to
+    /// 10 does, the member ignored.
+    pub reasoning: bool,
 }
 
 impl HttpConfig {
@@ -81,6 +86,7 @@ impl HttpConfig {
             bearer: None,
             context_window: None,
             probe_millis: 10_000,
+            reasoning: false,
         }
     }
 }
@@ -116,6 +122,8 @@ pub struct HttpModelPort {
     /// The `x-om-request-id` of the last response, when it carried one that
     /// reads as a decimal `u64`.
     served: Option<u64>,
+    /// [`HttpConfig::reasoning`].
+    reasoning: bool,
 }
 
 fn map_http(e: HttpError) -> ModelError {
@@ -323,6 +331,7 @@ impl HttpModelPort {
             identity: sha256(&bytes),
             exchanges: Vec::new(),
             served: None,
+            reasoning: config.reasoning,
         };
         Ok((port, note))
     }
@@ -410,6 +419,10 @@ impl ModelPort for HttpModelPort {
                 ),
             ));
         }
-        wire::parse_reply(&response.body)
+        if self.reasoning {
+            wire::parse_reply_reasoned(&response.body)
+        } else {
+            wire::parse_reply(&response.body)
+        }
     }
 }

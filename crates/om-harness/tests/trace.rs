@@ -24,7 +24,7 @@ use om_ir::harness_loop::{
     ArgValue, CallArgs, CallRef, Confinement, Disposition, EntryKind, LoopBudget, LoopOutcome,
     LoopPlan, LoopPlanParts, LoopTexts, ModelReply, ModelRequest, NativeCall, ParamDecl, ParamType,
     ProcessTool, RetryPolicy, Sampling, StopReason, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
-    Usage,
+    Usage, YieldNext,
 };
 use om_ir::trace::{
     GapReason, GapRecord, OutcomeClass, RecallKind, TokenEntry, TokenSource, TraceStep, Vocab,
@@ -159,6 +159,7 @@ fn calling(id: &str, name: &str, param: &str, value: &str) -> ModelReply {
             completion_tokens: 1,
         },
         raw: Vec::new(),
+        reasoning: None,
     }
 }
 
@@ -333,8 +334,17 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         Disposition::Noted { .. }
         | Disposition::Memory { .. }
         | Disposition::Restated { .. }
-        | Disposition::ReportRecalled { .. } => OutcomeClass::Recalled,
+        | Disposition::ReportRecalled { .. }
+        | Disposition::FileRead { .. }
+        | Disposition::GraphWalked { .. }
+        | Disposition::SymbolRead { .. }
+        | Disposition::SeamWalked { .. } => OutcomeClass::Recalled,
         Disposition::MemoryFailed { .. } => OutcomeClass::ExecutorFailed,
+        Disposition::Yielded {
+            next: YieldNext::SourceFailed,
+            ..
+        } => OutcomeClass::ExecutorFailed,
+        Disposition::Yielded { .. } => OutcomeClass::Recalled,
     }
 }
 
@@ -1812,6 +1822,7 @@ fn answer(text: &str) -> ModelReply {
             completion_tokens: 1,
         },
         raw: Vec::new(),
+        reasoning: None,
     }
 }
 

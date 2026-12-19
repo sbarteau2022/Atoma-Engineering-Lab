@@ -17,6 +17,13 @@
 //! - the run control gives back the recorded `Input` readings in order;
 //! - the tools answer with what each call's disposition records: a refused
 //!   gate, or the executor identity, how the call ended and the stored output.
+//! - a turn port (packet HAR-TURN, only when the plan's turns come from a
+//!   port) answers with what the chain records: each `UserTurn` entry from
+//!   the port gives back its text from the store by digest, a
+//!   `Yielded { Ended }` call gives back the end, and a
+//!   `Yielded { SourceFailed }` call the refusal; its identity is the one
+//!   the first such entry names. A listed plan needs no port: the turns are
+//!   in the plan.
 //!
 //! The machine mints a fresh log. Replay accepts only if that log is, entry by
 //! entry, the log it was given: every digest equal. Anything else is a refusal
@@ -37,20 +44,26 @@
 //!   [`LoopRun::faults`]. The run replay returns has a fault at each of the
 //!   same turns and sites, and its text says that it was recorded.
 
+use super::code::{
+    decode_seams, CodePort, CodeRefusal, CodeSeam, FileFact, SymbolFact, SymbolKind,
+};
 use super::log::LoopLog;
 use super::ports::{
     Dispatched, LoopPorts, MemoryPort, ModelError, ModelPort, Reading, RunControl, ToolPort,
-    VerifierPort, VerifyAnswer,
+    TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
 };
 use super::run::{refuse, run_loop_ports, LoopRun};
+use super::workspace::{ListFault, Listing, WorkspaceFault, WorkspacePort};
 use crate::digest::sha256;
 use crate::executor::{CallLimits, Execution};
 use crate::store::DeliverableStore;
 use om_ir::harness::{Budget, Capability, Command, Digest32, Dispatch, RefusalKind, ToolCall};
 use om_ir::harness_loop::{
-    Disposition, EntryKind, InputPoint, MemoryAnswer, ModelFailureKind, ModelReply, ResetMemory,
+    CallRefusal, CodeFault, Disposition, EntryKind, Exclusion, InputPoint, MemoryAnswer,
+    ModelFailureKind, ModelReply, PathFault, ResetMemory, TurnFrom, TurnSource, YieldNext,
 };
 use om_ir::OmError;
+use std::cell::RefCell;
 use std::collections::VecDeque;
 
 /// What the model port is asked in replay.
@@ -255,6 +268,188 @@ impl MemoryPort for RecordedMemory {
     }
 }
 
+/// The workspace in replay (packet CTX-2): the bytes and the refusals the
+/// receipts name, read from the run's store, in call order. No workspace is
+/// opened, so a file changed or gone after the run changes nothing.
+struct RecordedWorkspace {
+    answers: VecDeque<Result<Vec<u8>, WorkspaceFault>>,
+    fault: Option<String>,
+}
+
+impl WorkspacePort for RecordedWorkspace {
+    fn read(&mut self, _: &[u8], _: u64) -> Result<Vec<u8>, WorkspaceFault> {
+        match self.answers.pop_front() {
+            Some(answer) => answer,
+            None => {
+                self.fault.get_or_insert_with(|| {
+                    "the loop asked the workspace more often than the log records".to_string()
+                });
+                Err(WorkspaceFault::Unreadable(
+                    "no recorded workspace answer".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// A run never lists its workspace; a replay that is asked to records
+    /// the fault and answers nothing.
+    fn list(&mut self, _: &[Exclusion]) -> Listing {
+        self.fault.get_or_insert_with(|| {
+            "the loop listed the workspace, which a run never does".to_string()
+        });
+        Err(ListFault {
+            path: Vec::new(),
+            fault: WorkspaceFault::Unreadable("a replay holds no listing".to_string()),
+        })
+    }
+}
+
+/// One answer of the code graph, as a receipt records it (packet CODE-4).
+enum CodeAnswer {
+    Facts(Vec<SymbolFact>),
+    Seams(Vec<CodeSeam>, u32),
+    Refused(CodeRefusal),
+}
+
+/// The fact a symbol read's receipt records: its span, its file's key and
+/// its digests. The kind and the line are not in the chain and the loop
+/// reads neither.
+fn recorded_fact(
+    start: u32,
+    end: u32,
+    file_key: Digest32,
+    surface: Digest32,
+    body: Digest32,
+) -> SymbolFact {
+    SymbolFact {
+        path: Vec::new(),
+        name: Vec::new(),
+        kind: SymbolKind::Function,
+        start,
+        end,
+        line: 0,
+        file_key,
+        surface,
+        body,
+    }
+}
+
+/// The code graph in replay (packet CODE-4): the answers the receipts
+/// name, in call order, with the plan's graph digest. No graph is built
+/// and no file is parsed. The loop asks only for a symbol and for a page
+/// of seams; any other question, a question of the wrong kind or one
+/// question too many records a fault, which fails the replay.
+struct RecordedCode {
+    graph: Digest32,
+    c_family: bool,
+    answers: RefCell<VecDeque<CodeAnswer>>,
+    fault: RefCell<Option<String>>,
+}
+
+impl RecordedCode {
+    fn refuse(&self, what: &str) -> CodeRefusal {
+        self.fault
+            .borrow_mut()
+            .get_or_insert_with(|| what.to_string());
+        CodeRefusal::NoSuchFile { path: Vec::new() }
+    }
+}
+
+impl CodePort for RecordedCode {
+    fn graph_digest(&self) -> Digest32 {
+        self.graph
+    }
+
+    fn c_family(&self) -> bool {
+        self.c_family
+    }
+
+    fn file(&self, _: &[u8]) -> Result<FileFact, CodeRefusal> {
+        Err(self.refuse("the loop asked the code graph for a file, which a run never does"))
+    }
+
+    fn symbols_of(&self, _: &[u8]) -> Result<Vec<SymbolFact>, CodeRefusal> {
+        Err(self.refuse("the loop listed a file's symbols, which a run never does"))
+    }
+
+    fn symbol(&self, _: &[u8], _: &[u8]) -> Result<Vec<SymbolFact>, CodeRefusal> {
+        let next = self.answers.borrow_mut().pop_front();
+        match next {
+            Some(CodeAnswer::Facts(facts)) => Ok(facts),
+            Some(CodeAnswer::Refused(refusal)) => Err(refusal),
+            Some(CodeAnswer::Seams(..)) => Err(self.refuse(
+                "the loop asked the code graph for a symbol where the log records a seam walk",
+            )),
+            None => {
+                Err(self.refuse("the loop asked the code graph more often than the log records"))
+            }
+        }
+    }
+
+    fn seams(&self, _: &[(Vec<u8>, Vec<u8>)]) -> Result<Vec<CodeSeam>, CodeRefusal> {
+        Err(self.refuse("the loop asked the code graph for every seam, which a run never does"))
+    }
+
+    fn seam_page(
+        &self,
+        _: &[(Vec<u8>, Vec<u8>)],
+        _: u32,
+    ) -> Result<(Vec<CodeSeam>, u32), CodeRefusal> {
+        let next = self.answers.borrow_mut().pop_front();
+        match next {
+            Some(CodeAnswer::Seams(seams, total)) => Ok((seams, total)),
+            Some(CodeAnswer::Refused(refusal)) => Err(refusal),
+            Some(CodeAnswer::Facts(_)) => Err(self.refuse(
+                "the loop asked the code graph for seams where the log records a symbol read",
+            )),
+            None => {
+                Err(self.refuse("the loop asked the code graph more often than the log records"))
+            }
+        }
+    }
+
+    fn outside_digest(&self, _: &[u8], _: &[(u32, u32)]) -> Result<Digest32, CodeRefusal> {
+        Err(self
+            .refuse("the loop asked the code graph for an outside digest, which a run never does"))
+    }
+
+    fn bytes(&self, _: &[u8]) -> Result<Vec<u8>, CodeRefusal> {
+        Err(self.refuse("the loop asked the code graph for a file's bytes, which a run never does"))
+    }
+}
+
+/// The turn source in replay (packet HAR-TURN): the turns the `UserTurn`
+/// entries name, read from the run's store, and the end or the failure a
+/// yield records, in chain order. No source is asked. Used only when the
+/// plan takes its turns from a port; listed turns are in the plan.
+struct RecordedTurns {
+    identity: Digest32,
+    answers: VecDeque<Result<TurnAnswer, ()>>,
+    fault: Option<String>,
+}
+
+impl TurnPort for RecordedTurns {
+    fn identity(&self) -> Digest32 {
+        self.identity
+    }
+
+    fn next_turn(&mut self, _: u32, _: &[u8]) -> Result<TurnAnswer, OmError> {
+        match self.answers.pop_front() {
+            Some(Ok(answer)) => Ok(answer),
+            Some(Err(())) => Err(refuse(
+                "the turn source failed: the words of the live failure are not in the chain",
+                "recorded",
+            )),
+            None => {
+                self.fault.get_or_insert_with(|| {
+                    "the loop asked the turn source more often than the log records".to_string()
+                });
+                Err(refuse("no recorded user turn", "replay"))
+            }
+        }
+    }
+}
+
 fn refuse_replay(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.loop.replay: {what} ({detail})"))
 }
@@ -314,6 +509,10 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
     let mut served = VecDeque::new();
     let mut memory_answers = VecDeque::new();
     let mut memory_identity = None;
+    let mut workspace_answers = VecDeque::new();
+    let mut code_answers = VecDeque::new();
+    let mut turn_answers = VecDeque::new();
+    let mut turn_identity = None;
     let verified = plan.parts().verifier.is_some();
     for entry in entries {
         match &entry.body().kind {
@@ -416,11 +615,148 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                         // the store: no port is asked. A verified finish is
                         // the exception: the port's answer is the stored pass
                         // or the stored findings.
+                        // Packet CTX-2: the workspace's answers, in call
+                        // order: the stored bytes of a read, and of a read
+                        // the loop refused in its bytes; the refusals the
+                        // workspace itself made. A refusal the loop made
+                        // before asking it asked nothing.
+                        Disposition::FileRead { content, .. }
+                        | Disposition::Refused(CallRefusal::PathRefused(
+                            PathFault::NotText { content } | PathFault::LineRange { content, .. },
+                        )) => {
+                            let bytes = load(store, content, "file bytes", turn.turn)?;
+                            workspace_answers.push_back(Ok(bytes));
+                        }
+                        Disposition::Refused(CallRefusal::PathRefused(f)) if f.from_workspace() => {
+                            workspace_answers.push_back(Err(match f {
+                                PathFault::Escapes => WorkspaceFault::Escapes,
+                                PathFault::NotAFile => WorkspaceFault::NotAFile,
+                                PathFault::Missing => WorkspaceFault::Missing,
+                                PathFault::TooLarge => WorkspaceFault::TooLarge,
+                                PathFault::SymlinkComponent => WorkspaceFault::SymlinkComponent,
+                                PathFault::Unreadable
+                                | PathFault::Absolute
+                                | PathFault::DotDot
+                                | PathFault::NotCanonical
+                                | PathFault::NotText { .. }
+                                | PathFault::LineRange { .. }
+                                | PathFault::Excluded
+                                | PathFault::OutOfSlice => WorkspaceFault::Unreadable(
+                                    "the workspace could not read the file: the words of the live failure are not in the chain".to_string(),
+                                ),
+                            }));
+                        }
+                        // Packet CODE-4: what the code graph answered and,
+                        // for a read, what the workspace answered after it,
+                        // in call order. A refusal the loop made before the
+                        // graph (a path, the slice) asked neither.
+                        Disposition::SymbolRead {
+                            key,
+                            file,
+                            start,
+                            end,
+                            surface,
+                            body,
+                            ..
+                        } => {
+                            code_answers.push_back(CodeAnswer::Facts(vec![recorded_fact(
+                                *start, *end, *key, *surface, *body,
+                            )]));
+                            let bytes = load(store, file, "symbol file bytes", turn.turn)?;
+                            workspace_answers.push_back(Ok(bytes));
+                        }
+                        Disposition::SeamWalked { list, seams, .. } => {
+                            let bytes = load(store, list, "seam list", turn.turn)?;
+                            let decoded = decode_seams(&bytes).map_err(|e| {
+                                refuse_replay("a seam walk's stored list is not a seam list", e)
+                            })?;
+                            code_answers.push_back(CodeAnswer::Seams(decoded, *seams));
+                        }
+                        Disposition::Refused(CallRefusal::CodeRefused { fault, .. }) => {
+                            // The fields of a fact the loop did not reach
+                            // are not in the chain; the loop reads none of
+                            // them on these paths.
+                            let unread = |start: u32, end: u32| {
+                                recorded_fact(
+                                    start,
+                                    end,
+                                    Digest32::ZERO,
+                                    Digest32::ZERO,
+                                    Digest32::ZERO,
+                                )
+                            };
+                            match fault {
+                                CodeFault::OutOfSlice => {}
+                                CodeFault::NoSuchFile => {
+                                    code_answers.push_back(CodeAnswer::Refused(
+                                        CodeRefusal::NoSuchFile { path: Vec::new() },
+                                    ))
+                                }
+                                CodeFault::FileLevelOnly => code_answers.push_back(
+                                    CodeAnswer::Refused(CodeRefusal::FileLevelOnly {
+                                        path: Vec::new(),
+                                        why: String::new(),
+                                    }),
+                                ),
+                                CodeFault::NoSuchSymbol => code_answers.push_back(
+                                    CodeAnswer::Refused(CodeRefusal::NoSuchSymbol {
+                                        path: Vec::new(),
+                                        name: Vec::new(),
+                                    }),
+                                ),
+                                CodeFault::Ambiguous { definitions } => {
+                                    code_answers.push_back(CodeAnswer::Facts(
+                                        (0..*definitions).map(|_| unread(0, 1)).collect(),
+                                    ))
+                                }
+                                CodeFault::TooLarge { bytes } => code_answers
+                                    .push_back(CodeAnswer::Facts(vec![unread(0, *bytes)])),
+                                CodeFault::Stale { content, .. } => {
+                                    code_answers.push_back(CodeAnswer::Facts(vec![unread(0, 1)]));
+                                    let bytes =
+                                        load(store, content, "stale file bytes", turn.turn)?;
+                                    workspace_answers.push_back(Ok(bytes));
+                                }
+                                CodeFault::File(f) => {
+                                    code_answers.push_back(CodeAnswer::Facts(vec![unread(0, 1)]));
+                                    workspace_answers.push_back(match f {
+                                        PathFault::NotText { content } => {
+                                            Ok(load(store, content, "file bytes", turn.turn)?)
+                                        }
+                                        PathFault::Escapes => Err(WorkspaceFault::Escapes),
+                                        PathFault::NotAFile => Err(WorkspaceFault::NotAFile),
+                                        PathFault::Missing => Err(WorkspaceFault::Missing),
+                                        PathFault::TooLarge => Err(WorkspaceFault::TooLarge),
+                                        PathFault::SymlinkComponent => {
+                                            Err(WorkspaceFault::SymlinkComponent)
+                                        }
+                                        PathFault::Unreadable
+                                        | PathFault::Absolute
+                                        | PathFault::DotDot
+                                        | PathFault::NotCanonical
+                                        | PathFault::LineRange { .. }
+                                        | PathFault::Excluded
+                                        | PathFault::OutOfSlice => Err(WorkspaceFault::Unreadable(
+                                            "the workspace could not read the file: the words of the live failure are not in the chain".to_string(),
+                                        )),
+                                    });
+                                }
+                            }
+                        }
                         Disposition::Refused(_)
                         | Disposition::Recalled { .. }
                         | Disposition::Noted { .. }
                         | Disposition::Restated { .. }
-                        | Disposition::ReportRecalled { .. } => {}
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::GraphWalked { .. } => {}
+                        // Packet HAR-TURN: a delivered turn is answered from
+                        // its `UserTurn` entry, which comes before this
+                        // receipt; the end and the failure are answered here.
+                        Disposition::Yielded { next, .. } => match next {
+                            YieldNext::Delivered => {}
+                            YieldNext::Ended => turn_answers.push_back(Ok(TurnAnswer::End)),
+                            YieldNext::SourceFailed => turn_answers.push_back(Err(())),
+                        },
                         Disposition::Memory { memory, answer, .. } => {
                             memory_identity.get_or_insert(*memory);
                             let bytes = load(store, answer, "memory answer", turn.turn)?;
@@ -462,11 +798,24 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                     memory_answers.push_back(Err(()));
                 }
             },
+            // Packet HAR-TURN: a turn the source gave. Turn 1 (the task)
+            // and listed turns come from the plan and ask no source.
+            EntryKind::UserTurn(u) => {
+                if let TurnFrom::Port(id) = u.from {
+                    turn_identity.get_or_insert(id);
+                    let text = load(store, &u.text, "user turn", u.after_turn)?;
+                    turn_answers.push_back(Ok(TurnAnswer::Turn {
+                        index: u.index,
+                        text,
+                    }));
+                }
+            }
             EntryKind::Open { .. }
             | EntryKind::Intent { .. }
             | EntryKind::Archive { .. }
             | EntryKind::Attempt(_)
-            | EntryKind::Close { .. } => {}
+            | EntryKind::Close { .. }
+            | EntryKind::Handed(_) => {}
         }
     }
 
@@ -495,7 +844,30 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         answers: memory_answers,
         fault: None,
     };
+    let mut workspace = RecordedWorkspace {
+        answers: workspace_answers,
+        fault: None,
+    };
+    // A run whose source gave no turn names no identity in its receipts;
+    // any non-zero one replays it, since none is recorded.
+    let mut turn_port = RecordedTurns {
+        identity: turn_identity
+            .unwrap_or_else(|| sha256(b"om-loop replay: the turn source never gave a turn")),
+        answers: turn_answers,
+        fault: None,
+    };
+    let from_port = matches!(
+        plan.parts().policy.turns.as_ref().map(|t| &t.source),
+        Some(TurnSource::Port { .. })
+    );
+    let recorded_code = plan.parts().policy.code.as_ref().map(|c| RecordedCode {
+        graph: c.graph,
+        c_family: c.c_family,
+        answers: RefCell::new(code_answers),
+        fault: RefCell::new(None),
+    });
     let ports = LoopPorts {
+        code: recorded_code.as_ref().map(|c| c as &dyn CodePort),
         verifier: verified.then_some(&mut verifier as &mut dyn VerifierPort),
         memory: plan
             .parts()
@@ -503,6 +875,13 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
             .memory
             .is_some()
             .then_some(&mut memory as &mut dyn MemoryPort),
+        workspace: plan
+            .parts()
+            .policy
+            .workspace
+            .is_some()
+            .then_some(&mut workspace as &mut dyn WorkspacePort),
+        turns: from_port.then_some(&mut turn_port as &mut dyn TurnPort),
     };
     let run = run_loop_ports(
         plan,
@@ -519,12 +898,20 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         &tools.fault,
         &verifier.fault,
         &memory.fault,
+        &workspace.fault,
+        &turn_port.fault,
     ]
     .into_iter()
     .flatten()
     .next()
     {
         return Err(refuse_replay(fault, "the machine left the log"));
+    }
+    if let Some(fault) = recorded_code
+        .as_ref()
+        .and_then(|c| c.fault.borrow().clone())
+    {
+        return Err(refuse_replay(&fault, "the machine left the log"));
     }
 
     let replayed = run.log.entries();
@@ -538,6 +925,23 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                     format!(
                         "entry={index}, reset={}, recorded_facts={}, rebuilt_facts={}, recorded_text={}, rebuilt_text={}",
                         was.number, was.facts, is.facts, was.text, is.text
+                    ),
+                ));
+            }
+        }
+        if let (EntryKind::Handed(was), EntryKind::Handed(is)) =
+            (&recorded.body().kind, &again.body().kind)
+        {
+            if was != is {
+                return Err(refuse_replay(
+                    "a reset's handing rebuilt from the record is not the one recorded",
+                    format!(
+                        "entry={index}, reset={}, recorded_neighbourhood={}, rebuilt_neighbourhood={}, recorded_handed={}, rebuilt_handed={}",
+                        was.reset,
+                        was.neighbourhood,
+                        is.neighbourhood,
+                        was.handed.len(),
+                        is.handed.len()
                     ),
                 ));
             }

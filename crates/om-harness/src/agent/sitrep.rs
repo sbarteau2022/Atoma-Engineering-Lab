@@ -139,6 +139,18 @@
 //!   and per call the latency the hook readings prove, by the rule of
 //!   `om-telemetry`'s projection (below).
 //!
+//! And, for packet HAR-TURN (facts version 5, used only when the plan has a
+//! turn policy, so every other run keeps its version 3 or 4 bytes):
+//!
+//! - the turn policy: the yield tool's name, the listed turns' count or the
+//!   port's name;
+//! - user turns: every `UserTurn` entry in chain order, with its index, the
+//!   model turn whose yield received it, the text from the store (checked
+//!   against its digest), its source and its entry. The render restates
+//!   the current user turn in the report's fixed part, so a reset never
+//!   cuts it, and lists the earlier ones, newest first, in the cuttable
+//!   section `user_turns`; `report_recall` recalls any of them by entry.
+//!
 //! # What the record cannot tell, and is therefore absent
 //!
 //! None of these is filled with a stand-in:
@@ -206,7 +218,9 @@
 //! (H-SIT-1). The layout is [`SitrepFacts::encode`]'s, magic
 //! `om-sitrep-facts` and version 2 (packet SIT-2 appended the LOOP-2 facts
 //! and two standing fields, and added tags; every version 1 digest
-//! changed). There is no decoder: the facts are
+//! changed). Versions 3, 4 and 5 append, in turn, the resets (CTX-1b),
+//! the slice (CTX-3) and the turn policy with the user turns (HAR-TURN);
+//! each is used only when its run has what it appends. There is no decoder: the facts are
 //! always derived from the record, and [`verify`] is how a held copy is
 //! checked.
 //!
@@ -239,17 +253,22 @@
 //! naming the byte offset: such a line could be taken for the report's own
 //! structure. The task must be changed; it is never escaped silently.
 
+use super::code;
+use super::graph::{self, GraphSection};
 use super::log::{LoopLog, LoopReceipt};
 use super::run::approach_digest;
+use super::shown;
+use super::workspace;
 use crate::digest::sha256;
 use crate::store::{DeliverableStore, DirStore};
 use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind, ToolId};
 use om_ir::harness_loop::{
     decode_note, decode_span, encode_note, note_fields, ArgFault, ArgValue, AttemptFault, CallArgs,
-    CallRecord, CallRefusal, Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, LoopPlan,
-    MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall,
-    NoteKind, ParamType, ResetMemory, SchemaWhy, SkipCause, SummaryLabel, TokenCeiling, ToolTarget,
-    TurnBody, REPORT_BYTES_PER_TOKEN,
+    CallRecord, CallRefusal, CodeFault, Disposition, EntryKind, GateResult, GraphFault, InputPoint,
+    LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply,
+    ModelRequest, NativeCall, NoteKind, ParamType, PathFault, ResetMemory, SchemaWhy, SkipCause,
+    SummaryLabel, TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnSource, YieldNext,
+    MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 use std::fs;
@@ -266,6 +285,51 @@ pub const SITREP_MAGIC: &[u8; 15] = b"om-sitrep-facts";
 /// resets, and adds the readback outcomes, refusals and run outcomes; every
 /// version 2 digest changes.
 pub const SITREP_VERSION: u16 = 3;
+/// The facts encoding version of a run with a slice (packet CTX-3):
+/// version 3 with the slice appended. A run without a slice keeps its
+/// version 3 bytes.
+pub const SITREP_VERSION_SLICED: u16 = 4;
+/// The facts encoding version of a run under a turn policy (packet
+/// HAR-TURN): version 3, the slice as an option, then the turn policy and
+/// the user turns. A run with no turn policy keeps its version 3 or 4
+/// bytes.
+pub const SITREP_VERSION_TURNS: u16 = 5;
+
+/// A user turn the session received (packet HAR-TURN), from its
+/// `UserTurn` entry, with its text read from the store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserTurnFact {
+    /// From 1; turn 1 is the task.
+    pub index: u32,
+    /// The model turn whose yield received it; 0 for turn 1.
+    pub after_turn: u32,
+    pub text: Vec<u8>,
+    pub digest: Digest32,
+    pub from: TurnFrom,
+    /// The `UserTurn` entry.
+    pub at: At,
+}
+
+/// The turn rule of the plan (packet HAR-TURN).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnsPolicyFact {
+    pub yield_tool: Vec<u8>,
+    /// `Some(n)`: n turns listed in the plan after the task; `None`: the
+    /// turns come from the port named `port`.
+    pub listed: Option<u32>,
+    pub port: Option<Vec<u8>>,
+}
+
+/// The slice a run is scoped to (packet CTX-3), from its plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SliceFact {
+    pub name: Vec<u8>,
+    pub decomposition: Digest32,
+    pub slice: Digest32,
+    pub interior: Vec<Vec<u8>>,
+    pub boundary: Vec<Vec<u8>>,
+    pub new: Vec<Vec<u8>>,
+}
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.sitrep: {what} ({detail})"))
@@ -407,6 +471,55 @@ pub enum CallOutcome {
     Restated { reset: u32, next_step: Digest32 },
     /// A section of a reset's report, recalled uncut (packet CTX-1b).
     ReportRecalled { facts: Digest32, text: Digest32 },
+    /// A workspace file read (packet CTX-2): the relative path (read from
+    /// the store and checked against the receipt's path digest), the
+    /// file's key (recomputed from the path, the plan's commit and the
+    /// stored bytes), the bytes' digest, and the lines shown.
+    FileRead {
+        path: Vec<u8>,
+        key: Digest32,
+        content: Digest32,
+        first: u32,
+        last: u32,
+    },
+    /// A graph walk answered (packet CTX-2).
+    GraphWalked {
+        entries: u64,
+        graph: Digest32,
+        answer: Digest32,
+    },
+    /// A symbol read (packet CODE-4): the path and the in-file name (read
+    /// from the store and checked against the receipt's digests and the
+    /// reply), the file's key (recomputed from the path, the plan's commit
+    /// and the stored file bytes), the symbol's bytes' digest (recomputed
+    /// from the span of those bytes), the code graph and the span.
+    SymbolRead {
+        path: Vec<u8>,
+        name: Vec<u8>,
+        key: Digest32,
+        content: Digest32,
+        graph: Digest32,
+        start: u32,
+        end: u32,
+    },
+    /// A seam walk answered (packet CODE-4): the symbol, the code graph,
+    /// the answer's digest (the text is rebuilt from the stored seam list)
+    /// and the counts.
+    SeamWalked {
+        path: Vec<u8>,
+        name: Vec<u8>,
+        graph: Digest32,
+        answer: Digest32,
+        seams: u32,
+        listed: u32,
+    },
+    /// The model yielded user turn `user_turn` (packet HAR-TURN); `reply`
+    /// is the stated reply's digest in the store.
+    Yielded {
+        user_turn: u32,
+        reply: Digest32,
+        next: YieldNext,
+    },
 }
 
 /// The three ways a call is reported.
@@ -435,7 +548,12 @@ impl CallOutcome {
                 | Ended::OutputLimit
                 | Ended::ToolFailed => CallClass::Failed,
             },
-            CallOutcome::ExecutorFailed | CallOutcome::MemoryFailed { .. } => CallClass::Failed,
+            CallOutcome::ExecutorFailed
+            | CallOutcome::MemoryFailed { .. }
+            | CallOutcome::Yielded {
+                next: YieldNext::SourceFailed,
+                ..
+            } => CallClass::Failed,
             CallOutcome::Refused(_) | CallOutcome::Gated(_) | CallOutcome::FinishRefused { .. } => {
                 CallClass::Refused
             }
@@ -444,7 +562,15 @@ impl CallOutcome {
             | CallOutcome::Noted { .. }
             | CallOutcome::Memory { .. }
             | CallOutcome::Restated { .. }
-            | CallOutcome::ReportRecalled { .. } => CallClass::Ran,
+            | CallOutcome::ReportRecalled { .. }
+            | CallOutcome::FileRead { .. }
+            | CallOutcome::GraphWalked { .. }
+            | CallOutcome::SymbolRead { .. }
+            | CallOutcome::SeamWalked { .. }
+            | CallOutcome::Yielded {
+                next: YieldNext::Delivered | YieldNext::Ended,
+                ..
+            } => CallClass::Ran,
         }
     }
 }
@@ -645,6 +771,8 @@ pub struct PolicyFact {
     pub memory: Option<MemoryPolicyFact>,
     /// Packet CTX-1b.
     pub reset: Option<ResetPolicyFact>,
+    /// Packet HAR-TURN.
+    pub turns: Option<TurnsPolicyFact>,
     /// The `Open` entry.
     pub at: At,
 }
@@ -837,6 +965,11 @@ pub struct SitrepFacts {
     pub hooks: HooksFact,
     /// Packet CTX-1b (facts version 3): every reset, in order.
     pub resets: Vec<ResetFact>,
+    /// Packet CTX-3 (facts version 4): the run's slice.
+    pub slice: Option<SliceFact>,
+    /// Packet HAR-TURN (facts version 5): every user turn received, in
+    /// order; empty under a plan with no turn policy.
+    pub user_turns: Vec<UserTurnFact>,
 }
 
 // ------------------------------------------------------- reading the folder
@@ -916,6 +1049,14 @@ fn open_folder(folder: &Path) -> Result<(LoopLog, LoopPlan, DirStore), OmError> 
 pub fn facts_from_folder(folder: &Path) -> Result<SitrepFacts, OmError> {
     let (log, plan, store) = open_folder(folder)?;
     facts(&log, &plan, &store)
+}
+
+/// The work graph of a run folder (packet CTX-2), read as
+/// [`facts_from_folder`] reads the facts. Writes nothing; no path enters
+/// the graph.
+pub fn graph_from_folder(folder: &Path) -> Result<graph::WorkGraph, OmError> {
+    let (log, plan, store) = open_folder(folder)?;
+    graph::build(&log, &plan, &store)
 }
 
 /// Derives the facts of `folder` again and compares them with `held`.
@@ -1026,7 +1167,10 @@ fn command_bytes(
     Ok(command)
 }
 
-fn outcome_of(d: &Disposition) -> CallOutcome {
+/// The outcome of a disposition. A file read's path is read from the
+/// store by the caller and handed in as `path` (packet CTX-2); so are a
+/// symbol call's path and `name` (packet CODE-4).
+fn outcome_of(d: &Disposition, path: Vec<u8>, name: Vec<u8>) -> CallOutcome {
     match d {
         Disposition::Refused(r) => CallOutcome::Refused(*r),
         Disposition::Gated { kind, .. } => CallOutcome::Gated(*kind),
@@ -1073,6 +1217,440 @@ fn outcome_of(d: &Disposition) -> CallOutcome {
             facts: *facts,
             text: *text,
         },
+        Disposition::FileRead {
+            key,
+            content,
+            first,
+            last,
+            ..
+        } => CallOutcome::FileRead {
+            path,
+            key: *key,
+            content: *content,
+            first: *first,
+            last: *last,
+        },
+        Disposition::GraphWalked {
+            entries,
+            graph,
+            answer,
+        } => CallOutcome::GraphWalked {
+            entries: *entries,
+            graph: *graph,
+            answer: *answer,
+        },
+        Disposition::Yielded {
+            user_turn,
+            reply,
+            next,
+        } => CallOutcome::Yielded {
+            user_turn: *user_turn,
+            reply: *reply,
+            next: *next,
+        },
+        Disposition::SymbolRead {
+            key,
+            content,
+            graph,
+            start,
+            end,
+            ..
+        } => CallOutcome::SymbolRead {
+            path,
+            name,
+            key: *key,
+            content: *content,
+            graph: *graph,
+            start: *start,
+            end: *end,
+        },
+        Disposition::SeamWalked {
+            graph,
+            answer,
+            seams,
+            listed,
+            ..
+        } => CallOutcome::SeamWalked {
+            path,
+            name,
+            graph: *graph,
+            answer: *answer,
+            seams: *seams,
+            listed: *listed,
+        },
+    }
+}
+
+/// Packet CODE-4: for a symbol read or a seam walk, its path and in-file
+/// name, read from the store. Checked without the code graph, from the
+/// plan, the reply and the store: the tool, the graph's digest, the
+/// stored names against the reply's, the loop's own refusals found again,
+/// the file's key and the symbol's bytes recomputed from the stored file
+/// bytes and the span, and the walk's text rebuilt from its stored seam
+/// list. What only the code graph can say (that the name has that span,
+/// those digests and those seams) is reported as recorded. Any other
+/// disposition: no names.
+fn code_call_names<S: DeliverableStore + ?Sized>(
+    plan: &LoopPlan,
+    native: &NativeCall,
+    d: &Disposition,
+    store: &S,
+    at: &At,
+) -> Result<(Vec<u8>, Vec<u8>), OmError> {
+    let place = |what: &str| refuse(what, format!("entry={}", at.seq));
+    let policy = &plan.parts().policy;
+    let offered = |read: bool| {
+        plan.parts().tools.iter().any(|t| {
+            t.offer.name == native.call.name
+                && if read {
+                    matches!(t.target, ToolTarget::SymbolRead)
+                } else {
+                    matches!(t.target, ToolTarget::SeamWalk)
+                }
+        })
+    };
+    let (is_read, is_walk) = (offered(true), offered(false));
+    let graph_ok = |g: &Digest32| policy.code.as_ref().is_some_and(|c| c.graph == *g);
+    let stored = |digest: &Digest32, what: &str| -> Result<Vec<u8>, OmError> {
+        let bytes = load(store, digest, what, at)?;
+        if sha256(&bytes) != *digest {
+            return Err(place(
+                "the store's bytes of a symbol call are not the bytes their digest names",
+            ));
+        }
+        Ok(bytes)
+    };
+    let in_slice = |path: &[u8], name: &[u8]| {
+        policy
+            .slice
+            .as_ref()
+            .is_none_or(|sl| sl.symbol_role(path, name).is_some())
+    };
+    let names = |path: &Digest32, name: &Digest32| -> Result<(Vec<u8>, Vec<u8>), OmError> {
+        let p = stored(path, "symbol path")?;
+        let n = stored(name, "symbol name")?;
+        if text_value(native, b"path") != Some(p.as_slice())
+            || text_value(native, b"name") != Some(n.as_slice())
+        {
+            return Err(place(
+                "a symbol call's stored path or name is not the reply's",
+            ));
+        }
+        if workspace::scope_check_symbol(&p, policy).is_err() || !in_slice(&p, &n) {
+            return Err(place(
+                "a symbol call answered although the loop refuses its path or its symbol",
+            ));
+        }
+        Ok((p, n))
+    };
+    match d {
+        Disposition::SymbolRead {
+            path,
+            name,
+            key,
+            file,
+            content,
+            graph,
+            start,
+            end,
+            surface: _,
+            body: _,
+        } => {
+            let Some(ws) = &policy.workspace else {
+                return Err(place("a symbol read under a plan that names no workspace"));
+            };
+            if !is_read || !graph_ok(graph) {
+                return Err(place(
+                    "a symbol read by a tool that is not the plan's symbol read tool, or of a graph that is not the plan's",
+                ));
+            }
+            let (p, n) = names(path, name)?;
+            let bytes = stored(file, "symbol file bytes")?;
+            if workspace::file_key(&p, &ws.commit, &bytes) != *key {
+                return Err(place(
+                    "a symbol read's key is not the key of its path, the plan's commit and its file bytes",
+                ));
+            }
+            let cut = bytes
+                .get(*start as usize..*end as usize)
+                .filter(|c| std::str::from_utf8(c).is_ok());
+            if end.saturating_sub(*start) > MAX_SYMBOL_READ_BYTES
+                || cut.map(sha256) != Some(*content)
+            {
+                return Err(place(
+                    "a symbol read's content is not the text of its span of its file bytes, within the limit",
+                ));
+            }
+            Ok((p, n))
+        }
+        Disposition::SeamWalked {
+            path,
+            name,
+            graph,
+            list,
+            answer,
+            seams,
+            listed,
+        } => {
+            let max = policy.code.as_ref().map_or(0, |c| c.max_seams);
+            if !is_walk || !graph_ok(graph) {
+                return Err(place(
+                    "a seam walk by a tool that is not the plan's seam walk tool, or of a graph that is not the plan's",
+                ));
+            }
+            let (p, n) = names(path, name)?;
+            let decoded = code::decode_seams(&stored(list, "seam list")?)
+                .map_err(|e| refuse("a seam walk's stored list is not a seam list", e))?;
+            let excluded = |q: &[u8]| {
+                policy
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|w| w.exclusions.iter().any(|e| e.matches(q)))
+            };
+            if decoded.len() as u64 != u64::from(*listed)
+                || listed > seams
+                || *listed > max
+                || decoded.iter().any(|s| excluded(&s.path))
+            {
+                return Err(place(
+                    "a seam walk's list is not as long as its receipt says, is over the plan's bound, or names an excluded path",
+                ));
+            }
+            let text = stored(answer, "seam walk answer")?;
+            if shown::seams_text(&p, &n, graph, *seams, &decoded).as_bytes() != text.as_slice() {
+                return Err(place(
+                    "a seam walk's answer is not the text of its stored seam list",
+                ));
+            }
+            Ok((p, n))
+        }
+        Disposition::Refused(CallRefusal::CodeRefused { fault, graph }) => {
+            if !(is_read || is_walk) || !graph_ok(graph) {
+                return Err(place(
+                    "a code refusal of a tool that is not one of the plan's symbol tools, or of a graph that is not the plan's",
+                ));
+            }
+            let path = text_value(native, b"path").unwrap_or_default();
+            let name = text_value(native, b"name").unwrap_or_default();
+            if workspace::scope_check_symbol(path, policy).is_err() {
+                return Err(place(
+                    "a code refusal of a call the loop would have refused by its path",
+                ));
+            }
+            if in_slice(path, name) == matches!(fault, CodeFault::OutOfSlice) {
+                return Err(place(
+                    "a code refusal names the slice wrongly: out of slice for a symbol in it, or another fault for one outside it",
+                ));
+            }
+            let read_only = match fault {
+                CodeFault::NoSuchFile
+                | CodeFault::FileLevelOnly
+                | CodeFault::NoSuchSymbol
+                | CodeFault::OutOfSlice => false,
+                CodeFault::Ambiguous { .. } | CodeFault::TooLarge { .. } => true,
+                CodeFault::Stale { key, content } => {
+                    let Some(ws) = &policy.workspace else {
+                        return Err(place(
+                            "a stale symbol read under a plan that names no workspace",
+                        ));
+                    };
+                    let bytes = stored(content, "stale file bytes")?;
+                    if std::str::from_utf8(&bytes).is_err()
+                        || workspace::file_key(path, &ws.commit, &bytes) != *key
+                    {
+                        return Err(place(
+                            "a stale symbol read's key is not the key of its path, the plan's commit and its stored text",
+                        ));
+                    }
+                    true
+                }
+                CodeFault::File(PathFault::NotText { content }) => {
+                    if std::str::from_utf8(&stored(content, "file bytes")?).is_ok() {
+                        return Err(place(
+                            "a symbol read refused as not text although its stored bytes are text",
+                        ));
+                    }
+                    true
+                }
+                CodeFault::File(f) => {
+                    if !f.from_workspace() {
+                        return Err(place(
+                            "a symbol read's file fault is not one the workspace gives",
+                        ));
+                    }
+                    true
+                }
+            };
+            if read_only && !is_read {
+                return Err(place(
+                    "a seam walk refused for a fault only a symbol read has",
+                ));
+            }
+            Ok((Vec::new(), Vec::new()))
+        }
+        Disposition::Refused(_)
+        | Disposition::Gated { .. }
+        | Disposition::Ran { .. }
+        | Disposition::ExecutorFailed { .. }
+        | Disposition::Finished { .. }
+        | Disposition::FinishRefused { .. }
+        | Disposition::Recalled { .. }
+        | Disposition::Noted { .. }
+        | Disposition::Memory { .. }
+        | Disposition::MemoryFailed { .. }
+        | Disposition::Restated { .. }
+        | Disposition::ReportRecalled { .. }
+        | Disposition::FileRead { .. }
+        | Disposition::GraphWalked { .. }
+        | Disposition::Yielded { .. } => Ok((Vec::new(), Vec::new())),
+    }
+}
+
+/// Packet CTX-2: for a file read, its path, read from the store; the
+/// path's digest, the key (from the path, the plan's commit and the stored
+/// bytes) and the lines shown (from the reply's `first` and `last`) are
+/// checked. A refusal the loop found in the bytes the workspace returned
+/// is found again in the stored bytes. Any other disposition: no path.
+/// The refusals the workspace itself answered cannot be checked without
+/// the workspace, and are reported as recorded.
+fn file_read_path<S: DeliverableStore + ?Sized>(
+    plan: &LoopPlan,
+    native: &NativeCall,
+    d: &Disposition,
+    store: &S,
+    at: &At,
+) -> Result<Vec<u8>, OmError> {
+    let place = |what: &str| refuse(what, format!("entry={}", at.seq));
+    let is_read = plan
+        .parts()
+        .tools
+        .iter()
+        .any(|t| matches!(t.target, ToolTarget::FileRead) && t.offer.name == native.call.name);
+    // As the loop reads them: a line past u32 is u32::MAX, past any file.
+    let line = |name: &[u8]| int_value(native, name).map(|v| u32::try_from(v).unwrap_or(u32::MAX));
+    let stored = |content: &Digest32| -> Result<Vec<u8>, OmError> {
+        let bytes = load(store, content, "file bytes", at)?;
+        if sha256(&bytes) != *content {
+            return Err(place(
+                "the store's file bytes are not the bytes their digest names",
+            ));
+        }
+        Ok(bytes)
+    };
+    match d {
+        Disposition::FileRead {
+            path,
+            key,
+            content,
+            first,
+            last,
+        } => {
+            let Some(ws) = &plan.parts().policy.workspace else {
+                return Err(place("a file read under a plan that names no workspace"));
+            };
+            if !is_read {
+                return Err(place(
+                    "a file read by a tool that is not the plan's file read tool",
+                ));
+            }
+            let path_bytes = load(store, path, "file path", at)?;
+            if sha256(&path_bytes) != *path
+                || text_value(native, b"path") != Some(path_bytes.as_slice())
+            {
+                return Err(place("a file read's stored path is not the reply's path"));
+            }
+            let bytes = stored(content)?;
+            if workspace::file_key(&path_bytes, &ws.commit, &bytes) != *key {
+                return Err(place(
+                    "a file read's key is not the key of its path, the plan's commit and its bytes",
+                ));
+            }
+            match workspace::lines_shown(&bytes, *content, line(b"first"), line(b"last")) {
+                Ok((a, b, _)) if a == *first && b == *last => {}
+                Ok(_) | Err(_) => {
+                    return Err(place(
+                        "a file read's lines shown are not the lines its reply asks of its bytes",
+                    ))
+                }
+            }
+            Ok(path_bytes)
+        }
+        Disposition::Refused(CallRefusal::PathRefused(
+            fault @ (PathFault::NotText { content } | PathFault::LineRange { content, .. }),
+        )) => {
+            if !is_read {
+                return Err(place(
+                    "a path refusal of a tool that is not the plan's file read tool",
+                ));
+            }
+            let bytes = stored(content)?;
+            if workspace::lines_shown(&bytes, *content, line(b"first"), line(b"last"))
+                != Err(*fault)
+            {
+                return Err(place(
+                    "a file read refused in its bytes is not refused that way again from the stored bytes",
+                ));
+            }
+            Ok(Vec::new())
+        }
+        Disposition::Refused(CallRefusal::PathRefused(
+            fault @ (PathFault::Absolute
+            | PathFault::DotDot
+            | PathFault::NotCanonical
+            | PathFault::Excluded
+            | PathFault::OutOfSlice),
+        )) => {
+            let path = text_value(native, b"path").unwrap_or_default();
+            // Packet CODE-4: a symbol tool refuses a path by the same rule
+            // without the slice's file rules, which it asks by symbol.
+            let is_symbol = plan.parts().tools.iter().any(|t| {
+                matches!(t.target, ToolTarget::SymbolRead | ToolTarget::SeamWalk)
+                    && t.offer.name == native.call.name
+            });
+            let again = if is_symbol {
+                workspace::scope_check_symbol(path, &plan.parts().policy)
+            } else {
+                workspace::scope_check(path, &plan.parts().policy)
+            };
+            if !(is_read || is_symbol) || again != Err(*fault) {
+                return Err(place(
+                    "a path refusal the loop makes before the workspace is not the refusal of the reply's path",
+                ));
+            }
+            Ok(Vec::new())
+        }
+        Disposition::Refused(CallRefusal::PathRefused(
+            PathFault::Escapes
+            | PathFault::NotAFile
+            | PathFault::Missing
+            | PathFault::TooLarge
+            | PathFault::Unreadable
+            | PathFault::SymlinkComponent,
+        )) => {
+            let path = text_value(native, b"path").unwrap_or_default();
+            if !is_read || workspace::scope_check(path, &plan.parts().policy).is_err() {
+                return Err(place(
+                    "a workspace refusal of a call the loop would have refused before the workspace",
+                ));
+            }
+            Ok(Vec::new())
+        }
+        Disposition::Refused(_)
+        | Disposition::Gated { .. }
+        | Disposition::Ran { .. }
+        | Disposition::ExecutorFailed { .. }
+        | Disposition::Finished { .. }
+        | Disposition::FinishRefused { .. }
+        | Disposition::Recalled { .. }
+        | Disposition::Noted { .. }
+        | Disposition::Memory { .. }
+        | Disposition::MemoryFailed { .. }
+        | Disposition::Restated { .. }
+        | Disposition::ReportRecalled { .. }
+        | Disposition::GraphWalked { .. }
+        | Disposition::SymbolRead { .. }
+        | Disposition::SeamWalked { .. }
+        | Disposition::Yielded { .. } => Ok(Vec::new()),
     }
 }
 
@@ -1160,12 +1738,27 @@ fn policy_fact(plan: &LoopPlan, at: At) -> Result<PolicyFact, OmError> {
             report_recall_tool: tool_named(plan, |t| matches!(t, ToolTarget::ReportRecall)),
         }),
     };
+    let turns = match &p.turns {
+        None => None,
+        Some(t) => Some(TurnsPolicyFact {
+            yield_tool: needed(|t| matches!(t, ToolTarget::Yield), "yield")?,
+            listed: match &t.source {
+                TurnSource::Listed(list) => Some(list.len() as u32),
+                TurnSource::Port { .. } => None,
+            },
+            port: match &t.source {
+                TurnSource::Listed(_) => None,
+                TurnSource::Port { name } => Some(name.clone()),
+            },
+        }),
+    };
     Ok(PolicyFact {
         hooks: p.hooks,
         phases,
         stall_limit: p.attempts.map(|a| a.stall_limit),
         memory,
         reset,
+        turns,
         at,
     })
 }
@@ -1206,9 +1799,10 @@ fn latencies(readings: &[(u32, InputPoint, u64, At)]) -> (Vec<LatencyFact>, Vec<
                 *a,
             ),
             InputPoint::AfterTool(i) => (InputPoint::BeforeCall(*i), &mut tools, *i),
-            InputPoint::TurnStart | InputPoint::AfterWait(_) | InputPoint::BeforeCall(_) => {
-                continue
-            }
+            InputPoint::TurnStart
+            | InputPoint::AfterWait(_)
+            | InputPoint::BeforeCall(_)
+            | InputPoint::BeforeWait(_) => continue,
         };
         if let Some((begin, from)) = reading(readings, *turn, start) {
             if let Some(millis) = end.checked_sub(begin) {
@@ -1277,7 +1871,9 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         | EntryKind::Close { .. }
         | EntryKind::Attempt(_)
         | EntryKind::Served { .. }
-        | EntryKind::Reset(_) => {
+        | EntryKind::Reset(_)
+        | EntryKind::Handed(_)
+        | EntryKind::UserTurn(_) => {
             return Err(refuse("the first entry is not an Open", "entry=0"));
         }
     };
@@ -1337,12 +1933,144 @@ fn facts_at<S: DeliverableStore + ?Sized>(
     let mut previous: Option<&EntryKind> = None;
     // Packet CTX-1b: the resets, and (deep) the facts each was rendered from.
     let mut resets: Vec<ResetFact> = Vec::new();
-    let mut reset_facts: Vec<SitrepFacts> = Vec::new();
+    let mut reset_facts: Vec<(SitrepFacts, Option<GraphSection>)> = Vec::new();
+    // Packet CTX-2: under a graph policy, the handing each reset's
+    // `Handed` entry must state (deep), and the reset whose entry is due.
+    let graph_policy = parts.policy.graph;
+    let mut handing_due: Option<(u32, u64, Option<graph::Handing>)> = None;
+    // Packet HAR-TURN: the user turns, the turn whose entry waits for the
+    // delivered yield of its model turn, the research and hypothesis
+    // records held when the current user turn arrived (the phase rule is
+    // per user turn), the turn port's identity, and the outcome a yield
+    // ended the session with, with its model turn.
+    let mut user_turns: Vec<UserTurnFact> = Vec::new();
+    let mut turn_due: Option<u32> = None;
+    let mut phase_mark: (usize, usize) = (0, 0);
+    let mut port_id: Option<Digest32> = None;
+    let mut session_over: Option<(LoopOutcome, u32)> = None;
 
     for entry in entries {
         let at = At::of(entry);
+        if let Some((number, _, _)) = &handing_due {
+            let handed = match &entry.body().kind {
+                EntryKind::Handed(_) => true,
+                EntryKind::Open { .. }
+                | EntryKind::Input { .. }
+                | EntryKind::Intent { .. }
+                | EntryKind::Turn(_)
+                | EntryKind::Archive { .. }
+                | EntryKind::Close { .. }
+                | EntryKind::Attempt(_)
+                | EntryKind::Served { .. }
+                | EntryKind::Reset(_)
+                | EntryKind::UserTurn(_) => false,
+            };
+            if !handed {
+                return Err(refuse(
+                    "a reset under a graph policy is not directly followed by its handed entry",
+                    format!("entry={}, reset={number}", at.seq),
+                ));
+            }
+        }
         match &entry.body().kind {
             EntryKind::Open { .. } => {}
+            EntryKind::UserTurn(u) => {
+                if policy.turns.is_none() {
+                    return Err(refuse(
+                        "a user turn entry under a plan with no turn policy",
+                        format!("entry={}", at.seq),
+                    ));
+                }
+                let place =
+                    |what: &str| refuse(what, format!("entry={}, user_turn={}", at.seq, u.index));
+                let turns_so_far = last_turn.map_or(0, |(t, _)| t.turn);
+                if u.index as usize != user_turns.len() + 1 {
+                    return Err(place("a user turn entry is not the next user turn"));
+                }
+                let in_place = if u.index == 1 {
+                    at.seq == 1 && u.after_turn == 0
+                } else {
+                    u.after_turn == turns_so_far + 1 && turn_due.is_none()
+                };
+                if !in_place {
+                    return Err(place(
+                        "a user turn entry is not in its place (turn 1 directly after Open, a later one once in the model turn being made)",
+                    ));
+                }
+                let text = load(store, &u.text, "user turn", &at)?;
+                if text.len() as u64 != u.text_len
+                    || text.is_empty()
+                    || std::str::from_utf8(&text).is_err()
+                {
+                    return Err(place(
+                        "a user turn in the store is not the length its entry recorded, or is empty or not UTF-8",
+                    ));
+                }
+                let from_ok = match (u.index, u.from, &parts.policy.turns) {
+                    (1, TurnFrom::Plan, _) => text == parts.task,
+                    (_, _, None) | (1, TurnFrom::Port(_), _) => false,
+                    (n, TurnFrom::Plan, Some(t)) => match &t.source {
+                        TurnSource::Listed(list) => {
+                            list.get(n as usize - 2).is_some_and(|l| *l == text)
+                        }
+                        TurnSource::Port { .. } => false,
+                    },
+                    (_, TurnFrom::Port(id), Some(t)) => match &t.source {
+                        TurnSource::Listed(_) => false,
+                        TurnSource::Port { .. } => {
+                            let same = port_id.is_none_or(|p| p == id);
+                            port_id = Some(id);
+                            same
+                        }
+                    },
+                };
+                if !from_ok {
+                    return Err(place(
+                        "a user turn is not the plan's (the task, or the listed turn of its number), or comes from another source than the plan names, or from another turn port than the turns before it",
+                    ));
+                }
+                if u.index > 1 {
+                    turn_due = Some(u.index);
+                    phase_mark = (research.len(), hypotheses.len());
+                }
+                user_turns.push(UserTurnFact {
+                    index: u.index,
+                    after_turn: u.after_turn,
+                    text,
+                    digest: u.text,
+                    from: u.from,
+                    at,
+                });
+            }
+            EntryKind::Handed(h) => {
+                let Some((number, reset_seq, handing)) = handing_due.take() else {
+                    return Err(refuse(
+                        "a handed entry with no reset under a graph policy before it",
+                        format!("entry={}", at.seq),
+                    ));
+                };
+                if h.reset != number || h.entries != reset_seq {
+                    return Err(refuse(
+                        "a handed entry names another reset, or a graph of other entries",
+                        format!("entry={}, reset={number}, handed_reset={}", at.seq, h.reset),
+                    ));
+                }
+                if let Some(want) = handing {
+                    let keys: Vec<Digest32> = want.pinned.iter().map(|(k, _)| *k).collect();
+                    if h.graph != want.graph
+                        || h.neighbourhood != want.neighbourhood.digest()
+                        || h.handed != keys
+                        || h.cut != want.cut
+                        || h.file_bytes != want.file_bytes
+                        || h.budget_bytes != want.budget_bytes
+                    {
+                        return Err(refuse(
+                            "a handed entry is not the handing its reset's graph and file budget give",
+                            format!("entry={}, reset={number}", at.seq),
+                        ));
+                    }
+                }
+            }
             EntryKind::Input {
                 turn,
                 point,
@@ -1356,11 +2084,18 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             format!("entry={}, turn={turn}", at.seq),
                         ));
                     }
+                    InputPoint::BeforeWait(_) if plan.parts().policy.live.is_none() => {
+                        return Err(refuse(
+                            "a reading before a retry wait under a plan with no live policy",
+                            format!("entry={}, turn={turn}", at.seq),
+                        ));
+                    }
                     InputPoint::AfterModel(_)
                     | InputPoint::AfterTool(_)
                     | InputPoint::TurnStart
                     | InputPoint::AfterWait(_)
-                    | InputPoint::BeforeCall(_) => {}
+                    | InputPoint::BeforeCall(_)
+                    | InputPoint::BeforeWait(_) => {}
                 }
                 last_reading = Some((*elapsed_millis, at));
                 readings.push((*turn, *point, *elapsed_millis, at));
@@ -1551,14 +2286,20 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         "a reset's memory commit does not match whether the plan names a memory",
                     )),
                 }
+                let mut handing = None;
                 if deep {
-                    let prior = facts_at(&log.prefix(at.seq as usize)?, plan, store, false)?;
+                    let before = log.prefix(at.seq as usize)?;
+                    let prior = facts_at(&before, plan, store, false)?;
                     if prior.encode() != facts_bytes {
                         return Err(place(
                             "the facts a reset stored are not the facts the chain before it gives",
                         ));
                     }
-                    let rendered = render(&prior, b.budget_bytes as usize)?;
+                    if let Some(gp) = graph_policy {
+                        handing = Some(graph::at_reset(&prior, &before, plan, store, gp, window)?);
+                    }
+                    let section = handing.as_ref().map(|h| h.section.clone());
+                    let rendered = render_with(&prior, section.as_ref(), b.budget_bytes as usize)?;
                     if sha256(rendered.text.as_bytes()) != b.text
                         || rendered.cuts.len() as u64 != u64::from(b.cuts)
                     {
@@ -1566,7 +2307,10 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             "a reset's report is not the rendering of its facts under its budget",
                         ));
                     }
-                    reset_facts.push(prior);
+                    reset_facts.push((prior, section));
+                }
+                if graph_policy.is_some() {
+                    handing_due = Some((b.number, at.seq, handing));
                 }
                 resets.push(ResetFact {
                     number: b.number,
@@ -1630,6 +2374,23 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                 });
             }
             EntryKind::Turn(t) => {
+                if policy.turns.is_some() && user_turns.is_empty() {
+                    return Err(refuse(
+                        "a turn receipt under a turn policy before user turn 1's entry",
+                        format!("entry={}", at.seq),
+                    ));
+                }
+                if let Some((outcome, ended)) = session_over {
+                    return Err(refuse(
+                        "a turn receipt after the model turn whose yield ended the session",
+                        format!(
+                            "entry={}, turn={}, ended_turn={ended}, outcome={}",
+                            at.seq,
+                            t.turn,
+                            outcome_name(&outcome)
+                        ),
+                    ));
+                }
                 if let Some(lt) = limit_turn {
                     if t.turn > lt {
                         return Err(refuse(
@@ -1719,7 +2480,11 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             format!("entry={}, call={index}", at.seq),
                         ));
                     }
-                    let outcome = outcome_of(&record.disposition);
+                    let path = file_read_path(plan, native, &record.disposition, store, &at)?;
+                    let (code_path, name) =
+                        code_call_names(plan, native, &record.disposition, store, &at)?;
+                    let path = if path.is_empty() { code_path } else { path };
+                    let outcome = outcome_of(&record.disposition, path, name);
                     match &record.disposition {
                         Disposition::Ran { dispatch, .. }
                         | Disposition::ExecutorFailed { dispatch, .. } => {
@@ -1757,7 +2522,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
                         | Disposition::Restated { .. }
-                        | Disposition::ReportRecalled { .. } => {}
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::FileRead { .. }
+                        | Disposition::SymbolRead { .. }
+                        | Disposition::SeamWalked { .. }
+                        | Disposition::GraphWalked { .. }
+                        | Disposition::Yielded { .. } => {}
                     }
                     if record.name == finish_digest {
                         let detail = match &record.disposition {
@@ -1785,7 +2555,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             | Disposition::Memory { .. }
                             | Disposition::MemoryFailed { .. }
                             | Disposition::Restated { .. }
-                            | Disposition::ReportRecalled { .. } => return Err(refuse(
+                            | Disposition::ReportRecalled { .. }
+                            | Disposition::FileRead { .. }
+                            | Disposition::SymbolRead { .. }
+                            | Disposition::SeamWalked { .. }
+                            | Disposition::GraphWalked { .. }
+                            | Disposition::Yielded { .. } => return Err(refuse(
                                 "a call of the finish tool has a disposition a finish cannot have",
                                 format!("entry={}, call={index}", at.seq),
                             )),
@@ -1811,7 +2586,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
                         | Disposition::Restated { .. }
-                        | Disposition::ReportRecalled { .. } => {
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::FileRead { .. }
+                        | Disposition::SymbolRead { .. }
+                        | Disposition::SeamWalked { .. }
+                        | Disposition::GraphWalked { .. }
+                        | Disposition::Yielded { .. } => {
                             if sha256(&native.call.raw_arguments) != record.args {
                                 return Err(place(
                                     "a call the loop answered does not hash its arguments to the receipt's argument digest",
@@ -1839,6 +2619,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         index,
                         t.turn,
                     )?;
+                    // Packet CTX-2: a graph walk.
+                    check_graph_call(plan, deep, log, native, record, store, &at)?;
                     // Phases: a refusal must name what was missing; a build
                     // tool or a hypothesis the loop did not refuse must have
                     // had its records.
@@ -1855,11 +2637,15 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         Some(ph) => {
                             let build = ph.build_tools.contains(&native.call.name);
                             let is_hypothesis = native.call.name == ph.hypothesis_tool;
+                            // Per user turn (packet HAR-TURN): only the
+                            // records made since the current user turn
+                            // arrived count; the mark is (0, 0) before turn 2.
+                            let no_research = research.len() <= phase_mark.0;
+                            let no_hypothesis = hypotheses.len() <= phase_mark.1;
                             let due = if build {
-                                Some((research.is_empty(), hypotheses.is_empty()))
-                                    .filter(|(r, h)| *r || *h)
+                                Some((no_research, no_hypothesis)).filter(|(r, h)| *r || *h)
                             } else if is_hypothesis {
-                                research.is_empty().then_some((true, false))
+                                no_research.then_some((true, false))
                             } else {
                                 None
                             };
@@ -1879,6 +2665,95 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                                 ));
                             }
                         }
+                    }
+                    // Packet HAR-TURN: a yield, and the refusal of a yield
+                    // beside other calls.
+                    match &record.disposition {
+                        Disposition::Yielded {
+                            user_turn,
+                            reply,
+                            next,
+                        } => {
+                            let Some(tp) = &policy.turns else {
+                                return Err(place("a yield under a plan with no turn policy"));
+                            };
+                            if native.call.name != tp.yield_tool || t.calls.len() != 1 {
+                                return Err(place(
+                                    "a yield that is not the plan's yield tool, or that is not alone in its reply",
+                                ));
+                            }
+                            let current = user_turns.len() as u32 - u32::from(turn_due.is_some());
+                            if *user_turn != current {
+                                return Err(place(
+                                    "a yield names another user turn than the one the model was answering",
+                                ));
+                            }
+                            let stated = text_value(native, b"reply").unwrap_or_default();
+                            if load(store, reply, "yield reply", &at)? != stated
+                                || sha256(stated) != *reply
+                            {
+                                return Err(place(
+                                    "a yield's stored reply is not the reply's reply argument",
+                                ));
+                            }
+                            let delivered = turn_due.take();
+                            match next {
+                                YieldNext::Delivered => {
+                                    if delivered != Some(current + 1) {
+                                        return Err(place(
+                                            "a delivered yield with no user turn entry in its model turn",
+                                        ));
+                                    }
+                                }
+                                YieldNext::Ended => {
+                                    if delivered.is_some()
+                                        || tp.listed.is_some_and(|n| n + 1 != current)
+                                    {
+                                        return Err(place(
+                                            "a yield ended the session with a turn received, or with listed turns left",
+                                        ));
+                                    }
+                                    session_over = Some((LoopOutcome::TurnsDone, t.turn));
+                                }
+                                YieldNext::SourceFailed => {
+                                    if delivered.is_some() || tp.listed.is_some() {
+                                        return Err(place(
+                                            "a yield's source failed with a turn received, or under listed turns (which cannot fail)",
+                                        ));
+                                    }
+                                    session_over = Some((LoopOutcome::TurnSourceFailed, t.turn));
+                                }
+                            }
+                        }
+                        Disposition::Refused(CallRefusal::YieldBesideOthers) => {
+                            let holds = policy.turns.as_ref().is_some_and(|tp| {
+                                reply.as_ref().is_some_and(|r| {
+                                    r.calls.len() > 1
+                                        && r.calls.iter().any(|c| c.call.name == tp.yield_tool)
+                                })
+                            });
+                            if !holds {
+                                return Err(place(
+                                    "a yield-beside-others refusal of a reply that holds no yield beside another call, or under a plan with no turn policy",
+                                ));
+                            }
+                        }
+                        Disposition::Refused(_)
+                        | Disposition::Gated { .. }
+                        | Disposition::Ran { .. }
+                        | Disposition::ExecutorFailed { .. }
+                        | Disposition::Finished { .. }
+                        | Disposition::FinishRefused { .. }
+                        | Disposition::Recalled { .. }
+                        | Disposition::Noted { .. }
+                        | Disposition::Memory { .. }
+                        | Disposition::MemoryFailed { .. }
+                        | Disposition::Restated { .. }
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::FileRead { .. }
+                        | Disposition::SymbolRead { .. }
+                        | Disposition::SeamWalked { .. }
+                        | Disposition::GraphWalked { .. } => {}
                     }
                     // A research or hypothesis record.
                     if let Disposition::Noted {
@@ -1944,7 +2819,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Recalled { .. }
                         | Disposition::Noted { .. }
                         | Disposition::Restated { .. }
-                        | Disposition::ReportRecalled { .. } => None,
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::FileRead { .. }
+                        | Disposition::SymbolRead { .. }
+                        | Disposition::SeamWalked { .. }
+                        | Disposition::GraphWalked { .. }
+                        | Disposition::Yielded { .. } => None,
                     };
                     if let Some((op, m, answer)) = memory_call {
                         let Some(mp) = &policy.memory else {
@@ -2026,7 +2906,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
                         | Disposition::Restated { .. }
-                        | Disposition::ReportRecalled { .. } => None,
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::FileRead { .. }
+                        | Disposition::SymbolRead { .. }
+                        | Disposition::SeamWalked { .. }
+                        | Disposition::GraphWalked { .. }
+                        | Disposition::Yielded { .. } => None,
                     };
                     match (policy.stall_limit, gate) {
                         (Some(_), Some(gate)) => {
@@ -2103,9 +2988,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
                         | Disposition::Restated { .. }
-                        | Disposition::ReportRecalled { .. } => {
-                            since.push((record.name, record.args))
-                        }
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::FileRead { .. }
+                        | Disposition::SymbolRead { .. }
+                        | Disposition::SeamWalked { .. }
+                        | Disposition::GraphWalked { .. }
+                        | Disposition::Yielded { .. } => since.push((record.name, record.args)),
                     }
                     calls.push(CallFact {
                         turn: t.turn,
@@ -2117,6 +3005,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         outcome,
                         at,
                     });
+                }
+                if let Some(due) = turn_due {
+                    return Err(refuse(
+                        "a user turn entry whose model turn's receipt holds no delivered yield",
+                        format!("entry={}, user_turn={due}", at.seq),
+                    ));
                 }
                 if let Some(i) = pending {
                     return Err(refuse(
@@ -2165,6 +3059,14 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         format!("entry={}, outcome={}", at.seq, outcome_name(outcome)),
                     ));
                 }
+                for ended in [LoopOutcome::TurnsDone, LoopOutcome::TurnSourceFailed] {
+                    if (*outcome == ended) != (session_over.map(|(o, _)| o) == Some(ended)) {
+                        return Err(refuse(
+                            "the run closed turns_done or turn_source_failed without a yield that ended the session so, or a yield ended it so and it closed otherwise",
+                            format!("entry={}, outcome={}", at.seq, outcome_name(outcome)),
+                        ));
+                    }
+                }
                 if *outcome == LoopOutcome::ReportUnrenderable && policy.reset.is_none() {
                     return Err(refuse(
                         "the run closed report_unrenderable under a plan with no reset policy",
@@ -2182,6 +3084,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
             }
         }
         previous = Some(&entry.body().kind);
+    }
+    if let Some((number, _, _)) = handing_due {
+        return Err(refuse(
+            "the chain ends after a reset under a graph policy and before its handed entry",
+            format!("reset={number}"),
+        ));
     }
 
     let turns_used = last_turn.map_or(0, |(t, _)| t.turn);
@@ -2237,7 +3145,9 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                 | LoopOutcome::Cancelled
                 | LoopOutcome::ModelFailed(_)
                 | LoopOutcome::ReportUnrenderable
-                | LoopOutcome::ReadbackFailed,
+                | LoopOutcome::ReadbackFailed
+                | LoopOutcome::TurnsDone
+                | LoopOutcome::TurnSourceFailed,
                 _,
             ) => open.push(OpenItem::ClosedWithoutFinish {
                 outcome: c.outcome,
@@ -2247,8 +3157,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
     }
     let missing = policy.phases.as_ref().and_then(|_| {
         let m = MissingPhase {
-            research: research.is_empty(),
-            hypothesis: hypotheses.is_empty(),
+            research: research.len() <= phase_mark.0,
+            hypothesis: hypotheses.len() <= phase_mark.1,
         };
         (m.research || m.hypothesis).then_some(m)
     });
@@ -2318,6 +3228,15 @@ fn facts_at<S: DeliverableStore + ?Sized>(
             tools: tool_latency,
         },
         resets,
+        slice: parts.policy.slice.as_ref().map(|sl| SliceFact {
+            name: sl.name.clone(),
+            decomposition: sl.decomposition,
+            slice: sl.slice,
+            interior: sl.interior.clone(),
+            boundary: sl.boundary.clone(),
+            new: sl.new.clone(),
+        }),
+        user_turns,
     })
 }
 
@@ -2328,7 +3247,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
 fn check_reset_call<S: DeliverableStore + ?Sized>(
     policy: &PolicyFact,
     resets: &mut [ResetFact],
-    reset_facts: &[SitrepFacts],
+    reset_facts: &[(SitrepFacts, Option<GraphSection>)],
     deep: bool,
     native: &NativeCall,
     record: &CallRecord,
@@ -2354,7 +3273,7 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
         if !deep {
             return Ok(None);
         }
-        let held = reset_facts
+        let (held, _) = reset_facts
             .get(reset as usize - 1)
             .ok_or_else(|| place("a readback names a reset whose facts were not rebuilt"))?;
         let field = |name: &[u8]| text_value(native, name).unwrap_or_default();
@@ -2444,10 +3363,11 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
                 let cut = text_value(native, b"cut")
                     .ok_or_else(|| place("a report recall's reply has no cut argument"))
                     .and_then(|c| parse_cut(c).map_err(|why| place(&why)))?;
-                let held = reset_facts.get(i).ok_or_else(|| {
+                let (held, section) = reset_facts.get(i).ok_or_else(|| {
                     place("a report recall names a reset whose facts were not rebuilt")
                 })?;
-                let again = recall_section(held, &cut.section, cut.first, cut.last)?;
+                let again =
+                    recall_section_with(held, section.as_ref(), &cut.section, cut.first, cut.last)?;
                 if cut.facts != *facts || again.as_bytes() != stored.as_slice() {
                     return Err(place(
                         "a recalled section is not the section its cut names, rebuilt from the reset's facts",
@@ -2464,12 +3384,131 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
         | Disposition::Recalled { .. }
         | Disposition::Noted { .. }
         | Disposition::Memory { .. }
-        | Disposition::MemoryFailed { .. } => {
+        | Disposition::MemoryFailed { .. }
+        | Disposition::FileRead { .. }
+        | Disposition::SymbolRead { .. }
+        | Disposition::SeamWalked { .. }
+        | Disposition::GraphWalked { .. }
+        | Disposition::Yielded { .. } => {
             if let Some(reset) = due {
                 return Err(place(&format!(
                     "a call went past the loop while the readback of reset {reset} was due"
                 )));
             }
+        }
+    }
+    Ok(())
+}
+
+/// Packet CTX-2: a graph walk names the plan's graph walk tool and a
+/// graph of at most the entries before its turn receipt; deep, the graph
+/// is built again from those entries and the answer, or the refusal, is
+/// found again from the call's arguments.
+fn check_graph_call<S: DeliverableStore + ?Sized>(
+    plan: &LoopPlan,
+    deep: bool,
+    log: &LoopLog,
+    native: &NativeCall,
+    record: &CallRecord,
+    store: &S,
+    at: &At,
+) -> Result<(), OmError> {
+    let place = |what: &str| refuse(what, format!("entry={}", at.seq));
+    let is_walk = plan
+        .parts()
+        .tools
+        .iter()
+        .any(|t| matches!(t.target, ToolTarget::GraphWalk) && t.offer.name == native.call.name);
+    let entries = match &record.disposition {
+        Disposition::GraphWalked { entries, .. }
+        | Disposition::Refused(CallRefusal::GraphRefused { entries, .. }) => *entries,
+        Disposition::Refused(_)
+        | Disposition::Gated { .. }
+        | Disposition::Ran { .. }
+        | Disposition::ExecutorFailed { .. }
+        | Disposition::Finished { .. }
+        | Disposition::FinishRefused { .. }
+        | Disposition::Recalled { .. }
+        | Disposition::Noted { .. }
+        | Disposition::Memory { .. }
+        | Disposition::MemoryFailed { .. }
+        | Disposition::Restated { .. }
+        | Disposition::ReportRecalled { .. }
+        | Disposition::FileRead { .. }
+        | Disposition::SymbolRead { .. }
+        | Disposition::SeamWalked { .. }
+        | Disposition::Yielded { .. } => return Ok(()),
+    };
+    if !is_walk || entries > at.seq {
+        return Err(place(
+            "a graph walk by a tool that is not the plan's graph walk tool, or of a graph of entries after its turn receipt",
+        ));
+    }
+    if !deep {
+        return Ok(());
+    }
+    let built = graph::build(&log.prefix(entries as usize)?, plan, store)?;
+    let node = text_value(native, b"node").and_then(graph::Node::parse);
+    let link = text_value(native, b"link").and_then(graph::LinkKind::parse);
+    match (&record.disposition, node, link) {
+        (
+            Disposition::GraphWalked {
+                graph: g, answer, ..
+            },
+            Some(n),
+            Some(k),
+        ) => {
+            let text = load(store, answer, "graph walk answer", at)?;
+            if *g != built.digest()
+                || built.node(&n).is_none()
+                || graph::walk_answer(&built, &n, k).as_bytes() != text.as_slice()
+            {
+                return Err(place(
+                    "a graph walk's answer is not the answer the graph of its entries gives",
+                ));
+            }
+        }
+        (Disposition::Refused(CallRefusal::GraphRefused { fault, .. }), n, k) => {
+            let again = match (n, k) {
+                (None, _) => GraphFault::Malformed,
+                (Some(n), _) if built.node(&n).is_none() => GraphFault::NoSuchNode,
+                (Some(_), None) => GraphFault::NoSuchLink,
+                (Some(_), Some(_)) => {
+                    return Err(place(
+                        "a graph walk refused although its node and link are in the graph",
+                    ))
+                }
+            };
+            if again != *fault {
+                return Err(place(
+                    "a graph walk refused for another fault than its arguments give",
+                ));
+            }
+        }
+        (Disposition::GraphWalked { .. }, None | Some(_), None | Some(_))
+        | (
+            Disposition::Refused(_)
+            | Disposition::Gated { .. }
+            | Disposition::Ran { .. }
+            | Disposition::ExecutorFailed { .. }
+            | Disposition::Finished { .. }
+            | Disposition::FinishRefused { .. }
+            | Disposition::Recalled { .. }
+            | Disposition::Noted { .. }
+            | Disposition::Memory { .. }
+            | Disposition::MemoryFailed { .. }
+            | Disposition::Restated { .. }
+            | Disposition::ReportRecalled { .. }
+            | Disposition::FileRead { .. }
+            | Disposition::SymbolRead { .. }
+            | Disposition::SeamWalked { .. }
+            | Disposition::Yielded { .. },
+            None | Some(_),
+            None | Some(_),
+        ) => {
+            return Err(place(
+                "a graph walk answered although its node or link does not parse",
+            ));
         }
     }
     Ok(())
@@ -2555,6 +3594,8 @@ fn put_outcome(e: &mut Enc, o: &LoopOutcome) {
         LoopOutcome::Stalled => e.u8(0x0a),
         LoopOutcome::ReportUnrenderable => e.u8(0x0b),
         LoopOutcome::ReadbackFailed => e.u8(0x0c),
+        LoopOutcome::TurnsDone => e.u8(0x0d),
+        LoopOutcome::TurnSourceFailed => e.u8(0x0e),
     }
 }
 
@@ -2569,6 +3610,31 @@ fn put_ended(e: &mut Enc, ended: &Ended) {
         Ended::OutputLimit => e.u8(0x04),
         Ended::ToolReturned => e.u8(0x05),
         Ended::ToolFailed => e.u8(0x06),
+    }
+}
+
+fn enc_path_fault(e: &mut Enc, f: &PathFault) {
+    match f {
+        PathFault::Absolute => e.u8(0x01),
+        PathFault::DotDot => e.u8(0x02),
+        PathFault::NotCanonical => e.u8(0x03),
+        PathFault::Escapes => e.u8(0x04),
+        PathFault::NotAFile => e.u8(0x05),
+        PathFault::Missing => e.u8(0x06),
+        PathFault::TooLarge => e.u8(0x07),
+        PathFault::Unreadable => e.u8(0x08),
+        PathFault::NotText { content } => {
+            e.u8(0x09);
+            e.digest(content);
+        }
+        PathFault::LineRange { content, lines } => {
+            e.u8(0x0a);
+            e.digest(content);
+            e.u32(*lines);
+        }
+        PathFault::Excluded => e.u8(0x0b),
+        PathFault::SymlinkComponent => e.u8(0x0c),
+        PathFault::OutOfSlice => e.u8(0x0d),
     }
 }
 
@@ -2655,6 +3721,47 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
         }
         CallRefusal::ReadbackNotDue => e.u8(0x10),
         CallRefusal::NoSuchCut => e.u8(0x11),
+        CallRefusal::PathRefused(f) => {
+            e.u8(0x12);
+            enc_path_fault(e, f);
+        }
+        CallRefusal::GraphRefused { fault, entries } => {
+            e.u8(0x13);
+            e.u8(match fault {
+                GraphFault::Malformed => 0x01,
+                GraphFault::NoSuchNode => 0x02,
+                GraphFault::NoSuchLink => 0x03,
+            });
+            e.u64(*entries);
+        }
+        CallRefusal::YieldBesideOthers => e.u8(0x14),
+        CallRefusal::CodeRefused { fault, graph } => {
+            e.u8(0x15);
+            match fault {
+                CodeFault::NoSuchFile => e.u8(0x01),
+                CodeFault::FileLevelOnly => e.u8(0x02),
+                CodeFault::NoSuchSymbol => e.u8(0x03),
+                CodeFault::Ambiguous { definitions } => {
+                    e.u8(0x04);
+                    e.u32(*definitions);
+                }
+                CodeFault::Stale { key, content } => {
+                    e.u8(0x05);
+                    e.digest(key);
+                    e.digest(content);
+                }
+                CodeFault::OutOfSlice => e.u8(0x06),
+                CodeFault::TooLarge { bytes } => {
+                    e.u8(0x07);
+                    e.u32(*bytes);
+                }
+                CodeFault::File(f) => {
+                    e.u8(0x08);
+                    enc_path_fault(e, f);
+                }
+            }
+            e.digest(graph);
+        }
     }
 }
 
@@ -2795,6 +3902,92 @@ fn put_call_outcome(e: &mut Enc, o: &CallOutcome) {
             e.digest(facts);
             e.digest(text);
         }
+        CallOutcome::FileRead {
+            path,
+            key,
+            content,
+            first,
+            last,
+        } => {
+            e.u8(0x0d);
+            e.bytes(path);
+            e.digest(key);
+            e.digest(content);
+            e.u32(*first);
+            e.u32(*last);
+        }
+        CallOutcome::GraphWalked {
+            entries,
+            graph,
+            answer,
+        } => {
+            e.u8(0x0e);
+            e.u64(*entries);
+            e.digest(graph);
+            e.digest(answer);
+        }
+        CallOutcome::SymbolRead {
+            path,
+            name,
+            key,
+            content,
+            graph,
+            start,
+            end,
+        } => {
+            e.u8(0x10);
+            e.bytes(path);
+            e.bytes(name);
+            e.digest(key);
+            e.digest(content);
+            e.digest(graph);
+            e.u32(*start);
+            e.u32(*end);
+        }
+        CallOutcome::SeamWalked {
+            path,
+            name,
+            graph,
+            answer,
+            seams,
+            listed,
+        } => {
+            e.u8(0x11);
+            e.bytes(path);
+            e.bytes(name);
+            e.digest(graph);
+            e.digest(answer);
+            e.u32(*seams);
+            e.u32(*listed);
+        }
+        CallOutcome::Yielded {
+            user_turn,
+            reply,
+            next,
+        } => {
+            e.u8(0x0f);
+            e.u32(*user_turn);
+            e.digest(reply);
+            e.u8(yield_next_tag(*next));
+        }
+    }
+}
+
+fn yield_next_tag(n: YieldNext) -> u8 {
+    match n {
+        YieldNext::Delivered => 0x01,
+        YieldNext::Ended => 0x02,
+        YieldNext::SourceFailed => 0x03,
+    }
+}
+
+fn put_turn_from(e: &mut Enc, f: &TurnFrom) {
+    match f {
+        TurnFrom::Plan => e.u8(0x01),
+        TurnFrom::Port(id) => {
+            e.u8(0x02);
+            e.digest(id);
+        }
     }
 }
 
@@ -2828,6 +4021,10 @@ impl SitrepFacts {
     ///            reset_policy:opt(trigger:u16 budget:u16 limit:u32 restate_tool:bytes
     ///                             report_recall_tool:opt(bytes))
     ///            reset_count:u32 reset*
+    ///            slice (version 4 only)
+    /// slice    = name:bytes decomposition:digest slice:digest
+    ///            interior_count:u32 rule:bytes* boundary_count:u32 rule:bytes*
+    ///            new_count:u32 rule:bytes*
     /// at       = seq:u64 receipt:digest
     /// goal     = text:bytes digest:digest at shown:opt(at)
     /// plan     = digest:digest model:digest window:u32 at
@@ -2881,7 +4078,14 @@ impl SitrepFacts {
     pub fn encode(&self) -> Vec<u8> {
         let mut e = Enc(Vec::new());
         e.0.extend_from_slice(SITREP_MAGIC);
-        e.u16(SITREP_VERSION);
+        let turned = self.policy.turns.is_some();
+        e.u16(if turned {
+            SITREP_VERSION_TURNS
+        } else if self.slice.is_some() {
+            SITREP_VERSION_SLICED
+        } else {
+            SITREP_VERSION
+        });
         e.digest(&self.head);
         e.u64(self.entries);
 
@@ -3181,6 +4385,38 @@ impl SitrepFacts {
             e.opt(&r.restated, |e, a| e.at(a));
             e.at(&r.at);
         }
+        // Packet CTX-3 (version 4: the slice; version 5: an option).
+        let put_slice = |e: &mut Enc, sl: &SliceFact| {
+            e.bytes(&sl.name);
+            e.digest(&sl.decomposition);
+            e.digest(&sl.slice);
+            for rules in [&sl.interior, &sl.boundary, &sl.new] {
+                e.count(rules.len());
+                for r in rules {
+                    e.bytes(r);
+                }
+            }
+        };
+        if turned {
+            e.opt(&self.slice, |e, sl| put_slice(e, sl));
+        } else if let Some(sl) = &self.slice {
+            put_slice(&mut e, sl);
+        }
+        // Packet HAR-TURN (version 5 only).
+        if let Some(t) = &self.policy.turns {
+            e.bytes(&t.yield_tool);
+            e.opt(&t.listed, |e, n| e.u32(*n));
+            e.opt(&t.port, |e, n| e.bytes(n));
+            e.count(self.user_turns.len());
+            for u in &self.user_turns {
+                e.u32(u.index);
+                e.u32(u.after_turn);
+                e.bytes(&u.text);
+                e.digest(&u.digest);
+                put_turn_from(&mut e, &u.from);
+                e.at(&u.at);
+            }
+        }
         e.0
     }
 
@@ -3350,8 +4586,13 @@ pub fn verify<S: DeliverableStore + ?Sized>(
         stall_limit,
         memory,
         reset,
+        turns,
         at
     );
+    same_list("user_turns", &held.user_turns, &d.user_turns, |n, h, d| {
+        same!(n, h, d, index, after_turn, text, digest, from, at);
+        Ok(())
+    })?;
     for (name, h, r) in [
         ("phases.research", &held.phases.research, &d.phases.research),
         (
@@ -3483,6 +4724,65 @@ fn quote(bytes: &[u8]) -> String {
     }
 }
 
+/// The fixed lines of the current user turn (packet HAR-TURN): its number,
+/// where it came from, and its text quoted (a turn is not injected
+/// unquoted, so no line of it can pass for the report's structure).
+fn current_turn_text(facts: &SitrepFacts, tp: &TurnsPolicyFact) -> String {
+    let Some(u) = facts.user_turns.last() else {
+        return format!(
+            "== current user turn: none received (yield tool {})\n",
+            quote(&tp.yield_tool)
+        );
+    };
+    let mut text = format!(
+        "== current user turn {} of {} received (yield tool {}; {}; sha256={}, {} bytes; {})\n",
+        u.index,
+        facts.user_turns.len(),
+        quote(&tp.yield_tool),
+        turn_source_text(tp),
+        u.digest,
+        u.text.len(),
+        at_text(&u.at)
+    );
+    if u.index == 1 {
+        text.push_str("  the goal above (the task) is the current user turn\n");
+    } else {
+        text.push_str(&format!("  {}\n", quote(&u.text)));
+    }
+    text
+}
+
+fn turn_source_text(tp: &TurnsPolicyFact) -> String {
+    match (&tp.listed, &tp.port) {
+        (Some(n), _) => format!("{n} turns listed in the plan after the task"),
+        (None, Some(p)) => format!("turns from the port {}", quote(p)),
+        (None, None) => "no turn source".to_string(),
+    }
+}
+
+/// One earlier user turn (packet HAR-TURN).
+fn user_turn_line(u: &UserTurnFact) -> String {
+    let from = match &u.from {
+        TurnFrom::Plan => "the plan".to_string(),
+        TurnFrom::Port(id) => format!("the port sha256={id}"),
+    };
+    if u.index == 1 {
+        return format!(
+            "  user turn 1, the goal above (sha256={}); {}\n",
+            u.digest,
+            at_text(&u.at)
+        );
+    }
+    format!(
+        "  user turn {} after model turn {}, from {from} (sha256={}): {}; {}\n",
+        u.index,
+        u.after_turn,
+        u.digest,
+        quote(&u.text),
+        at_text(&u.at)
+    )
+}
+
 fn at_text(at: &At) -> String {
     format!("entry {} {}", at.seq, at.receipt)
 }
@@ -3516,6 +4816,8 @@ fn outcome_name(o: &LoopOutcome) -> String {
         LoopOutcome::Stalled => "stalled".to_string(),
         LoopOutcome::ReportUnrenderable => "report_unrenderable".to_string(),
         LoopOutcome::ReadbackFailed => "readback_failed".to_string(),
+        LoopOutcome::TurnsDone => "turns_done".to_string(),
+        LoopOutcome::TurnSourceFailed => "turn_source_failed".to_string(),
     }
 }
 
@@ -3576,6 +4878,52 @@ fn refusal_name(r: &CallRefusal) -> String {
         }
         CallRefusal::ReadbackNotDue => "readback_not_due".to_string(),
         CallRefusal::NoSuchCut => "no_such_cut".to_string(),
+        CallRefusal::PathRefused(f) => format!("path_refused {}", path_fault_name(f)),
+        CallRefusal::GraphRefused { fault, entries } => format!(
+            "graph_refused {} (graph of {entries} entries)",
+            match fault {
+                GraphFault::Malformed => "malformed_node",
+                GraphFault::NoSuchNode => "no_such_node",
+                GraphFault::NoSuchLink => "no_such_link",
+            }
+        ),
+        CallRefusal::YieldBesideOthers => "yield_beside_others".to_string(),
+        CallRefusal::CodeRefused { fault, graph } => format!(
+            "code_refused {} (code graph sha256={graph})",
+            match fault {
+                CodeFault::NoSuchFile => "no_such_file".to_string(),
+                CodeFault::FileLevelOnly => "file_level_only".to_string(),
+                CodeFault::NoSuchSymbol => "no_such_symbol".to_string(),
+                CodeFault::Ambiguous { definitions } =>
+                    format!("ambiguous definitions={definitions}"),
+                CodeFault::Stale { key, content } =>
+                    format!("stale file key sha256={key} content sha256={content}"),
+                CodeFault::OutOfSlice => "out_of_slice".to_string(),
+                CodeFault::TooLarge { bytes } => format!("too_large bytes={bytes}"),
+                CodeFault::File(f) => format!("file {}", path_fault_name(f)),
+            }
+        ),
+    }
+}
+
+/// The name of a path refusal (packet CTX-2).
+pub(crate) fn path_fault_name(f: &PathFault) -> String {
+    match f {
+        PathFault::Absolute => "absolute".to_string(),
+        PathFault::DotDot => "dot_dot".to_string(),
+        PathFault::NotCanonical => "not_canonical".to_string(),
+        PathFault::Escapes => "escapes_the_workspace".to_string(),
+        PathFault::NotAFile => "not_a_file".to_string(),
+        PathFault::Missing => "missing".to_string(),
+        PathFault::TooLarge => "too_large".to_string(),
+        PathFault::Unreadable => "unreadable".to_string(),
+        PathFault::NotText { content } => format!("not_text content sha256={content}"),
+        PathFault::LineRange { content, lines } => {
+            format!("line_range lines={lines} content sha256={content}")
+        }
+        PathFault::Excluded => "excluded".to_string(),
+        PathFault::SymlinkComponent => "symlink_component".to_string(),
+        PathFault::OutOfSlice => "out_of_slice".to_string(),
     }
 }
 
@@ -3670,6 +5018,60 @@ fn call_line(c: &CallFact) -> String {
         CallOutcome::ReportRecalled { facts, text } => {
             format!("report section recalled from sitrep={facts}; text sha256={text}")
         }
+        CallOutcome::FileRead {
+            path,
+            key,
+            content,
+            first,
+            last,
+        } => format!(
+            "read {} lines {first}..={last}; file key sha256={key}; content sha256={content}",
+            quote(path)
+        ),
+        CallOutcome::GraphWalked {
+            entries,
+            graph,
+            answer,
+        } => format!(
+            "graph walked; graph sha256={graph} ({entries} entries); answer sha256={answer}"
+        ),
+        CallOutcome::SymbolRead {
+            path,
+            name,
+            key,
+            content,
+            graph,
+            start,
+            end,
+        } => format!(
+            "read symbol {} of {} bytes {start}..{end}; file key sha256={key}; content sha256={content}; code graph sha256={graph}",
+            quote(name),
+            quote(path)
+        ),
+        CallOutcome::SeamWalked {
+            path,
+            name,
+            graph,
+            answer,
+            seams,
+            listed,
+        } => format!(
+            "seams walked of symbol {} of {}; {listed} of {seams} listed; code graph sha256={graph}; answer sha256={answer}",
+            quote(name),
+            quote(path)
+        ),
+        CallOutcome::Yielded {
+            user_turn,
+            reply,
+            next,
+        } => format!(
+            "yielded user turn {user_turn}; reply sha256={reply}; {}",
+            match next {
+                YieldNext::Delivered => "the next user turn arrived",
+                YieldNext::Ended => "no user turn was left",
+                YieldNext::SourceFailed => "the turn source failed",
+            }
+        ),
     };
     format!(
         "  turn {} call {} {}: {}: {}; args sha256={}; shown sha256={}; {}\n",
@@ -4241,6 +5643,20 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
             .map(|(i, o)| (i, open_line(o), open_at(o)))
             .collect(),
     });
+    // Packet HAR-TURN: the user turns before the current one, newest first.
+    if facts.policy.turns.is_some() {
+        let earlier = facts.user_turns.len().saturating_sub(1);
+        sections.push(Section {
+            name: "user_turns",
+            title: "earlier user turns of the session, newest first".to_string(),
+            items: facts.user_turns[..earlier]
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, u)| (i, user_turn_line(u), u.at))
+                .collect(),
+        });
+    }
     let failures = facts.failures();
     sections.push(Section {
         name: "failures",
@@ -4456,6 +5872,31 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
 /// the bytes needed, since a rendering that cut silently would break
 /// H-SIT-3.
 pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmError> {
+    render_with(facts, None, budget_bytes)
+}
+
+/// The sections of a report: under a graph policy (packet CTX-2), the
+/// work graph section first among those that may be cut, then the others.
+fn sections_with(facts: &SitrepFacts, graph: Option<&GraphSection>) -> Vec<Section> {
+    let mut all = Vec::new();
+    if let Some(g) = graph {
+        all.push(Section {
+            name: "work_graph",
+            title: g.title.clone(),
+            items: g.items.clone(),
+        });
+    }
+    all.extend(sections(facts));
+    all
+}
+
+/// [`render`] with the work graph section of a reset under a graph policy
+/// (packet CTX-2). Without one it is [`render`], byte for byte.
+pub fn render_with(
+    facts: &SitrepFacts,
+    graph: Option<&GraphSection>,
+    budget_bytes: usize,
+) -> Result<Rendered, OmError> {
     let digest = facts.digest();
     let goal_text = std::str::from_utf8(&facts.goal.text).map_err(|_| {
         refuse(
@@ -4487,6 +5928,29 @@ pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmEr
     ));
     fixed.push_str(goal_text);
     fixed.push('\n');
+    // Packet HAR-TURN: the user turn the model is answering now, restated
+    // every time and never cut; the earlier ones are the cuttable section
+    // `user_turns`. Turn 1 is the goal above.
+    if let Some(tp) = &facts.policy.turns {
+        fixed.push_str(&current_turn_text(facts, tp));
+    }
+    if let Some(sl) = &facts.slice {
+        fixed.push_str(&format!(
+            "== slice {} (decomposition sha256={}, slice sha256={}): read only its interior (yours to change) and boundary (read only) paths\n",
+            quote(&sl.name),
+            sl.decomposition,
+            sl.slice
+        ));
+        for (kind, rules) in [
+            ("interior", &sl.interior),
+            ("boundary", &sl.boundary),
+            ("new", &sl.new),
+        ] {
+            for r in rules {
+                fixed.push_str(&format!("  {kind} {}\n", quote(r)));
+            }
+        }
+    }
     fixed.push_str(&format!(
         "== gate table: finish tool {}, {} ({} attempts)\n",
         quote(&facts.gates.finish_tool),
@@ -4525,7 +5989,7 @@ pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmEr
         }
     }
 
-    let sections = sections(facts);
+    let sections = sections_with(facts, graph);
 
     // What each section costs at the least: the whole section, or its title
     // and the line announcing all its items cut, whichever is shorter.
@@ -4684,7 +6148,19 @@ pub fn recall_section(
     first: usize,
     last: usize,
 ) -> Result<String, OmError> {
-    let all = sections(facts);
+    recall_section_with(facts, None, name, first, last)
+}
+
+/// [`recall_section`] of a report that holds a work graph section (packet
+/// CTX-2): `work_graph` names it.
+pub fn recall_section_with(
+    facts: &SitrepFacts,
+    graph: Option<&GraphSection>,
+    name: &str,
+    first: usize,
+    last: usize,
+) -> Result<String, OmError> {
+    let all = sections_with(facts, graph);
     let Some(section) = all.iter().find(|s| s.name == name) else {
         return Err(refuse(
             "the report has no section of that name",
