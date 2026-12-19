@@ -126,5 +126,10 @@ jobs:
       - name: README and ONE_MIND index current
         run: python3 -I -B scripts/docs/check_readme.py
 
+      - name: "SPEC-S1 reader: tests and mutants"
+        run: |
+          bash scripts/bench/tests/test_spec_s1_read.sh
+          bash scripts/bench/tests/spec_s1_reader_mutants.sh
+
       - name: Reproduction kit (rows that need no M1)
         run: bash scripts/repro/all.sh
