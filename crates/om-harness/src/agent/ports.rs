@@ -219,6 +219,9 @@ pub struct LoopPorts<'a> {
     /// The turn source, for a plan whose turn policy names a port (packet
     /// HAR-TURN). A plan whose turns are listed never asks it.
     pub turns: Option<&'a mut dyn TurnPort>,
+    /// The code graph, for a plan whose policy names one (packet CODE-4).
+    /// Its digest must be the plan's.
+    pub code: Option<&'a dyn super::code::CodePort>,
 }
 
 /// The tools of an [`Engine`]: its process executor and its tool executors.

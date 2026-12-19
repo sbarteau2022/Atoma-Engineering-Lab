@@ -180,6 +180,12 @@ impl HoleLast for om_ir::code_graph::Hole {
             om_ir::code_graph::HoleKind::MacroCall { path } => {
                 path.segments.last().map_or(&[][..], |s| &s[..])
             }
+            om_ir::code_graph::HoleKind::FileFloor { .. } => {
+                panic!("a Rust unit has no file-floor hole")
+            }
+            om_ir::code_graph::HoleKind::LinkageGuard => {
+                panic!("a Rust unit has no linkage-guard hole")
+            }
         }
     }
 }

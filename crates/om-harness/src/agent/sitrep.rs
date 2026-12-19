@@ -253,20 +253,22 @@
 //! naming the byte offset: such a line could be taken for the report's own
 //! structure. The task must be changed; it is never escaped silently.
 
+use super::code;
 use super::graph::{self, GraphSection};
 use super::log::{LoopLog, LoopReceipt};
 use super::run::approach_digest;
+use super::shown;
 use super::workspace;
 use crate::digest::sha256;
 use crate::store::{DeliverableStore, DirStore};
 use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind, ToolId};
 use om_ir::harness_loop::{
     decode_note, decode_span, encode_note, note_fields, ArgFault, ArgValue, AttemptFault, CallArgs,
-    CallRecord, CallRefusal, Disposition, EntryKind, GateResult, GraphFault, InputPoint,
+    CallRecord, CallRefusal, CodeFault, Disposition, EntryKind, GateResult, GraphFault, InputPoint,
     LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply,
     ModelRequest, NativeCall, NoteKind, ParamType, PathFault, ResetMemory, SchemaWhy, SkipCause,
     SummaryLabel, TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnSource, YieldNext,
-    REPORT_BYTES_PER_TOKEN,
+    MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 use std::fs;
@@ -486,6 +488,31 @@ pub enum CallOutcome {
         graph: Digest32,
         answer: Digest32,
     },
+    /// A symbol read (packet CODE-4): the path and the in-file name (read
+    /// from the store and checked against the receipt's digests and the
+    /// reply), the file's key (recomputed from the path, the plan's commit
+    /// and the stored file bytes), the symbol's bytes' digest (recomputed
+    /// from the span of those bytes), the code graph and the span.
+    SymbolRead {
+        path: Vec<u8>,
+        name: Vec<u8>,
+        key: Digest32,
+        content: Digest32,
+        graph: Digest32,
+        start: u32,
+        end: u32,
+    },
+    /// A seam walk answered (packet CODE-4): the symbol, the code graph,
+    /// the answer's digest (the text is rebuilt from the stored seam list)
+    /// and the counts.
+    SeamWalked {
+        path: Vec<u8>,
+        name: Vec<u8>,
+        graph: Digest32,
+        answer: Digest32,
+        seams: u32,
+        listed: u32,
+    },
     /// The model yielded user turn `user_turn` (packet HAR-TURN); `reply`
     /// is the stated reply's digest in the store.
     Yielded {
@@ -538,6 +565,8 @@ impl CallOutcome {
             | CallOutcome::ReportRecalled { .. }
             | CallOutcome::FileRead { .. }
             | CallOutcome::GraphWalked { .. }
+            | CallOutcome::SymbolRead { .. }
+            | CallOutcome::SeamWalked { .. }
             | CallOutcome::Yielded {
                 next: YieldNext::Delivered | YieldNext::Ended,
                 ..
@@ -1139,8 +1168,9 @@ fn command_bytes(
 }
 
 /// The outcome of a disposition. A file read's path is read from the
-/// store by the caller and handed in as `path` (packet CTX-2).
-fn outcome_of(d: &Disposition, path: Vec<u8>) -> CallOutcome {
+/// store by the caller and handed in as `path` (packet CTX-2); so are a
+/// symbol call's path and `name` (packet CODE-4).
+fn outcome_of(d: &Disposition, path: Vec<u8>, name: Vec<u8>) -> CallOutcome {
     match d {
         Disposition::Refused(r) => CallOutcome::Refused(*r),
         Disposition::Gated { kind, .. } => CallOutcome::Gated(*kind),
@@ -1218,6 +1248,261 @@ fn outcome_of(d: &Disposition, path: Vec<u8>) -> CallOutcome {
             reply: *reply,
             next: *next,
         },
+        Disposition::SymbolRead {
+            key,
+            content,
+            graph,
+            start,
+            end,
+            ..
+        } => CallOutcome::SymbolRead {
+            path,
+            name,
+            key: *key,
+            content: *content,
+            graph: *graph,
+            start: *start,
+            end: *end,
+        },
+        Disposition::SeamWalked {
+            graph,
+            answer,
+            seams,
+            listed,
+            ..
+        } => CallOutcome::SeamWalked {
+            path,
+            name,
+            graph: *graph,
+            answer: *answer,
+            seams: *seams,
+            listed: *listed,
+        },
+    }
+}
+
+/// Packet CODE-4: for a symbol read or a seam walk, its path and in-file
+/// name, read from the store. Checked without the code graph, from the
+/// plan, the reply and the store: the tool, the graph's digest, the
+/// stored names against the reply's, the loop's own refusals found again,
+/// the file's key and the symbol's bytes recomputed from the stored file
+/// bytes and the span, and the walk's text rebuilt from its stored seam
+/// list. What only the code graph can say (that the name has that span,
+/// those digests and those seams) is reported as recorded. Any other
+/// disposition: no names.
+fn code_call_names<S: DeliverableStore + ?Sized>(
+    plan: &LoopPlan,
+    native: &NativeCall,
+    d: &Disposition,
+    store: &S,
+    at: &At,
+) -> Result<(Vec<u8>, Vec<u8>), OmError> {
+    let place = |what: &str| refuse(what, format!("entry={}", at.seq));
+    let policy = &plan.parts().policy;
+    let offered = |read: bool| {
+        plan.parts().tools.iter().any(|t| {
+            t.offer.name == native.call.name
+                && if read {
+                    matches!(t.target, ToolTarget::SymbolRead)
+                } else {
+                    matches!(t.target, ToolTarget::SeamWalk)
+                }
+        })
+    };
+    let (is_read, is_walk) = (offered(true), offered(false));
+    let graph_ok = |g: &Digest32| policy.code.as_ref().is_some_and(|c| c.graph == *g);
+    let stored = |digest: &Digest32, what: &str| -> Result<Vec<u8>, OmError> {
+        let bytes = load(store, digest, what, at)?;
+        if sha256(&bytes) != *digest {
+            return Err(place(
+                "the store's bytes of a symbol call are not the bytes their digest names",
+            ));
+        }
+        Ok(bytes)
+    };
+    let in_slice = |path: &[u8], name: &[u8]| {
+        policy
+            .slice
+            .as_ref()
+            .is_none_or(|sl| sl.symbol_role(path, name).is_some())
+    };
+    let names = |path: &Digest32, name: &Digest32| -> Result<(Vec<u8>, Vec<u8>), OmError> {
+        let p = stored(path, "symbol path")?;
+        let n = stored(name, "symbol name")?;
+        if text_value(native, b"path") != Some(p.as_slice())
+            || text_value(native, b"name") != Some(n.as_slice())
+        {
+            return Err(place(
+                "a symbol call's stored path or name is not the reply's",
+            ));
+        }
+        if workspace::scope_check_symbol(&p, policy).is_err() || !in_slice(&p, &n) {
+            return Err(place(
+                "a symbol call answered although the loop refuses its path or its symbol",
+            ));
+        }
+        Ok((p, n))
+    };
+    match d {
+        Disposition::SymbolRead {
+            path,
+            name,
+            key,
+            file,
+            content,
+            graph,
+            start,
+            end,
+            surface: _,
+            body: _,
+        } => {
+            let Some(ws) = &policy.workspace else {
+                return Err(place("a symbol read under a plan that names no workspace"));
+            };
+            if !is_read || !graph_ok(graph) {
+                return Err(place(
+                    "a symbol read by a tool that is not the plan's symbol read tool, or of a graph that is not the plan's",
+                ));
+            }
+            let (p, n) = names(path, name)?;
+            let bytes = stored(file, "symbol file bytes")?;
+            if workspace::file_key(&p, &ws.commit, &bytes) != *key {
+                return Err(place(
+                    "a symbol read's key is not the key of its path, the plan's commit and its file bytes",
+                ));
+            }
+            let cut = bytes
+                .get(*start as usize..*end as usize)
+                .filter(|c| std::str::from_utf8(c).is_ok());
+            if end.saturating_sub(*start) > MAX_SYMBOL_READ_BYTES
+                || cut.map(sha256) != Some(*content)
+            {
+                return Err(place(
+                    "a symbol read's content is not the text of its span of its file bytes, within the limit",
+                ));
+            }
+            Ok((p, n))
+        }
+        Disposition::SeamWalked {
+            path,
+            name,
+            graph,
+            list,
+            answer,
+            seams,
+            listed,
+        } => {
+            let max = policy.code.as_ref().map_or(0, |c| c.max_seams);
+            if !is_walk || !graph_ok(graph) {
+                return Err(place(
+                    "a seam walk by a tool that is not the plan's seam walk tool, or of a graph that is not the plan's",
+                ));
+            }
+            let (p, n) = names(path, name)?;
+            let decoded = code::decode_seams(&stored(list, "seam list")?)
+                .map_err(|e| refuse("a seam walk's stored list is not a seam list", e))?;
+            let excluded = |q: &[u8]| {
+                policy
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|w| w.exclusions.iter().any(|e| e.matches(q)))
+            };
+            if decoded.len() as u64 != u64::from(*listed)
+                || listed > seams
+                || *listed > max
+                || decoded.iter().any(|s| excluded(&s.path))
+            {
+                return Err(place(
+                    "a seam walk's list is not as long as its receipt says, is over the plan's bound, or names an excluded path",
+                ));
+            }
+            let text = stored(answer, "seam walk answer")?;
+            if shown::seams_text(&p, &n, graph, *seams, &decoded).as_bytes() != text.as_slice() {
+                return Err(place(
+                    "a seam walk's answer is not the text of its stored seam list",
+                ));
+            }
+            Ok((p, n))
+        }
+        Disposition::Refused(CallRefusal::CodeRefused { fault, graph }) => {
+            if !(is_read || is_walk) || !graph_ok(graph) {
+                return Err(place(
+                    "a code refusal of a tool that is not one of the plan's symbol tools, or of a graph that is not the plan's",
+                ));
+            }
+            let path = text_value(native, b"path").unwrap_or_default();
+            let name = text_value(native, b"name").unwrap_or_default();
+            if workspace::scope_check_symbol(path, policy).is_err() {
+                return Err(place(
+                    "a code refusal of a call the loop would have refused by its path",
+                ));
+            }
+            if in_slice(path, name) == matches!(fault, CodeFault::OutOfSlice) {
+                return Err(place(
+                    "a code refusal names the slice wrongly: out of slice for a symbol in it, or another fault for one outside it",
+                ));
+            }
+            let read_only = match fault {
+                CodeFault::NoSuchFile
+                | CodeFault::FileLevelOnly
+                | CodeFault::NoSuchSymbol
+                | CodeFault::OutOfSlice => false,
+                CodeFault::Ambiguous { .. } | CodeFault::TooLarge { .. } => true,
+                CodeFault::Stale { key, content } => {
+                    let Some(ws) = &policy.workspace else {
+                        return Err(place(
+                            "a stale symbol read under a plan that names no workspace",
+                        ));
+                    };
+                    let bytes = stored(content, "stale file bytes")?;
+                    if std::str::from_utf8(&bytes).is_err()
+                        || workspace::file_key(path, &ws.commit, &bytes) != *key
+                    {
+                        return Err(place(
+                            "a stale symbol read's key is not the key of its path, the plan's commit and its stored text",
+                        ));
+                    }
+                    true
+                }
+                CodeFault::File(PathFault::NotText { content }) => {
+                    if std::str::from_utf8(&stored(content, "file bytes")?).is_ok() {
+                        return Err(place(
+                            "a symbol read refused as not text although its stored bytes are text",
+                        ));
+                    }
+                    true
+                }
+                CodeFault::File(f) => {
+                    if !f.from_workspace() {
+                        return Err(place(
+                            "a symbol read's file fault is not one the workspace gives",
+                        ));
+                    }
+                    true
+                }
+            };
+            if read_only && !is_read {
+                return Err(place(
+                    "a seam walk refused for a fault only a symbol read has",
+                ));
+            }
+            Ok((Vec::new(), Vec::new()))
+        }
+        Disposition::Refused(_)
+        | Disposition::Gated { .. }
+        | Disposition::Ran { .. }
+        | Disposition::ExecutorFailed { .. }
+        | Disposition::Finished { .. }
+        | Disposition::FinishRefused { .. }
+        | Disposition::Recalled { .. }
+        | Disposition::Noted { .. }
+        | Disposition::Memory { .. }
+        | Disposition::MemoryFailed { .. }
+        | Disposition::Restated { .. }
+        | Disposition::ReportRecalled { .. }
+        | Disposition::FileRead { .. }
+        | Disposition::GraphWalked { .. }
+        | Disposition::Yielded { .. } => Ok((Vec::new(), Vec::new())),
     }
 }
 
@@ -1316,7 +1601,18 @@ fn file_read_path<S: DeliverableStore + ?Sized>(
             | PathFault::OutOfSlice),
         )) => {
             let path = text_value(native, b"path").unwrap_or_default();
-            if !is_read || workspace::scope_check(path, &plan.parts().policy) != Err(*fault) {
+            // Packet CODE-4: a symbol tool refuses a path by the same rule
+            // without the slice's file rules, which it asks by symbol.
+            let is_symbol = plan.parts().tools.iter().any(|t| {
+                matches!(t.target, ToolTarget::SymbolRead | ToolTarget::SeamWalk)
+                    && t.offer.name == native.call.name
+            });
+            let again = if is_symbol {
+                workspace::scope_check_symbol(path, &plan.parts().policy)
+            } else {
+                workspace::scope_check(path, &plan.parts().policy)
+            };
+            if !(is_read || is_symbol) || again != Err(*fault) {
                 return Err(place(
                     "a path refusal the loop makes before the workspace is not the refusal of the reply's path",
                 ));
@@ -1352,6 +1648,8 @@ fn file_read_path<S: DeliverableStore + ?Sized>(
         | Disposition::Restated { .. }
         | Disposition::ReportRecalled { .. }
         | Disposition::GraphWalked { .. }
+        | Disposition::SymbolRead { .. }
+        | Disposition::SeamWalked { .. }
         | Disposition::Yielded { .. } => Ok(Vec::new()),
     }
 }
@@ -1501,9 +1799,10 @@ fn latencies(readings: &[(u32, InputPoint, u64, At)]) -> (Vec<LatencyFact>, Vec<
                 *a,
             ),
             InputPoint::AfterTool(i) => (InputPoint::BeforeCall(*i), &mut tools, *i),
-            InputPoint::TurnStart | InputPoint::AfterWait(_) | InputPoint::BeforeCall(_) => {
-                continue
-            }
+            InputPoint::TurnStart
+            | InputPoint::AfterWait(_)
+            | InputPoint::BeforeCall(_)
+            | InputPoint::BeforeWait(_) => continue,
         };
         if let Some((begin, from)) = reading(readings, *turn, start) {
             if let Some(millis) = end.checked_sub(begin) {
@@ -1785,11 +2084,18 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             format!("entry={}, turn={turn}", at.seq),
                         ));
                     }
+                    InputPoint::BeforeWait(_) if plan.parts().policy.live.is_none() => {
+                        return Err(refuse(
+                            "a reading before a retry wait under a plan with no live policy",
+                            format!("entry={}, turn={turn}", at.seq),
+                        ));
+                    }
                     InputPoint::AfterModel(_)
                     | InputPoint::AfterTool(_)
                     | InputPoint::TurnStart
                     | InputPoint::AfterWait(_)
-                    | InputPoint::BeforeCall(_) => {}
+                    | InputPoint::BeforeCall(_)
+                    | InputPoint::BeforeWait(_) => {}
                 }
                 last_reading = Some((*elapsed_millis, at));
                 readings.push((*turn, *point, *elapsed_millis, at));
@@ -2175,7 +2481,10 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         ));
                     }
                     let path = file_read_path(plan, native, &record.disposition, store, &at)?;
-                    let outcome = outcome_of(&record.disposition, path);
+                    let (code_path, name) =
+                        code_call_names(plan, native, &record.disposition, store, &at)?;
+                    let path = if path.is_empty() { code_path } else { path };
+                    let outcome = outcome_of(&record.disposition, path, name);
                     match &record.disposition {
                         Disposition::Ran { dispatch, .. }
                         | Disposition::ExecutorFailed { dispatch, .. } => {
@@ -2215,6 +2524,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
+                        | Disposition::SymbolRead { .. }
+                        | Disposition::SeamWalked { .. }
                         | Disposition::GraphWalked { .. }
                         | Disposition::Yielded { .. } => {}
                     }
@@ -2246,6 +2557,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             | Disposition::Restated { .. }
                             | Disposition::ReportRecalled { .. }
                             | Disposition::FileRead { .. }
+                            | Disposition::SymbolRead { .. }
+                            | Disposition::SeamWalked { .. }
                             | Disposition::GraphWalked { .. }
                             | Disposition::Yielded { .. } => return Err(refuse(
                                 "a call of the finish tool has a disposition a finish cannot have",
@@ -2275,6 +2588,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
+                        | Disposition::SymbolRead { .. }
+                        | Disposition::SeamWalked { .. }
                         | Disposition::GraphWalked { .. }
                         | Disposition::Yielded { .. } => {
                             if sha256(&native.call.raw_arguments) != record.args {
@@ -2436,6 +2751,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
+                        | Disposition::SymbolRead { .. }
+                        | Disposition::SeamWalked { .. }
                         | Disposition::GraphWalked { .. } => {}
                     }
                     // A research or hypothesis record.
@@ -2504,6 +2821,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
+                        | Disposition::SymbolRead { .. }
+                        | Disposition::SeamWalked { .. }
                         | Disposition::GraphWalked { .. }
                         | Disposition::Yielded { .. } => None,
                     };
@@ -2589,6 +2908,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
+                        | Disposition::SymbolRead { .. }
+                        | Disposition::SeamWalked { .. }
                         | Disposition::GraphWalked { .. }
                         | Disposition::Yielded { .. } => None,
                     };
@@ -2669,6 +2990,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
+                        | Disposition::SymbolRead { .. }
+                        | Disposition::SeamWalked { .. }
                         | Disposition::GraphWalked { .. }
                         | Disposition::Yielded { .. } => since.push((record.name, record.args)),
                     }
@@ -3063,6 +3386,8 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
         | Disposition::Memory { .. }
         | Disposition::MemoryFailed { .. }
         | Disposition::FileRead { .. }
+        | Disposition::SymbolRead { .. }
+        | Disposition::SeamWalked { .. }
         | Disposition::GraphWalked { .. }
         | Disposition::Yielded { .. } => {
             if let Some(reset) = due {
@@ -3110,6 +3435,8 @@ fn check_graph_call<S: DeliverableStore + ?Sized>(
         | Disposition::Restated { .. }
         | Disposition::ReportRecalled { .. }
         | Disposition::FileRead { .. }
+        | Disposition::SymbolRead { .. }
+        | Disposition::SeamWalked { .. }
         | Disposition::Yielded { .. } => return Ok(()),
     };
     if !is_walk || entries > at.seq {
@@ -3173,6 +3500,8 @@ fn check_graph_call<S: DeliverableStore + ?Sized>(
             | Disposition::Restated { .. }
             | Disposition::ReportRecalled { .. }
             | Disposition::FileRead { .. }
+            | Disposition::SymbolRead { .. }
+            | Disposition::SeamWalked { .. }
             | Disposition::Yielded { .. },
             None | Some(_),
             None | Some(_),
@@ -3284,6 +3613,31 @@ fn put_ended(e: &mut Enc, ended: &Ended) {
     }
 }
 
+fn enc_path_fault(e: &mut Enc, f: &PathFault) {
+    match f {
+        PathFault::Absolute => e.u8(0x01),
+        PathFault::DotDot => e.u8(0x02),
+        PathFault::NotCanonical => e.u8(0x03),
+        PathFault::Escapes => e.u8(0x04),
+        PathFault::NotAFile => e.u8(0x05),
+        PathFault::Missing => e.u8(0x06),
+        PathFault::TooLarge => e.u8(0x07),
+        PathFault::Unreadable => e.u8(0x08),
+        PathFault::NotText { content } => {
+            e.u8(0x09);
+            e.digest(content);
+        }
+        PathFault::LineRange { content, lines } => {
+            e.u8(0x0a);
+            e.digest(content);
+            e.u32(*lines);
+        }
+        PathFault::Excluded => e.u8(0x0b),
+        PathFault::SymlinkComponent => e.u8(0x0c),
+        PathFault::OutOfSlice => e.u8(0x0d),
+    }
+}
+
 fn gate_kind_tag(k: RefusalKind) -> u8 {
     match k {
         RefusalKind::NoGrant => 0x01,
@@ -3369,28 +3723,7 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
         CallRefusal::NoSuchCut => e.u8(0x11),
         CallRefusal::PathRefused(f) => {
             e.u8(0x12);
-            match f {
-                PathFault::Absolute => e.u8(0x01),
-                PathFault::DotDot => e.u8(0x02),
-                PathFault::NotCanonical => e.u8(0x03),
-                PathFault::Escapes => e.u8(0x04),
-                PathFault::NotAFile => e.u8(0x05),
-                PathFault::Missing => e.u8(0x06),
-                PathFault::TooLarge => e.u8(0x07),
-                PathFault::Unreadable => e.u8(0x08),
-                PathFault::NotText { content } => {
-                    e.u8(0x09);
-                    e.digest(content);
-                }
-                PathFault::LineRange { content, lines } => {
-                    e.u8(0x0a);
-                    e.digest(content);
-                    e.u32(*lines);
-                }
-                PathFault::Excluded => e.u8(0x0b),
-                PathFault::SymlinkComponent => e.u8(0x0c),
-                PathFault::OutOfSlice => e.u8(0x0d),
-            }
+            enc_path_fault(e, f);
         }
         CallRefusal::GraphRefused { fault, entries } => {
             e.u8(0x13);
@@ -3402,6 +3735,33 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
             e.u64(*entries);
         }
         CallRefusal::YieldBesideOthers => e.u8(0x14),
+        CallRefusal::CodeRefused { fault, graph } => {
+            e.u8(0x15);
+            match fault {
+                CodeFault::NoSuchFile => e.u8(0x01),
+                CodeFault::FileLevelOnly => e.u8(0x02),
+                CodeFault::NoSuchSymbol => e.u8(0x03),
+                CodeFault::Ambiguous { definitions } => {
+                    e.u8(0x04);
+                    e.u32(*definitions);
+                }
+                CodeFault::Stale { key, content } => {
+                    e.u8(0x05);
+                    e.digest(key);
+                    e.digest(content);
+                }
+                CodeFault::OutOfSlice => e.u8(0x06),
+                CodeFault::TooLarge { bytes } => {
+                    e.u8(0x07);
+                    e.u32(*bytes);
+                }
+                CodeFault::File(f) => {
+                    e.u8(0x08);
+                    enc_path_fault(e, f);
+                }
+            }
+            e.digest(graph);
+        }
     }
 }
 
@@ -3565,6 +3925,40 @@ fn put_call_outcome(e: &mut Enc, o: &CallOutcome) {
             e.u64(*entries);
             e.digest(graph);
             e.digest(answer);
+        }
+        CallOutcome::SymbolRead {
+            path,
+            name,
+            key,
+            content,
+            graph,
+            start,
+            end,
+        } => {
+            e.u8(0x10);
+            e.bytes(path);
+            e.bytes(name);
+            e.digest(key);
+            e.digest(content);
+            e.digest(graph);
+            e.u32(*start);
+            e.u32(*end);
+        }
+        CallOutcome::SeamWalked {
+            path,
+            name,
+            graph,
+            answer,
+            seams,
+            listed,
+        } => {
+            e.u8(0x11);
+            e.bytes(path);
+            e.bytes(name);
+            e.digest(graph);
+            e.digest(answer);
+            e.u32(*seams);
+            e.u32(*listed);
         }
         CallOutcome::Yielded {
             user_turn,
@@ -4494,6 +4888,21 @@ fn refusal_name(r: &CallRefusal) -> String {
             }
         ),
         CallRefusal::YieldBesideOthers => "yield_beside_others".to_string(),
+        CallRefusal::CodeRefused { fault, graph } => format!(
+            "code_refused {} (code graph sha256={graph})",
+            match fault {
+                CodeFault::NoSuchFile => "no_such_file".to_string(),
+                CodeFault::FileLevelOnly => "file_level_only".to_string(),
+                CodeFault::NoSuchSymbol => "no_such_symbol".to_string(),
+                CodeFault::Ambiguous { definitions } =>
+                    format!("ambiguous definitions={definitions}"),
+                CodeFault::Stale { key, content } =>
+                    format!("stale file key sha256={key} content sha256={content}"),
+                CodeFault::OutOfSlice => "out_of_slice".to_string(),
+                CodeFault::TooLarge { bytes } => format!("too_large bytes={bytes}"),
+                CodeFault::File(f) => format!("file {}", path_fault_name(f)),
+            }
+        ),
     }
 }
 
@@ -4625,6 +5034,31 @@ fn call_line(c: &CallFact) -> String {
             answer,
         } => format!(
             "graph walked; graph sha256={graph} ({entries} entries); answer sha256={answer}"
+        ),
+        CallOutcome::SymbolRead {
+            path,
+            name,
+            key,
+            content,
+            graph,
+            start,
+            end,
+        } => format!(
+            "read symbol {} of {} bytes {start}..{end}; file key sha256={key}; content sha256={content}; code graph sha256={graph}",
+            quote(name),
+            quote(path)
+        ),
+        CallOutcome::SeamWalked {
+            path,
+            name,
+            graph,
+            answer,
+            seams,
+            listed,
+        } => format!(
+            "seams walked of symbol {} of {}; {listed} of {seams} listed; code graph sha256={graph}; answer sha256={answer}",
+            quote(name),
+            quote(path)
         ),
         CallOutcome::Yielded {
             user_turn,

@@ -18,6 +18,17 @@ syn = { version = "=2.0.119", features = ["full", "visit"] }
 proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
 quote = "=1.0.47"
 
+# The C family (packet CODE-3): syntax only, pinned exactly. Optional, so a
+# build without the feature compiles no C code and no grammar.
+tree-sitter = { version = "=0.27.3", optional = true }
+tree-sitter-cpp = { version = "=0.23.4", optional = true }
+
+[features]
+default = []
+# Parse .c .h .cc .cpp .hpp .cxx .hh with tree-sitter; .mm and .metal are
+# kept at the file floor. Off: every C-family file is a typed error.
+c-family = ["dep:tree-sitter", "dep:tree-sitter-cpp"]
+
 [[bin]]
 name = "om-code"
 path = "src/main.rs"

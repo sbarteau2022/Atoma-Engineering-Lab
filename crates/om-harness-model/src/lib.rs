@@ -52,6 +52,7 @@
 
 pub mod campaign;
 pub mod clock;
+pub mod code_command;
 pub mod http;
 pub mod memory;
 pub mod port;
