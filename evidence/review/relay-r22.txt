@@ -451,6 +451,77 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
       BELOW the harness's when the harness should see a 504 and apply its own retry
       rule, above it when the harness's limit should be what the record shows.
 
+  5.7 The two relay findings of RELAY-LIVE-2 (F-L8 and F-L10, part 6.8), fixed here as
+      4.9 designs them (4.9 was pushed as 8f5ea97 before the code), with 4.9's
+      hypotheses read.
+      F-L8. relay_report.rs takes each prepared request's context as the ids before
+      its last span, the generation prompt. A later request is counted as holding an
+      earlier context whole when it begins with the whole context of some earlier
+      prepared request; the longest such request is the one it goes on from. With
+      none it is listed as a rewrite, with the tokens it keeps of the context of the
+      prepared request before it; with one whose generation prompt it does not also
+      keep, it is listed on the new line. One change besides 4.9 a, stated: "held
+      whole" used to be read from the earlier request sharing the longest prefix
+      alone, and is now true when ANY earlier context is held whole, which is what the
+      line says; no kept record reads differently for it.
+      F-L10. `Relay::exchange` in replay: a recorded client_gone is not answered; the
+      exchange waits for this client to leave (recorded client_gone) or for
+      `Relay::stop` (shutdown, 503). `--timeout-seconds` is refused with `--replay`,
+      so nothing else ends the hold. relay_replay_self.sh gives such an exchange 2 s
+      and counts "no answer" as recorded.
+      Results (cloud, 2026-12-19 18:46Z to 18:53Z; raw output appended to
+      relay-r22.out.txt):
+      H-RF4 HOLDS. "rewrite earlier context: none" on all three RELAY-LIVE-2 records;
+            whole context 2 of 2 (beam T1), 1 of 1 (beam T2), 1 of 1 (glm T2); the new
+            line "2: 4 of 7, 3: 4 of 7", "2: 4 of 7", "2: 1 of 7". The generation
+            prompt is 7 tokens, as predicted. Read on two builds: glm T2 on this
+            branch; the two Beam records on this branch merged with the build that
+            made them (6d2e115: main with PR 144 at 6361a72), because MAIN'S OWN EDGE
+            REFUSES a message that carries reasoning_content ("the chat template build
+            does not implement the reasoning_content field": prepared 1 of 3 and 1 of
+            2 on this branch alone). That field lands with PR 131 and 144, not here;
+            until then the Beam lines cannot be read off main.
+      H-RF5 HOLDS. On the ten first-sitting records every rewrite is still listed, with
+            the tokens kept unchanged and the denominator 7 smaller: "2: 3 of 477"
+            (beam T2, kimi T2, glm T2; was 3 of 484), "3: 3 of 464" (kimi T1, minimax
+            T1; was 3 of 471), "5: 3 of 703" (nemotron T2; was 3 of 710). Beam T1, glm
+            T1 and nemotron T1 read "none" as before, minimax T2 has one request, and
+            none of the ten has an entry on the new line. The whole-context counts
+            equal the whole-prompt counts they replace on all ten.
+      H-RF6 HOLDS. glm-T2-r2 re-driven by scripts/bench/relay_live_replay.sh from the
+            merged tree, under 4.6 f's confinement (user rlrun, its traffic dropped
+            except the relay's port), 18:51:13Z to 18:52:44Z: om-loop sent 2 requests,
+            both byte-identical to the live run's (2 of 2; 6.8 read 1 of 2 with 6
+            sent); the replay's outcome column is client_gone twice and its record
+            verifies; outcome TimeBudget, 2 turns, 0 tool calls, 2 exchanges; om-loop's
+            two faults read "the wall budget passed" as live, with no 504; 91 s.
+            A first attempt at 18:49Z is discarded: a relay left listening on the
+            port by a mistyped command of mine (same build, same record) answered it,
+            so its replay record was written elsewhere. That relay was stopped and
+            the run made again; the lines above are the second run's.
+      H-RF7 HOLDS (fixture). Test `a_replay_holds_an_exchange_the_live_client_
+            abandoned`: a client that waits 1 s gets no byte and nothing is recorded
+            while it waits; when it leaves the replay records client_gone; the same
+            request sent again is held again; a stop with it held answers 503
+            `upstream_shutdown` and records shutdown; the upstream fixture saw one
+            request, the live one.
+      Also: relay_replay_self.sh on all 13 kept records gives 31 of 31 exchanges as
+      recorded and an equal outcome column on all 13 (glm-T2-r2's two client_gone
+      held for the script's 2 s and recorded again as client_gone).
+      Tests: om-server 143 passed, 0 failed, 7 ignored; `relay_e2e` passed. Control:
+      on the code before the change the two new tests and the two report tests whose
+      lines changed fail (the old report printed "0 of 2" and "2: 6 of 8, 3: 3 of 13"
+      for the scene of `a_request_that_leaves_only_the_generation_prompt_is_not_a_
+      rewrite`, where request 2 follows an unanswered call and only request 3
+      changes a message; the old replay answered the abandoned exchange at once).
+      Read with care. H-RF6 is one record and one harness build. A held exchange
+      lasts as long as its client waits: a client with no limit of its own waits
+      until the relay is stopped. The new line is a fact about our template's
+      generation prompt set against what the client sent back, on recorded text:
+      with the think block closed in the generation prompt, our own engine's reply
+      would carry no reasoning block there. F-L9 (harness) is reported fixed by the
+      harness thread on PR 144 at a4b621c; it was not read or run here.
+
 6. RESULTS (cloud, 2026-12-19; raw output of both runs: evidence/review/relay-r22.out.txt)
   The replies in every run below are the harness crate's protocol peer, a fixture and not
   a model. Nothing here says anything about a model's replies, recall or quality. What is
@@ -782,3 +853,7 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
               takes another course when re-driven. `--replay DIR --replay-timing` would
               wait each exchange's recorded upstream_ms before answering. Only worth
               building if RELAY-2's fed-back results do not make it unnecessary.
+              4.9 b took one case out of it: a call the client abandoned is held on
+              replay, so a run that met no answer at its own limits replays as it
+              ran (5.7 H-RF6). What is left is the timing of ANSWERED exchanges and
+              of faults the relay answered (kimi T1's 504s after 300 s).
