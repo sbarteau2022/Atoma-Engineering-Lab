@@ -22,3 +22,4 @@ pub mod mind_read;
 pub mod mind_read_scaled;
 pub mod recall;
 pub mod recall_store;
+pub mod scope;

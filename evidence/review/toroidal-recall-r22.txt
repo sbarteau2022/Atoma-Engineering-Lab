@@ -270,3 +270,63 @@ and wire it in". Parts 1 to 4 are written and committed BEFORE any number of par
       - FB-oracle well above FB-scope (>= 2% T/S) with H-R2 holding: structure helps and the
         prefix tracker is the limit; the next step is a parser that types open scopes better.
       - No PR-RECALL-1 cell, no M1 figure, no prose or JSONL claim is read from this.
+  7.6 Results (run: scripts/bench/recall_store.sh rel; full output beside this card in
+      toroidal-recall-r22.rel.out.txt; CODE corpora of part 4, 0 streams excluded).
+      HELD-OUT T/S (HOME in brackets); fallback precision, ns per ask:
+        F          1.3061 (1.5063)                       6848
+        S1-scope   1.2894 (1.4707)                      13312
+        FB-scope   1.4597 (1.6789)  fb_prec 0.1055      25526
+        FB-hash    1.4053 (1.6170)  fb_prec 0.0838      29751
+        FB-flat    1.4081 (1.6176)  fb_prec 0.0569       8505
+        FB-exact   1.4445 (1.6591)  fb_prec 0.0764      13234
+        FB-oracle  1.4789 (1.7003)  fb_prec 0.1190      27089
+      Fallback cover (share of fallback steps that draft) ~0.33 for FB-scope.
+      The store's own rule (scope(store), om-torus read_scoped with a kept cursor) prints
+      the same figures as the bench arm FB-scope on every column, HOME and HELD-OUT: the
+      build is the measured arm.
+      Verdicts:
+        H-R1 HOLDS: FB-scope / F = 1.1176 (+11.8%, bar 2%).
+        H-R2 HOLDS: FB-scope / FB-hash = 1.0387 (+3.9%, bar 2%).
+        H-R3 HOLDS: FB-scope / FB-flat = 1.0367 (+3.7%), and above FB-exact (+1.05%).
+        H-R4 FAILS, narrowly: S1-scope / F = 0.9872 (-1.28%, bar 1%). Re-weighting inside
+             the exact bucket costs a little, as part 6.4 found for torus; not built.
+        H-R5 HOLDS: 25526 / 6848 = 3.7x (bar 30x).
+        FB-oracle / FB-scope = 1.013 (+1.3%, under the 2% bar): the prefix tracker is
+             not the limit; a better parser of open scopes buys little here.
+      What the numbers say, without flattering them:
+        - Most of the gain is having a second key at all: FB-flat alone is +7.8% over F.
+          Structure adds 3.7-3.9 points on top, and the kernel on the relational address
+          beats exact structure matching by 1 point.
+        - The token-hash address (the store's own, part 3) does no better than no address
+          (FB-hash 1.4053 vs FB-flat 1.4081). This is the answer to "why did the toroidal
+          read add nothing": its address carried wording, not relation.
+        - Fallback precision is low (10.6% of fallback drafts' tokens are accepted). T/S
+          counts only what is accepted; what failed drafts cost in verify on the M1 is not
+          measured (SPEC-S1 owes it). The gain is a cloud token-level figure, not tok/s.
+  7.7 Build (consequence 7.5, first line).
+      - crates/om-torus/src/scope.rs: the prefix-only scope tracker (moved from the bench,
+        unchanged logic, 3 unit tests).
+      - om-torus recall_store: rule `scope` (tag 5). A store may carry a byte table (id ->
+        token bytes, format v3); a store without one still writes v1/v2 bytes, so every
+        existing digest is unchanged. read_scoped(ctx, cursor, exclude): the exact 3-token
+        key first (= freq); on a miss, the last-token bucket (<= 1024 most recent) votes
+        through the top 16 scope-kernel scores. ScopeCursor keeps the tracker per sequence
+        and restarts when the context does not extend the one it saw; a kept cursor reads
+        the same as a fresh one (test).
+      - om-drive lane R: one cursor per sequence under rule scope, dropped with the
+        sequence. om-server: `recall-store --tokenizer-dir DIR` writes the byte table from
+        the tokenizer's program; `--recall-rule scope` is refused for a store without a
+        table and for a table that differs from --tokenizer-dir's in any id. Served
+        end-to-end test (tests/recall_lane.rs) passes under scope, and fails verify when
+        the same streams come without a table.
+      Deviations, recorded:
+        - Store fix found while building: read() returned Miss on an empty exact bucket
+          before the fallback could run; scope is handled first now (test covers it).
+        - The default stays freq. 7.5 says the default moves "only if" scope beats freq on
+          HOME; it does (1.6789 vs 1.5063), but that condition is necessary, not
+          sufficient: scope is measured on Rust source only, needs a byte table every
+          store does not carry, and its failed-draft cost on the M1 is unmeasured. Scope
+          is opt-in on lane R until PR-RECALL-1 or SPEC-S1 measures it on the served path.
+        - Arms FB-hash, FB-flat, FB-exact, FB-oracle and S1-scope stay in the bench only.
+      Next (not built): cross-symbol edges (calls, uses, defines) from the symbol-level code
+      graph (harness card §22, CODE-1..2) as a richer address; the M1 cost of failed drafts.

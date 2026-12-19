@@ -69,7 +69,7 @@ use om_sched::policy::{
     Take, Victim,
 };
 use om_sched::record::InputEvent;
-use om_torus::recall_store::{Chain, Rule, Store, Verdict};
+use om_torus::recall_store::{Chain, Rule, ScopeCursor, Store, Verdict};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -750,6 +750,9 @@ pub(crate) struct LaneState {
     automata: BTreeMap<u64, Automaton>,
     /// Lane R: the receipt chain of each sequence's recall reads.
     chains: BTreeMap<u64, Chain>,
+    /// Lane R under rule scope: each sequence's scope cursor, so a read
+    /// costs the bytes of the tokens committed since the last one.
+    cursors: BTreeMap<u64, ScopeCursor>,
     pub planned: Option<Planned>,
     pub tables: LaneTables,
     /// What the last ask cost, counted where the work is done: tokens
@@ -772,6 +775,7 @@ impl LaneState {
             policy,
             automata: BTreeMap::new(),
             chains: BTreeMap::new(),
+            cursors: BTreeMap::new(),
             planned: None,
             tables: LaneTables::default(),
             #[cfg(test)]
@@ -784,6 +788,7 @@ impl LaneState {
     pub fn forget(&mut self, seq: u64) {
         self.automata.remove(&seq);
         self.chains.remove(&seq);
+        self.cursors.remove(&seq);
     }
 
     /// Lane R's receipt chain head and read count for a live sequence.
@@ -799,7 +804,16 @@ impl LaneState {
         r: &RecallLane,
         view: &DraftView<'_>,
     ) -> Result<Option<Proposal>, OmError> {
-        let verdict = r.store.read(view.tokens, r.rule, None);
+        let verdict = if r.rule == Rule::Scope {
+            let cur = self
+                .cursors
+                .entry(view.seq_id)
+                .or_insert_with(|| r.store.scope_cursor());
+            cur.advance(&r.store, view.tokens);
+            r.store.read_scoped(view.tokens, cur, None)
+        } else {
+            r.store.read(view.tokens, r.rule, None)
+        };
         self.chains
             .entry(view.seq_id)
             .or_default()
@@ -1232,6 +1246,56 @@ mod tests {
         let (_, mut lane) = recalled(m, &sessions, Rule::Freq, &t, &[], 16);
         lane.forget(1);
         assert!(lane.recall_chain(1).is_none());
+    }
+
+    #[test]
+    fn lane_r_under_scope_keeps_one_cursor_per_sequence_and_reads_as_a_fresh_store_read() {
+        use om_torus::recall_store::{Pieces, CARD_PARAMS};
+        // Rust-shaped pieces for ids 0..10, as in om-torus's own tests.
+        const PIECES: [&[u8]; 10] = [
+            b"fn f() ", b"{ ", b"} ", b"x", b"(", b") ", b"; ", b"match ", b"impl T ", b"y",
+        ];
+        let pieces = Pieces::from_fn(10, |id| PIECES.get(id as usize).copied()).unwrap();
+        let sessions = vec![
+            vec![0, 1, 9, 4, 3, 5, 6, 9, 4, 3, 5, 6, 2],
+            vec![8, 1, 7, 3, 1, 3, 9, 3, 9, 2, 2],
+        ];
+        let store = Arc::new(Store::build_with_pieces(CARD_PARAMS, &sessions, pieces).unwrap());
+        let mut lane = LaneState::new(
+            DraftLane {
+                length: DraftLength::MatchLength,
+                source: DraftSource::Recall(RecallLane {
+                    store: Arc::clone(&store),
+                    rule: Rule::Scope,
+                }),
+            },
+            digest(1),
+            digest(2),
+        );
+        // The sequence grows one token a step; each step's proposal is the
+        // store's own fresh read of the whole context (exact key, then scope).
+        let text = [0u32, 1, 3, 6, 3, 4, 3];
+        let mut proposed_any = false;
+        for p in 1..=text.len() {
+            let chain = core_chain(&text[..p], 4, b"s");
+            let got = lane
+                .propose(&view(&text[..p], &chain, &[], 16))
+                .unwrap()
+                .map(|x| x.tokens().to_vec());
+            let want = match store.read(&text[..p], Rule::Scope, None) {
+                Verdict::Recall { tokens, .. } => Some(tokens),
+                _ => None,
+            };
+            assert_eq!(got, want, "at {p}");
+            proposed_any |= got.is_some();
+            assert_eq!(lane.cursors.get(&1).unwrap().fed(), p);
+        }
+        assert!(proposed_any);
+        // The last step had no exact match: the proposal came from the scope key.
+        assert!(store.candidates(&text, None).is_empty());
+        assert_eq!(lane.recall_chain(1).unwrap().1, text.len() as u64);
+        lane.forget(1);
+        assert!(lane.cursors.is_empty() && lane.recall_chain(1).is_none());
     }
 
     #[test]

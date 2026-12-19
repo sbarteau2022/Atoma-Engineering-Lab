@@ -11,6 +11,19 @@
 //! Caller on the served path: draft lane R in `om-drive` (`lane.rs`), turned
 //! on with `om-server serve --draft recall --recall-store FILE`.
 //!
+//! # The second key: typed scope (card part 7, TORUS-REL)
+//!
+//! A store built with the tokenizer's byte table ([`Pieces`]) also gives each
+//! position a SCOPE address: the typed containment path of
+//! [`crate::scope::Tracker`] (which scopes enclose the token and what opened
+//! each) folded onto the same torus. [`Rule::Scope`] reads the exact key
+//! first, as [`Rule::Freq`]; when no stored context shares the last three
+//! tokens it falls back to the most recent [`Params::cap`] positions that
+//! share the last token and lets the [`SCOPE_VOTERS`] nearest by scope vote,
+//! weighted by the kernel. Near means "enclosed by the same kinds of scope",
+//! not "the same words" (part 7: +11.8% tokens per step over freq on held-out
+//! code, +3.9% over the same fallback with the token address).
+//!
 //! # What it answers
 //!
 //! Given the tokens a sequence holds, the continuation that recall offers, as
@@ -57,11 +70,21 @@ pub const MAX_DRAFT: usize = 16;
 /// Longest backward comparison [`Rule::Recent`] and [`Rule::Freq`] make.
 pub const MAX_COMPARE: usize = 64;
 
+/// Voters [`Rule::Scope`]'s fallback keeps (card part 7.3).
+pub const SCOPE_VOTERS: usize = 16;
+
+/// Folded into the seed for scope addresses ("scope"), card part 7.2.
+pub const SCOPE_SEED_XOR: u64 = 0x0073_636f_7065;
+
 /// The file magic of an encoded store.
 pub const MAGIC: &[u8; 8] = b"OMRSTORE";
 
-/// The file version this build writes and reads.
+/// The file version of a store without a byte table; [`VERSION_PIECES`] is
+/// the same layout followed by the table. This build writes and reads both.
 pub const VERSION: u32 = 1;
+
+/// The file version of a store that carries the tokenizer's byte table.
+pub const VERSION_PIECES: u32 = 2;
 
 /// Why a call was refused. The name is the cause.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,7 +101,10 @@ impl std::fmt::Display for Refuse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Refuse::Param(p) => write!(f, "recall store parameter out of range: {p}"),
-            Refuse::Format(s) => write!(f, "not a recall store of version {VERSION}: {s}"),
+            Refuse::Format(s) => write!(
+                f,
+                "not a recall store of version {VERSION} or {VERSION_PIECES}: {s}"
+            ),
             Refuse::TooLarge => write!(f, "recall store larger than u32 positions"),
         }
     }
@@ -140,10 +166,20 @@ pub enum Rule {
     Torus,
     /// [`Rule::Torus`] with every weight 1 (its ablation).
     Flat,
+    /// [`Rule::Freq`], and where the exact key misses, the scope key (module
+    /// docs). Needs a store built with [`Pieces`]; on one without, it reads
+    /// as [`Rule::Freq`], and the served lane refuses that pairing at attach.
+    Scope,
 }
 
 impl Rule {
-    pub const ALL: [Rule; 4] = [Rule::Recent, Rule::Freq, Rule::Torus, Rule::Flat];
+    pub const ALL: [Rule; 5] = [
+        Rule::Recent,
+        Rule::Freq,
+        Rule::Torus,
+        Rule::Flat,
+        Rule::Scope,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -151,6 +187,7 @@ impl Rule {
             Rule::Freq => "freq",
             Rule::Torus => "torus",
             Rule::Flat => "flat",
+            Rule::Scope => "scope",
         }
     }
 
@@ -164,6 +201,7 @@ impl Rule {
             Rule::Freq => 2,
             Rule::Torus => 3,
             Rule::Flat => 4,
+            Rule::Scope => 5,
         }
     }
 }
@@ -191,6 +229,108 @@ impl Verdict {
     }
 }
 
+/// The bytes each token id stands for (the tokenizer's table), so a store can
+/// read the text of a context it is asked about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pieces {
+    /// End offset in `bytes` of each id's piece.
+    ends: Vec<u32>,
+    bytes: Vec<u8>,
+}
+
+impl Pieces {
+    /// The table for ids `0..count`, from the tokenizer's `bytes_of`. An id the
+    /// tokenizer has no bytes for is refused by number.
+    pub fn from_fn<'a>(
+        count: usize,
+        bytes_of: impl Fn(u32) -> Option<&'a [u8]>,
+    ) -> Result<Pieces, Refuse> {
+        if count >= u32::MAX as usize {
+            return Err(Refuse::TooLarge);
+        }
+        let mut ends = Vec::with_capacity(count);
+        let mut bytes = Vec::new();
+        for id in 0..count as u32 {
+            let b = bytes_of(id).ok_or_else(|| Refuse::Format(format!("no bytes for id {id}")))?;
+            bytes.extend_from_slice(b);
+            if bytes.len() >= u32::MAX as usize {
+                return Err(Refuse::TooLarge);
+            }
+            ends.push(bytes.len() as u32);
+        }
+        Ok(Pieces { ends, bytes })
+    }
+
+    /// The bytes of `id`, or `None` outside the table.
+    pub fn get(&self, id: u32) -> Option<&[u8]> {
+        let i = id as usize;
+        let end = *self.ends.get(i)? as usize;
+        let start = if i == 0 { 0 } else { self.ends[i - 1] as usize };
+        Some(&self.bytes[start..end])
+    }
+
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+}
+
+/// Folds a scope path onto the torus: `θ_j = Σ_i (u'_j(k_i) >> i)`, with the
+/// seed of [`address`] xor [`SCOPE_SEED_XOR`].
+pub fn scope_address(p: &Params, path: &[u32], out: &mut [u32]) {
+    let seed = p.seed ^ SCOPE_SEED_XOR;
+    for (j, slot) in out.iter_mut().enumerate().take(p.dims as usize) {
+        let mut theta = 0u32;
+        for (i, &k) in path.iter().enumerate() {
+            theta = theta.wrapping_add(unit(seed, j as u32, k) >> i);
+        }
+        *slot = theta;
+    }
+}
+
+/// One asker's scope state: the tracker fed the bytes of the context so far,
+/// so each read costs the new tokens' bytes, not the whole context.
+#[derive(Clone, Debug)]
+pub struct ScopeCursor {
+    tracker: crate::scope::Tracker,
+    fed: usize,
+    last: Option<u32>,
+    addr: Vec<u32>,
+    path: Vec<u32>,
+}
+
+impl ScopeCursor {
+    /// Feeds `ctx`'s tokens past those already fed. A context that does not
+    /// extend the one fed before (it is shorter, or its token at the old end
+    /// differs) restarts the tracker from the first token.
+    pub fn advance(&mut self, store: &Store, ctx: &[u32]) {
+        let extends =
+            self.fed <= ctx.len() && (self.fed == 0 || Some(ctx[self.fed - 1]) == self.last);
+        if !extends {
+            *self = store.scope_cursor();
+        }
+        if let Some(pieces) = &store.pieces {
+            for &t in &ctx[self.fed..] {
+                for &b in pieces.get(t).unwrap_or(&[]) {
+                    self.tracker.push(b);
+                }
+            }
+        }
+        self.fed = ctx.len();
+        self.last = ctx.last().copied();
+        self.tracker.path(&mut self.path);
+        scope_address(&store.params, &self.path, &mut self.addr);
+    }
+
+    /// Tokens fed so far.
+    pub fn fed(&self) -> usize {
+        self.fed
+    }
+}
+
 /// The store: token streams, their addresses and the exact three-token index.
 #[derive(Clone, Debug)]
 pub struct Store {
@@ -207,10 +347,20 @@ pub struct Store {
     /// `((1 + cos πa) / 2)^n` at the top 16 bits of the signed angle.
     table: Vec<i64>,
     digest: [u8; 32],
+    /// The tokenizer's byte table, when the store was built with one.
+    pieces: Option<Pieces>,
+    /// The scope address of each position, `dims` words each (empty without
+    /// pieces).
+    scope_addr: Vec<u32>,
+    /// Last token -> positions with a stored token after them, oldest first
+    /// (empty without pieces).
+    by_last: HashMap<u32, Vec<u32>>,
 }
 
-/// A fixed 32-bit hash of `(seed, j, t)` (splitmix64's finaliser).
-fn unit(seed: u64, j: u32, t: u32) -> u32 {
+/// A fixed 32-bit hash of `(seed, j, t)` (splitmix64's finaliser). Public so a
+/// caller can fold another kind of context (for example a typed scope path)
+/// onto the torus the same way [`address`] folds token ids.
+pub fn unit(seed: u64, j: u32, t: u32) -> u32 {
     let mut z = seed ^ ((j as u64) << 32 | t as u64);
     z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -253,6 +403,25 @@ impl Store {
     /// Builds a store from streams of token ids, in the order given (later
     /// streams are more recent).
     pub fn build(params: Params, streams: &[Vec<u32>]) -> Result<Store, Refuse> {
+        Store::build_inner(params, streams, None)
+    }
+
+    /// [`Store::build`] with the tokenizer's byte table, which turns on the
+    /// scope key ([`Rule::Scope`]). The table is part of the store's bytes and
+    /// so of its digest.
+    pub fn build_with_pieces(
+        params: Params,
+        streams: &[Vec<u32>],
+        pieces: Pieces,
+    ) -> Result<Store, Refuse> {
+        Store::build_inner(params, streams, Some(pieces))
+    }
+
+    fn build_inner(
+        params: Params,
+        streams: &[Vec<u32>],
+        pieces: Option<Pieces>,
+    ) -> Result<Store, Refuse> {
         params.check()?;
         let total: usize = streams.iter().map(Vec::len).sum();
         if total >= u32::MAX as usize || streams.len() >= u32::MAX as usize {
@@ -282,7 +451,28 @@ impl Store {
             debug_assert_eq!(tokens.len() - begin, toks.len());
         }
         starts.push(tokens.len() as u32);
-        let digest = digest_of(&params, streams);
+        let mut scope_addr = Vec::new();
+        let mut by_last: HashMap<u32, Vec<u32>> = HashMap::new();
+        if let Some(pc) = &pieces {
+            scope_addr = vec![0u32; total * d];
+            let mut path = Vec::new();
+            let mut pos = 0usize;
+            for toks in streams {
+                let mut tr = crate::scope::Tracker::default();
+                for (k, &t) in toks.iter().enumerate() {
+                    for &b in pc.get(t).unwrap_or(&[]) {
+                        tr.push(b);
+                    }
+                    tr.path(&mut path);
+                    scope_address(&params, &path, &mut scope_addr[pos * d..(pos + 1) * d]);
+                    if k + 1 < toks.len() {
+                        by_last.entry(t).or_default().push(pos as u32);
+                    }
+                    pos += 1;
+                }
+            }
+        }
+        let digest = digest_of(&params, streams, pieces.as_ref());
         Ok(Store {
             table: kernel_table(params.degree),
             params,
@@ -292,11 +482,30 @@ impl Store {
             addr,
             index,
             digest,
+            pieces,
+            scope_addr,
+            by_last,
         })
     }
 
     pub fn params(&self) -> Params {
         self.params
+    }
+
+    /// The byte table, when the store carries one.
+    pub fn pieces(&self) -> Option<&Pieces> {
+        self.pieces.as_ref()
+    }
+
+    /// A fresh scope cursor (nothing fed) for this store.
+    pub fn scope_cursor(&self) -> ScopeCursor {
+        ScopeCursor {
+            tracker: crate::scope::Tracker::default(),
+            fed: 0,
+            last: None,
+            addr: vec![0u32; self.params.dims as usize],
+            path: Vec::new(),
+        }
     }
 
     pub fn digest(&self) -> [u8; 32] {
@@ -337,6 +546,12 @@ impl Store {
             .sum()
     }
 
+    /// The kernel weight of an angle difference `delta` (a 32-bit turn): the
+    /// table entry [`Store::score`] sums per dimension.
+    pub fn kernel(&self, delta: u32) -> i64 {
+        self.table[(delta >> 16) as usize]
+    }
+
     /// Exact backward match of `ctx` against the stored context ending at
     /// `pos`, within its stream, up to [`MAX_COMPARE`].
     fn match_len(&self, ctx: &[u32], pos: usize) -> usize {
@@ -375,6 +590,11 @@ impl Store {
     /// One read of `ctx` under `rule`. `exclude` leaves out one stream's
     /// candidates (a store asked about one of its own streams).
     pub fn read(&self, ctx: &[u32], rule: Rule, exclude: Option<u32>) -> Verdict {
+        if rule == Rule::Scope {
+            let mut cur = self.scope_cursor();
+            cur.advance(self, ctx);
+            return self.read_scoped(ctx, &cur, exclude);
+        }
         let cands = self.candidates(ctx, exclude);
         if cands.is_empty() {
             return Verdict::Miss;
@@ -422,14 +642,61 @@ impl Store {
                 self.consensus(voters)
             }
             Rule::Flat => self.consensus(cands.iter().map(|&p| (p, 1)).collect()),
+            Rule::Scope => unreachable!("read answers Rule::Scope before the exact bucket"),
         }
+    }
+
+    /// [`Rule::Scope`]'s read with a cursor the caller keeps and has advanced
+    /// to `ctx` (so a served sequence pays only its new tokens' bytes).
+    pub fn read_scoped(&self, ctx: &[u32], cur: &ScopeCursor, exclude: Option<u32>) -> Verdict {
+        debug_assert_eq!(
+            cur.fed,
+            ctx.len(),
+            "scope cursor not advanced to the context"
+        );
+        if !self.candidates(ctx, exclude).is_empty() || self.pieces.is_none() {
+            return self.read(ctx, Rule::Freq, exclude);
+        }
+        let Some(&last) = ctx.last() else {
+            return Verdict::Miss;
+        };
+        let Some(bucket) = self.by_last.get(&last) else {
+            return Verdict::Miss;
+        };
+        let d = self.params.dims as usize;
+        let mut scored: Vec<(u32, i64)> = bucket
+            .iter()
+            .rev()
+            .filter(|&&p| Some(self.stream[p as usize]) != exclude)
+            .take(self.params.cap as usize)
+            .map(|&p| {
+                let key = &self.scope_addr[p as usize * d..(p as usize + 1) * d];
+                let s = cur
+                    .addr
+                    .iter()
+                    .zip(key)
+                    .map(|(q, k)| self.kernel(q.wrapping_sub(*k)))
+                    .sum();
+                (p, s)
+            })
+            .collect();
+        if scored.is_empty() {
+            return Verdict::Miss;
+        }
+        // The nearest by scope; on a tie the more recent. Then most recent
+        // first, as the consensus expects.
+        scored.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
+        scored.truncate(SCOPE_VOTERS);
+        scored.sort_by_key(|b| std::cmp::Reverse(b.0));
+        self.consensus(scored)
     }
 
     /// Token by token, the next token with the most weight among the voters
     /// that agree so far, while it holds at least half of their weight.
     /// Voters are most recent first; a tie on weight goes to the token whose
-    /// most recent voter is the latest.
-    fn consensus(&self, mut voters: Vec<(u32, i64)>) -> Verdict {
+    /// most recent voter is the latest. Voters are store positions; public so a
+    /// caller that chose voters by another address votes the same way.
+    pub fn consensus(&self, mut voters: Vec<(u32, i64)>) -> Verdict {
         let mut out = Vec::new();
         let mut from = voters.first().map(|v| v.0).unwrap_or(0);
         for k in 0..MAX_DRAFT {
@@ -473,7 +740,7 @@ impl Store {
         let streams: Vec<Vec<u32>> = (0..self.streams())
             .map(|s| self.stream_tokens(s).to_vec())
             .collect();
-        encode(&self.params, &streams)
+        encode(&self.params, &streams, self.pieces.as_ref())
     }
 
     /// Reads [`Store::encode`]'s bytes. Anything else is refused by name.
@@ -483,7 +750,7 @@ impl Store {
             return Err(Refuse::Format("magic".into()));
         }
         let version = r.u32()?;
-        if version != VERSION {
+        if version != VERSION && version != VERSION_PIECES {
             return Err(Refuse::Format(format!("version {version}")));
         }
         let params = Params {
@@ -507,20 +774,40 @@ impl Store {
                     .collect(),
             );
         }
+        let mut pieces = None;
+        if version == VERSION_PIECES {
+            let count = r.u32()? as usize;
+            let mut ends = Vec::with_capacity(count.min(1 << 22));
+            let mut table = Vec::new();
+            for _ in 0..count {
+                let len = r.u32()? as usize;
+                table.extend_from_slice(r.take(len)?);
+                if table.len() >= u32::MAX as usize {
+                    return Err(Refuse::TooLarge);
+                }
+                ends.push(table.len() as u32);
+            }
+            pieces = Some(Pieces { ends, bytes: table });
+        }
         if r.at != bytes.len() {
             return Err(Refuse::Format(format!(
                 "{} trailing bytes",
                 bytes.len() - r.at
             )));
         }
-        Store::build(params, &streams)
+        Store::build_inner(params, &streams, pieces)
     }
 }
 
-fn encode(p: &Params, streams: &[Vec<u32>]) -> Vec<u8> {
+fn encode(p: &Params, streams: &[Vec<u32>], pieces: Option<&Pieces>) -> Vec<u8> {
     let mut b = Vec::new();
     b.extend_from_slice(MAGIC);
-    for w in [VERSION, p.dims, p.window, p.degree, p.cap] {
+    let version = if pieces.is_some() {
+        VERSION_PIECES
+    } else {
+        VERSION
+    };
+    for w in [version, p.dims, p.window, p.degree, p.cap] {
         b.extend_from_slice(&w.to_le_bytes());
     }
     b.extend_from_slice(&p.seed.to_le_bytes());
@@ -531,13 +818,21 @@ fn encode(p: &Params, streams: &[Vec<u32>]) -> Vec<u8> {
             b.extend_from_slice(&t.to_le_bytes());
         }
     }
+    if let Some(pc) = pieces {
+        b.extend_from_slice(&(pc.len() as u32).to_le_bytes());
+        for id in 0..pc.len() as u32 {
+            let piece = pc.get(id).unwrap_or(&[]);
+            b.extend_from_slice(&(piece.len() as u32).to_le_bytes());
+            b.extend_from_slice(piece);
+        }
+    }
     b
 }
 
 /// SHA-256 of the encoded store: the identity a lane and a replay bind.
-fn digest_of(p: &Params, streams: &[Vec<u32>]) -> [u8; 32] {
+fn digest_of(p: &Params, streams: &[Vec<u32>], pieces: Option<&Pieces>) -> [u8; 32] {
     let mut out = [0u8; 32];
-    out.copy_from_slice(&Sha256::digest(encode(p, streams)));
+    out.copy_from_slice(&Sha256::digest(encode(p, streams, pieces)));
     out
 }
 

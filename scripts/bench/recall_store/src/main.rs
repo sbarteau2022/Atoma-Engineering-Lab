@@ -11,6 +11,8 @@
 //!
 //! Provenance: written in this repository for TORUS-RECALL, 2026-12-19.
 
+mod rel;
+
 use om_torus::recall_store::{Rule, Store, Verdict, CARD_PARAMS};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -66,8 +68,101 @@ fn run(store: &Store, streams: &[(Vec<u32>, Option<u32>)], rule: Rule) -> Tally 
     t
 }
 
+/// `rel <tokenizer dir> <home list> <held list>`: arm TORUS-REL (card part 7), CODE only.
+fn main_rel(args: &[String]) -> ExitCode {
+    let dir = PathBuf::from(&args[0]);
+    let program = match om_discover::vocabulary(&dir).and_then(|v| om_transduce::compile(&v)) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("tokenizer in {}: {e:?}", dir.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .expect("rust grammar");
+    let bytes_of = |id: u32| program.bytes_of(id).map(<[u8]>::to_vec);
+    let mut load = |list: &str| -> (Vec<rel::Coded>, usize) {
+        let mut out = Vec::new();
+        let mut excluded = 0;
+        for f in std::fs::read_to_string(list)
+            .unwrap_or_else(|e| panic!("{list}: {e}"))
+            .lines()
+            .filter(|l| !l.is_empty())
+        {
+            let data = std::fs::read(f).unwrap_or_else(|e| panic!("{f}: {e}"));
+            let ids = program
+                .ingress(&data)
+                .unwrap_or_else(|e| panic!("{f}: {e:?}"))
+                .ids;
+            match rel::code(&data, ids, &bytes_of, &mut parser) {
+                Some(c) => out.push(c),
+                None => excluded += 1,
+            }
+        }
+        (out, excluded)
+    };
+    let (home, home_x) = load(&args[1]);
+    let (held, held_x) = load(&args[2]);
+    println!(
+        "TORUS-REL CODE: home {} streams ({} excluded), held {} streams ({} excluded)",
+        home.len(),
+        home_x,
+        held.len(),
+        held_x
+    );
+    let pieces = om_torus::recall_store::Pieces::from_fn(program.id_count(), |id| {
+        program.bytes_of(id)
+    })
+    .expect("byte table");
+    let h = rel::Home::build(&home, pieces);
+    let home_q: Vec<(&rel::Coded, Option<u32>)> =
+        home.iter().enumerate().map(|(i, c)| (c, Some(i as u32))).collect();
+    let held_q: Vec<(&rel::Coded, Option<u32>)> = held.iter().map(|c| (c, None)).collect();
+    println!("split arm       T/S     cover   precision fb_steps fb_cover fb_prec  fb_acc/step ns/ask  tokens");
+    for (split, qs) in [("HOME", &home_q), ("HELD", &held_q)] {
+        let results: Vec<(rel::Arm, rel::Tally)> = std::thread::scope(|sc| {
+            let hs: Vec<_> = rel::Arm::ALL
+                .into_iter()
+                .map(|a| {
+                    let h = &h;
+                    sc.spawn(move || (a, rel::run(h, qs, a)))
+                })
+                .collect();
+            hs.into_iter().map(|x| x.join().unwrap()).collect()
+        });
+        let ntok: usize = qs.iter().map(|q| q.0.ids.len()).sum();
+        for (a, t) in results {
+            let div = |x: u64, y: u64| if y == 0 { 0.0 } else { x as f64 / y as f64 };
+            println!(
+                "{:<5} {:<9} {:<7.4} {:<7.4} {:<9.4} {:<8} {:<8.4} {:<8.4} {:<11.4} {:<7.0} {}",
+                split,
+                a.name(),
+                div(t.tokens, t.steps),
+                div(t.drafted_steps, t.steps),
+                div(t.accepted, t.drafted),
+                t.fb_steps,
+                div(t.fb_drafted_steps, t.fb_steps),
+                div(t.fb_accepted, t.fb_drafted),
+                div(t.fb_accepted, t.fb_steps),
+                t.ns as f64 / t.steps as f64,
+                ntok
+            );
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("rel") {
+        if args.len() != 4 {
+            eprintln!("usage: recall-store-bench rel <tokenizer dir> <home list> <held list>");
+            return ExitCode::FAILURE;
+        }
+        return main_rel(&args[1..]);
+    }
     if args.len() < 2 {
         eprintln!("usage: recall-store-bench <tokenizer dir> NAME=home.list:held.list ...");
         return ExitCode::FAILURE;
@@ -113,8 +208,10 @@ fn main() -> ExitCode {
         let held_q: Vec<(Vec<u32>, Option<u32>)> = held.iter().map(|s| (s.clone(), None)).collect();
         for (split, qs) in [("HOME", &home_q), ("HELD", &held_q)] {
             let results: Vec<(Rule, Tally)> = std::thread::scope(|sc| {
+                // Part 6's four rules; `scope` needs a byte table (part 7, `rel`).
                 let hs: Vec<_> = Rule::ALL
                     .into_iter()
+                    .filter(|r| *r != Rule::Scope)
                     .map(|r| {
                         let store = &store;
                         sc.spawn(move || (r, run(store, qs, r)))

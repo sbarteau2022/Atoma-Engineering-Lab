@@ -34,7 +34,7 @@ const USAGE: &str =
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
                   [--draft lookup|recall [--draft-len N]
-                   [--recall-store FILE] [--recall-rule recent|freq|torus|flat]]
+                   [--recall-store FILE] [--recall-rule recent|freq|torus|flat|scope]]
                   [--pipeline-depth 1|2]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
@@ -44,7 +44,7 @@ const USAGE: &str =
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx] [--draft lookup|recall [--draft-len N]
                   [--recall-store FILE] [--recall-rule R]]
-       om-server recall-store --out FILE IDS_FILE...
+       om-server recall-store --out FILE [--tokenizer-dir DIR] IDS_FILE...
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
        om-server ids --tokenizer-dir DIR --text FILE --max-bytes N --count N --out FILE
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
@@ -131,8 +131,12 @@ const USAGE: &str =
                   without it. The store's digest and rule are part of the
                   scheduler policy: verify-run needs the same flags and file.
   --recall-store FILE  with --draft recall: the store (om-server recall-store)
-  --recall-rule R with --draft recall: recent, freq, torus or flat (default
-                  freq, the HOME winner of toroidal-recall-r22.txt part 6)
+  --recall-rule R with --draft recall: recent, freq, torus, flat or scope
+                  (default freq, the HOME winner of toroidal-recall-r22.txt
+                  part 6). scope = freq plus the typed-scope second key where
+                  the exact key misses (part 7); it needs a store written with
+                  --tokenizer-dir and the same --tokenizer-dir here, whose
+                  byte table must equal the store's
   --draft-len N   with --draft lookup or recall: draft at most N tokens
                   (1 to 16) instead of as many as the lane offers (at most 16)
   --ref-pages, --ref-max-running, --ref-max-waiting, --ref-ingress
@@ -152,6 +156,10 @@ const USAGE: &str =
                   (default evidence/d2-attention/<os>-<arch>/d2-verify.txt).
                   --replay PATH also writes the replay lines, to find where
                   two machines part.
+  recall-store    write a toroidal recall store (lane R) from id files, one
+                  stream each, later files more recent; prints its digest.
+                  --tokenizer-dir DIR adds that tokenizer's byte table, which
+                  --recall-rule scope needs. Refuses an existing --out FILE.
   verify-run      check a run directory with om_drive::verify_run: the manifest
                   against HEX, each log against its head, and a replay of the
                   inputs on a fresh engine built from the --model folder: the
@@ -203,6 +211,9 @@ enum Command {
     RecallStore {
         out: PathBuf,
         inputs: Vec<PathBuf>,
+        /// With `--tokenizer-dir`: the store carries this tokenizer's byte
+        /// table, which turns on `--recall-rule scope`.
+        tokenizer_dir: Option<PathBuf>,
     },
     /// `d2 verify`: the four D-2 modules against the check script's vectors.
     D2Verify {
@@ -332,13 +343,19 @@ impl DraftFlags {
                 let rule = match self.rule.as_deref() {
                     None => RECALL_DEFAULT_RULE,
                     Some(r) => om_torus::recall_store::Rule::parse(r).ok_or_else(|| {
-                        format!("--recall-rule {r}: need recent, freq, torus or flat")
+                        format!("--recall-rule {r}: need recent, freq, torus, flat or scope")
                     })?,
                 };
                 let bytes = std::fs::read(&path)
                     .map_err(|e| format!("--recall-store {}: {e}", path.display()))?;
                 let store = om_torus::recall_store::Store::decode(&bytes)
                     .map_err(|e| format!("--recall-store {}: {e}", path.display()))?;
+                if rule == om_torus::recall_store::Rule::Scope && store.pieces().is_none() {
+                    return Err(format!(
+                        "--recall-rule scope: --recall-store {} has no byte table; write it with om-server recall-store --tokenizer-dir DIR",
+                        path.display()
+                    ));
+                }
                 DraftLane {
                     length,
                     source: om_drive::DraftSource::Recall(om_drive::RecallLane {
@@ -355,6 +372,38 @@ impl DraftFlags {
         lane.check().map_err(|e| e.to_string())?;
         Ok(Some(lane))
     }
+}
+
+/// Refuses a scope store whose byte table is not the tokenizer's in `dir`,
+/// naming the first id that differs: the scope key reads a context's text
+/// through the table, so another tokenizer's table would type the wrong text.
+fn scope_table_matches(
+    store: &om_torus::recall_store::Store,
+    dir: &std::path::Path,
+) -> Result<(), String> {
+    let edge =
+        TextEdge::load(dir).map_err(|e| format!("--tokenizer-dir {}: {e}", dir.display()))?;
+    let program = edge.program();
+    let table = store
+        .pieces()
+        .ok_or("--recall-rule scope: the store has no byte table")?;
+    if table.len() != program.id_count() {
+        return Err(format!(
+            "--recall-rule scope: the store's byte table has {} ids, the tokenizer in {} has {}",
+            table.len(),
+            dir.display(),
+            program.id_count()
+        ));
+    }
+    for id in 0..table.len() as u32 {
+        if table.get(id) != program.bytes_of(id) {
+            return Err(format!(
+                "--recall-rule scope: id {id} has other bytes in the store's table than in the tokenizer in {}",
+                dir.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A count of at least 1.
@@ -542,7 +591,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             "--recall-rule" => {
                 let v = args
                     .next()
-                    .ok_or("--recall-rule needs recent, freq, torus or flat")?;
+                    .ok_or("--recall-rule needs recent, freq, torus, flat or scope")?;
                 draft.rule(&v);
                 engine_flags.push(("--recall-rule", Some(EngineName::Reference)));
             }
@@ -551,6 +600,18 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
         }
     }
     config.draft = draft.lane()?;
+    if let Some(DraftLane {
+        source: om_drive::DraftSource::Recall(r),
+        ..
+    }) = &config.draft
+    {
+        if r.rule == om_torus::recall_store::Rule::Scope {
+            let dir = tokenizer_dir.as_ref().ok_or(
+                "--recall-rule scope needs --tokenizer-dir DIR: the store's byte table is checked against the served tokenizer",
+            )?;
+            scope_table_matches(&r.store, dir)?;
+        }
+    }
     let engine = match engine {
         Some(chosen) => {
             let named = chosen.name();
@@ -613,7 +674,7 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             "--draft" => draft.draft(&value("lookup or recall")?)?,
             "--draft-len" => draft.len(&value("a count")?)?,
             "--recall-store" => draft.store(&value("a file")?),
-            "--recall-rule" => draft.rule(&value("recent, freq, torus or flat")?),
+            "--recall-rule" => draft.rule(&value("recent, freq, torus, flat or scope")?),
             other => return Err(format!("verify-run: unknown argument {other}")),
         }
     }
@@ -659,10 +720,15 @@ fn parse_ids(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
 
 /// The arguments after `recall-store`: `--out FILE` and one or more id files.
 fn parse_recall_store(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let (mut out, mut inputs) = (None, Vec::new());
+    let (mut out, mut inputs, mut tokenizer_dir) = (None, Vec::new(), None);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--out" => out = Some(PathBuf::from(args.next().ok_or("--out needs a file")?)),
+            "--tokenizer-dir" => {
+                tokenizer_dir = Some(PathBuf::from(
+                    args.next().ok_or("--tokenizer-dir needs a directory")?,
+                ))
+            }
             other if other.starts_with("--") => {
                 return Err(format!("recall-store: unknown argument {other}"))
             }
@@ -677,14 +743,19 @@ fn parse_recall_store(mut args: impl Iterator<Item = String>) -> Result<Command,
     Ok(Command::RecallStore {
         out: out.ok_or("recall-store needs --out FILE")?,
         inputs,
+        tokenizer_dir,
     })
 }
 
 /// Writes a recall store from id files, one stream each, in the order given
 /// (later files are more recent), with the card's parameters. Prints the
 /// store's digest, the digest a lane and a replay bind.
-fn recall_store_build(out: &std::path::Path, inputs: &[PathBuf]) -> Result<String, String> {
-    use om_torus::recall_store::{Store, CARD_PARAMS};
+fn recall_store_build(
+    out: &std::path::Path,
+    inputs: &[PathBuf],
+    tokenizer_dir: Option<&std::path::Path>,
+) -> Result<String, String> {
+    use om_torus::recall_store::{Pieces, Store, CARD_PARAMS};
     let mut streams = Vec::with_capacity(inputs.len());
     for p in inputs {
         let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -703,7 +774,18 @@ fn recall_store_build(out: &std::path::Path, inputs: &[PathBuf]) -> Result<Strin
                 .collect::<Vec<u32>>(),
         );
     }
-    let store = Store::build(CARD_PARAMS, &streams).map_err(|e| e.to_string())?;
+    let store = match tokenizer_dir {
+        None => Store::build(CARD_PARAMS, &streams),
+        Some(dir) => {
+            let edge = TextEdge::load(dir)
+                .map_err(|e| format!("--tokenizer-dir {}: {e}", dir.display()))?;
+            let program = edge.program();
+            let pieces = Pieces::from_fn(program.id_count(), |id| program.bytes_of(id))
+                .map_err(|e| e.to_string())?;
+            Store::build_with_pieces(CARD_PARAMS, &streams, pieces)
+        }
+    }
+    .map_err(|e| e.to_string())?;
     if out.exists() {
         return Err(format!(
             "{}: exists; a store is written once",
@@ -713,10 +795,13 @@ fn recall_store_build(out: &std::path::Path, inputs: &[PathBuf]) -> Result<Strin
     std::fs::write(out, store.encode()).map_err(|e| format!("{}: {e}", out.display()))?;
     let d: String = store.digest().iter().map(|b| format!("{b:02x}")).collect();
     Ok(format!(
-        "recall_store: {}\nstreams: {}\ntokens: {}\nsha256: {d}\n",
+        "recall_store: {}\nstreams: {}\ntokens: {}\nbyte_table: {}\nsha256: {d}\n",
         out.display(),
         store.streams(),
-        store.len()
+        store.len(),
+        store
+            .pieces()
+            .map_or("none".to_string(), |p| format!("{} ids", p.len()))
     ))
 }
 
@@ -926,8 +1011,13 @@ fn main() -> ExitCode {
     {
         return d2_verify(vectors, receipt.as_deref(), replay.as_deref());
     }
-    if let Command::RecallStore { out, inputs } = &command {
-        return match recall_store_build(out, inputs) {
+    if let Command::RecallStore {
+        out,
+        inputs,
+        tokenizer_dir,
+    } = &command
+    {
+        return match recall_store_build(out, inputs, tokenizer_dir.as_deref()) {
             Ok(text) => {
                 print!("{text}");
                 ExitCode::SUCCESS
@@ -1528,17 +1618,17 @@ mod tests {
             .collect();
         std::fs::write(&ids, &raw).unwrap();
         let file = dir.join("store.omr");
-        let text = recall_store_build(&file, std::slice::from_ref(&ids)).unwrap();
+        let text = recall_store_build(&file, std::slice::from_ref(&ids), None).unwrap();
         assert!(
             text.contains("streams: 1") && text.contains("tokens: 9"),
             "{text}"
         );
-        assert!(recall_store_build(&file, std::slice::from_ref(&ids))
+        assert!(recall_store_build(&file, std::slice::from_ref(&ids), None)
             .unwrap_err()
             .contains("exists"));
         std::fs::write(dir.join("odd.ids"), [1u8, 2, 3]).unwrap();
         assert!(
-            recall_store_build(&dir.join("x.omr"), &[dir.join("odd.ids")])
+            recall_store_build(&dir.join("x.omr"), &[dir.join("odd.ids")], None)
                 .unwrap_err()
                 .contains("not a whole number")
         );
@@ -1561,6 +1651,21 @@ mod tests {
             Ok(Some(DraftLane { length: DraftLength::Fixed(2), source: om_drive::DraftSource::Recall(r) }))
                 if r.rule == om_torus::recall_store::Rule::Torus
         ));
+        // Rule scope needs the store's byte table; a store written without
+        // --tokenizer-dir has none and is refused, naming the fix.
+        let e = draft_of(&[
+            "--draft",
+            "recall",
+            "--recall-store",
+            f,
+            "--recall-rule",
+            "scope",
+        ])
+        .unwrap_err();
+        assert!(
+            e.contains("has no byte table") && e.contains("--tokenizer-dir"),
+            "{e}"
+        );
         assert_eq!(
             draft_of(&["--draft", "recall"]),
             Err("--draft recall needs --recall-store FILE (a store written by om-server recall-store)".into())
@@ -1582,7 +1687,7 @@ mod tests {
                 "--recall-rule",
                 "nearest"
             ]),
-            Err("--recall-rule nearest: need recent, freq, torus or flat".into())
+            Err("--recall-rule nearest: need recent, freq, torus, flat or scope".into())
         );
         assert_eq!(
             draft_of(&["--draft", "recall", "--draft", "lookup"]),

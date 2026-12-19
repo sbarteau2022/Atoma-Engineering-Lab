@@ -4,7 +4,11 @@
 # real Qwen3.5-0.8B token streams, HOME (leave one stream out) and HELD-OUT.
 # Corpora are pinned to commit 846f244 as part 4 preregistered them. Needs the
 # branch fixtures/qwen35-tokenizer. Usage: scripts/bench/recall_store.sh [out file]
+# With `rel` first it reruns part 7 (arm TORUS-REL, CODE only) instead:
+#   scripts/bench/recall_store.sh rel [out file]
 set -euo pipefail
+mode=main
+if [ "${1:-}" = rel ]; then mode=rel; shift; fi
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 pin=846f244
@@ -51,6 +55,10 @@ while IFS= read -r line; do
 done < "$work/cases.jsonl"
 cargo build --release --quiet --manifest-path scripts/bench/recall_store/Cargo.toml
 bin="${CARGO_TARGET_DIR:-scripts/bench/recall_store/target}/release/recall-store-bench"
+if [ "$mode" = rel ]; then
+  "$bin" rel "$work/tok" "$work/code_home" "$work/code_held" | tee "${1:-/dev/stdout}"
+  exit 0
+fi
 "$bin" "$work/tok" \
   "CODE=$work/code_home:$work/code_held" \
   "PROSE=$work/prose_home:$work/prose_held" \

@@ -20,7 +20,7 @@ use om_ir::regulator::EventBody;
 use om_regulator::RegulatorLog;
 use om_sched::InputLog;
 use om_server::reference::ReferenceConfig;
-use om_torus::recall_store::{Rule, Store, CARD_PARAMS};
+use om_torus::recall_store::{Pieces, Rule, Store, CARD_PARAMS};
 use std::sync::Arc;
 
 fn tokens_of(j: &serde_json::Value) -> Vec<u32> {
@@ -52,17 +52,33 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
         })
         .collect();
     let _ = probe.shutdown().await;
-    let store = Arc::new(Store::build(CARD_PARAMS, &sessions).unwrap());
-    let other = Arc::new(Store::build(CARD_PARAMS, &sessions[..2]).unwrap());
+    let plain_store = Arc::new(Store::build(CARD_PARAMS, &sessions).unwrap());
+    let plain_other = Arc::new(Store::build(CARD_PARAMS, &sessions[..2]).unwrap());
+    // Rule scope needs a byte table. The reference executor has no tokenizer:
+    // a Rust-shaped table over its ids stands in for one (test data).
+    const PIECES: [&[u8]; 10] = [
+        b"fn f() ", b"{ ", b"} ", b"x", b"(", b") ", b"; ", b"match ", b"impl T ", b"y",
+    ];
+    let ids = 1 + *sessions.iter().flatten().max().unwrap() as usize;
+    let table = || Pieces::from_fn(ids, |id| Some(PIECES[id as usize % PIECES.len()])).unwrap();
+    let scoped_store = Arc::new(Store::build_with_pieces(CARD_PARAMS, &sessions, table()).unwrap());
+    let scoped_other =
+        Arc::new(Store::build_with_pieces(CARD_PARAMS, &sessions[..2], table()).unwrap());
     for (rule, length) in [
         (Rule::Freq, DraftLength::MatchLength),
         (Rule::Torus, DraftLength::MatchLength),
         (Rule::Recent, DraftLength::Fixed(3)),
+        (Rule::Scope, DraftLength::MatchLength),
     ] {
+        let (store, other) = if rule == Rule::Scope {
+            (&scoped_store, &scoped_other)
+        } else {
+            (&plain_store, &plain_other)
+        };
         let lane = DraftLane {
             length,
             source: DraftSource::Recall(RecallLane {
-                store: Arc::clone(&store),
+                store: Arc::clone(store),
                 rule,
             }),
         };
@@ -151,7 +167,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
             draft: Some(DraftLane {
                 length,
                 source: DraftSource::Recall(RecallLane {
-                    store: Arc::clone(&other),
+                    store: Arc::clone(other),
                     rule,
                 }),
             }),
@@ -165,7 +181,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
             draft: Some(DraftLane {
                 length,
                 source: DraftSource::Recall(RecallLane {
-                    store: Arc::clone(&store),
+                    store: Arc::clone(store),
                     rule: if rule == Rule::Flat {
                         Rule::Freq
                     } else {
@@ -176,6 +192,20 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
             ..spec.clone()
         };
         assert!(om_drive::verify_run(&dir.0, rec.digest, &another_rule).is_err());
+        if rule == Rule::Scope {
+            // The same streams without the byte table are another store.
+            let untabled = EngineSpec {
+                draft: Some(DraftLane {
+                    length,
+                    source: DraftSource::Recall(RecallLane {
+                        store: Arc::clone(&plain_store),
+                        rule,
+                    }),
+                }),
+                ..spec.clone()
+            };
+            assert!(om_drive::verify_run(&dir.0, rec.digest, &untabled).is_err());
+        }
         let session = EngineSpec {
             draft: Some(DraftLane {
                 length,
