@@ -439,3 +439,94 @@ Parts 1 to 4 are written and committed BEFORE any measurement of part 5 is run.
          or more, where it is right 48 to 97 percent of the time; elsewhere
          leave the token rule. Small, measurable on the M1.
       c. 7.8 a (span kinds in DraftView) gives the typed half of the address.
+
+9. BUILD STEP UNDER R22: A RELATIONAL ADDRESS AND A DEPTH GATE (2026-12-19; the
+   owner, 02:38Z: "Do it", "Run the r22 protocol". PARTS 9.1 TO 9.4 WERE
+   COMMITTED BEFORE THE TOOL WAS EXTENDED AND BEFORE ANY RUN OF THESE ARMS)
+  9.1 Step back. The goal the lane serves is tokens per second on the served
+      path with the output unchanged: every drafted token the model accepts is
+      a model step saved, every drafted token it rejects is a share of a step
+      wasted. Part 8 found that the whole next phrase is picked right far more
+      often when the address (the chain of phrases before it) is deep, and
+      that with exact wording deep addresses are rare. Two things follow and
+      are what "do it" covers: (a) compile the address from something looser
+      than wording so depth is reachable, (b) let depth decide when to draft.
+      Code this lands in: crates/om-drive/src/lane.rs (the lane's rule, its
+      rules text and policy digest, tables, AUTO-1 length control) and the
+      view the core hands it (om-sched DraftView). Neighbours: the regulator
+      scores cost to finish (PR 118) and already pays for wrong drafts; the
+      typed DAG (om-dag) holds span kinds the lane does not see (7.2).
+  9.2 Frontier (searched 2026-12-19; abstracts read through the arXiv record,
+      not the papers):
+      F-4 DReSD, arXiv 2502.15572 (ACL Findings 2025): the published form of
+          "relation, not wording". Says sparse retrieval (REST) is limited by
+          "short contexts and exact string matching"; retrieves by nearest
+          neighbour over contextual token embeddings; reports 87% higher
+          acceptance and 65% longer accepted runs than REST. It needs the
+          model's embeddings and a nearest-neighbour index.
+      F-5 SwitchSD, arXiv 2609.20186: copy drafters suffer "accidental
+          repetitions where surface-level n-gram overlap does not reflect a
+          structural intent to copy"; gates copying with trained probes on the
+          target's hidden state (AUC above 0.99). The same restraint problem
+          as (b), solved with weights.
+      F-6 SpecRouter / ReFit, arXiv 2612.00644: a 0.58M-parameter predictor on
+          the hidden state picks the drafter with the lowest cost per
+          committed token; notes that with deterministic drafters and greedy
+          verification the committed length at every prefix is computable
+          exactly offline. Same decision as the lane's AUTO-1, with weights.
+      F-7 Copy-as-Decode, arXiv 2604.18170 (withdrawn version on record): on
+          edits 74 to 98 percent of gold tokens are reachable by line copies.
+          Consistent with EDIT here.
+      Known from the field and not re-read today: class-based n-gram models
+      (Brown et al. 1992) group words by shared neighbours to predict from
+      classes.
+      Where this leaves us: looser-than-wording retrieval and copy gating are
+      both published and both pay, and both published forms need the model's
+      hidden state or embeddings and trained parts. What is open, and what the
+      owner's decision of 2026-12-17 requires (weightless, lossless,
+      replayable), is the same two moves with no weights: an address compiled
+      from deterministic relational classes, and a gate read from address
+      depth. Not claimed novel beyond this search.
+  9.3 Design under test.
+      Class. Two phrases are in one class when each has occurred between the
+      same exact previous phrase and the same exact next phrase (they filled
+      the same slot). Classes are merged as slots repeat (union-find), only
+      from text already seen: a phrase's slot is known when its successor is
+      complete. Deterministic, a function of the sequence alone.
+      Class address. Depth of an earlier occurrence k for boundary j: the
+      number of m = 0, 1, ... with class(phrase k-m) = class(phrase j-1-m),
+      capped at 16. Arm FC drafts the exact tokens of the phrase after the
+      deepest earlier occurrence (ties to the most recent). FX is part 8's F
+      (exact identities), recomputed by the same code as the control.
+      Gate. The token rule T answers only where a depth signal clears a
+      threshold: exact phrase depth at least 1, 2, 3; class depth at least 1,
+      2, 3; and, as the control the lane already owns, token match length at
+      least 6, 12, 24.
+      Combined arm X: FC's phrase where class depth is 3 or more, else T.
+      Reported: share of boundaries answered, WHOLE, accepted tokens per
+      boundary, WRONG as a share of answers; class statistics (classes with
+      more than one phrase, largest class as a share of phrase occurrences).
+      Same six pinned texts, same tokenizer, boundaries as in 8.3. Limits as
+      8.3: text as its own model, phrases cut at punctuation.
+  9.4 Hypotheses and kill lines (general text = P3, P5, CODE, PROSE):
+      H-14 Coverage. Boundaries with class depth 3 or more are at least twice
+           those with exact depth 3 or more on at least three of the four.
+           KILL: under 1.2 times on all four.
+      H-15 Yield. Whole next phrases given at depth 3 or more, in points of
+           all boundaries, are at least 1.0 higher for FC than FX on at least
+           three of the four, and FC's WHOLE share of its depth-3-or-more
+           answers is at least 30 percent. KILL: gain under 0.2 points on all
+           four (more addresses, no more right phrases).
+      H-16 No collapse. The largest class holds under 20 percent of phrase
+           occurrences on all six. KILL: over 50 percent on any general text.
+      H-17 Gate. T gated at exact phrase depth 2 or more has a WRONG share of
+           answers at most half of ungated T's on at least three of the four
+           and keeps at least half of T's accepted tokens. KILL: WRONG share
+           above 0.8 of ungated on all four, or under a quarter of the
+           accepted tokens kept on all four.
+      H-18 Phrase depth is a better gate than token match length: against the
+           token-length threshold (6, 12, 24) whose answered share is nearest,
+           the exact-depth-2 gate has the lower WRONG share on at least three
+           of the four. KILL: lower on none (then the gate to build is a
+           longer minimum match, which the lane already has the means for).
+      What is built in the lane afterwards is what these lines leave standing.
