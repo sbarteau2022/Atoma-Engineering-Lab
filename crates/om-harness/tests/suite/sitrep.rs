@@ -123,6 +123,7 @@ fn record_policy(
     let mut tools = EnginePort::new(&engine);
     let mut clock = Clock::ticking(7);
     let ports = LoopPorts {
+        code: None,
         verifier: verifier.as_mut().map(|v| v as &mut dyn VerifierPort),
         memory: memory.as_mut().map(|m| m as &mut dyn MemoryPort),
 

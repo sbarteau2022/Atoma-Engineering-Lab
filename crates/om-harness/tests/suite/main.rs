@@ -12,6 +12,7 @@
 mod common;
 
 mod agent_archive;
+mod agent_code;
 mod agent_finish;
 mod agent_graph;
 mod agent_held;
@@ -24,6 +25,7 @@ mod agent_reset;
 mod agent_slice;
 mod agent_turns;
 mod campaign_judges;
+mod code_kit;
 mod digests;
 mod encoding;
 mod executor;
@@ -34,4 +36,5 @@ mod real_run;
 mod replay;
 mod resume;
 mod sitrep;
+mod slice_code;
 mod store;

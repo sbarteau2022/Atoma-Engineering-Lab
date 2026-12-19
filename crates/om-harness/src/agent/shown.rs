@@ -11,12 +11,14 @@
 //! The sentences are English and fixed here; the wording of notices the loop
 //! adds on a schedule is plan data instead (C12 b).
 
+use super::code::{CodeSeam, SeamClass, SymbolFact};
 use om_ir::harness::Digest32;
 use om_ir::harness::{Ended, RefusalKind};
 use om_ir::harness_loop::{
     ArgFault, ArgValue, AttemptFault, GraphFault, MemoryAnswer, MemoryOp, Message, NoteKind,
     NoticeRole, ParamType, PathFault, SchemaWhy, ToolOffer, MAX_WORKSPACE_FILE_BYTES,
 };
+use om_ir::harness_loop::{CodeFault, MAX_SYMBOL_READ_BYTES};
 
 fn lossy(bytes: &[u8]) -> String {
     format!("{:?}", String::from_utf8_lossy(bytes))
@@ -594,6 +596,104 @@ pub(crate) fn file_text(
     format!(
         "file {path} lines {first}..={last} of {lines} (key sha256={key}, content sha256={content})\n{shown}"
     )
+}
+
+/// A symbol read or a seam walk refused (packet CODE-4): the hole, named.
+pub(crate) fn code_refused_text(path: &[u8], name: &[u8], fault: &CodeFault) -> String {
+    let why = match fault {
+        CodeFault::NoSuchFile => "the code graph was not built from this file".to_string(),
+        CodeFault::FileLevelOnly => "the code graph holds this file at file level only (it has no symbols there); read it with the file read tool".to_string(),
+        CodeFault::NoSuchSymbol => "the file holds no symbol of that name; a name is the in-file path, as Type, Type::method or <impl Type>::method".to_string(),
+        CodeFault::Ambiguous { definitions } => format!("the name has {definitions} definitions in the file; read the file by lines"),
+        CodeFault::Stale { key, .. } => format!("the workspace's file (key sha256={key}) is not the one the code graph was built from"),
+        CodeFault::OutOfSlice => "the symbol is outside this run's slice: read only its interior and boundary symbols and paths".to_string(),
+        CodeFault::TooLarge { bytes } => format!("the symbol is {bytes} bytes, longer than {MAX_SYMBOL_READ_BYTES}; read the file by lines"),
+        CodeFault::File(f) => return format!(
+            "refused: no symbol {}::{}: {}",
+            String::from_utf8_lossy(path),
+            String::from_utf8_lossy(name),
+            path_refused_text(path, f)
+                .strip_prefix("refused: ")
+                .unwrap_or("the workspace refused the file")
+        ),
+    };
+    format!(
+        "refused: no symbol {}::{}: {why}",
+        String::from_utf8_lossy(path),
+        String::from_utf8_lossy(name)
+    )
+}
+
+/// A symbol read answered (packet CODE-4): a header naming the symbol, its
+/// byte span, the file's key, the code graph and the symbol's digests, then
+/// the symbol's bytes.
+pub(crate) fn symbol_text(
+    path: &[u8],
+    name: &[u8],
+    fact: &SymbolFact,
+    graph: &Digest32,
+    content: &Digest32,
+    text: &str,
+) -> String {
+    format!(
+        "symbol {}::{} bytes {}..{} (key sha256={}, graph sha256={graph}, surface sha256={}, body sha256={}, content sha256={content})\n{text}",
+        String::from_utf8_lossy(path),
+        String::from_utf8_lossy(name),
+        fact.start,
+        fact.end,
+        fact.file_key,
+        fact.surface,
+        fact.body,
+    )
+}
+
+/// A seam walk answered (packet CODE-4): a header with the counts, then
+/// one line per listed seam in the graph's order.
+pub(crate) fn seams_text(
+    path: &[u8],
+    name: &[u8],
+    graph: &Digest32,
+    seams: u32,
+    listed: &[CodeSeam],
+) -> String {
+    let mut out = format!(
+        "seams of {}::{} (graph sha256={graph}): {seams} seams, {} listed",
+        String::from_utf8_lossy(path),
+        String::from_utf8_lossy(name),
+        listed.len()
+    );
+    if (listed.len() as u64) < u64::from(seams) {
+        out.push_str("; the rest are over this plan's bound or in excluded paths");
+    }
+    out.push('\n');
+    for class in SeamClass::ALL {
+        let n = listed.iter().filter(|s| s.class == class).count();
+        out.push_str(&format!("{} {n}\n", class.name()));
+    }
+    for seam in listed {
+        let within = match &seam.within {
+            Some(w) => format!(" in {}", String::from_utf8_lossy(w)),
+            None => String::new(),
+        };
+        out.push_str(&format!(
+            "{} {}:{}{within}: {}\n",
+            class_word(seam.class),
+            String::from_utf8_lossy(&seam.path),
+            seam.line,
+            seam.why
+        ));
+    }
+    out
+}
+
+fn class_word(class: SeamClass) -> &'static str {
+    match class {
+        SeamClass::Hard => "HARD",
+        SeamClass::Soft => "SOFT",
+        SeamClass::Use => "USE",
+        SeamClass::Abi => "ABI",
+        SeamClass::File => "FILE",
+    }
 }
 
 /// A graph walk refused (packet CTX-2).

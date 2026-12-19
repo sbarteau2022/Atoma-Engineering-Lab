@@ -18,6 +18,19 @@
 //! an older file's content is to delete it and index the run folders again.
 //! A file that has tables but no version is refused too.
 //!
+//! # Version 6
+//!
+//! Version 6 (packet CODE-4) adds the decision kinds `symbol_read` (a call
+//! of the symbol read tool; `choice` `read`, `arg` the symbol's bytes,
+//! inputs the path, the name, the file's key and bytes, the symbol's
+//! content, the code graph and the symbol's surface and body digests) and
+//! `seam_walked` (a call of the seam walk tool; `choice` `walked`, `arg`
+//! the seams the graph gave, inputs the path, the name, the code graph,
+//! the seam list and the answer), the refusal words `code_*` (`arg` and
+//! `field` as the fault carries them) and the disposition words
+//! `symbol_read` and `seam_walked`. No column is added or changed. A
+//! version 5 file is refused like any other version.
+//!
 //! # Version 5
 //!
 //! Version 5 (packet HAR-TURN) adds the decision kinds `user_turn` (one for
@@ -87,7 +100,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
 /// The schema version this build writes and reads.
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 
 /// `application_id` of a telemetry file: "OMT1" as a big-endian integer.
 pub const APPLICATION_ID: i32 = 0x4F4D_5431;

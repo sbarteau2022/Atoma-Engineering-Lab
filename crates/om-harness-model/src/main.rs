@@ -25,6 +25,7 @@
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
 //!                [--turns FILE] [--legacy-history]
+//!                [--code [--code-max-seams N]]
 //!                TASKFILE
 //! ```
 //!
@@ -188,6 +189,24 @@
 //!   reached whole, after the system message and before the report, in path
 //!   order. The plan offers `graph_walk` (`node`, `link`): the proven links
 //!   of one type out of and into one node.
+//! - `--code` (packet CODE-4; needs `--workspace`, and not
+//!   `--legacy-history`): before the run the command builds the code graph
+//!   of the workspace as it stands (`om-code`'s index and link over every
+//!   path the workspace lists under the run's exclusions, each byte read
+//!   through the workspace port; no compiler). The plan is version 10: it
+//!   names the graph's digest and offers `symbol_read` (`path`, `name`: one
+//!   symbol's source with its span and digests) and `seam_walk` (`path`,
+//!   `name`: the sites a change to that symbol's surface reaches, by class,
+//!   at most `--code-max-seams N` of them, 1 ..= 4096, default 256). The
+//!   graph is the whole workspace's also under `--slice`: the slice scopes
+//!   which symbols may be asked about, and a version 2 decomposition (one
+//!   that names symbols) is checked against this graph. A symbol read whose
+//!   file's bytes are no longer the ones the graph was built from is
+//!   refused as stale. C-family files are parsed only by a build with the
+//!   cargo feature `c-family` (off by default); without it they are at
+//!   file level only, and `run.txt` says so with their count.
+//!   `--code-max-seams` without `--code` is refused, as is `--code` without
+//!   `--workspace`.
 //! - `--graph-file-budget-permille N` (default 200; needs `--graph-depth`):
 //!   the pinned files' share of the window, at 4 bytes per token. With the
 //!   report's share it must stay under the trigger. Files past it are cut
@@ -251,7 +270,9 @@
 //!
 //! `om-loop manifest` and `om-loop slice check | submit | merge` build a
 //! workspace's manifest and check a decomposition, a submission and a
-//! merge (`om_harness_model::slice_command`).
+//! merge (`om_harness_model::slice_command`). `om-loop code digest | seams`
+//! builds a workspace's code graph and lists a symbol's seams
+//! (`om_harness_model::code_command`).
 //!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
 //! (the token itself never appears on a command line or in the output).
@@ -299,6 +320,7 @@
 //! before sharing them.
 
 use om_frontier::{entry_reason, EntryReason};
+use om_harness::agent::code::CodePort;
 use om_harness::{
     replay_loop, run_loop, run_loop_ports, run_loop_verified, sha256, DirStore, Engine, EnginePort,
     Executor, LoopFault, LoopLog, LoopPorts, ModelPort, ProcessConfig, ProcessExecutor,
@@ -306,6 +328,7 @@ use om_harness::{
 };
 use om_harness_mcp::{file_sha256, tool_offer, EngineeringVerifier, McpConfig, McpStdio};
 use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
+use om_harness_model::code_command::{code_command, graph_lines, linked_workspace};
 use om_harness_model::http::Url;
 use om_harness_model::slice_command::{
     canonical_exclusions, commit_hex, exclusion_flag, manifest_command, run_slice, slice_command,
@@ -317,10 +340,10 @@ use om_harness_model::{
 };
 use om_ir::harness::{Capability, CapabilitySet, Digest32};
 use om_ir::harness_loop::{
-    ArchivePolicy, AttemptPolicy, Confinement, EntryKind, Exclusion, FinishVerifier, GraphPolicy,
-    LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, MemoryRef, ParamDecl, ParamType, PhasePolicy,
-    ProcessTool, ResetPolicy, RetryPolicy, RunPolicy, Sampling, SliceRef, TokenCeiling, ToolDecl,
-    ToolOffer, ToolTarget, TurnPolicy, TurnSource, WorkspaceRef,
+    ArchivePolicy, AttemptPolicy, CodePolicy, Confinement, EntryKind, Exclusion, FinishVerifier,
+    GraphPolicy, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, MemoryRef, ParamDecl, ParamType,
+    PhasePolicy, ProcessTool, ResetPolicy, RetryPolicy, RunPolicy, Sampling, SliceRef,
+    TokenCeiling, ToolDecl, ToolOffer, ToolTarget, TurnPolicy, TurnSource, WorkspaceRef,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -364,7 +387,12 @@ struct Args {
     /// `--legacy-history` (packets HAR-ARGS and HAR-NOTICE): the plan of
     /// before, with no prefix-stable policy.
     legacy_history: bool,
+    /// `--code` with its seam bound (packet CODE-4).
+    code: Option<u32>,
 }
+
+/// Most seams one seam walk lists when `--code-max-seams` is not given.
+const DEFAULT_CODE_MAX_SEAMS: u32 = 256;
 
 /// The name the plan gives the memory `--memory` opens.
 const MEMORY_NAME: &[u8] = b"short_term";
@@ -421,7 +449,8 @@ fn usage(why: &str) -> ExitCode {
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
-         [--graph-depth N [--graph-file-budget-permille N]]] [--turns FILE] [--legacy-history] TASKFILE"
+         [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]]] \
+         [--turns FILE] [--legacy-history] TASKFILE"
     );
     ExitCode::from(2)
 }
@@ -469,6 +498,8 @@ fn parse_args() -> Result<Args, String> {
     let mut graph_depth: Option<u32> = None;
     let mut graph_file_budget: Option<u16> = None;
     let mut turns: Option<PathBuf> = None;
+    let mut code = false;
+    let mut code_max_seams: Option<u32> = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -593,6 +624,10 @@ fn parse_args() -> Result<Args, String> {
                     value("--graph-file-budget-permille")?,
                 )?)
             }
+            "--code" => code = true,
+            "--code-max-seams" => {
+                code_max_seams = Some(num("--code-max-seams", value("--code-max-seams")?)?)
+            }
             "--turns" => {
                 if turns.replace(PathBuf::from(value("--turns")?)).is_some() {
                     return Err("--turns is given twice".to_string());
@@ -714,6 +749,24 @@ fn parse_args() -> Result<Args, String> {
                 file_budget_permille: budget.unwrap_or(DEFAULT_GRAPH_FILE_BUDGET_PERMILLE),
             }),
         };
+    // Packet CODE-4: a symbol flag with no workspace, or under the history
+    // of plans 1 to 8, is refused here, before anything is opened.
+    let code = match (code, code_max_seams) {
+        (false, None) => None,
+        (false, Some(_)) => return Err("--code-max-seams needs --code".to_string()),
+        (true, _) if workspace.is_none() => {
+            return Err(
+                "--code needs --workspace: the code graph is of the workspace's files".to_string(),
+            )
+        }
+        (true, _) if legacy_history => {
+            return Err(
+                "--code and --legacy-history: the symbol tools are of plan version 10, which keeps the prefix-stable history"
+                    .to_string(),
+            )
+        }
+        (true, max) => Some(max.unwrap_or(DEFAULT_CODE_MAX_SEAMS)),
+    };
     // Sorted: the plan names its build tools in ascending order.
     build_tools.sort();
     if turns.is_some() && archive.is_some() {
@@ -761,6 +814,7 @@ fn parse_args() -> Result<Args, String> {
         slice,
         turns,
         legacy_history,
+        code,
     })
 }
 
@@ -794,6 +848,7 @@ fn plan_for(
     max_output_tokens: u32,
     mcp: McpTools,
     slice: Option<SliceRef>,
+    code: Option<CodePolicy>,
 ) -> Result<LoopPlan, String> {
     let wall = args.wall_seconds * 1000;
     // With a checker the finish wording says what the summary is and that it
@@ -1013,6 +1068,30 @@ fn plan_for(
             target: ToolTarget::GraphWalk,
         });
     }
+    if code.is_some() {
+        let symbol_params = || {
+            vec![
+                str_param(b"name", 4096, b"The symbol's name inside its file, as the code graph gives it: EntryKind, <impl LoopPlan>::encode."),
+                str_param(b"path", 4096, b"The file's path relative to the workspace root, components separated by /."),
+            ]
+        };
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"symbol_read".to_vec(),
+                description: b"Read one symbol's source (a function, a type, an impl block) by its file and its name inside the file. The result names the file's key, the symbol's byte span and its surface and body digests.".to_vec(),
+                params: symbol_params(),
+            },
+            target: ToolTarget::SymbolRead,
+        });
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"seam_walk".to_vec(),
+                description: b"List the places a change to one symbol's surface reaches, as the parsed code graph proves them: matches with no catch-all arm (hard), matches with one (soft), other uses, ABI joins, and whole files where it proves nothing (file).".to_vec(),
+                params: symbol_params(),
+            },
+            target: ToolTarget::SeamWalk,
+        });
+    }
     let turns = turns.map(|list| {
         tools.push(ToolDecl {
             offer: ToolOffer {
@@ -1044,6 +1123,7 @@ fn plan_for(
         slice,
         turns,
         prefix_stable: !args.legacy_history,
+        code,
     };
     LoopPlan::new(LoopPlanParts {
         system: b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec(),
@@ -1206,11 +1286,35 @@ fn run(args: Args) -> Result<(), String> {
     };
     // Packet CTX-3: the slice is resolved against the workspace as it is
     // now, whose manifest must be the decomposition's base.
+    // Packet CODE-4: the code graph of the workspace as it stands, built
+    // before anything is written.
+    let linked = match (args.code, &args.workspace, workspace.as_mut()) {
+        (None, _, _) => None,
+        (Some(_), Some((_, commit, exclusions)), Some(ws)) => {
+            Some(linked_workspace(ws, commit, exclusions)?)
+        }
+        (Some(_), None, _) | (Some(_), Some(_), None) => {
+            return Err("--code needs --workspace".to_string())
+        }
+    };
+    let code_policy = match (&linked, args.code) {
+        (Some(code), Some(max_seams)) => Some(CodePolicy {
+            graph: code.graph_digest(),
+            c_family: code.c_family(),
+            max_seams,
+        }),
+        (None, _) | (Some(_), None) => None,
+    };
     let slice = match (&args.slice, &args.workspace, workspace.as_mut()) {
         (None, _, _) => None,
-        (Some((file, name)), Some((_, commit, exclusions)), Some(ws)) => {
-            Some(run_slice(ws, commit, exclusions, file, name)?)
-        }
+        (Some((file, name)), Some((_, commit, exclusions)), Some(ws)) => Some(run_slice(
+            ws,
+            commit,
+            exclusions,
+            file,
+            name,
+            linked.as_ref().map(|c| c as &dyn CodePort),
+        )?),
         (Some(_), None, _) | (Some(_), Some(_), None) => {
             return Err("--slice needs --workspace".to_string())
         }
@@ -1296,6 +1400,7 @@ fn run(args: Args) -> Result<(), String> {
         max_output_tokens,
         mcp_tools,
         slice,
+        code_policy,
     )?;
     write(&out.join("plan.bin"), &plan.encode())?;
 
@@ -1329,6 +1434,7 @@ fn run(args: Args) -> Result<(), String> {
             },
             memory: memory.as_mut().map(|m| m as _),
             workspace: workspace.as_mut().map(|w| w as _),
+            code: linked.as_ref().map(|c| c as &dyn CodePort),
             turns: None,
         };
         run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
@@ -1388,6 +1494,9 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&format!("entries_minted: {}\n", abort.log.len()));
             text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
             text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
+            if let Some(code) = &linked {
+                text.push_str(&graph_lines(code));
+            }
             if !abort.log.is_empty() {
                 let head = abort
                     .log
@@ -1437,6 +1546,9 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&format!("log_head: {head}\n"));
     text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
     text.push_str(&format!("{replay_text}\n"));
+    if let Some(code) = &linked {
+        text.push_str(&graph_lines(code));
+    }
     text.push_str(&format!("frontier: {}\n", frontier_line(&run.log)));
     if !args.judges.is_empty() {
         let host = Url::parse(&args.endpoint)
@@ -1519,6 +1631,11 @@ fn main() -> ExitCode {
         Some("slice") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return slice_command(&rest);
+        }
+        // Packet CODE-4: the code graph subcommand.
+        Some("code") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return code_command(&rest);
         }
         Some(_) | None => {}
     }

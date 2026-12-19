@@ -1,0 +1,621 @@
+//! The code graph through `om-loop` as the program it is (packet CODE-4):
+//! `om-loop code digest` and `code seams` over a small cargo workspace the
+//! test writes, a version 2 decomposition (symbol slices) through `slice
+//! check`, `slice submit` and `slice merge` with the seams the graph
+//! computes, and a run under `--code` whose model reads a symbol and walks
+//! its seams. The protocol peer is a conformance fixture, not a model: each
+//! test chooses the replies.
+//!
+//! Provenance: written in this repository (packet CODE-4, 2026-12-19). No
+//! code from other repositories; every file below is written by the test.
+
+use super::common::*;
+use om_harness::{replay_loop, DirStore, LoopLog};
+use om_ir::harness::Digest32;
+use om_ir::harness_loop::{CallRefusal, CodeFault, Disposition, EntryKind, LoopPlan};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+const KIND_RS: &str = "\
+pub enum Kind {
+    A,
+    B,
+}
+
+impl Kind {
+    pub fn tag(&self) -> u8 {
+        match self {
+            Kind::A => 1,
+            Kind::B => 2,
+        }
+    }
+}
+";
+
+const USER_RS: &str = "\
+use crate::kind::Kind;
+
+pub fn name(k: &Kind) -> &'static str {
+    match k {
+        Kind::A => \"a\",
+        Kind::B => \"b\",
+    }
+}
+";
+
+const SOFT_RS: &str = "\
+use crate::kind::Kind;
+
+pub fn is_a(k: &Kind) -> bool {
+    match k {
+        Kind::A => true,
+        _ => false,
+    }
+}
+";
+
+fn om_loop(args: &[&str]) -> Output {
+    Command::new(recorder_path())
+        .args(args)
+        .output()
+        .expect("om-loop did not start")
+}
+
+fn ok(result: &Output) -> String {
+    assert!(
+        result.status.success(),
+        "status={} stdout={} stderr={}",
+        result.status,
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    String::from_utf8(result.stdout.clone()).unwrap()
+}
+
+fn refused(result: &Output, code: i32) -> String {
+    assert_eq!(
+        result.status.code(),
+        Some(code),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    String::from_utf8(result.stderr.clone()).unwrap()
+}
+
+fn s(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+fn write(root: &Path, path: &str, text: &str) {
+    let full = root.join(path);
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    std::fs::write(full, text).unwrap();
+}
+
+/// One cargo workspace of one member: an enum, a match over it with no
+/// catch-all arm in another file, one with a catch-all arm in a third, and
+/// one C file.
+fn repo(dir: &TempDir, name: &str) -> PathBuf {
+    let root = dir.path().join(name);
+    write(
+        &root,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"k\"]\nresolver = \"2\"\n",
+    );
+    write(
+        &root,
+        "k/Cargo.toml",
+        "[package]\nname = \"k\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(
+        &root,
+        "k/src/lib.rs",
+        "pub mod kind;\npub mod soft;\npub mod user;\n",
+    );
+    write(&root, "k/src/kind.rs", KIND_RS);
+    write(&root, "k/src/user.rs", USER_RS);
+    write(&root, "k/src/soft.rs", SOFT_RS);
+    write(
+        &root,
+        "native/add.c",
+        "int add(int a, int b) { return a + b; }\n",
+    );
+    root
+}
+
+fn code_args<'a>(command: &'a str, root: &'a Path) -> Vec<&'a str> {
+    vec![
+        "code",
+        command,
+        "--workspace",
+        s(root),
+        "--workspace-commit",
+        COMMIT,
+    ]
+}
+
+/// The graph digest `code digest` printed.
+fn graph_digest(printed: &str) -> String {
+    let rest = printed
+        .lines()
+        .find_map(|l| l.strip_prefix("code_graph: sha256="))
+        .unwrap();
+    rest[..64].to_string()
+}
+
+fn hex(text: &str) -> Digest32 {
+    let text = text.trim();
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+    }
+    Digest32(out)
+}
+
+/// The line a build states about C-family files: the feature decides it.
+fn c_family_line() -> &'static str {
+    if cfg!(feature = "c-family") {
+        "code_c_family: read (this build has the c-family feature)\n"
+    } else {
+        "code_c_family: not read (this build has no c-family feature): 1 C-family files are at file level only\n"
+    }
+}
+
+/// `code digest` is a function of the listed bytes: two runs print the
+/// same bytes, one changed byte moves the digest, and the C file's standing
+/// is stated. `code seams` names the hard and the soft seam of the enum and
+/// refuses the holes by name.
+#[test]
+fn the_code_commands_are_a_function_of_the_bytes_and_name_their_holes() {
+    let dir = TempDir::new("code4-cli");
+    let root = repo(&dir, "repo");
+    let first = ok(&om_loop(&code_args("digest", &root)));
+    let again = ok(&om_loop(&code_args("digest", &root)));
+    assert_eq!(first, again);
+    let floored = if cfg!(feature = "c-family") { 0 } else { 1 };
+    assert!(
+        first.starts_with(&format!(
+            "code_graph: sha256={} files=5 file_level_only={floored}\n{}",
+            graph_digest(&first),
+            c_family_line()
+        )),
+        "{first}"
+    );
+    assert!(
+        first.contains("listed_paths: 7 (code files: 5, "),
+        "{first}"
+    );
+
+    let mut seams = code_args("seams", &root);
+    seams.push("k/src/kind.rs::Kind");
+    let listed = ok(&om_loop(&seams));
+    assert_eq!(listed, ok(&om_loop(&seams)));
+    assert!(
+        listed.starts_with(&format!("code sha256={}\n", graph_digest(&first))),
+        "{listed}"
+    );
+    for line in [
+        "changed k/src/kind.rs::Kind line=1 bytes=0..31 surface=",
+        "soft k/src/soft.rs:4 in is_a: ",
+        "hard k/src/kind.rs:8 in <impl Kind>::tag: ",
+        "hard k/src/user.rs:4 in name: ",
+        "seams: 13 (soft=1 hard=2 file=0 abi=0 use=10)\n",
+        "definitions: 31 bytes\n",
+    ] {
+        assert!(listed.contains(line), "{line:?} not in {listed}");
+    }
+
+    // The holes, each by name, exit 1; nothing is guessed.
+    let mut missing = code_args("seams", &root);
+    missing.push("k/src/kind.rs::Nope");
+    assert_eq!(
+        refused(&om_loop(&missing), 1),
+        "om-loop: the file holds no symbol of that name (path=\"k/src/kind.rs\", name=\"Nope\")\n"
+    );
+    let mut no_file = code_args("seams", &root);
+    no_file.push("k/src/gone.rs::Kind");
+    let e = refused(&om_loop(&no_file), 1);
+    assert!(e.contains("path=\"k/src/gone.rs\""), "{e}");
+    if !cfg!(feature = "c-family") {
+        let mut c_file = code_args("seams", &root);
+        c_file.push("native/add.c::add");
+        let e = refused(&om_loop(&c_file), 1);
+        assert!(
+            e.starts_with("om-loop: the code graph holds this file at file level only")
+                && e.contains("the c-family feature is off"),
+            "{e}"
+        );
+    }
+    // A symbol in an excluded file is in no graph.
+    let mut excluded = code_args("seams", &root);
+    excluded.extend_from_slice(&[
+        "--workspace-exclude",
+        "k/src/user.rs",
+        "k/src/user.rs::name",
+    ]);
+    let e = refused(&om_loop(&excluded), 1);
+    assert!(e.contains("path=\"k/src/user.rs\""), "{e}");
+
+    // Usage errors exit 2.
+    for (args, words) in [
+        (
+            &["code", "digest", "--workspace", s(&root)][..],
+            "om-loop code: --workspace and --workspace-commit are required",
+        ),
+        (
+            &code_args("seams", &root)[..],
+            "om-loop code: code seams needs at least one PATH::NAME",
+        ),
+        (&["code"][..], "om-loop code: a code command is required"),
+    ] {
+        let e = refused(&om_loop(args), 2);
+        assert!(e.starts_with(words), "{e}");
+    }
+
+    // One changed byte of one listed file is another graph.
+    write(&root, "k/src/soft.rs", &SOFT_RS.replace("true", "!false"));
+    let moved = ok(&om_loop(&code_args("digest", &root)));
+    assert_ne!(graph_digest(&moved), graph_digest(&first));
+}
+
+/// The case of card section 20 in small, through the commands: one slice
+/// owns the enum as a symbol and names nothing else; another owns the file
+/// with a match over it and no catch-all arm. The check accepts the two
+/// (different things of the code are owned), the submission that adds a
+/// variant inside the enum's span is accepted, one that also edits the
+/// method beside it is refused, and the merge states the hard seam in the
+/// other slice's file without anyone having named that file as boundary.
+#[test]
+fn a_symbol_slice_is_checked_submitted_and_merged_with_computed_seams() {
+    let dir = TempDir::new("code4-slices");
+    let root = repo(&dir, "base");
+    let base_path = dir.path().join("base.manifest");
+    let manifest = |root: &Path, out: &Path| {
+        ok(&om_loop(&[
+            "manifest",
+            "--workspace",
+            s(root),
+            "--workspace-commit",
+            COMMIT,
+            s(out),
+        ]));
+        std::fs::read(out).unwrap()
+    };
+    let base = manifest(&root, &base_path);
+    let code = graph_digest(&ok(&om_loop(&code_args("digest", &root))));
+    let decomp = dir.path().join("symbols.decomp");
+    std::fs::write(
+        &decomp,
+        format!(
+            "om-decomposition v2\nbase {}\ncode {code}\nslice enum\ninterior-symbol k/src/kind.rs::Kind\n\
+             slice report\ninterior k/src/user.rs\nslice soft\ninterior k/src/soft.rs\n",
+            om_harness::sha256(&base)
+        ),
+    )
+    .unwrap();
+
+    // Without the base tree a version 2 decomposition is not checked.
+    let e = refused(&om_loop(&["slice", "check", s(&decomp), s(&base_path)]), 1);
+    assert!(
+        e.starts_with("om-loop: the decomposition names symbols (version 2): give --workspace DIR"),
+        "{e}"
+    );
+    let check = ok(&om_loop(&[
+        "slice",
+        "check",
+        s(&decomp),
+        s(&base_path),
+        "--workspace",
+        s(&root),
+    ]));
+    assert_eq!(
+        check,
+        ok(&om_loop(&[
+            "slice",
+            "check",
+            s(&decomp),
+            s(&base_path),
+            "--workspace",
+            s(&root),
+        ]))
+    );
+    assert!(check.contains(&format!("code sha256={code}\n")), "{check}");
+    assert!(
+        check.contains("  enum interior-symbol k/src/kind.rs::Kind bytes 0..31 surface="),
+        "{check}"
+    );
+    assert!(check.contains("partial 1\n  k/src/kind.rs\n"), "{check}");
+
+    // The submission: one variant more, inside the enum's span.
+    let sub = repo(&dir, "sub");
+    write(
+        &sub,
+        "k/src/kind.rs",
+        &KIND_RS.replace("    B,\n}", "    B,\n    C,\n}"),
+    );
+    let sub_manifest = dir.path().join("sub.manifest");
+    manifest(&sub, &sub_manifest);
+    let submitted = ok(&om_loop(&[
+        "slice",
+        "submit",
+        s(&decomp),
+        s(&base_path),
+        "enum",
+        s(&sub_manifest),
+        "--workspace",
+        s(&root),
+        "--submitted-workspace",
+        s(&sub),
+    ]));
+    assert!(
+        submitted.contains("slice enum changes=1\n")
+            && submitted.contains("  symbol k/src/kind.rs::Kind surface\n"),
+        "{submitted}"
+    );
+
+    // One that also changes the method beside the enum: bytes outside the
+    // owned symbol's span, refused.
+    let wide = repo(&dir, "wide");
+    write(
+        &wide,
+        "k/src/kind.rs",
+        &KIND_RS
+            .replace("    B,\n}", "    B,\n    C,\n}")
+            .replace("Kind::B => 2,", "Kind::B => 2,\n            Kind::C => 3,"),
+    );
+    let wide_manifest = dir.path().join("wide.manifest");
+    manifest(&wide, &wide_manifest);
+    let e = refused(
+        &om_loop(&[
+            "slice",
+            "submit",
+            s(&decomp),
+            s(&base_path),
+            "enum",
+            s(&wide_manifest),
+            "--workspace",
+            s(&root),
+            "--submitted-workspace",
+            s(&wide),
+        ]),
+        1,
+    );
+    assert!(
+        e.starts_with("om-loop: harness.slice:") && e.contains("k/src/kind.rs"),
+        "{e}"
+    );
+
+    // The merge computes the seams from the graph.
+    let named = format!("enum={}@{}", s(&sub_manifest), s(&sub));
+    let merge_args = [
+        "slice",
+        "merge",
+        s(&decomp),
+        s(&base_path),
+        &named,
+        "--workspace",
+        s(&root),
+    ];
+    let merged = ok(&om_loop(&merge_args));
+    assert_eq!(merged, ok(&om_loop(&merge_args)));
+    for line in [
+        "moved seams 0\n",
+        "computed seams 13\n  soft 1\n  hard 2\n  file 0\n  abi 0\n  use 10\n",
+        "  soft owner=enum reader=soft tree=base k/src/soft.rs:4 in is_a: ",
+        "  hard owner=enum reader=report tree=base k/src/user.rs:4 in name: ",
+        "  hard owner=enum reader=- tree=base k/src/kind.rs:8 in <impl Kind>::tag: ",
+    ] {
+        assert!(merged.contains(line), "{line:?} not in {merged}");
+    }
+
+    // An option of another command is refused, and read against the
+    // decomposition: exit 1.
+    let e = refused(
+        &om_loop(&[
+            "slice",
+            "check",
+            s(&decomp),
+            s(&base_path),
+            "--workspace",
+            s(&root),
+            "--spliced-out",
+            s(&dir.path().join("x")),
+        ]),
+        1,
+    );
+    assert!(e.contains("--spliced-out belongs to slice merge"), "{e}");
+}
+
+fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
+    format!("call\t{id}\t{tool}\t{args}")
+}
+
+/// A run under `--code`: the plan is version 10 and carries the graph's
+/// digest, the run record states the graph and what the build read of the
+/// C family, the model's symbol read and seam walk are receipts that replay
+/// from the store alone, and a symbol that does not exist is a refusal that
+/// names the graph. The flag without its workspace fails loud before
+/// anything is written.
+#[test]
+fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
+    let dir = TempDir::new("code4-run");
+    let root = repo(&dir, "repo");
+    let code = graph_digest(&ok(&om_loop(&code_args("digest", &root))));
+    let peer = Peer::start(&[
+        &json_call(
+            "c1",
+            "symbol_read",
+            serde_json::json!({"path": "k/src/kind.rs", "name": "Kind"}),
+        ),
+        &json_call(
+            "c2",
+            "seam_walk",
+            serde_json::json!({"path": "k/src/kind.rs", "name": "Kind"}),
+        ),
+        &json_call(
+            "c3",
+            "symbol_read",
+            serde_json::json!({"path": "k/src/kind.rs", "name": "Nope"}),
+        ),
+        "finish-call",
+    ]);
+    let task = dir.path().join("task.txt");
+    std::fs::write(&task, "Add a variant to Kind.").unwrap();
+    let run = |extra: &[&str], out: &Path| {
+        let mut args = vec![
+            "--endpoint".to_string(),
+            peer.base(),
+            "--model".into(),
+            "peer-model".into(),
+            "--out".into(),
+            s(out).into(),
+            "--context-window".into(),
+            "8192".into(),
+            "--tokens-unlimited".into(),
+        ];
+        args.extend(extra.iter().map(|a| a.to_string()));
+        args.push(s(&task).into());
+        Command::new(recorder_path()).args(&args).output().unwrap()
+    };
+
+    // Fail loud, before a plan exists.
+    for (flags, words) in [
+        (&["--code"][..], "om-loop: --code needs --workspace"),
+        (
+            &[
+                "--workspace",
+                s(&root),
+                "--workspace-commit",
+                COMMIT,
+                "--code-max-seams",
+                "8",
+            ][..],
+            "om-loop: --code-max-seams needs --code",
+        ),
+        (
+            &[
+                "--workspace",
+                s(&root),
+                "--workspace-commit",
+                COMMIT,
+                "--code",
+                "--legacy-history",
+            ][..],
+            "om-loop: --code and --legacy-history",
+        ),
+    ] {
+        let usage = dir.path().join("usage");
+        let e = refused(&run(flags, &usage), 2);
+        assert!(e.starts_with(words), "{e}");
+        assert!(!usage.join("plan.bin").exists());
+    }
+
+    let out = dir.path().join("run");
+    ok(&run(
+        &[
+            "--workspace",
+            s(&root),
+            "--workspace-commit",
+            COMMIT,
+            "--code",
+            "--code-max-seams",
+            "8",
+        ],
+        &out,
+    ));
+    let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
+    assert!(text.contains("outcome: Finished"), "{text}");
+    assert!(text.contains("replay: the same chain"), "{text}");
+    let floored = if cfg!(feature = "c-family") { 0 } else { 1 };
+    assert!(
+        text.contains(&format!(
+            "code_graph: sha256={code} files=5 file_level_only={floored}\n{}",
+            c_family_line()
+        )),
+        "{text}"
+    );
+
+    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+    assert_eq!(&plan.encode()[12..14], &[10, 0]);
+    let policy = plan.parts().policy.code.as_ref().unwrap();
+    assert_eq!(policy.graph, hex(&code));
+    assert_eq!(policy.c_family, cfg!(feature = "c-family"));
+    assert_eq!(policy.max_seams, 8);
+
+    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
+    // Replay asks no code port and no workspace: the store alone.
+    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+    assert_eq!(again.log.head(), head);
+    let dispositions: Vec<Disposition> = log
+        .entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Turn(t) => Some(t.calls.clone()),
+            _ => None,
+        })
+        .flatten()
+        .map(|c| c.disposition)
+        .collect();
+    match &dispositions[0] {
+        Disposition::SymbolRead {
+            graph, start, end, ..
+        } => {
+            assert_eq!(*graph, hex(&code));
+            assert_eq!((*start, *end), (0, 31));
+        }
+        other => panic!("{other:?}"),
+    }
+    match &dispositions[1] {
+        Disposition::SeamWalked {
+            graph,
+            seams,
+            listed,
+            ..
+        } => {
+            assert_eq!(*graph, hex(&code));
+            // Thirteen seams, the plan's bound of eight listed.
+            assert_eq!((*seams, *listed), (13, 8));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        dispositions[2],
+        Disposition::Refused(CallRefusal::CodeRefused {
+            fault: CodeFault::NoSuchSymbol,
+            graph: hex(&code),
+        })
+    );
+
+    // Without the flag the plan is what it was: version 9, no code policy.
+    let peer = Peer::start(&["finish-call"]);
+    let plain = dir.path().join("plain");
+    let result = Command::new(recorder_path())
+        .args([
+            "--endpoint",
+            &peer.base(),
+            "--model",
+            "peer-model",
+            "--out",
+            s(&plain),
+            "--context-window",
+            "8192",
+            "--tokens-unlimited",
+            "--workspace",
+            s(&root),
+            "--workspace-commit",
+            COMMIT,
+            s(&task),
+        ])
+        .output()
+        .unwrap();
+    ok(&result);
+    let plan = LoopPlan::decode(&std::fs::read(plain.join("plan.bin")).unwrap()).unwrap();
+    assert_eq!(&plan.encode()[12..14], &[9, 0]);
+    assert!(plan.parts().policy.code.is_none());
+    let text = std::fs::read_to_string(plain.join("run.txt")).unwrap();
+    assert!(!text.contains("code_graph:"), "{text}");
+}

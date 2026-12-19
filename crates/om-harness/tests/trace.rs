@@ -335,7 +335,9 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         | Disposition::Restated { .. }
         | Disposition::ReportRecalled { .. }
         | Disposition::FileRead { .. }
-        | Disposition::GraphWalked { .. } => OutcomeClass::Recalled,
+        | Disposition::GraphWalked { .. }
+        | Disposition::SymbolRead { .. }
+        | Disposition::SeamWalked { .. } => OutcomeClass::Recalled,
         Disposition::MemoryFailed { .. } => OutcomeClass::ExecutorFailed,
         Disposition::Yielded {
             next: YieldNext::SourceFailed,

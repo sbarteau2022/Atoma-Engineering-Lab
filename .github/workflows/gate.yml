@@ -193,3 +193,11 @@ jobs:
 
       - name: Test om-code with the c-family feature
         run: cargo test -p om-code --features c-family
+
+      # Packet CODE-4: `om-loop` passes the feature through to om-code, and
+      # with it reads C-family files into the graph a run asks.
+      - name: Clippy om-harness-model with the c-family feature, warnings denied
+        run: cargo clippy -p om-harness-model --features c-family --all-targets -- -D warnings
+
+      - name: Test om-harness-model with the c-family feature
+        run: cargo test -p om-harness-model --features c-family

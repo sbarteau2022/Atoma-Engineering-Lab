@@ -24,10 +24,17 @@ sha2 = "0.10.9"
 # behind its feature `edge`, forwarded below; without it a plan that names a
 # memory is refused at start.
 om-memory = { path = "../om-memory" }
+# The code port (packet CODE-4): `om-loop --code` builds the code graph of
+# the workspace by om-code's index and link steps. Its C-family parser is
+# behind its feature `c-family`, forwarded below.
+om-code = { path = "../om-code" }
 
 [features]
 # Off by default, as in om-memory (R22 card, ruling R-2).
 edge = ["om-memory/edge"]
+# Off by default, as in om-code: without it a C-family file is at file level
+# only, and the run record says so.
+c-family = ["om-code/c-family"]
 
 [dev-dependencies]
 # Only to check the hand-written request writer and reply reader against an

@@ -199,6 +199,7 @@
 //!   digest). Items a model asks to pin are named by packet PH-1 and are
 //!   not built.
 
+use super::code::{self, CodePort, CodeRefusal};
 use super::graph::{self, GraphSection, LinkKind, Node};
 use super::log::LoopLog;
 use super::ports::{
@@ -215,13 +216,13 @@ use crate::tool::args_digest;
 use om_ir::harness::{Budget, Command, Digest32, Dispatch, Ended, GrantUse, RefusalKind, ToolCall};
 use om_ir::harness_loop::{
     decode_span, encode_note, encode_span, note_fields, tool_dispatch, ArchivePolicy, ArgValue,
-    AttemptBody, AttemptFault, CallArgs, CallRecord, CallRef, CallRefusal, Confinement,
+    AttemptBody, AttemptFault, CallArgs, CallRecord, CallRef, CallRefusal, CodeFault, Confinement,
     Disposition, EntryKind, GateResult, GraphFault, HandedBody, InputPoint, LoopOutcome, LoopPlan,
     MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall,
-    NoteKind, NoticeRole, NoticeWhen, ParamType, ReplyRecord, ResetBody, ResetMemory, ResetPolicy,
-    SchemaWhy, SkipCause, SummaryLabel, SummaryRecord, TokenCeiling, ToolDecl, ToolTarget,
-    TurnBody, TurnFrom, TurnShape, TurnSource, UserTurnBody, YieldNext, MAX_USER_TURN_BYTES,
-    REPORT_BYTES_PER_TOKEN,
+    NoteKind, NoticeRole, NoticeWhen, ParamType, PathFault, ReplyRecord, ResetBody, ResetMemory,
+    ResetPolicy, SchemaWhy, SkipCause, SummaryLabel, SummaryRecord, TokenCeiling, ToolDecl,
+    ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, UserTurnBody, YieldNext,
+    MAX_SYMBOL_READ_BYTES, MAX_USER_TURN_BYTES, REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 
@@ -432,6 +433,9 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     restated_turn: Option<u32>,
     /// Packet CTX-2: present only when the plan names a workspace.
     workspace: Option<&'a mut dyn WorkspacePort>,
+    /// Packet CODE-4: present only when the plan names a code graph, and
+    /// then the graph whose digest the plan names.
+    code: Option<&'a dyn CodePort>,
     /// Packet CTX-2: each reset's work graph section, by number less one;
     /// `None` without a graph policy.
     reset_graphs: Vec<Option<GraphSection>>,
@@ -559,6 +563,7 @@ pub fn run_loop_verified<S: DeliverableStore + ?Sized>(
         memory: None,
         workspace: None,
         turns: None,
+        code: None,
     };
     open(plan, model, tools, control, store, ports)?.run()
 }
@@ -592,6 +597,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         memory,
         workspace,
         turns,
+        code,
     } = ports;
     let parts = plan.parts();
     let turn_port = match parts.policy.turns.as_ref().map(|t| &t.source) {
@@ -676,6 +682,40 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         }
         (Some(_), Some(port)) => Some(port),
     };
+    // Packet CODE-4: the plan names the graph by digest, so a port over
+    // another graph (other bytes, another file list, another C-family
+    // setting) does not open the run; a port beside a plan that names no
+    // graph is refused too, since nothing would ask it.
+    let code = match (&parts.policy.code, code) {
+        (None, None) => None,
+        (None, Some(_)) => {
+            return Err(LoopAbort::unopened(refuse(
+                "a code graph port was given and the plan names no code graph",
+                "code=none",
+            )))
+        }
+        (Some(named), None) => {
+            return Err(LoopAbort::unopened(refuse(
+                "the plan names a code graph and no code graph port was given",
+                format!("graph={}", named.graph),
+            )))
+        }
+        (Some(named), Some(port)) => {
+            let found = port.graph_digest();
+            if found != named.graph || port.c_family() != named.c_family {
+                return Err(LoopAbort::unopened(refuse(
+                    "the code graph port is not the graph the plan names",
+                    format!(
+                        "plan graph={}, port graph={found}, plan c_family={}, port c_family={}",
+                        named.graph,
+                        named.c_family,
+                        port.c_family()
+                    ),
+                )));
+            }
+            Some(port)
+        }
+    };
     let head = vec![
         Message::System(parts.system.clone()),
         Message::User(parts.task.clone()),
@@ -756,6 +796,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         readback_failed: false,
         restated_turn: None,
         workspace,
+        code,
         reset_graphs: Vec::new(),
         turn_port,
         user_turn,
@@ -2306,6 +2347,212 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                             content,
                             first,
                             last,
+                        },
+                        &text,
+                    ),
+                    text,
+                ))
+            }
+            ToolTarget::SymbolRead | ToolTarget::SeamWalk => {
+                // Packet CODE-4. In this order: the loop's path rule and
+                // the workspace's exclusions (as a file read), the run's
+                // slice at symbol level, the code graph, and for a read the
+                // workspace, whose bytes must be the ones the graph was
+                // built from. Every byte shown is stored, so replay answers
+                // with neither the graph nor the workspace.
+                let (Some(path), Some(name)) =
+                    (text_arg(values, b"path"), text_arg(values, b"name"))
+                else {
+                    return Err(refuse(
+                        "a symbol call passed the schema check and lacks its strings",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                let (Some(policy), Some(port)) = (&parts.policy.code, self.code) else {
+                    return Err(refuse(
+                        "a symbol call under a plan or a run with no code graph",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                let graph = policy.graph;
+                if let Err(fault) = workspace::scope_check_symbol(path, &parts.policy) {
+                    return Ok(refused(
+                        CallRefusal::PathRefused(fault),
+                        raw,
+                        shown::path_refused_text(path, &fault),
+                    ));
+                }
+                let code_refused = |fault: CodeFault| {
+                    refused(
+                        CallRefusal::CodeRefused { fault, graph },
+                        raw,
+                        shown::code_refused_text(path, name, &fault),
+                    )
+                };
+                if let Some(slice) = &parts.policy.slice {
+                    if slice.symbol_role(path, name).is_none() {
+                        return Ok(code_refused(CodeFault::OutOfSlice));
+                    }
+                }
+                let hole = |refusal: &CodeRefusal| match refusal {
+                    CodeRefusal::NoSuchFile { .. } => Ok(CodeFault::NoSuchFile),
+                    CodeRefusal::FileLevelOnly { .. } => Ok(CodeFault::FileLevelOnly),
+                    CodeRefusal::NoSuchSymbol { .. } => Ok(CodeFault::NoSuchSymbol),
+                    CodeRefusal::BadSpan { .. } => Err(refuse(
+                        "the code graph answered a symbol call with a span refusal",
+                        refusal,
+                    )),
+                };
+                if matches!(decl.target, ToolTarget::SeamWalk) {
+                    let changed = [(path.to_vec(), name.to_vec())];
+                    let (page, seams) = match port.seam_page(&changed, policy.max_seams) {
+                        Ok(page) => page,
+                        Err(refusal) => return Ok(code_refused(hole(&refusal)?)),
+                    };
+                    if page.len() as u64 > u64::from(policy.max_seams)
+                        || page.len() as u64 > u64::from(seams)
+                    {
+                        return Err(refuse(
+                            "the code graph listed more seams than it was asked for or than it counted",
+                            format!(
+                                "listed={}, max={}, seams={seams}",
+                                page.len(),
+                                policy.max_seams
+                            ),
+                        ));
+                    }
+                    // A seam in an excluded path is counted and not listed:
+                    // the walk shows no path a file read would refuse.
+                    let excluded = |p: &[u8]| {
+                        parts
+                            .policy
+                            .workspace
+                            .as_ref()
+                            .is_some_and(|w| w.exclusions.iter().any(|e| e.matches(p)))
+                    };
+                    let listed: Vec<code::CodeSeam> =
+                        page.into_iter().filter(|s| !excluded(&s.path)).collect();
+                    let list = self.store.put(&code::encode_seams(&listed))?;
+                    let full = shown::seams_text(path, name, &graph, seams, &listed);
+                    let answer = self.store.put(full.as_bytes())?;
+                    let text =
+                        shown::clip(&full, parts.result_clip_bytes as usize, &answer.to_string());
+                    let path_digest = self.store.put(path)?;
+                    let name_digest = self.store.put(name)?;
+                    return Ok((
+                        record(
+                            raw,
+                            Disposition::SeamWalked {
+                                path: path_digest,
+                                name: name_digest,
+                                graph,
+                                list,
+                                answer,
+                                seams,
+                                listed: listed.len() as u32,
+                            },
+                            &text,
+                        ),
+                        text,
+                    ));
+                }
+                let found = match port.symbol(path, name) {
+                    Ok(found) => found,
+                    Err(refusal) => return Ok(code_refused(hole(&refusal)?)),
+                };
+                let fact = match found.as_slice() {
+                    [one] => one,
+                    [] => {
+                        return Err(refuse(
+                            "the code graph answered a symbol with no definition",
+                            format!("turn={}, call={index}", self.turn_number()),
+                        ))
+                    }
+                    many => {
+                        return Ok(code_refused(CodeFault::Ambiguous {
+                            definitions: u32::try_from(many.len()).unwrap_or(u32::MAX),
+                        }))
+                    }
+                };
+                if fact.start >= fact.end {
+                    return Err(refuse(
+                        "the code graph answered a symbol with an empty span",
+                        format!("start={}, end={}", fact.start, fact.end),
+                    ));
+                }
+                let size = fact.end - fact.start;
+                if size > MAX_SYMBOL_READ_BYTES {
+                    return Ok(code_refused(CodeFault::TooLarge { bytes: size }));
+                }
+                let (Some(ws), Some(wport)) = (&parts.policy.workspace, self.workspace.as_mut())
+                else {
+                    return Err(refuse(
+                        "a symbol read under a plan or a run with no workspace",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                let bytes = match wport.read(path, workspace::READ_LIMIT) {
+                    Ok(b) if b.len() as u64 > workspace::READ_LIMIT => {
+                        Err(WorkspaceFault::TooLarge)
+                    }
+                    other => other,
+                };
+                let bytes = match bytes {
+                    Ok(b) => b,
+                    Err(fault) => {
+                        if let WorkspaceFault::Unreadable(words) = &fault {
+                            self.fault(FaultSite::Workspace { call: index }, words.clone());
+                        }
+                        return Ok(code_refused(CodeFault::File(fault.path_fault())));
+                    }
+                };
+                let file = self.store.put(&bytes)?;
+                if std::str::from_utf8(&bytes).is_err() {
+                    return Ok(code_refused(CodeFault::File(PathFault::NotText {
+                        content: file,
+                    })));
+                }
+                let key = workspace::file_key(path, &ws.commit, &bytes);
+                if key != fact.file_key {
+                    return Ok(code_refused(CodeFault::Stale { key, content: file }));
+                }
+                let Some(cut) = bytes
+                    .get(fact.start as usize..fact.end as usize)
+                    .and_then(|b| std::str::from_utf8(b).ok())
+                else {
+                    return Err(refuse(
+                        "the code graph's span is not a text span of the file it was built from",
+                        format!(
+                            "start={}, end={}, file bytes={}",
+                            fact.start,
+                            fact.end,
+                            bytes.len()
+                        ),
+                    ));
+                };
+                let content = self.store.put(cut.as_bytes())?;
+                let path_digest = self.store.put(path)?;
+                let name_digest = self.store.put(name)?;
+                let full = shown::symbol_text(path, name, fact, &graph, &content, cut);
+                let text = shown::clip(
+                    &full,
+                    parts.result_clip_bytes as usize,
+                    &content.to_string(),
+                );
+                Ok((
+                    record(
+                        raw,
+                        Disposition::SymbolRead {
+                            path: path_digest,
+                            name: name_digest,
+                            key,
+                            file,
+                            content,
+                            graph,
+                            start: fact.start,
+                            end: fact.end,
+                            surface: fact.surface,
+                            body: fact.body,
                         },
                         &text,
                     ),

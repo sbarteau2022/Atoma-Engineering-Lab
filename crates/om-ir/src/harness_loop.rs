@@ -179,6 +179,21 @@ pub const LOOP_PLAN_VERSION_TURNS: u16 = 8;
 /// and no plan of an earlier version does. A plan without the policy keeps
 /// its version 1 to 8 bytes.
 pub const LOOP_PLAN_VERSION_PREFIX: u16 = 9;
+/// The loop plan encoding version of a plan that carries a code policy
+/// (packet CODE-4, [`RunPolicy::code`]): version 9's tail, then the `code`
+/// production (the code graph's digest, whether C-family files were read to
+/// symbols, the seam bound, whether a reset pins symbols) and, when the plan
+/// names a slice, the slice's two symbol rule lists. Every version 10 plan
+/// is prefix-stable. A plan without a code policy keeps its version 1 to 9
+/// bytes.
+pub const LOOP_PLAN_VERSION_CODE: u16 = 10;
+/// Most seams one seam walk lists (packet CODE-4); a code policy's bound
+/// is at most this.
+pub const MAX_SEAM_LINES: u32 = 4096;
+/// Longest symbol one symbol read shows, in bytes (packet CODE-4). A longer
+/// one is refused, naming its length: it is read by lines through the file
+/// read tool.
+pub const MAX_SYMBOL_READ_BYTES: u32 = 262_144;
 /// Most user turns one session may hold, the task (turn 1) included
 /// (packet HAR-TURN).
 pub const MAX_USER_TURNS: u32 = 1024;
@@ -536,6 +551,22 @@ pub enum ToolTarget {
     /// turn policy declares exactly one; a plan without one declares none.
     /// A reply with no call is not a yield: it stays an idle turn (C42).
     Yield,
+    /// A read of one symbol of the plan's workspace (packet CODE-4): its
+    /// source bytes, with its path, byte span, lines and digests in the
+    /// header, answered by the loop from the code port (which symbol, and
+    /// where) and the workspace port (the bytes). It takes exactly two
+    /// required strings, `name` (the symbol's in-file name, as a
+    /// [`SymbolRule`] writes it) and `path`. Under a slice it reads a symbol
+    /// of an interior or boundary file, an interior or boundary symbol, or
+    /// a symbol inside one. A plan with a code policy declares exactly one;
+    /// a plan without one declares none.
+    SymbolRead,
+    /// The seams of one symbol, by class (packet CODE-4): the sites the
+    /// code graph says depend on its surface, at most the policy's bound.
+    /// It takes exactly two required strings, `name` and `path`, and is
+    /// scoped as a symbol read is. A plan with a code policy declares
+    /// exactly one; a plan without one declares none.
+    SeamWalk,
 }
 
 /// A tool as the plan declares it: the offer and what a call does.
@@ -890,6 +921,76 @@ pub fn slice_rules_overlap(a: &[u8], b: &[u8]) -> bool {
     }
 }
 
+/// Longest in-file name of a [`SymbolRule`], in bytes.
+pub const MAX_SYMBOL_RULE_NAME_BYTES: usize = 4096;
+/// Most symbol rules one slice lists, interior and boundary each.
+pub const MAX_SLICE_SYMBOLS: usize = 4096;
+
+/// A symbol a slice names (packet CODE-4, R22 card section 22 D8): a
+/// workspace file and the in-file qualified path of one of its symbols
+/// (the names from the outermost container down, joined by `::`, as
+/// `om_ir::code_graph::UnitFacts::in_file_path` gives it: `EntryKind`,
+/// `EntryKind::Open`, `<impl LoopPlan>::encode`). Written `<path>::<name>`
+/// and split at the first `::`, so a file whose path holds `::` cannot be
+/// named by a symbol rule (it stays nameable by a file rule). A rule names
+/// every definition of that file with that in-file path: two `cfg` twins,
+/// or two `impl` blocks of one type, are one rule.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SymbolRule {
+    pub path: Vec<u8>,
+    pub name: Vec<u8>,
+}
+
+impl SymbolRule {
+    /// Reads `<path>::<name>`, or says why not.
+    pub fn parse(text: &[u8]) -> Result<SymbolRule, &'static str> {
+        let Some(at) = text.windows(2).position(|w| w == b"::") else {
+            return Err("a symbol rule is not `<path>::<name>`");
+        };
+        let rule = SymbolRule {
+            path: text[..at].to_vec(),
+            name: text[at + 2..].to_vec(),
+        };
+        match rule.fault() {
+            Some(why) => Err(why),
+            None => Ok(rule),
+        }
+    }
+
+    /// Why this rule is malformed, or `None`.
+    pub fn fault(&self) -> Option<&'static str> {
+        if check_workspace_path(&self.path).is_err()
+            || self.path.iter().any(|b| *b < 0x20 || *b == 0x7f)
+            || self.path.windows(2).any(|w| w == b"::")
+        {
+            return Some(
+                "a symbol rule's path is not a canonical workspace path, or holds `::` or a control byte",
+            );
+        }
+        if self.name.is_empty()
+            || self.name.len() > MAX_SYMBOL_RULE_NAME_BYTES
+            || !is_utf8(&self.name)
+            || self.name.iter().any(|b| *b < 0x20 || *b == 0x7f)
+            || self.name.first() == Some(&b' ')
+            || self.name.last() == Some(&b' ')
+        {
+            return Some(
+                "a symbol rule's name is empty, longer than 4096 bytes, not UTF-8, holds a control byte, or begins or ends with a space",
+            );
+        }
+        None
+    }
+
+    /// `<path>::<name>`.
+    pub fn text(&self) -> String {
+        format!(
+            "{}::{}",
+            String::from_utf8_lossy(&self.path),
+            String::from_utf8_lossy(&self.name)
+        )
+    }
+}
+
 /// What a file of a slice is to the slice's run (packet CTX-3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SliceRole {
@@ -928,9 +1029,41 @@ pub struct SliceRef {
     pub boundary: Vec<Vec<u8>>,
     /// Directory prefixes only.
     pub new: Vec<Vec<u8>>,
+    /// Packet CODE-4: the symbols the slice may change, sorted, each once.
+    /// Empty unless the plan carries a code policy.
+    pub interior_symbols: Vec<SymbolRule>,
+    /// Packet CODE-4: the symbols the slice reads and may not change.
+    pub boundary_symbols: Vec<SymbolRule>,
 }
 
 impl SliceRef {
+    /// The role of the symbol `name` of `path` in this slice (packet
+    /// CODE-4), or `None` when it is outside: the role of its file when a
+    /// file rule matches the path, else interior when an interior symbol
+    /// rule names it or a symbol that holds it (`T` holds `T::f`), else
+    /// boundary by the boundary symbol rules in the same way.
+    pub fn symbol_role(&self, path: &[u8], name: &[u8]) -> Option<SliceRole> {
+        if let Some(role) = self.role_of(path) {
+            return Some(role);
+        }
+        let named = |rules: &[SymbolRule]| {
+            rules.iter().any(|r| {
+                r.path == path
+                    && (r.name == name
+                        || (name.len() > r.name.len() + 2
+                            && name.starts_with(&r.name)
+                            && &name[r.name.len()..r.name.len() + 2] == b"::"))
+            })
+        };
+        if named(&self.interior_symbols) {
+            Some(SliceRole::Interior)
+        } else if named(&self.boundary_symbols) {
+            Some(SliceRole::Boundary)
+        } else {
+            None
+        }
+    }
+
     /// The role of `path` in this slice, or `None` when it is outside.
     pub fn role_of(&self, path: &[u8]) -> Option<SliceRole> {
         let any = |rules: &[Vec<u8>]| rules.iter().any(|r| slice_rule_matches(r, path));
@@ -982,6 +1115,23 @@ pub struct GraphPolicy {
     /// turned into bytes by [`REPORT_BYTES_PER_TOKEN`]. At least 1, and the
     /// report's budget and this one together stay under the reset trigger.
     pub file_budget_permille: u16,
+}
+
+/// The parsed code graph of a plan's workspace (packet CODE-4, R22 card
+/// section 22 D8). `Some` makes the plan version 10. The loop asks a code
+/// port for symbols and seams; it parses nothing itself. Needs a workspace
+/// and a prefix-stable history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodePolicy {
+    /// The digest of the linked graph the run's code port must report. Not
+    /// zero. A port that reports another is refused before the run opens.
+    pub graph: Digest32,
+    /// True when the graph's builder read C-family files into symbols.
+    /// False: every C-family file is at file level only in this run.
+    pub c_family: bool,
+    /// Most seams one seam walk lists: 1 ..= [`MAX_SEAM_LINES`]. The rest
+    /// are counted by class in the answer, never dropped unsaid.
+    pub max_seams: u32,
 }
 
 /// Where the user turns after the first come from (packet HAR-TURN). Turn
@@ -1047,6 +1197,9 @@ pub struct RunPolicy {
     /// `Malformed`. `false` keeps the history of every plan of version 1 to
     /// 8: malformed arguments verbatim and every notice a user message.
     pub prefix_stable: bool,
+    /// Packet CODE-4. `Some` makes the plan version 10; needs `workspace`
+    /// and `prefix_stable`.
+    pub code: Option<CodePolicy>,
 }
 
 impl RunPolicy {
@@ -1062,6 +1215,7 @@ impl RunPolicy {
             && self.slice.is_none()
             && self.turns.is_none()
             && !self.prefix_stable
+            && self.code.is_none()
     }
 
     /// True when the plan needs version 7 (packet CTX-3): its workspace
@@ -1146,6 +1300,7 @@ impl LoopPlan {
         let mut out = Vec::new();
         out.extend_from_slice(LOOP_PLAN_MAGIC);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.code.is_some() => LOOP_PLAN_VERSION_CODE,
             _ if p.policy.prefix_stable => LOOP_PLAN_VERSION_PREFIX,
             _ if p.policy.turns.is_some() => LOOP_PLAN_VERSION_TURNS,
             _ if p.policy.has_scope() => LOOP_PLAN_VERSION_SCOPE,
@@ -1202,6 +1357,7 @@ impl LoopPlan {
             || version == LOOP_PLAN_VERSION_SCOPE
             || version == LOOP_PLAN_VERSION_TURNS
             || version == LOOP_PLAN_VERSION_PREFIX
+            || version == LOOP_PLAN_VERSION_CODE
         {
             match &p.archive {
                 None => put_u8(&mut out, 0x01),
@@ -1222,18 +1378,22 @@ impl LoopPlan {
                 || version == LOOP_PLAN_VERSION_SCOPE
                 || version == LOOP_PLAN_VERSION_TURNS
                 || version == LOOP_PLAN_VERSION_PREFIX
+                || version == LOOP_PLAN_VERSION_CODE
             {
                 put_work(&mut out, &p.policy);
                 if version != LOOP_PLAN_VERSION_WORK {
                     put_scope(&mut out, &p.policy);
                 }
-                if version == LOOP_PLAN_VERSION_PREFIX {
+                if version == LOOP_PLAN_VERSION_PREFIX || version == LOOP_PLAN_VERSION_CODE {
                     match &p.policy.turns {
                         None => put_u8(&mut out, 0x01),
                         Some(turns) => {
                             put_u8(&mut out, 0x02);
                             put_turns(&mut out, turns);
                         }
+                    }
+                    if version == LOOP_PLAN_VERSION_CODE {
+                        put_code(&mut out, &p.policy);
                     }
                 } else if let Some(turns) = &p.policy.turns {
                     put_turns(&mut out, turns);
@@ -1354,7 +1514,8 @@ impl LoopPlan {
             | LOOP_PLAN_VERSION_WORK
             | LOOP_PLAN_VERSION_SCOPE
             | LOOP_PLAN_VERSION_TURNS
-            | LOOP_PLAN_VERSION_PREFIX => {
+            | LOOP_PLAN_VERSION_PREFIX
+            | LOOP_PLAN_VERSION_CODE => {
                 let (at, tag) = r.tag("policy plan archive")?;
                 let archive = match tag {
                     0x01 => None,
@@ -1374,10 +1535,11 @@ impl LoopPlan {
                 if version == LOOP_PLAN_VERSION_RESET {
                     policy.reset = Some(read_reset(&mut r)?);
                 }
-                if version == LOOP_PLAN_VERSION_PREFIX {
+                if version == LOOP_PLAN_VERSION_PREFIX || version == LOOP_PLAN_VERSION_CODE {
                     // Version 9: the version 6 and 7 tails as written (empty
                     // is allowed), then the turns as an option. The version
-                    // is the prefix-stable policy.
+                    // is the prefix-stable policy. Version 10 (packet
+                    // CODE-4) is version 9 and then the code policy.
                     read_work(&mut r, &mut policy)?;
                     read_scope(&mut r, &mut policy)?;
                     let (at, tag) = r.tag("plan turns")?;
@@ -1387,6 +1549,9 @@ impl LoopPlan {
                         other => return Err(r.unknown_tag("plan turns", at, other)),
                     };
                     policy.prefix_stable = true;
+                    if version == LOOP_PLAN_VERSION_CODE {
+                        read_code(&mut r, &mut policy)?;
+                    }
                 } else if version == LOOP_PLAN_VERSION_TURNS {
                     // Version 8: the version 6 and 7 tails, each as written
                     // (empty is allowed: the turns alone make the version),
@@ -1656,6 +1821,8 @@ fn read_scope(r: &mut Reader<'_>, policy: &mut RunPolicy) -> Result<(), OmError>
                 interior,
                 boundary,
                 new,
+                interior_symbols: Vec::new(),
+                boundary_symbols: Vec::new(),
             })
         }
         other => return Err(r.unknown_tag("plan slice", at, other)),
@@ -1702,6 +1869,62 @@ fn read_turns(r: &mut Reader<'_>) -> Result<TurnPolicy, OmError> {
         other => return Err(r.unknown_tag("turn source", at, other)),
     };
     Ok(TurnPolicy { source })
+}
+
+/// The `code` production of a version 10 plan (packet CODE-4):
+/// `graph:digest c_family:bool max_seams:u32`, then, when
+/// the plan names a slice, its interior and its boundary symbol rules, each
+/// list a `u32` count and `(path:bytes name:bytes)*`.
+fn put_code(out: &mut Vec<u8>, p: &RunPolicy) {
+    let Some(code) = &p.code else {
+        return;
+    };
+    put_digest(out, &code.graph);
+    put_bool(out, code.c_family);
+    out.extend_from_slice(&code.max_seams.to_le_bytes());
+    if let Some(sl) = &p.slice {
+        for rules in [&sl.interior_symbols, &sl.boundary_symbols] {
+            put_u32(out, rules.len());
+            for rule in rules {
+                put_bytes(out, &rule.path);
+                put_bytes(out, &rule.name);
+            }
+        }
+    }
+}
+
+fn read_code(r: &mut Reader<'_>, policy: &mut RunPolicy) -> Result<(), OmError> {
+    let graph = r.digest("code graph digest")?;
+    let c_family = r.bool_("code c_family")?;
+    let max_seams = r.u32("code max seams")?;
+    policy.code = Some(CodePolicy {
+        graph,
+        c_family,
+        max_seams,
+    });
+    if let Some(sl) = &mut policy.slice {
+        let mut lists: [Vec<SymbolRule>; 2] = [Vec::new(), Vec::new()];
+        for list in lists.iter_mut() {
+            let lat = r.at();
+            let n = r.u32("slice symbol count")? as usize;
+            if n > MAX_SLICE_SYMBOLS {
+                return Err(r.refuse_at(
+                    lat,
+                    "more symbol rules than a slice may hold",
+                    format!("count={n}, max={MAX_SLICE_SYMBOLS}"),
+                ));
+            }
+            for _ in 0..n {
+                let path = r.text("symbol rule path", 0, MAX_WORKSPACE_PATH_BYTES)?;
+                let name = r.text("symbol rule name", 0, MAX_SYMBOL_RULE_NAME_BYTES)?;
+                list.push(SymbolRule { path, name });
+            }
+        }
+        let [interior, boundary] = lists;
+        sl.interior_symbols = interior;
+        sl.boundary_symbols = boundary;
+    }
+    Ok(())
 }
 
 fn put_policy(out: &mut Vec<u8>, p: &RunPolicy) {
@@ -1776,6 +1999,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         slice: None,
         turns: None,
         prefix_stable: false,
+        code: None,
     })
 }
 
@@ -1802,12 +2026,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_SCOPE
         && found != LOOP_PLAN_VERSION_TURNS
         && found != LOOP_PLAN_VERSION_PREFIX
+        && found != LOOP_PLAN_VERSION_CODE
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE}"
             ),
         ));
     }
@@ -2029,6 +2254,14 @@ fn check_tool(index: usize, tool: &ToolDecl, attempts: bool) -> Result<(), Broke
                 ));
             }
         }
+        ToolTarget::SymbolRead | ToolTarget::SeamWalk => {
+            if !exactly_strings(&tool.offer.params, &[b"name", b"path"]) {
+                return Err(broken(
+                    "the symbol read tool and the seam walk tool each take exactly two required strings, name and path",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
         ToolTarget::ReportRecall => {
             if !exactly_strings(&tool.offer.params, &[b"cut"]) {
                 return Err(broken(
@@ -2159,6 +2392,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
     let (mut restate, mut report_recall) = (0usize, 0usize);
     let (mut file_read, mut graph_walk) = (0usize, 0usize);
     let mut yields = 0usize;
+    let (mut symbol_read, mut seam_walk) = (0usize, 0usize);
     for (at, tool) in p.tools.iter().enumerate() {
         check_tool(at, tool, p.policy.attempts.is_some())?;
         match tool.target {
@@ -2171,6 +2405,8 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
             ToolTarget::FileRead => file_read += 1,
             ToolTarget::GraphWalk => graph_walk += 1,
             ToolTarget::Yield => yields += 1,
+            ToolTarget::SymbolRead => symbol_read += 1,
+            ToolTarget::SeamWalk => seam_walk += 1,
             _ => {}
         }
         if p.tools[..at]
@@ -2232,6 +2468,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
     check_reset(p, restate, report_recall)?;
     check_work(p, file_read, graph_walk)?;
     check_turns(p, yields)?;
+    check_code(p, symbol_read, seam_walk)?;
     if let Some(v) = &p.verifier {
         if !valid_name(&v.name) {
             return Err(broken(
@@ -2496,6 +2733,104 @@ fn check_reset(p: &LoopPlanParts, restate: usize, report_recall: usize) -> Resul
             "the readback limit is outside 1 ..= 8",
             format!("readback_limit={}", reset.readback_limit),
         ));
+    }
+    Ok(())
+}
+
+/// The rules of a code policy and of a slice's symbol rules (packet
+/// CODE-4).
+fn check_code(p: &LoopPlanParts, symbol_read: usize, seam_walk: usize) -> Result<(), Broken> {
+    let policy = &p.policy;
+    let want = usize::from(policy.code.is_some());
+    if symbol_read != want || seam_walk != want {
+        return Err(broken(
+            "a plan with a code policy declares exactly one symbol read tool and one seam walk tool, and a plan without one declares neither",
+            format!(
+                "symbol_read_tools={symbol_read}, seam_walk_tools={seam_walk}, code={}",
+                policy.code.is_some()
+            ),
+        ));
+    }
+    let symbols = policy
+        .slice
+        .as_ref()
+        .map_or(0, |s| s.interior_symbols.len() + s.boundary_symbols.len());
+    let Some(code) = &policy.code else {
+        if symbols > 0 {
+            return Err(broken(
+                "a slice's symbol rules need a code policy: without a code graph a symbol names nothing",
+                format!("symbol_rules={symbols}, code=none"),
+            ));
+        }
+        return Ok(());
+    };
+    if policy.workspace.is_none() {
+        return Err(broken(
+            "a code policy needs a workspace: its graph is of the workspace's files",
+            "code=some, workspace=none",
+        ));
+    }
+    if !policy.prefix_stable {
+        return Err(broken(
+            "a code policy needs a prefix-stable history (a version 10 plan is one)",
+            "code=some, prefix_stable=false",
+        ));
+    }
+    if code.graph == Digest32([0; 32]) {
+        return Err(broken("a code policy names no graph", "graph=0"));
+    }
+    if code.max_seams == 0 || code.max_seams > MAX_SEAM_LINES {
+        return Err(broken(
+            "a code policy's seam bound is not 1 to 4096",
+            format!("max_seams={}", code.max_seams),
+        ));
+    }
+    let Some(sl) = &policy.slice else {
+        return Ok(());
+    };
+    for (kind, rules) in [
+        ("interior-symbol", &sl.interior_symbols),
+        ("boundary-symbol", &sl.boundary_symbols),
+    ] {
+        if rules.len() > MAX_SLICE_SYMBOLS {
+            return Err(broken(
+                "more symbol rules than a slice may hold",
+                format!(
+                    "kind={kind}, count={}, max={MAX_SLICE_SYMBOLS}",
+                    rules.len()
+                ),
+            ));
+        }
+        for (i, rule) in rules.iter().enumerate() {
+            if let Some(why) = rule.fault() {
+                return Err(broken(why, format!("kind={kind}, rule={:?}", rule.text())));
+            }
+            if i > 0 && rules[i - 1] >= *rule {
+                return Err(broken(
+                    "the symbol rules are not strictly ascending (sorted, each once)",
+                    format!("kind={kind}, rule={:?}", rule.text()),
+                ));
+            }
+        }
+    }
+    for rule in &sl.interior_symbols {
+        if sl
+            .interior
+            .iter()
+            .chain(&sl.new)
+            .any(|r| slice_rule_matches(r, &rule.path))
+        {
+            return Err(broken(
+                "a symbol and its whole file are both interior in one slice",
+                format!("slice={}, symbol={:?}", shown(&sl.name), rule.text()),
+            ));
+        }
+        if sl.boundary_symbols.contains(rule) {
+            return Err(broken(
+                "a symbol is both interior and boundary in one slice",
+                format!("slice={}, symbol={:?}", shown(&sl.name), rule.text()),
+            ));
+        }
     }
     Ok(())
 }
@@ -2808,6 +3143,8 @@ fn put_tool_decl(out: &mut Vec<u8>, tool: &ToolDecl) {
         ToolTarget::FileRead => put_u8(out, 0x0b),
         ToolTarget::GraphWalk => put_u8(out, 0x0c),
         ToolTarget::Yield => put_u8(out, 0x0d),
+        ToolTarget::SymbolRead => put_u8(out, 0x0e),
+        ToolTarget::SeamWalk => put_u8(out, 0x0f),
     }
 }
 
@@ -2932,6 +3269,8 @@ fn read_tool_decl(r: &mut Reader<'_>) -> Result<ToolDecl, OmError> {
         0x0b => ToolTarget::FileRead,
         0x0c => ToolTarget::GraphWalk,
         0x0d => ToolTarget::Yield,
+        0x0e => ToolTarget::SymbolRead,
+        0x0f => ToolTarget::SeamWalk,
         other => return Err(r.unknown_tag("tool target", at, other)),
     };
     Ok(ToolDecl { offer, target })
@@ -3837,6 +4176,13 @@ pub enum CallRefusal {
     /// the model's part of a user turn, so nothing may run after it in the
     /// same reply, and nothing before it is left half reported.
     YieldBesideOthers,
+    /// A symbol read or a seam walk the code graph could not answer
+    /// (packet CODE-4): the fault, and the digest of the graph that was
+    /// asked.
+    CodeRefused {
+        fault: CodeFault,
+        graph: Digest32,
+    },
 }
 
 /// Why a file read was refused (packet CTX-2). The first three are found by
@@ -3912,6 +4258,37 @@ pub enum GraphFault {
     NoSuchNode,
     /// The link type is not one of the graph's link types.
     NoSuchLink,
+}
+
+/// Why a symbol read or a seam walk was refused (packet CODE-4): the hole
+/// the code graph has there, named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeFault {
+    /// The code graph was not built from this file.
+    NoSuchFile,
+    /// The graph holds the file at file level only (the parser refused it,
+    /// a C-family file kept at the file floor, a file no module reaches):
+    /// it has no symbols. The file read tool reads it.
+    FileLevelOnly,
+    /// The file holds no symbol of that name.
+    NoSuchSymbol,
+    /// The name has this many definitions in the file (at least 2: `cfg`
+    /// twins, or several `impl` blocks of one type); a symbol read shows
+    /// exactly one.
+    Ambiguous { definitions: u32 },
+    /// The workspace's bytes are not the bytes the graph was built from:
+    /// `key` is the file key of what the workspace answered and `content`
+    /// SHA-256 of those bytes, in the store. The graph's span would be of
+    /// other bytes, so nothing is shown.
+    Stale { key: Digest32, content: Digest32 },
+    /// The symbol is neither interior nor boundary in the run's slice.
+    OutOfSlice,
+    /// The symbol is longer than [`MAX_SYMBOL_READ_BYTES`].
+    TooLarge { bytes: u32 },
+    /// The workspace refused the symbol's file, or its bytes are not UTF-8
+    /// text: the fault is one of those [`PathFault::from_workspace`] names,
+    /// or [`PathFault::NotText`].
+    File(PathFault),
 }
 
 /// Why an attempt was refused as unstated (packet LOOP-2).
@@ -4034,6 +4411,40 @@ pub enum Disposition {
         user_turn: u32,
         reply: Digest32,
         next: YieldNext,
+    },
+    /// One symbol read (packet CODE-4). `path` and `name` are SHA-256 of
+    /// the path and of the in-file name, whose bytes are in the store under
+    /// them; `key` is the file key of the file version read, which is the
+    /// one the graph `graph` was built from, and `file` SHA-256 of that
+    /// file's bytes, in the store; `content` is SHA-256 of the symbol's
+    /// bytes, in the store; the bytes are `start..end` of the
+    /// file (`start < end`); `surface` and `body` are the symbol's digests
+    /// as the graph gives them.
+    SymbolRead {
+        path: Digest32,
+        name: Digest32,
+        key: Digest32,
+        file: Digest32,
+        content: Digest32,
+        graph: Digest32,
+        start: u32,
+        end: u32,
+        surface: Digest32,
+        body: Digest32,
+    },
+    /// A seam walk answered (packet CODE-4): `path` and `name` as in a
+    /// symbol read, `graph` the code graph asked, `answer` the digest of
+    /// the text shown, in the store; the graph gave `seams` seams and the
+    /// answer lists `listed` of them (`listed <= seams`), whose encoding
+    /// (om-harness's `encode_seams`) is in the store under `list`.
+    SeamWalked {
+        path: Digest32,
+        name: Digest32,
+        graph: Digest32,
+        list: Digest32,
+        answer: Digest32,
+        seams: u32,
+        listed: u32,
     },
 }
 
@@ -4651,28 +5062,7 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
         CallRefusal::NoSuchCut => put_u8(out, 0x11),
         CallRefusal::PathRefused(f) => {
             put_u8(out, 0x12);
-            match f {
-                PathFault::Absolute => put_u8(out, 0x01),
-                PathFault::DotDot => put_u8(out, 0x02),
-                PathFault::NotCanonical => put_u8(out, 0x03),
-                PathFault::Escapes => put_u8(out, 0x04),
-                PathFault::NotAFile => put_u8(out, 0x05),
-                PathFault::Missing => put_u8(out, 0x06),
-                PathFault::TooLarge => put_u8(out, 0x07),
-                PathFault::Unreadable => put_u8(out, 0x08),
-                PathFault::NotText { content } => {
-                    put_u8(out, 0x09);
-                    put_digest(out, content);
-                }
-                PathFault::LineRange { content, lines } => {
-                    put_u8(out, 0x0a);
-                    put_digest(out, content);
-                    out.extend_from_slice(&lines.to_le_bytes());
-                }
-                PathFault::Excluded => put_u8(out, 0x0b),
-                PathFault::SymlinkComponent => put_u8(out, 0x0c),
-                PathFault::OutOfSlice => put_u8(out, 0x0d),
-            }
+            put_path_fault(out, f);
         }
         CallRefusal::GraphRefused { fault, entries } => {
             put_u8(out, 0x13);
@@ -4687,6 +5077,83 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
             out.extend_from_slice(&entries.to_le_bytes());
         }
         CallRefusal::YieldBesideOthers => put_u8(out, 0x14),
+        CallRefusal::CodeRefused { fault, graph } => {
+            put_u8(out, 0x15);
+            match fault {
+                CodeFault::NoSuchFile => put_u8(out, 0x01),
+                CodeFault::FileLevelOnly => put_u8(out, 0x02),
+                CodeFault::NoSuchSymbol => put_u8(out, 0x03),
+                CodeFault::Ambiguous { definitions } => {
+                    put_u8(out, 0x04);
+                    out.extend_from_slice(&definitions.to_le_bytes());
+                }
+                CodeFault::Stale { key, content } => {
+                    put_u8(out, 0x05);
+                    put_digest(out, key);
+                    put_digest(out, content);
+                }
+                CodeFault::OutOfSlice => put_u8(out, 0x06),
+                CodeFault::TooLarge { bytes } => {
+                    put_u8(out, 0x07);
+                    out.extend_from_slice(&bytes.to_le_bytes());
+                }
+                CodeFault::File(f) => {
+                    put_u8(out, 0x08);
+                    put_path_fault(out, f);
+                }
+            }
+            put_digest(out, graph);
+        }
+    }
+}
+
+fn read_path_fault(r: &mut Reader<'_>) -> Result<PathFault, OmError> {
+    let (fat, f) = r.tag("path fault")?;
+    Ok(match f {
+        0x01 => PathFault::Absolute,
+        0x02 => PathFault::DotDot,
+        0x03 => PathFault::NotCanonical,
+        0x04 => PathFault::Escapes,
+        0x05 => PathFault::NotAFile,
+        0x06 => PathFault::Missing,
+        0x07 => PathFault::TooLarge,
+        0x08 => PathFault::Unreadable,
+        0x09 => PathFault::NotText {
+            content: read_nonzero_digest(r, "file content", "a refused file names no content")?,
+        },
+        0x0a => PathFault::LineRange {
+            content: read_nonzero_digest(r, "file content", "a refused file names no content")?,
+            lines: r.u32("file lines")?,
+        },
+        0x0b => PathFault::Excluded,
+        0x0c => PathFault::SymlinkComponent,
+        0x0d => PathFault::OutOfSlice,
+        other => return Err(r.unknown_tag("path fault", fat, other)),
+    })
+}
+
+fn put_path_fault(out: &mut Vec<u8>, f: &PathFault) {
+    match f {
+        PathFault::Absolute => put_u8(out, 0x01),
+        PathFault::DotDot => put_u8(out, 0x02),
+        PathFault::NotCanonical => put_u8(out, 0x03),
+        PathFault::Escapes => put_u8(out, 0x04),
+        PathFault::NotAFile => put_u8(out, 0x05),
+        PathFault::Missing => put_u8(out, 0x06),
+        PathFault::TooLarge => put_u8(out, 0x07),
+        PathFault::Unreadable => put_u8(out, 0x08),
+        PathFault::NotText { content } => {
+            put_u8(out, 0x09);
+            put_digest(out, content);
+        }
+        PathFault::LineRange { content, lines } => {
+            put_u8(out, 0x0a);
+            put_digest(out, content);
+            out.extend_from_slice(&lines.to_le_bytes());
+        }
+        PathFault::Excluded => put_u8(out, 0x0b),
+        PathFault::SymlinkComponent => put_u8(out, 0x0c),
+        PathFault::OutOfSlice => put_u8(out, 0x0d),
     }
 }
 
@@ -4773,38 +5240,7 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
         },
         0x10 => CallRefusal::ReadbackNotDue,
         0x11 => CallRefusal::NoSuchCut,
-        0x12 => {
-            let (fat, f) = r.tag("path fault")?;
-            CallRefusal::PathRefused(match f {
-                0x01 => PathFault::Absolute,
-                0x02 => PathFault::DotDot,
-                0x03 => PathFault::NotCanonical,
-                0x04 => PathFault::Escapes,
-                0x05 => PathFault::NotAFile,
-                0x06 => PathFault::Missing,
-                0x07 => PathFault::TooLarge,
-                0x08 => PathFault::Unreadable,
-                0x09 => PathFault::NotText {
-                    content: read_nonzero_digest(
-                        r,
-                        "file content",
-                        "a refused file names no content",
-                    )?,
-                },
-                0x0a => PathFault::LineRange {
-                    content: read_nonzero_digest(
-                        r,
-                        "file content",
-                        "a refused file names no content",
-                    )?,
-                    lines: r.u32("file lines")?,
-                },
-                0x0b => PathFault::Excluded,
-                0x0c => PathFault::SymlinkComponent,
-                0x0d => PathFault::OutOfSlice,
-                other => return Err(r.unknown_tag("path fault", fat, other)),
-            })
-        }
+        0x12 => CallRefusal::PathRefused(read_path_fault(r)?),
         0x13 => {
             let (fat, f) = r.tag("graph fault")?;
             let fault = match f {
@@ -4825,6 +5261,64 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
             CallRefusal::GraphRefused { fault, entries }
         }
         0x14 => CallRefusal::YieldBesideOthers,
+        0x15 => {
+            let (fat, f) = r.tag("code fault")?;
+            let fault = match f {
+                0x01 => CodeFault::NoSuchFile,
+                0x02 => CodeFault::FileLevelOnly,
+                0x03 => CodeFault::NoSuchSymbol,
+                0x04 => {
+                    let dat = r.at();
+                    let definitions = r.u32("symbol definitions")?;
+                    if definitions < 2 {
+                        return Err(r.refuse_at(
+                            dat,
+                            "an ambiguous symbol names fewer than 2 definitions",
+                            format!("definitions={definitions}"),
+                        ));
+                    }
+                    CodeFault::Ambiguous { definitions }
+                }
+                0x05 => CodeFault::Stale {
+                    key: r.digest("stale file key")?,
+                    content: read_nonzero_digest(
+                        r,
+                        "stale file content",
+                        "a stale file names no content",
+                    )?,
+                },
+                0x06 => CodeFault::OutOfSlice,
+                0x07 => {
+                    let bat = r.at();
+                    let bytes = r.u32("symbol bytes")?;
+                    if bytes <= MAX_SYMBOL_READ_BYTES {
+                        return Err(r.refuse_at(
+                            bat,
+                            "a symbol refused as too large is within the limit",
+                            format!("bytes={bytes}, max={MAX_SYMBOL_READ_BYTES}"),
+                        ));
+                    }
+                    CodeFault::TooLarge { bytes }
+                }
+                0x08 => {
+                    let pat = r.at();
+                    let f = read_path_fault(r)?;
+                    if !(f.from_workspace() || matches!(f, PathFault::NotText { .. })) {
+                        return Err(r.refuse_at(
+                            pat,
+                            "a symbol read's file fault is not one the workspace or the file's bytes give",
+                            format!("fault={f:?}"),
+                        ));
+                    }
+                    CodeFault::File(f)
+                }
+                other => return Err(r.unknown_tag("code fault", fat, other)),
+            };
+            CallRefusal::CodeRefused {
+                fault,
+                graph: read_nonzero_digest(r, "code graph", "a code refusal names no graph")?,
+            }
+        }
         other => return Err(r.unknown_tag("call refusal", at, other)),
     })
 }
@@ -4951,6 +5445,48 @@ fn put_disposition(out: &mut Vec<u8>, d: &Disposition) {
                     YieldNext::SourceFailed => 0x03,
                 },
             );
+        }
+        Disposition::SymbolRead {
+            path,
+            name,
+            key,
+            file,
+            content,
+            graph,
+            start,
+            end,
+            surface,
+            body,
+        } => {
+            put_u8(out, 0x11);
+            put_digest(out, path);
+            put_digest(out, name);
+            put_digest(out, key);
+            put_digest(out, file);
+            put_digest(out, content);
+            put_digest(out, graph);
+            out.extend_from_slice(&start.to_le_bytes());
+            out.extend_from_slice(&end.to_le_bytes());
+            put_digest(out, surface);
+            put_digest(out, body);
+        }
+        Disposition::SeamWalked {
+            path,
+            name,
+            graph,
+            list,
+            answer,
+            seams,
+            listed,
+        } => {
+            put_u8(out, 0x12);
+            put_digest(out, path);
+            put_digest(out, name);
+            put_digest(out, graph);
+            put_digest(out, list);
+            put_digest(out, answer);
+            out.extend_from_slice(&seams.to_le_bytes());
+            out.extend_from_slice(&listed.to_le_bytes());
         }
     }
 }
@@ -5126,6 +5662,62 @@ fn read_disposition(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
                 user_turn,
                 reply,
                 next,
+            }
+        }
+        0x11 => {
+            let path = read_nonzero_digest(r, "symbol path", "a symbol read names no path")?;
+            let name = read_nonzero_digest(r, "symbol name", "a symbol read names no symbol")?;
+            let key = r.digest("file key")?;
+            let file = r.digest("symbol file content")?;
+            let content = r.digest("symbol content")?;
+            let graph = read_nonzero_digest(r, "code graph", "a symbol read names no code graph")?;
+            let sat = r.at();
+            let start = r.u32("symbol start")?;
+            let end = r.u32("symbol end")?;
+            if start >= end {
+                return Err(r.refuse_at(
+                    sat,
+                    "a symbol read's span is not start..end with start < end",
+                    format!("start={start}, end={end}"),
+                ));
+            }
+            Disposition::SymbolRead {
+                path,
+                name,
+                key,
+                file,
+                content,
+                graph,
+                start,
+                end,
+                surface: r.digest("symbol surface")?,
+                body: r.digest("symbol body")?,
+            }
+        }
+        0x12 => {
+            let path = read_nonzero_digest(r, "symbol path", "a seam walk names no path")?;
+            let name = read_nonzero_digest(r, "symbol name", "a seam walk names no symbol")?;
+            let graph = read_nonzero_digest(r, "code graph", "a seam walk names no code graph")?;
+            let list = r.digest("seam walk list")?;
+            let answer = r.digest("seam walk answer")?;
+            let cat = r.at();
+            let seams = r.u32("seams")?;
+            let listed = r.u32("listed seams")?;
+            if listed > seams {
+                return Err(r.refuse_at(
+                    cat,
+                    "a seam walk lists more seams than the graph gave",
+                    format!("seams={seams}, listed={listed}"),
+                ));
+            }
+            Disposition::SeamWalked {
+                path,
+                name,
+                graph,
+                list,
+                answer,
+                seams,
+                listed,
             }
         }
         other => return Err(r.unknown_tag("disposition", at, other)),
@@ -6304,7 +6896,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 10;
+        bytes[12] = 11;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -7323,6 +7915,55 @@ mod tests {
             graph: d(22),
             answer: d(23),
         }));
+        // Packet CODE-4.
+        out.push(record(Disposition::SymbolRead {
+            path: d(24),
+            name: d(25),
+            key: d(26),
+            file: d(27),
+            content: d(28),
+            graph: d(29),
+            start: 3,
+            end: 40,
+            surface: d(30),
+            body: d(31),
+        }));
+        for (seams, listed) in [(0, 0), (9, 9), (9, 4)] {
+            out.push(record(Disposition::SeamWalked {
+                path: d(24),
+                name: d(25),
+                graph: d(29),
+                list: d(32),
+                answer: d(33),
+                seams,
+                listed,
+            }));
+        }
+        for fault in [
+            CodeFault::NoSuchFile,
+            CodeFault::FileLevelOnly,
+            CodeFault::NoSuchSymbol,
+            CodeFault::Ambiguous { definitions: 2 },
+            CodeFault::Stale {
+                key: d(26),
+                content: d(27),
+            },
+            CodeFault::OutOfSlice,
+            CodeFault::TooLarge {
+                bytes: MAX_SYMBOL_READ_BYTES + 1,
+            },
+            CodeFault::File(PathFault::Missing),
+            CodeFault::File(PathFault::Escapes),
+            CodeFault::File(PathFault::NotAFile),
+            CodeFault::File(PathFault::TooLarge),
+            CodeFault::File(PathFault::Unreadable),
+            CodeFault::File(PathFault::NotText { content: d(27) }),
+        ] {
+            out.push(record(Disposition::Refused(CallRefusal::CodeRefused {
+                fault,
+                graph: d(29),
+            })));
+        }
         out
     }
 
@@ -7927,6 +8568,7 @@ mod tests {
             slice: None,
             turns: None,
             prefix_stable: false,
+            code: None,
         };
         p
     }
@@ -8391,6 +9033,163 @@ mod tests {
                 })),
                 "a refused file names no content",
             ),
+            // Packet CODE-4.
+            (
+                Disposition::SymbolRead {
+                    path: d(1),
+                    name: d(2),
+                    key: d(3),
+                    file: d(4),
+                    content: d(5),
+                    graph: d(6),
+                    start: 9,
+                    end: 9,
+                    surface: d(7),
+                    body: d(8),
+                },
+                "a symbol read's span is not start..end with start < end",
+            ),
+            (
+                Disposition::SymbolRead {
+                    path: d(1),
+                    name: d(2),
+                    key: d(3),
+                    file: d(4),
+                    content: d(5),
+                    graph: d(6),
+                    start: 9,
+                    end: 4,
+                    surface: d(7),
+                    body: d(8),
+                },
+                "a symbol read's span is not start..end with start < end",
+            ),
+            (
+                Disposition::SymbolRead {
+                    path: Digest32::ZERO,
+                    name: d(2),
+                    key: d(3),
+                    file: d(4),
+                    content: d(5),
+                    graph: d(6),
+                    start: 4,
+                    end: 9,
+                    surface: d(7),
+                    body: d(8),
+                },
+                "a symbol read names no path",
+            ),
+            (
+                Disposition::SymbolRead {
+                    path: d(1),
+                    name: Digest32::ZERO,
+                    key: d(3),
+                    file: d(4),
+                    content: d(5),
+                    graph: d(6),
+                    start: 4,
+                    end: 9,
+                    surface: d(7),
+                    body: d(8),
+                },
+                "a symbol read names no symbol",
+            ),
+            (
+                Disposition::SymbolRead {
+                    path: d(1),
+                    name: d(2),
+                    key: d(3),
+                    file: d(4),
+                    content: d(5),
+                    graph: Digest32::ZERO,
+                    start: 4,
+                    end: 9,
+                    surface: d(7),
+                    body: d(8),
+                },
+                "a symbol read names no code graph",
+            ),
+            (
+                Disposition::SeamWalked {
+                    path: d(1),
+                    name: d(2),
+                    graph: d(6),
+                    list: d(3),
+                    answer: d(4),
+                    seams: 3,
+                    listed: 4,
+                },
+                "a seam walk lists more seams than the graph gave",
+            ),
+            (
+                Disposition::SeamWalked {
+                    path: d(1),
+                    name: d(2),
+                    graph: Digest32::ZERO,
+                    list: d(3),
+                    answer: d(4),
+                    seams: 3,
+                    listed: 3,
+                },
+                "a seam walk names no code graph",
+            ),
+            (
+                Disposition::Refused(CallRefusal::CodeRefused {
+                    fault: CodeFault::Ambiguous { definitions: 1 },
+                    graph: d(6),
+                }),
+                "an ambiguous symbol names fewer than 2 definitions",
+            ),
+            (
+                Disposition::Refused(CallRefusal::CodeRefused {
+                    fault: CodeFault::TooLarge {
+                        bytes: MAX_SYMBOL_READ_BYTES,
+                    },
+                    graph: d(6),
+                }),
+                "a symbol refused as too large is within the limit",
+            ),
+            (
+                Disposition::Refused(CallRefusal::CodeRefused {
+                    fault: CodeFault::Stale {
+                        key: d(1),
+                        content: Digest32::ZERO,
+                    },
+                    graph: d(6),
+                }),
+                "a stale file names no content",
+            ),
+            (
+                Disposition::Refused(CallRefusal::CodeRefused {
+                    fault: CodeFault::File(PathFault::Absolute),
+                    graph: d(6),
+                }),
+                "a symbol read's file fault is not one the workspace or the file's bytes give",
+            ),
+            (
+                Disposition::Refused(CallRefusal::CodeRefused {
+                    fault: CodeFault::File(PathFault::Excluded),
+                    graph: d(6),
+                }),
+                "a symbol read's file fault is not one the workspace or the file's bytes give",
+            ),
+            (
+                Disposition::Refused(CallRefusal::CodeRefused {
+                    fault: CodeFault::File(PathFault::LineRange {
+                        content: d(1),
+                        lines: 2,
+                    }),
+                    graph: d(6),
+                }),
+                "a symbol read's file fault is not one the workspace or the file's bytes give",
+            ),
+            (
+                Disposition::Refused(CallRefusal::CodeRefused {
+                    fault: CodeFault::NoSuchSymbol,
+                    graph: Digest32::ZERO,
+                }),
+                "a code refusal names no graph",
+            ),
         ];
         for (disposition, want) in bad {
             let mut out = Vec::new();
@@ -8399,6 +9198,137 @@ mod tests {
             let e = message(read_disposition(&mut r).unwrap_err());
             assert!(e.contains(want), "{want}: {e}");
         }
+    }
+
+    fn code_parts() -> LoopPlanParts {
+        let mut p = work_parts();
+        p.policy.prefix_stable = true;
+        for (name, target) in [
+            ("symbol_read", ToolTarget::SymbolRead),
+            ("seam_walk", ToolTarget::SeamWalk),
+        ] {
+            p.tools.push(ToolDecl {
+                offer: offer(name, vec![short("name", 4096), short("path", 4096)]),
+                target,
+            });
+        }
+        p.policy.code = Some(CodePolicy {
+            graph: d(40),
+            c_family: false,
+            max_seams: 64,
+        });
+        p
+    }
+
+    /// Packet CODE-4 (plan half): a plan with a code policy is version 10
+    /// and round trips; without it the same parts are the version 9 plan.
+    #[test]
+    fn a_plan_with_a_code_policy_is_version_10_round_trips_and_resists_damage() {
+        let plan = LoopPlan::new(code_parts()).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &[10, 0]);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        assert_eq!(back.encode(), bytes);
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        // The C-family flag is part of the plan's bytes.
+        let mut c = code_parts();
+        c.policy.code.as_mut().unwrap().c_family = true;
+        let c_bytes = LoopPlan::new(c).unwrap().encode();
+        assert_ne!(c_bytes, bytes);
+        assert_eq!(c_bytes.len(), bytes.len());
+        // The version 9 plan is the one it was before this packet, and a
+        // version 9 plan that claims to be version 10 is refused.
+        let mut nine = code_parts();
+        nine.policy.code = None;
+        nine.tools
+            .retain(|t| !matches!(t.target, ToolTarget::SymbolRead | ToolTarget::SeamWalk));
+        let v9 = LoopPlan::new(nine).unwrap().encode();
+        assert_eq!(&v9[12..14], &[9, 0]);
+        let mut lied = v9.clone();
+        lied[12] = 10;
+        assert!(LoopPlan::decode(&lied).is_err());
+        let mut lied = bytes.clone();
+        lied[12] = 9;
+        assert!(LoopPlan::decode(&lied).is_err());
+        // A slice with symbol rules round trips under a code policy, and
+        // its rules are held to their form.
+        let mut sliced = code_parts();
+        sliced.policy.slice = Some(SliceRef {
+            name: b"alpha".to_vec(),
+            decomposition: d(42),
+            slice: d(41),
+            interior: vec![b"src/a.rs".to_vec()],
+            boundary: Vec::new(),
+            new: Vec::new(),
+            interior_symbols: vec![SymbolRule {
+                path: b"src/k.rs".to_vec(),
+                name: b"<impl K>::f".to_vec(),
+            }],
+            boundary_symbols: vec![SymbolRule {
+                path: b"src/k.rs".to_vec(),
+                name: b"K".to_vec(),
+            }],
+        });
+        let plan = LoopPlan::new(sliced.clone()).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(LoopPlan::decode(&bytes).unwrap(), plan);
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        let role = |path: &[u8], name: &[u8]| {
+            sliced
+                .policy
+                .slice
+                .as_ref()
+                .unwrap()
+                .symbol_role(path, name)
+        };
+        assert_eq!(role(b"src/k.rs", b"<impl K>::f"), Some(SliceRole::Interior));
+        assert_eq!(
+            role(b"src/k.rs", b"<impl K>::f::inner"),
+            Some(SliceRole::Interior)
+        );
+        assert_eq!(role(b"src/k.rs", b"K"), Some(SliceRole::Boundary));
+        assert_eq!(role(b"src/k.rs", b"K::A"), Some(SliceRole::Boundary));
+        assert_eq!(role(b"src/k.rs", b"<impl K>"), None);
+        assert_eq!(role(b"src/k.rs", b"Kx"), None);
+        // A longer name is inside the rule's symbol only across `::`.
+        assert_eq!(role(b"src/k.rs", b"Kind"), None);
+        assert_eq!(role(b"src/k.rs", b"K:xA"), None);
+        assert_eq!(role(b"src/k.rs", b"<impl K>::fold"), None);
+        assert_eq!(role(b"src/other.rs", b"K"), None);
+        assert_eq!(role(b"src/a.rs", b"anything"), Some(SliceRole::Interior));
+        for (edit, want) in [
+            (
+                (|s: &mut SliceRef| s.interior_symbols[0].name.clear()) as fn(&mut SliceRef),
+                "a symbol rule's name is empty",
+            ),
+            (
+                |s: &mut SliceRef| s.interior_symbols[0].path = b"/abs.rs".to_vec(),
+                "a symbol rule's path is not a canonical workspace path",
+            ),
+            (
+                |s: &mut SliceRef| {
+                    let again = s.boundary_symbols[0].clone();
+                    s.boundary_symbols.push(again);
+                },
+                "the symbol rules are not strictly ascending",
+            ),
+        ] {
+            let mut q = sliced.clone();
+            edit(q.policy.slice.as_mut().unwrap());
+            let e = message(LoopPlan::new(q).unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        // A symbol rule is written `<path>::<name>` and split at the first `::`.
+        let rule = SymbolRule::parse(b"src/k.rs::<impl K>::f").unwrap();
+        assert_eq!(
+            rule,
+            plan.parts().policy.slice.as_ref().unwrap().interior_symbols[0]
+        );
+        assert_eq!(rule.text(), "src/k.rs::<impl K>::f");
+        assert!(SymbolRule::parse(b"src/k.rs").is_err());
+        assert!(SymbolRule::parse(b"src/k.rs::").is_err());
+        assert!(SymbolRule::parse(b"::K").is_err());
     }
 
     /// H-LOOP-1: a plan that asks nothing keeps its version and its bytes.

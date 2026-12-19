@@ -1976,6 +1976,7 @@ dependencies = [
 name = "om-harness-model"
 version = "0.1.0"
 dependencies = [
+ "om-code",
  "om-frontier",
  "om-harness",
  "om-harness-mcp",

@@ -1,0 +1,163 @@
+H-PARSE-6 and the dogfood of card section 20, packet CODE-4
+Packet CODE-4, 2026-12-19. The tree measured is commit 16de2c2 (the packet's
+base, full id 16de2c2eaab788efdebf8c6ac6bec27263362b4dbaef6a8a1e1c5cb71e5d5856),
+read by the `om-loop` built from the CODE-4 change (the commit that adds this
+file). Every number below was printed by a command given here; none is
+estimated.
+
+Machine: cloud VM, 4 CPUs, Linux, not the M1. rustc 1.97.0, cargo 1.97.0.
+Debug build (`cargo build -p om-harness-model`, the `c-family` feature off),
+so wall times are debug wall times and the 128 C-family files of the tree are
+at file level only.
+
+0. Reproduction
+  C=16de2c2eaab788efdebf8c6ac6bec27263362b4dbaef6a8a1e1c5cb71e5d5856
+  N=$(git log --diff-filter=A --format=%H -- evidence/harness/code-graph/H-PARSE-6-16de2c2.txt)
+  mkdir -p "$T/base" "$T/loop"
+  git archive "$C" | tar -x -C "$T/base"
+  git archive "$C" | tar -x -C "$T/loop"
+  git show "$N:crates/om-ir/src/harness_loop.rs" > "$T/loop/crates/om-ir/src/harness_loop.rs"
+  cargo build -p om-harness-model
+  L=target/debug/om-loop
+  P=crates/om-ir/src/harness_loop.rs
+  # section 1
+  $L code digest --workspace "$T/base" --workspace-commit $C
+  # section 2
+  $L code seams --workspace "$T/base" --workspace-commit $C \
+     $P::EntryKind $P::Disposition $P::CallRefusal $P::SchemaWhy $P::LoopOutcome
+  # section 3
+  $L manifest --workspace "$T/base" --workspace-commit $C "$T/base.manifest"
+  $L manifest --workspace "$T/loop" --workspace-commit $C "$T/loop.manifest"
+  printf 'om-decomposition v2\nbase %s\ncode %s\nslice loop\ninterior %s\nslice report\ninterior crates/om-harness/src/agent/sitrep.rs\nslice telemetry\ninterior crates/om-telemetry/\n' \
+     "$(sha256sum "$T/base.manifest" | cut -d' ' -f1)" \
+     c8a8fe48a3c2985d37e3ff09036618d353d64da03b382cb702776c605fe403c6 $P > "$T/d.decomp"
+  $L slice merge "$T/d.decomp" "$T/base.manifest" "loop=$T/loop.manifest@$T/loop" --workspace "$T/base"
+  # the compiler's list of section 3: in a checkout of $C,
+  #   git show "$N:$P" > $P ; cargo check --workspace --all-targets
+  # and read the E0004 errors; the dependents of a crate that fails are not
+  # compiled, so the errors come in two waves (om-harness's library first;
+  # with those arms added, om-telemetry and om-harness's tests).
+Each command was run twice; the two outputs were byte-equal (`cmp`).
+
+1. The graph of 16de2c2
+  code_graph: sha256=c8a8fe48a3c2985d37e3ff09036618d353d64da03b382cb702776c605fe403c6
+  listed paths 2,688 (the workspace's files under the default exclusions; the
+  same count as `git ls-tree -r 16de2c2`), code files 731, with symbols 426,
+  file level only 305: 128 C-family files (this build has no C-family
+  parser) and 177 Rust files in no workspace member (not linked).
+  Wall: 15.6 s for `code digest`, 16.6 s for `code seams` (debug).
+
+2. H-PARSE-6
+Hypothesis (R22 card, 22.6): "Pinning symbols is much smaller than pinning
+files. The five enum definitions are 15,916 bytes of the 308,686 bytes of
+harness_loop.rs, 5.2%. Bound for the second wave's seam set as a whole: at
+most 20% of the file bytes."
+
+Measured (the five enums EntryKind, Disposition, CallRefusal, SchemaWhy,
+LoopOutcome of crates/om-ir/src/harness_loop.rs, all five asked at once):
+  the five definitions: 18,148 bytes of the 331,942 bytes of
+  harness_loop.rs at 16de2c2, 5.5%.
+  seams: 1,849 (soft 159, hard 42, file 8, abi 0, use 1,640), in 46 files.
+  hard seams by file: sitrep.rs 22, om-telemetry project.rs 6,
+  harness_loop.rs 5, replay.rs 2, and one each in om-frontier entry.rs,
+  graph.rs, log.rs, shown.rs, om-harness src/trace.rs,
+  tests/suite/agent_loop.rs, tests/trace.rs.
+
+  The seam set against the bytes of the files it lies in (overlapping spans
+  counted once; "enclosing symbol" is the function or method the match
+  stands in, which is what a symbol pin or a SymbolRead shows; "site alone"
+  is the match expression's own span):
+
+  set                                         bytes      files  file bytes   share
+  hard + definitions, enclosing symbols     207,854        11     904,277   22.9%
+  hard + definitions, sites alone           161,241        11     904,277   17.8%
+  hard + soft + definitions, enclosing      416,947        35   1,648,991   25.2%
+  hard + soft + definitions, sites alone    179,111        35   1,648,991   10.8%
+  every placed seam (FILE seams left out)   718,425        46   2,139,280   33.5%
+  the whole set, a FILE seam = whole file 1,149,163        46   2,139,280   53.7%
+
+Reading: the bound is NOT met by the unit the harness pins and reads. The
+second wave's seam set, read as the symbols that hold the hard seams plus
+the five definitions, is 22.9% of the bytes of its 11 files (25.2% with the
+soft seams), over the 20% bound. It is under the bound only if the unit is
+the match expression alone (17.8%; 10.8% with the soft seams), and the
+harness has no tool or pin that shows a bare match expression: SymbolRead
+shows a whole symbol. Long functions carry it: eleven of the 22 sitrep
+seams stand in `facts_at` alone, so its whole body is in the set. Against
+whole files the saving is real (207,854 bytes instead of 904,277), but the
+stated bound fails by 2.9 points. The 8 FILE
+seams are two `tagged!` macro calls that are not looked into and six files
+where a variant name stands beside an item macro and cannot be resolved
+(`SkipReason::Cancelled`, `NoPlanReason::Stalled`: the path's last segment
+is a variant name of a changed enum and the link is unresolved, so the file
+is kept); counted as whole files they make the set 53.7%.
+
+3. Dogfood: the case of card section 20
+The historical case: the loop packet extended enums of harness_loop.rs and
+the report packet's exhaustive matches in sitrep.rs stopped compiling; the
+seam was found by the compiler after the merge, because nobody had named
+sitrep.rs's dependence as a boundary. The case run here is this packet's own
+change of the same shape, not the historical commits: CODE-4 adds variants
+to Disposition (SymbolRead, SeamWalked), CallRefusal (CodeRefused) and
+ToolTarget (SymbolRead, SeamWalk) in harness_loop.rs.
+
+Decomposition (version 2): slice `loop` owns harness_loop.rs, slice `report`
+owns sitrep.rs, slice `telemetry` owns crates/om-telemetry/. No boundary
+line, no declared seam: nobody names sitrep.rs as a reader of anything.
+The merge is given the base tree (16de2c2) and the loop slice's submitted
+tree (16de2c2 with CODE-4's harness_loop.rs) and nothing else.
+
+`om-loop slice merge` printed (33.8 s debug; two runs byte-equal):
+  moved seams 0            (the declared, file-level seams: none declared)
+  computed seams 1166: soft 99, hard 21, file 200, abi 0, use 846
+  hard seams: 14 with reader=report, all in sitrep.rs (lines 1144, 1255,
+  2179, 2222, 2271, 2356, 2489, 2575, 2658, 2967, 3097, 3126, 3298, 4431);
+  3 with reader=telemetry (project.rs 192, 926, 936); 4 with reader=- in
+  files no slice owns (replay.rs 434, run.rs 1941, src/trace.rs 711,
+  tests/trace.rs 325).
+
+The compiler's list (E0004, non-exhaustive patterns, after only
+harness_loop.rs was changed; base line numbers): om-harness library:
+replay.rs 434, run.rs 1941, sitrep.rs 1144 1255 2179 2222 2271 2356 2489
+2575 2658 2967 3097 3126 3298 4431, src/trace.rs 711; second wave:
+om-telemetry project.rs 192 926 936, om-harness tests/trace.rs 325. 21 sites.
+
+Result: the 21 computed hard seams are exactly the compiler's 21 sites, line
+for line (recall 21 of 21, precision 21 of 21). The symbol-level seam
+catches the section 20 case without the file being named as a boundary by
+hand: the merge names sitrep.rs fourteen times as a hard seam read by the
+slice `report`.
+
+`om-code seams` asked before the change (the three enums, on the 16de2c2
+graph; `om-loop code seams` gives the same sites) lists 26 hard sites: the
+21 above and 5 inside harness_loop.rs itself (lines 1932, 2687, 2774, 4569,
+4833). Those 5 were fixed in the same edit as the variants, so no compiler
+run recorded them as errors; the merge leaves them out because they lie in
+the owner's own interior. Against the compiler's errors the list was
+complete (no E0004 site outside it) and had no extra site outside
+harness_loop.rs. `om-code seams --enum` printed 32 hard lines for the three
+enums because six sites match on two of the enums and are listed under
+each.
+
+What the dogfood also shows, and is not a success:
+  - 200 FILE seams, 199 of them one rule: the whole-file slice `loop`
+    changed the struct RunPolicy (a field was added), RunPolicy has a method
+    `is_empty`, and the graph has no type inference, so every file with a
+    call `.is_empty()` claimed by name is kept at file level (the method
+    floor). One more is `.role_of()` (SliceRef). Sound, and noise: the
+    auditor reads 200 lines of which none broke.
+  - The other compile errors of this change were E0063 (the struct literal
+    `LoopPorts { .. }` lacks the new field `code`) in replay.rs, run.rs,
+    om-harness-model main.rs and five test files. `om-loop code seams` for
+    LoopPorts lists every one of those files, as `use` seams (24 use, 1
+    file): the graph has no class that says a struct literal names every
+    field, so these are found but not ranked as hard.
+  - 846 use seams and 99 soft seams are listed without a bound in the merge
+    text; only SeamWalk is bounded.
+
+sha256 of the outputs of this run (the file names are the reproduction's):
+  code digest text          c174dd59690ee09bbcc7f9ca9e59c43cf64b891aed2681ed031046efa2274d2c
+  code seams, five enums    c2924c8ee0f50144dd9b7fe8171d3d8b3c9489c42f5625fdde3610632ee49a26
+  base.manifest             31e73bc2ea0c003e2a3063126b705dc28040fd33def7bdd8e6a6a3bfc102828d
+  loop.manifest             d28792d0aadaeb33ab7847042d541fae802c7fae4c392da7eaee6a25c4b39af0
+  slice merge text          6cfbc04a67120e824bbfc4d441e4dcfe0f0b657030dc4d33cee202f07c33e718

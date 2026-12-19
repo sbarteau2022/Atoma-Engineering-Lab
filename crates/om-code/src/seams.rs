@@ -428,6 +428,41 @@ fn file_floor(
     }
 }
 
+/// The method floor (packet CODE-4): every call the link step claimed by
+/// name alone (`x.name()`, no type known) whose name is one of `names`, as
+/// a file-level seam of its file. [`enum_seams`] and [`symbol_seams`] leave
+/// these out, since a by-name claim names no symbol; a caller that changes
+/// a method, or a type or trait that has methods, passes their names here
+/// so that no caller is missed for want of type inference. Raw identifiers
+/// match without their `r#`. One line for each file.
+pub fn method_floor(g: &CodeGraph, names: &BTreeSet<Vec<u8>>) -> Vec<Seam> {
+    let mut out = Vec::new();
+    for l in &g.claimed {
+        if !matches!(l.standing, Standing::ByName { .. }) {
+            continue;
+        }
+        let Some(called) = l.path.segments.first() else {
+            continue;
+        };
+        let called = called.strip_prefix(b"r#").unwrap_or(called);
+        if names.contains(called) {
+            out.push(Seam {
+                class: SeamClass::File,
+                unit: l.site.unit,
+                line: 0,
+                start: 0,
+                end: 0,
+                why: format!(
+                    "line {}: a call .{}() claimed by name only: its receiver may be the changed type",
+                    l.site.line,
+                    String::from_utf8_lossy(called)
+                ),
+            });
+        }
+    }
+    finish(out)
+}
+
 fn finish(mut out: Vec<Seam>) -> Vec<Seam> {
     out.sort();
     out.dedup();

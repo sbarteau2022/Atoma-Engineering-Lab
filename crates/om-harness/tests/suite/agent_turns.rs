@@ -142,6 +142,7 @@ fn try_run(
 ) -> Result<LoopRun, Box<LoopAbort>> {
     let mut tools = EnginePort::new(&rig.engine);
     let ports = LoopPorts {
+        code: None,
         verifier: verifier.map(|v| v as &mut dyn VerifierPort),
         memory: None,
         workspace: None,
@@ -1241,6 +1242,7 @@ fn run_turns_ws(
 ) -> LoopRun {
     let mut tools = EnginePort::new(&rig.engine);
     let ports = LoopPorts {
+        code: None,
         verifier: None,
         memory: None,
         workspace: Some(files as &mut dyn WorkspacePort),
