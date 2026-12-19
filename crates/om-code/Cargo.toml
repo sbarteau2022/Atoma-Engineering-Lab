@@ -1,0 +1,27 @@
+[package]
+name = "om-code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Rust unit facts of the parsed code graph (R22 card section 22, packet CODE-1): one file's symbols, paths, matches and holes by syn, in om-ir's canonical encoding. The `om-code` binary is the consumer."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-harness = { path = "../om-harness" }
+sha2 = "0.10.9"
+# Pinned to the versions already in the lab's lock (H-PARSE-7: no new package).
+syn = { version = "=2.0.119", features = ["full", "visit"] }
+proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
+quote = "=1.0.47"
+
+[[bin]]
+name = "om-code"
+path = "src/main.rs"
+
+[lib]
+name = "om_code"
+path = "src/lib.rs"
