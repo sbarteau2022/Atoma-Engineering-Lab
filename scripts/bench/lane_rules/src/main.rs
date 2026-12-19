@@ -11,7 +11,8 @@
 //! test and the stream counts alone.
 //!
 //! With corpora it then scores part 7's arms (most recent and most
-//! relational): E, S, V, R and the oracles O8 and Oall.
+//! relational): E, S, V, R and the oracles O8 and Oall, and part 8's
+//! phrase arms: T, F, W, TW and CEIL.
 //!
 //! Provenance: written in this repository for LANE-RECENCY, 2026-12-18.
 
@@ -457,6 +458,158 @@ fn relational(t: &[u32], structural: &[bool], from: usize) -> Relational {
     r
 }
 
+/// One arm of part 8: boundaries answered, whole phrases given, tokens
+/// accepted, and answers with nothing accepted.
+#[derive(Default, Clone, Copy)]
+struct Arm {
+    answered: u64,
+    whole: u64,
+    accepted: u64,
+    wrong: u64,
+}
+
+impl Arm {
+    fn add(&mut self, accepted: usize, whole: bool) {
+        self.answered += 1;
+        self.whole += u64::from(whole);
+        self.accepted += accepted as u64;
+        self.wrong += u64::from(accepted == 0);
+    }
+}
+
+/// Part 8.3 in order: T, F, W, TW.
+#[derive(Default)]
+struct Phrases {
+    boundaries: u64,
+    phrases: u64,
+    tokens: u64,
+    arm: [Arm; 4],
+    ceil: u64,
+    /// W where T does not give the phrase whole: answers and wholes.
+    w_beyond: (u64, u64),
+    /// F by address depth (1, 2, 3, 4 to 7, 8 or more).
+    depth: [Arm; 5],
+}
+
+fn phrases(t: &[u32], structural: &[bool], from: usize) -> Phrases {
+    let n = t.len();
+    let mut starts = vec![0usize];
+    for p in 0..n.saturating_sub(1) {
+        if structural[p] && !structural[p + 1] {
+            starts.push(p + 1);
+        }
+    }
+    let count = starts.len();
+    let span = |j: usize| starts[j]..starts.get(j + 1).copied().unwrap_or(n);
+    let mut intern: HashMap<&[u32], u32> = HashMap::new();
+    let ids: Vec<u32> = (0..count)
+        .map(|j| {
+            let next = intern.len() as u32;
+            *intern.entry(&t[span(j)]).or_insert(next)
+        })
+        .collect();
+    // The token rule's answer at the last token of each phrase.
+    let mut sam = Sam::new();
+    let mut ends: Vec<Option<Ends>> = Vec::with_capacity(n);
+    for &c in t {
+        ends.push(sam.push(c));
+    }
+    let common = |draft: &[u32], at: usize| {
+        draft
+            .iter()
+            .take(DRAFT)
+            .zip(&t[at..])
+            .take_while(|(a, b)| a == b)
+            .count()
+    };
+    let mut out = Phrases::default();
+    let mut seen: HashMap<u32, Vec<u32>> = HashMap::new();
+    for j in 0..count {
+        let at = starts[j];
+        if j >= 1 && at >= from && j + 1 < count {
+            let want = span(j).len().min(DRAFT);
+            out.boundaries += 1;
+            out.ceil += u64::from(seen.contains_key(&ids[j]));
+            // T
+            let i = at - 1;
+            let tt = ends[i]
+                .as_ref()
+                .filter(|g| g.len >= MIN_MATCH)
+                .map(|g| run_from(t, g.e as usize, i));
+            if let Some(acc) = tt {
+                out.arm[0].add(acc, acc >= want);
+            }
+            let t_whole = tt.is_some_and(|acc| acc >= want);
+            let phrase = |k: usize| {
+                let acc = common(&t[span(k)], at);
+                (acc, ids[k] == ids[j] || (want == DRAFT && acc == DRAFT))
+            };
+            // F
+            // Phrase j - 1 itself is in `seen`; an earlier occurrence is one below it.
+            let earlier = seen
+                .get(&ids[j - 1])
+                .map(|occ| &occ[..occ.len() - 1])
+                .filter(|occ| !occ.is_empty());
+            if let Some(occ) = earlier {
+                let mut best = (0usize, 0usize);
+                for &k in occ.iter().rev() {
+                    let k = k as usize;
+                    assert!(k + 1 < j, "F reads the phrase it predicts");
+                    let mut m = 1;
+                    while m <= k && m < j && ids[k - m] == ids[j - 1 - m] {
+                        m += 1;
+                    }
+                    if m > best.1 {
+                        best = (k, m);
+                    }
+                }
+                let (acc, whole) = phrase(best.0 + 1);
+                out.arm[1].add(acc, whole);
+                let d = match best.1 {
+                    1 => 0,
+                    2 => 1,
+                    3 => 2,
+                    4..=7 => 3,
+                    _ => 4,
+                };
+                out.depth[d].add(acc, whole);
+            }
+            // W
+            let w = (j >= 2)
+                .then(|| seen.get(&ids[j - 2]))
+                .flatten()
+                .and_then(|occ| {
+                    occ.iter()
+                        .rev()
+                        .map(|&k| k as usize)
+                        .find(|&k| k + 2 < j && ids[k + 1] != ids[j - 1])
+                })
+                .map(|k| phrase(k + 2));
+            if let Some((acc, whole)) = w {
+                out.arm[2].add(acc, whole);
+                if !t_whole {
+                    out.w_beyond.0 += 1;
+                    out.w_beyond.1 += u64::from(whole);
+                }
+            }
+            // TW
+            match (tt, w) {
+                (Some(acc), _) => out.arm[3].add(acc, acc >= want),
+                (None, Some((acc, whole))) => out.arm[3].add(acc, whole),
+                (None, None) => {}
+            }
+        }
+        if at >= from {
+            out.phrases += 1;
+            out.tokens += span(j).len() as u64;
+        }
+        // Phrase j is complete before the boundary of phrase j + 1; its
+        // index joins the occurrences of its identity only then.
+        seen.entry(ids[j]).or_default().push(j as u32);
+    }
+    out
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match self_test() {
@@ -537,6 +690,7 @@ fn main() -> ExitCode {
             .collect()
     };
     let mut part7: Vec<(String, Relational)> = Vec::new();
+    let mut part8: Vec<(String, Phrases)> = Vec::new();
     println!();
     println!("H-2 to H-4  rules on real token streams (E exact, B carry, C first); positions with a match of {MIN_MATCH} or more");
     println!(
@@ -580,6 +734,10 @@ fn main() -> ExitCode {
                 }
             },
         };
+        part8.push((
+            name.to_string(),
+            phrases(&tokens, &structural(&tokens), from),
+        ));
         part7.push((
             name.to_string(),
             relational(&tokens, &structural(&tokens), from),
@@ -619,6 +777,61 @@ fn main() -> ExitCode {
             pct(r.hit[4]), pct(r.hit[5]),
             mean(r.run[0]), mean(r.run[1]), mean(r.run[2]), mean(r.run[3]),
             pct(r.split), mean(r.cands), mean(r.occurrences)
+        );
+    }
+    println!();
+    println!("H-10 to H-12  phrase relation (part 8), per boundary: ans = answered %, whl = whole phrase %, acc = accepted tokens per boundary, wrg = answered with nothing accepted %");
+    println!(
+        "{:<6} {:>6} {:>5} | {:>5} {:>5} {:>5} {:>5} | {:>5} {:>5} {:>5} {:>5} | {:>5} {:>5} {:>5} {:>5} | {:>5} {:>5} {:>5} {:>5} | {:>5} | {:>6} {:>6}",
+        "corpus", "bounds", "len", "T ans", "whl", "acc", "wrg", "F ans", "whl", "acc", "wrg", "W ans", "whl", "acc", "wrg", "TWans", "whl", "acc", "wrg", "CEIL", "W>T", "W>T pr"
+    );
+    for (name, r) in &part8 {
+        let b = r.boundaries.max(1) as f64;
+        let pct = |x: u64| 100.0 * x as f64 / b;
+        print!(
+            "{name:<6} {:>6} {:>5.2} |",
+            r.boundaries,
+            r.tokens as f64 / r.phrases.max(1) as f64
+        );
+        for a in &r.arm {
+            print!(
+                " {:>5.1} {:>5.1} {:>5.2} {:>5.1} |",
+                pct(a.answered),
+                pct(a.whole),
+                a.accepted as f64 / b,
+                pct(a.wrong)
+            );
+        }
+        println!(
+            " {:>5.1} | {:>6.2} {:>6.1}",
+            pct(r.ceil),
+            pct(r.w_beyond.1),
+            100.0 * r.w_beyond.1 as f64 / r.w_beyond.0.max(1) as f64
+        );
+    }
+    println!();
+    println!("H-13  arm F by address depth (preceding phrases that agree): share of boundaries %, whole % of answers at that depth, accepted tokens per answer");
+    println!(
+        "{:<6} | {:>20} | {:>20} | {:>20} | {:>20} | {:>20}",
+        "corpus", "depth 1", "depth 2", "depth 3", "depth 4-7", "depth 8+"
+    );
+    for (name, r) in &part8 {
+        print!("{name:<6}");
+        for a in &r.depth {
+            let n = a.answered.max(1) as f64;
+            print!(
+                " | {:>6.1} {:>6.1} {:>6.2}",
+                100.0 * a.answered as f64 / r.boundaries.max(1) as f64,
+                100.0 * a.whole as f64 / n,
+                a.accepted as f64 / n
+            );
+        }
+        let deep: (u64, u64) = r.depth[2..]
+            .iter()
+            .fold((0, 0), |x, a| (x.0 + a.answered, x.1 + a.whole));
+        println!(
+            " | 3+: {:>5.1}",
+            100.0 * deep.1 as f64 / deep.0.max(1) as f64
         );
     }
     ExitCode::SUCCESS

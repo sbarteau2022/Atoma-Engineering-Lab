@@ -366,3 +366,76 @@ Parts 1 to 4 are written and committed BEFORE any measurement of part 5 is run.
            points above its share at depth 1, and at depth 8 or more it is at
            least 80 percent. KILL: the depth-3-or-more share is within 5
            points of depth 1 on all four (context depth does not locate).
+
+  8.6 RESULTS (2026-12-19, cloud host; raw output in lane-recency-rule.out.txt,
+      last two tables; earlier tables reproduce to the digit).
+      A first run was discarded: arm F read the occurrence list after phrase
+      j-1 had joined it, matched phrase j-1 to itself and "predicted" phrase j
+      from the text (100 percent everywhere). Fixed before any number was
+      recorded; the tool now asserts that F's occurrence lies before j-1.
+      Per boundary (start of a phrase; mean phrase 4.8 to 5.3 tokens on general
+      text). whl = the next phrase given whole, acc = accepted tokens per
+      boundary, wrg = answered with nothing accepted. T drafts up to 16 tokens,
+      F and W draft one phrase, so acc favours T where text repeats in long runs.
+        corpus bounds | T ans  whl   acc  wrg | F ans  whl   acc  wrg | W ans whl  wrg | CEIL
+        P3      1510  | 18.3   2.5  0.16 11.4 |  9.6   1.2  0.07  6.0 |  8.6  0.0  8.3 |  9.6
+        P5      6631  | 38.1   7.4  0.58 21.0 | 24.4   5.1  0.31 11.9 | 21.9  0.9 19.3 | 24.4
+        CODE    6603  | 65.2  16.6  1.75 36.5 | 39.3  14.4  0.79 15.6 | 30.2  3.6 23.5 | 39.3
+        PROSE  10766  | 37.1   8.3  0.77 19.0 | 26.3   6.2  0.39 12.4 | 22.3  0.9 19.8 | 26.3
+        JSONL   2062  | 88.8  75.2  9.86  9.3 | 86.4  72.1  2.49 10.2 | 50.8  5.8 41.8 | 86.4
+        EDIT    6603  | 92.6  78.5 12.12  9.8 | 86.1  77.7  3.71  5.0 | 39.8  4.3 31.7 | 86.1
+      W where T does not give the phrase whole, points of all boundaries and
+      share of W's answers there that are whole: 0.00 / 0.0, 0.57 / 2.9,
+      2.27 / 9.6, 0.74 / 3.7 (JSONL 1.36 / 11.2, EDIT 0.73 / 9.2).
+      F by address depth: share of boundaries, then WHOLE share of F's answers
+      at that depth.
+        corpus   depth 1     depth 2     depth 3     depth 4-7   depth 8+    3+
+        P3       8.2  12.9   1.2   5.6   0.1  50.0   0.1   0.0   0.0    -    33.3
+        P5      17.5  17.9   4.5  28.2   1.6  28.6   0.7  31.2   0.0  50.0   29.7
+        CODE    22.6  24.6   7.3  35.9   3.2  59.5   4.1  62.2   2.2  81.8   65.8
+        PROSE   18.0  18.2   4.6  25.5   1.9  37.1   1.6  58.8   0.3  60.7   47.9
+        JSONL    7.9  44.8   5.5  90.4   5.5  79.6  17.9  81.8  49.6  89.9   87.2
+        EDIT     6.9  31.6   3.2  54.7   2.1  75.4   5.4  89.6  68.5  98.3   97.0
+      H-10 HOLDS. CEIL minus T's WHOLE: 7.1, 17.0, 22.7, 18.0 points (three of
+           four at 15 or more). The token rule gives whole only a third to a
+           half of the phrases that have occurred before.
+      H-11 HOLDS. F's WHOLE is below T's on all four (1.2/2.5, 5.1/7.4,
+           14.4/16.6, 6.2/8.3). An exact-phrase follows rule is not better
+           than the token rule; it is wrong less often (6 to 16 percent of
+           boundaries against 11 to 37).
+      H-12 MISSED, not killed by its line. W adds 0.0 to 2.3 points and 0 to 10
+           percent of its answers are whole; it is wrong nine times in ten.
+           One skipped phrase with nothing else to locate it is not an address.
+      H-13 MISSED on its second clause, direction supported. Depth 3 or more
+           against depth 1: +20.4 (P3, on 3 answers), +11.8, +41.2, +29.7
+           points; WHOLE rises with depth on every text with counts to speak
+           of (CODE 25, 36, 60, 62, 82; PROSE 18, 26, 37, 59, 61; EDIT 32 to
+           98). The 80 percent at depth 8 clause holds only on CODE (P3 and
+           P5 have no such boundaries to speak of).
+  8.7 WHAT THIS SAYS ABOUT THE OWNER'S STATEMENT
+      "Enough relational context ... to accurately pick the next batch of
+      tokens": the mechanism is in the data. The deeper the address (the more
+      preceding phrases agree), the more often the whole next phrase is right,
+      from about one in five at depth 1 to three in five and more at depth 4
+      and beyond on general text, and near certain on rewrites.
+      What limits it is COVERAGE, not accuracy. With a phrase identified by
+      its exact wording, an address of depth 3 or more exists at 0.2, 2.3,
+      9.5 and 3.8 percent of boundaries on general text, and 61 to 90 percent
+      of next phrases have never occurred before as a whole phrase (100 minus
+      CEIL). Exact wording makes deep addresses rare. An address has to be
+      compiled from something looser than wording (what a phrase is and does,
+      as the atom's address is not the atom's text) for depth to be reachable
+      often, and the drafted batch then has to be filled in for the words that
+      differ. Neither is built or measured here.
+  8.8 NEXT, IN ORDER (nothing here is built)
+      a. A relational phrase identity: a class of phrases that stand in the
+         same places (same neighbours before and after, counted over the
+         session and later the mind), deterministic and replayable; measure
+         how address depth and CEIL move when addresses are compiled from
+         classes, preregistered, with the exact-identity numbers above as the
+         control and W's failure as the warning (a loose address answers often
+         and wrongly unless depth is demanded).
+      b. A depth gate usable now: draft a whole phrase only at address depth 3
+         or more, where it is right 48 to 97 percent of the time; elsewhere
+         leave the token rule. Small, measurable on the M1.
+      c. 7.8 a (span kinds in DraftView) gives the typed half of the address.
