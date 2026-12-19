@@ -24,7 +24,7 @@
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
-//!                [--turns FILE] [--native-malformed-calls]
+//!                [--turns FILE] [--legacy-history]
 //!                TASKFILE
 //! ```
 //!
@@ -213,25 +213,39 @@
 //!   other than a file (a port that asks a person) is not offered by this
 //!   command.
 //!
-//! # Calls whose arguments cannot be read (packet HAR-ARGS)
+//! # A prefix-stable history (packets HAR-ARGS and HAR-NOTICE)
 //!
-//! Not opt-in, unlike the options above: every plan this command builds
-//! holds such calls as text (plan version 9, `RunPolicy::held_calls`), so
-//! with no option the plan is the one of before with that policy added and
-//! its digest differs. A call whose arguments are not one strict JSON object
-//! is refused as before, and in the history it is no longer a native call:
-//! its text form (the tool, the call id, the arguments' length, SHA-256 and
-//! at most their first 512 bytes, quoted) is appended to its assistant
-//! message, and its refusal follows the reply's tool results as a notice.
-//! Every later request is then one that any chat backend reads, this
-//! repository's own `om-server` included, which refuses a history whose
-//! earlier call has arguments that are not a JSON object. A run with no such
-//! call sends the same requests as before, byte for byte.
+//! Not opt-in, unlike the options above: every plan this command builds is
+//! version 9 (`RunPolicy::prefix_stable`), so with no option the plan is the
+//! one of before with that policy added and its digest differs. Inside a
+//! tool chain every request is the request before it with messages added at
+//! its end; nothing earlier is rewritten, and no user message is added:
 //!
-//! - `--native-malformed-calls`: the plan of before (version 1 to 8, byte
-//!   for byte): such a call stays a native call in the history with its
-//!   arguments as the endpoint sent them, and its refusal is its tool
-//!   result.
+//! - A call whose arguments are not one strict JSON object is refused as
+//!   before, and stays a native call in the history with its arguments
+//!   replaced by `{}`; its tool result states the arguments' length,
+//!   whether they were UTF-8, their SHA-256 and at most their first 512
+//!   bytes, quoted, then the refusal. Every later request is then one that
+//!   any chat backend reads, this repository's own `om-server` included,
+//!   which refuses a history whose earlier call has arguments that are not
+//!   a JSON object.
+//! - A notice (time warning, time up, scheduled, repeat, truncated) that
+//!   follows a reply whose tool results no request has carried yet rides at
+//!   the end of that reply's last tool result as one framed line, instead of
+//!   a user message. Under a chat template that re-renders every assistant
+//!   turn before the last user message (RELAY-1 result 3 measured it on the
+//!   Qwen3.5 template), a user message inside a tool chain costs every
+//!   cached token since the task. A notice after a reply with no call (idle,
+//!   a cut reply with no call), the archive pointer and the reset's report
+//!   are still user messages.
+//!
+//! A run with no malformed call and no notice sends the same requests as
+//! before, byte for byte.
+//!
+//! - `--legacy-history`: the plan of before (version 1 to 8, byte for
+//!   byte), whose history is the one of plans 1 to 8: a malformed call
+//!   stays native with its arguments as the endpoint sent them, its refusal
+//!   alone is its tool result, and every notice is a user message.
 //!
 //! # Manifests and slices (packet CTX-3)
 //!
@@ -347,9 +361,9 @@ struct Args {
     slice: Option<(PathBuf, Vec<u8>)>,
     /// `--turns FILE` (packet HAR-TURN).
     turns: Option<PathBuf>,
-    /// `--native-malformed-calls` (packet HAR-ARGS): the plan of before,
-    /// with no held-calls policy.
-    native_calls: bool,
+    /// `--legacy-history` (packets HAR-ARGS and HAR-NOTICE): the plan of
+    /// before, with no prefix-stable policy.
+    legacy_history: bool,
 }
 
 /// The name the plan gives the memory `--memory` opens.
@@ -407,7 +421,7 @@ fn usage(why: &str) -> ExitCode {
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
-         [--graph-depth N [--graph-file-budget-permille N]]] [--turns FILE] [--native-malformed-calls] TASKFILE"
+         [--graph-depth N [--graph-file-budget-permille N]]] [--turns FILE] [--legacy-history] TASKFILE"
     );
     ExitCode::from(2)
 }
@@ -438,7 +452,7 @@ fn parse_args() -> Result<Args, String> {
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
     let mut hooks = false;
-    let mut native_calls = false;
+    let mut legacy_history = false;
     let mut build_tools: Vec<String> = Vec::new();
     let mut stall_limit = None;
     let mut memory_dir: Option<PathBuf> = None;
@@ -533,7 +547,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--campaign" => campaign = Some(value("--campaign")?),
             "--hooks" => hooks = true,
-            "--native-malformed-calls" => native_calls = true,
+            "--legacy-history" => legacy_history = true,
             "--build-tool" => {
                 let name = value("--build-tool")?;
                 if build_tools.contains(&name) {
@@ -746,7 +760,7 @@ fn parse_args() -> Result<Args, String> {
         graph,
         slice,
         turns,
-        native_calls,
+        legacy_history,
     })
 }
 
@@ -1029,7 +1043,7 @@ fn plan_for(
         graph: args.graph,
         slice,
         turns,
-        held_calls: !args.native_calls,
+        prefix_stable: !args.legacy_history,
     };
     LoopPlan::new(LoopPlanParts {
         system: b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec(),

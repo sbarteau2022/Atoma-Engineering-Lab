@@ -143,9 +143,9 @@ fn h_turn_9_the_turns_option_runs_a_session_that_replays_and_projects() {
     assert_eq!(
         &plan.encode()[12..14],
         &[9, 0],
-        "the turns plan is version 9: version 8's turns, and the held-calls policy every plan of om-loop has since packet HAR-ARGS"
+        "the turns plan is version 9: version 8's turns, and the prefix-stable policy every plan of om-loop has since packets HAR-ARGS and HAR-NOTICE"
     );
-    assert!(plan.parts().policy.held_calls);
+    assert!(plan.parts().policy.prefix_stable);
     let policy = &plan.parts().policy;
     match &policy.turns.as_ref().unwrap().source {
         TurnSource::Listed(list) => {

@@ -15,7 +15,7 @@ use om_ir::harness::Digest32;
 use om_ir::harness::{Ended, RefusalKind};
 use om_ir::harness_loop::{
     ArgFault, ArgValue, AttemptFault, GraphFault, MemoryAnswer, MemoryOp, Message, NoteKind,
-    ParamType, PathFault, SchemaWhy, ToolOffer, MAX_WORKSPACE_FILE_BYTES,
+    NoticeRole, ParamType, PathFault, SchemaWhy, ToolOffer, MAX_WORKSPACE_FILE_BYTES,
 };
 
 fn lossy(bytes: &[u8]) -> String {
@@ -89,10 +89,19 @@ pub(crate) fn malformed_text(fault: ArgFault) -> String {
     format!("refused: tool arguments were not valid ({what})")
 }
 
-/// Packet HAR-ARGS: most bytes of a held call's arguments shown in its text
-/// form. The whole text is in the stored reply, named by the digest the
-/// form states.
+/// Packet HAR-ARGS: most bytes of a held call's arguments shown in its
+/// tool result. The whole text is in the stored reply, named by the digest
+/// the result states.
 pub(crate) const HELD_ARGUMENT_BYTES: usize = 512;
+
+/// Packet HAR-NOTICE: most bytes of a tool name the model gave that
+/// harness-written text of a prefix-stable plan (version 9) shows: the
+/// longest name a plan may offer (`MAX_NAME_BYTES`), so a name the plan
+/// offers is always shown whole. A longer name is cut at a character
+/// boundary and its length stated. The edge's own bound on a name or call
+/// id is `MAX_CALL_ID_BYTES` (256): a reply with a longer one has no
+/// encoding and is refused at intake.
+pub(crate) const SHOWN_NAME_BYTES: usize = om_ir::harness_loop::MAX_NAME_BYTES;
 
 /// `bytes` as one quoted string the model cannot read as framing: invalid
 /// UTF-8 becomes U+FFFD, and `\`, `"`, every control character (C0, DEL,
@@ -120,41 +129,93 @@ pub(crate) fn quoted(bytes: &[u8]) -> String {
     out
 }
 
-/// Packet HAR-ARGS: the text form of held call `number` (from 1, in the
-/// reply's order) whose arguments the edge could not read. It names the
-/// call, states the arguments' exact length and SHA-256, and shows at most
-/// [`HELD_ARGUMENT_BYTES`] of them, cut at a character boundary and quoted
-/// by [`quoted`]. One line, opened and closed by the harness's brackets.
-pub(crate) fn held_call_text(number: u32, id: &[u8], name: &[u8], arguments: &[u8]) -> String {
-    let mut cut = arguments.len().min(HELD_ARGUMENT_BYTES);
-    // Back off to a character boundary when the bytes are UTF-8 there; bytes
-    // that are not UTF-8 are cut where the bound falls and shown lossily.
-    if let Ok(text) = std::str::from_utf8(arguments) {
+/// The length of `bytes` cut to at most `bound`, backed off to a character
+/// boundary when the bytes are UTF-8; bytes that are not UTF-8 are cut where
+/// the bound falls (and shown lossily by [`quoted`]).
+fn cut_at(bytes: &[u8], bound: usize) -> usize {
+    let mut cut = bytes.len().min(bound);
+    if let Ok(text) = std::str::from_utf8(bytes) {
         while !text.is_char_boundary(cut) {
             cut -= 1;
         }
     }
+    cut
+}
+
+/// Packet HAR-NOTICE: a tool name the model gave, as harness-written text of
+/// a prefix-stable plan shows it: [`quoted`], at most [`SHOWN_NAME_BYTES`]
+/// of it, and when cut, the cut and the whole length.
+pub(crate) fn name_text(name: &[u8]) -> String {
+    let cut = cut_at(name, SHOWN_NAME_BYTES);
+    if cut == name.len() {
+        quoted(name)
+    } else {
+        format!(
+            "{} (first {cut} of {} bytes)",
+            quoted(&name[..cut]),
+            name.len()
+        )
+    }
+}
+
+/// Packets HAR-ARGS and HAR-NOTICE: the tool result of a call whose
+/// arguments the edge could not read, under a prefix-stable plan. The call
+/// stays native in its assistant message with its arguments replaced by
+/// `{}`; this text says so on its first line, one bracketed line that
+/// states the arguments' exact length, whether they were UTF-8, their
+/// SHA-256 and at most [`HELD_ARGUMENT_BYTES`] of them, cut at a character
+/// boundary and quoted by [`quoted`]. The refusal, as the loop words it,
+/// follows on the next line. Neither the call's id nor its name is in it:
+/// the native call beside it carries both.
+pub(crate) fn held_result_text(arguments: &[u8], refusal: &str) -> String {
+    let cut = cut_at(arguments, HELD_ARGUMENT_BYTES);
     let utf8 = if std::str::from_utf8(arguments).is_ok() {
         "yes"
     } else {
         "no"
     };
     format!(
-        "[harness: held call {number}, not sent as a tool call because its arguments could not be read; tool={}, id={}, arguments_len={}, arguments_utf8={utf8}, arguments_sha256={}, shown_bytes={cut}, arguments_head={}]",
-        quoted(name),
-        quoted(id),
+        "[harness: this call's arguments could not be read, so the history shows them as {{}}; arguments_len={}, arguments_utf8={utf8}, arguments_sha256={}, shown_bytes={cut}, arguments_head={}]\n{refusal}",
         arguments.len(),
         crate::digest::sha256(arguments),
         quoted(&arguments[..cut]),
     )
 }
 
-/// Packet HAR-ARGS: the notice that follows a reply's tool results for held
-/// call `number`: which call, and its refusal as the loop words it.
-pub(crate) fn held_refusal_text(number: u32, name: &[u8], refusal: &str) -> String {
+/// Packet HAR-NOTICE: the word of a notice role in a rider line.
+fn notice_word(role: NoticeRole) -> String {
+    match role {
+        NoticeRole::TimeWarning => "time_warning".to_string(),
+        NoticeRole::TimeUp => "time_up".to_string(),
+        NoticeRole::Schedule(i) => format!("schedule {i}"),
+        NoticeRole::IdleContinue => "idle_continue".to_string(),
+        NoticeRole::RepeatWarning => "repeat_warning".to_string(),
+        NoticeRole::Truncated => "truncated".to_string(),
+        NoticeRole::Archived(i) => format!("archived {i}"),
+        NoticeRole::Reset(i) => format!("reset {i}"),
+        NoticeRole::Pinned(i) => format!("pinned {i}"),
+    }
+}
+
+/// Packet HAR-NOTICE: the line a notice adds when it rides at the end of a
+/// tool result of `before` bytes, under a prefix-stable plan. A line break,
+/// then one bracketed line: the notice's role, the length of the result
+/// above it (so a line inside the result that imitates this one is told
+/// apart by its place), and the notice's text quoted by [`quoted`].
+pub(crate) fn rider_text(role: NoticeRole, before: usize, text: &[u8]) -> String {
     format!(
-        "[harness: held call {number} (tool={}) of the reply above] {refusal}",
-        quoted(name)
+        "\n[harness notice: {}; after the {before} bytes of this tool result above; text={}]",
+        notice_word(role),
+        quoted(text)
+    )
+}
+
+/// Packet HAR-NOTICE: [`unknown_tool_text`] under a prefix-stable plan, the
+/// name shown by [`name_text`].
+pub(crate) fn unknown_tool_name_text(name: &[u8]) -> String {
+    format!(
+        "refused: no tool of this name is offered in this run (tool={})",
+        name_text(name)
     )
 }
 
@@ -264,12 +325,15 @@ pub(crate) fn gated_text(kind: RefusalKind) -> &'static str {
 /// PH-1). The plan's wording first (C12 b), then typed facts only: the
 /// archive's number, how many messages it holds, the names of the tools
 /// called in it (in order, each once, at most 16) and how to recall one.
-/// Nothing in it is a summary of what the span said.
+/// Nothing in it is a summary of what the span said. Under a prefix-stable
+/// plan (`bounded`, packet HAR-NOTICE) each name is shown by [`name_text`];
+/// otherwise as it was, lossily and whole.
 pub(crate) fn pointer_text(
     wording: &[u8],
     recall_tool: &[u8],
     index: u32,
     span: &[Message],
+    bounded: bool,
 ) -> Vec<u8> {
     let mut names: Vec<&[u8]> = Vec::new();
     for m in span {
@@ -283,7 +347,13 @@ pub(crate) fn pointer_text(
     }
     let tools = names
         .iter()
-        .map(|n| String::from_utf8_lossy(n).into_owned())
+        .map(|n| {
+            if bounded {
+                name_text(n)
+            } else {
+                String::from_utf8_lossy(n).into_owned()
+            }
+        })
         .collect::<Vec<_>>()
         .join(",");
     let mut out = wording.to_vec();
@@ -570,6 +640,66 @@ pub(crate) fn clip(text: &str, limit: usize, digest_hex: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Packet HAR-NOTICE: a name is shown whole up to 64 bytes, and cut at
+    /// a character boundary past that, with its length.
+    #[test]
+    fn a_name_is_quoted_and_cut_at_64_bytes() {
+        assert_eq!(name_text(b"echo"), "\"echo\"");
+        let at = "n".repeat(SHOWN_NAME_BYTES);
+        assert_eq!(name_text(at.as_bytes()), format!("\"{at}\""));
+        let over = format!("{at}m");
+        assert_eq!(
+            name_text(over.as_bytes()),
+            format!("\"{at}\" (first 64 of 65 bytes)")
+        );
+        let wide = format!("{}\u{20ac}", "n".repeat(62));
+        assert_eq!(
+            name_text(wide.as_bytes()),
+            format!("\"{}\" (first 62 of 65 bytes)", "n".repeat(62))
+        );
+        assert_eq!(name_text(b"a\nb\xff"), "\"a\\nb\u{fffd}\"");
+    }
+
+    /// Packet HAR-NOTICE: the archive pointer of a prefix-stable plan quotes
+    /// and bounds each name; the plan of before shows them as it did.
+    #[test]
+    fn the_pointer_bounds_its_names_only_when_asked() {
+        let long = "t".repeat(200);
+        let span = vec![Message::Assistant {
+            text: Vec::new(),
+            calls: vec![om_ir::harness_loop::CallRef {
+                id: b"c".to_vec(),
+                name: long.clone().into_bytes(),
+                raw_arguments: b"{}".to_vec(),
+            }],
+        }];
+        let before = String::from_utf8(pointer_text(b"w", b"recall", 1, &span, false)).unwrap();
+        assert!(
+            before.contains(&format!("tools_called=[{long}]")),
+            "{before}"
+        );
+        let now = String::from_utf8(pointer_text(b"w", b"recall", 1, &span, true)).unwrap();
+        assert!(
+            now.contains(&format!(
+                "tools_called=[\"{}\" (first 64 of 200 bytes)]",
+                "t".repeat(64)
+            )),
+            "{now}"
+        );
+    }
+
+    /// Packet HAR-NOTICE: a rider is a line break and one bracketed line
+    /// with the role, the bytes above it and the text quoted.
+    #[test]
+    fn a_rider_is_one_line_after_a_break() {
+        let r = rider_text(NoticeRole::Schedule(2), 17, b"a\nb \"c\"");
+        assert_eq!(
+            r,
+            "\n[harness notice: schedule 2; after the 17 bytes of this tool result above; text=\"a\\nb \\\"c\\\"\"]"
+        );
+        assert_eq!(r.matches('\n').count(), 1);
+    }
 
     #[test]
     fn a_text_of_exactly_the_limit_is_kept_whole_and_one_byte_more_is_clipped() {

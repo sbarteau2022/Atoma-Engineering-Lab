@@ -39,7 +39,7 @@ use std::collections::VecDeque;
 
 // ------------------------------------------------------------------- plans
 
-fn yield_decl() -> ToolDecl {
+pub fn yield_decl() -> ToolDecl {
     ToolDecl {
         offer: ToolOffer {
             name: b"yield_turn".to_vec(),
@@ -56,7 +56,7 @@ fn yield_decl() -> ToolDecl {
 }
 
 /// The turn policy with the given later turns listed in the plan.
-fn with_listed(mut p: LoopPlanParts, later: &[&str]) -> LoopPlanParts {
+pub fn with_listed(mut p: LoopPlanParts, later: &[&str]) -> LoopPlanParts {
     p.tools.push(yield_decl());
     p.policy.turns = Some(TurnPolicy {
         source: TurnSource::Listed(later.iter().map(|t| t.as_bytes().to_vec()).collect()),
@@ -75,7 +75,7 @@ fn with_port(mut p: LoopPlanParts) -> LoopPlanParts {
     p
 }
 
-fn yielding(id: &str, reply: &str) -> NativeCall {
+pub fn yielding(id: &str, reply: &str) -> NativeCall {
     native(id, "yield_turn", &[("reply", s(reply))])
 }
 

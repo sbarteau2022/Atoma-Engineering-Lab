@@ -114,6 +114,53 @@
 //! - **Graph.** A user turn is a node `user:N`; each call links `for_turn`
 //!   to the user turn it answered.
 //!
+//! # Prefix-stable history (packets HAR-ARGS and HAR-NOTICE, plan version 9)
+//!
+//! Under [`om_ir::harness_loop::RunPolicy::prefix_stable`] nothing the loop
+//! appends inside a tool chain is a message of its own: each request's
+//! messages are the previous request's, unchanged, with the reply and what
+//! answers it added at the end. A chat template may re-render earlier turns
+//! when a new user message arrives (the Qwen3.5 template, measured on
+//! RELAY-1's relay path, drops the empty think block of every assistant turn
+//! before the last user message that is not a tool response), so a user
+//! message inside a tool chain costs every cached token since the task. The
+//! rule is the loop's, not a template's: a user message is a real user turn
+//! (the task, a turn a yield received), or a notice with no tool result to
+//! carry it.
+//!
+//! - **A call whose arguments the edge could not read** stays a native call
+//!   in its assistant message with its arguments replaced by `{}`, and its
+//!   refusal is its tool result: one bracketed line stating the arguments'
+//!   length, whether they were UTF-8, their SHA-256 and at most 512 bytes of
+//!   them quoted ([`shown::held_result_text`]), then the refusal's own
+//!   words. Its record is unchanged but `shown`, the digest of that text.
+//!   The reply's text is not altered.
+//! - **A notice that rides.** While the last reply's tool results are in the
+//!   history and no request has carried them, a notice is added at the end
+//!   of that reply's last tool result as one framed line
+//!   ([`shown::rider_text`]): the role, the result's length before it and
+//!   the text quoted. A tail notice (`Truncated` after a cut reply with calls,
+//!   `RepeatWarning`) is decided in the reply's own turn, and that call's
+//!   `shown` is the digest of the whole text, notice included. A lead
+//!   notice (`TimeWarning`, `Schedule`) and `TimeUp` are decided at the next
+//!   turn's start, after a clock reading, when the reply's receipt is
+//!   already minted: that call's `shown` names its result without the
+//!   notice, and the next receipt's `lead_notice` and request digest name
+//!   what was sent.
+//! - **A notice that is still a user message**: one after a reply with no
+//!   call (`IdleContinue` always, `Truncated` and the lead notices then); one
+//!   at the first turn; one after a turn whose request was sent and got no
+//!   reply (an interrupted retry), since its results were already carried;
+//!   the archive pointer (`Archived`), which replaces archived messages in
+//!   the pinned head, so that request rewrites the history anyway; and the
+//!   reset's `Pinned` files and `Reset` report, which are the whole new
+//!   window after the system text.
+//! - **An unreadable call id or name.** A reply whose call has an empty or
+//!   non-UTF-8 id or name is refused as `Malformed` before anything of it is
+//!   kept: no chat history can carry it as a native call, and it is not
+//!   rewritten. A name the loop shows in its own text (an unknown tool, an
+//!   archive pointer) is quoted and cut at 64 bytes ([`shown::name_text`]).
+//!
 //! # Stated limits
 //!
 //! - The capability gate re-states the order of checks of [`crate::Engine`]
@@ -177,6 +224,12 @@ use om_ir::harness_loop::{
     REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
+
+/// Packet HAR-ARGS: the arguments a prefix-stable plan's history shows for
+/// a call whose own arguments the edge could not read: the empty object,
+/// which every chat history reader takes. Its tool result states what the
+/// endpoint sent ([`shown::held_result_text`]).
+const HELD_ARGUMENTS: &[u8] = b"{}";
 
 pub(crate) fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.loop: {what} ({detail})"))
@@ -396,13 +449,12 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     pending_user: Option<Vec<u8>>,
     /// The outcome a yield of this turn ended the session with.
     turns_over: Option<LoopOutcome>,
-    /// Packet HAR-ARGS: for each call of the reply being handled, its held
-    /// number (from 1) when the plan holds calls as text and the call's
-    /// arguments could not be read; `None` for a call kept native.
-    held_numbers: Vec<Option<u32>>,
-    /// Packet HAR-ARGS: the refusal notices of the reply's held calls, in
-    /// the reply's order, appended after its last tool result.
-    held_notices: Vec<Message>,
+    /// Packet HAR-NOTICE: true from the end of a reply until the next
+    /// request is built (or a reset rebuilds the history). Only then may a
+    /// notice ride at the end of that reply's last tool result, if it has
+    /// one ([`Self::rider_target`]): once a request has carried the result,
+    /// changing it would rewrite what was sent.
+    rider_open: bool,
 }
 
 /// What the loop keeps of one attempt at the gate.
@@ -709,8 +761,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         user_turn,
         phase_mark: (0, 0),
         pending_user: None,
-        held_numbers: Vec::new(),
-        held_notices: Vec::new(),
+        rider_open: false,
         turns_over: None,
     })
 }
@@ -961,7 +1012,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         };
         let pointer = Message::Notice {
             role: NoticeRole::Archived(index),
-            text: shown::pointer_text(&policy.pointer_text, &recall.offer.name, index, &span),
+            text: shown::pointer_text(
+                &policy.pointer_text,
+                &recall.offer.name,
+                index,
+                &span,
+                self.prefix_stable(),
+            ),
         };
         // The new pinned head is named from the old one and the pointer,
         // before the history is touched: a step that disturbed the head
@@ -1092,6 +1149,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             memory,
         }));
         self.messages.truncate(1);
+        self.rider_open = false;
         if let Some(h) = &handing {
             self.log.mint(EntryKind::Handed(HandedBody {
                 reset: number,
@@ -1130,10 +1188,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         if !self.warned && self.remaining() <= budget.warn_remaining_millis {
             self.warned = true;
             let role = NoticeRole::TimeWarning;
-            self.messages.push(Message::Notice {
-                role,
-                text: parts.texts.time_warning.clone(),
-            });
+            self.give_notice(role, parts.texts.time_warning.clone());
             return Some(role);
         }
         let turns_left = u64::from(budget.max_turns) - u64::from(self.completed);
@@ -1150,10 +1205,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             if due {
                 self.fired[i] = true;
                 let role = NoticeRole::Schedule(i as u32);
-                self.messages.push(Message::Notice {
-                    role,
-                    text: rule.text.clone(),
-                });
+                self.give_notice(role, rule.text.clone());
                 return Some(role);
             }
         }
@@ -1217,12 +1269,15 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             let answered = self.model.complete(request, wall);
             self.after_model(failures.len() as u32 + 1);
             let (kind, why) = match answered {
-                Ok(reply) => match reply.encode() {
-                    Ok(bytes) => return Ok(CallEnd::Reply(Box::new(reply), bytes)),
-                    Err(e) => (
-                        ModelFailureKind::Malformed,
-                        format!("the reply has no encoding: {e}"),
-                    ),
+                Ok(reply) => match self.uncarried(&reply) {
+                    Some(why) => (ModelFailureKind::Malformed, why),
+                    None => match reply.encode() {
+                        Ok(bytes) => return Ok(CallEnd::Reply(Box::new(reply), bytes)),
+                        Err(e) => (
+                            ModelFailureKind::Malformed,
+                            format!("the reply has no encoding: {e}"),
+                        ),
+                    },
                 },
                 Err(e) => (e.kind, e.detail),
             };
@@ -1245,6 +1300,33 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         }
     }
 
+    /// Packet HAR-NOTICE: under a prefix-stable plan, the words of a reply
+    /// whose call has an id or a name that no chat history can carry as a
+    /// native call (empty, or not UTF-8: the wire writes JSON strings, and
+    /// an empty id names no call), or `None`. Such a reply is refused as
+    /// `Malformed` before anything of it is kept, never rewritten. The HTTP
+    /// edge refuses both at its own reader, so only another model port can
+    /// give one. Any other plan takes the reply as before.
+    fn uncarried(&self, reply: &ModelReply) -> Option<String> {
+        if !self.prefix_stable() {
+            return None;
+        }
+        reply.calls.iter().enumerate().find_map(|(k, c)| {
+            let bad = |b: &[u8]| b.is_empty() || std::str::from_utf8(b).is_err();
+            let what = match (bad(&c.call.id), bad(&c.call.name)) {
+                (false, false) => return None,
+                (true, false) => "id",
+                (false, true) => "name",
+                (true, true) => "id and name",
+            };
+            Some(format!(
+                "the reply's call {k} has an empty or non-UTF-8 {what}, which no chat history can carry as a native call (id_len={}, name_len={})",
+                c.call.id.len(),
+                c.call.name.len()
+            ))
+        })
+    }
+
     fn mint_turn(&mut self, body: TurnBody) -> Result<(), OmError> {
         let index = self.log.mint(EntryKind::Turn(body));
         crate::trace::record_turn(&self.log, index)?;
@@ -1258,15 +1340,16 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         let plan: &'a LoopPlan = self.plan;
         let parts = plan.parts();
         let role = NoticeRole::TimeUp;
-        self.messages.push(Message::Notice {
-            role,
-            text: parts.texts.time_up.clone(),
-        });
+        self.give_notice(role, parts.texts.time_up.clone());
         let tokens = parts
             .sampling
             .max_output_tokens
             .min(parts.budget.summary_max_tokens);
         let request = self.request(false, tokens);
+        // Every built request closes the rider. Here no notice can follow
+        // (the run stops after the summary turn), so nothing observes it:
+        // it keeps the rule the same for every request.
+        self.rider_open = false;
         let stored = self.store_request(&request)?;
         let mut failures = Vec::new();
         let (request_digest, request_len) = stored.unwrap_or((Digest32::ZERO, 0));
@@ -1331,6 +1414,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         let plan: &'a LoopPlan = self.plan;
         let parts = plan.parts();
         let request = self.request(true, parts.sampling.max_output_tokens);
+        self.rider_open = false;
         let stored = self.store_request(&request)?;
         let (request_digest, request_len) = stored.unwrap_or((Digest32::ZERO, 0));
         let mut failures = Vec::new();
@@ -1393,9 +1477,8 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         let mut finished = false;
         if reply.truncated {
             // The reply was cut by the output limit: nothing in it is trusted.
-            for (index, native) in reply.calls.iter().enumerate() {
+            for native in &reply.calls {
                 self.refuse_call(
-                    index,
                     native,
                     CallRefusal::ReplyTruncated,
                     shown::truncated_call_text().to_string(),
@@ -1403,14 +1486,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 );
             }
         } else if reply.calls.len() > 1 && self.holds_finish(&reply.calls) {
-            for (index, native) in reply.calls.iter().enumerate() {
+            for native in &reply.calls {
                 let text = if self.is_finish(native) {
                     shown::finish_beside_text()
                 } else {
                     shown::turn_refused_text()
                 };
                 self.refuse_call(
-                    index,
                     native,
                     CallRefusal::FinishBesideOthers,
                     text.to_string(),
@@ -1418,14 +1500,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 );
             }
         } else if reply.calls.len() > 1 && self.holds_yield(&reply.calls) {
-            for (index, native) in reply.calls.iter().enumerate() {
+            for native in &reply.calls {
                 let text = if self.is_yield(native) {
                     shown::yield_beside_text()
                 } else {
                     shown::turn_refused_yield_text()
                 };
                 self.refuse_call(
-                    index,
                     native,
                     CallRefusal::YieldBesideOthers,
                     text.to_string(),
@@ -1436,7 +1517,6 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             for (index, native) in reply.calls.iter().enumerate() {
                 if ceiling_hit {
                     self.refuse_call(
-                        index,
                         native,
                         CallRefusal::Skipped(SkipCause::TokenCeiling),
                         shown::skipped_text("the token ceiling was reached by this reply"),
@@ -1449,7 +1529,6 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 }
                 if self.cancelled {
                     self.refuse_call(
-                        index,
                         native,
                         CallRefusal::Skipped(SkipCause::Cancelled),
                         shown::skipped_text("the run was cancelled"),
@@ -1459,7 +1538,6 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 }
                 if self.out_of_time {
                     self.refuse_call(
-                        index,
                         native,
                         CallRefusal::Skipped(SkipCause::TimeUp),
                         shown::skipped_text("the wall budget is spent"),
@@ -1475,7 +1553,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     | Disposition::FinishRefused { .. } => {}
                     _ => self.since_attempt.push((record.name, record.args)),
                 }
-                self.feed(index, native, record, text, body);
+                self.feed(native, record, text, body);
                 if let Some(user) = self.pending_user.take() {
                     // Packet HAR-TURN: the next user turn follows the yield's
                     // result, as the user's own message.
@@ -1484,11 +1562,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             }
         }
 
-        // Packet HAR-ARGS: the held calls' refusals follow every tool result
-        // of the reply, so no tool result is parted from its call.
-        self.held_numbers.clear();
-        let held = std::mem::take(&mut self.held_notices);
-        self.messages.extend(held);
+        // Packet HAR-NOTICE: what the reply put into the history (its
+        // assistant message, then one tool result per call) has not been
+        // sent yet. Whether a notice can ride is `rider_target`'s answer:
+        // a reply with no call leaves its assistant message last, so there
+        // is nothing to ride in.
+        self.rider_open = true;
 
         // The idle count and the notices that follow the results.
         let mut tail = None;
@@ -1511,7 +1590,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         }
         if let Some((role, text)) = tail {
             body.tail_notice = Some(role);
-            self.messages.push(Message::Notice { role, text });
+            if let Some(at) = self.give_notice(role, text) {
+                // Packet HAR-NOTICE: the notice rode in the reply's last tool
+                // result, so that call's `shown` is the digest of the text
+                // the model is shown, notice included.
+                self.reshown(at, body)?;
+            }
         }
 
         if finished {
@@ -1604,7 +1688,6 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     /// Records a refused call and feeds the refusal back.
     fn refuse_call(
         &mut self,
-        index: usize,
         native: &NativeCall,
         reason: CallRefusal,
         text: String,
@@ -1617,76 +1700,120 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             disposition: Disposition::Refused(reason),
             shown: sha256(text.as_bytes()),
         };
-        self.feed(index, native, record, text, body);
+        self.feed(native, record, text, body);
     }
 
-    /// The assistant message of a reply. A plan that holds calls as text
-    /// (packet HAR-ARGS, plan version 9) keeps each call whose arguments the
-    /// edge could not read out of `calls` and appends its text form to the
-    /// reply's text, one line each, in the reply's order; it notes each
-    /// call's held number for [`Self::feed`]. Any other plan keeps every
-    /// call native, as before.
-    fn assistant_message(&mut self, reply: &ModelReply) -> Message {
-        self.held_numbers.clear();
-        self.held_notices.clear();
-        if !self.plan.parts().policy.held_calls {
-            return Message::Assistant {
-                text: reply.text.clone(),
-                calls: reply.calls.iter().map(|c| c.call.clone()).collect(),
-            };
-        }
-        let mut text = reply.text.clone();
-        let mut calls = Vec::with_capacity(reply.calls.len());
-        let mut held = 0u32;
-        for native in &reply.calls {
-            match native.args {
-                CallArgs::Parsed { .. } => {
-                    calls.push(native.call.clone());
-                    self.held_numbers.push(None);
-                }
-                CallArgs::Malformed(_) => {
-                    held += 1;
-                    if !text.is_empty() {
-                        text.push(b'\n');
-                    }
-                    let c = &native.call;
-                    text.extend_from_slice(
-                        shown::held_call_text(held, &c.id, &c.name, &c.raw_arguments).as_bytes(),
-                    );
-                    self.held_numbers.push(Some(held));
-                }
-            }
-        }
-        Message::Assistant { text, calls }
+    /// True for a prefix-stable plan (packets HAR-ARGS and HAR-NOTICE, plan
+    /// version 9).
+    fn prefix_stable(&self) -> bool {
+        self.plan.parts().policy.prefix_stable
     }
 
-    /// Records a call and puts what the model is shown into the history: a
-    /// tool result for a native call, or, for a held call (packet HAR-ARGS),
-    /// a notice that waits until the reply's tool results are in. The
+    /// The assistant message of a reply. Under a prefix-stable plan a call
+    /// whose arguments the edge could not read stays native with its
+    /// arguments replaced by the empty object `{}` (its tool result says
+    /// what they were); every other call, and every call of any other plan,
+    /// is the endpoint's verbatim.
+    fn assistant_message(&self, reply: &ModelReply) -> Message {
+        let stable = self.prefix_stable();
+        Message::Assistant {
+            text: reply.text.clone(),
+            calls: reply
+                .calls
+                .iter()
+                .map(|c| match c.args {
+                    CallArgs::Malformed(_) if stable => CallRef {
+                        id: c.call.id.clone(),
+                        name: c.call.name.clone(),
+                        raw_arguments: HELD_ARGUMENTS.to_vec(),
+                    },
+                    _ => c.call.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    /// Records a call and puts its tool result into the history. Under a
+    /// prefix-stable plan the result of a call whose arguments the edge
+    /// could not read is [`shown::held_result_text`] around its refusal. The
     /// record's `shown` is the digest of the text the model is shown.
     fn feed(
         &mut self,
-        index: usize,
         native: &NativeCall,
         mut record: CallRecord,
         text: String,
         body: &mut TurnBody,
     ) {
-        if let Some(number) = self.held_numbers.get(index).copied().flatten() {
-            let text = shown::held_refusal_text(number, &native.call.name, &text);
-            record.shown = sha256(text.as_bytes());
-            body.calls.push(record);
-            self.held_notices.push(Message::Notice {
-                role: NoticeRole::Held(number),
-                text: text.into_bytes(),
-            });
-            return;
-        }
+        let text = match native.args {
+            CallArgs::Malformed(_) if self.prefix_stable() => {
+                let text = shown::held_result_text(&native.call.raw_arguments, &text);
+                record.shown = sha256(text.as_bytes());
+                text
+            }
+            _ => text,
+        };
         body.calls.push(record);
         self.messages.push(Message::ToolResult {
             call_id: native.call.id.clone(),
             text: text.into_bytes(),
         });
+    }
+
+    /// Puts a notice into the history. Under a prefix-stable plan (packet
+    /// HAR-NOTICE), when the last reply put tool results into the history
+    /// that no request has carried yet, the notice rides at the end of that
+    /// reply's last tool result ([`shown::rider_text`]) and its index is
+    /// returned; otherwise, and under every other plan, it is a message of
+    /// its own (a user message on the wire) and `None` is returned.
+    fn give_notice(&mut self, role: NoticeRole, text: Vec<u8>) -> Option<usize> {
+        if self.prefix_stable() && self.rider_open {
+            if let Some(at) = self.rider_target() {
+                if let Message::ToolResult { text: result, .. } = &mut self.messages[at] {
+                    let rider = shown::rider_text(role, result.len(), &text);
+                    result.extend_from_slice(rider.as_bytes());
+                    return Some(at);
+                }
+            }
+        }
+        self.messages.push(Message::Notice { role, text });
+        None
+    }
+
+    /// The last tool result of the last assistant message, when one follows
+    /// it (a user turn a yield received may stand after it).
+    fn rider_target(&self) -> Option<usize> {
+        for (at, m) in self.messages.iter().enumerate().rev() {
+            match m {
+                Message::ToolResult { .. } => return Some(at),
+                Message::Assistant { .. } => return None,
+                Message::System(_) | Message::User(_) | Message::Notice { .. } => {}
+            }
+        }
+        None
+    }
+
+    /// Packet HAR-NOTICE: after a tail notice rode in tool result `at`, the
+    /// `shown` of the reply's last call record becomes the digest of that
+    /// result's whole text. The result is the last call's: every call of a
+    /// reply puts exactly one result into the history, in the reply's
+    /// order. Checked, not assumed.
+    fn reshown(&self, at: usize, body: &mut TurnBody) -> Result<(), OmError> {
+        let (Some(record), Message::ToolResult { call_id, text }) =
+            (body.calls.last_mut(), &self.messages[at])
+        else {
+            return Err(refuse(
+                "a notice rode in a message that is not the reply's last tool result",
+                format!("turn={}, message={at}", self.turn_number()),
+            ));
+        };
+        if record.id != sha256(call_id) {
+            return Err(refuse(
+                "a notice rode in a tool result that is not the reply's last call's",
+                format!("turn={}, message={at}", self.turn_number()),
+            ));
+        }
+        record.shown = sha256(text);
+        Ok(())
     }
 
     // ------------------------------------------------------------ one call
@@ -1718,11 +1845,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         };
 
         let Some((tool_index, decl)) = plan.tool(&call.name) else {
-            return Ok(refused(
-                CallRefusal::UnknownTool,
-                raw,
-                shown::unknown_tool_text(&call.name),
-            ));
+            // Packet HAR-NOTICE: a prefix-stable plan shows the name bounded.
+            let text = if self.prefix_stable() {
+                shown::unknown_tool_name_text(&call.name)
+            } else {
+                shown::unknown_tool_text(&call.name)
+            };
+            return Ok(refused(CallRefusal::UnknownTool, raw, text));
         };
         if let Some((reset, _)) = self.readback {
             if !matches!(decl.target, ToolTarget::Restate) {

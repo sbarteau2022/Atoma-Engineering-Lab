@@ -142,8 +142,8 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
     let task = dir.path().join("task.txt");
     std::fs::copy(before.join("task.txt"), &task).unwrap();
     let out = dir.path().join("run");
-    // Since packet HAR-ARGS the plan of before is the one
-    // `--native-malformed-calls` asks for (the next test runs the default).
+    // Since packets HAR-ARGS and HAR-NOTICE the plan of before is the one
+    // `--legacy-history` asks for (the next test runs the default).
     let result = om_loop(
         &peer,
         &out,
@@ -153,7 +153,7 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
             "8192",
             "--token-ceiling",
             "100000",
-            "--native-malformed-calls",
+            "--legacy-history",
         ],
     );
     ok(&result);
@@ -233,13 +233,14 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
     assert!(parts.capabilities.grants().is_empty());
 }
 
-/// Packet HAR-ARGS: with no option at all the plan is the build before's
-/// with the held-calls policy (version 9), and a run whose calls all parse
-/// sends the build before's requests byte for byte: every transcript file,
+/// Packets HAR-ARGS and HAR-NOTICE: with no option at all the plan is the
+/// build before's with the prefix-stable policy (version 9), and a run whose
+/// calls all parse and that gives no notice sends the build before's
+/// requests byte for byte: every transcript file,
 /// every stored object but the plan's digest in the log, and every entry but
 /// `Open`'s plan digest and the clock and identities are the same.
 #[test]
-fn with_no_option_the_plan_holds_malformed_calls_and_the_requests_are_the_build_befores() {
+fn with_no_option_the_plan_is_prefix_stable_and_the_requests_are_the_build_befores() {
     let before = before();
     let script = std::fs::read_to_string(before.join("peer-script.txt")).unwrap();
     let lines: Vec<&str> = script.lines().collect();
@@ -258,8 +259,8 @@ fn with_no_option_the_plan_holds_malformed_calls_and_the_requests_are_the_build_
     let (plan_now, log_now) = read_run(&out);
     assert_eq!(&plan_now.encode()[12..14], &[9, 0]);
     let mut parts = plan_now.parts().clone();
-    assert!(parts.policy.held_calls);
-    parts.policy.held_calls = false;
+    assert!(parts.policy.prefix_stable);
+    parts.policy.prefix_stable = false;
     assert_eq!(LoopPlan::new(parts).unwrap(), plan_before);
     let sums = std::fs::read_to_string(out.join("transcript.sha256")).unwrap();
     assert_eq!(

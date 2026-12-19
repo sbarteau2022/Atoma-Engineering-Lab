@@ -155,10 +155,6 @@ fn notice_name(role: NoticeRole) -> (&'static str, Option<i64>) {
         NoticeRole::Archived(i) => ("archived", Some(i64::from(i))),
         NoticeRole::Reset(i) => ("reset", Some(i64::from(i))),
         NoticeRole::Pinned(i) => ("pinned", Some(i64::from(i))),
-        // Packet HAR-ARGS: a held call's refusal is a message of the history,
-        // never a turn's lead or tail notice, so a chain the loop wrote never
-        // brings this word to a row.
-        NoticeRole::Held(i) => ("held", Some(i64::from(i))),
     }
 }
 
@@ -1159,10 +1155,10 @@ impl<'a> Builder<'a> {
 mod tests {
     use super::*;
 
-    /// Packet HAR-ARGS: a held call's refusal keeps its own word and number,
-    /// apart from every other notice role, should a row ever carry one.
+    /// Every notice role has its own word, and a numbered role keeps its
+    /// number.
     #[test]
-    fn every_notice_role_has_its_own_word_and_a_held_call_keeps_its_number() {
+    fn every_notice_role_has_its_own_word() {
         let roles = [
             NoticeRole::TimeWarning,
             NoticeRole::TimeUp,
@@ -1172,11 +1168,10 @@ mod tests {
             NoticeRole::Truncated,
             NoticeRole::Archived(1),
             NoticeRole::Reset(1),
-            NoticeRole::Pinned(1),
-            NoticeRole::Held(3),
+            NoticeRole::Pinned(3),
         ];
         let words: BTreeSet<&str> = roles.iter().map(|r| notice_name(*r).0).collect();
         assert_eq!(words.len(), roles.len());
-        assert_eq!(notice_name(NoticeRole::Held(3)), ("held", Some(3)));
+        assert_eq!(notice_name(NoticeRole::Pinned(3)), ("pinned", Some(3)));
     }
 }

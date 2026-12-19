@@ -17,6 +17,7 @@ mod agent_graph;
 mod agent_held;
 mod agent_kit;
 mod agent_loop;
+mod agent_notice;
 mod agent_policy;
 mod agent_replay;
 mod agent_reset;

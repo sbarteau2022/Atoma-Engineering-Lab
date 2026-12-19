@@ -115,12 +115,14 @@ impl DirWorkspace {
     }
 
     /// The read, with `between` run after the first walk and before the
-    /// open: the seam the check-then-use tests swap a component in.
+    /// open, and `opened` run after the open and before the second walk:
+    /// the seams the check-then-use tests swap a component in.
     pub(crate) fn read_with(
         &mut self,
         path: &[u8],
         limit: u64,
         between: &mut dyn FnMut(),
+        opened: &mut dyn FnMut(),
     ) -> Result<Vec<u8>, WorkspaceFault> {
         let Ok(text) = std::str::from_utf8(path) else {
             return Err(WorkspaceFault::Unreadable(
@@ -166,6 +168,7 @@ impl DirWorkspace {
         let held = file
             .metadata()
             .map_err(|e| WorkspaceFault::Unreadable(e.to_string()))?;
+        opened();
         let again = self.walk(text)?;
         if !held.is_file()
             || identity(&held) != identity(&checked)
@@ -188,7 +191,7 @@ impl DirWorkspace {
 
 impl WorkspacePort for DirWorkspace {
     fn read(&mut self, path: &[u8], limit: u64) -> Result<Vec<u8>, WorkspaceFault> {
-        self.read_with(path, limit, &mut || {})
+        self.read_with(path, limit, &mut || {}, &mut || {})
     }
 
     fn list(&mut self, exclusions: &[Exclusion]) -> Listing {
@@ -280,7 +283,7 @@ mod tests {
             symlink(root.join("other"), root.join("src")).unwrap();
         };
         assert_eq!(
-            ws.read_with(b"src/a.rs", 1 << 20, &mut swap),
+            ws.read_with(b"src/a.rs", 1 << 20, &mut swap, &mut || {}),
             Err(WorkspaceFault::SymlinkComponent)
         );
         // A file replaced (not linked) between the check and the open is
@@ -295,13 +298,51 @@ mod tests {
             fs::rename(root.join("src/b.rs"), root.join("src/a.rs")).unwrap();
         };
         assert_eq!(
-            ws.read_with(b"src/a.rs", 1 << 20, &mut replace),
+            ws.read_with(b"src/a.rs", 1 << 20, &mut replace, &mut || {}),
             Err(WorkspaceFault::Unreadable(
                 "the file was swapped between the check and the open".to_string()
             ))
         );
         // Nothing swapped: the new file reads.
         assert_eq!(ws.read(b"src/a.rs", 1 << 20), Ok(b"two\n".to_vec()));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The second walk, after the open: a file replaced at its path once
+    /// the handle is open is refused by the second identity check, though
+    /// the handle holds the file the first walk checked. Without it the
+    /// read would return bytes the path no longer names. Added for packet
+    /// HAR-NOTICE after the nightly review's mutant E131 (dropping the
+    /// second check) survived.
+    #[test]
+    fn a_file_replaced_after_the_open_is_refused_by_the_second_walk() {
+        let dir = temp("race-after-open");
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/a.rs"), b"one\n").unwrap();
+        let mut ws = DirWorkspace::open(&dir).unwrap();
+        let root = ws.root().to_path_buf();
+        let mut replace = || {
+            fs::write(root.join("src/b.rs"), b"two\n").unwrap();
+            fs::rename(root.join("src/b.rs"), root.join("src/a.rs")).unwrap();
+        };
+        assert_eq!(
+            ws.read_with(b"src/a.rs", 1 << 20, &mut || {}, &mut replace),
+            Err(WorkspaceFault::Unreadable(
+                "the file was swapped between the check and the open".to_string()
+            ))
+        );
+        // A component swapped for a link after the open: the second walk
+        // sees the link.
+        fs::create_dir_all(dir.join("other")).unwrap();
+        fs::write(dir.join("other/a.rs"), b"two\n").unwrap();
+        let mut link = || {
+            fs::rename(root.join("src"), root.join("src-old")).unwrap();
+            symlink(root.join("other"), root.join("src")).unwrap();
+        };
+        assert_eq!(
+            ws.read_with(b"src/a.rs", 1 << 20, &mut || {}, &mut link),
+            Err(WorkspaceFault::SymlinkComponent)
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -106,7 +106,7 @@
 //! role      = 0x01 time_warning | 0x02 time_up | 0x03 schedule index:u32
 //!           | 0x04 idle_continue | 0x05 repeat_warning | 0x06 truncated
 //!           | 0x07 archived index:u32 (>= 1) | 0x08 reset index:u32 (>= 1)
-//!           | 0x09 pinned index:u32 (>= 1) | 0x0a held index:u32 (>= 1)
+//!           | 0x09 pinned index:u32 (>= 1)
 //!
 //! reply     = "om-loop-reply" (13 bytes)  version:u16 (=1)
 //!             text:bytes (<= 8 MiB)  call_count:u32 (<= 32)  call*
@@ -172,14 +172,13 @@ pub const LOOP_PLAN_VERSION_SCOPE: u16 = 7;
 /// tail and the scope, each written even when empty), then the turns
 /// production. A plan with no turn policy keeps its version 1 to 7 bytes.
 pub const LOOP_PLAN_VERSION_TURNS: u16 = 8;
-/// The loop plan encoding version of a plan that keeps a call with
-/// malformed arguments in the history as text (packet HAR-ARGS,
-/// [`RunPolicy::held_calls`]): version 8's tail with the turns production
-/// as an option (`0x01` none, `0x02` turns). The version itself is the
-/// policy: every version 9 plan holds such calls as text, and no plan of an
-/// earlier version does. A plan without the policy keeps its version 1 to 8
-/// bytes.
-pub const LOOP_PLAN_VERSION_HELD: u16 = 9;
+/// The loop plan encoding version of a plan whose history is prefix-stable
+/// (packets HAR-ARGS and HAR-NOTICE, [`RunPolicy::prefix_stable`]): version
+/// 8's tail with the turns production as an option (`0x01` none, `0x02`
+/// turns). The version itself is the policy: every version 9 plan has it,
+/// and no plan of an earlier version does. A plan without the policy keeps
+/// its version 1 to 8 bytes.
+pub const LOOP_PLAN_VERSION_PREFIX: u16 = 9;
 /// Most user turns one session may hold, the task (turn 1) included
 /// (packet HAR-TURN).
 pub const MAX_USER_TURNS: u32 = 1024;
@@ -1033,13 +1032,21 @@ pub struct RunPolicy {
     /// Packet HAR-TURN. `Some` makes the plan version 8; never beside an
     /// archive policy.
     pub turns: Option<TurnPolicy>,
-    /// Packet HAR-ARGS. `true` makes the plan version 9: a call whose
-    /// arguments the edge could not read ([`CallArgs::Malformed`]) is kept in
-    /// the history as text in its assistant message, not as a native call,
-    /// and its refusal follows the reply's tool results as a notice of role
-    /// [`NoticeRole::Held`]. `false` keeps the native call and its tool
-    /// result, as every plan of version 1 to 8 does.
-    pub held_calls: bool,
+    /// Packets HAR-ARGS and HAR-NOTICE. `true` makes the plan version 9,
+    /// whose history only grows at its end inside a tool chain: nothing the
+    /// loop appends between a reply that made calls and the next request is
+    /// a user message. A call whose arguments the edge could not read
+    /// ([`CallArgs::Malformed`]) stays a native call with its arguments
+    /// replaced in the history by the empty object `{}`, and its refusal is
+    /// its tool result, which states what the arguments were (length,
+    /// UTF-8, SHA-256, a bounded quoted head). A notice that follows a reply
+    /// with at least one tool result not yet sent rides at the end of that
+    /// reply's last tool result, framed on its own line, instead of being a
+    /// user message. A reply whose call has an empty or non-UTF-8 id or name,
+    /// which no chat history can carry as a native call, is refused as
+    /// `Malformed`. `false` keeps the history of every plan of version 1 to
+    /// 8: malformed arguments verbatim and every notice a user message.
+    pub prefix_stable: bool,
 }
 
 impl RunPolicy {
@@ -1054,7 +1061,7 @@ impl RunPolicy {
             && self.graph.is_none()
             && self.slice.is_none()
             && self.turns.is_none()
-            && !self.held_calls
+            && !self.prefix_stable
     }
 
     /// True when the plan needs version 7 (packet CTX-3): its workspace
@@ -1139,7 +1146,7 @@ impl LoopPlan {
         let mut out = Vec::new();
         out.extend_from_slice(LOOP_PLAN_MAGIC);
         let version = match (&p.archive, &p.verifier) {
-            _ if p.policy.held_calls => LOOP_PLAN_VERSION_HELD,
+            _ if p.policy.prefix_stable => LOOP_PLAN_VERSION_PREFIX,
             _ if p.policy.turns.is_some() => LOOP_PLAN_VERSION_TURNS,
             _ if p.policy.has_scope() => LOOP_PLAN_VERSION_SCOPE,
             _ if p.policy.workspace.is_some() || p.policy.graph.is_some() => LOOP_PLAN_VERSION_WORK,
@@ -1194,7 +1201,7 @@ impl LoopPlan {
             || version == LOOP_PLAN_VERSION_WORK
             || version == LOOP_PLAN_VERSION_SCOPE
             || version == LOOP_PLAN_VERSION_TURNS
-            || version == LOOP_PLAN_VERSION_HELD
+            || version == LOOP_PLAN_VERSION_PREFIX
         {
             match &p.archive {
                 None => put_u8(&mut out, 0x01),
@@ -1214,13 +1221,13 @@ impl LoopPlan {
             if version == LOOP_PLAN_VERSION_WORK
                 || version == LOOP_PLAN_VERSION_SCOPE
                 || version == LOOP_PLAN_VERSION_TURNS
-                || version == LOOP_PLAN_VERSION_HELD
+                || version == LOOP_PLAN_VERSION_PREFIX
             {
                 put_work(&mut out, &p.policy);
                 if version != LOOP_PLAN_VERSION_WORK {
                     put_scope(&mut out, &p.policy);
                 }
-                if version == LOOP_PLAN_VERSION_HELD {
+                if version == LOOP_PLAN_VERSION_PREFIX {
                     match &p.policy.turns {
                         None => put_u8(&mut out, 0x01),
                         Some(turns) => {
@@ -1347,7 +1354,7 @@ impl LoopPlan {
             | LOOP_PLAN_VERSION_WORK
             | LOOP_PLAN_VERSION_SCOPE
             | LOOP_PLAN_VERSION_TURNS
-            | LOOP_PLAN_VERSION_HELD => {
+            | LOOP_PLAN_VERSION_PREFIX => {
                 let (at, tag) = r.tag("policy plan archive")?;
                 let archive = match tag {
                     0x01 => None,
@@ -1367,10 +1374,10 @@ impl LoopPlan {
                 if version == LOOP_PLAN_VERSION_RESET {
                     policy.reset = Some(read_reset(&mut r)?);
                 }
-                if version == LOOP_PLAN_VERSION_HELD {
+                if version == LOOP_PLAN_VERSION_PREFIX {
                     // Version 9: the version 6 and 7 tails as written (empty
                     // is allowed), then the turns as an option. The version
-                    // is the held-calls policy.
+                    // is the prefix-stable policy.
                     read_work(&mut r, &mut policy)?;
                     read_scope(&mut r, &mut policy)?;
                     let (at, tag) = r.tag("plan turns")?;
@@ -1379,7 +1386,7 @@ impl LoopPlan {
                         0x02 => Some(read_turns(&mut r)?),
                         other => return Err(r.unknown_tag("plan turns", at, other)),
                     };
-                    policy.held_calls = true;
+                    policy.prefix_stable = true;
                 } else if version == LOOP_PLAN_VERSION_TURNS {
                     // Version 8: the version 6 and 7 tails, each as written
                     // (empty is allowed: the turns alone make the version),
@@ -1768,7 +1775,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         graph: None,
         slice: None,
         turns: None,
-        held_calls: false,
+        prefix_stable: false,
     })
 }
 
@@ -1794,13 +1801,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_WORK
         && found != LOOP_PLAN_VERSION_SCOPE
         && found != LOOP_PLAN_VERSION_TURNS
-        && found != LOOP_PLAN_VERSION_HELD
+        && found != LOOP_PLAN_VERSION_PREFIX
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_HELD}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX}"
             ),
         ));
     }
@@ -2999,12 +3006,6 @@ pub enum NoticeRole {
     /// (from 1) in the canonical order of the handed files. Its text names
     /// no reset, so the same files at two resets are the same messages.
     Pinned(u32),
-    /// Packet HAR-ARGS (plan version 9): the refusal of held call number `n`
-    /// (from 1, in the reply's order) of the assistant message before it. A
-    /// held call is one whose arguments the edge could not read; it is kept
-    /// in that message as text, not as a native call, so its refusal cannot
-    /// be a tool result. The notice follows the reply's tool results.
-    Held(u32),
 }
 
 /// A call as it appears in the history: what the endpoint produced, verbatim
@@ -3083,10 +3084,6 @@ fn put_role(out: &mut Vec<u8>, role: NoticeRole) {
             put_u8(out, 0x09);
             out.extend_from_slice(&n.to_le_bytes());
         }
-        NoticeRole::Held(n) => {
-            put_u8(out, 0x0a);
-            out.extend_from_slice(&n.to_le_bytes());
-        }
     }
 }
 
@@ -3116,11 +3113,6 @@ fn read_role(r: &mut Reader<'_>) -> Result<NoticeRole, OmError> {
             r,
             "pinned file position",
             "a pinned file notice names position 0",
-        )?),
-        0x0a => NoticeRole::Held(nonzero_u32(
-            r,
-            "held call number",
-            "a held call's refusal names call 0",
         )?),
         other => return Err(r.unknown_tag("notice role", at, other)),
     })
@@ -6882,10 +6874,6 @@ mod tests {
                     role: NoticeRole::Pinned(1),
                     text: b"file".to_vec(),
                 },
-                Message::Notice {
-                    role: NoticeRole::Held(2),
-                    text: b"refused".to_vec(),
-                },
             ],
             tools: vec![offer(
                 "remote",
@@ -6913,34 +6901,24 @@ mod tests {
         hostile(&bytes, ModelRequest::decode, |q| q.encode().unwrap());
     }
 
-    /// Packet HAR-ARGS: a held call's refusal names its call from 1.
+    /// Packet HAR-NOTICE: notice role `0x0a` (the `held` role of a plan 9
+    /// that existed only on an unmerged branch, before HAR-NOTICE redefined
+    /// version 9) is not written by anything and is refused as unknown.
     #[test]
-    fn a_held_call_notice_names_a_call_from_1() {
+    fn notice_role_0x0a_is_not_a_role() {
         let bytes = request().encode().unwrap();
-        let back = ModelRequest::decode(&bytes).unwrap();
-        assert!(back.messages.iter().any(|m| matches!(
-            m,
-            Message::Notice {
-                role: NoticeRole::Held(2),
-                ..
-            }
-        )));
-        let mut q = request();
-        let last = q.messages.len() - 1;
-        q.messages[last] = Message::Notice {
-            role: NoticeRole::Held(0),
-            text: b"refused".to_vec(),
-        };
-        // Encode writes what it is given; the decoder refuses call 0.
-        let mut out = Vec::new();
-        put_message(&mut out, &q.messages[last]);
-        let mut good = Vec::new();
-        put_message(&mut good, &request().messages[last]);
-        let at = bytes.len() - good.len();
-        let mut bad = bytes[..at].to_vec();
-        bad.extend_from_slice(&out);
+        let mut pinned = vec![0x03, 0x09];
+        pinned.extend_from_slice(&1u32.to_le_bytes());
+        pinned.extend_from_slice(&4u32.to_le_bytes());
+        pinned.extend_from_slice(b"file");
+        let at = bytes
+            .windows(pinned.len())
+            .position(|w| w == pinned.as_slice())
+            .expect("the pinned notice's bytes");
+        let mut bad = bytes.clone();
+        bad[at + 1] = 0x0a;
         let e = message(ModelRequest::decode(&bad).unwrap_err());
-        assert!(e.contains("a held call's refusal names call 0"), "{e}");
+        assert!(e.contains("notice role"), "{e}");
     }
 
     #[test]
@@ -7948,7 +7926,7 @@ mod tests {
             graph: None,
             slice: None,
             turns: None,
-            held_calls: false,
+            prefix_stable: false,
         };
         p
     }
@@ -7970,23 +7948,24 @@ mod tests {
         assert_eq!(LoopPlan::decode(&hooks_only).unwrap().encode(), hooks_only);
     }
 
-    /// Packet HAR-ARGS: the held-calls policy is version 9, alone, beside
-    /// turns, and beside an archive; a plan without it keeps its version.
+    /// Packets HAR-ARGS and HAR-NOTICE: the prefix-stable policy is version
+    /// 9, alone, beside turns, and beside an archive; a plan without it keeps
+    /// its version.
     #[test]
-    fn a_plan_that_holds_malformed_calls_as_text_is_version_9() {
+    fn a_prefix_stable_plan_is_version_9() {
         let check = |p: LoopPlanParts| {
             let plan = LoopPlan::new(p).unwrap();
             let bytes = plan.encode();
-            assert_eq!(&bytes[12..14], &LOOP_PLAN_VERSION_HELD.to_le_bytes());
+            assert_eq!(&bytes[12..14], &LOOP_PLAN_VERSION_PREFIX.to_le_bytes());
             let back = LoopPlan::decode(&bytes).unwrap();
-            assert!(back.parts().policy.held_calls);
+            assert!(back.parts().policy.prefix_stable);
             assert_eq!(back, plan);
             assert_eq!(back.encode(), bytes);
             hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
             bytes
         };
         let mut held = parts();
-        held.policy.held_calls = true;
+        held.policy.prefix_stable = true;
         let alone = check(held.clone());
         // The same plan without the policy is version 1, byte for byte the
         // plan of before.
@@ -8005,12 +7984,12 @@ mod tests {
         });
         let with_turns = check(turned.clone());
         assert_eq!(with_turns.last(), Some(&b'd'));
-        turned.policy.held_calls = false;
+        turned.policy.prefix_stable = false;
         let v8 = LoopPlan::new(turned).unwrap().encode();
         assert_eq!(&v8[12..14], &LOOP_PLAN_VERSION_TURNS.to_le_bytes());
         // Beside an archive (packet PH-1), which turns forbid.
         let mut archived = archive_parts();
-        archived.policy.held_calls = true;
+        archived.policy.prefix_stable = true;
         check(archived);
         // The turns tag is closed: 0x01 none, 0x02 turns.
         let mut bad = alone.clone();

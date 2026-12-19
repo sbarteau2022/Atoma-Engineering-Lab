@@ -424,6 +424,55 @@ fn h_ctx_3_the_readback_limit_closes_the_run() {
     replays(&mut rig, &plan, &run);
 }
 
+/// The record audit refuses a readback recorded as matching when the
+/// reply's readback differs from the facts its reset was rendered from.
+/// The record is forged: a wrong readback's receipt is rewritten as a
+/// match, with its stored next step, and the chain sealed again, so every
+/// other check of that receipt passes. Added for packet HAR-NOTICE after
+/// the nightly review's mutant C131 (the audit accepting it) survived.
+#[test]
+fn h_ctx_3_the_audit_refuses_a_readback_recorded_as_matching_that_differs() {
+    let mut rig = Rig::new("ctx1b-forged-match");
+    let plan = plan(with_reset(parts(), 500, 100, 1));
+    let mut model = HandBuilt::replies(vec![
+        big(vec![echo("e1", "one")]),
+        calling(vec![restate("r1", "Do a task.", "", "")]),
+    ]);
+    let run = run_with(&mut rig, &plan, &mut model, None, None);
+    assert_eq!(run.outcome, LoopOutcome::ReadbackFailed);
+    assert!(facts(&run.log, &plan, &rig.store).is_ok());
+
+    let next_step = rig.store.put(b"go on with the task").unwrap();
+    let mut kinds = kinds_of(&run.log);
+    let mut forged = 0;
+    for kind in &mut kinds {
+        if let EntryKind::Turn(t) = kind {
+            for c in &mut t.calls {
+                if c.disposition
+                    == Disposition::Refused(CallRefusal::ReadbackWrong { reset: 1, tries: 1 })
+                {
+                    c.disposition = Disposition::Restated {
+                        reset: 1,
+                        next_step,
+                    };
+                    forged += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(forged, 1);
+    let (bytes, head) = rechain(&run.log, &kinds);
+    let log = LoopLog::decode_verified(&bytes, head).expect("the chain itself is sound");
+    let e = facts(&log, &plan, &rig.store)
+        .expect_err("a forged match was accepted")
+        .to_string();
+    assert!(
+        e.contains("a readback recorded as matching differs from its reset's facts")
+            && e.contains("goal text differs at byte 3"),
+        "{e}"
+    );
+}
+
 /// No reset is taken while a readback is due, nor in the turn right after a
 /// matched one, even when the endpoint reports a window past the trigger:
 /// a second report then would restate nothing new and could loop. Added by
