@@ -590,3 +590,38 @@ Parts 1 to 4 are written and committed BEFORE any measurement of part 5 is run.
       like this one" but "where did the phrase that comes next occur, and
       what marks that place"; (3) a one-phrase draft throws away the long
       runs the token rule gets.
+
+10. FAIL FORWARD: WHERE THE NEXT PHRASE SITS, AND WHAT MARKS THAT PLACE
+    (2026-12-19; 10.1 is committed BEFORE the diagnostic is run; 10.3 is
+    committed before its arms are run)
+  10.1 A diagnostic, not a hypothesis test. It reads the phrase it describes
+      (an oracle), so nothing it prints is a draft rule or a hit rate. It
+      exists to choose the next address from data instead of from taste.
+      Population ("open" boundaries): boundaries of part 8 where the next
+      phrase has occurred before (CEIL) and the token rule T does not give it
+      whole (T silent, or T accepts fewer tokens than the phrase's first 16).
+      These are the boundaries where a better choice of place could gain.
+      Each open boundary j is put in the FIRST class that some earlier
+      occurrence k of phrase j satisfies:
+        R0  the phrase before k is exactly phrase j-1 (an exact follow reaches
+            it; only the choice among followers was wrong or T was silent);
+        R1  the phrase before k has the same SHAPE as phrase j-1. Shape = the
+            phrase with every run of content tokens replaced by one wildcard
+            and its structural tokens kept (by the phrase definition this is
+            the phrase's closing punctuation, and whether it has content);
+        R2  the phrase two before k is exactly phrase j-2 (one phrase skipped);
+        R3  some phrase among the 4 before k is exactly one of the 4 phrases
+            before j (shared nearby phrase, order and distance free);
+        R4  none of these.
+      Two flags, independent of the class: the phrase is among the 8 most
+      frequent phrases so far (F8); its most recent occurrence ended within
+      the last 32 phrases (N32).
+      Reported per corpus: open boundaries as a share of all boundaries; the
+      share of open boundaries in each class; the tokens a perfect chooser
+      would add per boundary in each class (first 16 tokens of the phrase
+      minus what T accepted); F8 and N32 shares.
+      How it will be used (fixed now): the next address is built from the
+      class or flag that holds the most recoverable tokens on general text,
+      if one of them holds at least a third; if R4 holds the most, the phrase
+      is not marked by nearby wording at all and the phrase line of attack
+      stops here with that on record.
