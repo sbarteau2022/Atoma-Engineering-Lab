@@ -151,6 +151,13 @@ jobs:
       - name: Cache the Cargo registry and the target directory
         uses: Swatinem/rust-cache@v2
 
+      # The om-harness-model suite builds the om-server binary with --offline
+      # (the relay end-to-end test), so every crate of the lock must already be
+      # in the registry cache; the feature-scoped commands of this job fetch
+      # only their own package's.
+      - name: Fetch every crate of the lock
+        run: cargo fetch --locked
+
       - name: Clippy om-memory with the edge feature, warnings denied
         run: cargo clippy -p om-memory --features edge --all-targets -- -D warnings
 
@@ -187,6 +194,13 @@ jobs:
 
       - name: Cache the Cargo registry and the target directory
         uses: Swatinem/rust-cache@v2
+
+      # The om-harness-model suite builds the om-server binary with --offline
+      # (the relay end-to-end test), so every crate of the lock must already be
+      # in the registry cache; the feature-scoped commands of this job fetch
+      # only their own package's.
+      - name: Fetch every crate of the lock
+        run: cargo fetch --locked
 
       - name: Clippy om-code with the c-family feature, warnings denied
         run: cargo clippy -p om-code --features c-family --all-targets -- -D warnings
