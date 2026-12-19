@@ -1,7 +1,9 @@
 /target
 /scripts/quant/iex_pack/target
+/scripts/bench/recall_store/target
 /sandbox/*/harness/target
 /sandbox/*/parity/target
 /sandbox/*/reference/target
 __pycache__/
 .DS_Store
+/scripts/bench/lane_rules/target

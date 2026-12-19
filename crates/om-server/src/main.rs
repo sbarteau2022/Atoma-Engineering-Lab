@@ -21,6 +21,7 @@ use om_ir::regulator::MAX_DRAFTS;
 use om_server::backend::{Backend, PrefixChoice, RegulatorChoice};
 use om_server::mlx::{self, MlxConfig};
 use om_server::reference::{self, ReferenceConfig};
+use om_server::relay::{Mode as RelayMode, Relay, RelayConfig, UpstreamUrl};
 use om_server::{intel, serve, EngineHandle, ServerConfig, TextEdge, REFERENCE_LABEL};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -33,14 +34,25 @@ const USAGE: &str =
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
-                  [--draft lookup [--draft-len N]] [--pipeline-depth 1|2]]
+                  [--draft lookup|recall [--draft-len N]
+                   [--recall-store FILE] [--recall-rule recent|freq|torus|flat|scope]]
+                  [--pipeline-depth 1|2]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
                   [--working-reserve BYTES] [--overlap on|off]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
                   [--pipeline-depth 1|2]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
-                 [--engine reference|mlx] [--draft lookup [--draft-len N]]
+                 [--engine reference|mlx] [--draft lookup|recall [--draft-len N]
+                  [--recall-store FILE] [--recall-rule R]]
+       om-server relay --upstream-url URL | --replay DIR
+                 --upstream-model ID --context-window TOKENS --run-dir DIR
+                 [--api-key-env VAR] [--timeout-seconds S]
+                 [--listen ADDR:PORT] [--edge-threads auto|N]
+       om-server relay-verify DIR
+       om-server relay-report DIR [--tokenizer-dir DIR]
+                 [--recall-store FILE [--recall-rule R]] [--harness-run DIR]
+       om-server recall-store --out FILE [--tokenizer-dir DIR] IDS_FILE...
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
        om-server ids --tokenizer-dir DIR --text FILE --max-bytes N --count N --out FILE
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
@@ -85,8 +97,11 @@ const USAGE: &str =
                   wherever N's result cannot change that plan, and a finish
                   learnt at N is seen one step late; the tokens and receipts
                   are those of depth 1. The reference engine's default is 2.
-                  --engine mlx defaults to 1 and takes 2 only with
-                  --overlap off (not yet checked on the M1: packet ASYNC-M1).
+                  --engine mlx defaults to 1 and refuses two steps served
+                  with --overlap on (not yet checked on the M1: packet
+                  ASYNC-M1). A recurrent model, --prefix dag or --draft
+                  lookup can never plan a step ahead and is served 1
+                  whatever is asked.
   --prefix        with --engine: prefix reuse. off; pages (the page index,
                   found by token-chain hash; the reference engine's default);
                   dag (the typed DAG: found by span path, only state the
@@ -118,8 +133,23 @@ const USAGE: &str =
                   tokens are the ones of a run without it. The regulator
                   then holds two entries per running sequence. verify-run of
                   such a run needs the same --draft flags.
-  --draft-len N   with --draft lookup: draft N tokens (1 to 16) instead of
-                  as many as the match is long (at most 16)
+  --draft recall  with --engine reference: OFF BY DEFAULT. Turn on draft lane
+                  R (packet TORUS-RECALL): the toroidal recall store given by
+                  --recall-store, written from earlier sessions, is read at
+                  every step of the one greedy decode sequence; what it
+                  recalls is a draft, admitted or refused by the regulator
+                  and verified exactly, so the tokens are the ones of a run
+                  without it. The store's digest and rule are part of the
+                  scheduler policy: verify-run needs the same flags and file.
+  --recall-store FILE  with --draft recall: the store (om-server recall-store)
+  --recall-rule R with --draft recall: recent, freq, torus, flat or scope
+                  (default freq, the HOME winner of toroidal-recall-r22.txt
+                  part 6). scope = freq plus the typed-scope second key where
+                  the exact key misses (part 7); it needs a store written with
+                  --tokenizer-dir and the same --tokenizer-dir here, whose
+                  byte table must equal the store's
+  --draft-len N   with --draft lookup or recall: draft at most N tokens
+                  (1 to 16) instead of as many as the lane offers (at most 16)
   --ref-pages, --ref-max-running, --ref-max-waiting, --ref-ingress
                   sizes of the reference pool, the scheduler and the driver's
                   ingress (defaults 256, 4, 64, 64)
@@ -137,6 +167,47 @@ const USAGE: &str =
                   (default evidence/d2-attention/<os>-<arch>/d2-verify.txt).
                   --replay PATH also writes the replay lines, to find where
                   two machines part.
+  relay           serve an API model through this server's HTTP edge (packet
+                  RELAY-1). NO ENGINE RUNS IN THIS PROCESS: POST
+                  /v1/chat/completions is forwarded to URL/chat/completions
+                  with the model set to ID, and the upstream's status, content
+                  type and body are answered byte for byte. Every exchange is
+                  written under --run-dir and chained before the client is
+                  answered. Whole replies only: a body with stream true is
+                  refused. GET /v1/models lists ID with --context-window (the
+                  positions the upstream takes, stated by the operator; a
+                  harness opens no run without one). --api-key-env names the
+                  environment variable that holds the bearer token; the token
+                  is read once and written nowhere. --timeout-seconds bounds
+                  one whole exchange (default 600). An https URL needs a build
+                  with the cargo feature upstream-tls; HTTPS_PROXY and
+                  NO_PROXY are honoured. An exchange whose client leaves, or
+                  that is still waiting when the server is stopped, ends
+                  then: the upstream call is dropped and the exchange is
+                  recorded as the fault client_gone or shutdown (a stopped
+                  server answers 503). --replay DIR answers from an earlier
+                  record instead, by the digest of the forwarded bytes, and
+                  calls nothing. Every recorded outcome is answered again,
+                  faults included (with the status the live server gave),
+                  in the order recorded for the same bytes; past the end the
+                  last one stands. A request the record does not hold is a
+                  404 replay_miss.
+  relay-verify    check a relay record: every file against its digest in
+                  relay.log, the chain, and relay.head. Prints the head.
+  relay-report    what a relay record says about this server and the harness
+                  that drove it, made from the verified record alone:
+                  statuses, faults, finish reasons, tool calls and stated
+                  usage; with --tokenizer-dir, how many of the recorded
+                  requests this server's own text edge prepares or refuses
+                  (and why), their prompt tokens and the prefix an earlier
+                  request already held; with --recall-store, lane R read
+                  against each reply (a counterfactual on text, not a served
+                  run); with --harness-run, the om-loop run folder's requests
+                  matched to the record by digest.
+  recall-store    write a toroidal recall store (lane R) from id files, one
+                  stream each, later files more recent; prints its digest.
+                  --tokenizer-dir DIR adds that tokenizer's byte table, which
+                  --recall-rule scope needs. Refuses an existing --out FILE.
   verify-run      check a run directory with om_drive::verify_run: the manifest
                   against HEX, each log against its head, and a replay of the
                   inputs on a fresh engine built from the --model folder: the
@@ -149,6 +220,33 @@ const USAGE: &str =
                   is assumed: without --purpose and --context the activation
                   is not resolved, and serving needs the two byte figures.
                   BYTES is a whole number, or one followed by MiB or GiB";
+
+/// What `om-server relay` was asked for, before anything is opened.
+#[derive(Debug, PartialEq, Eq)]
+struct RelayArgs {
+    listen: SocketAddr,
+    edge_threads: EdgeThreads,
+    source: RelaySource,
+    model: String,
+    context_window: u32,
+    run_dir: PathBuf,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RelaySource {
+    Live {
+        url: UpstreamUrl,
+        /// The NAME of the environment variable that holds the bearer token.
+        api_key_env: Option<String>,
+        timeout_seconds: u32,
+    },
+    Replay(PathBuf),
+}
+
+/// The relay's limit on one whole exchange when `--timeout-seconds` is not
+/// given. A choice, not a measurement: long enough for a hosted model's
+/// longest whole reply, short enough that a dead upstream ends the turn.
+const RELAY_DEFAULT_TIMEOUT_SECONDS: u32 = 600;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EdgeThreads {
@@ -183,6 +281,28 @@ enum Command {
         max_bytes: usize,
         count: usize,
         out: PathBuf,
+    },
+    /// `recall-store`: a toroidal recall store from token-id files (lane R).
+    RecallStore {
+        out: PathBuf,
+        inputs: Vec<PathBuf>,
+        /// With `--tokenizer-dir`: the store carries this tokenizer's byte
+        /// table, which turns on `--recall-rule scope`.
+        tokenizer_dir: Option<PathBuf>,
+    },
+    /// `relay`: an API model behind the edge, every exchange recorded.
+    Relay(RelayArgs),
+    /// `relay-verify`: check a relay record.
+    RelayVerify {
+        run_dir: PathBuf,
+    },
+    /// `relay-report`: what a relay record says about server and harness.
+    RelayReport {
+        run_dir: PathBuf,
+        tokenizer_dir: Option<PathBuf>,
+        /// The store file and the rule lane R is read with.
+        recall: Option<(PathBuf, om_torus::recall_store::Rule)>,
+        harness_run: Option<PathBuf>,
     },
     /// `d2 verify`: the four D-2 modules against the check script's vectors.
     D2Verify {
@@ -232,25 +352,47 @@ enum EngineConfig {
     Mlx(MlxConfig),
 }
 
-/// `--draft lookup` and `--draft-len N`, read in either order and joined
-/// once every argument is read.
+/// `--draft lookup|recall`, `--draft-len N`, `--recall-store FILE` and
+/// `--recall-rule R`, read in any order and joined once every argument is read.
 #[derive(Default)]
 struct DraftFlags {
-    lookup: bool,
+    lane: Option<&'static str>,
     len: Option<u8>,
+    store: Option<PathBuf>,
+    rule: Option<String>,
 }
+
+/// Lane R's read rule when `--recall-rule` is not given: the rule with the
+/// best HOME tokens per step in `evidence/review/toroidal-recall-r22.txt`
+/// part 6, chosen on HOME only as part 4 fixed before the measurement.
+const RECALL_DEFAULT_RULE: om_torus::recall_store::Rule = om_torus::recall_store::Rule::Freq;
 
 impl DraftFlags {
     fn draft(&mut self, v: &str) -> Result<(), String> {
-        match v {
-            "lookup" => {
-                self.lookup = true;
-                Ok(())
+        let lane = match v {
+            "lookup" => "lookup",
+            "recall" => "recall",
+            _ => {
+                return Err(format!(
+                    "--draft {v}: need lookup or recall; no other draft lane exists"
+                ))
             }
-            _ => Err(format!(
-                "--draft {v}: need lookup; no other draft lane exists"
-            )),
+        };
+        if let Some(old) = self.lane.filter(|o| *o != lane) {
+            return Err(format!(
+                "--draft {v}: --draft {old} was given; one lane only"
+            ));
         }
+        self.lane = Some(lane);
+        Ok(())
+    }
+
+    fn store(&mut self, v: &str) {
+        self.store = Some(PathBuf::from(v));
+    }
+
+    fn rule(&mut self, v: &str) {
+        self.rule = Some(v.to_string());
     }
 
     fn len(&mut self, v: &str) -> Result<(), String> {
@@ -264,16 +406,93 @@ impl DraftFlags {
     /// The lane, checked by om-drive's own rule; `None` when `--draft` was
     /// not given.
     fn lane(self) -> Result<Option<DraftLane>, String> {
-        let lane = match (self.lookup, self.len) {
-            (false, None) => return Ok(None),
-            (false, Some(n)) => return Err(format!("--draft-len {n} belongs to --draft lookup")),
-            (true, n) => DraftLane {
-                length: n.map_or(DraftLength::MatchLength, DraftLength::Fixed),
+        let recall_flags = self.store.is_some() || self.rule.is_some();
+        if self.lane != Some("recall") && recall_flags {
+            let flag = if self.store.is_some() {
+                "--recall-store"
+            } else {
+                "--recall-rule"
+            };
+            return Err(format!("{flag} belongs to --draft recall"));
+        }
+        let length = self
+            .len
+            .map_or(DraftLength::MatchLength, DraftLength::Fixed);
+        let lane = match (self.lane, self.len) {
+            (None, None) => return Ok(None),
+            (None, Some(n)) => {
+                return Err(format!(
+                    "--draft-len {n} belongs to --draft lookup or --draft recall"
+                ))
+            }
+            (Some("recall"), _) => {
+                let path = self
+                    .store
+                    .ok_or("--draft recall needs --recall-store FILE (a store written by om-server recall-store)")?;
+                let rule = match self.rule.as_deref() {
+                    None => RECALL_DEFAULT_RULE,
+                    Some(r) => om_torus::recall_store::Rule::parse(r).ok_or_else(|| {
+                        format!("--recall-rule {r}: need recent, freq, torus, flat or scope")
+                    })?,
+                };
+                let bytes = std::fs::read(&path)
+                    .map_err(|e| format!("--recall-store {}: {e}", path.display()))?;
+                let store = om_torus::recall_store::Store::decode(&bytes)
+                    .map_err(|e| format!("--recall-store {}: {e}", path.display()))?;
+                if rule == om_torus::recall_store::Rule::Scope && store.pieces().is_none() {
+                    return Err(format!(
+                        "--recall-rule scope: --recall-store {} has no byte table; write it with om-server recall-store --tokenizer-dir DIR",
+                        path.display()
+                    ));
+                }
+                DraftLane {
+                    length,
+                    source: om_drive::DraftSource::Recall(om_drive::RecallLane {
+                        store: Arc::new(store),
+                        rule,
+                    }),
+                }
+            }
+            (Some(_), _) => DraftLane {
+                length,
+                source: om_drive::DraftSource::Session,
             },
         };
         lane.check().map_err(|e| e.to_string())?;
         Ok(Some(lane))
     }
+}
+
+/// Refuses a scope store whose byte table is not the tokenizer's in `dir`,
+/// naming the first id that differs: the scope key reads a context's text
+/// through the table, so another tokenizer's table would type the wrong text.
+fn scope_table_matches(
+    store: &om_torus::recall_store::Store,
+    dir: &std::path::Path,
+) -> Result<(), String> {
+    let edge =
+        TextEdge::load(dir).map_err(|e| format!("--tokenizer-dir {}: {e}", dir.display()))?;
+    let program = edge.program();
+    let table = store
+        .pieces()
+        .ok_or("--recall-rule scope: the store has no byte table")?;
+    if table.len() != program.id_count() {
+        return Err(format!(
+            "--recall-rule scope: the store's byte table has {} ids, the tokenizer in {} has {}",
+            table.len(),
+            dir.display(),
+            program.id_count()
+        ));
+    }
+    for id in 0..table.len() as u32 {
+        if table.get(id) != program.bytes_of(id) {
+            return Err(format!(
+                "--recall-rule scope: id {id} has other bytes in the store's table than in the tokenizer in {}",
+                dir.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A count of at least 1.
@@ -314,6 +533,22 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
         args.next();
         return parse_d2(args);
     }
+    if args.peek().map(String::as_str) == Some("recall-store") {
+        args.next();
+        return parse_recall_store(args);
+    }
+    if args.peek().map(String::as_str) == Some("relay") {
+        args.next();
+        return parse_relay(args);
+    }
+    if args.peek().map(String::as_str) == Some("relay-verify") {
+        args.next();
+        return parse_relay_verify(args);
+    }
+    if args.peek().map(String::as_str) == Some("relay-report") {
+        args.next();
+        return parse_relay_report(args);
+    }
     while let Some(a) = args.next() {
         match a.as_str() {
             "--listen" => {
@@ -322,13 +557,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             }
             "--edge-threads" => {
                 let v = args.next().ok_or("--edge-threads needs auto or a count")?;
-                edge_threads = match v.as_str() {
-                    "auto" => EdgeThreads::Auto,
-                    n => match n.parse::<u32>() {
-                        Ok(n) if n >= 1 => EdgeThreads::Fixed(n),
-                        _ => return Err(format!("--edge-threads {v}: need auto or a count >= 1")),
-                    },
-                };
+                edge_threads = parse_edge_threads(&v)?;
             }
             "--tokenizer-dir" => {
                 let v = args.next().ok_or("--tokenizer-dir needs a directory")?;
@@ -440,7 +669,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 engine_flags.push(("--checkpoint-stride", None));
             }
             "--draft" => {
-                let v = args.next().ok_or("--draft needs lookup")?;
+                let v = args.next().ok_or("--draft needs lookup or recall")?;
                 draft.draft(&v)?;
                 engine_flags.push(("--draft", Some(EngineName::Reference)));
             }
@@ -449,11 +678,35 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 draft.len(&v)?;
                 engine_flags.push(("--draft-len", Some(EngineName::Reference)));
             }
+            "--recall-store" => {
+                let v = args.next().ok_or("--recall-store needs a file")?;
+                draft.store(&v);
+                engine_flags.push(("--recall-store", Some(EngineName::Reference)));
+            }
+            "--recall-rule" => {
+                let v = args
+                    .next()
+                    .ok_or("--recall-rule needs recent, freq, torus, flat or scope")?;
+                draft.rule(&v);
+                engine_flags.push(("--recall-rule", Some(EngineName::Reference)));
+            }
             "--help" | "-h" => return Ok(Command::Help),
             other => return Err(format!("unknown argument {other}")),
         }
     }
     config.draft = draft.lane()?;
+    if let Some(DraftLane {
+        source: om_drive::DraftSource::Recall(r),
+        ..
+    }) = &config.draft
+    {
+        if r.rule == om_torus::recall_store::Rule::Scope {
+            let dir = tokenizer_dir.as_ref().ok_or(
+                "--recall-rule scope needs --tokenizer-dir DIR: the store's byte table is checked against the served tokenizer",
+            )?;
+            scope_table_matches(&r.store, dir)?;
+        }
+    }
     let engine = match engine {
         Some(chosen) => {
             let named = chosen.name();
@@ -513,8 +766,10 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             }
             "--model" => model = Some(PathBuf::from(value("a checkpoint directory")?)),
             "--engine" => engine = EngineName::parse(&value("mlx or reference")?)?,
-            "--draft" => draft.draft(&value("lookup")?)?,
+            "--draft" => draft.draft(&value("lookup or recall")?)?,
             "--draft-len" => draft.len(&value("a count")?)?,
+            "--recall-store" => draft.store(&value("a file")?),
+            "--recall-rule" => draft.rule(&value("recent, freq, torus, flat or scope")?),
             other => return Err(format!("verify-run: unknown argument {other}")),
         }
     }
@@ -556,6 +811,358 @@ fn parse_ids(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
         count: count.ok_or("ids needs --count N")?,
         out: out.ok_or("ids needs --out FILE")?,
     })
+}
+
+/// The arguments after `recall-store`: `--out FILE` and one or more id files.
+fn parse_recall_store(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let (mut out, mut inputs, mut tokenizer_dir) = (None, Vec::new(), None);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--out" => out = Some(PathBuf::from(args.next().ok_or("--out needs a file")?)),
+            "--tokenizer-dir" => {
+                tokenizer_dir = Some(PathBuf::from(
+                    args.next().ok_or("--tokenizer-dir needs a directory")?,
+                ))
+            }
+            other if other.starts_with("--") => {
+                return Err(format!("recall-store: unknown argument {other}"))
+            }
+            other => inputs.push(PathBuf::from(other)),
+        }
+    }
+    if inputs.is_empty() {
+        return Err(
+            "recall-store needs one or more id files (as om-server ids writes them)".into(),
+        );
+    }
+    Ok(Command::RecallStore {
+        out: out.ok_or("recall-store needs --out FILE")?,
+        inputs,
+        tokenizer_dir,
+    })
+}
+
+/// Writes a recall store from id files, one stream each, in the order given
+/// (later files are more recent), with the card's parameters. Prints the
+/// store's digest, the digest a lane and a replay bind.
+fn recall_store_build(
+    out: &std::path::Path,
+    inputs: &[PathBuf],
+    tokenizer_dir: Option<&std::path::Path>,
+) -> Result<String, String> {
+    use om_torus::recall_store::{Pieces, Store, CARD_PARAMS};
+    let mut streams = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        if b.len() % 4 != 0 {
+            return Err(format!(
+                "{}: {} bytes is not a whole number of little-endian u32 ids",
+                p.display(),
+                b.len()
+            ));
+        }
+        streams.push(
+            b.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| u32::from_le_bytes(*c))
+                .collect::<Vec<u32>>(),
+        );
+    }
+    let store = match tokenizer_dir {
+        None => Store::build(CARD_PARAMS, &streams),
+        Some(dir) => {
+            let edge = TextEdge::load(dir)
+                .map_err(|e| format!("--tokenizer-dir {}: {e}", dir.display()))?;
+            let program = edge.program();
+            let pieces = Pieces::from_fn(program.id_count(), |id| program.bytes_of(id))
+                .map_err(|e| e.to_string())?;
+            Store::build_with_pieces(CARD_PARAMS, &streams, pieces)
+        }
+    }
+    .map_err(|e| e.to_string())?;
+    if out.exists() {
+        return Err(format!(
+            "{}: exists; a store is written once",
+            out.display()
+        ));
+    }
+    std::fs::write(out, store.encode()).map_err(|e| format!("{}: {e}", out.display()))?;
+    let d: String = store.digest().iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!(
+        "recall_store: {}\nstreams: {}\ntokens: {}\nbyte_table: {}\nsha256: {d}\n",
+        out.display(),
+        store.streams(),
+        store.len(),
+        store
+            .pieces()
+            .map_or("none".to_string(), |p| format!("{} ids", p.len()))
+    ))
+}
+
+/// `--edge-threads`' value.
+fn parse_edge_threads(v: &str) -> Result<EdgeThreads, String> {
+    match v {
+        "auto" => Ok(EdgeThreads::Auto),
+        n => match n.parse::<u32>() {
+            Ok(n) if n >= 1 => Ok(EdgeThreads::Fixed(n)),
+            _ => Err(format!("--edge-threads {v}: need auto or a count >= 1")),
+        },
+    }
+}
+
+/// The arguments after `relay`.
+fn parse_relay(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut listen: SocketAddr = "127.0.0.1:4800".parse().expect("default address parses");
+    let mut edge_threads = EdgeThreads::Auto;
+    let (mut url, mut replay, mut model, mut window, mut run_dir) = (None, None, None, None, None);
+    let (mut api_key_env, mut timeout) = (None, None);
+    while let Some(a) = args.next() {
+        let mut value = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
+        match a.as_str() {
+            "--listen" => {
+                let v = value("ADDR:PORT")?;
+                listen = v.parse().map_err(|e| format!("--listen {v}: {e}"))?;
+            }
+            "--edge-threads" => edge_threads = parse_edge_threads(&value("auto or a count")?)?,
+            "--upstream-url" => {
+                let v = value("a base URL (for example https://HOST/v1)")?;
+                url = Some(UpstreamUrl::parse(&v).map_err(|e| format!("--upstream-url {e}"))?);
+            }
+            "--replay" => replay = Some(PathBuf::from(value("a relay record directory")?)),
+            "--upstream-model" => {
+                let v = value("the upstream's model id")?;
+                if v.is_empty() || v.chars().any(char::is_control) {
+                    return Err(format!(
+                        "--upstream-model {v:?}: need a model id with no control characters"
+                    ));
+                }
+                model = Some(v);
+            }
+            "--context-window" => {
+                window = Some(parse_count("--context-window", &value("a token count")?)?)
+            }
+            "--run-dir" => run_dir = Some(PathBuf::from(value("a directory")?)),
+            "--api-key-env" => {
+                let v = value("the NAME of an environment variable")?;
+                let name_ok = !v.is_empty()
+                    && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && !v.as_bytes()[0].is_ascii_digit();
+                if !name_ok {
+                    return Err(
+                        "--api-key-env: need the NAME of an environment variable (letters, \
+                         digits, _), never the key itself; the value given is not printed"
+                            .into(),
+                    );
+                }
+                api_key_env = Some(v);
+            }
+            "--timeout-seconds" => {
+                timeout = Some(parse_count("--timeout-seconds", &value("seconds")?)?)
+            }
+            other => return Err(format!("relay: unknown argument {other}")),
+        }
+    }
+    let source = match (url, replay) {
+        (Some(_), Some(_)) => {
+            return Err("relay: --upstream-url and --replay were both given; one only".into())
+        }
+        (None, None) => {
+            return Err(
+                "relay needs --upstream-url URL (call an API model) or --replay DIR (answer from a record)"
+                    .into(),
+            )
+        }
+        (Some(url), None) => RelaySource::Live {
+            url,
+            api_key_env,
+            timeout_seconds: timeout.unwrap_or(RELAY_DEFAULT_TIMEOUT_SECONDS),
+        },
+        (None, Some(from)) => {
+            if api_key_env.is_some() {
+                return Err("--api-key-env belongs to --upstream-url: a replay calls nothing".into());
+            }
+            if timeout.is_some() {
+                return Err(
+                    "--timeout-seconds belongs to --upstream-url: a replay calls nothing".into(),
+                );
+            }
+            RelaySource::Replay(from)
+        }
+    };
+    Ok(Command::Relay(RelayArgs {
+        listen,
+        edge_threads,
+        source,
+        model: model.ok_or("relay needs --upstream-model ID (the model id the upstream expects)")?,
+        context_window: window.ok_or(
+            "relay needs --context-window TOKENS (the positions the upstream takes; it is not guessed)",
+        )?,
+        run_dir: run_dir.ok_or("relay needs --run-dir DIR (where every exchange is recorded)")?,
+    }))
+}
+
+/// The arguments after `relay-verify`: the record's directory.
+fn parse_relay_verify(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let dir = args
+        .next()
+        .ok_or("relay-verify needs DIR (a relay record)")?;
+    if dir.starts_with("--") {
+        return Err(format!("relay-verify: unknown argument {dir}"));
+    }
+    if let Some(extra) = args.next() {
+        return Err(format!("relay-verify: unknown argument {extra}"));
+    }
+    Ok(Command::RelayVerify {
+        run_dir: PathBuf::from(dir),
+    })
+}
+
+/// The arguments after `relay-report`.
+fn parse_relay_report(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let (mut run_dir, mut tokenizer_dir, mut store, mut rule, mut harness_run) =
+        (None, None, None, None, None);
+    while let Some(a) = args.next() {
+        let mut value = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
+        match a.as_str() {
+            "--tokenizer-dir" => tokenizer_dir = Some(PathBuf::from(value("a directory")?)),
+            "--recall-store" => store = Some(PathBuf::from(value("a store file")?)),
+            "--recall-rule" => {
+                let r = value("recent, freq, torus, flat or scope")?;
+                rule = Some(om_torus::recall_store::Rule::parse(&r).ok_or_else(|| {
+                    format!("--recall-rule {r}: need recent, freq, torus, flat or scope")
+                })?);
+            }
+            "--harness-run" => harness_run = Some(PathBuf::from(value("an om-loop run folder")?)),
+            other if other.starts_with("--") => {
+                return Err(format!("relay-report: unknown argument {other}"))
+            }
+            other => {
+                if run_dir.is_some() {
+                    return Err(format!("relay-report: a second record directory {other}"));
+                }
+                run_dir = Some(PathBuf::from(other));
+            }
+        }
+    }
+    let recall = match (store, rule) {
+        (None, Some(_)) => return Err("--recall-rule belongs to --recall-store".into()),
+        (None, None) => None,
+        (Some(s), r) => {
+            if tokenizer_dir.is_none() {
+                return Err(
+                    "--recall-store needs --tokenizer-dir DIR: lane R reads token ids, and a record holds text"
+                        .into(),
+                );
+            }
+            Some((s, r.unwrap_or(RECALL_DEFAULT_RULE)))
+        }
+    };
+    Ok(Command::RelayReport {
+        run_dir: run_dir.ok_or("relay-report needs DIR (a relay record)")?,
+        tokenizer_dir,
+        recall,
+        harness_run,
+    })
+}
+
+/// Opens the relay `om-server relay` asked for: reads the bearer token from
+/// the named variable, opens (and for a replay verifies) the records.
+fn open_relay(args: RelayArgs) -> Result<Relay, String> {
+    let mode = match args.source {
+        RelaySource::Live {
+            url,
+            api_key_env,
+            timeout_seconds,
+        } => {
+            let bearer = match api_key_env {
+                None => None,
+                Some(name) => match std::env::var(&name) {
+                    Ok(v) if !v.trim().is_empty() => Some(v.trim().to_string()),
+                    Ok(_) => return Err(format!("--api-key-env {name}: the variable is empty")),
+                    Err(std::env::VarError::NotPresent) => {
+                        return Err(format!("--api-key-env {name}: the variable is not set"))
+                    }
+                    Err(std::env::VarError::NotUnicode(_)) => {
+                        return Err(format!("--api-key-env {name}: the value is not UTF-8"))
+                    }
+                },
+            };
+            RelayMode::Live {
+                url,
+                bearer,
+                timeout: std::time::Duration::from_secs(u64::from(timeout_seconds)),
+            }
+        }
+        RelaySource::Replay(from) => RelayMode::Replay { from },
+    };
+    Relay::open(RelayConfig {
+        mode,
+        model: args.model,
+        context_window: args.context_window,
+        run_dir: args.run_dir,
+    })
+}
+
+/// `relay-verify`: the record's header, counts and head, or why it fails.
+fn relay_verify(dir: &std::path::Path) -> Result<String, String> {
+    let v = om_server::relay::verify(dir)?;
+    let header: Vec<String> = v.header.iter().map(|(k, x)| format!("{k}={x}")).collect();
+    let answered = v.exchanges.iter().filter(|e| e.outcome.is_ok()).count();
+    let head: String = v.head.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!(
+        "relay record {}\n{}\nexchanges: {} (answered {answered}, faults {})\nhead: {head}\nPASS\n",
+        dir.display(),
+        header.join(" "),
+        v.exchanges.len(),
+        v.exchanges.len() - answered
+    ))
+}
+
+/// `relay-report`: loads what was named and makes the report.
+fn relay_report(
+    dir: &std::path::Path,
+    tokenizer_dir: Option<&std::path::Path>,
+    recall: Option<&(PathBuf, om_torus::recall_store::Rule)>,
+    harness_run: Option<&std::path::Path>,
+) -> Result<String, String> {
+    let edge = match tokenizer_dir {
+        None => None,
+        Some(d) => {
+            Some(TextEdge::load(d).map_err(|e| format!("--tokenizer-dir {}: {e}", d.display()))?)
+        }
+    };
+    let store = match recall {
+        None => None,
+        Some((path, rule)) => {
+            let bytes = std::fs::read(path)
+                .map_err(|e| format!("--recall-store {}: {e}", path.display()))?;
+            let store = om_torus::recall_store::Store::decode(&bytes)
+                .map_err(|e| format!("--recall-store {}: {e}", path.display()))?;
+            if *rule == om_torus::recall_store::Rule::Scope {
+                if store.pieces().is_none() {
+                    return Err(format!(
+                        "--recall-rule scope: --recall-store {} has no byte table; write it with om-server recall-store --tokenizer-dir DIR",
+                        path.display()
+                    ));
+                }
+                let d = tokenizer_dir.ok_or("--recall-store needs --tokenizer-dir DIR")?;
+                scope_table_matches(&store, d)?;
+            }
+            Some((store, *rule))
+        }
+    };
+    let defaults = ServerConfig::default();
+    om_server::relay_report::report(
+        dir,
+        &om_server::relay_report::Inputs {
+            text: edge.as_ref(),
+            recall: store.as_ref().map(|(s, r)| (s, *r)),
+            harness_run,
+            max_prompt_tokens: defaults.max_prompt_tokens,
+            max_new_tokens: defaults.max_new_tokens,
+        },
+    )
 }
 
 /// The arguments after `d2`.
@@ -754,7 +1361,7 @@ fn main() -> ExitCode {
         draft,
     } = &command
     {
-        return verify(*engine, run_dir, *manifest_digest, model, *draft);
+        return verify(*engine, run_dir, *manifest_digest, model, draft.clone());
     }
     if let Command::D2Verify {
         vectors,
@@ -763,6 +1370,58 @@ fn main() -> ExitCode {
     } = &command
     {
         return d2_verify(vectors, receipt.as_deref(), replay.as_deref());
+    }
+    if let Command::RecallStore {
+        out,
+        inputs,
+        tokenizer_dir,
+    } = &command
+    {
+        return match recall_store_build(out, inputs, tokenizer_dir.as_deref()) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("om-server: recall-store: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Command::RelayVerify { run_dir } = &command {
+        return match relay_verify(run_dir) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("om-server: relay-verify {}: {e}\nFAIL", run_dir.display());
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Command::RelayReport {
+        run_dir,
+        tokenizer_dir,
+        recall,
+        harness_run,
+    } = &command
+    {
+        return match relay_report(
+            run_dir,
+            tokenizer_dir.as_deref(),
+            recall.as_ref(),
+            harness_run.as_deref(),
+        ) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("om-server: relay-report: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if let Command::Ids {
         tokenizer_dir,
@@ -795,12 +1454,29 @@ fn main() -> ExitCode {
     // probe answers with a hole, which is reported and does not stop the
     // edge: nothing here runs on the device yet.
     let accelerator = intel::AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
+    let mut relay = None;
     let (listen, edge_threads, tokenizer_dir, engine) = match command {
         Command::Help
         | Command::VerifyRun { .. }
         | Command::D2Verify { .. }
+        | Command::RecallStore { .. }
+        | Command::RelayVerify { .. }
+        | Command::RelayReport { .. }
         | Command::Ids { .. } => {
             unreachable!("handled above")
+        }
+        // The records are opened before anything listens: a relay that cannot
+        // record does not start.
+        Command::Relay(args) => {
+            let (listen, edge_threads) = (args.listen, args.edge_threads);
+            match open_relay(args) {
+                Ok(r) => relay = Some(Arc::new(r)),
+                Err(e) => {
+                    eprintln!("om-server: cannot start the relay: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            (listen, edge_threads, None, None)
         }
         Command::Intel(None) => {
             print!("{}", intel::report(&machine, &accelerator));
@@ -890,7 +1566,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(run(listen, machine, accelerator, text, engine))
+    runtime.block_on(run(listen, machine, accelerator, text, engine, relay))
 }
 
 /// An engine whose checkpoint is read and whose identity is attached.
@@ -1017,9 +1693,22 @@ fn start(
     match attached {
         AttachedEngine::Reference(pair, config) => {
             let (identity, spec) = *pair;
-            let label = match config.draft {
+            let label = match &config.draft {
                 None => REFERENCE_LABEL.to_string(),
-                Some(lane) => format!("{REFERENCE_LABEL}; draft lane lookup on ({lane:?})"),
+                Some(lane) => match &lane.source {
+                    om_drive::DraftSource::Session => {
+                        format!(
+                            "{REFERENCE_LABEL}; draft lane lookup on ({:?})",
+                            lane.length
+                        )
+                    }
+                    om_drive::DraftSource::Recall(r) => {
+                        format!(
+                            "{REFERENCE_LABEL}; draft lane recall on ({:?}, {r:?})",
+                            lane.length
+                        )
+                    }
+                },
             };
             (label, reference::start(identity, spec, config, run_dir))
         }
@@ -1033,12 +1722,52 @@ fn start(
     }
 }
 
+/// What `om-server` prints on stderr once its engine is up, in order: the
+/// start line; the note that the depth asked is not the depth served, when
+/// it is not (packet F3-CAPTURE; a run asked 1 under a reason gets no note,
+/// and `GET /v1/engine` names the reason either way); the MLX attach facts.
+fn start_lines(bound: SocketAddr, label: &str, i: &om_server::BackendInfo) -> Vec<String> {
+    let mut lines = vec![format!(
+        "om-server: listening on {bound} (HTTP/1.1 and h2c); engine: {label}; \
+         driven through om-drive (regulator={}, pages={}, page_tokens={}, max_running={}, \
+         token_budget={}, max_waiting={}, ingress={}, pipeline_depth={}); run record -> {} at shutdown",
+        i.regulator,
+        i.pages,
+        i.page_tokens,
+        i.max_running,
+        i.token_budget,
+        i.max_waiting,
+        i.ingress,
+        i.pipeline_depth,
+        i.run_dir
+    )];
+    if let Some(why) = i.no_step_ahead {
+        if i.pipeline_depth_asked != i.pipeline_depth {
+            lines.push(format!(
+                "om-server: --pipeline-depth {} served as {}: this configuration can \
+                 never plan a step ahead ({why}), so no step capture",
+                i.pipeline_depth_asked, i.pipeline_depth
+            ));
+        }
+    }
+    if let om_server::EngineKind::Mlx { facts, .. } = &i.kind {
+        for f in facts {
+            lines.push(format!(
+                "om-server: attached with {}={} (source: {})",
+                f.name, f.value, f.source
+            ));
+        }
+    }
+    lines
+}
+
 async fn run(
     listen: SocketAddr,
     machine: om_ir::substrate::Substrate,
     accelerator: intel::AcceleratorAnswer,
     text: Option<Arc<TextEdge>>,
     engine: Option<(PathBuf, AttachedEngine)>,
+    relay: Option<Arc<Relay>>,
 ) -> ExitCode {
     let listener = match TcpListener::bind(listen).await {
         Ok(l) => l,
@@ -1048,6 +1777,34 @@ async fn run(
         }
     };
     let (engine, label, backend) = match engine {
+        None if relay.is_some() => {
+            let r = relay.as_ref().expect("checked by the guard");
+            let c = r.config();
+            let bound = listener.local_addr().unwrap_or(listen);
+            let source = match &c.mode {
+                RelayMode::Live {
+                    url,
+                    bearer,
+                    timeout,
+                } => format!(
+                    "live -> {} (timeout {} s, bearer token {})",
+                    url.display(),
+                    timeout.as_secs(),
+                    if bearer.is_some() { "set" } else { "not set" }
+                ),
+                RelayMode::Replay { from } => {
+                    format!("replay of {} (nothing is called)", from.display())
+                }
+            };
+            eprintln!(
+                "om-server: listening on {bound} (HTTP/1.1 and h2c); no engine in this process; \
+                 relay: {source}; model {}; context_window {}; record -> {}",
+                c.model,
+                c.context_window,
+                c.run_dir.display()
+            );
+            (EngineHandle::unlinked(), String::new(), None)
+        }
         None => {
             eprintln!(
                 "om-server: listening on {listen} (HTTP/1.1 and h2c); engine not linked (hole H-ENGINE-01)"
@@ -1069,37 +1826,8 @@ async fn run(
             let (backend, engine) = started;
             let bound = listener.local_addr().unwrap_or(listen);
             if let Some(i) = engine.backend_info() {
-                eprintln!(
-                    "om-server: listening on {bound} (HTTP/1.1 and h2c); engine: {label}; \
-                     driven through om-drive (regulator={}, pages={}, page_tokens={}, max_running={}, \
-                     token_budget={}, max_waiting={}, ingress={}, pipeline_depth={}); run record -> {} at shutdown",
-                    i.regulator,
-                    i.pages,
-                    i.page_tokens,
-                    i.max_running,
-                    i.token_budget,
-                    i.max_waiting,
-                    i.ingress,
-                    i.pipeline_depth,
-                    i.run_dir
-                );
-                // Packet F3-CAPTURE: a depth asked and not served is said.
-                if let Some(why) = i.no_step_ahead {
-                    if i.pipeline_depth_asked != i.pipeline_depth {
-                        eprintln!(
-                            "om-server: --pipeline-depth {} served as {}: this configuration can \
-                             never plan a step ahead ({why}), so no step capture",
-                            i.pipeline_depth_asked, i.pipeline_depth
-                        );
-                    }
-                }
-                if let om_server::EngineKind::Mlx { facts, .. } = &i.kind {
-                    for f in facts {
-                        eprintln!(
-                            "om-server: attached with {}={} (source: {})",
-                            f.name, f.value, f.source
-                        );
-                    }
+                for line in start_lines(bound, &label, i) {
+                    eprintln!("{line}");
                 }
             }
             (engine, label, Some(backend))
@@ -1137,9 +1865,17 @@ async fn run(
         machine: Some(machine),
         accelerator: Some(accelerator),
         text,
+        relay: relay.clone(),
         ..ServerConfig::default()
     };
     let served = serve(listener, engine, cfg, shutdown).await;
+    if let Some(r) = &relay {
+        let (head, count) = r.state();
+        let head: String = head.iter().map(|b| format!("{b:02x}")).collect();
+        let dir = r.config().run_dir.display().to_string();
+        eprintln!("om-server: relay record: exchanges={count} head={head} dir={dir}");
+        eprintln!("om-server: check it with: om-server relay-verify {dir}");
+    }
     let mut code = match &served {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -1298,23 +2034,25 @@ mod tests {
         assert_eq!(
             draft_of(&["--draft", "lookup"]),
             Ok(Some(DraftLane {
-                length: DraftLength::MatchLength
+                length: DraftLength::MatchLength,
+                source: om_drive::DraftSource::Session,
             }))
         );
         // Either order.
         assert_eq!(
             draft_of(&["--draft-len", "4", "--draft", "lookup"]),
             Ok(Some(DraftLane {
-                length: DraftLength::Fixed(4)
+                length: DraftLength::Fixed(4),
+                source: om_drive::DraftSource::Session,
             }))
         );
         assert_eq!(
             draft_of(&["--draft", "mtp"]),
-            Err("--draft mtp: need lookup; no other draft lane exists".into())
+            Err("--draft mtp: need lookup or recall; no other draft lane exists".into())
         );
         assert_eq!(
             draft_of(&["--draft-len", "4"]),
-            Err("--draft-len 4 belongs to --draft lookup".into())
+            Err("--draft-len 4 belongs to --draft lookup or --draft recall".into())
         );
         assert_eq!(
             draft_of(&["--draft", "lookup", "--draft-len", "300"]),
@@ -1327,6 +2065,99 @@ mod tests {
                 "{e}"
             );
         }
+        // Lane R (packet TORUS-RECALL): the store file is read and bound.
+        let dir = std::env::temp_dir().join(format!("om-recall-flags-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ids = dir.join("s0.ids");
+        let raw: Vec<u8> = [1u32, 2, 3, 4, 5, 1, 2, 3, 6]
+            .iter()
+            .flat_map(|t| t.to_le_bytes())
+            .collect();
+        std::fs::write(&ids, &raw).unwrap();
+        let file = dir.join("store.omr");
+        let text = recall_store_build(&file, std::slice::from_ref(&ids), None).unwrap();
+        assert!(
+            text.contains("streams: 1") && text.contains("tokens: 9"),
+            "{text}"
+        );
+        assert!(recall_store_build(&file, std::slice::from_ref(&ids), None)
+            .unwrap_err()
+            .contains("exists"));
+        std::fs::write(dir.join("odd.ids"), [1u8, 2, 3]).unwrap();
+        assert!(
+            recall_store_build(&dir.join("x.omr"), &[dir.join("odd.ids")], None)
+                .unwrap_err()
+                .contains("not a whole number")
+        );
+        let f = file.to_str().unwrap();
+        match draft_of(&["--draft", "recall", "--recall-store", f]) {
+            Ok(Some(DraftLane {
+                length: DraftLength::MatchLength,
+                source: om_drive::DraftSource::Recall(r),
+            })) => {
+                assert_eq!(r.rule, RECALL_DEFAULT_RULE);
+                let want = om_torus::recall_store::Store::decode(&std::fs::read(&file).unwrap())
+                    .unwrap()
+                    .digest();
+                assert_eq!(r.store.digest(), want);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            draft_of(&["--recall-rule", "torus", "--draft", "recall", "--recall-store", f, "--draft-len", "2"]),
+            Ok(Some(DraftLane { length: DraftLength::Fixed(2), source: om_drive::DraftSource::Recall(r) }))
+                if r.rule == om_torus::recall_store::Rule::Torus
+        ));
+        // Rule scope needs the store's byte table; a store written without
+        // --tokenizer-dir has none and is refused, naming the fix.
+        let e = draft_of(&[
+            "--draft",
+            "recall",
+            "--recall-store",
+            f,
+            "--recall-rule",
+            "scope",
+        ])
+        .unwrap_err();
+        assert!(
+            e.contains("has no byte table") && e.contains("--tokenizer-dir"),
+            "{e}"
+        );
+        assert_eq!(
+            draft_of(&["--draft", "recall"]),
+            Err("--draft recall needs --recall-store FILE (a store written by om-server recall-store)".into())
+        );
+        assert_eq!(
+            draft_of(&["--draft", "lookup", "--recall-store", f]),
+            Err("--recall-store belongs to --draft recall".into())
+        );
+        assert_eq!(
+            draft_of(&["--recall-rule", "torus"]),
+            Err("--recall-rule belongs to --draft recall".into())
+        );
+        assert_eq!(
+            draft_of(&[
+                "--draft",
+                "recall",
+                "--recall-store",
+                f,
+                "--recall-rule",
+                "nearest"
+            ]),
+            Err("--recall-rule nearest: need recent, freq, torus, flat or scope".into())
+        );
+        assert_eq!(
+            draft_of(&["--draft", "recall", "--draft", "lookup"]),
+            Err("--draft lookup: --draft recall was given; one lane only".into())
+        );
+        let e =
+            draft_of(&["--draft", "recall", "--recall-store", ids.to_str().unwrap()]).unwrap_err();
+        assert!(
+            e.contains("not a recall store") && e.contains("magic"),
+            "{e}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
             parse(&[
                 "--engine",
@@ -1362,7 +2193,8 @@ mod tests {
             verify(&["--draft", "lookup", "--draft-len", "2"]),
             Ok(Command::VerifyRun {
                 draft: Some(DraftLane {
-                    length: DraftLength::Fixed(2)
+                    length: DraftLength::Fixed(2),
+                    source: om_drive::DraftSource::Session,
                 }),
                 ..
             })
@@ -1371,6 +2203,51 @@ mod tests {
             verify(&["--engine", "mlx", "--draft", "lookup"]),
             Err("verify-run: --draft belongs to --engine reference, not to --engine mlx".into())
         );
+    }
+
+    #[test]
+    fn the_start_line_says_when_the_depth_asked_is_not_served() {
+        // Packet F3-CAPTURE (review N4): the note follows the start line only
+        // when the depth asked is not the one served, and names the reason.
+        let info = |asked, served, why| om_server::BackendInfo {
+            kind: om_server::EngineKind::Reference,
+            regulator: "shadow",
+            identity: String::new(),
+            run_dir: "/r".to_string(),
+            pages: 256,
+            page_tokens: 16,
+            max_running: 4,
+            max_waiting: 64,
+            token_budget: 64,
+            max_positions: None,
+            prefix: "pages",
+            pipeline_depth: served,
+            pipeline_depth_asked: asked,
+            no_step_ahead: why,
+            ingress: 64,
+            faults: Arc::default(),
+        };
+        let bound: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        let lines = start_lines(bound, "L", &info(2, 1, Some("draft_lane")));
+        assert_eq!(lines.len(), 2, "{lines:#?}");
+        assert!(
+            lines[0]
+                .starts_with("om-server: listening on 127.0.0.1:9 (HTTP/1.1 and h2c); engine: L;")
+                && lines[0].contains("pipeline_depth=1)"),
+            "{}",
+            lines[0]
+        );
+        assert_eq!(
+            lines[1],
+            "om-server: --pipeline-depth 2 served as 1: this configuration can never plan \
+             a step ahead (draft_lane), so no step capture"
+        );
+        // Served as asked: no note, with a reason (asked 1) or without.
+        for (asked, served, why) in [(1, 1, Some("recurrent_layers")), (2, 2, None), (1, 1, None)] {
+            let lines = start_lines(bound, "L", &info(asked, served, why));
+            assert_eq!(lines.len(), 1, "{lines:#?}");
+            assert!(lines[0].contains(&format!("pipeline_depth={served})")));
+        }
     }
 
     #[test]
@@ -1701,6 +2578,178 @@ mod tests {
             ),
         ] {
             assert_eq!(parse(args), Err(message.to_string()), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn the_relay_commands_parse_and_say_what_is_missing() {
+        use om_torus::recall_store::Rule;
+        assert_eq!(
+            parse(&[
+                "relay",
+                "--upstream-url",
+                "https://API.example.com/openai/v1/",
+                "--upstream-model",
+                "m-1",
+                "--context-window",
+                "131072",
+                "--run-dir",
+                "/r",
+                "--api-key-env",
+                "MODEL_KEY",
+            ]),
+            Ok(Command::Relay(RelayArgs {
+                listen: "127.0.0.1:4800".parse().unwrap(),
+                edge_threads: EdgeThreads::Auto,
+                source: RelaySource::Live {
+                    url: UpstreamUrl {
+                        tls: true,
+                        host: "api.example.com".into(),
+                        port: 443,
+                        prefix: "/openai/v1".into(),
+                    },
+                    api_key_env: Some("MODEL_KEY".into()),
+                    timeout_seconds: RELAY_DEFAULT_TIMEOUT_SECONDS,
+                },
+                model: "m-1".into(),
+                context_window: 131_072,
+                run_dir: "/r".into(),
+            }))
+        );
+        assert_eq!(
+            parse(&[
+                "relay",
+                "--replay",
+                "/old",
+                "--upstream-model",
+                "m-1",
+                "--context-window",
+                "8",
+                "--run-dir",
+                "/r",
+                "--listen",
+                "127.0.0.1:0",
+                "--edge-threads",
+                "2",
+            ]),
+            Ok(Command::Relay(RelayArgs {
+                listen: "127.0.0.1:0".parse().unwrap(),
+                edge_threads: EdgeThreads::Fixed(2),
+                source: RelaySource::Replay("/old".into()),
+                model: "m-1".into(),
+                context_window: 8,
+                run_dir: "/r".into(),
+            }))
+        );
+        assert_eq!(
+            parse(&["relay-verify", "/r"]),
+            Ok(Command::RelayVerify {
+                run_dir: "/r".into()
+            })
+        );
+        assert_eq!(
+            parse(&[
+                "relay-report",
+                "/r",
+                "--tokenizer-dir",
+                "/t",
+                "--recall-store",
+                "/s",
+                "--harness-run",
+                "/h"
+            ]),
+            Ok(Command::RelayReport {
+                run_dir: "/r".into(),
+                tokenizer_dir: Some("/t".into()),
+                recall: Some(("/s".into(), Rule::Freq)),
+                harness_run: Some("/h".into()),
+            })
+        );
+        assert_eq!(
+            parse(&[
+                "relay-report",
+                "/r",
+                "--tokenizer-dir",
+                "/t",
+                "--recall-store",
+                "/s",
+                "--recall-rule",
+                "scope"
+            ]),
+            Ok(Command::RelayReport {
+                run_dir: "/r".into(),
+                tokenizer_dir: Some("/t".into()),
+                recall: Some(("/s".into(), Rule::Scope)),
+                harness_run: None,
+            })
+        );
+        let live = ["relay", "--upstream-url", "http://127.0.0.1:9"];
+        let with = |more: &[&'static str]| -> Vec<&'static str> {
+            let mut v = live.to_vec();
+            v.extend_from_slice(more);
+            v
+        };
+        for (args, message) in [
+            (
+                with(&["--context-window", "8", "--run-dir", "/r"]),
+                "relay needs --upstream-model ID (the model id the upstream expects)",
+            ),
+            (
+                with(&["--upstream-model", "m", "--context-window", "8"]),
+                "relay needs --run-dir DIR (where every exchange is recorded)",
+            ),
+            (
+                with(&["--upstream-model", "m", "--context-window", "0"]),
+                "--context-window 0: need a count >= 1",
+            ),
+            (
+                with(&["--timeout-seconds", "0"]),
+                "--timeout-seconds 0: need a count >= 1",
+            ),
+            (with(&["--stream"]), "relay: unknown argument --stream"),
+            (
+                with(&["--upstream-model", ""]),
+                "--upstream-model \"\": need a model id with no control characters",
+            ),
+            (
+                vec!["relay", "--upstream-url", "http://h:99999"],
+                "--upstream-url http://h:99999: port 99999 is not a number from 0 to 65535",
+            ),
+            (
+                vec!["relay", "--replay", "/old", "--timeout-seconds", "5"],
+                "--timeout-seconds belongs to --upstream-url: a replay calls nothing",
+            ),
+            (
+                vec!["relay-verify", "/r", "/s"],
+                "relay-verify: unknown argument /s",
+            ),
+            (
+                vec!["relay-report"],
+                "relay-report needs DIR (a relay record)",
+            ),
+            (
+                vec!["relay-report", "/r", "/s"],
+                "relay-report: a second record directory /s",
+            ),
+            (
+                vec!["relay-report", "/r", "--recall-rule", "freq"],
+                "--recall-rule belongs to --recall-store",
+            ),
+            (
+                vec![
+                    "relay-report",
+                    "/r",
+                    "--tokenizer-dir",
+                    "/t",
+                    "--recall-store",
+                    "/s",
+                    "--recall-rule",
+                    "best",
+                ],
+                "--recall-rule best: need recent, freq, torus, flat or scope",
+            ),
+        ] {
+            assert_eq!(parse(&args), Err(message.to_string()), "{args:?}");
         }
     }
 }

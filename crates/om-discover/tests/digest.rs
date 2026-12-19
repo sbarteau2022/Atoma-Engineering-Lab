@@ -116,11 +116,14 @@ fn the_digest_changes_with_a_name_a_type_a_shape_a_boundary_or_a_byte() {
         ("type", [("a.weight", "BF16", &[1, 2], &[1, 2, 3, 4]), B]),
         ("shape", [("a.weight", "F16", &[2, 1], &[1, 2, 3, 4]), B]),
         // The same twelve bytes back to back, cut after six instead of four.
+        // A boundary cannot move alone since 2026-12-19: a tensor's bytes
+        // are the size its shape and element type give (ONE_MIND.md §8.4.21),
+        // so the shapes follow the cut (three F16 and three U16 elements).
         (
             "boundary",
             [
-                ("a.weight", "F16", &[1, 2], &[1, 2, 3, 4, 5, 6]),
-                ("b.weight", "U32", &[2], &[7, 8, 9, 10, 11, 12]),
+                ("a.weight", "F16", &[1, 3], &[1, 2, 3, 4, 5, 6]),
+                ("b.weight", "U16", &[3], &[7, 8, 9, 10, 11, 12]),
             ],
         ),
     ];
@@ -173,8 +176,10 @@ fn a_weight_file_replaced_after_discovery_is_refused() {
 
 #[test]
 fn a_header_edited_in_place_is_refused_and_a_changed_byte_is_not() {
-    // F16 and F32 are the same length, so the file size and the header
-    // length do not move. The digest must not keep the old element type.
+    // "F16" and "I16" are names of one length and elements of one width, so
+    // the file size, the header length and every byte range stay valid (a
+    // retype to another width is refused earlier, by the size check of
+    // ONE_MIND.md §8.4.21). The digest must not keep the old element type.
     let dir = Dir::new("retype");
     let original = safetensors(&[A, B]);
     dir.write("model.safetensors", &original);
@@ -188,7 +193,7 @@ fn a_header_edited_in_place_is_refused_and_a_changed_byte_is_not() {
         .windows(3)
         .position(|w| w == b"F16")
         .expect("the header names F16");
-    header[at..at + 3].copy_from_slice(b"F32");
+    header[at..at + 3].copy_from_slice(b"I16");
     dir.write("model.safetensors", &edited);
     let e = ck.weights_digest().unwrap_err().to_string();
     assert!(

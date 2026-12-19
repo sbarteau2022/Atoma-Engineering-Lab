@@ -505,7 +505,7 @@ pub fn run_with_env(
         spec.executor.backend(),
         env,
         kernels,
-        spec.draft,
+        spec.draft.clone(),
     )?;
     let mut completions = Vec::new();
     for req in requests {
@@ -761,7 +761,7 @@ fn verify_run_inner(
     // Packet LENGTH-HISTORY: reading the run's measured lengths is another
     // scheduler policy, so the record's policy digest says whether the run
     // did. Any other digest replays withheld and is compared below.
-    let drafts = spec.draft.map(|l| l.rules());
+    let drafts = spec.draft.as_ref().map(|l| l.rules());
     let history_digest = om_sched::policy::policy_digest_of(
         crate::policy::HISTORY_POLICY_NAME,
         crate::policy::HISTORY_POLICY_VERSION,
@@ -820,7 +820,7 @@ fn verify_run_inner(
         spec.executor.backend(),
         forward_env,
         kernels,
-        spec.draft,
+        spec.draft.clone(),
     )
     .map_err(|e| named(FILE_INPUTS, e))?;
     // The scheduler policy's digest hashes the draft rule (packet B1-LANE):
@@ -834,7 +834,7 @@ fn verify_run_inner(
             format!(
                 "file={FILE_MANIFEST}, logged={}, replay={replay_policy}, replay_draft={}",
                 manifest.sched_policy,
-                spec.draft.map_or("none".to_string(), |l| format!("{:?}", l.length)),
+                spec.draft.as_ref().map_or("none".to_string(), |l| format!("{:?} {:?}", l.length, l.source)),
             ),
         ));
     }

@@ -1,0 +1,17 @@
+endpoint: context window 1000000 reported by http://127.0.0.1:18080/v1/models
+outcome: TimeBudget
+turns: 5
+tool_calls: 3
+tokens_reported: 2188
+http_exchanges: 5
+log_head: fe8330b8c384f0d48c189c6ee1484e27bf7c06413c1b7c550e1399c232561a75
+plan_digest: 6d056dff96152287125d3ce537f5be6537f8febee83c04eb3e10ff1580e108d3
+replay: the same chain
+frontier: may open a goal (calls were repeated and the run ended without a finish)
+summary (TimeSummary): 
+
+
+failed_attempts: 1
+faults: 1
+fault: turn=4 site=ModelCall { attempt: 1 } text=http: the wall budget passed
+written under /tmp/rlwork/nemotron-T2/loop/out

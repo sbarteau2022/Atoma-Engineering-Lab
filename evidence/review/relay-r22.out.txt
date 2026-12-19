@@ -1,0 +1,406 @@
+RESULT 1 (script at a691f8b; one call's arguments malformed by a quoting slip, card 4.5)
+
+relay_harness: om-loop -> om-server relay -> protocol peer (a fixture, not a model)
+commit: a691f8b
+tokenizer: fixtures/qwen35-tokenizer tokenizer/qwen3.5-0.8b (87a7830d63fcf43b tokenizer.json, 273d8e0e683b8850 chat_template.jinja)
+
+== relay-verify (live record)
+relay record WORK/record
+mode=live upstream=http://127.0.0.1:PORT/v1 model=peer-model context_window=8192
+exchanges: 6 (answered 6, faults 0)
+head: ed138c9cbbf0b01f704fbb187bb87f7275faf30d03e064d5b80eb513baedd758
+PASS
+
+== relay-report (live record, real tokenizer, harness run joined)
+relay record WORK/record
+  verified: head ed138c9cbbf0b01f704fbb187bb87f7275faf30d03e064d5b80eb513baedd758
+  mode=live upstream=http://127.0.0.1:PORT/v1 model=peer-model context_window=8192
+
+record
+  exchanges: 6
+  by status: 200 6
+  faults: none
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: tool_calls 6
+  tool calls by name: shell 5, finish 1
+  upstream's stated usage (6 replies state one): prompt_tokens 112, completion_tokens 51, cached prompt tokens 0
+  request bytes: min 1141 / median 1610 / p90 2171 / max 2410 (n=6)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 3 of 6; refused by reason: "invalid request: a tool call's arguments are not valid JSON" 3
+  prompt tokens: min 471 / median 527 / p90 527 / max 588 (n=3)
+  prefix an earlier request already held: 998 of 1115 prompt tokens after the first request (0.8951)
+
+harness run WORK/run
+  requests in the harness transcript: 6; found in this record by digest: 6
+  run.txt:
+    outcome: Finished
+    turns: 6
+    tool_calls: 4
+    tokens_reported: 163
+    http_exchanges: 6
+    replay: the same chain
+    frontier: this run opens no goal
+    summary (FinishClaim): fixture done
+    failed_attempts: 0
+    faults: 0
+
+== replay (the same om-loop run against --replay of the record; no peer)
+mode=replay of=ed138c9cbbf0b01f704fbb187bb87f7275faf30d03e064d5b80eb513baedd758 model=peer-model context_window=8192
+exchanges: 6 (answered 6, faults 0)
+PASS
+requests byte-identical to the live run's: 6 of 6
+live   outcome: Finished
+replay outcome: Finished
+live   turns: 6
+replay turns: 6
+live   tool_calls: 4
+replay tool_calls: 4
+live   http_exchanges: 6
+replay http_exchanges: 6
+
+RESULT 2 (script at 373f1a2; arms A and B, card 4.5)
+
+relay_harness: om-loop -> om-server relay -> protocol peer (a fixture, not a model)
+commit: 373f1a2
+tokenizer: fixtures/qwen35-tokenizer tokenizer/qwen3.5-0.8b (87a7830d63fcf43b tokenizer.json, 273d8e0e683b8850 chat_template.jinja)
+
+== ARM A: five well-formed calls, then finish
+exchanges: 6 (answered 6, faults 0)
+head: 232dc4ba0df69db01de0adaf0a096a0942a190d91fb01a0c5838adf82c92e871
+PASS
+relay record WORK/record-a
+  verified: head 232dc4ba0df69db01de0adaf0a096a0942a190d91fb01a0c5838adf82c92e871
+  mode=live upstream=http://127.0.0.1:PORT/v1 model=peer-model context_window=8192
+
+record
+  exchanges: 6
+  by status: 200 6
+  faults: none
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: tool_calls 6
+  tool calls by name: shell 5, finish 1
+  upstream's stated usage (6 replies state one): prompt_tokens 112, completion_tokens 51, cached prompt tokens 0
+  request bytes: min 1141 / median 1610 / p90 2138 / max 2380 (n=6)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 6 of 6; refused by reason: none
+  prompt tokens, prepared requests in order: 471 527 588 657 728 787
+  prompt tokens: min 471 / median 588 / p90 728 / max 787 (n=6)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 5 of 5
+  prefix an earlier request already held: 2971 of 3287 prompt tokens after the first request (0.9039)
+
+harness run WORK/run-a
+  requests in the harness transcript: 6; found in this record by digest: 6
+  run.txt:
+    outcome: Finished
+    turns: 6
+    tool_calls: 5
+    tokens_reported: 163
+    http_exchanges: 6
+    replay: the same chain
+    frontier: this run opens no goal
+    summary (FinishClaim): fixture done
+    failed_attempts: 0
+    faults: 0
+
+== ARM A from a replay of its record (no peer)
+mode=replay of=232dc4ba0df69db01de0adaf0a096a0942a190d91fb01a0c5838adf82c92e871 model=peer-model context_window=8192
+exchanges: 6 (answered 6, faults 0)
+PASS
+requests byte-identical to the live run's: 6 of 6
+live   outcome: Finished
+replay outcome: Finished
+live   turns: 6
+replay turns: 6
+live   tool_calls: 5
+replay tool_calls: 5
+live   http_exchanges: 6
+replay http_exchanges: 6
+
+== ARM B: the third call's arguments are not valid JSON
+exchanges: 6 (answered 6, faults 0)
+head: 34f4808001a942efc08e0b4629eec2fcd183d4c50477136b4a7e9fea651aceec
+PASS
+relay record WORK/record-b
+  verified: head 34f4808001a942efc08e0b4629eec2fcd183d4c50477136b4a7e9fea651aceec
+  mode=live upstream=http://127.0.0.1:PORT/v1 model=peer-model context_window=8192
+
+record
+  exchanges: 6
+  by status: 200 6
+  faults: none
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: tool_calls 6
+  tool calls by name: shell 5, finish 1
+  upstream's stated usage (6 replies state one): prompt_tokens 112, completion_tokens 51, cached prompt tokens 0
+  request bytes: min 1141 / median 1610 / p90 2226 / max 2468 (n=6)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 3 of 6; refused by reason: "invalid request: a tool call's arguments are not valid JSON" 3
+  prompt tokens, prepared requests in order: 471 527 588
+  prompt tokens: min 471 / median 527 / p90 527 / max 588 (n=3)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 2 of 2
+  prefix an earlier request already held: 998 of 1115 prompt tokens after the first request (0.8951)
+
+harness run WORK/run-b
+  requests in the harness transcript: 6; found in this record by digest: 6
+  run.txt:
+    outcome: Finished
+    turns: 6
+    tool_calls: 4
+    tokens_reported: 163
+    http_exchanges: 6
+    replay: the same chain
+    frontier: this run opens no goal
+    summary (FinishClaim): fixture done
+    failed_attempts: 0
+    faults: 0
+
+RESULT 3, post hoc (card 6.4): scratch merge of d2a80b4 with submit/harness-r22 at 28f7d22 (HAR-ARGS), on no branch.
+Conflicts: Cargo.lock (ours kept), crates/om-harness-model/tests/suite/main.rs (both mod lines kept).
+
+relay_harness: om-loop -> om-server relay -> protocol peer (a fixture, not a model)
+commit: d2a80b4 (tree differs)
+tokenizer: fixtures/qwen35-tokenizer tokenizer/qwen3.5-0.8b (87a7830d63fcf43b tokenizer.json, 273d8e0e683b8850 chat_template.jinja)
+
+== ARM A: five well-formed calls, then finish
+exchanges: 6 (answered 6, faults 0)
+head: 3ddec5dc879fad17f97eae5f574027813e680e469121341b07359cb7b5a9dc09
+PASS
+relay record WORK/record-a
+  verified: head 3ddec5dc879fad17f97eae5f574027813e680e469121341b07359cb7b5a9dc09
+  mode=live upstream=http://127.0.0.1:PORT/v1 model=peer-model context_window=8192
+
+record
+  exchanges: 6
+  by status: 200 6
+  faults: none
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: tool_calls 6
+  tool calls by name: shell 5, finish 1
+  upstream's stated usage (6 replies state one): prompt_tokens 112, completion_tokens 51, cached prompt tokens 0
+  request bytes: min 1141 / median 1610 / p90 2138 / max 2380 (n=6)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 6 of 6; refused by reason: none
+  prompt tokens, prepared requests in order: 471 527 588 657 728 787
+  prompt tokens: min 471 / median 588 / p90 728 / max 787 (n=6)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 5 of 5
+  prefix an earlier request already held: 2971 of 3287 prompt tokens after the first request (0.9039)
+
+harness run WORK/run-a
+  requests in the harness transcript: 6; found in this record by digest: 6
+  run.txt:
+    outcome: Finished
+    turns: 6
+    tool_calls: 5
+    tokens_reported: 163
+    http_exchanges: 6
+    replay: the same chain
+    frontier: this run opens no goal
+    summary (FinishClaim): fixture done
+    failed_attempts: 0
+    faults: 0
+
+== ARM A from a replay of its record (no peer)
+mode=replay of=3ddec5dc879fad17f97eae5f574027813e680e469121341b07359cb7b5a9dc09 model=peer-model context_window=8192
+exchanges: 6 (answered 6, faults 0)
+PASS
+requests byte-identical to the live run's: 6 of 6
+live   outcome: Finished
+replay outcome: Finished
+live   turns: 6
+replay turns: 6
+live   tool_calls: 5
+replay tool_calls: 5
+live   http_exchanges: 6
+replay http_exchanges: 6
+
+== ARM B: the third call's arguments are not valid JSON
+exchanges: 6 (answered 6, faults 0)
+head: 53054abfe66856d378f783285dac07cc09a325d3b6a2aa3a28a033c4f74f21d0
+PASS
+relay record WORK/record-b
+  verified: head 53054abfe66856d378f783285dac07cc09a325d3b6a2aa3a28a033c4f74f21d0
+  mode=live upstream=http://127.0.0.1:PORT/v1 model=peer-model context_window=8192
+
+record
+  exchanges: 6
+  by status: 200 6
+  faults: none
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: tool_calls 6
+  tool calls by name: shell 5, finish 1
+  upstream's stated usage (6 replies state one): prompt_tokens 112, completion_tokens 51, cached prompt tokens 0
+  request bytes: min 1141 / median 1610 / p90 2477 / max 2719 (n=6)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 6 of 6; refused by reason: none
+  prompt tokens, prepared requests in order: 471 527 588 764 840 899
+  prompt tokens: min 471 / median 588 / p90 840 / max 899 (n=6)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 4 of 5
+  prefix an earlier request already held: 3069 of 3618 prompt tokens after the first request (0.8483)
+
+harness run WORK/run-b
+  requests in the harness transcript: 6; found in this record by digest: 6
+  run.txt:
+    outcome: Finished
+    turns: 6
+    tool_calls: 4
+    tokens_reported: 163
+    http_exchanges: 6
+    replay: the same chain
+    frontier: this run opens no goal
+    summary (FinishClaim): fixture done
+    failed_attempts: 0
+    faults: 0
+
+== the kept records of this run, read by relay-report with the line added after it (own edge section)
+arm a
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 6 of 6; refused by reason: none
+  prompt tokens, prepared requests in order: 471 527 588 657 728 787
+  prompt tokens: min 471 / median 588 / p90 728 / max 787 (n=6)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 5 of 5
+  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): none
+  prefix an earlier request already held: 2971 of 3287 prompt tokens after the first request (0.9039)
+arm b
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 6 of 6; refused by reason: none
+  prompt tokens, prepared requests in order: 471 527 588 764 840 899
+  prompt tokens: min 471 / median 588 / p90 840 / max 899 (n=6)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 4 of 5
+  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): 4: 467 of 588
+  prefix an earlier request already held: 3069 of 3618 prompt tokens after the first request (0.8483)
+
+== arm B's forwarded requests rendered with chat_template.jinja by jinja2 3.1.6 (an independent renderer; string arguments parsed to objects first)
+1 system user
+2 system user assistant+call tool
+3 system user assistant+call tool assistant+call tool
+4 system user assistant+call tool assistant+call tool assistant user
+5 system user assistant+call tool assistant+call tool assistant user assistant+call tool
+6 system user assistant+call tool assistant+call tool assistant user assistant+call tool assistant+call tool
+request 2 vs 1 : common 2005 chars; earlier prompt is 2005 chars; EXTENDS
+request 3 vs 2 : common 2243 chars; earlier prompt is 2243 chars; EXTENDS
+request 4 vs 3 : common 1988 chars; earlier prompt is 2489 chars; BREAKS
+  earlier: 'nd report what they hold.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<tool_call>\n<function=shell>\n<parameter=script>\necho alpha > a.txt; ls\n</'
+  later:   'nd report what they hold.<|im_end|>\n<|im_start|>assistant\n<tool_call>\n<function=shell>\n<parameter=script>\necho alpha > a.txt; ls\n</parameter>\n</functi'
+request 5 vs 4 : common 2994 chars; earlier prompt is 2994 chars; EXTENDS
+request 6 vs 5 : common 3287 chars; earlier prompt is 3287 chars; EXTENDS
+
+RESULT 4, post hoc (card 6.5): scratch merge of 5a75ef2 with submit/harness-r22 at 5827e91 (HAR-NOTICE), on no branch.
+Conflicts: Cargo.lock (ours kept), crates/om-harness-model/tests/suite/main.rs (both mod lines kept).
+
+relay_harness: om-loop -> om-server relay -> protocol peer (a fixture, not a model)
+commit: 5a75ef2 (tree differs)
+tokenizer: fixtures/qwen35-tokenizer tokenizer/qwen3.5-0.8b (87a7830d63fcf43b tokenizer.json, 273d8e0e683b8850 chat_template.jinja)
+
+== ARM A: five well-formed calls, then finish
+exchanges: 6 (answered 6, faults 0)
+head: 748c8fc7ea0775a3b305d2aa27e900b39fbbb7923132ff38bea9f9571d7892fc
+PASS
+relay record WORK/record-a
+  verified: head 748c8fc7ea0775a3b305d2aa27e900b39fbbb7923132ff38bea9f9571d7892fc
+  mode=live upstream=http://127.0.0.1:PORT/v1 model=peer-model context_window=8192
+
+record
+  exchanges: 6
+  by status: 200 6
+  faults: none
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: tool_calls 6
+  tool calls by name: shell 5, finish 1
+  upstream's stated usage (6 replies state one): prompt_tokens 112, completion_tokens 51, cached prompt tokens 0
+  request bytes: min 1141 / median 1610 / p90 2138 / max 2380 (n=6)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 6 of 6; refused by reason: none
+  prompt tokens, prepared requests in order: 471 527 588 657 728 787
+  prompt tokens: min 471 / median 588 / p90 728 / max 787 (n=6)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 5 of 5
+  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): none
+  prefix an earlier request already held: 2971 of 3287 prompt tokens after the first request (0.9039)
+
+harness run WORK/run-a
+  requests in the harness transcript: 6; found in this record by digest: 6
+  run.txt:
+    outcome: Finished
+    turns: 6
+    tool_calls: 5
+    tokens_reported: 163
+    http_exchanges: 6
+    replay: the same chain
+    frontier: this run opens no goal
+    summary (FinishClaim): fixture done
+    failed_attempts: 0
+    faults: 0
+
+== ARM A from a replay of its record (no peer)
+mode=replay of=748c8fc7ea0775a3b305d2aa27e900b39fbbb7923132ff38bea9f9571d7892fc model=peer-model context_window=8192
+exchanges: 6 (answered 6, faults 0)
+PASS
+requests byte-identical to the live run's: 6 of 6
+live   outcome: Finished
+replay outcome: Finished
+live   turns: 6
+replay turns: 6
+live   tool_calls: 5
+replay tool_calls: 5
+live   http_exchanges: 6
+replay http_exchanges: 6
+
+== ARM B: the third call's arguments are not valid JSON
+exchanges: 6 (answered 6, faults 0)
+head: 0dc10ff54dc7438a68ccb790bc7ff91884d61c9d191f2388b9a39f763ecf25eb
+PASS
+relay record WORK/record-b
+  verified: head 0dc10ff54dc7438a68ccb790bc7ff91884d61c9d191f2388b9a39f763ecf25eb
+  mode=live upstream=http://127.0.0.1:PORT/v1 model=peer-model context_window=8192
+
+record
+  exchanges: 6
+  by status: 200 6
+  faults: none
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: tool_calls 6
+  tool calls by name: shell 5, finish 1
+  upstream's stated usage (6 replies state one): prompt_tokens 112, completion_tokens 51, cached prompt tokens 0
+  request bytes: min 1141 / median 1610 / p90 2499 / max 2741 (n=6)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 6 of 6; refused by reason: none
+  prompt tokens, prepared requests in order: 471 527 588 766 842 901
+  prompt tokens: min 471 / median 588 / p90 842 / max 901 (n=6)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 5 of 5
+  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): none
+  prefix an earlier request already held: 3194 of 3624 prompt tokens after the first request (0.8813)
+
+harness run WORK/run-b
+  requests in the harness transcript: 6; found in this record by digest: 6
+  run.txt:
+    outcome: Finished
+    turns: 6
+    tool_calls: 4
+    tokens_reported: 163
+    http_exchanges: 6
+    replay: the same chain
+    frontier: this run opens no goal
+    summary (FinishClaim): fixture done
+    failed_attempts: 0
+    faults: 0
+
+================================================================================
+Card 5.6, H-RF1: scripts/bench/relay_replay_self.sh on the 8 live records of
+PR 146 (evidence/review/relay-live/records/*/record at c481efe), run 2026-12-19
+on the tree of this commit. No host is called by a replay.
+================================================================================
+beam-T1/record: 2 of 2 as recorded (status:200 1, status:400 1); the replay's outcome column: equal
+beam-T2/record: 2 of 2 as recorded (status:200 1, status:400 1); the replay's outcome column: equal
+kimi-T1/record: 3 of 3 as recorded (fault:timeout 3); the replay's outcome column: equal
+kimi-T2/record: 2 of 2 as recorded (fault:timeout 2); the replay's outcome column: equal
+minimax-T1/record: 3 of 3 as recorded (fault:timeout 3); the replay's outcome column: equal
+minimax-T2/record: 1 of 1 as recorded (fault:protocol 1); the replay's outcome column: equal
+glm-T1/record: 2 of 2 as recorded (status:200 2); the replay's outcome column: equal
+glm-T2/record: 2 of 2 as recorded (fault:protocol 1, fault:timeout 1); the replay's outcome column: equal
+relay_replay_self: 17 of 17 exchanges as recorded, 8 records

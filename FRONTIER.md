@@ -6085,6 +6085,39 @@ conflicts     none
 read_by       Claude (cloud session, via fetch service), 2026-12-12; read in full
 ```
 
+```text
+id            LIT-A-ADAPT-24
+aspect        A-ADAPT
+title         safetensors reference implementation, safetensors/src/tensor.rs (huggingface/safetensors,
+              main branch): the element types and the validation of a header
+authors       Hugging Face (no author list in the file)
+venue         source code of the format's reference implementation
+date          file date not recorded; copy retrieved 2026-12-19
+links         https://raw.githubusercontent.com/huggingface/safetensors/main/safetensors/src/tensor.rs
+evidence      source code (the reference parser)
+claims        `Dtype::bitsize` gives the width of one element in bits: F4 = 4; F6_E2M3 and F6_E3M2 = 6;
+              BOOL, U8, I8, F8_E5M2, F8_E4M3, F8_E8M0, F8_E4M3FNUZ and F8_E5M2FNUZ = 8; I16, U16, F16
+              and BF16 = 16; I32, U32 and F32 = 32; I64, U64, F64 and C64 = 64. The validation of a
+              header (`Metadata::validate`) computes a tensor's bits as that width times the product
+              of its dimensions with checked multiplication (an overflow is an error), requires the
+              count to be a multiple of 8, and requires the tensor's byte range to have exactly that
+              many bytes; ranges must follow each other with no gap. An element type outside the
+              table does not parse.
+value_to_us   om-discover weights side. LIT-A-ADAPT-02 (the README) gives the layout and no table
+              of element widths, so `crates/om-discover/src/safetensors.rs` did not compare a
+              tensor's bytes with its shape and type and said so. This file is that table and that
+              rule. Used since the outside audit of 2026-12-19 (ONE_MIND.md 8.4.21, finding H7):
+              `dtype_bits` is the table, and `parse_header` refuses a range that is not the size the
+              shape and type give, a product that overflows, a bit count that is no whole number of
+              bytes, and a type the table does not name.
+disposition   adopt (the size rule of header validation)
+repro         the table and each refusal are tested in crates/om-discover/tests/checkpoint_dir.rs
+              (a_tensor_whose_bytes_do_not_match_its_shape_and_dtype_is_refused_by_name)
+conflicts     none with LIT-A-ADAPT-02, which this completes
+read_by       Claude (cloud session, via fetch service), 2026-12-19; `Dtype`, `Dtype::bitsize` and the
+              header validation read; the rest of the file not relied on
+```
+
 ### A-ADAPT.4 What the summaries say when read together
 
 These are observations across the sources, offered as input to stage I6. They are not decisions; those are made in ONE_MIND.md.

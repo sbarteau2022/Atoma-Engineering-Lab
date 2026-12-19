@@ -1,0 +1,5 @@
+seq=1	upstream_ms=9989
+seq=2	upstream_ms=1623
+seq=3	upstream_ms=1996
+seq=4	upstream_ms=2966
+seq=5	upstream_ms=3292

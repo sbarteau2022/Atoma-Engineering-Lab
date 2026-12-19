@@ -38,9 +38,12 @@ fn tokens_of(j: &serde_json::Value) -> Vec<u32> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record_verifies() {
     for length in [DraftLength::MatchLength, DraftLength::Fixed(3)] {
-        let lane = DraftLane { length };
+        let lane = DraftLane {
+            length,
+            source: om_drive::DraftSource::Session,
+        };
         let cfg = ReferenceConfig {
-            draft: Some(lane),
+            draft: Some(lane.clone()),
             ..ReferenceConfig::default()
         };
         // The oracle is the driver with the lane off.
@@ -53,6 +56,15 @@ async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record
             },
         )
         .await;
+        // Packet F3-CAPTURE (review N3): the lane never plans a step ahead, so
+        // the reference default of two steps is served as one, and
+        // `GET /v1/engine` says so with the lane's reason.
+        let info = send(Version::HTTP_11, get(srv.addr, "/v1/engine"))
+            .await
+            .json();
+        assert_eq!(info["engine"]["pipeline_depth"], 1, "{length:?}");
+        assert_eq!(info["engine"]["pipeline_depth_asked"], 2, "{length:?}");
+        assert_eq!(info["engine"]["no_step_ahead"], "draft_lane", "{length:?}");
         let reqs: Vec<(Vec<u32>, u32)> = vec![
             (looping(3, 5, 4), 24),
             (looping(8, 7, 3), 30),
@@ -157,6 +169,7 @@ async fn the_backend_refuses_a_lane_it_cannot_run_by_name() {
         ReferenceConfig {
             draft: Some(DraftLane {
                 length: DraftLength::Fixed(17),
+                source: om_drive::DraftSource::Session,
             }),
             ..ReferenceConfig::default()
         },
@@ -189,6 +202,7 @@ async fn a_served_chat_whose_history_the_lane_would_copy_an_end_of_sequence_from
             reference: ReferenceConfig {
                 draft: Some(DraftLane {
                     length: DraftLength::MatchLength,
+                    source: om_drive::DraftSource::Session,
                 }),
                 ..ReferenceConfig::default()
             },

@@ -341,6 +341,26 @@ RT_TEST(rejects_draft_count_above_max) {
     REJECTS(f.drafts.assign(kMaxDrafts + 1, 3); f.seqs[0].draft_count = kMaxDrafts + 1);
 }
 
+// Outside audit 2026-12-19 (ONE_MIND.md 8.4.21): context + query fits a uint32 position, and one accepted draft
+// would not. The refusal names draft_count, before the block count is compared.
+RT_TEST(rejects_drafts_whose_positions_overflow_uint32) {
+    Fixture f = base_recurrent();
+    f.drafts.assign(2, 3);
+    f.seqs[0].context_len = 0xFFFFFFFFu - 4;  // + query 3 = 2^32 - 2
+    f.seqs[0].first_position = f.seqs[0].context_len;
+    f.seqs[0].draft_count = 2;
+    bool named = false;
+    try {
+        validate(f);
+    } catch (const rt::Failure& e) {
+        named = e.status == RT_INVALID_ARGUMENT &&
+                std::string(e.what()).find("seqs[0].draft_count: context_len + query_len + draft_count = 4294967296 "
+                                           "overflows uint32 positions") != std::string::npos;
+        if (!named) std::fprintf(stderr, "  got: %s\n", e.what());
+    }
+    CHECK(named);
+}
+
 RT_TEST(rejects_draft_range_out_of_bounds) {
     REJECTS(f.drafts.assign(4, 3); f.seqs[0].draft_offset = 2; f.seqs[0].draft_count = 3);
     REJECTS(f.drafts.assign(4, 3); f.seqs[0].draft_offset = 5);  // empty range past end

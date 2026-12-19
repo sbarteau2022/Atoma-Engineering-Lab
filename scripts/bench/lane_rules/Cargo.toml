@@ -1,0 +1,14 @@
+# Compares three match rules for draft lane S on real token streams and counts
+# the structural cost of the exact rule (evidence/review/lane-recency-rule.txt).
+# Its own workspace: the repository's workspace never builds it.
+[workspace]
+
+[package]
+name = "lane-rules"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+om-discover = { path = "../../../crates/om-discover" }
+om-transduce = { path = "../../../crates/om-transduce" }
