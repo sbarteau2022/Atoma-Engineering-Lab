@@ -241,13 +241,12 @@ impl Regulator {
     /// Model selection by surprise: it reads only the scored receipts, so
     /// a replay selects the same predictor at the same point.
     pub fn selected_predictor(&self) -> Predictor {
-        let mut best = Predictor::Laplace;
-        for p in [Predictor::Cells] {
-            if self.accumulated(p).key() < self.accumulated(best).key() {
-                best = p;
-            }
+        // Two candidates today; ties keep Laplace (the lower tag).
+        if self.accumulated(Predictor::Cells).key() < self.accumulated(Predictor::Laplace).key() {
+            Predictor::Cells
+        } else {
+            Predictor::Laplace
         }
-        best
     }
 
     /// Event Scored (packet SC-1c): one settled eviction scored under every
