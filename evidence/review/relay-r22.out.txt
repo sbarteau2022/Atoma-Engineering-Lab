@@ -389,3 +389,18 @@ harness run WORK/run-b
     summary (FinishClaim): fixture done
     failed_attempts: 0
     faults: 0
+
+================================================================================
+Card 5.6, H-RF1: scripts/bench/relay_replay_self.sh on the 8 live records of
+PR 146 (evidence/review/relay-live/records/*/record at c481efe), run 2026-12-19
+on the tree of this commit. No host is called by a replay.
+================================================================================
+beam-T1/record: 2 of 2 as recorded (status:200 1, status:400 1); the replay's outcome column: equal
+beam-T2/record: 2 of 2 as recorded (status:200 1, status:400 1); the replay's outcome column: equal
+kimi-T1/record: 3 of 3 as recorded (fault:timeout 3); the replay's outcome column: equal
+kimi-T2/record: 2 of 2 as recorded (fault:timeout 2); the replay's outcome column: equal
+minimax-T1/record: 3 of 3 as recorded (fault:timeout 3); the replay's outcome column: equal
+minimax-T2/record: 1 of 1 as recorded (fault:protocol 1); the replay's outcome column: equal
+glm-T1/record: 2 of 2 as recorded (status:200 2); the replay's outcome column: equal
+glm-T2/record: 2 of 2 as recorded (fault:protocol 1, fault:timeout 1); the replay's outcome column: equal
+relay_replay_self: 17 of 17 exchanges as recorded, 8 records

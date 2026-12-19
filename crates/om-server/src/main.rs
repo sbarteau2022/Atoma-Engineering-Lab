@@ -181,10 +181,17 @@ const USAGE: &str =
                   is read once and written nowhere. --timeout-seconds bounds
                   one whole exchange (default 600). An https URL needs a build
                   with the cargo feature upstream-tls; HTTPS_PROXY and
-                  NO_PROXY are honoured. --replay DIR answers from an earlier
+                  NO_PROXY are honoured. An exchange whose client leaves, or
+                  that is still waiting when the server is stopped, ends
+                  then: the upstream call is dropped and the exchange is
+                  recorded as the fault client_gone or shutdown (a stopped
+                  server answers 503). --replay DIR answers from an earlier
                   record instead, by the digest of the forwarded bytes, and
-                  calls nothing: a request the record does not hold is a 404
-                  replay_miss.
+                  calls nothing. Every recorded outcome is answered again,
+                  faults included (with the status the live server gave),
+                  in the order recorded for the same bytes; past the end the
+                  last one stands. A request the record does not hold is a
+                  404 replay_miss.
   relay-verify    check a relay record: every file against its digest in
                   relay.log, the chain, and relay.head. Prints the head.
   relay-report    what a relay record says about this server and the harness

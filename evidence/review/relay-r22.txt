@@ -219,6 +219,52 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
                byte-identical requests, T1 on every model. Kill: any miss. T2 is
                reported with no prediction: its requests depend on the clock.
 
+  4.7 ADDENDUM for the two relay findings of the live runs (F-L4 and F-L5; the live
+      results are part 6.6 on PR 146, read at c481efe). Written 2026-12-19 after reading
+      6.6 and BEFORE either fix is run on any record.
+      Grounding. A proxy that keeps calling upstream after its client has gone holds a
+      connection nobody reads and, with a harness that retries, doubles the calls to the
+      provider; nginx closes the upstream by default when the client aborts
+      (proxy_ignore_client_abort off). 3.2 says nothing is answered that is not
+      recorded; the live sitting showed the converse did not hold: a call that was made
+      could be missing from the record (minimax T2, turn 1).
+      Design.
+      a. An exchange ends on the first of four things: the upstream's answer; the
+         relay's time limit (fault timeout); the client leaving (fault client_gone); the
+         relay being told to stop (fault shutdown, answered 503 `upstream_shutdown`). In
+         the last two the upstream connection is closed at once and the exchange is
+         recorded then, with the wait so far in timings.log. This WITHDRAWS the earlier
+         rule that an exchange whose client left is still finished and its late answer
+         recorded: the harness never saw that answer, so it is not part of the run's
+         history, and waiting for it is what lost the exchange. At stop the relay waits
+         for exchanges still being written before it prints the head.
+      b. Replay holds, for each forwarded-bytes digest, every recorded outcome in order,
+         faults included. The k-th request with those bytes gets the k-th outcome; past
+         the end the last one stands (a record with one answer answers as before). A
+         recorded fault is answered with the status and error code the live edge gives
+         that fault (timeout and client_gone 504, shutdown 503, the others 502), and the
+         replay's own record writes the same word. A fault word this build does not
+         know refuses the replay before anything listens.
+      Hypotheses.
+      H-RF1 (live records): each of the 8 live records, replayed by re-sending its
+            recorded request bytes in recorded order with no harness
+            (scripts/bench/relay_replay_self.sh), gives for 17 of 17 exchanges the
+            recorded outcome: an answer's status and body bytes, a fault's status and
+            code; and the replay record's outcome column equals the source's. Kill: any
+            difference, or any replay_miss.
+      H-RF2 (fixture): a client that leaves while the upstream is silent: within 5 s
+            (relay limit 30 s) the record holds fault client_gone, the upstream saw its
+            connection closed, and the relay serves the next request. Kill: any miss.
+      H-RF3 (fixture): the relay is stopped with a request waiting: the client is
+            answered 503 `upstream_shutdown`, the process exits 0 and the record
+            verifies with fault shutdown. Kill: any miss.
+      Not predicted, stated: a harness RE-DRIVEN under replay still departs where its
+      course depended on the clock (kimi T1: the wall ended it after two 300 s waits; a
+      replay answers at once, so om-loop retries on). That needs a replay that waits
+      the recorded durations (packet RELAY-4) or RELAY-2's fed-back results. F-L4
+      cannot be re-observed against an API from this thread (no API host reachable);
+      H-RF2 and H-RF3 are fixture scenes of the same two events.
+
 5. BUILD
   5.1 crates/om-server/src/relay.rs (record, chain, verify, replay, transport),
       relay_report.rs (the report), http.rs (`ServerConfig.relay`, the relay route, models
@@ -259,6 +305,49 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
       token a name is still taken (nothing secret is sent). Tests: the unit test
       `only_a_written_loopback_address_is_this_machine` and the real-binary refusal in
       `a_start_the_relay_cannot_honour_is_refused_by_name`.
+
+  5.6 The two relay findings of the first live runs (F-L4 and F-L5, part 6.6 on PR 146),
+      fixed here as 4.7 designs them, with 4.7's hypotheses read.
+      F-L4. `Relay::exchange` now ends on the first of the upstream's answer, the time
+      limit, the client leaving and `Relay::stop`. The HTTP handler holds one end of a
+      channel that closes when the handler is dropped, which is what hyper does when
+      the client's connection closes; the exchange's task sees that and records the
+      fault `client_gone`. The serve loop calls `stop` when it is told to shut down and
+      then waits, inside the drain limit, for exchanges still being written
+      (`Relay::settled`). The upstream connection's driver is aborted whenever the call
+      is dropped, so the connection closes then; before, a call ended by the time limit
+      could leave its connection open until the upstream next wrote.
+      F-L5. Replay keeps every recorded outcome per request, in order, faults included
+      (`Fault::Replayed`); the status comes from the fault's word by one function for
+      live and replayed faults alike.
+      Results (cloud, 2026-12-19; raw output appended to relay-r22.out.txt):
+      H-RF1 HOLDS. scripts/bench/relay_replay_self.sh on the 8 live records of PR 146
+            (c481efe): 17 of 17 exchanges as recorded, the replay's outcome column equal
+            on all 8 (beam T1 2, beam T2 2, kimi T1 3, kimi T2 2, minimax T1 3,
+            minimax T2 1, glm T1 2, glm T2 2; 7 answers, 8 timeouts, 2 protocol
+            faults). Before the fix the 10 faults were answered 404 replay_miss (6.6).
+      H-RF2 HOLDS (fixture). Test
+            `a_client_that_leaves_ends_the_upstream_call_and_the_exchange_is_recorded`:
+            recorded as client_gone and the upstream's connection closed inside 5 s
+            with the relay's limit at 30 s; the next request is served as exchange 2.
+      H-RF3 HOLDS (fixture). Test
+            `stopping_the_relay_records_and_answers_what_was_still_waiting`: 503
+            `upstream_shutdown`, exit 0, one exchange recorded as shutdown.
+      Control: on the code before the fix the three new tests fail (the client_gone
+      line is not written within 5 s; the stop waits out the upstream; the replayed
+      fault is answered as a miss). Also `a_replay_answers_recorded_faults_in_the_order
+      _they_were_recorded` (fault, then answer, for the same bytes: given in that order,
+      the answer then stands) and two unit tests (every fault word listed and its
+      status; a record with an unknown fault word is refused for replay).
+      scripts/bench/relay_harness.sh after the change: the same lines as before it.
+      Read with care: H-RF2 and H-RF3 are fixture scenes. That om-loop's own way of
+      abandoning a call closes its connection, which is what the relay now acts on, is
+      shown only by the next live run (the turn-1 exchange of a run like minimax T2
+      must then be in the record as client_gone at the harness's wall).
+      Operating note from kimi T1: the relay's limit and om-loop's per-call limit were
+      both 300 s, so which side ended the wait was a race. Give the relay a limit
+      BELOW the harness's when the harness should see a 504 and apply its own retry
+      rule, above it when the harness's limit should be what the record shows.
 
 6. RESULTS (cloud, 2026-12-19; raw output of both runs: evidence/review/relay-r22.out.txt)
   The replies in every run below are the harness crate's protocol peer, a fixture and not
@@ -535,3 +624,8 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
               and the counterfactuals of 3.9 become served measurements. Needs HAR-ARGS
               or records with no malformed call.
   RELAY-3     streamed relay, only if a harness needs it (om-loop does not).
+  RELAY-4     timed replay, found by 4.7 and 6.6 H-RL10: a replay answers at once, so a
+              run whose course depended on the clock (a wall budget, a per-call limit)
+              takes another course when re-driven. `--replay DIR --replay-timing` would
+              wait each exchange's recorded upstream_ms before answering. Only worth
+              building if RELAY-2's fed-back results do not make it unnecessary.
