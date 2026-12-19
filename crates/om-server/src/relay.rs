@@ -19,8 +19,16 @@
 //!   `relay.head`, the last digest in hex. Durations are not in the chain
 //!   (they are not reproducible); they go to `timings.log`.
 //! - **Replay** ([`Mode::Replay`]): the relay answers from an earlier record,
-//!   found by the digest of the forwarded bytes, and calls nothing. A request
-//!   the record does not hold is a `replay_miss`, never a call.
+//!   found by the digest of the forwarded bytes, and calls nothing. Every
+//!   recorded outcome is replayed, faults included: the k-th request with the
+//!   same bytes gets the k-th outcome recorded for them, and past the end the
+//!   last one stands. A request the record does not hold is a `replay_miss`,
+//!   never a call.
+//! - **When an exchange ends**: on the upstream's answer, on the relay's time
+//!   limit, when the client leaves (`client_gone`) or when the relay is told
+//!   to stop (`shutdown`). In the last two the upstream connection is closed
+//!   at once and the exchange is recorded then: a call that was made is in
+//!   the record whether or not anyone waited for its answer.
 //! - **Verify** ([`verify`]): re-reads a record, recomputes every file digest
 //!   and the chain, and answers the head.
 //!
@@ -178,6 +186,43 @@ pub enum Fault {
     TooLarge,
     /// Replay: the record holds no exchange for these forwarded bytes.
     ReplayMiss,
+    /// The client closed its connection before the upstream answered; the
+    /// upstream call was dropped then.
+    ClientGone,
+    /// The relay was told to stop before the upstream answered.
+    Shutdown,
+    /// Replay: the recorded exchange ended in this fault (its word).
+    Replayed(&'static str),
+}
+
+/// Every fault word a record can hold, as [`Fault::word`] writes them.
+pub const FAULT_WORDS: [&str; 9] = [
+    "connect",
+    "tls",
+    "proxy",
+    "timeout",
+    "protocol",
+    "too_large",
+    "replay_miss",
+    "client_gone",
+    "shutdown",
+];
+
+/// The word as this build knows it, or `None` for one it does not.
+fn known_fault(word: &str) -> Option<&'static str> {
+    FAULT_WORDS.iter().copied().find(|w| *w == word)
+}
+
+/// The status the edge answers for a fault, by its word, so a replayed fault
+/// is answered as the live one was. `client_gone` is never answered live
+/// (nobody is there); replayed, it is the wait that ended with no answer.
+fn fault_status(word: &str) -> StatusCode {
+    match word {
+        "timeout" | "client_gone" => StatusCode::GATEWAY_TIMEOUT,
+        "shutdown" => StatusCode::SERVICE_UNAVAILABLE,
+        "replay_miss" => StatusCode::NOT_FOUND,
+        _ => StatusCode::BAD_GATEWAY,
+    }
 }
 
 impl Fault {
@@ -190,6 +235,9 @@ impl Fault {
             Fault::Protocol(_) => "protocol",
             Fault::TooLarge => "too_large",
             Fault::ReplayMiss => "replay_miss",
+            Fault::ClientGone => "client_gone",
+            Fault::Shutdown => "shutdown",
+            Fault::Replayed(word) => word,
         }
     }
 
@@ -206,17 +254,25 @@ impl Fault {
             Fault::ReplayMiss => {
                 "replay: the record holds no exchange for this request; nothing was called".into()
             }
+            Fault::ClientGone => {
+                "the client left before the upstream answered; the upstream call was dropped".into()
+            }
+            Fault::Shutdown => {
+                "the relay was stopped before the upstream answered; the upstream call was dropped"
+                    .into()
+            }
+            Fault::Replayed(word) => {
+                format!(
+                    "replay: the recorded exchange ended in the fault {word}; nothing was called"
+                )
+            }
         }
     }
 
-    /// The status the edge answers: a gateway fault, a gateway timeout, or
-    /// for a replay miss 404.
+    /// The status the edge answers: a gateway timeout, 503 when the relay is
+    /// stopping, 404 for a replay miss, otherwise a gateway fault.
     pub fn status(&self) -> StatusCode {
-        match self {
-            Fault::Timeout => StatusCode::GATEWAY_TIMEOUT,
-            Fault::ReplayMiss => StatusCode::NOT_FOUND,
-            _ => StatusCode::BAD_GATEWAY,
-        }
+        fault_status(self.word())
     }
 }
 
@@ -517,8 +573,36 @@ pub fn verify(dir: &Path) -> Result<Verified, String> {
 pub struct Relay {
     cfg: RelayConfig,
     record: Arc<Mutex<Record>>,
-    /// Replay: forwarded-bytes digest to the recorded answer.
-    recorded: HashMap<[u8; 32], Answer>,
+    /// Replay: forwarded-bytes digest to every outcome recorded for those
+    /// bytes, in the record's order, and how many of them have been given.
+    recorded: Mutex<HashMap<[u8; 32], Replayable>>,
+    /// Set once by [`Relay::stop`]; every waiting exchange ends on it.
+    stopping: tokio::sync::watch::Sender<bool>,
+    /// Exchanges begun and not yet recorded.
+    in_flight: tokio::sync::watch::Sender<usize>,
+}
+
+/// The outcomes a record holds for one request's bytes.
+#[derive(Debug, Default)]
+struct Replayable {
+    outcomes: Vec<Result<Answer, &'static str>>,
+    given: usize,
+}
+
+/// Counts one exchange in flight until it is dropped.
+struct InFlight<'a>(&'a tokio::sync::watch::Sender<usize>);
+
+impl<'a> InFlight<'a> {
+    fn begin(count: &'a tokio::sync::watch::Sender<usize>) -> InFlight<'a> {
+        count.send_modify(|n| *n += 1);
+        InFlight(count)
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
+    }
 }
 
 /// Two relays are the same only when they are the same relay: each owns its
@@ -565,7 +649,7 @@ impl Relay {
         if cfg.context_window == 0 {
             return Err("--context-window 0: need the positions the upstream takes".into());
         }
-        let mut recorded = HashMap::new();
+        let mut recorded: HashMap<[u8; 32], Replayable> = HashMap::new();
         match &cfg.mode {
             Mode::Live { url, bearer, .. } => {
                 // A token is never sent in the clear to another machine.
@@ -596,10 +680,22 @@ impl Relay {
                     ));
                 }
                 for e in v.exchanges {
-                    if let Ok(a) = e.outcome {
-                        // The first answer recorded for a request stands.
-                        recorded.entry(sha(&e.forwarded)).or_insert(a);
-                    }
+                    let outcome = match e.outcome {
+                        Ok(a) => Ok(a),
+                        Err(word) => Err(known_fault(&word).ok_or_else(|| {
+                            format!(
+                                "--replay {}: exchange {} ended in the fault {word}, which this \
+                                 build does not know and so cannot answer",
+                                from.display(),
+                                e.seq
+                            )
+                        })?),
+                    };
+                    recorded
+                        .entry(sha(&e.forwarded))
+                        .or_default()
+                        .outcomes
+                        .push(outcome);
                 }
             }
         }
@@ -607,8 +703,37 @@ impl Relay {
         Ok(Relay {
             cfg,
             record: Arc::new(Mutex::new(record)),
-            recorded,
+            recorded: Mutex::new(recorded),
+            stopping: tokio::sync::watch::Sender::new(false),
+            in_flight: tokio::sync::watch::Sender::new(0),
         })
+    }
+
+    /// Tells every exchange still waiting on the upstream to end now, as the
+    /// fault `shutdown`, and every later one to end so at once. Not undone.
+    pub fn stop(&self) {
+        self.stopping.send_replace(true);
+    }
+
+    /// Resolves when no exchange is in flight: each one begun has been
+    /// recorded or has failed to be. After [`Relay::stop`] that is soon.
+    pub async fn settled(&self) {
+        let mut n = self.in_flight.subscribe();
+        // The sender is this relay's own field, so the wait cannot end on a
+        // closed channel while `self` is borrowed.
+        let _ = n.wait_for(|n| *n == 0).await;
+    }
+
+    /// Replay: the next outcome recorded for these forwarded bytes.
+    fn replayed(&self, forwarded: &[u8]) -> Result<Answer, Fault> {
+        let mut all = self.recorded.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(r) = all.get_mut(&sha(forwarded)) else {
+            return Err(Fault::ReplayMiss);
+        };
+        // Past the end the last recorded outcome stands.
+        let at = r.given.min(r.outcomes.len() - 1);
+        r.given += 1;
+        r.outcomes[at].clone().map_err(Fault::Replayed)
     }
 
     pub fn config(&self) -> &RelayConfig {
@@ -653,25 +778,39 @@ impl Relay {
     /// One exchange: call the upstream (or the record), write the exchange,
     /// then answer. A record that cannot be written is the error: the client
     /// is then told the server failed, and is not given an unrecorded answer.
-    pub async fn exchange(&self, request: Bytes, forwarded: Vec<u8>) -> Result<Relayed, String> {
+    ///
+    /// `client_gone` resolves when the client stops waiting. A live exchange
+    /// ends on the first of: the upstream's answer, the time limit, the
+    /// client leaving, [`Relay::stop`]. On the last two the upstream call is
+    /// dropped (its connection closes) and the exchange is recorded as that
+    /// fault, so it is in the record however the wait ended.
+    pub async fn exchange(
+        &self,
+        request: Bytes,
+        forwarded: Vec<u8>,
+        client_gone: impl std::future::Future<Output = ()>,
+    ) -> Result<Relayed, String> {
+        let _counted = InFlight::begin(&self.in_flight);
         let started = Instant::now();
         let (outcome, timing) = match &self.cfg.mode {
-            Mode::Replay { .. } => (
-                self.recorded
-                    .get(&sha(&forwarded))
-                    .cloned()
-                    .ok_or(Fault::ReplayMiss),
-                None,
-            ),
+            Mode::Replay { .. } => (self.replayed(&forwarded), None),
             Mode::Live {
                 url,
                 bearer,
                 timeout,
             } => {
-                let got =
-                    tokio::time::timeout(*timeout, call(url, bearer.as_deref(), forwarded.clone()))
-                        .await
-                        .unwrap_or(Err(Fault::Timeout));
+                let mut stopping = self.stopping.subscribe();
+                let got = tokio::select! {
+                    // An answer that has arrived is taken before any reason
+                    // to stop waiting for it.
+                    biased;
+                    got = tokio::time::timeout(
+                        *timeout,
+                        call(url, bearer.as_deref(), forwarded.clone()),
+                    ) => got.unwrap_or(Err(Fault::Timeout)),
+                    () = client_gone => Err(Fault::ClientGone),
+                    _ = stopping.wait_for(|s| *s) => Err(Fault::Shutdown),
+                };
                 (got, Some(started.elapsed()))
             }
         };
@@ -705,6 +844,15 @@ pub fn info_json(relay: &Relay) -> serde_json::Value {
         "exchanges": count,
         "head": hex(&head),
     })
+}
+
+/// A spawned task that is aborted when this is dropped.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -853,7 +1001,10 @@ pub async fn request(
     let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(io))
         .await
         .map_err(|e| Fault::Protocol(e.to_string()))?;
-    let driver = tokio::spawn(conn);
+    // The connection's driver ends with this call, however the call ends: an
+    // exchange dropped while it waits (time limit, client gone, stop) closes
+    // the upstream connection then, not when the upstream next writes.
+    let driver = AbortOnDrop(tokio::spawn(conn));
     let mut req = Request::builder()
         .method(method)
         .uri(format!("{}{path}", url.prefix))
@@ -892,15 +1043,11 @@ pub async fn request(
             if e.downcast_ref::<http_body_util::LengthLimitError>()
                 .is_some() =>
         {
-            driver.abort();
             return Err(Fault::TooLarge);
         }
-        Err(e) => {
-            driver.abort();
-            return Err(Fault::Protocol(e.to_string()));
-        }
+        Err(e) => return Err(Fault::Protocol(e.to_string())),
     };
-    driver.abort();
+    drop(driver);
     Ok(Answer {
         status,
         content_type,
@@ -910,7 +1057,80 @@ pub async fn request(
 
 #[cfg(test)]
 mod tests {
-    use super::literal_loopback;
+    use super::*;
+
+    /// Every fault a relay can record has a word of the list a replay reads
+    /// by, and each word is answered with the status of its kind: a replayed
+    /// fault is so answered as the live one was.
+    #[test]
+    fn every_fault_has_a_listed_word_and_the_status_of_its_kind() {
+        let live = [
+            Fault::Connect(String::new()),
+            Fault::Tls(String::new()),
+            Fault::Proxy(String::new()),
+            Fault::Timeout,
+            Fault::Protocol(String::new()),
+            Fault::TooLarge,
+            Fault::ReplayMiss,
+            Fault::ClientGone,
+            Fault::Shutdown,
+        ];
+        let words: Vec<&str> = live.iter().map(Fault::word).collect();
+        assert_eq!(words, FAULT_WORDS);
+        for f in &live {
+            let replayed = Fault::Replayed(known_fault(f.word()).unwrap());
+            assert_eq!(replayed.word(), f.word());
+            assert_eq!(replayed.status(), f.status(), "{}", f.word());
+            assert!(replayed.message().contains(f.word()));
+        }
+        let status = |w: &str| fault_status(w).as_u16();
+        assert_eq!(
+            FAULT_WORDS.map(status),
+            [502, 502, 502, 504, 502, 502, 404, 504, 503]
+        );
+        assert_eq!(known_fault("novel"), None);
+    }
+
+    /// A record that verifies but holds a fault word this build does not
+    /// know is not replayed: the replay could not say how the live edge
+    /// answered it. Refused before the replay's own record is opened.
+    #[test]
+    fn a_record_with_a_fault_this_build_does_not_know_is_not_replayed() {
+        let base = std::env::temp_dir().join(format!("om-relay-novel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (src, dst) = (base.join("src"), base.join("dst"));
+        let cfg = |mode: Mode, run_dir: &Path| RelayConfig {
+            mode,
+            model: "m".into(),
+            context_window: 8,
+            run_dir: run_dir.to_path_buf(),
+        };
+        let live = Mode::Live {
+            url: UpstreamUrl::parse("http://127.0.0.1:9/v1").unwrap(),
+            bearer: None,
+            timeout: Duration::from_secs(1),
+        };
+        let mut r = Record::create(&src, &cfg(live, &src)).unwrap();
+        for name in ["000001.request.json", "000001.forwarded.json"] {
+            std::fs::write(src.join("exchanges").join(name), b"{}").unwrap();
+        }
+        let digest = hex(&sha(b"{}"));
+        r.append(&format!(
+            "seq=1\trequest={digest}\tforwarded={digest}\toutcome=fault:novel"
+        ))
+        .unwrap();
+        assert_eq!(
+            verify(&src).unwrap().exchanges[0].outcome,
+            Err("novel".to_string())
+        );
+        let err = Relay::open(cfg(Mode::Replay { from: src.clone() }, &dst)).unwrap_err();
+        assert!(
+            err.contains("exchange 1 ended in the fault novel, which this build does not know"),
+            "{err}"
+        );
+        assert!(!dst.exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     /// Review N-135-1: only an address written as IPv4 loopback is this
     /// machine for the purpose of sending a token in the clear. A name is

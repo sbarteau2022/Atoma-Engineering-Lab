@@ -20,7 +20,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What the fixture does with one connection.
 #[derive(Clone)]
@@ -31,6 +31,9 @@ enum Reply {
     Close,
     /// Reads the request, then says nothing for this long.
     Stall(Duration),
+    /// Reads the request, then says nothing and waits for the relay to close
+    /// the connection; how long that took is left in the cell.
+    Hold(Arc<Mutex<Option<Duration>>>),
 }
 
 /// The fixture: the nth connection gets the nth reply; every request's whole
@@ -85,6 +88,22 @@ impl Upstream {
                     }
                     Reply::Close => {}
                     Reply::Stall(d) => std::thread::sleep(d),
+                    Reply::Hold(closed) => {
+                        let since = Instant::now();
+                        let mut chunk = [0u8; 256];
+                        // The 30 s read limit set above ends a wait the relay
+                        // never closes; the cell then stays empty.
+                        loop {
+                            match s.read(&mut chunk) {
+                                Ok(0) => {
+                                    *closed.lock().unwrap() = Some(since.elapsed());
+                                    break;
+                                }
+                                Ok(_) => {}
+                                Err(_) => break,
+                            }
+                        }
+                    }
                 }
             }
         });
@@ -130,6 +149,25 @@ fn tool_call(name: &str, arguments: &str) -> String {
 }
 
 const KEY: &str = "fixture-bearer-7f3a91";
+
+/// Polls until `holds`, or fails naming `what` after `limit`.
+fn wait_until(what: &str, limit: Duration, mut holds: impl FnMut() -> bool) {
+    let since = Instant::now();
+    while !holds() {
+        assert!(since.elapsed() < limit, "not within {limit:?}: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn outcomes(v: &relay::Verified) -> Vec<String> {
+    v.exchanges
+        .iter()
+        .map(|e| match &e.outcome {
+            Ok(a) => format!("status:{}", a.status),
+            Err(w) => format!("fault:{w}"),
+        })
+        .collect()
+}
 
 fn live(upstream: &Upstream, run_dir: &Path, extra: &[&str]) -> (Server, SocketAddr) {
     let base = upstream.base();
@@ -475,19 +513,230 @@ fn what_goes_wrong_upstream_is_recorded_and_answered_as_what_it_was() {
     assert_eq!(srv.terminate().0, 0);
 
     let v = relay::verify(&run.0).unwrap();
-    let outcomes: Vec<String> = v
-        .exchanges
-        .iter()
-        .map(|e| match &e.outcome {
-            Ok(a) => format!("status:{}", a.status),
-            Err(w) => format!("fault:{w}"),
-        })
-        .collect();
-    assert_eq!(outcomes, ["status:500", "fault:protocol", "fault:timeout"]);
+    assert_eq!(
+        outcomes(&v),
+        ["status:500", "fault:protocol", "fault:timeout"]
+    );
     let text = report(&run.0, &Inputs::default()).unwrap();
     assert!(text.contains("  exchanges: 3\n"), "{text}");
     assert!(text.contains("  by status: 500 1\n"), "{text}");
     assert!(text.contains("  faults: protocol 1, timeout 1\n"), "{text}");
+}
+
+/// Card 4.7 b (finding F-L5 of the live runs): a replay answers a recorded
+/// fault as the live edge did, and the outcomes recorded for the same bytes
+/// are given in the order they were recorded, the last one standing.
+#[test]
+fn a_replay_answers_recorded_faults_in_the_order_they_were_recorded() {
+    let refusal = r#"{"error":{"message":"fixture: overloaded","type":"server_error"}}"#;
+    let after = completion("second try", 9, 2);
+    let upstream = Upstream::start(vec![
+        Reply::Json(500, refusal.to_string()),
+        Reply::Close,
+        Reply::Json(200, after.clone()),
+        Reply::Stall(Duration::from_secs(4)),
+    ]);
+    let run = Dir::new("relay-replay-faults-src");
+    let (srv, addr) = live(&upstream, &run.0, &["--timeout-seconds", "1"]);
+    let ask = |n: u32| format!(r#"{{"messages":[{{"role":"user","content":"ask {n}"}}]}}"#);
+    let post = |addr, n| {
+        let (status, _, answer) = http(addr, "POST", "/v1/chat/completions", &ask(n));
+        (status, answer)
+    };
+    // Live: an upstream error, a retried request (closed, then answered), a
+    // request the upstream never answers.
+    assert_eq!(post(addr, 1).0, "HTTP/1.1 500 Internal Server Error");
+    assert_eq!(post(addr, 2).0, "HTTP/1.1 502 Bad Gateway");
+    assert_eq!(
+        post(addr, 2),
+        ("HTTP/1.1 200 OK".to_string(), after.clone())
+    );
+    assert_eq!(post(addr, 3).0, "HTTP/1.1 504 Gateway Timeout");
+    assert_eq!(srv.terminate().0, 0);
+    assert_eq!(
+        outcomes(&relay::verify(&run.0).unwrap()),
+        [
+            "status:500",
+            "fault:protocol",
+            "status:200",
+            "fault:timeout"
+        ]
+    );
+    let called = upstream.requests().len();
+    assert_eq!(called, 4);
+
+    let again = Dir::new("relay-replay-faults-dst");
+    let mut srv = Server::start(&[
+        "relay",
+        "--listen",
+        "127.0.0.1:0",
+        "--edge-threads",
+        "2",
+        "--replay",
+        run.0.to_str().unwrap(),
+        "--upstream-model",
+        "up-model",
+        "--context-window",
+        "4096",
+        "--run-dir",
+        again.0.to_str().unwrap(),
+    ]);
+    let addr = listen_addr(&srv.wait_for("listening on"));
+    let code = |answer: &str| {
+        let v: serde_json::Value = serde_json::from_str(answer).unwrap();
+        v["error"]["code"].as_str().unwrap().to_string()
+    };
+    // The retried request: the fault first, then the answer, which stands.
+    let (status, answer) = post(addr, 2);
+    assert_eq!(status, "HTTP/1.1 502 Bad Gateway");
+    assert_eq!(code(&answer), "upstream_protocol");
+    assert!(
+        answer.contains("replay: the recorded exchange ended in the fault protocol"),
+        "{answer}"
+    );
+    assert_eq!(
+        post(addr, 2),
+        ("HTTP/1.1 200 OK".to_string(), after.clone())
+    );
+    assert_eq!(
+        post(addr, 2),
+        ("HTTP/1.1 200 OK".to_string(), after.clone())
+    );
+    // The upstream's own error is replayed as the answer it was.
+    assert_eq!(
+        post(addr, 1),
+        (
+            "HTTP/1.1 500 Internal Server Error".to_string(),
+            refusal.to_string()
+        )
+    );
+    // The timeout is a timeout again, at once, as often as it is asked.
+    for _ in 0..2 {
+        let since = Instant::now();
+        let (status, answer) = post(addr, 3);
+        assert_eq!(status, "HTTP/1.1 504 Gateway Timeout");
+        assert_eq!(code(&answer), "upstream_timeout");
+        assert!(since.elapsed() < Duration::from_secs(1));
+    }
+    assert_eq!(srv.terminate().0, 0);
+    assert_eq!(
+        outcomes(&relay::verify(&again.0).unwrap()),
+        [
+            "fault:protocol",
+            "status:200",
+            "status:200",
+            "status:500",
+            "fault:timeout",
+            "fault:timeout"
+        ]
+    );
+    // Nothing was called.
+    assert_eq!(upstream.requests().len(), called);
+}
+
+/// Card 4.7 a, H-RF2 (finding F-L4 of the live runs): when the client leaves
+/// while the upstream is silent, the exchange is recorded then as
+/// `client_gone`, the upstream connection is closed, and the relay goes on
+/// serving. It does not wait out its own time limit (30 s here).
+#[test]
+fn a_client_that_leaves_ends_the_upstream_call_and_the_exchange_is_recorded() {
+    let closed = Arc::new(Mutex::new(None));
+    let after = completion("still serving", 5, 2);
+    let upstream = Upstream::start(vec![
+        Reply::Hold(closed.clone()),
+        Reply::Json(200, after.clone()),
+    ]);
+    let run = Dir::new("relay-client-gone");
+    let (srv, addr) = live(&upstream, &run.0, &["--timeout-seconds", "30"]);
+    let ask = r#"{"messages":[{"role":"user","content":"wait for me"}]}"#;
+    let mut client = std::net::TcpStream::connect(addr).unwrap();
+    write!(
+        client,
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{ask}",
+        ask.len()
+    )
+    .unwrap();
+    let limit = Duration::from_secs(5);
+    wait_until("the upstream has the request", limit, || {
+        upstream.requests().len() == 1
+    });
+    // Nothing is recorded while both sides wait.
+    assert!(!std::fs::read_to_string(run.file("relay.log"))
+        .unwrap()
+        .contains("seq=1"));
+    drop(client);
+    wait_until("the exchange is recorded as client_gone", limit, || {
+        std::fs::read_to_string(run.file("relay.log"))
+            .unwrap()
+            .contains("\toutcome=fault:client_gone\t")
+    });
+    wait_until("the upstream's connection is closed", limit, || {
+        closed.lock().unwrap().is_some()
+    });
+
+    let (status, headers, answer) = http(addr, "POST", "/v1/chat/completions", ask);
+    assert_eq!(
+        (status.as_str(), answer.as_str()),
+        ("HTTP/1.1 200 OK", after.as_str())
+    );
+    assert!(headers.to_lowercase().contains("x-om-request-id: 2"));
+    let (code, lines) = srv.terminate();
+    assert_eq!(code, 0);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("relay record: exchanges=2")),
+        "{lines:?}"
+    );
+    let v = relay::verify(&run.0).unwrap();
+    assert_eq!(outcomes(&v), ["fault:client_gone", "status:200"]);
+    // The wait so far is kept beside the chain.
+    assert!(v.exchanges[0].upstream_ms.is_some_and(|ms| ms < 5000));
+    let text = report(&run.0, &Inputs::default()).unwrap();
+    assert!(text.contains("  faults: client_gone 1\n"), "{text}");
+}
+
+/// Card 4.7 a, H-RF3: a relay told to stop does not leave a waiting exchange
+/// out of the record. The exchange ends as `shutdown`, the client is told so,
+/// and the process ends cleanly without waiting for the upstream.
+#[test]
+fn stopping_the_relay_records_and_answers_what_was_still_waiting() {
+    let closed = Arc::new(Mutex::new(None));
+    let upstream = Upstream::start(vec![Reply::Hold(closed.clone())]);
+    let run = Dir::new("relay-stop-waiting");
+    let (srv, addr) = live(&upstream, &run.0, &["--timeout-seconds", "30"]);
+    let client = std::thread::spawn(move || {
+        http(
+            addr,
+            "POST",
+            "/v1/chat/completions",
+            r#"{"messages":[{"role":"user","content":"are you there"}]}"#,
+        )
+    });
+    let limit = Duration::from_secs(5);
+    wait_until("the upstream has the request", limit, || {
+        upstream.requests().len() == 1
+    });
+    let since = Instant::now();
+    let (code, lines) = srv.terminate();
+    assert!(since.elapsed() < limit, "{:?}", since.elapsed());
+    assert_eq!(code, 0, "{lines:?}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("relay record: exchanges=1")),
+        "{lines:?}"
+    );
+    let (status, headers, answer) = client.join().unwrap();
+    assert_eq!(status, "HTTP/1.1 503 Service Unavailable");
+    assert!(answer.contains(r#""code":"upstream_shutdown""#), "{answer}");
+    assert!(headers.to_lowercase().contains("x-om-request-id: 1"));
+    wait_until("the upstream's connection is closed", limit, || {
+        closed.lock().unwrap().is_some()
+    });
+    let v = relay::verify(&run.0).unwrap();
+    assert_eq!(outcomes(&v), ["fault:shutdown"]);
+    assert!(v.exchanges[0].upstream_ms.is_some());
 }
 
 #[test]

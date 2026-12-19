@@ -173,7 +173,21 @@ pub async fn serve(
         }
     }
     drop(listener);
-    match tokio::time::timeout(drain, graceful.shutdown()).await {
+    // A relay's waiting exchanges end now, each recorded as `shutdown` and
+    // answered, so the drain below is not held by an upstream's silence; the
+    // drain then also covers exchanges whose clients have gone and whose
+    // record lines are still being written.
+    let relay = state.cfg.relay.clone();
+    if let Some(r) = &relay {
+        r.stop();
+    }
+    let drained = async {
+        graceful.shutdown().await;
+        if let Some(r) = &relay {
+            r.settled().await;
+        }
+    };
+    match tokio::time::timeout(drain, drained).await {
         Ok(()) => Ok(()),
         Err(_) => Err(io::Error::new(
             io::ErrorKind::TimedOut,
@@ -407,8 +421,11 @@ async fn text_route(state: &State, req: Request<Incoming>, route: TextRoute) -> 
 /// `POST /v1/chat/completions` on a relay: the body is forwarded to the API
 /// model and the exchange is recorded before the client is answered with the
 /// upstream's status, content type and body. The exchange runs in its own
-/// task, so one whose client left is still finished and recorded: the call
-/// was made and is part of the history.
+/// task, so it is recorded even when the client leaves while it waits: this
+/// handler is then dropped, which the task sees as `client_gone`, and it
+/// drops the upstream call and records the exchange as that fault. The call
+/// was made and is part of the history; its late answer, which nobody saw,
+/// is not.
 async fn relay_route(
     state: &State,
     req: Request<Incoming>,
@@ -424,7 +441,16 @@ async fn relay_route(
             return error_response(&OmError::Invalid(format!("relay: {why}")))
         }
     };
-    let task = tokio::spawn(async move { relay.exchange(bytes, forwarded).await });
+    // Dropped with this handler: when the client's connection closes, or
+    // normally after the exchange has ended.
+    let (_waiting, gone) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        let client_gone = async move {
+            // Nothing is ever sent; the receiver ends when the sender drops.
+            let _ = gone.await;
+        };
+        relay.exchange(bytes, forwarded, client_gone).await
+    });
     let relayed = match task.await {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => return relay_failure(StatusCode::INTERNAL_SERVER_ERROR, "relay_record", &e),
