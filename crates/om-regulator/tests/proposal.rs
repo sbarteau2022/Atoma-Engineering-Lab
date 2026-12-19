@@ -167,7 +167,7 @@ fn decode_refuses_an_unknown_verdict_and_kind_with_offsets() {
     // receipt seq, the sequence and the key.
     let kind_at = 20 + 2 + 5 + 64 + 8 + 8 + 32;
     let mut bad = bytes.clone();
-    bad[kind_at] = 0x03;
+    bad[kind_at] = 0x04;
     let e = ReceiptBody::decode(&bad, 0).unwrap_err().to_string();
     assert!(e.contains("proposal kind"), "{e}");
     let mut short = bytes.clone();

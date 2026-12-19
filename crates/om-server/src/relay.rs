@@ -1,0 +1,1159 @@
+//! `om-server relay`: an API model behind the HTTP edge (packet RELAY-1).
+//!
+//! Provenance: written in this repository, 2026-12-19, for the owner's ask
+//! "an api model would run through the server and the harness"
+//! (`evidence/review/relay-r22.txt`). No source file is carried.
+//!
+//! With a relay the server has no engine in the process. `POST
+//! /v1/chat/completions` is forwarded to an OpenAI-compatible upstream
+//! (`<base>/chat/completions`) and the upstream's status, content type and
+//! body are answered byte for byte. What the relay adds is the record: every
+//! exchange is written under the run directory and chained before the client
+//! is answered, so nothing is answered that is not recorded.
+//!
+//! - **Record** ([`Record`]): `exchanges/NNNNNN.request.json` (the client's
+//!   bytes), `NNNNNN.forwarded.json` (what was sent upstream: the same object
+//!   with `model` set to the upstream's id) and `NNNNNN.response.body`;
+//!   `relay.log`, one tab-separated line per exchange, each ending in the
+//!   chain digest `SHA-256("om-relay-v1" ‖ previous digest ‖ line)`;
+//!   `relay.head`, the last digest in hex. Durations are not in the chain
+//!   (they are not reproducible); they go to `timings.log`.
+//! - **Replay** ([`Mode::Replay`]): the relay answers from an earlier record,
+//!   found by the digest of the forwarded bytes, and calls nothing. Every
+//!   recorded outcome is replayed, faults included: the k-th request with the
+//!   same bytes gets the k-th outcome recorded for them, and past the end the
+//!   last one stands. A request the record does not hold is a `replay_miss`,
+//!   never a call.
+//! - **When an exchange ends**: on the upstream's answer, on the relay's time
+//!   limit, when the client leaves (`client_gone`) or when the relay is told
+//!   to stop (`shutdown`). In the last two the upstream connection is closed
+//!   at once and the exchange is recorded then: a call that was made is in
+//!   the record whether or not anyone waited for its answer.
+//! - **Verify** ([`verify`]): re-reads a record, recomputes every file digest
+//!   and the chain, and answers the head.
+//!
+//! What it is not: the relay drafts nothing, caches nothing and schedules
+//! nothing; the upstream runs on someone else's machine. It answers whole
+//! replies only (a body that asks for a stream is refused, naming this), one
+//! connection per exchange, no retries (the caller's policy decides those).
+//! It is outside the model boundary, as the whole crate is: JSON stays here.
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::header::{HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST};
+use hyper::{Request, StatusCode};
+use hyper_util::rt::TokioIo;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+/// The first bytes of every chain digest.
+pub const CHAIN_TAG: &[u8] = b"om-relay-v1";
+
+/// The largest upstream reply body the relay reads (a larger one is a fault).
+pub const MAX_REPLY_BYTES: usize = 16 * 1024 * 1024;
+
+/// Where the upstream is: `http://host[:port][/path]` or `https://...`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpstreamUrl {
+    pub tls: bool,
+    pub host: String,
+    pub port: u16,
+    /// The path before `/chat/completions`, without a trailing slash.
+    pub prefix: String,
+}
+
+impl UpstreamUrl {
+    /// Reads a base URL. User info, a query and a fragment are refused: a
+    /// credential belongs in `--api-key-env`, never in a URL that is logged.
+    pub fn parse(s: &str) -> Result<UpstreamUrl, String> {
+        let (tls, rest) = if let Some(r) = s.strip_prefix("https://") {
+            (true, r)
+        } else if let Some(r) = s.strip_prefix("http://") {
+            (false, r)
+        } else {
+            return Err(format!(
+                "{s}: need http://HOST[:PORT][/PATH] or https://..."
+            ));
+        };
+        if rest.contains(['?', '#', '@']) {
+            return Err(format!(
+                "{s}: a query, a fragment or user info is not taken (a key goes in --api-key-env)"
+            ));
+        }
+        let (authority, path) = match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, ""),
+        };
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((h, p)) => (
+                h,
+                p.parse::<u16>()
+                    .map_err(|_| format!("{s}: port {p} is not a number from 0 to 65535"))?,
+            ),
+            None => (authority, if tls { 443 } else { 80 }),
+        };
+        let host_ok = !host.is_empty()
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+        if !host_ok {
+            return Err(format!(
+                "{s}: host {host:?} is not a DNS name or an IPv4 address"
+            ));
+        }
+        Ok(UpstreamUrl {
+            tls,
+            host: host.to_ascii_lowercase(),
+            port,
+            prefix: path.trim_end_matches('/').to_string(),
+        })
+    }
+
+    /// The URL as written in logs and the record's header.
+    pub fn display(&self) -> String {
+        format!(
+            "{}://{}:{}{}",
+            if self.tls { "https" } else { "http" },
+            self.host,
+            self.port,
+            self.prefix
+        )
+    }
+
+    fn host_header(&self) -> String {
+        let default = if self.tls { 443 } else { 80 };
+        if self.port == default {
+            self.host.clone()
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
+}
+
+/// Whether the relay calls the upstream or answers from a record.
+#[derive(Clone, Debug)]
+pub enum Mode {
+    Live {
+        url: UpstreamUrl,
+        /// The bearer token, read once at start from the environment variable
+        /// the operator named. Never written anywhere.
+        bearer: Option<String>,
+        /// The whole exchange with the upstream, connect to last byte.
+        timeout: Duration,
+    },
+    /// Answers recorded in `from`, by the digest of the forwarded bytes.
+    Replay { from: PathBuf },
+}
+
+/// What `om-server relay` was asked for.
+#[derive(Clone, Debug)]
+pub struct RelayConfig {
+    pub mode: Mode,
+    /// The upstream's model id: the name `GET /v1/models` lists, the one a
+    /// request may ask for, and the `model` of every forwarded body.
+    pub model: String,
+    /// The positions the operator states the upstream takes, prompt and reply
+    /// together. `GET /v1/models` reports it, and a harness opens no run
+    /// without one.
+    pub context_window: u32,
+    /// Where the record is written; new or empty.
+    pub run_dir: PathBuf,
+}
+
+/// One recorded upstream answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub status: u16,
+    pub content_type: String,
+    pub body: Vec<u8>,
+}
+
+/// Why an exchange has no upstream answer. The word is what the log holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fault {
+    Connect(String),
+    Tls(String),
+    Proxy(String),
+    Timeout,
+    Protocol(String),
+    TooLarge,
+    /// Replay: the record holds no exchange for these forwarded bytes.
+    ReplayMiss,
+    /// The client closed its connection before the upstream answered; the
+    /// upstream call was dropped then.
+    ClientGone,
+    /// The relay was told to stop before the upstream answered.
+    Shutdown,
+    /// Replay: the recorded exchange ended in this fault (its word).
+    Replayed(&'static str),
+}
+
+/// Every fault word a record can hold, as [`Fault::word`] writes them.
+pub const FAULT_WORDS: [&str; 9] = [
+    "connect",
+    "tls",
+    "proxy",
+    "timeout",
+    "protocol",
+    "too_large",
+    "replay_miss",
+    "client_gone",
+    "shutdown",
+];
+
+/// The word as this build knows it, or `None` for one it does not.
+fn known_fault(word: &str) -> Option<&'static str> {
+    FAULT_WORDS.iter().copied().find(|w| *w == word)
+}
+
+/// The status the edge answers for a fault, by its word, so a replayed fault
+/// is answered as the live one was. `client_gone` is never answered live
+/// (nobody is there); replayed, it is the wait that ended with no answer.
+fn fault_status(word: &str) -> StatusCode {
+    match word {
+        "timeout" | "client_gone" => StatusCode::GATEWAY_TIMEOUT,
+        "shutdown" => StatusCode::SERVICE_UNAVAILABLE,
+        "replay_miss" => StatusCode::NOT_FOUND,
+        _ => StatusCode::BAD_GATEWAY,
+    }
+}
+
+impl Fault {
+    pub fn word(&self) -> &'static str {
+        match self {
+            Fault::Connect(_) => "connect",
+            Fault::Tls(_) => "tls",
+            Fault::Proxy(_) => "proxy",
+            Fault::Timeout => "timeout",
+            Fault::Protocol(_) => "protocol",
+            Fault::TooLarge => "too_large",
+            Fault::ReplayMiss => "replay_miss",
+            Fault::ClientGone => "client_gone",
+            Fault::Shutdown => "shutdown",
+            Fault::Replayed(word) => word,
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            Fault::Connect(m) => format!("could not connect to the upstream: {m}"),
+            Fault::Tls(m) => format!("TLS with the upstream failed: {m}"),
+            Fault::Proxy(m) => format!("the HTTPS proxy refused the tunnel: {m}"),
+            Fault::Timeout => "the upstream did not answer within the relay's time limit".into(),
+            Fault::Protocol(m) => format!("the upstream's answer could not be read: {m}"),
+            Fault::TooLarge => {
+                format!("the upstream's reply is larger than {MAX_REPLY_BYTES} bytes")
+            }
+            Fault::ReplayMiss => {
+                "replay: the record holds no exchange for this request; nothing was called".into()
+            }
+            Fault::ClientGone => {
+                "the client left before the upstream answered; the upstream call was dropped".into()
+            }
+            Fault::Shutdown => {
+                "the relay was stopped before the upstream answered; the upstream call was dropped"
+                    .into()
+            }
+            Fault::Replayed(word) => {
+                format!(
+                    "replay: the recorded exchange ended in the fault {word}; nothing was called"
+                )
+            }
+        }
+    }
+
+    /// The status the edge answers: a gateway timeout, 503 when the relay is
+    /// stopping, 404 for a replay miss, otherwise a gateway fault.
+    pub fn status(&self) -> StatusCode {
+        fault_status(self.word())
+    }
+}
+
+fn hex(d: &[u8]) -> String {
+    let mut s = String::with_capacity(d.len() * 2);
+    for b in d {
+        let _ = write!(s, "{b:02x}");
+    }
+    s
+}
+
+fn sha(bytes: &[u8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&Sha256::digest(bytes));
+    out
+}
+
+fn chain_next(prev: &[u8; 32], line: &str) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(CHAIN_TAG);
+    h.update(prev);
+    h.update(line.as_bytes());
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&h.finalize());
+    out
+}
+
+/// A header value as one log field: tabs and line ends become spaces.
+fn field(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+/// The record a relay writes as it serves.
+#[derive(Debug)]
+pub struct Record {
+    dir: PathBuf,
+    head: [u8; 32],
+    /// Exchanges recorded so far.
+    count: u64,
+}
+
+impl Record {
+    /// Opens a new record in `dir` (created if absent; refused if it holds
+    /// anything) and writes the header line.
+    pub fn create(dir: &Path, cfg: &RelayConfig) -> Result<Record, String> {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if entries.next().is_some() {
+            return Err(format!(
+                "{}: not empty; a record is written to a new or empty directory",
+                dir.display()
+            ));
+        }
+        std::fs::create_dir(dir.join("exchanges"))
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mode = match &cfg.mode {
+            Mode::Live { url, .. } => format!("mode=live\tupstream={}", url.display()),
+            Mode::Replay { from } => {
+                let head = std::fs::read_to_string(from.join("relay.head"))
+                    .map_err(|e| format!("{}: {e}", from.join("relay.head").display()))?;
+                format!("mode=replay\tof={}", field(head.trim()))
+            }
+        };
+        let line = format!(
+            "om-relay-v1\t{mode}\tmodel={}\tcontext_window={}",
+            field(&cfg.model),
+            cfg.context_window
+        );
+        let mut r = Record {
+            dir: dir.to_path_buf(),
+            head: [0u8; 32],
+            count: 0,
+        };
+        r.append(&line)?;
+        Ok(r)
+    }
+
+    fn append(&mut self, line: &str) -> Result<(), String> {
+        let next = chain_next(&self.head, line);
+        let log = self.dir.join("relay.log");
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log)
+            .map_err(|e| format!("{}: {e}", log.display()))?;
+        writeln!(f, "{line}\tchain={}", hex(&next))
+            .and_then(|()| f.sync_data())
+            .map_err(|e| format!("{}: {e}", log.display()))?;
+        let tmp = self.dir.join("relay.head.tmp");
+        let head = self.dir.join("relay.head");
+        std::fs::write(&tmp, format!("{}\n", hex(&next)))
+            .and_then(|()| std::fs::rename(&tmp, &head))
+            .map_err(|e| format!("{}: {e}", head.display()))?;
+        self.head = next;
+        Ok(())
+    }
+
+    /// Writes one exchange and chains it. Returns its number, from 1.
+    pub fn exchange(
+        &mut self,
+        request: &[u8],
+        forwarded: &[u8],
+        outcome: &Result<Answer, Fault>,
+        timing: Option<Duration>,
+    ) -> Result<u64, String> {
+        let seq = self.count + 1;
+        let ex = self.dir.join("exchanges");
+        let write = |name: String, bytes: &[u8]| {
+            let p = ex.join(name);
+            std::fs::write(&p, bytes).map_err(|e| format!("{}: {e}", p.display()))
+        };
+        write(format!("{seq:06}.request.json"), request)?;
+        write(format!("{seq:06}.forwarded.json"), forwarded)?;
+        let mut line = format!(
+            "seq={seq}\trequest={}\tforwarded={}",
+            hex(&sha(request)),
+            hex(&sha(forwarded))
+        );
+        match outcome {
+            Ok(a) => {
+                write(format!("{seq:06}.response.body"), &a.body)?;
+                let _ = write!(
+                    line,
+                    "\toutcome=status:{}\tcontent_type={}\tresponse={}\tresponse_bytes={}",
+                    a.status,
+                    field(&a.content_type),
+                    hex(&sha(&a.body)),
+                    a.body.len()
+                );
+            }
+            Err(f) => {
+                let _ = write!(line, "\toutcome=fault:{}", f.word());
+            }
+        }
+        self.append(&line)?;
+        self.count = seq;
+        if let Some(t) = timing {
+            let p = self.dir.join("timings.log");
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&p)
+                .map_err(|e| format!("{}: {e}", p.display()))?;
+            writeln!(f, "seq={seq}\tupstream_ms={}", t.as_millis())
+                .map_err(|e| format!("{}: {e}", p.display()))?;
+        }
+        Ok(seq)
+    }
+
+    pub fn head(&self) -> [u8; 32] {
+        self.head
+    }
+
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+}
+
+/// One exchange as [`verify`] read it back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Exchange {
+    pub seq: u64,
+    pub request: Vec<u8>,
+    pub forwarded: Vec<u8>,
+    /// The upstream's answer, or the fault's word.
+    pub outcome: Result<Answer, String>,
+    /// From `timings.log`, when the record has one for this exchange.
+    pub upstream_ms: Option<u64>,
+}
+
+/// A record read back and checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Verified {
+    /// The header line's fields, in order.
+    pub header: Vec<(String, String)>,
+    pub exchanges: Vec<Exchange>,
+    pub head: [u8; 32],
+}
+
+fn fields(line: &str) -> Vec<(String, String)> {
+    line.split('\t')
+        .filter_map(|f| f.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+fn get<'a>(f: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    f.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+}
+
+/// Reads the record in `dir` and checks all of it: every line's chain digest,
+/// every file's digest against its line, the exchange numbers in order, and
+/// the head file against the last line. The first thing that does not hold
+/// is the error, by line.
+pub fn verify(dir: &Path) -> Result<Verified, String> {
+    let log = std::fs::read_to_string(dir.join("relay.log"))
+        .map_err(|e| format!("{}: {e}", dir.join("relay.log").display()))?;
+    let mut timings: HashMap<u64, u64> = HashMap::new();
+    if let Ok(t) = std::fs::read_to_string(dir.join("timings.log")) {
+        for l in t.lines() {
+            let f = fields(l);
+            if let (Some(s), Some(ms)) = (
+                get(&f, "seq").and_then(|v| v.parse().ok()),
+                get(&f, "upstream_ms").and_then(|v| v.parse().ok()),
+            ) {
+                timings.insert(s, ms);
+            }
+        }
+    }
+    let mut head = [0u8; 32];
+    let mut header = None;
+    let mut exchanges = Vec::new();
+    for (n, full) in log.lines().enumerate() {
+        let at = n + 1;
+        let (line, chain) = full
+            .rsplit_once("\tchain=")
+            .ok_or_else(|| format!("relay.log line {at}: no chain digest"))?;
+        let next = chain_next(&head, line);
+        if hex(&next) != chain {
+            return Err(format!(
+                "relay.log line {at}: the chain digest does not follow from the line before it"
+            ));
+        }
+        head = next;
+        if n == 0 {
+            if !line.starts_with("om-relay-v1\t") {
+                return Err("relay.log line 1: not an om-relay-v1 header".into());
+            }
+            header = Some(fields(line));
+            continue;
+        }
+        let f = fields(line);
+        let seq: u64 = get(&f, "seq")
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| format!("relay.log line {at}: no exchange number"))?;
+        if seq != exchanges.len() as u64 + 1 {
+            return Err(format!(
+                "relay.log line {at}: exchange {seq} where {} was due",
+                exchanges.len() + 1
+            ));
+        }
+        let read = |suffix: &str, key: &str| -> Result<Vec<u8>, String> {
+            let p = dir.join("exchanges").join(format!("{seq:06}.{suffix}"));
+            let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let want =
+                get(&f, key).ok_or_else(|| format!("relay.log line {at}: no {key} digest"))?;
+            if hex(&sha(&bytes)) != want {
+                return Err(format!(
+                    "{}: its bytes are not the ones relay.log line {at} recorded",
+                    p.display()
+                ));
+            }
+            Ok(bytes)
+        };
+        let request = read("request.json", "request")?;
+        let forwarded = read("forwarded.json", "forwarded")?;
+        let outcome =
+            get(&f, "outcome").ok_or_else(|| format!("relay.log line {at}: no outcome"))?;
+        let outcome = if let Some(status) = outcome.strip_prefix("status:") {
+            let body = read("response.body", "response")?;
+            Ok(Answer {
+                status: status
+                    .parse()
+                    .map_err(|_| format!("relay.log line {at}: status {status}"))?,
+                content_type: get(&f, "content_type").unwrap_or("").to_string(),
+                body,
+            })
+        } else if let Some(word) = outcome.strip_prefix("fault:") {
+            Err(word.to_string())
+        } else {
+            return Err(format!("relay.log line {at}: outcome {outcome}"));
+        };
+        exchanges.push(Exchange {
+            seq,
+            request,
+            forwarded,
+            outcome,
+            upstream_ms: timings.get(&seq).copied(),
+        });
+    }
+    let header = header.ok_or("relay.log: empty")?;
+    let stated = std::fs::read_to_string(dir.join("relay.head"))
+        .map_err(|e| format!("{}: {e}", dir.join("relay.head").display()))?;
+    if stated.trim() != hex(&head) {
+        return Err("relay.head is not the chain digest of relay.log's last line".into());
+    }
+    Ok(Verified {
+        header,
+        exchanges,
+        head,
+    })
+}
+
+/// A relay as the edge holds it.
+#[derive(Debug)]
+pub struct Relay {
+    cfg: RelayConfig,
+    record: Arc<Mutex<Record>>,
+    /// Replay: forwarded-bytes digest to every outcome recorded for those
+    /// bytes, in the record's order, and how many of them have been given.
+    recorded: Mutex<HashMap<[u8; 32], Replayable>>,
+    /// Set once by [`Relay::stop`]; every waiting exchange ends on it.
+    stopping: tokio::sync::watch::Sender<bool>,
+    /// Exchanges begun and not yet recorded.
+    in_flight: tokio::sync::watch::Sender<usize>,
+}
+
+/// The outcomes a record holds for one request's bytes.
+#[derive(Debug, Default)]
+struct Replayable {
+    outcomes: Vec<Result<Answer, &'static str>>,
+    given: usize,
+}
+
+/// Counts one exchange in flight until it is dropped.
+struct InFlight<'a>(&'a tokio::sync::watch::Sender<usize>);
+
+impl<'a> InFlight<'a> {
+    fn begin(count: &'a tokio::sync::watch::Sender<usize>) -> InFlight<'a> {
+        count.send_modify(|n| *n += 1);
+        InFlight(count)
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
+    }
+}
+
+/// Two relays are the same only when they are the same relay: each owns its
+/// record. (The edge's configuration compares by value.)
+impl PartialEq for Relay {
+    fn eq(&self, other: &Relay) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Eq for Relay {}
+
+/// What the edge answers for one request.
+#[derive(Debug)]
+pub struct Relayed {
+    /// The exchange's number in the record (the `x-om-request-id` header).
+    pub seq: u64,
+    pub outcome: Result<Answer, Fault>,
+}
+
+/// A body the relay does not forward, in the edge's words (HTTP 400).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Unforwardable(pub String);
+
+/// Whether `host` is written as an IPv4 loopback address (127.0.0.0/8).
+///
+/// Only the literal counts. A name is resolved when the connection is made,
+/// and a hosts file or a resolver can point any name, `localhost` included,
+/// at another machine (review N-135-1); checking the resolved addresses here
+/// would not bind the later connection to them. A literal address is
+/// connected to as written, with no lookup.
+fn literal_loopback(host: &str) -> bool {
+    host.parse::<std::net::Ipv4Addr>()
+        .is_ok_and(|a| a.is_loopback())
+}
+
+impl Relay {
+    /// Opens the record (and, for a replay, verifies and loads the record it
+    /// answers from) before anything listens.
+    pub fn open(cfg: RelayConfig) -> Result<Relay, String> {
+        if cfg.model.is_empty() {
+            return Err("the upstream model id is empty".into());
+        }
+        if cfg.context_window == 0 {
+            return Err("--context-window 0: need the positions the upstream takes".into());
+        }
+        let mut recorded: HashMap<[u8; 32], Replayable> = HashMap::new();
+        match &cfg.mode {
+            Mode::Live { url, bearer, .. } => {
+                // A token is never sent in the clear to another machine.
+                if bearer.is_some() && !url.tls && !literal_loopback(&url.host) {
+                    return Err(format!(
+                        "{}: a bearer token is not sent over plain http to a host that is not \
+                         this machine; use an https URL, or write this machine as 127.0.0.1 \
+                         (a name, localhost included, is resolved and is not trusted)",
+                        url.display()
+                    ));
+                }
+                if url.tls && !cfg!(feature = "upstream-tls") {
+                    return Err(format!(
+                        "{}: an https upstream needs a build with the cargo feature upstream-tls \
+                         (cargo build -p om-server --features upstream-tls)",
+                        url.display()
+                    ));
+                }
+            }
+            Mode::Replay { from } => {
+                let v = verify(from).map_err(|e| format!("--replay {}: {e}", from.display()))?;
+                let model = get(&v.header, "model").unwrap_or("");
+                if model != cfg.model {
+                    return Err(format!(
+                        "--replay {}: recorded for model {model}, asked to serve {}",
+                        from.display(),
+                        cfg.model
+                    ));
+                }
+                for e in v.exchanges {
+                    let outcome = match e.outcome {
+                        Ok(a) => Ok(a),
+                        Err(word) => Err(known_fault(&word).ok_or_else(|| {
+                            format!(
+                                "--replay {}: exchange {} ended in the fault {word}, which this \
+                                 build does not know and so cannot answer",
+                                from.display(),
+                                e.seq
+                            )
+                        })?),
+                    };
+                    recorded
+                        .entry(sha(&e.forwarded))
+                        .or_default()
+                        .outcomes
+                        .push(outcome);
+                }
+            }
+        }
+        let record = Record::create(&cfg.run_dir, &cfg)?;
+        Ok(Relay {
+            cfg,
+            record: Arc::new(Mutex::new(record)),
+            recorded: Mutex::new(recorded),
+            stopping: tokio::sync::watch::Sender::new(false),
+            in_flight: tokio::sync::watch::Sender::new(0),
+        })
+    }
+
+    /// Tells every exchange still waiting on the upstream to end now, as the
+    /// fault `shutdown`, and every later one to end so at once. Not undone.
+    pub fn stop(&self) {
+        self.stopping.send_replace(true);
+    }
+
+    /// Resolves when no exchange is in flight: each one begun has been
+    /// recorded or has failed to be. After [`Relay::stop`] that is soon.
+    pub async fn settled(&self) {
+        let mut n = self.in_flight.subscribe();
+        // The sender is this relay's own field, so the wait cannot end on a
+        // closed channel while `self` is borrowed.
+        let _ = n.wait_for(|n| *n == 0).await;
+    }
+
+    /// Replay: the next outcome recorded for these forwarded bytes.
+    fn replayed(&self, forwarded: &[u8]) -> Result<Answer, Fault> {
+        let mut all = self.recorded.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(r) = all.get_mut(&sha(forwarded)) else {
+            return Err(Fault::ReplayMiss);
+        };
+        // Past the end the last recorded outcome stands.
+        let at = r.given.min(r.outcomes.len() - 1);
+        r.given += 1;
+        r.outcomes[at].clone().map_err(Fault::Replayed)
+    }
+
+    pub fn config(&self) -> &RelayConfig {
+        &self.cfg
+    }
+
+    /// The chain head and the number of exchanges recorded so far.
+    pub fn state(&self) -> ([u8; 32], u64) {
+        let r = self.record.lock().unwrap_or_else(|p| p.into_inner());
+        (r.head(), r.count())
+    }
+
+    /// The bytes to send upstream for a client's body: the same JSON object
+    /// with `model` set to the upstream's id. A body that is not an object,
+    /// names another model, or asks for a stream is not forwarded.
+    pub fn forwardable(&self, body: &[u8]) -> Result<Vec<u8>, Unforwardable> {
+        let mut v: serde_json::Value = serde_json::from_slice(body)
+            .map_err(|e| Unforwardable(format!("the body is not JSON: {e}")))?;
+        let Some(obj) = v.as_object_mut() else {
+            return Err(Unforwardable("the body is not a JSON object".into()));
+        };
+        match obj.get("model") {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::String(m)) if *m == self.cfg.model => {}
+            Some(other) => {
+                return Err(Unforwardable(format!(
+                    "model {other}: this server relays {} only",
+                    self.cfg.model
+                )))
+            }
+        }
+        if obj.get("stream").and_then(serde_json::Value::as_bool) == Some(true) {
+            return Err(Unforwardable(
+                "stream true: the relay answers whole replies only; streamed replies are not built"
+                    .into(),
+            ));
+        }
+        obj.insert("model".into(), self.cfg.model.clone().into());
+        Ok(v.to_string().into_bytes())
+    }
+
+    /// One exchange: call the upstream (or the record), write the exchange,
+    /// then answer. A record that cannot be written is the error: the client
+    /// is then told the server failed, and is not given an unrecorded answer.
+    ///
+    /// `client_gone` resolves when the client stops waiting. A live exchange
+    /// ends on the first of: the upstream's answer, the time limit, the
+    /// client leaving, [`Relay::stop`]. On the last two the upstream call is
+    /// dropped (its connection closes) and the exchange is recorded as that
+    /// fault, so it is in the record however the wait ended.
+    pub async fn exchange(
+        &self,
+        request: Bytes,
+        forwarded: Vec<u8>,
+        client_gone: impl std::future::Future<Output = ()>,
+    ) -> Result<Relayed, String> {
+        let _counted = InFlight::begin(&self.in_flight);
+        let started = Instant::now();
+        let (outcome, timing) = match &self.cfg.mode {
+            Mode::Replay { .. } => (self.replayed(&forwarded), None),
+            Mode::Live {
+                url,
+                bearer,
+                timeout,
+            } => {
+                let mut stopping = self.stopping.subscribe();
+                let got = tokio::select! {
+                    // An answer that has arrived is taken before any reason
+                    // to stop waiting for it.
+                    biased;
+                    got = tokio::time::timeout(
+                        *timeout,
+                        call(url, bearer.as_deref(), forwarded.clone()),
+                    ) => got.unwrap_or(Err(Fault::Timeout)),
+                    () = client_gone => Err(Fault::ClientGone),
+                    _ = stopping.wait_for(|s| *s) => Err(Fault::Shutdown),
+                };
+                (got, Some(started.elapsed()))
+            }
+        };
+        let record = self.record.clone();
+        let (outcome, seq) = tokio::task::spawn_blocking(move || {
+            let mut r = record.lock().unwrap_or_else(|p| p.into_inner());
+            let seq = r.exchange(&request, &forwarded, &outcome, timing)?;
+            Ok::<_, String>((outcome, seq))
+        })
+        .await
+        .map_err(|e| format!("the record writer ended abnormally: {e}"))??;
+        Ok(Relayed { seq, outcome })
+    }
+}
+
+/// What `GET /v1/engine` says of a relay.
+pub fn info_json(relay: &Relay) -> serde_json::Value {
+    let (head, count) = relay.state();
+    let c = relay.config();
+    let mode = match &c.mode {
+        Mode::Live { url, timeout, .. } => serde_json::json!({
+            "mode": "live", "upstream": url.display(), "timeout_seconds": timeout.as_secs()}),
+        Mode::Replay { from } => serde_json::json!({
+            "mode": "replay", "from": from.display().to_string()}),
+    };
+    serde_json::json!({
+        "relay": mode,
+        "model": c.model,
+        "context_window": c.context_window,
+        "run_dir": c.run_dir.display().to_string(),
+        "exchanges": count,
+        "head": hex(&head),
+    })
+}
+
+/// A spawned task that is aborted when this is dropped.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
+
+/// The proxy an https upstream is reached through, from `HTTPS_PROXY` (or
+/// `https_proxy`), unless `NO_PROXY` names the host (exactly, as a suffix
+/// after a dot, or `*`). Only `http://HOST:PORT` proxies are taken.
+fn proxy_for(host: &str) -> Result<Option<(String, u16)>, Fault> {
+    let var = |a: &str, b: &str| std::env::var(a).or_else(|_| std::env::var(b)).ok();
+    let Some(proxy) = var("HTTPS_PROXY", "https_proxy").filter(|p| !p.is_empty()) else {
+        return Ok(None);
+    };
+    if let Some(no) = var("NO_PROXY", "no_proxy") {
+        for entry in no.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+            let e = entry.trim_start_matches("*.").trim_start_matches('.');
+            if entry == "*" || host == e || host.ends_with(&format!(".{e}")) {
+                return Ok(None);
+            }
+        }
+    }
+    let rest = proxy
+        .strip_prefix("http://")
+        .ok_or_else(|| Fault::Proxy("HTTPS_PROXY is not an http:// address".into()))?;
+    let rest = rest.trim_end_matches('/');
+    if rest.contains('@') {
+        return Err(Fault::Proxy(
+            "HTTPS_PROXY carries user info, which is not taken".into(),
+        ));
+    }
+    let (h, p) = rest
+        .rsplit_once(':')
+        .ok_or_else(|| Fault::Proxy("HTTPS_PROXY names no port".into()))?;
+    let p = p
+        .parse()
+        .map_err(|_| Fault::Proxy("HTTPS_PROXY's port is not a number".into()))?;
+    Ok(Some((h.to_string(), p)))
+}
+
+/// Opens a tunnel to `host:port` through an HTTP proxy (`CONNECT`).
+async fn tunnel(proxy: &(String, u16), host: &str, port: u16) -> Result<TcpStream, Fault> {
+    let mut s = TcpStream::connect((proxy.0.as_str(), proxy.1))
+        .await
+        .map_err(|e| Fault::Proxy(format!("{}:{}: {e}", proxy.0, proxy.1)))?;
+    let ask = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n");
+    s.write_all(ask.as_bytes())
+        .await
+        .map_err(|e| Fault::Proxy(e.to_string()))?;
+    // Read the answer's head byte by byte: nothing past it may be consumed.
+    let mut head = Vec::new();
+    let mut b = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() > 16 * 1024 {
+            return Err(Fault::Proxy("the proxy's answer has no end".into()));
+        }
+        let n = s
+            .read(&mut b)
+            .await
+            .map_err(|e| Fault::Proxy(e.to_string()))?;
+        if n == 0 {
+            return Err(Fault::Proxy("the proxy closed the connection".into()));
+        }
+        head.push(b[0]);
+    }
+    let first = String::from_utf8_lossy(&head);
+    let first = first.lines().next().unwrap_or("");
+    let ok = first
+        .split(' ')
+        .nth(1)
+        .is_some_and(|code| code.starts_with('2'));
+    if !ok {
+        return Err(Fault::Proxy(format!("{host}:{port}: {first}")));
+    }
+    Ok(s)
+}
+
+#[cfg(feature = "upstream-tls")]
+async fn tls(stream: TcpStream, host: &str) -> Result<Box<dyn Io>, Fault> {
+    use tokio_rustls::rustls::{pki_types::ServerName, ClientConfig, RootCertStore};
+    let mut roots = RootCertStore::empty();
+    let found = rustls_native_certs::load_native_certs();
+    for cert in found.certs {
+        // A root this build cannot read is skipped; none read is the fault.
+        let _ = roots.add(cert);
+    }
+    if roots.is_empty() {
+        return Err(Fault::Tls(format!(
+            "no trust roots could be read from the platform ({} error(s))",
+            found.errors.len()
+        )));
+    }
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| Fault::Tls(e.to_string()))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let name = ServerName::try_from(host.to_string()).map_err(|e| Fault::Tls(e.to_string()))?;
+    let s = tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(name, stream)
+        .await
+        .map_err(|e| Fault::Tls(e.to_string()))?;
+    Ok(Box::new(s))
+}
+
+#[cfg(not(feature = "upstream-tls"))]
+async fn tls(_stream: TcpStream, _host: &str) -> Result<Box<dyn Io>, Fault> {
+    Err(Fault::Tls(
+        "this build has no TLS (cargo feature upstream-tls)".into(),
+    ))
+}
+
+async fn connect(url: &UpstreamUrl) -> Result<Box<dyn Io>, Fault> {
+    if !url.tls {
+        let s = TcpStream::connect((url.host.as_str(), url.port))
+            .await
+            .map_err(|e| Fault::Connect(format!("{}:{}: {e}", url.host, url.port)))?;
+        let _ = s.set_nodelay(true);
+        return Ok(Box::new(s));
+    }
+    let s = match proxy_for(&url.host)? {
+        Some(proxy) => tunnel(&proxy, &url.host, url.port).await?,
+        None => TcpStream::connect((url.host.as_str(), url.port))
+            .await
+            .map_err(|e| Fault::Connect(format!("{}:{}: {e}", url.host, url.port)))?,
+    };
+    let _ = s.set_nodelay(true);
+    tls(s, &url.host).await
+}
+
+/// One `POST <prefix>/chat/completions` on a new connection.
+async fn call(url: &UpstreamUrl, bearer: Option<&str>, body: Vec<u8>) -> Result<Answer, Fault> {
+    request(url, "POST", "/chat/completions", bearer, body).await
+}
+
+/// One request on a new connection; public so the transport can be checked
+/// against a host other than a model's (the `#[ignore]`d network test).
+pub async fn request(
+    url: &UpstreamUrl,
+    method: &str,
+    path: &str,
+    bearer: Option<&str>,
+    body: Vec<u8>,
+) -> Result<Answer, Fault> {
+    let io = connect(url).await?;
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(io))
+        .await
+        .map_err(|e| Fault::Protocol(e.to_string()))?;
+    // The connection's driver ends with this call, however the call ends: an
+    // exchange dropped while it waits (time limit, client gone, stop) closes
+    // the upstream connection then, not when the upstream next writes.
+    let driver = AbortOnDrop(tokio::spawn(conn));
+    let mut req = Request::builder()
+        .method(method)
+        .uri(format!("{}{path}", url.prefix))
+        .header(HOST, url.host_header())
+        .header(ACCEPT, "application/json")
+        .header("user-agent", "om-server-relay");
+    if !body.is_empty() {
+        req = req.header(CONTENT_TYPE, "application/json");
+    }
+    if let Some(token) = bearer {
+        let mut v = HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| Fault::Protocol("the bearer token is not a header value".into()))?;
+        v.set_sensitive(true);
+        req = req.header(AUTHORIZATION, v);
+    }
+    let req = req
+        .body(Full::new(Bytes::from(body)))
+        .map_err(|e| Fault::Protocol(e.to_string()))?;
+    let resp = sender
+        .send_request(req)
+        .await
+        .map_err(|e| Fault::Protocol(e.to_string()))?;
+    let status = resp.status().as_u16();
+    let content_type = resp
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let body = match Limited::new(resp.into_body(), MAX_REPLY_BYTES)
+        .collect()
+        .await
+    {
+        Ok(b) => b.to_bytes().to_vec(),
+        Err(e)
+            if e.downcast_ref::<http_body_util::LengthLimitError>()
+                .is_some() =>
+        {
+            return Err(Fault::TooLarge);
+        }
+        Err(e) => return Err(Fault::Protocol(e.to_string())),
+    };
+    drop(driver);
+    Ok(Answer {
+        status,
+        content_type,
+        body,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every fault a relay can record has a word of the list a replay reads
+    /// by, and each word is answered with the status of its kind: a replayed
+    /// fault is so answered as the live one was.
+    #[test]
+    fn every_fault_has_a_listed_word_and_the_status_of_its_kind() {
+        let live = [
+            Fault::Connect(String::new()),
+            Fault::Tls(String::new()),
+            Fault::Proxy(String::new()),
+            Fault::Timeout,
+            Fault::Protocol(String::new()),
+            Fault::TooLarge,
+            Fault::ReplayMiss,
+            Fault::ClientGone,
+            Fault::Shutdown,
+        ];
+        let words: Vec<&str> = live.iter().map(Fault::word).collect();
+        assert_eq!(words, FAULT_WORDS);
+        for f in &live {
+            let replayed = Fault::Replayed(known_fault(f.word()).unwrap());
+            assert_eq!(replayed.word(), f.word());
+            assert_eq!(replayed.status(), f.status(), "{}", f.word());
+            assert!(replayed.message().contains(f.word()));
+        }
+        let status = |w: &str| fault_status(w).as_u16();
+        assert_eq!(
+            FAULT_WORDS.map(status),
+            [502, 502, 502, 504, 502, 502, 404, 504, 503]
+        );
+        assert_eq!(known_fault("novel"), None);
+    }
+
+    /// A record that verifies but holds a fault word this build does not
+    /// know is not replayed: the replay could not say how the live edge
+    /// answered it. Refused before the replay's own record is opened.
+    #[test]
+    fn a_record_with_a_fault_this_build_does_not_know_is_not_replayed() {
+        let base = std::env::temp_dir().join(format!("om-relay-novel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (src, dst) = (base.join("src"), base.join("dst"));
+        let cfg = |mode: Mode, run_dir: &Path| RelayConfig {
+            mode,
+            model: "m".into(),
+            context_window: 8,
+            run_dir: run_dir.to_path_buf(),
+        };
+        let live = Mode::Live {
+            url: UpstreamUrl::parse("http://127.0.0.1:9/v1").unwrap(),
+            bearer: None,
+            timeout: Duration::from_secs(1),
+        };
+        let mut r = Record::create(&src, &cfg(live, &src)).unwrap();
+        for name in ["000001.request.json", "000001.forwarded.json"] {
+            std::fs::write(src.join("exchanges").join(name), b"{}").unwrap();
+        }
+        let digest = hex(&sha(b"{}"));
+        r.append(&format!(
+            "seq=1\trequest={digest}\tforwarded={digest}\toutcome=fault:novel"
+        ))
+        .unwrap();
+        assert_eq!(
+            verify(&src).unwrap().exchanges[0].outcome,
+            Err("novel".to_string())
+        );
+        let err = Relay::open(cfg(Mode::Replay { from: src.clone() }, &dst)).unwrap_err();
+        assert!(
+            err.contains("exchange 1 ended in the fault novel, which this build does not know"),
+            "{err}"
+        );
+        assert!(!dst.exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Review N-135-1: only an address written as IPv4 loopback is this
+    /// machine for the purpose of sending a token in the clear. A name is
+    /// not, whatever it usually resolves to, and neither is a short or
+    /// zero-padded form that some resolvers read as 127.0.0.1.
+    #[test]
+    fn only_a_written_loopback_address_is_this_machine() {
+        for yes in ["127.0.0.1", "127.8.9.1", "127.255.255.254"] {
+            assert!(literal_loopback(yes), "{yes}");
+        }
+        for no in [
+            "localhost",
+            "localhost.localdomain",
+            "ip6-localhost",
+            "127.1",
+            "0127.0.0.1",
+            "0.0.0.0",
+            "128.0.0.1",
+            "10.0.0.1",
+            "127.0.0.1.example.com",
+            "",
+        ] {
+            assert!(!literal_loopback(no), "{no}");
+        }
+    }
+}

@@ -1,0 +1,5 @@
+Created two small files:
+- file1.txt contains: "Hello from file 1"
+- file2.txt contains: "This is the second file"
+
+Both files were created and read back successfully.
