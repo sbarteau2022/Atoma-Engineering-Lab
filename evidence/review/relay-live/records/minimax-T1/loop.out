@@ -1,0 +1,16 @@
+endpoint: context window 1000000 reported by http://127.0.0.1:18080/v1/models
+outcome: TimeBudget
+turns: 2
+tool_calls: 0
+tokens_reported: 0
+http_exchanges: 3
+log_head: 7685cd47448f5941b02822bbb66168e0eab4e866f42450d066776c5999508deb
+plan_digest: 55cc49ba82c2cfbe8012bd78350b7e69b0ec6654e9e8dd6290af94e9d9da020b
+replay: the same chain
+frontier: this run opens no goal
+failed_attempts: 3
+faults: 3
+fault: turn=1 site=ModelCall { attempt: 1 } text=status=504, body="{\"error\":{\"code\":\"upstream_timeo"
+fault: turn=1 site=ModelCall { attempt: 2 } text=status=504, body="{\"error\":{\"code\":\"upstream_timeo"
+fault: turn=2 site=ModelCall { attempt: 1 } text=status=504, body="{\"error\":{\"code\":\"upstream_timeo"
+written under /tmp/rlwork/minimax-T1/loop/out

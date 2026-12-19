@@ -1,0 +1,15 @@
+endpoint: context window 1000000 reported by http://127.0.0.1:18080/v1/models
+outcome: TimeBudget
+turns: 2
+tool_calls: 0
+tokens_reported: 0
+http_exchanges: 2
+log_head: 1e5cff0b13eb9c38b4bbfc17630cde2dae50198d91d01df2863d87893f8d16c9
+plan_digest: 6d056dff96152287125d3ce537f5be6537f8febee83c04eb3e10ff1580e108d3
+replay: the same chain
+frontier: this run opens no goal
+failed_attempts: 2
+faults: 2
+fault: turn=1 site=ModelCall { attempt: 1 } text=http: the wall budget passed
+fault: turn=2 site=ModelCall { attempt: 1 } text=status=502, body="{\"error\":{\"code\":\"upstream_proto"
+written under /tmp/rlwork/minimax-T2/loop/out
