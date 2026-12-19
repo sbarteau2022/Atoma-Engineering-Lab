@@ -42,6 +42,11 @@ struct RowCounts {
     uint64_t passes = 0, rows = 0;
 };
 
+// Packet T-S1a (rt_engine_step_program_get): keys traced, steps run through a program, traces MLX made.
+struct StepProgramCounts {
+    uint64_t programs = 0, steps = 0, traces = 0;
+};
+
 class Executor {
 public:
     virtual ~Executor() = default;
@@ -68,6 +73,11 @@ public:
     // A page or a snapshot is about to change outside a step: whatever was enqueued ahead is discarded.
     virtual void pools_changed() {}
     virtual OverlapCounts overlap_counts() const { return {}; }
+    // Packet T-S1a, rt_engine_set_step_program. An executor without a step program refuses any mode but off.
+    virtual void set_step_program(uint32_t mode) {
+        if (mode != RT_STEP_PROGRAM_OFF) fail(RT_UNSUPPORTED, "this executor has no step program");
+    }
+    virtual StepProgramCounts step_program_counts() const { return {}; }
 };
 
 // Deterministic CPU toy model for tests (RT_EXECUTOR_REFERENCE). Contract:

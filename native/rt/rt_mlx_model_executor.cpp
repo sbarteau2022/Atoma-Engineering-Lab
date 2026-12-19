@@ -480,6 +480,7 @@ public:
         for (uint32_t i = 0; i < st.ignored_prefix_count; ++i) ignored_.emplace_back(st.ignored_prefixes[i]);
         if (page_tokens == 0) fail(RT_INVALID_ARGUMENT, Diag("mlx executor: page_tokens is 0"));
         layers_.assign(m.layers, m.layers + m.layer_count);
+        for (const rt_layer_desc& Ld : layers_) attention_layers_ += Ld.kind == RT_LAYER_FULL_ATTENTION ? 1u : 0u;
         if (m.injection_count > 0 && m.injections) {
             injections_.assign(m.injections, m.injections + m.injection_count);
         }
@@ -577,6 +578,15 @@ public:
     void execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots, const EmbedPool& embeds,
                  ExecOutput& out) override;
     void set_overlap(bool on) override { overlap_ = on; }
+    void set_step_program(uint32_t mode) override {
+        if (mode != RT_STEP_PROGRAM_OFF && verify_arm_)
+            fail(RT_UNSUPPORTED, Diag("mlx executor: the step program and the verify arm are not measured together")
+                                     .kv("mode", mode));
+        program_ = mode;
+    }
+    StepProgramCounts step_program_counts() const override {
+        return {prog_count_.load(), prog_steps_.load(), prog_traces_.load()};
+    }
     void end_sequence(uint64_t seq_id) override {
         if (!overlap_) return;
         std::lock_guard<std::mutex> lk(ahead_mu_);
@@ -1048,7 +1058,8 @@ private:
                         const std::optional<mx::array>& past_v, const mx::array* kv_pool,
                         const mx::array* block_table_u32, uint64_t kv_base,
                         mx::array& new_k, mx::array& new_v, const mx::array* pend_k = nullptr,
-                        const mx::array* pend_v = nullptr) const {
+                        const mx::array* pend_v = nullptr, const mx::array* pos_in = nullptr,
+                        const mx::array* n_ctx_in = nullptr) const {
         // pend_k/pend_v [1, Hkv, 1, D]: the row of token `ctx`, computed by the step before and not yet written to
         // the pool (K-11 arm (a)). This step's own rows then start one position later.
         const int pos = int(ctx) + (pend_k ? pend_k->shape(2) : 0);
@@ -1078,8 +1089,15 @@ private:
         q = paged_dec ? mx::reshape(q, {Hq, 1, D}, *s_) : mx::transpose(q, {0, 2, 1, 3}, *s_);
         k = mx::transpose(k, {0, 2, 1, 3}, *s_);
         v = mx::transpose(v, {0, 2, 1, 3}, *s_);
-        q = mx::fast::rope(q, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
-        k = mx::fast::rope(k, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
+        // Packet T-S1a: in a step program the position is an input array, so one trace serves every position. MLX's
+        // RoPE with an offset array gives the scalar call's bits (checked on the CPU build; the M1 checks Metal).
+        if (pos_in) {
+            q = mx::fast::rope(q, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, *pos_in, std::nullopt, *s_);
+            k = mx::fast::rope(k, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, *pos_in, std::nullopt, *s_);
+        } else {
+            q = mx::fast::rope(q, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
+            k = mx::fast::rope(k, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
+        }
         new_k = k;
         new_v = v;
         if (pend_k) {
@@ -1104,7 +1122,7 @@ private:
                                        uint32_t(layout_.page_floats()), uint32_t(kv_base)};
             auto kr = mx::reshape(k, {Hkv, n_new, D}, *s_);
             auto vr = mx::reshape(v, {Hkv, n_new, D}, *s_);
-            auto o = rt::paged_sdpa(q, kr, vr, view, Ld.attn_scale, sel, *s_);
+            auto o = rt::paged_sdpa(q, kr, vr, view, Ld.attn_scale, sel, *s_, n_ctx_in);
             y = mx::reshape(o, {1, 1, Hq * D}, *s_);
         } else {
             auto keys = past_k ? mx::concatenate({*past_k, k}, 2, *s_) : k;
@@ -1291,6 +1309,31 @@ private:
                            mx::bfloat16, *s_)};
     }
 
+    // read_state in a step program: the row is an input array and the pool an input, so the trace holds no row number.
+    // take() of one row then the same column slices: the same copy of the same floats as read_state.
+    std::pair<mx::array, mx::array> read_state_at(uint32_t li, const mx::array& pool, const mx::array& row) const {
+        const int Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim),
+                  Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
+        const int cd = 2 * Hk * Dk + Hv * Dv;
+        const uint64_t st_at = state_off_[li], cv_at = st_at + uint64_t(Hv) * Dv * Dk, end = cv_at + uint64_t(K - 1) * cd;
+        const mx::array r = mx::take(pool, row, 0, *s_);  // [1, floats]
+        return {mx::reshape(mx::slice(r, {0, int(st_at)}, {1, int(cv_at)}, *s_), {1, Hv, Dv, Dk}, *s_),
+                mx::astype(mx::reshape(mx::slice(r, {0, int(cv_at)}, {1, int(end)}, *s_), {1, K - 1, cd}, *s_),
+                           mx::bfloat16, *s_)};
+    }
+
+    // Packet T-S1a: the inputs of a step program. What the lazy build reads from the host for one step (the position,
+    // the snapshot row, the block table, the paged kernel's counts) and the pools it reads are input arrays here, so
+    // the traced program holds no value of one step and serves every step of its key (step_key).
+    struct ProgIn {
+        mx::array pos;                       // int32 [1]: the position of the step's token
+        std::optional<mx::array> snap_pool;  // the snapshot pool, with snap_row
+        std::optional<mx::array> snap_row;   // int32 [1]: the row the recurrent state is read from
+        std::optional<mx::array> kv_pool;    // the K/V page pool, with blocks
+        std::optional<mx::array> blocks;     // int32 [pages] (gather read) or uint32 [band] (paged read)
+        std::optional<mx::array> n_ctx;      // uint32 [2] = {ctx + 1, ctx}: the paged kernel's counts
+    };
+
     // What one sequence's step needs of the plan, checked.
     struct StepIn {
         const rt_seq_plan* plan;
@@ -1304,7 +1347,7 @@ private:
     // unevaluated: its K/V row is row `ctx`, its recurrent state is this step's, and the snapshot is not read.
     StepGraph build_step(mx::array x, uint32_t ctx, uint32_t L, bool gpu_greedy,
                          const rt_page_ref* blocks, const rt_snapshot_ref* snap_in, PagePool& pages,
-                         SnapshotStore& snapshots, const StepGraph* prev) const {
+                         SnapshotStore& snapshots, const StepGraph* prev, const ProgIn* pin = nullptr) const {
         using clk = std::chrono::steady_clock;
         auto ms = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
         const uint32_t P = layout_.page_tokens;
@@ -1313,7 +1356,11 @@ private:
         const bool paged_step = attn_read_ == RT_MLX_ATTN_PAGED_DECODE && ctx > 0 && L == 1;
         std::optional<mx::array> idx_arr;
         std::optional<mx::array> block_table_u32;
-        if (ctx > 0) {
+        if (pin && ctx > 0 && pin->blocks) {
+            // Packet T-S1a: the block table is the program's input; `blocks` is not read.
+            if (paged_step) block_table_u32.emplace(*pin->blocks);
+            else idx_arr.emplace(*pin->blocks);
+        } else if (ctx > 0) {
             const uint32_t num_blocks = (ctx + P - 1) / P;
             if (paged_step) {
                 std::vector<uint32_t> b_idx(num_blocks);
@@ -1339,7 +1386,7 @@ private:
                 std::optional<mx::array> pk, pv;
                 if (ctx > 0 && !paged_layer) {
                     const auto tg = clk::now();
-                    const mx::array& pool = pages.device_array();
+                    const mx::array& pool = pin && pin->kv_pool ? *pin->kv_pool : pages.device_array();
                     const uint32_t num_blocks = (ctx + P - 1) / P;
                     if (!idx_arr) {
                         std::vector<int32_t> b_idx(num_blocks);
@@ -1347,8 +1394,8 @@ private:
                         idx_arr.emplace(b_idx.data(), mx::Shape{int(num_blocks)}, mx::int32);
                     }
                     mx::array slot_slice = mx::slice(pool, {0, int(kv_s.base)},
-                                                     {int(pages.page_count()), int(kv_s.base + 2ull * P * Hkv * D)}, *s_);
-                    slot_slice = mx::reshape(slot_slice, {int(pages.page_count()), 2, int(P), Hkv, D}, *s_);
+                                                     {pool.shape(0), int(kv_s.base + 2ull * P * Hkv * D)}, *s_);
+                    slot_slice = mx::reshape(slot_slice, {pool.shape(0), 2, int(P), Hkv, D}, *s_);
                     mx::array gathered = mx::take(slot_slice, *idx_arr, 0, *s_);
                     gathered = mx::transpose(gathered, {1, 3, 0, 2, 4}, *s_);
                     gathered = mx::reshape(gathered, {2, Hkv, int(num_blocks * P), D}, *s_);
@@ -1359,15 +1406,18 @@ private:
                 if (paged_layer) ++so.attn_paged;
                 else ++so.attn_gather;
                 mx::array nk = h, nv = h;
-                r = attention(h, li, ctx, pk, pv, paged_layer ? &pages.device_array() : nullptr,
+                const mx::array* kv_pool = pin && pin->kv_pool ? &*pin->kv_pool : &pages.device_array();
+                r = attention(h, li, ctx, pk, pv, paged_layer ? kv_pool : nullptr,
                               paged_layer ? &(*block_table_u32) : nullptr, kv_s.base, nk, nv,
                               prev ? &prev->kv_out[so.kv_out.size()].k : nullptr,
-                              prev ? &prev->kv_out[so.kv_out.size()].v : nullptr);
+                              prev ? &prev->kv_out[so.kv_out.size()].v : nullptr, pin ? &pin->pos : nullptr,
+                              pin && pin->n_ctx ? &*pin->n_ctx : nullptr);
                 so.kv_out.push_back({li, nk, nv});
             } else {
                 const auto ts = clk::now();
                 auto [state, conv] = prev ? std::pair(prev->st_out[so.st_out.size()].state, prev->st_out[so.st_out.size()].conv)
-                                          : read_state(li, snap_in, snapshots);
+                                     : pin && pin->snap_row ? read_state_at(li, *pin->snap_pool, *pin->snap_row)
+                                                            : read_state(li, pin ? nullptr : snap_in, snapshots);
                 so.state_ms += ms(ts, clk::now());
                 r = gated_delta(h, li, conv, state);
                 so.st_out.push_back({li, conv, state});
@@ -1626,6 +1676,124 @@ private:
         return StepIn{&s, std::move(tokens), ctx, blocks, has_snap_in, gpu_greedy};
     }
 
+    // ---- the step program (packet T-S1a, ONE_MIND.md 3.4.5.2) ------------------------------------------------
+    // One single-token greedy step of one sequence. The key names everything the graph's structure depends on;
+    // everything that changes from step to step is an input. The first step of a key traces build_step with the
+    // inputs as arrays (mx::compile); every later step of that key replays the trace, so nothing of the model is
+    // built again: the weights are held in the program, and only its inputs are new.
+    StepGraph run_program(const StepIn& in, PagePool& pages, SnapshotStore& snapshots) const {
+        const rt_seq_plan& s = *in.plan;
+        const uint32_t ctx = in.ctx, P = layout_.page_tokens;
+        const bool snap = in.has_snap_in;
+        const bool attn = ctx > 0 && attention_layers_ > 0;
+        const bool paged = attn && attn_read_ == RT_MLX_ATTN_PAGED_DECODE;
+        const uint32_t pages_read = attn ? (ctx + P - 1) / P : 0;
+        uint32_t band = pages_read;
+        std::string key = std::string("s") + (snap ? "1" : "0") + "c" + (ctx > 0 ? "1" : "0");
+        if (paged) {
+            // The block table is padded to a power of two: one program serves every context of the band. The
+            // kernel reads only the entries the context needs (rt_paged_kv_fast), so the padding is never read.
+            band = 1;
+            while (band < pages_read) band *= 2;
+            key += "p" + std::to_string(band);
+            for (const rt_layer_desc& Ld : layers_) {
+                if (Ld.kind != RT_LAYER_FULL_ATTENTION) continue;
+                const auto sel = rt::paged_sdpa_select(arch_, int(ctx) + 1, int(Ld.q_heads), int(Ld.kv_heads), 1,
+                                                       int(Ld.head_dim));
+                key += "k" + std::to_string(int(sel.kind)) + "b" + std::to_string(sel.blocks);
+            }
+        } else if (attn) {
+            // The gather read slices the gathered pages to the context: its shapes move with it, so the context
+            // is in the key and such a program serves one step. It exists so that a machine without the paged
+            // kernel (the cloud's CPU build) runs the attention layers through the same path; the M1 serves the
+            // paged read.
+            key += "g" + std::to_string(ctx);
+        }
+
+        // The inputs, in the order the program reads them (prog_inputs).
+        std::vector<mx::array> args;
+        args.push_back(mx::array(in.tokens.data(), mx::Shape{1}, mx::uint32));
+        const int32_t pos = int32_t(ctx);
+        args.push_back(mx::array(&pos, mx::Shape{1}, mx::int32));
+        if (snap) {
+            const int32_t row = int32_t(s.snapshot_in.index);
+            args.push_back(snapshots.device_array());
+            args.push_back(mx::array(&row, mx::Shape{1}, mx::int32));
+        }
+        if (attn) {
+            args.push_back(pages.device_array());
+            if (paged) {
+                std::vector<uint32_t> table(band, 0u);
+                for (uint32_t b = 0; b < pages_read; ++b) table[b] = in.blocks[b].index;
+                args.emplace_back(table.data(), mx::Shape{int(band)}, mx::uint32);
+                const uint32_t n_ctx[2] = {ctx + 1, ctx};
+                args.emplace_back(n_ctx, mx::Shape{2}, mx::uint32);
+            } else {
+                std::vector<int32_t> table(pages_read);
+                for (uint32_t b = 0; b < pages_read; ++b) table[b] = int32_t(in.blocks[b].index);
+                args.emplace_back(table.data(), mx::Shape{int(pages_read)}, mx::int32);
+            }
+        }
+
+        auto it = programs_.find(key);
+        if (it == programs_.end()) {
+            // `this` outlives the program: programs_ is the executor's, and MLX drops a compiled function's trace
+            // when the function is destroyed. Pages and snapshots are the engine's, alive as long as it is.
+            PagePool* pp = &pages;
+            SnapshotStore* sp = &snapshots;
+            const uint32_t trace_ctx = ctx;
+            CompiledFn traced = [this, pp, sp, snap, attn, paged, trace_ctx](const std::vector<mx::array>& a) {
+                ++prog_traces_;
+                size_t k = 0;
+                const mx::array ids = a[k++];
+                ProgIn pin{a[k++], std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt};
+                if (snap) {
+                    pin.snap_pool.emplace(a[k++]);
+                    pin.snap_row.emplace(a[k++]);
+                }
+                if (attn) {
+                    pin.kv_pool.emplace(a[k++]);
+                    pin.blocks.emplace(a[k++]);
+                    if (paged) pin.n_ctx.emplace(a[k++]);
+                }
+                // `trace_ctx` decides only what the key fixes (whether there is context and, for the gather read,
+                // its length); the position and the paged counts are inputs. snapshot_in is read only through pin.
+                const rt_snapshot_ref marker{};
+                StepGraph g = build_step(embed(ids), trace_ctx, 1, true, nullptr, snap ? &marker : nullptr, *pp, *sp,
+                                         nullptr, &pin);
+                return g.outs;
+            };
+            it = programs_.emplace(key, mx::compile(std::move(traced))).first;
+            ++prog_count_;
+        }
+        std::vector<mx::array> outs = it->second(args);
+        ++prog_steps_;
+
+        // The outputs are build_step's, in push_state's order: the token, each attention layer's new K and V, each
+        // recurrent layer's conv and state, then the finite flags.
+        StepGraph g;
+        size_t k = 1;
+        for (uint32_t li = 0; li < layers_.size(); ++li)
+            if (layers_[li].kind == RT_LAYER_FULL_ATTENTION) {
+                g.kv_out.push_back({li, outs.at(k), outs.at(k + 1)});
+                k += 2;
+            }
+        for (uint32_t li = 0; li < layers_.size(); ++li)
+            if (layers_[li].kind != RT_LAYER_FULL_ATTENTION) {
+                g.st_out.push_back({li, outs.at(k), outs.at(k + 1)});
+                k += 2;
+            }
+        if (k + 1 != outs.size())
+            fail(RT_INTERNAL, Diag("mlx executor: the step program's outputs are not the step's")
+                                  .kv("outputs", uint64_t(outs.size()))
+                                  .kv("expected", uint64_t(k + 1)));
+        g.finite = outs.back();
+        if (paged) g.attn_paged = attention_layers_;
+        else if (attn) g.attn_gather = attention_layers_;
+        g.outs = std::move(outs);
+        return g;
+    }
+
     void run_seq(const OwnedPlan& plan, size_t i, PagePool& pages, SnapshotStore& snapshots,
                  const EmbedPool& embeds, SeqOutput& so) const {
         using clk = std::chrono::steady_clock;
@@ -1647,6 +1815,20 @@ private:
             mx::eval(g.outs);
             mx::synchronize(*s_);
             commit(plan, in, g, pages, snapshots, so, bytes_out);
+            return;
+        }
+        // Packet T-S1a: a single-token greedy step of one sequence runs through its step program when one is on.
+        const bool by_program = program_ != RT_STEP_PROGRAM_OFF && !overlap_ && gpu_greedy && L == 1 && s.embed_count == 0;
+        if (by_program) {
+            StepGraph g = run_program(in, pages, snapshots);
+            mx::eval(g.outs);
+            mx::synchronize(*s_);
+            commit(plan, in, g, pages, snapshots, so, bytes_out);
+            if (profile_) {
+                const auto t_end = clk::now();
+                std::fprintf(stderr, "RT_PROFILE seq=%llu ctx=%u L=%u program=1 step_ms=%.3f\n",
+                             (unsigned long long)s.seq_id, ctx, L, ms(t_start, t_end));
+            }
             return;
         }
         mx::array x = embed(tokens);
@@ -2044,6 +2226,11 @@ private:
     // Packet S-7c: the passes that computed several sequences' rows, and those rows.
     bool rows_ = false;
     bool verify_arm_ = false;  // packet U-1: RT_MLX_ARM_VERIFY
+    // Packet T-S1a. `program_` is fixed before the first step; the programs are made and run on the engine's worker.
+    uint32_t program_ = RT_STEP_PROGRAM_OFF;
+    uint32_t attention_layers_ = 0;
+    mutable std::unordered_map<std::string, CompiledFn> programs_;
+    mutable std::atomic<uint64_t> prog_count_{0}, prog_steps_{0}, prog_traces_{0};
     mutable std::atomic<uint64_t> row_passes_{0}, row_rows_{0};
     std::vector<std::string> ignored_;
     mutable std::unordered_set<std::string> read_;  // tensors the forward's checks named; cleared after construction

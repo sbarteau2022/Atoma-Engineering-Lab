@@ -224,6 +224,16 @@ public:
                      : rt_engine_create(&m, &p, on_complete, &waiter_, &err);
         if (!engine_) die("rt_engine_create", err);
     }
+    // The engine comes from `make`, which is handed the driver's completion
+    // callback and its context (a test that opens real weights through
+    // rt_engine_create_mlx_conv builds the engine itself).
+    using EngineFactory = std::function<rt_engine*(rt_complete_fn, void*, rt_error*)>;
+    Driver(const Model& model, uint32_t page_tokens, const EngineFactory& make)
+        : model_(model), page_tokens_(page_tokens) {
+        rt_error err{};
+        engine_ = make(on_complete, &waiter_, &err);
+        if (!engine_) die("engine factory", err);
+    }
     ~Driver() { rt_engine_destroy(engine_); }
     Driver(const Driver&) = delete;
     Driver& operator=(const Driver&) = delete;

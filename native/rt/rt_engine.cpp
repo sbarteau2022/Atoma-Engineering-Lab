@@ -272,6 +272,7 @@ struct rt_engine {
     uint64_t rejected = 0;
     bool shutting_down = false;
     bool overlap = false;  // rt_engine_set_overlap
+    uint32_t step_program = RT_STEP_PROGRAM_OFF;  // rt_engine_set_step_program
     bool capture = false;  // rt_engine_set_capture (packet ASYNC-1)
     // Collected tickets' captures, kept until rt_capture_release.
     std::unordered_map<uint64_t, std::vector<Captured>> captures;
@@ -1158,8 +1159,49 @@ int32_t rt_engine_set_overlap(rt_engine* engine, uint32_t on, rt_error* err) {
                                   .kv("asked", on));
         if (on == 1u && engine->pages.content_check())
             rt::fail(RT_BUSY, "the overlapped step and content checking exclude each other, and checking is on");
+        if (on == 1u && engine->step_program != RT_STEP_PROGRAM_OFF)
+            rt::fail(RT_BUSY, Diag("the overlapped step and the step program are not measured together, and the "
+                                   "program is on")
+                                  .kv("step_program", engine->step_program));
         engine->executor->set_overlap(on == 1u);
         engine->overlap = on == 1u;
+    });
+}
+
+int32_t rt_engine_set_step_program(rt_engine* engine, uint32_t mode, rt_error* err) {
+    static const char kSite[] = "rt_engine_set_step_program";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (mode != RT_STEP_PROGRAM_OFF && mode != RT_STEP_PROGRAM_COMPILED)
+            rt::fail(RT_INVALID_ARGUMENT, Diag("mode: need RT_STEP_PROGRAM_OFF or RT_STEP_PROGRAM_COMPILED").kv("got", mode));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", mode));
+        if (engine->submitted != 0)
+            rt::fail(RT_BUSY, Diag("the step program is fixed once a plan has been submitted")
+                                  .kv("submitted", engine->submitted)
+                                  .kv("asked", mode));
+        if (mode != RT_STEP_PROGRAM_OFF && engine->overlap)
+            rt::fail(RT_BUSY, "the step program and the overlapped step are not measured together, and overlap is on");
+        engine->executor->set_step_program(mode);
+        engine->step_program = mode;
+    });
+}
+
+int32_t rt_engine_step_program_get(const rt_engine* engine, uint32_t* mode, uint64_t* programs, uint64_t* steps,
+                                   uint64_t* traces, rt_error* err) {
+    static const char kSite[] = "rt_engine_step_program_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!mode) return null_arg(err, kSite, "mode");
+    if (!programs) return null_arg(err, kSite, "programs");
+    if (!steps) return null_arg(err, kSite, "steps");
+    if (!traces) return null_arg(err, kSite, "traces");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        const rt::StepProgramCounts c = engine->executor->step_program_counts();
+        *mode = engine->step_program;
+        *programs = c.programs;
+        *steps = c.steps;
+        *traces = c.traces;
     });
 }
 
