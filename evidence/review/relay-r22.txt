@@ -475,6 +475,103 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
       cache, a model, a notice kind other than the held call's on this bench (a time
       warning needs a run long enough to raise one).
 
+  6.6 Result 5: RELAY-LIVE, the first live API runs (2026-12-19 14:49Z to 15:44Z), run as
+      4.6 fixes them. Environment "Atoma lab (model APIs)" read first (both hosts, one
+      Authorization secret each). Build: 6f9e30f (merge of this PR's e88b0d5 and PR 131's
+      5827e91, conflicts as 4.6 b says); model ids and windows committed in 60ed863
+      BEFORE the first chat call (evidence/review/relay-live/MODELS.txt, raw /models lists
+      beside it). Raw report and replays: evidence/review/relay-live/relay-live.out.txt;
+      every record and run folder: evidence/review/relay-live/records/. Scripts:
+      scripts/bench/relay_live.sh, scripts/bench/relay_live_replay.sh.
+      No key is in any file: the proxy injected it; the relay was given a placeholder.
+      Models: RUN Beam-1.0-501B-A23B, moonshotai/kimi-k3.1-pro, minimaxai/minimax-m3.1-flash,
+      z-ai/glm-5.3-flash. NOT RUN: Mistral 4 Large (absent from the NVIDIA list; the only
+      "mistral" id is an embedding model) and Nemotron (no version stated; nine ids tie on
+      `created`, so rule 4.6 d picks none; put to the owner).
+      Confinement (4.6 f): om-loop ran as user rlrun, PATH only, in an empty folder; an
+      iptables owner rule let rlrun reach only TCP 127.0.0.1:18080 (the relay). Checked
+      before the runs: rlrun could not reach the proxy (127.0.0.1:35319) nor resolve a host.
+      Residue: rlrun can read world-readable files of the container.
+
+      Per run (T1 = the file task, T2 = four `sleep 15` with --wall-seconds 60):
+        run          outcome                 turns calls exchanges  upstream_ms
+        beam T1      ModelFailed(BadRequest)  2    1     200,400    1023, 127
+        beam T2      TimeBudget               2    4     200,400    658, 664
+        kimi T1      TimeBudget               2    0     3 timeouts 300000 x3
+        kimi T2      TimeBudget               2    0     2 timeouts 300000 x2
+        minimax T1   TimeBudget               2    0     3 timeouts 300000 x3
+        minimax T2   TimeBudget               2    0     1 protocol 118230 (turn 1 lost, F-L4)
+        glm T1       Finished                 2    1     200,200    289225, 229643
+        glm T2       TimeBudget               2    0     protocol,timeout 102561, 300000
+      All 8 records verify (PASS). Harness join: 17 of 18 requests found by digest; the
+      miss is F-L4.
+
+      H-RL5 (counts, descriptive): finished 1 of 8 (glm T1). Faults: Beam 2 of 2 runs end on
+      a 400 (F-L1); Kimi and MiniMax gave no reply within the relay's 300 s on any call
+      (8 timeouts) and one 502 protocol fault; GLM answered twice (229 s and 289 s for
+      183 and 202 completion tokens) and timed out once. The NVIDIA endpoints were slow
+      or stalled today on non-streamed requests; with no reply this says nothing about
+      those models' agentic quality.
+      H-RL6: own edge prepared 17 of 17 recorded requests; no refusal (H-RL2 holds live).
+            Prefix share is read with H-RL9 below.
+      H-RL7: stated cached_tokens: beam T2 192 of 223 prompt tokens (0.86) on its first
+            request; beam T1 0 of 210; glm T1 0 of 868. Beside it our prefix share on
+            glm T1: 471 of 709 (0.66). n is too small for more.
+      H-RL8: NOT DECIDABLE. TORUS-API needs a HOME and a HELD-OUT set of runs on other
+            tasks; the live sitting gave 4 model replies with content (Beam 2, GLM 2).
+            Nothing of toroidal part 8 is read from this.
+      H-RL9: KILLED. "requests that rewrite earlier context" is not "none" on 5 runs:
+            beam T2 ex 2, kimi T1 ex 3, kimi T2 ex 2, minimax T1 ex 3,
+            glm T2 ex 2; each keeps 3 of ~480 tokens. The carrier is one thing: when the
+            time budget is spent, om-loop sends a last request WITHOUT the `tools`
+            declarations (and with max_tokens 512) to ask for a summary. Our template
+            puts the tools in the system block, so the whole prefix changes (F-L2).
+            Runs that never reached the time-up turn (beam T1, glm T1) read "none".
+      H-RL10: KILLED as written. T1 replays: beam 2 of 2 byte-identical, same outcome;
+            glm 1 of 2: request 2 differs only in the tool result, where the model's own
+            `ls -l` printed the clock (15:34 live, 15:45 replay). kimi T1 and minimax T1
+            1 of 3: the replay relay answers a recorded fault (timeout) with
+            "upstream_replay_miss" 404, so a run that met a fault cannot be replayed
+            (F-L5). T2 (no prediction): beam 1 of 2 (the time-out text holds
+            wall_millis), the rest 1 of 2 for the F-L5 reason.
+
+      Findings, each with where it goes:
+      F-L1 (harness, packet HAR-REASON). Beam requires every earlier assistant message's
+           `reasoning_content` to be sent back: 400 missing_required_parameter
+           "messages[2].reasoning_content". om-loop drops the provider's reasoning text
+           from its history, so no Beam run can pass turn 2. GLM also returns
+           reasoning_content (177 of 183 completion tokens were reasoning) and accepted the
+           history without it. Fix: keep a reply's reasoning text in the turn record and
+           send it back verbatim where the provider returned it. Note: our own-edge
+           "rewrite" line cannot see this drop, because the recorded request never held
+           the reasoning; the rewrite measure needs a reasoning-aware twin.
+      F-L2 (harness, HAR-NOTICE follow-up). The time-up summary request drops `tools` and
+           changes max_tokens, which rewrites the whole prompt prefix (H-RL9). Fix: keep
+           the declarations and say "no more tool calls" in the message (the notice text
+           already says so), or send tool_choice "none" where the provider takes it.
+      F-L3 (harness). The wall budget does not bound the run: kimi T2 and glm T2 had
+           --wall-seconds 60 and took 364 s and 363 s, because after the wall passed
+           om-loop still sends the summary request with the full 300 s model-call limit.
+           kimi T1 (600 s wall) took 906 s for the same reason. Fix: the summary call gets
+           min(model-call limit, a small fixed grace) and the grace is stated in run.txt.
+      F-L4 (relay). An exchange still in flight when the relay stops is not recorded:
+           minimax T2's turn-1 request (abandoned by om-loop at the wall) was still
+           waiting upstream when the run ended and the relay was stopped; the record holds
+           only the later request, and the harness join misses 1 of 2. Also: when the
+           client goes away the relay keeps the upstream call open to its own timeout.
+           Fix: on client disconnect, cancel upstream and record the exchange as a fault
+           "client_gone"; on shutdown, record in-flight exchanges as "shutdown".
+      F-L5 (relay). --replay does not answer recorded faults: a recorded timeout or
+           protocol fault is answered "upstream_replay_miss" 404. Fix: replay a recorded
+           fault as the same status the live edge gave (504, 502).
+      F-L6 (harness, from glm T1 and H-RL10). A replay that re-executes the model's
+           tools cannot be byte-identical when a tool reads the clock. Bit-exact replay of
+           agentic runs (SHIP GATE (1)) therefore needs the recorded tool results fed back
+           rather than re-run, which is RELAY-2's teacher-forced replay.
+      F-L7 (harness, from beam T2). The repeat_warning notice fired on calls the task asked
+           to repeat ("run sleep 15 four times"); the notice is a false positive there.
+      Not a finding: Kimi and MiniMax timing out. NVIDIA's free endpoints stalled today;
+           streaming (3.10 LIMITS) would show whether tokens were flowing.
 7. NEXT (packets, re-ranked by part 6)
   RELAY-LIVE  the first live runs (4.3, plan fixed in 4.6): a thread on the environment
               that allows the API hosts and holds the keys as secrets (both saved by the

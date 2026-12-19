@@ -1,0 +1,12 @@
+outcome: TimeBudget
+turns: 2
+tool_calls: 4
+tokens_reported: 342
+http_exchanges: 2
+log_head: b62c0f795a41218db3425e08dace7fb0d3e0d140f6e61b16673068783b1d3569
+plan_digest: 6d056dff96152287125d3ce537f5be6537f8febee83c04eb3e10ff1580e108d3
+replay: the same chain
+frontier: may open a goal (calls were repeated and the run ended without a finish)
+failed_attempts: 1
+faults: 1
+fault: turn=2 site=ModelCall { attempt: 1 } text=status=400, body="{\"error\":{\"code\":\"missing_requir"
