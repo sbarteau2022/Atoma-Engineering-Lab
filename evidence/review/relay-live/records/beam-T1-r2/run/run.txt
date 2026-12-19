@@ -1,0 +1,17 @@
+outcome: Finished
+turns: 3
+tool_calls: 2
+tokens_reported: 1111
+http_exchanges: 3
+log_head: 63bef15c5831ca4b8f2979b59c8f10586f4147c0957ed0245aa30ad8b094dbd7
+plan_digest: 4696f0ff381fe487c488905912a74f06135acb4298627c2c3a8504cecf26e35d
+replay: the same chain
+wall_millis: 600000
+model_call_limit_millis: min(300000, time left to the wall), never under 1000
+summary_grace_millis: 30000
+summary_call_limit_millis: min(300000, 30000) = 30000
+longest_run_millis: 600000 + 1000 + 30000 = 631000 (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)
+frontier: this run opens no goal
+summary (FinishClaim): Created two small files in the scratch directory and read them back. file1.txt holds "Hello from file one" and file2.txt holds "Hello from file two".
+failed_attempts: 0
+faults: 0

@@ -628,6 +628,55 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
             model made 3 of the 4 `sleep 15` calls before the 60 s wall. F-L7 holds here
             too (repeat_warning on the repeats the task asked for).
       Mistral 4 Large: still NOT RUN, not on the NVIDIA list.
+  6.8 Result 7: RELAY-LIVE-2, the re-run after the harness fixes, as preregistered in 4.8
+      (pushed 6d2e115 before any call). Build 6d2e115 = main e249e38 + PR 144 6361a72;
+      relay --timeout-seconds 700. Runs 2026-12-19 18:30:24Z to 18:33:00Z. Raw output:
+      evidence/review/relay-live/relay-live-2.out.txt; records and harness runs:
+      records/{beam-T1,beam-T2,glm-T2}-r2/.
+        run      outcome     turns calls exchanges          upstream_ms         run time
+        beam T1  Finished     3    2     200 x3             1032, 353, 551      2 s
+        beam T2  TimeBudget   2    4     200 x2             591, 1669           61 s
+        glm T2   TimeBudget   2    0     client_gone x2     60583, 30719        92 s
+      All three records verify; harness join 7 of 7; own edge prepared 7 of 7.
+      H-RL11 (F-L1) HOLDS. Beam T1 sent reasoning_content back on requests 2 and 3, got no
+            400, and ended Finished (summary names both files and their contents). The
+            first Beam run in 6.6 died on turn 2 with that 400.
+      H-RL12 (F-L2) KILLED AS WRITTEN. Beam T2 "2: 481 of 484", GLM T2 "2: 478 of 484";
+            Beam T1 also lists "2: 468 of 471, 3: 577 of 580". What differs is only the
+            tail of the earlier prompt, 3 tokens with a reasoning reply and 6 with no
+            reply, which matches the generation prompt our template appends
+            ('<|im_start|>assistant\n<think>\n\n</think>\n\n'): a reply with reasoning
+            renders its own think block there, and a request with no reply in between
+            goes on with a user turn. The harness thread had predicted this (harness card,
+            "last 11 bytes, the close of the empty think block"); this prereg missed it.
+            What F-L2 was about holds: the time-up summary no longer re-renders the run
+            (6.6/6.7 kept 3 of 710 tokens; here 481 of 484 and 478 of 484). F-L8 below.
+      H-RL13 (F-L3) HOLDS. Beam T2 61 s, GLM T2 92 s, both within 95 s (6.6: about 364 s).
+      H-RL14 (F-L4 live) HOLDS. GLM T2's first exchange is fault client_gone at
+            upstream_ms 60583 (wall 60000, within 65000); the time-up summary call was
+            abandoned too, at 30719 (the 30 s grace), also client_gone; join 2 of 2. The
+            relay recorded both before stopping, with --timeout-seconds 700 unused.
+      H-RL10 HOLDS for Beam T1: replay 3 of 3 byte-identical, same outcome, turns, calls.
+            Not predicted: Beam T2 replay 1 of 2 and GLM T2 replay 1 of 2 (6 sent);
+            both outcomes match. Causes are F-L9 and F-L10.
+      F-L7 check: Beam T2's notice now states facts only ("made 3 times ... returned the
+            same result", digest), as HAR-LIVE specified; it still fires on repeats the
+            task asked for, which is now by design.
+      Findings, new.
+      F-L8 (relay-report). The line "requests that rewrite earlier context" counts the
+           generation-prompt tail of the earlier request, so any run whose replies carry
+           reasoning, or any request that follows an unanswered one, is listed. The line
+           should compare against the earlier prompt without its generation prompt (or
+           list tail-only differences apart). Report-side only; no record changes.
+      F-L9 (harness). A tool call cut by the wall returns "error: the call timed out
+           (wall_millis=14396)": the measured time goes into the model's context, so the
+           request after it differs on replay (14987). Writing the limit, not the measured
+           time, would make it replayable; the measured time belongs in the run log.
+      F-L10 (relay replay). A recorded client_gone is answered on replay with 504
+           upstream_client_gone at once; om-loop retries it (5 attempts, then the summary),
+           where live it waited 60 s and sent 2 requests. Same outcome, different
+           exchanges. Replay should hold a client_gone exchange unanswered until the
+           client leaves (or wait the recorded upstream_ms: RELAY-4, timed replay).
 7. NEXT (packets, re-ranked by part 6)
   RELAY-LIVE  the first live runs (4.3, plan fixed in 4.6): a thread on the environment
               that allows the API hosts and holds the keys as secrets (both saved by the
