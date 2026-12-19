@@ -17,6 +17,11 @@
 //! minus 1, and the accepted drafts above which the pass pays (`c` - 1).
 //! Every value is in hundredths, as the reader printed it.
 //!
+//! What code it describes: the executor at the sitting's commit, before
+//! `linear_rows` launched the row kernel 4 rows at a time (2026-12-19,
+//! H-ROWS-SPILL). The 8 and 16-row cells are the old launches' cost; a
+//! re-sitting under a new block replaces them.
+//!
 //! What it refuses: anything that was not sat. No interpolation between
 //! contexts or row counts, no other checkpoint, no other machine. The
 //! measured cells are the only answers; a context of 700 tokens is refused,

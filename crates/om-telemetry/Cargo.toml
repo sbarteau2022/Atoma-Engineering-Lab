@@ -1,0 +1,18 @@
+[package]
+name = "om-telemetry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The harness's embedded telemetry and decision log: a SQLite projection of the receipt chains of run folders, rebuilt from them and checked against them. The chain is the only authority; the file is never one."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-harness = { path = "../om-harness" }
+# The one third-party dependency (packet OBS-1, harness-r22 card section 7).
+# Bundled SQLite, no other feature; the exact version is the one the card
+# measured (evidence/harness/r22-probe/sqlite/Cargo.lock).
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
