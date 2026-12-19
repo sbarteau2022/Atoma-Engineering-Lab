@@ -2,33 +2,51 @@
 is run with.
 
 Provenance: written in this repository, 2026-12-18, with scripts/bench/qmv_rows_sweep.sh and .mm; revised the same day
-(packet K-E4-FIX) to PR-LIN-3 revision 2 and the first R15 (evidence/review/ke4-rows-sweep-R15.txt). The statistic is
-PR-LIN-3's: per arm, shape, width and regime, t(M)/t(1) as a ratio of medians of GPU time over 30 rounds, with a paired
-bootstrap 95 percent percentile interval over rounds (10,000 resamples, seed 20261218; the interval's ends are the
-251st and the 9,750th of the 10,000 sorted ratios). Consumers: scripts/bench/qmv_rows_sweep.sh (summary.txt is this
-output; the facts mode feeds the harness) and scripts/bench/tests/test_qmv_rows_sweep.sh.
+(packet K-E4-FIX) to PR-LIN-3 revision 2 and the first R15 (evidence/review/ke4-rows-sweep-R15.txt), and again to
+revision 3 and the second R15 (evidence/review/ke4-rows-sweep-2-R15.txt on submit/ke4-rows-sweep-2-review, N1 to N11).
+The statistic is PR-LIN-3's: per arm, shape, width and regime, t(M)/t(1) as a ratio of medians of GPU time over 30
+rounds, with a paired bootstrap 95 percent percentile interval over rounds (10,000 resamples, each 30 round indices
+drawn with random.Random(20261218).randrange(30), numerator and denominator from the same indices; the median of 30 is
+the mean of the 15th and 16th; the interval's ends are the 251st and the 9,750th of the 10,000 sorted ratios).
+Consumers: scripts/bench/qmv_rows_sweep.sh (summary.txt is this output; the facts mode feeds the harness) and
+scripts/bench/tests/test_qmv_rows_sweep.sh.
+
+The id judged against is PREREG below, one id a reader. A revision after a failed gate is frozen under a new id (N1),
+and the fix that revision covers sets PREREG to it.
+
+Provenance of a sitting (N2). When PREREG is frozen, the reader first checks that the sitting ran the frozen code: env.txt
+must name, BEFORE and AFTER, one commit that is the freeze commit or descends from it, and the SHA-256 of each of
+FROZEN_FILES equal to that file's at the freeze commit (read through git). Otherwise it refuses, with no verdict.
 
 Correctness first. The sitting dir holds the logs of PR-LIN-3's three gates (gate_test_qmv_rows.log,
-gate_harness_8bit.log, gate_harness_4bit.log). When VOID.txt exists, when a gate log shows a failure, or when a parity
-file shows a row of R or RU that differs from Q1's, no timing is read. An RU parity failure is RU-NOT-BITWISE; any
-other failure, or an R parity failure beside an RU one, is VOID.
+gate_harness_8bit.log, gate_harness_4bit.log). When VOID.txt exists, when a gate log shows a failure, when harness.log
+shows a parity failure of a timed run (the harness stops there before timing, and the runner writes VOID.txt, N5), or
+when a parity file shows a row of R or RU that differs from Q1's, no timing is read. An RU parity failure anywhere, with
+no R parity failure at either width, is RU-NOT-BITWISE whatever else is VOID beside it; an R parity failure at either
+width, with or without RU's, is VOID; every other failure is VOID.
 
 The verdict is mechanical, from PR-LIN-3's Pass, Kill line and Measurement fault: PASS, KILL-K9, KILL-VERIFY-ONLY,
 RU-NOT-BITWISE, VOID or INCONCLUSIVE. Whether PR-LIN-3 is frozen is read from preregistrations.freeze at the repo root
 alone: with no PR-LIN-3 entry the reader prints the statistics and `VERDICT: none (PR-LIN-3 is not frozen)`, and
-applies no threshold. Only the cold pass is judged; the warm pass and the cold-to-warm ratios are reported.
+applies no threshold. Only the cold pass is judged; the warm pass, the cold-to-warm ratios and RU's t(1) over Q1's t(1)
+(N7) are reported. Verdict precedence (N9): RU-NOT-BITWISE or VOID from correctness first; then KILL-VERIFY-ONLY (a lower
+bound above 6.4 is above 4.0 too), then KILL-K9, then PASS, else INCONCLUSIVE. Kill and Pass cannot both hold: a killing
+cell's upper bound is at least its lower bound, above 4.0, so above Pass's 1.5 on a layer shape.
 
 Usage:
   qmv_rows_sweep.py facts < <`om-server intel --model <dir>` output>
       prints the harness flags the checkpoint states (prefix, hidden, vocab, tied, bits, group), or refuses
   qmv_rows_sweep.py read <out dir>
       reads the gate logs, then matrices_, parity_ and raw_samples_<bits>bit.csv for 8 and 4 bits
-Exit: 0 timing read; 1 no timing read (VOID, a gate failed, PARITY-FAIL); 2 refused (input not as the sweep writes it).
+Exit: 0 timing read; 1 no timing read (VOID, a gate failed, PARITY-FAIL); 2 refused (input not as the sweep writes it, or a
+frozen sitting not run at the frozen code).
 """
 import csv
+import hashlib
 import os
 import random
 import re
+import subprocess
 import sys
 from collections import defaultdict
 
@@ -43,6 +61,10 @@ RESAMPLES = 10000
 SEED = 20261218
 PREREG = "PR-LIN-3"
 FREEZE_FILE = "preregistrations.freeze"
+# The files PR-LIN-3 freezes: the runner's SOURCES, hashed into env.txt BEFORE and AFTER. test_qmv_rows.cpp is gate 1.
+FROZEN_FILES = ("scripts/bench/qmv_rows_sweep.sh", "scripts/bench/qmv_rows_sweep.mm", "scripts/bench/qmv_rows_sweep.py",
+                "native/rt/rt_qmv_rows.h", "native/rt/rt_qmv_rows_ru.h", "native/rt/rt_qmv_rows_check.h",
+                "native/rt/tests/test_qmv_rows.cpp")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # PR-LIN-3's lines, cold pass only.
 PASS_T8 = 1.5  # RU's upper bound for t(8)/t(1), every layer shape, both widths
@@ -114,6 +136,75 @@ def frozen_entry(root):
     if len(found) > 1:
         raise Refused("refused: %s holds %d lines for %s" % (FREEZE_FILE, len(found), PREREG))
     return found[0] if found else None
+
+
+def git(*args):
+    """(exit code, stdout bytes) of git in the reader's tree."""
+    try:
+        p = subprocess.run(["git", "-C", ROOT] + list(args), capture_output=True)
+    except OSError as e:
+        raise Refused("refused: git cannot run (%s), so the sitting's provenance cannot be checked" % e)
+    return p.returncode, p.stdout
+
+
+def env_sections(out):
+    """{"BEFORE": (commit, {path: sha256}), "AFTER": ...} from env.txt, each of FROZEN_FILES named once a section."""
+    path = os.path.join(out, "env.txt")
+    if not os.path.isfile(path):
+        raise Refused("refused: no %s, so the sitting's commit and files are unknown" % path)
+    sections, cur = {}, None
+    for line in open(path).read().splitlines():
+        m = re.fullmatch(r"=== (BEFORE|AFTER) ===", line)
+        if m:
+            if m.group(1) in sections:
+                raise Refused("refused: env.txt holds '%s' twice" % line)
+            cur = sections[m.group(1)] = {"commit": [], "files": defaultdict(list)}
+            continue
+        if cur is None:
+            continue
+        m = re.fullmatch(r"commit=(\S*)", line)
+        if m:
+            cur["commit"].append(m.group(1))
+        m = re.fullmatch(r"([0-9a-f]{64})  (\S+)", line)
+        if m and m.group(2) in FROZEN_FILES:
+            cur["files"][m.group(2)].append(m.group(1))
+    if list(sections) != ["BEFORE", "AFTER"]:
+        raise Refused("refused: env.txt has the sections %s, not BEFORE then AFTER" % list(sections))
+    got = {}
+    for name, sec in sections.items():
+        if len(sec["commit"]) != 1 or re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sec["commit"][0]) is None:
+            raise Refused("refused: env.txt %s names a commit %d times or not as hex: %s" % (name, len(sec["commit"]),
+                                                                                         sec["commit"]))
+        for f in FROZEN_FILES:
+            if len(sec["files"].get(f, [])) != 1:
+                raise Refused("refused: env.txt %s gives the SHA-256 of %s %d times, not once" % (
+                    name, f, len(sec["files"].get(f, []))))
+        got[name] = (sec["commit"][0], {f: sec["files"][f][0] for f in FROZEN_FILES})
+    return got
+
+
+def provenance(entry, out):
+    """N2: refuses unless the sitting ran at the freeze commit or a descendant, with every frozen file as it is there."""
+    freeze = entry[2]
+    env = env_sections(out)
+    if env["BEFORE"] != env["AFTER"]:
+        raise Refused("refused: env.txt's commit or frozen files differ BEFORE and AFTER the sitting")
+    commit, hashes = env["BEFORE"]
+    rc, _ = git("merge-base", "--is-ancestor", freeze, commit)
+    if rc == 1:
+        raise Refused("refused: the sitting's commit %s does not descend from %s's freeze commit %s" % (commit, PREREG, freeze))
+    if rc != 0:
+        raise Refused("refused: git cannot relate the sitting's commit %s to the freeze commit %s (exit %d)" % (
+            commit, freeze, rc))
+    for f in FROZEN_FILES:
+        rc, blob = git("show", "%s:%s" % (freeze, f))
+        if rc != 0:
+            raise Refused("refused: git cannot read %s at the freeze commit %s (exit %d)" % (f, freeze, rc))
+        if hashlib.sha256(blob).hexdigest() != hashes[f]:
+            raise Refused("refused: the sitting ran %s with SHA-256 %s, not the frozen file's %s (freeze commit %s)" % (
+                f, hashes[f], hashlib.sha256(blob).hexdigest(), freeze))
+    print("Provenance: the sitting ran at %s, the freeze commit or a descendant, with the %d frozen files as they are at "
+          "%s (env.txt, BEFORE and AFTER)" % (commit, len(FROZEN_FILES), freeze))
 
 
 def median(v):
@@ -193,6 +284,22 @@ def read_gates(out):
     return ru, r, other
 
 
+def read_timed_parity(out):
+    """N5: a parity failure in a timed run. The harness prints it, stops before timing, and the runner writes VOID.txt;
+    it is read before VOID.txt is honoured, so the verdict is the parity rule's. Returns (RU, R) as read_gates does."""
+    ru, r = [], []
+    path = os.path.join(out, "harness.log")
+    if os.path.isfile(path):
+        for bits, shape, m, arm, rd, od in re.findall(
+                r"^PARITY-FAIL bits=(\d+) shape=(\S+) M=(\d+) arm=(R|RU) rows=(\d+) outputs=(\d+)$",
+                open(path).read(), re.M):
+            if int(bits) not in WIDTHS:
+                raise Refused("refused: harness.log holds a parity line at %s bit" % bits)
+            (ru if arm == "RU" else r).append((int(bits), "timed run at %s bit (harness.log): %s %s M=%s: %s rows, %s "
+                                                          "outputs differ from Q1" % (bits, arm, shape, m, rd, od)))
+    return ru, r
+
+
 def no_timing(entry, ru, r, other, void):
     """Prints why no timing is read and the verdict; returns exit 1."""
     for line in void:
@@ -218,12 +325,19 @@ def read(out):
     entry = frozen_entry(ROOT)
     print("%s: %s" % (PREREG, "frozen at %s (%s), block SHA-256 %s" % (entry[2], entry[3], entry[1]) if entry
                       else "not frozen (no line in %s)" % FREEZE_FILE))
+    if entry is not None:
+        provenance(entry, out)
     void = []
     if os.path.exists(os.path.join(out, "VOID.txt")):
         void = [l for l in open(os.path.join(out, "VOID.txt")).read().splitlines() if l.strip()] or ["VOID.txt (empty)"]
     ru, r, other = read_gates(out)
     print("Gates (before timing): test_qmv_rows; the harness's parity and planted faults at 8 and 4 bit: %s" % (
         "all passed" if not (ru or r or other) else "%d failures" % (len(ru) + len(r) + len(other))))
+    timed_ru, timed_r = read_timed_parity(out)
+    if timed_ru or timed_r:
+        print("Parity repeated in the timed runs (harness.log): %d failures, and the harness stopped before timing" % (
+            len(timed_ru) + len(timed_r)))
+    ru, r = ru + timed_ru, r + timed_r
     if void or ru or r or other:
         return no_timing(entry, ru, r, other, void)
 
@@ -321,12 +435,20 @@ def read(out):
 
     draws = resamples()
     cells = {}  # (bits, regime, shape, arm, M) -> (point, lo, hi)
+    ones = {}  # (bits, regime, shape, arm) -> the bootstrap medians of t(1)
     for one in sorted(k for k in timing if k[4] == 1):
-        den = boot_medians(timing[one], draws)
+        den = ones[one[:4]] = boot_medians(timing[one], draws)
         for m in want_cells(one[3])[1:]:
             key = one[:4] + (m,)
             lo, hi = interval(boot_medians(timing[key], draws), den)
             cells[key] = (median(timing[key].values()) / median(timing[one].values()), lo, hi)
+    # N7: RU's denominator against one-row qmv_fast (Q1 at one row), paired by round: both are items of one rotation.
+    ru_q1 = {}  # (bits, regime, shape) -> (point, lo, hi); reported, not judged
+    for (bits, regime, shape, arm) in sorted(ones):
+        if arm == "RU":
+            lo, hi = interval(ones[bits, regime, shape, "RU"], ones[bits, regime, shape, "Q1"])
+            ru_q1[bits, regime, shape] = (median(timing[bits, regime, shape, "RU", 1].values())
+                                          / median(timing[bits, regime, shape, "Q1", 1].values()), lo, hi)
 
     print()
     print("Timing: GPU time a call, median of %d rounds, microseconds; t(M)/t(1) is the ratio of medians of the same "
@@ -347,6 +469,8 @@ def read(out):
                         else:
                             row.append("%26s" % ("%.3f [%.3f, %.3f]" % cells[bits, regime, shape, arm, m]))
                     print("  %-3s %10.1f" % (arm, median(timing[bits, regime, shape, arm, 1].values())) + "".join(row))
+                print("  RU t(1)/Q1 t(1) %.3f [%.3f, %.3f] (RU's denominator against one-row qmv_fast; reported, not "
+                      "judged)" % ru_q1[bits, regime, shape])
     print()
     print("Cold over warm, median GPU time a call (reported, not judged):")
     for bits in WIDTHS:
@@ -360,6 +484,8 @@ def read(out):
     print("Every cell, full precision (bits regime shape arm M point lo hi):")
     for key in sorted(cells):
         print("CELL %d %s %s %s %d %.9f %.9f %.9f" % (key + cells[key]))
+    for key in sorted(ru_q1):
+        print("RU-OVER-Q1 %d %s %s %.9f %.9f %.9f" % (key + ru_q1[key]))
 
     if entry is None:
         print()
@@ -391,14 +517,18 @@ def judge(shapes, names, cells, kind):
         print("Kill: %d-bit %s RU t(%d)/t(1) lower bound %.3f" % (KILL_BITS, s, KILL_M, lo))
         kill_lo.append(lo)
 
+    # N3: every RU cell of a shape and width divides by the same RU t(1) series, so a fault in any of them (M = 2 to 32)
+    # makes Pass unavailable at that width; the judged cells are t(8) and t(32). Faults of other arms, of the head and of
+    # the warm pass are recorded only.
     blocked = []
     for b in WIDTHS:
         for s in layer[b]:
+            for m in ROWS[1:]:
+                if (b, "cold", s, "RU", m) in faults:
+                    blocked.append("%d-bit %s RU t(%d)/t(1) is a fault: Pass is unavailable at %d bit" % (b, s, m, b))
             for m, limit in ((8, PASS_T8), (32, PASS_T32[b])):
                 key = (b, "cold", s, "RU", m)
-                if key in faults:
-                    blocked.append("%d-bit %s RU t(%d)/t(1) is a fault: Pass is unavailable at %d bit" % (b, s, m, b))
-                elif cells[key][2] > limit:
+                if key not in faults and cells[key][2] > limit:
                     blocked.append("%d-bit %s RU t(%d)/t(1) upper bound %.3f is above %.1f" % (b, s, m, cells[key][2], limit))
     for line in blocked:
         print("Pass: " + line)

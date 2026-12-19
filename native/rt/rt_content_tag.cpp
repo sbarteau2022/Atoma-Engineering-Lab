@@ -4,8 +4,10 @@
 
 #include "rt_internal.h"
 
+#include <array>
 #include <cerrno>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <exception>
 #include <string>
@@ -243,14 +245,22 @@ ContentTag content_tag(const ContentKey& key, ContentKind kind, uint32_t index, 
         const uint8_t* data;
         size_t len;
         ContentTag tag{};
-        std::array<std::string, kContentBlocks> failed{};  // a block's failure, raised on the caller's thread
+        // A block's failure, raised on the caller's thread. Fixed storage: run() is noexcept, and copying the
+        // message into a std::string could itself throw there and end the process with no message (outside audit
+        // 2026-12-19, ONE_MIND.md 8.4.21). A message longer than the buffer is cut, never dropped.
+        std::array<std::array<char, 256>, kContentBlocks> failed{};
+        void fail(size_t b, const char* what) noexcept {
+            std::snprintf(failed[b].data(), failed[b].size(), "%s", what == nullptr || what[0] == 0 ? "unnamed failure" : what);
+        }
         void run(size_t b) noexcept {
             const size_t from = len / kContentBlocks * b;
             const size_t to = b + 1 == kContentBlocks ? len : len / kContentBlocks * (b + 1);
             try {
                 tag[b] = gmac(key, content_nonce(kind, uint32_t(b), index, write), data + from, to - from);
             } catch (const std::exception& e) {
-                failed[b] = e.what();
+                fail(b, e.what());
+            } catch (...) {
+                fail(b, "a failure that is not a std::exception");
             }
         }
     } job{key, kind, index, write, static_cast<const uint8_t*>(data), len};
@@ -267,8 +277,8 @@ ContentTag content_tag(const ContentKey& key, ContentKind kind, uint32_t index, 
         job.run(0);
 #endif
     }
-    for (const std::string& f : job.failed)
-        if (!f.empty()) fail(RT_INTERNAL, f);
+    for (const auto& f : job.failed)
+        if (f[0] != 0) fail(RT_INTERNAL, std::string(f.data()));
     return job.tag;
 }
 

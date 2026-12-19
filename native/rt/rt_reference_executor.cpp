@@ -292,6 +292,19 @@ public:
             for (uint32_t j = 0; j <= D; ++j) {
                 std::vector<float> logits = logits_of(last[i], j, states[j]);
                 const uint32_t position = s.context_len + s.query_len - 1 - D + j;
+                // A row with a non-finite logit is refused, not sampled: NaN breaks the order the seeded sort needs
+                // and pins the greedy argmax (outside audit 2026-12-19; rt_sampling.h check_logits is the same rule).
+                size_t bad = 0;
+                if (!logits_finite(logits, bad)) {
+                    st = RT_INTERNAL;
+                    so.error = Diag("reference executor: a logit row is empty or holds a non-finite value and is "
+                                    "not sampled")
+                                   .kv("seq_id", s.seq_id)
+                                   .kv("row", j)
+                                   .kv("index", uint64_t(bad))
+                                   .kv("vocab", uint64_t(logits.size()));
+                    break;
+                }
                 const uint32_t tok = sample(logits, s.sample, s.seq_id, position, st);
                 if (st != RT_OK) break;
                 // The rows after the first rejected draft are computed too, and
@@ -412,6 +425,18 @@ private:
         }
     }
 
+    static bool logits_finite(const std::vector<float>& logits, size_t& at) {
+        at = 0;
+        if (logits.empty()) return false;
+        for (size_t i = 0; i < logits.size(); ++i)
+            if (!std::isfinite(logits[i])) {
+                at = i;
+                return false;
+            }
+        return true;
+    }
+
+    // `logits` passed logits_finite.
     uint32_t sample(const std::vector<float>& logits, const rt_sample_spec& sp, uint64_t seq_id,
                     uint32_t position, int32_t& status) const {
         status = RT_OK;

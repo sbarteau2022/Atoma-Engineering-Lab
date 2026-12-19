@@ -1,0 +1,773 @@
+LANE-RECENCY: what it takes to bring draft lane S from O(n log n) to O(n) per reply
+Author: audit thread, 2026-12-18. Base: main 846f244 (LANE-LINEAR, PRs 123 and 127, merged).
+Asked by the owner 2026-12-18 20:31Z: "is O of N good enough? ... set the agent back
+out and figure out what it's going to take to get it to O(n) or to an even better state."
+Parts 1 to 4 are written and committed BEFORE any measurement of part 5 is run.
+
+1. CONTEXT (the code this lands in)
+  crates/om-drive/src/lane.rs. Per sequence a suffix automaton; after every append the
+  lane holds (length, end) of "the longest suffix that occurred before, at least 3 tokens,
+  at its most recent earlier occurrence" (rules(), hashed into the scheduler policy
+  digest). The draft is the tokens that followed that end. Callers: om-sched ask_drafts,
+  for a step of one greedy decode sequence; the regulator admits by binding.
+  LANE-LINEAR made the per-ask hash and compare O(page) and the recency read
+  O(log n) amortized with a link-cut forest: every append assigns "end = i" to every
+  suffix-link ancestor of the new state (a path-to-root assignment) and reads one node.
+  Measured (card lane-linear.txt 5, 6.4): 8.7 ms for 65,536 appends of a period-2
+  stream, 28.6 ms for a non-repeating stream (18.5 ms before the forest), worst growth
+  on Thue-Morse 4.68x per 4x tokens. A model step on the M1 is of the order of 10 ms
+  or more (R-035), so the lane's CPU is four to five orders below the step it drafts
+  for. The goal it serves is tokens per second of the served path; a log factor here
+  cannot be seen there. What is left to win is (a) the bound itself, (b) the constant
+  on text that does not repeat, (c) memory: the forest holds six u32 arrays per state.
+
+2. FRONTIER (read 2026-12-18)
+  F-1 The exact problem is a form of rightmost Lempel-Ziv: point each match at its
+      most recent earlier occurrence. Ellert, Fischer, Pedersen, "New Advances in
+      Rightmost Lempel-Ziv", SPIRE 2023 (doi 10.1007/978-3-031-43980-3_15), abstract:
+      plain LZ77 is O(n), and "It is unknown whether this time can be achieved for the
+      rightmost LZ parsing"; best known O(n(1 + log sigma / sqrt(log n))), Belazzougui
+      and Puglisi, SODA 2016, offline and with word-packing structures.
+  F-2 Online: Larsson, "Most Recent Match Queries in On-Line Suffix Trees", CPM 2014
+      (doi 10.1007/978-3-319-07566-2_26), abstract: augments Ukkonen's construction
+      "maintaining indexing time within a logarithmic factor". That is the bound the
+      lane has now, by a different structure.
+  F-3 SAM-Decoding (arXiv 2411.10666, read for LANE-LINEAR card 2) keeps one stored
+      end position per state, which is O(1) amortized and is not the most recent one.
+  Reading: an exact most-recent rule at O(n) total is not known for the general
+  problem. Our query is narrower (only the longest repeated suffix at each position,
+  asked once, in order), so F-1 does not prove ours is as hard; nobody has published
+  the narrower case either. Authors' reading, not a theorem.
+
+3. DESIGN CANDIDATES
+  D-A Keep the rule, change the structure. Every exact method that keeps "most recent
+      end" per state by walking the root path pays one unit per change of preferred
+      child on that path (the link-cut analysis). If the number of such changes per
+      token grows with n on some stream, no method of this family is O(n). H-1 counts it.
+  D-B "Carry" rule, O(1) amortized, exact while a match continues. Proven here:
+      let q be the end the lane holds at step i-1 for the longest repeated suffix s
+      (any length, also below 3). If token[q+1] == token[i], then s+token[i] occurs
+      ending at q+1, its length is the largest a repeated suffix at i can have
+      (len(s)+1), and when q was the most recent end of s, q+1 is the most recent end
+      of s+token[i] (an occurrence ending later at r would put s ending at r-1 > q).
+      So: on a continuing match the answer is q+1 with no structure at all.
+      When the match does not continue, the lane takes one stored end per state:
+      stored[state] is set to i when the state is created (a clone takes the stored end
+      of the state it splits from) and again each time the state is the answer state;
+      the answer is the value held before that update. Every stored end is a true
+      earlier end of the state's strings, so the LENGTH of the match is always exact
+      and the position is always a real occurrence; it can be older than the most
+      recent one only after a break. One u32 per state, no forest.
+  D-C "First" rule (F-3): stored end = the first end, never updated. O(1), simplest.
+  D-B and D-C change which occurrence is drafted from after a break, so the rules()
+  text and the policy digest change: a rule change, the owner's call. They would be
+  added as a second lane variant with its own rules text, the present rule left
+  byte-identical and the default, until the owner chooses.
+
+4. HYPOTHESES, fixed now, with kill lines
+  Tool: scripts/bench/lane_rules (own workspace crate), real Qwen3.5-0.8B tokenizer from branch
+  fixtures/qwen35-tokenizer through om-transduce. Three rules run side by side on the
+  same automaton: E exact most recent (reference, by walking the links), B carry, C first.
+  Corpora, token ids of the whole file unless said:
+    P3, P5   prompts/p3.txt, prompts/p5.txt of the fixtures branch (baseline prompts)
+    CODE     crates/om-sched/src/machine.rs at 846f244
+    PROSE    the first 200,000 bytes of ONE_MIND.md at 846f244
+    JSONL    evidence/intake/tokenizer/tool-parity/cases.jsonl at 846f244
+    EDIT     crates/om-sched/src/machine.rs at 1fcaca0 followed by the same file at
+             846f244, scored on the second file only (a model rewriting a file it was
+             given: the case lookup drafting is for)
+  Score at every position i < n-1 where rule E has a match of 3 or more:
+    hit   = the token after the rule's end equals token[i+1]
+    run   = how many of the next 16 tokens agree, stopping at the first that differs
+    same  = the rule's end equals E's end
+  H-1 (D-A is not O(n)). Preferred-child changes per append under E, on Thue-Morse and
+      Fibonacci streams of 2^12 to 2^18 tokens, grow by more than 1.03x per doubling at
+      the two largest doublings of at least one of the two streams.
+      KILL: both streams at or below 1.03x at both: then a structure with one path
+      object per preferred path could be linear and D-A is to be built instead.
+  H-2 (carry costs nothing measurable). On every corpus, hit(B) is within 0.5
+      percentage points of hit(E) and mean run(B) within 2% of mean run(E).
+      KILL: any corpus outside either bound: B is not proposed as a default.
+  H-3 (first is worse than carry). On at least 4 of the 6 corpora hit(C) is lower
+      than hit(B), and on EDIT by more than 1 percentage point.
+      KILL: otherwise C is as good, and being simpler it is the one to propose.
+  H-4 (agreement). same(B) is at least 90% on every corpus. Reported; a miss does not
+      kill B if H-2 holds, but is stated beside it.
+  H-5 (cost, only if a variant is built in lane.rs). The carry lane does at most 2
+      stored-end reads or writes per append on the seven streams of lane-linear 6.4,
+      counted where they happen, and 65,536 appends of the non-repeating stream take
+      no longer than the 18.5 ms measured before the forest (same machine, release).
+      KILL: a count that grows with n, or a slower run.
+  What none of this shows: acceptance by a model. hit and run are measured against the
+  text itself, as a stand-in for a greedy model that copies. The M1 acceptance of any
+  new rule is owed before it becomes a default.
+
+5. RESULTS (run 2026-12-18 after commit 896e23a froze parts 1 to 4)
+  Raw output: evidence/review/lane-recency-rule.out.txt. Rerun: scripts/bench/lane_rules.sh
+  (it pins the corpora to the commits named in part 4; a second run gave the same bytes).
+  Tool: scripts/bench/lane_rules, own workspace crate. Its self test checks E and C
+  against a quadratic reference at 35,644 positions of 400 small streams over seven
+  alphabet sizes, and that B's end is always a true occurrence of the same length;
+  on the corpora every 97th position is checked the same way for all three.
+  Tokenizer files sha256 87a7830d... and e98f1901... (as in the parity criterion).
+
+  5.1 H-1 HOLDS: the root-path family of exact methods is not O(n).
+      Changes of preferred child per append, by stream length:
+                   4,096   16,384   65,536   262,144    last two doublings
+      Thue-Morse   8.70    10.36    12.03    13.69      1.069x, 1.065x
+      Fibonacci    8.25     9.78    11.36    12.93      1.076x, 1.058x
+      Both grow by about 0.83 a doubling, which is c * log2(n). Any structure that
+      keeps the most recent end per state up to date on every append pays this, so
+      on these streams it is n log n whatever the constant. D-A is closed for that
+      family. Whether a lazier exact method exists for our narrow query is open
+      (part 2); nothing here settles it.
+
+  5.2 H-2 HOLDS: the carry rule costs at most 0.29 points of hit rate.
+      corpus  tokens  scored   hit E   hit B   hit C    run E   run B   run C
+      P3       8,064   1,024   46.29   46.00   42.68    1.184   1.176   1.117
+      P5      35,020   9,934   54.87   54.76   51.23    1.945   1.937   1.727
+      CODE    31,396  17,354   63.29   63.06   60.48    3.283   3.232   3.021
+      PROSE   57,388  17,278   53.62   53.34   50.81    2.495   2.465   2.319
+      JSONL    7,277   6,174   94.33   94.27   93.70   11.408  11.291  10.784
+      EDIT    55,228  28,345   93.44   93.25   93.29   13.383  13.370  13.392
+      hit(E) - hit(B): 0.29, 0.11, 0.23, 0.28, 0.06, 0.19 points (bound 0.5).
+      run(B) below run(E) by 0.7, 0.4, 1.6, 1.2, 1.0, 0.1 percent (bound 2).
+      B is never better than E on hit; on no corpus is it free.
+
+  5.3 H-3 KILLED on its EDIT clause. hit(C) is below hit(B) on 5 of 6 corpora (by 3.3,
+      3.5, 2.6, 2.5 and 0.6 points), so the first clause holds; on EDIT C is 0.04
+      points ABOVE B and its run is the longest of the three (13.392), where the
+      prediction was more than a point below. The kill line says C is then the one
+      to propose. Read with the table that consequence was drafted too coarsely: it
+      tied two clauses to one outcome. As measured, C equals the others when the text
+      is a rewrite of something given once, and loses 2.5 to 3.6 points to E on the
+      four general corpora. Both facts go to the owner; the author's recommendation
+      does not follow the kill line's consequence and says so here.
+
+  5.4 H-4 MISSED on four corpora. B gives E's exact position at 93.55, 89.91, 84.65,
+      89.73, 85.44 and 94.00 percent of scored positions (bound 90). So B drafts from
+      another occurrence at up to 15 in 100 positions and still hits within 0.3
+      points: most of those occurrences continue the same way. C agrees with E at
+      39.8 to 87.5 percent. Share of scored positions answered by carrying alone:
+      72 to 97 percent.
+
+  5.5 H-5 not run: no variant was built in lane.rs (part 6).
+
+6. WHAT IT TAKES, AND WHAT IT IS WORTH
+  6.1 O(n) with the present rule: not available. The published state of the art for
+      the general problem is above linear and calls linear time unknown (F-1, F-2),
+      and the family the lane's forest belongs to is measured at n log n (5.1).
+  6.2 O(n) with a changed rule: available now as the carry rule, one u32 per state
+      and no forest. It is a rule change (new rules text, new policy digest).
+  6.3 Worth, on the goal the lane serves (tokens per second of the served path).
+      The forest costs 0.13 to 0.44 microseconds per token at 65,536 tokens
+      (lane-linear 5). One M1 step is 10 ms or more (R-035). A draft that is not
+      accepted costs a share of a step. Losing 0.06 to 0.29 points of hit rate costs,
+      at 10 ms a step, 6 to 29 microseconds per matched position; the carry rule
+      saves under half a microsecond. On these corpora the exact rule at O(n log n)
+      is the faster SYSTEM by one to two orders of what is at stake, small as both
+      numbers are. This is arithmetic on a stand-in (the text as its own model), not
+      a measurement of acceptance by Qwen3.5.
+  6.4 Author's recommendation: keep the exact rule and its O(n log n); do not trade
+      acceptance for a bound the served path cannot see; lift the long-context hold.
+      Where the lane can still be pushed is the hit rate itself: 46 to 63 percent with
+      runs of 1.2 to 3.3 tokens on general text against 93 to 94 percent with runs of
+      11 to 13 on rewrites and structured text. A rule that knows which of the two it
+      is in (draft long only where the held match has been carrying) is the next
+      thing to preregister, on the M1 with the model's own acceptance.
+  6.5 If the owner wants the O(n) rule regardless: build it as a second lane variant
+      beside the present one, default unchanged, H-5 as its cost gate, and an M1
+      acceptance comparison of the two before any default moves.
+
+7. SECOND QUESTION: MOST RECENT AND MOST RELATIONAL (2026-12-19; parts 7.1 to 7.5
+   WERE COMMITTED BEFORE THE TOOL WAS EXTENDED AND BEFORE ANY RUN OF THESE ARMS)
+  7.1 The owner, 2026-12-19 01:12Z, on which earlier occurrence the lane should
+      draft from: "It's probably most recent and most relational". This is the
+      owner's standing position on the typed DAG (ONE_MIND 3.5.3: lookup "by
+      relational context", not by wording) applied to the lane's own choice.
+  7.2 Where the code stands. The lane's rule knows wording and recency only:
+      longest literal suffix match (at least 3), then the most recent end.
+      `DraftView` carries tokens, the page chain, the salt and the stop tokens.
+      It carries NO span kinds and no typed edge of 3.5.3 (follows, calls,
+      returns, reads, writes, cites, same-item): those exist per span in om-dag
+      and the harness, not per token in the view. So the owner's relation in its
+      real form cannot be read by the lane today; a build needs the view to
+      carry the span boundaries and kinds of the sequence. That is a finding of
+      this part whatever the counts say.
+  7.3 Frontier (FRONTIER A-SPEC.2, entries read there, abstracts only). REST
+      (LIT-A-SPEC-01) drafts what most matches continue with (frequency).
+      SAM-Decoding (LIT-A-SPEC-04) keeps one stored end per state. LIT-A-SPEC-08
+      and this lane use the most recent end. No entry chooses among matches by
+      the structure or role of the place a match sits in. Not searched again
+      beyond one query on 2026-12-19 that returned nothing new; a wider search
+      is owed before any claim of novelty.
+  7.4 What can be measured now, and what it is a stand-in for. A relation
+      derived from the token stream alone, with the real Qwen3.5-0.8B
+      tokenizer, no invented graph:
+        skeleton   a token is STRUCTURAL when its decoded text is not empty and
+                   holds no alphanumeric character (white space, line breaks,
+                   brackets, punctuation, markers).
+        frame      of a match of length L ending at i: the last 8 structural
+                   tokens strictly before i - L + 1 (before the match starts,
+                   so the literal match itself adds nothing to it).
+        relation   of a candidate end e to the query end i: how many of the two
+                   frames' tokens agree, read backwards from the match start
+                   until the first difference (0 to 8).
+      Candidates: the 8 most recent earlier occurrences of the longest match.
+      Arms, all scored as part 4 scores (next-token hit, run up to 16):
+        E    most recent (the present rule)
+        S    highest relation, ties to the most recent
+        V    the next token most candidates continue with, ties to the most
+             recent candidate holding it (REST's choice, on the session)
+        R    relation first: over the 8 most recent occurrences of the last 3
+             tokens, highest relation, then longest literal match, then recent
+        O8   oracle: hit if ANY of the 8 candidates continues correctly
+        Oall oracle over every earlier occurrence of the longest match
+      Oall minus E is the most any choice among same-wording matches can add.
+      Limits, stated now: the skeleton is a proxy for typed relation, not the
+      owner's typed edges; text as its own model, not M1 acceptance; 8 and 8
+      are fixed here and not tuned after.
+  7.5 Hypotheses and kill lines (general text = P3, P5, CODE, PROSE):
+      H-6 Headroom exists: Oall exceeds E by at least 2.0 points of hit rate on
+          at least three of the four. KILL: under 1.0 on all four; then the
+          choice among same-wording matches is already made by recency and
+          relation can only pay through different wording (arm R, or typed
+          spans).
+      H-7 S beats E by at least 0.5 points on at least three of the four and
+          loses more than 0.1 on none of the six. KILL: S within 0.1 of E or
+          below on all four.
+      H-8 V beats E by at least 0.5 points on at least two of the four. KILL:
+          V within 0.1 of E or below on all four.
+      H-9 R LOSES to E by at least 1.0 point on at least three of the four:
+          structure without the longest wording is a worse guide than wording.
+          KILL: R at or above E on two or more of the four (then relation
+          first is the better order and the lane's rule is the wrong way round).
+      If H-6 is killed, H-7 and H-8 are reported but cannot hold.
+
+  7.6 RESULTS (2026-12-19, cloud host; tool at this commit, corpora pinned as in
+      part 4; raw output in lane-recency-rule.out.txt, last table; the E column
+      reproduces part 5's E to the digit and the tool asserts at every scored
+      position that its first candidate is the automaton's exact end).
+      "Structural" as built: decoded bytes not empty, every byte ASCII and none
+      a letter or digit (a non-ASCII character counts as content).
+        corpus  hit E  hit S  hit V  hit R |   O8   Oall | split  occurrences
+        P3      46.29  46.00  45.90  46.00 | 49.12 49.41 | 24.90   2.9
+        P5      54.87  54.95  54.47  55.01 | 59.43 59.72 | 25.06   4.9
+        CODE    63.29  63.71  63.07  62.73 | 68.51 69.53 | 23.92   5.0
+        PROSE   53.62  53.26  53.66  52.76 | 58.46 59.13 | 26.42   5.0
+        JSONL   94.33  94.14  94.35  93.42 | 95.48 95.58 |  4.29   4.6
+        EDIT    93.44  93.54  93.46  82.58 | 94.64 94.84 |  4.32   2.3
+      split = share of scored positions where the candidates do not all
+      continue alike; occurrences = mean earlier occurrences of the longest
+      match.
+      H-6 HOLDS. Oall minus E: 3.12, 4.85, 6.24, 5.51 points on the four general
+          texts (1.25 and 1.40 on JSONL and EDIT). At a quarter of the positions
+          the candidates disagree, and a perfect chooser among same-wording
+          matches would add 3 to 6 points. Nearly all of it is within the 8 most
+          recent (O8 is within 1.0 of Oall everywhere).
+      H-7 MISSED, not killed by its line. S minus E: -0.29, +0.08, +0.42, -0.36.
+          The structural frame helps on code and hurts on prose; it is not a
+          better chooser than recency.
+      H-8 KILLED. V minus E: -0.39, -0.40, -0.22, +0.04. What most matches
+          continue with is no better than what the latest one continues with.
+      H-9 MISSED, not killed. R minus E: -0.29, +0.14, -0.56, -0.86 on general
+          text (predicted at least -1.0 on three), and -10.86 on EDIT, -0.91 on
+          JSONL. Relation first is never clearly better and is far worse on a
+          rewrite, so the present order (wording, then the tie-break) stands.
+  7.7 WHAT THIS SAYS ABOUT THE OWNER'S STATEMENT
+      "Most recent": supported twice now (part 5: first occurrence loses 2.5 to
+      3.6 points; here: neither frequency nor structure beats it).
+      "Most relational": there IS something to choose (3 to 6 points among
+      matches that word the same), and a relation read off punctuation and
+      layout does not find it. That tests the stand-in of 7.4, not the owner's
+      typed relation: span kinds and typed edges are not in the lane's view
+      (7.2) and no recorded agent session with them was scored here.
+      The larger gap is elsewhere: on general text 30 to 51 percent of scored
+      positions have NO earlier same-wording occurrence that continues
+      correctly (100 minus Oall). No choice among literal matches reaches
+      those; only a match by relation across different wording, or the model,
+      can.
+  7.8 NEXT, IN ORDER (nothing here is built)
+      a. Carry span boundaries and kinds in `DraftView` (the harness and om-dag
+         already know them) and score a typed chooser on recorded agent
+         sessions (A-3), same arms and oracles, preregistered first.
+      b. Use the split as a restraint signal before any chooser: where the
+         candidates disagree the draft is a coin toss, so draft short there and
+         long where they agree. That needs no relation and is measurable now.
+      c. M1 acceptance for whatever survives; these are text-as-its-own-model
+         numbers.
+
+8. THIRD QUESTION: PHRASE RELATION (2026-12-19; parts 8.1 to 8.4 WERE COMMITTED
+   BEFORE THE TOOL WAS EXTENDED AND BEFORE ANY RUN OF THESE ARMS)
+  8.1 The owner, 2026-12-19 01:18Z, after part 7: "It's not the word that's
+      going to get us where we want, it's phrase relation". Part 7 agrees from
+      the other side: 30 to 51 percent of matched positions on general text
+      have no earlier same-wording occurrence that continues correctly.
+  8.2 Design under test. The unit is the phrase; the lane keeps which phrase
+      followed which and which phrases stood in the same place; where the
+      current phrase has no literal past it walks to a related phrase and
+      drafts what followed that one, whole. Every drafted token is still
+      verified by the model, so the output is unchanged (lossless).
+      Frontier: as 7.3; AgSpec (LIT-A-SPEC-07) indexes in the agent's emission
+      format and LIT-A-SPEC-01/04 match token suffixes; none read there matches
+      on a relation between phrases with a skipped phrase. Abstracts only; a
+      wider search is owed before any claim of novelty.
+  8.3 What is measured (same tokenizer, same six pinned texts, no invented data):
+        phrase     a maximal run of tokens that ends where a structural token
+                   (7.4, as built in 7.6) is followed by a non-structural one:
+                   words up to and including their closing punctuation or line
+                   break. A phrase's identity is its exact token sequence.
+        boundary   the start of phrase j with phrases 0..j-1 seen; scored for
+                   every phrase j of the scored part that has a successor.
+        draft      a predicted token sequence; ACCEPTED = tokens of it that
+                   equal the upcoming tokens from the boundary, up to the first
+                   difference, at most 16; WHOLE = it gives phrase j exactly
+                   (its first 16 tokens when longer).
+      Arms at each boundary:
+        T    the present token rule: longest token suffix match (3 or more)
+             ending at the boundary, most recent end; drafts what followed.
+        F    follows: among earlier occurrences of phrase j-1, the one whose
+             preceding phrases agree longest, ties to the most recent; drafts
+             the phrase after it. Abstains when phrase j-1 is new.
+        W    same place: the most recent earlier occurrence k of phrase j-2
+             whose next phrase is NOT phrase j-1; that next phrase stood where
+             j-1 stands; drafts the phrase after it (k+2). A match on a phrase
+             relation with one phrase of different wording skipped.
+        TW   T where T drafts, else W.
+        CEIL phrase j has occurred before as a phrase anywhere: the most any
+             lookup of a whole stored phrase can reach.
+      Reported per arm: share of boundaries answered, share WHOLE, accepted
+      tokens per boundary, and WRONG (answered with zero accepted).
+      Limits, stated now: phrases cut at punctuation are a stand-in for the
+      harness's typed spans; text as its own model; no M1 acceptance.
+  8.4 Hypotheses and kill lines (general text = P3, P5, CODE, PROSE):
+      H-10 The prize exists: CEIL exceeds T's WHOLE by at least 15 points of
+           boundaries on at least three of the four. KILL: under 5 on all four
+           (the token rule already drafts the phrases that recur).
+      H-11 F does NOT beat T: F's WHOLE is at or below T's on at least three
+           of the four (F needs the whole previous phrase to recur, T needs 3
+           tokens). KILL: F above T by 1.0 point or more on two or more.
+      H-12 W reaches what T cannot: at boundaries where T does not give the
+           phrase whole, W gives it whole at 2.0 points of all boundaries or
+           more on at least three of the four, and at least 20 percent of W's
+           answers there are WHOLE. KILL: under 0.5 points on all four.
+  8.5 Added 2026-12-19 01:20Z, still before any run of part 8's arms. The
+      owner: "Same as the atom, the address is the compilation of context to
+      give precise location. Here it's enough relational context to not just
+      pick the exact word but to be able to accurately pick the next batch of
+      tokens". So the address of a boundary is the chain of phrases before it,
+      and the claim is that a deep enough address picks the next batch
+      accurately. Measured with arm F: its answers are split by ADDRESS DEPTH,
+      the number of preceding phrases that agree with the chosen occurrence
+      (1, 2, 3, 4 to 7, 8 or more), and WHOLE and accepted tokens are reported
+      per depth, with the share of boundaries at each depth.
+      H-13 Accuracy rises with address depth: on at least three of the four
+           general texts F's WHOLE share at depth 3 or more is at least 20
+           points above its share at depth 1, and at depth 8 or more it is at
+           least 80 percent. KILL: the depth-3-or-more share is within 5
+           points of depth 1 on all four (context depth does not locate).
+
+  8.6 RESULTS (2026-12-19, cloud host; raw output in lane-recency-rule.out.txt,
+      last two tables; earlier tables reproduce to the digit).
+      A first run was discarded: arm F read the occurrence list after phrase
+      j-1 had joined it, matched phrase j-1 to itself and "predicted" phrase j
+      from the text (100 percent everywhere). Fixed before any number was
+      recorded; the tool now asserts that F's occurrence lies before j-1.
+      Per boundary (start of a phrase; mean phrase 4.8 to 5.3 tokens on general
+      text). whl = the next phrase given whole, acc = accepted tokens per
+      boundary, wrg = answered with nothing accepted. T drafts up to 16 tokens,
+      F and W draft one phrase, so acc favours T where text repeats in long runs.
+        corpus bounds | T ans  whl   acc  wrg | F ans  whl   acc  wrg | W ans whl  wrg | CEIL
+        P3      1510  | 18.3   2.5  0.16 11.4 |  9.6   1.2  0.07  6.0 |  8.6  0.0  8.3 |  9.6
+        P5      6631  | 38.1   7.4  0.58 21.0 | 24.4   5.1  0.31 11.9 | 21.9  0.9 19.3 | 24.4
+        CODE    6603  | 65.2  16.6  1.75 36.5 | 39.3  14.4  0.79 15.6 | 30.2  3.6 23.5 | 39.3
+        PROSE  10766  | 37.1   8.3  0.77 19.0 | 26.3   6.2  0.39 12.4 | 22.3  0.9 19.8 | 26.3
+        JSONL   2062  | 88.8  75.2  9.86  9.3 | 86.4  72.1  2.49 10.2 | 50.8  5.8 41.8 | 86.4
+        EDIT    6603  | 92.6  78.5 12.12  9.8 | 86.1  77.7  3.71  5.0 | 39.8  4.3 31.7 | 86.1
+      W where T does not give the phrase whole, points of all boundaries and
+      share of W's answers there that are whole: 0.00 / 0.0, 0.57 / 2.9,
+      2.27 / 9.6, 0.74 / 3.7 (JSONL 1.36 / 11.2, EDIT 0.73 / 9.2).
+      F by address depth: share of boundaries, then WHOLE share of F's answers
+      at that depth.
+        corpus   depth 1     depth 2     depth 3     depth 4-7   depth 8+    3+
+        P3       8.2  12.9   1.2   5.6   0.1  50.0   0.1   0.0   0.0    -    33.3
+        P5      17.5  17.9   4.5  28.2   1.6  28.6   0.7  31.2   0.0  50.0   29.7
+        CODE    22.6  24.6   7.3  35.9   3.2  59.5   4.1  62.2   2.2  81.8   65.8
+        PROSE   18.0  18.2   4.6  25.5   1.9  37.1   1.6  58.8   0.3  60.7   47.9
+        JSONL    7.9  44.8   5.5  90.4   5.5  79.6  17.9  81.8  49.6  89.9   87.2
+        EDIT     6.9  31.6   3.2  54.7   2.1  75.4   5.4  89.6  68.5  98.3   97.0
+      H-10 HOLDS. CEIL minus T's WHOLE: 7.1, 17.0, 22.7, 18.0 points (three of
+           four at 15 or more). The token rule gives whole only a third to a
+           half of the phrases that have occurred before.
+      H-11 HOLDS. F's WHOLE is below T's on all four (1.2/2.5, 5.1/7.4,
+           14.4/16.6, 6.2/8.3). An exact-phrase follows rule is not better
+           than the token rule; it is wrong less often (6 to 16 percent of
+           boundaries against 11 to 37).
+      H-12 MISSED, not killed by its line. W adds 0.0 to 2.3 points and 0 to 10
+           percent of its answers are whole; it is wrong nine times in ten.
+           One skipped phrase with nothing else to locate it is not an address.
+      H-13 MISSED on its second clause, direction supported. Depth 3 or more
+           against depth 1: +20.4 (P3, on 3 answers), +11.8, +41.2, +29.7
+           points; WHOLE rises with depth on every text with counts to speak
+           of (CODE 25, 36, 60, 62, 82; PROSE 18, 26, 37, 59, 61; EDIT 32 to
+           98). The 80 percent at depth 8 clause holds only on CODE (P3 and
+           P5 have no such boundaries to speak of).
+  8.7 WHAT THIS SAYS ABOUT THE OWNER'S STATEMENT
+      "Enough relational context ... to accurately pick the next batch of
+      tokens": the mechanism is in the data. The deeper the address (the more
+      preceding phrases agree), the more often the whole next phrase is right,
+      from about one in five at depth 1 to three in five and more at depth 4
+      and beyond on general text, and near certain on rewrites.
+      What limits it is COVERAGE, not accuracy. With a phrase identified by
+      its exact wording, an address of depth 3 or more exists at 0.2, 2.3,
+      9.5 and 3.8 percent of boundaries on general text, and 61 to 90 percent
+      of next phrases have never occurred before as a whole phrase (100 minus
+      CEIL). Exact wording makes deep addresses rare. An address has to be
+      compiled from something looser than wording (what a phrase is and does,
+      as the atom's address is not the atom's text) for depth to be reachable
+      often, and the drafted batch then has to be filled in for the words that
+      differ. Neither is built or measured here.
+  8.8 NEXT, IN ORDER (nothing here is built)
+      a. A relational phrase identity: a class of phrases that stand in the
+         same places (same neighbours before and after, counted over the
+         session and later the mind), deterministic and replayable; measure
+         how address depth and CEIL move when addresses are compiled from
+         classes, preregistered, with the exact-identity numbers above as the
+         control and W's failure as the warning (a loose address answers often
+         and wrongly unless depth is demanded).
+      b. A depth gate usable now: draft a whole phrase only at address depth 3
+         or more, where it is right 48 to 97 percent of the time; elsewhere
+         leave the token rule. Small, measurable on the M1.
+      c. 7.8 a (span kinds in DraftView) gives the typed half of the address.
+
+9. BUILD STEP UNDER R22: A RELATIONAL ADDRESS AND A DEPTH GATE (2026-12-19; the
+   owner, 02:38Z: "Do it", "Run the r22 protocol". PARTS 9.1 TO 9.4 WERE
+   COMMITTED BEFORE THE TOOL WAS EXTENDED AND BEFORE ANY RUN OF THESE ARMS)
+  9.1 Step back. The goal the lane serves is tokens per second on the served
+      path with the output unchanged: every drafted token the model accepts is
+      a model step saved, every drafted token it rejects is a share of a step
+      wasted. Part 8 found that the whole next phrase is picked right far more
+      often when the address (the chain of phrases before it) is deep, and
+      that with exact wording deep addresses are rare. Two things follow and
+      are what "do it" covers: (a) compile the address from something looser
+      than wording so depth is reachable, (b) let depth decide when to draft.
+      Code this lands in: crates/om-drive/src/lane.rs (the lane's rule, its
+      rules text and policy digest, tables, AUTO-1 length control) and the
+      view the core hands it (om-sched DraftView). Neighbours: the regulator
+      scores cost to finish (PR 118) and already pays for wrong drafts; the
+      typed DAG (om-dag) holds span kinds the lane does not see (7.2).
+  9.2 Frontier (searched 2026-12-19; abstracts read through the arXiv record,
+      not the papers):
+      F-4 DReSD, arXiv 2502.15572 (ACL Findings 2025): the published form of
+          "relation, not wording". Says sparse retrieval (REST) is limited by
+          "short contexts and exact string matching"; retrieves by nearest
+          neighbour over contextual token embeddings; reports 87% higher
+          acceptance and 65% longer accepted runs than REST. It needs the
+          model's embeddings and a nearest-neighbour index.
+      F-5 SwitchSD, arXiv 2609.20186: copy drafters suffer "accidental
+          repetitions where surface-level n-gram overlap does not reflect a
+          structural intent to copy"; gates copying with trained probes on the
+          target's hidden state (AUC above 0.99). The same restraint problem
+          as (b), solved with weights.
+      F-6 SpecRouter / ReFit, arXiv 2612.00644: a 0.58M-parameter predictor on
+          the hidden state picks the drafter with the lowest cost per
+          committed token; notes that with deterministic drafters and greedy
+          verification the committed length at every prefix is computable
+          exactly offline. Same decision as the lane's AUTO-1, with weights.
+      F-7 Copy-as-Decode, arXiv 2604.18170 (withdrawn version on record): on
+          edits 74 to 98 percent of gold tokens are reachable by line copies.
+          Consistent with EDIT here.
+      Known from the field and not re-read today: class-based n-gram models
+      (Brown et al. 1992) group words by shared neighbours to predict from
+      classes.
+      Where this leaves us: looser-than-wording retrieval and copy gating are
+      both published and both pay, and both published forms need the model's
+      hidden state or embeddings and trained parts. What is open, and what the
+      owner's decision of 2026-12-17 requires (weightless, lossless,
+      replayable), is the same two moves with no weights: an address compiled
+      from deterministic relational classes, and a gate read from address
+      depth. Not claimed novel beyond this search.
+  9.3 Design under test.
+      Class. Two phrases are in one class when each has occurred between the
+      same exact previous phrase and the same exact next phrase (they filled
+      the same slot). Classes are merged as slots repeat (union-find), only
+      from text already seen: a phrase's slot is known when its successor is
+      complete. Deterministic, a function of the sequence alone.
+      Class address. Depth of an earlier occurrence k for boundary j: the
+      number of m = 0, 1, ... with class(phrase k-m) = class(phrase j-1-m),
+      capped at 16. Arm FC drafts the exact tokens of the phrase after the
+      deepest earlier occurrence (ties to the most recent). FX is part 8's F
+      (exact identities), recomputed by the same code as the control.
+      Gate. The token rule T answers only where a depth signal clears a
+      threshold: exact phrase depth at least 1, 2, 3; class depth at least 1,
+      2, 3; and, as the control the lane already owns, token match length at
+      least 6, 12, 24.
+      Combined arm X: FC's phrase where class depth is 3 or more, else T.
+      Reported: share of boundaries answered, WHOLE, accepted tokens per
+      boundary, WRONG as a share of answers; class statistics (classes with
+      more than one phrase, largest class as a share of phrase occurrences).
+      Same six pinned texts, same tokenizer, boundaries as in 8.3. Limits as
+      8.3: text as its own model, phrases cut at punctuation.
+  9.4 Hypotheses and kill lines (general text = P3, P5, CODE, PROSE):
+      H-14 Coverage. Boundaries with class depth 3 or more are at least twice
+           those with exact depth 3 or more on at least three of the four.
+           KILL: under 1.2 times on all four.
+      H-15 Yield. Whole next phrases given at depth 3 or more, in points of
+           all boundaries, are at least 1.0 higher for FC than FX on at least
+           three of the four, and FC's WHOLE share of its depth-3-or-more
+           answers is at least 30 percent. KILL: gain under 0.2 points on all
+           four (more addresses, no more right phrases).
+      H-16 No collapse. The largest class holds under 20 percent of phrase
+           occurrences on all six. KILL: over 50 percent on any general text.
+      H-17 Gate. T gated at exact phrase depth 2 or more has a WRONG share of
+           answers at most half of ungated T's on at least three of the four
+           and keeps at least half of T's accepted tokens. KILL: WRONG share
+           above 0.8 of ungated on all four, or under a quarter of the
+           accepted tokens kept on all four.
+      H-18 Phrase depth is a better gate than token match length: against the
+           token-length threshold (6, 12, 24) whose answered share is nearest,
+           the exact-depth-2 gate has the lower WRONG share on at least three
+           of the four. KILL: lower on none (then the gate to build is a
+           longer minimum match, which the lane already has the means for).
+      What is built in the lane afterwards is what these lines leave standing.
+
+  9.5 RESULTS (2026-12-19, cloud host; raw output in lane-recency-rule.out.txt,
+      last two tables; earlier tables reproduce to the digit; FX reproduces
+      part 8's F; the tool asserts no address reads the phrase it predicts).
+      Class address against exact address, in per cent of boundaries:
+        corpus  depth 3+        whole phrases at 3+   whole of answers at 3+   merged   top
+                exact  class    exact  class          exact  class             classes  class
+        P3       0.20   0.20     0.07   0.07           33.3   33.3                0     1.1
+        P5       2.34   4.72     0.69   1.69           29.7   35.8               49     1.0
+        CODE     9.44  14.63     6.21   7.98           65.8   54.6              131     0.8
+        PROSE    3.74   5.91     1.79   2.22           47.9   37.6               75     1.3
+        JSONL   72.94  81.04    63.63  68.96           87.2   85.1               17     8.1
+        EDIT    75.97  78.13    73.65  74.44           96.9   95.3              148     0.8
+      The token rule behind a gate: answered % of boundaries / accepted tokens
+      per boundary / WRONG % of answers.
+        corpus  T ungated        exact depth 2    exact depth 3    len 6            len 12
+        P3      18.3 0.16 62.1    1.4 0.03 38.1    0.2 0.01 33.3    3.4 0.07 35.3    0.2 0.01 33.3
+        P5      38.1 0.58 55.1    6.9 0.17 36.6    2.3 0.06 45.8   13.0 0.30 39.7    2.1 0.06 46.1
+        CODE    65.2 1.75 56.0   16.7 1.00 28.0    9.4 0.71 22.2   28.6 1.28 40.7   10.9 0.75 28.9
+        PROSE   37.1 0.77 51.1    8.4 0.38 25.4    3.7 0.22 19.9   12.9 0.52 29.6    3.2 0.20 18.5
+        JSONL   88.8 9.86 10.5   78.5 9.08  7.7   72.9 8.50  7.9   81.2 9.31  8.1   70.1 8.26  7.6
+        EDIT    92.6 12.12 10.6  79.2 11.79 2.4   76.0 11.55 1.5   83.3 11.98 4.7   77.1 11.64 2.1
+      (class-depth gates and len 24 are in the raw output.)
+      H-14 MISSED, not killed. Class depth 3+ is 1.0, 2.0, 1.5, 1.6 times exact
+           depth 3+ (twice on one text, not three).
+      H-15 MISSED, not killed. FC gives 0.00, +1.00, +1.77, +0.43 more points
+           of whole phrases at depth 3+ than FX (1.0 or more on two texts, not
+           three); its whole share of answers there is 33 to 55 percent.
+      H-16 HOLDS. The largest class holds 0.8 to 1.3 percent of phrase
+           occurrences on general text (8.1 on JSONL). The other side of the
+           same fact: the two-sided exact slot merges little (49 to 131
+           classes among 4,000 to 7,900 distinct phrases; none on P3).
+      H-17 MISSED, not killed. Gating T at exact phrase depth 2 cuts the WRONG
+           share of answers to 0.61, 0.66, 0.50, 0.50 of ungated (half on two
+           texts) and keeps 19, 29, 57, 49 percent of T's accepted tokens.
+      H-18 HOLDS, narrowly. Against the token-length gate of nearest coverage
+           the depth-2 gate is wrong less often on P5 (36.6 against 46.1),
+           CODE (28.0 against 28.9) and PROSE (25.4 against 29.6), not on P3.
+           The two signals sit on nearly the same curve.
+      Arm X (FC's phrase at class depth 3+, else T) accepts FEWER tokens than
+      T (CODE 1.28 against 1.75, JSONL 2.99 against 9.86): FC drafts one
+      phrase where T drafts up to 16 tokens. As designed, X is a loss.
+      Unplanned reading, labelled as such: at phrase boundaries on general
+      text the present rule is wrong (nothing accepted) at 51 to 62 percent
+      of its answers.
+  9.6 WHAT THE LINES LEAVE STANDING, AND WHAT IS THEREFORE NOT BUILT
+      9.4 said the lane gets what the lines leave standing. They leave no rule
+      change standing: the class address helps a little (H-14, H-15 missed),
+      the gate trades accepted tokens for fewer wrong drafts on a curve the
+      lane's match length already rides (H-17 missed, H-18 narrow), and X
+      loses. Nothing in crates/ is changed by this part. Building a lane
+      variant on missed lines would be building on a result that is not
+      there.
+      What failed and why, so the next attempt is not the same attempt:
+      (1) the exact two-sided slot is too strict to make classes; (2) under
+      lossless prefix acceptance a looser address pays only where the NEXT
+      phrase's exact tokens recur, so the question is not "which place is
+      like this one" but "where did the phrase that comes next occur, and
+      what marks that place"; (3) a one-phrase draft throws away the long
+      runs the token rule gets.
+
+10. FAIL FORWARD: WHERE THE NEXT PHRASE SITS, AND WHAT MARKS THAT PLACE
+    (2026-12-19; 10.1 is committed BEFORE the diagnostic is run; 10.3 is
+    committed before its arms are run)
+  10.1 A diagnostic, not a hypothesis test. It reads the phrase it describes
+      (an oracle), so nothing it prints is a draft rule or a hit rate. It
+      exists to choose the next address from data instead of from taste.
+      Population ("open" boundaries): boundaries of part 8 where the next
+      phrase has occurred before (CEIL) and the token rule T does not give it
+      whole (T silent, or T accepts fewer tokens than the phrase's first 16).
+      These are the boundaries where a better choice of place could gain.
+      Each open boundary j is put in the FIRST class that some earlier
+      occurrence k of phrase j satisfies:
+        R0  the phrase before k is exactly phrase j-1 (an exact follow reaches
+            it; only the choice among followers was wrong or T was silent);
+        R1  the phrase before k has the same SHAPE as phrase j-1. Shape = the
+            phrase with every run of content tokens replaced by one wildcard
+            and its structural tokens kept (by the phrase definition this is
+            the phrase's closing punctuation, and whether it has content);
+        R2  the phrase two before k is exactly phrase j-2 (one phrase skipped);
+        R3  some phrase among the 4 before k is exactly one of the 4 phrases
+            before j (shared nearby phrase, order and distance free);
+        R4  none of these.
+      Two flags, independent of the class: the phrase is among the 8 most
+      frequent phrases so far (F8); its most recent occurrence ended within
+      the last 32 phrases (N32).
+      Reported per corpus: open boundaries as a share of all boundaries; the
+      share of open boundaries in each class; the tokens a perfect chooser
+      would add per boundary in each class (first 16 tokens of the phrase
+      minus what T accepted); F8 and N32 shares.
+      How it will be used (fixed now): the next address is built from the
+      class or flag that holds the most recoverable tokens on general text,
+      if one of them holds at least a third; if R4 holds the most, the phrase
+      is not marked by nearby wording at all and the phrase line of attack
+      stops here with that on record.
+  10.2 DIAGNOSTIC RESULT (2026-12-19, after commit 942d0a3 fixed 10.1; raw
+      output is the last table of lane-recency-rule.out.txt; earlier tables
+      reproduce to the digit). Per cent of open boundaries, and recoverable
+      tokens per boundary in brackets:
+        corpus  open   R0 follow    R1 shape     R2 skip     R3 near     R4 none      F8     N32
+        P3       7.2    3.7 (0.01)  33.3 (0.07)  0.0 (0.00)  9.3 (0.02)  53.7 (0.10)  40.7   25.0
+        P5      17.0   11.9 (0.05)  51.4 (0.25)  0.6 (0.00)  3.9 (0.02)  32.1 (0.16)  15.2   27.4
+        CODE    22.9   10.4 (0.08)  41.0 (0.33)  5.0 (0.04)  6.1 (0.05)  37.5 (0.29)   8.8   25.2
+        PROSE   18.1    9.5 (0.04)  57.1 (0.30)  1.1 (0.01)  4.7 (0.02)  27.6 (0.14)  18.9   24.0
+        JSONL   11.3   48.9 (0.17)  35.2 (0.12)  1.7 (0.01)  6.9 (0.03)   7.3 (0.03)  33.9   51.9
+        EDIT     7.7   18.3 (0.05)  32.5 (0.09)  6.9 (0.02)  9.8 (0.03)  32.5 (0.09)   5.3   13.8
+      Reading. (a) The exact follow (R0) reaches about a tenth of the open
+      boundaries on general text; the skip (R2) and the shared nearby phrase
+      (R3) almost none. Exact phrase wording around the place does not mark
+      it. (b) R1, the shape of the phrase before, holds 35, 52, 42 and 59
+      percent of the recoverable tokens on general text: at least a third on
+      all four, the most on three (R4 leads on P3). By the rule fixed in 10.1
+      the next address is built from shape. (c) Caution written before the
+      next run: R1 is a permissive class. Shapes are few (a shape is a
+      closing punctuation), so "some earlier occurrence follows the same
+      shape" is easy to satisfy and says little about whether a rule can
+      FIND that occurrence among the many phrases that follow the same shape.
+      (d) Size of the prize: everything recoverable is 0.20, 0.48, 0.79 and
+      0.51 tokens per boundary against T's 0.16, 0.58, 1.75 and 0.77
+      accepted. A perfect chooser over R1 alone adds 0.07 to 0.33.
+      (e) Recency of the phrase itself (N32) marks a quarter; frequency (F8)
+      less, except P3.
+  10.3 Design under test (fixed now, before its run): the shape address.
+      A phrase's address identity is its shape instead of its wording. Shape
+      depth at boundary j for an earlier phrase k = number of consecutive
+      phrases ending at k whose shapes equal those ending at j-1 (cap 16).
+      The draft is the 16 tokens that followed k (not one phrase: lesson 3 of
+      9.6). The arm never replaces T: it answers ONLY where T is silent, so
+      T's accepted tokens are kept and every added answer is one the lane
+      does not make today. This is the direct test of the owner's statement
+      that relational context, not wording, can place the next batch of
+      tokens: at these boundaries there is no wording match of 3 tokens.
+        SHd  (d = 2, 3, 4, 6) T silent and shape depth >= d: draft from the
+             deepest shape address, ties to the most recent.
+        SHM  T silent; among earlier phrases whose shape equals phrase j-1's,
+             keep those with at least one exact phrase agreement in the 4
+             aligned places before; choose by most exact agreements, then
+             shape depth, then recency.
+      Reported: added answers (% of boundaries), added accepted tokens per
+      boundary and as a share of T's, and the share of added answers with
+      nothing accepted.
+      Not measured here, and it decides the worth: what a wrong draft costs
+      on the served path (a verify row that commits nothing). That number is
+      M1 work (SPEC-S1), so any line below is necessary, not sufficient.
+  10.4 Hypotheses and kill lines (general text = P3, P5, CODE, PROSE):
+      H-19 SH3 adds at least 5 percent to T's accepted tokens per boundary
+           on three of the four, with at most 80 percent of its added
+           answers accepting nothing. KILL: under 1 percent added on all
+           four, or over 95 percent accepting nothing on all four.
+      H-20 SHM's added answers accept nothing less often than SH3's on all
+           four (an exact anchor makes the shape address findable). KILL:
+           more often on three or more.
+      H-21 Deeper is better: the share accepting nothing falls from SH2 to
+           SH6 on three of the four. KILL: rises on three or more.
+      My expectation, on record: H-19 misses. Shape is closing punctuation;
+      depth 3 of it is common and constrains the next words weakly. If it
+      misses or is killed, the phrase-and-shape line stops and the card says
+      what the address would need that DraftView does not carry (10.6).
+  10.5 RESULTS (2026-12-19, after commit 073605c fixed 10.3 and 10.4; raw
+      output is the last table of lane-recency-rule.out.txt; every earlier
+      table reproduces to the digit; the tool asserts the shape address never
+      reads the phrase it predicts). Where T is silent: added answers as %
+      of boundaries / added accepted tokens as % of T's / added answers that
+      accept nothing, %.
+        corpus  T acc   SH2              SH3              SH6              SHM
+        P3       0.16   44.8 27.2 94.5   20.9  9.6 94.0    1.7 0.8 92.3     6.3 4.2 92.6
+        P5       0.58   43.7 15.1 92.2   25.3  9.2 91.5    2.7 2.7 86.3     9.6 8.4 86.0
+        CODE     1.75   16.0  8.8 74.0    8.3  5.4 70.7    2.1 1.7 63.5     7.3 7.0 61.7
+        PROSE    0.77   48.2 13.1 90.9   30.6  8.9 90.7    4.1 3.9 81.4    12.0 8.4 83.1
+        JSONL    9.86    4.9  2.7 46.5    3.9  2.7 32.5    2.1 2.1 11.4     4.4 3.1 29.7
+        EDIT    12.12    3.9  0.2 82.4    1.8  0.1 81.7    0.4 0.0 76.9     1.7 0.2 64.5
+      H-19 MISSED on its second clause, not killed. SH3 adds 9.6, 9.2, 5.4
+           and 8.9 percent to T's accepted tokens (5 or more on all four),
+           but 94.0, 91.5, 70.7 and 90.7 percent of its added answers accept
+           nothing (80 or under on CODE only). My recorded expectation (a
+           miss) was right about the precision and wrong about the tokens:
+           I did not expect shape alone to place any.
+      H-20 HOLDS on all four. With one exact phrase as an anchor (SHM) the
+           empty share falls to 92.6, 86.0, 61.7 and 83.1, on a third as
+           many answers, for 4.2, 8.4, 7.0 and 8.4 percent more tokens.
+      H-21 HOLDS on all four. The empty share falls with depth: SH2 to SH6
+           is 94.5 to 92.3, 92.2 to 86.3, 74.0 to 63.5, 90.9 to 81.4.
+      What this says about the owner's statement. At these boundaries no
+      wording match of 3 tokens exists (where the previous phrase itself
+      agrees it is 1 or 2 tokens long, so most anchors sit further back,
+      across a phrase that differs). Relational context alone still places
+      tokens there, and more context places them more precisely (H-21), and
+      an exact anchor inside the relation more precisely again (H-20). The
+      direction is his. The precision is not yet there on prose: 5 drafts in
+      6 commit nothing. On code SHM yields 1.7 accepted tokens per added
+      draft against T's 2.7 per draft at boundaries.
+      Declared before it is run, exploratory, not a line: SHM's answers split
+      by the number of exact agreements among the 4 aligned places (1, 2, 3
+      or 4), to see whether more exact anchors buy the precision.
+      Exploratory split, result (seen on the same six texts, so it is a lead
+      and not a finding): SHM answers by exact anchors, as answers % of
+      boundaries / accepted tokens per answer / empty % of answers.
+        corpus  1 anchor          2 anchors         3 anchors
+        P3      5.83 0.11 92.0    0.46 0.00 100     none
+        P5      8.25 0.37 88.1    1.10 1.04 76.7    0.23 3.07 53.3
+        CODE    5.38 1.15 67.6    1.47 2.78 50.5    0.44 4.55 27.6
+        PROSE   9.53 0.34 86.3    2.08 1.23 71.0    0.40 1.58 69.8
+        JSONL   1.70 3.57 60.0    0.87 7.78 11.1    1.84 9.45 10.5
+        EDIT    1.17 1.16 74.0    0.32 2.90 47.6    0.18 3.50 33.3
+      (No boundary has 4: with all four exact, T is not silent.) Each added
+      exact anchor raises the tokens per draft and lowers the empty share on
+      every text that has the cases, and removes most of the coverage: the
+      same trade as address depth in part 8 (H-13).
+  10.6 WHAT STANDS, WHAT IS NOT BUILT, AND WHAT THE ADDRESS NEEDS
+      Not built. 10.4 said a missed H-19 stops the line at the tool. It
+      missed on precision, so no lane variant is built and nothing in
+      crates/ is changed by part 10. An opt-in variant would also be code
+      with no decision wired to it, since its worth turns on a number that
+      does not exist yet (below).
+      What stands, across parts 8 to 10, in one sentence: relational context
+      places the next batch of tokens even where no wording matches, and
+      more of it places them more precisely (H-13 direction, H-20, H-21, the
+      anchor split), but on general text the places with enough context are
+      a few percent of boundaries.
+      What the address needs before it can be a lane rule:
+      (1) The cost of an empty draft on the served path. A relational draft
+          pays where accepted tokens per draft times the step time saved
+          exceeds the verify time of one draft. That is packet SPEC-S1 (M1
+          verify time by rows, rollback time), which waits on the owner's
+          go. It sets the anchor threshold; without it any threshold is
+          taste.
+      (2) A test of the anchor split on text it was not seen on, with its
+          line fixed first. Proposed H-22: on recorded agent sessions (A-3)
+          and two source files not used here, SHM with 2 or more anchors
+          leaves at most 60 percent of drafts empty and accepts at least 2
+          tokens per draft on code. KILL: over 80 percent empty.
+      (3) Structure in DraftView. The lane sees token ids, a page chain and
+          stop tokens. Phrases need a structural flag per token id (from
+          vocabulary discovery, by bytes, so it is not model-specific), and
+          the anchors that would lift coverage are not wording at all: span
+          kinds and typed edges (tool call, tool result, file, symbol),
+          which the typed DAG has and DraftView does not carry.
+      (4) More candidates than the text itself. 61 to 90 percent of next
+          phrases on general text are new (part 8); no address over the
+          sequence's own past reaches those. That is the mind's job
+          (recall), not the lane's.

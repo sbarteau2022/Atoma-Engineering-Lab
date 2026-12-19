@@ -68,6 +68,12 @@ int32_t rt_testing_hold_completer(rt_engine* engine, uint32_t hold, rt_error* er
  * digest is left as the write recorded it. */
 int32_t rt_testing_corrupt_byte(rt_engine* engine, uint32_t what, uint32_t index, rt_error* err);
 
+/* Outside audit 2026-12-19, ONE_MIND.md 8.4.21. How many times the engine has
+ * told its executor that a pool is about to change (Executor::pools_changed:
+ * the MLX executor waits for its GPU work and drops the step it holds ahead).
+ * A pool call that is refused must leave it where it was. 0 for NULL. */
+uint64_t rt_testing_pool_changes(rt_engine* engine);
+
 #ifdef __cplusplus
 }
 #endif

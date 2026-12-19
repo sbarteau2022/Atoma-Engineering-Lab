@@ -562,6 +562,119 @@ fn d12_a_header_is_checked_before_a_tensor_name_is_trusted() {
     assert_eq!(names, ["a", "b", "empty"]);
 }
 
+/// Outside audit 2026-12-19 (ONE_MIND.md §8.4.21). A tensor's byte range is
+/// the size its shape and element type give, by the reference
+/// implementation's table and rule (FRONTIER.md LIT-A-ADAPT-24). Before the
+/// check every header below was accepted: a shape of a billion elements over
+/// four bytes, a product that wraps 64 bits, an element type the format does
+/// not have.
+#[test]
+fn a_tensor_whose_bytes_do_not_match_its_shape_and_dtype_is_refused_by_name() {
+    let dir = Dir::new("dtype-size");
+    let one = |dtype: &str, shape: &str, end: u64| {
+        format!("{{\"w\":{{\"dtype\":\"{dtype}\",\"shape\":{shape},\"data_offsets\":[0,{end}]}}}}")
+    };
+    let case = |dtype: &str, shape: &str, end: u64| {
+        let path = dir.write(
+            "case.safetensors",
+            &file(&one(dtype, shape, end), end as usize, 0),
+        );
+        (read_header(&path), path.display().to_string())
+    };
+
+    // Every element type of the format, at the width the reference gives it.
+    for (dtype, bits) in [
+        ("BOOL", 8u64),
+        ("U8", 8),
+        ("I8", 8),
+        ("F8_E5M2", 8),
+        ("F8_E4M3", 8),
+        ("F8_E8M0", 8),
+        ("F8_E4M3FNUZ", 8),
+        ("F8_E5M2FNUZ", 8),
+        ("I16", 16),
+        ("U16", 16),
+        ("F16", 16),
+        ("BF16", 16),
+        ("I32", 32),
+        ("U32", 32),
+        ("F32", 32),
+        ("I64", 64),
+        ("U64", 64),
+        ("F64", 64),
+        ("C64", 64),
+        ("F4", 4),
+        ("F6_E2M3", 6),
+        ("F6_E3M2", 6),
+    ] {
+        assert_eq!(
+            om_discover::safetensors::dtype_bits(dtype),
+            Some(bits),
+            "{dtype}"
+        );
+        // 2 x 12 elements: a whole number of bytes at every width.
+        let bytes = 24 * bits / 8;
+        let (r, _) = case(dtype, "[2,12]", bytes);
+        let header = r.unwrap_or_else(|e| panic!("{dtype}: {e}"));
+        assert_eq!(header.tensors[0].bytes, bytes);
+        let (r, path) = case(dtype, "[2,12]", bytes + 1);
+        assert_eq!(
+            refusal(r),
+            format!(
+                "discover.safetensors.header[\"w\"].data_offsets: the tensor's byte range is not \
+                 the size its shape and element type give (path={path}, dtype={dtype}, \
+                 shape=[2, 12], range_bytes={}, expected_bytes={bytes})",
+                bytes + 1
+            )
+        );
+    }
+    assert_eq!(om_discover::safetensors::dtype_bits("F128"), None);
+
+    // The audit's case: a shape far larger than its bytes.
+    let (r, path) = case("F32", "[1000000000]", 4);
+    assert_eq!(
+        refusal(r),
+        format!(
+            "discover.safetensors.header[\"w\"].data_offsets: the tensor's byte range is not the \
+             size its shape and element type give (path={path}, dtype=F32, shape=[1000000000], \
+             range_bytes=4, expected_bytes=4000000000)"
+        )
+    );
+    // A product that wraps 64 bits to a small number is refused, not wrapped.
+    let (r, path) = case("U8", "[4294967296,4294967296]", 0);
+    assert_eq!(
+        refusal(r),
+        format!(
+            "discover.safetensors.header[\"w\"].shape: the tensor's size in bits does not fit in \
+             64 bits (path={path}, dtype=U8, shape=[4294967296, 4294967296])"
+        )
+    );
+    let (r, _) = case("F64", "[2305843009213693952]", 0); // 2^61 elements, 2^67 bits
+    assert!(refusal(r).contains("does not fit in 64 bits"));
+    // An element type the format does not have.
+    let (r, path) = case("F128", "[1]", 16);
+    assert_eq!(
+        refusal(r),
+        format!(
+            "discover.safetensors.header[\"w\"].dtype: is not an element type of the safetensors \
+             format (path={path}, dtype=\"F128\")"
+        )
+    );
+    // Sub-byte types: 3 elements of 4 bits are not a whole number of bytes.
+    let (r, path) = case("F4", "[3]", 2);
+    assert_eq!(
+        refusal(r),
+        format!(
+            "discover.safetensors.header[\"w\"].shape: the tensor's size is not a whole number \
+             of bytes (path={path}, dtype=F4, shape=[3], bits=12)"
+        )
+    );
+    // A scalar is one element; a zero dimension is zero bytes.
+    assert_eq!(case("F32", "[]", 4).0.unwrap().tensors[0].bytes, 4);
+    assert_eq!(case("F32", "[0,7]", 0).0.unwrap().tensors[0].bytes, 0);
+    assert!(refusal(case("F32", "[0,7]", 4).0).contains("expected_bytes=0"));
+}
+
 #[test]
 fn the_weights_descriptor_of_a_directory_without_an_index_reads_every_header() {
     let dir = Dir::new("weights-headers");

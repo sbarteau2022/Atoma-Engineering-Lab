@@ -505,10 +505,15 @@ fn the_draft_view_carries_the_chain_of_every_full_page_before_the_query_token() 
         s.submit(salted).unwrap();
         let (done, _) = run(&mut s, verify_answers);
         assert_eq!(done.len(), 3, "{name}");
-        let seen = seen.borrow();
         // With several running, a step of one sequence (the only kind the
-        // rule is asked about) may not occur; alone it always does.
-        assert!(!alone || !seen.is_empty(), "{name}: no ask");
+        // rule is asked about) may not occur. A fourth request, submitted
+        // once the others are done, runs alone: every configuration asks.
+        let lens = [lens[0], lens[1], lens[2], 6 * pt as u32];
+        s.submit(req(4, prompt.clone(), lens[3])).unwrap();
+        let (done, _) = run(&mut s, verify_answers);
+        assert_eq!(done.len(), 1, "{name}");
+        let seen = seen.borrow();
+        assert!(seen.iter().any(|x| x.1 > 0), "{name}: no ask with a chain");
         for &(tokens, entries, same) in seen.iter() {
             let what = format!("{name}, tokens={tokens}");
             assert!(same, "{what}: the chain is not the chain of the tokens");

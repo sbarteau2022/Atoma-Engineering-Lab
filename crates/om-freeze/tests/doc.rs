@@ -189,6 +189,32 @@ fn the_ci_workflow_directory_at_the_root_is_allowed_and_a_look_alike_is_not() {
 }
 
 #[test]
+fn the_adjustment_log_directory_at_the_root_is_allowed_and_a_look_alike_is_not() {
+    // §11 rows of a pull request travel as `adjustment-log/<date>-<topic>.row`
+    // until `scripts/docs/fold_log.py` folds them (§3.3). The CI gate folds
+    // before `check doc`, so CI never sees the directory; this test does.
+    let scratch = Scratch::new("adjustment-log");
+    populate_clean(scratch.root());
+    fs::create_dir_all(scratch.root().join("adjustment-log")).unwrap();
+    fs::write(
+        scratch.root().join("adjustment-log/2026-12-18-x.row"),
+        b"| 2026-12-18 | a | b |\n",
+    )
+    .unwrap();
+    let findings = layout(scratch.root()).unwrap();
+    assert!(findings.is_empty(), "{findings:?}");
+    let planted = scratch.root().join("adjustment-logs");
+    fs::create_dir_all(&planted).unwrap();
+    let findings = layout(scratch.root()).unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| matches!(f, DocFinding::LooseRootDir { dir } if dir == &planted)),
+        "{findings:?}"
+    );
+}
+
+#[test]
 fn allowed_lists_are_known_to_the_tests() {
     // A guard: a change to the default allowed lists is seen by the tests
     // and surfaces in the next run instead of silently passing.
@@ -200,6 +226,7 @@ fn allowed_lists_are_known_to_the_tests() {
     assert!(ALLOWED_ROOT_DIRS.contains(&"crates"));
     assert!(ALLOWED_ROOT_DIRS.contains(&"evidence"));
     assert!(ALLOWED_ROOT_DIRS.contains(&".github"));
+    assert!(ALLOWED_ROOT_DIRS.contains(&"adjustment-log"));
 }
 
 #[test]

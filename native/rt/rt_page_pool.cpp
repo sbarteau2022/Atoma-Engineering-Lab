@@ -54,12 +54,29 @@ inline uint16_t f32_to_bf16(float f) {
 
 }  // namespace
 
+// Bytes of the whole pool. Every offset the pool forms (index * page_floats * element size) is below it, so one
+// check here covers them all; a size that does not fit is refused before any slot exists.
+uint64_t PagePool::pool_bytes(uint32_t page_count, uint64_t page_floats, bool use_bf16) {
+    const uint64_t page = checked_mul(page_floats, use_bf16 ? 2u : 4u, "PagePool: page_floats * element size");
+    const uint64_t all = checked_mul(page, page_count, "PagePool: page_count * page bytes");
+    if (all > uint64_t(PTRDIFF_MAX))
+        fail(RT_INVALID_ARGUMENT, Diag("PagePool: the pool is larger than this host can address")
+                                      .kv("bytes", all)
+                                      .kv("limit", uint64_t(PTRDIFF_MAX)));
+    return all;
+}
+
 PagePool::PagePool(uint32_t page_count, uint32_t host_slots, uint64_t page_floats, bool use_bf16)
-    : page_floats_(page_floats), use_bf16_(use_bf16), slots_(page_count), host_(host_slots) {
+    : page_floats_((void(pool_bytes(page_count, page_floats, use_bf16)), page_floats)),
+      use_bf16_(use_bf16),
+      slots_(page_count),
+      host_(host_slots) {
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (page_count > 0 && page_floats > 0) {
         const auto dt = use_bf16_ ? mlx::core::bfloat16 : mlx::core::float32;
-        device_pool_ = mlx::core::zeros({int(page_count), int(page_floats)}, dt, mlx::core::Device::gpu);
+        device_pool_ = mlx::core::zeros({checked_int(page_count, "PagePool: page_count"),
+                                         checked_int(page_floats, "PagePool: page_floats")},
+                                        dt, mlx::core::Device::gpu);
         mlx::core::eval(device_pool_);
         mlx::core::synchronize(mlx::core::default_stream(mlx::core::Device::gpu));
     } else if (use_bf16_) {
@@ -121,6 +138,19 @@ std::vector<rt_page_ref> PagePool::alloc(uint32_t count) {
 }
 
 void PagePool::free(const rt_page_ref* pages, uint32_t count) {
+    check_free(pages, count);
+    for (uint32_t i = 0; i < count; ++i) {
+        Slot& s = slots_[pages[i].index];
+        s.allocated = false;
+        s.write_open = false;
+        bump_on_release(s);
+#ifndef RT_HAVE_MLX_EXECUTOR
+        if (s.retired) std::vector<float>().swap(s.data);
+#endif
+    }
+}
+
+void PagePool::check_free(const rt_page_ref* pages, uint32_t count) const {
     if (count == 0) return;
     if (pages == nullptr) fail(RT_INVALID_ARGUMENT, "free: pages is NULL with count " + std::to_string(count));
     std::unordered_set<uint32_t> seen;
@@ -136,20 +166,11 @@ void PagePool::free(const rt_page_ref* pages, uint32_t count) {
             fail(RT_INVALID_ARGUMENT, at(i) + page_name("duplicate", pages[i]));
         }
     }
-    for (uint32_t i = 0; i < count; ++i) {
-        Slot& s = slots_[pages[i].index];
-        s.allocated = false;
-        s.write_open = false;
-        bump_on_release(s);
-#ifndef RT_HAVE_MLX_EXECUTOR
-        if (s.retired) std::vector<float>().swap(s.data);
-#endif
-    }
 }
 
-void PagePool::copy(rt_page_ref src, rt_page_ref dst) {
-    Slot* sp = nullptr;
-    Slot* dp = nullptr;
+void PagePool::check_copy(rt_page_ref src, rt_page_ref dst) const {
+    const Slot* sp = nullptr;
+    const Slot* dp = nullptr;
     try {
         sp = &checked(src);
     } catch (const Failure& f) {
@@ -164,6 +185,11 @@ void PagePool::copy(rt_page_ref src, rt_page_ref dst) {
     if (sp->pins > 0) fail(RT_BUSY, "copy src: " + page_name("pinned", src));
     if (dp->pins > 0) fail(RT_BUSY, "copy dst: " + page_name("pinned", dst));
     check_digest(*sp, src.index, src.generation);
+}
+
+void PagePool::copy(rt_page_ref src, rt_page_ref dst) {
+    check_copy(src, dst);
+    Slot* dp = &slots_[dst.index];
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (page_floats_ > 0) {
         if (use_bf16_) {
@@ -177,7 +203,7 @@ void PagePool::copy(rt_page_ref src, rt_page_ref dst) {
         }
     }
 #else
-    std::copy(sp->data.begin(), sp->data.end(), dp->data.begin());
+    std::copy(slots_[src.index].data.begin(), slots_[src.index].data.end(), dp->data.begin());
 #endif
     record_digest(*dp, dst.index);
 }
@@ -357,6 +383,7 @@ const float* PagePool::data(rt_page_ref page) const {
 }
 
 void PagePool::read_floats(rt_page_ref page, float* out, uint64_t floats) const {
+    if (out == nullptr && floats != 0) fail(RT_INVALID_ARGUMENT, Diag("PagePool::read_floats: out is NULL").kv("floats", floats));
     if (floats != page_floats_) fail(RT_INVALID_ARGUMENT, Diag("PagePool::read_floats: element count does not match the page size").kv("got", floats).kv("page_floats", page_floats_));
     const Slot& s = checked(page);
     check_digest(s, page.index, page.generation);
@@ -374,6 +401,7 @@ void PagePool::read_floats(rt_page_ref page, float* out, uint64_t floats) const 
 }
 
 void PagePool::write_floats(rt_page_ref page, const float* in, uint64_t floats) {
+    if (in == nullptr && floats != 0) fail(RT_INVALID_ARGUMENT, Diag("PagePool::write_floats: in is NULL").kv("floats", floats));
     if (floats != page_floats_) fail(RT_INVALID_ARGUMENT, Diag("PagePool::write_floats: element count does not match the page size").kv("got", floats).kv("page_floats", page_floats_));
     Slot& s = checked(page);
     if (floats == 0) {
@@ -395,6 +423,7 @@ void PagePool::write_floats(rt_page_ref page, const float* in, uint64_t floats) 
 
 void PagePool::read_raw(rt_page_ref page, void* out, uint64_t bytes) const {
     const uint64_t esz = use_bf16_ ? 2 : 4;
+    if (out == nullptr && bytes != 0) fail(RT_INVALID_ARGUMENT, Diag("PagePool::read_raw: out is NULL").kv("bytes", bytes));
     if (bytes != page_floats_ * esz) fail(RT_INVALID_ARGUMENT, Diag("PagePool::read_raw: byte count does not match the page size").kv("got", bytes).kv("expected", page_floats_ * esz));
     const Slot& s = checked(page);
     check_digest(s, page.index, page.generation);
@@ -408,9 +437,14 @@ void PagePool::read_raw(rt_page_ref page, void* out, uint64_t bytes) const {
 #endif
 }
 
-void PagePool::write_raw(rt_page_ref page, const void* in, uint64_t bytes) {
+void PagePool::check_write_raw(const void* in, uint64_t bytes) const {
     const uint64_t esz = use_bf16_ ? 2 : 4;
+    if (in == nullptr && bytes != 0) fail(RT_INVALID_ARGUMENT, Diag("PagePool::write_raw: in is NULL").kv("bytes", bytes));
     if (bytes != page_floats_ * esz) fail(RT_INVALID_ARGUMENT, Diag("PagePool::write_raw: byte count does not match the page size").kv("got", bytes).kv("expected", page_floats_ * esz));
+}
+
+void PagePool::write_raw(rt_page_ref page, const void* in, uint64_t bytes) {
+    check_write_raw(in, bytes);
     Slot& s = checked(page);
     if (bytes == 0) {
         record_digest(s, page.index);

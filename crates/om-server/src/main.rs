@@ -85,8 +85,11 @@ const USAGE: &str =
                   wherever N's result cannot change that plan, and a finish
                   learnt at N is seen one step late; the tokens and receipts
                   are those of depth 1. The reference engine's default is 2.
-                  --engine mlx defaults to 1 and takes 2 only with
-                  --overlap off (not yet checked on the M1: packet ASYNC-M1).
+                  --engine mlx defaults to 1 and refuses two steps served
+                  with --overlap on (not yet checked on the M1: packet
+                  ASYNC-M1). A recurrent model, --prefix dag or --draft
+                  lookup can never plan a step ahead and is served 1
+                  whatever is asked.
   --prefix        with --engine: prefix reuse. off; pages (the page index,
                   found by token-chain hash; the reference engine's default);
                   dag (the typed DAG: found by span path, only state the
@@ -1033,6 +1036,45 @@ fn start(
     }
 }
 
+/// What `om-server` prints on stderr once its engine is up, in order: the
+/// start line; the note that the depth asked is not the depth served, when
+/// it is not (packet F3-CAPTURE; a run asked 1 under a reason gets no note,
+/// and `GET /v1/engine` names the reason either way); the MLX attach facts.
+fn start_lines(bound: SocketAddr, label: &str, i: &om_server::BackendInfo) -> Vec<String> {
+    let mut lines = vec![format!(
+        "om-server: listening on {bound} (HTTP/1.1 and h2c); engine: {label}; \
+         driven through om-drive (regulator={}, pages={}, page_tokens={}, max_running={}, \
+         token_budget={}, max_waiting={}, ingress={}, pipeline_depth={}); run record -> {} at shutdown",
+        i.regulator,
+        i.pages,
+        i.page_tokens,
+        i.max_running,
+        i.token_budget,
+        i.max_waiting,
+        i.ingress,
+        i.pipeline_depth,
+        i.run_dir
+    )];
+    if let Some(why) = i.no_step_ahead {
+        if i.pipeline_depth_asked != i.pipeline_depth {
+            lines.push(format!(
+                "om-server: --pipeline-depth {} served as {}: this configuration can \
+                 never plan a step ahead ({why}), so no step capture",
+                i.pipeline_depth_asked, i.pipeline_depth
+            ));
+        }
+    }
+    if let om_server::EngineKind::Mlx { facts, .. } = &i.kind {
+        for f in facts {
+            lines.push(format!(
+                "om-server: attached with {}={} (source: {})",
+                f.name, f.value, f.source
+            ));
+        }
+    }
+    lines
+}
+
 async fn run(
     listen: SocketAddr,
     machine: om_ir::substrate::Substrate,
@@ -1069,37 +1111,8 @@ async fn run(
             let (backend, engine) = started;
             let bound = listener.local_addr().unwrap_or(listen);
             if let Some(i) = engine.backend_info() {
-                eprintln!(
-                    "om-server: listening on {bound} (HTTP/1.1 and h2c); engine: {label}; \
-                     driven through om-drive (regulator={}, pages={}, page_tokens={}, max_running={}, \
-                     token_budget={}, max_waiting={}, ingress={}, pipeline_depth={}); run record -> {} at shutdown",
-                    i.regulator,
-                    i.pages,
-                    i.page_tokens,
-                    i.max_running,
-                    i.token_budget,
-                    i.max_waiting,
-                    i.ingress,
-                    i.pipeline_depth,
-                    i.run_dir
-                );
-                // Packet F3-CAPTURE: a depth asked and not served is said.
-                if let Some(why) = i.no_step_ahead {
-                    if i.pipeline_depth_asked != i.pipeline_depth {
-                        eprintln!(
-                            "om-server: --pipeline-depth {} served as {}: this configuration can \
-                             never plan a step ahead ({why}), so no step capture",
-                            i.pipeline_depth_asked, i.pipeline_depth
-                        );
-                    }
-                }
-                if let om_server::EngineKind::Mlx { facts, .. } = &i.kind {
-                    for f in facts {
-                        eprintln!(
-                            "om-server: attached with {}={} (source: {})",
-                            f.name, f.value, f.source
-                        );
-                    }
+                for line in start_lines(bound, &label, i) {
+                    eprintln!("{line}");
                 }
             }
             (engine, label, Some(backend))
@@ -1371,6 +1384,51 @@ mod tests {
             verify(&["--engine", "mlx", "--draft", "lookup"]),
             Err("verify-run: --draft belongs to --engine reference, not to --engine mlx".into())
         );
+    }
+
+    #[test]
+    fn the_start_line_says_when_the_depth_asked_is_not_served() {
+        // Packet F3-CAPTURE (review N4): the note follows the start line only
+        // when the depth asked is not the one served, and names the reason.
+        let info = |asked, served, why| om_server::BackendInfo {
+            kind: om_server::EngineKind::Reference,
+            regulator: "shadow",
+            identity: String::new(),
+            run_dir: "/r".to_string(),
+            pages: 256,
+            page_tokens: 16,
+            max_running: 4,
+            max_waiting: 64,
+            token_budget: 64,
+            max_positions: None,
+            prefix: "pages",
+            pipeline_depth: served,
+            pipeline_depth_asked: asked,
+            no_step_ahead: why,
+            ingress: 64,
+            faults: Arc::default(),
+        };
+        let bound: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        let lines = start_lines(bound, "L", &info(2, 1, Some("draft_lane")));
+        assert_eq!(lines.len(), 2, "{lines:#?}");
+        assert!(
+            lines[0]
+                .starts_with("om-server: listening on 127.0.0.1:9 (HTTP/1.1 and h2c); engine: L;")
+                && lines[0].contains("pipeline_depth=1)"),
+            "{}",
+            lines[0]
+        );
+        assert_eq!(
+            lines[1],
+            "om-server: --pipeline-depth 2 served as 1: this configuration can never plan \
+             a step ahead (draft_lane), so no step capture"
+        );
+        // Served as asked: no note, with a reason (asked 1) or without.
+        for (asked, served, why) in [(1, 1, Some("recurrent_layers")), (2, 2, None), (1, 1, None)] {
+            let lines = start_lines(bound, "L", &info(asked, served, why));
+            assert_eq!(lines.len(), 1, "{lines:#?}");
+            assert!(lines[0].contains(&format!("pipeline_depth={served})")));
+        }
     }
 
     #[test]

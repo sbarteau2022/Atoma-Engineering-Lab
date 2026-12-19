@@ -55,6 +55,9 @@ struct Ran {
     /// Packet F3-CAPTURE: the depth served and whether the engine captured.
     served: ServedDepth,
     capture: bool,
+    /// The engine pool's steps in flight, as the engine reports them: the
+    /// depth served, an engine pool of one ticket when one is served.
+    pool: u32,
 }
 
 fn drive(f: &Fixture, depth: u32, name: &str, reqs: Vec<Request>) -> Ran {
@@ -98,6 +101,7 @@ fn drive_on(
     let mut d = Driver::open(cfg, spec, f.identity.clone()).unwrap();
     let served = d.served_depth();
     let capture = d.step_capture();
+    let pool = d.engine_mut().caps().max_in_flight;
     for r in reqs {
         d.submit(r).unwrap();
     }
@@ -115,6 +119,7 @@ fn drive_on(
         ended,
         served,
         capture,
+        pool,
     }
 }
 
@@ -169,6 +174,7 @@ fn depth_two_gives_the_depth_one_run() {
             }
         );
         assert_eq!(ran.capture, depth == 2);
+        assert_eq!(ran.pool, depth, "the engine pool holds the depth served");
     }
     assert_eq!(one.ended, two.ended);
     assert_eq!(one.run.steps, two.run.steps);
@@ -380,6 +386,9 @@ fn served_one_step(recurrent: bool, config: Config, why: NoAhead, name: &str) {
             !ran.capture,
             "{name}: no step capture at one step in flight"
         );
+        // Review N2: the engine is built for the depth served, not asked
+        // (`build_engine`), the draft lane included.
+        assert_eq!(ran.pool, 1, "{name}: an engine pool of one ticket");
         assert_eq!(ran.run.drive.ahead_planned, 0, "{name}");
         assert_eq!(ran.run.drive.ahead_declined, 0, "{name}: never asked");
     }

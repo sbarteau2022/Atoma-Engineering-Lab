@@ -54,5 +54,5 @@ jobs:
             echo "main moved (attempt $attempt); folding again on the new main"
             sleep $((attempt * 5))
           done
-          echo "could not push the fold after 5 attempts: run scripts/docs/fold_log.py on main by hand"
+          echo "could not push the fold after 5 attempts: run scripts/docs/fold_log.py and gen_index.py on main by hand, or commit that fold in a pull request (its --check-pr accepts a fold of main's pending rows that deletes their files)"
           exit 1

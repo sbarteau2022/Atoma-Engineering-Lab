@@ -273,6 +273,28 @@ const uint32_t kLayout[] = {
     O(rt_accel_arch, arch_id),
     O(rt_accel_arch, note),
     S(rt_accel_arch),
+
+    // Outside audit 2026-12-19 (ONE_MIND.md 8.4.21): the two hardware records
+    // the Rust side reads had a pinned size and unchecked offsets.
+    O(rt_substrate, os),
+    O(rt_substrate, arch),
+    O(rt_substrate, logical_cores),
+    O(rt_substrate, perf_cores),
+    O(rt_substrate, memory_bytes),
+    O(rt_substrate, page_bytes),
+    O(rt_substrate, backends),
+    O(rt_substrate, known),
+    O(rt_substrate, reserved),
+    O(rt_substrate, cpu_name),
+    S(rt_substrate),
+    O(rt_accel, kind),
+    O(rt_accel, unified_memory),
+    O(rt_accel, working_set_bytes),
+    O(rt_accel, max_buffer_bytes),
+    O(rt_accel, known),
+    O(rt_accel, reserved),
+    O(rt_accel, name),
+    S(rt_accel),
 };
 
 } // namespace

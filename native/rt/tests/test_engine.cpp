@@ -10,6 +10,7 @@
 // proves the callback is not invoked under the engine mutex (collect succeeds
 // from the test thread while the callback is parked).
 #include "rt_abi.h"
+#include "rt_testing.h"
 #include "tests/rt_test.h"
 
 #include <chrono>
@@ -1448,6 +1449,64 @@ RT_TEST(end_sequence_refuses_only_for_its_own_step) {
     open_gate(w);
     CHECK(wait_done(w, t2));
     rt_engine_destroy(e);
+}
+
+// Outside audit 2026-12-19 (ONE_MIND.md 8.4.21). The engine tells its executor that a pool is about to change
+// before it changes one; the MLX executor answers by waiting for its GPU work and dropping the step it holds ahead.
+// A call that is refused changes nothing, so it must not send that signal: before the fix a stale ref passed to
+// rt_page_free stalled the executor and threw away its overlap for nothing. The count is the engine's own
+// (rt_testing.h); each refusal below leaves it where it was, and each accepted call moves it by one.
+RT_TEST(a_refused_pool_call_does_not_tell_the_executor_the_pools_changed) {
+#ifdef RT_TESTING
+    rt_engine* e = create(nullptr);
+    CHECK(e != nullptr);
+    if (!e) return;
+    rt_engine_caps c{};
+    CHECK(rt_engine_describe(e, &c, nullptr) == RT_OK);
+    std::vector<rt_page_ref> pages = alloc_pages(e, 3);
+    rt_snapshot_ref snap = alloc_snap(e);
+    const rt_page_ref stale{pages[0].index, pages[0].generation + 1};
+    const rt_snapshot_ref stale_snap{snap.index, snap.generation + 1};
+    std::vector<uint8_t> raw(c.page_bytes, 0);
+    std::vector<uint8_t> sraw(c.snapshot_bytes, 0);
+    std::vector<float> floats(c.page_bytes / 4, 0.0f);
+    rt_error err{};
+    const uint64_t before = rt_testing_pool_changes(e);
+
+    // Refusals: stale ref, duplicate in the list, a page copied onto itself, a wrong byte count.
+    CHECK(rt_page_free(e, &stale, 1, &err) == RT_STALE_REF);
+    const rt_page_ref dup[] = {pages[0], pages[1], pages[0]};
+    CHECK(rt_page_free(e, dup, 3, &err) == RT_INVALID_ARGUMENT);
+    CHECK(rt_page_copy(e, stale, pages[1], &err) == RT_STALE_REF);
+    CHECK(rt_page_copy(e, pages[1], stale, &err) == RT_STALE_REF);
+    CHECK(rt_page_copy(e, pages[1], pages[1], &err) == RT_INVALID_ARGUMENT);
+    CHECK(rt_snapshot_free(e, &stale_snap, 1, &err) == RT_STALE_REF);
+    CHECK(rt_page_write(e, stale, floats.data(), floats.size(), &err) == RT_STALE_REF);
+    CHECK(rt_page_write(e, pages[0], floats.data(), floats.size() - 1, &err) == RT_INVALID_ARGUMENT);
+    CHECK(rt_page_write_raw(e, stale, raw.data(), raw.size(), &err) == RT_STALE_REF);
+    CHECK(rt_page_write_raw(e, pages[0], raw.data(), raw.size() - 2, &err) == RT_INVALID_ARGUMENT);
+    CHECK(rt_snapshot_write_raw(e, stale_snap, sraw.data(), sraw.size(), &err) == RT_STALE_REF);
+    CHECK(rt_snapshot_write_raw(e, snap, sraw.data(), sraw.size() + 4, &err) == RT_INVALID_ARGUMENT);
+    CHECK(rt_testing_pool_changes(e) == before);
+    if (rt_testing_pool_changes(e) != before) {
+        std::fprintf(stderr, "  refused calls moved the count by %llu\n",
+                     static_cast<unsigned long long>(rt_testing_pool_changes(e) - before));
+    }
+
+    // Each accepted call sends the signal once.
+    CHECK(rt_page_copy(e, pages[0], pages[1], &err) == RT_OK);
+    CHECK(rt_testing_pool_changes(e) == before + 1);
+    CHECK(rt_page_write_raw(e, pages[0], raw.data(), raw.size(), &err) == RT_OK);
+    CHECK(rt_testing_pool_changes(e) == before + 2);
+    CHECK(rt_snapshot_write_raw(e, snap, sraw.data(), sraw.size(), &err) == RT_OK);
+    CHECK(rt_testing_pool_changes(e) == before + 3);
+    CHECK(rt_page_free(e, pages.data(), 3, &err) == RT_OK);
+    CHECK(rt_testing_pool_changes(e) == before + 4);
+    CHECK(rt_snapshot_free(e, &snap, 1, &err) == RT_OK);
+    CHECK(rt_testing_pool_changes(e) == before + 5);
+    CHECK(rt_testing_pool_changes(nullptr) == 0);
+    rt_engine_destroy(e);
+#endif
 }
 
 RT_TEST_MAIN()

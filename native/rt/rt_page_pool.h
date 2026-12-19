@@ -34,6 +34,12 @@ public:
     // Validates every ref first (RT_STALE_REF, RT_BUSY if pinned,
     // RT_INVALID_ARGUMENT on duplicates), then frees all.
     void free(const rt_page_ref* pages, uint32_t count);
+    // What free(), copy() and write_raw() check, with nothing changed. The engine calls these before it tells the
+    // executor that the pools are about to change (Executor::pools_changed), so a call that is refused costs the
+    // executor nothing (outside audit 2026-12-19, ONE_MIND.md 8.4.21).
+    void check_free(const rt_page_ref* pages, uint32_t count) const;
+    void check_copy(rt_page_ref src, rt_page_ref dst) const;
+    void check_write_raw(const void* in, uint64_t bytes) const;
     // Both pages valid and unpinned (RT_BUSY otherwise); src != dst.
     void copy(rt_page_ref src, rt_page_ref dst);
     // Valid, unpinned page -> host slot. RT_OUT_OF_PAGES if no host slot.
@@ -120,6 +126,7 @@ public:
 #endif
 
 private:
+    static uint64_t pool_bytes(uint32_t page_count, uint64_t page_floats, bool use_bf16);
     struct Slot {
         uint32_t generation = 0;
         uint32_t pins = 0;

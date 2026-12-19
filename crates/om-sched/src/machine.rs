@@ -683,7 +683,6 @@ impl SchedulerCore {
         self.waiting.iter().map(|r| r.id).collect()
     }
 
-    /// Ids of running sequences, in admission order.
     /// Pages hashed for the draft rule's chain while the prefix cache is
     /// off (LANE-LINEAR). At most one per full page a sequence computes
     /// between two of its admissions.
@@ -691,6 +690,7 @@ impl SchedulerCore {
         self.draft_chain_hashed
     }
 
+    /// Ids of running sequences, in admission order.
     pub fn running_ids(&self) -> Vec<u64> {
         self.running.iter().map(|s| s.req.id).collect()
     }
