@@ -1,0 +1,384 @@
+Nightly R15 review, 2026-12-19 (Daily run, 2:17 AM Central)
+===============================================================================================
+Reviewer: the nightly independent reviewer (R15). Author of none of the changes below. Cloud host,
+Linux x86_64, 4 cores, no MLX, no Metal. Every result below was run tonight in a fresh clone of
+sbarteau2022/Atoma-Engineering-Lab (SHA-256 objects, `git fetch --unshallow origin main`); counts
+are as the tools printed them. Nothing under review was edited; every planted mutant was reverted
+(`git checkout`) before the next.
+
+Main reviewed up to: 846f2448546e9d25202d4c025dc16381353803cc796d8c9581c09e227897a834
+Window for merged PRs: no earlier evidence/review/nightly-*-R15.txt exists (this is the first
+nightly run), so the window is main as of 24 h before the run: merges after 2026-12-18 06:35Z.
+
+Method (every open PR, at its head, in its own worktree and its own CARGO_TARGET_DIR):
+  1. scripts/docs/fold_log.py --check-pr origin/main, then the fold, as gate.yml does.
+  2. cargo +1.100.1 fmt --all -- --check; clippy --workspace --all-targets -D warnings;
+     test --workspace --no-fail-fast.
+  3. om-freeze verify, check doc, claims, holes, wiring, boundary, prov syn, intake parity.
+  4. python3 -I -B scripts/docs/check_readme.py; bash scripts/repro/all.sh.
+  5. The PR's own reruns where it commits a script and an output (stated per PR).
+  6. Mutants planted against the PR's main claims; a survivor is a finding.
+Not run in the cloud (stated, not hidden): the MLX and Metal suites (no OM_MLX_ROOT); any timed
+number. PRs that touch the engine shell, the MLX executor or attach carry "MLX-unverified" on
+their verdict line; the M1 pass owes that half.
+
+Deviation: PRs 131 and 135 were pushed again twice while this review ran (06:42-07:00Z and
+07:29-08:20Z). 135 was reviewed at d2a80b4 and its last push (edc831b, +264 lines) was gated and
+rerun again before the verdict, which is for edc831b. 131 was reviewed at 99b69a3; its last
+push (4136e26, +8,435 lines) was not reviewed. Runs at the heads before those were discarded.
+
+Summary
+  Open PRs (8): CERTIFIED 134, 130, 133, 117, 136, 135 (see each for MLX-unverified);
+  REJECTED 132; 131 carried to the next night (no verdict line; see its section).
+  Merged PRs (18 in the window, 110 just before it): see the POST-MERGE lines at the end.
+
+-----------------------------------------------------------------------------------------------
+PR 134  Scheduler concurrency R22: report, probe, stale driver limits fixed
+  head f6282ac4c5a8d253782108805601e1aba2b86f11081a992c5590592bc3c25ad9 (2 commits on main 846f244)
+-----------------------------------------------------------------------------------------------
+Gates at the head: fold --check-pr ok; fmt ok; clippy ok; cargo test --workspace --no-fail-fast
+  2052 passed, 0 failed, 28 ignored (142 suites); om-freeze verify (13 entries), check doc, claims,
+  holes, wiring, boundary, prov syn, intake parity: all exit 0; check_readme ok; repro/all.sh ok.
+What it claims and what I checked:
+  - P1 "74 steps instead of 53, 24 preemptions": reran the probe (`-- --ignored`) at the head:
+    pages=24 long first steps=74, preempted=24; long last steps=53. Reproduced. P2 and P3 lines
+    printed as the card states (P3 recurrent: served depth 1, asked 2, RecurrentLayers).
+  - Line citations in card section 1 spot-checked at the head: machine.rs:1503 (admit loop),
+    :1553-1568 (Held + break), :1937 (`chosen.len() == 1` gates drafts), :2061 (build_ahead), :132
+    (never_ahead); policy.rs:214 (Policy), :292 (FcfsLazyLru), :390-392 (preempt last candidate);
+    om-intel resolve.rs:387-398 (max_running = fits); front.rs:665 (driver loop). All correct.
+  - lib.rs "Stated limits" rewrite matches pipeline::served_depth and om_sched::never_ahead.
+Mutants: none planted. The only code is a doc comment and three #[ignore] probes that assert
+  nothing; there is no claim a mutant could falsify beyond the reproduced counts.
+Findings:
+  Non-blocking
+  N-134-1 crates/om-drive/tests/r22_sched_concurrency_probe.rs:2-3 says every test "asserts only
+    what the report states as measured", but the three probes contain no assert at all; a change
+    that moves P1 from 74 to 60 steps passes every gate. The card's own SC packet plans to promote
+    P1 to a test (H-SC-1); until then, reword the header to "prints, asserts nothing".
+Verdict:
+CERTIFIED: PR 134 at f6282ac4c5a8d253782108805601e1aba2b86f11081a992c5590592bc3c25ad9
+
+
+-----------------------------------------------------------------------------------------------
+PR 130  K-E4 rows sweep after PR 121: close the last surviving mutant
+  head b0fe2f15d6fffd46d85b4d82cd13f57964632fff26ff14b4d7deef5dd7c11168 (4 commits on main 846f244)
+-----------------------------------------------------------------------------------------------
+Gates at the head: fold --check-pr ok; fmt ok; clippy ok; cargo test --workspace --no-fail-fast
+  2052 passed, 0 failed, 25 ignored (141 suites); om-freeze verify, check doc, claims, holes,
+  wiring, boundary, prov syn, intake parity: all exit 0; check_readme ok; repro/all.sh ok.
+  scripts/bench/tests/test_qmv_rows_sweep.sh at the head: 143 passed, 0 failed.
+What it claims and what I checked:
+  - The reader (scripts/bench/qmv_rows_sweep.py) refuses a sitting whose env.txt does not name
+    the freeze commit (or a descendant) and the frozen files' SHA-256 BEFORE and AFTER (N2), and
+    applies PR-LIN-3 rev 3 (N1-N11). Read against ONE_MIND's PR-LIN-3 text at the head; the
+    statistic line (ratio of medians, paired percentile bootstrap, 10,000 resamples, seed
+    20261218) is pinned by the test.
+  - The author's 50-mutant harness (qmv_rows_sweep_mutants.sh) was not rerun (about 3 minutes
+    per mutant); I planted my own three below.
+Mutants (3 planted, 0 caught):
+  X1 qmv_rows_sweep.py:175, drop the hex check on env.txt's commit: SURVIVED. env.txt with
+     `commit=HEAD` is accepted, and `git merge-base --is-ancestor` then judges whatever HEAD is
+     where the reader runs, not the commit the sitting ran.
+  X2 qmv_rows_sweep.py:296, accept a timed parity row whose width is not in WIDTHS: SURVIVED.
+  X3 qmv_rows_sweep.py:175, accept a section that names `commit=` twice: SURVIVED.
+Findings:
+  Non-blocking
+  N-130-1 The three refusals above are written but untested: test_qmv_rows_sweep.sh has no case
+    with a non-hex commit, a doubled commit line, or a parity row at an unknown width. Each is
+    a refusal the preregistration relies on; add one case each.
+  N-130-2 The PR body describes only the first commit (one test line); the head (b0fe2f1) also
+    carries PR-LIN-3 revision 3 and N1-N11. Update the body so the janitor's reader sees what
+    merges.
+Verdict:
+CERTIFIED: PR 130 at b0fe2f15d6fffd46d85b4d82cd13f57964632fff26ff14b4d7deef5dd7c11168
+
+-----------------------------------------------------------------------------------------------
+PR 133  Follow-ups to PRs 129 and 124: fold_log checks and tests, F3 tests, PR-MEM-2 walk rule
+  head 646cc2c2820f8883f8eef48afc7f53549a3a9794ee4402d52759dcf3e497f46f (1 commit on main 846f244)
+-----------------------------------------------------------------------------------------------
+Gates at the head: fold --check-pr ok; fmt ok; clippy ok; cargo test --workspace --no-fail-fast
+  2057 passed, 0 failed, 25 ignored (141 suites); all eight om-freeze checks exit 0;
+  check_readme ok; repro/all.sh ok. scripts/docs/tests/test_fold_log.py: 31 tests OK.
+Mutants (7 planted, 5 caught):
+  M1 fold_log.py: accept a §11 row added by hand anywhere: CAUGHT.
+  M2 fold_log.py: accept a row file that folds outside §11: CAUGHT.
+  M3 fold_log.py: skip the read-back after writing ONE_MIND.md: SURVIVED (defensive check; a
+     failing write is not something the tests can provoke without a fault-injecting FS).
+  M4 fold_log.py: fold after the wrong last line: CAUGHT.
+  M5 fold_log.py: leave the empty adjustment-log/ directory: CAUGHT (2 tests).
+  R133-overlap-depth crates/om-server/src/mlx.rs check_overlap, `pipeline_depth > 1` -> `> 2`:
+     CAUGHT (1 test).
+  R133-overlap-lane crates/om-server/src/mlx.rs:992, pass `false` for the draft lane at the
+     call site: SURVIVED. check_overlap(.., lane=true) is unit-tested (mlx.rs:1143), but the
+     only call site is in the MLX attach path, which the cloud cannot run.
+Findings:
+  Non-blocking
+  N-133-1 (pre-existing since PR 129, not made worse here) `fold_log.py --check-pr` accepts a
+    row added directly to §11 when the same change deletes an earlier §11 row: the count of
+    added rows is then 0 and the last line is unchanged. Demonstrated at the head: deleted the
+    6th §11 row ("2026-12-12 Architecture coverage set...") and inserted
+    `| 2026-12-19 | PLANTED direct row | bypass test |` before the last row: exit 0. The check
+    in check_pr (fold_log.py, about lines 197-218) should compare the set of §11 rows, not
+    their count, and refuse any removal.
+  N-133-2 The mlx.rs:992 call site (R133-overlap-lane) is owed to the M1 pass.
+Verdict:
+CERTIFIED: PR 133 at 646cc2c2820f8883f8eef48afc7f53549a3a9794ee4402d52759dcf3e497f46f MLX-unverified
+
+-----------------------------------------------------------------------------------------------
+PR 117  MC-1: model-family constants discovered, not executor literals
+  head e99d51225b0e2f46090014ad6735552a22545b9fdac8f1bdd7023ab19b8f6e0e (12 commits on main 846f244)
+-----------------------------------------------------------------------------------------------
+Gates at the head: fold --check-pr ok; fmt ok; clippy ok; cargo test --workspace --no-fail-fast
+  2062 passed, 0 failed, 25 ignored (141 suites); all eight om-freeze checks exit 0;
+  check_readme ok; repro/all.sh ok. native/rt/tests/run_tests.sh (ASan/UBSan, no MLX): 14 suites
+  passed, 0 failed; the MLX suites were not run.
+Relation to the daytime review: evidence/review/mc1-R15.txt found the code CERTIFIABLE at
+  b90be34 with CERTIFIED waiting on MC-1-M1. The code at e99d512 is the same as at b90be34
+  (only ONE_MIND index hashes differ), so that review carries.
+Mutants (2 planted, 2 caught):
+  A117 crates/om-discover/src/weights.rs: never compare the stated hidden_act with the family's
+       ffn_activation: CAUGHT.
+  B117 crates/om-discover/src/weights.rs: accept an unsanitized conv weight (last dim != 1):
+       CAUGHT.
+Findings:
+  Non-blocking
+  N-117-1 PR 117 and PR 136 both edit the Rust ABI mirror and its layout counts
+    (crates/om-engine-sys abi.rs, native/rt abi_layout.cpp, rt_engine.cpp,
+    rt_mlx_model_executor.cpp, test_engine.cpp; 232 vs 243 layout entries). Whichever merges
+    second will conflict and must be re-gated after the merge; its CERTIFIED line here is for
+    this head only.
+  N-117-2 MC-1-M1 (the MLX half) is still owed on the M1.
+Verdict:
+CERTIFIED: PR 117 at e99d51225b0e2f46090014ad6735552a22545b9fdac8f1bdd7023ab19b8f6e0e MLX-unverified
+
+-----------------------------------------------------------------------------------------------
+PR 136  AUD-1: fix the verified findings of the outside audit of the native runtime (aspect 1)
+  head 67740ed13f8612054601b76bc75bd4b37a1519617a8020e7c995c666e40c1929 (1 commit on main 846f244)
+-----------------------------------------------------------------------------------------------
+Gates at the head: fold --check-pr ok; fmt ok; clippy ok; cargo test --workspace --no-fail-fast
+  2055 passed, 0 failed, 25 ignored (141 suites); all eight om-freeze checks exit 0;
+  check_readme ok; repro/all.sh ok. native/rt/tests/run_tests.sh (ASan/UBSan, no MLX): 15 suites
+  passed, 0 failed; the MLX-only files were not compiled or run here.
+Mutants (5 planted, 5 caught), each undoing one stated fix:
+  N1 plan draft overflow check removed: CAUGHT.
+  N2 reference executor's non-finite logits check removed: CAUGHT.
+  N3 pool size PTRDIFF_MAX bound removed: CAUGHT.
+  N4 rt_sampling.h check_logits never refuses a non-finite value: CAUGHT (test_sampling.cpp:61-62).
+     A first version of this mutant failed to build (-Werror unused parameter) and was not
+     counted; the version above builds.
+  N5 the pool's free path changes state before its checks: CAUGHT (test_pools.cpp:122, :261).
+Findings:
+  Non-blocking
+  N-136-1 Fix C3 (Mach-O walk bounds) is stated as checked on "9 of 9 cases", but the harness
+    that ran those cases is not committed, so the claim cannot be rerun (ONE_MIND §8.4.21, row
+    C3). Commit it as a test or reword the claim to what a committed test checks.
+  N-136-2 logits_finite in native/rt rt_reference_executor.cpp duplicates check_logits in
+    rt_sampling.h. Two copies of one rule drift; call the one.
+  N-136-3 Conflicts with PR 117 on the ABI layout counts (see N-117-1).
+  N-136-4 AUD1-M1..M5 (MLX host and GPU finite flags, the timed 1% line) are owed on the M1.
+Verdict:
+CERTIFIED: PR 136 at 67740ed13f8612054601b76bc75bd4b37a1519617a8020e7c995c666e40c1929 MLX-unverified
+
+-----------------------------------------------------------------------------------------------
+PR 135  Toroidal recall (draft lane R) and an API relay through server and harness
+  head edc831b5ebfa143cff29febdfa28c0aaa3e2d44de943817f518a82d12fb1cdb2 (13 commits on main 846f244;
+  +8,664/-85 in 48 files). RELAY-1 was added 06:53-07:00Z tonight; edc831b (08:04Z) adds one
+  report line, its test and the card's result 3 on top of d2a80b4, which is what most of the
+  work below was run at. relay.rs is the same at both heads.
+-----------------------------------------------------------------------------------------------
+Gates at d2a80b4: fold --check-pr ok; fmt ok; clippy ok; cargo test --workspace --no-fail-fast
+  2083 passed, 0 failed, 25 ignored (144 suites); all eight om-freeze checks exit 0;
+  check_readme ok; repro/all.sh ok.
+Gates at edc831b: the same steps, all exit 0; cargo test 2084 passed, 0 failed, 25 ignored
+  (144 suites; the one more is the new report test). Not rerun here: gate.yml's new
+  upstream-tls clippy and relay test step (green in CI at this head).
+Reruns:
+  - scripts/bench/recall_store.sh main and rel at the earlier head 6b83524, and rel again at
+    d2a80b4 (after the ScopeCursor fix): every non-timing column of toroidal-recall-r22.out.txt
+    and .rel.out.txt reproduced; only ns/ask differs.
+  - scripts/bench/relay_harness.sh at d2a80b4: every count of result 2 (relay-r22.out.txt)
+    reproduced line for line: arm A 6 answered, own edge 6 of 6, prompt tokens 471 527 588 657
+    728 787, whole-prefix 5 of 5, share 2971/3287, join 6 of 6, replay 6 of 6 byte-identical;
+    arm B 3 of 6 refused for the stated reason. Differ: the record chain heads (my run 3f5fbac8...
+    and b00edadf... against the card's 232dc4ba... and 34f48080...).
+  - The same script at edc831b: the same counts, and the new line reads "none" on both arms.
+  - Result 3 (card 6.4, post hoc, run on a scratch merge on no branch): reproduced. I
+    merged 28f7d22 into edc831b (the same two conflicts, resolved as the card says) and ran
+    the script: arm A as in 6.2; arm B prepared 6 of 6, prompt tokens 471 527 588 764 840 899,
+    whole-prefix 4 of 5, "4: 467 of 588". The run depends on a merge that is on no branch; the
+    card's recipe is enough to redo it.
+Mutants (10 planted at d2a80b4, 9 caught; the code they hit is unchanged at edc831b):
+  A135 lane R's equality ignores the store digest: CAUGHT.
+  B135 the `rules` line prints a zero store digest: CAUGHT.
+  C135 the store digest leaves out the byte table: CAUGHT.
+  R1 relay.rs:565, send a bearer token over plain http to another host: CAUGHT (the refusal
+     test then hangs on a listening server instead of failing; it failed once the stray
+     server was killed).
+  R2 relay.rs verify, skip the chain digest check: CAUGHT.
+  R3 relay.rs verify, skip the relay.head check: CAUGHT.
+  R4 relay.rs forwardable, forward `stream: true`: CAUGHT.
+  R5 relay.rs verify, skip the exchange-number order check: SURVIVED.
+  R6 relay.rs Record::create, write into a non-empty directory: CAUGHT (same hang, then fail).
+  R7 relay.rs open, replay a record made for another model: CAUGHT (same hang, then fail).
+Findings:
+  Non-blocking
+  N-135-1 ScopeCursor::advance (crates/om-torus/src/recall_store.rs, rule `scope`) now
+    compares the whole fed prefix with the context on every call
+    (`ctx[..self.seen.len()] == self.seen[..]`), and lane.rs:812 calls it once per served
+    ask. That is O(n) per ask and O(n^2) per sequence, the growth PRs 123 and 127 removed from
+    the lane. Rule scope is off by default, so nothing served pays it today. Keep the
+    correctness of fix 9.1 and drop the cost: the lane knows when a sequence is re-planned;
+    restart on that signal, or compare a running digest of the fed ids.
+  N-135-2 R5: nothing tests a record whose exchange numbers skip or repeat while the chain
+    holds. Add a case.
+  N-135-3 The chain is an unkeyed SHA-256 chain. It catches an edit that does not rewrite
+    every later digest and relay.head; it does not catch a deliberate rewrite of the whole
+    log. The card says "tamper (three ways)"; state that bound where the record is described.
+  N-135-4 Record chain heads in relay-r22.txt part 6 are per run (they cover tool output and
+    the run's temporary paths), so a rerun gives other heads. Say so beside them, or report
+    only the counts.
+  N-135-5 Mode::Live holds the bearer token as a plain String inside a #[derive(Debug)]
+    enum (relay.rs Mode, RelayConfig, Relay). Nothing prints it today; one `{:?}` of the
+    config in a later change would. Wrap it in a type whose Debug prints "set".
+  N-135-6 crates/om-server/tests/relay.rs: the refusal tests (a_start_the_relay_cannot_honour
+    _is_refused_by_name, a_replay_answers_from_the_record_and_calls_nothing) wait on the server
+    process with no deadline: under R1, R6 and R7 the server started and listened, and the
+    suite hung until I killed it. Give each spawned server a deadline so a regression fails.
+  N-135-7 The lane R wiring through the MLX executor and the served M1 path is owed to the M1
+    pass (TORUS-M1 in the card).
+Verdict:
+CERTIFIED: PR 135 at edc831b5ebfa143cff29febdfa28c0aaa3e2d44de943817f518a82d12fb1cdb2 MLX-unverified
+
+-----------------------------------------------------------------------------------------------
+PR 132  LANE-RECENCY: what O(n) for the draft lane takes, measured on real token streams
+  head 1b74e8bbec9cb669b3743b9ce3a5352003fbe723f34e22369ce7d025d2db8ef1 (16 commits on main 846f244)
+-----------------------------------------------------------------------------------------------
+Gates at the head: fold --check-pr ok; fmt ok; clippy ok; cargo test --workspace --no-fail-fast
+  2052 passed, 0 failed, 25 ignored (141 suites); all eight om-freeze checks exit 0;
+  check_readme ok; repro/all.sh ok.
+Reruns:
+  - scripts/bench/lane_rules.sh at the head: output byte-identical to the committed
+    evidence/review/lane-recency-rule.out.txt.
+  - scripts/bench/tests/test_spec_s1_read.sh: passes.
+  - crates/om-drive lane.rs `extended_by` refactor read against the old code: equivalent (the
+    length guard is kept).
+  - sandbox/mlx-executor/parity/src/verify_time.rs (the SPEC-S1 timer) is MLX code; not built
+    or run here.
+Mutants on scripts/bench/spec_s1_read.py judge() (4 planted, 0 caught):
+  S1 K1 `r_full >= m` -> `r_full > m` (spec_s1_read.py:133): SURVIVED. A pass that costs exactly
+     M single steps stops being the kill.
+  S2 H1 limit 0.75 M -> 0.80 M (spec_s1_read.py:135): SURVIVED. H1 then HOLDS on cells the
+     preregistered limit misses.
+  S3 H3 no longer voids a cell whose verify timing is VOID (spec_s1_read.py:131, `v or t_void`
+     -> `v`): SURVIVED.
+  S4 H4 band 0.97..1.03 -> 0.96..1.03 (spec_s1_read.py:116): SURVIVED.
+Findings:
+  Blocking
+  B-132-1 The reader that will decide PR-SPEC-S1 is committed with its decision lines unpinned.
+    test_spec_s1_read.sh checks only gross cases (H1 HOLDS on a fast sitting, K1 KILL and H1
+    MISSED on a slow one, NOT JUDGED on a VOID one); no test reaches H2, H3 or H4 at all, and no
+    test sits on a boundary. All four mutants above change a verdict on well-formed data and
+    pass every gate. Failing scenario: an edit that moves H1's limit to 0.80 M (S2) makes a
+    sitting whose full pass costs 0.78 M read "H1 HOLDS", and nothing goes red. Fix: one case
+    per line at and either side of its threshold (K1 at r_full == M; H1 at 0.75 M; H2 at 5%;
+    H3 and H4 at their band edges, and a VOID verify cell for H3), plus one case per line with
+    a VOID input. This is the same class of gap PR 130 exists to close for K-E4.
+  Non-blocking
+  N-132-1 PR-SPEC-S1 is text only, not frozen; freeze the reader's thresholds with the text so
+    the two cannot drift.
+  N-132-2 The SPEC-S1 timer (verify_time.rs) is owed to the M1 pass.
+Verdict:
+REJECTED: PR 132 at 1b74e8bbec9cb669b3743b9ce3a5352003fbe723f34e22369ce7d025d2db8ef1 MLX-unverified
+
+-----------------------------------------------------------------------------------------------
+PR 131  Harness R22: report, run policy, situation report and reset, embedded telemetry and memory
+  reviewed at 99b69a3dcc78fd526f3088028c5fee1c8af0e24dca5e2df24e7dda2659ff8e57 (45 commits on main
+  846f244; +50,595/-596 in 139 files; +9,334 of them pushed 06:42-06:55Z tonight).
+  Head at the end of the run: 4136e2626ec37f25a54647b3e7d60c2980dd5f3fd7aea97ebf9bde5bd594e06a
+  (+8,435 more in 39 files, pushed 07:29-08:20Z: HAR-ARGS, CODE-2); none of it was reviewed.
+-----------------------------------------------------------------------------------------------
+Gates at 99b69a3: fold --check-pr ok; fmt ok; clippy ok; cargo test --workspace --no-fail-fast
+  2299 passed, 0 failed, 25 ignored (153 suites); all eight om-freeze checks exit 0;
+  check_readme ok; repro/all.sh ok. Not run here: the om-memory `edge` feature job (qdrant-edge,
+  about 310 packages; green in CI at this head).
+What was read: the workspace confinement in crates/om-harness-model/src/workspace.rs (lstat walk
+  of every component, open, fstat, walk again, identity compared: no TOCTOU window found), the
+  run policy's fail-forward rule and stall rule in om-harness agent/run.rs, the sitrep
+  read-back judge in agent/sitrep.rs. Not read: om-code (16 files), om-telemetry's schema and
+  rows, om-memory, om-harness-mcp, the fourth-wave CODE-1 and HAR-TURN code pushed tonight.
+Mutants (5 planted, 3 caught):
+  A131 om-harness agent/run.rs, never find an earlier attempt with the same approach (the
+       fail-forward "never retry the same thing" rule): CAUGHT (2 tests).
+  B131 agent/run.rs, a stall is never counted: CAUGHT (12 tests).
+  C131 agent/sitrep.rs:2980, the record audit accepts a readback recorded as matching that
+       differs from its reset's facts: SURVIVED. Nothing tests that refusal.
+  D131 om-harness-model workspace.rs, a symlink component is not refused in the walk: CAUGHT.
+  E131 workspace.rs:172, drop the second identity check (the walk again after the open):
+       SURVIVED. The first check (held against checked, with the `between()` hook) is tested
+       and is the one that keeps a swapped file from being read, so this one is defensive;
+       either test it or say in the code that it is.
+Why no verdict line: a PR of 50,000 lines (59,000 at its final head), 17,000 of which arrived
+  during the run, cannot be audited to the standard a CERTIFIED line states in one night next
+  to seven others. The gate is
+  green and the mutants above say what they say; nothing here is a finding against the code
+  that was not read. It is carried to the next nightly run, which should take it first, and
+  would be better split by wave (the card already audits it by wave) so each part can be
+  certified on its own.
+Verdict: none tonight (carried; the janitor merges nothing without a CERTIFIED line).
+
+===============================================================================================
+Merged into main in the window (after 2026-12-18 06:35Z), reviewed at main 846f244
+===============================================================================================
+Main gate at 846f2448546e9d25202d4c025dc16381353803cc796d8c9581c09e227897a834:
+  fold check ok; fmt ok; clippy ok; cargo test --workspace
+  --no-fail-fast 2052 passed, 0 failed, 25 ignored (141 suites); all eight om-freeze checks exit 0;
+  check_readme ok; repro/all.sh ok.
+How these were judged: a PR that a daytime R15 certified at the head that merged is not audited
+again; tonight's gate at main covers it merged with the rest. A PR merged without a CERTIFIED
+line for its merged head was read again tonight.
+
+Certified at the merged head by a daytime R15 (evidence/review/*-R15.txt on main):
+  99 (janitor-pr99-R15.txt), 103, 111, 112 (async-depth2-R15*.txt), 115, 120, 124
+  (f3-capture-R15.txt), 127 (lane-linear-R15.txt), 128, 129.
+  113 was certified at d8a7429; the merged head b19e857 differs from it only by the review file.
+Merged by hand on 2026-12-18 18:39-18:42Z with no CERTIFIED line for the merged head:
+  116 (mind read in scaled integers): its post-merge R15 findings were fixed by PR 128, which
+      was certified and merged. Clean.
+  118 (acting regulator cost-to-finish): length-history-R15.txt on main finds it CERTIFIABLE at
+      63ed402, the merged head (no CERTIFIED-format line, so it was merged by hand). Clean.
+  121 (K-E4 rows sweep): its owed fixes are PR 130 (certified tonight, not merged). Owed until
+      130 merges.
+  123 (LANE-LINEAR): its R15 fixes are PR 127, certified and merged. Clean.
+  125 (Submit/m1 q0): evidence/m1 files only (an M1 sitting's output); no code. Clean as a
+      record; its numbers are judged where a reader reads them.
+  126 (Submit/length history review): touches evidence/review/ only; out of scope by rule.
+  98 (PR-PAGED-5 arm W: write-first paged read): read again tonight. Findings:
+      P-98-1 The F2 and F3 commits (18194db, df746cc) never had an R15 part 2; the daytime
+        review covers the first part only.
+      P-98-2 scripts/bench/paged_w.py's verdict and VOID logic has no test. A reader that
+        decides a preregistered arm must have its decision lines pinned (same class as B-132-1).
+      P-98-3 F2's post-check reruns each arm once AFTER the timed rounds and compares that
+        output; it does not check the outputs produced during the timed rounds. A write/read
+        race that only shows under timing (the thing F2 exists to catch) passes. Check the
+        tokens of every timed round, or say in the card that the check is post-hoc only.
+      P-98-4 The MLX half is owed to the M1 pass.
+  110 merged 2026-12-18 05:50Z, before the window; not reviewed here.
+
+POST-MERGE: PR 99 clean
+POST-MERGE: PR 103 clean
+POST-MERGE: PR 111 clean
+POST-MERGE: PR 112 clean
+POST-MERGE: PR 113 clean
+POST-MERGE: PR 115 clean
+POST-MERGE: PR 116 clean
+POST-MERGE: PR 118 clean
+POST-MERGE: PR 120 clean
+POST-MERGE: PR 123 clean
+POST-MERGE: PR 124 clean
+POST-MERGE: PR 125 clean
+POST-MERGE: PR 127 clean
+POST-MERGE: PR 128 clean
+POST-MERGE: PR 129 clean
+POST-MERGE: PR 121 findings owed: PR 130 (the K-E4 reader's surviving mutant) not yet merged
+POST-MERGE: PR 98 findings owed: P-98-1 R15 part 2 of F2/F3; P-98-2 paged_w.py verdict lines untested; P-98-3 F2 post-check does not cover the timed rounds; P-98-4 MLX half on the M1
