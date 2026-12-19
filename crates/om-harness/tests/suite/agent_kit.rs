@@ -167,6 +167,7 @@ pub fn reply(text: &str, calls: Vec<NativeCall>, stop: StopReason, u: Usage) -> 
         truncated: stop == StopReason::Length,
         usage: u,
         raw: Vec::new(),
+        reasoning: None,
     }
 }
 
@@ -380,6 +381,7 @@ pub fn parts() -> LoopPlanParts {
         capabilities: CapabilitySet::empty(),
         archive: None,
         verifier: None,
+        policy: Default::default(),
     }
 }
 
