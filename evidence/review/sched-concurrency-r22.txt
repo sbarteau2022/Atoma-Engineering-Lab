@@ -458,6 +458,30 @@ SC-7 (cloud, wiring; G-WIRE) BUILT 2026-12-19: om-server --sched-policy fcfs-laz
      trace): mixed 79 steps, TTFT 1, 1 preemption; P1 unchanged 86 / 2 / 1 / 33; every
      other pinned head unchanged (width = max_running there). Both rules were written after
      reading the trace, so the mixed trace does not test them independently.
+SC-8 (cloud) SC-7's core rules unit-tested; SV-8's owed N1 to N3 (evidence/review/sv8-join-R15.txt §4)
+     now that the controller is served through fcfs-lane+width.
+     PREREGISTERED 2026-12-19 before any code. N1: om-regulator selection version 4: the dwell
+     never exceeds max(stale_after, cool-down). Derivation, not a fit: stale_after is the
+     controller's own stated horizon past which a measurement is no evidence for a switch;
+     the dwell is evidence of the same kind (past choices were left early) used to hold the
+     present one, so it gets the same horizon; the cool-down stays its floor (§3.4.5). The
+     worst-case response to a real slowdown is then that ceiling plus 2 x window (test
+     tuning: 64 + 16 = 80 steps, against the review's S7 32,767). Version 4 because the rule
+     changes: kernel ledger header and receipt bytes change in the version field only; no
+     ledger is persisted anywhere, and om-intel's calibration tests pin no ledger bytes
+     (predicted green). fcfs-lane+width version 2 (its rules text names selection version
+     4): its digest changes. Predicted with no other change: P1 86 / 2 / 1 / 33, mixed 79 /
+     1 / 1, R-035 settling at width 1 from ask 3. The width controller does not leave width 1
+     after its fourth ask on those traces, so its dwell stays at the cool-down, under the
+     ceiling. SV-8's own tests restated: under alternation at periods 32 and 64 the dwell
+     stops at 64, and the switch count rises from 17 / 9 / 9 / 9 to at most 81 per 5,000
+     steps (each switch at least a cool-down apart until the ceiling, then 64 apart). N2
+     (incumbent lock): stated in the module text as the mirror of the candidate bullet,
+     with a test that shows it (A at 800 / 2,000 with half-period 6 against B at 1,000 is
+     kept for 5,000 steps); not changed, held to PR-SV8-1's kill criterion on real timings.
+     N3 (price of the stated limit): re-measured under version 4 on the review's S2 rows
+     800/1250 and 800/2000 at half-periods 8 and 16; no number predicted beyond the switch
+     bound.
 SC-5 (M1) D2 width-against-drafts; needs SC-4 and the lane's acceptance row.
 SC-6 (doc) FRONTIER LIT-A-SCHED-53..58 entries (3.2) plus the speculation-under-batching read
      (3.3); PR-SCHED-3 reviewed under R15 and frozen.
