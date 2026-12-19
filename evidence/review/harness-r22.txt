@@ -1069,3 +1069,68 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
       itself causes re-reads. The harness walk uses exact, unweighted,
       proven links and claims nothing about retrieval quality; PR-MEM-2's
       arm T stays the judge of that.
+
+17. SECOND WAVE: ORCHESTRATOR'S AUDIT (2026-12-19). Not the independent
+    R15; no certificate is written here. The nightly review owns that.
+
+  Packets as submitted
+    LOOP-2  submit/har-loop2 6f6177c (three commits on 48ca128)
+            Plan version 4 with a run policy (hooks, phases, attempts,
+            memory); an empty policy keeps the version 1 to 3 bytes.
+            Entry kinds Attempt and Served; dispositions Noted, Memory,
+            MemoryFailed; refusals PhaseMissing, SameApproach,
+            AttemptUnstated; outcome Stalled. Ports: ModelPort::served_id,
+            MemoryPort, run_loop_ports. om-loop flags --hooks,
+            --build-tool, --stall-limit, --memory, --memory-recall-k.
+            om-telemetry schema 2 (latency, request id, attempt
+            decisions).
+    SIT-1   submit/har-sit1 507bc6e. om-harness::agent::sitrep: facts
+            from the verified chain, verify, render under a byte budget
+            with announced cuts, readback.
+    SIT-2   submit/har-sit1 ba89b36 (the seam). Facts encoding version 2:
+            policy, research and hypothesis records, attempts, memory
+            answers, request ids and hook latency. Goal text that could
+            pass for report structure is refused.
+
+  What I checked myself
+    - Synthetic-code and owner-path search over each diff: nothing.
+    - SIT-1: 22 tests and the om-harness suite rerun; two further mutants
+      of mine (gate order check off, closed-without-finish item off),
+      both killed.
+    - LOOP-2: read attempt_terms and record_attempt against section 12.
+      Progress is the gate's own findings digest, never the model's
+      word; an identical approach at the same gate is refused naming the
+      earlier receipt; the stall bound closes the run.
+    - Merged tree at ba89b36: fmt, clippy on the workspace and on
+      om-harness-model with the edge feature, cargo test --workspace
+      2,164 passed 0 failed 25 ignored, edge suite 70 passed 2 ignored,
+      om-freeze verify and all seven checks after the fold, check_readme,
+      gen_index --check, fold_log --check-pr origin/main.
+
+  Hypotheses
+    H-LOOP-1..6 and H-SIT-1..4 each have a named test that fails under a
+    mutant (lists in the packet reports; 9 mutants LOOP-2, 12 SIT-1,
+    10 SIT-2, 2 mine). None is measured with a model or on the M1.
+
+  Known limits, carried as owed
+    - The approach digest can be dodged by rewording the summary or by a
+      cheap call between attempts, and "moved" is any change of the
+      findings digest. The stall bound is a backstop, not a proof of
+      progress. A stricter measure needs a gate that returns a number
+      (PORT-1's GateReading); owed.
+    - The stall count is a running total, not consecutive.
+    - A request id above i64::MAX makes the telemetry index refuse the
+      run. Owed: store it as text.
+    - A shard flush that fails after a write is receipted MemoryFailed
+      while the entry may be present; a later identical commit then does
+      not count as new.
+    - Sitrep: AttemptUnstated's fault subtype is not recomputed; a memory
+      commit's content digest is not rehashed against the store text;
+      a missing phase is not an open item; the budget is bytes, not
+      tokens; the facts bytes are not persisted (CTX-1b).
+    - LIB-H (hosted library pull before the memory commit) is not built:
+      endpoint and key not given.
+    - Schema-1 telemetry databases are refused by schema 2; rebuild by
+      re-indexing the run folders (the database is a projection).
+
+  Next: CTX-1b, the reset inside the loop.
