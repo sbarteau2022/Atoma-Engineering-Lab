@@ -30,4 +30,20 @@ MLX: PR 117 at d10255b FAIL
   Step 6 PASS: discover_weights accepts both checkpoint folders.
   Steps 0 and 5 NOT RUN: they were not in the order for this sitting, and the PR has no script for them.
 
+MLX: PR 117 at 02dc7cb1bf2cbc8c8b0e2dbf56abf497071ced24d1a0e7ae53a0c648b0274dc9 step 1 PASS
+  native/rt/tests/run_tests.sh: 18 of 18 suites, test_mlx_model_executor included.
+MLX: PR 117 at 02dc7cb1bf2cbc8c8b0e2dbf56abf497071ced24d1a0e7ae53a0c648b0274dc9 step 3 FAIL
+  No refusal text exists at this head: om-core does not compile with the `mlx` feature.
+    error[E0433]: cannot find module or crate `om_discover` in this scope (crates/om-core/src/mlx.rs:129:5)
+  Cause: crates/om-core/Cargo.toml lists om-discover only under [dev-dependencies]. No binary that serves MLX can be built.
+  In a scratch copy with om-discover moved to [dependencies] (mc1-02dc7cb/scratch-cargo-toml.diff) it builds, both checkpoints open
+  clean, and the planted offset is refused by name on both. Not evidence for the PR's head. The text there:
+    discover.conventions: the weight conventions handed over are not the ones the checkpoint states
+    (convention=norm_offset[gated], handed=1, checkpoint=0, dir=<checkpoint folder>)
+  `om-freeze check boundary` (om-freeze built at 9d7da86) is ok on that copy.
+MLX: PR 117 at 02dc7cb1bf2cbc8c8b0e2dbf56abf497071ced24d1a0e7ae53a0c648b0274dc9 replays NOT RUN
+  They were due, because attach and drive code changed since d10255b (mc1-02dc7cb/changed-since-d10255b.txt), and were blocked twice:
+  the compile error above, and an offline cargo cache without the crates the new Cargo.lock pins for upstream-tls
+  (first one named: rustls-native-certs).
+
 EXPLORATORY, not evidence for any speed claim: one speed reading at swap 2.0 GB, main-659464b/EXPLORATORY-speed-main/summary.txt.

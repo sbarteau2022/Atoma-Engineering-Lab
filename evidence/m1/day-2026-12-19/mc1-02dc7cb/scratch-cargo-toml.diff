@@ -1,0 +1,14 @@
+--- crates/om-core/Cargo.toml	2026-12-18 11:02:17
++++ /Users/alexbutkovich/dev/mc1-recheck/tree/crates/om-core/Cargo.toml	2026-12-19 12:40:56
+@@ -18,10 +18,9 @@
+ om-ir = { path = "../om-ir" }
+ om-engine-sys = { path = "../om-engine-sys" }
+ sha2 = "0.10.9"
+-
+-[dev-dependencies]
+ om-discover = { path = "../om-discover" }
+ 
++
+ [[test]]
+ name = "mlx_real_model"
+ required-features = ["mlx"]
