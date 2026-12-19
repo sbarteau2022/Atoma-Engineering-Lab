@@ -365,6 +365,7 @@ fn served_one_step(recurrent: bool, config: Config, why: NoAhead, name: &str) {
         Config::Lane => EngineSpec {
             draft: Some(DraftLane {
                 length: DraftLength::MatchLength,
+                source: om_drive::DraftSource::Session,
             }),
             ..f.spec.clone()
         },

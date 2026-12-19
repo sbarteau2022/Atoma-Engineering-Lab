@@ -34,7 +34,10 @@ use std::collections::BTreeMap;
 
 fn lane_spec(f: &Fixture, length: DraftLength) -> EngineSpec {
     EngineSpec {
-        draft: Some(DraftLane { length }),
+        draft: Some(DraftLane {
+            length,
+            source: om_drive::DraftSource::Session,
+        }),
         ..f.spec.clone()
     }
 }

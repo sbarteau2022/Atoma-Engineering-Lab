@@ -44,14 +44,15 @@ pub fn sha(bytes: &[u8]) -> Digest32 {
     Digest32(Sha256::digest(bytes).into())
 }
 
-/// Builds `example` of `package` with the cargo that runs the tests and
+/// Builds one target of `package` (`flag` is `--example` or `--bin`, `kind`
+/// the word cargo reports for it) with the cargo that runs the tests and
 /// returns the path cargo itself reports for the built program. Nothing
 /// about the layout of the target directory is assumed: cargo 1.100 changed
 /// it, and a helper that inferred the profile directory from markers failed
 /// on the M1 whenever a script, not cargo, had created the target directory.
 /// The profile follows the test build: release when debug assertions are
 /// off, else the default; the path is cargo's in either case.
-fn build_example(package: &str, example: &str) -> PathBuf {
+fn build_target(package: &str, flag: &str, kind: &str, name: &str) -> PathBuf {
     let mut cargo = Command::new(env!("CARGO"));
     cargo.args([
         "build",
@@ -59,8 +60,8 @@ fn build_example(package: &str, example: &str) -> PathBuf {
         "--message-format=json-render-diagnostics",
         "--package",
         package,
-        "--example",
-        example,
+        flag,
+        name,
     ]);
     if !cfg!(debug_assertions) {
         cargo.arg("--release");
@@ -70,7 +71,7 @@ fn build_example(package: &str, example: &str) -> PathBuf {
         .unwrap_or_else(|e| panic!("cannot run cargo (error=\"{e}\")"));
     assert!(
         out.status.success(),
-        "building the example {example} failed (status={}, stderr=\"{}\")",
+        "building the {kind} {name} failed (status={}, stderr=\"{}\")",
         out.status,
         String::from_utf8_lossy(&out.stderr)
     );
@@ -81,21 +82,33 @@ fn build_example(package: &str, example: &str) -> PathBuf {
         let v: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| {
             panic!("cargo wrote a line that is not JSON (error=\"{e}\", line=\"{line}\")")
         });
-        let is_example = v["target"]["kind"]
+        let is_kind = v["target"]["kind"]
             .as_array()
-            .is_some_and(|k| k.iter().any(|x| x == "example"));
-        if v["reason"] == "compiler-artifact" && v["target"]["name"] == example && is_example {
-            let exe = v["executable"].as_str().unwrap_or_else(|| {
-                panic!("cargo reported the example {example} with no executable")
-            });
+            .is_some_and(|k| k.iter().any(|x| x == kind));
+        if v["reason"] == "compiler-artifact" && v["target"]["name"] == name && is_kind {
+            let exe = v["executable"]
+                .as_str()
+                .unwrap_or_else(|| panic!("cargo reported the {kind} {name} with no executable"));
             found = Some(PathBuf::from(exe));
         }
     }
     let path = found.unwrap_or_else(|| {
-        panic!("cargo reported no artifact for the example {example} (package={package})")
+        panic!("cargo reported no artifact for the {kind} {name} (package={package})")
     });
-    assert!(path.is_file(), "the example is not at {}", path.display());
+    assert!(path.is_file(), "the {kind} is not at {}", path.display());
     path
+}
+
+fn build_example(package: &str, example: &str) -> PathBuf {
+    build_target(package, "--example", "example", example)
+}
+
+/// The `om-server` binary, built as it ships (default features): the relay
+/// test drives the harness command through it.
+pub fn om_server_path() -> PathBuf {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| build_target("om-server", "--bin", "bin", "om-server"))
+        .clone()
 }
 
 pub fn peer_path() -> PathBuf {

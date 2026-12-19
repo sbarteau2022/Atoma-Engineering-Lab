@@ -87,6 +87,9 @@ pub struct ServerConfig {
     /// routes. `None` when none was loaded: those routes answer
     /// `H-TOKENIZER-01`.
     pub text: Option<Arc<TextEdge>>,
+    /// `om-server relay`: the chat route is forwarded to an API model and
+    /// recorded ([`crate::relay`]). `None` on every other server.
+    pub relay: Option<Arc<crate::relay::Relay>>,
 }
 
 impl Default for ServerConfig {
@@ -104,6 +107,7 @@ impl Default for ServerConfig {
             machine: None,
             accelerator: None,
             text: None,
+            relay: None,
         }
     }
 }
@@ -169,7 +173,21 @@ pub async fn serve(
         }
     }
     drop(listener);
-    match tokio::time::timeout(drain, graceful.shutdown()).await {
+    // A relay's waiting exchanges end now, each recorded as `shutdown` and
+    // answered, so the drain below is not held by an upstream's silence; the
+    // drain then also covers exchanges whose clients have gone and whose
+    // record lines are still being written.
+    let relay = state.cfg.relay.clone();
+    if let Some(r) = &relay {
+        r.stop();
+    }
+    let drained = async {
+        graceful.shutdown().await;
+        if let Some(r) = &relay {
+            r.settled().await;
+        }
+    };
+    match tokio::time::timeout(drain, drained).await {
         Ok(()) => Ok(()),
         Err(_) => Err(io::Error::new(
             io::ErrorKind::TimedOut,
@@ -199,7 +217,10 @@ async fn route(state: Arc<State>, req: Request<Incoming>) -> Result<Response<Bod
             _ => method_not_allowed("POST"),
         },
         "/v1/chat/completions" => match *method {
-            Method::POST => text_route(&state, req, TextRoute::ChatCompletions).await,
+            Method::POST => match &state.cfg.relay {
+                Some(relay) => relay_route(&state, req, relay.clone()).await,
+                None => text_route(&state, req, TextRoute::ChatCompletions).await,
+            },
             _ => method_not_allowed("POST"),
         },
         "/v1/models" => match *method {
@@ -241,6 +262,9 @@ fn engine_info(state: &State) -> Response<Body> {
     });
     if let Some(b) = state.engine.backend_info() {
         info["engine"] = backend_json(b);
+    }
+    if let Some(relay) = &c.relay {
+        info["relay"] = crate::relay::info_json(relay);
     }
     json(StatusCode::OK, info.to_string())
 }
@@ -333,6 +357,16 @@ async fn read_body(req: Request<Incoming>, limit: usize) -> Result<Bytes, Respon
 /// ([`BackendInfo::max_positions`]); a server whose engine states none says
 /// nothing, and a harness then refuses to open a run.
 fn models(state: &State) -> Response<Body> {
+    if let Some(relay) = &state.cfg.relay {
+        let c = relay.config();
+        return json(
+            StatusCode::OK,
+            serde_json::json!({"object": "list", "data": [{
+                "id": c.model, "object": "model", "owned_by": "upstream",
+                "context_length": c.context_window}]})
+            .to_string(),
+        );
+    }
     let data: Vec<serde_json::Value> = state
         .cfg
         .text
@@ -382,6 +416,78 @@ async fn text_route(state: &State, req: Request<Incoming>, route: TextRoute) -> 
         return run(state, prepared.request, prepared.stream, Some(extra)).await;
     }
     run_text(state, edge.clone(), prepared).await
+}
+
+/// `POST /v1/chat/completions` on a relay: the body is forwarded to the API
+/// model and the exchange is recorded before the client is answered with the
+/// upstream's status, content type and body. The exchange runs in its own
+/// task, so it is recorded even when the client leaves while it waits: this
+/// handler is then dropped, which the task sees as `client_gone`, and it
+/// drops the upstream call and records the exchange as that fault. The call
+/// was made and is part of the history; its late answer, which nobody saw,
+/// is not.
+async fn relay_route(
+    state: &State,
+    req: Request<Incoming>,
+    relay: Arc<crate::relay::Relay>,
+) -> Response<Body> {
+    let bytes = match read_body(req, state.cfg.max_body_bytes).await {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    let forwarded = match relay.forwardable(&bytes) {
+        Ok(f) => f,
+        Err(crate::relay::Unforwardable(why)) => {
+            return error_response(&OmError::Invalid(format!("relay: {why}")))
+        }
+    };
+    // Dropped with this handler: when the client's connection closes, or
+    // normally after the exchange has ended.
+    let (_waiting, gone) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        let client_gone = async move {
+            // Nothing is ever sent; the receiver ends when the sender drops.
+            let _ = gone.await;
+        };
+        relay.exchange(bytes, forwarded, client_gone).await
+    });
+    let relayed = match task.await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => return relay_failure(StatusCode::INTERNAL_SERVER_ERROR, "relay_record", &e),
+        Err(e) => {
+            return relay_failure(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "relay_record",
+                &format!("the exchange ended abnormally: {e}"),
+            )
+        }
+    };
+    let resp = match relayed.outcome {
+        Ok(answer) => {
+            let mut resp = Response::new(Full::new(Bytes::from(answer.body)).boxed());
+            *resp.status_mut() =
+                StatusCode::from_u16(answer.status).unwrap_or(StatusCode::BAD_GATEWAY);
+            if let Ok(v) = HeaderValue::from_str(&answer.content_type) {
+                if !answer.content_type.is_empty() {
+                    resp.headers_mut().insert(CONTENT_TYPE, v);
+                }
+            }
+            resp
+        }
+        Err(fault) => relay_failure(
+            fault.status(),
+            &format!("upstream_{}", fault.word()),
+            &fault.message(),
+        ),
+    };
+    with_request_id(resp, relayed.seq)
+}
+
+fn relay_failure(status: StatusCode, code: &str, message: &str) -> Response<Body> {
+    json(
+        status,
+        serde_json::json!({"error": {"code": code, "message": message}}).to_string(),
+    )
 }
 
 /// What a text route of a reference-executor server says in place of text.

@@ -38,9 +38,12 @@ fn tokens_of(j: &serde_json::Value) -> Vec<u32> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record_verifies() {
     for length in [DraftLength::MatchLength, DraftLength::Fixed(3)] {
-        let lane = DraftLane { length };
+        let lane = DraftLane {
+            length,
+            source: om_drive::DraftSource::Session,
+        };
         let cfg = ReferenceConfig {
-            draft: Some(lane),
+            draft: Some(lane.clone()),
             ..ReferenceConfig::default()
         };
         // The oracle is the driver with the lane off.
@@ -166,6 +169,7 @@ async fn the_backend_refuses_a_lane_it_cannot_run_by_name() {
         ReferenceConfig {
             draft: Some(DraftLane {
                 length: DraftLength::Fixed(17),
+                source: om_drive::DraftSource::Session,
             }),
             ..ReferenceConfig::default()
         },
@@ -198,6 +202,7 @@ async fn a_served_chat_whose_history_the_lane_would_copy_an_end_of_sequence_from
             reference: ReferenceConfig {
                 draft: Some(DraftLane {
                     length: DraftLength::MatchLength,
+                    source: om_drive::DraftSource::Session,
                 }),
                 ..ReferenceConfig::default()
             },

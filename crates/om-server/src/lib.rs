@@ -24,6 +24,9 @@
 //! a passing PR-MLX-3 row, in a build with the `mlx` feature (see [`mlx`]).
 //! `--engine reference` is the CPU reference executor, which loads no weights,
 //! and every reply it produces says what it is (see [`reference`]).
+//!
+//! `om-server relay` links no engine: the chat route is forwarded to an API
+//! model and every exchange is recorded and chained (see [`relay`]).
 
 pub mod backend;
 pub mod d2;
@@ -33,6 +36,8 @@ pub mod ids;
 pub mod intel;
 pub mod mlx;
 pub mod reference;
+pub mod relay;
+pub mod relay_report;
 mod reply;
 mod sse;
 pub mod text;
