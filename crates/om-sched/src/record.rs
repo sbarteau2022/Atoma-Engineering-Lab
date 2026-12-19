@@ -52,7 +52,8 @@
 //! order (see [`Decision`]). Tag 20 (`AdmittedAhead`, packet SC-2) was
 //! added without a version change: only a policy with an admission order
 //! writes it, so every log of another policy is byte for byte what it was,
-//! and a reader older than the tag refuses it by name. `decode(encode(x)) == x` and
+//! and a reader older than the tag refuses it by name. Tag 21 (`Width`, packet
+//! SC-4) likewise: only a policy that answers a width writes it. `decode(encode(x)) == x` and
 //! `encode(decode(b)) == b` for every accepted `b`: one value has one byte
 //! string. The record and log sealing is in [`crate::log`].
 //!
@@ -412,6 +413,10 @@ pub enum Decision {
     /// ([`crate::policy::Policy::admission_order`]): a log made under any
     /// other policy holds no tag 20, so its bytes did not change.
     AdmittedAhead { request: u64, index: u32, class: u8 },
+    /// Packet SC-4. The policy answered a width ([`crate::policy::Policy::width`]),
+    /// from 1 to `max_running`. Written only when a policy answers one: a
+    /// log made under a policy that does not holds no tag 21.
+    Width { width: u32 },
 }
 
 // ------------------------------------------------------------------ writing
@@ -865,6 +870,10 @@ impl Decision {
                 w.u32(*index);
                 w.u8(*class);
             }
+            Decision::Width { width } => {
+                w.u8(21);
+                w.u32(*width);
+            }
             Decision::Faulted { refusal } => {
                 w.u8(19);
                 put_refusal(w, refusal);
@@ -1314,6 +1323,14 @@ impl Decision {
                     index,
                     class,
                 }
+            }
+            21 => {
+                let cat = r.at();
+                let width = r.u32("width")?;
+                if width == 0 {
+                    return Err(r.refuse_at(cat, "a width of zero is no width", "width=0"));
+                }
+                Decision::Width { width }
             }
             tag => return Err(r.unknown_tag("decision", at, tag)),
         })

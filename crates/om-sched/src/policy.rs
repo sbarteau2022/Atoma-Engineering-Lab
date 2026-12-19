@@ -70,6 +70,15 @@
 //! overtake bound: a background request is overtaken by at most 8
 //! admissions of any class, then nothing behind it is admitted before it.
 //!
+//! Packet SC-4 adds [`Policy::width`], answered by no policy of this crate
+//! (default `None`: `max_running`, so every decision head above is
+//! unchanged). An answer caps the running set and the rows of a step; a
+//! lowered width preempts nobody. The core shows it only what the input
+//! log holds: each measured step's `encode_ns` over its rows
+//! ([`WidthObservation`], at most 8 kept between asks, oldest dropped) and
+//! their means by rows ([`WidthCost`]). `om-drive`'s `fcfs-lane+width`
+//! answers it with SV-8's selection controller.
+//!
 //! Fixed structure, not a decision point: decode sequences are considered
 //! before prefill sequences, each in the take order ([`Policy::take_order`],
 //! admission order by default; the step-ahead decode plan keeps admission
@@ -213,6 +222,41 @@ pub struct AdmissionPreemptView<'a> {
     pub candidates: &'a [RunView],
     /// A running slot is free (the request was held for pages or snapshots).
     pub slot_free: bool,
+}
+
+/// Packet SC-4. One measured step, as the width rule reads it: the width in
+/// force when the step was planned, the rows it held, and the executor's
+/// `encode_ns` for it (from the logged step result) divided by its rows,
+/// rounded down, at least 1. A step whose `encode_ns` is 0 is no
+/// measurement and gives none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WidthObservation {
+    pub plan_width: u32,
+    pub rows: u32,
+    pub ns_per_row: u64,
+}
+
+/// Packet SC-4. The cost table E(n) at one row count: the steps measured at
+/// it and the mean of their `ns_per_row`, rounded down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WidthCost {
+    pub rows: u32,
+    pub count: u64,
+    pub mean_ns_per_row: u64,
+}
+
+/// Packet SC-4. What the width rule reads. Every number is a function of
+/// the input log: no clock is read by the core.
+#[derive(Clone, Copy, Debug)]
+pub struct WidthView<'a> {
+    pub max_running: u32,
+    pub running: u32,
+    pub waiting: u32,
+    /// The cost table so far, by row count, rows with no measurement left
+    /// out.
+    pub table: &'a [WidthCost],
+    /// The steps measured since the width was last asked, oldest first.
+    pub observed: &'a [WidthObservation],
 }
 
 /// What the eviction rule reads.
@@ -408,6 +452,17 @@ pub trait Policy {
     /// admission order. The default answers `None`, and the digest of a
     /// policy that answers `None` is not changed by this method.
     fn admission_preempt(&self, _view: &AdmissionPreemptView<'_>) -> Option<usize> {
+        None
+    }
+
+    /// Packet SC-4. How many sequences may run, and be in one step, until it
+    /// is asked again: from 1 to `view.max_running`; asked once per
+    /// `RequestStep`, before admission. Admission stops at the width, and a
+    /// step holds at most `min(max_seqs_per_step, width)` sequences; a
+    /// lowered width preempts nobody. The core faults on an answer outside
+    /// `1..=max_running`. `None` (the default) is `max_running`, and the
+    /// digest of a policy that answers `None` is not changed by this method.
+    fn width(&self, _view: &WidthView<'_>) -> Option<u32> {
         None
     }
 

@@ -162,6 +162,7 @@ fn open(attached: &Attached, sched: &SchedulerConfig) -> Driver {
         pipeline_depth: 1,
         length_history: om_drive::LengthHistory::Withheld,
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+        step_cost: om_drive::StepCost::Reported,
     };
     Driver::open(cfg, &attached.spec, attached.identity.clone()).unwrap()
 }

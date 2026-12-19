@@ -1,0 +1,468 @@
+//! Packet SC-4 (`evidence/review/sched-concurrency-r22.txt` D1, H-SC-3 and
+//! H-SC-5): the width as a decision, driven on the CPU reference engine.
+//! Step and decision counts are deterministic; nothing here is a timing.
+//!
+//! - H-SC-5: a run under the width policy (`fcfs-lane+width`) verifies byte
+//!   for byte through `verify_run` in every regulator mode, with the costs
+//!   the engine reports and with a fed table.
+//! - A fed table: R-035's aggregates, QUOTED from the ledger (not
+//!   re-measured), turned into step costs and fed as each step's logged
+//!   cost. This simulates H-SC-3's rule on stated numbers; it is not the M1
+//!   result.
+//! - P1 and the mixed-lane trace under the width policy against
+//!   `fcfs-lane` version 2.
+//!
+//! The predictions were written in the report's §7 (SC-4 PREREGISTERED)
+//! and committed before any of these ran.
+//!
+//! Provenance: written in this repository (2026-12-19, packet SC-4).
+
+mod common;
+use common::*;
+use om_drive::{DriveConfig, Driver, SchedPolicy, StepCost};
+use om_ir::regulator::Mode;
+use om_sched::record::Decision;
+use om_sched::types::{LaneClass, Request, SchedStats};
+use std::collections::BTreeMap;
+
+/// R-035's aggregate decode rates at 1, 2 and 4 streams (23.70, 24.21,
+/// 23.95 tok/s), QUOTED from the ledger, as the nanoseconds one step of n
+/// rows takes: n * 1e9 / aggregate. Three rows were not measured: 0, which
+/// the core reads as no measurement.
+const R035_STEP_NS: [u64; 4] = [42_194_093, 82_610_491, 0, 167_014_614];
+
+fn config(
+    f: &Fixture,
+    s: Shape,
+    mode: Mode,
+    policy: SchedPolicy,
+    cost: StepCost,
+    depth: u32,
+) -> DriveConfig {
+    DriveConfig {
+        sched_policy: policy,
+        pipeline_depth: depth,
+        step_cost: cost,
+        ..drive_config(f, s, mode)
+    }
+}
+
+fn background(mut r: Request) -> Request {
+    r.lane.class = LaneClass::BACKGROUND;
+    r
+}
+
+struct Measured {
+    steps: u64,
+    stats: SchedStats,
+    tokens: BTreeMap<u64, Vec<u32>>,
+    ttft: BTreeMap<u64, u64>,
+    victims: BTreeMap<u64, (u64, u64)>,
+    /// The width answered at each ask, in order.
+    widths: Vec<u32>,
+    /// Each step's rows (sequences), in order.
+    rows: Vec<u32>,
+    decisions: Vec<u8>,
+    record: om_drive::RunRecord,
+    _dir: Dir,
+}
+
+/// Drives `arrivals` (submitted when the driver has completed that many
+/// steps) to idle. As `sc2_admission.rs`'s driver.
+fn drive(
+    f: &Fixture,
+    cfg: DriveConfig,
+    mut arrivals: Vec<(u64, Request)>,
+    name: &str,
+) -> Result<Measured, String> {
+    arrivals.sort_by_key(|(at, _)| *at);
+    let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).map_err(|e| e.to_string())?;
+    let mut arrived: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut ttft: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut steps = 0u64;
+    let mut next = 0;
+    let mut rows = Vec::new();
+    loop {
+        while next < arrivals.len() && arrivals[next].0 <= steps {
+            let r = arrivals[next].1.clone();
+            arrived.insert(r.id, steps);
+            d.submit(r).map_err(|e| e.to_string())?;
+            next += 1;
+        }
+        if d.core().is_idle() {
+            if next == arrivals.len() {
+                break;
+            }
+            steps = arrivals[next].0;
+            continue;
+        }
+        let rep = d.step().map_err(|e| e.to_string())?;
+        d.check_conservation().map_err(|e| e.to_string())?;
+        if let om_drive::StepKind::NoPlan(_) = rep.kind {
+            return Err(format!("stalled after {steps} steps: {rep:?}"));
+        }
+        steps += 1;
+        rows.push(rep.sequences);
+        for (id, _) in d.take_produced() {
+            ttft.entry(id).or_insert(steps - arrived[&id]);
+        }
+    }
+    let tokens = tokens_of(&d.take_ended());
+    let mut victims: BTreeMap<u64, (u64, u64)> = BTreeMap::new();
+    let mut widths = Vec::new();
+    for r in d.decision_log().receipts() {
+        match &r.body().decision {
+            Decision::Preempted {
+                victim, generated, ..
+            } => {
+                let e = victims.entry(*victim).or_default();
+                e.0 += 1;
+                e.1 += u64::from(*generated);
+            }
+            Decision::Width { width } => widths.push(*width),
+            _ => {}
+        }
+    }
+    let stats = d.core().stats();
+    let decisions = d.decision_log().encode();
+    let dir = Dir::new(name);
+    let record = d.finish(&dir.file("run")).map_err(|e| e.to_string())?;
+    Ok(Measured {
+        steps,
+        stats,
+        tokens,
+        ttft,
+        victims,
+        widths,
+        rows,
+        decisions,
+        record,
+        _dir: dir,
+    })
+}
+
+fn at0(reqs: Vec<Request>) -> Vec<(u64, Request)> {
+    reqs.into_iter().map(|r| (0, r)).collect()
+}
+
+/// The run's time under the quoted table: (sum of priced steps' ns, steps
+/// the table does not price). Nothing is interpolated.
+fn priced(m: &Measured) -> (u64, usize) {
+    let mut ns = 0u64;
+    let mut unpriced = 0usize;
+    for &r in &m.rows {
+        match R035_STEP_NS.get(r as usize - 1).copied().filter(|&c| c > 0) {
+            Some(c) => ns += c,
+            None => unpriced += 1,
+        }
+    }
+    (ns, unpriced)
+}
+
+fn worst(m: &Measured) -> u64 {
+    m.victims.values().map(|v| v.0).max().unwrap_or(0)
+}
+
+/// The asks after which the answer never changes again, and that answer.
+fn settled(widths: &[u32]) -> (usize, u32) {
+    let last = *widths.last().expect("no width was asked");
+    let from = widths.iter().rposition(|&w| w != last).map_or(0, |i| i + 1);
+    (from, last)
+}
+
+// ------------------------------------------------------------- shapes
+
+/// Four running, budget 16, chunk 8, room for every sequence.
+fn wide_shape() -> Shape {
+    Shape {
+        pages: 64,
+        max_running: 4,
+        max_seqs_per_step: 4,
+        token_budget: 16,
+        prefill_chunk: 8,
+        max_waiting: 64,
+        prefix_cache: false,
+    }
+}
+
+/// Eight requests (prompt 8, 12 new) at step 0: enough work to ask the
+/// width many times with four running.
+fn steady() -> Vec<Request> {
+    (1..=8u64)
+        .map(|id| request(id, prompt(id as u32, 8), 12))
+        .collect()
+}
+
+fn p1_shape(pages: u32) -> Shape {
+    Shape {
+        pages,
+        max_running: 3,
+        max_seqs_per_step: 3,
+        token_budget: 16,
+        prefill_chunk: 8,
+        max_waiting: 64,
+        prefix_cache: false,
+    }
+}
+
+fn p1_long_first() -> Vec<Request> {
+    std::iter::once(request(1, prompt(1, 60), 24))
+        .chain((2..=6).map(|id| request(id, prompt(id as u32, 12), 12)))
+        .collect()
+}
+
+fn mixed_shape() -> Shape {
+    Shape {
+        pages: 32,
+        max_running: 6,
+        max_seqs_per_step: 6,
+        token_budget: 16,
+        prefill_chunk: 8,
+        max_waiting: 64,
+        prefix_cache: false,
+    }
+}
+
+fn mixed(load: bool) -> Vec<(u64, Request)> {
+    let mut out = Vec::new();
+    if load {
+        for id in 1..=8u64 {
+            out.push((0, background(request(id, prompt(id as u32, 24), 8))));
+        }
+    }
+    out.push((6, request(20, prompt(20, 8), 4)));
+    out
+}
+
+fn table() -> StepCost {
+    StepCost::Table(R035_STEP_NS.to_vec())
+}
+
+// -------------------------------------------------------------- H-SC-5
+
+/// H-SC-5 (predicted: passes in Off, Shadow and Acting, with the reported
+/// costs and with a fed table). The replay is fed the logged costs, so it
+/// verifies with the reported costs whatever the run was fed. Off names
+/// the width policy's digest over `fcfs-lane`'s rules.
+///
+/// MEASURED: verify_run passes in all six runs. With the fed table Off and
+/// Shadow write the same decisions. With the reported costs they do not,
+/// and are not asserted to: the reported cost is the engine's wall clock,
+/// so two live runs are fed different inputs and the width policy answers
+/// differently; each still replays byte for byte from its own log. Off and
+/// Shadow are the same policy on the same inputs, not on the same clock.
+#[test]
+fn h_sc_5_runs_under_the_width_policy_replay_byte_for_byte() {
+    let f = Fixture::new(false);
+    let mut arrivals = mixed(true);
+    arrivals.extend(at0(steady()).into_iter().map(|(at, mut r)| {
+        r.id += 100;
+        (at + 2, r)
+    }));
+    for (cost, label) in [(StepCost::Reported, "reported"), (table(), "table")] {
+        let mut decisions = Vec::new();
+        for mode in [Mode::Off, Mode::Shadow, Mode::Acting] {
+            let m = drive(
+                &f,
+                config(
+                    &f,
+                    mixed_shape(),
+                    mode,
+                    SchedPolicy::FcfsLaneWidth,
+                    cost.clone(),
+                    2,
+                ),
+                arrivals.clone(),
+                "sc4-replay",
+            )
+            .unwrap();
+            println!(
+                "H-SC-5 {label} {mode:?}: steps={} asks={} distinct widths={:?}",
+                m.steps,
+                m.widths.len(),
+                m.widths
+                    .iter()
+                    .copied()
+                    .collect::<std::collections::BTreeSet<_>>()
+            );
+            assert!(!m.widths.is_empty(), "{label} {mode:?}: no width asked");
+            om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec)
+                .unwrap_or_else(|e| panic!("{label} {mode:?}: {e}"));
+            let width_off = om_sched::policy::policy_digest_of(
+                om_drive::width::WIDTH_POLICY_NAME,
+                om_drive::width::WIDTH_POLICY_VERSION,
+                &om_drive::width::width_rules(om_sched::Policy::rules(&om_sched::FcfsLane)),
+                None,
+            );
+            if mode == Mode::Acting {
+                assert_ne!(m.record.manifest.sched_policy, width_off);
+            } else {
+                assert_eq!(m.record.manifest.sched_policy, width_off, "{mode:?}");
+            }
+            decisions.push(m.decisions);
+        }
+        if label == "table" {
+            assert_eq!(decisions[0], decisions[1], "{label}: shadow changed them");
+        }
+    }
+}
+
+// ---------------------------------------------------- the fed R-035 table
+
+/// The fed table (predicted: the controller measures each width once and
+/// keeps width 1, settling within 3 windows, 24 asks, and never leaving
+/// it). A simulation of H-SC-3's rule on quoted numbers, not the M1 result.
+///
+/// MEASURED, AS PREDICTED: the controller answered 1, 2, 4 (one measured
+/// step each), then 1 from the fourth ask (index 3) to the end of 93 asks.
+/// Width 2 is 2.1 % cheaper per row than width 1 in the quoted numbers,
+/// under the 5 % hysteresis, so the incumbent stays. Priced by the table:
+/// 4.089 s over 93 steps against `fcfs-lane`'s 3.966 s over 26 (one
+/// three-row step unpriced, not interpolated): within the 3.5 % spread of
+/// the quoted aggregates, as R-035's flat profile says. Steps are not time
+/// here: width 1 takes 3.6 times the steps for about the same priced time.
+#[test]
+fn with_r035_quoted_costs_the_width_settles_low() {
+    let f = Fixture::new(false);
+    let m = drive(
+        &f,
+        config(
+            &f,
+            wide_shape(),
+            Mode::Off,
+            SchedPolicy::FcfsLaneWidth,
+            table(),
+            1,
+        ),
+        at0(steady()),
+        "sc4-r035",
+    )
+    .unwrap();
+    let plain = drive(
+        &f,
+        config(
+            &f,
+            wide_shape(),
+            Mode::Off,
+            SchedPolicy::FcfsLane,
+            table(),
+            1,
+        ),
+        at0(steady()),
+        "sc4-r035-lane",
+    )
+    .unwrap();
+    let (from, at) = settled(&m.widths);
+    println!(
+        "R-035 fed (quoted): asks={} settled at width {at} from ask {from}; first 30 answers {:?}; steps width {} lane {}; priced ns width {:?} lane {:?}",
+        m.widths.len(),
+        &m.widths[..m.widths.len().min(30)],
+        m.steps,
+        plain.steps,
+        priced(&m),
+        priced(&plain),
+    );
+    assert_eq!(m.tokens, plain.tokens, "a request's tokens moved");
+    assert!(plain.widths.is_empty(), "fcfs-lane answered a width");
+    assert!(at == 1 || at == 2, "settled at {at}");
+    assert!(from <= 24, "settled only from ask {from}");
+    assert_eq!((from, at), PIN_R035, "the measured settling moved");
+}
+
+const PIN_R035: (usize, u32) = (3, 1);
+
+// ------------------------------------------------- P1 and mixed lanes
+
+/// P1 and the mixed-lane trace under the width policy with the fed table,
+/// against `fcfs-lane` version 2 (49 / 5 / 2 / 64; mixed TTFT 1).
+/// Predicted: more steps on both; preemptions on P1 at most 5; the mixed
+/// interactive TTFT at most 3.
+///
+/// MEASURED: P1 86 steps (more, as predicted), 2 preemptions (at most 5, as
+/// predicted), worst victim 1, 33 computed tokens thrown away; the width
+/// settled at 1 from ask 9. Mixed: interactive TTFT 1 (at most 3, as
+/// predicted), 86 steps (more, as predicted), 6 preemptions against
+/// `fcfs-lane`'s 2 (not predicted either way, and not diagnosed in this
+/// packet; owed). Priced time is not
+/// compared on these traces: with three running, every three-row step is
+/// unpriced (P1: 22 of `fcfs-lane`'s 49 steps).
+#[test]
+fn p1_and_mixed_lanes_under_the_width_policy() {
+    let f = Fixture::new(false);
+    let p1 = |p, name| {
+        drive(
+            &f,
+            config(&f, p1_shape(24), Mode::Off, p, table(), 1),
+            at0(p1_long_first()),
+            name,
+        )
+        .unwrap()
+    };
+    let w = p1(SchedPolicy::FcfsLaneWidth, "sc4-p1-width");
+    let lane = p1(SchedPolicy::FcfsLane, "sc4-p1-lane");
+    let mx = |p, name| {
+        drive(
+            &f,
+            config(&f, mixed_shape(), Mode::Off, p, table(), 1),
+            mixed(true),
+            name,
+        )
+        .unwrap()
+    };
+    let mw = mx(SchedPolicy::FcfsLaneWidth, "sc4-mixed-width");
+    let ml = mx(SchedPolicy::FcfsLane, "sc4-mixed-lane");
+    println!(
+        "P1 width: steps={} preemptions={} worst={} preempted_tokens={} widths(settled {:?}) priced {:?} | lane: steps={} preemptions={} worst={} preempted_tokens={} priced {:?}",
+        w.steps,
+        w.stats.preemptions,
+        worst(&w),
+        w.stats.preempted_tokens,
+        settled(&w.widths),
+        priced(&w),
+        lane.steps,
+        lane.stats.preemptions,
+        worst(&lane),
+        lane.stats.preempted_tokens,
+        priced(&lane),
+    );
+    println!(
+        "mixed width: ttft={} steps={} preemptions={} widths(settled {:?}) priced {:?} | lane: ttft={} steps={} preemptions={} priced {:?}",
+        mw.ttft[&20],
+        mw.steps,
+        mw.stats.preemptions,
+        settled(&mw.widths),
+        priced(&mw),
+        ml.ttft[&20],
+        ml.steps,
+        ml.stats.preemptions,
+        priced(&ml),
+    );
+    assert_eq!(w.tokens, lane.tokens, "P1: a request's tokens moved");
+    assert_eq!(mw.tokens, ml.tokens, "mixed: a request's tokens moved");
+    // fcfs-lane v2 as pinned in sc2_admission.rs.
+    assert_eq!(
+        (
+            lane.steps,
+            lane.stats.preemptions,
+            worst(&lane),
+            lane.stats.preempted_tokens
+        ),
+        (49, 5, 2, 64)
+    );
+    assert_eq!(ml.ttft[&20], 1);
+    assert_eq!(
+        (
+            w.steps,
+            w.stats.preemptions,
+            worst(&w),
+            w.stats.preempted_tokens,
+            mw.steps,
+            mw.ttft[&20],
+            mw.stats.preemptions
+        ),
+        PIN_WIDTH,
+        "the measured width-policy numbers moved"
+    );
+}
+
+const PIN_WIDTH: (u64, u64, u64, u64, u64, u64, u64) = (86, 2, 1, 33, 86, 1, 6);

@@ -25,7 +25,7 @@
 //! | `evict_pages` | `evict_pages`, 807-896 | carried; leaf-first filter and refcount rule kept; victims come from [`Policy::evict`]; each round is one typed record with a per-victim outcome (F12); the Host placement is recorded as not honoured |
 //! | `evict_snapshots` | `evict_snapshots`, 956-969 | carried |
 //! | `preempt` | `preempt`, 1181-1211 | carried; adds a per-request thrash count (F14) |
-//! | `build_step` | `next_step`, 1228-1380 | carried with flat weights; the take decision is [`Policy::take`], the victim is [`Policy::preempt`]; running out of pages ends only that request (F2); packet SC-2b: within each phase the sequences are taken in [`Policy::take_order`] (admission order by default) |
+//! | `build_step` | `next_step`, 1228-1380 | carried with flat weights; the take decision is [`Policy::take`], the victim is [`Policy::preempt`]; running out of pages ends only that request (F2); packet SC-2b: within each phase the sequences are taken in [`Policy::take_order`] (admission order by default); packet SC-4: at most min(`max_seqs_per_step`, width) rows, the width asked of [`Policy::width`] at each step request (admission also stops at it) |
 //! | `register_full_blocks` | `register_full_blocks`, 1384-1442 | carried without the typed trie and the session hazard |
 //! | `finish` | `finish`, 1445-1474 | carried |
 //! | `complete_step` | `complete_step`, 1484-1577 | rebuilt: validate everything, then apply (F4, F7) |
@@ -79,7 +79,8 @@ use crate::policy::{
     buckets_of, calibrated_probability, policy_digest, reuse_probability, Admission,
     AdmissionPreemptView, AdmissionView, DraftView, EvictionView, PageMeta, Phase, Placement,
     Policy, PreemptView, Ratio, ReuseCalibration, RunView, SeqView, Settled, ShrinkView, Take,
-    TakeEntry, TakeOrderView, WaitingEntry, WaitingView, MAX_ADMISSION_WINDOW,
+    TakeEntry, TakeOrderView, WaitingEntry, WaitingView, WidthCost, WidthObservation, WidthView,
+    MAX_ADMISSION_WINDOW,
 };
 use crate::record::{
     CancelState, Decision, EvictStop, InputEvent, NoPlanReason, PlanEntry, PlanLimit, Release,
@@ -157,6 +158,11 @@ pub const POINT_ORDER: u64 = 6;
 pub const POINT_TAKE_ORDER: u64 = 7;
 /// See [`POINT_EVICT`]. Packet SC-2b: admission preemption.
 pub const POINT_ADMIT_PREEMPT: u64 = 8;
+/// Packet SC-4. The most step measurements kept between two asks of the
+/// width; older ones are dropped first.
+const MAX_WIDTH_OBSERVED: usize = 8;
+/// See [`POINT_EVICT`]. Packet SC-4: the width.
+pub const POINT_WIDTH: u64 = 9;
 
 fn skey(s: SnapRef) -> (u32, u32) {
     (s.index, s.generation)
@@ -307,6 +313,8 @@ struct InFlightEntry {
 struct InFlight {
     plan_id: u64,
     entries: Vec<InFlightEntry>,
+    /// Packet SC-4. The width in force when the plan was built.
+    width: u32,
 }
 
 /// What an input produced, besides its decisions.
@@ -428,6 +436,15 @@ pub struct SchedulerCore {
     /// admitted while it waited. Kept only under a policy with an admission
     /// order; bounded by the queue.
     overtaken: BTreeMap<u64, u32>,
+    /// Packet SC-4. The width in force: `max_running` until a policy
+    /// answers one.
+    width: u32,
+    /// Packet SC-4. Per row count (index `rows - 1`), the steps measured
+    /// and the sum of their nanoseconds per row: bounded by `max_running`.
+    width_costs: Vec<(u64, u128)>,
+    /// Packet SC-4. The steps measured since the width was last asked, at
+    /// most `MAX_WIDTH_OBSERVED`.
+    width_new: Vec<WidthObservation>,
     fault: Option<Refusal>,
     /// The text of the error behind `fault`, when an index gave one. Not in
     /// the log, which holds the typed refusal.
@@ -610,6 +627,7 @@ impl SchedulerCore {
             pages: pages.clone(),
             snapshots: snapshots.clone(),
         };
+        let max_running = cfg.max_running;
         let mut core = SchedulerCore {
             cfg,
             policy,
@@ -644,6 +662,9 @@ impl SchedulerCore {
             typed,
             requeued: BTreeSet::new(),
             overtaken: BTreeMap::new(),
+            width: max_running,
+            width_costs: vec![(0, 0); max_running as usize],
+            width_new: Vec::new(),
             fault: None,
             fault_cause: None,
             cause: None,
@@ -1618,7 +1639,7 @@ impl SchedulerCore {
             if self.waiting.is_empty() {
                 break;
             }
-            let full = self.running.len() >= self.cfg.max_running as usize;
+            let full = self.running.len() >= self.width as usize;
             let entries: Vec<WaitingEntry> = self
                 .waiting
                 .iter()
@@ -1990,6 +2011,62 @@ impl SchedulerCore {
 
     // ------------------------------------------------------------ planning
 
+    /// Packet SC-4. Records one measured step for the width rule: the
+    /// result's `encode_ns` (a logged input) over the rows of its plan.
+    fn observe_width(&mut self, flight: &InFlight, result: &StepResult) {
+        let rows = flight.entries.len();
+        if rows == 0 || result.encode_ns == 0 || rows > self.width_costs.len() {
+            return;
+        }
+        let ns_per_row = (result.encode_ns / rows as u64).max(1);
+        let c = &mut self.width_costs[rows - 1];
+        c.0 += 1;
+        c.1 += u128::from(ns_per_row);
+        if self.width_new.len() >= MAX_WIDTH_OBSERVED {
+            self.width_new.remove(0);
+        }
+        self.width_new.push(WidthObservation {
+            plan_width: flight.width,
+            rows: rows as u32,
+            ns_per_row,
+        });
+    }
+
+    /// Packet SC-4. Asks the policy for the width and records an answer.
+    fn ask_width(&mut self) -> Result<(), Refusal> {
+        let table: Vec<WidthCost> = self
+            .width_costs
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.0 > 0)
+            .map(|(i, c)| WidthCost {
+                rows: i as u32 + 1,
+                count: c.0,
+                mean_ns_per_row: u64::try_from(c.1 / u128::from(c.0)).unwrap_or(u64::MAX),
+            })
+            .collect();
+        let observed = std::mem::take(&mut self.width_new);
+        let answer = self.policy.width(&WidthView {
+            max_running: self.cfg.max_running,
+            running: self.running.len() as u32,
+            waiting: self.waiting.len() as u32,
+            table: &table,
+            observed: &observed,
+        });
+        if let Some(w) = answer {
+            if w == 0 || w > self.cfg.max_running {
+                return Err(Refusal::new(
+                    RefusalKind::PolicyAnswer,
+                    0,
+                    [POINT_WIDTH, u64::from(w), u64::from(self.cfg.max_running)],
+                ));
+            }
+            self.width = w;
+            self.pending.push(Decision::Width { width: w });
+        }
+        Ok(())
+    }
+
     fn handle_request_step(&mut self) -> Result<Output, Refusal> {
         if !self.in_flight.is_empty() {
             self.pending.push(Decision::NoPlan {
@@ -2000,6 +2077,7 @@ impl SchedulerCore {
                 finished: Vec::new(),
             });
         }
+        self.ask_width()?;
         self.admit()?;
         let mut plan = self.build_step()?;
         if plan.is_none() && self.running.is_empty() && !self.waiting.is_empty() {
@@ -2036,10 +2114,16 @@ impl SchedulerCore {
         let cap = u64::from(self.cfg.token_budget);
         let mut budget = cap;
         let mut chosen: Vec<(u64, u32, u64)> = Vec::new();
+        // Packet SC-4: a width below max_running caps the step's rows too.
+        let seq_cap = if self.width < self.cfg.max_running {
+            self.cfg.max_seqs_per_step.min(self.width) as usize
+        } else {
+            self.cfg.max_seqs_per_step as usize
+        };
         for phase_decode in [true, false] {
             let order = self.take_order()?;
             for seq_id in order {
-                if chosen.len() >= self.cfg.max_seqs_per_step as usize || budget == 0 {
+                if chosen.len() >= seq_cap || budget == 0 {
                     break;
                 }
                 let Some(mut i) = self.running.iter().position(|s| s.req.id == seq_id) else {
@@ -2222,7 +2306,7 @@ impl SchedulerCore {
         if chosen.is_empty() {
             return Ok(None);
         }
-        let limit = if chosen.len() >= self.cfg.max_seqs_per_step as usize {
+        let limit = if chosen.len() >= seq_cap {
             PlanLimit::SeqCap
         } else if budget == 0 {
             PlanLimit::TokenBudget
@@ -2324,7 +2408,11 @@ impl SchedulerCore {
             limit,
             digest: sha256(&plan.encode()),
         });
-        self.in_flight.push_back(InFlight { plan_id, entries });
+        self.in_flight.push_back(InFlight {
+            plan_id,
+            entries,
+            width: self.width,
+        });
         Ok(Some(plan))
     }
 
@@ -2532,7 +2620,11 @@ impl SchedulerCore {
             limit,
             digest: sha256(&plan.encode()),
         });
-        self.in_flight.push_back(InFlight { plan_id, entries });
+        self.in_flight.push_back(InFlight {
+            plan_id,
+            entries,
+            width: self.width,
+        });
         Ok(Some(plan))
     }
 
@@ -2944,6 +3036,7 @@ impl SchedulerCore {
         let Some(flight) = self.in_flight.pop_front() else {
             return Err(inv(InvariantSite::RunningLookup, result.plan_id, 7));
         };
+        self.observe_width(&flight, &result);
         let by_id: BTreeMap<u64, &SeqResult> = result.seqs.iter().map(|r| (r.seq_id, r)).collect();
         let mut done = Vec::new();
         let mut abnormal = false;

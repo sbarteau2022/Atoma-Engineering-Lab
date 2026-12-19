@@ -805,10 +805,27 @@ fn verify_run_inner(
             drafts.as_deref(),
         ),
     ];
+    // Packet SC-4: the width policy over the lane policy, by its own two
+    // digests. Its answers read only logged step costs, so it replays with
+    // the reported costs whatever the run was fed.
+    let width_digests = [
+        om_sched::Policy::rules(&om_sched::FcfsLane),
+        crate::policy::lane_acting_rules(),
+    ]
+    .map(|inner| {
+        om_sched::policy::policy_digest_of(
+            crate::width::WIDTH_POLICY_NAME,
+            crate::width::WIDTH_POLICY_VERSION,
+            &crate::width::width_rules(inner),
+            drafts.as_deref(),
+        )
+    });
     let sched_policy = if reuse_digests.contains(&manifest.sched_policy) {
         SchedPolicy::FcfsReuse
     } else if lane_digests.contains(&manifest.sched_policy) {
         SchedPolicy::FcfsLane
+    } else if width_digests.contains(&manifest.sched_policy) {
+        SchedPolicy::FcfsLaneWidth
     } else {
         SchedPolicy::FcfsLazyLru
     };
@@ -819,6 +836,7 @@ fn verify_run_inner(
         pipeline_depth: verify_depth,
         length_history,
         sched_policy,
+        step_cost: crate::config::StepCost::Reported,
     };
     let identity = recorded.identity().clone();
     // The record states whether the run bound kernels (K-R3): a run whose

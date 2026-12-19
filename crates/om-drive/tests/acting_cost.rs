@@ -101,6 +101,7 @@ fn drive_with(
     let cfg = om_drive::DriveConfig {
         length_history: history,
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+        step_cost: om_drive::StepCost::Reported,
         ..drive_config(f, shape, mode)
     };
     let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
@@ -561,6 +562,7 @@ fn length_history_is_refused_outside_acting() {
         let cfg = om_drive::DriveConfig {
             length_history: LengthHistory::InRun,
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+            step_cost: om_drive::StepCost::Reported,
             ..drive_config(&f, Shape::small(), mode)
         };
         let e = match Driver::open(cfg, &f.spec, f.identity.clone()) {

@@ -339,3 +339,223 @@ fn an_interactive_request_preempts_a_background_one_for_a_slot_and_replays() {
     let _ = run(&mut r, scripted_answers);
     assert!(preempted_for(&r).is_empty());
 }
+
+// ------------------------------------------------------- packet SC-4
+
+/// fcfs-lane version 2 answers no width: its decisions on the pressed trace
+/// are those of `934f60b`, before packet SC-4 (head computed there).
+#[test]
+fn fcfs_lane_decides_byte_for_byte_as_before_the_width_point() {
+    let s = pressed(Box::new(crate::policy::FcfsLane));
+    assert_eq!(
+        hex(s.core().decision_head()),
+        "4c4728b6ce3a997ccc091189b743b851d5be8f5baabf9b732707ecaf5d8df9ab"
+    );
+    assert!(!decisions(&s)
+        .iter()
+        .any(|d| matches!(d, Decision::Width { .. })));
+}
+
+/// fcfs-lane with a fixed width answer and a record of what it was shown.
+struct Fixed {
+    width: u32,
+    seen: std::cell::RefCell<Vec<(u32, Vec<crate::policy::WidthObservation>)>>,
+}
+
+impl Policy for Fixed {
+    fn id(&self) -> crate::policy::PolicyId {
+        crate::policy::FcfsLane.id()
+    }
+    fn rules(&self) -> &'static str {
+        "fixed width"
+    }
+    fn admission(&self, v: &crate::policy::AdmissionView) -> Admission {
+        crate::policy::FcfsLane.admission(v)
+    }
+    fn evict(&self, v: &EvictionView<'_>) -> Vec<crate::policy::Victim> {
+        crate::policy::FcfsLane.evict(v)
+    }
+    fn take(&self, v: &SeqView) -> Take {
+        crate::policy::FcfsLane.take(v)
+    }
+    fn preempt(&self, v: &PreemptView<'_>) -> Option<usize> {
+        crate::policy::FcfsLane.preempt(v)
+    }
+    fn width(&self, v: &crate::policy::WidthView<'_>) -> Option<u32> {
+        self.seen
+            .borrow_mut()
+            .push((v.running, v.observed.to_vec()));
+        Some(self.width)
+    }
+}
+
+/// fcfs-lane answering `max_running` at the first ask and 1 after.
+struct Lowered(std::cell::Cell<u32>);
+
+impl Policy for Lowered {
+    fn id(&self) -> crate::policy::PolicyId {
+        crate::policy::FcfsLane.id()
+    }
+    fn rules(&self) -> &'static str {
+        "lowered width"
+    }
+    fn admission(&self, v: &crate::policy::AdmissionView) -> Admission {
+        crate::policy::FcfsLane.admission(v)
+    }
+    fn evict(&self, v: &EvictionView<'_>) -> Vec<crate::policy::Victim> {
+        crate::policy::FcfsLane.evict(v)
+    }
+    fn take(&self, v: &SeqView) -> Take {
+        crate::policy::FcfsLane.take(v)
+    }
+    fn preempt(&self, v: &PreemptView<'_>) -> Option<usize> {
+        crate::policy::FcfsLane.preempt(v)
+    }
+    fn width(&self, v: &crate::policy::WidthView<'_>) -> Option<u32> {
+        let asks = self.0.get();
+        self.0.set(asks + 1);
+        Some(if asks == 0 { v.max_running } else { 1 })
+    }
+}
+
+/// A width lowered below what runs caps the step's rows at once and
+/// preempts nobody: the sequences already running wait their turn.
+#[test]
+fn a_lowered_width_caps_the_rows_and_preempts_nobody() {
+    let mut k = cfg(false, false);
+    k.max_running = 4;
+    let mut s = session_with(k, Box::new(Lowered(std::cell::Cell::new(0))));
+    for id in 1..=3u64 {
+        s.submit(req(id, vec![id as u32; 4], 3)).unwrap();
+    }
+    let _ = run(&mut s, scripted_answers);
+    let d = decisions(&s);
+    let rows: Vec<usize> = d
+        .iter()
+        .filter_map(|x| match x {
+            Decision::Planned { entries, .. } => Some(entries.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows[0], 3, "{rows:?}");
+    assert!(rows[1..].iter().all(|&r| r == 1), "{rows:?}");
+    assert!(!d.iter().any(|x| matches!(x, Decision::Preempted { .. })));
+}
+
+/// A width answer outside 1..=max_running faults the core by name.
+#[test]
+fn a_width_outside_its_range_faults_by_name() {
+    for (w, detail) in [(0u32, 0u64), (5, 5)] {
+        let mut k = cfg(false, false);
+        k.max_running = 4;
+        let mut s = session_with(
+            k,
+            Box::new(Fixed {
+                width: w,
+                seen: Default::default(),
+            }),
+        );
+        s.submit(req(1, vec![1, 2, 3], 1)).unwrap();
+        let e = s.next_step().unwrap_err();
+        assert_eq!(e.kind, RefusalKind::PolicyAnswer);
+        assert_eq!(e.detail, [POINT_WIDTH, detail, 4]);
+    }
+}
+
+/// Width 1: one sequence runs at a time and each step holds one row; the
+/// answer is recorded; a measured step reaches the next ask.
+#[test]
+fn width_one_serialises_and_is_recorded() {
+    let mut k = cfg(false, false);
+    k.max_running = 4;
+    let mut s = session_with(
+        k,
+        Box::new(Fixed {
+            width: 1,
+            seen: Default::default(),
+        }),
+    );
+    for id in 1..=3u64 {
+        s.submit(req(id, vec![id as u32; 4], 2)).unwrap();
+    }
+    let _ = run(&mut s, scripted_answers);
+    let d = decisions(&s);
+    assert!(d.iter().any(|d| matches!(d, Decision::Width { width: 1 })));
+    for x in &d {
+        if let Decision::Planned { entries, .. } = x {
+            assert_eq!(entries.len(), 1, "{entries:?}");
+        }
+    }
+    // Admitted one after another: each ends before the next is admitted
+    // (width caps the running set, not only the step's rows).
+    let order = admitted_order(&s);
+    assert_eq!(order, vec![1, 2, 3]);
+    let mut running = 0i32;
+    for x in &d {
+        match x {
+            Decision::Admitted { .. } => running += 1,
+            Decision::Finished { .. } => running -= 1,
+            _ => {}
+        }
+        assert!(running <= 1, "two ran at width 1: {d:?}");
+    }
+}
+
+/// A step's logged `encode_ns` over its rows reaches the next ask of the
+/// width, with the width that planned it; a step with `encode_ns` 0 does not.
+#[test]
+fn the_width_rule_reads_measured_steps_from_the_log_only() {
+    let mut k = cfg(false, false);
+    k.max_running = 4;
+    let fixed = std::rc::Rc::new(Fixed {
+        width: 2,
+        seen: Default::default(),
+    });
+    struct Share(std::rc::Rc<Fixed>);
+    impl Policy for Share {
+        fn id(&self) -> crate::policy::PolicyId {
+            self.0.id()
+        }
+        fn rules(&self) -> &'static str {
+            self.0.rules()
+        }
+        fn admission(&self, v: &crate::policy::AdmissionView) -> Admission {
+            self.0.admission(v)
+        }
+        fn evict(&self, v: &EvictionView<'_>) -> Vec<crate::policy::Victim> {
+            self.0.evict(v)
+        }
+        fn take(&self, v: &SeqView) -> Take {
+            self.0.take(v)
+        }
+        fn preempt(&self, v: &PreemptView<'_>) -> Option<usize> {
+            self.0.preempt(v)
+        }
+        fn width(&self, v: &crate::policy::WidthView<'_>) -> Option<u32> {
+            self.0.width(v)
+        }
+    }
+    let mut s = session_with(k, Box::new(Share(std::rc::Rc::clone(&fixed))));
+    for id in 1..=3u64 {
+        s.submit(req(id, vec![id as u32; 4], 3)).unwrap();
+    }
+    let p = s.next_step().unwrap().unwrap();
+    let mut r = result_of(&p, &scripted_answers(&p));
+    r.encode_ns = 1_001;
+    s.complete_step(r).unwrap();
+    let p = s.next_step().unwrap().unwrap();
+    let r = result_of(&p, &scripted_answers(&p));
+    s.complete_step(r).unwrap();
+    let _ = s.next_step().unwrap();
+    let seen = fixed.seen.borrow();
+    assert!(seen[0].1.is_empty());
+    assert_eq!(
+        seen[1].1,
+        vec![crate::policy::WidthObservation {
+            plan_width: 2,
+            rows: 2,
+            ns_per_row: 500,
+        }]
+    );
+    assert!(seen[2].1.is_empty(), "encode_ns 0 is no measurement");
+}

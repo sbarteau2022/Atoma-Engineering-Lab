@@ -105,6 +105,9 @@ pub struct DriveConfig {
     /// policy of every run before the packet, byte for byte. `FcfsReuse`
     /// is another policy, with a name and digest of its own.
     pub sched_policy: SchedPolicy,
+    /// Packet SC-4. What a step's logged cost is. `Reported` is every run
+    /// before the packet, byte for byte.
+    pub step_cost: StepCost,
 }
 
 /// Packet SC-1. Which scheduler policy a run uses.
@@ -122,6 +125,24 @@ pub enum SchedPolicy {
     /// order with an overtake bound, a re-admission guard and class-first
     /// victims ([`om_sched::policy::FcfsLane`]).
     FcfsLane,
+    /// Packet SC-4 (`evidence/review/sched-concurrency-r22.txt` D1).
+    /// `fcfs-lane+width`: `fcfs-lane` (plain, or regulated in Acting) with
+    /// the width chosen by SV-8's controller (`crate::width::WidthPolicy`).
+    FcfsLaneWidth,
+}
+
+/// Packet SC-4. What a step's cost, as the scheduler's input log records it
+/// (`StepResult::encode_ns`), is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepCost {
+    /// The executor's own `encode_ns`, as reported. Every run before the
+    /// packet.
+    Reported,
+    /// A stated table instead: a step of `n` rows is logged as costing
+    /// `table[n - 1]` nanoseconds (0, no measurement, past the table's
+    /// end). A simulation input, for the reference engine; the log records
+    /// the value fed, so a replay reads it as it reads a measured one.
+    Table(Vec<u64>),
 }
 
 /// Whether the acting regulator may read the reply lengths the run has

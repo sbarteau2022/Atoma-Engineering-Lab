@@ -415,6 +415,29 @@ SC-4 (cloud, then M1) D1 width decision with the SV-8 controller reused; referen
      v2 (49 / 5 / 2 / 64; mixed TTFT 1): predicted more steps on both (width 1 serialises),
      fewer or equal preemptions on P1, mixed-lane interactive TTFT still <= 3 (it preempts
      background for the one slot and is taken first).
+     SC-4 MEASURED 2026-12-19, reference engine (om-drive/tests/sc4_width.rs; no constant
+     moved after a run). (a) H-SC-5 MET: verify_run passes in Off, Shadow and Acting with
+     the executor's encode_ns and with the fed table (six runs). With the table Off and
+     Shadow write the same decisions; with encode_ns they do not, because encode_ns is wall
+     time and two live runs are fed different inputs (each replays from its own log). Not
+     predicted; it means Off/Shadow identity under this policy holds per input log, not
+     per trace. (b) AS PREDICTED: answers 1, 2, 4 (one step each), then 1 from the fourth
+     ask to the last of 93; width 2's 2.1 % per-row lead is under the 5 % hysteresis.
+     Priced by the quoted table: 4.089 s over 93 steps against fcfs-lane's 3.966 s over 26
+     (one 3-row step unpriced, not interpolated), inside the quoted 3.5 % spread. A
+     simulation of the rule on quoted numbers, not the M1 result. (c) P1: 86 steps (more,
+     as predicted), 2 preemptions (<= 5, as predicted), worst 1, 33 computed tokens
+     discarded; width settled at 1 from ask 9. Mixed: interactive TTFT 1 (<= 3, as
+     predicted), 86 steps (more, as predicted), 6 preemptions against fcfs-lane's 2 (not
+     predicted either way, not diagnosed, owed). Every request's tokens equal fcfs-lane's.
+     Steps are not time on these traces; 3-row steps are unpriced, so no time is compared
+     on P1 or mixed. Hand mutants (3): admission ignoring width and step rows ignoring width
+     each SURVIVED the first tests (each guard masks the other) and were killed after
+     width_one_serialises_and_is_recorded asserted one running at a time and
+     a_lowered_width_caps_the_rows_and_preempts_nobody was added; recording an observation
+     under any pending answer SURVIVED the drive tests (at depth 1 every observation is the
+     pending answer's) and was killed by a unit test of the pairing. M1 packet:
+     packets/sc4-width-m1-2026-12-19.txt.
 SC-5 (M1) D2 width-against-drafts; needs SC-4 and the lane's acceptance row.
 SC-6 (doc) FRONTIER LIT-A-SCHED-53..58 entries (3.2) plus the speculation-under-batching read
      (3.3); PR-SCHED-3 reviewed under R15 and frozen.

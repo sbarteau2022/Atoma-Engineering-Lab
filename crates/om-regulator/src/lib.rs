@@ -94,6 +94,6 @@ pub use regulator::{replay, Decided, Proposed, Regulator};
 pub use selection::{
     require_receipt, selection_body_digest, Candidate, Controller, Decision, ExplorationShare,
     InitialRule, LosslessReceipt, Reason, SelectionHeader, SelectionLedger, SelectionReceipt,
-    SelectionReceiptBody, SelectionTable, Site, Tie, Tuning, MAX_COST, SELECTION_MAGIC,
-    SELECTION_VERSION,
+    SelectionReceiptBody, SelectionTable, Site, Tie, Tuning, Vocabulary, MAX_COST, SELECTION_MAGIC,
+    SELECTION_VERSION, WIDTH_SITE,
 };

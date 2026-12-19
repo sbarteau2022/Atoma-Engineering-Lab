@@ -377,6 +377,7 @@ fn probe_and_model_facts_failures_go_into_the_record_with_their_cause() {
             pipeline_depth: 1,
             length_history: om_drive::LengthHistory::Withheld,
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+            step_cost: om_drive::StepCost::Reported,
         },
         &spec_no_dtype,
         id_no_dtype,

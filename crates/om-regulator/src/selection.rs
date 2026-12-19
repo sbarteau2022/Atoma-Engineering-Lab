@@ -73,6 +73,16 @@
 //! variant id and the step's receipt names it. A candidate never takes the
 //! chosen variant's place on a tie: leading is a strict inequality.
 //!
+//! Packet SC-4 (`evidence/review/sched-concurrency-r22.txt` D1): the same
+//! controller over another vocabulary, [`Vocabulary::Width`]. Its candidates
+//! are scheduler widths (the most sequences a step may hold), the candidate
+//! id is the width itself, the site is [`WIDTH_SITE`], and every candidate's
+//! receipt is [`LosslessReceipt::RowInvariant`]: a width changes only when a
+//! row runs, never its bits (rows are row-invariant, S-7c). The rule, the
+//! tuning, the ledger and its replay are the kernel vocabulary's; a kernel
+//! ledger's bytes are unchanged (the header encodes the vocabulary only for
+//! widths). Built with [`Controller::new_widths`].
+//!
 //! The controller has no clock. Its ledger opens with a header that holds
 //! everything a replay needs besides the measured costs (policy, site,
 //! tuning, candidates with their seed costs, where the seeds came from, the
@@ -113,6 +123,10 @@ pub enum LosslessReceipt {
     /// by the test the registry entry names
     /// (`om_ir::kernel::Family::EqualTo`).
     FamilyEqualRows,
+    /// Packet SC-4. A scheduler width: it decides when a row runs, never its
+    /// bits, because rows are row-invariant (S-7c). Only a width candidate
+    /// carries it.
+    RowInvariant,
 }
 
 impl LosslessReceipt {
@@ -120,6 +134,7 @@ impl LosslessReceipt {
         match self {
             LosslessReceipt::FamilyDefinition => "family-definition",
             LosslessReceipt::FamilyEqualRows => "family-equal-rows",
+            LosslessReceipt::RowInvariant => "row-invariant",
         }
     }
 
@@ -127,6 +142,7 @@ impl LosslessReceipt {
         match self {
             LosslessReceipt::FamilyDefinition => 0x01,
             LosslessReceipt::FamilyEqualRows => 0x02,
+            LosslessReceipt::RowInvariant => 0x03,
         }
     }
 }
@@ -136,6 +152,31 @@ impl fmt::Display for LosslessReceipt {
         f.write_str(self.name())
     }
 }
+
+/// Packet SC-4. What a controller's candidate ids name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Vocabulary {
+    /// Kernel variants at a kernel site (`om_ir::kernel`).
+    Kernel,
+    /// Scheduler widths at [`WIDTH_SITE`]: the id is the width, at least 1.
+    Width,
+}
+
+impl Vocabulary {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Vocabulary::Kernel => "kernel",
+            Vocabulary::Width => "width",
+        }
+    }
+}
+
+/// Packet SC-4. The site of a width controller: no kernel operation or band
+/// holds these ids, so a width ledger cannot be read as a kernel's.
+pub const WIDTH_SITE: Site = Site {
+    operation: OperationId(u16::MAX),
+    band: BandId(u16::MAX),
+};
 
 /// Where a controller acts: one kernel operation in one band.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -421,6 +462,8 @@ pub struct SelectionHeader {
     /// The first chosen variant.
     pub initial: VariantId,
     pub initial_rule: InitialRule,
+    /// Packet SC-4. What the candidate ids name.
+    pub vocabulary: Vocabulary,
 }
 
 impl SelectionHeader {
@@ -428,6 +471,11 @@ impl SelectionHeader {
     pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
         s.put(SELECTION_MAGIC);
         s.put(b"-header");
+        // Packet SC-4: a kernel header's bytes are as before; a width
+        // header says so before anything else.
+        if self.vocabulary == Vocabulary::Width {
+            s.put(b"-width");
+        }
         s.put(&SELECTION_VERSION.to_le_bytes());
         s.put(&self.policy.0);
         s.put(&self.site.operation.0.to_le_bytes());
@@ -617,7 +665,8 @@ impl SelectionLedger {
             )))
         };
         let h = &self.header;
-        let mut again = Controller::new(
+        let mut again = Controller::build(
+            h.vocabulary,
             policy,
             h.site,
             h.candidates.clone(),
@@ -782,6 +831,62 @@ impl Controller {
     pub fn new(
         policy: &Policy,
         site: Site,
+        candidates: Vec<Candidate>,
+        tuning: Tuning,
+        rng_seed: u64,
+        seeds_from: Option<Digest32>,
+    ) -> Result<Controller, OmError> {
+        Controller::build(
+            Vocabulary::Kernel,
+            policy,
+            site,
+            candidates,
+            tuning,
+            rng_seed,
+            seeds_from,
+        )
+    }
+
+    /// Packet SC-4. A controller whose candidates are the scheduler widths
+    /// `widths` (each at least 1, at most `u16::MAX`), at [`WIDTH_SITE`],
+    /// each with [`LosslessReceipt::RowInvariant`] and no seed cost. The
+    /// rule is the kernel vocabulary's. Refused by name as [`Controller::new`]
+    /// refuses, and a width of zero or above `u16::MAX`.
+    pub fn new_widths(
+        policy: &Policy,
+        widths: &[u32],
+        tuning: Tuning,
+        rng_seed: u64,
+    ) -> Result<Controller, OmError> {
+        let mut candidates = Vec::with_capacity(widths.len());
+        for &w in widths {
+            let id = u16::try_from(w).ok().filter(|&id| id >= 1).ok_or_else(|| {
+                OmError::Refused(format!(
+                    "selection.controller: a width outside 1..=65535 is no candidate \
+                     ({WIDTH_SITE}, width={w})"
+                ))
+            })?;
+            candidates.push(Candidate {
+                variant: VariantId(id),
+                receipt: LosslessReceipt::RowInvariant,
+                seed_cost: None,
+            });
+        }
+        Controller::build(
+            Vocabulary::Width,
+            policy,
+            WIDTH_SITE,
+            candidates,
+            tuning,
+            rng_seed,
+            None,
+        )
+    }
+
+    fn build(
+        vocabulary: Vocabulary,
+        policy: &Policy,
+        site: Site,
         mut candidates: Vec<Candidate>,
         tuning: Tuning,
         rng_seed: u64,
@@ -790,17 +895,29 @@ impl Controller {
         let refuse = |what: &str, detail: String| {
             OmError::Refused(format!("selection.controller: {what} ({site}{detail})"))
         };
-        if Operation::from_id(site.operation).is_none() {
-            return Err(refuse(
-                "the site's operation id is not in the kernel vocabulary",
-                String::new(),
-            ));
-        }
-        if let Err(e) = Band::from_id(site.band) {
-            return Err(refuse(
-                "the site's band id is not in the kernel vocabulary",
-                format!(": {e}"),
-            ));
+        match vocabulary {
+            Vocabulary::Kernel => {
+                if Operation::from_id(site.operation).is_none() {
+                    return Err(refuse(
+                        "the site's operation id is not in the kernel vocabulary",
+                        String::new(),
+                    ));
+                }
+                if let Err(e) = Band::from_id(site.band) {
+                    return Err(refuse(
+                        "the site's band id is not in the kernel vocabulary",
+                        format!(": {e}"),
+                    ));
+                }
+            }
+            Vocabulary::Width => {
+                if site != WIDTH_SITE {
+                    return Err(refuse(
+                        "a width controller's site is not the width site",
+                        String::new(),
+                    ));
+                }
+            }
         }
         if candidates.is_empty() {
             return Err(refuse("no candidate variant", String::new()));
@@ -815,10 +932,23 @@ impl Controller {
             }
         }
         for c in &candidates {
-            if KernelVariant::from_id(c.variant).is_none() {
+            let wrong = match vocabulary {
+                Vocabulary::Kernel if KernelVariant::from_id(c.variant).is_none() => {
+                    Some("a candidate's variant id is not in the kernel vocabulary")
+                }
+                Vocabulary::Kernel if c.receipt == LosslessReceipt::RowInvariant => {
+                    Some("a row-invariant receipt names a width, not a kernel variant")
+                }
+                Vocabulary::Width if c.variant.0 == 0 => Some("a width of zero is no width"),
+                Vocabulary::Width if c.receipt != LosslessReceipt::RowInvariant => {
+                    Some("a width candidate's receipt is not row-invariant")
+                }
+                _ => None,
+            };
+            if let Some(what) = wrong {
                 return Err(refuse(
-                    "a candidate's variant id is not in the kernel vocabulary",
-                    format!(", variant={}", c.variant.0),
+                    what,
+                    format!(", variant={}, receipt={}", c.variant.0, c.receipt),
                 ));
             }
             match c.seed_cost {
@@ -885,6 +1015,7 @@ impl Controller {
             candidates: candidates.clone(),
             initial: candidates[chosen].variant,
             initial_rule,
+            vocabulary,
         };
         Ok(Controller {
             site,

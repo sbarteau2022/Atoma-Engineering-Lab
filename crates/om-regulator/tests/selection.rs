@@ -1016,3 +1016,62 @@ fn the_table_holds_one_controller_per_site_and_refuses_an_unknown_site() {
     assert!(e.to_string().contains("no controller for the site"), "{e}");
     assert_eq!(table.controllers().count(), 1);
 }
+
+// ------------------------------------------------- packet SC-4: widths
+
+/// The width vocabulary: the same rule over scheduler widths. A width
+/// controller measures each width once, keeps the cheapest by more than the
+/// hysteresis, replays from its header and costs, and its header says
+/// "width"; a kernel ledger's header bytes do not.
+#[test]
+fn a_width_controller_selects_and_replays_and_kernel_headers_are_unchanged() {
+    use om_regulator::{Vocabulary, WIDTH_SITE};
+    let mut c = Controller::new_widths(&policy(), &[1, 2, 4], tuning(0), 1).unwrap();
+    assert_eq!(c.site(), WIDTH_SITE);
+    assert_eq!(c.ledger().header().vocabulary, Vocabulary::Width);
+    assert!(c
+        .candidates()
+        .iter()
+        .all(|k| k.receipt == LosslessReceipt::RowInvariant));
+    assert_eq!(c.chosen(), VariantId(1), "no seed: the lowest width first");
+    // Width 2 is cheaper per row by 20 %: it is switched to.
+    for step in 0..64u64 {
+        let d = c.decide(step).unwrap();
+        c.record(if d.variant == VariantId(2) {
+            800
+        } else {
+            1_000
+        })
+        .unwrap();
+    }
+    assert_eq!(c.chosen(), VariantId(2));
+    c.ledger().replay(&policy()).unwrap();
+    let h = c.ledger().header().encode();
+    assert!(h.windows(6).any(|w| w == b"-width"));
+    let k = Controller::new(&policy(), site(), pair(None, None), tuning(0), 1, None).unwrap();
+    assert_eq!(k.ledger().header().vocabulary, Vocabulary::Kernel);
+    assert!(!k
+        .ledger()
+        .header()
+        .encode()
+        .windows(6)
+        .any(|w| w == b"-width"));
+}
+
+#[test]
+fn widths_and_kernel_ids_do_not_mix() {
+    let e = Controller::new_widths(&policy(), &[0, 2], tuning(0), 1)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("width outside 1..=65535"), "{e}");
+    let e = Controller::new_widths(&policy(), &[70_000], tuning(0), 1)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("width outside 1..=65535"), "{e}");
+    let mut kernel = pair(None, None);
+    kernel[0].receipt = LosslessReceipt::RowInvariant;
+    let e = Controller::new(&policy(), site(), kernel, tuning(0), 1, None)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("row-invariant receipt names a width"), "{e}");
+}
