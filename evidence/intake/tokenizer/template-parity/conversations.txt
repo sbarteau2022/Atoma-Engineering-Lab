@@ -955,13 +955,13 @@ user "q"
 end
 
 case f15-reasoning-content-field
-expect refuse:reasoning_content
+expect render
 user "q"
 assistant "a" reasoning "because"
 end
 
 case f16-reasoning-content-field-before-last-query
-expect refuse:reasoning_content
+expect render
 user "q"
 assistant "a" reasoning "because"
 user "q2"

@@ -316,8 +316,8 @@ fn the_set_has_the_counts_the_criterion_states_and_the_reference_answers_each_ca
     assert_eq!(cases.len(), 142);
     assert_eq!(reference.len(), 142);
     let count = |f: fn(&Expect) -> bool| cases.iter().filter(|c| f(&c.expect)).count();
-    assert_eq!(count(|e| matches!(e, Expect::Render)), 121);
-    assert_eq!(count(|e| matches!(e, Expect::Refuse(_))), 11);
+    assert_eq!(count(|e| matches!(e, Expect::Render)), 123);
+    assert_eq!(count(|e| matches!(e, Expect::Refuse(_))), 9);
     assert_eq!(count(|e| matches!(e, Expect::Error)), 10);
     for c in &cases {
         let r = &reference[&c.name];
@@ -347,7 +347,7 @@ fn the_rendered_text_of_every_expect_render_case_equals_the_references_text_byte
         assert_eq!(&got.text, want, "text of {}", c.name);
         checked += 1;
     }
-    assert_eq!(checked, 121);
+    assert_eq!(checked, 123);
 }
 
 #[test]
@@ -523,31 +523,13 @@ fn every_case_refused_by_design_is_refused_with_its_exact_message() {
             ),
         ),
         (
-            "f15-reasoning-content-field",
-            "reasoning_content",
-            unbuilt(
-                "reasoning_content",
-                "the reasoning_content field",
-                "message=1",
-            ),
-        ),
-        (
-            "f16-reasoning-content-field-before-last-query",
-            "reasoning_content",
-            unbuilt(
-                "reasoning_content",
-                "the reasoning_content field",
-                "message=1",
-            ),
-        ),
-        (
             "f17-image-after-text-in-a-later-message",
             "image",
             unbuilt("image", "images in message content", "message=2, part=1"),
         ),
     ];
     let cases = cases();
-    assert_eq!(table.len(), 11);
+    assert_eq!(table.len(), 9);
     for (name, feature, want) in table {
         let c = cases.iter().find(|c| c.name == name).unwrap();
         match &c.expect {
@@ -846,7 +828,7 @@ fn ids_equal_the_references_ids_for_every_expect_render_case_with_the_spans_tili
         checked += 1;
         id_total += ids.len();
     }
-    assert_eq!(checked, 121);
+    assert_eq!(checked, 123);
     assert!(id_total > 2000, "{id_total}");
 }
 

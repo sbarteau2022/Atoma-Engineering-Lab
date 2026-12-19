@@ -12,11 +12,21 @@
 mod common;
 
 mod agent_archive;
+mod agent_code;
 mod agent_finish;
+mod agent_graph;
+mod agent_held;
 mod agent_kit;
+mod agent_live;
 mod agent_loop;
+mod agent_notice;
+mod agent_policy;
 mod agent_replay;
+mod agent_reset;
+mod agent_slice;
+mod agent_turns;
 mod campaign_judges;
+mod code_kit;
 mod digests;
 mod encoding;
 mod executor;
@@ -26,4 +36,6 @@ mod log_file;
 mod real_run;
 mod replay;
 mod resume;
+mod sitrep;
+mod slice_code;
 mod store;
