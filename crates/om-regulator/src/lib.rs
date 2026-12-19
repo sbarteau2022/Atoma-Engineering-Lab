@@ -23,7 +23,10 @@
 //!   shortens or stops drafting;
 //! - [`hold`]: the hold state machine of §3.7.8 (packet J-9), Emit, Hold,
 //!   Collapse and FailClosed, which consumes the governor's throttle;
-//! - [`Regulator`]: the five events, each answering one sealed [`Receipt`];
+//! - [`Regulator`]: the events, each answering one sealed [`Receipt`]; the
+//!   Outcome event (packet SC-1b) scores a settled eviction, `-ln p` of what
+//!   happened against the probability the caller predicted, and changes no
+//!   conviction state;
 //! - [`RegulatorLog`] and [`replay`]: the chain, verified against a head the
 //!   caller holds, and the rebuild.
 //!

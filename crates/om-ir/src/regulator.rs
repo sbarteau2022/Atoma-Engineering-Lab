@@ -45,7 +45,7 @@
 //!            kind:u8  conv_def:u8  obs_def:u8  op_def:u8  kappa_def:u8
 //!            policy:digest  prev:digest  seq:u64  payload
 //! kind     = 0x01 admit | 0x02 observe | 0x03 skip | 0x04 release | 0x05 decide
-//!          | 0x06 propose
+//!          | 0x06 propose | 0x07 outcome
 //! admit    = seq:u64  count:u8 (1..=8)  key:digest*          (strictly ascending)
 //! observe  = seq:u64  key:digest  source  state  q:u64  mu_prev:opt<u64>
 //!            e:opt<u64>  law:opt<w:u64 dir:u8 z_prev:u64>  reading  surprise
@@ -65,6 +65,16 @@
 //!            (packet B1-LANE: the proposal's header, the state it was used
 //!            in, and the admission rule's verdict; added under version 2,
 //!            which a reader before it refuses as an unknown kind)
+//! outcome  = point:u8 (0x03 page residency)  block:digest
+//!            hits_bucket:u8 (0..=64)  age_bucket:u8 (0..=64)
+//!            predicted:i64 (Q32.31, 0..=1)
+//!            happened:u8 (0x01 not asked again | 0x02 asked again)
+//!            nats: 0x01 why:u8 (0x03 out of range) | 0x02 raw:i64 (Q32.31)
+//!            (packet SC-1b: the settled outcome of one eviction, its
+//!            predicted probability of being asked again and the surprise of
+//!            what happened, -ln p; added under versions 2 and 3 as kind 6
+//!            was, refused in a version-1 body, and a reader before it
+//!            refuses it as an unknown kind)
 //! decide   = mode:u8 (shadow|acting)  point:u8  subject  count:u8 (1..=16)
 //!            (action cost)*  default:u8  returned:u8  proposed:opt<u8>
 //!            (admissible:u8 surprise:i64 tokens:i64 micros:i64 pages:i64 total:i64)*
@@ -82,6 +92,9 @@
 //! subject  = 0x01 engine | 0x02 seq:u64 key:digest
 //! action   = 0x01 requests:u16 | 0x02 tokens:u32 | 0x03 keep:u32 spill:u32
 //!          | 0x04 draft_len:u8 lanes:u8
+//!          | 0x05 rule:u8 (0x01 default order | 0x02 reuse order) count:u32
+//!            (packet SC-1b, as kind 6: read in versions 2 and 3, refused in
+//!            a version-1 body; a reader before it refuses the tag by name)
 //! cost     = tokens:u64  micros:u64  pages:u32  predicted_error:i64
 //!            (version 3 only) info_gain: 0x01 absent | 0x02 raw:i64
 //! caps     = draft:u8 lanes:u8
@@ -294,6 +307,30 @@ tagged! {
     /// The version of the free-energy weights' meaning.
     WeightsVersion { V1 = 1 }
 }
+tagged! {
+    /// Packet SC-1b. Which rule ranks the eviction candidates of a
+    /// page-residency option ([`PlanAction::Evict`]). The rule is named in
+    /// the receipt so two options that evict the same number of pages in
+    /// different orders are two actions.
+    VictimRule {
+        /// The scheduler's default order, least recently used first
+        /// (`fcfs-lazy-lru`).
+        DefaultOrder = 1,
+        /// The reuse order, lowest predicted probability of being asked
+        /// again first (`fcfs-reuse`).
+        ReuseOrder = 2,
+    }
+}
+tagged! {
+    /// Packet SC-1b. What happened to an evicted block before its window
+    /// closed.
+    Happened {
+        /// The window closed and the block was not asked again.
+        NotAskedAgain = 1,
+        /// The block was asked again inside the window.
+        AskedAgain = 2,
+    }
+}
 
 /// The kind of one event, and of one receipt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -304,6 +341,8 @@ pub enum EventKind {
     Release,
     Decide,
     Propose,
+    /// Packet SC-1b. The settled outcome of one eviction.
+    Outcome,
 }
 
 impl EventKind {
@@ -315,6 +354,7 @@ impl EventKind {
             EventKind::Release => 4,
             EventKind::Decide => 5,
             EventKind::Propose => 6,
+            EventKind::Outcome => 7,
         }
     }
 }
@@ -921,6 +961,9 @@ pub enum PlanAction {
     Pages { keep: u32, spill: u32 },
     /// Speculate this many draft tokens on this many lanes. Both at most 16.
     Speculate { draft_len: u8, lanes: u8 },
+    /// Packet SC-1b. Evict this many pages, the first `count` of the
+    /// candidates in the order `rule` names. A page-residency action.
+    Evict { rule: VictimRule, count: u32 },
 }
 
 impl PlanAction {
@@ -928,7 +971,7 @@ impl PlanAction {
         match self {
             PlanAction::Admit { .. } => DecisionPoint::Admission,
             PlanAction::StepBudget { .. } => DecisionPoint::StepBudget,
-            PlanAction::Pages { .. } => DecisionPoint::PageResidency,
+            PlanAction::Pages { .. } | PlanAction::Evict { .. } => DecisionPoint::PageResidency,
             PlanAction::Speculate { .. } => DecisionPoint::Speculation,
         }
     }
@@ -1448,6 +1491,109 @@ pub enum Surprise {
     Ratio { before: Q32_31, after: Q32_31 },
 }
 
+/// Packet SC-1b. The surprise an eviction outcome retired, `-ln p` of what
+/// happened, in Q32.31 nats, or why there is none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutcomeSurprise {
+    /// The probability of what happened is zero in Q32.31: `-ln 0` is not a
+    /// number. Recorded by name; nothing is clamped.
+    OutOfRange,
+    /// `-ln p`, not negative.
+    Nats(Q32_31),
+}
+
+/// Packet SC-1b. The settled outcome of one eviction: the block, the
+/// calibration cell its prediction was read from, the probability it was
+/// predicted to be asked again (Q32.31, `0..=1`), what happened, and the
+/// surprise. Built only by [`OutcomeBody::new`] and decoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutcomeBody {
+    point: DecisionPoint,
+    block: Digest32,
+    hits_bucket: u8,
+    age_bucket: u8,
+    predicted: Q32_31,
+    happened: Happened,
+    surprise: OutcomeSurprise,
+}
+
+/// Largest log2 bucket of a 64-bit count: its bit length.
+pub const MAX_BUCKET: u8 = 64;
+
+impl OutcomeBody {
+    /// Refuses a point other than page residency, a bucket above 64, a
+    /// predicted probability outside `0..=1`, and a surprise that is
+    /// negative. The surprise is the caller's, computed with the regulator's
+    /// arithmetic; a replay computes it again and compares receipts.
+    pub fn new(
+        point: DecisionPoint,
+        block: Digest32,
+        hits_bucket: u8,
+        age_bucket: u8,
+        predicted: Q32_31,
+        happened: Happened,
+        surprise: OutcomeSurprise,
+    ) -> Result<OutcomeBody, OmError> {
+        if point != DecisionPoint::PageResidency {
+            return Err(refuse(
+                "regulator.outcome",
+                "only an eviction outcome is recorded",
+                format!("point={point:?}"),
+            ));
+        }
+        if hits_bucket > MAX_BUCKET || age_bucket > MAX_BUCKET {
+            return Err(refuse(
+                "regulator.outcome",
+                "a bucket is above 64",
+                format!("hits_bucket={hits_bucket}, age_bucket={age_bucket}"),
+            ));
+        }
+        if predicted.0 < 0 || predicted.0 > Q32_31::ONE.0 {
+            return Err(refuse(
+                "regulator.outcome",
+                "the predicted probability is outside 0..=1",
+                format!("predicted_raw={}", predicted.0),
+            ));
+        }
+        if let OutcomeSurprise::Nats(n) = surprise {
+            if n.0 < 0 {
+                return Err(refuse(
+                    "regulator.outcome",
+                    "the surprise is negative",
+                    format!("nats_raw={}", n.0),
+                ));
+            }
+        }
+        Ok(OutcomeBody {
+            point,
+            block,
+            hits_bucket,
+            age_bucket,
+            predicted,
+            happened,
+            surprise,
+        })
+    }
+    pub fn point(&self) -> DecisionPoint {
+        self.point
+    }
+    pub fn block(&self) -> Digest32 {
+        self.block
+    }
+    pub fn buckets(&self) -> (u8, u8) {
+        (self.hits_bucket, self.age_bucket)
+    }
+    pub fn predicted(&self) -> Q32_31 {
+        self.predicted
+    }
+    pub fn happened(&self) -> Happened {
+        self.happened
+    }
+    pub fn surprise(&self) -> OutcomeSurprise {
+        self.surprise
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SkipBody {
     pub seq: SeqId,
@@ -1577,6 +1723,8 @@ pub enum EventBody {
     Release(ReleaseBody),
     Decide(DecideBody),
     Propose(ProposeBody),
+    /// Packet SC-1b.
+    Outcome(OutcomeBody),
 }
 
 impl EventBody {
@@ -1588,6 +1736,7 @@ impl EventBody {
             EventBody::Release(_) => EventKind::Release,
             EventBody::Decide(_) => EventKind::Decide,
             EventBody::Propose(_) => EventKind::Propose,
+            EventBody::Outcome(_) => EventKind::Outcome,
         }
     }
 }
@@ -1750,6 +1899,24 @@ impl ReceiptBody {
                 p64(s, b.at.step);
                 p8(s, b.verdict.tag());
             }
+            EventBody::Outcome(b) => {
+                p8(s, b.point.tag());
+                pdig(s, &b.block);
+                p8(s, b.hits_bucket);
+                p8(s, b.age_bucket);
+                pi64(s, b.predicted.0);
+                p8(s, b.happened.tag());
+                match b.surprise {
+                    OutcomeSurprise::OutOfRange => {
+                        p8(s, 0x01);
+                        p8(s, 0x03);
+                    }
+                    OutcomeSurprise::Nats(n) => {
+                        p8(s, 0x02);
+                        pi64(s, n.0);
+                    }
+                }
+            }
             EventBody::Decide(b) => {
                 p8(s, b.verdict.mode().tag());
                 p8(s, b.decision.point().tag());
@@ -1781,6 +1948,11 @@ impl ReceiptBody {
                             p8(s, 0x04);
                             p8(s, draft_len);
                             p8(s, lanes);
+                        }
+                        PlanAction::Evict { rule, count } => {
+                            p8(s, 0x05);
+                            p8(s, rule.tag());
+                            p32(s, count);
                         }
                     }
                     p64(s, o.cost.expected_tokens);
@@ -2012,6 +2184,39 @@ impl ReceiptBody {
                     at,
                     verdict,
                 })
+            }
+            7 if version != RECEIPT_VERSION_V1 => {
+                let at = r.at();
+                let point = r.tagged::<DecisionPoint>("outcome point")?;
+                let block = r.digest("outcome block")?;
+                let hits_bucket = r.u8("hits bucket")?;
+                let age_bucket = r.u8("age bucket")?;
+                let predicted = Q32_31(r.i64("predicted probability")?);
+                let happened = r.tagged::<Happened>("what happened")?;
+                let sat = r.at();
+                let surprise = match r.u8("outcome surprise tag")? {
+                    0x01 => {
+                        let wat = r.at();
+                        match r.u8("why no surprise")? {
+                            0x03 => OutcomeSurprise::OutOfRange,
+                            tag => return Err(r.unknown_tag("why no surprise", wat, tag)),
+                        }
+                    }
+                    0x02 => OutcomeSurprise::Nats(Q32_31(r.i64("surprise")?)),
+                    tag => return Err(r.unknown_tag("outcome surprise tag", sat, tag)),
+                };
+                EventBody::Outcome(
+                    OutcomeBody::new(
+                        point,
+                        block,
+                        hits_bucket,
+                        age_bucket,
+                        predicted,
+                        happened,
+                        surprise,
+                    )
+                    .map_err(|e| r.wrap(at, e))?,
+                )
             }
             tag => return Err(r.unknown_tag("event kind", kind_at, tag)),
         };
@@ -2645,7 +2850,7 @@ pub fn acting_lossless(
             }
             PlanAction::Admit { .. } => ScheduleField::Admission,
             PlanAction::StepBudget { .. } => ScheduleField::StepBudget,
-            PlanAction::Pages { .. } => ScheduleField::PageResidency,
+            PlanAction::Pages { .. } | PlanAction::Evict { .. } => ScheduleField::PageResidency,
         };
         if option == default {
             continue;
@@ -2946,6 +3151,10 @@ impl<'a> Reader<'a> {
                     draft_len: self.u8("draft_len")?,
                     lanes: self.u8("lanes")?,
                 },
+                0x05 if version != RECEIPT_VERSION_V1 => PlanAction::Evict {
+                    rule: self.tagged::<VictimRule>("victim rule")?,
+                    count: self.u32("count")?,
+                },
                 tag => return Err(self.unknown_tag("action", at, tag)),
             };
             let expected_tokens = self.u64("expected tokens")?;
@@ -3080,7 +3289,9 @@ from_tag!(
     SkipReason,
     VerifierVerdict,
     DecisionPoint,
-    WeightsVersion
+    WeightsVersion,
+    VictimRule,
+    Happened
 );
 
 #[cfg(test)]

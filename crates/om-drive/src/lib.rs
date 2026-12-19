@@ -78,6 +78,7 @@ mod writer;
 
 pub use config::{
     regulator_policy, unit_weights, DriveConfig, EngineSpec, Executor, LengthHistory, MlxSource,
+    SchedPolicy,
 };
 pub use driver::{
     DriveError, DriveStats, Driver, Ended, Outcome, ShutdownMode, StepKind, StepReport,

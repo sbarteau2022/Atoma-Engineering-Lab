@@ -1,5 +1,5 @@
-//! The decision points of the scheduler, as a typed interface, and the one
-//! policy that implements them.
+//! The decision points of the scheduler, as a typed interface, the default
+//! policy that implements them, and the reuse policy of packet SC-1.
 //!
 //! Provenance: the rules are the source's (table below;
 //! `sandbox/scheduler/src/rt/scheduler.rs` and `policy.rs` at `e2ef7dc524` of
@@ -13,7 +13,6 @@
 //! (an answer outside the options latches a fault; it is never "repaired"),
 //! executes it, and records the decision. A later regulator can therefore
 //! choose among enumerated options at each point without touching the core.
-//! Nothing but the default policy is implemented here, on purpose.
 //!
 //! | Method | Source rule it carries | Source lines (e2ef7dc524) |
 //! |---|---|---|
@@ -21,6 +20,27 @@
 //! | [`Policy::evict`] | `LruPolicy::choose_victims`: oldest access first, ties by page index; a hashed page is asked for a host tier | `policy.rs:100-115`, `scheduler.rs:825` |
 //! | [`Policy::take`] | decode takes 1 token; prefill takes `min(pending, chunk, budget)`, trimmed to the last page boundary on a recurrent model with a prefix cache | `scheduler.rs:1256-1297` |
 //! | [`Policy::preempt`] | recompute preemption of the most recently admitted other sequence | `scheduler.rs:1303` |
+//! | [`Policy::shrink`] | none in the source: added by packet SC-1; the default never shrinks | |
+//!
+//! The second policy, [`FcfsReuse`] (`fcfs-reuse`, version 2, packets SC-1 and SC-1b,
+//! `evidence/review/sched-concurrency-r22.txt` D3), is written in this
+//! repository; its rules text ([`REUSE_RULES`]) states every rule:
+//!
+//! | Method | Rule |
+//! |---|---|
+//! | [`Policy::admission`], [`Policy::take`] | the default's |
+//! | [`Policy::evict`] | lowest predicted reuse first ([`calibrated_probability`]: the counts of settled evictions in the candidate's cell of [`ReuseCalibration`], or [`reuse_probability`] when the cell is empty; exact ratios), ties by LRU, then page index |
+//! | [`Policy::shrink`] | a prefill short of pages after eviction takes the most tokens that fit instead of preempting |
+//! | [`Policy::preempt`] | lowest [`expected_loss`] among the unprotected ([`protected`], [`PROTECT_STEPS`]), ties to the latest admitted |
+//!
+//! The order of moves when a sequence needs pages is: evict cached pages,
+//! then shrink, then preempt. Packet SC-1b: the core settles every eviction
+//! (its block cached again, or `page_count` later evictions past it),
+//! counts it in [`ReuseCalibration`], and reports it through
+//! [`Policy::settled`]; the regulated policy of `om-drive` scores it in the
+//! regulator's ledger. On the SC-1b stand-in trace the calibrated order
+//! lost to its own reverse and to Laplace's rule alone (`om-drive`
+//! `tests/sc1b_eviction.rs`).
 //!
 //! Fixed structure, not a decision point: decode sequences are considered
 //! before prefill sequences, each in admission order; the waiting queue is
@@ -111,6 +131,16 @@ pub struct EvictionView<'a> {
     pub need: u32,
     /// Cached leaf blocks with refcount 0, in `(index, generation)` order.
     pub candidates: &'a [PageMeta],
+    /// Packet SC-1. The scheduler's logical access counter now (the counter
+    /// each candidate's `last_access` was read from; not a clock). A
+    /// candidate's age is `now - last_access`.
+    pub now: u64,
+    /// Packet SC-1. Tokens a page holds.
+    pub page_tokens: u32,
+    /// Packet SC-1b. The calibration counts of settled evictions, read by
+    /// [`calibrated_probability`]. Derived by the core from its inputs only,
+    /// so a replay rebuilds it exactly; the policy reads it and stays pure.
+    pub calibration: &'a ReuseCalibration,
 }
 
 /// One chosen eviction: an index into the candidates and where the page goes.
@@ -171,6 +201,14 @@ pub struct RunView {
     pub generated: u32,
     /// How often this request has been preempted before (the thrash count).
     pub times_preempted: u32,
+    /// Packet SC-1. Tokens whose K/V the sequence has computed: what a
+    /// recompute preemption throws away (an upper bound on the recompute
+    /// when a prefix cache may serve part of it back).
+    pub computed: u32,
+    /// Packet SC-1. Steps the sequence has completed since it was last
+    /// admitted. With `times_preempted > 0`, the steps since its last
+    /// re-admission.
+    pub steps: u32,
 }
 
 /// What the preemption rule reads.
@@ -180,6 +218,22 @@ pub struct PreemptView<'a> {
     pub growing: u64,
     /// Every other running sequence, in admission order.
     pub candidates: &'a [RunView],
+}
+
+/// Packet SC-1. What the shrink rule reads: a prefill that wants `asked`
+/// query tokens and, after eviction, is short of pages for them. The core
+/// asks only for a prefill of a model without recurrent layers and without
+/// a planned chunk (`SeqView::cut`), and only when `fits >= 1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShrinkView {
+    pub seq_id: u64,
+    /// The take the policy answered for this step.
+    pub asked: u32,
+    /// The most query tokens, below `asked`, whose pages the free pages and
+    /// the pages the sequence holds cover now.
+    pub fits: u32,
+    /// Tokens not yet computed.
+    pub pending: u32,
 }
 
 /// What the draft rule reads for the one decode sequence of a step (packet
@@ -232,6 +286,23 @@ pub trait Policy {
     /// Choose the sequence to preempt: an index into the candidates, or `None`
     /// to preempt nobody.
     fn preempt(&self, view: &PreemptView<'_>) -> Option<usize>;
+
+    /// Packet SC-1. A prefill is short of pages after eviction: take a
+    /// smaller piece that fits (`Some(q)`, `1 <= q <= view.fits`) instead of
+    /// preempting, or `None` to go on to preemption. The core refuses any
+    /// other answer. A policy that never shrinks (the default) answers
+    /// `None`, and its digest is the one it had before this method existed.
+    fn shrink(&self, _view: &ShrinkView) -> Option<u32> {
+        None
+    }
+
+    /// Packet SC-1b. The core reports the settled outcome of one eviction:
+    /// the block's window closed (it was not asked again) or it was asked
+    /// again inside it. The answer is nothing and the core does not read the
+    /// policy afterwards; a policy that keeps a ledger outside the core (the
+    /// regulated policy of `om-drive`) records it there. The default does
+    /// nothing, and the digest of a policy is not changed by this method.
+    fn settled(&self, _outcome: &Settled) {}
 
     /// The draft rule, in words, or `None` for a policy that never drafts.
     /// When `Some`, it is hashed into the policy digest (packet B1-LANE), so
@@ -392,6 +463,282 @@ impl Policy for FcfsLazyLru {
     }
 }
 
+// ------------------------------------------------------- packet SC-1: reuse
+
+/// Packet SC-1. A probability as an exact ratio of two integers,
+/// `num / den`, `den > 0`. Compared exactly ([`Ratio::cmp_exact`]), never as a
+/// float.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ratio {
+    pub num: u128,
+    pub den: u128,
+}
+
+impl Ratio {
+    /// The exact order of two ratios, by Euclid's continued-fraction
+    /// comparison (integer parts, then the reciprocals of the remainders,
+    /// with the order flipped), so no product can overflow.
+    pub fn cmp_exact(&self, other: &Ratio) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        let (mut an, mut ad, mut bn, mut bd) = (self.num, self.den, other.num, other.den);
+        loop {
+            let (qa, qb) = (an / ad, bn / bd);
+            if qa != qb {
+                return qa.cmp(&qb);
+            }
+            let (ra, rb) = (an % ad, bn % bd);
+            match (ra == 0, rb == 0) {
+                (true, true) => return Ordering::Equal,
+                (true, false) => return Ordering::Less,
+                (false, true) => return Ordering::Greater,
+                // ra/ad against rb/bd is bd/rb against ad/ra.
+                (false, false) => (an, ad, bn, bd) = (bd, rb, ad, ra),
+            }
+        }
+    }
+}
+
+/// Packet SC-1. The predicted probability that a cached page is reused,
+/// from what the eviction view holds, as an exact ratio:
+///
+/// `P(reuse) = (hits + 1) / (hits + age + 2)`, `age = now - last_access`.
+///
+/// This is Laplace's rule of succession (`(s + 1) / (n + 2)` after `s`
+/// successes in `n` trials) with each access of the scheduler's logical
+/// counter since the page's last use counted as a trial the page was not
+/// reused in, and each prefix hit as a trial it was. It is in the
+/// frequency-recency family of LRFU (Lee et al., "LRFU: a spectrum of
+/// policies that subsumes the least recently used and least frequently used
+/// policies", IEEE Trans. Computers 50(12), 2001) and LRU-K (O'Neil, O'Neil
+/// and Weikum, SIGMOD 1993): at equal hits an older page is less likely to
+/// be reused (LRU's order), at equal age a page hit more often is more
+/// likely (LFU's order). It is not LRFU's combined recency-frequency value
+/// nor LRU-K's K-th reference time: both need every reference time, and the
+/// view holds only the count and the last one. The trials it counts are
+/// those since the last use, not the page's whole life (the core keeps no
+/// more), so it overstates P for a page that went unused for long before
+/// its last hit. `prefix_depth` is not read: leaf-first eviction already
+/// takes a block's children before it, and no measurement here says how
+/// depth moves reuse. No float, no learned weight, no clock.
+pub fn reuse_probability(meta: &PageMeta, now: u64) -> Ratio {
+    let hits = u128::from(meta.hits);
+    let age = u128::from(now.saturating_sub(meta.last_access));
+    Ratio {
+        num: hits + 1,
+        den: hits + age + 2,
+    }
+}
+
+/// Packet SC-1b. The log2 bucket of a count: its bit length, so 0 is
+/// bucket 0, 1 is bucket 1, 2..=3 is bucket 2, 4..=7 is bucket 3, and
+/// `u64::MAX` is bucket 64.
+pub fn log2_bucket(x: u64) -> u8 {
+    (64 - x.leading_zeros()) as u8
+}
+
+/// Packet SC-1b. The calibration cell of a candidate: the log2 buckets of
+/// its prefix hits and of its age (`now - last_access`).
+pub fn buckets_of(meta: &PageMeta, now: u64) -> (u8, u8) {
+    (
+        log2_bucket(meta.hits),
+        log2_bucket(now.saturating_sub(meta.last_access)),
+    )
+}
+
+/// Packet SC-1b. The counts of one calibration cell: settled evictions of
+/// blocks in the cell, and how many of them were asked again inside their
+/// window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cell {
+    /// Evictions whose outcome is settled: the block was asked again, or
+    /// its window closed. An eviction whose window is still open is not
+    /// counted.
+    pub evicted: u64,
+    /// Of those, the ones asked again inside the window.
+    pub reasked: u64,
+}
+
+/// Packet SC-1b. Calibration counts by (hits bucket, age bucket), built by
+/// the core from the evictions it settles ([`Settled`]). The window of an
+/// eviction is the core's memory of evicted blocks: it closes when
+/// `page_count` later evictions have pushed the block out of that memory.
+/// Integers only; derived from the inputs only, so a replay rebuilds it
+/// byte for byte. At most 65 x 65 cells.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReuseCalibration {
+    cells: std::collections::BTreeMap<(u8, u8), Cell>,
+}
+
+impl ReuseCalibration {
+    pub fn new() -> ReuseCalibration {
+        ReuseCalibration::default()
+    }
+
+    /// The counts of one cell, `None` when nothing in it has settled.
+    pub fn cell(&self, buckets: (u8, u8)) -> Option<Cell> {
+        self.cells.get(&buckets).copied()
+    }
+
+    /// Every non-empty cell, in bucket order.
+    pub fn cells(&self) -> impl Iterator<Item = ((u8, u8), Cell)> + '_ {
+        self.cells.iter().map(|(k, c)| (*k, *c))
+    }
+
+    /// Counts one settled eviction of a block from cell `buckets`.
+    pub fn settle(&mut self, buckets: (u8, u8), reasked: bool) {
+        let c = self.cells.entry(buckets).or_default();
+        c.evicted += 1;
+        if reasked {
+            c.reasked += 1;
+        }
+    }
+}
+
+/// Packet SC-1b. The settled outcome of one eviction, as the core reports
+/// it to [`Policy::settled`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settled {
+    /// The block's chain hash.
+    pub hash: BlockHash,
+    /// Its calibration cell when it was evicted.
+    pub buckets: (u8, u8),
+    /// [`calibrated_probability`] of the block when it was evicted, read
+    /// from the counts settled before it.
+    pub predicted: Ratio,
+    /// Whether it was asked again inside its window.
+    pub asked_again: bool,
+}
+
+/// Packet SC-1b. The learned estimate of the probability that a candidate
+/// is asked again inside its window: with `(e, r)` the counts of the
+/// candidate's cell ([`buckets_of`]), `(r + 1) / (e + 2)`; when the cell
+/// has no settled eviction, Laplace's rule of [`reuse_probability`]. An
+/// exact ratio of integers.
+pub fn calibrated_probability(cal: &ReuseCalibration, meta: &PageMeta, now: u64) -> Ratio {
+    match cal.cell(buckets_of(meta, now)) {
+        Some(c) if c.evicted > 0 => Ratio {
+            num: u128::from(c.reasked) + 1,
+            den: u128::from(c.evicted) + 2,
+        },
+        _ => reuse_probability(meta, now),
+    }
+}
+
+/// Packet SC-1. The expected loss of preempting a running sequence: the
+/// tokens it would recompute times one more than the times it has been
+/// preempted (`computed * (times_preempted + 1)`), so a sequence thrown
+/// out before costs more to throw out again.
+pub fn expected_loss(run: &RunView) -> u64 {
+    u64::from(run.computed) * (u64::from(run.times_preempted) + 1)
+}
+
+/// Packet SC-1. Steps after a re-admission during which a sequence that was
+/// preempted before is not chosen again, unless every candidate is
+/// protected. A stated constant: set before the policy was run on any
+/// trace and not fitted to one (the R22 report forbids tuning it on P1's);
+/// the freezer of PR-SCHED-3 settles it.
+pub const PROTECT_STEPS: u32 = 8;
+
+/// Packet SC-1. Whether `run` is protected from preemption: it was
+/// preempted before and has completed fewer than [`PROTECT_STEPS`] steps
+/// since its last admission.
+pub fn protected(run: &RunView) -> bool {
+    run.times_preempted > 0 && run.steps < PROTECT_STEPS
+}
+
+/// Packet SC-1. The second policy: `fcfs-lazy-lru` with the victims chosen
+/// by predicted reuse and expected loss, and a shrink before a preemption.
+/// Version 2 (packet SC-1b): the predicted reuse is the calibrated estimate.
+/// The default policy is not changed and keeps its digest.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FcfsReuse;
+
+/// The name of the reuse policy.
+pub const REUSE_POLICY_NAME: &str = "fcfs-reuse";
+/// The version of the reuse policy. Version 2 (packet SC-1b) ranks by the
+/// calibrated estimate; version 1 ranked by Laplace's rule alone.
+pub const REUSE_POLICY_VERSION: u32 = 2;
+
+/// The rules of [`FcfsReuse`]. Every constant the code reads is stated.
+pub const REUSE_RULES: &str = "\
+admission: admit the front waiting request iff pages_free >= pages_needed and snapshots_free >= snapshots_needed after eviction, else hold it and everything behind it; \
+evict: lowest predicted reuse first, compared exactly as integers; the predicted reuse of a cached page with age = the scheduler's access counter now minus the page's last access is read from the calibration cell (bit length of hits, bit length of age): with e settled evictions of that cell of which r were asked again inside their window, (r + 1) / (e + 2), and when the cell has no settled eviction (hits + 1) / (hits + age + 2); an eviction settles when its block is cached again (asked again) or when page_count later evictions have passed it (not asked again); ties by least recently used, then by page index; a hashed page asked for a host tier; \
+take: decode takes 1 token, prefill takes min(pending, chunk, budget left) where chunk is page_tokens on a recurrent model, and on a recurrent model with a prefix cache a chunk is trimmed to the last page boundary it crosses, the first sequence of a step takes at least 1 token whatever the budget; under the typed-DAG prefix index prefill takes the planned chunk the core names, never trimmed, and the core skips it when it does not fit; \
+shrink: when a prefill of a model without recurrent layers and without a planned chunk is still short of pages after eviction, it takes the most query tokens below its take that the free pages and the pages it holds cover (at least 1), instead of preempting; the order of moves is evict cached pages, then shrink, then preempt; \
+preempt: among the running sequences other than the one that needs pages, a sequence preempted before is protected for 8 steps after its re-admission (steps it has completed since it was last admitted below 8); among the unprotected, or among all when every one is protected, the lowest expected loss = computed tokens x (times preempted + 1); ties go to the most recently admitted; \
+budget: one unit per query token";
+
+impl FcfsReuse {
+    /// The eviction order: every candidate index, lowest
+    /// [`calibrated_probability`] first, ties by `last_access`, then by
+    /// `(index, generation)`.
+    pub fn rank(view: &EvictionView<'_>) -> Vec<usize> {
+        let mut ranked: Vec<usize> = (0..view.candidates.len()).collect();
+        ranked.sort_by(|&a, &b| {
+            let (pa, pb) = (&view.candidates[a], &view.candidates[b]);
+            calibrated_probability(view.calibration, pa, view.now)
+                .cmp_exact(&calibrated_probability(view.calibration, pb, view.now))
+                .then_with(|| pa.last_access.cmp(&pb.last_access))
+                .then_with(|| {
+                    (pa.page.index, pa.page.generation).cmp(&(pb.page.index, pb.page.generation))
+                })
+        });
+        ranked
+    }
+}
+
+impl Policy for FcfsReuse {
+    fn id(&self) -> PolicyId {
+        PolicyId {
+            name: REUSE_POLICY_NAME,
+            version: REUSE_POLICY_VERSION,
+        }
+    }
+
+    fn rules(&self) -> &'static str {
+        REUSE_RULES
+    }
+
+    fn admission(&self, view: &AdmissionView) -> Admission {
+        FcfsLazyLru.admission(view)
+    }
+
+    fn evict(&self, view: &EvictionView<'_>) -> Vec<Victim> {
+        Self::rank(view)
+            .into_iter()
+            .take(view.need as usize)
+            .map(|candidate| Victim {
+                candidate,
+                placement: Placement::Host,
+            })
+            .collect()
+    }
+
+    fn take(&self, view: &SeqView) -> Take {
+        FcfsLazyLru.take(view)
+    }
+
+    fn shrink(&self, view: &ShrinkView) -> Option<u32> {
+        (view.fits >= 1).then_some(view.fits)
+    }
+
+    fn preempt(&self, view: &PreemptView<'_>) -> Option<usize> {
+        let all_protected = view.candidates.iter().all(protected);
+        let mut best: Option<(usize, u64)> = None;
+        for (i, c) in view.candidates.iter().enumerate() {
+            if !all_protected && protected(c) {
+                continue;
+            }
+            let loss = expected_loss(c);
+            // `<=`: a later candidate (admitted later) wins a tie.
+            if best.is_none_or(|(_, b)| loss <= b) {
+                best = Some((i, loss));
+            }
+        }
+        best.map(|(i, _)| i)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,6 +779,9 @@ mod tests {
         let victims = FcfsLazyLru.evict(&EvictionView {
             need: 3,
             candidates: &cands,
+            now: 10,
+            page_tokens: 4,
+            calibration: &ReuseCalibration::new(),
         });
         let pages: Vec<u32> = victims
             .iter()
@@ -442,6 +792,9 @@ mod tests {
         let all = FcfsLazyLru.evict(&EvictionView {
             need: 99,
             candidates: &cands,
+            now: 10,
+            page_tokens: 4,
+            calibration: &ReuseCalibration::new(),
         });
         assert_eq!(all.len(), 4, "all candidates when need >= candidates");
     }
@@ -519,6 +872,8 @@ mod tests {
             pages_held: 1,
             generated: 0,
             times_preempted: 0,
+            computed: 0,
+            steps: 0,
         };
         let c = [run(2), run(3)];
         assert_eq!(
@@ -576,5 +931,282 @@ mod tests {
             policy_digest(&Other(1, DEFAULT_POLICY_NAME, "other rules")),
             "rules"
         );
+    }
+
+    // ------------------------------------------------- packet SC-1: reuse
+
+    fn meta(index: u32, last_access: u64, hits: u64) -> PageMeta {
+        PageMeta {
+            hits,
+            ..pm(index, last_access)
+        }
+    }
+
+    fn r(num: u128, den: u128) -> Ratio {
+        Ratio { num, den }
+    }
+
+    #[test]
+    fn the_ratio_order_is_exact_and_never_overflows() {
+        use std::cmp::Ordering::*;
+        assert_eq!(r(1, 2).cmp_exact(&r(2, 4)), Equal);
+        assert_eq!(r(1, 3).cmp_exact(&r(1, 2)), Less);
+        assert_eq!(r(2, 3).cmp_exact(&r(3, 5)), Greater);
+        assert_eq!(r(0, 7).cmp_exact(&r(0, 1)), Equal);
+        assert_eq!(r(5, 5).cmp_exact(&r(9, 10)), Greater);
+        // Two ratios whose cross products overflow u128.
+        let big = u128::MAX / 3;
+        assert_eq!(r(big, big + 1).cmp_exact(&r(big - 1, big)), Greater);
+        assert_eq!(r(big - 1, big).cmp_exact(&r(big, big + 1)), Less);
+        assert_eq!(r(big, big + 1).cmp_exact(&r(big, big + 1)), Equal);
+    }
+
+    #[test]
+    fn the_reuse_estimate_is_the_rule_of_succession_over_hits_and_age() {
+        // (hits + 1) / (hits + age + 2).
+        assert_eq!(reuse_probability(&meta(0, 10, 0), 10), r(1, 2));
+        assert_eq!(reuse_probability(&meta(0, 4, 3), 10), r(4, 11));
+        assert_eq!(reuse_probability(&meta(0, 0, 0), 98), r(1, 100));
+        // An access after `now` (never written by the core) is age 0.
+        assert_eq!(reuse_probability(&meta(0, 12, 1), 10), r(2, 3));
+        // Recency at equal hits, frequency at equal age.
+        let older = reuse_probability(&meta(0, 1, 2), 10);
+        let newer = reuse_probability(&meta(1, 5, 2), 10);
+        assert_eq!(older.cmp_exact(&newer), std::cmp::Ordering::Less);
+        let fewer = reuse_probability(&meta(0, 5, 0), 10);
+        let more = reuse_probability(&meta(1, 5, 4), 10);
+        assert_eq!(fewer.cmp_exact(&more), std::cmp::Ordering::Less);
+    }
+
+    fn ev(cands: &[PageMeta], need: u32, now: u64) -> Vec<u32> {
+        FcfsReuse
+            .evict(&EvictionView {
+                need,
+                candidates: cands,
+                now,
+                page_tokens: 4,
+                calibration: &ReuseCalibration::new(),
+            })
+            .iter()
+            .map(|v| cands[v.candidate].page.index)
+            .collect()
+    }
+
+    #[test]
+    fn reuse_evicts_lowest_predicted_reuse_then_lru_then_page_index() {
+        // now 20. P: page 3 (hits 5, last 10) = 6/17; page 1 (0, 18) = 1/4;
+        // page 2 (0, 12) = 1/10; page 0 (1, 16) = 2/7.
+        let cands = [
+            meta(3, 10, 5),
+            meta(1, 18, 0),
+            meta(2, 12, 0),
+            meta(0, 16, 1),
+        ];
+        assert_eq!(ev(&cands, 4, 20), vec![2, 1, 0, 3]);
+        assert_eq!(ev(&cands, 2, 20), vec![2, 1], "stops at need");
+        // LRU would take page 3 first (oldest access): reuse keeps it.
+        let lru: Vec<u32> = FcfsLazyLru
+            .evict(&EvictionView {
+                need: 1,
+                candidates: &cands,
+                now: 20,
+                page_tokens: 4,
+                calibration: &ReuseCalibration::new(),
+            })
+            .iter()
+            .map(|v| cands[v.candidate].page.index)
+            .collect();
+        assert_eq!(lru, vec![3]);
+        // page 7: 2/(1+3+2) = 1/3; page 6: 1/(1+2) = 1/3; page 7 is older.
+        let tie = [meta(7, 17, 1), meta(6, 19, 0)];
+        assert_eq!(ev(&tie, 2, 20), vec![7, 6]);
+        // Equal P and equal access: the lower page index first.
+        let tie = [meta(9, 19, 0), meta(8, 19, 0)];
+        assert_eq!(ev(&tie, 2, 20), vec![8, 9]);
+        let all = FcfsReuse.evict(&EvictionView {
+            need: 99,
+            candidates: &cands,
+            now: 20,
+            page_tokens: 4,
+            calibration: &ReuseCalibration::new(),
+        });
+        assert_eq!(all.len(), 4);
+        assert!(all.iter().all(|v| v.placement == Placement::Host));
+    }
+
+    fn rv(seq_id: u64, computed: u32, times_preempted: u32, steps: u32) -> RunView {
+        RunView {
+            seq_id,
+            pages_held: computed.div_ceil(4),
+            generated: 0,
+            times_preempted,
+            computed,
+            steps,
+        }
+    }
+
+    fn pre(c: &[RunView]) -> Option<u64> {
+        FcfsReuse
+            .preempt(&PreemptView {
+                growing: 99,
+                candidates: c,
+            })
+            .map(|i| c[i].seq_id)
+    }
+
+    #[test]
+    fn reuse_preempts_the_lowest_expected_loss_and_a_tie_goes_to_the_latest() {
+        assert_eq!(expected_loss(&rv(1, 10, 0, 0)), 10);
+        assert_eq!(expected_loss(&rv(1, 10, 2, 9)), 30);
+        // 60, 12, 20 (10 x 2): the 12.
+        assert_eq!(
+            pre(&[rv(1, 60, 0, 0), rv(2, 12, 0, 0), rv(3, 10, 1, 9)]),
+            Some(2)
+        );
+        // A tie of 12 and 12 (6 x 2): the later admitted.
+        assert_eq!(pre(&[rv(1, 12, 0, 0), rv(2, 6, 1, 8)]), Some(2));
+        assert_eq!(pre(&[rv(1, 6, 1, 8), rv(2, 12, 0, 0)]), Some(2));
+        assert_eq!(pre(&[]), None);
+    }
+
+    #[test]
+    fn a_readmitted_victim_is_protected_for_the_stated_steps_unless_all_are() {
+        assert_eq!(PROTECT_STEPS, 8);
+        assert!(REUSE_RULES.contains("protected for 8 steps"));
+        assert!(REUSE_RULES.contains("below 8"));
+        // Sequence 2 is the cheapest but was re-admitted 7 steps ago.
+        let c = [rv(1, 40, 0, 0), rv(2, 4, 1, 7), rv(3, 30, 0, 0)];
+        assert!(protected(&c[1]));
+        assert_eq!(pre(&c), Some(3));
+        // At 8 steps it is no longer protected.
+        let c = [rv(1, 40, 0, 0), rv(2, 4, 1, 8), rv(3, 30, 0, 0)];
+        assert!(!protected(&c[1]));
+        assert_eq!(pre(&c), Some(2));
+        // Never preempted: never protected, whatever its steps.
+        assert!(!protected(&rv(4, 4, 0, 0)));
+        // Every candidate protected: the lowest loss among all.
+        let c = [rv(1, 40, 1, 0), rv(2, 4, 2, 3)];
+        assert_eq!(pre(&c), Some(2));
+    }
+
+    #[test]
+    fn reuse_shrinks_to_what_fits_and_the_default_never_does() {
+        let v = ShrinkView {
+            seq_id: 1,
+            asked: 8,
+            fits: 3,
+            pending: 20,
+        };
+        assert_eq!(FcfsReuse.shrink(&v), Some(3));
+        assert_eq!(FcfsLazyLru.shrink(&v), None);
+        let none = ShrinkView { fits: 0, ..v };
+        assert_eq!(FcfsReuse.shrink(&none), None);
+    }
+
+    #[test]
+    fn reuse_admits_and_takes_as_the_default() {
+        let a = AdmissionView {
+            request: 1,
+            pages_needed: 2,
+            pages_free: 1,
+            snapshots_needed: 0,
+            snapshots_free: 0,
+            hit_tokens: 0,
+            running: 0,
+            max_running: 4,
+        };
+        assert_eq!(FcfsReuse.admission(&a), FcfsLazyLru.admission(&a));
+        for v in [
+            view(Phase::Decode, 1, 9, 5, true),
+            view(Phase::Prefill, 30, 0, 16, false),
+            view(Phase::Prefill, 9, 0, 0, false),
+        ] {
+            assert_eq!(FcfsReuse.take(&v), FcfsLazyLru.take(&v));
+        }
+    }
+
+    /// The default policy's digest is the one main had before packet SC-1
+    /// (computed at main `98dcc7b`): a log made under it still replays.
+    #[test]
+    fn the_default_digest_did_not_move_and_the_reuse_digest_is_its_own() {
+        let hex = |d: Digest32| d.0.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(
+            hex(policy_digest(&FcfsLazyLru)),
+            "d0881f6ca1f1f3dd09748412f8fa89585ea78bd4d29a16d9efa38b8c85eb0cc6"
+        );
+        assert_ne!(policy_digest(&FcfsReuse), policy_digest(&FcfsLazyLru));
+        assert_eq!(
+            policy_digest(&FcfsReuse),
+            policy_digest_of(REUSE_POLICY_NAME, REUSE_POLICY_VERSION, REUSE_RULES, None)
+        );
+    }
+
+    #[test]
+    fn log2_buckets_are_bit_lengths() {
+        assert_eq!(log2_bucket(0), 0);
+        assert_eq!(log2_bucket(1), 1);
+        assert_eq!(log2_bucket(2), 2);
+        assert_eq!(log2_bucket(3), 2);
+        assert_eq!(log2_bucket(4), 3);
+        assert_eq!(log2_bucket(7), 3);
+        assert_eq!(log2_bucket(8), 4);
+        assert_eq!(log2_bucket(u64::MAX), 64);
+        assert_eq!(buckets_of(&meta(0, 12, 5), 20), (3, 4));
+    }
+
+    #[test]
+    fn the_calibrated_estimate_reads_its_cell_and_falls_back_to_laplace() {
+        let m = meta(0, 12, 5);
+        let mut cal = ReuseCalibration::new();
+        // Empty table: Laplace's rule, (5 + 1) / (5 + 8 + 2).
+        assert_eq!(calibrated_probability(&cal, &m, 20), r(6, 15));
+        // Another cell's counts are not read.
+        cal.settle((0, 0), true);
+        assert_eq!(calibrated_probability(&cal, &m, 20), r(6, 15));
+        // Its own cell: 3 settled, 1 asked again, (1 + 1) / (3 + 2).
+        cal.settle((3, 4), true);
+        cal.settle((3, 4), false);
+        cal.settle((3, 4), false);
+        assert_eq!(
+            cal.cell((3, 4)),
+            Some(Cell {
+                evicted: 3,
+                reasked: 1
+            })
+        );
+        assert_eq!(calibrated_probability(&cal, &m, 20), r(2, 5));
+        // The ranking reads the table: the cell that was never asked again
+        // goes first although Laplace's rule would keep it.
+        let hot = meta(1, 18, 0); // cell (0, 1), Laplace 1/3
+        let cold = meta(2, 12, 5); // cell (3, 4), 2/5 by the table
+        let mut cal = ReuseCalibration::new();
+        for _ in 0..8 {
+            cal.settle((3, 4), false);
+        }
+        let cands = [hot, cold];
+        let order: Vec<u32> = FcfsReuse::rank(&EvictionView {
+            need: 2,
+            candidates: &cands,
+            now: 20,
+            page_tokens: 4,
+            calibration: &cal,
+        })
+        .iter()
+        .map(|&i| cands[i].page.index)
+        .collect();
+        // cold: 1/10 by the table, below hot's 1/3.
+        assert_eq!(order, vec![2, 1]);
+        // With an empty table Laplace keeps cold (6/15 > 1/3).
+        let order: Vec<u32> = FcfsReuse::rank(&EvictionView {
+            need: 2,
+            candidates: &cands,
+            now: 20,
+            page_tokens: 4,
+            calibration: &ReuseCalibration::new(),
+        })
+        .iter()
+        .map(|&i| cands[i].page.index)
+        .collect();
+        assert_eq!(order, vec![1, 2]);
     }
 }

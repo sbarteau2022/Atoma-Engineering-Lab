@@ -1530,6 +1530,12 @@ fn a_damaged_record_is_refused_with_its_offset() {
 // the input head moved; the core does not act on the lane and decisions carry
 // no input bytes, so the decision head did not. Previous input head
 // b4048728e88da39b54c51177a581c8ee08279c6521f82baf8362b0583014658d.
+// Checked once for packets SC-1 and SC-3 together, at the merge of
+// submit/sc3 into submit/sc1 (2026-12-19): with both, the heads are the SC-3
+// values above, unchanged. SC-1 moves neither: this script runs the default
+// policy, whose digest SC-1 left as it was, its new `SchedStats` counters are
+// not encoded in any record, and its shrink is never answered by the
+// default. No renewal was needed; none was made.
 #[test]
 fn golden_chain_heads_for_a_fixed_script() {
     let mut c = session(cfg(true, true));

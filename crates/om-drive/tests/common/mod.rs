@@ -388,6 +388,7 @@ pub fn drive_config(f: &Fixture, s: Shape, mode: Mode) -> DriveConfig {
         // Packet ASYNC-1: the driver's default, two steps in flight.
         pipeline_depth: 2,
         length_history: om_drive::LengthHistory::Withheld,
+        sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
     }
 }
 

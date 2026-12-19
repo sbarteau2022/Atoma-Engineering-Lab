@@ -755,7 +755,7 @@ fn evicting(c: &mut Session) {
 
 #[test]
 fn a_policy_answer_outside_its_options_latches_a_typed_fault() {
-    let cases: [(Bad, Workload, u64); 5] = [
+    let cases: [(Bad, Workload, u64); 7] = [
         (Bad::EvictOutOfRange, evicting, POINT_EVICT),
         (Bad::EvictTooMany, evicting, POINT_EVICT),
         (
@@ -769,6 +769,8 @@ fn a_policy_answer_outside_its_options_latches_a_typed_fault() {
             POINT_TAKE,
         ),
         (Bad::PreemptOutOfRange, pressure, POINT_PREEMPT),
+        (Bad::ShrinkPastFits, pressure, POINT_SHRINK),
+        (Bad::ShrinkZero, pressure, POINT_SHRINK),
     ];
     for (bad, workload, point) in cases {
         let (mut c, e) = policy_fault(bad, workload);

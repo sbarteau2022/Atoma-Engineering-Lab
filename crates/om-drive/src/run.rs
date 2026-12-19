@@ -67,7 +67,7 @@
 //! fresh engine would not fail the same way, and the logged `StepFailed`
 //! input is applied as logged.
 
-use crate::config::{DriveConfig, EngineSpec, LengthHistory};
+use crate::config::{DriveConfig, EngineSpec, LengthHistory, SchedPolicy};
 // `ForwardEnv` lets a caller inject a substrate, an accelerator, a kernel
 // registry or model needs. It is reachable from outside the crate only
 // under the `test-seam` feature (off by default; see Cargo.toml).
@@ -773,12 +773,35 @@ fn verify_run_inner(
     } else {
         LengthHistory::Withheld
     };
+    // Packet SC-1: the reuse policy, plain (off, shadow) or regulated
+    // (acting), is named by its own digests; any other replays over
+    // fcfs-lazy-lru and is compared below.
+    let reuse_digests = [
+        om_sched::policy::policy_digest_of(
+            om_sched::policy::REUSE_POLICY_NAME,
+            om_sched::policy::REUSE_POLICY_VERSION,
+            om_sched::policy::REUSE_RULES,
+            drafts.as_deref(),
+        ),
+        om_sched::policy::policy_digest_of(
+            crate::policy::REUSE_ACTING_POLICY_NAME,
+            crate::policy::REUSE_ACTING_POLICY_VERSION,
+            crate::policy::REUSE_ACTING_RULES,
+            drafts.as_deref(),
+        ),
+    ];
+    let sched_policy = if reuse_digests.contains(&manifest.sched_policy) {
+        SchedPolicy::FcfsReuse
+    } else {
+        SchedPolicy::FcfsLazyLru
+    };
     let cfg = DriveConfig {
         sched: config.clone(),
         regulator: *reg_log.policy(),
         ms_per_tick: manifest.ms_per_tick,
         pipeline_depth: verify_depth,
         length_history,
+        sched_policy,
     };
     let identity = recorded.identity().clone();
     // The record states whether the run bound kernels (K-R3): a run whose
