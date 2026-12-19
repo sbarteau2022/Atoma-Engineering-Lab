@@ -154,6 +154,8 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
             "--token-ceiling",
             "100000",
             "--legacy-history",
+            // The build before sent no lane (packet SC-3 added it).
+            "--no-lane",
         ],
     );
     ok(&result);
@@ -253,7 +255,14 @@ fn with_no_option_the_plan_is_prefix_stable_and_the_requests_are_the_build_befor
         &peer,
         &out,
         &task,
-        &["--context-window", "8192", "--token-ceiling", "100000"],
+        // The build before sent no lane (packet SC-3 added it).
+        &[
+            "--context-window",
+            "8192",
+            "--token-ceiling",
+            "100000",
+            "--no-lane",
+        ],
     ));
     let (plan_before, log_before) = read_run(&before);
     let (plan_now, log_now) = read_run(&out);

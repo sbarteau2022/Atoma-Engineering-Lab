@@ -26,6 +26,7 @@
 //! [`REFERENCE_LABEL`]); one from the MLX executor ([`crate::mlx`]) is a
 //! model's output and carries no label.
 
+use om_ir::lane::Lane;
 use om_ir::text::Span;
 use om_ir::{HoleId, OmError};
 use serde_json::{json, Value};
@@ -174,6 +175,11 @@ pub struct GenerateRequest {
     /// the typed DAG submits them; any other backend submits untyped, since
     /// spans name nothing in a page index.
     pub spans: Option<Vec<Span>>,
+    /// Packet SC-3. The request's class, agent and workflow, from the body's
+    /// `lane` member ([`crate::text::lane_of`]); interactive with no agent
+    /// and no workflow when the body names none. The driven backend records
+    /// it with the submit; nothing schedules by it yet.
+    pub lane: Lane,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

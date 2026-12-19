@@ -71,6 +71,7 @@ pub(super) fn req(id: u64, prompt: Vec<u32>, max_new: u32) -> Request {
         stop_tokens: vec![],
         cache_salt: b"test".to_vec(),
         deadline: None,
+        lane: crate::types::Lane::interactive(),
     }
 }
 

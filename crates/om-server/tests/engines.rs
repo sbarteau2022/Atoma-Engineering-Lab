@@ -93,6 +93,7 @@ fn reply(d: &mut Driver, id: u64) -> (Vec<u32>, FinishReason) {
         stop_tokens: Vec::new(),
         cache_salt: Vec::new(),
         deadline: None,
+        lane: om_sched::types::Lane::interactive(),
     })
     .unwrap();
     d.run_until_idle().unwrap();
