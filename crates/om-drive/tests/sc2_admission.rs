@@ -193,6 +193,12 @@ fn p1_long_first() -> Vec<Request> {
 /// preempting while its step holds another sequence; the preemptions left
 /// are first preemptions of sequences that were never victims before
 /// (5 of the 7), which no rule of this packet addresses.
+///
+/// ACTING (after merging SC-1c, `7988336`): `fcfs-lane+regulated` gives 53
+/// steps, 1 preemption, 16 computed tokens thrown away, which meets H-SC-1;
+/// `fcfs-reuse+regulated` gives the same four numbers on this trace, so the
+/// acting result is the regulator's victim choice (SC-1c), not this
+/// packet's rules. Tokens equal the Off run's.
 #[test]
 fn h_sc_1_p1_long_first_at_24_pages_under_fcfs_lane() {
     let f = Fixture::new(false);
@@ -226,6 +232,45 @@ fn h_sc_1_p1_long_first_at_24_pages_under_fcfs_lane() {
     assert!(lane.steps <= 56 && worst <= 2);
     assert!(lane.stats.preemptions > 4, "H-SC-1 now met: update the row");
     assert_eq!(lane.stats.preempted_tokens, 166);
+    // Acting: the regulator over fcfs-lane (fcfs-lane+regulated), and over
+    // fcfs-reuse for comparison, on the same trace.
+    let acting = |p, name| {
+        drive(
+            &f,
+            config(&f, p1_shape(24), Mode::Acting, p, 1),
+            at0(p1_long_first()),
+            name,
+        )
+        .unwrap()
+    };
+    let lane_a = acting(SchedPolicy::FcfsLane, "sc2-p1-lane-acting");
+    let reuse_a = acting(SchedPolicy::FcfsReuse, "sc2-p1-reuse-acting");
+    let worst_of = |m: &Measured| m.victims.values().map(|v| v.0).max().unwrap_or(0);
+    println!(
+        "H-SC-1 P1 acting: fcfs-lane+regulated steps={} preemptions={} worst={} preempted_tokens={} | fcfs-reuse+regulated steps={} preemptions={} worst={} preempted_tokens={}",
+        lane_a.steps,
+        lane_a.stats.preemptions,
+        worst_of(&lane_a),
+        lane_a.stats.preempted_tokens,
+        reuse_a.steps,
+        reuse_a.stats.preemptions,
+        worst_of(&reuse_a),
+        reuse_a.stats.preempted_tokens,
+    );
+    for r in p1_long_first() {
+        let id = r.id;
+        assert_eq!(lane_a.tokens[&id], lane.tokens[&id], "request {id}");
+    }
+    assert_eq!(
+        (
+            lane_a.steps,
+            lane_a.stats.preemptions,
+            worst_of(&lane_a),
+            lane_a.stats.preempted_tokens
+        ),
+        PIN_P1_ACTING,
+        "the measured acting P1 numbers moved"
+    );
     assert_eq!(
         (lane.steps, lane.stats.preemptions, worst),
         PIN_P1,
@@ -234,6 +279,7 @@ fn h_sc_1_p1_long_first_at_24_pages_under_fcfs_lane() {
 }
 
 const PIN_P1: (u64, u64, u64) = (56, 7, 2);
+const PIN_P1_ACTING: (u64, u64, u64, u64) = (53, 1, 1, 16);
 
 // ------------------------------------------------------------- H-SC-2
 

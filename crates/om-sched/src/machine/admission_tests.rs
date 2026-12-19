@@ -55,9 +55,10 @@ fn the_default_policy_decides_byte_for_byte_as_before_the_packet() {
         hex(s.core().decision_head()),
         "a6fdea955248a2becead9efe9509959e7db73027f71f0ebd9812fef42e6ba886"
     );
-    // fcfs-reuse reads no new field either.
+    // fcfs-reuse reads no new field either (its head computed at `7988336`,
+    // fcfs-reuse version 3, before this packet).
     let r = pressed(Box::new(crate::policy::FcfsReuse));
-    assert_eq!(hex(r.core().decision_head()), "8730f8f8cd31f970930a82620589a1e5fc004f8054fab27ab948507db658785b");
+    assert_eq!(hex(r.core().decision_head()), "0e6812bd18a92d6ae47fdf3223398dfaad1ea45862f2231a388a23bcc1e7335a");
 }
 
 fn admitted_order(s: &Session) -> Vec<u64> {

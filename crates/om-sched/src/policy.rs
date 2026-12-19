@@ -22,14 +22,14 @@
 //! | [`Policy::preempt`] | recompute preemption of the most recently admitted other sequence | `scheduler.rs:1303` |
 //! | [`Policy::shrink`] | none in the source: added by packet SC-1; the default never shrinks | |
 //!
-//! The second policy, [`FcfsReuse`] (`fcfs-reuse`, version 2, packets SC-1 and SC-1b,
+//! The second policy, [`FcfsReuse`] (`fcfs-reuse`, version 3, packets SC-1, SC-1b and SC-1c,
 //! `evidence/review/sched-concurrency-r22.txt` D3), is written in this
 //! repository; its rules text ([`REUSE_RULES`]) states every rule:
 //!
 //! | Method | Rule |
 //! |---|---|
 //! | [`Policy::admission`], [`Policy::take`] | the default's |
-//! | [`Policy::evict`] | lowest predicted reuse first ([`calibrated_probability`]: the counts of settled evictions in the candidate's cell of [`ReuseCalibration`], or [`reuse_probability`] when the cell is empty; exact ratios), ties by LRU, then page index |
+//! | [`Policy::evict`] | lowest predicted reuse first ([`reuse_probability`], Laplace's rule over hits and age; exact ratios), ties by LRU, then page index |
 //! | [`Policy::shrink`] | a prefill short of pages after eviction takes the most tokens that fit instead of preempting |
 //! | [`Policy::preempt`] | lowest [`expected_loss`] among the unprotected ([`protected`], [`PROTECT_STEPS`]), ties to the latest admitted |
 //!
@@ -38,9 +38,13 @@
 //! (its block cached again, or `page_count` later evictions past it),
 //! counts it in [`ReuseCalibration`], and reports it through
 //! [`Policy::settled`]; the regulated policy of `om-drive` scores it in the
-//! regulator's ledger. On the SC-1b stand-in trace the calibrated order
-//! lost to its own reverse and to Laplace's rule alone (`om-drive`
-//! `tests/sc1b_eviction.rs`).
+//! regulator's ledger. On the SC-1b stand-in trace version 2's calibrated
+//! order ([`calibrated_probability`] over the cells, kept as
+//! `FcfsReuse::rank_cells`) lost to its own reverse and to Laplace's rule
+//! alone (`om-drive` `tests/sc1b_eviction.rs`), so version 3 ranks by
+//! Laplace again. Packet SC-1c: each settled eviction carries both
+//! predictions (Laplace's and the cells'), and which one prices an
+//! eviction is the regulator's choice, by accumulated surprise.
 //!
 //! Fixed structure, not a decision point: decode sequences are considered
 //! before prefill sequences, each in admission order; the waiting queue is
@@ -658,6 +662,9 @@ pub struct Settled {
     /// [`calibrated_probability`] of the block when it was evicted, read
     /// from the counts settled before it.
     pub predicted: Ratio,
+    /// Packet SC-1c. [`reuse_probability`] (Laplace's rule) of the block
+    /// when it was evicted.
+    pub laplace: Ratio,
     /// Whether it was asked again inside its window.
     pub asked_again: bool,
 }
@@ -708,29 +715,47 @@ pub struct FcfsReuse;
 
 /// The name of the reuse policy.
 pub const REUSE_POLICY_NAME: &str = "fcfs-reuse";
-/// The version of the reuse policy. Version 2 (packet SC-1b) ranks by the
-/// calibrated estimate; version 1 ranked by Laplace's rule alone.
-pub const REUSE_POLICY_VERSION: u32 = 2;
+/// The version of the reuse policy. Version 3 (packet SC-1c) ranks by
+/// Laplace's rule again, as version 1 did; version 2 (packet SC-1b) ranked
+/// by the calibrated cells, which lost to Laplace's rule on the SC-1b
+/// stand-in trace. The choice between the two predictors is the
+/// regulator's (model selection by surprise, `om-drive`).
+pub const REUSE_POLICY_VERSION: u32 = 3;
 
 /// The rules of [`FcfsReuse`]. Every constant the code reads is stated.
 pub const REUSE_RULES: &str = "\
 admission: admit the front waiting request iff pages_free >= pages_needed and snapshots_free >= snapshots_needed after eviction, else hold it and everything behind it; \
-evict: lowest predicted reuse first, compared exactly as integers; the predicted reuse of a cached page with age = the scheduler's access counter now minus the page's last access is read from the calibration cell (bit length of hits, bit length of age): with e settled evictions of that cell of which r were asked again inside their window, (r + 1) / (e + 2), and when the cell has no settled eviction (hits + 1) / (hits + age + 2); an eviction settles when its block is cached again (asked again) or when page_count later evictions have passed it (not asked again); ties by least recently used, then by page index; a hashed page asked for a host tier; \
+evict: lowest predicted reuse first, where the predicted reuse of a cached page is the exact ratio (hits + 1) / (hits + age + 2) with age = the scheduler's access counter now minus the page's last access, compared exactly as integers; ties by least recently used, then by page index; a hashed page asked for a host tier; \
+calibration (read by no rule of this policy, handed to the view for a regulator): counts per cell (bit length of hits, bit length of age) of settled evictions and of those asked again; an eviction settles when its block is cached again (asked again) or when page_count later evictions have passed it (not asked again); every settled eviction is reported with both predictions, Laplace's rule above and the cell's (r + 1) / (e + 2), the rule above when the cell is empty, each read when the block was evicted; \
 take: decode takes 1 token, prefill takes min(pending, chunk, budget left) where chunk is page_tokens on a recurrent model, and on a recurrent model with a prefix cache a chunk is trimmed to the last page boundary it crosses, the first sequence of a step takes at least 1 token whatever the budget; under the typed-DAG prefix index prefill takes the planned chunk the core names, never trimmed, and the core skips it when it does not fit; \
 shrink: when a prefill of a model without recurrent layers and without a planned chunk is still short of pages after eviction, it takes the most query tokens below its take that the free pages and the pages it holds cover (at least 1), instead of preempting; the order of moves is evict cached pages, then shrink, then preempt; \
 preempt: among the running sequences other than the one that needs pages, a sequence preempted before is protected for 8 steps after its re-admission (steps it has completed since it was last admitted below 8); among the unprotected, or among all when every one is protected, the lowest expected loss = computed tokens x (times preempted + 1); ties go to the most recently admitted; \
 budget: one unit per query token";
 
 impl FcfsReuse {
-    /// The eviction order: every candidate index, lowest
-    /// [`calibrated_probability`] first, ties by `last_access`, then by
+    /// The eviction order of version 3: every candidate index, lowest
+    /// [`reuse_probability`] first, ties by `last_access`, then by
     /// `(index, generation)`.
     pub fn rank(view: &EvictionView<'_>) -> Vec<usize> {
+        Self::rank_by(view, |m| reuse_probability(m, view.now))
+    }
+
+    /// Packet SC-1c. Version 2's order: lowest [`calibrated_probability`]
+    /// first, the same ties. Offered to a regulator as an option.
+    pub fn rank_cells(view: &EvictionView<'_>) -> Vec<usize> {
+        Self::rank_by(view, |m| {
+            calibrated_probability(view.calibration, m, view.now)
+        })
+    }
+
+    /// The order of a predictor: lowest probability first, ties by
+    /// `last_access`, then by `(index, generation)`.
+    pub fn rank_by(view: &EvictionView<'_>, p: impl Fn(&PageMeta) -> Ratio) -> Vec<usize> {
         let mut ranked: Vec<usize> = (0..view.candidates.len()).collect();
         ranked.sort_by(|&a, &b| {
             let (pa, pb) = (&view.candidates[a], &view.candidates[b]);
-            calibrated_probability(view.calibration, pa, view.now)
-                .cmp_exact(&calibrated_probability(view.calibration, pb, view.now))
+            p(pa)
+                .cmp_exact(&p(pb))
                 .then_with(|| pa.last_access.cmp(&pb.last_access))
                 .then_with(|| {
                     (pa.page.index, pa.page.generation).cmp(&(pb.page.index, pb.page.generation))
@@ -829,7 +854,7 @@ pub const LANE_POLICY_VERSION: u32 = 1;
 /// `fcfs-reuse`'s rules is a change of this policy's digest.
 pub const LANE_OWN_RULES: &str = "admission: the waiting queue is FIFO with requests put back by a preemption in front; a request's overtake count is the number of requests behind it in the queue admitted while it waited; when a waiting request has been overtaken 8 times or more, the first such in queue order is the barrier and is the only request considered, so nothing behind it is admitted before it; otherwise the waiting requests are ordered by class rank (0 interactive first, then 1 background, then higher ranks), queue order within a class, and the first 4 of that order are the window; each request of the window, in that order, is admitted iff pages_free >= pages_needed and snapshots_free >= snapshots_needed after eviction (pages_needed counting the first-step pages of the requests admitted earlier in the pass), else it is held and the next is considered; after every admission the window is taken again; the pass ends when max_running sequences run or every request of the window is held; an admission at queue index i > 0 is recorded with i, and adds 1 to the overtake count of each of the i requests ahead of it; \
 preempt: re-admission guard: a sequence that needs pages, was preempted before and has completed fewer than 8 steps since its re-admission preempts nobody while the step already holds another sequence (it is left out of the step, short of pages); otherwise, among the running sequences other than the one that needs pages, only those of the highest class rank present (the least urgent) are candidates, and among them fcfs-reuse's preempt rule chooses; \
-every other point, and these points where the text above does not replace them, as fcfs-reuse version 2, whose rules are: ";
+every other point, and these points where the text above does not replace them, as fcfs-reuse version 3, whose rules are: ";
 
 impl FcfsLane {
     /// The admission order of [`LANE_OWN_RULES`]: the barrier alone, else
@@ -1370,8 +1395,9 @@ mod tests {
             })
         );
         assert_eq!(calibrated_probability(&cal, &m, 20), r(2, 5));
-        // The ranking reads the table: the cell that was never asked again
-        // goes first although Laplace's rule would keep it.
+        // The cells' ranking (version 2's, `rank_cells`) reads the table:
+        // the cell that was never asked again goes first although Laplace's
+        // rule would keep it; version 3's `rank` is Laplace's and does not.
         let hot = meta(1, 18, 0); // cell (0, 1), Laplace 1/3
         let cold = meta(2, 12, 5); // cell (3, 4), 2/5 by the table
         let mut cal = ReuseCalibration::new();
@@ -1379,7 +1405,7 @@ mod tests {
             cal.settle((3, 4), false);
         }
         let cands = [hot, cold];
-        let order: Vec<u32> = FcfsReuse::rank(&EvictionView {
+        let order: Vec<u32> = FcfsReuse::rank_cells(&EvictionView {
             need: 2,
             candidates: &cands,
             now: 20,
@@ -1392,8 +1418,21 @@ mod tests {
         .collect();
         // cold: 1/10 by the table, below hot's 1/3.
         assert_eq!(order, vec![2, 1]);
+        // Version 3's own order is Laplace's and keeps cold.
+        let v3: Vec<u32> = FcfsReuse::rank(&EvictionView {
+            need: 2,
+            candidates: &cands,
+            now: 20,
+            page_tokens: 4,
+            calibration: &cal,
+            class: 0,
+        })
+        .iter()
+        .map(|&i| cands[i].page.index)
+        .collect();
+        assert_eq!(v3, vec![1, 2]);
         // With an empty table Laplace keeps cold (6/15 > 1/3).
-        let order: Vec<u32> = FcfsReuse::rank(&EvictionView {
+        let order: Vec<u32> = FcfsReuse::rank_cells(&EvictionView {
             need: 2,
             candidates: &cands,
             now: 20,
@@ -1536,8 +1575,8 @@ mod tests {
     #[test]
     fn the_lane_digest_is_its_own_and_follows_reuse_rules() {
         assert_eq!(FcfsLane.rules(), format!("{LANE_OWN_RULES}{REUSE_RULES}"));
-        assert!(LANE_OWN_RULES.contains("as fcfs-reuse version 2"));
-        assert_eq!(REUSE_POLICY_VERSION, 2, "update LANE_OWN_RULES");
+        assert!(LANE_OWN_RULES.contains("as fcfs-reuse version 3"));
+        assert_eq!(REUSE_POLICY_VERSION, 3, "update LANE_OWN_RULES");
         let d = policy_digest(&FcfsLane);
         assert_ne!(d, policy_digest(&FcfsReuse));
         assert_ne!(d, policy_digest(&FcfsLazyLru));

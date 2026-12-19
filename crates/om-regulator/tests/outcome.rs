@@ -12,7 +12,7 @@ mod common;
 use common::*;
 use om_ir::regulator::{
     Decision, DecisionPoint, EventBody, Happened, Mode, OutcomeSurprise, PlanAction, PlanCost,
-    PlanOption, ReceiptBody, Subject, ThrottleRule, VictimRule, Q32_31,
+    PlanOption, Predictor, ReceiptBody, Subject, ThrottleRule, VictimRule, Q32_31,
 };
 use om_regulator::regulator::outcome_surprise;
 use om_regulator::{replay, Regulator, RegulatorLog};
@@ -201,8 +201,12 @@ fn two_evict_options_differing_only_in_rule_are_two_actions_and_an_unknown_rule_
         .windows(2)
         .position(|w| w == [0x05, VictimRule::ReuseOrder.tag()])
         .unwrap();
+    // Packet SC-1c: 3 is Laplace's order; 4 is the first unknown rule.
+    let mut laplace = bytes.clone();
+    laplace[at + 1] = VictimRule::LaplaceOrder.tag();
+    assert!(ReceiptBody::decode(&laplace, 0).is_ok());
     let mut bad = bytes.clone();
-    bad[at + 1] = 3;
+    bad[at + 1] = 4;
     let e = ReceiptBody::decode(&bad, 0).unwrap_err().to_string();
     assert!(e.contains("victim rule"), "{e}");
     assert!(
@@ -223,4 +227,148 @@ fn cost(tokens: u64) -> PlanCost {
         predicted_error: Q32_31::ZERO,
         info_gain: None,
     }
+}
+
+/// Packet SC-1c. Model selection by surprise: each settled eviction is
+/// scored under both predictors, the selection starts at and ties to
+/// Laplace, moves to the cells only when their accumulated surprise is
+/// strictly lower, and a replay of the receipts selects the same.
+#[test]
+fn the_selection_follows_accumulated_surprise_ties_to_laplace_and_replays() {
+    for mode in [Mode::Off, Mode::Shadow, Mode::Acting] {
+        let mut r = reg(mode);
+        let mut log = RegulatorLog::new(*r.policy());
+        assert_eq!(r.selected_predictor(), Predictor::Laplace);
+        // Equal predictions: equal sums, the tie goes to Laplace.
+        let same = [(Predictor::Laplace, q(1, 2)), (Predictor::Cells, q(1, 2))];
+        log.append(
+            r.score(dig(0), (0, 1), Happened::AskedAgain, &same)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            r.accumulated(Predictor::Laplace),
+            r.accumulated(Predictor::Cells)
+        );
+        assert_eq!(r.selected_predictor(), Predictor::Laplace);
+        // The cells said 1/10 and the block was asked again: ln 10 against
+        // Laplace's ln 2. Laplace stays.
+        let apart = [(Predictor::Laplace, q(1, 2)), (Predictor::Cells, q(1, 10))];
+        let receipt = r
+            .score(dig(1), (0, 2), Happened::AskedAgain, &apart)
+            .unwrap();
+        let EventBody::Scored(b) = receipt.body().event else {
+            panic!("not a scored receipt");
+        };
+        let lines = b.scores();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            lines[1].surprise,
+            outcome_surprise(q(1, 10), Happened::AskedAgain).unwrap()
+        );
+        log.append(receipt).unwrap();
+        assert_eq!(r.selected_predictor(), Predictor::Laplace);
+        // Each block not asked again costs Laplace ln 2 and the cells
+        // -ln 0.9: after three the cells' sum is the lesser.
+        let mut picks = Vec::new();
+        for i in 2..6u64 {
+            log.append(
+                r.score(dig(i), (0, 3), Happened::NotAskedAgain, &apart)
+                    .unwrap(),
+            )
+            .unwrap();
+            picks.push(r.selected_predictor());
+        }
+        assert_eq!(
+            picks,
+            [
+                Predictor::Laplace,
+                Predictor::Laplace,
+                Predictor::Cells,
+                Predictor::Cells
+            ]
+        );
+        let l = r.accumulated(Predictor::Laplace);
+        let c = r.accumulated(Predictor::Cells);
+        assert_eq!(
+            (l.scored, c.scored, l.out_of_range, c.out_of_range),
+            (6, 6, 0, 0)
+        );
+        assert!(c.nats_raw < l.nats_raw);
+
+        let bytes = log.encode();
+        let back = RegulatorLog::decode_verified(&bytes, log.head()).unwrap();
+        assert_eq!(back.receipts(), log.receipts());
+        let again = replay(&back).unwrap();
+        assert_eq!(again, r);
+        assert_eq!(again.selected_predictor(), Predictor::Cells);
+    }
+}
+
+/// Packet SC-1c. A predictor that gave zero probability to what happened
+/// is out of range, and one such outcome outranks any finite sum.
+#[test]
+fn a_zero_probability_outranks_any_finite_surprise() {
+    let mut r = reg(Mode::Acting);
+    let zero = [
+        (Predictor::Laplace, q(1, 1000)),
+        (Predictor::Cells, q(0, 1)),
+    ];
+    r.score(dig(0), (0, 0), Happened::AskedAgain, &zero)
+        .unwrap();
+    assert_eq!(r.accumulated(Predictor::Cells).out_of_range, 1);
+    // Many outcomes that favour the cells do not undo it.
+    let favour = [
+        (Predictor::Laplace, q(1, 2)),
+        (Predictor::Cells, q(1, 1000)),
+    ];
+    for i in 1..40u64 {
+        r.score(dig(i), (0, 0), Happened::NotAskedAgain, &favour)
+            .unwrap();
+    }
+    assert!(r.accumulated(Predictor::Cells).nats_raw < r.accumulated(Predictor::Laplace).nats_raw);
+    assert_eq!(r.selected_predictor(), Predictor::Laplace);
+}
+
+/// Packet SC-1c. No predictor, a repeated predictor, predictors out of
+/// order and a probability above one are refused by name; a version 1
+/// body refuses the scored kind.
+#[test]
+fn a_scored_outcome_breaking_a_rule_is_refused_by_name() {
+    let mut r = reg(Mode::Shadow);
+    let cases: [(&[(Predictor, Q32_31)], &str); 4] = [
+        (&[], "1 to 2 predictors"),
+        (
+            &[(Predictor::Laplace, q(1, 2)), (Predictor::Laplace, q(1, 2))],
+            "not strictly ascending",
+        ),
+        (
+            &[(Predictor::Cells, q(1, 2)), (Predictor::Laplace, q(1, 2))],
+            "not strictly ascending",
+        ),
+        (&[(Predictor::Laplace, Q32_31(Q32_31::ONE.0 + 1))], ""),
+    ];
+    for (preds, why) in cases {
+        let e = r
+            .score(dig(1), (1, 1), Happened::AskedAgain, preds)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(why), "{e}");
+    }
+    // Nothing refused was accumulated.
+    assert_eq!(r.accumulated(Predictor::Laplace).scored, 0);
+    let receipt = r
+        .score(
+            dig(1),
+            (1, 1),
+            Happened::AskedAgain,
+            &[(Predictor::Laplace, q(1, 2)), (Predictor::Cells, q(1, 3))],
+        )
+        .unwrap();
+    let bytes = receipt.body().encode();
+    assert_eq!(ReceiptBody::decode(&bytes, 0).unwrap(), *receipt.body());
+    let mut v1 = bytes.clone();
+    v1[20..22].copy_from_slice(&1u16.to_le_bytes());
+    let e = ReceiptBody::decode(&v1, 0).unwrap_err().to_string();
+    assert!(e.contains("event kind"), "{e}");
 }

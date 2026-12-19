@@ -61,28 +61,33 @@
 //! sequence holding another number of pages and is not protected), each
 //! priced at its expected loss (`om_sched::policy::expected_loss`), so the
 //! free energy ranks by the reuse rule's own figure and the two agree.
-//! At evict (packet SC-1b, `fcfs-reuse+regulated` version 2) the options
-//! are the `k` victims of `fcfs-reuse`'s order (option 0,
-//! `PlanAction::Evict { rule: ReuseOrder, count: k }`) and the `k` victims
-//! of `fcfs-lazy-lru`'s (`rule: DefaultOrder`), offered only when they are
-//! another set of pages; the rule in the action is what makes them two
-//! actions. Each is priced at its expected recompute tokens, the sum over
-//! its victims of `P x page_tokens` with `P` the calibrated probability
-//! that the block is asked again (`om_sched::policy::calibrated_probability`,
-//! read from `EvictionView::calibration`), each `P` floored to Q32.31 and
-//! the sum rounded half up to whole tokens; at the measured microseconds of
-//! those tokens; at `k` pages; and with `predicted_error` the sum over its
-//! victims of the binary entropy of `P` in Q32.31 nats
+//! At evict (packets SC-1b and SC-1c, `fcfs-reuse+regulated` version 3)
+//! the options are the `k` victims of up to three orders: Laplace's rule,
+//! `fcfs-reuse`'s own (option 0, `PlanAction::Evict { rule: LaplaceOrder,
+//! count: k }`); the calibrated cells (`rule: ReuseOrder`,
+//! `FcfsReuse::rank_cells`, read from `EvictionView::calibration`); and
+//! `fcfs-lazy-lru`'s (`rule: DefaultOrder`), each offered only when it is
+//! another set of pages than every option before it; the rule in the action
+//! is what makes them distinct actions. Every option is priced with one
+//! predictor `P`, the one the regulator selects by surprise
+//! ([`om_regulator::regulator::Regulator::selected_predictor`]): fewer zero
+//! probabilities, then the lesser sum of finite surprises, ties and the
+//! start to Laplace's rule. The price is the expected recompute tokens, the
+//! sum over its victims of `P x page_tokens`, each `P` floored to Q32.31
+//! and the sum rounded half up to whole tokens; at the measured
+//! microseconds of those tokens; at `k` pages; and with `predicted_error`
+//! the sum over its victims of the binary entropy of `P` in Q32.31 nats
 //! ([`om_regulator::regulator::expected_outcome_surprise`]). That is the
 //! one place this driver sets `predicted_error`: the regulator reads it as
 //! expected surprise (`free_energy.rs`, `surprise = w.surprise x
 //! predicted_error`), and the entropy is exactly the expected surprise of
 //! the outcome the ledger will score for those victims. Every eviction the
 //! core settles ([`om_sched::Policy::settled`]) is written to the
-//! regulator's log as an Outcome receipt, in every mode: the predicted `P`,
-//! what happened, and `-ln p` of it. Over `fcfs-lazy-lru` no outcome is
-//! written and its logs are unchanged. The shrink is `fcfs-reuse`'s and is
-//! not asked.
+//! regulator's log as a Scored receipt, in every mode: what happened, and
+//! for each predictor its `P` and `-ln p` of what happened. LRU is not a
+//! candidate predictor: its order states no probability. Over
+//! `fcfs-lazy-lru` nothing is scored and its logs are unchanged. The shrink
+//! is `fcfs-reuse`'s and is not asked.
 //!
 //! Elsewhere `predicted_error` is 0: no predictor of surprise exists at the
 //! other points, so the surprise term is 0 for every option there and
@@ -141,7 +146,7 @@ use crate::record::ForwardRecordClass;
 use om_ir::harness::Digest32;
 use om_ir::regulator::{
     acting_lossless, Decision, DecisionPoint, Happened, Mode, PlanAction, PlanCost, PlanOption,
-    SeqId, Subject, Verdict, VictimRule, MAX_OPTIONS, Q32_31,
+    Predictor, SeqId, Subject, Verdict, VictimRule, MAX_OPTIONS, Q32_31,
 };
 use om_ir::substrate::Backend;
 use om_ir::OmError;
@@ -150,9 +155,9 @@ use om_regulator::regulator::expected_outcome_surprise;
 use om_regulator::{Receipt, Regulator, RegulatorLog};
 use om_sched::abi::pages_needed;
 use om_sched::policy::{
-    calibrated_probability, expected_loss, protected, Admission, AdmissionView, EvictionView,
-    FcfsLane, FcfsReuse, PolicyId, PreemptView, Ratio, SeqView, Settled, ShrinkView, Take, Victim,
-    WaitingView,
+    calibrated_probability, expected_loss, protected, reuse_probability, Admission, AdmissionView,
+    EvictionView, FcfsLane, FcfsReuse, Placement, PolicyId, PreemptView, Ratio, SeqView, Settled,
+    ShrinkView, Take, Victim, WaitingView,
 };
 use om_sched::types::FinishReason;
 use om_sched::{FcfsLazyLru, Policy};
@@ -211,9 +216,11 @@ otherwise, the k counts sorted ascending, L is the one at index ceil(3k/4) - 1 a
 /// policy (`fcfs-reuse`).
 pub const REUSE_ACTING_POLICY_NAME: &str = "fcfs-reuse+regulated";
 /// The version of that policy. Version 2 (packet SC-1b): at evict the
-/// regulator chooses between the two victim orders, and eviction outcomes
-/// are scored in its ledger.
-pub const REUSE_ACTING_POLICY_VERSION: u32 = 2;
+/// regulator chooses between the victim orders, and eviction outcomes are
+/// scored in its ledger. Version 3 (packet SC-1c): every outcome is scored
+/// under Laplace's rule and the calibrated cells, and options are priced
+/// with the predictor of lower accumulated surprise.
+pub const REUSE_ACTING_POLICY_VERSION: u32 = 3;
 
 /// Packet SC-1. The rules of the acting regulated policy over `fcfs-reuse`.
 pub(crate) const REUSE_ACTING_RULES: &str = "\
@@ -222,7 +229,7 @@ once the engine has produced one timeline, a decision with two or more options i
 only if every option is in its point's lossless set on the run's executor (om_ir::regulator::acting_lossless), and otherwise the decision is refused by name and the driver stops; \
 admission, take: as in fcfs-lazy-lru+regulated version 4 (the request's uncached prompt tokens and first pages plus the recompute admitting is expected to force; q, q/2 or 1 query tokens tying at the prefill's pending tokens); \
 shrink: not asked, fcfs-reuse's answer stands; \
-evict: option 0 is the k victims fcfs-reuse chose (PlanAction::Evict, rule reuse order), option 1 the k victims fcfs-lazy-lru would choose (rule default order), offered only when they are another set of pages; each priced at its expected recompute tokens, the sum over its victims of P x page_tokens with P fcfs-reuse's calibrated probability that the block is asked again, each P taken to Q32.31 by flooring and the sum rounded half up to whole tokens, at the measured microseconds of those tokens, at k pages, and with predicted error the sum over its victims of the binary entropy of P in Q32.31 nats (the expected surprise of the outcomes the ledger will score); every settled eviction is recorded in the regulator's ledger as one outcome receipt with -ln of the predicted probability of what happened; \
+evict: the options are the k victims of each order, Laplace's rule (rule laplace order, fcfs-reuse's own and option 0), the calibrated cells (rule reuse order) and fcfs-lazy-lru's (rule default order), each offered only when it is another set of pages than every option before it; every option is priced with one predictor P, the one the regulator selects by surprise: the regulator scores every settled eviction under both predictors (Laplace's rule and the calibrated cells, each read when the block was evicted) as -ln of the probability each gave to what happened, in Q32.31 nats, and accumulates per predictor the count of zero probabilities and the sum of the finite surprises; it selects the predictor with fewer zero probabilities, then the lesser sum, ties and the start to Laplace's rule; an option's price is its expected recompute tokens, the sum over its victims of P x page_tokens, each P floored to Q32.31 and the sum rounded half up to whole tokens, at the measured microseconds of those tokens, at k pages, and with predicted error the sum over its victims of the binary entropy of P in Q32.31 nats; \
 preempt: option 0 is fcfs-reuse's victim, option 1 is fcfs-lazy-lru's victim (the most recently admitted other sequence), offered only when it is another sequence, frees another number of pages, and is not protected (or every candidate is protected); each priced at its expected loss, computed tokens x (times preempted + 1), at the measured microseconds of those tokens, pages freed not counted; \
 predicted error 0 except at evict; ties go to the default";
 
@@ -240,7 +247,7 @@ the policy fcfs-lane asks first and its answer is the default option of every de
 the admission order (the window of 4 by class rank then queue order, the barrier after 8 overtakes) and the re-admission guard are fcfs-lane's and are not asked; \
 admission is asked, as below, for each request the order names; \
 preempt: option 0 is fcfs-lane's victim; option 1 (fcfs-lazy-lru's victim) is offered only when, besides the conditions below, it is of the same class rank as option 0; when fcfs-lane answers nobody (the guard) nothing is asked; \
-every other rule as fcfs-reuse+regulated version 2 with fcfs-lane in place of fcfs-reuse, whose rules are: ";
+every other rule as fcfs-reuse+regulated version 3 with fcfs-lane in place of fcfs-reuse, whose rules are: ";
 
 /// Packet SC-2. The rules of the acting regulated policy over `fcfs-lane`:
 /// [`LANE_ACTING_OWN_RULES`] then `REUSE_ACTING_RULES`.
@@ -620,6 +627,13 @@ impl RegSide {
         }
     }
 
+    /// Packet SC-1c. The predictor the regulator selects by surprise.
+    pub fn selected_predictor(&self) -> Predictor {
+        match self {
+            RegSide::Live { reg, .. } | RegSide::Replay { reg, .. } => reg.selected_predictor(),
+        }
+    }
+
     /// Whether `(seq, key)` is admitted in the regulator.
     pub fn is_live(&self, seq: SeqId, key: om_ir::regulator::ProposerKey) -> bool {
         match self {
@@ -758,9 +772,13 @@ fn q_of(p: Ratio) -> Q32_31 {
 /// Packet SC-1b. The price of evicting `victims`: expected recompute tokens
 /// (the sum of `P x page_tokens`, each `P` floored to Q32.31, the sum
 /// rounded half up to whole tokens) and the expected surprise (the sum of
-/// the binary entropy of each `P`, Q32.31 nats). `P` is
-/// [`calibrated_probability`], the estimate `fcfs-reuse` ranks by.
-fn eviction_price(view: &EvictionView<'_>, victims: &[Victim]) -> Result<(u64, Q32_31), OmError> {
+/// the binary entropy of each `P`, Q32.31 nats). `P` is the `predictor`'s:
+/// [`reuse_probability`] (Laplace) or [`calibrated_probability`] (cells).
+fn eviction_price(
+    view: &EvictionView<'_>,
+    victims: &[Victim],
+    predictor: Predictor,
+) -> Result<(u64, Q32_31), OmError> {
     let mut tokens_q: u128 = 0;
     let mut error: i64 = 0;
     for v in victims {
@@ -775,7 +793,10 @@ fn eviction_price(view: &EvictionView<'_>, victims: &[Victim]) -> Result<(u64, Q
                 ),
             )
         })?;
-        let p = q_of(calibrated_probability(view.calibration, meta, view.now));
+        let p = q_of(match predictor {
+            Predictor::Laplace => reuse_probability(meta, view.now),
+            Predictor::Cells => calibrated_probability(view.calibration, meta, view.now),
+        });
         tokens_q += (p.0 as u128) * u128::from(view.page_tokens);
         error = error
             .checked_add(expected_outcome_surprise(p)?.0)
@@ -1169,11 +1190,15 @@ impl Policy for RegulatedPolicy {
             Happened::NotAskedAgain
         };
         // The borrow ends with the statement, before `settle` borrows again.
-        let asked = self
-            .shared
-            .borrow_mut()
-            .reg
-            .event(|r| r.outcome(Digest32(outcome.hash), outcome.buckets, predicted, happened));
+        let laplace = q_of(outcome.laplace);
+        let asked = self.shared.borrow_mut().reg.event(|r| {
+            r.score(
+                Digest32(outcome.hash),
+                outcome.buckets,
+                happened,
+                &[(Predictor::Laplace, laplace), (Predictor::Cells, predicted)],
+            )
+        });
         self.settle((), asked)
     }
 
@@ -1324,9 +1349,9 @@ impl Policy for RegulatedPolicy {
 }
 
 impl RegulatedPolicy {
-    /// Packet SC-1b. Evict over `fcfs-reuse`: the reuse order or the
-    /// default order, as the regulator chooses. See the module
-    /// documentation.
+    /// Packets SC-1b and SC-1c. Evict over `fcfs-reuse`: Laplace's order,
+    /// the cells' order or the default order, as the regulator chooses,
+    /// priced with its selected predictor. See the module documentation.
     fn evict_reuse(&self, view: &EvictionView<'_>) -> Vec<Victim> {
         let default = FcfsReuse.evict(view);
         let asked = (|| {
@@ -1334,17 +1359,35 @@ impl RegulatedPolicy {
             if !sh.know.measured() || default.is_empty() {
                 return Ok(default.clone());
             }
-            let lru = FcfsLazyLru.evict(view);
+            let take = |ranked: Vec<usize>| -> Vec<Victim> {
+                ranked
+                    .into_iter()
+                    .take(default.len())
+                    .map(|candidate| Victim {
+                        candidate,
+                        placement: Placement::Host,
+                    })
+                    .collect()
+            };
             let set = |v: &[Victim]| v.iter().map(|x| x.candidate).collect::<BTreeSet<usize>>();
-            if set(&lru) == set(&default) {
+            let mut sets: Vec<(VictimRule, Vec<Victim>)> =
+                vec![(VictimRule::LaplaceOrder, default.clone())];
+            for (rule, victims) in [
+                (VictimRule::ReuseOrder, take(FcfsReuse::rank_cells(view))),
+                (VictimRule::DefaultOrder, FcfsLazyLru.evict(view)),
+            ] {
+                if sets.iter().all(|(_, v)| set(v) != set(&victims)) {
+                    sets.push((rule, victims));
+                }
+            }
+            if sets.len() < 2 {
                 return Ok(default.clone());
             }
-            let mut options = Vec::with_capacity(2);
-            for (rule, victims) in [
-                (VictimRule::ReuseOrder, &default),
-                (VictimRule::DefaultOrder, &lru),
-            ] {
-                let (tokens, error) = eviction_price(view, victims)?;
+            let predictor = sh.reg.selected_predictor();
+            let mut options = Vec::with_capacity(sets.len());
+            for (rule, victims) in &sets {
+                let (rule, victims) = (*rule, victims);
+                let (tokens, error) = eviction_price(view, victims, predictor)?;
                 options.push((
                     PlanAction::Evict {
                         rule,
@@ -1362,7 +1405,7 @@ impl RegulatedPolicy {
             let chosen = sh
                 .ask(Subject::Engine, DecisionPoint::PageResidency, &options)?
                 .chosen();
-            Ok(if chosen == 0 { default.clone() } else { lru })
+            Ok(sets.swap_remove(chosen).1)
         })();
         self.settle(default.clone(), asked)
     }
@@ -2069,7 +2112,7 @@ mod tests {
             candidate,
             placement: Placement::Host,
         };
-        let (tokens, error) = eviction_price(&view, &[v(0), v(1)]).unwrap();
+        let (tokens, error) = eviction_price(&view, &[v(0), v(1)], Predictor::Cells).unwrap();
         assert_eq!(tokens, 12);
         let h = |p: f64| -(p * p.ln() + (1.0 - p) * (1.0 - p).ln());
         assert!(
@@ -2077,9 +2120,11 @@ mod tests {
             "{}",
             error.to_f64()
         );
-        let (tokens, _) = eviction_price(&view, &[v(0)]).unwrap();
+        let (tokens, _) = eviction_price(&view, &[v(0)], Predictor::Laplace).unwrap();
         assert_eq!(tokens, 4);
-        let e = eviction_price(&view, &[v(5)]).unwrap_err().to_string();
+        let e = eviction_price(&view, &[v(5)], Predictor::Laplace)
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("a victim is not a candidate"), "{e}");
     }
 }

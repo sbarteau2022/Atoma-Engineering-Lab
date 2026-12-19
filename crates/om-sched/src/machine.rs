@@ -76,9 +76,10 @@ use crate::log::{
 };
 use crate::pages::{key as pkey, BlockHash, BlockManager};
 use crate::policy::{
-    buckets_of, calibrated_probability, policy_digest, Admission, AdmissionView, DraftView,
-    EvictionView, PageMeta, Phase, Placement, Policy, PreemptView, Ratio, ReuseCalibration,
-    RunView, SeqView, Settled, ShrinkView, Take, WaitingEntry, WaitingView, MAX_ADMISSION_WINDOW,
+    buckets_of, calibrated_probability, policy_digest, reuse_probability, Admission, AdmissionView,
+    DraftView, EvictionView, PageMeta, Phase, Placement, Policy, PreemptView, Ratio,
+    ReuseCalibration, RunView, SeqView, Settled, ShrinkView, Take, WaitingEntry, WaitingView,
+    MAX_ADMISSION_WINDOW,
 };
 use crate::record::{
     CancelState, Decision, EvictStop, InputEvent, NoPlanReason, PlanEntry, PlanLimit, Release,
@@ -360,6 +361,7 @@ struct Evicted {
     hash: BlockHash,
     buckets: (u8, u8),
     predicted: Ratio,
+    laplace: Ratio,
 }
 
 /// Deterministic synchronous scheduling core. See the module documentation.
@@ -1523,6 +1525,7 @@ impl SchedulerCore {
             hash,
             buckets: buckets_of(&meta, self.tick),
             predicted: calibrated_probability(&self.calibration, &meta, self.tick),
+            laplace: reuse_probability(&meta, self.tick),
         };
         self.evicted_order.insert(at, e);
         self.evicted_hashes.insert(hash, at);
@@ -1542,6 +1545,7 @@ impl SchedulerCore {
             hash: e.hash,
             buckets: e.buckets,
             predicted: e.predicted,
+            laplace: e.laplace,
             asked_again,
         });
     }
