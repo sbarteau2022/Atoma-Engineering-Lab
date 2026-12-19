@@ -178,3 +178,68 @@ Parts 1 to 4 are written and committed BEFORE any measurement of part 5 is run.
   6.5 If the owner wants the O(n) rule regardless: build it as a second lane variant
       beside the present one, default unchanged, H-5 as its cost gate, and an M1
       acceptance comparison of the two before any default moves.
+
+7. SECOND QUESTION: MOST RECENT AND MOST RELATIONAL (2026-12-19; parts 7.1 to 7.5
+   WERE COMMITTED BEFORE THE TOOL WAS EXTENDED AND BEFORE ANY RUN OF THESE ARMS)
+  7.1 The owner, 2026-12-19 01:12Z, on which earlier occurrence the lane should
+      draft from: "It's probably most recent and most relational". This is the
+      owner's standing position on the typed DAG (ONE_MIND 3.5.3: lookup "by
+      relational context", not by wording) applied to the lane's own choice.
+  7.2 Where the code stands. The lane's rule knows wording and recency only:
+      longest literal suffix match (at least 3), then the most recent end.
+      `DraftView` carries tokens, the page chain, the salt and the stop tokens.
+      It carries NO span kinds and no typed edge of 3.5.3 (follows, calls,
+      returns, reads, writes, cites, same-item): those exist per span in om-dag
+      and the harness, not per token in the view. So the owner's relation in its
+      real form cannot be read by the lane today; a build needs the view to
+      carry the span boundaries and kinds of the sequence. That is a finding of
+      this part whatever the counts say.
+  7.3 Frontier (FRONTIER A-SPEC.2, entries read there, abstracts only). REST
+      (LIT-A-SPEC-01) drafts what most matches continue with (frequency).
+      SAM-Decoding (LIT-A-SPEC-04) keeps one stored end per state. LIT-A-SPEC-08
+      and this lane use the most recent end. No entry chooses among matches by
+      the structure or role of the place a match sits in. Not searched again
+      beyond one query on 2026-12-19 that returned nothing new; a wider search
+      is owed before any claim of novelty.
+  7.4 What can be measured now, and what it is a stand-in for. A relation
+      derived from the token stream alone, with the real Qwen3.5-0.8B
+      tokenizer, no invented graph:
+        skeleton   a token is STRUCTURAL when its decoded text is not empty and
+                   holds no alphanumeric character (white space, line breaks,
+                   brackets, punctuation, markers).
+        frame      of a match of length L ending at i: the last 8 structural
+                   tokens strictly before i - L + 1 (before the match starts,
+                   so the literal match itself adds nothing to it).
+        relation   of a candidate end e to the query end i: how many of the two
+                   frames' tokens agree, read backwards from the match start
+                   until the first difference (0 to 8).
+      Candidates: the 8 most recent earlier occurrences of the longest match.
+      Arms, all scored as part 4 scores (next-token hit, run up to 16):
+        E    most recent (the present rule)
+        S    highest relation, ties to the most recent
+        V    the next token most candidates continue with, ties to the most
+             recent candidate holding it (REST's choice, on the session)
+        R    relation first: over the 8 most recent occurrences of the last 3
+             tokens, highest relation, then longest literal match, then recent
+        O8   oracle: hit if ANY of the 8 candidates continues correctly
+        Oall oracle over every earlier occurrence of the longest match
+      Oall minus E is the most any choice among same-wording matches can add.
+      Limits, stated now: the skeleton is a proxy for typed relation, not the
+      owner's typed edges; text as its own model, not M1 acceptance; 8 and 8
+      are fixed here and not tuned after.
+  7.5 Hypotheses and kill lines (general text = P3, P5, CODE, PROSE):
+      H-6 Headroom exists: Oall exceeds E by at least 2.0 points of hit rate on
+          at least three of the four. KILL: under 1.0 on all four; then the
+          choice among same-wording matches is already made by recency and
+          relation can only pay through different wording (arm R, or typed
+          spans).
+      H-7 S beats E by at least 0.5 points on at least three of the four and
+          loses more than 0.1 on none of the six. KILL: S within 0.1 of E or
+          below on all four.
+      H-8 V beats E by at least 0.5 points on at least two of the four. KILL:
+          V within 0.1 of E or below on all four.
+      H-9 R LOSES to E by at least 1.0 point on at least three of the four:
+          structure without the longest wording is a worse guide than wording.
+          KILL: R at or above E on two or more of the four (then relation
+          first is the better order and the lane's rule is the wrong way round).
+      If H-6 is killed, H-7 and H-8 are reported but cannot hold.
