@@ -23,4 +23,5 @@ mod loop_e2e;
 mod real_endpoint;
 mod recorded_runs;
 mod recorder;
+mod turn_options;
 mod wire_form;

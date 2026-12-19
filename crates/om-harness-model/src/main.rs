@@ -24,6 +24,7 @@
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
+//!                [--turns FILE]
 //!                TASKFILE
 //! ```
 //!
@@ -192,6 +193,26 @@
 //!   report's share it must stay under the trigger. Files past it are cut
 //!   and named.
 //!
+//! # User turns (packet HAR-TURN)
+//!
+//! Opt-in as well: without it the plan is byte for byte the one the options
+//! above make.
+//!
+//! - `--turns FILE` (once): the user turns after the task, in the text
+//!   format of [`om_harness_model::turns_file`] (no JSON): the line
+//!   `om-loop turns v1`, then for each turn a line `turn N LEN` and exactly
+//!   LEN bytes of UTF-8 and a line feed, N counting from 2 (the task is turn
+//!   1). The file is read and checked before anything is written; a fault
+//!   exits 1 naming the byte offset and the turn. The plan (version 8)
+//!   lists the turns and offers `yield_turn` (an optional `reply`): called
+//!   alone, it hands the turn back, and the next turn from the file follows
+//!   its result; with none left the run closes as `TurnsDone`. `finish`
+//!   still ends the whole run. Refused beside `--archive-trigger-permille`,
+//!   which would archive the session's earlier turns out of the history;
+//!   `--reset-trigger-permille` keeps them in its report. A turn source
+//!   other than a file (a port that asks a person) is not offered by this
+//!   command.
+//!
 //! # Manifests and slices (packet CTX-3)
 //!
 //! `om-loop manifest` and `om-loop slice check | submit | merge` build a
@@ -256,6 +277,7 @@ use om_harness_model::slice_command::{
     canonical_exclusions, commit_hex, exclusion_flag, manifest_command, run_slice, slice_command,
     WORKSPACE_NAME,
 };
+use om_harness_model::turns_file::parse_turns;
 use om_harness_model::{
     DirWorkspace, ExchangeOutcome, HttpConfig, HttpModelPort, ShardMemory, WallClock,
 };
@@ -264,7 +286,7 @@ use om_ir::harness_loop::{
     ArchivePolicy, AttemptPolicy, Confinement, EntryKind, Exclusion, FinishVerifier, GraphPolicy,
     LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, MemoryRef, ParamDecl, ParamType, PhasePolicy,
     ProcessTool, ResetPolicy, RetryPolicy, RunPolicy, Sampling, SliceRef, TokenCeiling, ToolDecl,
-    ToolOffer, ToolTarget, WorkspaceRef,
+    ToolOffer, ToolTarget, TurnPolicy, TurnSource, WorkspaceRef,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -303,6 +325,8 @@ struct Args {
     graph: Option<GraphPolicy>,
     /// `--slice DECOMP --slice-name NAME` (packet CTX-3).
     slice: Option<(PathBuf, Vec<u8>)>,
+    /// `--turns FILE` (packet HAR-TURN).
+    turns: Option<PathBuf>,
 }
 
 /// The name the plan gives the memory `--memory` opens.
@@ -360,7 +384,7 @@ fn usage(why: &str) -> ExitCode {
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
-         [--graph-depth N [--graph-file-budget-permille N]]] TASKFILE"
+         [--graph-depth N [--graph-file-budget-permille N]]] [--turns FILE] TASKFILE"
     );
     ExitCode::from(2)
 }
@@ -406,6 +430,7 @@ fn parse_args() -> Result<Args, String> {
     let mut slice_name: Option<Vec<u8>> = None;
     let mut graph_depth: Option<u32> = None;
     let mut graph_file_budget: Option<u16> = None;
+    let mut turns: Option<PathBuf> = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -529,6 +554,11 @@ fn parse_args() -> Result<Args, String> {
                     value("--graph-file-budget-permille")?,
                 )?)
             }
+            "--turns" => {
+                if turns.replace(PathBuf::from(value("--turns")?)).is_some() {
+                    return Err("--turns is given twice".to_string());
+                }
+            }
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => {
                 if task.replace(PathBuf::from(other)).is_some() {
@@ -647,6 +677,12 @@ fn parse_args() -> Result<Args, String> {
         };
     // Sorted: the plan names its build tools in ascending order.
     build_tools.sort();
+    if turns.is_some() && archive.is_some() {
+        return Err(
+            "--turns and --archive-trigger-permille: a session's earlier turns would be archived out of the history; give one (--reset-trigger-permille keeps them)"
+                .to_string(),
+        );
+    }
     if campaign.is_some() && judges.is_empty() {
         return Err(
             "--campaign names the campaign of the judged receipt; give a --judge".to_string(),
@@ -684,6 +720,7 @@ fn parse_args() -> Result<Args, String> {
         workspace,
         graph,
         slice,
+        turns,
     })
 }
 
@@ -713,6 +750,7 @@ fn str_param(name: &[u8], max_bytes: u32, description: &[u8]) -> ParamDecl {
 fn plan_for(
     args: &Args,
     task: Vec<u8>,
+    turns: Option<Vec<Vec<u8>>>,
     max_output_tokens: u32,
     mcp: McpTools,
     slice: Option<SliceRef>,
@@ -935,6 +973,24 @@ fn plan_for(
             target: ToolTarget::GraphWalk,
         });
     }
+    let turns = turns.map(|list| {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"yield_turn".to_vec(),
+                description: b"End your answer to the user's current message and hand the turn back. Call it alone. If the user has another message it follows the result; if not, the session ends. finish still ends the whole task.".to_vec(),
+                params: vec![ParamDecl {
+                    name: b"reply".to_vec(),
+                    ty: ParamType::Str { max_bytes: 65536 },
+                    description: b"Your answer to the user's current message.".to_vec(),
+                    required: false,
+                }],
+            },
+            target: ToolTarget::Yield,
+        });
+        TurnPolicy {
+            source: TurnSource::Listed(list),
+        }
+    });
     let policy = RunPolicy {
         hooks: args.hooks,
         phases,
@@ -946,6 +1002,7 @@ fn plan_for(
         workspace,
         graph: args.graph,
         slice,
+        turns,
     };
     LoopPlan::new(LoopPlanParts {
         system: b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec(),
@@ -1122,6 +1179,16 @@ fn run(args: Args) -> Result<(), String> {
     if std::str::from_utf8(&task).is_err() {
         return Err("the task file is not UTF-8".to_string());
     }
+    // Packet HAR-TURN: the later turns are read and checked before anything
+    // is written.
+    let turns = match &args.turns {
+        None => None,
+        Some(file) => {
+            let bytes = fs::read(file)
+                .map_err(|e| format!("cannot read the turns file {}: {e}", file.display()))?;
+            Some(parse_turns(&bytes)?)
+        }
+    };
     fs::create_dir_all(&args.out)
         .map_err(|e| format!("cannot create {}: {e}", args.out.display()))?;
     let out = fs::canonicalize(&args.out).map_err(|e| e.to_string())?;
@@ -1181,7 +1248,14 @@ fn run(args: Args) -> Result<(), String> {
             (tools, Some(executor))
         }
     };
-    let plan = plan_for(&args, task.clone(), max_output_tokens, mcp_tools, slice)?;
+    let plan = plan_for(
+        &args,
+        task.clone(),
+        turns,
+        max_output_tokens,
+        mcp_tools,
+        slice,
+    )?;
     write(&out.join("plan.bin"), &plan.encode())?;
 
     let engine = if args.no_executor {
@@ -1214,6 +1288,7 @@ fn run(args: Args) -> Result<(), String> {
             },
             memory: memory.as_mut().map(|m| m as _),
             workspace: workspace.as_mut().map(|w| w as _),
+            turns: None,
         };
         run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
     } else if plan.parts().verifier.is_some() {

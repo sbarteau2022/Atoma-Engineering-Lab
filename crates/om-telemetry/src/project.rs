@@ -39,6 +39,7 @@
 //! Archive entry  archive                              (no input)
 //! Reset entry    reset              TurnStart         (packet CTX-1b)
 //! Handed entry   files_handed                         (packet CTX-2)
+//! UserTurn entry user_turn                            (packet HAR-TURN)
 //! Intent entry   intent             BeforeCall(call)
 //! Attempt entry  attempt            AfterTool(call)   (packet LOOP-2)
 //! Turn entry     turn_shape         TurnStart
@@ -50,6 +51,7 @@
 //!                note_kept | memory_answered | memory_failed
 //!                readback_ok | readback_refused  (packet CTX-1b)
 //!                file_read | graph_walked  (packet CTX-2)
+//!                yielded  (packet HAR-TURN)
 //!                                   BeforeCall(i)     (one for each call i)
 //!                notice_tail                          (if a tail notice was added)
 //! Close entry    close
@@ -76,7 +78,7 @@ use om_ir::harness_loop::{
     ArgFault, AttemptFault, CallRecord, CallRefusal, Disposition, EntryKind, GateResult,
     GraphFault, InputPoint, LoopOutcome, LoopPlan, MemoryOp, ModelFailureKind, NoteKind,
     NoticeRole, PathFault, ResetMemory, SchemaWhy, SkipCause, StopReason, SummaryLabel, TurnBody,
-    TurnShape,
+    TurnFrom, TurnShape, YieldNext,
 };
 use om_ir::OmError;
 use std::collections::{BTreeMap, BTreeSet};
@@ -112,6 +114,8 @@ fn outcome_name(outcome: LoopOutcome) -> String {
         LoopOutcome::Stalled => "stalled".to_string(),
         LoopOutcome::ReportUnrenderable => "report_unrenderable".to_string(),
         LoopOutcome::ReadbackFailed => "readback_failed".to_string(),
+        LoopOutcome::TurnsDone => "turns_done".to_string(),
+        LoopOutcome::TurnSourceFailed => "turn_source_failed".to_string(),
     }
 }
 
@@ -288,6 +292,7 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
             i64::try_from(*entries).ok(),
             None,
         ),
+        CallRefusal::YieldBesideOthers => ("yield_beside_others".to_string(), None, None),
     }
 }
 
@@ -677,6 +682,25 @@ impl<'a> Builder<'a> {
                         &from,
                     );
                 }
+                EntryKind::UserTurn(u) => {
+                    let mut from = vec![("text", u.text)];
+                    let choice = match u.from {
+                        TurnFrom::Plan if u.index == 1 => "task",
+                        TurnFrom::Plan => "listed",
+                        TurnFrom::Port(id) => {
+                            from.push(("port", id));
+                            "port"
+                        }
+                    };
+                    self.decide(
+                        entry,
+                        &mut ordinal,
+                        (u.after_turn > 0).then_some(u.after_turn),
+                        None,
+                        (DecisionKind::UserTurn, choice, Some(i64::from(u.index))),
+                        &from,
+                    );
+                }
                 EntryKind::Turn(t) => {
                     self.turn(entry, t, &mut ordinal)?;
                     turn_count += 1;
@@ -928,7 +952,8 @@ impl<'a> Builder<'a> {
                     | CallRefusal::AttemptUnstated(_)
                     | CallRefusal::NoSuchCut
                     | CallRefusal::PathRefused(_)
-                    | CallRefusal::GraphRefused { .. } => DecisionKind::CallRefused,
+                    | CallRefusal::GraphRefused { .. }
+                    | CallRefusal::YieldBesideOthers => DecisionKind::CallRefused,
                 };
                 (kind, choice, arg) = (decided, word, n);
             }
@@ -1089,6 +1114,27 @@ impl<'a> Builder<'a> {
                     DecisionKind::GraphWalked,
                     "walked".to_string(),
                     i64::try_from(*entries).ok(),
+                );
+            }
+            Disposition::Yielded {
+                user_turn,
+                reply,
+                next,
+            } => {
+                let word = match next {
+                    YieldNext::Delivered => "delivered",
+                    YieldNext::Ended => "ended",
+                    YieldNext::SourceFailed => "source_failed",
+                };
+                row.disposition = "yielded".to_string();
+                row.detail = Some(word.to_string());
+                row.detail_arg = Some(i64::from(*user_turn));
+                row.result = Some(*reply);
+                from.push(("reply", *reply));
+                (kind, choice, arg) = (
+                    DecisionKind::Yielded,
+                    word.to_string(),
+                    Some(i64::from(*user_turn)),
                 );
             }
         }

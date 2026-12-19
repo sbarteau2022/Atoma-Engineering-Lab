@@ -68,6 +68,52 @@
 //! is what lets [`super::replay_loop`] rebuild every text and compare its
 //! digest with the one in the receipt.
 //!
+//! # User turns (packet HAR-TURN)
+//!
+//! A plan of version 8 may carry a turn policy: the user turns after the
+//! task, either listed in the plan or supplied by a [`TurnPort`]. The task
+//! is user turn 1, and with a turn policy its `UserTurn` entry is minted
+//! right after `Open`.
+//!
+//! - **What yields the turn.** A call of the plan's one tool of target
+//!   `Yield`, accepted by the schema like any call, *alone* in its reply. A
+//!   reply that is text with no call is idle, as before; it never yields. A
+//!   yield beside any other call refuses the whole turn before any side
+//!   effect (`YieldBesideOthers`), checked after a finish beside others and
+//!   before each call. A yield while a readback is due is refused
+//!   `ReadbackDue`, like any other call.
+//! - **A delivered turn.** The next turn is asked for only now, after the
+//!   yield: from the plan's list, or from the port with the index it must
+//!   carry. The `UserTurn` entry is minted during the model turn, before its
+//!   `Turn` receipt, with `after_turn` set to that model turn; the call's
+//!   disposition is `Yielded { Delivered }`, and the user text follows the
+//!   call's result in the history. A port's answer is a recorded reading:
+//!   its text is in the store by digest, so replay needs no port.
+//! - **No turn left.** A yield with none left is `Yielded { Ended }` and the
+//!   run ends `TurnsDone`. That is never `Finished`: an open gate stays
+//!   open. `finish` still ends the whole run whatever turns are left.
+//! - **A failing source.** A port that refuses, answers another index (a
+//!   turn given twice or out of order), an empty text, a text over
+//!   [`om_ir::harness_loop::MAX_USER_TURN_BYTES`] or not UTF-8 is a fault
+//!   at `TurnSource`; the call is `Yielded { SourceFailed }` and the run
+//!   ends `TurnSourceFailed`. A listed source never fails.
+//! - **At open.** A port source with no port, or a port with an all-zero
+//!   identity, does not open; a port given for a plan that takes no turns
+//!   from a port is refused as ambiguous.
+//! - **Per user turn, per run.** The phases (research, hypothesis, build)
+//!   start over with each user turn. The gate, the attempts and the stall
+//!   limit, every budget, the slice and the archive/reset policies are per
+//!   run and span the session. The repeat count is per run too, and skips
+//!   `Yielded` calls: a yield neither counts as a repeat nor breaks a run
+//!   of repeated calls across user turns. The calls recorded since the last
+//!   attempt (an attempt's approach) include yields.
+//! - **Reset.** The facts carry the turn policy and every user turn (facts
+//!   version 5); the report restates the current user turn in its fixed
+//!   part and lists the earlier ones in a cuttable section;
+//!   `report_recall` brings any of them back by its entry.
+//! - **Graph.** A user turn is a node `user:N`; each call links `for_turn`
+//!   to the user turn it answered.
+//!
 //! # Stated limits
 //!
 //! - The capability gate re-states the order of checks of [`crate::Engine`]
@@ -109,7 +155,8 @@
 use super::graph::{self, GraphSection, LinkKind, Node};
 use super::log::LoopLog;
 use super::ports::{
-    Dispatched, LoopPorts, MemoryPort, ModelPort, RunControl, ToolPort, VerifierPort, VerifyAnswer,
+    Dispatched, LoopPorts, MemoryPort, ModelPort, RunControl, ToolPort, TurnAnswer, TurnPort,
+    VerifierPort, VerifyAnswer,
 };
 use super::shown;
 use super::sitrep::{self, SitrepFacts};
@@ -126,7 +173,8 @@ use om_ir::harness_loop::{
     MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall,
     NoteKind, NoticeRole, NoticeWhen, ParamType, ReplyRecord, ResetBody, ResetMemory, ResetPolicy,
     SchemaWhy, SkipCause, SummaryLabel, SummaryRecord, TokenCeiling, ToolDecl, ToolTarget,
-    TurnBody, TurnShape, REPORT_BYTES_PER_TOKEN,
+    TurnBody, TurnFrom, TurnShape, TurnSource, UserTurnBody, YieldNext, MAX_USER_TURN_BYTES,
+    REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 
@@ -238,6 +286,10 @@ pub enum FaultSite {
     /// A file read of call `call` (packet CTX-2): the workspace could not
     /// read the file (the chain records the refusal `unreadable`).
     Workspace { call: u32 },
+    /// The yield of call `call` (packet HAR-TURN): the turn source refused,
+    /// or answered what the loop cannot take (the chain records
+    /// `source_failed` and the run closes `turn_source_failed`).
+    TurnSource { call: u32 },
 }
 
 /// What a turn decided about the run.
@@ -330,6 +382,20 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     /// Packet CTX-2: each reset's work graph section, by number less one;
     /// `None` without a graph policy.
     reset_graphs: Vec<Option<GraphSection>>,
+    /// Packet HAR-TURN: the turn port and its identity, for a plan whose
+    /// turns come from one.
+    turn_port: Option<(&'a mut dyn TurnPort, Digest32)>,
+    /// The user turn the model is answering, from 1; 0 for a plan with no
+    /// turn policy.
+    user_turn: u32,
+    /// The research and hypothesis records the run held when the current
+    /// user turn arrived: the phase rule counts only the records after it.
+    phase_mark: (usize, usize),
+    /// The text of the user turn a yield of this turn received, appended to
+    /// the history right after the yield's result.
+    pending_user: Option<Vec<u8>>,
+    /// The outcome a yield of this turn ended the session with.
+    turns_over: Option<LoopOutcome>,
 }
 
 /// What the loop keeps of one attempt at the gate.
@@ -433,6 +499,7 @@ pub fn run_loop_verified<S: DeliverableStore + ?Sized>(
         verifier: Some(verifier),
         memory: None,
         workspace: None,
+        turns: None,
     };
     open(plan, model, tools, control, store, ports)?.run()
 }
@@ -465,7 +532,38 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         verifier,
         memory,
         workspace,
+        turns,
     } = ports;
+    let parts = plan.parts();
+    let turn_port = match parts.policy.turns.as_ref().map(|t| &t.source) {
+        // A port beside a plan that takes no turns from one is ambiguous
+        // (which source answers?), so the run does not open.
+        None | Some(TurnSource::Listed(_)) if turns.is_some() => {
+            return Err(LoopAbort::unopened(refuse(
+                "a turn port was given and the plan takes no user turns from a port (it lists them, or has no turn policy)",
+                format!("turns={}", parts.policy.turns.is_some()),
+            )))
+        }
+        None | Some(TurnSource::Listed(_)) => None,
+        Some(TurnSource::Port { name }) => match turns {
+            None => {
+                return Err(LoopAbort::unopened(refuse(
+                    "the plan takes its user turns from a turn port and no turn port was given",
+                    format!("turns={}", String::from_utf8_lossy(name)),
+                )))
+            }
+            Some(port) => {
+                let id = port.identity();
+                if id == Digest32::ZERO {
+                    return Err(LoopAbort::unopened(refuse(
+                        "the turn port names an all-zero identity",
+                        format!("turns={}", String::from_utf8_lossy(name)),
+                    )));
+                }
+                Some((port, id))
+            }
+        },
+    };
     let identity = model.identity();
     if identity == Digest32::ZERO {
         return Err(LoopAbort::unopened(refuse(
@@ -482,7 +580,6 @@ fn open<'a, S: DeliverableStore + ?Sized>(
             )))
         }
     };
-    let parts = plan.parts();
     if let Some(named) = &parts.verifier {
         if verifier.is_none() {
             return Err(LoopAbort::unopened(refuse(
@@ -531,6 +628,32 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         model: identity,
         window,
     });
+    // Packet HAR-TURN: under a turn policy the task is user turn 1, received
+    // at open; its entry comes right after `Open`.
+    let user_turn = match &parts.policy.turns {
+        None => 0,
+        Some(_) => {
+            let text = match store.put(&parts.task) {
+                Ok(d) => d,
+                Err(error) => {
+                    return Err(Box::new(LoopAbort {
+                        error,
+                        log,
+                        turns: 0,
+                        faults: Vec::new(),
+                    }))
+                }
+            };
+            log.mint(EntryKind::UserTurn(UserTurnBody {
+                index: 1,
+                after_turn: 0,
+                text,
+                text_len: parts.task.len() as u64,
+                from: TurnFrom::Plan,
+            }));
+            1
+        }
+    };
     Ok(Machine {
         plan,
         model,
@@ -575,6 +698,11 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         restated_turn: None,
         workspace,
         reset_graphs: Vec::new(),
+        turn_port,
+        user_turn,
+        phase_mark: (0, 0),
+        pending_user: None,
+        turns_over: None,
     })
 }
 
@@ -1280,6 +1408,20 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     body,
                 );
             }
+        } else if reply.calls.len() > 1 && self.holds_yield(&reply.calls) {
+            for native in &reply.calls {
+                let text = if self.is_yield(native) {
+                    shown::yield_beside_text()
+                } else {
+                    shown::turn_refused_yield_text()
+                };
+                self.refuse_call(
+                    native,
+                    CallRefusal::YieldBesideOthers,
+                    text.to_string(),
+                    body,
+                );
+            }
         } else {
             for (index, native) in reply.calls.iter().enumerate() {
                 if ceiling_hit {
@@ -1321,6 +1463,11 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     _ => self.since_attempt.push((record.name, record.args)),
                 }
                 self.feed(native, record, text, body);
+                if let Some(user) = self.pending_user.take() {
+                    // Packet HAR-TURN: the next user turn follows the yield's
+                    // result, as the user's own message.
+                    self.messages.push(Message::User(user));
+                }
             }
         }
 
@@ -1350,6 +1497,9 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
 
         if finished {
             return Ok(After::Stop(LoopOutcome::Finished));
+        }
+        if let Some(outcome) = self.turns_over {
+            return Ok(After::Stop(outcome));
         }
         if self.stall_reached {
             return Ok(After::Stop(LoopOutcome::Stalled));
@@ -1383,13 +1533,33 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         calls.iter().any(|c| self.is_finish(c))
     }
 
+    fn is_yield(&self, native: &NativeCall) -> bool {
+        matches!(
+            self.plan.tool(&native.call.name),
+            Some((
+                _,
+                ToolDecl {
+                    target: ToolTarget::Yield,
+                    ..
+                }
+            ))
+        )
+    }
+
+    fn holds_yield(&self, calls: &[NativeCall]) -> bool {
+        calls.iter().any(|c| self.is_yield(c))
+    }
+
     /// Counts the repeated fingerprints of the calls of this turn; true when
     /// the limit is reached (and the count starts over).
     fn repeat_reached(&mut self, body: &TurnBody) -> bool {
         let limit = self.plan.parts().budget.repeat_limit;
         let mut reached = false;
         for record in &body.calls {
-            if matches!(record.disposition, Disposition::Finished { .. }) {
+            if matches!(
+                record.disposition,
+                Disposition::Finished { .. } | Disposition::Yielded { .. }
+            ) {
                 continue;
             }
             let mut bytes = Vec::with_capacity(96);
@@ -1513,8 +1683,10 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         if let Some(phases) = &parts.policy.phases {
             let build = phases.build_tools.contains(&call.name);
             let hypothesis = matches!(decl.target, ToolTarget::Hypothesis);
-            let no_research = self.research.is_empty();
-            let no_hypothesis = self.hypotheses.is_empty();
+            // Packet HAR-TURN: per user turn. Only the records made since
+            // the current user turn arrived count (none before turn 2).
+            let no_research = self.research.len() <= self.phase_mark.0;
+            let no_hypothesis = self.hypotheses.len() <= self.phase_mark.1;
             let missing = if build && (no_research || no_hypothesis) {
                 Some((no_research, no_hypothesis))
             } else if hypothesis && no_research {
@@ -1557,6 +1729,10 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         };
 
         match &decl.target {
+            ToolTarget::Yield => {
+                let (disposition, text) = self.yield_turn(index, values)?;
+                Ok((record(raw, disposition, &text), text))
+            }
             ToolTarget::Finish => {
                 // `summary` is optional: absent is the empty claim. Present,
                 // the schema check above has passed it as a string.
@@ -2301,6 +2477,102 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 )
             }
         }
+    }
+
+    /// A yield (packet HAR-TURN): the reply is stored, the source is asked
+    /// for the next user turn, and what it answered is recorded. A delivered
+    /// turn is stored, its `UserTurn` entry minted, and its text queued to
+    /// follow the yield's result; no turn left, or a source fault, ends the
+    /// session after this turn's receipt.
+    fn yield_turn(
+        &mut self,
+        index: u32,
+        values: &[(Vec<u8>, ArgValue)],
+    ) -> Result<(Disposition, String), OmError> {
+        let plan: &'a LoopPlan = self.plan;
+        let Some(turns) = &plan.parts().policy.turns else {
+            return Err(refuse(
+                "a yield under a plan with no turn policy (the plan check rules this out)",
+                format!("turn={}, call={index}", self.turn_number()),
+            ));
+        };
+        // `reply` is optional; the schema check above passed it as a string.
+        let reply = text_arg(values, b"reply").unwrap_or_default().to_vec();
+        let reply_digest = self.store.put(&reply)?;
+        let current = self.user_turn;
+        let asked = current + 1;
+        let answer: Result<Option<(Vec<u8>, TurnFrom)>, String> = match &turns.source {
+            TurnSource::Listed(list) => Ok(list
+                .get(asked as usize - 2)
+                .map(|text| (text.clone(), TurnFrom::Plan))),
+            TurnSource::Port { .. } => {
+                let Some((port, id)) = self.turn_port.as_mut() else {
+                    return Err(refuse(
+                        "the plan takes its user turns from a turn port and no turn port was given",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                let id = *id;
+                let answered = port.next_turn(asked, &reply);
+                self.after_tool(index);
+                match answered {
+                    Err(e) => Err(format!(
+                        "user turn {asked}: the turn source refused: {e}"
+                    )),
+                    Ok(TurnAnswer::End) => Ok(None),
+                    Ok(TurnAnswer::Turn { index: given, .. }) if given != asked => Err(format!(
+                        "user turn {asked}: the turn source answered turn {given} (a turn given twice, or out of order)"
+                    )),
+                    Ok(TurnAnswer::Turn { text, .. })
+                        if text.is_empty()
+                            || text.len() > MAX_USER_TURN_BYTES
+                            || std::str::from_utf8(&text).is_err() =>
+                    {
+                        Err(format!(
+                            "user turn {asked}: the turn source answered a text that is empty, longer than {MAX_USER_TURN_BYTES} bytes or not UTF-8 (len={})",
+                            text.len()
+                        ))
+                    }
+                    Ok(TurnAnswer::Turn { text, .. }) => Ok(Some((text, TurnFrom::Port(id)))),
+                }
+            }
+        };
+        let (next, text) = match answer {
+            Ok(Some((text, from))) => {
+                let digest = self.store.put(&text)?;
+                self.log.mint(EntryKind::UserTurn(UserTurnBody {
+                    index: asked,
+                    after_turn: self.turn_number(),
+                    text: digest,
+                    text_len: text.len() as u64,
+                    from,
+                }));
+                self.user_turn = asked;
+                self.phase_mark = (self.research.len(), self.hypotheses.len());
+                self.pending_user = Some(text);
+                (
+                    YieldNext::Delivered,
+                    shown::yield_delivered_text(current, asked),
+                )
+            }
+            Ok(None) => {
+                self.turns_over = Some(LoopOutcome::TurnsDone);
+                (YieldNext::Ended, shown::yield_ended_text(current))
+            }
+            Err(words) => {
+                self.fault(FaultSite::TurnSource { call: index }, words);
+                self.turns_over = Some(LoopOutcome::TurnSourceFailed);
+                (YieldNext::SourceFailed, shown::yield_failed_text(current))
+            }
+        };
+        Ok((
+            Disposition::Yielded {
+                user_turn: current,
+                reply: reply_digest,
+                next,
+            },
+            text,
+        ))
     }
 
     /// Checks what a `finish` under an attempt policy states (packet LOOP-2)

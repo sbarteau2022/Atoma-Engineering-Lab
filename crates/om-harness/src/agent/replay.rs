@@ -17,6 +17,13 @@
 //! - the run control gives back the recorded `Input` readings in order;
 //! - the tools answer with what each call's disposition records: a refused
 //!   gate, or the executor identity, how the call ended and the stored output.
+//! - a turn port (packet HAR-TURN, only when the plan's turns come from a
+//!   port) answers with what the chain records: each `UserTurn` entry from
+//!   the port gives back its text from the store by digest, a
+//!   `Yielded { Ended }` call gives back the end, and a
+//!   `Yielded { SourceFailed }` call the refusal; its identity is the one
+//!   the first such entry names. A listed plan needs no port: the turns are
+//!   in the plan.
 //!
 //! The machine mints a fresh log. Replay accepts only if that log is, entry by
 //! entry, the log it was given: every digest equal. Anything else is a refusal
@@ -40,7 +47,7 @@
 use super::log::LoopLog;
 use super::ports::{
     Dispatched, LoopPorts, MemoryPort, ModelError, ModelPort, Reading, RunControl, ToolPort,
-    VerifierPort, VerifyAnswer,
+    TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
 };
 use super::run::{refuse, run_loop_ports, LoopRun};
 use super::workspace::{ListFault, Listing, WorkspaceFault, WorkspacePort};
@@ -50,7 +57,7 @@ use crate::store::DeliverableStore;
 use om_ir::harness::{Budget, Capability, Command, Digest32, Dispatch, RefusalKind, ToolCall};
 use om_ir::harness_loop::{
     CallRefusal, Disposition, EntryKind, Exclusion, InputPoint, MemoryAnswer, ModelFailureKind,
-    ModelReply, PathFault, ResetMemory,
+    ModelReply, PathFault, ResetMemory, TurnFrom, TurnSource, YieldNext,
 };
 use om_ir::OmError;
 use std::collections::VecDeque;
@@ -293,6 +300,38 @@ impl WorkspacePort for RecordedWorkspace {
     }
 }
 
+/// The turn source in replay (packet HAR-TURN): the turns the `UserTurn`
+/// entries name, read from the run's store, and the end or the failure a
+/// yield records, in chain order. No source is asked. Used only when the
+/// plan takes its turns from a port; listed turns are in the plan.
+struct RecordedTurns {
+    identity: Digest32,
+    answers: VecDeque<Result<TurnAnswer, ()>>,
+    fault: Option<String>,
+}
+
+impl TurnPort for RecordedTurns {
+    fn identity(&self) -> Digest32 {
+        self.identity
+    }
+
+    fn next_turn(&mut self, _: u32, _: &[u8]) -> Result<TurnAnswer, OmError> {
+        match self.answers.pop_front() {
+            Some(Ok(answer)) => Ok(answer),
+            Some(Err(())) => Err(refuse(
+                "the turn source failed: the words of the live failure are not in the chain",
+                "recorded",
+            )),
+            None => {
+                self.fault.get_or_insert_with(|| {
+                    "the loop asked the turn source more often than the log records".to_string()
+                });
+                Err(refuse("no recorded user turn", "replay"))
+            }
+        }
+    }
+}
+
 fn refuse_replay(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.loop.replay: {what} ({detail})"))
 }
@@ -353,6 +392,8 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
     let mut memory_answers = VecDeque::new();
     let mut memory_identity = None;
     let mut workspace_answers = VecDeque::new();
+    let mut turn_answers = VecDeque::new();
+    let mut turn_identity = None;
     let verified = plan.parts().verifier.is_some();
     for entry in entries {
         match &entry.body().kind {
@@ -492,6 +533,14 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::GraphWalked { .. } => {}
+                        // Packet HAR-TURN: a delivered turn is answered from
+                        // its `UserTurn` entry, which comes before this
+                        // receipt; the end and the failure are answered here.
+                        Disposition::Yielded { next, .. } => match next {
+                            YieldNext::Delivered => {}
+                            YieldNext::Ended => turn_answers.push_back(Ok(TurnAnswer::End)),
+                            YieldNext::SourceFailed => turn_answers.push_back(Err(())),
+                        },
                         Disposition::Memory { memory, answer, .. } => {
                             memory_identity.get_or_insert(*memory);
                             let bytes = load(store, answer, "memory answer", turn.turn)?;
@@ -533,6 +582,18 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                     memory_answers.push_back(Err(()));
                 }
             },
+            // Packet HAR-TURN: a turn the source gave. Turn 1 (the task)
+            // and listed turns come from the plan and ask no source.
+            EntryKind::UserTurn(u) => {
+                if let TurnFrom::Port(id) = u.from {
+                    turn_identity.get_or_insert(id);
+                    let text = load(store, &u.text, "user turn", u.after_turn)?;
+                    turn_answers.push_back(Ok(TurnAnswer::Turn {
+                        index: u.index,
+                        text,
+                    }));
+                }
+            }
             EntryKind::Open { .. }
             | EntryKind::Intent { .. }
             | EntryKind::Archive { .. }
@@ -571,6 +632,18 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         answers: workspace_answers,
         fault: None,
     };
+    // A run whose source gave no turn names no identity in its receipts;
+    // any non-zero one replays it, since none is recorded.
+    let mut turn_port = RecordedTurns {
+        identity: turn_identity
+            .unwrap_or_else(|| sha256(b"om-loop replay: the turn source never gave a turn")),
+        answers: turn_answers,
+        fault: None,
+    };
+    let from_port = matches!(
+        plan.parts().policy.turns.as_ref().map(|t| &t.source),
+        Some(TurnSource::Port { .. })
+    );
     let ports = LoopPorts {
         verifier: verified.then_some(&mut verifier as &mut dyn VerifierPort),
         memory: plan
@@ -585,6 +658,7 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
             .workspace
             .is_some()
             .then_some(&mut workspace as &mut dyn WorkspacePort),
+        turns: from_port.then_some(&mut turn_port as &mut dyn TurnPort),
     };
     let run = run_loop_ports(
         plan,
@@ -602,6 +676,7 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         &verifier.fault,
         &memory.fault,
         &workspace.fault,
+        &turn_port.fault,
     ]
     .into_iter()
     .flatten()
