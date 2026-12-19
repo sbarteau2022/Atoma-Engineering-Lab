@@ -2044,3 +2044,82 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
     - The harness does not call om-code yet. That is CODE-4.
     - Nothing measured on the M1. All times are debug builds on a
       cloud machine.
+
+28. CODE-4 (THE CODE GRAPH IN THE HARNESS): ORCHESTRATOR'S AUDIT
+    2026-12-19, branch submit/harness-code. Builder commits 2221770
+    and 612d8f4.
+
+  What was built
+    - A code port in om-harness (trait CodePort); om-code implements
+      it over its linked graph; om-loop builds it with --code. The
+      harness does not depend on om-code.
+    - Plan version 10, only when a code policy is asked. Plans 1 to 9
+      are byte for byte as before (parity test with goldens).
+    - Two tools: symbol_read (one symbol's bytes with path, span and
+      digests) and seam_walk (a symbol's seams by class, bounded).
+      Both obey the exclusions and the slice; a file whose bytes
+      differ from the graph's is refused as stale. Answers are tool
+      results, never user messages.
+    - Symbol slices: decomposition text version 2 with interior and
+      boundary symbols; version 1 unchanged. Overlap is refused at
+      symbol level at dispatch; a submission that moves bytes outside
+      its owned symbols is refused; moved seams at merge come from the
+      graph.
+    - Soundness rule, written in the module: the file level is the
+      floor and the symbol level only narrows where the graph proves
+      it. Widened to the file: a by-name method call when a changed
+      type has a method of that name; an unresolved link that writes
+      the changed name; an ambiguous link holding it; a file kept at
+      file level that writes the name; a changed file the two graphs
+      cannot compare.
+
+  First submission, not accepted
+    A file two slices changed by symbol was put together by position
+    and never parsed again. Sent back. Now the merged file is proven
+    in a graph of the merged tree: it must be at symbol level there;
+    every owned symbol must equal its owner's submitted digests; every
+    unowned symbol the base's; the set of definitions must be the one
+    expected; the bytes outside the owned spans must be the base's.
+    An enclosing block with two changing owners inside is held only by
+    the definition count and the outside bytes, and is counted as
+    such in the proof line. The merge's seam text is bounded (hard,
+    FILE and ABI in full; soft and use as counts with the first three
+    sites), with the digest of the full list printed and the full
+    list written on request.
+
+  Measured (builder, tree 16de2c2, debug build, cloud machine)
+    H-PARSE-6: NOT MET. The five enums are 5.5% of harness_loop.rs,
+    but the hard seams' enclosing symbols with the definitions are
+    207,854 of 904,277 bytes in 11 files, 22.9%, against the 20%
+    bound. With soft seams 25.2%.
+    Dogfood, on this packet's own change of three enums: the merge
+    computed 21 hard seams, and they are the compiler's 21
+    non-exhaustive-match errors line for line. The section 20 break
+    is caught without naming the file as boundary by hand.
+    In the same run: 200 FILE seams, 199 of them `.is_empty()` calls
+    kept only because a changed struct has a method of that name; a
+    struct literal missing a new field is a use seam, not a hard one.
+    Graph build 15.6 s; a version 2 merge 31.7 s. No cache.
+
+  My audit
+    Mutants on the first submission: seam_walk not scoped by the
+    slice; the submitted tree's outside digest taken over the base's
+    cuts; the exclusion check skipped for symbol calls. All killed.
+    On the second: body digest not compared in the splice proof; a
+    lost definition accepted. Both killed.
+    Builder's mutants: 30 on the first (29 killed after one test was
+    strengthened; the last was an unreachable second guard, since
+    removed), 15 on the second (all killed).
+    Gates on 612d8f4 are the builder's runs on the final tree:
+    fmt and clippy clean, workspace 2,433 pass, 0 fail, 26 ignored;
+    feature and edge runs pass; every om-freeze check, index, readme,
+    row and repro checks pass. I did not repeat the whole workspace
+    run; CI on the pull request does.
+
+  Open
+    - Symbol pins at a reset are not built. A pin is still a file.
+    - A proven splice is proven as symbols, not as a build.
+    - The method floor is noisy without type inference.
+    - The graph is rebuilt on every command; no cache.
+    - Files the splice did not touch are not hashed again at merge.
+    - Nothing run with a model; nothing on the M1.
