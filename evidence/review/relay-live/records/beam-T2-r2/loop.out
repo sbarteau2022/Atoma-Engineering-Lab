@@ -1,0 +1,18 @@
+endpoint: context window 1048576 reported by http://127.0.0.1:18080/v1/models
+outcome: TimeBudget
+turns: 2
+tool_calls: 4
+tokens_reported: 1071
+http_exchanges: 2
+log_head: 26a969fd36bda6900d9721b41a5d206364f61658a7f7cb116f342ba027fd8742
+plan_digest: 8b03c079a989501504090e21158d84a804775a14e8c7f33f7fc4552d0e55d0ca
+replay: the same chain
+wall_millis: 60000
+model_call_limit_millis: min(300000, time left to the wall), never under 1000
+summary_grace_millis: 30000
+summary_call_limit_millis: min(300000, 30000) = 30000
+longest_run_millis: 60000 + 1000 + 30000 = 91000 (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)
+frontier: may open a goal (calls were repeated and the run ended without a finish)
+failed_attempts: 0
+faults: 0
+written under /tmp/rlwork2/beam-T2/loop/out

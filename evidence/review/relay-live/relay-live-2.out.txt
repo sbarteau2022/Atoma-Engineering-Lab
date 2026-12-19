@@ -1,0 +1,206 @@
+RELAY-LIVE-2 raw output (card 4.8 prereg, 6.8 results). Build commit 6d2e115.
+
+run beam T1 model=Beam-1.0-501B-A23B window=1048576
+commit 6d2e115
+start 2026-12-19T18:30:24Z end 2026-12-19T18:30:26Z om-loop exit 0
+beamT1 exit=0
+run beam T2 model=Beam-1.0-501B-A23B window=1048576
+commit 6d2e115
+start 2026-12-19T18:30:27Z end 2026-12-19T18:31:28Z om-loop exit 0
+beamT2 exit=0
+run glm T2 model=z-ai/glm-5.3-flash window=1048576
+commit 6d2e115
+start 2026-12-19T18:31:28Z end 2026-12-19T18:33:00Z om-loop exit 0
+glmT2 exit=0
+
+===== beam-T1
+relay record /tmp/rlwork2/beam-T1/record
+mode=live upstream=https://api.reflection.ai:443/openai/v1 model=Beam-1.0-501B-A23B context_window=1048576
+exchanges: 3 (answered 3, faults 0)
+head: b3e39db73bad6b4add32ef498323d3d93f84fef2258f4170c4e4d02347bc4a14
+PASS
+relay record /tmp/rlwork2/beam-T1/record
+  verified: head b3e39db73bad6b4add32ef498323d3d93f84fef2258f4170c4e4d02347bc4a14
+  mode=live upstream=https://api.reflection.ai:443/openai/v1 model=Beam-1.0-501B-A23B context_window=1048576
+
+record
+  exchanges: 3
+  by status: 200 3
+  faults: none
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: tool_calls 3
+  tool calls by name: shell 2, finish 1
+  upstream's stated usage (3 replies state one): prompt_tokens 916, completion_tokens 195, cached prompt tokens 448
+  request bytes: min 1149 / median 1715 / p90 1715 / max 2215 (n=3)
+  upstream_ms (timings.log, not in the chain): min 353 / median 551 / p90 551 / max 1032 (n=3)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 3 of 3; refused by reason: none
+  prompt tokens, prepared requests in order: 471 580 681
+  prompt tokens: min 471 / median 580 / p90 580 / max 681 (n=3)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 0 of 2
+  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): 2: 468 of 471, 3: 577 of 580
+  prefix an earlier request already held: 1045 of 1261 prompt tokens after the first request (0.8287)
+
+harness run /tmp/rlwork2/beam-T1/run
+  requests in the harness transcript: 3; found in this record by digest: 3
+  run.txt:
+    outcome: Finished
+    turns: 3
+    tool_calls: 2
+    tokens_reported: 1111
+    http_exchanges: 3
+    log_head: 63bef15c5831ca4b8f2979b59c8f10586f4147c0957ed0245aa30ad8b094dbd7
+    plan_digest: 4696f0ff381fe487c488905912a74f06135acb4298627c2c3a8504cecf26e35d
+    replay: the same chain
+    wall_millis: 600000
+    model_call_limit_millis: min(300000, time left to the wall), never under 1000
+    summary_grace_millis: 30000
+    summary_call_limit_millis: min(300000, 30000) = 30000
+    longest_run_millis: 600000 + 1000 + 30000 = 631000 (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)
+    frontier: this run opens no goal
+    summary (FinishClaim): Created two small files in the scratch directory and read them back. file1.txt holds "Hello from file one" and file2.txt holds "Hello from file two".
+    failed_attempts: 0
+    faults: 0
+===== beam-T2
+relay record /tmp/rlwork2/beam-T2/record
+mode=live upstream=https://api.reflection.ai:443/openai/v1 model=Beam-1.0-501B-A23B context_window=1048576
+exchanges: 2 (answered 2, faults 0)
+head: 38366b13b4e4c12cceb1e0e360e453242a855202377a322a4b70dd12307fad1f
+PASS
+relay record /tmp/rlwork2/beam-T2/record
+  verified: head 38366b13b4e4c12cceb1e0e360e453242a855202377a322a4b70dd12307fad1f
+  mode=live upstream=https://api.reflection.ai:443/openai/v1 model=Beam-1.0-501B-A23B context_window=1048576
+
+record
+  exchanges: 2
+  by status: 200 2
+  faults: none
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: tool_calls 2
+  tool calls by name: shell 4, finish 1
+  upstream's stated usage (2 replies state one): prompt_tokens 789, completion_tokens 282, cached prompt tokens 192
+  request bytes: min 1188 / median 1188 / p90 1188 / max 2855 (n=2)
+  upstream_ms (timings.log, not in the chain): min 591 / median 591 / p90 591 / max 1669 (n=2)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 2 of 2; refused by reason: none
+  prompt tokens, prepared requests in order: 484 853
+  prompt tokens: min 484 / median 484 / p90 484 / max 853 (n=2)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 0 of 1
+  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): 2: 481 of 484
+  prefix an earlier request already held: 481 of 853 prompt tokens after the first request (0.5639)
+
+harness run /tmp/rlwork2/beam-T2/run
+  requests in the harness transcript: 2; found in this record by digest: 2
+  run.txt:
+    outcome: TimeBudget
+    turns: 2
+    tool_calls: 4
+    tokens_reported: 1071
+    http_exchanges: 2
+    log_head: 26a969fd36bda6900d9721b41a5d206364f61658a7f7cb116f342ba027fd8742
+    plan_digest: 8b03c079a989501504090e21158d84a804775a14e8c7f33f7fc4552d0e55d0ca
+    replay: the same chain
+    wall_millis: 60000
+    model_call_limit_millis: min(300000, time left to the wall), never under 1000
+    summary_grace_millis: 30000
+    summary_call_limit_millis: min(300000, 30000) = 30000
+    longest_run_millis: 60000 + 1000 + 30000 = 91000 (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)
+    frontier: may open a goal (calls were repeated and the run ended without a finish)
+    failed_attempts: 0
+    faults: 0
+===== glm-T2
+relay record /tmp/rlwork2/glm-T2/record
+mode=live upstream=https://integrate.api.nvidia.com:443/v1 model=z-ai/glm-5.3-flash context_window=1048576
+exchanges: 2 (answered 0, faults 2)
+head: 5effbd56d1e216e793791376bdcfdf06ebf9f286cbc3c7191ed92fbce6d3334b
+PASS
+relay record /tmp/rlwork2/glm-T2/record
+  verified: head 5effbd56d1e216e793791376bdcfdf06ebf9f286cbc3c7191ed92fbce6d3334b
+  mode=live upstream=https://integrate.api.nvidia.com:443/v1 model=z-ai/glm-5.3-flash context_window=1048576
+
+record
+  exchanges: 2
+  by status: none
+  faults: client_gone 2
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: none
+  tool calls by name: none
+  upstream's stated usage (0 replies state one): prompt_tokens 0, completion_tokens 0, cached prompt tokens 0
+  request bytes: min 1188 / median 1188 / p90 1188 / max 1309 (n=2)
+  upstream_ms (timings.log, not in the chain): min 30719 / median 30719 / p90 30719 / max 60583 (n=2)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 2 of 2; refused by reason: none
+  prompt tokens, prepared requests in order: 484 511
+  prompt tokens: min 484 / median 484 / p90 484 / max 511 (n=2)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 0 of 1
+  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): 2: 478 of 484
+  prefix an earlier request already held: 478 of 511 prompt tokens after the first request (0.9354)
+
+harness run /tmp/rlwork2/glm-T2/run
+  requests in the harness transcript: 2; found in this record by digest: 2
+  run.txt:
+    outcome: TimeBudget
+    turns: 2
+    tool_calls: 0
+    tokens_reported: 0
+    http_exchanges: 2
+    log_head: 8a97efe7c68d96d4b0d62837ab8c09eead97f6acca2773fd32e0fbb06786fc47
+    plan_digest: 8b03c079a989501504090e21158d84a804775a14e8c7f33f7fc4552d0e55d0ca
+    replay: the same chain
+    wall_millis: 60000
+    model_call_limit_millis: min(300000, time left to the wall), never under 1000
+    summary_grace_millis: 30000
+    summary_call_limit_millis: min(300000, 30000) = 30000
+    longest_run_millis: 60000 + 1000 + 30000 = 91000 (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)
+    frontier: this run opens no goal
+    failed_attempts: 2
+    faults: 2
+    fault: turn=1 site=ModelCall { attempt: 1 } text=http: the wall budget passed
+    fault: turn=2 site=ModelCall { attempt: 1 } text=http: the wall budget passed
+
+===== replay beam-T1
+replay beam-T1: requests byte-identical to the live run's: 3 of 3 (replay sent 3)
+  live   outcome: Finished
+  replay outcome: Finished
+  live   turns: 3
+  replay turns: 3
+  live   tool_calls: 2
+  replay tool_calls: 2
+  live   http_exchanges: 3
+  replay http_exchanges: 3
+===== replay beam-T2
+replay beam-T2: requests byte-identical to the live run's: 1 of 2 (replay sent 2)
+  live   outcome: TimeBudget
+  replay outcome: TimeBudget
+  live   turns: 2
+  replay turns: 2
+  live   tool_calls: 4
+  replay tool_calls: 4
+  live   http_exchanges: 2
+  replay http_exchanges: 2
+===== replay glm-T2
+replay glm-T2: requests byte-identical to the live run's: 1 of 2 (replay sent 6)
+  live   outcome: TimeBudget
+  replay outcome: TimeBudget
+  live   turns: 2
+  replay turns: 2
+  live   tool_calls: 0
+  replay tool_calls: 0
+  live   http_exchanges: 2
+  replay http_exchanges: 6
+
+===== glm-T2 record timings.log
+seq=1	upstream_ms=60583
+seq=2	upstream_ms=30719
+===== glm-T2 replay om-loop faults
+failed_attempts: 6
+faults: 6
+fault: turn=1 site=ModelCall { attempt: 1 } text=status=504, body="{\"error\":{\"code\":\"upstream_clien"
+fault: turn=1 site=ModelCall { attempt: 2 } text=status=504, body="{\"error\":{\"code\":\"upstream_clien"
+fault: turn=1 site=ModelCall { attempt: 3 } text=status=504, body="{\"error\":{\"code\":\"upstream_clien"
+fault: turn=1 site=ModelCall { attempt: 4 } text=status=504, body="{\"error\":{\"code\":\"upstream_clien"
+fault: turn=1 site=ModelCall { attempt: 5 } text=status=504, body="{\"error\":{\"code\":\"upstream_clien"
+fault: turn=2 site=ModelCall { attempt: 1 } text=status=504, body="{\"error\":{\"code\":\"upstream_clien"
