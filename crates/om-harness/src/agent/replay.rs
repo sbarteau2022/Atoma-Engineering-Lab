@@ -461,12 +461,14 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                                 PathFault::NotAFile => WorkspaceFault::NotAFile,
                                 PathFault::Missing => WorkspaceFault::Missing,
                                 PathFault::TooLarge => WorkspaceFault::TooLarge,
+                                PathFault::SymlinkComponent => WorkspaceFault::SymlinkComponent,
                                 PathFault::Unreadable
                                 | PathFault::Absolute
                                 | PathFault::DotDot
                                 | PathFault::NotCanonical
                                 | PathFault::NotText { .. }
-                                | PathFault::LineRange { .. } => WorkspaceFault::Unreadable(
+                                | PathFault::LineRange { .. }
+                                | PathFault::Excluded => WorkspaceFault::Unreadable(
                                     "the workspace could not read the file: the words of the live failure are not in the chain".to_string(),
                                 ),
                             }));

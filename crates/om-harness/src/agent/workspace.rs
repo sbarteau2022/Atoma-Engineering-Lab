@@ -18,7 +18,7 @@
 
 use crate::digest::sha256;
 use om_ir::harness::Digest32;
-use om_ir::harness_loop::{PathFault, MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_PATH_BYTES};
+use om_ir::harness_loop::{check_workspace_path, PathFault, RunPolicy, MAX_WORKSPACE_FILE_BYTES};
 
 /// What the workspace answered instead of a file's bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +33,9 @@ pub enum WorkspaceFault {
     TooLarge,
     /// The file could not be read; the words go to the run's faults.
     Unreadable(String),
+    /// A component of the path is a symbolic link (packet CTX-3), a link
+    /// to a file inside the root included.
+    SymlinkComponent,
 }
 
 impl WorkspaceFault {
@@ -44,6 +47,7 @@ impl WorkspaceFault {
             WorkspaceFault::Missing => PathFault::Missing,
             WorkspaceFault::TooLarge => PathFault::TooLarge,
             WorkspaceFault::Unreadable(_) => PathFault::Unreadable,
+            WorkspaceFault::SymlinkComponent => PathFault::SymlinkComponent,
         }
     }
 }
@@ -73,23 +77,21 @@ pub fn file_key(path: &[u8], commit: &[u8], bytes: &[u8]) -> Digest32 {
 /// The loop's own path rule, applied before the workspace is asked: a
 /// relative path of UTF-8 components separated by single `/`, none empty,
 /// `.` or `..`, with no backslash or NUL, at most
-/// [`MAX_WORKSPACE_PATH_BYTES`] bytes.
+/// [`om_ir::harness_loop::MAX_WORKSPACE_PATH_BYTES`] bytes
+/// ([`check_workspace_path`]).
 pub fn check_path(path: &[u8]) -> Result<(), PathFault> {
-    if path.first() == Some(&b'/') {
-        return Err(PathFault::Absolute);
-    }
-    if path.split(|b| *b == b'/').any(|c| c == b"..") {
-        return Err(PathFault::DotDot);
-    }
-    if path.is_empty()
-        || path.len() > MAX_WORKSPACE_PATH_BYTES
-        || std::str::from_utf8(path).is_err()
-        || path.iter().any(|b| *b == b'\\' || *b == 0)
-        || path
-            .split(|b| *b == b'/')
-            .any(|c| c.is_empty() || c == b".")
-    {
-        return Err(PathFault::NotCanonical);
+    check_workspace_path(path)
+}
+
+/// Every refusal the loop makes of a path before the workspace is asked,
+/// in this order: the path rule ([`check_path`]), then the workspace's
+/// exclusions (packet CTX-3, [`PathFault::Excluded`]).
+pub fn scope_check(path: &[u8], policy: &RunPolicy) -> Result<(), PathFault> {
+    check_path(path)?;
+    if let Some(w) = &policy.workspace {
+        if w.exclusions.iter().any(|e| e.matches(path)) {
+            return Err(PathFault::Excluded);
+        }
     }
     Ok(())
 }
@@ -155,6 +157,7 @@ pub fn pinned_text(path: &str, commit: &[u8], key: &Digest32, text: &str) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use om_ir::harness_loop::MAX_WORKSPACE_PATH_BYTES;
 
     fn d(n: u8) -> Digest32 {
         Digest32([n; 32])

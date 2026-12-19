@@ -141,16 +141,32 @@
 //!
 //! - `--workspace DIR --workspace-commit HEX` (40 or 64 lowercase hex
 //!   digits; each needs the other): the plan names a workspace called
-//!   `workspace` at that commit (version 6 of the plan) and offers
+//!   `workspace` at that commit (version 6 of the plan; version 7 when it
+//!   carries exclusions, which it does by default, see below) and offers
 //!   `file_read` (`path`, and optional `first` and `last` lines): it reads
 //!   one file under DIR by its relative path. The loop refuses an absolute
-//!   path, a `..` component and a path that is not canonical before DIR is
-//!   asked; DIR refuses a path that leaves it through a symbolic link, one
-//!   that is not a regular file, a missing one and one over 4 MiB. Every
-//!   refusal is receipted. Each file's bytes are stored by digest, and its
+//!   path, a `..` component, a path that is not canonical and an excluded
+//!   path before DIR is asked; DIR refuses every path with a symbolic link
+//!   in any component (a link to a file inside DIR included, packet CTX-3),
+//!   one that is not a regular file, a missing one and one over 4 MiB, and
+//!   checks after opening a file that it is the file it checked (device and
+//!   inode). Every refusal is receipted. Each file's bytes are stored by digest, and its
 //!   key is SHA-256 of `"om-file-v1" 0 path 0 commit 0 bytes`. DIR's own
 //!   path enters neither the plan nor the record, and the commit is
 //!   declared, not checked against DIR.
+//! - Exclusions (packet CTX-3). Whenever `--workspace` is given the plan
+//!   carries the default set, so a `--workspace` plan is version 7: the
+//!   component names `.git`, `.env`, `.ssh`, `.aws`, `.npmrc` and
+//!   `.netrc`, components beginning `.env.`, `id_rsa` or `id_ed25519`, and
+//!   components ending `.pem` or `.key`. `--workspace-exclude PATH`
+//!   (repeatable) adds a canonical path, which refuses that path and every
+//!   path under it; `--workspace-exclude-name NAME` (repeatable) adds a
+//!   whole component name; `--workspace-no-default-excludes` drops the
+//!   default set (with no other exclusion the plan is version 6 again). The
+//!   match is exact, per `/`-separated component, with no globbing
+//!   (`om_ir::harness_loop::Exclusion`). The loop refuses an excluded path
+//!   before DIR is asked, so its bytes never enter the record, a pinned
+//!   file or a manifest.
 //! - `--graph-depth N` (1 ..= 4; needs `--workspace` and
 //!   `--reset-trigger-permille`): at each reset the loop builds the run's
 //!   work graph (proven links over the record and file identity; not a
@@ -223,10 +239,10 @@ use om_harness_model::{
 };
 use om_ir::harness::{Capability, CapabilitySet, Digest32};
 use om_ir::harness_loop::{
-    ArchivePolicy, AttemptPolicy, Confinement, EntryKind, FinishVerifier, GraphPolicy, LoopBudget,
-    LoopPlan, LoopPlanParts, LoopTexts, MemoryRef, ParamDecl, ParamType, PhasePolicy, ProcessTool,
-    ResetPolicy, RetryPolicy, RunPolicy, Sampling, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
-    WorkspaceRef,
+    ArchivePolicy, AttemptPolicy, Confinement, EntryKind, Exclusion, FinishVerifier, GraphPolicy,
+    LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, MemoryRef, ParamDecl, ParamType, PhasePolicy,
+    ProcessTool, ResetPolicy, RetryPolicy, RunPolicy, Sampling, TokenCeiling, ToolDecl, ToolOffer,
+    ToolTarget, WorkspaceRef, MAX_EXCLUSIONS,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -260,7 +276,8 @@ struct Args {
     stall_limit: Option<u32>,
     memory: Option<(PathBuf, u32)>,
     reset: Option<ResetPolicy>,
-    workspace: Option<(PathBuf, Vec<u8>)>,
+    /// The folder, the commit and the exclusions (packet CTX-3).
+    workspace: Option<(PathBuf, Vec<u8>, Vec<Exclusion>)>,
     graph: Option<GraphPolicy>,
 }
 
@@ -340,7 +357,8 @@ fn usage(why: &str) -> ExitCode {
          [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
-         [--workspace DIR --workspace-commit HEX [--graph-depth N [--graph-file-budget-permille N]]] TASKFILE"
+         [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
+         [--workspace-no-default-excludes] [--graph-depth N [--graph-file-budget-permille N]]] TASKFILE"
     );
     ExitCode::from(2)
 }
@@ -380,6 +398,8 @@ fn parse_args() -> Result<Args, String> {
     let mut readback_limit: Option<u32> = None;
     let mut workspace_dir: Option<PathBuf> = None;
     let mut workspace_commit: Option<Vec<u8>> = None;
+    let mut excludes: Vec<Exclusion> = Vec::new();
+    let mut no_default_excludes = false;
     let mut graph_depth: Option<u32> = None;
     let mut graph_file_budget: Option<u16> = None;
     let mut it = std::env::args().skip(1);
@@ -491,6 +511,24 @@ fn parse_args() -> Result<Args, String> {
             "--workspace-commit" => {
                 workspace_commit = Some(commit_hex(&value("--workspace-commit")?)?)
             }
+            "--workspace-exclude" => {
+                let rule = Exclusion::Path(value("--workspace-exclude")?.into_bytes());
+                if let Some(why) = rule.fault() {
+                    return Err(format!("--workspace-exclude: {why}, got {:?}", rule.text()));
+                }
+                excludes.push(rule);
+            }
+            "--workspace-exclude-name" => {
+                let rule = Exclusion::Name(value("--workspace-exclude-name")?.into_bytes());
+                if let Some(why) = rule.fault() {
+                    return Err(format!(
+                        "--workspace-exclude-name: {why}, got {:?}",
+                        rule.text()
+                    ));
+                }
+                excludes.push(rule);
+            }
+            "--workspace-no-default-excludes" => no_default_excludes = true,
             "--graph-depth" => graph_depth = Some(num("--graph-depth", value("--graph-depth")?)?),
             "--graph-file-budget-permille" => {
                 graph_file_budget = Some(num(
@@ -563,9 +601,27 @@ fn parse_args() -> Result<Args, String> {
             readback_limit: readback_limit.unwrap_or(DEFAULT_READBACK_LIMIT),
         }),
     };
+    if workspace_dir.is_none() && (!excludes.is_empty() || no_default_excludes) {
+        return Err(
+            "--workspace-exclude, --workspace-exclude-name and --workspace-no-default-excludes need --workspace"
+                .to_string(),
+        );
+    }
+    if !no_default_excludes {
+        excludes.extend(Exclusion::defaults());
+    }
+    // Canonical: sorted, each once.
+    excludes.sort();
+    excludes.dedup();
+    if excludes.len() > MAX_EXCLUSIONS {
+        return Err(format!(
+            "more than {MAX_EXCLUSIONS} workspace exclusions, got {}",
+            excludes.len()
+        ));
+    }
     let workspace = match (workspace_dir, workspace_commit) {
         (None, None) => None,
-        (Some(dir), Some(commit)) => Some((dir, commit)),
+        (Some(dir), Some(commit)) => Some((dir, commit, excludes)),
         (Some(_), None) => {
             return Err(
                 "--workspace needs --workspace-commit, the commit every file key names".to_string(),
@@ -840,7 +896,7 @@ fn plan_for(
             target: ToolTarget::ReportRecall,
         });
     }
-    let workspace = args.workspace.as_ref().map(|(_, commit)| {
+    let workspace = args.workspace.as_ref().map(|(_, commit, exclusions)| {
         tools.push(ToolDecl {
             offer: ToolOffer {
                 name: b"file_read".to_vec(),
@@ -866,6 +922,7 @@ fn plan_for(
         WorkspaceRef {
             name: WORKSPACE_NAME.to_vec(),
             commit: commit.clone(),
+            exclusions: exclusions.clone(),
         }
     });
     if args.graph.is_some() {
@@ -1049,7 +1106,7 @@ fn run(args: Args) -> Result<(), String> {
     };
     let mut workspace = match &args.workspace {
         None => None,
-        Some((dir, _)) => Some(DirWorkspace::open(dir).map_err(|e| e.to_string())?),
+        Some((dir, _, _)) => Some(DirWorkspace::open(dir).map_err(|e| e.to_string())?),
     };
     let task = fs::read(&args.task)
         .map_err(|e| format!("cannot read the task file {}: {e}", args.task.display()))?;

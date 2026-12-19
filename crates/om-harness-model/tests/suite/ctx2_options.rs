@@ -19,7 +19,7 @@ use om_harness::{replay_loop, DirStore, LoopLog, WorkspaceFault, WorkspacePort};
 use om_harness_model::DirWorkspace;
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{
-    Disposition, EntryKind, GraphPolicy, HandedBody, LoopPlan, TurnBody, WorkspaceRef,
+    Disposition, EntryKind, Exclusion, GraphPolicy, HandedBody, LoopPlan, TurnBody, WorkspaceRef,
 };
 use om_telemetry::DecisionKind;
 use std::path::{Path, PathBuf};
@@ -123,7 +123,10 @@ fn workspace(dir: &TempDir) -> PathBuf {
 /// H-GR-7 on the real file system: a symbolic link out of the root, an
 /// absolute path, a `..` that resolves outside, a directory, a missing file,
 /// a dangling link and a file over the limit are each refused as the fault
-/// they are; a link that stays inside the root is followed.
+/// they are. Packet CTX-3 (H-SL-7): every path with a symbolic link in any
+/// component is refused as `SymlinkComponent`, a link that stays inside the
+/// root and a dangling link included; before CTX-3 the inside link was
+/// followed and the dangling one was `Missing`.
 #[test]
 fn the_folder_port_refuses_what_leaves_the_root_or_is_not_a_file() {
     let dir = TempDir::new("ctx2-port");
@@ -133,15 +136,24 @@ fn the_folder_port_refuses_what_leaves_the_root_or_is_not_a_file() {
     std::os::unix::fs::symlink(root.join("src/a.rs"), root.join("in")).unwrap();
     std::os::unix::fs::symlink(root.join("gone"), root.join("dangling")).unwrap();
     std::os::unix::fs::symlink(dir.path(), root.join("up")).unwrap();
+    std::os::unix::fs::symlink(root.join("src"), root.join("srclink")).unwrap();
     let mut port = DirWorkspace::open(&root).unwrap();
     let limit = 1 << 20;
     assert_eq!(port.read(b"src/a.rs", limit), Ok(A_RS.as_bytes().to_vec()));
-    assert_eq!(port.read(b"in", limit), Ok(A_RS.as_bytes().to_vec()));
-    assert_eq!(port.read(b"out", limit), Err(WorkspaceFault::Escapes));
-    assert_eq!(
-        port.read(b"up/secret.txt", limit),
-        Err(WorkspaceFault::Escapes)
-    );
+    for linked in [
+        &b"in"[..],
+        b"out",
+        b"up/secret.txt",
+        b"dangling",
+        b"srclink/a.rs",
+    ] {
+        assert_eq!(
+            port.read(linked, limit),
+            Err(WorkspaceFault::SymlinkComponent),
+            "{}",
+            String::from_utf8_lossy(linked)
+        );
+    }
     assert_eq!(
         port.read(b"src/../../secret.txt", limit),
         Err(WorkspaceFault::Escapes)
@@ -151,14 +163,31 @@ fn the_folder_port_refuses_what_leaves_the_root_or_is_not_a_file() {
         port.read(absolute.to_str().unwrap().as_bytes(), limit),
         Err(WorkspaceFault::Escapes)
     );
+    assert_eq!(
+        port.read(b"src/./a.rs", limit),
+        Err(WorkspaceFault::Unreadable(
+            "the path is not canonical".to_string()
+        ))
+    );
     assert_eq!(port.read(b"src", limit), Err(WorkspaceFault::NotAFile));
     assert_eq!(
         port.read(b"src/none.rs", limit),
         Err(WorkspaceFault::Missing)
     );
-    // A dangling link names nothing: Missing, not Escapes (stated in the
-    // port's documentation).
-    assert_eq!(port.read(b"dangling", limit), Err(WorkspaceFault::Missing));
+    // A file used as a directory names nothing.
+    assert_eq!(
+        port.read(b"src/a.rs/b", limit),
+        Err(WorkspaceFault::Missing)
+    );
+    // A link swapped in after a good read is refused at the next read.
+    std::fs::rename(root.join("src"), root.join("src-real")).unwrap();
+    std::os::unix::fs::symlink(root.join("src-real"), root.join("src")).unwrap();
+    assert_eq!(
+        port.read(b"src/a.rs", limit),
+        Err(WorkspaceFault::SymlinkComponent)
+    );
+    std::fs::remove_file(root.join("src")).unwrap();
+    std::fs::rename(root.join("src-real"), root.join("src")).unwrap();
     assert_eq!(port.read(b"src/a.rs", 4), Err(WorkspaceFault::TooLarge));
     assert!(matches!(
         port.read(b"\xff", limit),
@@ -222,6 +251,9 @@ fn the_graph_options_pin_the_reached_files_on_the_wire_and_replay() {
             commit: (0..20)
                 .map(|i| u8::from_str_radix(&COMMIT[2 * i..2 * i + 2], 16).unwrap())
                 .collect(),
+            // Packet CTX-3: the default exclusions ride on every
+            // `--workspace` plan.
+            exclusions: Exclusion::defaults(),
         })
     );
     assert_eq!(

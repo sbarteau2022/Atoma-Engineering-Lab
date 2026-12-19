@@ -91,6 +91,7 @@ fn with_work(mut p: LoopPlanParts, graph: Option<GraphPolicy>) -> LoopPlanParts 
     p.policy.workspace = Some(WorkspaceRef {
         name: b"ws".to_vec(),
         commit: COMMIT.to_vec(),
+        exclusions: Vec::new(),
     });
     p.policy.graph = graph;
     p

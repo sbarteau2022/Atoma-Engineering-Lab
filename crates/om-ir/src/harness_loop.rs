@@ -161,6 +161,10 @@ pub const LOOP_PLAN_VERSION_RESET: u16 = 5;
 /// workspace and the graph policy, each an option. A plan with neither keeps
 /// its version 1 to 5 bytes.
 pub const LOOP_PLAN_VERSION_WORK: u16 = 6;
+/// The loop plan encoding version of a plan whose workspace carries
+/// exclusions (packet CTX-3): version 6, then the exclusion list. A plan
+/// whose workspace has no exclusion keeps its version 1 to 6 bytes.
+pub const LOOP_PLAN_VERSION_SCOPE: u16 = 7;
 /// Deepest walk a graph policy may ask (packet CTX-2).
 pub const MAX_GRAPH_DEPTH: u32 = 4;
 /// Most wrong readbacks a reset policy may allow.
@@ -253,6 +257,10 @@ pub const MAX_WORKSPACE_FILE_BYTES: u64 = 4 << 20;
 pub const MAX_WORKSPACE_PATH_BYTES: usize = 4096;
 /// Most file keys one `Handed` entry may name, handed and cut together.
 pub const MAX_HANDED_FILES: usize = 4096;
+/// Most exclusions one workspace may carry (packet CTX-3).
+pub const MAX_EXCLUSIONS: usize = 256;
+/// Longest component name, prefix or suffix an exclusion may hold.
+pub const MAX_EXCLUSION_NAME_BYTES: usize = 255;
 
 /// Most failed model attempts one turn receipt records.
 pub const MAX_RECORDED_FAILURES: usize = 16;
@@ -694,6 +702,148 @@ pub struct WorkspaceRef {
     /// The commit, as given: 20 bytes (SHA-1) or 32 bytes (SHA-256). It is
     /// part of every file key.
     pub commit: Vec<u8>,
+    /// Packet CTX-3: paths the loop refuses before the port is asked, in
+    /// canonical order ([`Exclusion`]'s `Ord`), each once, at most
+    /// [`MAX_EXCLUSIONS`]. Non-empty makes the plan version 7.
+    pub exclusions: Vec<Exclusion>,
+}
+
+/// A path the loop refuses to read (packet CTX-3). The rule is exact and
+/// has no globbing engine: a path is cut at each `/` into components, and
+///
+/// - `Path(p)` matches the path `p` and every path that begins `p/`;
+/// - `Name(n)` matches a path one of whose components is exactly `n`;
+/// - `NamePrefix(s)` matches a path one of whose components begins with `s`;
+/// - `NameSuffix(s)` matches a path one of whose components ends with `s`.
+///
+/// So `Name(".git")` refuses `.git/config` and `a/.git/HEAD` but not
+/// `a.git` or `.gitignore`; `NameSuffix(".pem")` refuses `certs/a.pem` but
+/// not `a.pem.txt`. A name rule matching a directory component refuses
+/// everything under it. The variant order is the canonical order.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Exclusion {
+    /// A canonical workspace path ([`check_workspace_path`]).
+    Path(Vec<u8>),
+    /// A whole component, not `.` or `..`.
+    Name(Vec<u8>),
+    /// The start of a component.
+    NamePrefix(Vec<u8>),
+    /// The end of a component.
+    NameSuffix(Vec<u8>),
+}
+
+impl Exclusion {
+    /// True when this rule refuses `path`.
+    pub fn matches(&self, path: &[u8]) -> bool {
+        let mut parts = path.split(|b| *b == b'/');
+        match self {
+            Exclusion::Path(p) => {
+                path == p.as_slice()
+                    || (path.len() > p.len() && path.starts_with(p) && path[p.len()] == b'/')
+            }
+            Exclusion::Name(n) => parts.any(|c| c == n.as_slice()),
+            Exclusion::NamePrefix(s) => parts.any(|c| c.starts_with(s)),
+            Exclusion::NameSuffix(s) => parts.any(|c| c.ends_with(s)),
+        }
+    }
+
+    fn tag(&self) -> u8 {
+        match self {
+            Exclusion::Path(_) => 0x01,
+            Exclusion::Name(_) => 0x02,
+            Exclusion::NamePrefix(_) => 0x03,
+            Exclusion::NameSuffix(_) => 0x04,
+        }
+    }
+
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Exclusion::Path(b)
+            | Exclusion::Name(b)
+            | Exclusion::NamePrefix(b)
+            | Exclusion::NameSuffix(b) => b,
+        }
+    }
+
+    /// The text form `om-loop` prints: `path:P`, `name:N`,
+    /// `name-prefix:S` or `name-suffix:S`.
+    pub fn text(&self) -> String {
+        let kind = match self {
+            Exclusion::Path(_) => "path",
+            Exclusion::Name(_) => "name",
+            Exclusion::NamePrefix(_) => "name-prefix",
+            Exclusion::NameSuffix(_) => "name-suffix",
+        };
+        format!("{kind}:{}", String::from_utf8_lossy(self.bytes()))
+    }
+
+    /// The default set `om-loop --workspace` carries unless told not to
+    /// (packet CTX-3): `.git`, `.env` and `.env.*`, `*.pem`, `*.key`,
+    /// `id_rsa*`, `id_ed25519*`, `.ssh`, `.aws`, `.npmrc` and `.netrc`, in
+    /// canonical order.
+    pub fn defaults() -> Vec<Exclusion> {
+        let mut out = vec![
+            Exclusion::Name(b".aws".to_vec()),
+            Exclusion::Name(b".env".to_vec()),
+            Exclusion::Name(b".git".to_vec()),
+            Exclusion::Name(b".netrc".to_vec()),
+            Exclusion::Name(b".npmrc".to_vec()),
+            Exclusion::Name(b".ssh".to_vec()),
+            Exclusion::NamePrefix(b".env.".to_vec()),
+            Exclusion::NamePrefix(b"id_ed25519".to_vec()),
+            Exclusion::NamePrefix(b"id_rsa".to_vec()),
+            Exclusion::NameSuffix(b".key".to_vec()),
+            Exclusion::NameSuffix(b".pem".to_vec()),
+        ];
+        out.sort();
+        out
+    }
+
+    /// Why this rule is malformed, or `None`.
+    pub fn fault(&self) -> Option<&'static str> {
+        let b = self.bytes();
+        match self {
+            Exclusion::Path(p) => check_workspace_path(p)
+                .err()
+                .map(|_| "an excluded path is not a canonical workspace path"),
+            Exclusion::Name(_) | Exclusion::NamePrefix(_) | Exclusion::NameSuffix(_)
+                if b.is_empty()
+                    || b.len() > MAX_EXCLUSION_NAME_BYTES
+                    || !is_utf8(b)
+                    || b.iter().any(|c| *c == b'/' || *c == b'\\' || *c < 0x20 || *c == 0x7f) =>
+            {
+                Some("an excluded name is empty, longer than 255 bytes, not UTF-8, or holds a '/', a backslash or a control byte")
+            }
+            Exclusion::Name(n) if n == b"." || n == b".." => {
+                Some("an excluded name is '.' or '..'")
+            }
+            Exclusion::Name(_) | Exclusion::NamePrefix(_) | Exclusion::NameSuffix(_) => None,
+        }
+    }
+}
+
+/// The loop's path rule (packet CTX-2), applied before a workspace is
+/// asked: a relative path of UTF-8 components separated by single `/`,
+/// none empty, `.` or `..`, with no backslash or NUL, at most
+/// [`MAX_WORKSPACE_PATH_BYTES`] bytes.
+pub fn check_workspace_path(path: &[u8]) -> Result<(), PathFault> {
+    if path.first() == Some(&b'/') {
+        return Err(PathFault::Absolute);
+    }
+    if path.split(|b| *b == b'/').any(|c| c == b"..") {
+        return Err(PathFault::DotDot);
+    }
+    if path.is_empty()
+        || path.len() > MAX_WORKSPACE_PATH_BYTES
+        || std::str::from_utf8(path).is_err()
+        || path.iter().any(|b| *b == b'\\' || *b == 0)
+        || path
+            .split(|b| *b == b'/')
+            .any(|c| c.is_empty() || c == b".")
+    {
+        return Err(PathFault::NotCanonical);
+    }
+    Ok(())
 }
 
 /// The work graph at a reset (packet CTX-2, R22 card sections 13a and 13b).
@@ -745,6 +895,14 @@ impl RunPolicy {
             && self.reset.is_none()
             && self.workspace.is_none()
             && self.graph.is_none()
+    }
+
+    /// True when the plan needs version 7 (packet CTX-3): its workspace
+    /// carries an exclusion.
+    pub fn has_scope(&self) -> bool {
+        self.workspace
+            .as_ref()
+            .is_some_and(|w| !w.exclusions.is_empty())
     }
 }
 
@@ -819,6 +977,7 @@ impl LoopPlan {
         let mut out = Vec::new();
         out.extend_from_slice(LOOP_PLAN_MAGIC);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.has_scope() => LOOP_PLAN_VERSION_SCOPE,
             _ if p.policy.workspace.is_some() || p.policy.graph.is_some() => LOOP_PLAN_VERSION_WORK,
             _ if p.policy.reset.is_some() => LOOP_PLAN_VERSION_RESET,
             _ if !p.policy.is_empty() => LOOP_PLAN_VERSION_POLICY,
@@ -869,6 +1028,7 @@ impl LoopPlan {
         if version == LOOP_PLAN_VERSION_POLICY
             || version == LOOP_PLAN_VERSION_RESET
             || version == LOOP_PLAN_VERSION_WORK
+            || version == LOOP_PLAN_VERSION_SCOPE
         {
             match &p.archive {
                 None => put_u8(&mut out, 0x01),
@@ -885,8 +1045,11 @@ impl LoopPlan {
                 }
             }
             put_policy(&mut out, &p.policy);
-            if version == LOOP_PLAN_VERSION_WORK {
+            if version == LOOP_PLAN_VERSION_WORK || version == LOOP_PLAN_VERSION_SCOPE {
                 put_work(&mut out, &p.policy);
+                if version == LOOP_PLAN_VERSION_SCOPE {
+                    put_scope(&mut out, &p.policy);
+                }
             } else if let Some(reset) = &p.policy.reset {
                 put_reset(&mut out, reset);
             }
@@ -998,7 +1161,10 @@ impl LoopPlan {
         })?;
         let mut policy = RunPolicy::default();
         let (archive, verifier) = match version {
-            LOOP_PLAN_VERSION_POLICY | LOOP_PLAN_VERSION_RESET | LOOP_PLAN_VERSION_WORK => {
+            LOOP_PLAN_VERSION_POLICY
+            | LOOP_PLAN_VERSION_RESET
+            | LOOP_PLAN_VERSION_WORK
+            | LOOP_PLAN_VERSION_SCOPE => {
                 let (at, tag) = r.tag("policy plan archive")?;
                 let archive = match tag {
                     0x01 => None,
@@ -1018,10 +1184,21 @@ impl LoopPlan {
                 if version == LOOP_PLAN_VERSION_RESET {
                     policy.reset = Some(read_reset(&mut r)?);
                 }
-                if version == LOOP_PLAN_VERSION_WORK {
+                if version == LOOP_PLAN_VERSION_WORK || version == LOOP_PLAN_VERSION_SCOPE {
                     let work_at = r.at();
                     read_work(&mut r, &mut policy)?;
-                    if policy.workspace.is_none() && policy.graph.is_none() {
+                    if version == LOOP_PLAN_VERSION_SCOPE {
+                        let scope_at = r.at();
+                        read_scope(&mut r, &mut policy)?;
+                        if !policy.has_scope() {
+                            // One plan, one byte string.
+                            return Err(r.refuse_at(
+                                scope_at,
+                                "a version 7 plan whose workspace carries no exclusion",
+                                "exclusions=0",
+                            ));
+                        }
+                    } else if policy.workspace.is_none() && policy.graph.is_none() {
                         // One plan, one byte string.
                         return Err(r.refuse_at(
                             work_at,
@@ -1152,6 +1329,7 @@ fn read_work(r: &mut Reader<'_>, policy: &mut RunPolicy) -> Result<(), OmError> 
         0x02 => Some(WorkspaceRef {
             name: r.text("workspace name", 0, MAX_NAME_BYTES)?,
             commit: r.text("workspace commit", 0, 32)?,
+            exclusions: Vec::new(),
         }),
         other => return Err(r.unknown_tag("work plan workspace", at, other)),
     };
@@ -1164,6 +1342,62 @@ fn read_work(r: &mut Reader<'_>, policy: &mut RunPolicy) -> Result<(), OmError> 
         }),
         other => return Err(r.unknown_tag("work plan graph", at, other)),
     };
+    Ok(())
+}
+
+/// The version 7 tail (packet CTX-3), after the version 6 tail:
+///
+/// ```text
+/// scope     = exclusion_count:u32 (<= 256) exclusion*  (strictly ascending)
+/// exclusion = (0x01 path | 0x02 name | 0x03 name_prefix | 0x04 name_suffix) bytes
+/// ```
+///
+/// The exclusions are the workspace's, so a version 7 plan names one.
+fn put_scope(out: &mut Vec<u8>, p: &RunPolicy) {
+    let exclusions: &[Exclusion] = match &p.workspace {
+        Some(w) => &w.exclusions,
+        None => &[],
+    };
+    put_u32(out, exclusions.len());
+    for e in exclusions {
+        put_u8(out, e.tag());
+        put_bytes(out, e.bytes());
+    }
+}
+
+fn read_scope(r: &mut Reader<'_>, policy: &mut RunPolicy) -> Result<(), OmError> {
+    let at = r.at();
+    let count = r.u32("exclusion count")? as usize;
+    if count > MAX_EXCLUSIONS {
+        return Err(r.refuse_at(
+            at,
+            "more exclusions than a workspace may carry",
+            format!("count={count}, max={MAX_EXCLUSIONS}"),
+        ));
+    }
+    let mut exclusions = Vec::with_capacity(count);
+    for _ in 0..count {
+        let (at, tag) = r.tag("exclusion")?;
+        let bytes = r.text("exclusion bytes", 0, MAX_WORKSPACE_PATH_BYTES)?;
+        exclusions.push(match tag {
+            0x01 => Exclusion::Path(bytes),
+            0x02 => Exclusion::Name(bytes),
+            0x03 => Exclusion::NamePrefix(bytes),
+            0x04 => Exclusion::NameSuffix(bytes),
+            other => return Err(r.unknown_tag("exclusion", at, other)),
+        });
+    }
+    match &mut policy.workspace {
+        Some(w) => w.exclusions = exclusions,
+        None if exclusions.is_empty() => {}
+        None => {
+            return Err(r.refuse_at(
+                at,
+                "a version 7 plan carries exclusions and names no workspace",
+                format!("exclusions={count}"),
+            ))
+        }
+    }
     Ok(())
 }
 
@@ -1259,12 +1493,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_POLICY
         && found != LOOP_PLAN_VERSION_RESET
         && found != LOOP_PLAN_VERSION_WORK
+        && found != LOOP_PLAN_VERSION_SCOPE
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE}"
             ),
         ));
     }
@@ -1900,6 +2135,26 @@ fn check_work(p: &LoopPlanParts, file_read: usize, graph_walk: usize) -> Result<
                 "a workspace commit is not 20 bytes (SHA-1) or 32 bytes (SHA-256)",
                 format!("commit_len={}", w.commit.len()),
             ));
+        }
+        if w.exclusions.len() > MAX_EXCLUSIONS {
+            return Err(broken(
+                "more exclusions than a workspace may carry",
+                format!("count={}, max={MAX_EXCLUSIONS}", w.exclusions.len()),
+            ));
+        }
+        for (i, e) in w.exclusions.iter().enumerate() {
+            if let Some(why) = e.fault() {
+                return Err(broken(
+                    why,
+                    format!("exclusion={}", shown(e.text().as_bytes())),
+                ));
+            }
+            if i > 0 && w.exclusions[i - 1] >= *e {
+                return Err(broken(
+                    "the exclusions are not strictly ascending (sorted, each once)",
+                    format!("exclusion={}", shown(e.text().as_bytes())),
+                ));
+            }
         }
     }
     let Some(g) = &policy.graph else {
@@ -3152,6 +3407,13 @@ pub enum PathFault {
     /// The lines asked are past the file's end, or `first` is past `last`.
     /// `lines` is the file's line count.
     LineRange { content: Digest32, lines: u32 },
+    /// The path matches one of the workspace's exclusions (packet CTX-3);
+    /// the loop refuses it before the workspace is asked.
+    Excluded,
+    /// A component of the path is a symbolic link (packet CTX-3): the
+    /// workspace refuses every such path, a link to a file inside the
+    /// root included.
+    SymlinkComponent,
 }
 
 impl PathFault {
@@ -3163,12 +3425,14 @@ impl PathFault {
             | PathFault::NotAFile
             | PathFault::Missing
             | PathFault::TooLarge
-            | PathFault::Unreadable => true,
+            | PathFault::Unreadable
+            | PathFault::SymlinkComponent => true,
             PathFault::Absolute
             | PathFault::DotDot
             | PathFault::NotCanonical
             | PathFault::NotText { .. }
-            | PathFault::LineRange { .. } => false,
+            | PathFault::LineRange { .. }
+            | PathFault::Excluded => false,
         }
     }
 }
@@ -3871,6 +4135,8 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
                     put_digest(out, content);
                     out.extend_from_slice(&lines.to_le_bytes());
                 }
+                PathFault::Excluded => put_u8(out, 0x0b),
+                PathFault::SymlinkComponent => put_u8(out, 0x0c),
             }
         }
         CallRefusal::GraphRefused { fault, entries } => {
@@ -3997,6 +4263,8 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
                     )?,
                     lines: r.u32("file lines")?,
                 },
+                0x0b => PathFault::Excluded,
+                0x0c => PathFault::SymlinkComponent,
                 other => return Err(r.unknown_tag("path fault", fat, other)),
             })
         }
@@ -7136,6 +7404,7 @@ mod tests {
         p.policy.workspace = Some(WorkspaceRef {
             name: b"repo".to_vec(),
             commit: vec![7; 20],
+            exclusions: Vec::new(),
         });
         p.policy.graph = Some(GraphPolicy {
             depth: 2,

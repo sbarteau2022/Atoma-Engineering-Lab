@@ -1217,10 +1217,13 @@ fn file_read_path<S: DeliverableStore + ?Sized>(
             Ok(Vec::new())
         }
         Disposition::Refused(CallRefusal::PathRefused(
-            fault @ (PathFault::Absolute | PathFault::DotDot | PathFault::NotCanonical),
+            fault @ (PathFault::Absolute
+            | PathFault::DotDot
+            | PathFault::NotCanonical
+            | PathFault::Excluded),
         )) => {
             let path = text_value(native, b"path").unwrap_or_default();
-            if !is_read || workspace::check_path(path) != Err(*fault) {
+            if !is_read || workspace::scope_check(path, &plan.parts().policy) != Err(*fault) {
                 return Err(place(
                     "a path refusal the loop makes before the workspace is not the refusal of the reply's path",
                 ));
@@ -1232,10 +1235,11 @@ fn file_read_path<S: DeliverableStore + ?Sized>(
             | PathFault::NotAFile
             | PathFault::Missing
             | PathFault::TooLarge
-            | PathFault::Unreadable,
+            | PathFault::Unreadable
+            | PathFault::SymlinkComponent,
         )) => {
             let path = text_value(native, b"path").unwrap_or_default();
-            if !is_read || workspace::check_path(path).is_err() {
+            if !is_read || workspace::scope_check(path, &plan.parts().policy).is_err() {
                 return Err(place(
                     "a workspace refusal of a call the loop would have refused before the workspace",
                 ));
@@ -3050,6 +3054,8 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
                     e.digest(content);
                     e.u32(*lines);
                 }
+                PathFault::Excluded => e.u8(0x0b),
+                PathFault::SymlinkComponent => e.u8(0x0c),
             }
         }
         CallRefusal::GraphRefused { fault, entries } => {
@@ -4033,6 +4039,8 @@ pub(crate) fn path_fault_name(f: &PathFault) -> String {
         PathFault::LineRange { content, lines } => {
             format!("line_range lines={lines} content sha256={content}")
         }
+        PathFault::Excluded => "excluded".to_string(),
+        PathFault::SymlinkComponent => "symlink_component".to_string(),
     }
 }
 

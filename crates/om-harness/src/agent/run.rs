@@ -1827,9 +1827,9 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 }
             }
             ToolTarget::FileRead => {
-                // Packet CTX-2: the loop's path rule, then the workspace;
-                // every byte the workspace returns is stored, so replay
-                // answers without it.
+                // Packet CTX-2: the loop's path rule, then (packet CTX-3)
+                // the exclusions, then the workspace; every byte the
+                // workspace returns is stored, so replay answers without it.
                 let Some(path) = text_arg(values, b"path") else {
                     return Err(refuse(
                         "a file read passed the schema check and lacks its path",
@@ -1848,7 +1848,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         | ArgValue::Other(_) => None,
                     })
                 };
-                if let Err(fault) = workspace::check_path(path) {
+                if let Err(fault) = workspace::scope_check(path, &parts.policy) {
                     return Ok(refused(
                         CallRefusal::PathRefused(fault),
                         raw,

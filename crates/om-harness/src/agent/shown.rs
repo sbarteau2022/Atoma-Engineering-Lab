@@ -403,6 +403,8 @@ pub(crate) fn path_refused_text(path: &[u8], fault: &PathFault) -> String {
         PathFault::LineRange { lines, .. } => {
             format!("the lines asked are not first..=last within the file's {lines} lines")
         }
+        PathFault::Excluded => "the path is excluded from this workspace (a credential, key or version-control path, or one the plan excludes)".to_string(),
+        PathFault::SymlinkComponent => "a component of the path is a symbolic link; the workspace reads no path through a link".to_string(),
     };
     format!(
         "refused: cannot read {}: {why}",
