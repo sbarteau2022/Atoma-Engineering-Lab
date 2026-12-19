@@ -21,11 +21,11 @@
 //! | Here | Source | State |
 //! |---|---|---|
 //! | `lookup` | `lookup`, 760-782 | carried |
-//! | `admit` | `admit`, 1105-1177 | carried; the admit-or-hold step is [`Policy::admission`]; every admit and hold is recorded (F10); packet SC-2: under a policy with an admission order ([`Policy::admission_order`]) the order's requests are asked in turn and an admission at queue index above 0 is recorded (`AdmittedAhead`); packet SC-2b: a request the order names that cannot be admitted (no slot, or held) is offered to [`Policy::admission_preempt`], which may preempt one running sequence for it |
+//! | `admit` | `admit`, 1105-1177 | carried; the admit-or-hold step is [`Policy::admission`]; every admit and hold is recorded (F10); packet SC-2: under a policy with an admission order ([`Policy::admission_order`]) the order's requests are asked in turn and an admission at queue index above 0 is recorded (`AdmittedAhead`); packet SC-2b: a request the order names that cannot be admitted (no slot, or held) is offered to [`Policy::admission_preempt`], which may preempt one running sequence for it; packet SC-7: that sequence's slot is the request's whatever the width (no cascade under a width below what runs) |
 //! | `evict_pages` | `evict_pages`, 807-896 | carried; leaf-first filter and refcount rule kept; victims come from [`Policy::evict`]; each round is one typed record with a per-victim outcome (F12); the Host placement is recorded as not honoured |
 //! | `evict_snapshots` | `evict_snapshots`, 956-969 | carried |
 //! | `preempt` | `preempt`, 1181-1211 | carried; adds a per-request thrash count (F14) |
-//! | `build_step` | `next_step`, 1228-1380 | carried with flat weights; the take decision is [`Policy::take`], the victim is [`Policy::preempt`]; running out of pages ends only that request (F2); packet SC-2b: within each phase the sequences are taken in [`Policy::take_order`] (admission order by default); packet SC-4: at most min(`max_seqs_per_step`, width) rows, the width asked of [`Policy::width`] at each step request (admission also stops at it) |
+//! | `build_step` | `next_step`, 1228-1380 | carried with flat weights; the take decision is [`Policy::take`], the victim is [`Policy::preempt`]; running out of pages ends only that request (F2); packet SC-2b: within each phase the sequences are taken in [`Policy::take_order`] (admission order by default); packet SC-4: at most min(`max_seqs_per_step`, width) rows, the width asked of [`Policy::width`] at each step request (admission also stops at it); packet SC-7: under a width below what runs, the rows go to the first sequences of the take order, decode before prefill among them |
 //! | `register_full_blocks` | `register_full_blocks`, 1384-1442 | carried without the typed trie and the session hazard |
 //! | `finish` | `finish`, 1445-1474 | carried |
 //! | `complete_step` | `complete_step`, 1484-1577 | rebuilt: validate everything, then apply (F4, F7) |
@@ -1635,11 +1635,17 @@ impl SchedulerCore {
     fn admit(&mut self) -> Result<(), Refusal> {
         let mut committed_pages = 0usize;
         let mut held: BTreeSet<u64> = BTreeSet::new();
+        // Packet SC-7: a request a sequence was preempted for has that
+        // sequence's slot, whatever the width. Under a width below what runs
+        // (a lowered width preempts nobody), one preemption does not bring
+        // the running set under the width, and without this the request
+        // would be offered a victim again and again until it did.
+        let mut slot_of: Option<u64> = None;
         loop {
             if self.waiting.is_empty() {
                 break;
             }
-            let full = self.running.len() >= self.width as usize;
+            let over = self.running.len() >= self.width as usize;
             let entries: Vec<WaitingEntry> = self
                 .waiting
                 .iter()
@@ -1657,7 +1663,7 @@ impl SchedulerCore {
             });
             let Some(order) = order else {
                 // Head of line: the front only, a hold ends the pass.
-                if full || !self.try_admit(0, &mut committed_pages)? {
+                if over || !self.try_admit(0, &mut committed_pages)? {
                     break;
                 }
                 continue;
@@ -1675,12 +1681,19 @@ impl SchedulerCore {
             let Some(&pick) = order.iter().find(|&&i| !held.contains(&entries[i].request)) else {
                 break;
             };
+            let full = over && slot_of != Some(entries[pick].request);
             if !full && self.try_admit(pick, &mut committed_pages)? {
+                slot_of = None;
                 continue;
             }
             // Packet SC-2b: not admitted (no slot, or held); the policy may
             // preempt a running sequence for it, and then it is asked again.
+            // Packet SC-7: the victim's slot is the request's; a further
+            // victim for it is for pages (the view says the slot is free).
             if self.admission_preempt(entries[pick], !full)? {
+                if over {
+                    slot_of = Some(entries[pick].request);
+                }
                 continue;
             }
             if full {
@@ -2120,11 +2133,23 @@ impl SchedulerCore {
         } else {
             self.cfg.max_seqs_per_step as usize
         };
+        // Packet SC-7: under a width below what runs, the rows go to the
+        // first `seq_cap` sequences of the take order, whichever phase they
+        // are in (decode before prefill among them); otherwise every decode
+        // would take a row before an interactive request's prefill.
+        let rows_for: Option<BTreeSet<u64>> = if (self.width as usize) < self.running.len() {
+            Some(self.take_order()?.into_iter().take(seq_cap).collect())
+        } else {
+            None
+        };
         for phase_decode in [true, false] {
             let order = self.take_order()?;
             for seq_id in order {
                 if chosen.len() >= seq_cap || budget == 0 {
                     break;
+                }
+                if rows_for.as_ref().is_some_and(|r| !r.contains(&seq_id)) {
+                    continue;
                 }
                 let Some(mut i) = self.running.iter().position(|s| s.req.id == seq_id) else {
                     continue; // preempted earlier in this step

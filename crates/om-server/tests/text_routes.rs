@@ -1233,6 +1233,7 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
                 pipeline_depth: 1,
                 pipeline_depth_asked: 1,
                 no_step_ahead: None,
+                sched_policy: "fcfs-lazy-lru",
                 ingress: 1,
                 faults: Arc::default(),
             },

@@ -382,10 +382,26 @@ const PIN_R035: (usize, u32) = (3, 1);
 /// predicted), worst victim 1, 33 computed tokens thrown away; the width
 /// settled at 1 from ask 9. Mixed: interactive TTFT 1 (at most 3, as
 /// predicted), 86 steps (more, as predicted), 6 preemptions against
-/// `fcfs-lane`'s 2 (not predicted either way, and not diagnosed in this
-/// packet; owed). Priced time is not
+/// `fcfs-lane`'s 2 (not predicted either way). Priced time is not
 /// compared on these traces: with three running, every three-row step is
 /// unpriced (P1: 22 of `fcfs-lane`'s 49 steps).
+///
+/// SC-7 DIAGNOSIS AND FIX (2026-12-19; the trace is unchanged, no constant
+/// moved). The 6 were all at step 6, all `for` the interactive request 20,
+/// background 6, 5, 4, 3, 2, 1 in turn (2 and 1 had generated 2 and 4):
+/// the width had fallen to 1 with 6 running, so after each admission
+/// preemption the running set was still at or over the width, the request
+/// was still "full", and it was offered another victim until none ran. A
+/// core rule was at fault (a lowered width was to preempt nobody), so the
+/// core now gives the victim's slot to the request it was preempted for,
+/// whatever the width. That alone left TTFT 11: under a row cap of 1 the
+/// fixed decode-before-prefill pass gave the one row to background decodes
+/// (1, then 2) until they finished, against the SC-4 grounding's claim that
+/// the take order decides the rows. So under a width below what runs the
+/// rows now go to the first sequences of the take order, decode before
+/// prefill among them. MEASURED after both: mixed 79 steps, TTFT 1, 1
+/// preemption (background 6, nothing generated); P1 unchanged (86, 2, 1,
+/// 33): every P1 request is interactive.
 #[test]
 fn p1_and_mixed_lanes_under_the_width_policy() {
     let f = Fixture::new(false);
@@ -465,4 +481,4 @@ fn p1_and_mixed_lanes_under_the_width_policy() {
     );
 }
 
-const PIN_WIDTH: (u64, u64, u64, u64, u64, u64, u64) = (86, 2, 1, 33, 86, 1, 6);
+const PIN_WIDTH: (u64, u64, u64, u64, u64, u64, u64) = (86, 2, 1, 33, 79, 1, 1);

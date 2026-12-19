@@ -159,6 +159,8 @@ pub struct BackendInfo {
     /// Why the configuration can never plan a step ahead
     /// (`om_sched::NoAhead::name`), `None` when some step may be.
     pub no_step_ahead: Option<&'static str>,
+    /// The scheduler policy's name (packet SC-7, `--sched-policy`).
+    pub sched_policy: &'static str,
     pub ingress: usize,
     pub faults: Arc<Faults>,
 }

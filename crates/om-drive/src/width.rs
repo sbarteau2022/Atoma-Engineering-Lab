@@ -24,6 +24,17 @@
 //! stays what it was. Everything it reads is in the input log, so a replay
 //! makes the same answers.
 //!
+//! The rules text. [`om_sched::Policy::rules`] answers a `&'static str`,
+//! so the width policy's text (its own rules, then the wrapped policy's) is
+//! built once per distinct wrapped text and leaked: bounded by the distinct
+//! texts a process wraps (today two, `fcfs-lane`'s and
+//! `fcfs-lane+regulated`'s), never once per run.
+//!
+//! Off and Shadow. With the executor's own costs two live runs of one
+//! trace are fed different inputs (wall time), so their width answers can
+//! differ: a property, not a defect. Every answer is a function of the
+//! logged inputs, and each run replays byte for byte from its own log.
+//!
 //! Provenance: written in this repository (2026-12-19, packet SC-4).
 
 use crate::policy::Shared;

@@ -136,6 +136,10 @@ pub struct BackendConfig {
     /// Steps in flight, 1 or 2 (packet ASYNC-1, ONE_MIND.md §3.4.1.1). The
     /// driver refuses any other number.
     pub pipeline_depth: u32,
+    /// The scheduler policy (packet SC-7, `--sched-policy`). The step cost
+    /// is always the executor's own (`StepCost::Reported`): a stated table
+    /// is a simulation input and is not served.
+    pub sched_policy: om_drive::SchedPolicy,
 }
 
 /// A running backend: the driver thread and the bridge that feeds
@@ -168,6 +172,7 @@ impl Backend {
             regulator,
             max_positions,
             pipeline_depth,
+            sched_policy,
         } = cfg;
         prepare_run_dir(run_dir)?;
         let faults = Arc::new(Faults::default());
@@ -183,7 +188,7 @@ impl Backend {
             ms_per_tick: 1,
             pipeline_depth,
             length_history: om_drive::LengthHistory::Withheld,
-            sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+            sched_policy,
             step_cost: om_drive::StepCost::Reported,
         };
         // Packet F3-CAPTURE: the depth the driver serves, and why it is not
@@ -205,6 +210,7 @@ impl Backend {
             pipeline_depth: served.depth,
             pipeline_depth_asked: served.asked,
             no_step_ahead: served.no_ahead.map(|n| n.name()),
+            sched_policy: sched_policy.name(),
             ingress,
             faults: Arc::clone(&faults),
         };

@@ -438,6 +438,26 @@ SC-4 (cloud, then M1) D1 width decision with the SV-8 controller reused; referen
      under any pending answer SURVIVED the drive tests (at depth 1 every observation is the
      pending answer's) and was killed by a unit test of the pairing. M1 packet:
      packets/sc4-width-m1-2026-12-19.txt.
+     RULING 2026-12-19 (orchestrator, on audit): the Off/Shadow divergence under reported
+     costs is a property, not a defect. Decisions are functions of the logged inputs;
+     wall time is one of them; each run replays from its own log.
+SC-7 (cloud, wiring; G-WIRE) BUILT 2026-12-19: om-server --sched-policy fcfs-lazy-lru
+     (default) | fcfs-reuse | fcfs-lane | fcfs-lane+width and --step-cost reported (a table
+     refused by name), threaded through BackendConfig to DriveConfig for the reference and
+     the MLX engines alike (both start through Backend::start). The server offers no acting,
+     so the regulated variants are not served. verify-run reads the policy from the digest.
+     Diagnosis of SC-4's mixed-lane 6 preemptions: all at step 6, all for the interactive
+     request, background 6, 5, 4, 3, 2, 1 in turn. With the width at 1 and 6 running, the
+     request was still "full" after each admission preemption and was offered another
+     victim until none ran: a core rule at fault (a lowered width was to preempt nobody).
+     Fixed: the victim's slot is the request's, whatever the width. That alone measured
+     TTFT 11: under a row cap of 1 the fixed decode-before-prefill pass gave the row to
+     background decodes, contradicting the SC-4 grounding (ii) that the take order decides
+     the rows. Fixed: under a width below what runs, the rows go to the first sequences of
+     the take order, decode before prefill among them. MEASURED (no constant moved, same
+     trace): mixed 79 steps, TTFT 1, 1 preemption; P1 unchanged 86 / 2 / 1 / 33; every
+     other pinned head unchanged (width = max_running there). Both rules were written after
+     reading the trace, so the mixed trace does not test them independently.
 SC-5 (M1) D2 width-against-drafts; needs SC-4 and the lane's acceptance row.
 SC-6 (doc) FRONTIER LIT-A-SCHED-53..58 entries (3.2) plus the speculation-under-batching read
      (3.3); PR-SCHED-3 reviewed under R15 and frozen.

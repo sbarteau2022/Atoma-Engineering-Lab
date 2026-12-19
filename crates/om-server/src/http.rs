@@ -317,6 +317,7 @@ fn backend_json(r: &BackendInfo) -> serde_json::Value {
     engine["pipeline_depth_asked"] = r.pipeline_depth_asked.into();
     // Null, not an absent key, when some step may be planned ahead.
     engine["no_step_ahead"] = r.no_step_ahead.into();
+    engine["sched_policy"] = r.sched_policy.into();
     engine["ingress"] = r.ingress.into();
     engine["cancel_refusals"] = r.faults.cancel_refusals().into();
     engine["pump_faults"] = r.faults.pump_faults().into();
@@ -909,6 +910,7 @@ mod tests {
             pipeline_depth: 1,
             pipeline_depth_asked: 2,
             no_step_ahead: Some("typed_index"),
+            sched_policy: "fcfs-lazy-lru",
             ingress: 4,
             faults,
         };
@@ -920,6 +922,7 @@ mod tests {
         let open = BackendInfo {
             pipeline_depth: 2,
             no_step_ahead: None,
+            sched_policy: "fcfs-lazy-lru",
             ..info
         };
         assert!(backend_json(&open)["no_step_ahead"].is_null());

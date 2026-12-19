@@ -131,6 +131,33 @@ pub enum SchedPolicy {
     FcfsLaneWidth,
 }
 
+impl SchedPolicy {
+    /// Every policy, in the order a flag lists them.
+    pub const ALL: [SchedPolicy; 4] = [
+        SchedPolicy::FcfsLazyLru,
+        SchedPolicy::FcfsReuse,
+        SchedPolicy::FcfsLane,
+        SchedPolicy::FcfsLaneWidth,
+    ];
+
+    /// The policy's name as its digest states it (packet SC-7: the server's
+    /// `--sched-policy` value). Under an acting regulator the digest names
+    /// the regulated variant; the server offers no acting.
+    pub fn name(self) -> &'static str {
+        match self {
+            SchedPolicy::FcfsLazyLru => om_sched::policy::DEFAULT_POLICY_NAME,
+            SchedPolicy::FcfsReuse => om_sched::policy::REUSE_POLICY_NAME,
+            SchedPolicy::FcfsLane => om_sched::policy::LANE_POLICY_NAME,
+            SchedPolicy::FcfsLaneWidth => crate::width::WIDTH_POLICY_NAME,
+        }
+    }
+
+    /// The policy [`SchedPolicy::name`] names, `None` for any other text.
+    pub fn from_name(name: &str) -> Option<SchedPolicy> {
+        SchedPolicy::ALL.into_iter().find(|p| p.name() == name)
+    }
+}
+
 /// Packet SC-4. What a step's cost, as the scheduler's input log records it
 /// (`StepResult::encode_ns`), is.
 #[derive(Clone, Debug, PartialEq, Eq)]
