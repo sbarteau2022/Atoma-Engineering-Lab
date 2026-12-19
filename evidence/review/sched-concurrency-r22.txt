@@ -384,6 +384,37 @@ SC-3 (cloud) D5 `Lane` in om-ir + Request + input receipt + server route field +
      codec version bump with refusal of the old version by name.
 SC-4 (cloud, then M1) D1 width decision with the SV-8 controller reused; reference-engine
      replay test (H-SC-5); M1 sitting under PR-SCHED-3 arm C.
+     GROUNDING 2026-12-19 (before code). om-regulator::selection v3 is called today only by
+     om-intel's calibration store (om-intel/src/calibration.rs builds a Controller from it);
+     no served path runs it. Its candidates must be kernel variants and its site a kernel
+     (operation, band): widths are neither, so a width vocabulary is a small generalisation
+     in om-regulator (a header field that changes no kernel ledger byte). Step micros already
+     reach the scheduler's input log: StepResult carries the executor's encode_ns (wall time
+     of the step, om-drive map.rs from the engine report), fed back as logged on replay, so
+     an E(n) built from it is a function of logged inputs. The default policy reads none.
+     Width and SC-2b: width caps both the running set (admission stops at width, not
+     max_running) and the rows of a step (min(max_seqs_per_step, width)). So under a width
+     below max_running (i) the take order decides which running sequences get the rows:
+     interactive first; (ii) "full" for admission preemption means running >= width, so an
+     interactive arrival preempts a running background one for a slot sooner; (iii) a
+     lowered width preempts nobody: sequences above it wait their turn until it drains; (iv)
+     a plan ahead (depth 2) is not built while width < running. The width controller does
+     not see classes; class order stays the take order's job.
+     SC-4 PREREGISTERED 2026-12-19 before any run. Width policy `fcfs-lane+width` over
+     fcfs-lane v2; candidates the powers of two up to max_running and max_running; SV-8's
+     tuning as in its own tests (hysteresis 5 %, cool-down 16, stale after 64, window 8,
+     exploration none, rng seed 1); cost = encode_ns / rows of the step, ns per row.
+     (a) H-SC-5: runs under the width policy verify byte for byte through verify_run in
+     Off, Shadow and Acting, with the executor's own encode_ns and with a fed table.
+     (b) Fed table from R-035 (QUOTED from the ledger, not re-measured: 23.70, 24.21, 23.95
+     tok/s at 1, 2, 4 streams, so 42,194,093, 41,305,246, 41,753,653 ns per row): predicted
+     the controller measures each width once and keeps width 1 (no width leads by more than
+     5 %; ties go to the lower id), settled within 3 windows (24 asks), never leaving it.
+     This simulates H-SC-3's rule on the reference engine; it is not the M1 result.
+     (c) P1 and mixed lanes under the width policy with the R-035 table, against fcfs-lane
+     v2 (49 / 5 / 2 / 64; mixed TTFT 1): predicted more steps on both (width 1 serialises),
+     fewer or equal preemptions on P1, mixed-lane interactive TTFT still <= 3 (it preempts
+     background for the one slot and is taken first).
 SC-5 (M1) D2 width-against-drafts; needs SC-4 and the lane's acceptance row.
 SC-6 (doc) FRONTIER LIT-A-SCHED-53..58 entries (3.2) plus the speculation-under-batching read
      (3.3); PR-SCHED-3 reviewed under R15 and frozen.
