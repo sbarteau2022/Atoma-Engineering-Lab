@@ -184,7 +184,7 @@ pub const LOOP_PLAN_VERSION_PREFIX: u16 = 9;
 /// The loop plan encoding version of a plan that carries a code policy
 /// (packet CODE-4, [`RunPolicy::code`]): version 9's tail, then the `code`
 /// production (the code graph's digest, whether C-family files were read to
-/// symbols, the seam bound, whether a reset pins symbols) and, when the plan
+/// symbols, the seam bound) and, when the plan
 /// names a slice, the slice's two symbol rule lists. Every version 10 plan
 /// is prefix-stable. A plan without a code policy keeps its version 1 to 9
 /// bytes.

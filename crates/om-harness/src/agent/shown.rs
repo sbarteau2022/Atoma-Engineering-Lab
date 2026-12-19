@@ -294,7 +294,13 @@ pub(crate) fn budget_text(what: &str) -> String {
 
 /// The sentence for a call that an executor answered. `text` is the output as
 /// UTF-8; a result that is not text is described, never repaired (F-3).
-pub(crate) fn ran_text(ended: Ended, output: &[u8], wall_millis: u64, output_bound: u64) -> String {
+pub(crate) fn ran_text(
+    ended: Ended,
+    output: &[u8],
+    wall_millis: u64,
+    output_bound: u64,
+    cut_by_run: Option<u64>,
+) -> String {
     let body = match std::str::from_utf8(output) {
         Ok(t) => t.to_string(),
         Err(e) => format!(
@@ -306,7 +312,12 @@ pub(crate) fn ran_text(ended: Ended, output: &[u8], wall_millis: u64, output_bou
     match ended {
         Ended::Exited(code) => format!("exit_code={code}\n{body}"),
         Ended::Signaled => format!("error: the process ended by a signal\n{body}"),
-        Ended::TimedOut => format!("error: the call timed out (wall_millis={wall_millis})"),
+        Ended::TimedOut => match cut_by_run {
+            Some(run_wall) => format!(
+                "error: the call was stopped at the run's time limit (run_wall_millis={run_wall})"
+            ),
+            None => format!("error: the call timed out (wall_millis={wall_millis})"),
+        },
         Ended::OutputLimit => {
             format!("error: the result passed the output limit (max_output_bytes={output_bound})")
         }

@@ -3020,7 +3020,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     executor,
                     dispatched,
                     false,
-                    wall,
+                    (wall, process.wall_millis),
                     process.max_output_bytes,
                 )
             }
@@ -3091,7 +3091,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     executor,
                     dispatched,
                     true,
-                    wall,
+                    (wall, grant.max_wall_millis),
                     grant.max_output_bytes,
                 )
             }
@@ -3347,7 +3347,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         executor: Digest32,
         dispatched: Dispatched,
         is_tool: bool,
-        wall: u64,
+        (wall, limit): (u64, u64),
         bound: u64,
     ) -> Result<(CallRecord, String), OmError> {
         let failed = |text: &str| {
@@ -3403,7 +3403,17 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             return Ok(failed(shown::failed_text()));
         }
         let output = self.store.put(&done.output)?;
-        let full = shown::ran_text(done.ended, &done.output, wall, bound);
+        // Under a live policy a call the run's wall cut short is shown the
+        // run's wall, a plan constant, and never the time that was left:
+        // that number comes from the clock, and a request that holds it
+        // cannot be matched against a recording of an earlier run (live
+        // finding F-L9). The limit handed to the executor follows from the
+        // chain: the reading before the call and the plan's two limits.
+        let cut_by_run = match self.live() {
+            Some(_) if wall < limit => Some(self.plan.parts().budget.wall_millis),
+            _ => None,
+        };
+        let full = shown::ran_text(done.ended, &done.output, wall, bound, cut_by_run);
         let text = shown::clip(
             &full,
             self.plan.parts().result_clip_bytes as usize,

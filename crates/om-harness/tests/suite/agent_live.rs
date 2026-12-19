@@ -76,7 +76,7 @@ fn run_over(
     p: &LoopPlan,
     model: &mut HandBuilt,
     clock: &mut Clock,
-    tools: &mut FixedTools,
+    tools: &mut dyn ToolPort,
 ) -> LoopRun {
     let mut t = tree(&BASE);
     let coded = p.parts().policy.code.is_some();
@@ -894,4 +894,75 @@ fn f_l7_a_second_call_at_its_limit_in_the_same_turn_is_noticed_later() {
     let (result, rider) = split_rider(&text);
     assert_eq!(rider, fact(result, 4, 4));
     replays(&mut rig, &pl, &run);
+}
+
+/// A hand-built tool port whose every process call ends timed out.
+struct CutTools;
+
+impl ToolPort for CutTools {
+    fn resolve_tool(&mut self, _grant: &Capability) -> Result<Digest32, RefusalKind> {
+        Err(RefusalKind::ExecutorNotAttached)
+    }
+
+    fn resolve_process(&mut self) -> Result<Digest32, RefusalKind> {
+        Ok(Digest32([9; 32]))
+    }
+
+    fn call_tool(&mut self, _: Digest32, _: &ToolCall, _: &CallLimits) -> Dispatched {
+        Dispatched::Failed(om_ir::OmError::Refused("no tool here".to_string()))
+    }
+
+    fn call_process(&mut self, _command: &Command, _budget: &Budget) -> Dispatched {
+        Dispatched::Done(Execution {
+            ended: Ended::TimedOut,
+            output: Vec::new(),
+        })
+    }
+}
+
+/// Live finding F-L9. A call the run's wall cuts short is shown the run's
+/// wall, a plan constant, under a live policy: the time that was left is a
+/// clock reading, and a request holding it differs on every run. A call
+/// that reaches its own limit is shown that limit, as before; a plan
+/// without the policy keeps its old text.
+#[test]
+fn f_l9_a_call_cut_by_the_wall_is_shown_no_clock_reading() {
+    let shown_at = |parts: LoopPlanParts, before_call: u64, name: &str| {
+        let pl = plan(parts);
+        let mut model =
+            HandBuilt::replies(vec![calling(vec![echo("c1", "alpha")]), finish_reply()]);
+        let mut rig = Rig::new(name);
+        let run = run_over(
+            &mut rig,
+            &pl,
+            &mut model,
+            &mut Clock::at(&[0, before_call]),
+            &mut CutTools,
+        );
+        replays(&mut rig, &pl, &run);
+        // A time warning may ride after the result; it is not the result.
+        let text = model.shown("c1");
+        match text.find("\n[harness notice") {
+            Some(at) => text[..at].to_string(),
+            None => text.to_string(),
+        }
+    };
+    let run_wall = live_parts().budget.wall_millis;
+    let cut =
+        format!("error: the call was stopped at the run's time limit (run_wall_millis={run_wall})");
+    // Two different times left, one text.
+    assert_eq!(shown_at(live_parts(), run_wall - 7, "live-cut-a"), cut);
+    assert_eq!(shown_at(live_parts(), run_wall - 3, "live-cut-b"), cut);
+    // The call's own limit, with the wall far away: the old text.
+    let own = shown_at(live_parts(), 1, "live-cut-own");
+    assert!(
+        own.starts_with("error: the call timed out (wall_millis="),
+        "{own}"
+    );
+    assert_eq!(shown_at(stable_parts(), 1, "live-cut-old-own"), own);
+    // A plan without the policy still shows the time that was left.
+    assert_eq!(
+        shown_at(stable_parts(), run_wall - 7, "live-cut-old"),
+        "error: the call timed out (wall_millis=7)"
+    );
 }

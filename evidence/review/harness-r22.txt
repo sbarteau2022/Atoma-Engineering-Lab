@@ -2194,3 +2194,27 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
     - Main now holds the relay (pull request 135). This branch is
       based on the frozen piece below it and was not merged with
       main; expect a Cargo.lock merge when it is retargeted.
+
+  Addendum, same day: the live repeat and finding F-L9
+    The live-runs thread ran head 6361a72 against two providers
+    (relay card 6.8). F-L1 held (the run that died on turn 2 now
+    finishes), F-L3 held (60 s walls ended at 61 s and 92 s), the
+    time-up summary kept 481 of 484 prompt tokens (the remainder is
+    the generation-prompt tail measured above), and the notice is
+    facts only.
+    It found one more, F-L9: a tool call cut by the run's wall was
+    shown "the call timed out (wall_millis=N)" with N the time that
+    was left, a clock reading, so the next request differs on every
+    run and cannot be matched against a recording. Fixed under the
+    live policy by me: such a call is shown the run's wall, a plan
+    constant ("the call was stopped at the run's time limit
+    (run_wall_millis=...)"); a call that reaches its own limit, and
+    every plan without the policy, keep the old text. Test
+    f_l9_a_call_cut_by_the_wall_is_shown_no_clock_reading; my mutant
+    (cut text also at the call's own limit) is killed by it. This
+    changes what a version 11 run shows; version 11 is not merged or
+    certified, so no version was added. Run by me after the change:
+    fmt and workspace clippy clean; om-harness 362, om-harness-model
+    and om-ir tests pass. Not re-run live.
+    Also corrected: a comment said the code policy holds a symbol-pin
+    switch. It does not; symbol pins are not built.
