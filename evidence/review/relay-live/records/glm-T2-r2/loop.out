@@ -1,0 +1,20 @@
+endpoint: context window 1048576 reported by http://127.0.0.1:18080/v1/models
+outcome: TimeBudget
+turns: 2
+tool_calls: 0
+tokens_reported: 0
+http_exchanges: 2
+log_head: 8a97efe7c68d96d4b0d62837ab8c09eead97f6acca2773fd32e0fbb06786fc47
+plan_digest: 8b03c079a989501504090e21158d84a804775a14e8c7f33f7fc4552d0e55d0ca
+replay: the same chain
+wall_millis: 60000
+model_call_limit_millis: min(300000, time left to the wall), never under 1000
+summary_grace_millis: 30000
+summary_call_limit_millis: min(300000, 30000) = 30000
+longest_run_millis: 60000 + 1000 + 30000 = 91000 (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)
+frontier: this run opens no goal
+failed_attempts: 2
+faults: 2
+fault: turn=1 site=ModelCall { attempt: 1 } text=http: the wall budget passed
+fault: turn=2 site=ModelCall { attempt: 1 } text=http: the wall budget passed
+written under /tmp/rlwork2/glm-T2/loop/out

@@ -23,7 +23,10 @@
 //!   recorded outcome is replayed, faults included: the k-th request with the
 //!   same bytes gets the k-th outcome recorded for them, and past the end the
 //!   last one stands. A request the record does not hold is a `replay_miss`,
-//!   never a call.
+//!   never a call. One recorded outcome has no answer to give: `client_gone`
+//!   means the live client left with nothing, so the replay gives nothing
+//!   either and holds the exchange until this client leaves (recorded again
+//!   as `client_gone`) or the relay is stopped.
 //! - **When an exchange ends**: on the upstream's answer, on the relay's time
 //!   limit, when the client leaves (`client_gone`) or when the relay is told
 //!   to stop (`shutdown`). In the last two the upstream connection is closed
@@ -214,8 +217,10 @@ fn known_fault(word: &str) -> Option<&'static str> {
 }
 
 /// The status the edge answers for a fault, by its word, so a replayed fault
-/// is answered as the live one was. `client_gone` is never answered live
-/// (nobody is there); replayed, it is the wait that ended with no answer.
+/// is answered as the live one was. `client_gone` is answered neither live
+/// nor replayed: nobody is there when it is recorded (a replay holds such an
+/// exchange until its own client has left). Its status is what the edge
+/// writes to a connection that is already closed.
 fn fault_status(word: &str) -> StatusCode {
     match word {
         "timeout" | "client_gone" => StatusCode::GATEWAY_TIMEOUT,
@@ -783,7 +788,10 @@ impl Relay {
     /// ends on the first of: the upstream's answer, the time limit, the
     /// client leaving, [`Relay::stop`]. On the last two the upstream call is
     /// dropped (its connection closes) and the exchange is recorded as that
-    /// fault, so it is in the record however the wait ended.
+    /// fault, so it is in the record however the wait ended. A replayed
+    /// exchange is answered at once from the record, except a recorded
+    /// `client_gone`, which is held until the client leaves or the relay
+    /// stops.
     pub async fn exchange(
         &self,
         request: Bytes,
@@ -793,7 +801,23 @@ impl Relay {
         let _counted = InFlight::begin(&self.in_flight);
         let started = Instant::now();
         let (outcome, timing) = match &self.cfg.mode {
-            Mode::Replay { .. } => (self.replayed(&forwarded), None),
+            Mode::Replay { .. } => {
+                let got = match self.replayed(&forwarded) {
+                    // The live client was given nothing: it had left. An
+                    // answer here would be one the recorded run never had
+                    // (a harness retries on it), so the exchange is held
+                    // until this client leaves too, or the relay stops.
+                    Err(Fault::Replayed(word)) if word == Fault::ClientGone.word() => {
+                        let mut stopping = self.stopping.subscribe();
+                        tokio::select! {
+                            () = client_gone => Err(Fault::Replayed(word)),
+                            _ = stopping.wait_for(|s| *s) => Err(Fault::Shutdown),
+                        }
+                    }
+                    other => other,
+                };
+                (got, None)
+            }
             Mode::Live {
                 url,
                 bearer,
