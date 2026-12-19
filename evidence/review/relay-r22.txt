@@ -143,6 +143,21 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
             (toroidal-recall-r22.txt part 8), unchanged, read from these records.
   4.4 Fail-forward: a killed hypothesis is logged with where and why, and the next step is
       the fix it points at, not a re-run.
+  4.5 ADDENDUM, written after result 1 (6.1) and committed before result 2 is run.
+      Result 1's run was not the run 4.1 describes: a quoting slip in the bench script
+      made the third call's arguments invalid JSON. That is an instrument defect, so the
+      script is corrected and the intended run is made (arm A); the accidental case is
+      kept on purpose as arm B, because it found something (6.1). Two lines were added to
+      the report after seeing result 1 and are post hoc: prompt tokens in order, and the
+      count of later requests that hold an earlier request's WHOLE prompt as their prefix.
+      H-RL2a: arm A, 6 of 6 prepared by our own edge. Kill: any refusal.
+      H-RL2b: arm B, requests 4 to 6 refused for the reason of 6.1 (a confirmation of
+              result 1, not a prediction).
+      H-RL3a: arm A, 5 of 5 later requests hold an earlier request's whole prompt. Kill:
+              any that does not (earlier context was rewritten). The share of 4.2 H-RL3
+              is reported beside it with no threshold: 6.1 shows it measures how much a
+              turn adds, not whether context was rewritten.
+      H-RL4 is unchanged and read on arm A.
 
 5. BUILD
   5.1 crates/om-server/src/relay.rs (record, chain, verify, replay, transport),
