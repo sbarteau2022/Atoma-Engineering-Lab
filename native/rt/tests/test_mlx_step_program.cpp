@@ -227,6 +227,18 @@ RT_TEST(the_program_is_bit_equal_to_the_lazy_step) {
         CHECK(a.emitted[i].size() == steps + 1);
         CHECK(a.emitted[i] == b.emitted[i]);
         CHECK(a.state[i] == b.state[i]);
+        if (a.state[i] != b.state[i]) {
+            // Which floats differ, and by how much: names the part of the state a difference sits in.
+            const float* fa = reinterpret_cast<const float*>(a.state[i].data());
+            const float* fb = reinterpret_cast<const float*>(b.state[i].data());
+            size_t first = 0, count = 0;
+            for (size_t f = 0; f < kStateBytes / 4; ++f)
+                if (std::memcmp(fa + f, fb + f, 4) != 0) {
+                    if (count++ == 0) first = f;
+                }
+            std::fprintf(stderr, "  sequence %zu: %zu of %llu floats differ, first at %zu (%a vs %a)\n", i, count,
+                         (unsigned long long)(kStateBytes / 4), first, double(fa[first]), double(fb[first]));
+        }
     }
     // The tokens are not all one value: the comparison has something to tell apart.
     bool varied = false;
