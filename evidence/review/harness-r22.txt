@@ -1708,3 +1708,71 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
 
   Next: CODE-2 (link step, name resolution, compiler cross-check) and
   CODE-3 (C family, abi link), then CODE-4.
+
+24. HAR-ARGS (packet from the toroidal recall thread, 2026-12-19 07:02Z):
+    ORCHESTRATOR'S AUDIT. Not the independent R15 review; no certificate.
+
+  The defect (I read both ends before dispatch)
+    A call whose arguments are not one strict JSON object is refused by
+    the loop, correctly. But the call stayed in the history as a native
+    call, and the wire edge wrote its raw argument text back on every
+    later request. om-server's history reader refuses such a history
+    (tools.rs, earlier_call). So one malformed call made every later
+    request of the run unservable by our own engine. API models emit
+    such calls routinely.
+
+  What was built (a3dd043, builder's packet; merged here)
+    Plan version 9 (RunPolicy.held_calls). Under it a malformed call is
+    kept out of the assistant message's calls; one bracketed line per
+    held call is appended to the reply's text (tool, id, length, UTF-8
+    flag, SHA-256 of the arguments, at most 512 bytes of them, quoted
+    with every control character escaped), and its refusal follows the
+    reply's last tool result as a notice of role Held(n). The record's
+    shown digest is the digest of that notice, so the record says what
+    was sent. Plans 1 to 8 decode and replay as before; a record of one
+    plan is refused under another. om-loop writes version 9 by default;
+    --native-malformed-calls writes the earlier plan byte for byte.
+    om-server gained one public function (text.rs chat_history) used by
+    tests only, so the regression test checks the loop's encoded
+    requests against the server's own reader.
+
+  Acceptance (builder's run, not repeated by me)
+    scripts/bench/relay_harness.sh lives on PR 135's branch. In a
+    discarded local merge of a3dd043 into that branch (d2a80b4) arm B
+    printed "prepared: 6 of 6; refused by reason: none", run Finished,
+    replay the same chain. The peer is a fixed-reply fixture: this
+    measures the request side only. No model ran.
+
+  My audit
+    Read the loop change and the text functions line by line. Ordering
+    holds: held notices are pushed after every tool result of the reply,
+    so no tool result is parted from its call and no result names a
+    call that is gone. Truncated, finish-beside and yield-beside replies
+    keep their refusal reasons.
+    My mutants: (A) feed takes the first held number instead of the
+    call's own: 3 of 6 agent_held tests fail. (B) the held notice drops
+    the refusal's own words: 3 of 6 fail. Both killed. Builder's 14:
+    13 killed at once, 1 survived (telemetry role word) and was killed
+    by a test the builder then added.
+    Merged tree (this branch with 99b69a3): fmt clean, clippy clean
+    with warnings denied, 2,312 tests pass, 0 fail, 25 ignored.
+
+  Open (mine to carry)
+    - The 512-byte bound covers the arguments only. The tool name and
+      the call id are quoted but not bounded; a huge name grows the
+      history by its size on each held call. The request limit (typed
+      Unrenderable at 8 MiB) is the only stop. To bound in the next
+      loop packet.
+    - The builder saw, in arm B, 4 of 5 later prompts extend an earlier
+      prompt (arm A: 5 of 5). Cause not established. If the rendered
+      prompt of an earlier turn changes once a notice follows a held
+      call, cached state after that point is lost once per held call.
+      Passed to the recall thread, whose relay path measures it.
+    - Both arms of PR-HAR-1 (OM-A, OM-B) now run version 9 by default.
+      That is a correction of what is sent, not a policy under test;
+      the amendment's "no policy flags" arm keeps that meaning. Stated
+      here so the nightly review reads it with the amendment.
+    - Only the three argument faults are held. A call that parsed but
+      is refused for another reason is still sent natively.
+    - The sitrep facts do not carry the held-calls flag.
+    - Nothing was run with a model or on the M1.
