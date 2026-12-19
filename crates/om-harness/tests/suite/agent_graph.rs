@@ -212,9 +212,11 @@ pub(super) fn run_ws(
 ) -> LoopRun {
     let mut tools = EnginePort::new(&rig.engine);
     let ports = LoopPorts {
+        code: None,
         verifier: verifier.map(|v| v as &mut dyn VerifierPort),
         memory: memory.map(|m| m as &mut dyn MemoryPort),
         workspace: Some(files as &mut dyn WorkspacePort),
+        turns: None,
     };
     run_loop_ports(
         plan,
@@ -334,9 +336,11 @@ fn h_gr_1_a_plan_without_the_new_policy_keeps_its_bytes() {
         &mut Clock::ticking(5),
         &mut rig.store,
         LoopPorts {
+            code: None,
             verifier: None,
             memory: None,
             workspace: None,
+            turns: None,
         },
     )
     .unwrap();
@@ -424,6 +428,7 @@ fn kind_of(n: &Node) -> &'static str {
         Node::File(_) => "file",
         Node::MemoryEntry(_) => "memory",
         Node::Reset(_) => "reset",
+        Node::UserTurn(_) => "user_turn",
     }
 }
 
@@ -478,9 +483,14 @@ fn h_gr_2_the_graph_is_one_byte_string_and_a_planted_fault_is_named() {
         "the run does not hold every node kind"
     );
     let link_kinds: BTreeSet<LinkKind> = live.links.iter().map(|l| l.kind).collect();
+    // Every link kind but `for_turn`, which only a plan with a turn policy
+    // proves (packet HAR-TURN; `agent_turns.rs` plants its fault).
     assert_eq!(
         link_kinds,
-        LinkKind::ALL.into_iter().collect::<BTreeSet<_>>(),
+        LinkKind::ALL
+            .into_iter()
+            .filter(|k| *k != LinkKind::ForTurn)
+            .collect::<BTreeSet<_>>(),
         "the run does not hold every link kind"
     );
     assert!(graph::verify(&live, &run.log, &plan, &rig.store).is_ok());
@@ -504,7 +514,10 @@ fn h_gr_2_the_graph_is_one_byte_string_and_a_planted_fault_is_named() {
         );
     }
     // One fault per link kind: a proof entry the record does not hold.
-    for kind in LinkKind::ALL {
+    for kind in LinkKind::ALL
+        .into_iter()
+        .filter(|k| *k != LinkKind::ForTurn)
+    {
         let i = live.links.iter().position(|l| l.kind == kind).unwrap();
         let mut planted = live.clone();
         planted.links[i].proof[0].seq += 1000;
@@ -1082,9 +1095,11 @@ fn h_gr_7_path_refusals_are_receipted() {
         &mut Clock::ticking(5),
         &mut rig.store,
         LoopPorts {
+            code: None,
             verifier: None,
             memory: None,
             workspace: None,
+            turns: None,
         },
     ) {
         Ok(_) => panic!("a workspace plan ran without its port"),

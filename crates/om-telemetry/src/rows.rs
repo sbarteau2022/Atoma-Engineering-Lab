@@ -93,13 +93,28 @@ pub enum DecisionKind {
     /// A graph walk was answered (packet CTX-2). `arg` is the number of
     /// chain entries the graph was built from.
     GraphWalked,
+    /// One symbol was read through the code graph (packet CODE-4).
+    /// `choice` is `read`; `arg` is the symbol's length in bytes.
+    SymbolRead,
+    /// A seam walk was answered from the code graph (packet CODE-4).
+    /// `choice` is `walked`; `arg` is the number of seams the graph gave
+    /// (the answer lists at most the plan's bound of them).
+    SeamWalked,
+    /// A user turn arrived (packet HAR-TURN, the `UserTurn` entry). `choice`
+    /// is `task` (turn 1, the plan's task), `listed` (a turn the plan lists)
+    /// or `port` (a turn the turn port gave); `arg` is the turn's index.
+    UserTurn,
+    /// The model yielded the turn (packet HAR-TURN). `choice` is
+    /// `delivered` (the next user turn followed), `ended` (no turn was left)
+    /// or `source_failed`; `arg` is the user turn the yield answered.
+    Yielded,
     /// The run closed. `choice` is the outcome.
     Close,
 }
 
 impl DecisionKind {
     /// Every kind, in the order of the table in the module docs.
-    pub const ALL: [DecisionKind; 26] = [
+    pub const ALL: [DecisionKind; 30] = [
         DecisionKind::Open,
         DecisionKind::Archive,
         DecisionKind::Intent,
@@ -125,6 +140,10 @@ impl DecisionKind {
         DecisionKind::FileRead,
         DecisionKind::FilesHanded,
         DecisionKind::GraphWalked,
+        DecisionKind::SymbolRead,
+        DecisionKind::SeamWalked,
+        DecisionKind::UserTurn,
+        DecisionKind::Yielded,
         DecisionKind::Close,
     ];
 
@@ -156,6 +175,10 @@ impl DecisionKind {
             DecisionKind::FileRead => "file_read",
             DecisionKind::FilesHanded => "files_handed",
             DecisionKind::GraphWalked => "graph_walked",
+            DecisionKind::SymbolRead => "symbol_read",
+            DecisionKind::SeamWalked => "seam_walked",
+            DecisionKind::UserTurn => "user_turn",
+            DecisionKind::Yielded => "yielded",
             DecisionKind::Close => "close",
         }
     }
@@ -199,7 +222,8 @@ pub struct InputRow {
     pub entry_seq: u64,
     pub receipt: Digest32,
     pub turn: u32,
-    /// `turn_start`, `before_call` or `after_wait`.
+    /// `turn_start`, `before_call`, `after_wait`, `after_model`, `after_tool`
+    /// or `before_wait` (packet HAR-LIVE, the failed attempt as its argument).
     pub point: String,
     /// The call index of `before_call`, the attempt of `after_wait`.
     pub point_arg: Option<u32>,

@@ -137,3 +137,16 @@ Amendment, 2026-12-17 (packet A-1; stated in ../tool-parity/CRITERION.txt before
   built; their expect lines are now `render`. The set keeps its 142 cases and the reference output is unchanged: 121 render,
   11 are refused by name, 10 raise in the reference. Tool calls and results are spans of their own, cut at <tool_call> and
   <tool_response>; a system turn with a tool list is one span of kind tool_schema. ../tool-parity/ holds the set for tools.
+
+Amendment, 2026-12-19 (packet HAR-LIVE)
+  An assistant message's reasoning_content field is now rendered the way the Jinja renders it: a field that is a string is
+  the turn's reasoning (trimmed) and the content is then not split at </think>; the reasoning is written only for a turn
+  after the last user query and dropped otherwise. Cases f15 and f16 had `expect refuse:reasoning_content` because the field
+  was not built; their expect lines are now `render`. The set keeps its 142 cases and the reference output is unchanged
+  (it already held the reference's text and ids for both): 123 render, 9 are refused by name, 10 raise in the reference.
+  The line "reasoning_content" under "Refused by name" above no longer holds; the feature is implemented and proven by
+  f15 (after the last query) and f16 (before it). The other branches of the rule (an empty field, a field beside content
+  that holds </think>, the field's white space) are not in the reference set: they are tested on the small template in
+  crates/om-transduce/tests/chat_small.rs against texts written out by hand from the rule, not against the reference.
+  A reasoning_content field on a message that is not the assistant's, which the Jinja drops without a word, is an
+  invalid request.

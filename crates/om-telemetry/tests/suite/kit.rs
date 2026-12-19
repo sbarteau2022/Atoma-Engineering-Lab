@@ -148,6 +148,7 @@ pub fn calling(calls: Vec<NativeCall>, u: Usage) -> ModelReply {
         truncated: false,
         usage: u,
         raw: Vec::new(),
+        reasoning: None,
     }
 }
 

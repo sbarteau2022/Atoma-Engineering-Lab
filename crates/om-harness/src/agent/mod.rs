@@ -38,6 +38,7 @@
 //! and skills (C105) are not built. Nothing in this module edits code
 //! (owner decision Q16).
 
+pub mod code;
 pub mod graph;
 pub mod judges;
 pub mod log;
@@ -52,7 +53,7 @@ pub mod workspace;
 pub use log::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION, MAX_ENTRY_BYTES};
 pub use ports::{
     Dispatched, EnginePort, LoopPorts, MemoryPort, ModelError, ModelPort, Reading, RunControl,
-    ToolPort, VerifierPort, VerifyAnswer,
+    ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
 };
 pub use replay::replay_loop;
 pub use run::{

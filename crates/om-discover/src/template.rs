@@ -21,9 +21,12 @@
 //! - a tool list (the `tool_schema` block), tool calls and tool result
 //!   messages: carried since 2026-12-17 (packet A-1; the criterion is
 //!   `evidence/intake/tokenizer/tool-parity/CRITERION.txt`);
-//! - images and videos in a content list, `enable_thinking`, a
-//!   `reasoning_content` field, content given as a list of parts: not
-//!   carried; the renderer in `om-transduce` refuses each by name.
+//! - an assistant message's `reasoning_content` field: carried since
+//!   2026-12-19 (packet HAR-LIVE), by the renderer in `om-transduce`, which
+//!   takes it as the turn's reasoning in place of the split;
+//! - images and videos in a content list, `enable_thinking`, content given
+//!   as a list of parts: not carried; the renderer in `om-transduce`
+//!   refuses each by name.
 //!
 //! Provenance: ours. The layouts are the literal strings of that template.
 

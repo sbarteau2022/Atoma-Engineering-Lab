@@ -167,6 +167,7 @@ pub fn reply(text: &str, calls: Vec<NativeCall>, stop: StopReason, u: Usage) -> 
         truncated: stop == StopReason::Length,
         usage: u,
         raw: Vec::new(),
+        reasoning: None,
     }
 }
 

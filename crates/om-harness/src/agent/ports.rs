@@ -179,6 +179,33 @@ pub trait MemoryPort {
     fn recall(&mut self, query: &[u8], k: u32) -> Result<MemoryAnswer, OmError>;
 }
 
+/// What a turn source answers when asked for user turn `index` (packet
+/// HAR-TURN).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TurnAnswer {
+    /// The turn asked for. `index` must be the one asked: any other (a turn
+    /// already given, given twice, or one ahead) is a source fault, and the
+    /// run closes `turn_source_failed`.
+    Turn { index: u32, text: Vec<u8> },
+    /// No turn is left: the session is over.
+    End,
+}
+
+/// The source of the user turns after the first, for a plan whose turn
+/// policy names a port (packet HAR-TURN). It is asked for turn `n + 1` only
+/// after the model yielded turn `n`, with the reply the model handed back,
+/// so an adapter can compute the next turn from it. Each answer is
+/// recorded (the text in the store, its digest in a `UserTurn` entry), so
+/// replay answers from the record and never asks a port.
+pub trait TurnPort {
+    /// A stable identity, recorded in each `UserTurn` entry. Not all zero.
+    fn identity(&self) -> Digest32;
+    /// The next turn. `reply` is the yield's `reply` text (empty when the
+    /// model gave none). An `Err` is a source that refused; its words are
+    /// kept in the run's faults.
+    fn next_turn(&mut self, index: u32, reply: &[u8]) -> Result<TurnAnswer, OmError>;
+}
+
 /// The ports a run is handed beside the model, the tools and the run
 /// control. Each is asked only when the plan names what it serves.
 #[derive(Default)]
@@ -189,6 +216,12 @@ pub struct LoopPorts<'a> {
     pub memory: Option<&'a mut dyn MemoryPort>,
     /// The workspace, for a plan whose policy names one (packet CTX-2).
     pub workspace: Option<&'a mut dyn WorkspacePort>,
+    /// The turn source, for a plan whose turn policy names a port (packet
+    /// HAR-TURN). A plan whose turns are listed never asks it.
+    pub turns: Option<&'a mut dyn TurnPort>,
+    /// The code graph, for a plan whose policy names one (packet CODE-4).
+    /// Its digest must be the plan's.
+    pub code: Option<&'a dyn super::code::CodePort>,
 }
 
 /// The tools of an [`Engine`]: its process executor and its tool executors.
