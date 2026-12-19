@@ -100,6 +100,23 @@ pub struct DriveConfig {
     /// packet, byte for byte. `InRun` is another policy, with a name and
     /// digest of its own, and is refused outside `Acting`.
     pub length_history: LengthHistory,
+    /// Packet SC-1 (`evidence/review/sched-concurrency-r22.txt` D3). The
+    /// scheduler policy the regulator is attached to. `FcfsLazyLru` is the
+    /// policy of every run before the packet, byte for byte. `FcfsReuse`
+    /// is another policy, with a name and digest of its own.
+    pub sched_policy: SchedPolicy,
+}
+
+/// Packet SC-1. Which scheduler policy a run uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchedPolicy {
+    /// `fcfs-lazy-lru`: LRU eviction, the most recently admitted sequence
+    /// preempted ([`om_sched::FcfsLazyLru`]).
+    FcfsLazyLru,
+    /// `fcfs-reuse`: the lowest predicted reuse evicted, the lowest
+    /// expected loss preempted with anti-thrash protection, a shrink before
+    /// a preemption ([`om_sched::policy::FcfsReuse`]).
+    FcfsReuse,
 }
 
 /// Whether the acting regulator may read the reply lengths the run has

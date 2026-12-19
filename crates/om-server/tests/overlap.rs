@@ -150,6 +150,7 @@ fn run(
         ms_per_tick: 1,
         pipeline_depth: 1,
         length_history: om_drive::LengthHistory::Withheld,
+        sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
     };
     let mut d = Driver::open(cfg, &spec, identity.clone()).unwrap();
     let mut first = request(FIRST, passage(0, 70));
@@ -307,6 +308,7 @@ fn the_overlap_and_the_content_check_refuse_each_other_and_a_late_change() {
         ms_per_tick: 1,
         pipeline_depth: 1,
         length_history: om_drive::LengthHistory::Withheld,
+        sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
     };
     let mut d = Driver::open(cfg, spec, attached.identity.clone()).unwrap();
     let e = d.engine_mut();

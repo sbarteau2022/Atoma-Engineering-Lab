@@ -77,7 +77,7 @@ use crate::log::{
 use crate::pages::{key as pkey, BlockHash, BlockManager};
 use crate::policy::{
     policy_digest, Admission, AdmissionView, DraftView, EvictionView, PageMeta, Phase, Placement,
-    Policy, PreemptView, RunView, SeqView, Take,
+    Policy, PreemptView, RunView, SeqView, ShrinkView, Take,
 };
 use crate::record::{
     CancelState, Decision, EvictStop, InputEvent, NoPlanReason, PlanEntry, PlanLimit, Release,
@@ -147,6 +147,8 @@ pub const POINT_EVICT: u64 = 2;
 pub const POINT_TAKE: u64 = 3;
 /// See [`POINT_EVICT`].
 pub const POINT_PREEMPT: u64 = 4;
+/// See [`POINT_EVICT`]. Packet SC-1.
+pub const POINT_SHRINK: u64 = 5;
 
 fn skey(s: SnapRef) -> (u32, u32) {
     (s.index, s.generation)
@@ -390,6 +392,13 @@ pub struct SchedulerCore {
     /// Preemptions per live request (the thrash count).
     times_preempted: BTreeMap<u64, u32>,
     blocks_info: BTreeMap<BlockHash, BlockInfo>,
+    /// Packet SC-1. The hashes of the last `page_count` evicted blocks, by
+    /// eviction order, and the same keyed by hash: the ground truth of
+    /// `SchedStats::evicted_reasked_blocks`. Bounded by the pool, so it does
+    /// not grow with the requests served.
+    evicted_order: BTreeMap<u64, BlockHash>,
+    evicted_hashes: BTreeMap<BlockHash, u64>,
+    evicted_next: u64,
     /// The typed-DAG prefix index, under `PrefixIndex::Dag` only (DAG-2).
     typed: Option<typed::TypedIndex>,
     /// Requests put back by preemption, at the front of `waiting`.
@@ -602,6 +611,9 @@ impl SchedulerCore {
             orig_prompt_len: BTreeMap::new(),
             generated_offset: BTreeMap::new(),
             times_preempted: BTreeMap::new(),
+            evicted_order: BTreeMap::new(),
+            evicted_hashes: BTreeMap::new(),
+            evicted_next: 0,
             blocks_info: BTreeMap::new(),
             typed,
             requeued: BTreeSet::new(),
@@ -1365,6 +1377,8 @@ impl SchedulerCore {
             let victims = self.policy.evict(&EvictionView {
                 need: ask as u32,
                 candidates: &candidates,
+                now: self.tick,
+                page_tokens: self.cfg.page_tokens,
             });
             if victims.len() > ask {
                 return Err(Refusal::new(
@@ -1463,7 +1477,38 @@ impl SchedulerCore {
         self.drop_prompt_ends_for_page(meta.page)?;
         self.free_pages.insert(k);
         self.stats.evicted_pages += 1;
+        self.remember_evicted(hash);
         Ok(())
+    }
+
+    /// Packet SC-1. Remembers an evicted block's hash, forgetting the
+    /// oldest beyond `page_count`.
+    fn remember_evicted(&mut self, hash: BlockHash) {
+        if let Some(old) = self.evicted_hashes.remove(&hash) {
+            self.evicted_order.remove(&old);
+        }
+        let at = self.evicted_next;
+        self.evicted_next += 1;
+        self.evicted_order.insert(at, hash);
+        self.evicted_hashes.insert(hash, at);
+        while self.evicted_order.len() > self.cfg.page_count as usize {
+            if let Some((_, h)) = self.evicted_order.pop_first() {
+                self.evicted_hashes.remove(&h);
+            }
+        }
+    }
+
+    /// Packet SC-1. A block enters the cache again: if it was evicted and
+    /// is still remembered, it is forgotten, and when `counted` (it was
+    /// computed again, not adopted) the eviction is counted as one whose
+    /// block was asked again.
+    fn forget_evicted(&mut self, hash: &BlockHash, counted: bool) {
+        if let Some(at) = self.evicted_hashes.remove(hash) {
+            self.evicted_order.remove(&at);
+            if counted {
+                self.stats.evicted_reasked_blocks += 1;
+            }
+        }
     }
 
     /// Evicts unused cached snapshots (oldest first, ties by hash), never
@@ -1672,6 +1717,7 @@ impl SchedulerCore {
         };
         let remaining = seq.req.max_new_tokens.saturating_sub(seq.generated).max(1);
         self.requeued.insert(id);
+        self.stats.preempted_tokens += u64::from(seq.computed);
         self.pending.push(Decision::Preempted {
             victim: id,
             for_seq,
@@ -1808,7 +1854,7 @@ impl SchedulerCore {
                         })
                     },
                 };
-                let q = match self.policy.take(&view) {
+                let mut q = match self.policy.take(&view) {
                     Take::Skip => {
                         self.pending.push(Decision::Skipped {
                             seq: seq_id,
@@ -1829,7 +1875,7 @@ impl SchedulerCore {
                         [POINT_TAKE, u64::from(q), u64::from(pending)],
                     ));
                 }
-                let cost = u64::from(q);
+                let mut cost = u64::from(q);
                 if !chosen.is_empty() && cost > budget {
                     self.pending.push(Decision::Skipped {
                         seq: seq_id,
@@ -1838,9 +1884,43 @@ impl SchedulerCore {
                     continue;
                 }
                 let need = (self.running[i].computed + q).div_ceil(pt) as usize;
-                let missing = need.saturating_sub(self.running[i].pages.len());
+                let mut missing = need.saturating_sub(self.running[i].pages.len());
                 if self.free_pages.len() < missing {
                     self.evict_pages(missing - self.free_pages.len())?;
+                    // Packet SC-1: a prefill still short of pages may take a
+                    // smaller piece that fits instead of preempting.
+                    if self.free_pages.len() < missing
+                        && !phase_decode
+                        && view.cut.is_none()
+                        && !self.cfg.has_recurrent
+                    {
+                        let held = self.running[i].pages.len() as u64;
+                        let room = (held + self.free_pages.len() as u64) * u64::from(pt);
+                        let fits = room
+                            .saturating_sub(u64::from(self.running[i].computed))
+                            .min(u64::from(q) - 1) as u32;
+                        if fits >= 1 {
+                            let shrink = ShrinkView {
+                                seq_id,
+                                asked: q,
+                                fits,
+                                pending,
+                            };
+                            if let Some(s) = self.policy.shrink(&shrink) {
+                                if s == 0 || s > fits {
+                                    return Err(Refusal::new(
+                                        RefusalKind::PolicyAnswer,
+                                        seq_id,
+                                        [POINT_SHRINK, u64::from(s), u64::from(fits)],
+                                    ));
+                                }
+                                q = s;
+                                cost = u64::from(q);
+                                let need = (self.running[i].computed + q).div_ceil(pt) as usize;
+                                missing = need.saturating_sub(self.running[i].pages.len());
+                            }
+                        }
+                    }
                     while self.free_pages.len() < missing {
                         let candidates: Vec<RunView> = self
                             .running
@@ -1855,6 +1935,8 @@ impl SchedulerCore {
                                     .get(&s.req.id)
                                     .copied()
                                     .unwrap_or(0),
+                                computed: s.computed,
+                                steps: s.steps,
                             })
                             .collect();
                         let answer = self.policy.preempt(&PreemptView {
@@ -2390,6 +2472,7 @@ impl SchedulerCore {
                 self.blocks.acquire(page);
                 self.cached_pages.insert(k, h);
                 self.hash_page.insert(h, page);
+                self.forget_evicted(&h, true);
                 self.tick += 1;
                 self.meta.insert(
                     k,
@@ -2955,6 +3038,7 @@ impl SchedulerCore {
         self.blocks.register_full_block(hash, page);
         self.cached_pages.insert(k, hash);
         self.hash_page.insert(hash, page);
+        self.forget_evicted(&hash, false);
         self.tick += 1;
         self.meta.insert(
             k,
@@ -3240,6 +3324,8 @@ mod draft_tests;
 mod fuzz_tests;
 #[cfg(test)]
 mod log_tests;
+#[cfg(test)]
+mod reuse_tests;
 #[cfg(test)]
 mod source_tests;
 #[cfg(test)]

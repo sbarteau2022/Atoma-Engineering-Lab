@@ -180,6 +180,7 @@ impl Backend {
             ms_per_tick: 1,
             pipeline_depth,
             length_history: om_drive::LengthHistory::Withheld,
+            sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         };
         // Packet F3-CAPTURE: the depth the driver serves, and why it is not
         // the one asked.

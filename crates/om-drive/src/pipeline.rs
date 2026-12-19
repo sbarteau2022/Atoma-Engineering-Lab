@@ -13,11 +13,11 @@
 //! functions with the inputs read from a log, so a replay is not a second
 //! implementation that could agree with the first by accident.
 
-use crate::config::{DriveConfig, EngineSpec, Executor, LengthHistory, MlxSource};
+use crate::config::{DriveConfig, EngineSpec, Executor, LengthHistory, MlxSource, SchedPolicy};
 use crate::lane::{DraftLane, DraftingPolicy, LaneState, LaneTables};
 use crate::map;
 use crate::policy::{
-    prefill_choice, refuse, refused_enumeration, speculation_choice, Knowledge, RegSide,
+    prefill_choice, refuse, refused_enumeration, speculation_choice, Inner, Knowledge, RegSide,
     RegulatedPolicy, Shared,
 };
 use crate::record::{
@@ -274,6 +274,13 @@ fn check_depth(cfg: &DriveConfig) -> Result<(), OmError> {
             format!("pipeline_depth={}", cfg.pipeline_depth),
         ));
     }
+    if cfg.length_history == LengthHistory::InRun && cfg.sched_policy == SchedPolicy::FcfsReuse {
+        return Err(refuse(
+            "drive.open",
+            "length_history in-run is a rule of the regulated policy over fcfs-lazy-lru; over fcfs-reuse it is not built",
+            "sched_policy=FcfsReuse, length_history=InRun",
+        ));
+    }
     if cfg.length_history == LengthHistory::InRun && cfg.regulator.mode() != Mode::Acting {
         return Err(refuse(
             "drive.open",
@@ -479,7 +486,14 @@ impl Pipeline {
             backend,
             lane: lane_state,
         }));
-        let regulated = RegulatedPolicy::new(Rc::clone(&shared), mode);
+        let regulated = RegulatedPolicy::over(
+            Rc::clone(&shared),
+            mode,
+            match cfg.sched_policy {
+                SchedPolicy::FcfsLazyLru => Inner::Lru,
+                SchedPolicy::FcfsReuse => Inner::Reuse,
+            },
+        );
         let policy: Box<dyn om_sched::Policy> = match lane {
             Some(l) => Box::new(DraftingPolicy::new(regulated, Rc::clone(&shared), l)),
             None => Box::new(regulated),

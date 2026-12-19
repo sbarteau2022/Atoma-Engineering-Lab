@@ -189,6 +189,14 @@ pub struct SchedStats {
     /// planned ahead: they finish when that step completes, and its token for
     /// them is dropped.
     pub late_finishes: u64,
+    /// Packet SC-1. Evicted blocks computed again later: an evicted block
+    /// whose hash enters the cache again by a step (not by an `Adopt`)
+    /// while it is among the last `page_count` evicted. The ground truth an
+    /// eviction rule's prediction is scored against.
+    pub evicted_reasked_blocks: u64,
+    /// Packet SC-1. Tokens recompute preemptions threw away: the sum of the
+    /// victims' computed tokens at each preemption.
+    pub preempted_tokens: u64,
 }
 
 /// Persistence work the core asks its driver to do (sans-IO). Emitted only

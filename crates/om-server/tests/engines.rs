@@ -79,6 +79,7 @@ fn open(spec: &EngineSpec, identity: &om_core::Identity, sched: &SchedulerConfig
         ms_per_tick: 1,
         pipeline_depth: 1,
         length_history: om_drive::LengthHistory::Withheld,
+        sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
     };
     Driver::open(cfg, spec, identity.clone()).unwrap()
 }
