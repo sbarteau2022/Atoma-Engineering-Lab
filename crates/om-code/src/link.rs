@@ -1,0 +1,1856 @@
+//! The link step (R22 card section 22, D4, D5, D7, D9; packet CODE-2): the
+//! unit facts of a manifest and the workspace's manifests in, one
+//! [`CodeGraph`] out. A pure function of its input: no compiler, no
+//! language server, no file system.
+//!
+//! Provenance: written in this repository, packet CODE-2, 2026-12-19; no
+//! source carried. The rules follow the Rust reference's chapters on
+//! modules, paths, `use` declarations and names, cut down to what can be
+//! decided without types.
+//!
+//! # Steps
+//!
+//! 1. Units are sorted by path. A `.rs` file outside every workspace member
+//!    is set aside and listed ([`Linked::outside`]).
+//! 2. Each target of each member is a crate ([`crate::manifest`]). Its root
+//!    file is placed as the crate's root module, and every `mod m;` of a
+//!    placed file places the file it names: `#[path]` (outside an inline
+//!    module, relative to the declaring file's directory), else `m.rs` or
+//!    `m/mod.rs` under the declaring file's module directory (its own
+//!    directory for a crate root, a `mod.rs` or a file loaded through
+//!    `#[path]`; `<dir>/<stem>` for any other file), plus the names of the
+//!    inline modules around the declaration. A file found twice, found
+//!    nowhere, or behind a `#[path]` this step does not follow is a
+//!    [`HoleKind`] hole naming the file and line; the module stays, with no
+//!    file. A file can be placed more than once (two crates, or two
+//!    `#[path]` declarations): each placement gives its symbols their own
+//!    identities.
+//! 3. Every symbol of every placement gets its identity (D5):
+//!    SHA-256 of `symbol_id_preimage(crate root, qualified path, kind)`.
+//! 4. Impl self types and traits are resolved first, so that `Self` and
+//!    associated items (`T::new`) can be followed.
+//! 5. Every reference of every placement is resolved (below), and becomes a
+//!    proven link or a claimed one. Each `match` gives a `matches_on` link
+//!    to every enum one of its arm patterns names by a proven variant, and a
+//!    claimed one for every arm pattern that is ambiguous or unresolved.
+//! 6. Structural links: `defines` from a module to each item placed
+//!    directly in it, `contains` from any other item to its children,
+//!    `same_symbol` between two definitions with one identity.
+//!
+//! # Name resolution, by rule and with no types
+//!
+//! The first segment of a path: `crate`, `self`, `super` (repeated, also
+//! after `self`), `Self`
+//! (the impl's resolved self type, or the trait, enum or struct around
+//! the site), a leading `::` (a crate name), or a name looked up through
+//! the scopes around the site: each enclosing function, constant or static
+//! (the items and `use` declarations of its body; block scopes are not told
+//! apart, D9), then the enclosing module, then the crate's extern prelude
+//! (its dependencies, [`crate::manifest::Workspace::extern_prelude`]), then
+//! `std`, `core`, `alloc` and the standard prelude and primitive types
+//! (external). A scope's names are its items, its named imports (`use a::b`,
+//! `use a::b as c`, groups, `self` in a group) and, only when neither
+//! holds the name, its glob imports (`use a::*` of a module or of an enum's
+//! variants); two globs that give different symbols make the name
+//! ambiguous. A `#[macro_export]` macro is also a name of its crate's root.
+//!
+//! Each later segment is a member of what the path has reached: a module's
+//! names as above (so `pub use` re-exports are followed), an enum's
+//! variants, the associated items of a struct or enum (from the impls whose
+//! self type resolves to it, then the traits those impls implement), a
+//! trait's items. A type alias is not followed; a value has no members.
+//! When a segment has several candidates, each is followed and the results
+//! are joined.
+//!
+//! Every `use` declaration followed is one hop of the proof. A resolution
+//! that needs more than [`REEXPORT_DEPTH`] hops is a hole with its
+//! [`Reason`]; nothing is guessed. A `use` never resolves through itself: a
+//! lookup that reaches a declaration being resolved skips it (so `use
+//! serde;` finds the crate, and a cycle of re-exports finds nothing and is
+//! unresolved), and a result computed across such a skip is not kept for
+//! reuse. A name missing in a module that holds an item-level macro call is
+//! [`Reason::MacroInScope`], and a name bound in a scope reached by a glob
+//! but unresolved there keeps that reason. At the end, the candidates are
+//! narrowed to the namespace the place asks for (types for a type, values
+//! for an expression, variants, constants and structs for a pattern, traits
+//! for an impl's trait); one candidate is a proven link, more are
+//! ambiguous, except that a `use` whose candidates lie in different
+//! namespaces (a module and a function of one name) imports each, proven.
+//! A method call is a claimed link by name, counted against the workspace
+//! functions of that name, never proven.
+//!
+//! Not done (D9): type inference, trait dispatch, macro expansion, `cfg`
+//! (both sides are kept), privacy, generic parameters and local bindings
+//! (a single name that is one of them is unresolved, reason
+//! [`Reason::NoSuchName`]), `<T>::x` ([`Reason::QualifiedSelf`]).
+
+use crate::manifest::{Extern, Workspace};
+use crate::{line_of_starts, render, symbol_id};
+use om_ir::code_graph::{
+    CodePath, HoleKind as UnitHoleKind, ParseStatus, PathAttr, Place, Span, SymbolKind, UnitFacts,
+    Visibility,
+};
+use om_ir::code_link::{
+    claimed_bytes, crate_root, hole_bytes, proven_bytes, symbol_cmp, ClaimedLink, CodeGraph,
+    FileHole, GraphCrate, GraphSymbol, GraphUnit, HoleKind, Hop, LinkKind, ProvenLink, Reason,
+    Site, Standing, TargetKind, UnitStanding, MAX_HOPS, MAX_NAME_BYTES, REEXPORT_DEPTH,
+};
+use om_ir::harness::Digest32;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
+
+/// One unit of the manifest: its path, facts, facts digest and the byte
+/// offsets at which its lines start (so links carry lines; [`line_starts`]).
+#[derive(Clone, Debug)]
+pub struct LinkUnit {
+    pub path: String,
+    pub facts: UnitFacts,
+    pub facts_digest: Digest32,
+    pub line_starts: Vec<u32>,
+}
+
+/// The byte offsets at which the lines of `bytes` start (the first is 0).
+pub fn line_starts(bytes: &[u8]) -> Vec<u32> {
+    let mut out = vec![0u32];
+    for (i, b) in bytes.iter().enumerate() {
+        if *b == b'\n' {
+            out.push(u32::try_from(i + 1).unwrap_or(u32::MAX));
+        }
+    }
+    out
+}
+
+/// The link step's answer: the graph, and the `.rs` files that lie in no
+/// workspace member (not linked, listed so nothing is dropped unsaid).
+#[derive(Clone, Debug)]
+pub struct Linked {
+    pub graph: CodeGraph,
+    pub outside: Vec<String>,
+}
+
+/// The link step could not build a graph: the file, the line (0 when none)
+/// and what was not understood.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkError {
+    pub file: String,
+    pub line: u32,
+    pub what: String,
+}
+
+impl fmt::Display for LinkError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.line == 0 {
+            write!(f, "om-code link: {}: {}", self.file, self.what)
+        } else {
+            write!(
+                f,
+                "om-code link: {}:{}: {}",
+                self.file, self.line, self.what
+            )
+        }
+    }
+}
+
+impl std::error::Error for LinkError {}
+
+/// Deepest module tree followed; deeper is an error (a `#[path]` loop).
+pub const MAX_MODULE_DEPTH: usize = 64;
+
+const STD_ROOTS: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test"];
+
+/// The standard prelude (Rust 2021) and the primitive types: a single name
+/// that is none of the workspace's is external when it is one of these.
+const STD_PRELUDE: [&str; 57] = [
+    "bool",
+    "char",
+    "str",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "u128",
+    "usize",
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "i128",
+    "isize",
+    "f32",
+    "f64",
+    "Option",
+    "Some",
+    "None",
+    "Result",
+    "Ok",
+    "Err",
+    "Vec",
+    "String",
+    "Box",
+    "ToString",
+    "ToOwned",
+    "Clone",
+    "Copy",
+    "Send",
+    "Sync",
+    "Sized",
+    "Unpin",
+    "Drop",
+    "Fn",
+    "FnMut",
+    "FnOnce",
+    "Iterator",
+    "IntoIterator",
+    "Extend",
+    "DoubleEndedIterator",
+    "ExactSizeIterator",
+    "Default",
+    "Eq",
+    "PartialEq",
+    "Ord",
+    "PartialOrd",
+    "AsRef",
+    "AsMut",
+    "Into",
+    "From",
+    "TryFrom",
+    "TryInto",
+    "FromIterator",
+    "drop",
+    "Debug",
+];
+
+struct GSym {
+    id: Digest32,
+    kind: SymbolKind,
+    krate: usize,
+    qpath: Vec<u8>,
+    name: Vec<u8>,
+    unit: usize,
+    span: Span,
+    parent: Option<usize>,
+    visibility: Visibility,
+}
+
+struct Placement {
+    krate: usize,
+    unit: usize,
+    /// The module whose items the file's top level holds.
+    module: usize,
+    /// Local symbol index to symbol.
+    local: Vec<usize>,
+}
+
+struct CrateInfo {
+    root: Vec<u8>,
+    package: String,
+    kind: TargetKind,
+    target: String,
+    root_unit: usize,
+    root_module: usize,
+    prelude: BTreeMap<String, Extern>,
+}
+
+struct Import {
+    placement: usize,
+    reference: usize,
+    scope: usize,
+    path: CodePath,
+}
+
+#[derive(Clone, Debug)]
+struct Cand {
+    sym: usize,
+    via: Vec<Hop>,
+}
+
+#[derive(Clone, Debug)]
+enum Res {
+    Syms(Vec<Cand>),
+    External,
+    Fail(Reason),
+}
+
+#[derive(Clone)]
+enum ImpState {
+    Todo,
+    Visiting,
+    Done(Res),
+}
+
+/// A claimed link's standing before the symbols are sorted.
+enum Claim {
+    Ambiguous(Vec<usize>),
+    ByName(u32),
+    External,
+    Unresolved(Reason),
+}
+
+/// The outcome of one reference, kept for the matches.
+#[derive(Clone)]
+enum Outcome {
+    Proven(usize, Vec<Hop>),
+    Ambiguous(Vec<usize>),
+    External,
+    ByName,
+    Unresolved(Reason),
+}
+
+struct Linker<'a> {
+    units: &'a [LinkUnit],
+    syms: Vec<GSym>,
+    placements: Vec<Placement>,
+    crates: Vec<CrateInfo>,
+    children: HashMap<(usize, Vec<u8>), Vec<usize>>,
+    exported_macros: HashMap<(usize, Vec<u8>), Vec<usize>>,
+    imports: Vec<Import>,
+    import_of: HashMap<(usize, usize), usize>,
+    named: HashMap<(usize, Vec<u8>), Vec<usize>>,
+    globs: HashMap<usize, Vec<usize>>,
+    imp_state: Vec<ImpState>,
+    member_memo: HashMap<(usize, Vec<u8>), (Option<Res>, bool)>,
+    member_active: HashSet<(usize, Vec<u8>)>,
+    /// Cycle cuts: imports skipped because they were being resolved, and
+    /// `usize::MAX` for a scope lookup cut short by its own cycle. A result
+    /// computed across a cut is not memoized (it may lack what the cut hid).
+    cuts: Vec<usize>,
+    without_file: HashSet<usize>,
+    /// Modules that hold an item-level macro call.
+    macro_modules: HashSet<usize>,
+    impl_self: HashMap<usize, Res>,
+    impls_of: HashMap<usize, Vec<usize>>,
+    impl_trait: HashMap<usize, usize>,
+    impls_ready: bool,
+    by_name: HashMap<Vec<u8>, u32>,
+    holes: Vec<FileHole>,
+}
+
+fn segs_text(segments: &[Vec<u8>]) -> String {
+    let parts: Vec<String> = segments
+        .iter()
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .collect();
+    parts.join("::")
+}
+
+fn clamp_detail(s: String) -> Vec<u8> {
+    let mut s = s;
+    if s.len() > MAX_NAME_BYTES {
+        let mut end = MAX_NAME_BYTES;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+    }
+    s.into_bytes()
+}
+
+fn strip_raw(name: &[u8]) -> &[u8] {
+    name.strip_prefix(b"r#").unwrap_or(name)
+}
+
+fn dir_of(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(i) => &path[..i],
+        None => "",
+    }
+}
+
+fn join_dir(dir: &str, rel: &str) -> String {
+    if dir.is_empty() {
+        rel.to_string()
+    } else {
+        format!("{dir}/{rel}")
+    }
+}
+
+fn is_type_kind(k: SymbolKind) -> bool {
+    matches!(
+        k,
+        SymbolKind::Module
+            | SymbolKind::Struct
+            | SymbolKind::Enum
+            | SymbolKind::Trait
+            | SymbolKind::TypeAlias
+    )
+}
+
+fn place_admits(place: &Place, k: SymbolKind) -> bool {
+    match place {
+        Place::Import { .. } => true,
+        Place::Type | Place::ImplSelf => matches!(
+            k,
+            SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Trait | SymbolKind::TypeAlias
+        ),
+        Place::ImplTrait => k == SymbolKind::Trait,
+        Place::Expr => matches!(
+            k,
+            SymbolKind::Function
+                | SymbolKind::ExternFn
+                | SymbolKind::Const
+                | SymbolKind::Static
+                | SymbolKind::Variant
+                | SymbolKind::Struct
+        ),
+        Place::Pattern => matches!(
+            k,
+            SymbolKind::Variant | SymbolKind::Const | SymbolKind::Static | SymbolKind::Struct
+        ),
+        Place::MethodCallName => k == SymbolKind::Function,
+    }
+}
+
+/// The namespaces a symbol kind takes a name in: bit 0 types and modules,
+/// bit 1 values, bit 2 macros. A `use` binds the name in every namespace
+/// where its target has one, so candidates in disjoint namespaces are all
+/// imported, not ambiguous.
+fn namespaces(k: SymbolKind) -> u8 {
+    match k {
+        SymbolKind::Module
+        | SymbolKind::Struct
+        | SymbolKind::Enum
+        | SymbolKind::Trait
+        | SymbolKind::TypeAlias
+        | SymbolKind::Impl => 0b001,
+        SymbolKind::Function | SymbolKind::ExternFn | SymbolKind::Const | SymbolKind::Static => {
+            0b010
+        }
+        SymbolKind::Variant => 0b011,
+        SymbolKind::MacroDef => 0b100,
+    }
+}
+
+/// Joins candidates, one per symbol, keeping the shortest proof (then the
+/// smallest by its bytes).
+fn join_cands(mut all: Vec<Cand>) -> Vec<Cand> {
+    all.sort_by(|a, b| {
+        a.sym
+            .cmp(&b.sym)
+            .then(a.via.len().cmp(&b.via.len()))
+            .then_with(|| hop_key(&a.via).cmp(&hop_key(&b.via)))
+    });
+    all.dedup_by(|b, a| a.sym == b.sym);
+    all
+}
+
+fn hop_key(v: &[Hop]) -> Vec<(u32, u32, u32)> {
+    v.iter()
+        .map(|h| (h.unit, h.span.start, h.span.end))
+        .collect()
+}
+
+fn prefixed(hop: Option<Hop>, prefix: &[Hop], c: Cand) -> Cand {
+    let mut via = Vec::with_capacity(prefix.len() + c.via.len() + 1);
+    via.extend_from_slice(prefix);
+    if let Some(h) = hop {
+        via.push(h);
+    }
+    via.extend(c.via);
+    Cand { sym: c.sym, via }
+}
+
+impl<'a> Linker<'a> {
+    fn site(&self, unit: usize, span: Span) -> Site {
+        Site {
+            unit: unit as u32,
+            span,
+            line: line_of_starts(&self.units[unit].line_starts, span.start),
+        }
+    }
+
+    fn hole(
+        &mut self,
+        unit: usize,
+        line: u32,
+        kind: HoleKind,
+        detail: String,
+        names: Vec<Vec<u8>>,
+    ) {
+        let mut names = names;
+        names.sort();
+        names.dedup();
+        self.holes.push(FileHole {
+            unit: unit as u32,
+            line: line.max(1),
+            kind,
+            detail: clamp_detail(detail),
+            names,
+        });
+    }
+
+    fn new_sym(&mut self, s: GSym) -> usize {
+        self.syms.push(s);
+        self.syms.len() - 1
+    }
+
+    /// Places `unit` as the items of module `module` of crate `krate`;
+    /// `mod_dir` is the directory its `mod m;` declarations start from.
+    fn place(
+        &mut self,
+        krate: usize,
+        unit: usize,
+        module: usize,
+        mod_dir: String,
+        depth: usize,
+    ) -> Result<(), LinkError> {
+        let units = self.units;
+        let u = &units[unit];
+        if depth > MAX_MODULE_DEPTH {
+            return Err(LinkError {
+                file: u.path.clone(),
+                line: 1,
+                what: format!(
+                    "the module tree is deeper than {MAX_MODULE_DEPTH} here (a #[path] loop?)"
+                ),
+            });
+        }
+        let facts = &u.facts;
+        let base_q = self.syms[module].qpath.clone();
+        let root = self.crates[krate].root.clone();
+        let mut local = Vec::with_capacity(facts.symbols.len());
+        for (i, s) in facts.symbols.iter().enumerate() {
+            let in_file = facts.in_file_path(i).ok_or_else(|| LinkError {
+                file: u.path.clone(),
+                line: 0,
+                what: format!("symbol {i} has no in-file path (the facts break a rule)"),
+            })?;
+            let mut qpath = base_q.clone();
+            if !qpath.is_empty() {
+                qpath.extend_from_slice(b"::");
+            }
+            qpath.extend_from_slice(&in_file);
+            let parent = match s.parent {
+                Some(p) => local.get(p as usize).copied(),
+                None => Some(module),
+            };
+            let g = GSym {
+                id: symbol_id(&root, &qpath, s.kind),
+                kind: s.kind,
+                krate,
+                qpath,
+                name: s.name.clone(),
+                unit,
+                span: s.span,
+                parent,
+                visibility: s.visibility,
+            };
+            local.push(self.new_sym(g));
+        }
+        self.placements.push(Placement {
+            krate,
+            unit,
+            module,
+            local: local.clone(),
+        });
+        // Out-of-line modules.
+        for d in &facts.modules {
+            if d.inline {
+                if d.path_attr != PathAttr::None {
+                    let s = &facts.symbols[d.symbol as usize];
+                    let line = line_of_starts(&u.line_starts, s.span.start);
+                    let name = s.name.clone();
+                    self.hole(
+                        unit,
+                        line,
+                        HoleKind::PathAttribute,
+                        format!(
+                            "a #[path] attribute on the inline module {} is not followed; the modules declared inside it are looked for without it",
+                            String::from_utf8_lossy(&name)
+                        ),
+                        vec![name],
+                    );
+                }
+                continue;
+            }
+            let s = &facts.symbols[d.symbol as usize];
+            let line = line_of_starts(&u.line_starts, s.span.start);
+            let name = s.name.clone();
+            let gsym = local[d.symbol as usize];
+            // The inline modules around the declaration, outermost first.
+            let mut inline_names: Vec<Vec<u8>> = Vec::new();
+            let mut at = s.parent;
+            let mut inside_non_module = false;
+            while let Some(pi) = at {
+                let ps = &facts.symbols[pi as usize];
+                if ps.kind != SymbolKind::Module {
+                    inside_non_module = true;
+                    break;
+                }
+                inline_names.push(strip_raw(&ps.name).to_vec());
+                at = ps.parent;
+            }
+            inline_names.reverse();
+            let name_text = String::from_utf8_lossy(strip_raw(&name)).into_owned();
+            if inside_non_module {
+                self.without_file.insert(gsym);
+                self.hole(
+                    unit,
+                    line,
+                    HoleKind::ModuleFile,
+                    format!("the module {name_text} is declared out of line inside an item that is not a module; its file is not looked for"),
+                    vec![name.clone()],
+                );
+                continue;
+            }
+            let file_path = &u.path;
+            let (target, child_dir) = match &d.path_attr {
+                PathAttr::Unreadable => {
+                    self.without_file.insert(gsym);
+                    self.hole(
+                        unit,
+                        line,
+                        HoleKind::PathAttribute,
+                        format!("the #[path] attribute of the module {name_text} is not one `path = \"literal\"`; its file is not looked for"),
+                        vec![name.clone()],
+                    );
+                    continue;
+                }
+                PathAttr::Path(v) => {
+                    if !inline_names.is_empty() {
+                        self.without_file.insert(gsym);
+                        self.hole(
+                            unit,
+                            line,
+                            HoleKind::PathAttribute,
+                            format!("the #[path] attribute of the module {name_text} sits inside an inline module; this step does not follow it"),
+                            vec![name.clone()],
+                        );
+                        continue;
+                    }
+                    let rel = String::from_utf8_lossy(v).into_owned();
+                    match crate::manifest::normalize(&join_dir(dir_of(file_path), &rel)) {
+                        Some(t) => {
+                            let cd = dir_of(&t).to_string();
+                            (vec![t], cd)
+                        }
+                        None => {
+                            self.without_file.insert(gsym);
+                            self.hole(
+                                unit,
+                                line,
+                                HoleKind::PathAttribute,
+                                format!("the #[path] of the module {name_text} climbs above the repository root"),
+                                vec![name.clone()],
+                            );
+                            continue;
+                        }
+                    }
+                }
+                PathAttr::None => {
+                    let mut dir = mod_dir.clone();
+                    for n in &inline_names {
+                        dir = join_dir(&dir, &String::from_utf8_lossy(n));
+                    }
+                    let a = join_dir(&dir, &format!("{name_text}.rs"));
+                    let b = join_dir(&dir, &format!("{name_text}/mod.rs"));
+                    (vec![a, b], join_dir(&dir, &name_text))
+                }
+            };
+            let found: Vec<usize> = target.iter().filter_map(|t| self.unit_index(t)).collect();
+            match found.as_slice() {
+                [child] => {
+                    let child = *child;
+                    let cpath = &units[child].path;
+                    let cdir = if d.path_attr != PathAttr::None || cpath.ends_with("/mod.rs") {
+                        dir_of(cpath).to_string()
+                    } else {
+                        child_dir
+                    };
+                    self.place(krate, child, gsym, cdir, depth + 1)?;
+                }
+                [] => {
+                    self.without_file.insert(gsym);
+                    self.hole(
+                        unit,
+                        line,
+                        HoleKind::ModuleFile,
+                        format!(
+                            "the file of the module {name_text} is not in the manifest (looked for {})",
+                            target.join(" and ")
+                        ),
+                        vec![name.clone()],
+                    );
+                }
+                _ => {
+                    self.without_file.insert(gsym);
+                    self.hole(
+                        unit,
+                        line,
+                        HoleKind::ModuleFile,
+                        format!(
+                            "the module {name_text} has two files ({}); cargo refuses this",
+                            target.join(" and ")
+                        ),
+                        vec![name.clone()],
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn unit_index(&self, path: &str) -> Option<usize> {
+        self.units
+            .binary_search_by(|u| u.path.as_str().cmp(path))
+            .ok()
+    }
+
+    fn module_of(&self, s: usize) -> usize {
+        let mut at = s;
+        loop {
+            if self.syms[at].kind == SymbolKind::Module {
+                return at;
+            }
+            match self.syms[at].parent {
+                Some(p) => at = p,
+                None => return at,
+            }
+        }
+    }
+
+    fn hop_of(&self, import: usize) -> Hop {
+        let im = &self.imports[import];
+        let p = &self.placements[im.placement];
+        Hop {
+            unit: p.unit as u32,
+            span: self.units[p.unit].facts.references[im.reference].span,
+        }
+    }
+
+    fn resolve_import(&mut self, i: usize) -> Res {
+        match &self.imp_state[i] {
+            ImpState::Done(r) => return r.clone(),
+            ImpState::Visiting => return Res::Fail(Reason::ImportCycle),
+            ImpState::Todo => {}
+        }
+        self.imp_state[i] = ImpState::Visiting;
+        let mark = self.cuts.len();
+        let im = &self.imports[i];
+        let scope = im.scope;
+        let krate = self.placements[im.placement].krate;
+        let path = im.path.clone();
+        let mut segs = path.segments.clone();
+        if segs.len() > 1 && segs.last().is_some_and(|s| s == b"self") {
+            segs.pop();
+        }
+        let res = self.resolve_segments(scope, krate, &segs, path.global, false);
+        let hop = self.hop_of(i);
+        let res = match res {
+            Res::Syms(cands) => {
+                let cands: Vec<Cand> = cands
+                    .into_iter()
+                    .map(|c| prefixed(Some(hop), &[], c))
+                    .collect();
+                if cands.iter().all(|c| c.via.len() > REEXPORT_DEPTH) {
+                    Res::Fail(Reason::ReexportDepth)
+                } else {
+                    Res::Syms(
+                        cands
+                            .into_iter()
+                            .filter(|c| c.via.len() <= REEXPORT_DEPTH)
+                            .collect(),
+                    )
+                }
+            }
+            other => other,
+        };
+        // An import never resolves through itself: a cut naming only `i` is
+        // that rule, and the result stands. A cut naming another import in
+        // flight leaves the result open, so it is computed again later.
+        if self.cuts[mark..].iter().all(|&c| c == i) {
+            self.cuts.truncate(mark);
+            self.imp_state[i] = ImpState::Done(res.clone());
+        } else {
+            self.keep_cuts(mark, Some(i));
+            self.imp_state[i] = ImpState::Todo;
+        }
+        res
+    }
+
+    /// Keeps the cuts made since `mark`, once each, less `own`.
+    fn keep_cuts(&mut self, mark: usize, own: Option<usize>) {
+        let mut tail: Vec<usize> = self.cuts[mark..]
+            .iter()
+            .copied()
+            .filter(|&c| Some(c) != own)
+            .collect();
+        tail.sort_unstable();
+        tail.dedup();
+        self.cuts.truncate(mark);
+        self.cuts.extend(tail);
+    }
+
+    /// Whether import `i` is being resolved now; if so the lookup that
+    /// reached it skips it and records the cut.
+    fn in_flight(&mut self, i: usize) -> bool {
+        if matches!(self.imp_state[i], ImpState::Visiting) {
+            self.cuts.push(i);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The names of scope `scope` (a module, or a function's body): `None`
+    /// when the name is not bound there. The flag says an external glob is
+    /// in this scope.
+    fn scope_member(&mut self, scope: usize, name: &[u8]) -> (Option<Res>, bool) {
+        let key = (scope, name.to_vec());
+        if let Some(r) = self.member_memo.get(&key) {
+            return r.clone();
+        }
+        if !self.member_active.insert(key.clone()) {
+            self.cuts.push(usize::MAX);
+            return (None, false);
+        }
+        let mark = self.cuts.len();
+        let out = self.scope_member_uncached(scope, name);
+        self.member_active.remove(&key);
+        if self.cuts.len() == mark {
+            self.member_memo.insert(key, out.clone());
+        } else {
+            self.keep_cuts(mark, None);
+        }
+        out
+    }
+
+    fn scope_member_uncached(&mut self, scope: usize, name: &[u8]) -> (Option<Res>, bool) {
+        let mut cands: Vec<Cand> = Vec::new();
+        if let Some(items) = self.children.get(&(scope, name.to_vec())) {
+            cands.extend(items.iter().map(|&s| Cand {
+                sym: s,
+                via: Vec::new(),
+            }));
+        }
+        let krate = self.syms[scope].krate;
+        if self.crates[krate].root_module == scope {
+            if let Some(ms) = self.exported_macros.get(&(krate, name.to_vec())) {
+                cands.extend(ms.iter().map(|&s| Cand {
+                    sym: s,
+                    via: Vec::new(),
+                }));
+            }
+        }
+        let mut external = false;
+        let mut fail: Option<Reason> = None;
+        let named = self
+            .named
+            .get(&(scope, name.to_vec()))
+            .cloned()
+            .unwrap_or_default();
+        for i in named {
+            if self.in_flight(i) {
+                continue;
+            }
+            match self.resolve_import(i) {
+                Res::Syms(c) => cands.extend(c),
+                Res::External => external = true,
+                Res::Fail(r) => fail = fail.or(Some(r)),
+            }
+        }
+        if !cands.is_empty() {
+            return (Some(Res::Syms(join_cands(cands))), false);
+        }
+        if external {
+            return (Some(Res::External), false);
+        }
+        if let Some(r) = fail {
+            return (Some(Res::Fail(r)), false);
+        }
+        let globs = self.globs.get(&scope).cloned().unwrap_or_default();
+        let mut ext_glob = false;
+        let mut glob_fail: Option<Reason> = None;
+        for g in globs {
+            if self.in_flight(g) {
+                continue;
+            }
+            match self.resolve_import(g) {
+                Res::External => ext_glob = true,
+                Res::Fail(r) => glob_fail = glob_fail.or(Some(r)),
+                Res::Syms(targets) => {
+                    for t in targets {
+                        match self.syms[t.sym].kind {
+                            SymbolKind::Module => {
+                                let (r, eg) = self.scope_member(t.sym, name);
+                                ext_glob |= eg;
+                                match r {
+                                    Some(Res::Syms(c)) => cands
+                                        .extend(c.into_iter().map(|c| prefixed(None, &t.via, c))),
+                                    Some(Res::External) => external = true,
+                                    Some(Res::Fail(r)) => glob_fail = glob_fail.or(Some(r)),
+                                    None => {}
+                                }
+                            }
+                            SymbolKind::Enum => {
+                                if let Some(vs) = self.children.get(&(t.sym, name.to_vec())) {
+                                    for &v in vs {
+                                        if self.syms[v].kind == SymbolKind::Variant {
+                                            cands.push(Cand {
+                                                sym: v,
+                                                via: t.via.clone(),
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        let cands: Vec<Cand> = cands
+            .into_iter()
+            .filter(|c| c.via.len() <= REEXPORT_DEPTH)
+            .collect();
+        if !cands.is_empty() {
+            return (Some(Res::Syms(join_cands(cands))), ext_glob);
+        }
+        if external {
+            return (Some(Res::External), ext_glob);
+        }
+        // A glob whose target did not resolve, or a module reached by a glob
+        // where the name is bound but did not resolve: the name may be
+        // there, so the lookup fails with that reason rather than missing.
+        if let Some(r) = glob_fail {
+            return (Some(Res::Fail(r)), ext_glob);
+        }
+        (None, ext_glob)
+    }
+
+    fn extern_lookup(&self, krate: usize, name: &[u8]) -> Option<Res> {
+        let n = std::str::from_utf8(name).ok()?;
+        if STD_ROOTS.contains(&n) {
+            return Some(Res::External);
+        }
+        match self.crates[krate].prelude.get(n)? {
+            Extern::Outside => Some(Res::External),
+            Extern::Member(pkg) => {
+                let found = self
+                    .crates
+                    .iter()
+                    .find(|c| c.kind == TargetKind::Lib && c.package == *pkg);
+                Some(match found {
+                    Some(c) => Res::Syms(vec![Cand {
+                        sym: c.root_module,
+                        via: Vec::new(),
+                    }]),
+                    None => Res::Fail(Reason::NoSuchName),
+                })
+            }
+        }
+    }
+
+    fn lexical(&mut self, e: usize, krate: usize, name: &[u8]) -> Res {
+        let mut at = Some(e);
+        let mut ext_glob = false;
+        let mut macro_scope = false;
+        while let Some(a) = at {
+            let k = self.syms[a].kind;
+            if matches!(
+                k,
+                SymbolKind::Module | SymbolKind::Function | SymbolKind::Const | SymbolKind::Static
+            ) {
+                let (r, eg) = self.scope_member(a, name);
+                ext_glob |= eg;
+                if let Some(r) = r {
+                    return r;
+                }
+                if k == SymbolKind::Module {
+                    macro_scope = self.macro_modules.contains(&a);
+                    break;
+                }
+            }
+            at = self.syms[a].parent;
+        }
+        if let Some(r) = self.extern_lookup(krate, name) {
+            return r;
+        }
+        if std::str::from_utf8(name).is_ok_and(|n| STD_PRELUDE.contains(&n)) {
+            return Res::External;
+        }
+        Res::Fail(if macro_scope {
+            Reason::MacroInScope
+        } else if ext_glob {
+            Reason::ExternalGlobInScope
+        } else {
+            Reason::NoSuchName
+        })
+    }
+
+    fn self_type(&self, e: usize) -> Res {
+        let mut at = Some(e);
+        while let Some(a) = at {
+            match self.syms[a].kind {
+                SymbolKind::Impl => {
+                    return match self.impl_self.get(&a) {
+                        Some(Res::Syms(c)) if c.len() == 1 => Res::Syms(c.clone()),
+                        Some(Res::External) => Res::External,
+                        _ => Res::Fail(Reason::SelfNotResolved),
+                    }
+                }
+                SymbolKind::Trait | SymbolKind::Enum | SymbolKind::Struct => {
+                    return Res::Syms(vec![Cand {
+                        sym: a,
+                        via: Vec::new(),
+                    }])
+                }
+                SymbolKind::Module => break,
+                _ => {}
+            }
+            at = self.syms[a].parent;
+        }
+        Res::Fail(Reason::SelfNotResolved)
+    }
+
+    fn assoc(&self, t: usize, name: &[u8]) -> Res {
+        if !self.impls_ready {
+            return Res::Fail(Reason::AssocNotFound);
+        }
+        let impls = self.impls_of.get(&t).cloned().unwrap_or_default();
+        let mut cands = Vec::new();
+        for i in &impls {
+            if let Some(items) = self.children.get(&(*i, name.to_vec())) {
+                cands.extend(items.iter().map(|&s| Cand {
+                    sym: s,
+                    via: Vec::new(),
+                }));
+            }
+        }
+        if cands.is_empty() {
+            let mut traits: Vec<usize> = impls
+                .iter()
+                .filter_map(|i| self.impl_trait.get(i).copied())
+                .collect();
+            traits.sort_unstable();
+            traits.dedup();
+            for tr in traits {
+                if let Some(items) = self.children.get(&(tr, name.to_vec())) {
+                    cands.extend(items.iter().map(|&s| Cand {
+                        sym: s,
+                        via: Vec::new(),
+                    }));
+                }
+            }
+        }
+        if cands.is_empty() {
+            Res::Fail(Reason::AssocNotFound)
+        } else {
+            Res::Syms(join_cands(cands))
+        }
+    }
+
+    fn member_of(&mut self, s: usize, seg: &[u8]) -> Res {
+        match self.syms[s].kind {
+            SymbolKind::Module => {
+                let (r, eg) = self.scope_member(s, seg);
+                match r {
+                    Some(r) => r,
+                    None if self.without_file.contains(&s) => Res::Fail(Reason::ModuleWithoutFile),
+                    None if self.macro_modules.contains(&s) => Res::Fail(Reason::MacroInScope),
+                    None if eg => Res::Fail(Reason::ExternalGlobInScope),
+                    None => Res::Fail(Reason::NoSuchMember),
+                }
+            }
+            SymbolKind::Enum => {
+                let vs: Vec<usize> = self
+                    .children
+                    .get(&(s, seg.to_vec()))
+                    .map(|v| {
+                        v.iter()
+                            .copied()
+                            .filter(|&x| self.syms[x].kind == SymbolKind::Variant)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if vs.is_empty() {
+                    self.assoc(s, seg)
+                } else {
+                    Res::Syms(
+                        vs.into_iter()
+                            .map(|sym| Cand {
+                                sym,
+                                via: Vec::new(),
+                            })
+                            .collect(),
+                    )
+                }
+            }
+            SymbolKind::Struct => self.assoc(s, seg),
+            SymbolKind::Trait => match self.children.get(&(s, seg.to_vec())) {
+                Some(items) if !items.is_empty() => Res::Syms(
+                    items
+                        .iter()
+                        .map(|&sym| Cand {
+                            sym,
+                            via: Vec::new(),
+                        })
+                        .collect(),
+                ),
+                _ => Res::Fail(Reason::AssocNotFound),
+            },
+            SymbolKind::TypeAlias => Res::Fail(Reason::ThroughTypeAlias),
+            _ => Res::Fail(Reason::ThroughValue),
+        }
+    }
+
+    fn step(&mut self, cur: Res, seg: &[u8]) -> Res {
+        let cands = match cur {
+            Res::Syms(c) => c,
+            other => return other,
+        };
+        let typed: Vec<Cand> = cands
+            .iter()
+            .filter(|c| is_type_kind(self.syms[c.sym].kind))
+            .cloned()
+            .collect();
+        let cands = if typed.is_empty() { cands } else { typed };
+        let mut out = Vec::new();
+        let mut external = false;
+        let mut fail: Option<Reason> = None;
+        for c in cands {
+            match self.member_of(c.sym, seg) {
+                Res::Syms(r) => out.extend(r.into_iter().map(|x| prefixed(None, &c.via, x))),
+                Res::External => external = true,
+                Res::Fail(r) => fail = fail.or(Some(r)),
+            }
+        }
+        if !out.is_empty() {
+            Res::Syms(join_cands(out))
+        } else if external {
+            Res::External
+        } else {
+            Res::Fail(fail.unwrap_or(Reason::NoSuchMember))
+        }
+    }
+
+    fn resolve_segments(
+        &mut self,
+        e: usize,
+        krate: usize,
+        segs: &[Vec<u8>],
+        global: bool,
+        qself: bool,
+    ) -> Res {
+        if qself && segs.len() == 1 {
+            return Res::Fail(Reason::QualifiedSelf);
+        }
+        let Some(first) = segs.first() else {
+            return Res::Fail(Reason::NoSuchName);
+        };
+        let mut rest = &segs[1..];
+        // `self::super::..` is `super::..`.
+        let first = if first == b"self" && rest.first().is_some_and(|s| s == b"super") {
+            rest = &rest[1..];
+            &segs[1]
+        } else {
+            first
+        };
+        let mut cur = if global {
+            self.extern_lookup(krate, first)
+                .unwrap_or(Res::Fail(Reason::NoSuchName))
+        } else {
+            match first.as_slice() {
+                b"crate" => Res::Syms(vec![Cand {
+                    sym: self.crates[krate].root_module,
+                    via: Vec::new(),
+                }]),
+                b"self" => Res::Syms(vec![Cand {
+                    sym: self.module_of(e),
+                    via: Vec::new(),
+                }]),
+                b"super" => {
+                    let mut m = self.module_of(e);
+                    let mut ok = true;
+                    let mut count = 1;
+                    while rest.first().is_some_and(|s| s == b"super") {
+                        count += 1;
+                        rest = &rest[1..];
+                    }
+                    for _ in 0..count {
+                        match self.syms[m].parent {
+                            Some(p) => m = self.module_of(p),
+                            None => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if ok {
+                        Res::Syms(vec![Cand {
+                            sym: m,
+                            via: Vec::new(),
+                        }])
+                    } else {
+                        Res::Fail(Reason::SuperAboveRoot)
+                    }
+                }
+                b"Self" => self.self_type(e),
+                _ => self.lexical(e, krate, first),
+            }
+        };
+        for seg in rest {
+            if seg == b"self" {
+                continue;
+            }
+            cur = self.step(cur, seg);
+        }
+        match cur {
+            Res::Syms(c) if c.iter().any(|x| x.via.len() > MAX_HOPS) => {
+                Res::Fail(Reason::ReexportDepth)
+            }
+            other => other,
+        }
+    }
+
+    fn narrow(&self, cands: Vec<Cand>, place: &Place) -> Vec<Cand> {
+        let fit: Vec<Cand> = cands
+            .iter()
+            .filter(|c| place_admits(place, self.syms[c.sym].kind))
+            .cloned()
+            .collect();
+        if fit.is_empty() {
+            cands
+        } else {
+            fit
+        }
+    }
+}
+
+/// Links the units of a manifest into one graph. Fails loud, naming the
+/// file and line, when the manifests or the module tree cannot be read; a
+/// path that cannot be resolved is never a failure, it is a claimed link.
+pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
+    let mut all = units;
+    all.sort_by(|a, b| a.path.cmp(&b.path));
+    for w in all.windows(2) {
+        if w[0].path == w[1].path {
+            return Err(LinkError {
+                file: w[0].path.clone(),
+                line: 0,
+                what: "the path appears twice in the manifest".to_string(),
+            });
+        }
+    }
+    let (inside, outside): (Vec<LinkUnit>, Vec<LinkUnit>) = all
+        .into_iter()
+        .partition(|u| ws.package_of(&u.path).is_some());
+    let outside: Vec<String> = outside.into_iter().map(|u| u.path).collect();
+    let units = inside;
+    for u in &units {
+        if u.line_starts.first() != Some(&0) {
+            return Err(LinkError {
+                file: u.path.clone(),
+                line: 0,
+                what: "the line table does not start at 0".to_string(),
+            });
+        }
+    }
+
+    let mut lk = Linker {
+        units: &units,
+        syms: Vec::new(),
+        placements: Vec::new(),
+        crates: Vec::new(),
+        children: HashMap::new(),
+        exported_macros: HashMap::new(),
+        imports: Vec::new(),
+        import_of: HashMap::new(),
+        named: HashMap::new(),
+        globs: HashMap::new(),
+        imp_state: Vec::new(),
+        member_memo: HashMap::new(),
+        member_active: HashSet::new(),
+        cuts: Vec::new(),
+        without_file: HashSet::new(),
+        macro_modules: HashSet::new(),
+        impl_self: HashMap::new(),
+        impls_of: HashMap::new(),
+        impl_trait: HashMap::new(),
+        impls_ready: false,
+        by_name: HashMap::new(),
+        holes: Vec::new(),
+    };
+
+    // Crates, sorted by root.
+    let mut crate_specs = Vec::new();
+    for pkg in &ws.packages {
+        for t in &pkg.targets {
+            let root = crate_root(pkg.name.as_bytes(), t.kind, t.name.as_bytes());
+            crate_specs.push((root, pkg, t));
+        }
+    }
+    crate_specs.sort_by(|a, b| a.0.cmp(&b.0));
+    for w in crate_specs.windows(2) {
+        if w[0].0 == w[1].0 {
+            return Err(LinkError {
+                file: format!("{}/Cargo.toml", w[0].1.dir),
+                line: 0,
+                what: format!(
+                    "two targets give the crate root {}",
+                    String::from_utf8_lossy(&w[0].0)
+                ),
+            });
+        }
+    }
+    for (root, pkg, t) in &crate_specs {
+        let root_unit = lk.unit_index(&t.root).ok_or_else(|| LinkError {
+            file: t.root.clone(),
+            line: 0,
+            what: format!(
+                "the root file of the {} target {} of {} is not a unit of the manifest",
+                t.kind.name(),
+                t.name,
+                pkg.name
+            ),
+        })?;
+        let byte_len = u32::try_from(units[root_unit].facts.byte_len).unwrap_or(u32::MAX);
+        let krate = lk.crates.len();
+        let module = lk.new_sym(GSym {
+            id: symbol_id(root, b"", SymbolKind::Module),
+            kind: SymbolKind::Module,
+            krate,
+            qpath: Vec::new(),
+            name: Vec::new(),
+            unit: root_unit,
+            span: Span {
+                start: 0,
+                end: byte_len,
+            },
+            parent: None,
+            visibility: Visibility::Public,
+        });
+        lk.crates.push(CrateInfo {
+            root: root.clone(),
+            package: pkg.name.clone(),
+            kind: t.kind,
+            target: t.name.clone(),
+            root_unit,
+            root_module: module,
+            prelude: ws.extern_prelude(pkg, t.kind),
+        });
+    }
+    for k in 0..lk.crates.len() {
+        let unit = lk.crates[k].root_unit;
+        let module = lk.crates[k].root_module;
+        let dir = dir_of(&units[unit].path).to_string();
+        lk.place(k, unit, module, dir, 0)?;
+    }
+
+    // Unit standings and the file holes of the facts.
+    let mut placed = vec![false; units.len()];
+    for p in &lk.placements {
+        placed[p.unit] = true;
+    }
+    let mut standings = Vec::with_capacity(units.len());
+    for (ui, u) in units.iter().enumerate() {
+        let standing = match &u.facts.status {
+            ParseStatus::Refused { line, reason } => {
+                lk.hole(
+                    ui,
+                    *line,
+                    HoleKind::RefusedFile,
+                    format!(
+                        "the parser refused the file: {}",
+                        String::from_utf8_lossy(reason)
+                    ),
+                    Vec::new(),
+                );
+                UnitStanding::Refused
+            }
+            ParseStatus::Parsed if placed[ui] => UnitStanding::Placed,
+            ParseStatus::Parsed => {
+                let mut names: Vec<Vec<u8>> = Vec::new();
+                for r in &u.facts.references {
+                    names.extend(r.path.segments.iter().cloned());
+                }
+                for h in &u.facts.holes {
+                    for c in &h.claimed {
+                        names.extend(c.path.segments.iter().cloned());
+                    }
+                }
+                lk.hole(
+                    ui,
+                    1,
+                    HoleKind::UnplacedFile,
+                    "no module declaration of any crate reaches this file; its paths are not resolved".to_string(),
+                    names,
+                );
+                UnitStanding::Unplaced
+            }
+        };
+        standings.push(standing);
+        for h in &u.facts.holes {
+            let UnitHoleKind::MacroCall { path } = &h.kind;
+            let mut names: Vec<Vec<u8>> = path.segments.clone();
+            for c in &h.claimed {
+                names.extend(c.path.segments.iter().cloned());
+            }
+            let line = line_of_starts(&u.line_starts, h.span.start);
+            lk.hole(
+                ui,
+                line,
+                HoleKind::MacroCall,
+                format!("the macro call {}! is not looked into", path.text()),
+                names,
+            );
+        }
+    }
+
+    // Modules with an item-level macro call: a name missing there may be
+    // one the macro defines.
+    for p in &lk.placements {
+        for h in &units[p.unit].facts.holes {
+            let at = h.enclosing.map_or(p.module, |e| p.local[e as usize]);
+            if lk.syms[at].kind == SymbolKind::Module {
+                lk.macro_modules.insert(at);
+            }
+        }
+    }
+
+    // Name indexes.
+    for (i, s) in lk.syms.iter().enumerate() {
+        if let Some(p) = s.parent {
+            if s.kind != SymbolKind::Impl {
+                lk.children.entry((p, s.name.clone())).or_default().push(i);
+            }
+        }
+        if s.kind == SymbolKind::MacroDef && s.visibility == Visibility::Public {
+            lk.exported_macros
+                .entry((s.krate, s.name.clone()))
+                .or_default()
+                .push(i);
+        }
+        if s.kind == SymbolKind::Function {
+            if let Some(p) = s.parent {
+                if matches!(lk.syms[p].kind, SymbolKind::Impl | SymbolKind::Trait) {
+                    *lk.by_name.entry(s.name.clone()).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    for (pi, p) in lk.placements.iter().enumerate() {
+        for (ri, r) in units[p.unit].facts.references.iter().enumerate() {
+            let Place::Import { alias, glob } = &r.place else {
+                continue;
+            };
+            let scope = r.enclosing.map_or(p.module, |e| p.local[e as usize]);
+            let binds = if *glob {
+                None
+            } else {
+                match alias {
+                    Some(a) if a == b"_" => None,
+                    Some(a) => Some(a.clone()),
+                    None => {
+                        let segs = &r.path.segments;
+                        match segs.as_slice() {
+                            [.., prev, last] if last == b"self" => Some(prev.clone()),
+                            [.., last] => Some(last.clone()),
+                            [] => None,
+                        }
+                    }
+                }
+            };
+            let idx = lk.imports.len();
+            lk.imports.push(Import {
+                placement: pi,
+                reference: ri,
+                scope,
+                path: r.path.clone(),
+            });
+            lk.import_of.insert((pi, ri), idx);
+            if *glob {
+                lk.globs.entry(scope).or_default().push(idx);
+            } else if let Some(b) = binds {
+                lk.named.entry((scope, b)).or_default().push(idx);
+            }
+        }
+    }
+    lk.imp_state = vec![ImpState::Todo; lk.imports.len()];
+
+    // Impl self types and traits first.
+    for pi in 0..lk.placements.len() {
+        let unit = lk.placements[pi].unit;
+        let krate = lk.placements[pi].krate;
+        for r in &units[unit].facts.references {
+            let is_self = r.place == Place::ImplSelf;
+            if !(is_self || r.place == Place::ImplTrait) {
+                continue;
+            }
+            let Some(e) = r.enclosing else { continue };
+            let imp = lk.placements[pi].local[e as usize];
+            if lk.syms[imp].kind != SymbolKind::Impl {
+                continue;
+            }
+            let res =
+                lk.resolve_segments(imp, krate, &r.path.segments, r.path.global, r.path.qself);
+            let res = match res {
+                Res::Syms(c) => Res::Syms(lk.narrow(c, &r.place)),
+                other => other,
+            };
+            if is_self {
+                if let Res::Syms(c) = &res {
+                    if c.len() == 1 {
+                        lk.impls_of.entry(c[0].sym).or_default().push(imp);
+                    }
+                }
+                lk.impl_self.insert(imp, res);
+            } else if let Res::Syms(c) = &res {
+                if c.len() == 1 {
+                    lk.impl_trait.insert(imp, c[0].sym);
+                }
+            }
+        }
+    }
+    for v in lk.impls_of.values_mut() {
+        v.sort_unstable();
+        v.dedup();
+    }
+    lk.impls_ready = true;
+    // What was looked up while associated items could not be followed is
+    // looked up again.
+    lk.member_memo.clear();
+    lk.cuts.clear();
+    lk.imp_state = vec![ImpState::Todo; lk.imports.len()];
+
+    // References and matches.
+    let mut proven: Vec<(LinkKind, bool, usize, usize, Site, Vec<Hop>)> = Vec::new();
+    let mut claimed: Vec<(LinkKind, bool, usize, Site, CodePath, Claim)> = Vec::new();
+    for pi in 0..lk.placements.len() {
+        let unit = lk.placements[pi].unit;
+        let krate = lk.placements[pi].krate;
+        let module = lk.placements[pi].module;
+        let facts = &units[unit].facts;
+        let mut outcomes: Vec<Outcome> = Vec::with_capacity(facts.references.len());
+        for (ri, r) in facts.references.iter().enumerate() {
+            let from = r
+                .enclosing
+                .map_or(module, |e| lk.placements[pi].local[e as usize]);
+            let site = lk.site(unit, r.span);
+            let (outcome, kind) = if r.place == Place::MethodCallName {
+                let count = r
+                    .path
+                    .segments
+                    .first()
+                    .and_then(|n| lk.by_name.get(n).copied())
+                    .unwrap_or(0);
+                claimed.push((
+                    LinkKind::Calls,
+                    false,
+                    from,
+                    site,
+                    r.path.clone(),
+                    Claim::ByName(count),
+                ));
+                outcomes.push(Outcome::ByName);
+                continue;
+            } else {
+                let res = match &r.place {
+                    Place::Import { .. } => {
+                        let i = lk.import_of.get(&(pi, ri)).copied();
+                        match i {
+                            Some(i) => lk.resolve_import(i),
+                            None => Res::Fail(Reason::NoSuchName),
+                        }
+                    }
+                    _ => lk.resolve_segments(
+                        from,
+                        krate,
+                        &r.path.segments,
+                        r.path.global,
+                        r.path.qself,
+                    ),
+                };
+                let outcome = match res {
+                    Res::Syms(c) => {
+                        let c = lk.narrow(c, &r.place);
+                        let disjoint = c
+                            .iter()
+                            .try_fold(0u8, |seen, x| {
+                                let ns = namespaces(lk.syms[x.sym].kind);
+                                (seen & ns == 0).then_some(seen | ns)
+                            })
+                            .is_some();
+                        if c.len() > 1 && disjoint && matches!(r.place, Place::Import { .. }) {
+                            // One import, one name in each namespace: every
+                            // target is imported. The first is the outcome,
+                            // the rest proven here.
+                            for x in &c[1..] {
+                                proven.push((
+                                    LinkKind::Imports,
+                                    false,
+                                    from,
+                                    x.sym,
+                                    site,
+                                    x.via.clone(),
+                                ));
+                            }
+                            Outcome::Proven(c[0].sym, c[0].via.clone())
+                        } else if c.len() == 1 {
+                            Outcome::Proven(c[0].sym, c[0].via.clone())
+                        } else {
+                            Outcome::Ambiguous(c.iter().map(|x| x.sym).collect())
+                        }
+                    }
+                    Res::External => Outcome::External,
+                    Res::Fail(reason) => Outcome::Unresolved(reason),
+                };
+                let kind = match &r.place {
+                    Place::Import { .. } => LinkKind::Imports,
+                    Place::ImplTrait => LinkKind::Implements,
+                    Place::Expr => {
+                        let fnish = |s: usize| {
+                            matches!(lk.syms[s].kind, SymbolKind::Function | SymbolKind::ExternFn)
+                        };
+                        match &outcome {
+                            Outcome::Proven(s, _) if fnish(*s) => LinkKind::Calls,
+                            Outcome::Ambiguous(c) if c.iter().all(|s| fnish(*s)) => LinkKind::Calls,
+                            _ => LinkKind::RefersTo,
+                        }
+                    }
+                    _ => LinkKind::RefersTo,
+                };
+                (outcome, kind)
+            };
+            match &outcome {
+                Outcome::Proven(to, via) => {
+                    proven.push((kind, false, from, *to, site, via.clone()));
+                }
+                Outcome::Ambiguous(c) => claimed.push((
+                    kind,
+                    false,
+                    from,
+                    site,
+                    r.path.clone(),
+                    Claim::Ambiguous(c.clone()),
+                )),
+                Outcome::External => {
+                    claimed.push((kind, false, from, site, r.path.clone(), Claim::External))
+                }
+                Outcome::Unresolved(reason) => claimed.push((
+                    kind,
+                    false,
+                    from,
+                    site,
+                    r.path.clone(),
+                    Claim::Unresolved(*reason),
+                )),
+                Outcome::ByName => {}
+            }
+            outcomes.push(outcome);
+        }
+        for m in &facts.matches {
+            let from = m
+                .enclosing
+                .map_or(module, |e| lk.placements[pi].local[e as usize]);
+            let site = lk.site(unit, m.span);
+            let mut enums: BTreeMap<usize, Vec<Hop>> = BTreeMap::new();
+            for &a in &m.arms {
+                let r = &facts.references[a as usize];
+                match &outcomes[a as usize] {
+                    Outcome::Proven(s, via) => {
+                        if lk.syms[*s].kind == SymbolKind::Variant {
+                            if let Some(en) = lk.syms[*s].parent {
+                                enums.entry(en).or_insert_with(|| via.clone());
+                            }
+                        }
+                    }
+                    Outcome::Ambiguous(c) => claimed.push((
+                        LinkKind::MatchesOn,
+                        m.catch_all,
+                        from,
+                        site,
+                        r.path.clone(),
+                        Claim::Ambiguous(c.clone()),
+                    )),
+                    Outcome::Unresolved(reason) => claimed.push((
+                        LinkKind::MatchesOn,
+                        m.catch_all,
+                        from,
+                        site,
+                        r.path.clone(),
+                        Claim::Unresolved(*reason),
+                    )),
+                    Outcome::External | Outcome::ByName => {}
+                }
+            }
+            for (en, via) in enums {
+                proven.push((LinkKind::MatchesOn, m.catch_all, from, en, site, via));
+            }
+        }
+    }
+
+    // Structural links.
+    for (i, s) in lk.syms.iter().enumerate() {
+        if let Some(p) = s.parent {
+            let kind = if lk.syms[p].kind == SymbolKind::Module {
+                LinkKind::Defines
+            } else {
+                LinkKind::Contains
+            };
+            proven.push((kind, false, p, i, lk.site(s.unit, s.span), Vec::new()));
+        }
+    }
+
+    // Sort the symbols into the canonical order.
+    let mut gsyms: Vec<GraphSymbol> = lk
+        .syms
+        .iter()
+        .map(|s| GraphSymbol {
+            id: s.id,
+            kind: s.kind,
+            krate: s.krate as u32,
+            qpath: s.qpath.clone(),
+            unit: s.unit as u32,
+            span: s.span,
+            line: line_of_starts(&units[s.unit].line_starts, s.span.start),
+            parent: s.parent.map(|p| p as u32),
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..gsyms.len()).collect();
+    order.sort_by(|&a, &b| symbol_cmp(&gsyms[a], &gsyms[b]));
+    for w in order.windows(2) {
+        if symbol_cmp(&gsyms[w[0]], &gsyms[w[1]]) == std::cmp::Ordering::Equal {
+            let s = &gsyms[w[0]];
+            return Err(LinkError {
+                file: units[s.unit as usize].path.clone(),
+                line: s.line,
+                what: format!(
+                    "two placements give the symbol {} the same identity and span",
+                    String::from_utf8_lossy(&s.qpath)
+                ),
+            });
+        }
+    }
+    let mut new_of = vec![0u32; gsyms.len()];
+    for (new, &old) in order.iter().enumerate() {
+        new_of[old] = new as u32;
+    }
+    for s in &mut gsyms {
+        s.parent = s.parent.map(|p| new_of[p as usize]);
+    }
+    let symbols: Vec<GraphSymbol> = order.iter().map(|&o| gsyms[o].clone()).collect();
+    let mut proven_links: Vec<ProvenLink> = proven
+        .into_iter()
+        .map(|(kind, catch_all, from, to, site, via)| ProvenLink {
+            kind,
+            catch_all,
+            from: new_of[from],
+            to: new_of[to],
+            site,
+            via,
+        })
+        .collect();
+    // Same symbol: two definitions with one identity.
+    for w in 0..symbols.len() {
+        let mut k = w + 1;
+        if w > 0 && symbols[w - 1].id == symbols[w].id {
+            continue;
+        }
+        while k < symbols.len() && symbols[k].id == symbols[w].id {
+            let s = &symbols[k];
+            proven_links.push(ProvenLink {
+                kind: LinkKind::SameSymbol,
+                catch_all: false,
+                from: w as u32,
+                to: k as u32,
+                site: Site {
+                    unit: s.unit,
+                    span: s.span,
+                    line: s.line,
+                },
+                via: Vec::new(),
+            });
+            k += 1;
+        }
+    }
+    let mut keyed: Vec<(Vec<u8>, ProvenLink)> = proven_links
+        .into_iter()
+        .map(|l| (proven_bytes(&l), l))
+        .collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    keyed.dedup_by(|a, b| a.0 == b.0);
+    let proven_links: Vec<ProvenLink> = keyed.into_iter().map(|(_, l)| l).collect();
+
+    let mut claimed_links: Vec<(Vec<u8>, ClaimedLink)> = claimed
+        .into_iter()
+        .map(|(kind, catch_all, from, site, path, claim)| {
+            let standing = match claim {
+                Claim::Ambiguous(c) => {
+                    let mut c: Vec<u32> = c.into_iter().map(|s| new_of[s]).collect();
+                    c.sort_unstable();
+                    c.dedup();
+                    Standing::Ambiguous { candidates: c }
+                }
+                Claim::ByName(candidates) => Standing::ByName { candidates },
+                Claim::External => Standing::External,
+                Claim::Unresolved(reason) => Standing::Unresolved { reason },
+            };
+            let l = ClaimedLink {
+                kind,
+                catch_all,
+                from: new_of[from],
+                site,
+                path,
+                standing,
+            };
+            (claimed_bytes(&l), l)
+        })
+        .collect();
+    claimed_links.sort_by(|a, b| a.0.cmp(&b.0));
+    claimed_links.dedup_by(|a, b| a.0 == b.0);
+    let claimed_links: Vec<ClaimedLink> = claimed_links.into_iter().map(|(_, l)| l).collect();
+
+    let mut holes: Vec<(Vec<u8>, FileHole)> =
+        lk.holes.drain(..).map(|h| (hole_bytes(&h), h)).collect();
+    holes.sort_by(|a, b| a.0.cmp(&b.0));
+    holes.dedup_by(|a, b| a.0 == b.0);
+
+    let graph = CodeGraph {
+        units: units
+            .iter()
+            .zip(standings)
+            .map(|(u, standing)| GraphUnit {
+                path: u.path.as_bytes().to_vec(),
+                file_key: u.facts.file_key,
+                facts: u.facts_digest,
+                byte_len: u.facts.byte_len,
+                standing,
+            })
+            .collect(),
+        crates: lk
+            .crates
+            .iter()
+            .map(|c| GraphCrate {
+                root: c.root.clone(),
+                package: c.package.as_bytes().to_vec(),
+                kind: c.kind,
+                target: c.target.as_bytes().to_vec(),
+                root_unit: c.root_unit as u32,
+            })
+            .collect(),
+        symbols,
+        proven: proven_links,
+        claimed: claimed_links,
+        holes: holes.into_iter().map(|(_, h)| h).collect(),
+    };
+    graph.check().map_err(|e| LinkError {
+        file: "(graph)".to_string(),
+        line: 0,
+        what: format!("the graph breaks a rule of om-ir (a bug of this crate): {e}"),
+    })?;
+    Ok(Linked { graph, outside })
+}
+
+/// The digest of a graph: SHA-256 of `"om-code-graph-v1" 0x00` and its
+/// encoding.
+pub fn graph_digest(g: &CodeGraph) -> Result<Digest32, om_ir::OmError> {
+    Ok(render::sha256(&om_ir::code_link::graph_digest_preimage(
+        &g.encode()?,
+    )))
+}
+
+/// A text name of a path, for messages.
+pub fn path_text(segments: &[Vec<u8>]) -> String {
+    segs_text(segments)
+}

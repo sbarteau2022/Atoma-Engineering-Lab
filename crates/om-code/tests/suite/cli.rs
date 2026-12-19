@@ -199,6 +199,11 @@ fn usage_errors_exit_two() {
         vec!["frob"],
         vec!["unit", "a", "--frob"],
         vec!["unit", "a", "--commit"],
+        vec!["link", "r", "--list", "l"],
+        vec!["link", "--list", "l", "--out", "o"],
+        vec!["seams", "g"],
+        vec!["seams", "--enum", "a::K"],
+        vec!["seams", "g", "--enum"],
     ] {
         let o = bin().args(&args).output().expect("run om-code");
         assert_eq!(o.status.code(), Some(2), "{args:?}");
@@ -219,4 +224,122 @@ fn unit_on_a_missing_file_exits_one() {
         .expect("run om-code");
     assert_eq!(o.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&o.stderr).contains("cannot read"));
+}
+
+/// `om-code link` writes graph bytes the strict decoder reads back, prints
+/// the digest recomputed here (SHA-256 of the domain, a zero byte and the
+/// graph bytes, called directly) and the counts by link kind; `om-code
+/// seams` over those bytes prints one line per site. Packet CODE-2.
+#[test]
+fn link_writes_a_graph_and_seams_reads_it() {
+    let dir = scratch("link");
+    let root = dir.join("root");
+    write(&root, "Cargo.toml", b"[workspace]\nmembers = [\"a\"]\n");
+    write(&root, "a/Cargo.toml", b"[package]\nname = \"a\"\n");
+    write(
+        &root,
+        "a/src/lib.rs",
+        b"pub enum Kind { A, B }\npub fn f(k: Kind) -> u8 { match k { Kind::A => 1, Kind::B => 2 } }\npub fn g(k: Kind) -> u8 { match k { Kind::A => 1, _ => 0 } }\n",
+    );
+    write(
+        &dir,
+        "list.txt",
+        b"a/src/lib.rs\nCargo.toml\na/Cargo.toml\n",
+    );
+    let graph = dir.join("graph.bin");
+    let o = bin()
+        .arg("link")
+        .arg(&root)
+        .arg("--list")
+        .arg(dir.join("list.txt"))
+        .arg("--out")
+        .arg(&graph)
+        .output()
+        .expect("run om-code");
+    assert!(
+        o.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = stdout(&o);
+    assert_eq!(
+        line(&out, "units: "),
+        "1 in workspace members (1 placed, 0 unplaced, 0 refused); 0 outside"
+    );
+    assert_eq!(
+        line(&out, "links matches_on: "),
+        "2 proven, 0 ambiguous, 0 external, 0 unresolved, 0 by name"
+    );
+    let bytes = std::fs::read(&graph).expect("the graph is written");
+    let g = om_ir::code_link::CodeGraph::decode(&bytes).expect("decodes");
+    assert_eq!(g.encode().expect("encodes"), bytes);
+    let mut d = Sha256::new();
+    d.update(b"om-code-graph-v1\0");
+    d.update(&bytes);
+    let want: String = d.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(line(&out, "graph_digest: "), want);
+    assert_eq!(line(&out, "graph bytes: "), bytes.len().to_string());
+
+    let o = bin()
+        .arg("seams")
+        .arg(&graph)
+        .args(["--enum", "a::Kind"])
+        .output()
+        .expect("run om-code");
+    assert!(
+        o.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = stdout(&o);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "enum a::Kind gains a variant",
+            "hard a/src/lib.rs:2: match in f",
+            "soft a/src/lib.rs:3: match in g with a catch-all arm",
+            "seams: 1 hard, 1 soft, 0 use, 0 file",
+        ]
+    );
+    let o = bin()
+        .arg("seams")
+        .arg(&graph)
+        .args(["--enum", "a::Nope"])
+        .output()
+        .expect("run om-code");
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("no enum named a::Nope"));
+}
+
+#[test]
+fn link_refuses_a_manifest_it_cannot_read_naming_the_line() {
+    let dir = scratch("link-refuse");
+    let root = dir.join("root");
+    write(&root, "Cargo.toml", b"[workspace]\nmembers = [\"a\"]\n");
+    write(
+        &root,
+        "a/Cargo.toml",
+        b"[package]\nname = \"a\"\n[target.'cfg(unix)'.dependencies]\n",
+    );
+    write(&root, "a/src/lib.rs", b"pub fn f() {}\n");
+    write(
+        &dir,
+        "list.txt",
+        b"Cargo.toml\na/Cargo.toml\na/src/lib.rs\n",
+    );
+    let graph = dir.join("graph.bin");
+    let o = bin()
+        .arg("link")
+        .arg(&root)
+        .arg("--list")
+        .arg(dir.join("list.txt"))
+        .arg("--out")
+        .arg(&graph)
+        .output()
+        .expect("run om-code");
+    assert_eq!(o.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("a/Cargo.toml:3:"), "{err}");
+    assert!(!graph.exists(), "nothing written");
 }

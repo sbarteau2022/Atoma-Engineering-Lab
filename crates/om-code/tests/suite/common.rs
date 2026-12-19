@@ -74,3 +74,112 @@ pub fn refused(src: &[u8]) -> (u32, String) {
 pub fn slice(src: &str, s: om_ir::code_graph::Span) -> &str {
     &src[s.start as usize..s.end as usize]
 }
+
+/// Links a workspace given as `(path, text)` pairs: the `Cargo.toml` files
+/// are its manifests, every path is in the manifest list, and every `.rs`
+/// file is parsed. The order of `files` is the order the units are given.
+pub fn link_files(files: &[(&str, &str)]) -> Result<om_code::link::Linked, String> {
+    use om_code::link::{line_starts, link, LinkUnit};
+    use std::collections::{BTreeMap, BTreeSet};
+    let paths: BTreeSet<String> = files.iter().map(|(p, _)| p.to_string()).collect();
+    let manifests: BTreeMap<String, String> = files
+        .iter()
+        .filter(|(p, _)| *p == "Cargo.toml" || p.ends_with("/Cargo.toml"))
+        .map(|(p, t)| (p.to_string(), t.to_string()))
+        .collect();
+    let ws = om_code::manifest::read_workspace(&manifests, &paths).map_err(|e| e.to_string())?;
+    let units = files
+        .iter()
+        .filter(|(p, _)| p.ends_with(".rs"))
+        .map(|(p, t)| {
+            let facts = facts_of(p, t.as_bytes());
+            let digest = om_code::facts_digest(&facts).expect("facts encode");
+            LinkUnit {
+                path: p.to_string(),
+                facts,
+                facts_digest: digest,
+                line_starts: line_starts(t.as_bytes()),
+            }
+        })
+        .collect();
+    link(&ws, units).map_err(|e| e.to_string())
+}
+
+/// The symbol named `<root>::<qpath>` of kind `kind`: exactly one.
+pub fn sym(
+    g: &om_ir::code_link::CodeGraph,
+    name: &str,
+    kind: om_ir::code_graph::SymbolKind,
+) -> u32 {
+    let found = om_code::seams::find_symbols(g, name, Some(kind));
+    assert_eq!(found.len(), 1, "one {kind:?} named {name}, found {found:?}");
+    found[0]
+}
+
+/// The path of a graph unit.
+pub fn unit_path(g: &om_ir::code_link::CodeGraph, unit: u32) -> String {
+    String::from_utf8_lossy(&g.units[unit as usize].path).into_owned()
+}
+
+/// The tracked and untracked (not ignored) files of the repository, or
+/// `None` with a loud message when git cannot be run here.
+pub fn listed_files(test: &str) -> Option<Vec<String>> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root())
+        .args(["ls-files", "--cached", "--others", "--exclude-standard"])
+        .output();
+    match out {
+        Ok(o) if o.status.success() => {
+            let text = String::from_utf8(o.stdout).expect("git prints UTF-8 paths here");
+            Some(text.lines().map(str::to_string).collect())
+        }
+        Ok(o) => {
+            eprintln!(
+                "SKIPPED {test}: `git ls-files` failed here ({}); this test needs a git checkout",
+                String::from_utf8_lossy(&o.stderr).trim()
+            );
+            None
+        }
+        Err(e) => {
+            eprintln!("SKIPPED {test}: git cannot be run here ({e}); this test needs git");
+            None
+        }
+    }
+}
+
+/// Links the repository at `root` from the listed files, in the order
+/// given (`.rs` files and `Cargo.toml` files are read; the rest are only
+/// listed).
+pub fn link_repo(root: &std::path::Path, listed: &[String]) -> om_code::link::Linked {
+    use om_code::link::{line_starts, link, LinkUnit};
+    use std::collections::{BTreeMap, BTreeSet};
+    let paths: BTreeSet<String> = listed.iter().cloned().collect();
+    let mut manifests = BTreeMap::new();
+    for p in listed
+        .iter()
+        .filter(|p| *p == "Cargo.toml" || p.ends_with("/Cargo.toml"))
+    {
+        let text =
+            std::fs::read_to_string(root.join(p)).unwrap_or_else(|e| panic!("read {p}: {e}"));
+        manifests.insert(p.clone(), text);
+    }
+    let ws =
+        om_code::manifest::read_workspace(&manifests, &paths).unwrap_or_else(|e| panic!("{e}"));
+    let units = listed
+        .iter()
+        .filter(|p| p.ends_with(".rs"))
+        .map(|p| {
+            let bytes = std::fs::read(root.join(p)).unwrap_or_else(|e| panic!("read {p}: {e}"));
+            let facts = facts_of(p, &bytes);
+            let digest = om_code::facts_digest(&facts).expect("facts encode");
+            LinkUnit {
+                path: p.clone(),
+                facts,
+                facts_digest: digest,
+                line_starts: line_starts(&bytes),
+            }
+        })
+        .collect();
+    link(&ws, units).unwrap_or_else(|e| panic!("{e}"))
+}

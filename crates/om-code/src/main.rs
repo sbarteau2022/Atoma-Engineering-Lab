@@ -6,6 +6,8 @@
 //! ```text
 //! om-code unit <file> [--commit C]
 //! om-code index <root> --list <paths file> --out <dir> [--commit C]
+//! om-code link <root> --list <paths file> --out <graph file> [--commit C]
+//! om-code seams <graph file> (--enum NAME | --symbol NAME)...
 //! ```
 //!
 //! `unit` parses one file and prints a plain-text summary: its file key
@@ -20,6 +22,21 @@
 //! `"om-code-index-v1" 0x00` and the facts digests of the `.rs` paths in
 //! the byte order of their paths. Other paths are counted and skipped.
 //!
+//! `link` (packet CODE-2) reads the same list, the workspace's manifests
+//! (`Cargo.toml` at the root and in each member, by the strict reader of
+//! [`om_code::manifest`]) and every `.rs` file, links them
+//! ([`om_code::link`]), writes the graph's canonical encoding to the out
+//! file, and prints the graph digest and its counts: units by standing,
+//! crates, symbols, links by kind and standing, the share of path
+//! references by standing (hypothesis H-PARSE-4) and every hole that is not
+//! a macro call. A `.rs` file outside every member is listed, not linked.
+//!
+//! `seams` reads a graph and prints, one line per site, the seams of an
+//! enum that gained a variant (`--enum`) or of a changed symbol
+//! (`--symbol`), named `<crate root>::<qualified path>` (for example
+//! `om-ir::harness_loop::EntryKind`): `hard`, `soft`, `use` and `file`
+//! lines as [`om_code::seams`] defines them, then the counts.
+//!
 //! The commit goes into each file key as declared (empty when not given);
 //! nothing checks it against the files, as with a plan's workspace commit.
 //! Output is plain text with no timings, so two runs over the same bytes
@@ -27,14 +44,18 @@
 //! included), 1 on an I/O error or an error of this crate, 2 on a usage
 //! error.
 
+use om_code::link::{graph_digest, line_starts, link, LinkUnit};
+use om_code::manifest::read_workspace;
+use om_code::seams::{enum_seams, symbol_seams, Seam, SeamClass};
 use om_code::{facts_digest, render::sha256, rust_unit};
 use om_harness::agent::workspace::{check_path, file_key};
 use om_ir::code_graph::{ParseStatus, Place, SymbolKind, UnitFacts};
-use std::collections::BTreeSet;
+use om_ir::code_link::{CodeGraph, HoleKind, LinkKind, Reason, Standing, UnitStanding};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: om-code unit <file> [--commit C]\n       om-code index <root> --list <paths file> --out <dir> [--commit C]";
+const USAGE: &str = "usage: om-code unit <file> [--commit C]\n       om-code index <root> --list <paths file> --out <dir> [--commit C]\n       om-code link <root> --list <paths file> --out <graph file> [--commit C]\n       om-code seams <graph file> (--enum NAME | --symbol NAME)...";
 const INDEX_DOMAIN: &[u8] = b"om-code-index-v1";
 
 const KINDS: [SymbolKind; 12] = [
@@ -77,6 +98,8 @@ struct Opts {
     commit: String,
     list: Option<String>,
     out: Option<String>,
+    enums: Vec<String>,
+    symbols: Vec<String>,
 }
 
 fn options(args: &[String]) -> Result<Opts, Fail> {
@@ -85,6 +108,8 @@ fn options(args: &[String]) -> Result<Opts, Fail> {
         commit: String::new(),
         list: None,
         out: None,
+        enums: Vec::new(),
+        symbols: Vec::new(),
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -97,6 +122,8 @@ fn options(args: &[String]) -> Result<Opts, Fail> {
             "--commit" => o.commit = value("--commit")?,
             "--list" => o.list = Some(value("--list")?),
             "--out" => o.out = Some(value("--out")?),
+            "--enum" => o.enums.push(value("--enum")?),
+            "--symbol" => o.symbols.push(value("--symbol")?),
             s if s.starts_with("--") => return Err(Fail::Usage(format!("unknown option {s}"))),
             s => o.positional.push(s.to_string()),
         }
@@ -132,6 +159,29 @@ fn run(args: &[String]) -> Result<(), Fail> {
                 .as_deref()
                 .ok_or_else(|| Fail::Usage("index needs --out".to_string()))?;
             index(root, list, out, &o.commit)
+        }
+        "link" => {
+            let [root] = o.positional.as_slice() else {
+                return Err(Fail::Usage("link takes one root".to_string()));
+            };
+            let list = o
+                .list
+                .as_deref()
+                .ok_or_else(|| Fail::Usage("link needs --list".to_string()))?;
+            let out = o
+                .out
+                .as_deref()
+                .ok_or_else(|| Fail::Usage("link needs --out".to_string()))?;
+            link_cmd(root, list, out, &o.commit)
+        }
+        "seams" => {
+            let [graph] = o.positional.as_slice() else {
+                return Err(Fail::Usage("seams takes one graph file".to_string()));
+            };
+            if o.enums.is_empty() && o.symbols.is_empty() {
+                return Err(Fail::Usage("seams needs --enum or --symbol".to_string()));
+            }
+            seams_cmd(graph, &o.enums, &o.symbols)
         }
         other => Err(Fail::Usage(format!("unknown command {other}"))),
     }
@@ -225,7 +275,7 @@ fn unit(file: &str, commit: &str) -> Result<(), Fail> {
     Ok(())
 }
 
-fn index(root: &str, list: &str, out: &str, commit: &str) -> Result<(), Fail> {
+fn read_list(list: &str) -> Result<BTreeSet<String>, Fail> {
     let text = std::fs::read_to_string(list)
         .map_err(|e| Fail::Error(format!("cannot read {list}: {e}")))?;
     let mut paths = BTreeSet::new();
@@ -246,6 +296,11 @@ fn index(root: &str, list: &str, out: &str, commit: &str) -> Result<(), Fail> {
             )));
         }
     }
+    Ok(paths)
+}
+
+fn index(root: &str, list: &str, out: &str, commit: &str) -> Result<(), Fail> {
+    let paths = read_list(list)?;
     let mut totals = Totals::default();
     let mut index_pre = Vec::from(INDEX_DOMAIN);
     index_pre.push(0);
@@ -330,4 +385,254 @@ impl Totals {
         self.claimed += f.holes.iter().map(|h| h.claimed.len()).sum::<usize>();
         self.expr_macros += u64::from(f.expr_macros);
     }
+}
+
+fn pct(n: usize, d: usize) -> String {
+    if d == 0 {
+        "0.00%".to_string()
+    } else {
+        format!("{:.2}%", n as f64 * 100.0 / d as f64)
+    }
+}
+
+fn link_cmd(root: &str, list: &str, out: &str, commit: &str) -> Result<(), Fail> {
+    let paths = read_list(list)?;
+    let mut manifests = BTreeMap::new();
+    for p in &paths {
+        if p == "Cargo.toml" || p.ends_with("/Cargo.toml") {
+            let file = Path::new(root).join(p);
+            let text = std::fs::read_to_string(&file)
+                .map_err(|e| Fail::Error(format!("cannot read {}: {e}", file.display())))?;
+            manifests.insert(p.clone(), text);
+        }
+    }
+    let ws = read_workspace(&manifests, &paths).map_err(|e| Fail::Error(e.to_string()))?;
+    let mut units = Vec::new();
+    for p in paths.iter().filter(|p| p.ends_with(".rs")) {
+        let file = Path::new(root).join(p);
+        let bytes = std::fs::read(&file)
+            .map_err(|e| Fail::Error(format!("cannot read {}: {e}", file.display())))?;
+        let (facts, digest) = facts_of(p, commit, &bytes)?;
+        units.push(LinkUnit {
+            path: p.clone(),
+            facts,
+            facts_digest: digest,
+            line_starts: line_starts(&bytes),
+        });
+    }
+    let linked = link(&ws, units).map_err(|e| Fail::Error(e.to_string()))?;
+    let g = &linked.graph;
+    let bytes = g
+        .encode()
+        .map_err(|e| Fail::Error(format!("the graph does not encode: {e}")))?;
+    std::fs::write(out, &bytes).map_err(|e| Fail::Error(format!("cannot write {out}: {e}")))?;
+    let digest = graph_digest(g).map_err(|e| Fail::Error(e.to_string()))?;
+    print_graph(g, &linked.outside, bytes.len(), &digest.to_string());
+    Ok(())
+}
+
+fn print_graph(g: &CodeGraph, outside: &[String], encoded: usize, digest: &str) {
+    // Files outside every member, counted by their top two directories.
+    let mut dirs: BTreeMap<String, usize> = BTreeMap::new();
+    for p in outside {
+        let top: Vec<&str> = p.split('/').take(2).collect();
+        let dir = if top.len() == 2 && p.contains('/') && p.matches('/').count() >= 2 {
+            top.join("/")
+        } else {
+            p.to_string()
+        };
+        *dirs.entry(dir).or_default() += 1;
+    }
+    for (d, n) in &dirs {
+        println!("outside {d}: {n} Rust files in no workspace member, not linked");
+    }
+    let by = |s: UnitStanding| g.units.iter().filter(|u| u.standing == s).count();
+    println!(
+        "units: {} in workspace members ({} placed, {} unplaced, {} refused); {} outside",
+        g.units.len(),
+        by(UnitStanding::Placed),
+        by(UnitStanding::Unplaced),
+        by(UnitStanding::Refused),
+        outside.len()
+    );
+    for u in g
+        .units
+        .iter()
+        .filter(|u| u.standing == UnitStanding::Unplaced)
+    {
+        println!("unplaced {}", String::from_utf8_lossy(&u.path));
+    }
+    println!("crates: {}", g.crates.len());
+    println!("symbols: {}", g.symbols.len());
+    for k in LinkKind::all() {
+        let p = g.proven.iter().filter(|l| l.kind == k).count();
+        let c: Vec<&Standing> = g
+            .claimed
+            .iter()
+            .filter(|l| l.kind == k)
+            .map(|l| &l.standing)
+            .collect();
+        let count = |name: &str| c.iter().filter(|s| s.name() == name).count();
+        println!(
+            "links {}: {} proven, {} ambiguous, {} external, {} unresolved, {} by name",
+            k.name(),
+            p,
+            count("ambiguous"),
+            count("external"),
+            count("unresolved"),
+            count("by_name")
+        );
+    }
+    // H-PARSE-4: the path references (every link that a written path makes,
+    // method calls by name excluded).
+    let path_kind = |k: LinkKind| {
+        matches!(
+            k,
+            LinkKind::Imports | LinkKind::RefersTo | LinkKind::Calls | LinkKind::Implements
+        )
+    };
+    // Counted by site (a reference, by its file and span), once: a file in
+    // two crates links its references twice, and a `use` naming a type and
+    // a function is two proven links. A site proven anywhere counts proven.
+    let key = |s: &om_ir::code_link::Site| (s.unit, s.span.start, s.span.end);
+    let proven_sites: BTreeSet<_> = g
+        .proven
+        .iter()
+        .filter(|l| path_kind(l.kind))
+        .map(|l| key(&l.site))
+        .collect();
+    let proven = proven_sites.len();
+    let mut seen = BTreeSet::new();
+    let claimed: Vec<&Standing> = g
+        .claimed
+        .iter()
+        .filter(|l| path_kind(l.kind) && !matches!(l.standing, Standing::ByName { .. }))
+        .filter(|l| !proven_sites.contains(&key(&l.site)) && seen.insert(key(&l.site)))
+        .map(|l| &l.standing)
+        .collect();
+    let amb = claimed
+        .iter()
+        .filter(|s| matches!(s, Standing::Ambiguous { .. }))
+        .count();
+    let ext = claimed
+        .iter()
+        .filter(|s| matches!(s, Standing::External))
+        .count();
+    let unr = claimed
+        .iter()
+        .filter(|s| matches!(s, Standing::Unresolved { .. }))
+        .count();
+    let total = proven + amb + ext + unr;
+    println!(
+        "path references: {total}; proven {proven} ({}), ambiguous {amb} ({}), external {ext} ({}), unresolved {unr} ({}); proven or external {}",
+        pct(proven, total),
+        pct(amb, total),
+        pct(ext, total),
+        pct(unr, total),
+        pct(proven + ext, total)
+    );
+    for r in Reason::all() {
+        let n = claimed
+            .iter()
+            .filter(|s| matches!(s, Standing::Unresolved { reason } if *reason == r))
+            .count();
+        if n > 0 {
+            println!("  unresolved {}: {n} ({})", r.name(), pct(n, total));
+        }
+    }
+    let nsn = claimed
+        .iter()
+        .filter(|s| {
+            matches!(
+                s,
+                Standing::Unresolved {
+                    reason: Reason::NoSuchName
+                }
+            )
+        })
+        .count();
+    let rest = total - nsn;
+    println!(
+        "path references less the single names found in no scope (locals and generic parameters, which the facts do not record): {rest}; proven or external {}",
+        pct(proven + ext, rest)
+    );
+    let by_name = g
+        .claimed
+        .iter()
+        .filter(|l| matches!(l.standing, Standing::ByName { .. }))
+        .count();
+    println!("method calls claimed by name: {by_name}");
+    for k in [
+        HoleKind::RefusedFile,
+        HoleKind::MacroCall,
+        HoleKind::ModuleFile,
+        HoleKind::PathAttribute,
+        HoleKind::UnplacedFile,
+    ] {
+        println!(
+            "holes {}: {}",
+            k.name(),
+            g.holes.iter().filter(|h| h.kind == k).count()
+        );
+    }
+    for h in g
+        .holes
+        .iter()
+        .filter(|h| !matches!(h.kind, HoleKind::MacroCall | HoleKind::UnplacedFile))
+    {
+        println!(
+            "hole {}:{}: {}: {}",
+            String::from_utf8_lossy(&g.units[h.unit as usize].path),
+            h.line,
+            h.kind.name(),
+            String::from_utf8_lossy(&h.detail)
+        );
+    }
+    println!("graph bytes: {encoded}");
+    println!("graph_digest: {digest}");
+}
+
+fn seams_cmd(graph: &str, enums: &[String], symbols: &[String]) -> Result<(), Fail> {
+    let bytes =
+        std::fs::read(graph).map_err(|e| Fail::Error(format!("cannot read {graph}: {e}")))?;
+    let g = CodeGraph::decode(&bytes).map_err(|e| Fail::Error(format!("{graph}: {e}")))?;
+    let mut all: Vec<(String, Vec<Seam>)> = Vec::new();
+    for name in enums {
+        let found =
+            om_code::seams::find_symbols(&g, name, Some(om_ir::code_graph::SymbolKind::Enum));
+        if found.is_empty() {
+            return Err(Fail::Error(format!("no enum named {name} in the graph")));
+        }
+        all.push((
+            format!("enum {name} gains a variant"),
+            enum_seams(&g, &found),
+        ));
+    }
+    for name in symbols {
+        let found = om_code::seams::find_symbols(&g, name, None);
+        if found.is_empty() {
+            return Err(Fail::Error(format!("no symbol named {name} in the graph")));
+        }
+        all.push((format!("symbol {name} changes"), symbol_seams(&g, &found)));
+    }
+    for (title, seams) in &all {
+        println!("{title}");
+        for s in seams {
+            let path = String::from_utf8_lossy(&g.units[s.unit as usize].path);
+            if s.class == SeamClass::File {
+                println!("file {path}: {}", s.why);
+            } else {
+                println!("{} {path}:{}: {}", s.class.name(), s.line, s.why);
+            }
+        }
+        let n = |c: SeamClass| seams.iter().filter(|s| s.class == c).count();
+        println!(
+            "seams: {} hard, {} soft, {} use, {} file",
+            n(SeamClass::Hard),
+            n(SeamClass::Soft),
+            n(SeamClass::Use),
+            n(SeamClass::File)
+        );
+    }
+    Ok(())
 }
