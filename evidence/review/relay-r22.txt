@@ -219,6 +219,52 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
                byte-identical requests, T1 on every model. Kill: any miss. T2 is
                reported with no prediction: its requests depend on the clock.
 
+  4.7 ADDENDUM for the two relay findings of the live runs (F-L4 and F-L5; the live
+      results are part 6.6 on PR 146, read at c481efe). Written 2026-12-19 after reading
+      6.6 and BEFORE either fix is run on any record.
+      Grounding. A proxy that keeps calling upstream after its client has gone holds a
+      connection nobody reads and, with a harness that retries, doubles the calls to the
+      provider; nginx closes the upstream by default when the client aborts
+      (proxy_ignore_client_abort off). 3.2 says nothing is answered that is not
+      recorded; the live sitting showed the converse did not hold: a call that was made
+      could be missing from the record (minimax T2, turn 1).
+      Design.
+      a. An exchange ends on the first of four things: the upstream's answer; the
+         relay's time limit (fault timeout); the client leaving (fault client_gone); the
+         relay being told to stop (fault shutdown, answered 503 `upstream_shutdown`). In
+         the last two the upstream connection is closed at once and the exchange is
+         recorded then, with the wait so far in timings.log. This WITHDRAWS the earlier
+         rule that an exchange whose client left is still finished and its late answer
+         recorded: the harness never saw that answer, so it is not part of the run's
+         history, and waiting for it is what lost the exchange. At stop the relay waits
+         for exchanges still being written before it prints the head.
+      b. Replay holds, for each forwarded-bytes digest, every recorded outcome in order,
+         faults included. The k-th request with those bytes gets the k-th outcome; past
+         the end the last one stands (a record with one answer answers as before). A
+         recorded fault is answered with the status and error code the live edge gives
+         that fault (timeout and client_gone 504, shutdown 503, the others 502), and the
+         replay's own record writes the same word. A fault word this build does not
+         know refuses the replay before anything listens.
+      Hypotheses.
+      H-RF1 (live records): each of the 8 live records, replayed by re-sending its
+            recorded request bytes in recorded order with no harness
+            (scripts/bench/relay_replay_self.sh), gives for 17 of 17 exchanges the
+            recorded outcome: an answer's status and body bytes, a fault's status and
+            code; and the replay record's outcome column equals the source's. Kill: any
+            difference, or any replay_miss.
+      H-RF2 (fixture): a client that leaves while the upstream is silent: within 5 s
+            (relay limit 30 s) the record holds fault client_gone, the upstream saw its
+            connection closed, and the relay serves the next request. Kill: any miss.
+      H-RF3 (fixture): the relay is stopped with a request waiting: the client is
+            answered 503 `upstream_shutdown`, the process exits 0 and the record
+            verifies with fault shutdown. Kill: any miss.
+      Not predicted, stated: a harness RE-DRIVEN under replay still departs where its
+      course depended on the clock (kimi T1: the wall ended it after two 300 s waits; a
+      replay answers at once, so om-loop retries on). That needs a replay that waits
+      the recorded durations (packet RELAY-4) or RELAY-2's fed-back results. F-L4
+      cannot be re-observed against an API from this thread (no API host reachable);
+      H-RF2 and H-RF3 are fixture scenes of the same two events.
+
 5. BUILD
   5.1 crates/om-server/src/relay.rs (record, chain, verify, replay, transport),
       relay_report.rs (the report), http.rs (`ServerConfig.relay`, the relay route, models
