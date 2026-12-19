@@ -169,10 +169,56 @@ P3, depth 2 asked, four requests (prompt 10, 20 new), max_running 4:
     - Scepsy, arXiv 2604.15186v3. Cluster allocation across several LLMs; out of scope on one
       device, recorded so it is not re-read.
 
+    CORRECTIONS 2026-12-19 (packet SC-6, which re-read all six and entered them in FRONTIER.md
+    A-SCHED.12 as LIT-A-SCHED-53..58; the papers win where they differ from the text above):
+    - [C1] The [V] marks above do not mean verbatim: both passes read the pages through a fetch
+      tool that returns a model's extraction. The figures above match the extraction except
+      where C2 to C5 say otherwise.
+    - [C2] HiveMind: the paper does not state its hardware, so "on our chip family" says more
+      than it does (it ran an MLX server, chip unnamed). Its own ablation (11-agent replay)
+      finds transparent RETRY is the primitive that matters: admission alone 81.8% failure,
+      without retry 63.6%, without admission 0%. So it is not evidence that an admission gate
+      fixes agent fan-out. The 72-100% vs 0-18% is on a mock API.
+    - [C3] Readiness vs release: the figures stand. Add: each point is one paired run with one
+      arrival seed; Qwen3-8B (1 A100), Qwen3-32B (2) and Llama-3.3-70B (4) on vLLM 0.20.2; the
+      budget is committed work in token-equivalents, adapted from queue timings in seconds.
+    - [C4] Astraea: 25.5% is against vLLM-FCFS at one point (GPT-J, 30% memory, QPS 5; 19.1%
+      against InferCept); within a queue it orders by HRRN on wall-clock waiting time, so it
+      too reads the clock.
+    - [C5] ConServe: the 51.08% is against AMPD, a per-turn predictor the authors reimplemented
+      with simulated KV transfer and a simulated 10% misprediction rate, on one 4x A40 machine
+      serving Qwen3-0.6B. Its inputs (token counts, KV occupancy) are not clock reads.
+    - [C6] CPU-centric: 1.7x is the abstract's figure; the body gives 1.65x (web agent, Grace +
+      H200). Its caps (COMB, MAS) are static and tuned offline, so they read no clock either.
+    - [C7] Bearing on 3.4 (3.4 not edited here): C5 and C6 are not clock-driven, but neither
+      adapts concurrency at run time; the clock statement in 3.4 holds for the ADAPTIVE
+      controllers read (HiveMind, the release gate, Astraea, Nightjar). See also 3.3 [C8].
+
 3.3 Not read in this pass and NOT cited as evidence: the goodput-driven choice of speculation
     length under batching (the line of work that turns drafts down as batch size grows). It is
     the nearest neighbour of design D2 below and must be read into FRONTIER before PR-SCHED-3
     freezes.
+
+    READ 2026-12-19 (packet SC-6; FRONTIER.md A-SCHED.12, LIT-A-SCHED-59 and -60): TurboSpec
+    (arXiv 2406.14066v3, the SmartSpec paper) picks the proposal length per step by estimated
+    goodput, expected accepted tokens (moving-average acceptance) over a step time from a
+    cost model fitted offline, and drafts fall to zero as the batch grows (1.2-3.2x lower
+    latency at low load, parity with no speculation at high load, A100s). CORE-DRAFT (arXiv
+    2612.06332) makes the same ratio per request inside the batch, with a step cost fitted on
+    the serving path (+12.2% to +44.6% over a fixed 16-token draft at batch 32, one A100).
+    Nightjar (arXiv 2512.22420) was also read; it learns the length per batch size by a
+    bandit on measured per-token latency, so it does not replay.
+    What it means for D2: the rule D2 proposes is this published goodput rule, and it replays
+    here only because its two inputs can both come from receipts (acceptance counted over
+    logged steps, step cost from the receipt-fed cost table), which is the part that is ours.
+    And the published direction (fewer drafts as width grows) assumes width is nearly free;
+    with E(4) = 1.00 on the M1 the same rule should pick drafts at 2 to 4 streams, and should
+    flip only after PR-BATCH-1 makes width cheap, so H-SC-4 tests the rule, not a new one.
+    - [C8] Correction to 3.4's second sentence ("None chooses between running more streams and
+      drafting for fewer from measured cost"): TurboSpec does, in effect, choose jointly the
+      batch (a prefix of the FCFS queue) and the proposal length from a fitted cost model.
+      What none of the papers read does is feed that choice only from logged inputs so that
+      it replays; that, not the joint choice, is the candidate contribution for D2.
 
 3.4 Where the frontier stops (the push). Every concurrency controller read (vLLM's static
     max_num_seqs, HiveMind's AIMD, the release gate's adaptive budget, VelServe's budget, MARS's
