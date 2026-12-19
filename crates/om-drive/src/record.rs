@@ -1668,7 +1668,9 @@ mod tests {
     fn kernels_bound_to_the_mlx_executor_off_the_served_settings_are_refused() {
         use crate::config::MlxSource;
         use om_engine_sys::engine::{MlxSettings, MoePath};
-        use om_engine_sys::weights::{TensorNaming, WeightsDesc};
+        use om_engine_sys::weights::{
+            Activation, NormOffsets, TensorNaming, WeightConventions, WeightsDesc,
+        };
         use om_ir::model::Supplied;
         let f = crate::writer::common::Fixture::new(false);
         let one = KernelBinding::new(vec![(
@@ -1696,6 +1698,18 @@ mod tests {
                     moe: None,
                     gated_delta: None,
                     tie_embeddings: Supplied::stated(true),
+                    conventions: WeightConventions {
+                        ffn_activation: Activation::Silu,
+                        norm_offsets: NormOffsets::default(),
+                        gated_delta: None,
+                        source: "test".into(),
+                    },
+                },
+                stated_conventions: WeightConventions {
+                    ffn_activation: Activation::Silu,
+                    norm_offsets: NormOffsets::default(),
+                    gated_delta: None,
+                    source: "test".into(),
                 },
                 weights_digest: [0; 32],
                 kernel_answer: None,

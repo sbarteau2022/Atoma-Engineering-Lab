@@ -494,8 +494,9 @@ typedef struct rt_weights_desc {
     uint32_t tie_embeddings;          /* 0/1 */
 } rt_weights_desc; /* 104 bytes */
 
-/* Real weights are opened by rt_engine_create_mlx, which states the
- * executor's settings. The older rt_engine_create_weighted, which stated none
+/* Real weights are opened by rt_engine_create_mlx_conv, which states the
+ * executor's settings and the weight conventions (rt_engine_create_mlx,
+ * which states no conventions, is refused since packet MC-1). The older rt_engine_create_weighted, which stated none
  * and was always refused, was removed (DEL-4). */
 
 /* ---- MLX executor settings (additive to ABI v3; intake IR-A-MLX-01) -----
@@ -534,7 +535,13 @@ typedef struct rt_mlx_settings {
     const char* const* ignored_prefixes;
 } rt_mlx_settings; /* 32 bytes */
 
-/* Like rt_engine_create, with real weights and the executor's settings
+/* Always refused (RT_UNSUPPORTED, after the model and pool descriptors are
+ * checked; the weights and settings are only required non-NULL) since
+ * packet MC-1: this call states no weight conventions and the engine assumes
+ * none. Real weights are opened by rt_engine_create_mlx_conv, which takes the
+ * rules below. The symbol stays because ABI v3 has it.
+ *
+ * Like rt_engine_create, with real weights and the executor's settings
  * stated. Requires pool.executor == RT_EXECUTOR_MLX, model.weights_manifest
  * != NULL and an engine built with rt-mlx (else RT_UNSUPPORTED). Loads and
  * checks every tensor before returning; a missing or mis-shaped tensor is
@@ -546,6 +553,56 @@ typedef struct rt_mlx_settings {
 rt_engine* rt_engine_create_mlx(const rt_model_desc* model, const rt_weights_desc* weights,
                                 const rt_mlx_settings* settings, const rt_pool_desc* pool,
                                 rt_complete_fn on_complete, void* ctx, rt_error* err);
+
+/* ---- Weight conventions (additive to ABI v3; packet MC-1) ---------------
+ * Facts of a model family's reference code that the checkpoint's
+ * configuration does not carry and the executor used to hold as literals:
+ * which norm weights are stored zero-centred (and so take +1 at load), how a
+ * gated-delta conv1d weight is laid out, the gated-delta q/k L2-norm epsilon,
+ * and the activation of each part. Rust discovery (om-discover) forms them
+ * from the family's reference code and the checkpoint's own tensor shapes and
+ * names its source in the attach report; the engine holds no model fact.
+ *
+ * rt_engine_create_mlx states none of these and is refused (RT_UNSUPPORTED)
+ * since this entry exists; real weights are opened here. Every value is
+ * checked before the executor is built (RT_INVALID_ARGUMENT naming the field):
+ * the gated-delta fields are 0 exactly when weights.gd_key_heads is 0, codes
+ * are from the lists below, eps and offsets are finite, eps > 0. Every code
+ * in the activation list has a kernel today, so an unknown code is always
+ * RT_INVALID_ARGUMENT; the executor's own RT_UNSUPPORTED check is reached only
+ * if a code is listed here before its kernel exists. */
+#define RT_ACT_SILU 1u                      /* x * sigmoid(x) */
+#define RT_CONV_LAYOUT_CHANNEL_KERNEL 1u    /* conv1d.weight stored [channels, kernel, 1]: read as stored */
+#define RT_CONV_LAYOUT_CHANNEL_ONE_KERNEL 2u /* stored [channels, 1, kernel]: axis 2 moved to 1 at load */
+
+/* Norm roles, by tensor name under RT_TENSORS_SAFETENSORS_V1. */
+#define RT_NORM_ROLE_INPUT 0u          /* model.layers.N.input_layernorm */
+#define RT_NORM_ROLE_POST_ATTENTION 1u /* model.layers.N.post_attention_layernorm */
+#define RT_NORM_ROLE_FINAL 2u          /* model.norm */
+#define RT_NORM_ROLE_Q 3u              /* model.layers.N.self_attn.q_norm */
+#define RT_NORM_ROLE_K 4u              /* model.layers.N.self_attn.k_norm */
+#define RT_NORM_ROLE_GATED 5u          /* model.layers.N.linear_attn.norm */
+#define RT_NORM_ROLE_COUNT 6u
+
+typedef struct rt_weight_conventions {
+    uint32_t abi_version;        /* RT_ABI_VERSION */
+    uint32_t ffn_activation;     /* RT_ACT_*: f in down(f(gate(x)) * up(x)) */
+    uint32_t gd_conv_activation; /* RT_ACT_*: after the gated-delta conv1d; 0 iff no gated-delta layer */
+    uint32_t gd_gate_activation; /* RT_ACT_*: f in norm(o) * f(z) of the gated-delta output; 0 iff none */
+    uint32_t gd_conv_layout;     /* RT_CONV_LAYOUT_*; 0 iff none */
+    float gd_l2_eps;             /* added to sum(x^2) of the q and k L2 norm; 0 iff none */
+    /* Added in float32 to the stored weight of the role once at load, before
+     * the bfloat16 rounding; 0 leaves the stored bytes as they are. A role
+     * tensor that is not one-dimensional while its offset is not 0 is
+     * RT_INVALID_ARGUMENT naming it. */
+    float norm_offset[6];              /* indexed by RT_NORM_ROLE_*; 6 == RT_NORM_ROLE_COUNT */
+} rt_weight_conventions; /* 48 bytes */
+
+/* Like rt_engine_create_mlx, with the weight conventions stated. */
+rt_engine* rt_engine_create_mlx_conv(const rt_model_desc* model, const rt_weights_desc* weights,
+                                     const rt_weight_conventions* conventions,
+                                     const rt_mlx_settings* settings, const rt_pool_desc* pool,
+                                     rt_complete_fn on_complete, void* ctx, rt_error* err);
 
 /* ---- GPU-resident embedding pool (additive; VisionFeatureCache) --------
  * rt_embed_ref follows the same pinning and stale-reference rules as
@@ -937,6 +994,8 @@ RT_STATIC_ASSERT(sizeof(rt_step_result) == 120, "rt_step_result layout");
 RT_STATIC_ASSERT(sizeof(rt_engine_stats) == 48, "rt_engine_stats layout");
 RT_STATIC_ASSERT(sizeof(rt_quant_rule) == 16, "rt_quant_rule layout");
 RT_STATIC_ASSERT(sizeof(rt_weights_desc) == 104, "rt_weights_desc layout");
+RT_STATIC_ASSERT(sizeof(rt_weight_conventions) == 48, "rt_weight_conventions layout");
+RT_STATIC_ASSERT(RT_NORM_ROLE_COUNT == 6u, "rt_weight_conventions.norm_offset holds one entry per norm role");
 RT_STATIC_ASSERT(sizeof(rt_mlx_settings) == 32, "rt_mlx_settings layout");
 RT_STATIC_ASSERT(sizeof(rt_overlap_stats) == 32, "rt_overlap_stats layout");
 RT_STATIC_ASSERT(sizeof(rt_step_detail) == 384, "rt_step_detail layout");

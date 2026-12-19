@@ -742,9 +742,10 @@ mod sys {
             ctx: *mut c_void,
             err: *mut abi::rt_error,
         ) -> *mut RtEngine;
-        fn rt_engine_create_mlx(
+        fn rt_engine_create_mlx_conv(
             model: *const abi::rt_model_desc,
             weights: *const abi::rt_weights_desc,
+            conventions: *const abi::rt_weight_conventions,
             settings: *const abi::rt_mlx_settings,
             pool: *const abi::rt_pool_desc,
             on_complete: Option<CompleteFn>,
@@ -897,20 +898,23 @@ mod sys {
     pub fn create_mlx(
         model: &abi::rt_model_desc,
         weights: &abi::rt_weights_desc,
+        conventions: &abi::rt_weight_conventions,
         settings: &abi::rt_mlx_settings,
         pool: &abi::rt_pool_desc,
         err: &mut abi::rt_error,
     ) -> Option<Handle> {
         // SAFETY: every argument is a reference, so valid and aligned for the
-        // call. The pointer fields of `model`, `weights` and `settings` point
+        // call; `conventions` holds no pointer. The pointer fields of `model`,
+        // `weights` and `settings` point
         // into a `RawModel`, a `RawWeights` and a vector of C strings that
         // the caller holds across the call; the header states that the engine
         // reads them during this call only and copies what it keeps. No
         // callback and a null context, as in `create`.
         let p = unsafe {
-            rt_engine_create_mlx(
+            rt_engine_create_mlx_conv(
                 model,
                 weights,
+                conventions,
                 settings,
                 pool,
                 None,
@@ -1352,6 +1356,7 @@ impl Engine {
         let handle = sys::create_mlx(
             raw.raw(),
             raw_weights.raw(),
+            raw_weights.conventions(),
             &raw_settings,
             &pool_desc,
             &mut err,

@@ -41,6 +41,7 @@ void validate_mlx_step(const rt_seq_plan& seq, bool verify_arm = false, size_t s
 // Loads every shard, checks every tensor the forward reads and refuses every
 // tensor it does not, builds and runs the compiled functions once, then returns.
 std::unique_ptr<Executor> make_mlx_model_executor(const rt_model_desc& model, const rt_weights_desc& weights,
+                                                  const rt_weight_conventions& conventions,
                                                   const rt_mlx_settings& settings, uint32_t page_tokens);
 
 }  // namespace rt

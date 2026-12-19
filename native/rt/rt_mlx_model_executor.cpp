@@ -236,6 +236,32 @@ void rt_copy_flat_f32(const mx::array& a, float* dst) {
     else rt_copy_flat_f32_as<uint16_t>(a, dst);
 }
 
+// The RT_NORM_ROLE_* of a tensor name under RT_TENSORS_SAFETENSORS_V1 (rt_abi.h), or -1. The names are the
+// naming scheme's, not a model's: which roles take an offset is rt_weight_conventions.norm_offset.
+bool ends_with(const std::string& s, const std::string& suffix);
+int norm_role(const std::string& name) {
+    struct Role {
+        const char* suffix;
+        int role;
+    };
+    static const Role kRoles[] = {
+        {".input_layernorm.weight", RT_NORM_ROLE_INPUT}, {".post_attention_layernorm.weight", RT_NORM_ROLE_POST_ATTENTION},
+        {"model.norm.weight", RT_NORM_ROLE_FINAL},       {".self_attn.q_norm.weight", RT_NORM_ROLE_Q},
+        {".self_attn.k_norm.weight", RT_NORM_ROLE_K},    {".linear_attn.norm.weight", RT_NORM_ROLE_GATED},
+    };
+    for (const Role& r : kRoles)
+        if (ends_with(name, r.suffix)) return r.role;
+    return -1;
+}
+
+void require_silu(const char* field, uint32_t code) {
+    if (code != RT_ACT_SILU)
+        fail(RT_UNSUPPORTED, Diag(std::string("mlx executor: conventions.") + field +
+                                  ": this executor has no kernel for the activation")
+                                 .kv("got", code)
+                                 .kv("have", "1=SILU"));
+}
+
 bool ends_with(const std::string& s, const std::string& suffix) {
     return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
@@ -426,11 +452,19 @@ namespace {
 
 class MlxModelExecutor final : public Executor {
 public:
-    MlxModelExecutor(const rt_model_desc& m, const rt_weights_desc& w, const rt_mlx_settings& st, uint32_t page_tokens)
-        : cfg_(w) {
+    MlxModelExecutor(const rt_model_desc& m, const rt_weights_desc& w, const rt_weight_conventions& cv,
+                     const rt_mlx_settings& st, uint32_t page_tokens)
+        : cfg_(w), conv_(cv) {
         validate_model(m);
         validate_weights(m, w);
+        validate_weight_conventions(w, cv);
         validate_mlx_settings(st);
+        // Packet MC-1: the activations are the model's (rt_weight_conventions); this executor has kernels for SiLU.
+        require_silu("ffn_activation", cv.ffn_activation);
+        if (w.gd_key_heads != 0) {
+            require_silu("gd_conv_activation", cv.gd_conv_activation);
+            require_silu("gd_gate_activation", cv.gd_gate_activation);
+        }
         attn_read_ = st.attn_read;
         moe_general_ = st.moe_path == RT_MLX_MOE_GENERAL;
         profile_ = st.profile != 0;
@@ -494,7 +528,9 @@ public:
             const double inv_d = 1.0 / std::sqrt(double(cfg_.gd_key_dim));
             gd_inv_scale_.emplace(mx::array(float(inv_d), mx::bfloat16));
             gd_q_scale_.emplace(mx::array(float(inv_d * inv_d), mx::bfloat16));
-            gd_rms_eps_ = float(1e-6 * inv_d * inv_d);
+            // mlx-lm 0.32.2 gated_delta.py normalize_qk: the L2 eps is added to sum(x^2); rms_norm adds its eps
+            // to mean(x^2), so it is scaled by inv_scale^2. The eps itself is the model's (conventions).
+            gd_rms_eps_ = float(double(conv_.gd_l2_eps) * inv_d * inv_d);
         }
         // Packet S-7c. A model whose matrices the kernel does not have runs each sequence in its own pass.
         verify_arm_ = st.test_arm == RT_MLX_ARM_VERIFY;
@@ -608,27 +644,35 @@ private:
                     fail(RT_INVALID_ARGUMENT, Diag("mlx executor: a tensor appears twice in the shards").kv("tensor", name));
             }
         }
-        // Raw HF layout is recognised by a conv1d weight whose last dim != 1;
-        // then conv moves axis 2 to 1 and shifted norm families get +1.
-        bool hf = false;
-        for (const auto& [name, arr] : t_)
-            if (ends_with(name, "conv1d.weight") && arr.shape(-1) != 1) hf = true;
-        static const char* kShifted[] = {".input_layernorm.weight", ".post_attention_layernorm.weight",
-                                         "model.norm.weight", ".q_norm.weight", ".k_norm.weight"};
+        // Packet MC-1: the conv1d layout and the norm offsets are the model's (rt_weight_conventions), formed by
+        // discovery from the family's reference code and the checkpoint's own shapes. Nothing here is guessed
+        // from a shape: a tensor that disagrees with the stated layout is refused by name.
         std::vector<mx::array> pending;
         for (auto& [name, arr] : t_) {
-            if (hf && ends_with(name, "conv1d.weight") && arr.shape(-1) != 1) arr = mx::swapaxes(arr, 1, 2, cpu);
+            if (ends_with(name, "conv1d.weight")) {
+                const bool one_kernel = conv_.gd_conv_layout == RT_CONV_LAYOUT_CHANNEL_ONE_KERNEL;
+                if (arr.ndim() != 3 || (one_kernel ? arr.shape(1) != 1 : arr.shape(2) != 1))
+                    fail(RT_INVALID_ARGUMENT,
+                         Diag("mlx executor: a conv1d weight is not in the layout the conventions state")
+                             .kv("tensor", name)
+                             .kv("ndim", arr.ndim())
+                             .kv("shape_last", arr.ndim() ? arr.shape(-1) : 0)
+                             .kv("gd_conv_layout", conv_.gd_conv_layout));
+                if (one_kernel) arr = mx::swapaxes(arr, 1, 2, cpu);
+            }
             const bool keep_f32 = ends_with(name, ".A_log") || ends_with(name, ".dt_bias");
             if (keep_f32) {
                 if (arr.dtype() == mx::bfloat16 || arr.dtype() == mx::float16) arr = mx::astype(arr, mx::float32, cpu);
             } else {
-                if (hf && arr.ndim() == 1) {
-                    for (const char* sfx : kShifted) {
-                        if (ends_with(name, sfx)) {
-                            arr = mx::add(mx::astype(arr, mx::float32, cpu), mx::array(1.0f), cpu);
-                            break;
-                        }
-                    }
+                const int role = norm_role(name);
+                if (role >= 0 && conv_.norm_offset[role] != 0.0f) {
+                    if (arr.ndim() != 1)
+                        fail(RT_INVALID_ARGUMENT,
+                             Diag("mlx executor: a norm weight with a stated offset is not one-dimensional")
+                                 .kv("tensor", name)
+                                 .kv("ndim", arr.ndim())
+                                 .kv("offset", double(conv_.norm_offset[role])));
+                    arr = mx::add(mx::astype(arr, mx::float32, cpu), mx::array(conv_.norm_offset[role]), cpu);
                 }
                 if (arr.dtype() == mx::float32 || arr.dtype() == mx::float16) arr = mx::astype(arr, mx::bfloat16, cpu);
             }
@@ -640,7 +684,6 @@ private:
             }
         }
         mx::eval(pending);
-        weights_hf_layout_ = hf;
     }
 
     std::pair<int, int> quant(const std::string& module) const {
@@ -1834,6 +1877,7 @@ private:
     }
 
     rt_weights_desc cfg_;  // scalars only; pointers cleared after load
+    rt_weight_conventions conv_;  // packet MC-1; plain values, validated at construction
     std::vector<rt_layer_desc> layers_;
     std::vector<rt_injection> injections_;
     uint32_t feature_levels_ = 0;
@@ -1978,7 +2022,6 @@ private:
 
     using CompiledFn = std::function<std::vector<mx::array>(const std::vector<mx::array>&)>;
     CompiledFn c_silu_, c_swiglu_, c_sig_mul_, c_gd_gates_, c_scale_, c_div_, c_moe_comb_, c_moe_tail_;
-    bool weights_hf_layout_ = false;
     // Settings (rt_mlx_settings), fixed at construction.
     uint32_t attn_read_ = 0;
     bool moe_general_ = false;
@@ -2097,8 +2140,9 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
 }  // namespace
 
 std::unique_ptr<Executor> make_mlx_model_executor(const rt_model_desc& model, const rt_weights_desc& weights,
+                                                  const rt_weight_conventions& conventions,
                                                   const rt_mlx_settings& settings, uint32_t page_tokens) {
-    return std::make_unique<MlxModelExecutor>(model, weights, settings, page_tokens);
+    return std::make_unique<MlxModelExecutor>(model, weights, conventions, settings, page_tokens);
 }
 
 }  // namespace rt

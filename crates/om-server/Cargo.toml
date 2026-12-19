@@ -68,3 +68,7 @@ required-features = ["mlx"]
 [[test]]
 name = "overlap"
 required-features = ["mlx"]
+
+[[test]]
+name = "conventions"
+required-features = ["mlx"]
