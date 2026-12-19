@@ -274,8 +274,7 @@ fn check_depth(cfg: &DriveConfig) -> Result<(), OmError> {
             format!("pipeline_depth={}", cfg.pipeline_depth),
         ));
     }
-    if cfg.length_history == LengthHistory::InRun && cfg.sched_policy != SchedPolicy::FcfsLazyLru
-    {
+    if cfg.length_history == LengthHistory::InRun && cfg.sched_policy != SchedPolicy::FcfsLazyLru {
         return Err(refuse(
             "drive.open",
             "length_history in-run is a rule of the regulated policy over fcfs-lazy-lru; over fcfs-reuse it is not built, nor over fcfs-lane",

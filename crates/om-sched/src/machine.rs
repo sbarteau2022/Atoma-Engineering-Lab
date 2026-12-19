@@ -21,7 +21,7 @@
 //! | Here | Source | State |
 //! |---|---|---|
 //! | `lookup` | `lookup`, 760-782 | carried |
-//! | `admit` | `admit`, 1105-1177 | carried; the admit-or-hold step is [`Policy::admission`]; every admit and hold is recorded (F10) |
+//! | `admit` | `admit`, 1105-1177 | carried; the admit-or-hold step is [`Policy::admission`]; every admit and hold is recorded (F10); packet SC-2: under a policy with an admission order ([`Policy::admission_order`]) the order's requests are asked in turn and an admission at queue index above 0 is recorded (`AdmittedAhead`) |
 //! | `evict_pages` | `evict_pages`, 807-896 | carried; leaf-first filter and refcount rule kept; victims come from [`Policy::evict`]; each round is one typed record with a per-victim outcome (F12); the Host placement is recorded as not honoured |
 //! | `evict_snapshots` | `evict_snapshots`, 956-969 | carried |
 //! | `preempt` | `preempt`, 1181-1211 | carried; adds a per-request thrash count (F14) |
@@ -1715,8 +1715,7 @@ impl SchedulerCore {
             position: idx as u32,
             requeued: was_requeued,
         };
-        let short =
-            self.free_pages.len() < total_need_pages || self.free_snaps.len() < need_snaps;
+        let short = self.free_pages.len() < total_need_pages || self.free_snaps.len() < need_snaps;
         // The policy may hold a request that fits. It may not admit one
         // that does not fit: the core cannot honour that, so it holds.
         if short || self.policy.admission(&view) == Admission::Hold {
@@ -3454,6 +3453,8 @@ impl Session {
 }
 
 #[cfg(test)]
+mod admission_tests;
+#[cfg(test)]
 mod ahead_tests;
 #[cfg(test)]
 mod defect_tests;
@@ -3473,5 +3474,3 @@ mod support;
 mod typed_tests;
 #[cfg(test)]
 mod writer_tests;
-#[cfg(test)]
-mod admission_tests;

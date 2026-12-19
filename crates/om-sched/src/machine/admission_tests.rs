@@ -27,7 +27,8 @@ fn pressed(policy: Box<dyn Policy>) -> Session {
     let mut s = session_with(k, policy);
     s.submit(background(req(1, (1..=30).collect(), 6))).unwrap();
     s.submit(req(2, (40..=45).collect(), 8)).unwrap();
-    s.submit(background(req(3, (50..=57).collect(), 5))).unwrap();
+    s.submit(background(req(3, (50..=57).collect(), 5)))
+        .unwrap();
     s.submit(req(4, (60..=63).collect(), 9)).unwrap();
     s.submit(req(5, (70..=75).collect(), 4)).unwrap();
     let _ = run(&mut s, scripted_answers);
@@ -58,7 +59,10 @@ fn the_default_policy_decides_byte_for_byte_as_before_the_packet() {
     // fcfs-reuse reads no new field either (its head computed at `7988336`,
     // fcfs-reuse version 3, before this packet).
     let r = pressed(Box::new(crate::policy::FcfsReuse));
-    assert_eq!(hex(r.core().decision_head()), "0e6812bd18a92d6ae47fdf3223398dfaad1ea45862f2231a388a23bcc1e7335a");
+    assert_eq!(
+        hex(r.core().decision_head()),
+        "0e6812bd18a92d6ae47fdf3223398dfaad1ea45862f2231a388a23bcc1e7335a"
+    );
 }
 
 fn admitted_order(s: &Session) -> Vec<u64> {
@@ -140,7 +144,9 @@ fn a_background_request_is_overtaken_at_most_eight_times() {
     assert_eq!(order.len(), 13);
     // Each of the eight was written as admitted ahead of it.
     assert_eq!(ahead(&s).len(), 8);
-    assert!(ahead(&s).iter().all(|&(r, i, c)| r != 1 && i >= 1 && c == 0));
+    assert!(ahead(&s)
+        .iter()
+        .all(|&(r, i, c)| r != 1 && i >= 1 && c == 0));
 }
 
 /// An admission order outside its options faults the core by name.

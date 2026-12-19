@@ -360,6 +360,11 @@ SC-1 (cloud) D3: shrink-before-evict, anti-thrash, and the reuse estimator as th
      policy digest changes, old logs still replay under the old policy. Lane-aware terms wait
      for SC-3 and are zero until then.
 SC-2 (cloud) D4 bounded skip-ahead with class quota; Fill-and-Squeeze test (H-SC-2).
+     BUILT 2026-12-19 (submit/sc2) as policy `fcfs-lane` v1: the quota is an overtake bound
+     (8, JustFit LIT-A-SCHED-44), not a share of slots or pages; it also carries the
+     re-admission guard (D3's "re-admitted victim protected", applied to the grower) and
+     class-first victims. H-SC-2 met; H-SC-1 met on steps and worst victim, not on
+     preemptions (7) in Off; met in Acting (53, 1), as fcfs-reuse+regulated is.
 SC-3 (cloud) D5 `Lane` in om-ir + Request + input receipt + server route field + harness side;
      codec version bump with refusal of the old version by name.
 SC-4 (cloud, then M1) D1 width decision with the SV-8 controller reused; reference-engine

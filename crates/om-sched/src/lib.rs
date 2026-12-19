@@ -41,7 +41,12 @@
 //!   protection, a shrink before a preemption). Measured on the reference
 //!   engine, P1 of the R22 report: 59 steps and 8 preemptions against the
 //!   default's 74 and 24; H-SC-1 (at most 56 and 4) is not met
-//!   (`om-drive/tests/sc1_reuse.rs`). The B4 and M6 flags
+//!   (`om-drive/tests/sc1_reuse.rs`). Packet SC-2 adds `fcfs-lane`
+//!   (bounded skip-ahead admission with class order and an overtake bound,
+//!   a re-admission guard, class-first victims): P1 in 56 steps and 7
+//!   preemptions, none preempted more than twice, so H-SC-1 is met on steps
+//!   and on the worst victim and not on preemptions
+//!   (`om-drive/tests/sc2_admission.rs`). The B4 and M6 flags
 //!   of the source (calibrated budget, superpage, SRPT, prefix-hit order,
 //!   weighted budget, session hazard, spill) are off by default there, have
 //!   no caller, and rest on simulated evidence; they are not here.

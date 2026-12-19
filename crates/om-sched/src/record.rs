@@ -49,7 +49,10 @@
 //!
 //! `bool` is `0x01` false, `0x02` true; an optional digest is `0x01` or `0x02`
 //! and 32 bytes. Decisions are one tag byte and their fields in declaration
-//! order (see [`Decision`]). `decode(encode(x)) == x` and
+//! order (see [`Decision`]). Tag 20 (`AdmittedAhead`, packet SC-2) was
+//! added without a version change: only a policy with an admission order
+//! writes it, so every log of another policy is byte for byte what it was,
+//! and a reader older than the tag refuses it by name. `decode(encode(x)) == x` and
 //! `encode(decode(b)) == b` for every accepted `b`: one value has one byte
 //! string. The record and log sealing is in [`crate::log`].
 //!

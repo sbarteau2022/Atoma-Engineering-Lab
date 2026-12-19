@@ -46,6 +46,28 @@
 //! predictions (Laplace's and the cells'), and which one prices an
 //! eviction is the regulator's choice, by accumulated surprise.
 //!
+//! The third policy, [`FcfsLane`] (`fcfs-lane`, version 1, packet SC-2,
+//! the same report's D4), is `fcfs-reuse` with the admission and victim
+//! rules below; its rules text is [`LANE_OWN_RULES`] followed by the whole
+//! of [`REUSE_RULES`], so a change to `fcfs-reuse` changes its digest:
+//!
+//! | Method | Rule | Frontier |
+//! |---|---|---|
+//! | [`Policy::admission_order`] | the barrier alone (the first waiting request overtaken [`OVERTAKE_LIMIT`] = 8 times or more), else the waiting requests by (class rank, queue position), the first [`SKIP_AHEAD_WINDOW`] = 4 | bounded skip-ahead and quotas (LIT-A-SCHED-27, -44); the overtake bound is JustFit's (-44) |
+//! | [`Policy::admission`] | the default's fit rule, asked for each request of the order; a hold moves on to the next | |
+//! | [`Policy::preempt`] | re-admission guard: a grower preempted before, fewer than [`PROTECT_STEPS`] steps since re-admission, preempts nobody while the step holds another sequence; else the highest class rank present, then `fcfs-reuse`'s rule | two classes, interactive over background (LIT-A-SCHED-46) |
+//! | [`Policy::evict`], [`Policy::take`], [`Policy::shrink`] | `fcfs-reuse`'s | |
+//!
+//! Why the guard and not "hold a re-admission until its first chunk fits
+//! without preempting": the core admits no request whose first chunk does
+//! not fit, so that rule changes nothing at admission; P1's preemptions
+//! come from the later chunks of a recompute, which the guard reaches. It
+//! is the anti-thrash protection's predicate and window, applied to the
+//! grower instead of the victim, with the same escape (an empty step may
+//! still preempt, so the core cannot stall on it). The class quota is the
+//! overtake bound: a background request is overtaken by at most 8
+//! admissions of any class, then nothing behind it is admitted before it.
+//!
 //! Fixed structure, not a decision point: decode sequences are considered
 //! before prefill sequences, each in admission order; the waiting queue is
 //! FIFO with preempted requests in front; leaf-first eviction restricts the
@@ -1546,9 +1568,24 @@ mod tests {
         // The cheapest is interactive; the background one goes.
         let c = [rc(1, 4, 0, 0, 0), rc(2, 40, 0, 0, 1)];
         assert_eq!(pick(&c, g, false), Some(2));
-        assert_eq!(FcfsReuse.preempt(&PreemptView { growing: 9, candidates: &c, grower: g, step_empty: false }).map(|i| c[i].seq_id), Some(1));
+        assert_eq!(
+            FcfsReuse
+                .preempt(&PreemptView {
+                    growing: 9,
+                    candidates: &c,
+                    grower: g,
+                    step_empty: false
+                })
+                .map(|i| c[i].seq_id),
+            Some(1)
+        );
         // Within the class, fcfs-reuse's rule: lowest loss, protection.
-        let c = [rc(1, 40, 0, 0, 1), rc(2, 4, 1, 3, 1), rc(3, 12, 0, 0, 1), rc(4, 1, 0, 0, 0)];
+        let c = [
+            rc(1, 40, 0, 0, 1),
+            rc(2, 4, 1, 3, 1),
+            rc(3, 12, 0, 0, 1),
+            rc(4, 1, 0, 0, 0),
+        ];
         assert_eq!(pick(&c, g, false), Some(3));
         assert_eq!(pick(&[], g, true), None);
     }
@@ -1582,7 +1619,12 @@ mod tests {
         assert_ne!(d, policy_digest(&FcfsLazyLru));
         assert_eq!(
             d,
-            policy_digest_of(LANE_POLICY_NAME, LANE_POLICY_VERSION, FcfsLane.rules(), None)
+            policy_digest_of(
+                LANE_POLICY_NAME,
+                LANE_POLICY_VERSION,
+                FcfsLane.rules(),
+                None
+            )
         );
     }
 }

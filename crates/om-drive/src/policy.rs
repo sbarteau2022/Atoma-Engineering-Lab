@@ -95,6 +95,22 @@
 //! fewest tokens, then the fewest pages, wins; ties go to the default, which
 //! is first.
 //!
+//! # Over `fcfs-lane` (packet SC-2)
+//!
+//! With `DriveConfig::sched_policy` = `FcfsLane` the policy asked first is
+//! `om_sched::FcfsLane`. Off and Shadow report its name, rules and digest
+//! and answer as it does, so their scheduler log is byte for byte an
+//! unregulated `fcfs-lane` run's (tested in `tests/sc2_admission.rs`).
+//! Acting reports [`LANE_ACTING_POLICY_NAME`] and [`lane_acting_rules`]:
+//! the admission order (window, class order, barrier) and the re-admission
+//! guard are `fcfs-lane`'s and are never handed to the regulator; the
+//! admission rule is asked as above for each request the order names (the
+//! same two lossless options, the same cost terms); evict, settle and
+//! shrink are as over `fcfs-reuse`; at preempt option 0 is `fcfs-lane`'s
+//! victim and option 1 (`fcfs-lazy-lru`'s) is offered only when it is of
+//! option 0's class, so the regulator cannot undo the class order. No cost
+//! term is added.
+//!
 //! # Purity
 //!
 //! `om_sched::Policy` asks for a pure function of the view. In `Off` and
@@ -1413,7 +1429,9 @@ impl RegulatedPolicy {
     /// Packet SC-1. The preemption of the policy over `fcfs-reuse`
     /// (`REUSE_ACTING_RULES`): `fcfs-reuse`'s victim, and `fcfs-lazy-lru`'s
     /// beside it when that is another option, each priced at its expected
-    /// loss. Off and Shadow answer `fcfs-reuse`'s victim.
+    /// loss. Off and Shadow answer `fcfs-reuse`'s victim. Packet SC-2: over
+    /// `fcfs-lane` option 0 is `fcfs-lane`'s victim (or nobody, the guard),
+    /// and option 1 is offered only in option 0's class.
     fn preempt_reuse(&self, view: &PreemptView<'_>) -> Option<usize> {
         let default = self.inner.policy().preempt(view);
         let asked = (|| {
