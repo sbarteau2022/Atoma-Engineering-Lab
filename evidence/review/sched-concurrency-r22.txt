@@ -209,12 +209,35 @@ D2. Width against drafts. Today two streams switch drafts off (1.3). Make it a d
     "one drafting sequence and the rest wait or decode alongside", which is a scheduler choice,
     not new math.
 
-D3. Victims and preemption. Replace "most recently admitted, recompute, back to the front" by:
-    shrink the growing sequence's prefill piece first (MARS); then victims by priority class,
-    then fewest discarded tokens times thrash count (RunView already carries `times_preempted`,
-    policy.rs:168-176); a re-admitted victim is protected for k steps (anti-thrash, k from the
-    log, not tuned on P1's trace). Spill instead of recompute is out of scope (no store: om-drive
-    refuses `persist`, lib.rs).
+D3. Victims and preemption (revised after the owner's direction, 2026-12-19 05:56Z: "eviction
+    should use the lowest probability of reuse ... give it an automaton or give it to the fep
+    regulator"). Order of moves, unchanged: coexist first (shrink the growing sequence's prefill
+    piece, MARS), then evict cached pages, then preempt a running sequence. Who goes is now one
+    rule at both points: the option with the lowest predicted probability of reuse, chosen by
+    the FEP regulator, not by a separate automaton.
+    Why the regulator. It already sits at evict and preempt (RegulatedPolicy, om-drive
+    policy.rs), both points are lossless, so it may act there (reference engine today; MLX sets
+    are default-only until their own proof). What it lacks is a prediction: predicted_error is
+    0 at every option, so cost-only free energy picks fewest tokens, then fewest pages. A second
+    mechanism beside it would split one decision across two learners.
+    The automaton becomes the regulator's first estimator. A deterministic counter over logged
+    inputs only: per cached prefix page, hits, last-use step, prefix depth, owning Lane (D5) and
+    whether that agent is inside a tool call; per running sequence, times_preempted (RunView,
+    policy.rs:168-176) and its discarded-token cost. It gives P(reuse within H steps) as an exact
+    ratio of counts (no float, no learned weights), and the regulator ranks evict options by
+    it, preempt options by expected loss = discarded tokens x P(thrashed again). Every option's
+    prediction is written into the decision receipt; when the page is or is not reused, the
+    surprise ledger scores the miss. Replay stays exact because the estimator is a function of
+    the input log; the falling surprise over history is the ship gate's learning evidence.
+    Kept from the first draft: priority class before reuse (an interactive request's pages
+    outrank a background sub-agent's), a re-admitted victim protected for k steps (anti-thrash,
+    k from the log, not tuned on P1's trace). Spill instead of recompute stays out of scope (no
+    store: om-drive refuses `persist`, lib.rs).
+    Frontier anchor: reuse-aware eviction for agent workloads is where KVFlow (LIT-A-PREFIX-03,
+    workflow-aware eviction by steps-to-execution) and Continuum (LIT-A-SCHED-15, TTL across
+    tool calls) got their wins over LRU; neither scores its prediction, which is the part this
+    adds. Inherited caveat (FRONTIER, sessions row): below the session crossover no eviction
+    policy can win, so H-SC-1b is run at a pool that forces eviction and says which pool.
 
 D4. Admission beyond the front. `admission` answers for the first k waiting requests (bounded
     skip-ahead, k small and logged), with a per-class quota, so one large front request cannot
@@ -246,6 +269,11 @@ H-SC-1 (D3, cloud, deterministic). On P1's 24-page workload with the long reques
   D3 policy finishes in at most 56 steps (within 6% of the long-last order's 53) with at most 4
   preemptions, and no request is preempted more than twice. Kill: more than 64 steps, or any
   request's tokens differ from its solo run.
+H-SC-1b (D3 estimator, cloud, deterministic). On a recorded agent trace (prefixes reused after a
+  tool call, the A-3 corpus or a synthetic stand-in named as such), eviction by the regulator's
+  reuse estimate gives a prefix hit rate at least 10 points above LRU at the same pool, and the
+  regulator's mean surprise at evict is lower in the second half of the trace than in the
+  first. Kill: hit rate within 2 points of LRU, or surprise not falling (no learning evidence).
 H-SC-2 (D4, cloud). A Fill-and-Squeeze trace (one front request whose first piece does not fit,
   shorts behind it that do) gives the shorts a TTFT within 2 steps of their TTFT with the large
   request absent, with skip-ahead k = 4; FCFS holds them for the large request's whole wait.
@@ -280,8 +308,11 @@ Pass, kills and freezer's choices: as H-SC-1 to H-SC-5; the freezer settles k, t
 7. PACKETS (proposed; fix-and-test, one PR each line, after the owner's go)
 -----------------------------------------------------------------------------------------------
 
-SC-1 (cloud) D3 victims + shrink-before-evict + anti-thrash; P1 promoted from probe to a test
-     asserting H-SC-1; policy digest changes, old logs still replay under the old policy.
+SC-1 (cloud) D3: shrink-before-evict, anti-thrash, and the reuse estimator as the regulator's
+     prediction term at evict and preempt (receipt-logged prediction per option, surprise
+     scored on outcome); P1 promoted from probe to a test asserting H-SC-1, plus H-SC-1b;
+     policy digest changes, old logs still replay under the old policy. Lane-aware terms wait
+     for SC-3 and are zero until then.
 SC-2 (cloud) D4 bounded skip-ahead with class quota; Fill-and-Squeeze test (H-SC-2).
 SC-3 (cloud) D5 `Lane` in om-ir + Request + input receipt + server route field + harness side;
      codec version bump with refusal of the old version by name.
