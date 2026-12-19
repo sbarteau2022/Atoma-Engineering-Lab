@@ -296,3 +296,58 @@ Parts 1 to 4 are written and committed BEFORE any measurement of part 5 is run.
          long where they agree. That needs no relation and is measurable now.
       c. M1 acceptance for whatever survives; these are text-as-its-own-model
          numbers.
+
+8. THIRD QUESTION: PHRASE RELATION (2026-12-19; parts 8.1 to 8.4 WERE COMMITTED
+   BEFORE THE TOOL WAS EXTENDED AND BEFORE ANY RUN OF THESE ARMS)
+  8.1 The owner, 2026-12-19 01:18Z, after part 7: "It's not the word that's
+      going to get us where we want, it's phrase relation". Part 7 agrees from
+      the other side: 30 to 51 percent of matched positions on general text
+      have no earlier same-wording occurrence that continues correctly.
+  8.2 Design under test. The unit is the phrase; the lane keeps which phrase
+      followed which and which phrases stood in the same place; where the
+      current phrase has no literal past it walks to a related phrase and
+      drafts what followed that one, whole. Every drafted token is still
+      verified by the model, so the output is unchanged (lossless).
+      Frontier: as 7.3; AgSpec (LIT-A-SPEC-07) indexes in the agent's emission
+      format and LIT-A-SPEC-01/04 match token suffixes; none read there matches
+      on a relation between phrases with a skipped phrase. Abstracts only; a
+      wider search is owed before any claim of novelty.
+  8.3 What is measured (same tokenizer, same six pinned texts, no invented data):
+        phrase     a maximal run of tokens that ends where a structural token
+                   (7.4, as built in 7.6) is followed by a non-structural one:
+                   words up to and including their closing punctuation or line
+                   break. A phrase's identity is its exact token sequence.
+        boundary   the start of phrase j with phrases 0..j-1 seen; scored for
+                   every phrase j of the scored part that has a successor.
+        draft      a predicted token sequence; ACCEPTED = tokens of it that
+                   equal the upcoming tokens from the boundary, up to the first
+                   difference, at most 16; WHOLE = it gives phrase j exactly
+                   (its first 16 tokens when longer).
+      Arms at each boundary:
+        T    the present token rule: longest token suffix match (3 or more)
+             ending at the boundary, most recent end; drafts what followed.
+        F    follows: among earlier occurrences of phrase j-1, the one whose
+             preceding phrases agree longest, ties to the most recent; drafts
+             the phrase after it. Abstains when phrase j-1 is new.
+        W    same place: the most recent earlier occurrence k of phrase j-2
+             whose next phrase is NOT phrase j-1; that next phrase stood where
+             j-1 stands; drafts the phrase after it (k+2). A match on a phrase
+             relation with one phrase of different wording skipped.
+        TW   T where T drafts, else W.
+        CEIL phrase j has occurred before as a phrase anywhere: the most any
+             lookup of a whole stored phrase can reach.
+      Reported per arm: share of boundaries answered, share WHOLE, accepted
+      tokens per boundary, and WRONG (answered with zero accepted).
+      Limits, stated now: phrases cut at punctuation are a stand-in for the
+      harness's typed spans; text as its own model; no M1 acceptance.
+  8.4 Hypotheses and kill lines (general text = P3, P5, CODE, PROSE):
+      H-10 The prize exists: CEIL exceeds T's WHOLE by at least 15 points of
+           boundaries on at least three of the four. KILL: under 5 on all four
+           (the token rule already drafts the phrases that recur).
+      H-11 F does NOT beat T: F's WHOLE is at or below T's on at least three
+           of the four (F needs the whole previous phrase to recur, T needs 3
+           tokens). KILL: F above T by 1.0 point or more on two or more.
+      H-12 W reaches what T cannot: at boundaries where T does not give the
+           phrase whole, W gives it whole at 2.0 points of all boundaries or
+           more on at least three of the four, and at least 20 percent of W's
+           answers there are WHOLE. KILL: under 0.5 points on all four.
