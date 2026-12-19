@@ -1265,3 +1265,74 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
     - Nothing run with a model or on the M1.
 
   Next: CTX-3, scoped slices at dispatch.
+
+20. SCOPED SLICES (CTX-3): ORCHESTRATOR'S AUDIT (2026-12-19). Not the
+    independent R15; no certificate is written here.
+
+  Packet as submitted: submit/har-loop2 d63c18b (four commits on
+  f543b0c).
+    Part A (from the section 19 audit)
+    - Workspace exclusions in the plan (path, name, name prefix, name
+      suffix), refused before the port is asked, never pinned, never in
+      a manifest. om-loop applies a default set whenever --workspace is
+      given (.git, .env, .env.*, id_rsa*, id_ed25519*, *.key, *.pem,
+      .ssh, .aws, .npmrc, .netrc) unless told not to.
+    - Every path with a symlink in any component is refused, including
+      a link to a file inside the root; the opened handle's device and
+      inode are compared with the checked path, and the walk is done
+      again after the open.
+    Part B
+    - om-harness::agent::slice: manifest of a workspace; a decomposition
+      in a strict line-based text; dispatch_check (refuses overlapping
+      interiors in every form, a path both interior and boundary in one
+      slice, a rule matching nothing, a moved base) giving resolved
+      slices, uncovered files and seams; submission_check (a change
+      outside the interior is refused naming it); merge (each path from
+      its owner; the seams whose path moved, in the order the audit
+      reads them).
+    - In a run: the plan carries the slice; a read outside interior and
+      boundary is a receipted refusal before the port is asked; pinning
+      and graph_walk stay inside the slice; file nodes are marked
+      interior or boundary; the report states the slice.
+    - om-loop manifest, om-loop slice check | submit | merge, and
+      --slice with --slice-name. Plan version 7 only with exclusions or
+      a slice.
+
+  What I checked myself
+    - Synthetic-code and owner-path search over the diff: nothing.
+    - Merged tree at d63c18b: fmt, clippy (workspace and edge), cargo
+      test --workspace 2,219 passed 0 failed 25 ignored, edge suite 92
+      passed 2 ignored, om-freeze verify and the seven checks after the
+      fold, check_readme, gen_index --check, fold_log --check-pr.
+    - Ran the release binary on this repository's own harness crates
+      (88 files, 11 exclusions; manifest in 6 ms on the cloud machine).
+      I wrote the decomposition of this thread's second wave as it was
+      really dispatched: the loop packet and the report packet both
+      changing crates/om-harness/src/agent/mod.rs. slice check refuses
+      it, naming both slices and the file. With mod.rs owned by one and
+      boundary to the other it resolves, with three seams.
+
+  What that check also shows
+    The seam that actually broke the second wave was not mod.rs. It was
+    the report's exhaustive match over the entry kinds that the loop
+    packet extended in crates/om-ir/src/harness_loop.rs. A file-level
+    slice finds it only if the report's slice names that file as
+    boundary, which the orchestrator must know to write. A parsed code
+    graph (who matches on which type) would find it without being
+    told. That is the case for the parsed-links packet.
+
+  Mutants (the packet's): 30 of 32 killed. One is equivalent (the guard
+  cannot be reached through merge). One is killed only by message text:
+  a boundary file is never also interior, so the change is refused
+  either way.
+
+  Owed
+    - Symbol-level slices; parsed code links.
+    - A dispatcher: nothing starts agents from a decomposition yet.
+    - The orchestrator's research pass and the library write-back
+      (section 14a) wait on the hosted endpoint (LIB-H).
+    - The slice digest is carried by the plan and not recomputed in the
+      run.
+    - A workspace plan from om-loop is now version 7 (default
+      exclusions); a link to a file inside the workspace is refused.
+    - Nothing run with a model or on the M1.
