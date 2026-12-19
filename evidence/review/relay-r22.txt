@@ -1,0 +1,507 @@
+RELAY-1 (R22): an API model through the server and the harness, every exchange recorded
+Author: thread "Wire toroidal recall into the served path", 2026-12-19. Base: PR 135 head 6b83524.
+Asked by the owner 2026-12-19 05:46Z: "Can we run the api model not just in the harness but
+through the server?" and 06:26Z: "set up the server and the harness together if possible so
+that an api model would run through the server and the harness and we could collect actionable
+intelligence about our server and harness that would allow us to exponentiate quickly".
+Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
+
+1. CONTEXT (the code this lands in)
+  1.1 The harness's model edge (crates/om-harness-model, command om-loop) is a blocking
+      HTTP/1.1 client for an OpenAI-compatible /v1/chat/completions. It speaks plain http
+      only (no TLS), whole replies only (no stream), and opens no run without a context
+      window, which it reads from GET /v1/models (`context_length`) unless told. So om-loop
+      cannot reach a hosted API by itself: every hosted API is https.
+  1.2 om-server's HTTP edge (crates/om-server http.rs) serves /v1/chat/completions from its
+      own tokenizer, chat template and engine (reference or MLX). It had no client side.
+  1.3 So the one path on which an API model runs "through the server and the harness" is
+      om-loop -> om-server (plain http, loopback) -> the API (TLS made in om-server). The
+      server is then a relay: no engine of ours runs.
+  1.4 CORRECTION of what this thread said at 05:46Z. It proposed "--engine upstream" and
+      said the scheduler and the regulator would "see real agentic load". They would not.
+      The scheduler steps an engine; with an upstream there is no step to plan, no page to
+      place, nothing to admit. A relay that claimed a scheduler run would only look done
+      (standing rule 2026-12-17). What the server can honestly contribute is (a) the edge,
+      (b) a record of every exchange that replays, and (c) what its own tokenizer, template,
+      prefix rule and recall lane WOULD have done with that exact traffic, computed offline
+      from the record and labelled as a counterfactual. Driving the scheduler with recorded
+      agentic load is a separate packet (RELAY-2, part 7).
+  1.5 Neighbours: TORUS-API (toroidal-recall-r22.txt part 8, preregistered, not run): recall
+      on API agentic transcripts. This packet builds the instrument that produces those
+      transcripts. PR-CTX-1 (harness reset vs compaction) needs per-turn prompt sizes. The
+      Q12 rule (lossless first): a recall may never stand in for the API's answer here.
+
+2. FRONTIER (FRONTIER.md re-read 2026-12-19; two web searches the same day)
+  F-1 Gateways are commodity: LiteLLM, Portkey, Helicone, Bifrost and OpenRouter forward
+      OpenAI-shaped requests and log them. Nothing is gained by building another router;
+      none of them is asked to. What they do not give: a hash-chained record that replays
+      with no network, and a reading of the traffic through OUR tokenizer and cache rule.
+  F-2 Replay above the engine: Chronicle (LIT-A-DET-24) records every boundary crossing and
+      replays it with 0 model calls; AgentReplay (LIT-A-DET-23) shows that in agent workloads
+      one changed token changes every later prompt, so engines are comparable only on
+      recorded token trajectories (teacher-forced replay). RELAY-1 is the record half.
+  F-3 Prefix stability decides agentic cost: LIT-A-PREFIX-07 (500 agent sessions; prompt
+      caching cuts API cost 41-80%, and which layout keeps the cache differs by provider);
+      the Manus note (2025-07-18) names KV-cache hit rate the one metric to watch and
+      append-only context the discipline. Providers state `cached_tokens` in `usage`.
+      So the first thing to learn from real traffic is how much of each turn's prompt an
+      earlier turn already held UNDER OUR OWN chat template: that is the ceiling of what
+      `--prefix pages|dag` can save on this load.
+  F-4 Not found in what was read: a served engine that reads another provider's traffic
+      through its own edge to rank its own next work. Idea only; no claim of novelty.
+
+3. DESIGN (what is built; nothing tuned afterwards)
+  3.1 `om-server relay --upstream-url URL --upstream-model ID --context-window N
+      --run-dir DIR [--api-key-env VAR] [--timeout-seconds S]`. No engine is linked.
+      POST /v1/chat/completions is forwarded to URL/chat/completions with `model` set to
+      ID; the upstream's status, content type and body are answered byte for byte.
+      GET /v1/models lists ID with `context_length` N (stated by the operator, never
+      guessed). GET /v1/engine says it is a relay. Every other generation route keeps
+      answering its hole.
+  3.2 The record. Before the client is answered the exchange is on disk: the client's
+      bytes, the forwarded bytes, the reply body, and one line in relay.log ending in
+      SHA-256("om-relay-v1" || previous digest || line). relay.head holds the last digest.
+      An exchange that cannot be recorded is answered 500 `relay_record`, not with the
+      upstream's reply. Durations are not reproducible, so they are outside the chain
+      (timings.log) and every report line that uses them says so.
+  3.3 Faults are outcomes, not retries: connect, tls, proxy, timeout, protocol, too_large.
+      Each is recorded and answered 502 (504 for timeout). The harness's own retry policy
+      decides what happens next, and the record shows it.
+  3.4 Refused, never forwarded: a body that is not a JSON object, names another model, or
+      asks for a stream (om-loop asks for none; streamed relay is not built).
+  3.5 Replay. `--replay DIR` answers from a verified earlier record by the digest of the
+      forwarded bytes and calls nothing; a request the record lacks is 404
+      `upstream_replay_miss`. A harness change can so be run against a fixed model
+      (Chronicle's cut point) at no API cost.
+  3.6 The key. `--api-key-env` takes the NAME of a variable; the value is read once, sent
+      only as the Authorization header (marked sensitive), and written to no file and no
+      log line. A value that does not look like a variable name is refused without being
+      echoed. A token is not sent over plain http to a host other than this machine
+      (since review N-135-1, part 5.5: only a written IPv4 loopback address counts).
+  3.7 TLS is behind the cargo feature `upstream-tls` (rustls, aws-lc-rs, the platform's
+      trust roots, HTTPS_PROXY/NO_PROXY honoured), off by default so the default build and
+      its lock footprint in CI are unchanged in behaviour. An https URL on a build without
+      it is refused at start, naming the build.
+  3.8 `om-server relay-verify DIR` re-reads a record: every file against its digest, the
+      chain, the head. `om-server relay-report DIR [--tokenizer-dir D] [--recall-store F
+      [--recall-rule R]] [--harness-run DIR]` is a pure function of the verified record
+      (and those inputs); it can be made again with another tokenizer or store.
+  3.9 What the report says, and the decision each line is for:
+      a. statuses, faults, finish reasons, tool calls by name, stated usage
+            -> is this model usable in our loop at all; where the loop's faults come from.
+      b. own edge: how many recorded requests OUR text edge prepares, refusals by reason
+            -> the holes that stop the harness running on our own engine, ranked by count.
+      c. prompt tokens per request under our tokenizer
+            -> context growth per turn (PR-CTX-1), sizing for the M1.
+      d. prefix an earlier request already held
+            -> ceiling of prefix reuse on agentic load; a low share is a harness or
+               template defect to fix before any engine work.
+      e. recall counterfactual: lane R read against each reply as its own model
+            -> TORUS-API's question (tokens per step on agentic replies), from the same
+               record, with any store and rule.
+      f. harness join: the om-loop run folder's requests found in the record by digest
+            -> the two records describe one run; run.txt's outcome beside the model's.
+      g. upstream_ms per exchange (outside the chain)
+            -> the API's wall time per turn, the bar our own engine is read against.
+  3.10 LIMITS, stated. No streaming. One connection per exchange, no pooling. A refused
+      body is not recorded (only its 400 is answered). The report's own-edge and recall
+      sections are counterfactuals on text; nothing in them was served by our engine.
+      Reasoning text a provider returns outside `content` is not walked by the recall
+      section. Plain-http upstreams ignore proxies.
+
+4. PREREGISTRATION (frozen at this commit; part 6 reports against it unchanged)
+  4.1 What can be measured in the cloud today, with no key: the REQUEST side. om-loop
+      builds its real requests (system text, tool declarations, each turn's tool result);
+      the replies come from the harness crate's protocol peer, which is a conformance
+      fixture and not a model, so NOTHING about replies, recall or model quality is
+      claimed from this sitting. Run: scripts/bench/relay_harness.sh (one om-loop run of
+      6 turns: 5 shell calls with real tool output, then finish), through `om-server
+      relay`, then relay-report with the real Qwen3.5-0.8B tokenizer and chat template
+      (branch fixtures/qwen35-tokenizer).
+  4.2 Hypotheses.
+      H-RL1 (wired): the run finishes through the relay; the record verifies; 6 of 6
+            harness requests are found in the record by digest. Kill: any miss.
+      H-RL2 (own edge): this server's own text edge prepares 6 of 6 of om-loop's requests.
+            Kill: any refusal; its reason is then the first thing to build.
+      H-RL3 (prefix): over requests 2 to 6, the prefix an earlier request already held is
+            at least 0.90 of their prompt tokens under our template. Kill: below 0.90,
+            which means the harness or the template rewrites earlier context and prefix
+            reuse cannot pay on agentic load until that is fixed.
+      H-RL4 (replay): the same om-loop run against `--replay` of the record, with the peer
+            gone, sends byte-identical requests and ends with the same outcome, turn and
+            tool-call counts. Kill: any replay miss (a request that depends on something
+            other than the task and the answers).
+  4.3 Preregistered for the first LIVE run (needs a provider key; NOT RUN in this thread:
+      both API hosts are outside this session's network policy). One om-loop task per
+      model through the relay, same budgets for each model, every record kept.
+      H-RL5: finish rate and faults per model are reported as counts, no threshold: n is
+            small and the first run is descriptive.
+      H-RL6: H-RL2 and H-RL3 are re-read on the live record (a real model's replies enter
+            later prompts, which the fixture's do not).
+      H-RL7: where the provider states `cached_tokens`, its share of prompt tokens is
+            reported beside our prefix share. No prediction: providers differ (F-3).
+      H-RL8: the recall counterfactual of 3.9e is TORUS-API's H-A1..H-A3
+            (toroidal-recall-r22.txt part 8), unchanged, read from these records.
+  4.4 Fail-forward: a killed hypothesis is logged with where and why, and the next step is
+      the fix it points at, not a re-run.
+  4.5 ADDENDUM, written after result 1 (6.1) and committed before result 2 is run.
+      Result 1's run was not the run 4.1 describes: a quoting slip in the bench script
+      made the third call's arguments invalid JSON. That is an instrument defect, so the
+      script is corrected and the intended run is made (arm A); the accidental case is
+      kept on purpose as arm B, because it found something (6.1). Two lines were added to
+      the report after seeing result 1 and are post hoc: prompt tokens in order, and the
+      count of later requests that hold an earlier request's WHOLE prompt as their prefix.
+      H-RL2a: arm A, 6 of 6 prepared by our own edge. Kill: any refusal.
+      H-RL2b: arm B, requests 4 to 6 refused for the reason of 6.1 (a confirmation of
+              result 1, not a prediction).
+      H-RL3a: arm A, 5 of 5 later requests hold an earlier request's whole prompt. Kill:
+              any that does not (earlier context was rewritten). The share of 4.2 H-RL3
+              is reported beside it with no threshold: 6.1 shows it measures how much a
+              turn adds, not whether context was rewritten.
+      H-RL4 is unchanged and read on arm A.
+  4.6 ADDENDUM for the live runs of 4.3, written 2026-12-19 after 6.1 to 6.5 and BEFORE
+      any API host is called from any thread (none has been). It fixes what 4.3 left
+      open, so nothing below is chosen after seeing a reply.
+      a. Where. A thread whose own environment is "Atoma lab (model APIs)" (hosts
+         api.reflection.ai and integrate.api.nvidia.com allowed, one Authorization
+         secret saved for each). Its first act is to read its environment; if that is
+         not the one, it stops and says so. This thread runs on the built-in environment
+         and cannot be moved, so it runs nothing live.
+      b. Code. One pushed branch holding this PR's head and the harness branch at
+         5827e91 (plan version 9, prefix-stable history), or main once both are merged.
+         The two merge conflicts are known (Cargo.lock: keep ours; om-harness-model
+         tests/suite/main.rs: keep both mod lines). `om-server` is built with
+         `--features upstream-tls`. The commit id is printed in the results.
+      c. Key. The secret is put into the Authorization header by the environment's
+         proxy, so no key is in any variable, file or record here. `--api-key-env` is
+         given a variable holding a placeholder in the key's format, never a real key.
+         A 401 or 403 from a host stops that host: no retry, reported as found.
+      d. Models. Each host's GET /v1/models is read first and saved raw beside the
+         results. Reflection: the id that names Beam 1.0 (501B-A23B); none or more than
+         one such id stops that host and is put to the owner. NVIDIA: one id for each
+         family the owner named (Kimi 3.1 Pro, Mistral 4 Large, MiniMax, Nemotron, GLM):
+         the id that names the stated version, else the family's entry with the latest
+         `created`; a family with no entry is reported as absent. The chosen ids are
+         committed before the first chat call. `--context-window` is the number the
+         list states, else the number on the provider's own model page (its address
+         recorded); a model with neither is NOT RUN and listed so (the relay does not
+         guess a window, 3.1).
+      e. Runs. Two per model, the same for every model, Beam first, one model at a
+         time, one relay and one run folder per run:
+         T1  the task of scripts/bench/relay_harness.sh ("Create two small files, read
+             them back, and report what they hold."), om-loop defaults (30 turns, 200
+             tool calls, 600 s wall, 300 s per model call, temperature 0) and
+             `--token-ceiling 200000`.
+         T2  "Run the shell command `sleep 15` four times, each in its own call, then
+             call finish and say how many ran.", the same options and
+             `--wall-seconds 60`. om-loop warns when min(wall/5, 30 s) is left, so a
+             model that does the task crosses the warning at 48 s. This is the run
+             with a time warning that HAR-NOTICE still owes (part 7).
+         Spend is bounded by the ceiling: at most 200,000 tokens a run, two runs a
+         model. A run that ends on a budget, a refusal or a provider error is a result
+         and is not repeated with other options.
+      f. Confinement. om-loop's shell tool is UNCONFINED (it is the model's hands). So
+         om-loop runs as an unprivileged user made for the run, with an emptied
+         environment (PATH only: no proxy variable, no token), in an empty scratch
+         folder, reaching only the relay on 127.0.0.1; where the container permits it,
+         that user's outbound traffic other than loopback is dropped. If it cannot be
+         dropped, the residue is stated with the results: a model's script that finds
+         the proxy's address could call the two allowed hosts under the saved keys.
+         The relay itself runs as the thread's own user.
+      g. Read. Per run: `relay-verify`, then `relay-report --tokenizer-dir (the Qwen3.5
+         fixture) --harness-run DIR`. H-RL5 to H-RL8 are read as written in 4.3. Added:
+         H-RL9 (prefix-stable on a live model): on every run the line "requests that
+               rewrite earlier context" reads "none", T2's warned runs included. Kill:
+               any request listed; the exchange number and the tokens kept go to the
+               harness thread as a finding (a carrier of a notice or a refusal that the
+               fixture did not exercise).
+         H-RL10 (replay): each kept record re-drives om-loop under `--replay` to
+               byte-identical requests, T1 on every model. Kill: any miss. T2 is
+               reported with no prediction: its requests depend on the clock.
+
+  4.7 ADDENDUM for the two relay findings of the live runs (F-L4 and F-L5; the live
+      results are part 6.6 on PR 146, read at c481efe). Written 2026-12-19 after reading
+      6.6 and BEFORE either fix is run on any record.
+      Grounding. A proxy that keeps calling upstream after its client has gone holds a
+      connection nobody reads and, with a harness that retries, doubles the calls to the
+      provider; nginx closes the upstream by default when the client aborts
+      (proxy_ignore_client_abort off). 3.2 says nothing is answered that is not
+      recorded; the live sitting showed the converse did not hold: a call that was made
+      could be missing from the record (minimax T2, turn 1).
+      Design.
+      a. An exchange ends on the first of four things: the upstream's answer; the
+         relay's time limit (fault timeout); the client leaving (fault client_gone); the
+         relay being told to stop (fault shutdown, answered 503 `upstream_shutdown`). In
+         the last two the upstream connection is closed at once and the exchange is
+         recorded then, with the wait so far in timings.log. This WITHDRAWS the earlier
+         rule that an exchange whose client left is still finished and its late answer
+         recorded: the harness never saw that answer, so it is not part of the run's
+         history, and waiting for it is what lost the exchange. At stop the relay waits
+         for exchanges still being written before it prints the head.
+      b. Replay holds, for each forwarded-bytes digest, every recorded outcome in order,
+         faults included. The k-th request with those bytes gets the k-th outcome; past
+         the end the last one stands (a record with one answer answers as before). A
+         recorded fault is answered with the status and error code the live edge gives
+         that fault (timeout and client_gone 504, shutdown 503, the others 502), and the
+         replay's own record writes the same word. A fault word this build does not
+         know refuses the replay before anything listens.
+      Hypotheses.
+      H-RF1 (live records): each of the 8 live records, replayed by re-sending its
+            recorded request bytes in recorded order with no harness
+            (scripts/bench/relay_replay_self.sh), gives for 17 of 17 exchanges the
+            recorded outcome: an answer's status and body bytes, a fault's status and
+            code; and the replay record's outcome column equals the source's. Kill: any
+            difference, or any replay_miss.
+      H-RF2 (fixture): a client that leaves while the upstream is silent: within 5 s
+            (relay limit 30 s) the record holds fault client_gone, the upstream saw its
+            connection closed, and the relay serves the next request. Kill: any miss.
+      H-RF3 (fixture): the relay is stopped with a request waiting: the client is
+            answered 503 `upstream_shutdown`, the process exits 0 and the record
+            verifies with fault shutdown. Kill: any miss.
+      Not predicted, stated: a harness RE-DRIVEN under replay still departs where its
+      course depended on the clock (kimi T1: the wall ended it after two 300 s waits; a
+      replay answers at once, so om-loop retries on). That needs a replay that waits
+      the recorded durations (packet RELAY-4) or RELAY-2's fed-back results. F-L4
+      cannot be re-observed against an API from this thread (no API host reachable);
+      H-RF2 and H-RF3 are fixture scenes of the same two events.
+
+5. BUILD
+  5.1 crates/om-server/src/relay.rs (record, chain, verify, replay, transport),
+      relay_report.rs (the report), http.rs (`ServerConfig.relay`, the relay route, models
+      and engine answers), main.rs (the three commands). Cargo feature `upstream-tls`.
+  5.2 Tests (crates/om-server/tests/relay.rs, real binary, a protocol fixture upstream):
+      byte-for-byte answer, record, verify, tamper (three ways), key in no file and no
+      line, refusals, upstream 500 passed through, closed connection, timeout, nothing
+      listening, unrecordable exchange answered 500, replay hit, miss and wrong model, the
+      report against a hand-checked tokenizer and store. CLI parse tests in main.rs.
+      crates/om-harness-model/tests/suite/relay_e2e.rs: om-loop -> om-server relay ->
+      protocol peer as three processes, then the same run from a replay.
+  5.3 TLS transport, run by hand in this cloud session (the ignored test
+      `the_tls_transport_reads_a_real_https_host`, feature on), 2026-12-19:
+        https://index.crates.io:443/config.json -> status 200, 76 bytes (direct: NO_PROXY)
+        https://static.crates.io:443/crates/bytes/bytes-1.0.0.crate -> status 200,
+          47688 bytes (through the HTTPS_PROXY tunnel, the proxy's CA from SSL_CERT_FILE)
+      Neither host is a model. No API host has been called by this code.
+  5.4 Audit of PR 135's own code, asked in the same message ("audit this"). Three findings,
+      all fixed with tests in this commit:
+      a. om-torus recall_store `ScopeCursor::advance` compared only the length and the last
+         fed token, so a context that differed earlier kept the stale tracker state. It
+         now keeps the fed ids and restarts unless the context extends them.
+      b. A stream id outside a store's byte table was given no bytes silently at build. It
+         is now refused by number.
+      c. The card, the adjustment row and the PR text said the byte-table format is v3.
+         The code writes version 2. The texts are corrected.
+
+  5.5 Nightly review, second run (evidence/review/nightly-2026-12-19-R15-second.txt, PR
+      142): CERTIFIED at edc831b, one non-blocking finding fixed here with tests.
+      N-135-1: the refusal of 3.6 took the host string "localhost" for this machine
+      without resolving it, so a hosts-file or resolver entry pointing that name
+      elsewhere would have been sent the token in the clear. Of the review's two
+      remedies the stricter one is taken: only an address written as IPv4 loopback
+      (127.0.0.0/8) counts. Resolving and checking the addresses at start was not
+      chosen because the connection is made later and resolves again, so the check
+      would not bind it. A token for `http://localhost...` is now refused at start,
+      before the record is opened, and the message says to write 127.0.0.1. Without a
+      token a name is still taken (nothing secret is sent). Tests: the unit test
+      `only_a_written_loopback_address_is_this_machine` and the real-binary refusal in
+      `a_start_the_relay_cannot_honour_is_refused_by_name`.
+
+  5.6 The two relay findings of the first live runs (F-L4 and F-L5, part 6.6 on PR 146),
+      fixed here as 4.7 designs them, with 4.7's hypotheses read.
+      F-L4. `Relay::exchange` now ends on the first of the upstream's answer, the time
+      limit, the client leaving and `Relay::stop`. The HTTP handler holds one end of a
+      channel that closes when the handler is dropped, which is what hyper does when
+      the client's connection closes; the exchange's task sees that and records the
+      fault `client_gone`. The serve loop calls `stop` when it is told to shut down and
+      then waits, inside the drain limit, for exchanges still being written
+      (`Relay::settled`). The upstream connection's driver is aborted whenever the call
+      is dropped, so the connection closes then; before, a call ended by the time limit
+      could leave its connection open until the upstream next wrote.
+      F-L5. Replay keeps every recorded outcome per request, in order, faults included
+      (`Fault::Replayed`); the status comes from the fault's word by one function for
+      live and replayed faults alike.
+      Results (cloud, 2026-12-19; raw output appended to relay-r22.out.txt):
+      H-RF1 HOLDS. scripts/bench/relay_replay_self.sh on the 8 live records of PR 146
+            (c481efe): 17 of 17 exchanges as recorded, the replay's outcome column equal
+            on all 8 (beam T1 2, beam T2 2, kimi T1 3, kimi T2 2, minimax T1 3,
+            minimax T2 1, glm T1 2, glm T2 2; 7 answers, 8 timeouts, 2 protocol
+            faults). Before the fix the 10 faults were answered 404 replay_miss (6.6).
+      H-RF2 HOLDS (fixture). Test
+            `a_client_that_leaves_ends_the_upstream_call_and_the_exchange_is_recorded`:
+            recorded as client_gone and the upstream's connection closed inside 5 s
+            with the relay's limit at 30 s; the next request is served as exchange 2.
+      H-RF3 HOLDS (fixture). Test
+            `stopping_the_relay_records_and_answers_what_was_still_waiting`: 503
+            `upstream_shutdown`, exit 0, one exchange recorded as shutdown.
+      Control: on the code before the fix the three new tests fail (the client_gone
+      line is not written within 5 s; the stop waits out the upstream; the replayed
+      fault is answered as a miss). Also `a_replay_answers_recorded_faults_in_the_order
+      _they_were_recorded` (fault, then answer, for the same bytes: given in that order,
+      the answer then stands) and two unit tests (every fault word listed and its
+      status; a record with an unknown fault word is refused for replay).
+      scripts/bench/relay_harness.sh after the change: the same lines as before it.
+      Read with care: H-RF2 and H-RF3 are fixture scenes. That om-loop's own way of
+      abandoning a call closes its connection, which is what the relay now acts on, is
+      shown only by the next live run (the turn-1 exchange of a run like minimax T2
+      must then be in the record as client_gone at the harness's wall).
+      Operating note from kimi T1: the relay's limit and om-loop's per-call limit were
+      both 300 s, so which side ended the wait was a race. Give the relay a limit
+      BELOW the harness's when the harness should see a 504 and apply its own retry
+      rule, above it when the harness's limit should be what the record shows.
+
+6. RESULTS (cloud, 2026-12-19; raw output of both runs: evidence/review/relay-r22.out.txt)
+  The replies in every run below are the harness crate's protocol peer, a fixture and not
+  a model. Nothing here says anything about a model's replies, recall or quality. What is
+  measured is the path (om-loop -> om-server relay -> upstream), the record, and om-loop's
+  real requests read through this server's own tokenizer and chat template (Qwen3.5-0.8B,
+  branch fixtures/qwen35-tokenizer).
+  6.1 Result 1, script at a691f8b. NOT the run 4.1 describes: a quoting slip in the bench
+      script made the third fixture call's arguments invalid JSON (4.5).
+        record: 6 exchanges, 6 answered, 0 faults, verifies (head ed138c9c...).
+        harness join: 6 of 6 requests found in the record by digest.     H-RL1 HOLDS.
+        own edge: prepared 3 of 6; refused 3, all for "invalid request: a tool call's
+          arguments are not valid JSON".                                 H-RL2 KILLED.
+        prefix: 998 of 1115 prompt tokens after the first request = 0.8951.
+                                                              H-RL3 KILLED as written.
+        replay: 6 of 6 requests byte-identical, same outcome, turns, tool calls and
+          exchange count.                                                H-RL4 HOLDS.
+      Where and why, H-RL2. om-loop refused the malformed call correctly ("refused: tool
+      arguments were not valid (the arguments are not one strict JSON document)",
+      om-harness agent/shown.rs:80) and went on, keeping the call in the history it sends
+      with every later turn. This server's text edge refuses a history that holds such a
+      call (om-server tools.rs:271), so requests 4, 5 and 6 are refused. The edge is right
+      for our own engine: the Qwen template writes a call one parameter at a time and
+      needs an object, and our own engine never emits such a call (a malformed reply
+      becomes content). The hole is between the two: one malformed call from an API model
+      makes every later request of that run unservable by our own edge. See 6.3.
+      Where and why, H-RL3. The threshold was the wrong instrument, not a finding about
+      rewriting: the three prompts were 471, 527 and 588 tokens and each held the one
+      before it WHOLE. On a run this short each turn adds about 11% to the prompt, so a
+      share over all later tokens sits near 0.90 whether or not anything is rewritten.
+      The question H-RL3 was written to answer is "is earlier context rewritten", and
+      the count that answers it is whole-prefix requests (4.5, post hoc, labelled so).
+  6.2 Result 2, script at 373f1a2 (4.5 pushed before the run).
+      Arm A (five well-formed calls, then finish). Record head 232dc4ba..., 6 answered.
+        own edge: prepared 6 of 6, refused none.                         H-RL2a HOLDS.
+        prompt tokens in order: 471 527 588 657 728 787.
+        whole-prefix: 5 of 5 later requests hold an earlier request's whole prompt.
+                                                                         H-RL3a HOLDS.
+        prefix share, reported with no threshold: 2971 of 3287 = 0.9039.
+        harness join 6 of 6; run Finished, turns 6, tool_calls 5.        H-RL1 HOLDS.
+        replay with the peer gone: 6 of 6 requests byte-identical; outcome, turns,
+          tool calls and exchange count equal.                           H-RL4 HOLDS.
+      Arm B (the third call's arguments malformed, on purpose this time). Head 34f48080...
+        own edge: prepared 3 of 6, refused 3 for the reason of 6.1.      H-RL2b CONFIRMED
+          (a confirmation of result 1, not a prediction).
+        prompt tokens 471 527 588; whole-prefix 2 of 2; share 0.8951.
+        harness: Finished, turns 6, tool_calls 4 (the malformed call was refused).
+  6.3 What was learned, and what each thing changes.
+      a. The path works and is replayable. An om-loop run through the relay leaves one
+         record that verifies, joins the harness's own run folder 6 of 6, and re-drives
+         the same harness run with no upstream to byte-identical requests. So one paid
+         API run can be re-run against harness changes for nothing, and a harness change
+         that alters a request shows up as a replay miss naming the turn.
+      b. Under the real template, om-loop's context is append-only: every later request
+         held the earlier prompt whole (5 of 5). On this load a prefix cache keeps
+         everything but the new turn (56 to 71 new tokens a turn here against prompts of
+         471 to 787). That is the request side with fixture replies; H-RL6 re-reads it
+         with a real model's replies in the history.
+      c. A malformed tool call poisons the history for our own edge (6.1). It limits
+         three things that depend on serving recorded histories: RELAY-2 (teacher-forced
+         replay on our engine), the own-edge counterfactual of 3.9, and any run that
+         moves between an API model and our own engine mid-task. API models emit such
+         calls routinely, so this will occur in live records. NOT fixed here: the right
+         place is the harness's history policy, and om-loop is being changed in the
+         harness thread (HAR-TURN). Packet HAR-ARGS in part 7.
+      d. Instrument lessons. A threshold on a share that depends on run length measures
+         run length (H-RL3). A bench fixture must be checked before the run it feeds:
+         result 1's slip cost one run and is why the script now states both arms.
+      e. Nothing in this part is a timing, a model result or a recall result. upstream_ms
+         was recorded against a loopback fixture and is not reported.
+
+  6.4 Result 3, POST HOC (not preregistered): a cross-check the harness thread asked for
+      after it built HAR-ARGS (PR 131, submit/harness-r22 at 28f7d22). Run on a scratch
+      merge of d2a80b4 with 28f7d22 that is on no branch (two conflicts: Cargo.lock, ours
+      kept; om-harness-model tests/suite/main.rs, both mod lines kept). Fixture replies.
+        arm A: every reported line as in 6.2 (471 ... 787, whole-prefix 5 of 5).
+        arm B: prepared 6 of 6, refused none. HAR-ARGS does what it was written for.
+               prompt tokens 471 527 588 764 840 899; whole-prefix 4 of 5;
+               request 4 keeps 467 of request 3's 588 tokens.
+      Cause, established. The Qwen3.5 chat template (chat_template.jinja lines 67-76 and
+      100-104) opens every assistant turn that comes AFTER the last user message that is
+      not a tool response with "<think>\n\n</think>\n\n", and writes assistant turns
+      before that message without it. om-loop sends every notice as a user message
+      (om-harness-model wire.rs:198). The held call's refusal is a notice, so at request
+      4 the last query moves from the task to the notice and both assistant turns
+      before it lose their think block. What survives is the system text, the tools and
+      the task: 467 tokens, request 1's 471 less the 4 of the generation prompt's own
+      think block. Checked with an independent renderer (jinja2 on the same template
+      file): requests 2, 3, 5 and 6 extend the request before them, request 4 shares
+      1988 of 2489 characters, and the two texts part exactly at that block.
+      What it means beyond held calls. Nothing here is special to HAR-ARGS. The harness
+      has seven other notice kinds on main (time warning, time up, schedule, idle,
+      repeat, truncated, archive pointer), all sent as user messages. Under this
+      template each one makes a prefix cache drop every assistant and tool turn since
+      the previous user message, which in an agent run is the whole tool chain since the
+      task. The cost grows with the run: 121 tokens re-encoded here on a 2-call
+      history, all of it on a long one. Ordinary chat pays the same rule at each new
+      user turn, but there the span since the last query is one reply.
+      Not measured: a served cache (no engine in a relay), a model (fixture replies),
+      other chat templates (the rule is read from this one file only).
+      Options, for the harness thread (packet HAR-NOTICE, part 7); not decided here:
+        a. a notice that answers a reply rides in that reply's last tool result where
+           there is one, so no user message is added and nothing is re-rendered;
+        b. a held call stays a native call whose arguments are a placeholder object
+           and its refusal is an ordinary tool result (append-only on every edge);
+        c. not the server edge: the text of earlier turns changes, so no exact prefix
+           reuse applies, and rendering against the template's rule departs from the
+           layout the model was trained on.
+      Instrument. The report gained one line after this run, with a test
+      (`the_report_names_the_request_that_rewrites_earlier_context`): "requests that
+      rewrite earlier context (exchange: tokens kept of the prepared prompt before
+      it)". On the kept records it reads "none" for arm A and "4: 467 of 588" for arm B.
+      6.3 b stands for arm A and is now bounded: om-loop's context is append-only
+      under this template UNTIL a notice is sent.
+
+  6.5 Result 4, POST HOC: the acceptance run of HAR-NOTICE, after the harness thread
+      built it (PR 131, submit/harness-r22 at 5827e91: a held call stays a native call
+      with {} for arguments and its refusal is that call's tool result; a notice inside
+      a tool chain rides at the end of the last tool result). Scratch merge of 5a75ef2
+      with 5827e91, on no branch, same two conflicts as 6.4. Fixture replies.
+        arm A: every reported line as in 6.2; replay 6 of 6 byte-identical.
+        arm B: prepared 6 of 6, refused none; prompt tokens 471 527 588 766 842 901;
+               whole-prefix 5 of 5; requests that rewrite earlier context: none.
+      Both acceptance lines of part 7 hold on this fixture. Still not measured: a served
+      cache, a model, a notice kind other than the held call's on this bench (a time
+      warning needs a run long enough to raise one).
+
+7. NEXT (packets, re-ranked by part 6)
+  RELAY-LIVE  the first live runs (4.3, plan fixed in 4.6): a thread on the environment
+              that allows the API hosts and holds the keys as secrets (both saved by the
+              owner, 2026-12-19), two runs per model. Model ids are read from each
+              host's /v1/models, not assumed.
+  HAR-ARGS    (harness thread; found by 6.1) a tool call om-loop refuses for malformed
+              arguments is kept in the history as plain assistant text, with the refusal
+              as the next message, so every later request is servable by any backend
+              including our own edge. Fix-and-test: arm B of scripts/bench/relay_harness.sh
+              then reports prepared 6 of 6, and a replay of an arm B record made before
+              the change misses at turn 4 by design (the request changed).
+  HAR-NOTICE  (harness thread; found by 6.4) every om-loop notice is a user message, and
+              under the Qwen3.5 template a user message re-renders every assistant turn
+              since the one before it. Decide the notice's carrier (6.4 a or b) by what
+              the report then reads on arm B and on a run with a time warning: "requests
+              that rewrite earlier context: none". HAR-ARGS itself is built (PR 131).
+              BUILT by the harness thread (PR 131 at 5827e91); arm B accepted in 6.5;
+              the time-warning run is still owed.
+  RELAY-2     recorded agentic load on our own engine: take a live record's requests, run
+              them through `om-server --engine reference|mlx` with the recorded reply
+              committed token by token (AgentReplay's teacher-forced replay), so the
+              scheduler, the regulator, prefix reuse and lane R are exercised on real load
+              and the counterfactuals of 3.9 become served measurements. Needs HAR-ARGS
+              or records with no malformed call.
+  RELAY-3     streamed relay, only if a harness needs it (om-loop does not).
+  RELAY-4     timed replay, found by 4.7 and 6.6 H-RL10: a replay answers at once, so a
+              run whose course depended on the clock (a wall budget, a per-call limit)
+              takes another course when re-driven. `--replay DIR --replay-timing` would
+              wait each exchange's recorded upstream_ms before answering. Only worth
+              building if RELAY-2's fed-back results do not make it unnecessary.

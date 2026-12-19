@@ -396,7 +396,10 @@ fn a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows() {
             let (binding, named) = marker_binding(&bands);
             let spec = EngineSpec {
                 kernels: Some(binding),
-                draft: Some(DraftLane { length }),
+                draft: Some(DraftLane {
+                    length,
+                    source: om_drive::DraftSource::Session,
+                }),
                 ..f.spec.clone()
             };
             let mut cfg = drive_config(&f, shape, Mode::Shadow);

@@ -1722,6 +1722,7 @@ mod tests {
         let mut drafting = spec(AttnRead::PagedDecode, TestArm::Off);
         drafting.draft = Some(crate::lane::DraftLane {
             length: crate::lane::DraftLength::Fixed(2),
+            source: crate::lane::DraftSource::Session,
         });
         let e = StepKernels::of(&drafting).err().unwrap().to_string();
         assert!(

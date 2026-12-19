@@ -83,6 +83,6 @@ pub use driver::{
     DriveError, DriveStats, Driver, Ended, Outcome, ShutdownMode, StepKind, StepReport,
 };
 pub use front::{Service, ServiceHandle, ShutdownEnd, SubmitError, SubmitSpec, TokenStream};
-pub use lane::{DraftLane, DraftLength, LaneTables};
+pub use lane::{DraftLane, DraftLength, DraftSource, LaneTables, RecallLane};
 pub use pipeline::{served_depth, ServedDepth, StepFailure, MAX_FAILURES_KEPT};
 pub use run::{verify_run, RunHeads, RunManifest, RunRecord, Verified};
