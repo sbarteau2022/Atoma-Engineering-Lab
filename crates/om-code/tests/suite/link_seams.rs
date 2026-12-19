@@ -94,6 +94,27 @@ fn an_unresolved_arm_naming_the_enum_widens_to_its_file() {
     assert_eq!(got, vec![(SeamClass::File, "a/src/far.rs".into(), 0)]);
 }
 
+/// Orchestrator's audit of CODE-2: an unresolved arm that names only a
+/// VARIANT, behind a name the graph cannot follow (a type alias here), is
+/// still kept at file level. The first segment is not the enum's name, so
+/// a floor that read only the head of the path would drop this site, and
+/// the compiler stops here when `Kind` gains a variant.
+#[test]
+fn an_unresolved_arm_naming_only_a_variant_widens_to_its_file() {
+    let lib = "pub mod k;\npub mod far;\n";
+    let k = "pub enum Kind { A, B }\n";
+    let far = "type K = crate::k::Kind;\n\
+pub fn f(k: K) -> u8 { match k { K::A => 1, K::B => 2 } }\n";
+    let g = graph(&[
+        ("a/src/lib.rs", lib),
+        ("a/src/k.rs", k),
+        ("a/src/far.rs", far),
+    ]);
+    let e = find_symbols(&g, "a::k::Kind", Some(SymbolKind::Enum));
+    let got = classes(&g, &enum_seams(&g, &e));
+    assert_eq!(got, vec![(SeamClass::File, "a/src/far.rs".into(), 0)]);
+}
+
 #[test]
 fn a_refused_file_is_always_a_file_seam() {
     let lib = "pub mod k;\npub mod broken;\n";
