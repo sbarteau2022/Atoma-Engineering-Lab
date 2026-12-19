@@ -1198,3 +1198,70 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
 
   Next: CTX-2 (harness-side work graph, pinned file spans) and CTX-3
   (scoped slices at dispatch).
+
+19. THE WORK GRAPH (CTX-2): ORCHESTRATOR'S AUDIT (2026-12-19). Not the
+    independent R15; no certificate is written here.
+
+  Packet as submitted: submit/har-loop2 2f72060 (three commits on
+  ebf1237).
+    - Files enter the record: a harness-served read (ToolTarget
+      FileRead) through a WorkspacePort; the plan holds a workspace name
+      and a declared commit, never a path. File key =
+      SHA-256("om-file-v1" 0 path 0 commit 0 bytes). Answers are stored
+      by digest; replay needs no workspace.
+    - om-harness::agent::graph: nodes Goal, Research, Hypothesis,
+      Attempt, GateRow, Call, File, MemoryEntry, Reset; nine typed
+      links, each with the entries that prove it; claimed links kept in
+      a separate list and never walked. Canonical bytes, digest, verify
+      naming the first differing node or link.
+    - At a reset with a graph policy: the neighbourhood of the open
+      items to the plan's depth is listed in the report, and the file
+      nodes reached are pinned whole right after the system text in
+      canonical order (path, then commit) under a file budget; the rest
+      are named as cut. A Handed entry after the Reset records what was
+      handed in. Handed-in and asked-for reads are kept apart per file
+      (the PR-MEM-2 ground-truth rule).
+    - graph_walk tool: exact proven neighbours, refusals receipted.
+    - Plan version 6 only when asked; telemetry schema 4; om-loop
+      --workspace, --workspace-commit, --graph-depth,
+      --graph-file-budget-permille.
+
+  What I checked myself
+    - Synthetic-code and owner-path search over the diff: nothing.
+    - Read DirWorkspace: the root is canonicalised at open; each read
+      canonicalises root + path and refuses a result outside the root,
+      a non-file, and a file over the limit (checked again after the
+      read). Absolute paths and ".." are refused by the loop before the
+      port is asked.
+    - Merged tree: fmt, clippy (workspace and edge), cargo test
+      --workspace 2,202 passed 0 failed 25 ignored, edge suite 86
+      passed 2 ignored, om-freeze verify and the seven checks after the
+      fold, check_readme, gen_index --check, fold_log --check-pr.
+    - The packet's 23 mutants: four guard mutants first survived its
+      own tests and it tightened the assertions to exact messages. I
+      ran none of my own on this packet; the nightly review should.
+
+  What it is and is not
+    This is a work graph over the run's record plus file identity. It
+    is not a parsed code graph: there is no calls or imports link. The
+    owner asked for the typed relational DAG "as a code graph"; this
+    packet gives the typed, proven, run-side half. Parsed code links
+    are a later packet and need a language front end (K-CODE graphs of
+    PR-MEM-3 are the nearest built thing, in om-bench).
+
+  Owed
+    - Between the path check and the open a path component could be
+      swapped for a symlink (check-then-use). The workspace is the
+      owner's own folder, so the exposure is small; the fix is to open
+      relative to a directory handle without following links.
+    - No exclusion list: a file such as a key file inside the workspace
+      can be read by the model and then sits in the run store and goes
+      to the model endpoint. Owed before any run on a real workspace:
+      a plan-declared exclusion list, refused as a receipted fault.
+    - The declared commit is not checked against the folder.
+    - A pinned file is whole or cut; no line span is pinned.
+    - No "cached at" link until the server reports om-dag ids. No
+      cross-run graph. Memory plus graph on the real shard untested.
+    - Nothing run with a model or on the M1.
+
+  Next: CTX-3, scoped slices at dispatch.
