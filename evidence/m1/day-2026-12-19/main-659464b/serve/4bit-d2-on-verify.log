@@ -1,0 +1,18 @@
+== 2026-12-19T16:52:08Z BEFORE
+vm.swapusage: total = 4096.00M  used = 2660.94M  free = 1435.06M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix head 659464b5e82eff8ce093e77efceeb4c4ff53179adc09f86d8e7ffbc027c4e38e
+== cmd: /Users/alexbutkovich/dev/targets/mtest/speed-bin/after-659464b verify-run --engine mlx --run-dir /Users/alexbutkovich/wdo-mtest/day-659464b/serve/run-4bit-d2-on --manifest-digest 1e62e5732e248717fe1fe15a5be5bfa9dea84539ad0e05f12eba481bda5cdecc --model /Users/alexbutkovich/models/Qwen3.5-0.8B-4bit
+om-server: run verified (dir=/Users/alexbutkovich/wdo-mtest/day-659464b/serve/run-4bit-d2-on, manifest=1e62e5732e248717fe1fe15a5be5bfa9dea84539ad0e05f12eba481bda5cdecc)
+  inputs=9110 plans_rerun=4398 plans_failed_as_logged=0 decisions=10815 core_entries=8595 regulator_receipts=9096
+  regulator_mode=Shadow identity=b7bab6a72cdd0de4689a33a7ec60e68a4c903e3f5191694172c98fd8c580c2e0
+  pipeline_depth=1 no_step_ahead=recurrent_layers
+  the replay ran every plan again on a fresh MLX engine over /Users/alexbutkovich/models/Qwen3.5-0.8B-4bit
+== exit 0
+== 2026-12-19T16:55:21Z AFTER
+vm.swapusage: total = 4096.00M  used = 2620.94M  free = 1475.06M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

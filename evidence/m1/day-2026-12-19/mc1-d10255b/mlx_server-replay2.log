@@ -1,0 +1,59 @@
+== 2026-12-19T17:55:49Z BEFORE
+vm.swapusage: total = 4096.00M  used = 3503.56M  free = 592.44M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix head d10255b3dc7d795ef7753297d26e100de5dc931343a46a7965cc0bfff06ba49a
+== cmd: cargo test --release --offline -p om-server --features mlx --test mlx_server -- --nocapture --test-threads=1
+    Finished `release` profile [optimized] target(s) in 0.08s
+     Running tests/mlx_server.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-server/1083e387781a4dad/out/mlx_server-1083e387781a4dad)
+
+running 3 tests
+test a_checkpoint_without_a_passing_row_is_refused_by_the_hole ... ok
+test the_4bit_checkpoint_serves_100_overlapping_requests_as_it_serves_each_alone ... S-2 acceptance, 4bit, width 4
+first concurrent pass: 100 of 100 replies equal the same prompt alone; replies sha256 3c29631dc0575f1dc2a7f5cd0328f4a8fbb9705d1b985d87f07f0df1739acbaf
+second concurrent pass: 100 of 100 replies equal the same prompt alone; replies sha256 3c29631dc0575f1dc2a7f5cd0328f4a8fbb9705d1b985d87f07f0df1739acbaf
+solo replies sha256 3c29631dc0575f1dc2a7f5cd0328f4a8fbb9705d1b985d87f07f0df1739acbaf
+R-030 case new-c: first 15 of 32 tokens equal
+R-030 cases with the same 32 greedy tokens: 12 of 13
+chat replies equal alone and at once: 4 of 4
+1,024-token prompt sent with 3 streams running: first token after 2170 ms
+stream 0: gap before: median 43.5 ms, longest 76.8 ms; during the prefill: 16 tokens, median 132.6 ms, longest 152.7 ms
+stream 1: gap before: median 44.0 ms, longest 76.8 ms; during the prefill: 17 tokens, median 132.6 ms, longest 152.7 ms
+stream 2: gap before: median 44.3 ms, longest 188.1 ms; during the prefill: 17 tokens, median 132.6 ms, longest 152.7 ms
+om-server: run: steps=5272 steps_failed=0 tokens_out=8868 submitted=331 refused=0 ended=331
+om-server: steps enqueued ahead: overlap=on enqueued=3384 used=3257 dropped=127
+om-server: several sequences in one pass: passes=1450 rows=5276
+steps 5272; with two or more sequences 1506; with both prefill and decode 247; widest 4 sequences; largest 256 tokens
+verify-run: verified;  inputs=10877 plans_rerun=5272 plans_failed_as_logged=0 decisions=12706 core_entries=9919 regulator_receipts=10444
+ok
+test the_8bit_checkpoint_serves_100_overlapping_requests_as_it_serves_each_alone ... S-2 acceptance, 8bit, width 4
+first concurrent pass: 100 of 100 replies equal the same prompt alone; replies sha256 99b669898f28f1879887c4412633721f58b377465909922c7ac88e48acad8aaa
+second concurrent pass: 100 of 100 replies equal the same prompt alone; replies sha256 99b669898f28f1879887c4412633721f58b377465909922c7ac88e48acad8aaa
+solo replies sha256 99b669898f28f1879887c4412633721f58b377465909922c7ac88e48acad8aaa
+R-030 case new-a: first 13 of 32 tokens equal
+R-030 case new-b: first 0 of 32 tokens equal
+R-030 case new-c: first 4 of 32 tokens equal
+R-030 case held-b: first 18 of 32 tokens equal
+R-030 case held-d: first 19 of 32 tokens equal
+R-030 cases with the same 32 greedy tokens: 8 of 13
+chat replies equal alone and at once: 4 of 4
+1,024-token prompt sent with 3 streams running: first token after 2170 ms
+stream 0: gap before: median 51.1 ms, longest 98.9 ms; during the prefill: 17 tokens, median 133.3 ms, longest 136.5 ms
+stream 1: gap before: median 51.1 ms, longest 98.9 ms; during the prefill: 16 tokens, median 133.3 ms, longest 136.5 ms
+stream 2: gap before: median 51.6 ms, longest 201.1 ms; during the prefill: 17 tokens, median 133.3 ms, longest 136.5 ms
+om-server: run: steps=5271 steps_failed=0 tokens_out=8868 submitted=331 refused=0 ended=331
+om-server: steps enqueued ahead: overlap=on enqueued=3383 used=3256 dropped=127
+om-server: several sequences in one pass: passes=1450 rows=5277
+steps 5271; with two or more sequences 1506; with both prefill and decode 242; widest 4 sequences; largest 256 tokens
+verify-run: verified;  inputs=10875 plans_rerun=5271 plans_failed_as_logged=0 decisions=12704 core_entries=9919 regulator_receipts=10444
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 926.82s
+
+== exit 0
+== 2026-12-19T18:11:17Z AFTER
+vm.swapusage: total = 4096.00M  used = 3375.56M  free = 720.44M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

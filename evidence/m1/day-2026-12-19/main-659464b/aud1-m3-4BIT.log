@@ -1,0 +1,72 @@
+== 2026-12-19T16:38:51Z BEFORE
+vm.swapusage: total = 3072.00M  used = 2188.38M  free = 883.62M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix head 659464b5e82eff8ce093e77efceeb4c4ff53179adc09f86d8e7ffbc027c4e38e
+== cmd: cargo run --release --offline --manifest-path /Users/alexbutkovich/dev/aud1-checks/m3/Cargo.toml -- /Users/alexbutkovich/models/Qwen3.5-0.8B-4bit
+    Finished `release` profile [optimized] target(s) in 0.23s
+     Running `/Users/alexbutkovich/dev/targets/mtest/release/aud1-m3 /Users/alexbutkovich/models/Qwen3.5-0.8B-4bit`
+ok   clean pass: step 0, sequence 0 status 0
+ok   clean pass: step 0, sequence 1 status 0
+ok   clean pass: step 1, sequence 0 status 0
+ok   clean pass: step 1, sequence 1 status 0
+ok   clean pass: step 2, sequence 0 status 0
+ok   clean pass: step 2, sequence 1 status 0
+ok   clean pass: step 3, sequence 0 status 0
+ok   clean pass: step 3, sequence 1 status 0
+     rows passes (4, 8), tokens [[26, 198, 2, 198], [197, 197, 320, 197]]
+ok   clean pass: ran as a rows pass exactly when two sequences step
+     status=7 failure="ticket 5 plan 5 seq[0] seq_id=1: mlx executor: a logit row holds a non-finite value and its GPU-picked token is not taken (seq_id=1, row=0, vocab=248320)" tokens=[]
+ok   NaN alone: step 0, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN alone: step 1, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN alone: step 2, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN alone: step 3, the sequence with the NaN is refused RT_INTERNAL, naming the row
+     rows passes (0, 0), tokens [[], []]
+ok   NaN alone: ran as a rows pass exactly when two sequences step
+ok   NaN alone: after the page is restored, status 0
+ok   NaN alone: after the page is restored, status 0
+ok   NaN alone: after the page is restored, status 0
+ok   NaN alone: after the page is restored, status 0
+ok   NaN alone: restored tokens [26, 198, 2, 198] are the clean run's
+     status=7 failure="ticket 5 plan 5 seq[0] seq_id=1: mlx executor: a logit row holds a non-finite value and its GPU-picked token is not taken (seq_id=1, row=0, vocab=248320)" tokens=[]
+ok   NaN first in the pass: step 0, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN first in the pass: step 0, sequence 1 status 0
+ok   NaN first in the pass: step 1, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN first in the pass: step 1, sequence 1 status 0
+ok   NaN first in the pass: step 2, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN first in the pass: step 2, sequence 1 status 0
+ok   NaN first in the pass: step 3, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN first in the pass: step 3, sequence 1 status 0
+     rows passes (4, 8), tokens [[], [197, 197, 320, 197]]
+ok   NaN first in the pass: ran as a rows pass exactly when two sequences step
+ok   NaN first in the pass: the neighbour's tokens are the clean run's
+ok   NaN first in the pass: after the page is restored, status 0
+ok   NaN first in the pass: after the page is restored, status 0
+ok   NaN first in the pass: after the page is restored, status 0
+ok   NaN first in the pass: after the page is restored, status 0
+ok   NaN first in the pass: restored tokens [26, 198, 2, 198] are the clean run's
+ok   NaN second in the pass: step 0, sequence 1 status 0
+     status=7 failure="ticket 5 plan 5 seq[1] seq_id=1: mlx executor: a logit row holds a non-finite value and its GPU-picked token is not taken (seq_id=1, row=0, vocab=248320)" tokens=[]
+ok   NaN second in the pass: step 0, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN second in the pass: step 1, sequence 1 status 0
+ok   NaN second in the pass: step 1, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN second in the pass: step 2, sequence 1 status 0
+ok   NaN second in the pass: step 2, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN second in the pass: step 3, sequence 1 status 0
+ok   NaN second in the pass: step 3, the sequence with the NaN is refused RT_INTERNAL, naming the row
+     rows passes (4, 8), tokens [[], [197, 197, 320, 197]]
+ok   NaN second in the pass: ran as a rows pass exactly when two sequences step
+ok   NaN second in the pass: the neighbour's tokens are the clean run's
+ok   NaN second in the pass: after the page is restored, status 0
+ok   NaN second in the pass: after the page is restored, status 0
+ok   NaN second in the pass: after the page is restored, status 0
+ok   NaN second in the pass: after the page is restored, status 0
+ok   NaN second in the pass: restored tokens [26, 198, 2, 198] are the clean run's
+AUD1-M3 PASS
+== exit 0
+== 2026-12-19T16:38:56Z AFTER
+vm.swapusage: total = 3072.00M  used = 2188.38M  free = 883.62M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
