@@ -12,7 +12,7 @@
 //!
 //! With corpora it then scores part 7's arms (most recent and most
 //! relational): E, S, V, R and the oracles O8 and Oall, and part 8's
-//! phrase arms: T, F, W, TW and CEIL.
+//! phrase arms: T, F, W, TW and CEIL, and part 9's class address and gates.
 //!
 //! Provenance: written in this repository for LANE-RECENCY, 2026-12-18.
 
@@ -610,6 +610,173 @@ fn phrases(t: &[u32], structural: &[bool], from: usize) -> Phrases {
     out
 }
 
+/// Part 9: address depth is capped here.
+const DEPTH: usize = 16;
+
+/// Part 9.3 results. Gates in order: none, exact depth 1, 2, 3, class depth
+/// 1, 2, 3, token match length 6, 12, 24.
+#[derive(Default)]
+struct Address {
+    boundaries: u64,
+    /// Boundaries with exact and with class depth of 3 or more.
+    deep: [u64; 2],
+    /// FX, FC over all answers; FX, FC at depth 3 or more.
+    f: [Arm; 4],
+    gate: [Arm; 10],
+    x: Arm,
+    /// Classes holding more than one distinct phrase, distinct phrases, and
+    /// the largest class's share of phrase occurrences (per cent).
+    classes: (u64, u64, f64),
+}
+
+fn find(parent: &mut [u32], mut a: u32) -> u32 {
+    while parent[a as usize] != a {
+        parent[a as usize] = parent[parent[a as usize] as usize];
+        a = parent[a as usize];
+    }
+    a
+}
+
+/// The deepest earlier occurrence of the address ending at phrase `j - 1`
+/// under the identity `key`, ties to the most recent: (index, depth).
+fn deepest(key: &[u32], j: usize) -> Option<(usize, usize)> {
+    let mut best: Option<(usize, usize)> = None;
+    for k in (0..j - 1).rev() {
+        if key[k] != key[j - 1] {
+            continue;
+        }
+        let mut m = 1;
+        while m < DEPTH && m <= k && key[k - m] == key[j - 1 - m] {
+            m += 1;
+        }
+        if best.is_none_or(|b| m > b.1) {
+            best = Some((k, m));
+            if m == DEPTH {
+                break;
+            }
+        }
+    }
+    best
+}
+
+fn address(t: &[u32], structural: &[bool], from: usize) -> Address {
+    let n = t.len();
+    let mut starts = vec![0usize];
+    for p in 0..n.saturating_sub(1) {
+        if structural[p] && !structural[p + 1] {
+            starts.push(p + 1);
+        }
+    }
+    let count = starts.len();
+    let span = |j: usize| starts[j]..starts.get(j + 1).copied().unwrap_or(n);
+    let mut intern: HashMap<&[u32], u32> = HashMap::new();
+    let ids: Vec<u32> = (0..count)
+        .map(|j| {
+            let next = intern.len() as u32;
+            *intern.entry(&t[span(j)]).or_insert(next)
+        })
+        .collect();
+    let distinct = intern.len();
+    let mut sam = Sam::new();
+    let ends: Vec<Option<Ends>> = t.iter().map(|&c| sam.push(c)).collect();
+    let mut parent: Vec<u32> = (0..distinct as u32).collect();
+    let mut slots: HashMap<(u32, u32), u32> = HashMap::new();
+    // Class of each phrase seen so far, refreshed when a merge happens.
+    let mut class: Vec<u32> = ids.clone();
+    let mut out = Address::default();
+    for j in 0..count {
+        // Phrase j - 2 now has both neighbours complete: its slot is known.
+        if j >= 3 {
+            let (slot, filler) = ((ids[j - 3], ids[j - 1]), ids[j - 2]);
+            let first = *slots.entry(slot).or_insert(filler);
+            let (a, b) = (find(&mut parent, first), find(&mut parent, filler));
+            if a != b {
+                parent[a.max(b) as usize] = a.min(b);
+                for (c, &id) in class.iter_mut().zip(&ids) {
+                    *c = find(&mut parent, id);
+                }
+            }
+        }
+        let at = starts[j];
+        if j == 0 || at < from || j + 1 >= count {
+            continue;
+        }
+        let want = span(j).len().min(DRAFT);
+        out.boundaries += 1;
+        let phrase = |k: usize| {
+            let acc = t[span(k)]
+                .iter()
+                .take(DRAFT)
+                .zip(&t[at..])
+                .take_while(|(a, b)| a == b)
+                .count();
+            (acc, ids[k] == ids[j] || (want == DRAFT && acc == DRAFT))
+        };
+        let fx = deepest(&ids, j);
+        let fc = deepest(&class, j);
+        for (slot, hit) in [(0, fx), (1, fc)] {
+            if let Some((k, depth)) = hit {
+                assert!(k + 1 < j, "the address reads the phrase it predicts");
+                let (acc, whole) = phrase(k + 1);
+                out.f[slot].add(acc, whole);
+                if depth >= 3 {
+                    out.deep[slot] += 1;
+                    out.f[slot + 2].add(acc, whole);
+                }
+            }
+        }
+        let (dx, dc) = (fx.map_or(0, |x| x.1), fc.map_or(0, |x| x.1));
+        let i = at - 1;
+        let tt = ends[i]
+            .as_ref()
+            .filter(|g| g.len >= MIN_MATCH)
+            .map(|g| (run_from(t, g.e as usize, i), g.len as usize));
+        if let Some((acc, len)) = tt {
+            let open = [
+                true,
+                dx >= 1,
+                dx >= 2,
+                dx >= 3,
+                dc >= 1,
+                dc >= 2,
+                dc >= 3,
+                len >= 6,
+                len >= 12,
+                len >= 24,
+            ];
+            for (g, ok) in open.into_iter().enumerate() {
+                if ok {
+                    out.gate[g].add(acc, acc >= want);
+                }
+            }
+        }
+        match (fc.filter(|x| x.1 >= 3), tt) {
+            (Some((k, _)), _) => {
+                let (acc, whole) = phrase(k + 1);
+                out.x.add(acc, whole);
+            }
+            (None, Some((acc, _))) => out.x.add(acc, acc >= want),
+            (None, None) => {}
+        }
+    }
+    let mut size: HashMap<u32, (u64, u64)> = HashMap::new();
+    let mut counted = vec![false; distinct];
+    for &id in &ids {
+        let e = size.entry(find(&mut parent, id)).or_default();
+        e.0 += 1;
+        if !counted[id as usize] {
+            counted[id as usize] = true;
+            e.1 += 1;
+        }
+    }
+    out.classes = (
+        size.values().filter(|x| x.1 > 1).count() as u64,
+        distinct as u64,
+        100.0 * size.values().map(|x| x.0).max().unwrap_or(0) as f64 / count.max(1) as f64,
+    );
+    out
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match self_test() {
@@ -691,6 +858,7 @@ fn main() -> ExitCode {
     };
     let mut part7: Vec<(String, Relational)> = Vec::new();
     let mut part8: Vec<(String, Phrases)> = Vec::new();
+    let mut part9: Vec<(String, Address)> = Vec::new();
     println!();
     println!("H-2 to H-4  rules on real token streams (E exact, B carry, C first); positions with a match of {MIN_MATCH} or more");
     println!(
@@ -734,6 +902,10 @@ fn main() -> ExitCode {
                 }
             },
         };
+        part9.push((
+            name.to_string(),
+            address(&tokens, &structural(&tokens), from),
+        ));
         part8.push((
             name.to_string(),
             phrases(&tokens, &structural(&tokens), from),
@@ -833,6 +1005,60 @@ fn main() -> ExitCode {
             " | 3+: {:>5.1}",
             100.0 * deep.1 as f64 / deep.0.max(1) as f64
         );
+    }
+    println!();
+    println!("H-14 to H-16  class address (part 9): boundaries with depth 3+ (%), FX exact and FC class: answered %, whole % of boundaries, accepted per boundary; then the same at depth 3+ with whole % of answers; classes");
+    println!(
+        "{:<6} | {:>6} {:>6} | {:>5} {:>5} {:>5} | {:>5} {:>5} {:>5} | {:>5} {:>5} {:>5} | {:>5} {:>5} {:>5} | {:>6} {:>7} {:>6}",
+        "corpus", "deep X", "deep C", "FXans", "whl", "acc", "FCans", "whl", "acc", "FX3+", "whl", "ofans", "FC3+", "whl", "ofans", "merged", "phrases", "top %"
+    );
+    for (name, r) in &part9 {
+        let b = r.boundaries.max(1) as f64;
+        let pct = |x: u64| 100.0 * x as f64 / b;
+        print!(
+            "{name:<6} | {:>6.2} {:>6.2} |",
+            pct(r.deep[0]),
+            pct(r.deep[1])
+        );
+        for a in &r.f[..2] {
+            print!(
+                " {:>5.1} {:>5.2} {:>5.2} |",
+                pct(a.answered),
+                pct(a.whole),
+                a.accepted as f64 / b
+            );
+        }
+        for a in &r.f[2..] {
+            print!(
+                " {:>5.2} {:>5.2} {:>5.1} |",
+                pct(a.answered),
+                pct(a.whole),
+                100.0 * a.whole as f64 / a.answered.max(1) as f64
+            );
+        }
+        println!(
+            " {:>6} {:>7} {:>6.2}",
+            r.classes.0, r.classes.1, r.classes.2
+        );
+    }
+    println!();
+    println!("H-17, H-18  the token rule T behind a gate (part 9): answered % of boundaries / accepted tokens per boundary / wrong % of answers; X = FC at class depth 3+, else T");
+    println!(
+        "{:<6} | {:>17} | {:>17} | {:>17} | {:>17} | {:>17} | {:>17} | {:>17} | {:>17} | {:>17} | {:>17} | {:>17}",
+        "corpus", "T", "exact 1", "exact 2", "exact 3", "class 1", "class 2", "class 3", "len 6", "len 12", "len 24", "X"
+    );
+    for (name, r) in &part9 {
+        let b = r.boundaries.max(1) as f64;
+        print!("{name:<6}");
+        for a in r.gate.iter().chain([&r.x]) {
+            print!(
+                " | {:>5.1} {:>5.2} {:>5.1}",
+                100.0 * a.answered as f64 / b,
+                a.accepted as f64 / b,
+                100.0 * a.wrong as f64 / a.answered.max(1) as f64
+            );
+        }
+        println!();
     }
     ExitCode::SUCCESS
 }

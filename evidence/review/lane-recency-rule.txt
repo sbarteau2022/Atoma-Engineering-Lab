@@ -530,3 +530,63 @@ Parts 1 to 4 are written and committed BEFORE any measurement of part 5 is run.
            of the four. KILL: lower on none (then the gate to build is a
            longer minimum match, which the lane already has the means for).
       What is built in the lane afterwards is what these lines leave standing.
+
+  9.5 RESULTS (2026-12-19, cloud host; raw output in lane-recency-rule.out.txt,
+      last two tables; earlier tables reproduce to the digit; FX reproduces
+      part 8's F; the tool asserts no address reads the phrase it predicts).
+      Class address against exact address, in per cent of boundaries:
+        corpus  depth 3+        whole phrases at 3+   whole of answers at 3+   merged   top
+                exact  class    exact  class          exact  class             classes  class
+        P3       0.20   0.20     0.07   0.07           33.3   33.3                0     1.1
+        P5       2.34   4.72     0.69   1.69           29.7   35.8               49     1.0
+        CODE     9.44  14.63     6.21   7.98           65.8   54.6              131     0.8
+        PROSE    3.74   5.91     1.79   2.22           47.9   37.6               75     1.3
+        JSONL   72.94  81.04    63.63  68.96           87.2   85.1               17     8.1
+        EDIT    75.97  78.13    73.65  74.44           96.9   95.3              148     0.8
+      The token rule behind a gate: answered % of boundaries / accepted tokens
+      per boundary / WRONG % of answers.
+        corpus  T ungated        exact depth 2    exact depth 3    len 6            len 12
+        P3      18.3 0.16 62.1    1.4 0.03 38.1    0.2 0.01 33.3    3.4 0.07 35.3    0.2 0.01 33.3
+        P5      38.1 0.58 55.1    6.9 0.17 36.6    2.3 0.06 45.8   13.0 0.30 39.7    2.1 0.06 46.1
+        CODE    65.2 1.75 56.0   16.7 1.00 28.0    9.4 0.71 22.2   28.6 1.28 40.7   10.9 0.75 28.9
+        PROSE   37.1 0.77 51.1    8.4 0.38 25.4    3.7 0.22 19.9   12.9 0.52 29.6    3.2 0.20 18.5
+        JSONL   88.8 9.86 10.5   78.5 9.08  7.7   72.9 8.50  7.9   81.2 9.31  8.1   70.1 8.26  7.6
+        EDIT    92.6 12.12 10.6  79.2 11.79 2.4   76.0 11.55 1.5   83.3 11.98 4.7   77.1 11.64 2.1
+      (class-depth gates and len 24 are in the raw output.)
+      H-14 MISSED, not killed. Class depth 3+ is 1.0, 2.0, 1.5, 1.6 times exact
+           depth 3+ (twice on one text, not three).
+      H-15 MISSED, not killed. FC gives 0.00, +1.00, +1.77, +0.43 more points
+           of whole phrases at depth 3+ than FX (1.0 or more on two texts, not
+           three); its whole share of answers there is 33 to 55 percent.
+      H-16 HOLDS. The largest class holds 0.8 to 1.3 percent of phrase
+           occurrences on general text (8.1 on JSONL). The other side of the
+           same fact: the two-sided exact slot merges little (49 to 131
+           classes among 4,000 to 7,900 distinct phrases; none on P3).
+      H-17 MISSED, not killed. Gating T at exact phrase depth 2 cuts the WRONG
+           share of answers to 0.61, 0.66, 0.50, 0.50 of ungated (half on two
+           texts) and keeps 19, 29, 57, 49 percent of T's accepted tokens.
+      H-18 HOLDS, narrowly. Against the token-length gate of nearest coverage
+           the depth-2 gate is wrong less often on P5 (36.6 against 46.1),
+           CODE (28.0 against 28.9) and PROSE (25.4 against 29.6), not on P3.
+           The two signals sit on nearly the same curve.
+      Arm X (FC's phrase at class depth 3+, else T) accepts FEWER tokens than
+      T (CODE 1.28 against 1.75, JSONL 2.99 against 9.86): FC drafts one
+      phrase where T drafts up to 16 tokens. As designed, X is a loss.
+      Unplanned reading, labelled as such: at phrase boundaries on general
+      text the present rule is wrong (nothing accepted) at 51 to 62 percent
+      of its answers.
+  9.6 WHAT THE LINES LEAVE STANDING, AND WHAT IS THEREFORE NOT BUILT
+      9.4 said the lane gets what the lines leave standing. They leave no rule
+      change standing: the class address helps a little (H-14, H-15 missed),
+      the gate trades accepted tokens for fewer wrong drafts on a curve the
+      lane's match length already rides (H-17 missed, H-18 narrow), and X
+      loses. Nothing in crates/ is changed by this part. Building a lane
+      variant on missed lines would be building on a result that is not
+      there.
+      What failed and why, so the next attempt is not the same attempt:
+      (1) the exact two-sided slot is too strict to make classes; (2) under
+      lossless prefix acceptance a looser address pays only where the NEXT
+      phrase's exact tokens recur, so the question is not "which place is
+      like this one" but "where did the phrase that comes next occur, and
+      what marks that place"; (3) a one-phrase draft throws away the long
+      runs the token rule gets.
