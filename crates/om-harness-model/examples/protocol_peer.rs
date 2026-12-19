@@ -24,7 +24,7 @@
 //! spent every connection gets a 503 whose body names that. With `--log-dir`
 //! the full bytes of the nth request are written to `request-N.bin`.
 //!
-//! Fixtures: `text`, `call`, `finish-call`, `length`, `filtered`,
+//! Fixtures: `text`, `call`, `calls`, `finish-call`, `length`, `filtered`,
 //! `other-finish`, `slow`, `malformed-json`, `trailing-garbage`,
 //! `duplicate-member`, `cut-body`, `http`, `http-400-context`, `http-302`,
 //! `wrong-content-type`, `chunked`, `chunked-bad`, `chunked-cut`,
@@ -147,6 +147,24 @@ fn fixture(fields: &[&str]) -> Serve {
             "tool_calls",
             Some((20, 9)),
         ))),
+        // Several calls in one reply: `calls`, then id, name and arguments
+        // for each (packet HAR-ARGS).
+        "calls" => {
+            let calls: Vec<Call<'_>> = fields[1..]
+                .chunks(3)
+                .map(|c| Call {
+                    id: c[0],
+                    name: c.get(1).copied().unwrap_or(""),
+                    arguments: c.get(2).copied().unwrap_or(""),
+                })
+                .collect();
+            Serve::Bytes(json_ok(&completion(
+                Some(""),
+                &calls,
+                "tool_calls",
+                Some((20, 9)),
+            )))
+        }
         "finish-call" => Serve::Bytes(json_ok(&completion(
             None,
             &[Call {

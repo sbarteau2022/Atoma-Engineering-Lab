@@ -396,6 +396,13 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     pending_user: Option<Vec<u8>>,
     /// The outcome a yield of this turn ended the session with.
     turns_over: Option<LoopOutcome>,
+    /// Packet HAR-ARGS: for each call of the reply being handled, its held
+    /// number (from 1) when the plan holds calls as text and the call's
+    /// arguments could not be read; `None` for a call kept native.
+    held_numbers: Vec<Option<u32>>,
+    /// Packet HAR-ARGS: the refusal notices of the reply's held calls, in
+    /// the reply's order, appended after its last tool result.
+    held_notices: Vec<Message>,
 }
 
 /// What the loop keeps of one attempt at the gate.
@@ -702,6 +709,8 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         user_turn,
         phase_mark: (0, 0),
         pending_user: None,
+        held_numbers: Vec::new(),
+        held_notices: Vec::new(),
         turns_over: None,
     })
 }
@@ -1374,10 +1383,8 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         if !reply.text.is_empty() {
             self.last_text = reply.text.clone();
         }
-        self.messages.push(Message::Assistant {
-            text: reply.text.clone(),
-            calls: reply.calls.iter().map(|c| c.call.clone()).collect(),
-        });
+        let assistant = self.assistant_message(reply);
+        self.messages.push(assistant);
         let ceiling_hit = match parts.budget.tokens {
             TokenCeiling::Unlimited => false,
             TokenCeiling::Limit(limit) => self.tokens >= limit,
@@ -1386,8 +1393,9 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         let mut finished = false;
         if reply.truncated {
             // The reply was cut by the output limit: nothing in it is trusted.
-            for native in &reply.calls {
+            for (index, native) in reply.calls.iter().enumerate() {
                 self.refuse_call(
+                    index,
                     native,
                     CallRefusal::ReplyTruncated,
                     shown::truncated_call_text().to_string(),
@@ -1395,13 +1403,14 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 );
             }
         } else if reply.calls.len() > 1 && self.holds_finish(&reply.calls) {
-            for native in &reply.calls {
+            for (index, native) in reply.calls.iter().enumerate() {
                 let text = if self.is_finish(native) {
                     shown::finish_beside_text()
                 } else {
                     shown::turn_refused_text()
                 };
                 self.refuse_call(
+                    index,
                     native,
                     CallRefusal::FinishBesideOthers,
                     text.to_string(),
@@ -1409,13 +1418,14 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 );
             }
         } else if reply.calls.len() > 1 && self.holds_yield(&reply.calls) {
-            for native in &reply.calls {
+            for (index, native) in reply.calls.iter().enumerate() {
                 let text = if self.is_yield(native) {
                     shown::yield_beside_text()
                 } else {
                     shown::turn_refused_yield_text()
                 };
                 self.refuse_call(
+                    index,
                     native,
                     CallRefusal::YieldBesideOthers,
                     text.to_string(),
@@ -1426,6 +1436,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             for (index, native) in reply.calls.iter().enumerate() {
                 if ceiling_hit {
                     self.refuse_call(
+                        index,
                         native,
                         CallRefusal::Skipped(SkipCause::TokenCeiling),
                         shown::skipped_text("the token ceiling was reached by this reply"),
@@ -1438,6 +1449,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 }
                 if self.cancelled {
                     self.refuse_call(
+                        index,
                         native,
                         CallRefusal::Skipped(SkipCause::Cancelled),
                         shown::skipped_text("the run was cancelled"),
@@ -1447,6 +1459,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 }
                 if self.out_of_time {
                     self.refuse_call(
+                        index,
                         native,
                         CallRefusal::Skipped(SkipCause::TimeUp),
                         shown::skipped_text("the wall budget is spent"),
@@ -1462,7 +1475,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     | Disposition::FinishRefused { .. } => {}
                     _ => self.since_attempt.push((record.name, record.args)),
                 }
-                self.feed(native, record, text, body);
+                self.feed(index, native, record, text, body);
                 if let Some(user) = self.pending_user.take() {
                     // Packet HAR-TURN: the next user turn follows the yield's
                     // result, as the user's own message.
@@ -1470,6 +1483,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 }
             }
         }
+
+        // Packet HAR-ARGS: the held calls' refusals follow every tool result
+        // of the reply, so no tool result is parted from its call.
+        self.held_numbers.clear();
+        let held = std::mem::take(&mut self.held_notices);
+        self.messages.extend(held);
 
         // The idle count and the notices that follow the results.
         let mut tail = None;
@@ -1585,6 +1604,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     /// Records a refused call and feeds the refusal back.
     fn refuse_call(
         &mut self,
+        index: usize,
         native: &NativeCall,
         reason: CallRefusal,
         text: String,
@@ -1597,10 +1617,71 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             disposition: Disposition::Refused(reason),
             shown: sha256(text.as_bytes()),
         };
-        self.feed(native, record, text, body);
+        self.feed(index, native, record, text, body);
     }
 
-    fn feed(&mut self, native: &NativeCall, record: CallRecord, text: String, body: &mut TurnBody) {
+    /// The assistant message of a reply. A plan that holds calls as text
+    /// (packet HAR-ARGS, plan version 9) keeps each call whose arguments the
+    /// edge could not read out of `calls` and appends its text form to the
+    /// reply's text, one line each, in the reply's order; it notes each
+    /// call's held number for [`Self::feed`]. Any other plan keeps every
+    /// call native, as before.
+    fn assistant_message(&mut self, reply: &ModelReply) -> Message {
+        self.held_numbers.clear();
+        self.held_notices.clear();
+        if !self.plan.parts().policy.held_calls {
+            return Message::Assistant {
+                text: reply.text.clone(),
+                calls: reply.calls.iter().map(|c| c.call.clone()).collect(),
+            };
+        }
+        let mut text = reply.text.clone();
+        let mut calls = Vec::with_capacity(reply.calls.len());
+        let mut held = 0u32;
+        for native in &reply.calls {
+            match native.args {
+                CallArgs::Parsed { .. } => {
+                    calls.push(native.call.clone());
+                    self.held_numbers.push(None);
+                }
+                CallArgs::Malformed(_) => {
+                    held += 1;
+                    if !text.is_empty() {
+                        text.push(b'\n');
+                    }
+                    let c = &native.call;
+                    text.extend_from_slice(
+                        shown::held_call_text(held, &c.id, &c.name, &c.raw_arguments).as_bytes(),
+                    );
+                    self.held_numbers.push(Some(held));
+                }
+            }
+        }
+        Message::Assistant { text, calls }
+    }
+
+    /// Records a call and puts what the model is shown into the history: a
+    /// tool result for a native call, or, for a held call (packet HAR-ARGS),
+    /// a notice that waits until the reply's tool results are in. The
+    /// record's `shown` is the digest of the text the model is shown.
+    fn feed(
+        &mut self,
+        index: usize,
+        native: &NativeCall,
+        mut record: CallRecord,
+        text: String,
+        body: &mut TurnBody,
+    ) {
+        if let Some(number) = self.held_numbers.get(index).copied().flatten() {
+            let text = shown::held_refusal_text(number, &native.call.name, &text);
+            record.shown = sha256(text.as_bytes());
+            body.calls.push(record);
+            self.held_notices.push(Message::Notice {
+                role: NoticeRole::Held(number),
+                text: text.into_bytes(),
+            });
+            return;
+        }
         body.calls.push(record);
         self.messages.push(Message::ToolResult {
             call_id: native.call.id.clone(),

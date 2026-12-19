@@ -24,7 +24,7 @@
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
-//!                [--turns FILE]
+//!                [--turns FILE] [--native-malformed-calls]
 //!                TASKFILE
 //! ```
 //!
@@ -213,6 +213,26 @@
 //!   other than a file (a port that asks a person) is not offered by this
 //!   command.
 //!
+//! # Calls whose arguments cannot be read (packet HAR-ARGS)
+//!
+//! Not opt-in, unlike the options above: every plan this command builds
+//! holds such calls as text (plan version 9, `RunPolicy::held_calls`), so
+//! with no option the plan is the one of before with that policy added and
+//! its digest differs. A call whose arguments are not one strict JSON object
+//! is refused as before, and in the history it is no longer a native call:
+//! its text form (the tool, the call id, the arguments' length, SHA-256 and
+//! at most their first 512 bytes, quoted) is appended to its assistant
+//! message, and its refusal follows the reply's tool results as a notice.
+//! Every later request is then one that any chat backend reads, this
+//! repository's own `om-server` included, which refuses a history whose
+//! earlier call has arguments that are not a JSON object. A run with no such
+//! call sends the same requests as before, byte for byte.
+//!
+//! - `--native-malformed-calls`: the plan of before (version 1 to 8, byte
+//!   for byte): such a call stays a native call in the history with its
+//!   arguments as the endpoint sent them, and its refusal is its tool
+//!   result.
+//!
 //! # Manifests and slices (packet CTX-3)
 //!
 //! `om-loop manifest` and `om-loop slice check | submit | merge` build a
@@ -327,6 +347,9 @@ struct Args {
     slice: Option<(PathBuf, Vec<u8>)>,
     /// `--turns FILE` (packet HAR-TURN).
     turns: Option<PathBuf>,
+    /// `--native-malformed-calls` (packet HAR-ARGS): the plan of before,
+    /// with no held-calls policy.
+    native_calls: bool,
 }
 
 /// The name the plan gives the memory `--memory` opens.
@@ -384,7 +407,7 @@ fn usage(why: &str) -> ExitCode {
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
-         [--graph-depth N [--graph-file-budget-permille N]]] [--turns FILE] TASKFILE"
+         [--graph-depth N [--graph-file-budget-permille N]]] [--turns FILE] [--native-malformed-calls] TASKFILE"
     );
     ExitCode::from(2)
 }
@@ -415,6 +438,7 @@ fn parse_args() -> Result<Args, String> {
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
     let mut hooks = false;
+    let mut native_calls = false;
     let mut build_tools: Vec<String> = Vec::new();
     let mut stall_limit = None;
     let mut memory_dir: Option<PathBuf> = None;
@@ -509,6 +533,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--campaign" => campaign = Some(value("--campaign")?),
             "--hooks" => hooks = true,
+            "--native-malformed-calls" => native_calls = true,
             "--build-tool" => {
                 let name = value("--build-tool")?;
                 if build_tools.contains(&name) {
@@ -721,6 +746,7 @@ fn parse_args() -> Result<Args, String> {
         graph,
         slice,
         turns,
+        native_calls,
     })
 }
 
@@ -1003,6 +1029,7 @@ fn plan_for(
         graph: args.graph,
         slice,
         turns,
+        held_calls: !args.native_calls,
     };
     LoopPlan::new(LoopPlanParts {
         system: b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec(),

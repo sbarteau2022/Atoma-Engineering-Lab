@@ -89,6 +89,75 @@ pub(crate) fn malformed_text(fault: ArgFault) -> String {
     format!("refused: tool arguments were not valid ({what})")
 }
 
+/// Packet HAR-ARGS: most bytes of a held call's arguments shown in its text
+/// form. The whole text is in the stored reply, named by the digest the
+/// form states.
+pub(crate) const HELD_ARGUMENT_BYTES: usize = 512;
+
+/// `bytes` as one quoted string the model cannot read as framing: invalid
+/// UTF-8 becomes U+FFFD, and `\`, `"`, every control character (C0, DEL,
+/// C1) and the Unicode line and paragraph separators are escaped as `\n`,
+/// `\r`, `\t` or `\u{hex}`. Written here, not with `{:?}`, so the bytes
+/// do not move with the toolchain's printable tables.
+pub(crate) fn quoted(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}' => {
+                out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Packet HAR-ARGS: the text form of held call `number` (from 1, in the
+/// reply's order) whose arguments the edge could not read. It names the
+/// call, states the arguments' exact length and SHA-256, and shows at most
+/// [`HELD_ARGUMENT_BYTES`] of them, cut at a character boundary and quoted
+/// by [`quoted`]. One line, opened and closed by the harness's brackets.
+pub(crate) fn held_call_text(number: u32, id: &[u8], name: &[u8], arguments: &[u8]) -> String {
+    let mut cut = arguments.len().min(HELD_ARGUMENT_BYTES);
+    // Back off to a character boundary when the bytes are UTF-8 there; bytes
+    // that are not UTF-8 are cut where the bound falls and shown lossily.
+    if let Ok(text) = std::str::from_utf8(arguments) {
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+    }
+    let utf8 = if std::str::from_utf8(arguments).is_ok() {
+        "yes"
+    } else {
+        "no"
+    };
+    format!(
+        "[harness: held call {number}, not sent as a tool call because its arguments could not be read; tool={}, id={}, arguments_len={}, arguments_utf8={utf8}, arguments_sha256={}, shown_bytes={cut}, arguments_head={}]",
+        quoted(name),
+        quoted(id),
+        arguments.len(),
+        crate::digest::sha256(arguments),
+        quoted(&arguments[..cut]),
+    )
+}
+
+/// Packet HAR-ARGS: the notice that follows a reply's tool results for held
+/// call `number`: which call, and its refusal as the loop words it.
+pub(crate) fn held_refusal_text(number: u32, name: &[u8], refusal: &str) -> String {
+    format!(
+        "[harness: held call {number} (tool={}) of the reply above] {refusal}",
+        quoted(name)
+    )
+}
+
 pub(crate) fn unknown_tool_text(name: &[u8]) -> String {
     format!(
         "refused: no tool of this name is offered in this run (tool={})",
