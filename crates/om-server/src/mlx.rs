@@ -772,6 +772,7 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
         spec: EngineSpec {
             executor: Executor::Mlx(Box::new(MlxSource {
                 dir: checkpoint.dir,
+                stated_conventions: weights.conventions.clone(),
                 weights,
                 weights_digest,
                 kernel_answer: Some(proof.pinned_answer()?),

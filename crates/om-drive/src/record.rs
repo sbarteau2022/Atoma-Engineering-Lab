@@ -1705,6 +1705,12 @@ mod tests {
                         source: "test".into(),
                     },
                 },
+                stated_conventions: WeightConventions {
+                    ffn_activation: Activation::Silu,
+                    norm_offsets: NormOffsets::default(),
+                    gated_delta: None,
+                    source: "test".into(),
+                },
                 weights_digest: [0; 32],
                 kernel_answer: None,
                 settings: MlxSettings {

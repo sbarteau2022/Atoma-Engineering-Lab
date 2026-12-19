@@ -243,6 +243,7 @@ fn mlx_engine(
             dir: &source.dir,
             description: &spec.model,
             weights: &source.weights,
+            stated_conventions: &source.stated_conventions,
             weights_digest: source.weights_digest,
             kernel_answer: source.kernel_answer,
         },

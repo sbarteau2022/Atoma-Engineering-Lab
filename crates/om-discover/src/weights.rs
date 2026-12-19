@@ -425,26 +425,6 @@ pub fn weights_from_config(
 /// (packet MC-1: the weight conventions are read from the shapes), and an
 /// index that names a tensor its shard does not hold, or misses one a shard
 /// holds, is refused.
-/// Refuse weight conventions that are not the ones the checkpoint folder
-/// states (packet MC-1). The folder is read again through
-/// [`discover_weights`]; the first convention that differs is named with
-/// both values. A descriptor edited after discovery (an offset planted on one
-/// norm role, MC-1-M1 step 3) stops here, before any weight is loaded.
-pub fn check_conventions(dir: &Path, handed: &WeightConventions) -> Result<(), OmError> {
-    let stated = discover_weights(dir)?;
-    match handed.first_difference(&stated.conventions) {
-        None => Ok(()),
-        Some((field, handed, found)) => Err(refuse(
-            "conventions",
-            "the weight conventions handed over are not the ones the checkpoint states",
-            format!(
-                "convention={field}, handed={handed}, checkpoint={found}, dir={}",
-                dir.display()
-            ),
-        )),
-    }
-}
-
 pub fn discover_weights(dir: &Path) -> Result<WeightsDesc, OmError> {
     let (_, config) = read_text(&dir.join("config.json"))?;
     let index_path = dir.join("model.safetensors.index.json");

@@ -114,6 +114,7 @@ impl Real {
             dir: &self.ck.dir,
             description: &self.ck.description,
             weights: &self.weights,
+            stated_conventions: &self.weights.conventions,
             weights_digest: self.digest,
             kernel_answer: None,
         }
@@ -270,8 +271,7 @@ fn another_weights_digest_is_refused_with_both_values() {
 
 /// Packet MC-1, MC-1-M1 step 3: an offset planted on the gated norm role
 /// after discovery is refused naming the role and both values, before the
-/// engine is built (it was caught only by the kernel pin, unnamed, at
-/// d10255b).
+/// engine is built (at d10255b only the kernel pin caught it, unnamed).
 #[test]
 fn a_planted_norm_offset_is_refused_naming_the_role() {
     let Some(real) = real("OM_MLX_MODEL_8BIT") else {
@@ -288,8 +288,8 @@ fn a_planted_norm_offset_is_refused_naming_the_role() {
         POOL,
     ));
     assert!(
-        text.starts_with("discover.conventions: the weight conventions handed over")
-            && text.contains("convention=norm_offset[gated], handed=1, checkpoint=0"),
+        text.starts_with("core.mlx: the weight conventions handed to the engine")
+            && text.contains("convention=norm_offset[gated], handed=1, stated=0"),
         "{text}"
     );
 }

@@ -6,7 +6,7 @@
 //! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
 
 use om_engine_sys::engine::MlxSettings;
-use om_engine_sys::weights::WeightsDesc;
+use om_engine_sys::weights::{WeightConventions, WeightsDesc};
 use om_ir::model::{Dtype, ModelDescription};
 use om_ir::regulator::{
     Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights, Q32_31,
@@ -64,6 +64,12 @@ impl Executor {
 pub struct MlxSource {
     pub dir: PathBuf,
     pub weights: WeightsDesc,
+    /// The weight conventions discovery stated, kept apart from `weights`,
+    /// which the engine is handed (packet MC-1). `om-core` refuses an engine
+    /// whose `weights.conventions` are not these, naming the convention: a
+    /// descriptor changed after discovery stops there, by name. The folder is
+    /// not read again; JSON is decoded once, at the edge (§3.2).
+    pub stated_conventions: WeightConventions,
     /// `om-weights-digest-v1` of the files. It must be the identity's.
     pub weights_digest: [u8; 32],
     /// The known answer the engine must give (`om_core::mlx::MlxCheckpoint`).

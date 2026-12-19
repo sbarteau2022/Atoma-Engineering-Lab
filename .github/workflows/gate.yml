@@ -91,6 +91,21 @@ jobs:
           cargo clippy --package om-server --features upstream-tls --all-targets -- -D warnings
           cargo test --package om-server --features upstream-tls --test relay
 
+      # The `mlx` feature's Rust is type-checked here although this runner
+      # has no MLX (OM_MLX_RUST_CHECK_ONLY, om-engine-sys build.rs): MC-1's
+      # fix at 02dc7cb used a crate that only the tests depend on, inside an
+      # mlx-only function, and this gate never compiled it. Any build of this
+      # kind that links stops at the linker by name; the MLX C++ and the
+      # tests that run it are the M1's (ONE_MIND.md §8.4.19).
+      - name: Clippy on the mlx feature's Rust (type check only, no MLX here)
+        env:
+          OM_MLX_RUST_CHECK_ONLY: "1"
+        run: >-
+          cargo clippy --package om-engine-sys --package om-core
+          --package om-drive --package om-server
+          --features om-engine-sys/mlx,om-core/mlx,om-drive/mlx,om-server/mlx
+          --all-targets -- -D warnings
+
       - name: Workspace tests
         run: cargo test --workspace
 
