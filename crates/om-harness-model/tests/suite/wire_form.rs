@@ -93,7 +93,7 @@ fn request() -> ModelRequest {
 
 #[test]
 fn the_request_is_the_json_the_documentation_says() {
-    let body = render_request("some-model", &request()).unwrap();
+    let body = render_request("some-model", &request(), None).unwrap();
     let got: Value = serde_json::from_slice(&body).expect("the request is valid JSON");
     let expected = json!({
         "model": "some-model",
@@ -132,13 +132,37 @@ fn the_request_is_the_json_the_documentation_says() {
     assert_eq!(got, expected);
 }
 
+// Packet SC-3: with a lane, the `lane` member comes before `stream`, with
+// `agent` and `workflow` only when named.
+#[test]
+fn a_lane_is_written_as_the_server_reads_it() {
+    use om_ir::lane::{Lane, LaneClass};
+    let mut lane = Lane::interactive();
+    let body =
+        |l: &Lane| String::from_utf8(render_request("m", &request(), Some(l)).unwrap()).unwrap();
+    assert!(
+        body(&lane).ends_with(r#","lane":{"class":0},"stream":false}"#),
+        "{}",
+        body(&lane)
+    );
+    lane.class = LaneClass::from_rank(7).unwrap();
+    lane.workflow = std::num::NonZeroU64::new(12);
+    assert!(body(&lane).ends_with(r#","lane":{"class":7,"workflow":12},"stream":false}"#));
+    lane.agent = std::num::NonZeroU64::new(3);
+    let got: Value = serde_json::from_str(&body(&lane)).unwrap();
+    assert_eq!(got["lane"], json!({"class": 7, "agent": 3, "workflow": 12}));
+    let without: Value =
+        serde_json::from_slice(&render_request("m", &request(), None).unwrap()).unwrap();
+    assert!(!without.as_object().unwrap().contains_key("lane"));
+}
+
 #[test]
 fn a_request_with_no_tools_and_no_seed_omits_them() {
     let mut q = request();
     q.tools.clear();
     q.sampling.seed = None;
     q.sampling.temperature_milli = 1000;
-    let got: Value = serde_json::from_slice(&render_request("m", &q).unwrap()).unwrap();
+    let got: Value = serde_json::from_slice(&render_request("m", &q, None).unwrap()).unwrap();
     let object = got.as_object().unwrap();
     assert!(!object.contains_key("tools"));
     assert!(!object.contains_key("seed"));
@@ -176,7 +200,7 @@ fn text_that_is_not_utf8_is_unrenderable_and_never_repaired() {
         },
     ];
     for q in cases {
-        let err = render_request("m", &q).unwrap_err();
+        let err = render_request("m", &q, None).unwrap_err();
         assert_eq!(err.kind, ModelFailureKind::Unrenderable, "{}", err.detail);
         assert!(err.detail.contains("is not UTF-8"), "{}", err.detail);
     }

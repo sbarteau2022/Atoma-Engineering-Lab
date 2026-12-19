@@ -1688,6 +1688,7 @@ impl SchedulerCore {
             stop_tokens: seq.req.stop_tokens,
             cache_salt: seq.req.cache_salt,
             deadline: seq.req.deadline,
+            lane: seq.req.lane,
         });
         self.stats.preemptions += 1;
         Ok(())

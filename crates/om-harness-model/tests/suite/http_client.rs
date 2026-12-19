@@ -384,6 +384,70 @@ fn the_identity_depends_on_what_changes_the_requests_and_not_on_the_token() {
     assert_ne!(base.0, [0u8; 32]);
 }
 
+// Packet SC-3. A lane is in the identity (it changes the requests sent), set
+// at connect or after it to the same effect; a port with none keeps the
+// identity ports had before lanes, which is SHA-256 of the base bytes.
+#[test]
+fn a_lane_is_in_the_identity_and_in_every_request_body() {
+    use om_ir::lane::{Lane, LaneClass};
+    use std::num::NonZeroU64;
+    let lane = Lane {
+        class: LaneClass::BACKGROUND,
+        agent: NonZeroU64::new(4),
+        workflow: NonZeroU64::new(u64::MAX),
+    };
+    let connect = |l: Option<Lane>| {
+        let mut c = HttpConfig::new("http://127.0.0.1:9", "m");
+        c.context_window = Some(100);
+        c.lane = l;
+        HttpModelPort::connect(c).unwrap().0
+    };
+    let none = connect(None);
+    assert_eq!(none.lane(), None);
+    let at_connect = connect(Some(lane));
+    let mut after = connect(None);
+    after.set_lane(lane);
+    assert_eq!(at_connect.identity(), after.identity());
+    assert_ne!(at_connect.identity(), none.identity());
+    assert_ne!(
+        connect(Some(Lane::interactive())).identity(),
+        at_connect.identity()
+    );
+    assert_eq!(after.lane(), Some(lane));
+
+    // What the endpoint receives carries the lane, as the wire module says.
+    let peer = Peer::start(&["text\tx"]);
+    let mut config = HttpConfig::new(&peer.base(), "peer-model");
+    config.context_window = Some(100);
+    config.lane = Some(lane);
+    let (mut port, _) = HttpModelPort::connect(config).unwrap();
+    port.complete(&request(), 5000).unwrap();
+    let sent: serde_json::Value = serde_json::from_slice(&peer.request_body(1)).unwrap();
+    assert_eq!(
+        sent["lane"],
+        serde_json::json!({"class": 1, "agent": 4, "workflow": u64::MAX})
+    );
+}
+
+// Packet SC-3. The harness run's own lane: interactive, no agent (fan-out is
+// not built), the workflow id from the plan digest, and a digest that cannot
+// give an id refused by name.
+#[test]
+fn a_run_is_interactive_with_its_workflow_from_the_plan_digest() {
+    use om_ir::harness::Digest32;
+    let mut d = [0u8; 32];
+    d[0] = 0x2a;
+    d[8] = 0xff;
+    let lane = om_harness_model::run_lane(&Digest32(d)).unwrap();
+    assert_eq!(lane.class, om_ir::lane::LaneClass::INTERACTIVE);
+    assert_eq!(lane.agent, None);
+    assert_eq!(lane.workflow.map(|w| w.get()), Some(0x2a));
+    let mut zero = [0u8; 32];
+    zero[8] = 1;
+    let e = om_harness_model::run_lane(&Digest32(zero)).unwrap_err();
+    assert!(e.to_string().contains("no workflow id"), "{e}");
+}
+
 #[test]
 fn a_configuration_that_cannot_be_used_is_refused_at_connect() {
     for bad in [

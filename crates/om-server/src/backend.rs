@@ -65,6 +65,9 @@
 //!
 //! - Sampling is greedy and a request has no deadline: the edge has no field
 //!   for either, and none is invented. The scheduler's tick is never advanced.
+//! - A request's lane (packet SC-3) is submitted and recorded as the body
+//!   gave it, interactive when it gave none; the scheduler does not act on
+//!   it yet (packets SC-1 and SC-2 will).
 //! - The regulator is `Shadow` or `Off`. `Acting` cannot be chosen here.
 //! - Request ids in the run record are the driver's tickets (1, 2, ...), not
 //!   the edge's `x-om-request-id`, which also counts requests refused before
@@ -428,6 +431,7 @@ async fn submit_one(b: &Bridge, sub: Submission) {
         cache_salt: b.salt.clone(),
         deadline: None,
         spans: if b.typed { request.spans } else { None },
+        lane: request.lane,
     };
     // Awaited to its answer: the bridge takes the next submission only after
     // this one is applied, so the driver's input log is the edge's order.

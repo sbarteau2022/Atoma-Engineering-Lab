@@ -150,6 +150,7 @@ fn request(id: u64, prompt: Vec<u32>) -> Request {
         stop_tokens: Vec::new(),
         cache_salt: Vec::new(),
         deadline: None,
+        lane: om_sched::types::Lane::interactive(),
     }
 }
 
