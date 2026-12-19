@@ -393,7 +393,10 @@ fn h_sl_5_a_run_under_slice_reads_only_its_slice() {
     assert!(text.contains("outcome: Finished"), "{text}");
     assert!(text.contains("replay: the same chain"), "{text}");
     let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    assert_eq!(&plan.encode()[12..14], &[7, 0]);
+    // Version 7's scope, in a version 9 plan: every plan `om-loop` builds
+    // holds malformed calls as text since packet HAR-ARGS.
+    assert_eq!(&plan.encode()[12..14], &[9, 0]);
+    assert!(plan.parts().policy.held_calls);
     let slice: &SliceRef = plan.parts().policy.slice.as_ref().unwrap();
     assert_eq!(slice.name, b"packet-b");
     assert_eq!(slice.slice, b_digest);

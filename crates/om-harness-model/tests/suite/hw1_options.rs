@@ -142,11 +142,19 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
     let task = dir.path().join("task.txt");
     std::fs::copy(before.join("task.txt"), &task).unwrap();
     let out = dir.path().join("run");
+    // Since packet HAR-ARGS the plan of before is the one
+    // `--native-malformed-calls` asks for (the next test runs the default).
     let result = om_loop(
         &peer,
         &out,
         &task,
-        &["--context-window", "8192", "--token-ceiling", "100000"],
+        &[
+            "--context-window",
+            "8192",
+            "--token-ceiling",
+            "100000",
+            "--native-malformed-calls",
+        ],
     );
     ok(&result);
 
@@ -223,6 +231,58 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
     assert!(parts.archive.is_none() && parts.verifier.is_none());
     assert_eq!(parts.tools.len(), 2);
     assert!(parts.capabilities.grants().is_empty());
+}
+
+/// Packet HAR-ARGS: with no option at all the plan is the build before's
+/// with the held-calls policy (version 9), and a run whose calls all parse
+/// sends the build before's requests byte for byte: every transcript file,
+/// every stored object but the plan's digest in the log, and every entry but
+/// `Open`'s plan digest and the clock and identities are the same.
+#[test]
+fn with_no_option_the_plan_holds_malformed_calls_and_the_requests_are_the_build_befores() {
+    let before = before();
+    let script = std::fs::read_to_string(before.join("peer-script.txt")).unwrap();
+    let lines: Vec<&str> = script.lines().collect();
+    let peer = Peer::start(&lines);
+    let dir = TempDir::new("har-args-parity");
+    let task = dir.path().join("task.txt");
+    std::fs::copy(before.join("task.txt"), &task).unwrap();
+    let out = dir.path().join("run");
+    ok(&om_loop(
+        &peer,
+        &out,
+        &task,
+        &["--context-window", "8192", "--token-ceiling", "100000"],
+    ));
+    let (plan_before, log_before) = read_run(&before);
+    let (plan_now, log_now) = read_run(&out);
+    assert_eq!(&plan_now.encode()[12..14], &[9, 0]);
+    let mut parts = plan_now.parts().clone();
+    assert!(parts.policy.held_calls);
+    parts.policy.held_calls = false;
+    assert_eq!(LoopPlan::new(parts).unwrap(), plan_before);
+    let sums = std::fs::read_to_string(out.join("transcript.sha256")).unwrap();
+    assert_eq!(
+        sums,
+        std::fs::read_to_string(before.join("transcript.sha256")).unwrap()
+    );
+    let plan_digest = |log: &LoopLog| match &log.entries()[0].body().kind {
+        EntryKind::Open { plan, .. } => *plan,
+        other => panic!("the first entry is not Open: {other:?}"),
+    };
+    assert_eq!(
+        plan_digest(&log_now),
+        om_harness::sha256(&plan_now.encode())
+    );
+    assert_ne!(plan_digest(&log_now), plan_digest(&log_before));
+    let open_without_plan = |log: &LoopLog| {
+        let mut kinds = without_clock_and_identities(log);
+        if let EntryKind::Open { plan, .. } = &mut kinds[0] {
+            *plan = Digest32::ZERO;
+        }
+        kinds
+    };
+    assert_eq!(open_without_plan(&log_now), open_without_plan(&log_before));
 }
 
 // ----------------------------------------------------------------- archive

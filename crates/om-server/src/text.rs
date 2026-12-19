@@ -243,6 +243,20 @@ impl TextEdge {
     }
 }
 
+/// The chat history of a `POST /v1/chat/completions` body as the text edge
+/// reads it before any template is applied: every message, the offered
+/// tools, each earlier call's arguments (which must be a JSON object) and
+/// each tool result's place among the calls before it, refused as
+/// [`TextEdge::prepare`] refuses them. Needs no tokenizer and no template,
+/// so it is the check a client's request bytes can be held to (packet
+/// HAR-ARGS: the harness's requests are tested against it). What the template
+/// then refuses and the options (`temperature`, `n`, `model`) are
+/// [`TextEdge::prepare`]'s and are not checked here.
+pub fn chat_history(body: &[u8]) -> Result<ChatRequest, OmError> {
+    let b: ChatBody = parse(body)?;
+    Ok(b.to_request()?.0)
+}
+
 fn parse<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, OmError> {
     serde_json::from_slice(body)
         .map_err(|e| OmError::Invalid(format!("body is not a valid text request: {e}")))
