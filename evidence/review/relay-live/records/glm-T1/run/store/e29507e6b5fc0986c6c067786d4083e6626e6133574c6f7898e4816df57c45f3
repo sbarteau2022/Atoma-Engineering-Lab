@@ -1,0 +1,8 @@
+--- file_one.txt ---
+Hello from file one!
+This is a small text file.
+--- file_two.csv ---
+42,17,99
+--- listing ---
+-rw-r--r-- 1 rlrun rlrun 48 Dec 19 15:34 file_one.txt
+-rw-r--r-- 1 rlrun rlrun  9 Dec 19 15:34 file_two.csv

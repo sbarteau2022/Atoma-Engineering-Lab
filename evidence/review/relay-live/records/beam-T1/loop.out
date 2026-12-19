@@ -1,0 +1,14 @@
+endpoint: context window 1048576 reported by http://127.0.0.1:18080/v1/models
+outcome: ModelFailed(BadRequest)
+turns: 2
+tool_calls: 1
+tokens_reported: 297
+http_exchanges: 2
+log_head: 700a1fa686af7b2aba4ccec914518392078737b5e330ee92911b8ee24391ae8d
+plan_digest: 55cc49ba82c2cfbe8012bd78350b7e69b0ec6654e9e8dd6290af94e9d9da020b
+replay: the same chain
+frontier: this run opens no goal
+failed_attempts: 1
+faults: 1
+fault: turn=2 site=ModelCall { attempt: 1 } text=status=400, body="{\"error\":{\"code\":\"missing_requir"
+written under /tmp/rlwork/beam-T1/loop/out

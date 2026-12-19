@@ -1,0 +1,451 @@
+RELAY-LIVE raw output. om-loop -> om-server relay -> hosted API (card relay-r22.txt 4.6)
+build commit: 6f9e30f (merge of PR 135 e88b0d5 + PR 131 5827e91); model choice commit 60ed863
+tokenizer: fixtures/qwen35-tokenizer tokenizer/qwen3.5-0.8b (87a7830d63fcf43b tokenizer.json, 273d8e0e683b8850 chat_template.jinja)
+
+################ beam-T1
+run beam T1 model=Beam-1.0-501B-A23B window=1048576
+commit 60ed863
+start 2026-12-19T14:49:35Z end 2026-12-19T14:49:36Z om-loop exit 0
+exchanges: 2 (answered 2, faults 0)
+head: 45928abab5e65f152897d07dce90672f2073f70d008c38997e22815c2eb6759e
+PASS
+relay record RUNS/beam-T1/record
+  verified: head 45928abab5e65f152897d07dce90672f2073f70d008c38997e22815c2eb6759e
+  mode=live upstream=https://api.reflection.ai:443/openai/v1 model=Beam-1.0-501B-A23B context_window=1048576
+
+record
+  exchanges: 2
+  by status: 200 1, 400 1
+  faults: none
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: tool_calls 1
+  tool calls by name: shell 1
+  upstream's stated usage (1 replies state one): prompt_tokens 210, completion_tokens 87, cached prompt tokens 0
+  request bytes: min 1149 / median 1149 / p90 1149 / max 1587 (n=2)
+  upstream_ms (timings.log, not in the chain): min 127 / median 127 / p90 127 / max 1023 (n=2)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 2 of 2; refused by reason: none
+  prompt tokens, prepared requests in order: 471 556
+  prompt tokens: min 471 / median 471 / p90 471 / max 556 (n=2)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 1 of 1
+  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): none
+  prefix an earlier request already held: 471 of 556 prompt tokens after the first request (0.8471)
+
+harness run RUNS/beam-T1/run
+  requests in the harness transcript: 2; found in this record by digest: 2
+  run.txt:
+    outcome: ModelFailed(BadRequest)
+    turns: 2
+    tool_calls: 1
+    tokens_reported: 297
+    http_exchanges: 2
+    log_head: 700a1fa686af7b2aba4ccec914518392078737b5e330ee92911b8ee24391ae8d
+    plan_digest: 55cc49ba82c2cfbe8012bd78350b7e69b0ec6654e9e8dd6290af94e9d9da020b
+    replay: the same chain
+    frontier: this run opens no goal
+    failed_attempts: 1
+    faults: 1
+    fault: turn=2 site=ModelCall { attempt: 1 } text=status=400, body="{\"error\":{\"code\":\"missing_requir"
+
+################ beam-T2
+run beam T2 model=Beam-1.0-501B-A23B window=1048576
+commit 60ed863
+start 2026-12-19T14:49:47Z end 2026-12-19T14:50:48Z om-loop exit 0
+exchanges: 2 (answered 2, faults 0)
+head: c97f343c4b11e9431d51b6ca6a0ebaa050b932b1d312a68ccd905e2d08180dec
+PASS
+relay record RUNS/beam-T2/record
+  verified: head c97f343c4b11e9431d51b6ca6a0ebaa050b932b1d312a68ccd905e2d08180dec
+  mode=live upstream=https://api.reflection.ai:443/openai/v1 model=Beam-1.0-501B-A23B context_window=1048576
+
+record
+  exchanges: 2
+  by status: 200 1, 400 1
+  faults: none
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: tool_calls 1
+  tool calls by name: shell 4
+  upstream's stated usage (1 replies state one): prompt_tokens 223, completion_tokens 119, cached prompt tokens 192
+  request bytes: min 1188 / median 1188 / p90 1188 / max 1827 (n=2)
+  upstream_ms (timings.log, not in the chain): min 658 / median 658 / p90 658 / max 664 (n=2)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 2 of 2; refused by reason: none
+  prompt tokens, prepared requests in order: 484 340
+  prompt tokens: min 340 / median 340 / p90 340 / max 484 (n=2)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 0 of 1
+  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): 2: 3 of 484
+  prefix an earlier request already held: 3 of 340 prompt tokens after the first request (0.0088)
+
+harness run RUNS/beam-T2/run
+  requests in the harness transcript: 2; found in this record by digest: 2
+  run.txt:
+    outcome: TimeBudget
+    turns: 2
+    tool_calls: 4
+    tokens_reported: 342
+    http_exchanges: 2
+    log_head: b62c0f795a41218db3425e08dace7fb0d3e0d140f6e61b16673068783b1d3569
+    plan_digest: 6d056dff96152287125d3ce537f5be6537f8febee83c04eb3e10ff1580e108d3
+    replay: the same chain
+    frontier: may open a goal (calls were repeated and the run ended without a finish)
+    failed_attempts: 1
+    faults: 1
+    fault: turn=2 site=ModelCall { attempt: 1 } text=status=400, body="{\"error\":{\"code\":\"missing_requir"
+
+################ kimi-T1
+run kimi T1 model=moonshotai/kimi-k3.1-pro window=1048576
+commit 60ed863
+start 2026-12-19T14:50:48Z end 2026-12-19T15:05:54Z om-loop exit 0
+exchanges: 3 (answered 0, faults 3)
+head: 46131058277f590f127494597e60acdf5b4626b53029d24bbbc2f4d2f3d33c5b
+PASS
+relay record RUNS/kimi-T1/record
+  verified: head 46131058277f590f127494597e60acdf5b4626b53029d24bbbc2f4d2f3d33c5b
+  mode=live upstream=https://integrate.api.nvidia.com:443/v1 model=moonshotai/kimi-k3.1-pro context_window=1048576
+
+record
+  exchanges: 3
+  by status: none
+  faults: timeout 3
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: none
+  tool calls by name: none
+  upstream's stated usage (0 replies state one): prompt_tokens 0, completion_tokens 0, cached prompt tokens 0
+  request bytes: min 500 / median 1155 / p90 1155 / max 1155 (n=3)
+  upstream_ms (timings.log, not in the chain): min 300000 / median 300000 / p90 300000 / max 300047 (n=3)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 3 of 3; refused by reason: none
+  prompt tokens, prepared requests in order: 471 471 89
+  prompt tokens: min 89 / median 471 / p90 471 / max 471 (n=3)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 1 of 2
+  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): 3: 3 of 471
+  prefix an earlier request already held: 474 of 560 prompt tokens after the first request (0.8464)
+
+harness run RUNS/kimi-T1/run
+  requests in the harness transcript: 3; found in this record by digest: 3
+  run.txt:
+    outcome: TimeBudget
+    turns: 2
+    tool_calls: 0
+    tokens_reported: 0
+    http_exchanges: 3
+    log_head: 6640368c216bdde705ed6565ef9c5c933d32eba4a8b4f955444b97e014047800
+    plan_digest: 55cc49ba82c2cfbe8012bd78350b7e69b0ec6654e9e8dd6290af94e9d9da020b
+    replay: the same chain
+    frontier: this run opens no goal
+    failed_attempts: 3
+    faults: 3
+    fault: turn=1 site=ModelCall { attempt: 1 } text=status=504, body="{\"error\":{\"code\":\"upstream_timeo"
+    fault: turn=1 site=ModelCall { attempt: 2 } text=status=504, body="{\"error\":{\"code\":\"upstream_timeo"
+    fault: turn=2 site=ModelCall { attempt: 1 } text=status=504, body="{\"error\":{\"code\":\"upstream_timeo"
+
+################ kimi-T2
+run kimi T2 model=moonshotai/kimi-k3.1-pro window=1048576
+commit 60ed863
+start 2026-12-19T15:05:54Z end 2026-12-19T15:11:58Z om-loop exit 0
+exchanges: 2 (answered 0, faults 2)
+head: 3f642c30f5ba3a6428069847cea4765ddcbff65ec0b90133c7a85e257359e554
+PASS
+relay record RUNS/kimi-T2/record
+  verified: head 3f642c30f5ba3a6428069847cea4765ddcbff65ec0b90133c7a85e257359e554
+  mode=live upstream=https://integrate.api.nvidia.com:443/v1 model=moonshotai/kimi-k3.1-pro context_window=1048576
+
+record
+  exchanges: 2
+  by status: none
+  faults: timeout 2
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: none
+  tool calls by name: none
+  upstream's stated usage (0 replies state one): prompt_tokens 0, completion_tokens 0, cached prompt tokens 0
+  request bytes: min 539 / median 539 / p90 539 / max 1194 (n=2)
+  upstream_ms (timings.log, not in the chain): min 300000 / median 300000 / p90 300000 / max 300001 (n=2)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 2 of 2; refused by reason: none
+  prompt tokens, prepared requests in order: 484 102
+  prompt tokens: min 102 / median 102 / p90 102 / max 484 (n=2)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 0 of 1
+  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): 2: 3 of 484
+  prefix an earlier request already held: 3 of 102 prompt tokens after the first request (0.0294)
+
+harness run RUNS/kimi-T2/run
+  requests in the harness transcript: 2; found in this record by digest: 2
+  run.txt:
+    outcome: TimeBudget
+    turns: 2
+    tool_calls: 0
+    tokens_reported: 0
+    http_exchanges: 2
+    log_head: 1ce0f293523f844ed82345ecbb92e4b3f76923ddb645afff4b801d74a59eed21
+    plan_digest: 6d056dff96152287125d3ce537f5be6537f8febee83c04eb3e10ff1580e108d3
+    replay: the same chain
+    frontier: this run opens no goal
+    failed_attempts: 2
+    faults: 2
+    fault: turn=1 site=ModelCall { attempt: 1 } text=http: the wall budget passed
+    fault: turn=2 site=ModelCall { attempt: 1 } text=status=504, body="{\"error\":{\"code\":\"upstream_timeo"
+
+################ minimax-T1
+run minimax T1 model=minimaxai/minimax-m3.1-flash window=1000000
+commit 60ed863
+start 2026-12-19T15:11:58Z end 2026-12-19T15:27:04Z om-loop exit 0
+exchanges: 3 (answered 0, faults 3)
+head: 457a6054380595c38077ae2ccc800dd4076ba76ea643a83f84793fdb9aad3bf0
+PASS
+relay record RUNS/minimax-T1/record
+  verified: head 457a6054380595c38077ae2ccc800dd4076ba76ea643a83f84793fdb9aad3bf0
+  mode=live upstream=https://integrate.api.nvidia.com:443/v1 model=minimaxai/minimax-m3.1-flash context_window=1000000
+
+record
+  exchanges: 3
+  by status: none
+  faults: timeout 3
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: none
+  tool calls by name: none
+  upstream's stated usage (0 replies state one): prompt_tokens 0, completion_tokens 0, cached prompt tokens 0
+  request bytes: min 504 / median 1159 / p90 1159 / max 1159 (n=3)
+  upstream_ms (timings.log, not in the chain): min 300001 / median 300001 / p90 300001 / max 300059 (n=3)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 3 of 3; refused by reason: none
+  prompt tokens, prepared requests in order: 471 471 89
+  prompt tokens: min 89 / median 471 / p90 471 / max 471 (n=3)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 1 of 2
+  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): 3: 3 of 471
+  prefix an earlier request already held: 474 of 560 prompt tokens after the first request (0.8464)
+
+harness run RUNS/minimax-T1/run
+  requests in the harness transcript: 3; found in this record by digest: 3
+  run.txt:
+    outcome: TimeBudget
+    turns: 2
+    tool_calls: 0
+    tokens_reported: 0
+    http_exchanges: 3
+    log_head: 7685cd47448f5941b02822bbb66168e0eab4e866f42450d066776c5999508deb
+    plan_digest: 55cc49ba82c2cfbe8012bd78350b7e69b0ec6654e9e8dd6290af94e9d9da020b
+    replay: the same chain
+    frontier: this run opens no goal
+    failed_attempts: 3
+    faults: 3
+    fault: turn=1 site=ModelCall { attempt: 1 } text=status=504, body="{\"error\":{\"code\":\"upstream_timeo"
+    fault: turn=1 site=ModelCall { attempt: 2 } text=status=504, body="{\"error\":{\"code\":\"upstream_timeo"
+    fault: turn=2 site=ModelCall { attempt: 1 } text=status=504, body="{\"error\":{\"code\":\"upstream_timeo"
+
+################ minimax-T2
+run minimax T2 model=minimaxai/minimax-m3.1-flash window=1000000
+commit 60ed863
+start 2026-12-19T15:27:04Z end 2026-12-19T15:30:06Z om-loop exit 0
+exchanges: 1 (answered 0, faults 1)
+head: b3f379779f514b82859af5a5712c05ca46171ca9d9ab5b3d9faa92a223110dc1
+PASS
+relay record RUNS/minimax-T2/record
+  verified: head b3f379779f514b82859af5a5712c05ca46171ca9d9ab5b3d9faa92a223110dc1
+  mode=live upstream=https://integrate.api.nvidia.com:443/v1 model=minimaxai/minimax-m3.1-flash context_window=1000000
+
+record
+  exchanges: 1
+  by status: none
+  faults: protocol 1
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: none
+  tool calls by name: none
+  upstream's stated usage (0 replies state one): prompt_tokens 0, completion_tokens 0, cached prompt tokens 0
+  request bytes: min 543 / median 543 / p90 543 / max 543 (n=1)
+  upstream_ms (timings.log, not in the chain): min 118230 / median 118230 / p90 118230 / max 118230 (n=1)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 1 of 1; refused by reason: none
+  prompt tokens, prepared requests in order: 102
+  prompt tokens: min 102 / median 102 / p90 102 / max 102 (n=1)
+  prefix an earlier request already held: no second prepared request
+
+harness run RUNS/minimax-T2/run
+  requests in the harness transcript: 2; found in this record by digest: 1
+  not in this record: 001-request.json
+  run.txt:
+    outcome: TimeBudget
+    turns: 2
+    tool_calls: 0
+    tokens_reported: 0
+    http_exchanges: 2
+    log_head: 1e5cff0b13eb9c38b4bbfc17630cde2dae50198d91d01df2863d87893f8d16c9
+    plan_digest: 6d056dff96152287125d3ce537f5be6537f8febee83c04eb3e10ff1580e108d3
+    replay: the same chain
+    frontier: this run opens no goal
+    failed_attempts: 2
+    faults: 2
+    fault: turn=1 site=ModelCall { attempt: 1 } text=http: the wall budget passed
+    fault: turn=2 site=ModelCall { attempt: 1 } text=status=502, body="{\"error\":{\"code\":\"upstream_proto"
+
+################ glm-T1
+run glm T1 model=z-ai/glm-5.3-flash window=1048576
+commit 60ed863
+start 2026-12-19T15:30:06Z end 2026-12-19T15:38:45Z om-loop exit 0
+exchanges: 2 (answered 2, faults 0)
+head: 40bf5c0c379fe5bbfc696b2b4fc23e8f717959469c3f8daae8019968c26d5a91
+PASS
+relay record RUNS/glm-T1/record
+  verified: head 40bf5c0c379fe5bbfc696b2b4fc23e8f717959469c3f8daae8019968c26d5a91
+  mode=live upstream=https://integrate.api.nvidia.com:443/v1 model=z-ai/glm-5.3-flash context_window=1048576
+
+record
+  exchanges: 2
+  by status: 200 2
+  faults: none
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: tool_calls 2
+  tool calls by name: finish 1, shell 1
+  upstream's stated usage (2 replies state one): prompt_tokens 868, completion_tokens 385, cached prompt tokens 0
+  request bytes: min 1149 / median 1149 / p90 1149 / max 2017 (n=2)
+  upstream_ms (timings.log, not in the chain): min 229643 / median 229643 / p90 229643 / max 289225 (n=2)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 2 of 2; refused by reason: none
+  prompt tokens, prepared requests in order: 471 709
+  prompt tokens: min 471 / median 471 / p90 471 / max 709 (n=2)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 1 of 1
+  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): none
+  prefix an earlier request already held: 471 of 709 prompt tokens after the first request (0.6643)
+
+harness run RUNS/glm-T1/run
+  requests in the harness transcript: 2; found in this record by digest: 2
+  run.txt:
+    outcome: Finished
+    turns: 2
+    tool_calls: 1
+    tokens_reported: 1253
+    http_exchanges: 2
+    log_head: 9b3c5e3139c41d71387610735fd398ab6e8bd6a210de2038594b6ba42d6d52bf
+    plan_digest: 55cc49ba82c2cfbe8012bd78350b7e69b0ec6654e9e8dd6290af94e9d9da020b
+    replay: the same chain
+    frontier: this run opens no goal
+    summary (FinishClaim): Created two small files in the scratch directory and read them back. file_one.txt (48 bytes) holds a two-line greeting: "Hello from file one!" and "This is a small text file." file_two.csv (9 bytes) holds a single CSV row of numbers: "42,17,99". Both were verified via cat and ls -l, with contents and sizes matching what was written.
+    failed_attempts: 0
+    faults: 0
+
+################ glm-T2
+run glm T2 model=z-ai/glm-5.3-flash window=1048576
+commit 60ed863
+start 2026-12-19T15:38:45Z end 2026-12-19T15:44:48Z om-loop exit 0
+exchanges: 2 (answered 0, faults 2)
+head: 648dc4a3b073fbfe72a2602f6c8b498f1a67302377ee613ea337ab7dec9b8b83
+PASS
+relay record RUNS/glm-T2/record
+  verified: head 648dc4a3b073fbfe72a2602f6c8b498f1a67302377ee613ea337ab7dec9b8b83
+  mode=live upstream=https://integrate.api.nvidia.com:443/v1 model=z-ai/glm-5.3-flash context_window=1048576
+
+record
+  exchanges: 2
+  by status: none
+  faults: protocol 1, timeout 1
+  status 200 replies not in the chat-completion shape: 0
+  finish reasons: none
+  tool calls by name: none
+  upstream's stated usage (0 replies state one): prompt_tokens 0, completion_tokens 0, cached prompt tokens 0
+  request bytes: min 533 / median 533 / p90 533 / max 1188 (n=2)
+  upstream_ms (timings.log, not in the chain): min 102561 / median 102561 / p90 102561 / max 300002 (n=2)
+
+own edge (this server's tokenizer and chat template on the recorded requests)
+  prepared: 2 of 2; refused by reason: none
+  prompt tokens, prepared requests in order: 484 102
+  prompt tokens: min 102 / median 102 / p90 102 / max 484 (n=2)
+  requests after the first that hold an earlier request's whole prompt as their prefix: 0 of 1
+  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): 2: 3 of 484
+  prefix an earlier request already held: 3 of 102 prompt tokens after the first request (0.0294)
+
+harness run RUNS/glm-T2/run
+  requests in the harness transcript: 2; found in this record by digest: 2
+  run.txt:
+    outcome: TimeBudget
+    turns: 2
+    tool_calls: 0
+    tokens_reported: 0
+    http_exchanges: 2
+    log_head: b9e117781695e012a5768ab033720152328c625e39209ece5e007be3d7b33caa
+    plan_digest: 6d056dff96152287125d3ce537f5be6537f8febee83c04eb3e10ff1580e108d3
+    replay: the same chain
+    frontier: this run opens no goal
+    failed_attempts: 2
+    faults: 2
+    fault: turn=1 site=ModelCall { attempt: 1 } text=http: the wall budget passed
+    fault: turn=2 site=ModelCall { attempt: 1 } text=status=504, body="{\"error\":{\"code\":\"upstream_timeo"
+
+################ REPLAYS (H-RL10): scripts/bench/relay_live_replay.sh per run
+replay beam-T1: requests byte-identical to the live run's: 2 of 2 (replay sent 2)
+  live   outcome: ModelFailed(BadRequest)
+  replay outcome: ModelFailed(BadRequest)
+  live   turns: 2
+  replay turns: 2
+  live   tool_calls: 1
+  replay tool_calls: 1
+  live   http_exchanges: 2
+  replay http_exchanges: 2
+replay kimi-T1: requests byte-identical to the live run's: 1 of 3 (replay sent 1)
+  live   outcome: TimeBudget
+  replay outcome: ModelFailed(Unsupported)
+  live   turns: 2
+  replay turns: 1
+  live   tool_calls: 0
+  replay tool_calls: 0
+  live   http_exchanges: 3
+  replay http_exchanges: 1
+replay minimax-T1: requests byte-identical to the live run's: 1 of 3 (replay sent 1)
+  live   outcome: TimeBudget
+  replay outcome: ModelFailed(Unsupported)
+  live   turns: 2
+  replay turns: 1
+  live   tool_calls: 0
+  replay tool_calls: 0
+  live   http_exchanges: 3
+  replay http_exchanges: 1
+replay glm-T1: requests byte-identical to the live run's: 1 of 2 (replay sent 2)
+  live   outcome: Finished
+  replay outcome: ModelFailed(Unsupported)
+  live   turns: 2
+  replay turns: 2
+  live   tool_calls: 1
+  replay tool_calls: 1
+  live   http_exchanges: 2
+  replay http_exchanges: 2
+replay beam-T2: requests byte-identical to the live run's: 1 of 2 (replay sent 2)
+  live   outcome: TimeBudget
+  replay outcome: TimeBudget
+  live   turns: 2
+  replay turns: 2
+  live   tool_calls: 4
+  replay tool_calls: 4
+  live   http_exchanges: 2
+  replay http_exchanges: 2
+replay kimi-T2: requests byte-identical to the live run's: 1 of 2 (replay sent 1)
+  live   outcome: TimeBudget
+  replay outcome: ModelFailed(Unsupported)
+  live   turns: 2
+  replay turns: 1
+  live   tool_calls: 0
+  replay tool_calls: 0
+  live   http_exchanges: 2
+  replay http_exchanges: 1
+replay minimax-T2: requests byte-identical to the live run's: 1 of 2 (replay sent 1)
+  live   outcome: TimeBudget
+  replay outcome: ModelFailed(Unsupported)
+  live   turns: 2
+  replay turns: 1
+  live   tool_calls: 0
+  replay tool_calls: 0
+  live   http_exchanges: 2
+  replay http_exchanges: 1
+replay glm-T2: requests byte-identical to the live run's: 1 of 2 (replay sent 1)
+  live   outcome: TimeBudget
+  replay outcome: ModelFailed(Unsupported)
+  live   turns: 2
+  replay turns: 1
+  live   tool_calls: 0
+  replay tool_calls: 0
+  live   http_exchanges: 2
+  replay http_exchanges: 1
