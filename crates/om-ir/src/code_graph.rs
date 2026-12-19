@@ -15,6 +15,12 @@
 //! decoder that refuses truncation, trailing bytes, unknown tags and
 //! unsorted lists, naming the offset.
 //!
+//! Packet CODE-3 (2026-12-19, written in this repository, no source
+//! carried) added the C family: the language tag `0x02`, the file-floor
+//! hole (tag `0x02`, the "parse-error hole" this module had reserved), the
+//! `include` place and the list of ABI names. That is encoding version 3;
+//! versions 1 and 2 are refused by the version check.
+//!
 //! # What a unit is
 //!
 //! One file's bytes, named by its file key (`om-harness`'s `file_key`:
@@ -44,8 +50,10 @@
 //!   crate of its own), `<package name>#<kind>=<target name>`, with `kind`
 //!   one of `bin`, `test`, `example`, `bench`, `build` (packet CODE-2: the
 //!   targets of one package are distinct crates, so their items must not
-//!   share identities; for a C-family file, packet CODE-3 states its own
-//!   root);
+//!   share identities); for a C-family file, which belongs to no crate,
+//!   `c-family#file=<repository-relative path>` (packet CODE-3): each
+//!   C-family file is a root of its own, because nothing in the tracked
+//!   bytes says which files are compiled into one program;
 //! - `qualified_path` is the module path of the file inside that crate
 //!   (empty for the crate's root file, `agent::sitrep` for
 //!   `src/agent/sitrep.rs` of a crate whose root declares `mod agent` and
@@ -65,17 +73,57 @@
 //! its own span; the link step counts such pairs and must not walk them as
 //! one.
 //!
+//! # A C-family unit (packet CODE-3)
+//!
+//! The same type carries the facts of a C, C++ or header file. Its kinds
+//! are the Rust ones, read as follows: a function definition is a
+//! [`SymbolKind::Function`]; a function declaration with no body (a
+//! prototype, also a member function's declaration) is a
+//! [`SymbolKind::ExternFn`]; a `struct`, `union` or `class` is a
+//! [`SymbolKind::Struct`]; an `enum` is a [`SymbolKind::Enum`] (its
+//! enumerators are not symbols); a `typedef` name or a `using` alias is a
+//! [`SymbolKind::TypeAlias`]; a `#define` is a [`SymbolKind::MacroDef`]; a
+//! namespace is a [`SymbolKind::Module`] with an inline declaration (an
+//! unnamed one is named [`ANONYMOUS_NAMESPACE`]). Every symbol is
+//! [`Visibility::Public`]: the C family has no visibility this build reads.
+//! Its references are its `#include` lines only ([`Place::Include`]); it
+//! has no matches and no macro-call holes.
+//!
+//! The preprocessor is not evaluated: both branches of an `#if` are facts,
+//! so one file may declare a name twice (the pair then shares an identity,
+//! as two `cfg` twins do).
+//!
+//! A C-family file the parser could not prove is at the file floor (D7):
+//! its unit has status `parsed`, no symbol, no reference, and exactly one
+//! hole of kind [`HoleKind::FileFloor`] over the whole file, which carries
+//! the typed reason ([`FloorReason`]), where the first fault is, and the
+//! identifiers the file writes (one claimed reference for each distinct
+//! identifier, at its first occurrence). Those names are the floor: a
+//! query that asks about one of them widens to this file.
+//!
+//! # ABI names (packet CODE-3)
+//!
+//! [`UnitFacts::abi`] lists the symbols a linker would join by name alone,
+//! with that name and a role ([`AbiRole`]): in a Rust unit, a function of
+//! an `extern` block with the C ABI (an import) and a function item with
+//! the C ABI and `no_mangle` or `export_name` (an export); in a C-family
+//! unit, a function declared or defined under `extern "C"`, and one at
+//! file scope with no linkage written (C linkage when the file is compiled
+//! as C, or when an earlier declaration gave it; nothing in the unit can
+//! say). No signature is compared anywhere: a name is all the linker
+//! compares.
+//!
 //! # The canonical encoding
 //!
 //! ```text
-//! facts     = "om-code-facts" (13 bytes)  version:u16 (=1)
+//! facts     = "om-code-facts" (13 bytes)  version:u16 (=3)
 //!             file_key:digest  language:u8  byte_len:u64 (<= MAX_UNIT_BYTES when parsed)
 //!             status  expr_macros:u32
 //!             symbol_count:u32 symbol*  module_count:u32 module*
 //!             reference_count:u32 reference*
 //!             match_count:u32 match*  hole_count:u32 hole*
-//! language  = 0x01 rust   (0x02 is reserved for the C family, packet CODE-3,
-//!                          and refused by this build)
+//!             abi_count:u32 abi*
+//! language  = 0x01 rust | 0x02 c_family (C, C++ and their headers)
 //! status    = 0x01 parsed
 //!           | 0x02 refused line:u32 (>= 1) reason:bytes (1 ..= 4096, UTF-8)
 //! symbol    = kind:u8  name:bytes (1 ..= 4096, UTF-8)  parent:opt
@@ -98,11 +146,19 @@
 //! place     = 0x01 import alias:(0x01 none | 0x02 bytes (1 ..= 256, UTF-8))  glob:bool
 //!           | 0x02 type | 0x03 expr | 0x04 pattern | 0x05 impl_trait
 //!           | 0x06 impl_self | 0x07 method_call_name
+//!           | 0x08 include form:u8 (0x01 quote `"a/b.h"` | 0x02 angle `<a/b.h>`
+//!                  | 0x03 computed, the path is the one identifier written)
 //! match     = enclosing:opt  span  catch_all:bool  arm_count:u32  arm:u32*
 //! hole      = enclosing:opt  span  hole_kind  claimed_count:u32  claimed*
-//! hole_kind = 0x01 macro_call path   (0x02 is reserved for parse-error holes,
-//!                                     packet CODE-3, and refused by this build)
+//! hole_kind = 0x01 macro_call path
+//!           | 0x02 file_floor reason:u8 at:span errors:u32 missing:u32
+//! reason    = 0x01 syntax_error | 0x02 grammar_does_not_cover | 0x03 nul_byte
+//!           | 0x04 not_utf8 | 0x05 nesting_bound | 0x06 name_bound
+//!           | 0x07 not_modelled
 //! claimed   = path  span
+//! abi       = symbol:u32  role:u8  name:bytes (1 ..= 4096, UTF-8)
+//! role      = 0x01 rust_import | 0x02 rust_export | 0x03 rust_unreadable
+//!           | 0x04 c_linkage | 0x05 c_unmarked
 //! ```
 //!
 //! # The rules ([`UnitFacts::check`]; the encoder and decoder apply the same)
@@ -126,6 +182,19 @@
 //! - Holes are strictly ascending by `(start, end)`; their claimed
 //!   references are strictly ascending by `(start, end)` and lie inside the
 //!   hole. A macro call's path has at least one segment.
+//! - A file-floor hole is in a C-family unit, is its only hole, has no
+//!   enclosing symbol and spans the whole file; the unit then has no
+//!   symbol, module, reference, match or ABI name; its claimed references
+//!   are single names; `errors + missing >= 1` for a syntax error and both
+//!   are 0 for any other reason.
+//! - A Rust unit has no include reference and no file-floor hole. A
+//!   C-family unit has only include references, no match, no macro-call
+//!   hole and `expr_macros` 0. An include path has at least one segment and
+//!   is not `qself`; `global` there means the path was written absolute.
+//! - ABI names are strictly ascending by `(symbol, role, name)`. A Rust
+//!   role is in a Rust unit, on an extern function (import), a function
+//!   (export) or either (unreadable); a C role is in a C-family unit, on a
+//!   function or an extern function.
 //!
 //! `decode(encode(x)) == x` and `encode(decode(b)) == b` for every accepted
 //! `b`. Equal facts are equal bytes, so the digest of the encoding
@@ -138,8 +207,10 @@ use std::cmp::Ordering;
 /// First bytes of a unit facts encoding.
 pub const FACTS_MAGIC: &[u8; 13] = b"om-code-facts";
 /// The unit facts encoding version this build writes and reads. Version 2
-/// (packet CODE-2) added the module declarations; version 1 is refused.
-pub const FACTS_VERSION: u16 = 2;
+/// (packet CODE-2) added the module declarations; version 3 (packet CODE-3)
+/// added the C family, the include place, the file-floor hole and the ABI
+/// names. Versions 1 and 2 are refused.
+pub const FACTS_VERSION: u16 = 3;
 /// Domain of a symbol identity: SHA-256 of [`symbol_id_preimage`].
 pub const SYMBOL_ID_DOMAIN: &[u8] = b"om-sym-v1";
 /// Domain of a facts digest: SHA-256 of `"om-code-facts-v1" 0x00` and the
@@ -159,28 +230,49 @@ pub const MAX_SEGMENTS: usize = 256;
 pub const MAX_SEGMENT_BYTES: usize = 256;
 /// Longest refusal reason, in bytes.
 pub const MAX_REASON_BYTES: usize = 4096;
-/// The language tag reserved for the C family (C, C++, their headers),
-/// which packet CODE-3 fills. This build refuses it.
+/// Longest ABI name, in bytes.
+pub const MAX_ABI_NAME_BYTES: usize = 4096;
+/// The language tag of the C family (C, C++, their headers).
 pub const LANGUAGE_TAG_C_FAMILY: u8 = 0x02;
-/// The hole kind tag reserved for a parse-error hole (packet CODE-3). This
-/// build refuses it.
-pub const HOLE_TAG_PARSE_ERROR: u8 = 0x02;
+/// The hole kind tag of a file-floor hole (the parse-error hole that packet
+/// CODE-1 reserved and packet CODE-3 fills).
+pub const HOLE_TAG_FILE_FLOOR: u8 = 0x02;
+/// The name of an unnamed C++ namespace.
+pub const ANONYMOUS_NAMESPACE: &[u8] = b"<anonymous>";
 
 const SITE: &str = "code_graph.decode";
 
 // ------------------------------------------------------------------ the data
 
-/// The language of a unit. One value now; the C family's tag is reserved
-/// ([`LANGUAGE_TAG_C_FAMILY`]).
+/// The language of a unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Language {
     Rust,
+    /// C, C++ and their headers, read by one grammar (packet CODE-3).
+    CFamily,
 }
 
 impl Language {
     pub fn tag(self) -> u8 {
         match self {
             Language::Rust => 0x01,
+            Language::CFamily => LANGUAGE_TAG_C_FAMILY,
+        }
+    }
+
+    pub fn from_tag(tag: u8) -> Option<Language> {
+        match tag {
+            0x01 => Some(Language::Rust),
+            LANGUAGE_TAG_C_FAMILY => Some(Language::CFamily),
+            _ => None,
+        }
+    }
+
+    /// The word `om-code` prints for this language.
+    pub fn name(self) -> &'static str {
+        match self {
+            Language::Rust => "rust",
+            Language::CFamily => "c_family",
         }
     }
 }
@@ -399,6 +491,41 @@ pub enum Place {
     /// The method name of a method call (`x.name()`): a name, not a path,
     /// with no type to say whose.
     MethodCallName,
+    /// An `#include` line of a C-family unit (packet CODE-3). The path is
+    /// the text between the quotes or angle brackets, split at `/` (empty
+    /// parts dropped; `global` when it began with `/`), or the one
+    /// identifier of a computed include. A claim about a file, never a
+    /// proof: no include directory is known here.
+    Include { form: IncludeForm },
+}
+
+/// How an `#include` names its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum IncludeForm {
+    /// `#include "a/b.h"`.
+    Quote,
+    /// `#include <a/b.h>`.
+    Angle,
+    /// `#include NAME` or `#include NAME(..)`: a macro names the file.
+    Computed,
+}
+
+impl IncludeForm {
+    pub fn tag(self) -> u8 {
+        match self {
+            IncludeForm::Quote => 0x01,
+            IncludeForm::Angle => 0x02,
+            IncludeForm::Computed => 0x03,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            IncludeForm::Quote => "quote",
+            IncludeForm::Angle => "angle",
+            IncludeForm::Computed => "computed",
+        }
+    }
 }
 
 impl Place {
@@ -411,6 +538,7 @@ impl Place {
             Place::ImplTrait => 0x05,
             Place::ImplSelf => 0x06,
             Place::MethodCallName => 0x07,
+            Place::Include { .. } => 0x08,
         }
     }
 
@@ -424,6 +552,7 @@ impl Place {
             Place::ImplTrait => "impl_trait",
             Place::ImplSelf => "impl_self",
             Place::MethodCallName => "method_call_name",
+            Place::Include { .. } => "include",
         }
     }
 }
@@ -485,6 +614,155 @@ pub enum HoleKind {
     /// A macro call that is not a standard expression macro, or one whose
     /// tokens did not parse as its expressions. Its path as written.
     MacroCall { path: CodePath },
+    /// The whole C-family file is at the file floor (D7, packet CODE-3):
+    /// why, the span of the first fault (empty at 0 when the reason has no
+    /// place), and, for a syntax error, how many `ERROR` and `MISSING`
+    /// nodes the grammar's tree holds.
+    FileFloor {
+        reason: FloorReason,
+        at: Span,
+        errors: u32,
+        missing: u32,
+    },
+}
+
+/// Why a C-family file is handled at file level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FloorReason {
+    /// The grammar's tree holds an `ERROR` or a `MISSING` node.
+    SyntaxError,
+    /// The grammar does not cover this language (Objective-C++, Metal).
+    GrammarDoesNotCover,
+    /// The file holds a NUL byte.
+    NulByte,
+    /// The file is not UTF-8.
+    NotUtf8,
+    /// The grammar's tree nests deeper than the bound of `om-code`.
+    NestingBound,
+    /// A name or an include path is longer than its bound.
+    NameBound,
+    /// A construct this build does not model (two symbols with one span,
+    /// an include line with no path).
+    NotModelled,
+}
+
+const FLOOR_REASONS: [FloorReason; 7] = [
+    FloorReason::SyntaxError,
+    FloorReason::GrammarDoesNotCover,
+    FloorReason::NulByte,
+    FloorReason::NotUtf8,
+    FloorReason::NestingBound,
+    FloorReason::NameBound,
+    FloorReason::NotModelled,
+];
+
+impl FloorReason {
+    pub fn tag(self) -> u8 {
+        match self {
+            FloorReason::SyntaxError => 0x01,
+            FloorReason::GrammarDoesNotCover => 0x02,
+            FloorReason::NulByte => 0x03,
+            FloorReason::NotUtf8 => 0x04,
+            FloorReason::NestingBound => 0x05,
+            FloorReason::NameBound => 0x06,
+            FloorReason::NotModelled => 0x07,
+        }
+    }
+
+    pub fn from_tag(tag: u8) -> Option<FloorReason> {
+        FLOOR_REASONS.iter().copied().find(|r| r.tag() == tag)
+    }
+
+    pub fn all() -> [FloorReason; 7] {
+        FLOOR_REASONS
+    }
+
+    /// The words `om-code` prints for this reason.
+    pub fn text(self) -> &'static str {
+        match self {
+            FloorReason::SyntaxError => "the grammar's tree holds an ERROR or MISSING node",
+            FloorReason::GrammarDoesNotCover => "grammar does not cover this language",
+            FloorReason::NulByte => "the file holds a NUL byte",
+            FloorReason::NotUtf8 => "the file is not UTF-8",
+            FloorReason::NestingBound => "the grammar's tree nests past the bound",
+            FloorReason::NameBound => "a name or an include path is longer than its bound",
+            FloorReason::NotModelled => "a construct this build does not model",
+        }
+    }
+}
+
+/// What kind of ABI name a symbol carries (packet CODE-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AbiRole {
+    /// Rust: a function of an `extern` block whose ABI is `"C"` (also no
+    /// ABI string, and `"C-unwind"`). The name is its `link_name` when one
+    /// is written, else its identifier.
+    RustImport,
+    /// Rust: a function item whose ABI is `"C"` (as above) and that carries
+    /// `no_mangle` (the name is its identifier) or `export_name` (the name
+    /// is the literal).
+    RustExport,
+    /// Rust: an import or export whose `link_name` or `export_name` is not
+    /// one string literal. The name is the identifier; the link step never
+    /// proves a link from it.
+    RustUnreadable,
+    /// C family: a function declared or defined under `extern "C"`.
+    CLinkage,
+    /// C family: a function declared or defined at file scope, not
+    /// `static`, with no linkage written.
+    CUnmarked,
+}
+
+const ABI_ROLES: [AbiRole; 5] = [
+    AbiRole::RustImport,
+    AbiRole::RustExport,
+    AbiRole::RustUnreadable,
+    AbiRole::CLinkage,
+    AbiRole::CUnmarked,
+];
+
+impl AbiRole {
+    pub fn tag(self) -> u8 {
+        match self {
+            AbiRole::RustImport => 0x01,
+            AbiRole::RustExport => 0x02,
+            AbiRole::RustUnreadable => 0x03,
+            AbiRole::CLinkage => 0x04,
+            AbiRole::CUnmarked => 0x05,
+        }
+    }
+
+    pub fn from_tag(tag: u8) -> Option<AbiRole> {
+        ABI_ROLES.iter().copied().find(|r| r.tag() == tag)
+    }
+
+    /// True for the roles of a Rust unit.
+    pub fn is_rust(self) -> bool {
+        matches!(
+            self,
+            AbiRole::RustImport | AbiRole::RustExport | AbiRole::RustUnreadable
+        )
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            AbiRole::RustImport => "rust_import",
+            AbiRole::RustExport => "rust_export",
+            AbiRole::RustUnreadable => "rust_unreadable",
+            AbiRole::CLinkage => "c_linkage",
+            AbiRole::CUnmarked => "c_unmarked",
+        }
+    }
+}
+
+/// One symbol a linker joins by name alone, with that name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AbiItem {
+    /// The index of the symbol in [`UnitFacts::symbols`].
+    pub symbol: u32,
+    pub role: AbiRole,
+    /// The name the linker sees.
+    pub name: Vec<u8>,
 }
 
 /// A path-shaped run of tokens inside a hole: an identifier, or identifiers
@@ -523,6 +801,8 @@ pub struct UnitFacts {
     pub references: Vec<Reference>,
     pub matches: Vec<MatchFact>,
     pub holes: Vec<Hole>,
+    /// The ABI names (packet CODE-3), by ascending `(symbol, role, name)`.
+    pub abi: Vec<AbiItem>,
 }
 
 /// The bytes whose SHA-256 is a symbol's identity (D5):
@@ -552,11 +832,22 @@ pub fn facts_digest_preimage(encoding: &[u8]) -> Vec<u8> {
 }
 
 impl UnitFacts {
-    /// A refused unit: no facts but the reason.
+    /// A refused Rust unit: no facts but the reason.
     pub fn refused(file_key: Digest32, byte_len: u64, line: u32, reason: Vec<u8>) -> UnitFacts {
+        UnitFacts::refused_in(Language::Rust, file_key, byte_len, line, reason)
+    }
+
+    /// A refused unit of `language`: no facts but the reason.
+    pub fn refused_in(
+        language: Language,
+        file_key: Digest32,
+        byte_len: u64,
+        line: u32,
+        reason: Vec<u8>,
+    ) -> UnitFacts {
         UnitFacts {
             file_key,
-            language: Language::Rust,
+            language,
             byte_len,
             status: ParseStatus::Refused { line, reason },
             expr_macros: 0,
@@ -565,7 +856,16 @@ impl UnitFacts {
             references: Vec::new(),
             matches: Vec::new(),
             holes: Vec::new(),
+            abi: Vec::new(),
         }
+    }
+
+    /// The file-floor hole of a C-family unit at the file floor, if it is
+    /// one.
+    pub fn file_floor(&self) -> Option<&Hole> {
+        self.holes
+            .iter()
+            .find(|h| matches!(h.kind, HoleKind::FileFloor { .. }))
     }
 
     /// The in-file qualified path of symbol `index`: the names from the
@@ -658,12 +958,30 @@ impl UnitFacts {
                     out.push(0x01);
                     put_path(&mut out, path);
                 }
+                HoleKind::FileFloor {
+                    reason,
+                    at,
+                    errors,
+                    missing,
+                } => {
+                    out.push(HOLE_TAG_FILE_FLOOR);
+                    out.push(reason.tag());
+                    put_span(&mut out, at);
+                    out.extend_from_slice(&errors.to_le_bytes());
+                    out.extend_from_slice(&missing.to_le_bytes());
+                }
             }
             put_u32(&mut out, h.claimed.len());
             for c in &h.claimed {
                 put_path(&mut out, &c.path);
                 put_span(&mut out, &c.span);
             }
+        }
+        put_u32(&mut out, self.abi.len());
+        for a in &self.abi {
+            out.extend_from_slice(&a.symbol.to_le_bytes());
+            out.push(a.role.tag());
+            put_bytes(&mut out, &a.name);
         }
         Ok(out)
     }
@@ -675,17 +993,8 @@ impl UnitFacts {
         r.header(FACTS_MAGIC, FACTS_VERSION, "unit facts")?;
         let file_key = r.digest("file key")?;
         let at = r.at();
-        let language = match r.u8("language")? {
-            0x01 => Language::Rust,
-            LANGUAGE_TAG_C_FAMILY => {
-                return Err(r.refuse_at(
-                    at,
-                    "the C-family language tag is reserved for packet CODE-3",
-                    "tag=0x02",
-                ))
-            }
-            t => return Err(r.unknown_tag("language", at, t)),
-        };
+        let tag = r.u8("language")?;
+        let language = Language::from_tag(tag).ok_or_else(|| r.unknown_tag("language", at, tag))?;
         let byte_len = r.u64("byte length")?;
         let at = r.at();
         let status = match r.u8("status")? {
@@ -759,12 +1068,20 @@ impl UnitFacts {
                 0x01 => HoleKind::MacroCall {
                     path: read_path(&mut r)?,
                 },
-                HOLE_TAG_PARSE_ERROR => {
-                    return Err(r.refuse_at(
+                HOLE_TAG_FILE_FLOOR => {
+                    let at = r.at();
+                    let tag = r.u8("floor reason")?;
+                    let reason = FloorReason::from_tag(tag)
+                        .ok_or_else(|| r.unknown_tag("floor reason", at, tag))?;
+                    let at = read_span(&mut r)?;
+                    let errors = r.u32("error node count")?;
+                    let missing = r.u32("missing node count")?;
+                    HoleKind::FileFloor {
+                        reason,
                         at,
-                        "the parse-error hole tag is reserved for packet CODE-3",
-                        "tag=0x02",
-                    ))
+                        errors,
+                        missing,
+                    }
                 }
                 t => return Err(r.unknown_tag("hole kind", at, t)),
             };
@@ -782,6 +1099,16 @@ impl UnitFacts {
                 claimed,
             });
         }
+        let n = count(&mut r, "ABI names")?;
+        let mut abi = Vec::with_capacity(n.min(4096));
+        for _ in 0..n {
+            let symbol = r.u32("ABI symbol index")?;
+            let at = r.at();
+            let tag = r.u8("ABI role")?;
+            let role = AbiRole::from_tag(tag).ok_or_else(|| r.unknown_tag("ABI role", at, tag))?;
+            let name = text(&mut r, "ABI name", 1, MAX_ABI_NAME_BYTES)?;
+            abi.push(AbiItem { symbol, role, name });
+        }
         r.finish("unit facts")?;
         let facts = UnitFacts {
             file_key,
@@ -794,6 +1121,7 @@ impl UnitFacts {
             references,
             matches,
             holes,
+            abi,
         };
         check_facts(&facts).map_err(|e| refuse(SITE, &e.what, e.detail))?;
         Ok(facts)
@@ -839,15 +1167,19 @@ fn put_symbol(out: &mut Vec<u8>, s: &Symbol) {
 fn put_reference(out: &mut Vec<u8>, r: &Reference) {
     put_path(out, &r.path);
     out.push(r.place.tag());
-    if let Place::Import { alias, glob } = &r.place {
-        match alias {
-            None => out.push(0x01),
-            Some(a) => {
-                out.push(0x02);
-                put_bytes(out, a);
+    match &r.place {
+        Place::Import { alias, glob } => {
+            match alias {
+                None => out.push(0x01),
+                Some(a) => {
+                    out.push(0x02);
+                    put_bytes(out, a);
+                }
             }
+            out.push(u8::from(*glob));
         }
-        out.push(u8::from(*glob));
+        Place::Include { form } => out.push(form.tag()),
+        _ => {}
     }
     put_opt(out, r.enclosing);
     put_span(out, &r.span);
@@ -1011,6 +1343,16 @@ fn read_reference(r: &mut Reader<'_>) -> Result<Reference, OmError> {
         0x05 => Place::ImplTrait,
         0x06 => Place::ImplSelf,
         0x07 => Place::MethodCallName,
+        0x08 => {
+            let at = r.at();
+            let form = match r.u8("include form")? {
+                0x01 => IncludeForm::Quote,
+                0x02 => IncludeForm::Angle,
+                0x03 => IncludeForm::Computed,
+                t => return Err(r.unknown_tag("include form", at, t)),
+            };
+            Place::Include { form }
+        }
         t => return Err(r.unknown_tag("reference place", at, t)),
     };
     let enclosing = read_opt(r, "reference enclosing symbol")?;
@@ -1139,6 +1481,7 @@ fn check_facts(f: &UnitFacts) -> Result<(), Broken> {
             && f.references.is_empty()
             && f.matches.is_empty()
             && f.holes.is_empty()
+            && f.abi.is_empty()
             && f.expr_macros == 0)
         {
             return Err(broken(
@@ -1159,6 +1502,14 @@ fn check_facts(f: &UnitFacts) -> Result<(), Broken> {
     check_count(f.references.len(), "references")?;
     check_count(f.matches.len(), "matches")?;
     check_count(f.holes.len(), "holes")?;
+    check_count(f.abi.len(), "ABI names")?;
+    let c_family = f.language == Language::CFamily;
+    if c_family && (!f.matches.is_empty() || f.expr_macros != 0) {
+        return Err(broken(
+            "a C-family unit carries matches or expression macros",
+            format!("matches={}, expr_macros={}", f.matches.len(), f.expr_macros),
+        ));
+    }
 
     for (i, s) in f.symbols.iter().enumerate() {
         if !utf8_within(&s.name, 1, MAX_SYMBOL_NAME_BYTES) {
@@ -1272,6 +1623,19 @@ fn check_facts(f: &UnitFacts) -> Result<(), Broken> {
                 ));
             }
         }
+        let include = matches!(r.place, Place::Include { .. });
+        if include != c_family {
+            return Err(broken(
+                "an include reference outside a C-family unit, or another place inside one",
+                format!("reference={i}, place={}", r.place.name()),
+            ));
+        }
+        if include && r.path.qself {
+            return Err(broken(
+                "an include path is marked qualified-self",
+                format!("reference={i}"),
+            ));
+        }
         check_span(f.byte_len, &r.span, "reference", i)?;
         check_enclosing(f, r.enclosing, &r.span, "reference", i)?;
         if i > 0 && reference_cmp(&f.references[i - 1], r) != Ordering::Less {
@@ -1320,12 +1684,77 @@ fn check_facts(f: &UnitFacts) -> Result<(), Broken> {
                 format!("hole={i}"),
             ));
         }
-        match &h.kind {
-            HoleKind::MacroCall { path } => check_path(path, false, "hole", i)?,
-        }
+        let floor = match &h.kind {
+            HoleKind::MacroCall { path } => {
+                if c_family {
+                    return Err(broken(
+                        "a macro-call hole in a C-family unit",
+                        format!("hole={i}"),
+                    ));
+                }
+                check_path(path, false, "hole", i)?;
+                false
+            }
+            HoleKind::FileFloor {
+                reason,
+                at,
+                errors,
+                missing,
+            } => {
+                if !c_family {
+                    return Err(broken(
+                        "a file-floor hole outside a C-family unit",
+                        format!("hole={i}"),
+                    ));
+                }
+                let whole = Span {
+                    start: 0,
+                    end: u32::try_from(f.byte_len).unwrap_or(u32::MAX),
+                };
+                if f.holes.len() != 1 || h.enclosing.is_some() || h.span != whole {
+                    return Err(broken(
+                        "a file-floor hole is not the unit's one hole over the whole file",
+                        format!("hole={i}, holes={}", f.holes.len()),
+                    ));
+                }
+                if !(f.symbols.is_empty()
+                    && f.modules.is_empty()
+                    && f.references.is_empty()
+                    && f.abi.is_empty())
+                {
+                    return Err(broken(
+                        "a unit at the file floor carries symbols, references or ABI names",
+                        format!(
+                            "symbols={}, references={}, abi={}",
+                            f.symbols.len(),
+                            f.references.len(),
+                            f.abi.len()
+                        ),
+                    ));
+                }
+                check_span(f.byte_len, at, "floor fault of hole", i)?;
+                let counted = u64::from(*errors) + u64::from(*missing);
+                if (*reason == FloorReason::SyntaxError) != (counted > 0) {
+                    return Err(broken(
+                        "a file-floor hole's node counts do not fit its reason",
+                        format!(
+                            "hole={i}, reason={:#04x}, errors={errors}, missing={missing}",
+                            reason.tag()
+                        ),
+                    ));
+                }
+                true
+            }
+        };
         check_count(h.claimed.len(), "claimed references")?;
         for (k, c) in h.claimed.iter().enumerate() {
             check_path(&c.path, false, "claimed reference", k)?;
+            if floor && (c.path.segments.len() != 1 || c.path.global || c.path.qself) {
+                return Err(broken(
+                    "a file-floor hole claims something that is not a single name",
+                    format!("hole={i}, claimed={k}"),
+                ));
+            }
             if !h.span.contains(&c.span) {
                 return Err(broken(
                     "a claimed reference lies outside its hole",
@@ -1338,6 +1767,46 @@ fn check_facts(f: &UnitFacts) -> Result<(), Broken> {
                     format!("hole={i}, claimed={k}"),
                 ));
             }
+        }
+    }
+
+    for (i, a) in f.abi.iter().enumerate() {
+        if !utf8_within(&a.name, 1, MAX_ABI_NAME_BYTES) {
+            return Err(broken(
+                "an ABI name is empty, too long or not UTF-8",
+                format!("abi={i}, len={}", a.name.len()),
+            ));
+        }
+        if i > 0 && f.abi[i - 1] >= *a {
+            return Err(broken(
+                "ABI names are not strictly ascending by (symbol, role, name)",
+                format!("abi={i}"),
+            ));
+        }
+        let kind = match f.symbols.get(a.symbol as usize) {
+            Some(s) => s.kind,
+            None => {
+                return Err(broken(
+                    "an ABI name's symbol index is out of range",
+                    format!("abi={i}, symbol={}", a.symbol),
+                ))
+            }
+        };
+        let fits = match a.role {
+            AbiRole::RustImport => !c_family && kind == SymbolKind::ExternFn,
+            AbiRole::RustExport => !c_family && kind == SymbolKind::Function,
+            AbiRole::RustUnreadable => {
+                !c_family && matches!(kind, SymbolKind::ExternFn | SymbolKind::Function)
+            }
+            AbiRole::CLinkage | AbiRole::CUnmarked => {
+                c_family && matches!(kind, SymbolKind::ExternFn | SymbolKind::Function)
+            }
+        };
+        if !fits {
+            return Err(broken(
+                "an ABI role does not fit its unit's language or its symbol's kind",
+                format!("abi={i}, role={}, kind={}", a.role.name(), kind.name()),
+            ));
         }
     }
     Ok(())
@@ -1446,6 +1915,107 @@ mod tests {
                     span: span(135, 139),
                 }],
             }],
+            abi: Vec::new(),
+        }
+    }
+
+    /// A parsed C-family unit: a namespace holding a prototype, a function
+    /// definition at file scope, two includes and two ABI names.
+    fn c_sample() -> UnitFacts {
+        let sym = |kind, name: &[u8], parent, a, b| Symbol {
+            kind,
+            name: name.to_vec(),
+            parent,
+            span: span(a, b),
+            visibility: Visibility::Public,
+            surface: d(1),
+            body: d(2),
+        };
+        UnitFacts {
+            file_key: d(8),
+            language: Language::CFamily,
+            byte_len: 300,
+            status: ParseStatus::Parsed,
+            expr_macros: 0,
+            symbols: vec![
+                sym(SymbolKind::Module, b"ns", None, 40, 100),
+                sym(SymbolKind::ExternFn, b"g", Some(0), 60, 80),
+                sym(SymbolKind::Function, b"om_f", None, 120, 200),
+            ],
+            modules: vec![ModDecl {
+                symbol: 0,
+                inline: true,
+                path_attr: PathAttr::None,
+            }],
+            references: vec![
+                Reference {
+                    path: path(&["a", "b.h"]),
+                    place: Place::Include {
+                        form: IncludeForm::Quote,
+                    },
+                    enclosing: None,
+                    span: span(0, 16),
+                },
+                Reference {
+                    path: path(&["stdint.h"]),
+                    place: Place::Include {
+                        form: IncludeForm::Angle,
+                    },
+                    enclosing: None,
+                    span: span(17, 36),
+                },
+            ],
+            matches: Vec::new(),
+            holes: Vec::new(),
+            abi: vec![
+                AbiItem {
+                    symbol: 1,
+                    role: AbiRole::CLinkage,
+                    name: b"g".to_vec(),
+                },
+                AbiItem {
+                    symbol: 2,
+                    role: AbiRole::CUnmarked,
+                    name: b"om_f".to_vec(),
+                },
+            ],
+        }
+    }
+
+    /// A C-family unit at the file floor: one hole over the whole file with
+    /// two claimed names.
+    fn floor_sample() -> UnitFacts {
+        UnitFacts {
+            file_key: d(9),
+            language: Language::CFamily,
+            byte_len: 50,
+            status: ParseStatus::Parsed,
+            expr_macros: 0,
+            symbols: Vec::new(),
+            modules: Vec::new(),
+            references: Vec::new(),
+            matches: Vec::new(),
+            holes: vec![Hole {
+                enclosing: None,
+                span: span(0, 50),
+                kind: HoleKind::FileFloor {
+                    reason: FloorReason::SyntaxError,
+                    at: span(10, 12),
+                    errors: 2,
+                    missing: 1,
+                },
+                claimed: vec![
+                    ClaimedRef {
+                        path: path(&["om_f"]),
+                        span: span(4, 8),
+                    },
+                    ClaimedRef {
+                        path: path(&["x"]),
+                        span: span(20, 21),
+                    },
+                ],
+            }],
+            abi: Vec::new(),
         }
     }
 
@@ -1528,22 +2098,25 @@ mod tests {
                 );
             }
         }
+        // The C-family tag is a language now (packet CODE-3); on a unit
+        // whose facts are Rust's it is refused by the rules, by name.
         let mut b = bytes.clone();
         b[tag_offsets()[0].0] = LANGUAGE_TAG_C_FAMILY;
-        let e = UnitFacts::decode(&b).expect_err("reserved language");
-        assert!(e.to_string().contains("reserved for packet CODE-3"), "{e}");
+        let e = UnitFacts::decode(&b).expect_err("Rust facts under the C-family tag");
+        assert!(
+            e.to_string().contains("a C-family unit carries matches"),
+            "{e}"
+        );
         // The hole kind of the sample's one hole: find it by encoding the
         // facts with no holes and reading the offset after the hole count.
         let mut no_holes = sample();
         no_holes.holes.clear();
-        let prefix = no_holes.encode().expect("encodes").len();
+        // The encoding ends with the empty ABI list's count (4 bytes).
+        let prefix = no_holes.encode().expect("encodes").len() - 4;
         // enclosing opt (5) + span (8) after the u32 hole count.
         let kind_at = prefix + 5 + 8;
         assert_eq!(bytes[kind_at], 0x01);
         let mut b = bytes.clone();
-        b[kind_at] = HOLE_TAG_PARSE_ERROR;
-        let e = UnitFacts::decode(&b).expect_err("reserved hole kind");
-        assert!(e.to_string().contains("parse-error hole tag"), "{e}");
         b[kind_at] = 0x09;
         let e = UnitFacts::decode(&b).expect_err("unknown hole kind");
         assert!(e.to_string().contains("unknown hole kind tag"), "{e}");
@@ -1661,7 +2234,7 @@ mod tests {
             no_refs.matches.clear();
             no_refs.holes.clear();
             // header .. symbols, then the reference count.
-            no_refs.encode().expect("encodes").len() - 12 + 4
+            no_refs.encode().expect("encodes").len() - 16 + 4
         };
         let r1 = reference_bytes(&f.references[0]).len();
         let a = start + r1;
@@ -1765,6 +2338,248 @@ mod tests {
         b[form_at + 1] = 0x09;
         let e = UnitFacts::decode(&b).expect_err("unknown path attribute");
         assert!(e.to_string().contains("unknown path attribute tag"), "{e}");
+    }
+
+    #[test]
+    fn versions_one_and_two_are_refused_by_number() {
+        // Packet CODE-3 made the encoding version 3. Older bytes are not
+        // read as if they were new: the version check names both numbers.
+        for (facts, what) in [(sample(), "rust"), (c_sample(), "c family")] {
+            let bytes = facts.encode().expect("encodes");
+            assert_eq!(bytes[13..15], 3u16.to_le_bytes(), "{what}: version 3");
+            for old in [0u16, 1, 2, 4] {
+                let mut b = bytes.clone();
+                b[13..15].copy_from_slice(&old.to_le_bytes());
+                let e = UnitFacts::decode(&b).expect_err("another version");
+                let t = e.to_string();
+                assert!(
+                    t.contains("unknown unit facts encoding version")
+                        && t.contains(&format!("version={old}, supported=3")),
+                    "{what}: {t}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn c_family_units_round_trip_and_every_truncation_is_refused() {
+        for f in [c_sample(), floor_sample()] {
+            let bytes = f.encode().expect("encodes");
+            let back = UnitFacts::decode(&bytes).expect("decodes");
+            assert_eq!(back, f);
+            assert_eq!(back.encode().expect("re-encodes"), bytes);
+            for cut in 0..bytes.len() {
+                assert!(UnitFacts::decode(&bytes[..cut]).is_err(), "cut={cut}");
+            }
+            let mut longer = bytes.clone();
+            longer.push(1);
+            assert!(UnitFacts::decode(&longer).is_err(), "a trailing byte");
+        }
+        let floor = floor_sample();
+        assert!(floor.file_floor().is_some());
+        assert!(c_sample().file_floor().is_none());
+        let refused = UnitFacts::refused_in(Language::CFamily, d(3), 9, 2, b"too long".to_vec());
+        let rb = refused.encode().expect("encodes");
+        assert_eq!(UnitFacts::decode(&rb).expect("decodes"), refused);
+        assert_eq!(refused.language, Language::CFamily);
+    }
+
+    #[test]
+    fn c_family_tags_on_the_wire_are_checked() {
+        // The floor reason and the two counts follow the hole's enclosing
+        // option (1 byte: none), its span (8) and its kind tag (1); the hole
+        // list is the last but one, so its offset is found from the end:
+        // claimed (2 x (path 1+1+4+4+len, span 8)), count (4), abi count (4).
+        let f = floor_sample();
+        let bytes = f.encode().expect("encodes");
+        let claimed = (2 + 4 + 4 + 4 + 8) + (2 + 4 + 4 + 1 + 8);
+        let kind_at = bytes.len() - 4 - claimed - 4 - (1 + 8 + 4 + 4) - 1;
+        assert_eq!(bytes[kind_at], HOLE_TAG_FILE_FLOOR);
+        assert_eq!(bytes[kind_at + 1], FloorReason::SyntaxError.tag());
+        for bad in [0x00u8, 0x08, 0xff] {
+            let mut b = bytes.clone();
+            b[kind_at + 1] = bad;
+            let e = UnitFacts::decode(&b).expect_err("unknown floor reason");
+            assert!(e.to_string().contains("unknown floor reason tag"), "{e}");
+        }
+        // Another reason with the same counts breaks the count rule.
+        let mut b = bytes.clone();
+        b[kind_at + 1] = FloorReason::NulByte.tag();
+        let e = UnitFacts::decode(&b).expect_err("counts under another reason");
+        assert!(e.to_string().contains("node counts do not fit"), "{e}");
+
+        // The ABI role of the last ABI name of the parsed sample: its name
+        // is 4 bytes with a 4-byte length, the role sits before it.
+        let c = c_sample();
+        let bytes = c.encode().expect("encodes");
+        let role_at = bytes.len() - 4 - 4 - 1;
+        assert_eq!(bytes[role_at], AbiRole::CUnmarked.tag());
+        for bad in [0x00u8, 0x06, 0xff] {
+            let mut b = bytes.clone();
+            b[role_at] = bad;
+            let e = UnitFacts::decode(&b).expect_err("unknown role");
+            assert!(e.to_string().contains("unknown ABI role tag"), "{e}");
+        }
+        let mut b = bytes.clone();
+        b[role_at] = AbiRole::RustExport.tag();
+        let e = UnitFacts::decode(&b).expect_err("a Rust role in a C-family unit");
+        assert!(e.to_string().contains("ABI role does not fit"), "{e}");
+
+        // The include form of the first reference: path (1+1+4, then two
+        // segments 4+1 and 4+3), the place tag, then the form.
+        let mut no_refs = c.clone();
+        no_refs.references.clear();
+        no_refs.abi.clear();
+        // header .. modules, then the reference count; the tail of the
+        // empty unit is references (4), matches (4), holes (4), abi (4).
+        let refs_at = no_refs.encode().expect("encodes").len() - 16 + 4;
+        let form_at = refs_at + (1 + 1 + 4) + (4 + 1) + (4 + 3) + 1;
+        assert_eq!(bytes[form_at - 1], 0x08, "the include place tag");
+        assert_eq!(bytes[form_at], IncludeForm::Quote.tag());
+        let mut b = bytes.clone();
+        b[form_at] = 0x04;
+        let e = UnitFacts::decode(&b).expect_err("unknown include form");
+        assert!(e.to_string().contains("unknown include form tag"), "{e}");
+    }
+
+    #[test]
+    fn c_family_rules_are_refused_by_name() {
+        let mut f = c_sample();
+        f.references[0].place = Place::Type;
+        refused_with(f, "an include reference outside a C-family unit");
+
+        let mut f = sample();
+        f.references[3].place = Place::Include {
+            form: IncludeForm::Angle,
+        };
+        refused_with(f, "an include reference outside a C-family unit");
+
+        let mut f = c_sample();
+        f.references[0].path.qself = true;
+        refused_with(f, "marked qualified-self");
+
+        let mut f = c_sample();
+        f.references[0].path.segments.clear();
+        refused_with(f, "a path has no segment");
+
+        let mut f = c_sample();
+        f.expr_macros = 1;
+        refused_with(f, "a C-family unit carries matches or expression macros");
+
+        let mut f = c_sample();
+        f.holes.push(Hole {
+            enclosing: None,
+            span: span(210, 220),
+            kind: HoleKind::MacroCall { path: path(&["m"]) },
+            claimed: Vec::new(),
+        });
+        refused_with(f, "a macro-call hole in a C-family unit");
+
+        let mut f = sample();
+        f.holes = floor_sample().holes;
+        refused_with(f, "a file-floor hole outside a C-family unit");
+
+        // The floor is the whole unit: nothing beside it, over all of it.
+        let mut f = floor_sample();
+        f.holes[0].span = span(0, 49);
+        refused_with(f, "not the unit's one hole over the whole file");
+        let mut f = floor_sample();
+        f.byte_len = 300;
+        f.holes[0].span = span(0, 300);
+        f.symbols = c_sample().symbols;
+        f.modules = c_sample().modules;
+        refused_with(f, "a unit at the file floor carries symbols");
+        let mut f = floor_sample();
+        f.holes[0].claimed[0].path = path(&["a", "b"]);
+        refused_with(f, "claims something that is not a single name");
+        let mut f = floor_sample();
+        f.holes[0].kind = HoleKind::FileFloor {
+            reason: FloorReason::SyntaxError,
+            at: span(0, 0),
+            errors: 0,
+            missing: 0,
+        };
+        refused_with(f, "node counts do not fit its reason");
+        let mut f = floor_sample();
+        f.holes[0].kind = HoleKind::FileFloor {
+            reason: FloorReason::GrammarDoesNotCover,
+            at: span(0, 0),
+            errors: 0,
+            missing: 1,
+        };
+        refused_with(f, "node counts do not fit its reason");
+        let mut f = floor_sample();
+        f.holes[0].kind = HoleKind::FileFloor {
+            reason: FloorReason::NulByte,
+            at: span(50, 51),
+            errors: 0,
+            missing: 0,
+        };
+        refused_with(f, "outside the file");
+
+        // ABI names: order, index, role against language and kind.
+        let mut f = c_sample();
+        f.abi.swap(0, 1);
+        refused_with(f, "ABI names are not strictly ascending");
+        let mut f = c_sample();
+        f.abi[1] = f.abi[0].clone();
+        refused_with(f, "ABI names are not strictly ascending");
+        let mut f = c_sample();
+        f.abi[1].symbol = 3;
+        refused_with(f, "symbol index is out of range");
+        let mut f = c_sample();
+        f.abi[0].symbol = 0;
+        refused_with(f, "ABI role does not fit");
+        let mut f = c_sample();
+        f.abi[0].name.clear();
+        refused_with(f, "an ABI name is empty");
+        let mut f = sample();
+        f.abi = vec![AbiItem {
+            symbol: 2,
+            role: AbiRole::RustImport,
+            name: b"f".to_vec(),
+        }];
+        refused_with(f, "ABI role does not fit");
+        let mut f = sample();
+        f.abi = vec![AbiItem {
+            symbol: 2,
+            role: AbiRole::RustExport,
+            name: b"f".to_vec(),
+        }];
+        f.encode().expect("an export on a function is in order");
+        let mut f = UnitFacts::refused(d(1), 10, 1, b"r".to_vec());
+        f.abi = vec![AbiItem {
+            symbol: 0,
+            role: AbiRole::RustExport,
+            name: b"f".to_vec(),
+        }];
+        refused_with(f, "a refused unit carries facts");
+    }
+
+    #[test]
+    fn floor_reason_and_role_tags_are_distinct_and_round_trip() {
+        for (i, r) in FloorReason::all().iter().enumerate() {
+            assert_eq!(r.tag() as usize, i + 1);
+            assert_eq!(FloorReason::from_tag(r.tag()), Some(*r));
+            assert!(!r.text().is_empty());
+        }
+        assert_eq!(FloorReason::from_tag(0), None);
+        assert_eq!(FloorReason::from_tag(8), None);
+        assert_eq!(
+            FloorReason::GrammarDoesNotCover.text(),
+            "grammar does not cover this language"
+        );
+        for (i, r) in ABI_ROLES.iter().enumerate() {
+            assert_eq!(r.tag() as usize, i + 1);
+            assert_eq!(AbiRole::from_tag(r.tag()), Some(*r));
+            assert_eq!(r.is_rust(), i < 3);
+        }
+        assert_eq!(AbiRole::from_tag(0), None);
+        assert_eq!(AbiRole::from_tag(6), None);
+        assert_eq!(Language::from_tag(1), Some(Language::Rust));
+        assert_eq!(Language::from_tag(2), Some(Language::CFamily));
+        assert_eq!(Language::from_tag(0), None);
+        assert_eq!(Language::from_tag(3), None);
     }
 
     #[test]

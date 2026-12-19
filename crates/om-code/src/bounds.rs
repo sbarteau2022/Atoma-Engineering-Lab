@@ -38,7 +38,63 @@
 //! hostile-input tests parse a file at each bound, in every family above,
 //! on the parse thread, in a debug build.
 
+//!
+//! # The C family (packet CODE-3)
+//!
+//! `tree-sitter` does not parse by recursive descent, and every walk of
+//! its tree in [`crate::c_family`] is a loop, so no stack depth depends on
+//! the input there. The bounds below keep the work bounded instead, and
+//! give hostile nesting a typed outcome: a file past one of them is kept
+//! at the file floor with the reason `nesting_bound`.
+//!
+//! - [`MAX_C_UNIT_BYTES`]: a file the parser is handed is at most this
+//!   long (a longer one is refused). The parser's worst case found is
+//!   quadratic in the length, so the bound is what keeps a hostile file's
+//!   cost down; the longest C-family file tracked here is about a ninth of
+//!   it.
+//! - [`MAX_C_BRACKET_DEPTH`], checked on the raw bytes before the parser
+//!   runs ([`bracket_depth`]): `(`, `[` and `{` open, `)`, `]` and `}`
+//!   close (never below zero), wherever they stand. A bracket in a comment
+//!   or a string counts too, so the measure is an upper bound of the code's
+//!   own nesting and can floor a file whose prose is unbalanced; it never
+//!   lets a deeper one through.
+//! - [`MAX_C_TREE_DEPTH`], checked on the syntax tree: nesting that needs
+//!   no bracket (`!!!!x`, `a = b = c`, `*****p`).
+//! - [`MAX_C_SYMBOL_DEPTH`]: namespaces and classes inside one another. A
+//!   symbol's digest reads its whole node, so the work is the file's
+//!   length times this depth at most.
+
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
+
+/// Longest C-family file handed to the parser.
+pub const MAX_C_UNIT_BYTES: usize = 1 << 20;
+/// Deepest bracket nesting a C-family file's bytes may have.
+pub const MAX_C_BRACKET_DEPTH: usize = 256;
+/// Deepest syntax tree a C-family file may have.
+pub const MAX_C_TREE_DEPTH: usize = 2048;
+/// Most symbols (namespaces, classes) that may enclose a C-family symbol.
+pub const MAX_C_SYMBOL_DEPTH: usize = 32;
+
+/// The deepest bracket nesting of `bytes`, or the offset of the first
+/// bracket past [`MAX_C_BRACKET_DEPTH`].
+pub fn bracket_depth(bytes: &[u8]) -> Result<usize, usize> {
+    let mut depth = 0usize;
+    let mut deepest = 0usize;
+    for (i, b) in bytes.iter().enumerate() {
+        match b {
+            b'(' | b'[' | b'{' => {
+                depth += 1;
+                if depth > MAX_C_BRACKET_DEPTH {
+                    return Err(i);
+                }
+                deepest = deepest.max(depth);
+            }
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    Ok(deepest)
+}
 
 /// Deepest delimiter nesting a file may have.
 pub const MAX_DELIMITER_DEPTH: usize = 128;
@@ -205,6 +261,18 @@ mod tests {
         assert_eq!(reach("x => y z, w").chain, 3);
         assert_eq!(reach("a -> b").chain, 4);
         assert_eq!(reach("((()))").depth, 3);
+    }
+
+    #[test]
+    fn bracket_depth_counts_and_stops_at_the_bound() {
+        assert_eq!(bracket_depth(b""), Ok(0));
+        assert_eq!(bracket_depth(b"f(a[1]) { g(); }"), Ok(2));
+        // A closer with nothing open is not counted below zero.
+        assert_eq!(bracket_depth(b")))(("), Ok(2));
+        let at = "(".repeat(MAX_C_BRACKET_DEPTH);
+        assert_eq!(bracket_depth(at.as_bytes()), Ok(MAX_C_BRACKET_DEPTH));
+        let past = format!("x{}", "{".repeat(MAX_C_BRACKET_DEPTH + 1));
+        assert_eq!(bracket_depth(past.as_bytes()), Err(MAX_C_BRACKET_DEPTH + 1));
     }
 
     #[test]

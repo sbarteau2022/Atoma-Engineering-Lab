@@ -83,7 +83,9 @@ fn macros_others_are_holes_with_claimed_references() {
     assert_eq!(f.expr_macros, 0);
     assert_eq!(f.holes.len(), 3);
     let h = &f.holes[0];
-    let HoleKind::MacroCall { path } = &h.kind;
+    let HoleKind::MacroCall { path } = &h.kind else {
+        panic!("a Rust unit's hole is a macro call");
+    };
     assert_eq!(path.text(), "my_macro");
     let claimed: Vec<String> = h.claimed.iter().map(|c| c.path.text()).collect();
     assert_eq!(claimed, vec!["a::b", "c", "self::e", "::g::h"]);
@@ -98,13 +100,17 @@ fn macros_others_are_holes_with_claimed_references() {
         slice(src, h.span),
         "my_macro!(a::b, c, 'life, $d, fn, self::e, ::g::h, 42)"
     );
-    let HoleKind::MacroCall { path } = &f.holes[1].kind;
+    let HoleKind::MacroCall { path } = &f.holes[1].kind else {
+        panic!("a Rust unit's hole is a macro call");
+    };
     assert_eq!(
         path.text(),
         "other::println",
         "only std, core and alloc roots are standard"
     );
-    let HoleKind::MacroCall { path } = &f.holes[2].kind;
+    let HoleKind::MacroCall { path } = &f.holes[2].kind else {
+        panic!("a Rust unit's hole is a macro call");
+    };
     assert_eq!(
         path.text(),
         "println",

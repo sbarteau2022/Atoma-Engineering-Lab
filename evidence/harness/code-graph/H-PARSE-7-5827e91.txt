@@ -1,0 +1,309 @@
+H-PARSE-7 and the C-family measurements of packet CODE-3
+Packet CODE-3, 2026-12-19. Base commit 5827e91 with the CODE-3 change staged
+(uncommitted at measurement time; the file name carries the base). Every
+number below was printed by a command given here; none is estimated.
+
+Machine: cloud VM, 4 CPUs, Linux, not the M1. rustc 1.97.0, cargo 1.97.0,
+cc 13.3.0 (the grammar's C sources are compiled by the `cc` crate). All
+binaries are debug builds (`cargo build`, no `--release`), so the wall times
+are debug wall times.
+
+1. H-PARSE-7: the lock
+Hypothesis (R22 card, 22.6): "The lab's lock grows by four packages with the
+feature on and by none with it off."
+
+Measured:
+  packages in Cargo.lock at 5827e91:        403
+  packages in Cargo.lock with this change:  407   (+4)
+  added: streaming-iterator 0.1.9, tree-sitter 0.27.3, tree-sitter-cpp 0.23.4,
+         tree-sitter-language 0.1.9
+  lines of Cargo.lock changed: 36 inserted, 0 removed, 0 other package moved.
+
+Reading: the lock grew by four, as the hypothesis says for the feature on.
+Its second half is not met as written and cannot be: cargo keeps one lock
+for the workspace and lists an optional dependency whatever the features,
+so the lock holds the four packages with the feature off too. What the
+feature decides is what is built:
+  `cargo tree -p om-code -e normal,build` (feature off): 16 packages,
+      none of the four.
+  `cargo tree -p om-code --features c-family -e normal,build`: 28 packages:
+      the four, and eight the lock already held for other crates
+      (aho-corasick, cc, find-msvc-tools, memchr, regex, regex-automata,
+      regex-syntax, shlex).
+  `cargo tree --workspace -e normal,build` (default features): no
+      tree-sitter package and no streaming-iterator.
+cargo resolved the two new requirements and also moved two unrelated lines
+(anstyle-query and anstyle-wincon to a newer windows-sys); those two lines
+were put back by hand and `cargo metadata --locked` accepts the lock, so
+the change to the lock is the four packages and nothing else.
+
+2. The tracked C-family files of this repository
+`git ls-files` at measurement: 2,688 paths; 603 `.rs` (all parsed, 0
+refused), 128 C-family, 1,957 other paths skipped.
+
+| extension | files | parsed to symbols | file level | refused |
+|-----------|-------|-------------------|------------|---------|
+| .c        | 0     | 0                 | 0          | 0       |
+| .h        | 39    | 32                | 7          | 0       |
+| .cc       | 1     | 1                 | 0          | 0       |
+| .cpp      | 65    | 42                | 23         | 0       |
+| .hpp      | 0     | 0                 | 0          | 0       |
+| .cxx      | 0     | 0                 | 0          | 0       |
+| .hh       | 0     | 0                 | 0          | 0       |
+| .mm       | 11    | 0                 | 11         | 0       |
+| .metal    | 12    | 0                 | 12         | 0       |
+| total     | 128   | 75                | 53         | 0       |
+
+File-level reasons:
+  the grammar's tree holds an ERROR or MISSING node: 30
+  grammar does not cover this language (.mm, .metal):  23
+  NUL byte, not UTF-8, nesting bound, name bound, not modelled: 0 each
+Deepest bracket nesting of a file parsed to symbols: 13 (bound 256).
+Longest tracked C-family file: 112,838 bytes (bound 1,048,576).
+`#include` lines in the 75 files parsed to symbols: 513, equal to a line
+scan written in the tests (tests/suite/c_family.rs).
+
+The 30 files kept at file level for a syntax error node (path, line of the
+first such node, counts):
+  native/rt/rt_abi.h line 52 (byte 3254): 2 error, 0 missing
+  native/rt/rt_paged_sdpa.h line 70 (byte 3796): 0 error, 5 missing
+  native/rt/rt_reference_executor.cpp line 533 (byte 28931): 1 error, 0 missing
+  native/rt/rt_testing.h line 71 (byte 3740): 0 error, 1 missing
+  native/rt/rt_torus_kernel.h line 63 (byte 2664): 0 error, 1 missing
+  native/rt/tests/parity_trace.cpp line 40 (byte 1398): 6 error, 0 missing
+  native/rt/tests/probe_step_timeline.cpp line 131 (byte 5933): 2 error, 0 missing
+  native/rt/tests/test_attention.cpp line 330 (byte 12444): 0 error, 1 missing
+  native/rt/tests/test_content_tag.cpp line 318 (byte 20686): 0 error, 1 missing
+  native/rt/tests/test_engine.cpp line 1363 (byte 53071): 0 error, 1 missing
+  native/rt/tests/test_fault.cpp line 44 (byte 1866): 0 error, 1 missing
+  native/rt/tests/test_plan_validator.cpp line 276 (byte 9677): 6 error, 7 missing
+  native/rt/tests/test_pools.cpp line 450 (byte 14949): 0 error, 1 missing
+  native/rt/tests/test_position.cpp line 201 (byte 12284): 0 error, 1 missing
+  native/rt/tests/test_reference_executor.cpp line 434 (byte 17888): 0 error, 1 missing
+  native/rt/tests/test_sha256.cpp line 108 (byte 3355): 0 error, 1 missing
+  native/rt/tests/test_substrate.cpp line 18 (byte 669): 2 error, 0 missing
+  sandbox/engine-core/native/rt/rt_abi.h line 46 (byte 2791): 2 error, 0 missing
+  sandbox/engine-core/native/rt/rt_reference_executor.cpp line 375 (byte 18814): 1 error, 0 missing
+  sandbox/engine-core/native/rt/tests/test_attention.cpp line 328 (byte 12292): 0 error, 1 missing
+  sandbox/engine-core/native/rt/tests/test_engine.cpp line 1048 (byte 40577): 0 error, 1 missing
+  sandbox/engine-core/native/rt/tests/test_plan_validator.cpp line 274 (byte 9520): 6 error, 7 missing
+  sandbox/engine-core/native/rt/tests/test_pools.cpp line 443 (byte 14718): 0 error, 1 missing
+  sandbox/engine-core/native/rt/tests/test_position.cpp line 199 (byte 12133): 0 error, 1 missing
+  sandbox/engine-core/native/rt/tests/test_reference_executor.cpp line 366 (byte 14729): 0 error, 1 missing
+  sandbox/engine-core/native/rt/tests/test_sha256.cpp line 106 (byte 3206): 0 error, 1 missing
+  sandbox/mlx-executor/native/rt/tests/test_mlx_executor.cpp line 196 (byte 7349): 0 error, 1 missing
+  sandbox/paged-attention/native/rt/rt_paged_sdpa.h line 45 (byte 2210): 0 error, 3 missing
+  sandbox/qmv-rows/native/rt/rt_qmv_rows.h line 17 (byte 1086): 0 error, 1 missing
+  sandbox/qmv-rows/native/rt/tests/probe_row_invariance.cpp line 548 (byte 28079): 2 error, 0 missing
+
+Of the seven headers among them, four carry the guard
+  #ifdef __cplusplus / extern "C" { / #endif ... #ifdef __cplusplus / } / #endif
+(native/rt/rt_abi.h, sandbox/engine-core/native/rt/rt_abi.h,
+native/rt/rt_testing.h, native/rt/rt_torus_kernel.h: `grep -c __cplusplus`
+gives 3, 3, 2, 2). The preprocessor is not run, so the grammar sees an
+`extern "C" {` whose closing brace sits in another conditional. In the other
+three (both rt_paged_sdpa.h, rt_qmv_rows.h) the first error node lies at a
+declaration with a `= {}` default argument. The causes in the 23 `.cpp`
+files were not examined one by one.
+
+3. Rust `extern "C"` names against the C-family declarations
+`om-code link` over the same 2,688 paths. Units: 554 (426 Rust in workspace
+members, 128 C-family); 501 placed, 53 floored, 0 refused; 177 Rust files
+outside every workspace member. A name is counted once for each Rust item
+that writes it (imports of a C `extern` block, and `no_mangle` or
+`export_name` functions with the C ABI).
+
+| where the Rust item is            | names | proven | ambiguous | unproven | unresolved |
+|-----------------------------------|-------|--------|-----------|----------|------------|
+| in the graph (workspace members)  | 37    | 1      | 12        | 14       | 10         |
+| outside every workspace member    | 79    | 3      | 64        | 8        | 4          |
+| total                             | 116   | 4      | 76        | 22       | 14         |
+
+What "proven" states: the name is the same byte for byte, exactly one
+C-family function declaration of that name was parsed, and no file kept at
+file level writes the name. It does not state that the signatures agree;
+nothing compares them.
+"ambiguous": two or more parsed declarations (a header's prototype and a
+`.cpp` definition are two). "unproven": one parsed declaration, and a file
+kept at file level also writes the name. "unresolved": no parsed
+declaration; `abi_only_in_floored` when a file kept at file level writes
+the name, `abi_no_declaration` when none does.
+
+Unresolved by reason: abi_no_declaration 3 in the graph and 3 outside;
+abi_only_in_floored 7 in the graph and 1 outside; abi_name_unreadable 0.
+
+`includes` links: 0 proven (never proven by rule), 102 ambiguous, 24
+unproven (one candidate), 376 external (angle form, no tracked file), 11
+unresolved.
+
+Every name, as `om-code link` printed it (standing, name, Rust site;
+`outside` marks a Rust file in no workspace member):
+  abi ambiguous:2 rt_engine_create crates/om-engine-sys/src/engine.rs:735
+  abi unproven rt_engine_create_mlx crates/om-engine-sys/src/engine.rs:742
+  abi ambiguous:2 rt_engine_destroy crates/om-engine-sys/src/engine.rs:751
+  abi ambiguous:2 rt_engine_describe crates/om-engine-sys/src/engine.rs:752
+  abi ambiguous:2 rt_page_alloc crates/om-engine-sys/src/engine.rs:757
+  abi ambiguous:2 rt_page_free crates/om-engine-sys/src/engine.rs:763
+  abi ambiguous:2 rt_snapshot_alloc crates/om-engine-sys/src/engine.rs:769
+  abi ambiguous:2 rt_snapshot_free crates/om-engine-sys/src/engine.rs:775
+  abi ambiguous:2 rt_page_read_raw crates/om-engine-sys/src/engine.rs:781
+  abi ambiguous:2 rt_page_write_raw crates/om-engine-sys/src/engine.rs:788
+  abi ambiguous:2 rt_snapshot_read_raw crates/om-engine-sys/src/engine.rs:795
+  abi ambiguous:2 rt_snapshot_write_raw crates/om-engine-sys/src/engine.rs:802
+  abi ambiguous:2 rt_submit crates/om-engine-sys/src/engine.rs:809
+  abi unproven rt_engine_set_content_check crates/om-engine-sys/src/engine.rs:815
+  abi unproven rt_engine_set_overlap crates/om-engine-sys/src/engine.rs:820
+  abi unproven rt_engine_end_sequence crates/om-engine-sys/src/engine.rs:821
+  abi unproven rt_engine_set_capture crates/om-engine-sys/src/engine.rs:826
+  abi unproven rt_capture_read crates/om-engine-sys/src/engine.rs:827
+  abi unproven rt_capture_release crates/om-engine-sys/src/engine.rs:837
+  abi unproven rt_engine_overlap_get crates/om-engine-sys/src/engine.rs:838
+  abi unproven rt_engine_rows_get crates/om-engine-sys/src/engine.rs:843
+  abi unproven rt_engine_kernel_answer crates/om-engine-sys/src/engine.rs:849
+  abi unproven rt_collect_detail crates/om-engine-sys/src/engine.rs:854
+  abi unproven rt_substrate_describe crates/om-engine-sys/src/lib.rs:153
+  abi unproven rt_accel_describe crates/om-engine-sys/src/lib.rs:154
+  abi unproven rt_accel_arch_describe crates/om-engine-sys/src/lib.rs:155
+  abi proven om_abi_layout crates/om-engine-sys/src/lib.rs:156
+  abi unresolved:abi_no_declaration CC_SHA256_Init crates/om-engine-sys/src/sha256.rs:36
+  abi unresolved:abi_no_declaration CC_SHA256_Update crates/om-engine-sys/src/sha256.rs:37
+  abi unresolved:abi_no_declaration CC_SHA256_Final crates/om-engine-sys/src/sha256.rs:38
+  abi unresolved:abi_only_in_floored rt_torus_status_name crates/om-engine-sys/src/torus_kernel.rs:24
+  abi unresolved:abi_only_in_floored rt_torus_quantize crates/om-engine-sys/src/torus_kernel.rs:25
+  abi unresolved:abi_only_in_floored rt_torus_pipeline_create crates/om-engine-sys/src/torus_kernel.rs:26
+  abi unresolved:abi_only_in_floored rt_torus_pipeline_destroy crates/om-engine-sys/src/torus_kernel.rs:32
+  abi unresolved:abi_only_in_floored rt_torus_pipeline_max_threads crates/om-engine-sys/src/torus_kernel.rs:33
+  abi unresolved:abi_only_in_floored rt_torus_push crates/om-engine-sys/src/torus_kernel.rs:34
+  abi unresolved:abi_only_in_floored rt_torus_readout crates/om-engine-sys/src/torus_kernel.rs:46
+  abi outside ambiguous:2 rt_abi_version sandbox/discover/src/rt/abi.rs:416
+  abi outside ambiguous:2 rt_version sandbox/discover/src/rt/abi.rs:417
+  abi outside ambiguous:2 rt_engine_create sandbox/discover/src/rt/abi.rs:418
+  abi outside unproven rt_engine_create_weighted sandbox/discover/src/rt/abi.rs:425
+  abi outside ambiguous:2 rt_engine_destroy sandbox/discover/src/rt/abi.rs:433
+  abi outside ambiguous:2 rt_engine_describe sandbox/discover/src/rt/abi.rs:434
+  abi outside ambiguous:2 rt_engine_stats_get sandbox/discover/src/rt/abi.rs:435
+  abi outside ambiguous:2 rt_submit sandbox/discover/src/rt/abi.rs:436
+  abi outside ambiguous:2 rt_collect sandbox/discover/src/rt/abi.rs:437
+  abi outside ambiguous:2 rt_page_alloc sandbox/discover/src/rt/abi.rs:438
+  abi outside ambiguous:2 rt_page_free sandbox/discover/src/rt/abi.rs:439
+  abi outside ambiguous:2 rt_page_copy sandbox/discover/src/rt/abi.rs:440
+  abi outside ambiguous:2 rt_page_spill sandbox/discover/src/rt/abi.rs:441
+  abi outside ambiguous:2 rt_page_restore sandbox/discover/src/rt/abi.rs:442
+  abi outside ambiguous:2 rt_snapshot_alloc sandbox/discover/src/rt/abi.rs:443
+  abi outside ambiguous:2 rt_snapshot_free sandbox/discover/src/rt/abi.rs:444
+  abi outside ambiguous:2 rt_kv_slot_count sandbox/discover/src/rt/abi.rs:445
+  abi outside ambiguous:2 rt_kv_slot_get sandbox/discover/src/rt/abi.rs:446
+  abi outside ambiguous:2 rt_page_read sandbox/discover/src/rt/abi.rs:447
+  abi outside ambiguous:2 rt_page_write sandbox/discover/src/rt/abi.rs:448
+  abi outside ambiguous:2 rt_snapshot_read sandbox/discover/src/rt/abi.rs:449
+  abi outside ambiguous:2 rt_snapshot_write sandbox/discover/src/rt/abi.rs:450
+  abi outside ambiguous:2 rt_page_read_raw sandbox/discover/src/rt/abi.rs:451
+  abi outside ambiguous:2 rt_page_write_raw sandbox/discover/src/rt/abi.rs:452
+  abi outside ambiguous:2 rt_snapshot_read_raw sandbox/discover/src/rt/abi.rs:453
+  abi outside ambiguous:2 rt_snapshot_write_raw sandbox/discover/src/rt/abi.rs:454
+  abi outside ambiguous:2 rt_embed_pool_init sandbox/discover/src/rt/abi.rs:455
+  abi outside ambiguous:2 rt_embed_alloc sandbox/discover/src/rt/abi.rs:456
+  abi outside ambiguous:2 rt_embed_free sandbox/discover/src/rt/abi.rs:457
+  abi outside ambiguous:2 rt_embed_write sandbox/discover/src/rt/abi.rs:458
+  abi outside ambiguous:2 rt_embed_read sandbox/discover/src/rt/abi.rs:459
+  abi outside ambiguous:2 rt_embed_stats_get sandbox/discover/src/rt/abi.rs:460
+  abi outside ambiguous:2 rt_submit_with_embeds sandbox/discover/src/rt/abi.rs:468
+  abi outside proven hm_shell_dist_batch sandbox/harness/research-grade-harness/src/cpp_bridge.rs:15
+  abi outside proven hm_bridge_version sandbox/harness/research-grade-harness/src/cpp_bridge.rs:16
+  abi outside unresolved:abi_no_declaration cblas_sgemv sandbox/hypercore/runtime/core_lm/src/metal/mod.rs:56
+  abi outside unresolved:abi_no_declaration _Block_copy sandbox/hypercore/runtime/core_lm/vendor/block/src/lib.rs:69
+  abi outside unresolved:abi_no_declaration _Block_release sandbox/hypercore/runtime/core_lm/vendor/block/src/lib.rs:70
+  abi outside unresolved:abi_only_in_floored clock_gettime_nsec_np sandbox/mlx-executor/parity/src/decode_loop.rs:31
+  abi outside proven om_parity_gpu_architecture sandbox/mlx-executor/parity/src/mlx2.rs:60
+  abi outside ambiguous:2 rt_abi_version sandbox/scheduler/src/rt/abi.rs:416
+  abi outside ambiguous:2 rt_version sandbox/scheduler/src/rt/abi.rs:417
+  abi outside ambiguous:2 rt_engine_create sandbox/scheduler/src/rt/abi.rs:418
+  abi outside unproven rt_engine_create_weighted sandbox/scheduler/src/rt/abi.rs:425
+  abi outside ambiguous:2 rt_engine_destroy sandbox/scheduler/src/rt/abi.rs:433
+  abi outside ambiguous:2 rt_engine_describe sandbox/scheduler/src/rt/abi.rs:434
+  abi outside ambiguous:2 rt_engine_stats_get sandbox/scheduler/src/rt/abi.rs:435
+  abi outside ambiguous:2 rt_submit sandbox/scheduler/src/rt/abi.rs:436
+  abi outside ambiguous:2 rt_collect sandbox/scheduler/src/rt/abi.rs:437
+  abi outside ambiguous:2 rt_page_alloc sandbox/scheduler/src/rt/abi.rs:438
+  abi outside ambiguous:2 rt_page_free sandbox/scheduler/src/rt/abi.rs:439
+  abi outside ambiguous:2 rt_page_copy sandbox/scheduler/src/rt/abi.rs:440
+  abi outside ambiguous:2 rt_page_spill sandbox/scheduler/src/rt/abi.rs:441
+  abi outside ambiguous:2 rt_page_restore sandbox/scheduler/src/rt/abi.rs:442
+  abi outside ambiguous:2 rt_snapshot_alloc sandbox/scheduler/src/rt/abi.rs:443
+  abi outside ambiguous:2 rt_snapshot_free sandbox/scheduler/src/rt/abi.rs:444
+  abi outside ambiguous:2 rt_kv_slot_count sandbox/scheduler/src/rt/abi.rs:445
+  abi outside ambiguous:2 rt_kv_slot_get sandbox/scheduler/src/rt/abi.rs:446
+  abi outside ambiguous:2 rt_page_read sandbox/scheduler/src/rt/abi.rs:447
+  abi outside ambiguous:2 rt_page_write sandbox/scheduler/src/rt/abi.rs:448
+  abi outside ambiguous:2 rt_snapshot_read sandbox/scheduler/src/rt/abi.rs:449
+  abi outside ambiguous:2 rt_snapshot_write sandbox/scheduler/src/rt/abi.rs:450
+  abi outside ambiguous:2 rt_page_read_raw sandbox/scheduler/src/rt/abi.rs:451
+  abi outside ambiguous:2 rt_page_write_raw sandbox/scheduler/src/rt/abi.rs:452
+  abi outside ambiguous:2 rt_snapshot_read_raw sandbox/scheduler/src/rt/abi.rs:453
+  abi outside ambiguous:2 rt_snapshot_write_raw sandbox/scheduler/src/rt/abi.rs:454
+  abi outside ambiguous:2 rt_embed_pool_init sandbox/scheduler/src/rt/abi.rs:455
+  abi outside ambiguous:2 rt_embed_alloc sandbox/scheduler/src/rt/abi.rs:456
+  abi outside ambiguous:2 rt_embed_free sandbox/scheduler/src/rt/abi.rs:457
+  abi outside ambiguous:2 rt_embed_write sandbox/scheduler/src/rt/abi.rs:458
+  abi outside ambiguous:2 rt_embed_read sandbox/scheduler/src/rt/abi.rs:459
+  abi outside ambiguous:2 rt_embed_stats_get sandbox/scheduler/src/rt/abi.rs:460
+  abi outside ambiguous:2 rt_submit_with_embeds sandbox/scheduler/src/rt/abi.rs:468
+  abi outside unproven rt_m4_ffi_probe sandbox/scheduler/src/rt/mod.rs:138
+  abi outside unproven rt_m4_ffi_bench_int4_matmul sandbox/scheduler/src/rt/mod.rs:139
+  abi outside unproven rt_m4_ffi_bench_moe_postfix sandbox/scheduler/src/rt/mod.rs:140
+  abi outside unproven rt_m4_ffi_bench_splitkv sandbox/scheduler/src/rt/mod.rs:141
+  abi outside unproven rt_m4_ffi_bench_gdn_chunkwise sandbox/scheduler/src/rt/mod.rs:142
+  abi outside unproven rt_m4_ffi_verify_parity sandbox/scheduler/src/rt/mod.rs:143
+
+4. Wall time and byte equality (debug build, feature on, two runs each)
+  om-code index over the 2,688 paths: 13.0 s and 11.9 s; the printed lines
+      and every facts file byte-equal between the runs.
+  om-code link over the 2,688 paths:  16.4 s and 15.3 s; the same graph
+      bytes both runs.
+  index_digest: 5e4ea2f5bcd5656cfa25d270878d760a247cd080c4503203efbda1a83a3f50a8
+  graph bytes:  13865697
+  graph_digest: 3c0df997a515b80b7334dbecd24e956c2f20e36e7353ab11a271185d336cd337
+Both digests cover every tracked `.rs` and C-family byte, so they move with
+any later edit of such a file, this packet's own sources included.
+
+Bounds, printed by the tests (debug):
+  a 1,048,576-byte file of 50,461 prototypes parses in 1.8 s;
+  the worst case found below the byte bound, 1,048,575 bytes of nested `<`,
+      takes 23.6 s (the grammar's time grows faster than the input there;
+      the result is a typed floor). This time is printed, not asserted.
+
+5. The build without the feature (default)
+  om-code unit native/rt/rt_abi.h: exit 1, "a C-family file needs om-code
+      built with the cargo feature `c-family`".
+  om-code index and link over the 2,688 paths: exit 1, "the list holds 128
+      C-family paths ... build om-code with the cargo feature `c-family`, or
+      pass --rust-only to leave them out"; nothing written.
+  om-code link --rust-only: 426 units, "c family: 128 paths left out
+      (--rust-only)"; all 116 names unresolved (no C-family unit was read).
+
+6. Tests and mutants
+  cargo test --workspace (feature off): 2,385 passed, 0 failed, 26 ignored.
+  cargo test -p om-code --features c-family: 117 passed, 0 failed, 1 ignored
+      (the ignored one is the CODE-2 compiler oracle, which takes minutes).
+  25 hand mutants on the decision points of this packet: 23 killed by the
+      first suite; 2 survived. One survivor (the suffix match of an include
+      ignoring the path boundary) got a test and is killed. The other
+      (dropping the "inside a class" condition of an ABI name) is equivalent
+      under the pinned grammar: a member's name is a `field_identifier`
+      node, which the condition before it already excludes; a test now pins
+      that a member function is no ABI name.
+
+7. Reproduction
+  export CARGO_TARGET_DIR=<a scratch target directory>
+  git ls-files > /tmp/tracked.txt
+  grep -c '^\[\[package\]\]' Cargo.lock
+  git show 5827e91:Cargo.lock | grep -c '^\[\[package\]\]'
+  cargo tree -p om-code -e normal,build --prefix none | sort -u
+  cargo tree -p om-code --features c-family -e normal,build --prefix none | sort -u
+  cargo build -p om-code --features c-family
+  time $CARGO_TARGET_DIR/debug/om-code index . --list /tmp/tracked.txt --out /tmp/idx --commit 5827e91
+  time $CARGO_TARGET_DIR/debug/om-code link . --list /tmp/tracked.txt --out /tmp/graph.bin --commit 5827e91
+  cargo test -p om-code --features c-family -- --nocapture c_family
+  cargo build -p om-code
+  $CARGO_TARGET_DIR/debug/om-code link . --list /tmp/tracked.txt --out /tmp/g.bin
+  $CARGO_TARGET_DIR/debug/om-code link . --list /tmp/tracked.txt --out /tmp/g.bin --rust-only

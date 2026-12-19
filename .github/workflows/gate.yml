@@ -164,3 +164,32 @@ jobs:
 
       - name: Test om-harness-model with the edge feature
         run: cargo test -p om-harness-model --features edge
+
+  # The C-family unit facts of om-code (tree-sitter and its C++ grammar, four
+  # packages, two of them compiled with a C compiler) sit behind the
+  # non-default `c-family` feature (R22 card section 22, H-PARSE-7, packet
+  # CODE-3), so the job above compiles no C for it and its om-code refuses a
+  # C-family file by name. This job builds and tests om-code with the feature:
+  # the mixed-language index, the ABI links and their seams.
+  code-c-family:
+    name: om-code with the c-family feature
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # SHA-256 repository: see the first step of the first job.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install the stable Rust toolchain with clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache the Cargo registry and the target directory
+        uses: Swatinem/rust-cache@v2
+
+      - name: Clippy om-code with the c-family feature, warnings denied
+        run: cargo clippy -p om-code --features c-family --all-targets -- -D warnings
+
+      - name: Test om-code with the c-family feature
+        run: cargo test -p om-code --features c-family

@@ -11,6 +11,9 @@
 
 mod common;
 
+mod abi;
+#[cfg(feature = "c-family")]
+mod c_family;
 mod cli;
 mod digests;
 mod h_parse;

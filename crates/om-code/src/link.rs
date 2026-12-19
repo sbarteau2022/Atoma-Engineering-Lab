@@ -79,6 +79,41 @@
 //! A method call is a claimed link by name, counted against the workspace
 //! functions of that name, never proven.
 //!
+//! # The C family and the ABI (packet CODE-3)
+//!
+//! 7. Every C-family unit, wherever it lies, is a crate of its own
+//!    (`c-family#file=<path>`) with a root module; a unit that parsed clean
+//!    has its symbols placed under it. A unit at the file floor has the
+//!    root module alone, stands `floored`, and has a
+//!    [`HoleKind::FlooredFile`] hole with the identifiers it writes.
+//!    Nothing joins two C-family files: no translation unit is assembled.
+//! 8. Each `#include` is a claimed `includes` link, never a proven one.
+//!    Its candidates are the C-family units the written path could name
+//!    with no search path stated: the path relative to the including
+//!    file's directory, and every unit whose path is the written path or
+//!    ends with `/` and the written path (not tried when the written path
+//!    holds `.` or `..`). One candidate is [`Standing::Unproven`], several
+//!    are ambiguous; none is external for the angle form and unresolved
+//!    ([`Reason::IncludeNoFile`]) for the quote form; a macro operand is
+//!    unresolved ([`Reason::IncludeComputed`]). An absolute path has no
+//!    candidate.
+//! 9. Each ABI name of a placed Rust unit (`UnitFacts::abi`) is looked up
+//!    among the ABI names of the parsed C-family units (`c_linkage` and
+//!    `c_unmarked` alike: a declaration and its definition are two). With
+//!    `n` such symbols and `m` C-family units that are refused or are at
+//!    the floor and write the name: `n = 1, m = 0` is a proven `abi` link
+//!    from the Rust item to the C symbol; `n >= 2` is ambiguous; `n = 1,
+//!    m > 0` is unproven; `n = 0` is unresolved
+//!    ([`Reason::AbiOnlyInFloored`] when `m > 0`, else
+//!    [`Reason::AbiNoDeclaration`]). A name the Rust parser could not read,
+//!    or one longer than a path segment, is unresolved
+//!    ([`Reason::AbiNameUnreadable`]). Proven means: the same name, and a
+//!    declaration on each side. No signature is compared, and whether the
+//!    two are linked into one binary is not known here. A Rust export is
+//!    not looked up among Rust imports. The ABI names of Rust files with no
+//!    symbol in the graph (outside every member, or unplaced) are listed
+//!    with the same standing in [`Linked::abi_outside`] and are not links.
+//!
 //! Not done (D9): type inference, trait dispatch, macro expansion, `cfg`
 //! (both sides are kept), privacy, generic parameters and local bindings
 //! (a single name that is one of them is unresolved, reason
@@ -87,13 +122,14 @@
 use crate::manifest::{Extern, Workspace};
 use crate::{line_of_starts, render, symbol_id};
 use om_ir::code_graph::{
-    CodePath, HoleKind as UnitHoleKind, ParseStatus, PathAttr, Place, Span, SymbolKind, UnitFacts,
-    Visibility,
+    AbiRole, CodePath, HoleKind as UnitHoleKind, IncludeForm, Language, ParseStatus, PathAttr,
+    Place, Span, SymbolKind, UnitFacts, Visibility, MAX_SEGMENT_BYTES,
 };
 use om_ir::code_link::{
     claimed_bytes, crate_root, hole_bytes, proven_bytes, symbol_cmp, ClaimedLink, CodeGraph,
     FileHole, GraphCrate, GraphSymbol, GraphUnit, HoleKind, Hop, LinkKind, ProvenLink, Reason,
-    Site, Standing, TargetKind, UnitStanding, MAX_HOPS, MAX_NAME_BYTES, REEXPORT_DEPTH,
+    Site, Standing, TargetKind, UnitStanding, C_FAMILY_PACKAGE, MAX_HOPS, MAX_NAME_BYTES,
+    REEXPORT_DEPTH,
 };
 use om_ir::harness::Digest32;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -120,12 +156,54 @@ pub fn line_starts(bytes: &[u8]) -> Vec<u32> {
     out
 }
 
-/// The link step's answer: the graph, and the `.rs` files that lie in no
-/// workspace member (not linked, listed so nothing is dropped unsaid).
+/// The link step's answer: the graph, the `.rs` files that lie in no
+/// workspace member (not linked, listed so nothing is dropped unsaid), and
+/// the ABI names of the Rust files that have no symbol in the graph.
 #[derive(Clone, Debug)]
 pub struct Linked {
     pub graph: CodeGraph,
     pub outside: Vec<String>,
+    pub abi_outside: Vec<AbiOutside>,
+}
+
+/// How an ABI name stands against the C-family units of the manifest
+/// (step 9 of the module documentation).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AbiStanding {
+    /// Exactly one parsed C-family symbol declares the name and no floored
+    /// or refused C-family unit writes it.
+    Proven,
+    /// This many parsed C-family symbols declare it.
+    Ambiguous(u32),
+    /// One declares it, and a floored or refused unit may too.
+    Unproven,
+    Unresolved(Reason),
+}
+
+impl AbiStanding {
+    pub fn text(&self) -> String {
+        match self {
+            AbiStanding::Proven => "proven".to_string(),
+            AbiStanding::Ambiguous(n) => format!("ambiguous:{n}"),
+            AbiStanding::Unproven => "unproven".to_string(),
+            AbiStanding::Unresolved(r) => format!("unresolved:{}", r.name()),
+        }
+    }
+}
+
+/// An ABI name of a Rust file that has no symbol in the graph: the file
+/// lies outside every workspace member, or no module declaration reaches
+/// it. It is no link; it is listed so the count of Rust `extern "C"` items
+/// is whole.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AbiOutside {
+    pub path: String,
+    pub line: u32,
+    pub name: Vec<u8>,
+    pub role: AbiRole,
+    /// True when the file lies in a workspace member and is unplaced.
+    pub unplaced: bool,
+    pub standing: AbiStanding,
 }
 
 /// The link step could not build a graph: the file, the line (0 when none)
@@ -280,6 +358,7 @@ enum ImpState {
 
 /// A claimed link's standing before the symbols are sorted.
 enum Claim {
+    Unproven(Vec<usize>),
     Ambiguous(Vec<usize>),
     ByName(u32),
     External,
@@ -331,6 +410,15 @@ fn segs_text(segments: &[Vec<u8>]) -> String {
         .map(|s| String::from_utf8_lossy(s).into_owned())
         .collect();
     parts.join("::")
+}
+
+/// Path segments joined by `/`, as an include wrote them.
+fn segs_joined(segments: &[Vec<u8>]) -> String {
+    let parts: Vec<String> = segments
+        .iter()
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .collect();
+    parts.join("/")
 }
 
 fn clamp_detail(s: String) -> Vec<u8> {
@@ -397,6 +485,8 @@ fn place_admits(place: &Place, k: SymbolKind) -> bool {
             SymbolKind::Variant | SymbolKind::Const | SymbolKind::Static | SymbolKind::Struct
         ),
         Place::MethodCallName => k == SymbolKind::Function,
+        // An include names a file, never a symbol of a Rust scope.
+        Place::Include { .. } => false,
     }
 }
 
@@ -1232,10 +1322,12 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
             });
         }
     }
-    let (inside, outside): (Vec<LinkUnit>, Vec<LinkUnit>) = all
+    // A C-family unit is linked wherever it lies; a Rust one only inside a
+    // workspace member.
+    let (inside, outside_units): (Vec<LinkUnit>, Vec<LinkUnit>) = all
         .into_iter()
-        .partition(|u| ws.package_of(&u.path).is_some());
-    let outside: Vec<String> = outside.into_iter().map(|u| u.path).collect();
+        .partition(|u| u.facts.language == Language::CFamily || ws.package_of(&u.path).is_some());
+    let outside: Vec<String> = outside_units.iter().map(|u| u.path.clone()).collect();
     let units = inside;
     for u in &units {
         if u.line_starts.first() != Some(&0) {
@@ -1337,6 +1429,55 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
         lk.place(k, unit, module, dir, 0)?;
     }
 
+    // The C family: one crate for each unit, floored and refused ones
+    // too (an include needs a symbol to name), and the symbols of the units
+    // that parsed clean.
+    let mut c_module: Vec<Option<usize>> = vec![None; units.len()];
+    for (ui, u) in units.iter().enumerate() {
+        if u.facts.language != Language::CFamily {
+            continue;
+        }
+        let root = crate_root(C_FAMILY_PACKAGE, TargetKind::CFile, u.path.as_bytes());
+        if root.len() > MAX_NAME_BYTES {
+            return Err(LinkError {
+                file: u.path.clone(),
+                line: 0,
+                what: format!(
+                    "the path is too long to name a C-family crate ({} bytes with its prefix, limit {MAX_NAME_BYTES})",
+                    root.len()
+                ),
+            });
+        }
+        let krate = lk.crates.len();
+        let module = lk.new_sym(GSym {
+            id: symbol_id(&root, b"", SymbolKind::Module),
+            kind: SymbolKind::Module,
+            krate,
+            qpath: Vec::new(),
+            name: Vec::new(),
+            unit: ui,
+            span: Span {
+                start: 0,
+                end: u32::try_from(u.facts.byte_len).unwrap_or(u32::MAX),
+            },
+            parent: None,
+            visibility: Visibility::Public,
+        });
+        lk.crates.push(CrateInfo {
+            root,
+            package: String::from_utf8_lossy(C_FAMILY_PACKAGE).into_owned(),
+            kind: TargetKind::CFile,
+            target: u.path.clone(),
+            root_unit: ui,
+            root_module: module,
+            prelude: BTreeMap::new(),
+        });
+        c_module[ui] = Some(module);
+        if u.facts.status == ParseStatus::Parsed && u.facts.file_floor().is_none() {
+            lk.place(krate, ui, module, String::new(), 0)?;
+        }
+    }
+
     // Unit standings and the file holes of the facts.
     let mut placed = vec![false; units.len()];
     for p in &lk.placements {
@@ -1357,6 +1498,32 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
                     Vec::new(),
                 );
                 UnitStanding::Refused
+            }
+            ParseStatus::Parsed if u.facts.file_floor().is_some() => {
+                let mut names: Vec<Vec<u8>> = Vec::new();
+                let mut detail = String::new();
+                let mut line = 1;
+                if let Some(h) = u.facts.file_floor() {
+                    for c in &h.claimed {
+                        names.extend(c.path.segments.iter().cloned());
+                    }
+                    if let UnitHoleKind::FileFloor {
+                        reason,
+                        at,
+                        errors,
+                        missing,
+                    } = &h.kind
+                    {
+                        line = line_of_starts(&u.line_starts, at.start);
+                        detail = format!(
+                            "kept at file level: {} (first at byte {}; {errors} error and {missing} missing nodes); no symbol of this file is known, only the identifiers it writes",
+                            reason.text(),
+                            at.start
+                        );
+                    }
+                }
+                lk.hole(ui, line, HoleKind::FlooredFile, detail, names);
+                UnitStanding::Floored
             }
             ParseStatus::Parsed if placed[ui] => UnitStanding::Placed,
             ParseStatus::Parsed => {
@@ -1381,7 +1548,10 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
         };
         standings.push(standing);
         for h in &u.facts.holes {
-            let UnitHoleKind::MacroCall { path } = &h.kind;
+            let UnitHoleKind::MacroCall { path } = &h.kind else {
+                // The file floor is one hole of the whole unit, made above.
+                continue;
+            };
             let mut names: Vec<Vec<u8>> = path.segments.clone();
             for c in &h.claimed {
                 names.extend(c.path.segments.iter().cloned());
@@ -1513,6 +1683,19 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
     lk.cuts.clear();
     lk.imp_state = vec![ImpState::Todo; lk.imports.len()];
 
+    // The C-family units by the last component of their path, for the
+    // includes.
+    let mut c_by_base: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
+    for (ui, u) in units.iter().enumerate() {
+        if c_module[ui].is_some() {
+            let base = u.path.rsplit('/').next().unwrap_or(&u.path);
+            c_by_base
+                .entry(base.as_bytes().to_vec())
+                .or_default()
+                .push(ui);
+        }
+    }
+
     // References and matches.
     let mut proven: Vec<(LinkKind, bool, usize, usize, Site, Vec<Hop>)> = Vec::new();
     let mut claimed: Vec<(LinkKind, bool, usize, Site, CodePath, Claim)> = Vec::new();
@@ -1527,6 +1710,41 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
                 .enclosing
                 .map_or(module, |e| lk.placements[pi].local[e as usize]);
             let site = lk.site(unit, r.span);
+            if let Place::Include { form } = &r.place {
+                let written = segs_joined(&r.path.segments);
+                let mut found: Vec<usize> = Vec::new();
+                if !r.path.global && *form != IncludeForm::Computed {
+                    let beside = join_dir(dir_of(&units[unit].path), &written);
+                    if let Some(i) =
+                        crate::manifest::normalize(&beside).and_then(|t| lk.unit_index(&t))
+                    {
+                        found.extend(c_module[i]);
+                    }
+                    let dotted = r.path.segments.iter().any(|s| s == b"." || s == b"..");
+                    let last = r.path.segments.last().cloned().unwrap_or_default();
+                    if !dotted {
+                        let tail = format!("/{written}");
+                        for &i in c_by_base.get(&last).map_or(&[][..], Vec::as_slice) {
+                            let p = &units[i].path;
+                            if *p == written || p.ends_with(&tail) {
+                                found.extend(c_module[i]);
+                            }
+                        }
+                    }
+                }
+                found.sort_unstable();
+                found.dedup();
+                let claim = match (found.len(), form) {
+                    (_, IncludeForm::Computed) => Claim::Unresolved(Reason::IncludeComputed),
+                    (0, IncludeForm::Angle) => Claim::External,
+                    (0, IncludeForm::Quote) => Claim::Unresolved(Reason::IncludeNoFile),
+                    (1, _) => Claim::Unproven(found),
+                    _ => Claim::Ambiguous(found),
+                };
+                claimed.push((LinkKind::Includes, false, from, site, r.path.clone(), claim));
+                outcomes.push(Outcome::External);
+                continue;
+            }
             let (outcome, kind) = if r.place == Place::MethodCallName {
                 let count = r
                     .path
@@ -1680,6 +1898,116 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
         }
     }
 
+    // The ABI: Rust `extern "C"` names against C-family declarations.
+    let mut c_decl: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
+    for p in &lk.placements {
+        let facts = &units[p.unit].facts;
+        if facts.language != Language::CFamily {
+            continue;
+        }
+        for a in &facts.abi {
+            c_decl
+                .entry(a.name.clone())
+                .or_default()
+                .push(p.local[a.symbol as usize]);
+        }
+    }
+    for v in c_decl.values_mut() {
+        v.sort_unstable();
+        v.dedup();
+    }
+    // The C-family units that may declare a name nobody parsed: a refused
+    // one may hold anything, a floored one what it writes.
+    let mut refused_c = 0u32;
+    let mut floored_writes: HashMap<Vec<u8>, u32> = HashMap::new();
+    for u in units.iter() {
+        if u.facts.language != Language::CFamily {
+            continue;
+        }
+        if u.facts.status != ParseStatus::Parsed {
+            refused_c += 1;
+        } else if let Some(h) = u.facts.file_floor() {
+            for c in &h.claimed {
+                if let Some(n) = c.path.segments.first() {
+                    *floored_writes.entry(n.clone()).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    let abi_class = |role: AbiRole, name: &[u8]| -> (AbiStanding, Vec<usize>) {
+        if role == AbiRole::RustUnreadable || name.len() > MAX_SEGMENT_BYTES {
+            return (
+                AbiStanding::Unresolved(Reason::AbiNameUnreadable),
+                Vec::new(),
+            );
+        }
+        let decls = c_decl.get(name).cloned().unwrap_or_default();
+        let unparsed = floored_writes.get(name).copied().unwrap_or(0) + refused_c;
+        let standing = match (decls.len(), unparsed) {
+            (0, 0) => AbiStanding::Unresolved(Reason::AbiNoDeclaration),
+            (0, _) => AbiStanding::Unresolved(Reason::AbiOnlyInFloored),
+            (1, 0) => AbiStanding::Proven,
+            (1, _) => AbiStanding::Unproven,
+            (n, _) => AbiStanding::Ambiguous(n as u32),
+        };
+        (standing, decls)
+    };
+    for p in &lk.placements {
+        let facts = &units[p.unit].facts;
+        if facts.language != Language::Rust {
+            continue;
+        }
+        for a in &facts.abi {
+            let from = p.local[a.symbol as usize];
+            let site = lk.site(p.unit, lk.syms[from].span);
+            let (standing, decls) = abi_class(a.role, &a.name);
+            // The path of the claim: the name a linker sees, or the item's
+            // own name when that one cannot be a path segment.
+            let segment = if a.name.len() <= MAX_SEGMENT_BYTES {
+                a.name.clone()
+            } else {
+                strip_raw(&lk.syms[from].name).to_vec()
+            };
+            let path = CodePath {
+                global: false,
+                qself: false,
+                segments: vec![segment],
+            };
+            let claim = match standing {
+                AbiStanding::Proven => {
+                    proven.push((LinkKind::Abi, false, from, decls[0], site, Vec::new()));
+                    continue;
+                }
+                AbiStanding::Ambiguous(_) => Claim::Ambiguous(decls),
+                AbiStanding::Unproven => Claim::Unproven(decls),
+                AbiStanding::Unresolved(reason) => Claim::Unresolved(reason),
+            };
+            claimed.push((LinkKind::Abi, false, from, site, path, claim));
+        }
+    }
+    // The ABI names with no symbol in the graph.
+    let mut abi_outside: Vec<AbiOutside> = Vec::new();
+    let unplaced = units
+        .iter()
+        .enumerate()
+        .filter(|(ui, u)| u.facts.language == Language::Rust && !placed[*ui])
+        .map(|(_, u)| (u, true));
+    for (u, unplaced) in outside_units.iter().map(|u| (u, false)).chain(unplaced) {
+        for a in &u.facts.abi {
+            let span = u.facts.symbols[a.symbol as usize].span;
+            abi_outside.push(AbiOutside {
+                path: u.path.clone(),
+                line: line_of_starts(&u.line_starts, span.start),
+                name: a.name.clone(),
+                role: a.role,
+                unplaced,
+                standing: abi_class(a.role, &a.name).0,
+            });
+        }
+    }
+    abi_outside.sort();
+    abi_outside.dedup();
+
     // Structural links.
     for (i, s) in lk.syms.iter().enumerate() {
         if let Some(p) = s.parent {
@@ -1692,6 +2020,27 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
         }
     }
 
+    // Sort the crates by root (the C-family ones were added after the
+    // cargo targets).
+    let mut crate_order: Vec<usize> = (0..lk.crates.len()).collect();
+    crate_order.sort_by(|&a, &b| lk.crates[a].root.cmp(&lk.crates[b].root));
+    for w in crate_order.windows(2) {
+        if lk.crates[w[0]].root == lk.crates[w[1]].root {
+            return Err(LinkError {
+                file: units[lk.crates[w[1]].root_unit].path.clone(),
+                line: 0,
+                what: format!(
+                    "two crates have the root {}",
+                    String::from_utf8_lossy(&lk.crates[w[0]].root)
+                ),
+            });
+        }
+    }
+    let mut crate_new = vec![0u32; lk.crates.len()];
+    for (new, &old) in crate_order.iter().enumerate() {
+        crate_new[old] = new as u32;
+    }
+
     // Sort the symbols into the canonical order.
     let mut gsyms: Vec<GraphSymbol> = lk
         .syms
@@ -1699,7 +2048,7 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
         .map(|s| GraphSymbol {
             id: s.id,
             kind: s.kind,
-            krate: s.krate as u32,
+            krate: crate_new[s.krate],
             qpath: s.qpath.clone(),
             unit: s.unit as u32,
             span: s.span,
@@ -1782,6 +2131,12 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
                     c.dedup();
                     Standing::Ambiguous { candidates: c }
                 }
+                Claim::Unproven(c) => {
+                    let mut c: Vec<u32> = c.into_iter().map(|s| new_of[s]).collect();
+                    c.sort_unstable();
+                    c.dedup();
+                    Standing::Unproven { candidates: c }
+                }
                 Claim::ByName(candidates) => Standing::ByName { candidates },
                 Claim::External => Standing::External,
                 Claim::Unresolved(reason) => Standing::Unresolved { reason },
@@ -1815,12 +2170,13 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
                 file_key: u.facts.file_key,
                 facts: u.facts_digest,
                 byte_len: u.facts.byte_len,
+                language: u.facts.language,
                 standing,
             })
             .collect(),
-        crates: lk
-            .crates
+        crates: crate_order
             .iter()
+            .map(|&o| &lk.crates[o])
             .map(|c| GraphCrate {
                 root: c.root.clone(),
                 package: c.package.as_bytes().to_vec(),
@@ -1839,10 +2195,14 @@ pub fn link(ws: &Workspace, units: Vec<LinkUnit>) -> Result<Linked, LinkError> {
         line: 0,
         what: format!("the graph breaks a rule of om-ir (a bug of this crate): {e}"),
     })?;
-    Ok(Linked { graph, outside })
+    Ok(Linked {
+        graph,
+        outside,
+        abi_outside,
+    })
 }
 
-/// The digest of a graph: SHA-256 of `"om-code-graph-v1" 0x00` and its
+/// The digest of a graph: SHA-256 of `"om-code-graph-v2" 0x00` and its
 /// encoding.
 pub fn graph_digest(g: &CodeGraph) -> Result<Digest32, om_ir::OmError> {
     Ok(render::sha256(&om_ir::code_link::graph_digest_preimage(

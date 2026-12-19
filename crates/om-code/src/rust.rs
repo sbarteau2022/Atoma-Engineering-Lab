@@ -49,6 +49,21 @@
 //! `doc` and the rest name nothing here), nor is a `pub(in path)`
 //! restriction, nor a format string's implicit captures (`"{x}"`).
 //!
+//! ABI names (packet CODE-3; [`om_ir::code_graph::UnitFacts::abi`]): a
+//! function of an `extern` block whose ABI is `"C"`, `"C-unwind"` or not
+//! written is an import, under its `link_name` when that is one string
+//! literal and under its identifier otherwise; a function item (free or in
+//! an impl) written `extern "C"` (or `"C-unwind"`, or bare `extern`) with
+//! `no_mangle` or `export_name` is an export, under the `export_name`
+//! literal or its identifier. `#[unsafe(..)]` forms are read. A `cfg_attr`
+//! that names `no_mangle` lists the item (both sides of a configuration are
+//! kept); one that names `link_name` or `export_name`, a second such
+//! attribute, and a value that is not a non-empty string literal make the
+//! item `rust_unreadable`: listed, never linked. Not listed, and stated as
+//! holes of this packet: statics of an `extern` block, other ABIs
+//! (`"system"`, `"stdcall"`), `no_mangle` functions with the Rust ABI, and
+//! `#[link(..)]`, which names a library, not a symbol.
+//!
 //! Matches: every `match` expression, with the pattern references of its
 //! arms and its catch-all flag ([`catches_all`]), and every `matches!` call
 //! that parses (a match whose implicit `_ => false` arm catches all).
@@ -70,9 +85,10 @@ use crate::bounds;
 use crate::line_of;
 use crate::render::{self, Surface};
 use om_ir::code_graph::{
-    ClaimedRef, CodePath, Hole, HoleKind, Language, MatchFact, ModDecl, ParseStatus, PathAttr,
-    Place, Reference, Span, Symbol, SymbolKind, UnitFacts, Visibility, MAX_ELEMENTS, MAX_SEGMENTS,
-    MAX_SEGMENT_BYTES, MAX_SYMBOL_NAME_BYTES, MAX_UNIT_BYTES,
+    AbiItem, AbiRole, ClaimedRef, CodePath, Hole, HoleKind, Language, MatchFact, ModDecl,
+    ParseStatus, PathAttr, Place, Reference, Span, Symbol, SymbolKind, UnitFacts, Visibility,
+    MAX_ABI_NAME_BYTES, MAX_ELEMENTS, MAX_SEGMENTS, MAX_SEGMENT_BYTES, MAX_SYMBOL_NAME_BYTES,
+    MAX_UNIT_BYTES,
 };
 use om_ir::harness::Digest32;
 use proc_macro2::{LineColumn, TokenStream, TokenTree};
@@ -299,6 +315,11 @@ struct Collector<'a> {
     /// Above 0 while a pattern is walked (a value path is then a pattern).
     in_pat: usize,
     expr_macros: u32,
+    /// The ABI names (packet CODE-3): symbol, role, the name a linker sees.
+    abi: Vec<(usize, AbiRole, Vec<u8>)>,
+    /// Whether the `extern` block being walked has the C ABI, innermost
+    /// last.
+    foreign_c: Vec<bool>,
     /// The first construct this build refuses to state facts for.
     refusal: Option<(u32, String)>,
     /// This crate broke its own rules.
@@ -323,6 +344,104 @@ fn attr_tokens(attrs: &[syn::Attribute]) -> TokenStream {
         a.to_tokens(&mut ts);
     }
     ts
+}
+
+/// Whether an ABI string is the C one: `extern` with no string, `"C"` and
+/// `"C-unwind"` (the same symbol names; unwinding is not a name).
+fn is_c_abi(abi: &syn::Abi) -> bool {
+    match &abi.name {
+        None => true,
+        Some(lit) => matches!(lit.value().as_str(), "C" | "C-unwind"),
+    }
+}
+
+/// Whether `ts`, at any depth of delimiters, writes the identifier `word`.
+/// Iterative.
+fn names_ident(ts: TokenStream, word: &str) -> bool {
+    let mut stack = vec![ts];
+    while let Some(ts) = stack.pop() {
+        for t in ts {
+            match t {
+                TokenTree::Ident(i) if i == word => return true,
+                TokenTree::Group(g) => stack.push(g.stream()),
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// What a `key = "literal"` attribute (`link_name`, `export_name`) says.
+#[derive(Debug, PartialEq, Eq)]
+enum NameAttr {
+    Absent,
+    Literal(Vec<u8>),
+    /// Two of them, a value that is not a string literal, an empty or
+    /// over-long value, or a `cfg_attr` that names the key (the
+    /// configuration is not evaluated).
+    Unreadable,
+}
+
+/// The meta an attribute applies: its own, or the one inside `unsafe(..)`.
+fn applied_meta(a: &syn::Attribute) -> Option<syn::Meta> {
+    if a.path().is_ident("unsafe") {
+        a.parse_args::<syn::Meta>().ok()
+    } else {
+        Some(a.meta.clone())
+    }
+}
+
+fn name_attribute(attrs: &[syn::Attribute], key: &str) -> NameAttr {
+    let mut found = NameAttr::Absent;
+    for a in attrs {
+        if a.path().is_ident("cfg_attr") {
+            if names_ident(tokens(&a.meta), key) {
+                found = NameAttr::Unreadable;
+            }
+            continue;
+        }
+        let Some(meta) = applied_meta(a) else {
+            if names_ident(tokens(&a.meta), key) {
+                found = NameAttr::Unreadable;
+            }
+            continue;
+        };
+        if !meta.path().is_ident(key) {
+            continue;
+        }
+        let value = match &meta {
+            syn::Meta::NameValue(nv) => match &nv.value {
+                Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(s),
+                    ..
+                }) => Some(s.value().into_bytes()),
+                _ => None,
+            },
+            _ => None,
+        };
+        found = match (found, value) {
+            (NameAttr::Absent, Some(v)) if !v.is_empty() && v.len() <= MAX_ABI_NAME_BYTES => {
+                NameAttr::Literal(v)
+            }
+            _ => NameAttr::Unreadable,
+        };
+    }
+    found
+}
+
+/// Whether the attributes write `no_mangle`: plain, inside `unsafe(..)`, or
+/// under a `cfg_attr` (both sides of a configuration are kept, so the item
+/// may be exported and is listed).
+fn has_no_mangle(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        if a.path().is_ident("cfg_attr") {
+            return names_ident(tokens(&a.meta), "no_mangle");
+        }
+        match applied_meta(a) {
+            Some(meta) => meta.path().is_ident("no_mangle"),
+            None => names_ident(tokens(&a.meta), "no_mangle"),
+        }
+    })
 }
 
 fn upper_ident(ident: &syn::Ident) -> bool {
@@ -435,6 +554,8 @@ impl<'a> Collector<'a> {
             captures: Vec::new(),
             in_pat: 0,
             expr_macros: 0,
+            abi: Vec::new(),
+            foreign_c: Vec::new(),
             refusal: None,
             broken: None,
         }
@@ -587,6 +708,43 @@ impl<'a> Collector<'a> {
         self.syms.len() - 1
     }
 
+    /// The name a linker sees for an identifier: a raw identifier without
+    /// its `r#`.
+    fn linker_name(ident: &syn::Ident) -> Vec<u8> {
+        let s = ident.to_string();
+        s.strip_prefix("r#").unwrap_or(&s).as_bytes().to_vec()
+    }
+
+    /// Lists a function of a C `extern` block as an import (its
+    /// `link_name`, else its identifier).
+    fn abi_import(&mut self, id: usize, ident: &syn::Ident, attrs: &[syn::Attribute]) {
+        let own = Self::linker_name(ident);
+        match name_attribute(attrs, "link_name") {
+            NameAttr::Absent => self.abi.push((id, AbiRole::RustImport, own)),
+            NameAttr::Literal(n) => self.abi.push((id, AbiRole::RustImport, n)),
+            NameAttr::Unreadable => self.abi.push((id, AbiRole::RustUnreadable, own)),
+        }
+    }
+
+    /// Lists a function item with the C ABI as an export when it writes
+    /// `no_mangle` or `export_name`; with neither its symbol name is
+    /// mangled and no C declaration can name it.
+    fn abi_export(&mut self, id: usize, sig: &syn::Signature, attrs: &[syn::Attribute]) {
+        if !sig.abi.as_ref().is_some_and(is_c_abi) {
+            return;
+        }
+        let own = Self::linker_name(&sig.ident);
+        match name_attribute(attrs, "export_name") {
+            NameAttr::Literal(n) => self.abi.push((id, AbiRole::RustExport, n)),
+            NameAttr::Unreadable => self.abi.push((id, AbiRole::RustUnreadable, own)),
+            NameAttr::Absent => {
+                if has_no_mangle(attrs) {
+                    self.abi.push((id, AbiRole::RustExport, own));
+                }
+            }
+        }
+    }
+
     fn within(&mut self, id: usize, f: impl FnOnce(&mut Self)) {
         self.stack.push(id);
         f(self);
@@ -657,9 +815,14 @@ impl<'a> Collector<'a> {
                 s.piece(tokens(&f.sig));
                 let name = self.ident_bytes(&f.sig.ident);
                 let id = self.symbol(SymbolKind::Function, name, visibility(&f.vis), at, &s, body);
+                self.abi_export(id, &f.sig, &f.attrs);
                 self.within(id, |v| visit::visit_item_fn(v, f));
             }
-            Item::ForeignMod(m) => visit::visit_item_foreign_mod(self, m),
+            Item::ForeignMod(m) => {
+                self.foreign_c.push(is_c_abi(&m.abi));
+                visit::visit_item_foreign_mod(self, m);
+                self.foreign_c.pop();
+            }
             Item::Impl(i) => self.item_impl(i, at, body),
             Item::Macro(m) => {
                 let is_rules = m.mac.path.is_ident("macro_rules");
@@ -1013,6 +1176,7 @@ impl<'a> Collector<'a> {
             mats,
             holes,
             expr_macros,
+            abi,
             ..
         } = self;
         for (what, n) in [
@@ -1120,6 +1284,16 @@ impl<'a> Collector<'a> {
             })
             .collect();
         holes.sort_by_key(|h| (h.span.start, h.span.end));
+        let mut abi: Vec<AbiItem> = abi
+            .into_iter()
+            .map(|(sym, role, name)| AbiItem {
+                symbol: sym_new[sym],
+                role,
+                name,
+            })
+            .collect();
+        abi.sort();
+        abi.dedup();
         let facts = UnitFacts {
             file_key,
             language: Language::Rust,
@@ -1131,6 +1305,7 @@ impl<'a> Collector<'a> {
             references,
             matches,
             holes,
+            abi,
         };
         facts.check().map_err(|e| e.to_string())?;
         Ok(facts)
@@ -1317,6 +1492,9 @@ impl<'ast> Visit<'ast> for Collector<'_> {
         };
         let name = self.ident_bytes(ident);
         let id = self.symbol(kind, name, visibility(vis), at, &s, body);
+        if let syn::ImplItem::Fn(f) = ii {
+            self.abi_export(id, &f.sig, &f.attrs);
+        }
         self.within(id, |v| visit::visit_impl_item(v, ii));
     }
 
@@ -1357,6 +1535,11 @@ impl<'ast> Visit<'ast> for Collector<'_> {
         };
         let name = self.ident_bytes(ident);
         let id = self.symbol(kind, name, visibility(vis), at, &s, body);
+        if let syn::ForeignItem::Fn(f) = fi {
+            if self.foreign_c.last().copied().unwrap_or(false) {
+                self.abi_import(id, &f.sig.ident, &f.attrs);
+            }
+        }
         self.within(id, |v| visit::visit_foreign_item(v, fi));
     }
 
