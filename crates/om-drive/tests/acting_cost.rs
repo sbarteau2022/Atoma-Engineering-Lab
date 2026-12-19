@@ -58,6 +58,7 @@ fn action_name(a: &PlanAction) -> String {
         PlanAction::StepBudget { tokens } => format!("take {tokens}"),
         PlanAction::Pages { spill, .. } => format!("spill {spill}"),
         PlanAction::Speculate { draft_len, lanes } => format!("draft {draft_len} lanes {lanes}"),
+        PlanAction::Evict { rule, count } => format!("evict {count} by {rule:?}"),
     }
 }
 

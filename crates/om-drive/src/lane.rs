@@ -1014,6 +1014,9 @@ impl Policy for DraftingPolicy {
     fn shrink(&self, view: &om_sched::policy::ShrinkView) -> Option<u32> {
         self.inner.shrink(view)
     }
+    fn settled(&self, outcome: &om_sched::policy::Settled) {
+        self.inner.settled(outcome)
+    }
     fn draft_rules(&self) -> Option<String> {
         Some(self.rules.clone())
     }

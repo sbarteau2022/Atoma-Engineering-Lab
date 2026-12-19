@@ -47,15 +47,82 @@ use om_ir::harness::Digest32;
 use om_ir::proposal::{ProposalBinding, ProposalHeader, ProposalVerdict};
 use om_ir::regulator::{
     AdmitBody, Calibration, Caps, ConvDef, DecideBody, Decision, EngineTelemetry, EventBody,
-    FreeEnergyTerms, KappaDef, KeyList, Mode, NoSurprise, ObsDef, ObservationSource, ObserveBody,
-    OpDef, OptionTerms, PlanAction, Policy, ProposeBody, ProposerKey, Reading, ReceiptBody,
-    ReleaseBody, SeqId, SkipBody, SkipReason, SpecState, Subject, Surprise, ThrottleRecord,
-    ThrottleRule, Verdict, MAX_OPTIONS,
+    FreeEnergyTerms, Happened, KappaDef, KeyList, Mode, NoSurprise, ObsDef, ObservationSource,
+    ObserveBody, OpDef, OptionTerms, OutcomeBody, OutcomeSurprise, PlanAction, Policy, ProposeBody,
+    ProposerKey, Reading, ReceiptBody, ReleaseBody, SeqId, SkipBody, SkipReason, SpecState,
+    Subject, Surprise, ThrottleRecord, ThrottleRule, Verdict, MAX_OPTIONS,
 };
 use om_ir::{HoleId, OmError};
 
 fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("{site}: {what} ({detail})"))
+}
+
+/// Packet SC-1b. The surprise of an eviction outcome: `p` is `predicted`
+/// when the block was asked again and `1 - predicted` when it was not, and
+/// the surprise is `-ln p` in Q32.31 nats by [`om_fixed::cordic::ln`], the
+/// regulator's own CORDIC. A `p` that is zero in Q32.31 has no surprise and
+/// is recorded as [`OutcomeSurprise::OutOfRange`]; `predicted` outside
+/// `0..=1` is refused.
+pub fn outcome_surprise(
+    predicted: om_ir::regulator::Q32_31,
+    happened: Happened,
+) -> Result<OutcomeSurprise, OmError> {
+    use om_ir::regulator::Q32_31;
+    if predicted.0 < 0 || predicted.0 > Q32_31::ONE.0 {
+        return Err(refuse(
+            "regulator.outcome",
+            "the predicted probability is outside 0..=1",
+            format!("predicted_raw={}", predicted.0),
+        ));
+    }
+    let p = match happened {
+        Happened::AskedAgain => predicted,
+        Happened::NotAskedAgain => Q32_31(Q32_31::ONE.0 - predicted.0),
+    };
+    if p.0 == 0 {
+        return Ok(OutcomeSurprise::OutOfRange);
+    }
+    let ln = om_fixed::cordic::ln(p).map_err(|e| {
+        refuse(
+            "regulator.outcome",
+            "ln refused a positive probability",
+            format!("p_raw={}, cause=\"{e:?}\"", p.0),
+        )
+    })?;
+    Ok(OutcomeSurprise::Nats(Q32_31(-ln.0)))
+}
+
+/// Packet SC-1b. The expected surprise of an eviction under its own
+/// prediction, the binary entropy `H(P) = P·(-ln P) + (1-P)·(-ln(1-P))` in
+/// Q32.31 nats, with [`outcome_surprise`] for each outcome and
+/// [`om_fixed::cordic::mul`] for each product. An outcome whose probability
+/// is zero contributes zero (its weight is that zero; `0·ln 0` is taken at
+/// its limit, and that is the only value not computed). This is what the
+/// regulator's `predicted_error` term means, "expected surprise", for an
+/// eviction option: the sum over its victims.
+pub fn expected_outcome_surprise(
+    predicted: om_ir::regulator::Q32_31,
+) -> Result<om_ir::regulator::Q32_31, OmError> {
+    use om_ir::regulator::Q32_31;
+    let mut total: i64 = 0;
+    for (weight, h) in [
+        (predicted, Happened::AskedAgain),
+        (Q32_31(Q32_31::ONE.0 - predicted.0), Happened::NotAskedAgain),
+    ] {
+        if let OutcomeSurprise::Nats(n) = outcome_surprise(predicted, h)? {
+            total = total
+                .checked_add(om_fixed::cordic::mul(weight, n).0)
+                .ok_or_else(|| {
+                    refuse(
+                        "regulator.outcome",
+                        "the expected surprise overflows",
+                        format!("predicted_raw={}", predicted.0),
+                    )
+                })?;
+        }
+    }
+    Ok(Q32_31(total))
 }
 
 /// Postulate P-S (§3.7.1 L7a). The first observation of a key, and an
@@ -320,6 +387,33 @@ impl Regulator {
             l_cap: r.l_cap,
             lanes_cap: r.lanes_cap,
         })))
+    }
+
+    /// Event Outcome (packet SC-1b): the settled outcome of one eviction is
+    /// scored. `predicted` is the probability, Q32.31, that the block would
+    /// be asked again inside its window; the surprise is `-ln p` of what
+    /// happened ([`outcome_surprise`]). No state changes besides the chain:
+    /// the regulator's conviction state is per (sequence, key) speculation
+    /// and an eviction outcome is not a speculation trial. Receipted in every
+    /// mode, as every event but Decide is.
+    pub fn outcome(
+        &mut self,
+        block: Digest32,
+        buckets: (u8, u8),
+        predicted: om_ir::regulator::Q32_31,
+        happened: Happened,
+    ) -> Result<Receipt, OmError> {
+        self.ensure_seq()?;
+        let body = OutcomeBody::new(
+            om_ir::regulator::DecisionPoint::PageResidency,
+            block,
+            buckets.0,
+            buckets.1,
+            predicted,
+            happened,
+            outcome_surprise(predicted, happened)?,
+        )?;
+        Ok(self.seal_event(EventBody::Outcome(body)))
     }
 
     /// Event Release: all state of the sequence is discarded, in O(k log n)
@@ -595,6 +689,9 @@ impl Regulator {
             EventBody::Skip(b) => self.skip_counts(b.seq, b.key, b.why, b.drafted, b.accepted),
             EventBody::Release(b) => self.release(b.seq),
             EventBody::Propose(b) => Ok(self.propose(b.seq, b.key, b.header, b.at)?.receipt),
+            EventBody::Outcome(b) => {
+                self.outcome(b.block(), b.buckets(), b.predicted(), b.happened())
+            }
             EventBody::Decide(b) => {
                 self.decide(b.subject(), b.decision())?
                     .receipt

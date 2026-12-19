@@ -200,3 +200,108 @@ fn a_run_under_fcfs_reuse_replays_byte_for_byte_and_not_under_the_default() {
     )
     .is_err());
 }
+
+// ------------------------------------------------- packet SC-1b: calibration
+
+/// A policy that answers as `inner` and keeps every settled eviction the
+/// core reports. A test double.
+struct Recording<P> {
+    inner: P,
+    settled: Rc<std::cell::RefCell<Vec<crate::policy::Settled>>>,
+}
+
+impl<P: Policy> Policy for Recording<P> {
+    fn id(&self) -> PolicyId {
+        self.inner.id()
+    }
+    fn rules(&self) -> &'static str {
+        self.inner.rules()
+    }
+    fn admission(&self, v: &crate::policy::AdmissionView) -> Admission {
+        self.inner.admission(v)
+    }
+    fn evict(&self, v: &EvictionView<'_>) -> Vec<crate::policy::Victim> {
+        self.inner.evict(v)
+    }
+    fn take(&self, v: &SeqView) -> Take {
+        self.inner.take(v)
+    }
+    fn preempt(&self, v: &PreemptView<'_>) -> Option<usize> {
+        self.inner.preempt(v)
+    }
+    fn shrink(&self, v: &ShrinkView) -> Option<u32> {
+        self.inner.shrink(v)
+    }
+    fn settled(&self, o: &crate::policy::Settled) {
+        self.settled.borrow_mut().push(*o);
+    }
+}
+
+/// Twelve distinct prompts of 25 tokens through a pool of 8, then the
+/// last four again.
+fn churn(policy: Box<dyn Policy>) -> Session {
+    let mut k = cfg(false, true);
+    k.page_count = 8;
+    let mut s = session_with(k, policy);
+    let p = |id: u32| -> Vec<u32> { (0..25u32).map(|i| (id * 37 + i * 7) % 500 + 1).collect() };
+    for id in 0..12u32 {
+        s.submit(req(u64::from(id) + 1, p(id), 1)).unwrap();
+        run(&mut s, scripted_answers);
+    }
+    for id in 8..12u32 {
+        s.submit(req(u64::from(id) + 100, p(id), 1)).unwrap();
+        run(&mut s, scripted_answers);
+    }
+    s
+}
+
+#[test]
+fn every_settled_eviction_is_counted_once_and_reported_to_the_policy() {
+    let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let s = churn(Box::new(Recording {
+        inner: FcfsReuse,
+        settled: Rc::clone(&seen),
+    }));
+    let seen = seen.borrow();
+    let cal = s.core.calibration();
+    let (mut evicted, mut reasked) = (0u64, 0u64);
+    for (_, c) in cal.cells() {
+        assert!(c.reasked <= c.evicted);
+        evicted += c.evicted;
+        reasked += c.reasked;
+    }
+    // Every eviction settles at most once: the settled ones plus the ones
+    // still remembered are the evictions.
+    assert_eq!(
+        evicted + s.core.evicted_order.len() as u64,
+        s.stats().evicted_pages,
+        "{:?}",
+        s.stats()
+    );
+    assert_eq!(seen.len() as u64, evicted);
+    assert_eq!(
+        seen.iter().filter(|o| o.asked_again).count() as u64,
+        reasked
+    );
+    assert!(evicted > reasked, "{evicted} {reasked}");
+    // The counts of what was reported are the table's, cell by cell.
+    let mut again = crate::policy::ReuseCalibration::new();
+    for o in seen.iter() {
+        again.settle(o.buckets, o.asked_again);
+    }
+    assert_eq!(&again, cal);
+    // A replay rebuilds the same table.
+    let r = replay(s.input_log(), Box::new(FcfsReuse)).unwrap();
+    assert_eq!(r.core.calibration(), cal);
+}
+
+#[test]
+fn the_default_policy_sees_the_same_kind_of_counts_and_keeps_its_digest() {
+    let lru = churn(Box::new(crate::policy::FcfsLazyLru));
+    let total: u64 = lru.core.calibration().cells().map(|(_, c)| c.evicted).sum();
+    assert!(total > 0);
+    assert_eq!(
+        crate::policy::policy_digest(&crate::policy::FcfsLazyLru).to_string(),
+        "d0881f6ca1f1f3dd09748412f8fa89585ea78bd4d29a16d9efa38b8c85eb0cc6"
+    );
+}
