@@ -83,4 +83,21 @@ RT_TEST(the_first_broken_rule_is_named) {
     CHECK(refused_as(call(4, 256, 12, 4), 32, "cols not a multiple of 512"));
 }
 
+// Outside audit 2026-12-19 (ONE_MIND.md 8.4.21): the kernel indexes the matrix with 32-bit signed offsets, so a
+// matrix whose packed bytes pass 2^31 - 1 is refused on the host. The auditor's own example (65535 x 32768 at 8 bits,
+// 2,147,450,880 bytes) is below the bound and is not the fault; the next matrix up is.
+RT_TEST(a_matrix_the_32_bit_offsets_cannot_index_is_refused_by_name) {
+    CHECK(rt::qmv_rows_offsets_refusal(8, 32768, 65528, 8).empty());   // 2,147,221,504 bytes
+    CHECK(rt::qmv_rows_offsets_refusal(8, 32768, 65536, 8).rfind("matrix bytes above", 0) == 0);  // 2^31
+    CHECK(rt::qmv_rows_offsets_refusal(8, 32768, 131064, 4).empty());  // 4 bits: half the bytes
+    CHECK(rt::qmv_rows_offsets_refusal(8, 32768, 131072, 4).rfind("matrix bytes above", 0) == 0);
+    CHECK(refused_as(call(2, 32768, 65536, 8), 8, "matrix bytes above the kernel's 32-bit offsets"));
+    CHECK(rt::qmv_rows_refusal(call(2, 32768, 65528, 8), 8).empty());
+    // x and y: rows * cols and rows * out.
+    CHECK(rt::qmv_rows_offsets_refusal(32, 1 << 27, 8, 4).rfind("x values above", 0) == 0);
+    CHECK(rt::qmv_rows_offsets_refusal(32, 512, 1 << 27, 4).rfind("matrix bytes above", 0) == 0);
+    // The head of the baseline checkpoint is far inside the bound.
+    CHECK(rt::qmv_rows_refusal(call(8, 1024, 248320, 8), 8).empty());
+}
+
 int main() { return rt_test::run_all(); }

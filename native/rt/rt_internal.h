@@ -96,6 +96,24 @@ inline void write_error(rt_error* err, int32_t status, const char* message) noex
 
 inline void clear_error(rt_error* err) noexcept { write_error(err, RT_OK, ""); }
 
+// a * b, refused (RT_INVALID_ARGUMENT, naming `what`) when the product does not fit in 64 bits. For byte and element
+// counts made from caller-chosen sizes (outside audit 2026-12-19, ONE_MIND.md 8.4.21).
+inline uint64_t checked_mul(uint64_t a, uint64_t b, const char* what) {
+    if (a != 0 && b > UINT64_MAX / a)
+        fail(RT_INVALID_ARGUMENT, Diag(std::string(what) + ": the product does not fit in 64 bits").kv("a", a).kv("b", b));
+    return a * b;
+}
+
+// `v` as an int: an MLX shape dimension or slice bound is an int, and a larger value narrowed silently would name
+// another element. Refused (RT_INVALID_ARGUMENT, naming `what`) above INT32_MAX.
+inline int checked_int(uint64_t v, const char* what) {
+    if (v > uint64_t(INT32_MAX))
+        fail(RT_INVALID_ARGUMENT, Diag(std::string(what) + ": does not fit a 32-bit signed dimension")
+                                      .kv("got", v)
+                                      .kv("limit", uint64_t(INT32_MAX)));
+    return int(v);
+}
+
 // Overflow-checked ceil(a / b); b must be non-zero.
 inline uint64_t ceil_div(uint64_t a, uint64_t b) { return a / b + (a % b != 0); }
 

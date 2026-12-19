@@ -441,7 +441,14 @@ public:
             injections_.assign(m.injections, m.injections + m.injection_count);
         }
         feature_levels_ = m.feature_levels;
-        hidden_ = int(m.hidden_size);
+        // Every width below becomes an MLX dimension, which is an int. One that does not fit is refused here by
+        // name; narrowed, it would name another element (outside audit 2026-12-19, ONE_MIND.md 8.4.21).
+        hidden_ = checked_int(m.hidden_size, "mlx executor: hidden_size");
+        (void)checked_int(m.vocab_size, "mlx executor: vocab_size");
+        (void)checked_int(checked_mul(2, checked_mul(cfg_.gd_key_heads, cfg_.gd_key_dim, "mlx executor: gated-delta key width"),
+                                      "mlx executor: gated-delta key width") +
+                              checked_mul(cfg_.gd_value_heads, cfg_.gd_value_dim, "mlx executor: gated-delta value width"),
+                          "mlx executor: gated-delta q, k and v width (2 * key_heads * key_dim + value_heads * value_dim)");
         vocab_ = m.vocab_size;
         layout_ = kv_layout(m, page_tokens);
         snapshot_floats_ = m.recurrent_state_bytes / 4;
@@ -1147,6 +1154,10 @@ private:
     }
 
     // Row r of the first axis, the axis kept.
+    // [rows, vocab] logits to [rows] bool: true where the whole row is finite (StepGraph::finite).
+    mx::array rows_finite(const mx::array& logits) const {
+        return mx::all(mx::isfinite(logits, *s_), -1, false, *s_);
+    }
     mx::array row_of(const mx::array& a, int r) const {
         mx::Shape from(a.ndim(), 0), to = a.shape();
         from[0] = r;
@@ -1162,6 +1173,11 @@ private:
         std::vector<StOut> st_out;
         std::vector<std::vector<StOut>> st_rows;  // a verify pass: [r] is what st_out would be after row r
         std::vector<mx::array> outs;
+        // Set when outs[0] is the token picked on the GPU: one bool a row, true where every logit of the row is
+        // finite. An argmax over a row holding NaN or Inf is a token like any other, so the host could not tell; this
+        // is evaluated with the step (push_state puts it last in outs) and commit() refuses a row that is false
+        // (outside audit 2026-12-19 and the necessity check beside it, ONE_MIND.md 8.4.21).
+        std::optional<mx::array> finite;
         double gather_ms = 0.0, state_ms = 0.0;
         uint32_t attn_paged = 0, attn_gather = 0;  // attention read counts
         void push_state() {
@@ -1169,6 +1185,7 @@ private:
             for (auto& o : st_out) { outs.push_back(o.conv); outs.push_back(o.state); }
             for (auto& row : st_rows)
                 for (auto& o : row) { outs.push_back(o.conv); outs.push_back(o.state); }
+            if (finite) outs.push_back(*finite);
         }
     };
 
@@ -1311,6 +1328,7 @@ private:
         auto last = mx::slice(rms(x, w_->final_norm), {0, int(L) - 1, 0}, {1, int(L), hidden_}, *s_);
         mx::array logits = linear(last, w_->lm_head ? *w_->lm_head : w_->embed_tokens);
         mx::array flat_logits = mx::reshape(logits, {1, int(vocab_)}, *s_);
+        if (gpu_greedy) so.finite = rows_finite(flat_logits);
         so.outs.push_back(gpu_greedy
             ? mx::argmax(flat_logits, -1, false, *s_)
             : mx::contiguous(mx::astype(flat_logits, mx::float32, *s_), false, *s_));
@@ -1403,8 +1421,10 @@ private:
         auto logits = mx::reshape(linear_rows(rms(x, w_->final_norm), w_->lm_head ? *w_->lm_head : w_->embed_tokens),
                                   {N, int(vocab_)}, *s_);
         auto top = mx::argmax(logits, -1, false, *s_);
+        const mx::array fin = rows_finite(logits);
         for (int i = 0; i < N; ++i) {
             StepGraph& g = so[size_t(i)];
+            if (in[size_t(i)].gpu_greedy) g.finite = row_of(fin, i);
             g.outs.push_back(in[size_t(i)].gpu_greedy
                 ? row_of(top, i)
                 : mx::contiguous(mx::astype(row_of(logits, i), mx::float32, *s_), false, *s_));
@@ -1491,6 +1511,7 @@ private:
         }
         auto logits = mx::reshape(linear_rows(rms(x, w_->final_norm), w_->lm_head ? *w_->lm_head : w_->embed_tokens),
                                   {M, int(vocab_)}, *s_);
+        if (in.gpu_greedy) so.finite = rows_finite(logits);
         so.outs.push_back(in.gpu_greedy ? mx::argmax(logits, -1, false, *s_)
                                         : mx::contiguous(mx::astype(logits, mx::float32, *s_), false, *s_));
         so.push_state();
@@ -1643,6 +1664,38 @@ private:
         }
     }
 
+    // A logit row that is empty or holds a non-finite value is refused before it is sampled and before anything of the
+    // step is written (rt_sampling.h check_logits; outside audit 2026-12-19, ONE_MIND.md 8.4.21). A token picked on
+    // the GPU reads no logits on the host: refuse_bad_gpu_rows covers it.
+    // The same refusal for a token picked on the GPU, read from the step's own finite flags. Every row of the pass is
+    // checked, the rows after a rejected draft too: a non-finite row means the pass is not to be trusted.
+    void refuse_bad_gpu_rows(const StepGraph& g, const rt_seq_plan& s, uint32_t rows) const {
+        if (!g.finite)
+            fail(RT_INTERNAL, Diag("mlx executor: a GPU-picked token came without its finite flags").kv("seq_id", s.seq_id));
+        if (g.finite->dtype() != mx::bool_ || g.finite->size() != size_t(rows))
+            fail(RT_INTERNAL, Diag("mlx executor: the finite flags of a GPU-picked token are not one bool a row")
+                                  .kv("seq_id", s.seq_id)
+                                  .kv("rows", rows)
+                                  .kv("flags", uint64_t(g.finite->size())));
+        const bool* ok = g.finite->data<bool>();
+        for (uint32_t j = 0; j < rows; ++j)
+            if (!ok[j])
+                fail(RT_INTERNAL, Diag("mlx executor: a logit row holds a non-finite value and its GPU-picked token is "
+                                       "not taken")
+                                      .kv("seq_id", s.seq_id)
+                                      .kv("row", j)
+                                      .kv("vocab", uint64_t(vocab_)));
+    }
+    void refuse_bad_logits(const float* row, const rt_seq_plan& s, uint32_t verify_row) const {
+        size_t bad = 0;
+        if (check_logits(row, size_t(vocab_), &bad) == RT_OK) return;
+        fail(RT_INTERNAL, Diag("mlx executor: a logit row is empty or holds a non-finite value and is not sampled")
+                              .kv("seq_id", s.seq_id)
+                              .kv("row", verify_row)
+                              .kv("index", uint64_t(bad))
+                              .kv("vocab", uint64_t(vocab_)));
+    }
+
     // Takes the token from an evaluated step and writes its K/V rows and recurrent state to the sequence's own page
     // and snapshot.
     void commit(const OwnedPlan& plan, const StepIn& in, const StepGraph& g, PagePool& pages, SnapshotStore& snapshots,
@@ -1657,6 +1710,7 @@ private:
         uint32_t accepted = 0;
         if (D_draft == 0) {
             if (gpu_greedy) {
+                refuse_bad_gpu_rows(g, s, 1);
                 const uint32_t tok = head_out.item<uint32_t>();
                 if (ahead_) ahead_->token = tok;
                 bytes_out += sizeof(uint32_t);
@@ -1664,12 +1718,14 @@ private:
             } else {
                 std::vector<float> lg(head_out.data<float>(), head_out.data<float>() + vocab_);
                 bytes_out += 4ull * vocab_;
+                refuse_bad_logits(lg.data(), s, 0);
                 so.tokens.assign(1, sample_token(lg, s.sample, s.seq_id, ctx + Q_len - 1));
                 if (s.emit_logits) so.logits = std::move(lg);
             }
         } else {
             so.tokens.clear();
             if (gpu_greedy) {
+                refuse_bad_gpu_rows(g, s, uint32_t(verify_rows));
                 const uint32_t* preds = head_out.data<uint32_t>();
                 bytes_out += sizeof(uint32_t) * uint64_t(verify_rows);
                 for (uint32_t j = 0; j < uint32_t(verify_rows); ++j) {
@@ -1687,6 +1743,7 @@ private:
                 bytes_out += 4ull * vocab_ * uint64_t(verify_rows);
                 for (uint32_t j = 0; j < uint32_t(verify_rows); ++j) {
                     std::vector<float> row_lg(all_lg + uint64_t(j) * vocab_, all_lg + uint64_t(j + 1) * vocab_);
+                    refuse_bad_logits(row_lg.data(), s, j);
                     const uint32_t tok = sample_token(row_lg, s.sample, s.seq_id, ctx + Q_len - 1 + j);
                     so.tokens.push_back(tok);
                     if (j < D_draft && tok == plan.draft_tokens[s.draft_offset + j]) {
@@ -1715,7 +1772,13 @@ private:
                 fail(RT_INVALID_ARGUMENT, Diag("mlx executor: committed K/V would pass the sequence's pages")
                                               .kv("last_block", last_b)
                                               .kv("block_count", s.block_count));
-            for (uint32_t b = first_b; b <= last_b; ++b) (void)pages.host_row(blocks[b].index);  // validate (workers must not throw)
+            // Each page's row address is taken here, on this thread, once. host_row() checks the page and marks it
+            // write-open (a plain bool of the slot): calling it from the workers below wrote that flag from several
+            // threads at once for one page, a data race (outside audit 2026-12-19, ONE_MIND.md 8.4.21). The
+            // workers only write through the addresses; they touch no slot bookkeeping and cannot throw.
+            std::vector<uint16_t*> page_row(size_t(last_b - first_b) + 1);
+            for (uint32_t b = first_b; b <= last_b; ++b)
+                page_row[b - first_b] = static_cast<uint16_t*>(pages.host_row(blocks[b].index));
             rt_parallel_for(kv_out.size(), [&](size_t oi) {
                 const KvOut& o = kv_out[oi];
                 const rt_layer_desc& Ld = layers_[o.layer];
@@ -1727,7 +1790,7 @@ private:
                     const uint32_t count = t1 - t0;
                     const uint32_t local_start = t0 - ctx;
                     const uint32_t slot_start = t0 % P;
-                    uint16_t* r = static_cast<uint16_t*>(pages.host_row(blocks[b].index));
+                    uint16_t* r = page_row[b - first_b];
                     const uint64_t k_off = kv_s.base + uint64_t(slot_start) * Hkv * D;
                     const uint64_t v_off = kv_s.base + uint64_t(P + slot_start) * Hkv * D;
                     rt_scatter_kv_rows(o.k, Hkv, D, local_start, count, r + k_off);

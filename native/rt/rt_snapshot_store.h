@@ -23,6 +23,11 @@ public:
 
     std::vector<rt_snapshot_ref> alloc(uint32_t count);   // all-or-nothing, RT_OUT_OF_PAGES
     void free(const rt_snapshot_ref* snaps, uint32_t count);  // validate all first; RT_BUSY if pinned
+    // What free() and a write check, with nothing changed; see PagePool::check_free. check_write is the ref, the pin
+    // (RT_BUSY) and the immutable-checkpoint refusal of write_floats and write_raw.
+    void check_free(const rt_snapshot_ref* snaps, uint32_t count) const;
+    void check_write(rt_snapshot_ref snap) const;
+    void check_write_raw(const void* in, uint64_t bytes) const;
     void check(rt_snapshot_ref snap) const;               // RT_STALE_REF
     void check_unpinned(rt_snapshot_ref snap) const;      // + RT_BUSY if pinned
     void pin(const std::vector<rt_snapshot_ref>& snaps);  // checks all first
@@ -92,6 +97,7 @@ public:
 #endif
 
 private:
+    static uint64_t store_bytes(uint32_t count, uint64_t floats, bool use_bf16);
     struct Slot {
         uint32_t generation = 0;
         uint32_t pins = 0;

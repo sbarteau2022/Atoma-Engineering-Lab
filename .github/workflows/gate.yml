@@ -3,13 +3,6 @@
 # certified: verify, check holes, check boundary, check doc, check prov syn.
 # Linux only; nothing here needs the M1. A step that fails fails the job, and
 # the steps run in this order so the first red step names the cause.
-#
-# `check intake parity` is in the job in a stated form, not as a plain step:
-# it has one true open finding today (row IR-A-CORE-01, which names no
-# sandbox/<record>/ directory). Its step passes only when the checker is clean,
-# or when the one finding it reports is exactly that row. Any other finding,
-# any second finding, or a failure of the checker itself fails the step. When
-# IR-A-CORE-01 is closed the allowance is deleted from the step.
 
 name: gate
 
@@ -46,18 +39,32 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The fold script's own tests (scratch repositories; the checkout is not
+      # touched): fold of 0, 1 and 2 rows, planted folds that drop, reorder or add
+      # a row, the strict row check, and --check-pr's refusals.
+      - name: fold_log.py tests
+        run: python3 -I -B scripts/docs/tests/test_fold_log.py
+
       # §11 rows of a pull request arrive as files under adjustment-log/, never as
       # lines in ONE_MIND.md (two pull requests appending to one table always
       # conflicted). The rows are folded here, in the runner only, so every check
       # below sees the document as it will be on main; fold-log.yml folds them
-      # on main for real after the merge.
+      # on main for real after the merge. A pull_request run checks out the
+      # merge ref, whose first parent is the main it was built on: --check-pr
+      # compares with HEAD^1, so it counts exactly what the merge adds (the
+      # event's base.sha can trail that main by fold commits, which would then
+      # be charged to the pull request). A push or a run by hand checks the
+      # row files only.
       - name: ONE_MIND §11 rows arrive as files; fold them for the checks below
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ "$EVENT" = pull_request ]; then
-            python3 -I -B scripts/docs/fold_log.py --check-pr "$BASE"
+            if ! git rev-parse --verify --quiet 'HEAD^2' >/dev/null; then
+              echo "a pull_request run must check out the merge ref (two parents); HEAD has one"
+              exit 1
+            fi
+            python3 -I -B scripts/docs/fold_log.py --check-pr 'HEAD^1'
           else
             python3 -I -B scripts/docs/fold_log.py --check
           fi
@@ -101,30 +108,16 @@ jobs:
       - name: om-freeze check wiring
         run: cargo run --quiet --package om-freeze -- check wiring
 
-      - name: om-freeze check intake parity (one known open finding, IR-A-CORE-01)
-        run: |
-          status=0
-          out=$(cargo run --quiet --package om-freeze -- check intake parity 2>&1) || status=$?
-          printf '%s\n' "$out"
-          if [ "$status" -eq 0 ]; then
-            echo "intake parity is clean: delete the IR-A-CORE-01 allowance from this step"
-            exit 0
-          fi
-          if [ "$status" -ne 1 ]; then
-            echo "the checker failed to run (exit $status)"
-            exit 1
-          fi
-          findings=$(printf '%s\n' "$out" | grep -c '^  row ' || true)
-          known=$(printf '%s\n' "$out" | grep -c '^  row IR-A-CORE-01:' || true)
-          if [ "$findings" -eq 1 ] && [ "$known" -eq 1 ]; then
-            echo "only the known open finding IR-A-CORE-01 is reported"
-            exit 0
-          fi
-          echo "a finding other than IR-A-CORE-01 is reported ($findings findings, $known known)"
-          exit 1
+      - name: om-freeze check intake parity
+        run: cargo run --quiet --package om-freeze -- check intake parity
 
       - name: README and ONE_MIND index current
         run: python3 -I -B scripts/docs/check_readme.py
+
+      - name: "SPEC-S1 reader: tests and mutants"
+        run: |
+          bash scripts/bench/tests/test_spec_s1_read.sh
+          bash scripts/bench/tests/spec_s1_reader_mutants.sh
 
       - name: Reproduction kit (rows that need no M1)
         run: bash scripts/repro/all.sh

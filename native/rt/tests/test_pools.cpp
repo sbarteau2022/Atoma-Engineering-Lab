@@ -444,6 +444,111 @@ RT_TEST(snap_pin_all_or_nothing_and_stacking) {
     CHECK(s.free_count() == 1);
 }
 
+// ---- outside audit 2026-12-19 (ONE_MIND.md 8.4.21) ----
+
+// A pool whose bytes do not fit the address space is refused by name at construction. Before the fix
+// page_count * page_floats * element size was multiplied unchecked: 2^32-1 pages of 2^62 floats wrapped to a
+// small number and the pool was built with that many bytes behind refs that claimed far more.
+RT_TEST(a_pool_whose_bytes_overflow_is_refused_by_name) {
+    CHECK_FAILS(PagePool(0xFFFFFFFFu, 0, 1ull << 62), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(PagePool(4, 0, 1ull << 62), RT_INVALID_ARGUMENT);          // 2^64 bytes: the product wraps to 0
+    CHECK_FAILS(PagePool(2, 0, 1ull << 61), RT_INVALID_ARGUMENT);          // 2^64 bytes at 4 bytes a float
+    CHECK_FAILS(PagePool(1, 0, 1ull << 61), RT_INVALID_ARGUMENT);          // 2^63 bytes: above PTRDIFF_MAX
+    CHECK_FAILS(PagePool(4, 0, 1ull << 62, true), RT_INVALID_ARGUMENT);    // bf16
+    CHECK_FAILS(SnapshotStore(0xFFFFFFFFu, 1ull << 62), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(SnapshotStore(4, 1ull << 62), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(SnapshotStore(1, 1ull << 61), RT_INVALID_ARGUMENT);
+    bool named = false;
+    try {
+        PagePool p(4, 0, 1ull << 62);
+    } catch (const rt::Failure& e) {
+        named = std::string(e.what()).find("PagePool") != std::string::npos;
+        if (!named) std::fprintf(stderr, "  got: %s\n", e.what());
+    }
+    CHECK(named);
+}
+
+// checked_mul and checked_int (rt_internal.h): the two guards the pools and the executor size with.
+RT_TEST(checked_mul_and_checked_int_refuse_what_does_not_fit) {
+    CHECK(checked_mul(0, UINT64_MAX, "t") == 0);
+    CHECK(checked_mul(UINT64_MAX, 1, "t") == UINT64_MAX);
+    CHECK(checked_mul(1ull << 32, 1ull << 31, "t") == 1ull << 63);
+    CHECK_FAILS(checked_mul(1ull << 32, 1ull << 32, "t"), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(checked_mul(UINT64_MAX, 2, "t"), RT_INVALID_ARGUMENT);
+    CHECK(checked_int(0, "t") == 0);
+    CHECK(checked_int(2147483647ull, "t") == 2147483647);
+    CHECK_FAILS(checked_int(2147483648ull, "t"), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(checked_int(UINT64_MAX, "t"), RT_INVALID_ARGUMENT);
+}
+
+// A NULL buffer is refused by the pool itself, not only by the C ABI in front of it.
+RT_TEST(a_null_buffer_is_refused_by_the_pool) {
+    PagePool p(2, 0, kFloats);
+    auto a = p.alloc(1);
+    std::vector<float> buf(kFloats, 0.0f);
+    CHECK_FAILS(p.read_floats(a[0], nullptr, kFloats), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(p.write_floats(a[0], nullptr, kFloats), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(p.read_raw(a[0], nullptr, kFloats * 4), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(p.write_raw(a[0], nullptr, kFloats * 4), RT_INVALID_ARGUMENT);
+    SnapshotStore s(2, kFloats);
+    auto r = s.alloc(1);
+    CHECK_FAILS(s.read_floats(r[0], nullptr, kFloats), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(s.write_floats(r[0], nullptr, kFloats), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(s.read_raw(r[0], nullptr, kFloats * 4), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(s.write_raw(r[0], nullptr, kFloats * 4), RT_INVALID_ARGUMENT);
+}
+
+// check_free, check_copy and check_write_raw refuse what free, copy and write_raw refuse, and change nothing.
+RT_TEST(the_pool_checks_refuse_what_the_calls_refuse_and_change_nothing) {
+    PagePool p(3, 0, kFloats);
+    auto a = p.alloc(3);
+    fill(p.data(a[0]), kFloats, 1.0f);
+    fill(p.data(a[1]), kFloats, 50.0f);
+    const rt_page_ref stale{a[1].index, a[1].generation + 1};
+    const rt_page_ref dup[] = {a[0], a[1], a[0]};
+    CHECK_FAILS(p.check_free(dup, 3), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(p.check_free(&stale, 1), RT_STALE_REF);
+    CHECK_FAILS(p.check_free(nullptr, 1), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(p.check_copy(a[0], a[0]), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(p.check_copy(stale, a[0]), RT_STALE_REF);
+    CHECK_FAILS(p.check_copy(a[0], stale), RT_STALE_REF);
+    p.pin({a[2]});
+    CHECK_FAILS(p.check_free(a.data(), 3), RT_BUSY);
+    CHECK_FAILS(p.check_copy(a[0], a[2]), RT_BUSY);
+    CHECK_FAILS(p.check_copy(a[2], a[0]), RT_BUSY);
+    p.unpin({a[2]});
+    std::vector<uint8_t> raw(kFloats * 4, 0);
+    CHECK_FAILS(p.check_write_raw(nullptr, raw.size()), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(p.check_write_raw(raw.data(), raw.size() - 1), RT_INVALID_ARGUMENT);
+    // Calls that would pass are passed, and nothing has moved.
+    p.check_free(a.data(), 3);
+    p.check_copy(a[0], a[1]);
+    p.check_write_raw(raw.data(), raw.size());
+    CHECK(counts_are(p, {0, 3, 0, 0}));
+    CHECK(holds(p.data(a[0]), kFloats, 1.0f));
+    CHECK(holds(p.data(a[1]), kFloats, 50.0f));
+    for (auto r : a) p.check(r);
+
+    SnapshotStore s(3, kFloats);
+    auto r = s.alloc(2);
+    const rt_snapshot_ref sstale{r[0].index, r[0].generation + 1};
+    const rt_snapshot_ref sdup[] = {r[0], r[0]};
+    CHECK_FAILS(s.check_free(sdup, 2), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(s.check_free(&sstale, 1), RT_STALE_REF);
+    CHECK_FAILS(s.check_write(sstale), RT_STALE_REF);
+    s.pin({r[1]});
+    CHECK_FAILS(s.check_free(r.data(), 2), RT_BUSY);
+    CHECK_FAILS(s.check_write(r[1]), RT_BUSY);
+    s.unpin({r[1]});
+    CHECK_FAILS(s.check_write_raw(nullptr, raw.size()), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(s.check_write_raw(raw.data(), raw.size() + 1), RT_INVALID_ARGUMENT);
+    s.check_free(r.data(), 2);
+    s.check_write(r[0]);
+    s.check_write_raw(raw.data(), raw.size());
+    CHECK(s.free_count() == 1);
+    for (auto x : r) s.check(x);
+}
+
 RT_TEST_MAIN()
 
 

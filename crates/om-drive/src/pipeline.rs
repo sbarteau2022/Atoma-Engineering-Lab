@@ -392,6 +392,29 @@ impl Pipeline {
         lane: Option<DraftLane>,
     ) -> Result<Pipeline, OmError> {
         check_config(cfg)?;
+        let served = served_depth(cfg, lane.is_some())?;
+        Pipeline::open_served(
+            cfg, engine, identity, reg, backend, env, kernels, lane, served,
+        )
+    }
+
+    /// [`Pipeline::open_with`] with the depth served decided by the caller.
+    /// `open_with` passes `served_depth(cfg, lane.is_some())`; the crate's
+    /// tests pass one that disagrees with the scheduler, to show the
+    /// cross-check below refuses it by name (review of F3-CAPTURE, N1).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_served(
+        cfg: &DriveConfig,
+        engine: Engine,
+        identity: Identity,
+        reg: RegSide,
+        backend: Backend,
+        env: &ForwardEnv,
+        kernels: Option<StepKernels>,
+        lane: Option<DraftLane>,
+        served: ServedDepth,
+    ) -> Result<Pipeline, OmError> {
+        check_config(cfg)?;
         if let Some(l) = &lane {
             l.check()?;
             if backend != Backend::Reference {
@@ -415,7 +438,6 @@ impl Pipeline {
             }
         }
         let mut engine = engine;
-        let served = served_depth(cfg, lane.is_some())?;
         if served.depth > 1 {
             // Two steps in flight: the recorder cannot read a step's pages
             // live (the next step may already be writing them), so the engine

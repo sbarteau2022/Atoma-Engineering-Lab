@@ -3,23 +3,32 @@
 # on the pattern of scripts/bench/paged_r2.sh. Builds scripts/bench/qmv_rows_sweep.mm against the MLX of
 # baselines/mlx-lm, reads each checkpoint's facts with `om-server intel`, waits for the M1 gate, takes one sitting of
 # both checkpoints, checks the thermal state after, and reads it with scripts/bench/qmv_rows_sweep.py.
-# Revised 2026-12-18 (packet K-E4-FIX) to PR-LIN-3 revision 2 and the first R15 (evidence/review/ke4-rows-sweep-R15.txt).
+# Revised 2026-12-18 (packet K-E4-FIX) to PR-LIN-3 revision 2 and the first R15 (evidence/review/ke4-rows-sweep-R15.txt),
+# and again to revision 3 and the second R15 (evidence/review/ke4-rows-sweep-2-R15.txt on submit/ke4-rows-sweep-2-review):
+# test_qmv_rows.cpp, gate 1, is hashed with the other frozen files (N2); a harness that stops on a parity failure in a
+# timed run says so in VOID.txt, and the reader reads that failure as PR-LIN-3's parity (N5).
 # Usage:
 #   scripts/bench/qmv_rows_sweep.sh --dry-run <out dir>   every refusal the sitting makes before it builds; builds
 #                                                         and runs nothing (portable)
 #   scripts/bench/qmv_rows_sweep.sh --gates-only          PR-LIN-3's three correctness gates, no timing: test_qmv_rows
 #                                                         (native/rt/tests/run_tests.sh with OM_MLX_ROOT), then the
 #                                                         harness's parity and planted faults at 8 then 4 bit. Every
-#                                                         gate runs; their logs are printed; exit 1 if any failed
+#                                                         gate runs (gate 1 and each width's harness run, whatever the
+#                                                         one before gave; within one harness run a parity failure
+#                                                         stops it before its planted faults, N10); their logs are
+#                                                         printed; exit 1 if any failed
 #   scripts/bench/qmv_rows_sweep.sh <out dir>             the sitting, in this order: swap rule and env.txt; the three
 #                                                         gates, each logged in the out dir (gate_test_qmv_rows.log,
 #                                                         gate_harness_8bit.log, gate_harness_4bit.log), every one run
-#                                                         even after a failure, and any failure makes the sitting VOID
+#                                                         even after a failure (as --gates-only), and any failure makes
+#                                                         the sitting VOID
 #                                                         (VOID.txt, no timed call); m1_gate.sh (gate.txt); the timed
 #                                                         runs at 8 then 4 bit, each a cold pass (a 256 MiB flush read
 #                                                         before every call) then a warm pass, stdout and stderr in
 #                                                         harness.log, and a harness that stops makes the sitting VOID
-#                                                         with no further run; therm_gate.sh (a limit is VOID); then
+#                                                         with no further run (VOID.txt says when it stopped on a parity
+#                                                         failure, which the reader reads from harness.log as PR-LIN-3's
+#                                                         parity); therm_gate.sh (a limit is VOID); then
 #                                                         the reader writes summary.txt in every case, VOID included
 # Exit: 0 the sitting was read; 1 VOID or a gate failed (summary.txt says which); 2 refused before anything ran.
 # Checkpoint directories: MODEL8 and MODEL4, by default $HOME/models/Qwen3.5-0.8B-8bit and -4bit (R-008). Swap rule of
@@ -43,8 +52,10 @@ MLX="${OM_MLX_ROOT:-$HOME/baselines/mlx-lm/lib/python3.12/site-packages/mlx}"
 IDS=evidence/m1/paged-sdpa/token_ids_32784.u32
 BIN="${TMPDIR:-/tmp}/qmv_rows_sweep"
 READER=scripts/bench/qmv_rows_sweep.py
+# PR-LIN-3's frozen files, hashed into env.txt BEFORE and AFTER; the reader's FROZEN_FILES lists the same seven and
+# checks them against the freeze commit (N2). test_qmv_rows.cpp is gate 1.
 SOURCES=(scripts/bench/qmv_rows_sweep.sh scripts/bench/qmv_rows_sweep.mm "$READER" native/rt/rt_qmv_rows.h
-         native/rt/rt_qmv_rows_ru.h native/rt/rt_qmv_rows_check.h)
+         native/rt/rt_qmv_rows_ru.h native/rt/rt_qmv_rows_check.h native/rt/tests/test_qmv_rows.cpp)
 
 for d in "$MODEL8" "$MODEL4"; do [ -f "$d/model.safetensors" ] || refuse "no checkpoint at $d/model.safetensors"; done
 [ -f "$IDS" ] || refuse "no ids at $IDS"
@@ -108,7 +119,9 @@ flags() {
 }
 
 # <log dir>: PR-LIN-3's three gates, each to its own log, every one run whatever the one before gave, so a failure at
-# one width leaves the other width's parity read. Uses F8 and F4. Prints one line a failure, nothing when all pass.
+# one width leaves the other width's parity read. Within one width's harness run gates 2 and 3 are one process, and a
+# parity failure stops it before the planted faults (N10): that log then shows no gate 3, and the sitting is VOID either
+# way. Uses F8 and F4. Prints one line a failure, nothing when all pass.
 run_gates() {
     local d=$1 b dir F rc=0
     OM_MLX_ROOT="$MLX" native/rt/tests/run_tests.sh test_qmv_rows > "$d/gate_test_qmv_rows.log" 2>&1 || rc=$?
@@ -172,7 +185,13 @@ for b in 8 4; do
     "$BIN" --model "${!dir}/model.safetensors" --ids "$IDS" ${!F} --csv "$OUT/raw_samples_${b}bit.csv" \
         --parity "$OUT/parity_${b}bit.csv" --matrices "$OUT/matrices_${b}bit.csv" 2>&1 | tee -a "$OUT/harness.log" || RC=$?
     if [ "$RC" -ne 0 ]; then
-        void "the harness stopped (exit $RC) at $b bit; no later run was started; see harness.log"
+        # N5: the harness repeats the parity check before timing and stops on a failure; the reader reads those
+        # PARITY-FAIL lines from harness.log, so the verdict is PR-LIN-3's parity rule, not VOID alone.
+        WHY=""
+        if grep -q "^PARITY-FAIL bits=$b " "$OUT/harness.log"; then
+            WHY=" on a parity failure in the timed run (PARITY-FAIL in harness.log)"
+        fi
+        void "the harness stopped (exit $RC) at $b bit$WHY; no later run was started; see harness.log"
         finish
     fi
 done

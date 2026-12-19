@@ -251,7 +251,8 @@ int32_t launch(rt_torus_pipeline* pipeline, const Params& params, const std::vec
     RtTorusPipe* obj = (__bridge RtTorusPipe*)pipeline->obj;
     const NSUInteger cap = obj.pipeline.maxTotalThreadsPerThreadgroup;
     if (cap == 0 || cap > UINT32_MAX) {
-        std::fprintf(stderr, "metal: maxTotalThreadsPerThreadgroup is 0\n");
+        std::fprintf(stderr, "metal: maxTotalThreadsPerThreadgroup is outside 1..2^32-1 (value=%lu)\n",
+                     static_cast<unsigned long>(cap));
         return RT_TORUS_METAL;
     }
     NSUInteger threads = static_cast<NSUInteger>(params.batch);
@@ -261,6 +262,26 @@ int32_t launch(rt_torus_pipeline* pipeline, const Params& params, const std::vec
     const size_t state_bytes = static_cast<size_t>(params.batch) * stride * sizeof(int64_t);
     const size_t read_bytes = static_cast<size_t>(params.batch) * sizeof(int64_t);
     const size_t status_bytes = static_cast<size_t>(params.batch) * sizeof(int32_t);
+    // The kernel finds a stream's state at sid * (2 * width + 2) in 32-bit
+    // unsigned arithmetic (rt_torus_kernel.metal, `base`). A batch whose last
+    // offset passes 2^32 - 1 would wrap there and read another stream's
+    // state with nothing reporting it, so the host refuses it, and a state
+    // buffer above the device's own maximum is refused by that number
+    // (outside audit 2026-12-19, ONE_MIND.md 8.4.21).
+    if (static_cast<uint64_t>(params.batch) * stride > UINT32_MAX) {
+        std::fprintf(stderr,
+                     "rt_torus launch: batch * stride passes the kernel's 32-bit state offset "
+                     "(batch=%u, stride=%zu, limit=%u)\n",
+                     params.batch, stride, UINT32_MAX);
+        return RT_TORUS_INPUT;
+    }
+    if (state_bytes > obj.device.maxBufferLength) {
+        std::fprintf(stderr,
+                     "rt_torus launch: state buffer is above the device's maximum buffer length "
+                     "(bytes=%zu, maxBufferLength=%lu)\n",
+                     state_bytes, static_cast<unsigned long>(obj.device.maxBufferLength));
+        return RT_TORUS_INPUT;
+    }
     std::vector<int64_t> read_init(params.batch, 0);
 
     @autoreleasepool {
