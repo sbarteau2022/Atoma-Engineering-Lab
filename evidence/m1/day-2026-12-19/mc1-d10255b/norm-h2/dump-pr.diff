@@ -1,0 +1,28 @@
+--- -	2026-12-19 12:16:05
++++ /Users/alexbutkovich/dev/mc1-checks/pr/native/rt/rt_mlx_model_executor.cpp	2026-12-19 11:24:01
+@@ -684,6 +684,25 @@
+             }
+         }
+         mx::eval(pending);
++        if (const char* out = std::getenv("MC1_DUMP")) {  // scratch copy only: the resident norm, conv1d and float32 weights
++            std::vector<std::string> names;
++            for (auto& [name, arr] : t_)
++                if (name.find("norm") != std::string::npos || name.find("conv1d") != std::string::npos ||
++                    ends_with(name, ".A_log") || ends_with(name, ".dt_bias"))
++                    names.push_back(name);
++            std::sort(names.begin(), names.end());
++            FILE* f = std::fopen(out, "wb");
++            for (const std::string& n : names) {
++                const mx::array& a = t_.at(n);
++                std::fprintf(f, "%s dtype=%d size=%zu bytes=%zu shape=", n.c_str(), int(a.dtype().val()), a.size(), a.nbytes());
++                for (int i = 0; i < int(a.ndim()); ++i) std::fprintf(f, "%d,", int(a.shape(i)));
++                std::fprintf(f, "\n");
++                std::fwrite(a.data<char>(), 1, a.nbytes(), f);
++                std::fprintf(f, "\n");
++            }
++            std::fclose(f);
++            std::fprintf(stderr, "MC1_DUMP tensors=%zu\n", names.size());
++        }
+     }
+ 
+     std::pair<int, int> quant(const std::string& module) const {

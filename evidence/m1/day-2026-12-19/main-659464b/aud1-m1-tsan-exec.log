@@ -1,0 +1,21 @@
+== 2026-12-19T16:38:03Z BEFORE
+vm.swapusage: total = 3072.00M  used = 2188.38M  free = 883.62M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix head 659464b5e82eff8ce093e77efceeb4c4ff53179adc09f86d8e7ffbc027c4e38e
+== cmd: /Users/alexbutkovich/dev/targets/mtest/aud1/tsan_exec
+PASS settings_default_is_valid
+PASS settings_refusals
+PASS weights_descriptor_refusals
+PASS unimplemented_shapes_are_refused_by_name
+PASS unproven_steps_are_refused_by_name
+PASS the_verify_arm_takes_only_the_gates_drafts
+PASS construction_refusals
+7 tests, 0 failures
+== exit 0
+== 2026-12-19T16:38:07Z AFTER
+vm.swapusage: total = 3072.00M  used = 2188.38M  free = 883.62M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
