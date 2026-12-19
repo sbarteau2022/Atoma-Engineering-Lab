@@ -58,13 +58,18 @@ use crate::digest::sha256;
 use crate::store::DeliverableStore;
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{
-    EntryKind, GraphPolicy, LoopPlan, MemoryAnswer, ResetMemory, ToolTarget, REPORT_BYTES_PER_TOKEN,
+    EntryKind, GraphPolicy, LoopPlan, MemoryAnswer, ResetMemory, SliceRole, ToolTarget,
+    REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 
 /// The graph encoding's magic and version.
 pub const GRAPH_MAGIC: &[u8] = b"om-work-graph";
 pub const GRAPH_VERSION: u16 = 1;
+/// The graph encoding's version under a slice (packet CTX-3): version 1
+/// with a role byte after each file node's facts. A graph without a slice
+/// keeps its version 1 bytes.
+pub const GRAPH_VERSION_SLICED: u16 = 2;
 /// The neighbourhood encoding's magic and version.
 pub const NEIGHBOURHOOD_MAGIC: &[u8] = b"om-neighbourhood";
 pub const NEIGHBOURHOOD_VERSION: u16 = 1;
@@ -281,6 +286,9 @@ pub struct FileFacts {
     pub handed_in_at: Vec<u32>,
     /// The calls that read it again after it was first handed in.
     pub asked_at: Vec<(u32, u32)>,
+    /// Packet CTX-3: under a slice, what the file is to the slice; `None`
+    /// when the run has no slice. A file outside the slice is never a node.
+    pub role: Option<SliceRole>,
 }
 
 /// One node and the entry that proves it.
@@ -320,6 +328,8 @@ pub struct WorkGraph {
     pub head: Digest32,
     /// The plan's declared commit (empty when the plan names no workspace).
     pub commit: Vec<u8>,
+    /// Packet CTX-3: the run has a slice (every file node has a role).
+    pub sliced: bool,
     /// In canonical order.
     pub nodes: Vec<NodeFact>,
     /// In canonical order (from, type, to).
@@ -341,12 +351,13 @@ impl WorkGraph {
     /// The canonical encoding:
     ///
     /// ```text
-    /// graph = "om-work-graph" version:u16 (=1) entries:u64 head:digest
-    ///   commit:bytes node_count:u32 node* link_count:u32 link*
+    /// graph = "om-work-graph" version:u16 (=1, =2 under a slice) entries:u64
+    ///   head:digest commit:bytes node_count:u32 node* link_count:u32 link*
     ///   claim_count:u32 claim*
     /// node  = ref at (0x01 | 0x02 path:bytes content:digest
-    ///   read_count:u32 (turn:u32 call:u32)* handed_count:u32 reset:u32*
-    ///   asked_count:u32 (turn:u32 call:u32)*)
+    ///   read_count:u32 (turn:u32 call:u32)* asked_count:u32 (turn:u32 call:u32)*
+    ///   handed_count:u32 reset:u32* role)
+    /// role  = (version 2 only) 0x01 interior | 0x02 boundary
     /// link  = from:ref type:u8 to:ref proof_count:u32 at*
     /// claim = from:ref to:ref at
     /// ref   = 0x01 goal | 0x02 research:u32 | 0x03 hypothesis:u32
@@ -357,7 +368,12 @@ impl WorkGraph {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(GRAPH_MAGIC);
-        out.extend_from_slice(&GRAPH_VERSION.to_le_bytes());
+        let version = if self.sliced {
+            GRAPH_VERSION_SLICED
+        } else {
+            GRAPH_VERSION
+        };
+        out.extend_from_slice(&version.to_le_bytes());
         out.extend_from_slice(&self.entries.to_le_bytes());
         out.extend_from_slice(&self.head.0);
         put_bytes(&mut out, &self.commit);
@@ -381,6 +397,13 @@ impl WorkGraph {
                     out.extend_from_slice(&(f.handed_in_at.len() as u32).to_le_bytes());
                     for r in &f.handed_in_at {
                         out.extend_from_slice(&r.to_le_bytes());
+                    }
+                    match (self.sliced, f.role) {
+                        (true, Some(SliceRole::Interior)) => out.push(0x01),
+                        (true, Some(SliceRole::Boundary)) => out.push(0x02),
+                        // Unsliced, or a role the build never leaves out.
+                        (false, None | Some(SliceRole::Interior | SliceRole::Boundary))
+                        | (true, None) => {}
                     }
                 }
             }
@@ -406,6 +429,19 @@ impl WorkGraph {
 
     pub fn digest(&self) -> Digest32 {
         sha256(&self.encode())
+    }
+
+    /// The node as the report and a walk print it: its reference, and
+    /// under a slice a file's role after it (`file:<hex> [interior]`).
+    pub fn shown(&self, node: &Node) -> String {
+        match self
+            .node(node)
+            .and_then(|n| n.file.as_ref())
+            .and_then(|f| f.role)
+        {
+            Some(role) => format!("{} [{}]", node.reference(), role.name()),
+            None => node.reference(),
+        }
     }
 
     pub fn node(&self, node: &Node) -> Option<&NodeFact> {
@@ -463,6 +499,7 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
             ),
         ));
     }
+    let slice = plan.parts().policy.slice.clone();
     let commit = plan
         .parts()
         .policy
@@ -638,10 +675,20 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
                 }
             }
             None => {
+                let role = match &slice {
+                    None => None,
+                    Some(sl) => Some(sl.role_of(path).ok_or_else(|| {
+                        refuse(
+                            "a file outside the run's slice was read",
+                            format!("key={key}"),
+                        )
+                    })?),
+                };
                 files.push(NodeFact {
                     node: Node::File(*key),
                     at: c.at,
                     file: Some(FileFacts {
+                        role,
                         path: path.clone(),
                         content: *content,
                         read_at: if asked {
@@ -832,6 +879,7 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
         entries: facts.entries,
         head: facts.head,
         commit,
+        sliced: slice.is_some(),
         nodes,
         links,
         claimed,
@@ -1059,7 +1107,7 @@ pub fn section(graph: &WorkGraph, n: &Neighbourhood, walk_tool: &[u8]) -> GraphS
     // Every seed is a node of the graph and every link has a proof: both
     // are checked when the graph is built.
     for (s, f) in n.seeds.iter().filter_map(|s| graph.node(s).map(|f| (s, f))) {
-        items.push((items.len(), format!("  seed {}\n", s.reference()), f.at));
+        items.push((items.len(), format!("  seed {}\n", graph.shown(s)), f.at));
     }
     for l in n.walked.iter().filter_map(|i| graph.links.get(*i)) {
         let seqs: Vec<String> = l.proof.iter().map(|a| a.seq.to_string()).collect();
@@ -1070,9 +1118,9 @@ pub fn section(graph: &WorkGraph, n: &Neighbourhood, walk_tool: &[u8]) -> GraphS
             items.len(),
             format!(
                 "  {} -{}-> {} (proof entries {})\n",
-                l.from.reference(),
+                graph.shown(&l.from),
                 l.kind.name(),
-                l.to.reference(),
+                graph.shown(&l.to),
                 seqs.join(",")
             ),
             at,
@@ -1210,13 +1258,13 @@ pub fn walk_answer(graph: &WorkGraph, node: &Node, kind: LinkKind) -> String {
         graph.entries,
         kind.name(),
         "out and in",
-        node.reference()
+        graph.shown(node)
     );
     let line = |l: &Link, other: &Node, dir: &str| {
         let seqs: Vec<String> = l.proof.iter().map(|a| a.seq.to_string()).collect();
         format!(
             "  {dir} {} (proof entries {})\n",
-            other.reference(),
+            graph.shown(other),
             seqs.join(",")
         )
     };

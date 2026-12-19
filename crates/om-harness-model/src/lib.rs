@@ -53,6 +53,7 @@ pub mod clock;
 pub mod http;
 pub mod memory;
 pub mod port;
+pub mod slice_command;
 pub mod wire;
 pub mod workspace;
 

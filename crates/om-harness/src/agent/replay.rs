@@ -43,14 +43,14 @@ use super::ports::{
     VerifierPort, VerifyAnswer,
 };
 use super::run::{refuse, run_loop_ports, LoopRun};
-use super::workspace::{WorkspaceFault, WorkspacePort};
+use super::workspace::{ListFault, Listing, WorkspaceFault, WorkspacePort};
 use crate::digest::sha256;
 use crate::executor::{CallLimits, Execution};
 use crate::store::DeliverableStore;
 use om_ir::harness::{Budget, Capability, Command, Digest32, Dispatch, RefusalKind, ToolCall};
 use om_ir::harness_loop::{
-    CallRefusal, Disposition, EntryKind, InputPoint, MemoryAnswer, ModelFailureKind, ModelReply,
-    PathFault, ResetMemory,
+    CallRefusal, Disposition, EntryKind, Exclusion, InputPoint, MemoryAnswer, ModelFailureKind,
+    ModelReply, PathFault, ResetMemory,
 };
 use om_ir::OmError;
 use std::collections::VecDeque;
@@ -279,6 +279,18 @@ impl WorkspacePort for RecordedWorkspace {
             }
         }
     }
+
+    /// A run never lists its workspace; a replay that is asked to records
+    /// the fault and answers nothing.
+    fn list(&mut self, _: &[Exclusion]) -> Listing {
+        self.fault.get_or_insert_with(|| {
+            "the loop listed the workspace, which a run never does".to_string()
+        });
+        Err(ListFault {
+            path: Vec::new(),
+            fault: WorkspaceFault::Unreadable("a replay holds no listing".to_string()),
+        })
+    }
 }
 
 fn refuse_replay(what: &str, detail: impl std::fmt::Display) -> OmError {
@@ -468,7 +480,8 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                                 | PathFault::NotCanonical
                                 | PathFault::NotText { .. }
                                 | PathFault::LineRange { .. }
-                                | PathFault::Excluded => WorkspaceFault::Unreadable(
+                                | PathFault::Excluded
+                                | PathFault::OutOfSlice => WorkspaceFault::Unreadable(
                                     "the workspace could not read the file: the words of the live failure are not in the chain".to_string(),
                                 ),
                             }));

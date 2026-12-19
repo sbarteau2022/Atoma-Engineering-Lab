@@ -46,6 +46,7 @@ pub mod replay;
 pub mod run;
 pub(crate) mod shown;
 pub mod sitrep;
+pub mod slice;
 pub mod workspace;
 
 pub use log::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION, MAX_ENTRY_BYTES};
@@ -64,4 +65,4 @@ pub use sitrep::{
     verify_folder as sitrep_verify_folder, Rendered, Restated, RestatedAttempt, RestatedGate,
     RestatedGoal, SitrepFacts,
 };
-pub use workspace::{file_key, WorkspaceFault, WorkspacePort};
+pub use workspace::{file_key, ListFault, Listing, WorkspaceFault, WorkspacePort};

@@ -24,12 +24,12 @@ use super::agent_reset::{
 use om_harness::agent::graph::{self, LinkKind, Node, WorkGraph};
 use om_harness::agent::sitrep::{facts, graph_from_folder};
 use om_harness::{
-    replay_loop, run_loop_ports, sha256, DeliverableStore, EnginePort, LoopLog, LoopPorts, LoopRun,
-    MemoryPort, ModelPort, VerifierPort, WorkspaceFault, WorkspacePort,
+    replay_loop, run_loop_ports, sha256, DeliverableStore, EnginePort, Listing, LoopLog, LoopPorts,
+    LoopRun, MemoryPort, ModelPort, VerifierPort, WorkspaceFault, WorkspacePort,
 };
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{
-    ArgValue, CallRefusal, Disposition, EntryKind, GraphFault, GraphPolicy, HandedBody,
+    ArgValue, CallRefusal, Disposition, EntryKind, Exclusion, GraphFault, GraphPolicy, HandedBody,
     LoopOutcome, LoopPlan, LoopPlanParts, Message, NativeCall, NoticeRole, ParamDecl, ParamType,
     PathFault, ToolDecl, ToolOffer, ToolTarget, WorkspaceRef,
 };
@@ -174,6 +174,19 @@ impl WorkspacePort for Files {
             return Err(WorkspaceFault::TooLarge);
         }
         Ok(bytes)
+    }
+
+    /// Its paths, sorted, less the excluded ones.
+    fn list(&mut self, exclusions: &[Exclusion]) -> Listing {
+        let mut out: Vec<Vec<u8>> = self
+            .files
+            .iter()
+            .map(|(p, _)| p.clone())
+            .filter(|p| !exclusions.iter().any(|e| e.matches(p)))
+            .collect();
+        out.sort();
+        out.dedup();
+        Ok(out)
     }
 }
 

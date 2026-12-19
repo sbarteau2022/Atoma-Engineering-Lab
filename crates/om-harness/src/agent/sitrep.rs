@@ -268,6 +268,21 @@ pub const SITREP_MAGIC: &[u8; 15] = b"om-sitrep-facts";
 /// resets, and adds the readback outcomes, refusals and run outcomes; every
 /// version 2 digest changes.
 pub const SITREP_VERSION: u16 = 3;
+/// The facts encoding version of a run with a slice (packet CTX-3):
+/// version 3 with the slice appended. A run without a slice keeps its
+/// version 3 bytes.
+pub const SITREP_VERSION_SLICED: u16 = 4;
+
+/// The slice a run is scoped to (packet CTX-3), from its plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SliceFact {
+    pub name: Vec<u8>,
+    pub decomposition: Digest32,
+    pub slice: Digest32,
+    pub interior: Vec<Vec<u8>>,
+    pub boundary: Vec<Vec<u8>>,
+    pub new: Vec<Vec<u8>>,
+}
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.sitrep: {what} ({detail})"))
@@ -858,6 +873,8 @@ pub struct SitrepFacts {
     pub hooks: HooksFact,
     /// Packet CTX-1b (facts version 3): every reset, in order.
     pub resets: Vec<ResetFact>,
+    /// Packet CTX-3 (facts version 4): the run's slice.
+    pub slice: Option<SliceFact>,
 }
 
 // ------------------------------------------------------- reading the folder
@@ -1220,7 +1237,8 @@ fn file_read_path<S: DeliverableStore + ?Sized>(
             fault @ (PathFault::Absolute
             | PathFault::DotDot
             | PathFault::NotCanonical
-            | PathFault::Excluded),
+            | PathFault::Excluded
+            | PathFault::OutOfSlice),
         )) => {
             let path = text_value(native, b"path").unwrap_or_default();
             if !is_read || workspace::scope_check(path, &plan.parts().policy) != Err(*fault) {
@@ -2586,6 +2604,14 @@ fn facts_at<S: DeliverableStore + ?Sized>(
             tools: tool_latency,
         },
         resets,
+        slice: parts.policy.slice.as_ref().map(|sl| SliceFact {
+            name: sl.name.clone(),
+            decomposition: sl.decomposition,
+            slice: sl.slice,
+            interior: sl.interior.clone(),
+            boundary: sl.boundary.clone(),
+            new: sl.new.clone(),
+        }),
     })
 }
 
@@ -3056,6 +3082,7 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
                 }
                 PathFault::Excluded => e.u8(0x0b),
                 PathFault::SymlinkComponent => e.u8(0x0c),
+                PathFault::OutOfSlice => e.u8(0x0d),
             }
         }
         CallRefusal::GraphRefused { fault, entries } => {
@@ -3264,6 +3291,10 @@ impl SitrepFacts {
     ///            reset_policy:opt(trigger:u16 budget:u16 limit:u32 restate_tool:bytes
     ///                             report_recall_tool:opt(bytes))
     ///            reset_count:u32 reset*
+    ///            slice (version 4 only)
+    /// slice    = name:bytes decomposition:digest slice:digest
+    ///            interior_count:u32 rule:bytes* boundary_count:u32 rule:bytes*
+    ///            new_count:u32 rule:bytes*
     /// at       = seq:u64 receipt:digest
     /// goal     = text:bytes digest:digest at shown:opt(at)
     /// plan     = digest:digest model:digest window:u32 at
@@ -3317,7 +3348,11 @@ impl SitrepFacts {
     pub fn encode(&self) -> Vec<u8> {
         let mut e = Enc(Vec::new());
         e.0.extend_from_slice(SITREP_MAGIC);
-        e.u16(SITREP_VERSION);
+        e.u16(if self.slice.is_some() {
+            SITREP_VERSION_SLICED
+        } else {
+            SITREP_VERSION
+        });
         e.digest(&self.head);
         e.u64(self.entries);
 
@@ -3616,6 +3651,18 @@ impl SitrepFacts {
             e.u32(r.wrong);
             e.opt(&r.restated, |e, a| e.at(a));
             e.at(&r.at);
+        }
+        // Packet CTX-3 (version 4 only).
+        if let Some(sl) = &self.slice {
+            e.bytes(&sl.name);
+            e.digest(&sl.decomposition);
+            e.digest(&sl.slice);
+            for rules in [&sl.interior, &sl.boundary, &sl.new] {
+                e.count(rules.len());
+                for r in rules {
+                    e.bytes(r);
+                }
+            }
         }
         e.0
     }
@@ -4041,6 +4088,7 @@ pub(crate) fn path_fault_name(f: &PathFault) -> String {
         }
         PathFault::Excluded => "excluded".to_string(),
         PathFault::SymlinkComponent => "symlink_component".to_string(),
+        PathFault::OutOfSlice => "out_of_slice".to_string(),
     }
 }
 
@@ -4994,6 +5042,23 @@ pub fn render_with(
     ));
     fixed.push_str(goal_text);
     fixed.push('\n');
+    if let Some(sl) = &facts.slice {
+        fixed.push_str(&format!(
+            "== slice {} (decomposition sha256={}, slice sha256={}): read only its interior (yours to change) and boundary (read only) paths\n",
+            quote(&sl.name),
+            sl.decomposition,
+            sl.slice
+        ));
+        for (kind, rules) in [
+            ("interior", &sl.interior),
+            ("boundary", &sl.boundary),
+            ("new", &sl.new),
+        ] {
+            for r in rules {
+                fixed.push_str(&format!("  {kind} {}\n", quote(r)));
+            }
+        }
+    }
     fixed.push_str(&format!(
         "== gate table: finish tool {}, {} ({} attempts)\n",
         quote(&facts.gates.finish_tool),

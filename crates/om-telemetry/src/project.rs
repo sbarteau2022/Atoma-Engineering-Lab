@@ -276,6 +276,7 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
             ),
             PathFault::Excluded => ("path_excluded".to_string(), None, None),
             PathFault::SymlinkComponent => ("path_symlink_component".to_string(), None, None),
+            PathFault::OutOfSlice => ("path_out_of_slice".to_string(), None, None),
         },
         CallRefusal::GraphRefused { fault, entries } => (
             match fault {

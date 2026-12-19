@@ -162,8 +162,9 @@ pub const LOOP_PLAN_VERSION_RESET: u16 = 5;
 /// its version 1 to 5 bytes.
 pub const LOOP_PLAN_VERSION_WORK: u16 = 6;
 /// The loop plan encoding version of a plan whose workspace carries
-/// exclusions (packet CTX-3): version 6, then the exclusion list. A plan
-/// whose workspace has no exclusion keeps its version 1 to 6 bytes.
+/// exclusions or that names a slice (packet CTX-3): version 6, then the
+/// exclusion list and the slice. A plan with neither keeps its version 1 to
+/// 6 bytes.
 pub const LOOP_PLAN_VERSION_SCOPE: u16 = 7;
 /// Deepest walk a graph policy may ask (packet CTX-2).
 pub const MAX_GRAPH_DEPTH: u32 = 4;
@@ -257,6 +258,8 @@ pub const MAX_WORKSPACE_FILE_BYTES: u64 = 4 << 20;
 pub const MAX_WORKSPACE_PATH_BYTES: usize = 4096;
 /// Most file keys one `Handed` entry may name, handed and cut together.
 pub const MAX_HANDED_FILES: usize = 4096;
+/// Most rules of one kind one slice may hold (packet CTX-3).
+pub const MAX_SLICE_RULES: usize = 4096;
 /// Most exclusions one workspace may carry (packet CTX-3).
 pub const MAX_EXCLUSIONS: usize = 256;
 /// Longest component name, prefix or suffix an exclusion may hold.
@@ -822,6 +825,99 @@ impl Exclusion {
     }
 }
 
+/// A slice rule (packet CTX-3, R22 card section 14): an exact canonical
+/// workspace path, or a directory prefix, a canonical path followed by one
+/// `/`, which matches every path under it. No globs.
+pub fn slice_rule_matches(rule: &[u8], path: &[u8]) -> bool {
+    match rule.last() {
+        Some(b'/') => path.len() > rule.len() && path.starts_with(rule),
+        Some(_) | None => path == rule,
+    }
+}
+
+/// Why a slice rule is malformed, or `None`. `prefix_only` is for a `new`
+/// rule, which must be a directory prefix.
+pub fn slice_rule_fault(rule: &[u8], prefix_only: bool) -> Option<&'static str> {
+    let (body, prefix) = match rule.strip_suffix(b"/") {
+        Some(body) => (body, true),
+        None => (rule, false),
+    };
+    if check_workspace_path(body).is_err() || body.iter().any(|b| *b < 0x20 || *b == 0x7f) {
+        return Some(
+            "a slice rule is not a canonical workspace path, or that path followed by one '/'",
+        );
+    }
+    if prefix_only && !prefix {
+        return Some("a new rule is not a directory prefix ending in '/'");
+    }
+    None
+}
+
+/// True when two slice rules match a common path: their trees intersect.
+/// The intersection's root is then the longer rule.
+pub fn slice_rules_overlap(a: &[u8], b: &[u8]) -> bool {
+    match (a.last() == Some(&b'/'), b.last() == Some(&b'/')) {
+        (false, false) => a == b,
+        (false, true) => slice_rule_matches(b, a),
+        (true, false) => slice_rule_matches(a, b),
+        (true, true) => a.starts_with(b) || b.starts_with(a),
+    }
+}
+
+/// What a file of a slice is to the slice's run (packet CTX-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SliceRole {
+    /// The slice may change it.
+    Interior,
+    /// The slice reads it and may not change it.
+    Boundary,
+}
+
+impl SliceRole {
+    pub fn name(&self) -> &'static str {
+        match self {
+            SliceRole::Interior => "interior",
+            SliceRole::Boundary => "boundary",
+        }
+    }
+}
+
+/// The slice of a decomposition a run is scoped to (packet CTX-3, R22 card
+/// section 14). The run reads only paths its rules match; a path matched
+/// by an interior rule or a `new` prefix is interior, one matched by a
+/// boundary rule is boundary. The two digests name the decomposition and
+/// the slice as resolved against the workspace's manifest by
+/// `om_harness::slice`; the loop carries them and does not recompute them
+/// (it holds no manifest). The slice does not police writes inside the run:
+/// the run has no write tool, and what a slice changed is judged when its
+/// submission is checked, not here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SliceRef {
+    /// 1 to 64 bytes of `[A-Za-z0-9_-]`.
+    pub name: Vec<u8>,
+    pub decomposition: Digest32,
+    pub slice: Digest32,
+    /// Each list sorted, each rule once ([`slice_rule_fault`]).
+    pub interior: Vec<Vec<u8>>,
+    pub boundary: Vec<Vec<u8>>,
+    /// Directory prefixes only.
+    pub new: Vec<Vec<u8>>,
+}
+
+impl SliceRef {
+    /// The role of `path` in this slice, or `None` when it is outside.
+    pub fn role_of(&self, path: &[u8]) -> Option<SliceRole> {
+        let any = |rules: &[Vec<u8>]| rules.iter().any(|r| slice_rule_matches(r, path));
+        if any(&self.interior) || any(&self.new) {
+            Some(SliceRole::Interior)
+        } else if any(&self.boundary) {
+            Some(SliceRole::Boundary)
+        } else {
+            None
+        }
+    }
+}
+
 /// The loop's path rule (packet CTX-2), applied before a workspace is
 /// asked: a relative path of UTF-8 components separated by single `/`,
 /// none empty, `.` or `..`, with no backslash or NUL, at most
@@ -883,6 +979,8 @@ pub struct RunPolicy {
     /// Packet CTX-2. `Some` makes the plan version 6; needs `reset` and
     /// `workspace`.
     pub graph: Option<GraphPolicy>,
+    /// Packet CTX-3. `Some` makes the plan version 7; needs `workspace`.
+    pub slice: Option<SliceRef>,
 }
 
 impl RunPolicy {
@@ -895,14 +993,17 @@ impl RunPolicy {
             && self.reset.is_none()
             && self.workspace.is_none()
             && self.graph.is_none()
+            && self.slice.is_none()
     }
 
     /// True when the plan needs version 7 (packet CTX-3): its workspace
-    /// carries an exclusion.
+    /// carries an exclusion, or it names a slice.
     pub fn has_scope(&self) -> bool {
-        self.workspace
-            .as_ref()
-            .is_some_and(|w| !w.exclusions.is_empty())
+        self.slice.is_some()
+            || self
+                .workspace
+                .as_ref()
+                .is_some_and(|w| !w.exclusions.is_empty())
     }
 }
 
@@ -1194,8 +1295,8 @@ impl LoopPlan {
                             // One plan, one byte string.
                             return Err(r.refuse_at(
                                 scope_at,
-                                "a version 7 plan whose workspace carries no exclusion",
-                                "exclusions=0",
+                                "a version 7 plan whose workspace carries no exclusion and that names no slice",
+                                "exclusions=0, slice=none",
                             ));
                         }
                     } else if policy.workspace.is_none() && policy.graph.is_none() {
@@ -1349,10 +1450,13 @@ fn read_work(r: &mut Reader<'_>, policy: &mut RunPolicy) -> Result<(), OmError> 
 ///
 /// ```text
 /// scope     = exclusion_count:u32 (<= 256) exclusion*  (strictly ascending)
+///             slice:(0x01 none | 0x02 name:bytes decomposition:digest slice:digest
+///                    interior_count:u32 rule:bytes* boundary_count:u32 rule:bytes*
+///                    new_count:u32 rule:bytes*)
 /// exclusion = (0x01 path | 0x02 name | 0x03 name_prefix | 0x04 name_suffix) bytes
 /// ```
 ///
-/// The exclusions are the workspace's, so a version 7 plan names one.
+/// The exclusions are the workspace's; a slice needs a workspace.
 fn put_scope(out: &mut Vec<u8>, p: &RunPolicy) {
     let exclusions: &[Exclusion] = match &p.workspace {
         Some(w) => &w.exclusions,
@@ -1362,6 +1466,21 @@ fn put_scope(out: &mut Vec<u8>, p: &RunPolicy) {
     for e in exclusions {
         put_u8(out, e.tag());
         put_bytes(out, e.bytes());
+    }
+    match &p.slice {
+        None => put_u8(out, 0x01),
+        Some(sl) => {
+            put_u8(out, 0x02);
+            put_bytes(out, &sl.name);
+            put_digest(out, &sl.decomposition);
+            put_digest(out, &sl.slice);
+            for rules in [&sl.interior, &sl.boundary, &sl.new] {
+                put_u32(out, rules.len());
+                for rule in rules {
+                    put_bytes(out, rule);
+                }
+            }
+        }
     }
 }
 
@@ -1398,6 +1517,40 @@ fn read_scope(r: &mut Reader<'_>, policy: &mut RunPolicy) -> Result<(), OmError>
             ))
         }
     }
+    let (at, tag) = r.tag("plan slice")?;
+    policy.slice = match tag {
+        0x01 => None,
+        0x02 => {
+            let name = r.text("slice name", 0, MAX_NAME_BYTES)?;
+            let decomposition = r.digest("decomposition digest")?;
+            let slice = r.digest("slice digest")?;
+            let mut lists: [Vec<Vec<u8>>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+            for list in lists.iter_mut() {
+                let lat = r.at();
+                let n = r.u32("slice rule count")? as usize;
+                if n > MAX_SLICE_RULES {
+                    return Err(r.refuse_at(
+                        lat,
+                        "more slice rules than a slice may hold",
+                        format!("count={n}, max={MAX_SLICE_RULES}"),
+                    ));
+                }
+                for _ in 0..n {
+                    list.push(r.text("slice rule", 0, MAX_WORKSPACE_PATH_BYTES + 1)?);
+                }
+            }
+            let [interior, boundary, new] = lists;
+            Some(SliceRef {
+                name,
+                decomposition,
+                slice,
+                interior,
+                boundary,
+                new,
+            })
+        }
+        other => return Err(r.unknown_tag("plan slice", at, other)),
+    };
     Ok(())
 }
 
@@ -1470,6 +1623,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         reset: None,
         workspace: None,
         graph: None,
+        slice: None,
     })
 }
 
@@ -2157,6 +2311,9 @@ fn check_work(p: &LoopPlanParts, file_read: usize, graph_walk: usize) -> Result<
             }
         }
     }
+    if let Some(sl) = &policy.slice {
+        check_slice(sl, policy.workspace.is_some())?;
+    }
     let Some(g) = &policy.graph else {
         return Ok(());
     };
@@ -2189,6 +2346,59 @@ fn check_work(p: &LoopPlanParts, file_read: usize, graph_walk: usize) -> Result<
                 g.file_budget_permille, reset.budget_permille, reset.trigger_permille
             ),
         ));
+    }
+    Ok(())
+}
+
+/// The rules of a [`SliceRef`] (packet CTX-3).
+fn check_slice(sl: &SliceRef, workspace: bool) -> Result<(), Broken> {
+    if !workspace {
+        return Err(broken(
+            "a slice needs a workspace: its rules name the workspace's paths",
+            "slice=some, workspace=none",
+        ));
+    }
+    if !valid_name(&sl.name) {
+        return Err(broken(
+            "a slice name is not 1 to 64 bytes of [A-Za-z0-9_-]",
+            format!("name={}", shown(&sl.name)),
+        ));
+    }
+    for (kind, rules) in [
+        ("interior", &sl.interior),
+        ("boundary", &sl.boundary),
+        ("new", &sl.new),
+    ] {
+        if rules.len() > MAX_SLICE_RULES {
+            return Err(broken(
+                "more slice rules than a slice may hold",
+                format!("kind={kind}, count={}, max={MAX_SLICE_RULES}", rules.len()),
+            ));
+        }
+        for (i, rule) in rules.iter().enumerate() {
+            if let Some(why) = slice_rule_fault(rule, kind == "new") {
+                return Err(broken(why, format!("kind={kind}, rule={}", shown(rule))));
+            }
+            if i > 0 && rules[i - 1] >= *rule {
+                return Err(broken(
+                    "the slice rules are not strictly ascending (sorted, each once)",
+                    format!("kind={kind}, rule={}", shown(rule)),
+                ));
+            }
+        }
+    }
+    for owned in sl.interior.iter().chain(&sl.new) {
+        if let Some(read) = sl.boundary.iter().find(|b| slice_rules_overlap(owned, b)) {
+            return Err(broken(
+                "a path is both interior and boundary in one slice",
+                format!(
+                    "slice={}, interior={}, boundary={}",
+                    shown(&sl.name),
+                    shown(owned),
+                    shown(read)
+                ),
+            ));
+        }
     }
     Ok(())
 }
@@ -3414,6 +3624,10 @@ pub enum PathFault {
     /// workspace refuses every such path, a link to a file inside the
     /// root included.
     SymlinkComponent,
+    /// The path is in neither the interior nor the boundary of the run's
+    /// slice (packet CTX-3); the loop refuses it before the workspace is
+    /// asked.
+    OutOfSlice,
 }
 
 impl PathFault {
@@ -3432,7 +3646,8 @@ impl PathFault {
             | PathFault::NotCanonical
             | PathFault::NotText { .. }
             | PathFault::LineRange { .. }
-            | PathFault::Excluded => false,
+            | PathFault::Excluded
+            | PathFault::OutOfSlice => false,
         }
     }
 }
@@ -4137,6 +4352,7 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
                 }
                 PathFault::Excluded => put_u8(out, 0x0b),
                 PathFault::SymlinkComponent => put_u8(out, 0x0c),
+                PathFault::OutOfSlice => put_u8(out, 0x0d),
             }
         }
         CallRefusal::GraphRefused { fault, entries } => {
@@ -4265,6 +4481,7 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
                 },
                 0x0b => PathFault::Excluded,
                 0x0c => PathFault::SymlinkComponent,
+                0x0d => PathFault::OutOfSlice,
                 other => return Err(r.unknown_tag("path fault", fat, other)),
             })
         }
@@ -7213,6 +7430,7 @@ mod tests {
             reset: None,
             workspace: None,
             graph: None,
+            slice: None,
         };
         p
     }

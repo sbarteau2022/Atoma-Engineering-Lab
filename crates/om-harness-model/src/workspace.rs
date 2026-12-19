@@ -48,10 +48,12 @@
 //! Provenance: written in this repository (packets CTX-2 and CTX-3,
 //! 2026-12-19). No code from other repositories.
 
-use om_harness::{WorkspaceFault, WorkspacePort};
-use om_ir::harness_loop::{check_workspace_path, PathFault};
+use om_harness::agent::workspace::listable;
+use om_harness::{ListFault, Listing, WorkspaceFault, WorkspacePort};
+use om_ir::harness_loop::{check_workspace_path, Exclusion, PathFault};
 use std::fs::{self, Metadata};
 use std::io::{ErrorKind, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -140,7 +142,8 @@ impl DirWorkspace {
                 | PathFault::NotText { .. }
                 | PathFault::LineRange { .. }
                 | PathFault::Excluded
-                | PathFault::SymlinkComponent,
+                | PathFault::SymlinkComponent
+                | PathFault::OutOfSlice,
             ) => {
                 return Err(WorkspaceFault::Unreadable(
                     "the path is not canonical".to_string(),
@@ -187,6 +190,63 @@ impl WorkspacePort for DirWorkspace {
     fn read(&mut self, path: &[u8], limit: u64) -> Result<Vec<u8>, WorkspaceFault> {
         self.read_with(path, limit, &mut || {})
     }
+
+    fn list(&mut self, exclusions: &[Exclusion]) -> Listing {
+        let mut out = Vec::new();
+        list_under(&self.root, &[], exclusions, &mut out)?;
+        out.sort();
+        Ok(out)
+    }
+}
+
+/// Every regular file under `dir` (whose path relative to the root is
+/// `rel`, empty for the root) into `out`, unsorted; excluded paths are
+/// left out and excluded directories are not entered (packet CTX-3).
+fn list_under(
+    dir: &Path,
+    rel: &[u8],
+    exclusions: &[Exclusion],
+    out: &mut Vec<Vec<u8>>,
+) -> Result<(), ListFault> {
+    let fault = |path: &[u8], fault: WorkspaceFault| ListFault {
+        path: path.to_vec(),
+        fault,
+    };
+    let entries =
+        fs::read_dir(dir).map_err(|e| fault(rel, WorkspaceFault::Unreadable(e.to_string())))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| fault(rel, WorkspaceFault::Unreadable(e.to_string())))?;
+        let name = entry.file_name();
+        let mut path = rel.to_vec();
+        if !path.is_empty() {
+            path.push(b'/');
+        }
+        path.extend_from_slice(name.as_bytes());
+        if exclusions.iter().any(|e| e.matches(&path)) {
+            continue;
+        }
+        if !listable(&path) {
+            return Err(fault(
+                &path,
+                WorkspaceFault::Unreadable(
+                    "the path is not canonical or holds a control byte".to_string(),
+                ),
+            ));
+        }
+        let meta = fs::symlink_metadata(entry.path())
+            .map_err(|e| fault(&path, WorkspaceFault::Unreadable(e.to_string())))?;
+        let kind = meta.file_type();
+        if kind.is_symlink() {
+            return Err(fault(&path, WorkspaceFault::SymlinkComponent));
+        } else if kind.is_dir() {
+            list_under(&entry.path(), &path, exclusions, out)?;
+        } else if kind.is_file() {
+            out.push(path);
+        } else {
+            return Err(fault(&path, WorkspaceFault::NotAFile));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -18,7 +18,9 @@
 
 use crate::digest::sha256;
 use om_ir::harness::Digest32;
-use om_ir::harness_loop::{check_workspace_path, PathFault, RunPolicy, MAX_WORKSPACE_FILE_BYTES};
+use om_ir::harness_loop::{
+    check_workspace_path, Exclusion, PathFault, RunPolicy, MAX_WORKSPACE_FILE_BYTES,
+};
 
 /// What the workspace answered instead of a file's bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +61,34 @@ impl WorkspaceFault {
 /// so replay never asks a workspace.
 pub trait WorkspacePort {
     fn read(&mut self, path: &[u8], limit: u64) -> Result<Vec<u8>, WorkspaceFault>;
+
+    /// Every regular file under the root (packet CTX-3), as canonical
+    /// relative paths sorted by their bytes, leaving out every path one of
+    /// `exclusions` matches (an excluded directory is not entered). A
+    /// symbolic link anywhere is refused as
+    /// [`WorkspaceFault::SymlinkComponent`] naming its path; so is, as
+    /// [`WorkspaceFault::NotAFile`], an entry that is neither a regular
+    /// file nor a directory, and, as [`WorkspaceFault::Unreadable`], a path
+    /// that is not canonical or holds a control byte (it could not be
+    /// written on one manifest line). A run never lists; the manifest and
+    /// the slice commands do.
+    fn list(&mut self, exclusions: &[Exclusion]) -> Listing;
+}
+
+/// Why a listing stopped: the path, relative to the root, and the fault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListFault {
+    pub path: Vec<u8>,
+    pub fault: WorkspaceFault,
+}
+
+/// What [`WorkspacePort::list`] answers.
+pub type Listing = Result<Vec<Vec<u8>>, ListFault>;
+
+/// True when a listed path may be written on one manifest line: the path
+/// rule holds and no byte is a control byte.
+pub fn listable(path: &[u8]) -> bool {
+    check_path(path).is_ok() && !path.iter().any(|b| *b < 0x20 || *b == 0x7f)
 }
 
 /// The identity of one version of one workspace file.
@@ -85,12 +115,19 @@ pub fn check_path(path: &[u8]) -> Result<(), PathFault> {
 
 /// Every refusal the loop makes of a path before the workspace is asked,
 /// in this order: the path rule ([`check_path`]), then the workspace's
-/// exclusions (packet CTX-3, [`PathFault::Excluded`]).
+/// exclusions (packet CTX-3, [`PathFault::Excluded`]), then the run's
+/// slice ([`PathFault::OutOfSlice`]: a path in neither its interior nor
+/// its boundary).
 pub fn scope_check(path: &[u8], policy: &RunPolicy) -> Result<(), PathFault> {
     check_path(path)?;
     if let Some(w) = &policy.workspace {
         if w.exclusions.iter().any(|e| e.matches(path)) {
             return Err(PathFault::Excluded);
+        }
+    }
+    if let Some(slice) = &policy.slice {
+        if slice.role_of(path).is_none() {
+            return Err(PathFault::OutOfSlice);
         }
     }
     Ok(())

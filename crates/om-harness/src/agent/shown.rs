@@ -405,6 +405,7 @@ pub(crate) fn path_refused_text(path: &[u8], fault: &PathFault) -> String {
         }
         PathFault::Excluded => "the path is excluded from this workspace (a credential, key or version-control path, or one the plan excludes)".to_string(),
         PathFault::SymlinkComponent => "a component of the path is a symbolic link; the workspace reads no path through a link".to_string(),
+        PathFault::OutOfSlice => "the path is outside this run's slice: read only its interior and boundary paths".to_string(),
     };
     format!(
         "refused: cannot read {}: {why}",

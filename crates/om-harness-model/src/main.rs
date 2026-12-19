@@ -167,6 +167,18 @@
 //!   (`om_ir::harness_loop::Exclusion`). The loop refuses an excluded path
 //!   before DIR is asked, so its bytes never enter the record, a pinned
 //!   file or a manifest.
+//! - `--slice DECOMP --slice-name NAME` (packet CTX-3; each needs the
+//!   other, and both need `--workspace`): scopes the run to one slice of a
+//!   decomposition (`om_harness::agent::slice`). Before the run opens, the
+//!   workspace's manifest is built under the run's exclusions and must be
+//!   the decomposition's base, and the dispatch check must pass; a refusal
+//!   exits 1 before anything is written. The plan (version 7) carries the
+//!   slice's name, the decomposition's and the resolved slice's digests and
+//!   its rules. `file_read` of a path in neither its interior nor its
+//!   boundary is refused before DIR is asked; the work graph marks each
+//!   file `[interior]` or `[boundary]`; the report names the slice. The
+//!   slice does not police writes inside the run: the run has no write
+//!   tool, and what a slice changed is judged by `om-loop slice submit`.
 //! - `--graph-depth N` (1 ..= 4; needs `--workspace` and
 //!   `--reset-trigger-permille`): at each reset the loop builds the run's
 //!   work graph (proven links over the record and file identity; not a
@@ -179,6 +191,12 @@
 //!   the pinned files' share of the window, at 4 bytes per token. With the
 //!   report's share it must stay under the trigger. Files past it are cut
 //!   and named.
+//!
+//! # Manifests and slices (packet CTX-3)
+//!
+//! `om-loop manifest` and `om-loop slice check | submit | merge` build a
+//! workspace's manifest and check a decomposition, a submission and a
+//! merge (`om_harness_model::slice_command`).
 //!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
 //! (the token itself never appears on a command line or in the output).
@@ -234,6 +252,10 @@ use om_harness::{
 use om_harness_mcp::{file_sha256, tool_offer, EngineeringVerifier, McpConfig, McpStdio};
 use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
 use om_harness_model::http::Url;
+use om_harness_model::slice_command::{
+    canonical_exclusions, commit_hex, exclusion_flag, manifest_command, run_slice, slice_command,
+    WORKSPACE_NAME,
+};
 use om_harness_model::{
     DirWorkspace, ExchangeOutcome, HttpConfig, HttpModelPort, ShardMemory, WallClock,
 };
@@ -241,8 +263,8 @@ use om_ir::harness::{Capability, CapabilitySet, Digest32};
 use om_ir::harness_loop::{
     ArchivePolicy, AttemptPolicy, Confinement, EntryKind, Exclusion, FinishVerifier, GraphPolicy,
     LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, MemoryRef, ParamDecl, ParamType, PhasePolicy,
-    ProcessTool, ResetPolicy, RetryPolicy, RunPolicy, Sampling, TokenCeiling, ToolDecl, ToolOffer,
-    ToolTarget, WorkspaceRef, MAX_EXCLUSIONS,
+    ProcessTool, ResetPolicy, RetryPolicy, RunPolicy, Sampling, SliceRef, TokenCeiling, ToolDecl,
+    ToolOffer, ToolTarget, WorkspaceRef,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -279,6 +301,8 @@ struct Args {
     /// The folder, the commit and the exclusions (packet CTX-3).
     workspace: Option<(PathBuf, Vec<u8>, Vec<Exclusion>)>,
     graph: Option<GraphPolicy>,
+    /// `--slice DECOMP --slice-name NAME` (packet CTX-3).
+    slice: Option<(PathBuf, Vec<u8>)>,
 }
 
 /// The name the plan gives the memory `--memory` opens.
@@ -294,32 +318,9 @@ const DEFAULT_RESET_BUDGET_PERMILLE: u16 = 100;
 /// Wrong readbacks of one reset allowed when `--readback-limit` is not given.
 const DEFAULT_READBACK_LIMIT: u32 = 3;
 
-/// The name the plan gives the workspace `--workspace` opens. The folder
-/// itself is known only to the port; the plan holds this name and the
-/// commit.
-const WORKSPACE_NAME: &[u8] = b"workspace";
-
 /// The pinned files' share of the window when
 /// `--graph-file-budget-permille` is not given.
 const DEFAULT_GRAPH_FILE_BUDGET_PERMILLE: u16 = 200;
-
-/// A commit in hex: 40 digits (SHA-1) or 64 (SHA-256), lowercase.
-fn commit_hex(text: &str) -> Result<Vec<u8>, String> {
-    let bytes = text.as_bytes();
-    if !(bytes.len() == 40 || bytes.len() == 64)
-        || !bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return Err(format!(
-            "--workspace-commit needs 40 or 64 lowercase hex digits, got {text:?}"
-        ));
-    }
-    (0..bytes.len() / 2)
-        .map(|i| {
-            u8::from_str_radix(&text[2 * i..2 * i + 2], 16)
-                .map_err(|_| format!("--workspace-commit needs hex digits, got {text:?}"))
-        })
-        .collect()
-}
 
 /// `--mcp-server`, its digest and the tools asked of it.
 struct McpArgs {
@@ -358,7 +359,8 @@ fn usage(why: &str) -> ExitCode {
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
-         [--workspace-no-default-excludes] [--graph-depth N [--graph-file-budget-permille N]]] TASKFILE"
+         [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
+         [--graph-depth N [--graph-file-budget-permille N]]] TASKFILE"
     );
     ExitCode::from(2)
 }
@@ -400,6 +402,8 @@ fn parse_args() -> Result<Args, String> {
     let mut workspace_commit: Option<Vec<u8>> = None;
     let mut excludes: Vec<Exclusion> = Vec::new();
     let mut no_default_excludes = false;
+    let mut slice_file: Option<PathBuf> = None;
+    let mut slice_name: Option<Vec<u8>> = None;
     let mut graph_depth: Option<u32> = None;
     let mut graph_file_budget: Option<u16> = None;
     let mut it = std::env::args().skip(1);
@@ -511,24 +515,13 @@ fn parse_args() -> Result<Args, String> {
             "--workspace-commit" => {
                 workspace_commit = Some(commit_hex(&value("--workspace-commit")?)?)
             }
-            "--workspace-exclude" => {
-                let rule = Exclusion::Path(value("--workspace-exclude")?.into_bytes());
-                if let Some(why) = rule.fault() {
-                    return Err(format!("--workspace-exclude: {why}, got {:?}", rule.text()));
-                }
-                excludes.push(rule);
-            }
-            "--workspace-exclude-name" => {
-                let rule = Exclusion::Name(value("--workspace-exclude-name")?.into_bytes());
-                if let Some(why) = rule.fault() {
-                    return Err(format!(
-                        "--workspace-exclude-name: {why}, got {:?}",
-                        rule.text()
-                    ));
-                }
-                excludes.push(rule);
+            "--workspace-exclude" | "--workspace-exclude-name" => {
+                let flag = a.clone();
+                excludes.push(exclusion_flag(&flag, value(&flag)?)?)
             }
             "--workspace-no-default-excludes" => no_default_excludes = true,
+            "--slice" => slice_file = Some(PathBuf::from(value("--slice")?)),
+            "--slice-name" => slice_name = Some(value("--slice-name")?.into_bytes()),
             "--graph-depth" => graph_depth = Some(num("--graph-depth", value("--graph-depth")?)?),
             "--graph-file-budget-permille" => {
                 graph_file_budget = Some(num(
@@ -607,18 +600,20 @@ fn parse_args() -> Result<Args, String> {
                 .to_string(),
         );
     }
-    if !no_default_excludes {
-        excludes.extend(Exclusion::defaults());
-    }
-    // Canonical: sorted, each once.
-    excludes.sort();
-    excludes.dedup();
-    if excludes.len() > MAX_EXCLUSIONS {
-        return Err(format!(
-            "more than {MAX_EXCLUSIONS} workspace exclusions, got {}",
-            excludes.len()
-        ));
-    }
+    // Canonical: the default set unless dropped, sorted, each once.
+    let excludes = canonical_exclusions(excludes, no_default_excludes)?;
+    let slice = match (slice_file, slice_name) {
+        (None, None) => None,
+        (Some(_), None) | (None, Some(_)) => {
+            return Err("--slice and --slice-name each need the other".to_string())
+        }
+        (Some(_), Some(_)) if workspace_dir.is_none() => {
+            return Err(
+                "--slice needs --workspace: a slice names the workspace's paths".to_string(),
+            )
+        }
+        (Some(file), Some(name)) => Some((file, name)),
+    };
     let workspace = match (workspace_dir, workspace_commit) {
         (None, None) => None,
         (Some(dir), Some(commit)) => Some((dir, commit, excludes)),
@@ -688,6 +683,7 @@ fn parse_args() -> Result<Args, String> {
         reset,
         workspace,
         graph,
+        slice,
     })
 }
 
@@ -719,6 +715,7 @@ fn plan_for(
     task: Vec<u8>,
     max_output_tokens: u32,
     mcp: McpTools,
+    slice: Option<SliceRef>,
 ) -> Result<LoopPlan, String> {
     let wall = args.wall_seconds * 1000;
     // With a checker the finish wording says what the summary is and that it
@@ -948,6 +945,7 @@ fn plan_for(
         reset: args.reset,
         workspace,
         graph: args.graph,
+        slice,
     };
     LoopPlan::new(LoopPlanParts {
         system: b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec(),
@@ -1108,6 +1106,17 @@ fn run(args: Args) -> Result<(), String> {
         None => None,
         Some((dir, _, _)) => Some(DirWorkspace::open(dir).map_err(|e| e.to_string())?),
     };
+    // Packet CTX-3: the slice is resolved against the workspace as it is
+    // now, whose manifest must be the decomposition's base.
+    let slice = match (&args.slice, &args.workspace, workspace.as_mut()) {
+        (None, _, _) => None,
+        (Some((file, name)), Some((_, commit, exclusions)), Some(ws)) => {
+            Some(run_slice(ws, commit, exclusions, file, name)?)
+        }
+        (Some(_), None, _) | (Some(_), Some(_), None) => {
+            return Err("--slice needs --workspace".to_string())
+        }
+    };
     let task = fs::read(&args.task)
         .map_err(|e| format!("cannot read the task file {}: {e}", args.task.display()))?;
     if std::str::from_utf8(&task).is_err() {
@@ -1172,7 +1181,7 @@ fn run(args: Args) -> Result<(), String> {
             (tools, Some(executor))
         }
     };
-    let plan = plan_for(&args, task.clone(), max_output_tokens, mcp_tools)?;
+    let plan = plan_for(&args, task.clone(), max_output_tokens, mcp_tools, slice)?;
     write(&out.join("plan.bin"), &plan.encode())?;
 
     let engine = if args.no_executor {
@@ -1384,6 +1393,18 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("index") {
         let rest: Vec<String> = std::env::args().skip(2).collect();
         return om_telemetry::command::index(&rest);
+    }
+    // Packet CTX-3: the manifest and slice subcommands.
+    match std::env::args().nth(1).as_deref() {
+        Some("manifest") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return manifest_command(&rest);
+        }
+        Some("slice") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return slice_command(&rest);
+        }
+        Some(_) | None => {}
     }
     let args = match parse_args() {
         Ok(a) => a,
