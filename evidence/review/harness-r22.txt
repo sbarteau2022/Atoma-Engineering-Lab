@@ -2123,3 +2123,74 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
     - The graph is rebuilt on every command; no cache.
     - Files the splice did not touch are not hashed again at merge.
     - Nothing run with a model; nothing on the M1.
+
+29. HAR-LIVE (FOUR FAULTS FOUND BY THE LIVE API RUNS): ORCHESTRATOR'S AUDIT
+
+  2026-12-19. Builder commit c61defc on 31b185c. Source of the faults:
+  the relay card, part 6.6 (eight live API runs), findings F-L1, F-L2,
+  F-L3 and F-L7. F-L6 is the relay's and is not touched here.
+  No CERTIFIED line: the nightly independent review writes those.
+
+  What changed
+    One new plan version, 11: a live policy (summary grace in
+    milliseconds) on top of the stable-prefix policy. om-loop builds
+    it by default; --pre-live-plan gives the version 9 or 10 plan byte
+    for byte. A test pins plan bytes and chain heads of versions 1, 9
+    and 10 taken before the change.
+    F-L1  A reply's reasoning_content (string, at most 1 MiB) is kept
+          on its assistant message and sent back verbatim in every
+          later request. Our own server's edge now renders the field
+          as the checkpoint's template does instead of refusing it.
+    F-L2  The time-up summary request offers the same tools as the
+          request before it, so the earlier bytes are held; calls in
+          its reply are refused and not run.
+    F-L3  Every model call is limited to min(model-call limit,
+          max(time left, 1 s)); the summary call to min(model-call
+          limit, grace); a retry wait to the time left. Longest run =
+          wall + 1 s + min(model-call limit, grace), plus the loop's
+          own work and the ports that have no wall limit. For wall 60
+          and grace 30 that is 91 s; the live run took about 364 s.
+    F-L7  The repeat notice states facts only (call name, times made,
+          how many in a row returned the same result, its digest),
+          once per distinct call. It was never a refusal.
+
+  Measured
+    With reasoning sent back through our own template, each later
+    prompt holds the earlier one except its last 11 bytes (the close
+    of the empty think block). With no reasoning it is held whole.
+    The cure is the template's thinking switch, which is not built.
+
+  My audit
+    Six mutants of mine on run.rs. Killed by the builder's tests: the
+    notice one repeat late; a cancel at the pre-wait reading ignored.
+    Survived: (a) the 1 s floor applied after the minimum, which hands
+    a model port MORE time than the plan's own model-call limit when
+    that limit is under 1 s; (b) a second call that reaches its limit
+    in the same reply overwriting the first notice and being marked
+    as noticed. The code was right in both; no test said so. I added
+    f_l3_the_floor_does_not_raise_a_call_above_the_plans_limit and
+    f_l7_a_second_call_at_its_limit_in_the_same_turn_is_noticed_later;
+    both mutants are now killed. One more (a retry wait of 0 raised to
+    1 ms) changes nothing observable and is left. One pattern matched
+    older code as well and was not run.
+    Builder's mutants: 30, all killed after one added test.
+    Run by me on the final tree: fmt clean; clippy clean on
+    om-harness; tests of om-harness (361), om-harness-model and
+    om-transduce pass. The whole-workspace run (2,462 pass, 0 fail,
+    26 ignored), the feature runs and the om-freeze, index, readme,
+    row and repro checks are the builder's on c61defc; CI repeats
+    them on the pull request.
+
+  Open
+    - Nothing here was run against a provider. Whether Beam accepts
+      these bytes, whether a model offered tools at time-up answers
+      in text, and the wall against a real endpoint need a live run.
+    - The wall bounds a run only as far as the model port honours the
+      limit it is handed; the HTTP port's enforcement was not
+      re-measured.
+    - Only a member named reasoning_content is read.
+    - A reset under the live policy with the workspace or code-graph
+      hand-off is not separately tested.
+    - Main now holds the relay (pull request 135). This branch is
+      based on the frozen piece below it and was not merged with
+      main; expect a Cargo.lock merge when it is retargeted.

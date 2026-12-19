@@ -843,3 +843,55 @@ fn f_l7_the_notice_is_once_for_each_distinct_call_and_counts_what_happened() {
     assert_eq!(rider, fact(result, 5, 3));
     replays(&mut rig, &pl, &run);
 }
+
+/// The floor never raises a model call's limit above the plan's own: with a
+/// model-call limit under the floor, every call gets the plan's limit,
+/// however little time is left to the wall.
+#[test]
+fn f_l3_the_floor_does_not_raise_a_call_above_the_plans_limit() {
+    let mut parts = live_parts();
+    parts.budget.model_call_wall_millis = 400;
+    assert!(parts.budget.model_call_wall_millis < MIN_MODEL_CALL_MILLIS);
+    let pl = plan(parts);
+    let mut model = HandBuilt::new(vec![
+        failure(ModelFailureKind::TimedOut),
+        failure(ModelFailureKind::ServerError),
+        Ok(finish_reply()),
+    ]);
+    let mut clock = Clock::at(&[0, 58_000, 58_100, 59_950, 59_990]);
+    let mut rig = Rig::new("live-wall-low-limit");
+    let run = run_fixed(&mut rig, &pl, &mut model, &mut clock);
+    assert_eq!(run.outcome, LoopOutcome::Finished);
+    assert_eq!(model.walls, vec![400, 400, 400]);
+    replays(&mut rig, &pl, &run);
+}
+
+/// Two distinct calls reach the limit in one reply: the turn carries one
+/// notice, for the first, and the second is not marked as noticed, so its
+/// notice comes with its next repeat.
+#[test]
+fn f_l7_a_second_call_at_its_limit_in_the_same_turn_is_noticed_later() {
+    let pl = plan(live_parts());
+    let a = |i: usize| echo(&format!("a{i}"), "alpha");
+    let b = |i: usize| echo(&format!("b{i}"), "beta");
+    let mut model = HandBuilt::replies(vec![
+        calling(vec![a(0), a(1), a(2), b(0), b(1), b(2)]),
+        calling(vec![b(3)]),
+        finish_reply(),
+    ]);
+    let mut rig = Rig::new("live-repeat-same-turn");
+    let run = run_fixed(&mut rig, &pl, &mut model, &mut Clock::ticking(5));
+    assert_eq!(run.outcome, LoopOutcome::Finished);
+    assert_eq!(
+        tails(&run),
+        vec![
+            Some(NoticeRole::RepeatWarning),
+            Some(NoticeRole::RepeatWarning),
+            None
+        ]
+    );
+    let text = last_tool_text(&model.requests[2]);
+    let (result, rider) = split_rider(&text);
+    assert_eq!(rider, fact(result, 4, 4));
+    replays(&mut rig, &pl, &run);
+}
