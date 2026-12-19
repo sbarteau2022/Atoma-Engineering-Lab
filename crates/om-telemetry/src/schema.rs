@@ -1,0 +1,323 @@
+//! The schema of the telemetry file, and the one door a file is opened by.
+//!
+//! Provenance: written in this repository (packet OBS-1, 2026-12-18,
+//! `evidence/review/harness-r22.txt` sections 4.1, 4.2 and 7). No source file
+//! is carried. The hash-chained SQLite sink of the research-grade harness
+//! (`evidence/intake/harness/AUDIT.txt`, findings H4, H12 and H15) is not
+//! imported and its faults are not repeated: this file has no hash chain of
+//! its own, holds no placeholder where a digest belongs, and holds no clock
+//! reading that is not also in a chained entry.
+//!
+//! # The version
+//!
+//! The schema version is stored in the file, in SQLite's `user_version`
+//! header field, and the file is marked as ours by `application_id`. A file is
+//! opened only if both are what this build writes. A file with another
+//! version, older or newer, is refused with an error that names both
+//! versions. Nothing is migrated: the file is a projection, so the way to
+//! an older file's content is to delete it and index the run folders again.
+//! A file that has tables but no version is refused too.
+//!
+//! # Version 5
+//!
+//! Version 5 (packet HAR-TURN) adds the decision kinds `user_turn` (one for
+//! each `UserTurn` entry; `choice` `task`, `listed` or `port`, `arg` the
+//! turn's index, inputs the text and, from a port, the port's identity) and
+//! `yielded` (a call of the yield tool; `choice` `delivered`, `ended` or
+//! `source_failed`, `arg` the user turn it answered, input the reply), the
+//! refusal word `yield_beside_others`, the disposition word `yielded`, and
+//! the outcome words `turns_done` and `turn_source_failed`. No column is
+//! added or changed. A version 4 file is refused like any other version.
+//!
+//! # Version 4
+//!
+//! Version 4 (packet CTX-2) adds the decision kinds `file_read` (choice
+//! `read`, or `asked` for a version a reset had already handed in: what
+//! the harness handed in and what the agent asked for are kept apart),
+//! `files_handed` (one for each `Handed` entry; `arg` the files pinned;
+//! inputs the graph, the neighbourhood, and each handed and cut key) and
+//! `graph_walked`, the notice word `pinned`, the refusal words `path_*`
+//! and `graph_*`, and the disposition words `file_read` and
+//! `graph_walked`. No column is added or changed. A version 3 file is
+//! refused like any other version.
+//!
+//! # Version 3
+//!
+//! Version 3 (packet CTX-1b) adds the decision kinds `reset` (one for each
+//! `Reset` entry, chosen from its facts, report text and dropped span),
+//! `readback_ok` and `readback_refused`, the notice word `reset`, the
+//! refusal word `no_such_cut`, the disposition words `restated` and
+//! `report_recalled`, and the outcome words `report_unrenderable` and
+//! `readback_failed`. No column is added or changed. A version 2 file is
+//! refused like any other version: a version 2 reader would refuse the new
+//! decision kinds when it read them, so the version names the vocabulary.
+//!
+//! # Version 2
+//!
+//! Version 2 (packet LOOP-2) adds `model_call.request_id` (the server's
+//! request id from a `Served` entry), `model_call.latency_millis` and
+//! `tool_call.latency_millis` (derived from the hook readings, below), and
+//! the decision kinds `note_kept`, `memory_answered`, `memory_failed` and
+//! `attempt`. The input points `after_model` and `after_tool` are new words
+//! of `input.point`. A version 1 file is refused like any other version.
+//!
+//! # Version 1
+//!
+//! Every digest is a 32-byte BLOB and every integer an INTEGER; no column
+//! holds JSON or any other encoded document. Every row of every table but
+//! `decision_input` carries the digest of the chained entry it was projected
+//! from (`receipt`, or `open_receipt` and `close_receipt` on `run`).
+//!
+//! ```text
+//! run            one per run folder, keyed by the head of its chain
+//! input          one per `Input` entry (the clock reading and cancel flag the loop acted on)
+//! turn           one per `Turn` receipt
+//! model_call     one per model attempt of a turn: each failure, then the reply
+//! tool_call      one per call of a turn, with what became of it
+//! decision       one per decision the loop took, with the input point it acted on
+//! decision_input the digests a decision was chosen from, by role
+//! ```
+//!
+//! The words of the closed vocabularies (dispositions, refusals, outcomes,
+//! decision kinds) are written in `project.rs`; a file holding a decision
+//! kind this build does not know is refused when it is read.
+
+use om_ir::OmError;
+use rusqlite::{Connection, OpenFlags};
+use std::path::Path;
+
+/// The schema version this build writes and reads.
+pub const SCHEMA_VERSION: u32 = 5;
+
+/// `application_id` of a telemetry file: "OMT1" as a big-endian integer.
+pub const APPLICATION_ID: i32 = 0x4F4D_5431;
+
+pub(crate) fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
+    OmError::Refused(format!("telemetry: {what} ({detail})"))
+}
+
+pub(crate) fn db_err(what: &'static str) -> impl Fn(rusqlite::Error) -> OmError + Copy {
+    move |e| refuse(what, format!("sqlite=\"{e}\""))
+}
+
+const DDL: &str = "
+CREATE TABLE run (
+    run_id        BLOB NOT NULL PRIMARY KEY CHECK (length(run_id) = 32),
+    open_receipt  BLOB NOT NULL CHECK (length(open_receipt) = 32),
+    close_receipt BLOB CHECK (close_receipt IS NULL OR length(close_receipt) = 32),
+    plan          BLOB NOT NULL CHECK (length(plan) = 32),
+    model         BLOB NOT NULL CHECK (length(model) = 32),
+    window        INTEGER NOT NULL,
+    entries       INTEGER NOT NULL,
+    outcome       TEXT,
+    turns         INTEGER NOT NULL,
+    tool_calls    INTEGER NOT NULL,
+    tokens        INTEGER NOT NULL,
+    summary_label TEXT,
+    summary       BLOB CHECK (summary IS NULL OR length(summary) = 32)
+) WITHOUT ROWID;
+
+CREATE TABLE input (
+    run_id         BLOB NOT NULL REFERENCES run (run_id),
+    entry_seq      INTEGER NOT NULL,
+    receipt        BLOB NOT NULL CHECK (length(receipt) = 32),
+    turn           INTEGER NOT NULL,
+    point          TEXT NOT NULL,
+    point_arg      INTEGER,
+    elapsed_millis INTEGER NOT NULL,
+    cancelled      INTEGER NOT NULL CHECK (cancelled IN (0, 1)),
+    PRIMARY KEY (run_id, entry_seq)
+) WITHOUT ROWID;
+
+CREATE TABLE turn (
+    run_id           BLOB NOT NULL REFERENCES run (run_id),
+    turn             INTEGER NOT NULL,
+    entry_seq        INTEGER NOT NULL,
+    receipt          BLOB NOT NULL CHECK (length(receipt) = 32),
+    shape            TEXT NOT NULL,
+    request          BLOB NOT NULL CHECK (length(request) = 32),
+    request_len      INTEGER NOT NULL,
+    attempts         INTEGER NOT NULL,
+    replied          INTEGER NOT NULL CHECK (replied IN (0, 1)),
+    calls            INTEGER NOT NULL,
+    tokens_total     INTEGER NOT NULL,
+    tool_calls_total INTEGER NOT NULL,
+    idle_turns       INTEGER NOT NULL,
+    PRIMARY KEY (run_id, turn)
+) WITHOUT ROWID;
+
+CREATE TABLE model_call (
+    run_id            BLOB NOT NULL REFERENCES run (run_id),
+    turn              INTEGER NOT NULL,
+    attempt           INTEGER NOT NULL,
+    entry_seq         INTEGER NOT NULL,
+    receipt           BLOB NOT NULL CHECK (length(receipt) = 32),
+    request           BLOB NOT NULL CHECK (length(request) = 32),
+    failure           TEXT,
+    reply             BLOB CHECK (reply IS NULL OR length(reply) = 32),
+    reply_len         INTEGER,
+    prompt_tokens     INTEGER,
+    completion_tokens INTEGER,
+    stop              TEXT,
+    request_id        INTEGER,
+    latency_millis    INTEGER,
+    PRIMARY KEY (run_id, turn, attempt)
+) WITHOUT ROWID;
+
+CREATE TABLE tool_call (
+    run_id      BLOB NOT NULL REFERENCES run (run_id),
+    turn        INTEGER NOT NULL,
+    call_index  INTEGER NOT NULL,
+    entry_seq   INTEGER NOT NULL,
+    receipt     BLOB NOT NULL CHECK (length(receipt) = 32),
+    call_id     BLOB NOT NULL CHECK (length(call_id) = 32),
+    name_digest BLOB NOT NULL CHECK (length(name_digest) = 32),
+    tool_name   TEXT,
+    args        BLOB NOT NULL CHECK (length(args) = 32),
+    shown       BLOB NOT NULL CHECK (length(shown) = 32),
+    disposition TEXT NOT NULL,
+    detail      TEXT,
+    detail_arg  INTEGER,
+    dispatch    TEXT,
+    executor    BLOB CHECK (executor IS NULL OR length(executor) = 32),
+    result      BLOB CHECK (result IS NULL OR length(result) = 32),
+    result_len  INTEGER,
+    pass        BLOB CHECK (pass IS NULL OR length(pass) = 32),
+    latency_millis INTEGER,
+    PRIMARY KEY (run_id, turn, call_index)
+) WITHOUT ROWID;
+
+CREATE TABLE decision (
+    run_id    BLOB NOT NULL REFERENCES run (run_id),
+    entry_seq INTEGER NOT NULL,
+    ordinal   INTEGER NOT NULL,
+    turn      INTEGER,
+    input_seq INTEGER,
+    kind      TEXT NOT NULL,
+    choice    TEXT NOT NULL,
+    arg       INTEGER,
+    receipt   BLOB NOT NULL CHECK (length(receipt) = 32),
+    PRIMARY KEY (run_id, entry_seq, ordinal)
+) WITHOUT ROWID;
+
+CREATE TABLE decision_input (
+    run_id    BLOB NOT NULL REFERENCES run (run_id),
+    entry_seq INTEGER NOT NULL,
+    ordinal   INTEGER NOT NULL,
+    role      TEXT NOT NULL,
+    digest    BLOB NOT NULL CHECK (length(digest) = 32),
+    PRIMARY KEY (run_id, entry_seq, ordinal, role)
+) WITHOUT ROWID;
+
+CREATE INDEX decision_by_kind ON decision (kind, choice);
+CREATE INDEX tool_call_by_disposition ON tool_call (disposition, detail);
+";
+
+/// Reads the two header fields. `tables` says whether the file holds any
+/// table or index of its own.
+fn header(conn: &Connection, path: &Path) -> Result<(i64, i64, bool), OmError> {
+    let what = "cannot read the file header";
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .map_err(db_err(what))?;
+    let app: i64 = conn
+        .pragma_query_value(None, "application_id", |r| r.get(0))
+        .map_err(db_err(what))?;
+    let objects: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| {
+            refuse(
+                "the file is not a SQLite database",
+                format!("path={}, sqlite=\"{e}\"", path.display()),
+            )
+        })?;
+    Ok((version, app, objects > 0))
+}
+
+fn check_header(conn: &Connection, path: &Path) -> Result<bool, OmError> {
+    let (version, app, has_objects) = header(conn, path)?;
+    let fresh = version == 0 && app == 0 && !has_objects;
+    if fresh {
+        return Ok(true);
+    }
+    if app != i64::from(APPLICATION_ID) {
+        return Err(refuse(
+            "the file is not a telemetry file of this lab",
+            format!(
+                "path={}, application_id={app}, expected={APPLICATION_ID}",
+                path.display()
+            ),
+        ));
+    }
+    if version != i64::from(SCHEMA_VERSION) {
+        return Err(refuse(
+            "the file holds another schema version and is not migrated: delete it and index the run folders again",
+            format!(
+                "path={}, found_version={version}, supported_version={SCHEMA_VERSION}",
+                path.display()
+            ),
+        ));
+    }
+    Ok(false)
+}
+
+/// Opens (creating it if there is none) a telemetry file for writing. A new
+/// or empty file gets the schema; any other file must already be version
+/// [`SCHEMA_VERSION`] and ours.
+pub(crate) fn open_for_write(path: &Path) -> Result<Connection, OmError> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| {
+        refuse(
+            "cannot open the file",
+            format!("path={}, sqlite=\"{e}\"", path.display()),
+        )
+    })?;
+    if check_header(&conn, path)? {
+        // One batch, so a file is never left with part of a schema.
+        let batch = format!(
+            "BEGIN;\n{DDL}\nPRAGMA application_id = {APPLICATION_ID};\nPRAGMA user_version = {SCHEMA_VERSION};\nCOMMIT;"
+        );
+        conn.execute_batch(&batch)
+            .map_err(db_err("cannot create the schema"))?;
+    }
+    conn.pragma_update(None, "foreign_keys", true)
+        .map_err(db_err("cannot enable foreign keys"))?;
+    Ok(conn)
+}
+
+/// Opens an existing telemetry file read-only. A missing file is refused; the
+/// file is never created and never changed.
+pub(crate) fn open_read_only(path: &Path) -> Result<Connection, OmError> {
+    if !path.is_file() {
+        return Err(refuse(
+            "there is no telemetry file to read",
+            format!("path={}", path.display()),
+        ));
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| {
+        refuse(
+            "cannot open the file",
+            format!("path={}, sqlite=\"{e}\"", path.display()),
+        )
+    })?;
+    if check_header(&conn, path)? {
+        return Err(refuse(
+            "the file holds no schema: it is not a telemetry file",
+            format!("path={}", path.display()),
+        ));
+    }
+    Ok(conn)
+}

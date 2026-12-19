@@ -17,12 +17,25 @@ om-frontier = { path = "../om-frontier" }
 # The strict JSON reader and writer of the other edge crate, reused so the
 # workspace has one JSON implementation at its edges.
 om-harness-mcp = { path = "../om-harness-mcp" }
+# `om-loop index`: the projection of run folders into a SQLite file (OBS-1).
+om-telemetry = { path = "../om-telemetry" }
 sha2 = "0.10.9"
+# The memory port (packet LOOP-2): the embedded short-term memory. Its store is
+# behind its feature `edge`, forwarded below; without it a plan that names a
+# memory is refused at start.
+om-memory = { path = "../om-memory" }
+
+[features]
+# Off by default, as in om-memory (R22 card, ruling R-2).
+edge = ["om-memory/edge"]
 
 [dev-dependencies]
 # Only to check the hand-written request writer and reply reader against an
 # independent implementation in tests.
 serde_json = "1"
+# Packet HAR-ARGS: the harness's request bytes are held to the history reader
+# of this repository's own chat edge (`om_server::text::chat_history`).
+om-server = { path = "../om-server" }
 
 # The harness command.
 [[bin]]

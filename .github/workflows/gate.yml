@@ -154,3 +154,39 @@ jobs:
 
       - name: Reproduction kit (rows that need no M1)
         run: bash scripts/repro/all.sh
+
+  # The short-term memory's engine (qdrant-edge, ~310 packages) sits behind the
+  # non-default `edge` feature of om-memory (R22 card ruling R-2), so the job
+  # above neither builds nor tests it and stays at its present weight. This job
+  # does, in its own runner and cache. The 20,000-entry latency report
+  # (tests/latency.rs, ignored by default) is run by hand in release.
+  memory:
+    name: om-memory with the edge feature
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # SHA-256 repository: see the first step of the job above.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install the stable Rust toolchain with clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache the Cargo registry and the target directory
+        uses: Swatinem/rust-cache@v2
+
+      - name: Clippy om-memory with the edge feature, warnings denied
+        run: cargo clippy -p om-memory --features edge --all-targets -- -D warnings
+
+      - name: Test om-memory with the edge feature
+        run: cargo test -p om-memory --features edge
+
+      # LOOP-2: the memory port of om-loop over the shard (om-harness-model's
+      # `edge` forwards om-memory's).
+      - name: Clippy om-harness-model with the edge feature, warnings denied
+        run: cargo clippy -p om-harness-model --features edge --all-targets -- -D warnings
+
+      - name: Test om-harness-model with the edge feature
+        run: cargo test -p om-harness-model --features edge

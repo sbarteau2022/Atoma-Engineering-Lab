@@ -24,7 +24,7 @@
 //! spent every connection gets a 503 whose body names that. With `--log-dir`
 //! the full bytes of the nth request are written to `request-N.bin`.
 //!
-//! Fixtures: `text`, `call`, `finish-call`, `length`, `filtered`,
+//! Fixtures: `text`, `call`, `calls`, `finish-call`, `length`, `filtered`,
 //! `other-finish`, `slow`, `malformed-json`, `trailing-garbage`,
 //! `duplicate-member`, `cut-body`, `http`, `http-400-context`, `http-302`,
 //! `wrong-content-type`, `chunked`, `chunked-bad`, `chunked-cut`,
@@ -32,7 +32,7 @@
 //! `no-finish-reason`, `tool-calls-empty`, `args-object`, `call-no-id`,
 //! `content-null`, `content-absent`, `unknown-members`, `models`,
 //! `models-none`, `huge-header`, `status-garbage`, `content-encoding`,
-//! `reset`, `stall`, `hold`. See `fixture` below for each.
+//! `reset`, `stall`, `hold`, `served`. See `fixture` below for each.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -147,6 +147,24 @@ fn fixture(fields: &[&str]) -> Serve {
             "tool_calls",
             Some((20, 9)),
         ))),
+        // Several calls in one reply: `calls`, then id, name and arguments
+        // for each (packet HAR-ARGS).
+        "calls" => {
+            let calls: Vec<Call<'_>> = fields[1..]
+                .chunks(3)
+                .map(|c| Call {
+                    id: c[0],
+                    name: c.get(1).copied().unwrap_or(""),
+                    arguments: c.get(2).copied().unwrap_or(""),
+                })
+                .collect();
+            Serve::Bytes(json_ok(&completion(
+                Some(""),
+                &calls,
+                "tool_calls",
+                Some((20, 9)),
+            )))
+        }
         "finish-call" => Serve::Bytes(json_ok(&completion(
             None,
             &[Call {
@@ -327,6 +345,26 @@ fn fixture(fields: &[&str]) -> Serve {
         "reset" => Serve::Reset,
         "stall" => Serve::Stall(arg(1).parse().unwrap_or(5000)),
         "hold" => Serve::Hold,
+        // `served<TAB>VALUE<TAB>FIXTURE...`: the inner fixture's answer with
+        // an `x-om-request-id: VALUE` header after the status line, the way
+        // om-server marks every answer.
+        "served" if fields.len() > 2 => match fixture(&fields[2..]) {
+            Serve::Bytes(bytes) => {
+                let line_end = bytes
+                    .windows(2)
+                    .position(|w| w == b"\r\n")
+                    .map_or(bytes.len(), |i| i + 2);
+                let mut out = bytes[..line_end].to_vec();
+                out.extend_from_slice(format!("x-om-request-id: {}\r\n", arg(1)).as_bytes());
+                out.extend_from_slice(&bytes[line_end..]);
+                Serve::Bytes(out)
+            }
+            _ => Serve::Bytes(http(
+                "500 Fixture Error",
+                &[("Content-Length", "0".to_string())],
+                b"",
+            )),
+        },
         other => {
             let body = format!("unknown fixture {other}");
             Serve::Bytes(http(

@@ -1,0 +1,127 @@
+RUST files 569 parsed 569 refused 0 bytes 9754400 items 14423 macro_calls 19337 matches 2397 ms 1007
+ENUM EntryKind defined crates/om-core/src/receipt.rs:150 variants 2
+ENUM SchemaWhy defined crates/om-ir/src/harness_loop.rs:3495 variants 7
+ENUM CallRefusal defined crates/om-ir/src/harness_loop.rs:3517 variants 19
+ENUM Disposition defined crates/om-ir/src/harness_loop.rs:3698 variants 14
+ENUM LoopOutcome defined crates/om-ir/src/harness_loop.rs:3842 variants 12
+ENUM EntryKind defined crates/om-ir/src/harness_loop.rs:4014 variants 10
+MATCHES_ON EntryKind: 41 matches in 22 files, 9 with no catch-all arm
+  crates/om-harness-model/src/main.rs: 1 (0 no catch-all)
+  crates/om-harness-model/tests/suite/ctx3_slices.rs: 1 (0 no catch-all)
+  crates/om-harness-model/tests/suite/hw1_options.rs: 4 (0 no catch-all)
+  crates/om-harness-model/tests/suite/loop2_options.rs: 4 (0 no catch-all)
+  crates/om-harness-model/tests/suite/loop_e2e.rs: 1 (0 no catch-all)
+  crates/om-harness-model/tests/suite/recorded_runs.rs: 1 (0 no catch-all)
+  crates/om-harness/src/agent/graph.rs: 1 (1 no catch-all)
+  crates/om-harness/src/agent/log.rs: 2 (1 no catch-all)
+  crates/om-harness/src/agent/replay.rs: 1 (1 no catch-all)
+  crates/om-harness/src/agent/run.rs: 1 (0 no catch-all)
+  crates/om-harness/src/agent/sitrep.rs: 3 (3 no catch-all)
+  crates/om-harness/tests/suite/agent_archive.rs: 2 (0 no catch-all)
+  crates/om-harness/tests/suite/agent_finish.rs: 1 (0 no catch-all)
+  crates/om-harness/tests/suite/agent_loop.rs: 3 (1 no catch-all)
+  crates/om-harness/tests/suite/agent_policy.rs: 5 (0 no catch-all)
+  crates/om-harness/tests/suite/agent_replay.rs: 1 (0 no catch-all)
+  crates/om-harness/tests/suite/agent_slice.rs: 1 (0 no catch-all)
+  crates/om-harness/tests/suite/sitrep.rs: 2 (0 no catch-all)
+  crates/om-harness/tests/trace.rs: 3 (0 no catch-all)
+  crates/om-ir/src/harness_loop.rs: 1 (1 no catch-all)
+  crates/om-telemetry/src/project.rs: 1 (1 no catch-all)
+  crates/om-telemetry/tests/suite/round_trip.rs: 1 (0 no catch-all)
+MATCHES_ON Disposition: 23 matches in 11 files, 16 with no catch-all arm
+  crates/om-harness-model/src/campaign.rs: 1 (0 no catch-all)
+  crates/om-harness-model/tests/suite/loop2_options.rs: 1 (0 no catch-all)
+  crates/om-harness-model/tests/suite/loop_e2e.rs: 1 (0 no catch-all)
+  crates/om-harness/src/agent/replay.rs: 1 (1 no catch-all)
+  crates/om-harness/src/agent/run.rs: 1 (0 no catch-all)
+  crates/om-harness/src/agent/sitrep.rs: 11 (11 no catch-all)
+  crates/om-harness/src/trace.rs: 2 (1 no catch-all)
+  crates/om-harness/tests/suite/agent_slice.rs: 1 (0 no catch-all)
+  crates/om-harness/tests/trace.rs: 2 (1 no catch-all)
+  crates/om-ir/src/harness_loop.rs: 1 (1 no catch-all)
+  crates/om-telemetry/src/project.rs: 1 (1 no catch-all)
+MATCHES_ON CallRefusal: 11 matches in 5 files, 10 with no catch-all arm
+  crates/om-harness/src/agent/replay.rs: 1 (1 no catch-all)
+  crates/om-harness/src/agent/sitrep.rs: 6 (6 no catch-all)
+  crates/om-harness/tests/suite/agent_slice.rs: 1 (0 no catch-all)
+  crates/om-ir/src/harness_loop.rs: 1 (1 no catch-all)
+  crates/om-telemetry/src/project.rs: 2 (2 no catch-all)
+MATCHES_ON SchemaWhy: 4 matches in 4 files, 4 with no catch-all arm
+  crates/om-harness/src/agent/shown.rs: 1 (1 no catch-all)
+  crates/om-harness/src/agent/sitrep.rs: 1 (1 no catch-all)
+  crates/om-ir/src/harness_loop.rs: 1 (1 no catch-all)
+  crates/om-telemetry/src/project.rs: 1 (1 no catch-all)
+MATCHES_ON LoopOutcome: 6 matches in 4 files, 6 with no catch-all arm
+  crates/om-frontier/src/entry.rs: 1 (1 no catch-all)
+  crates/om-harness/src/agent/sitrep.rs: 3 (3 no catch-all)
+  crates/om-ir/src/harness_loop.rs: 1 (1 no catch-all)
+  crates/om-telemetry/src/project.rs: 1 (1 no catch-all)
+CFAMILY files 128 clean 77 with_errors 51 error_nodes 1077 bytes 1888398 function_definitions 1614 ms 382
+  .cc: 1 of 1 clean
+  .cpp: 42 of 65 clean
+  .h: 32 of 39 clean
+  .metal: 1 of 12 clean
+  .mm: 1 of 11 clean
+  errors 2: native/rt/rt_abi.h
+  errors 42: native/rt/rt_accel_metal.mm
+  errors 5: native/rt/rt_paged_sdpa.h
+  errors 1: native/rt/rt_reference_executor.cpp
+  errors 1: native/rt/rt_testing.h
+  errors 1: native/rt/rt_torus_kernel.h
+  errors 11: native/rt/rt_torus_kernel.metal
+  errors 84: native/rt/rt_torus_kernel.mm
+  errors 6: native/rt/tests/parity_trace.cpp
+  errors 2: native/rt/tests/probe_step_timeline.cpp
+  errors 1: native/rt/tests/test_attention.cpp
+  errors 1: native/rt/tests/test_content_tag.cpp
+  errors 1: native/rt/tests/test_engine.cpp
+  errors 1: native/rt/tests/test_fault.cpp
+  errors 13: native/rt/tests/test_plan_validator.cpp
+  errors 1: native/rt/tests/test_pools.cpp
+  errors 1: native/rt/tests/test_position.cpp
+  errors 1: native/rt/tests/test_reference_executor.cpp
+  errors 1: native/rt/tests/test_sha256.cpp
+  errors 2: native/rt/tests/test_substrate.cpp
+  errors 2: sandbox/engine-core/native/rt/rt_abi.h
+  errors 1: sandbox/engine-core/native/rt/rt_reference_executor.cpp
+  errors 1: sandbox/engine-core/native/rt/tests/test_attention.cpp
+  errors 1: sandbox/engine-core/native/rt/tests/test_engine.cpp
+  errors 13: sandbox/engine-core/native/rt/tests/test_plan_validator.cpp
+  errors 1: sandbox/engine-core/native/rt/tests/test_pools.cpp
+  errors 1: sandbox/engine-core/native/rt/tests/test_position.cpp
+  errors 1: sandbox/engine-core/native/rt/tests/test_reference_executor.cpp
+  errors 1: sandbox/engine-core/native/rt/tests/test_sha256.cpp
+  errors 4: sandbox/hypercore/runtime/core_lm/src/kuramoto_fused_tg.metal
+  errors 4: sandbox/hypercore/runtime/core_lm/src/kuramoto_meanfield.metal
+  errors 2: sandbox/hypercore/runtime/core_lm/src/kuramoto_tile.metal
+  errors 41: sandbox/hypercore/runtime/core_lm/src/metal/glimmer_kernels.metal
+  errors 62: sandbox/hypercore/runtime/core_lm/src/quant_gemv.metal
+  errors 36: sandbox/hypercore/runtime/core_lm/src/quant_gemv_opt.metal
+  errors 7: sandbox/hypercore/runtime/core_lm/src/tpe_coherence.metal
+  errors 5: sandbox/hypercore/runtime/core_lm/src/tpe_coherence_int.metal
+  errors 5: sandbox/hypercore/runtime/core_lm/src/tpe_phase.metal
+  errors 528: sandbox/metal4/native/rt/rt_metal4_tensorops.mm
+  errors 1: sandbox/mlx-executor/native/rt/tests/test_mlx_executor.cpp
+  errors 15: sandbox/paged-attention/native/rt/rt_paged_attention.metal
+  errors 3: sandbox/paged-attention/native/rt/rt_paged_sdpa.h
+  errors 1: sandbox/qmv-rows/native/rt/rt_qmv_rows.h
+  errors 2: sandbox/qmv-rows/native/rt/tests/probe_row_invariance.cpp
+  errors 95: scripts/bench/bus_meter.mm
+  errors 11: scripts/bench/paged_decode_split.mm
+  errors 11: scripts/bench/paged_gap.mm
+  errors 11: scripts/bench/paged_page_sweep.mm
+  errors 11: scripts/bench/paged_r2.mm
+  errors 11: scripts/bench/paged_w.mm
+  errors 11: scripts/bench/qmv_rows_sweep.mm
+ABI extern "C" functions declared in Rust 71 of which declared by name in a tracked header 60
+  not in a header: CC_SHA256_Final (crates/om-engine-sys/src/sha256.rs)
+  not in a header: CC_SHA256_Init (crates/om-engine-sys/src/sha256.rs)
+  not in a header: CC_SHA256_Update (crates/om-engine-sys/src/sha256.rs)
+  not in a header: _Block_copy (sandbox/hypercore/runtime/core_lm/vendor/block/src/lib.rs)
+  not in a header: _Block_release (sandbox/hypercore/runtime/core_lm/vendor/block/src/lib.rs)
+  not in a header: cblas_sgemv (sandbox/hypercore/runtime/core_lm/src/metal/mod.rs)
+  not in a header: clock_gettime_nsec_np (sandbox/mlx-executor/parity/src/decode_loop.rs)
+  not in a header: hm_bridge_version (sandbox/harness/research-grade-harness/src/cpp_bridge.rs)
+  not in a header: hm_shell_dist_batch (sandbox/harness/research-grade-harness/src/cpp_bridge.rs)
+  not in a header: om_abi_layout (crates/om-engine-sys/src/lib.rs)
+  not in a header: om_parity_gpu_architecture (sandbox/mlx-executor/parity/src/mlx2.rs)

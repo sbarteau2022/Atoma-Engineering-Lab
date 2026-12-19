@@ -19,8 +19,14 @@
 //!   mapping, with their rules stated in the module docs.
 //! - [`port`]: [`HttpModelPort`], which ties them together and keeps every
 //!   exchange byte for byte for the recorder.
+//! - [`campaign`]: the campaign receipt of one closed run, projected from
+//!   its record, and the judges `om-loop --judge` asks of it.
 //! - [`clock`]: [`WallClock`], the clock and file-based cancel flag of a real
 //!   run.
+//! - [`memory`]: [`ShardMemory`], the memory port over `om-memory`'s
+//!   embedded shard, behind this crate's feature `edge` (packet LOOP-2).
+//! - [`turns_file`]: the file of user turns `om-loop --turns` reads (packet
+//!   HAR-TURN), in a stated text format.
 //!
 //! The crate's program is the harness command `om-loop`: it runs a task
 //! against a served chat route and writes the transcript and the loop log.
@@ -44,13 +50,20 @@
 //!   know is ignored, and everything it needs and cannot read is a typed
 //!   `Malformed`.
 
+pub mod campaign;
 pub mod clock;
 pub mod http;
+pub mod memory;
 pub mod port;
+pub mod slice_command;
+pub mod turns_file;
 pub mod wire;
+pub mod workspace;
 
 pub use clock::WallClock;
+pub use memory::{shard_memory_identity, ShardMemory, SHARD_MEMORY_SCHEME};
 pub use port::{
     window_from_models, Exchange, ExchangeOutcome, HttpConfig, HttpModelPort, NoWindow,
-    WindowSource, HTTP_MODEL_SCHEME, MAX_REPLY_BODY,
+    WindowSource, HTTP_MODEL_SCHEME, MAX_REPLY_BODY, REQUEST_ID_HEADER,
 };
+pub use workspace::DirWorkspace;

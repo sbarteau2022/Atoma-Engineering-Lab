@@ -1,0 +1,1954 @@
+harness-r22: R22 on the agentic harness, with an embedded Qdrant Edge library
+and an embedded telemetry and decision log (R22 card, report before any build)
+
+Date: 2026-12-18. Branch: submit/harness-r22, from main a087ae3.
+Author: the harness thread ("Bring the PLE harness into the lab"). Under R15
+the author does not certify this; it waits for the nightly review.
+
+Asked by the owner, 2026-12-18 19:52Z, in his words: "Run the r22 protocol on
+the harness.  We need the Qdrant edge embedded and the hyper dx or sql lite
+telemetry and observability / decision log  embedded as well.  Then we need to
+take about the r22 report and findings before we set the brigade on it".
+
+What is in this submission
+  this file                              the report
+  evidence/harness/r22-probe/            two stand-alone probe programs with
+                                         their lock files (section 10); not
+                                         members of the workspace
+
+What is not in it: no harness code, no new workspace crate, no workspace
+dependency, no line of ONE_MIND.md (its log row waits for PR 129's row-file
+scheme to merge, so this PR cannot conflict), no preregistration, no subagent
+dispatched. Sections 5 and 7 are proposals. They become packets and frozen
+text only after the owner has read this and said so. That is his instruction,
+not a shortcut.
+
+Labels used below. READ = read in a file at the commit named. MEASURED = run
+for this card, command and output in section 10. CITED = taken from a source
+outside this repository, read 2026-12-18, not re-measured. INFERRED = my
+reasoning from READ or CITED facts.
+
+
+1. THE IDEA (as read here)
+
+The harness should carry two embedded stores, in the same process, that need
+no server to run:
+
+  (a) a retrieval library on Qdrant Edge, the local copy of a hosted Qdrant
+      collection (owner's topology, ONE_MIND 3.5.1: canonical on a server,
+      cloned at start, then local with no runtime dependency);
+  (b) telemetry, observability and a decision log in SQLite, with HyperDX as
+      the hosted canonical place the same records are sent to.
+
+I read "hyper dx or sql lite" as both, each in its place: SQLite local,
+HyperDX hosted. He said that on 2026-12-15 ("HyperDX: hosted canonical, local
+SQLite"). If he meant a choice between them, section 8 question Q1 asks.
+
+
+2. WHERE THE HARNESS STANDS (READ at main a087ae3)
+
+2.1 What exists
+
+  crate              lines   what
+  om-harness         17,667  fail-closed engine, sealed chained receipts,
+                             process executor, content-addressed store, the
+                             agent loop with replay, context archive (PH-1),
+                             checker after finish and nine judges (PH-2),
+                             trace file with token records
+  om-harness-mcp      6,687  MCP stdio tool executor, JSON-RPC, strict JSON
+  om-harness-model    5,425  the command om-loop and the HTTP model edge
+  om-frontier         4,235  skills pinned by digest and the frontier loop
+                             (PH-3)
+
+  Third-party code in all four: sha2 only (serde_json in tests). The whole
+  workspace lock file holds 84 packages.
+
+2.2 Findings
+
+F-1  Nothing in the harness is finished in R22's meaning. Section 8.8 has
+     five harness rows; none has a throughput or timing figure. The only
+     real-model runs are the three chosen tasks of A-1
+     (evidence/m1/harness/), untimed, with their independent review still
+     owed.
+
+F-2  The one way in runs the least of what is built. om-loop builds a fixed
+     plan: the tool finish and one unconfined shell
+     (crates/om-harness-model/src/main.rs:235-292). It calls run_loop
+     (:398), not run_loop_verified, and sets archive: None (:292). So on the
+     served path there is no context archive, no checker after finish, no
+     judge, no MCP tool and no frontier loop. Ten rows of the 8.7 wiring
+     ledger say the same thing: om-harness-mcp::{stdio, rpc, engineering},
+     om-harness::engineering, and om-frontier::{frontier, gates, log, skills,
+     tree, views} are called from tests only. Four of five built pieces are
+     not wired.
+
+F-3  The decision record already exists, per run, as files. A run folder
+     holds loop.log (chained entries: open, each clock reading the loop acted
+     on, intent before a side effect, the turn receipt with every call's
+     disposition and refusal reason, archive, close), the trace file (one
+     step per tool call with its outcome class and the regulator's receipt
+     head), transcript/ (exact bytes sent and received), store/ and run.txt.
+     Replay rebuilds the chain from them. This is ahead of the fourteen
+     harnesses of IR-C-HARF-01, none of which replays model calls
+     deterministically (evidence/intake/harness-frontier/AUDIT.txt 3.2).
+
+F-4  What that record cannot do today.
+     (a) No question across runs. "Every run where a call was refused for
+         budget" means decoding every folder by hand. There is no index.
+     (b) No latency per call. The log records the clock at turn start,
+         before a call and after a retry wait (InputPoint,
+         crates/om-ir/src/harness_loop.rs:2401). It has no reading after a
+         model reply or after a tool returns, so how long either took is not
+         in the record.
+     (c) Words are outside the chain. Why a model call or a dispatch failed
+         is in run.txt as text; the log holds the kind only.
+     (d) No join to the server. om-server keeps its own run record, keyed by
+         the driver's ticket numbers (crates/om-server/src/backend.rs:69).
+         om-loop keeps request digests. Nothing ties a harness turn to the
+         server request that answered it.
+     (e) Nothing leaves the machine and nothing could: the model edge has no
+         TLS and refuses any URL that is not http://
+         (crates/om-harness-model/src/http.rs:35, :68).
+
+F-5  The harness has no retrieval at all. The recall tool reads one archived
+     message of the same run by its exact index. No run can read what an
+     earlier run learned. om-frontier's research stage demands a minimum
+     number of source receipts and has no library to get them from
+     (crates/om-frontier/src/lib.rs:32-33, "Not built: the mind ..., a
+     research library").
+
+F-6  The packet that would add the stores cannot start. PH-4 (ONE_MIND
+     8.4.8) holds SurrealDB and Qdrant Edge together and depends on M-7,
+     which is not written until the owner's discussion of the mind store.
+     The Qdrant Edge half does not need that discussion (section 4.2).
+
+F-7  The harness cannot be measured against the frontier yet. PR-HAR-1's
+     Amendment 1 (the task set) is a DRAFT, "binding once the owner says so"
+     (ONE_MIND line 2327). The A-3 corpus does not exist. Until both, no
+     T row for the harness is possible, and the four other readers of A-3's
+     traces (batch D-B, PR-REG-1, PR-MEM-1, PR-RECALL-1) wait with it.
+
+F-8  Two loops. The packet-plan engine (Engine::run with its own receipt,
+     judge and replay) and the agent loop both live in om-harness. 8.8 says
+     "route packet plans through om-loop, or retire". Undecided.
+
+F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
+     2026-12-15) before the rule that an orchestrator's own packets go by
+     branch, PR and independent review. PH-3 has no review file. Reviews are
+     also owed for A-1, IR-C-PLE-01 and IR-C-HARF-01. None of these is
+     hidden; they are listed so the nightly review can take them.
+
+2.3 Against the owner's ship gate (2026-12-18: record and replay, and learn
+    from history)
+
+  Record and replay: evidence exists for the harness (replay to the same
+  chain, A-1). Learn from history: none. There is no measured case of the
+  harness deciding better because of an earlier run. A queryable decision log
+  and a library that earlier runs write to are the two things such evidence
+  needs first. That is the reason to build them, and the test they must pass
+  in the end (section 6, step 5).
+
+
+3. THE FRONTIER (cited, not re-measured)
+
+3.1 Qdrant Edge
+
+  This corrects the M-6 intake of 2026-12-15, which found Qdrant Edge only as
+  the Python package 0.9.0 in PLE and left "a Rust Qdrant Edge binding, if
+  one exists" unverified (evidence/intake/mindstore/OPTIONS.txt).
+
+  CITED, crates.io registry record of qdrant-edge: first published
+  2026-03-03; eight versions; current 0.9.0, published 2026-10-22;
+  Apache-2.0; source qdrant/qdrant (lib/edge); 228,595 lines of Rust in the
+  published crate, which carries Qdrant's own segment, shard, WAL, BM25,
+  sparse and quantization code; four C files for SIMD quantization.
+
+  CITED, qdrant.tech/documentation/edge (quickstart, API, synchronization
+  patterns):
+  - An EdgeShard runs inside the application's process. "no background
+    services". A server is optional.
+  - Dense and sparse vectors, BM25 on the device, payload indexes, filters,
+    facets, all quantization methods.
+  - No background optimizer: the application calls optimize() when it
+    chooses. Rust has no close(); the shard flushes when dropped.
+  - WAL file preallocated at 32 MiB by default; adjustable from Rust only.
+  - Search thread pool: four threads per CPU core by default, to be capped
+    (max_search_threads). On macOS core pinning is only a hint.
+  - Filling from a server: download a shard snapshot
+    (GET /collections/<c>/shards/<id>/snapshot), unpack_snapshot, load. Later
+    updates: send the shard's manifest, get a partial snapshot with only the
+    changed segments, apply. Edge to server: the application writes both and
+    queues the upload; their example queue is in memory and says to persist
+    it for real use.
+
+  INFERRED: that snapshot-then-partial pattern is the owner's topology
+  already built by the vendor. What we add is ours to add: the manifest's
+  digest in the run's first receipt, refusal of a bad clone, and the upload
+  queue as a chained file.
+
+  MEASURED here (cloud Linux host, 4 cores, not the M1; section 10):
+  - Adding the crate takes the lock file from 84 packages to 352 (tokio,
+    rayon, memmap2, serde_json and io-uring on Linux among them).
+  - The dependency closure compiles in release in 234 s. The probe binary is
+    46.5 MB; the SQLite probe binary is 2.6 MB.
+  - A shard of 20,000 vectors of 64 dimensions: created, filled and queried
+    in process with no server; resident memory 34 MB; the same query gave the
+    same eight ids and the same score bits twice, after a drop and reload,
+    and in four fresh shards. No index was built (optimize() not called), so
+    this was an exact scan. It says nothing about the approximate index.
+
+  Where it meets this repository's rules.
+  (1) Payloads are serde_json values and scores are f32. Rule 6 of 3.5.1 and
+      3.2 keep JSON and floats outside the model boundary. So Edge sits
+      behind a typed port in its own crate and nothing of its API crosses.
+  (2) Rule 5 of 3.5.1: no database vector index is relied on for hyperbolic
+      ranking. So Edge is the research library and the harness's lexical
+      memory. It is not the GlobalMind. That stays with SurrealDB and M-7.
+  (3) An approximate index and float scores are not a replayable input. So a
+      search is a recorded port, like a model call: the answer is stored by
+      digest in the turn receipt and replay never asks the shard.
+  (4) Dense vectors need an embedding model and the lab has none. Qdrant's
+      own on-device embedding path (FastEmbed) would put a second inference
+      runtime in our process. BM25 needs no model. PLE also used BM25 text
+      (hypermind-surreal note, PLE frontier/n3.py).
+  (5) The crate is 0.9.0, before 1.0. PLE's own design note (2026-11) called
+      Edge "beta" with one process owner per shard directory. I did not find
+      the one-owner statement in the current pages; treat it as true until
+      checked.
+
+3.2 Telemetry: SQLite local, HyperDX hosted
+
+  CITED, github.com/hyperdxio/hyperdx README and clickhouse.com/docs/
+  clickstack: HyperDX is now the interface of ClickStack (ClickHouse,
+  HyperDX, an OpenTelemetry collector, MongoDB). It takes data as OTLP on
+  4317 (gRPC) and 4318 (HTTP) with an ingestion key. The all-in-one container
+  wants "at least 4GB of RAM and 2 cores for testing". ClickHouse offers it
+  hosted ("Send your OpenTelemetry data to a managed endpoint").
+
+  INFERRED: 4 GB beside a model on an 8 GB M1 is not possible. This is the
+  same conclusion M-6 reached from the owner's own design text: "K1 forces
+  SQLite as the v1 telemetry store; HyperDX stays an optional export"
+  (OPTIONS.txt), and the engine repo's rule: "SQLite is the local authority
+  ... HyperDX export (a later slice) reads from here, never the reverse"
+  (engine repo src/rt/store/receipts.rs:4, READ by M-6).
+
+  CITED, OpenTelemetry GenAI semantic conventions: moved to their own
+  repository; first standalone release v0.1.0 on 2026-11-21, with breaking
+  changes in it. Spans invoke_agent, chat, execute_tool; attributes
+  gen_ai.request.model, gen_ai.usage.input_tokens, gen_ai.usage.output_tokens,
+  gen_ai.response.finish_reasons, gen_ai.conversation.id; message content is
+  opt-in. INFERRED: a moving target, so the mapping belongs in the exporter
+  alone, with its version pinned, never in the stored record.
+
+  CITED, crates.io: rusqlite 0.44.0 (2026-12-10), MIT. MEASURED: with bundled
+  SQLite it adds 11 packages and builds in 43 s. Ten rows in one WAL
+  transaction cost 79 microseconds on the cloud host (142 with
+  synchronous=FULL; this VM's fsync is cheap, so the M1 must be measured).
+
+  The owner's earlier telemetry code, and why it is not imported (source
+  intake rule, 2026-12-17). The MetaHackathon harness has a hash-chained
+  SQLite sink (research-grade-harness/src/sqlite_sink.rs, 555 lines). Its
+  audit (evidence/intake/harness/AUDIT.txt) found: H4, the column named
+  sha256 holds the literal word "present"; H12, wall-clock nanoseconds are
+  inside the hashed payload, so two runs of one plan never hash alike; H15,
+  the hash leaves columns uncovered, and verify() still passed after an
+  UPDATE changed a row. The lesson is a design rule, section 4.1.
+
+3.3 What the frontier harnesses do (IR-C-HARF-01, read from source at pins)
+
+  Append-only session log as the source of context: Cordis, OpenHands SDK,
+  Codex, October. SQLite session store: goose, ECC. A file per step:
+  mini-swe-agent. None replays model calls deterministically. None was found
+  tying its telemetry rows back to a verifiable receipt. INFERRED: a
+  queryable store that is provably derived from a replayable chain is not
+  something the audit found in any of them. It is a small step for us
+  because the chain exists.
+
+
+4. DESIGN (proposal for discussion)
+
+4.1 One rule for both stores: the receipt chain stays the only authority
+
+  The old sink failed because it was a second ledger with its own hashes.
+  Here neither store is a ledger.
+
+  - The SQLite file is a projection. Every row is derived from a chained
+    entry of loop.log, the trace file, the frontier log or the regulator
+    log, and carries that entry's digest. Delete the file, rebuild it from
+    the run folders, get the same rows. It has no hash chain of its own.
+  - Measured times live in the projection's own columns and in no digest.
+  - A library answer is a recorded input, kept by digest in the turn
+    receipt. The shard is never part of what replay needs.
+
+4.2 The telemetry and decision log (working name: crate om-telemetry, the
+    name packet E-3 already reserves)
+
+  Tables, all keyed by (run, entry sequence):
+    run        plan digest, model identity, window, outcome, head digest
+    turn       tokens in and out, stop reason, request and reply digests
+    call       tool, disposition, executor, how it ended, output digest
+    decision   one row per decision the harness itself made: gate refusal,
+               call refusal with its reason, budget stop, retry, archive,
+               finish as claim / passed / refused with the checker's
+               findings, frontier stage approval, order kept or reverted,
+               regulator admit or refuse. This is the decision log.
+    timing     clock readings and derived latencies
+  Views answer the questions F-4(a) cannot: refusals by reason, cost per
+  finished task, where runs stop.
+
+  Two things need new recording, not only projection:
+  - clock readings after a model reply and after a dispatch, so latency is
+    in the record (a new entry point, opt-in per plan like PH-1's archive,
+    so every existing digest is unchanged);
+  - the server's request id for each model call, so a harness turn joins
+    the server's step receipts. om-server returns x-om-request-id, but its
+    run record is keyed by the driver's ticket, so the server must also
+    record which ticket an edge id became. That part is the engine
+    thread's file and would be asked of it, not edited from here.
+
+  Filled two ways: live, one transaction per turn after the turn's entry is
+  minted, never before; and afterwards by `om-loop index DIR...`. A failed
+  write to SQLite never fails a run and never changes a receipt.
+
+  HyperDX: a separate command reads SQLite and sends OTLP over HTTP. Each
+  span carries the entry digest. Prompt text and tool output are not sent
+  unless asked; digests, counts and times are. An unreachable endpoint
+  loses nothing, since SQLite keeps it and the export resumes from a cursor.
+  Open point: hosted HyperDX is HTTPS and the harness has no TLS (F-4 e).
+  Either a TLS library joins the edge crate, or the export goes to a local
+  OpenTelemetry collector that forwards. Question Q2.
+
+4.3 The library on Qdrant Edge (working name: crate om-library)
+
+  - A typed port in om-harness beside ModelPort: search(query, k) gives
+    (point id, score bits, source digest, span). Its identity is a digest of
+    the shard's manifest, the crate version and the configuration, and it is
+    in the run's first entry, as the model's identity is.
+  - A tool target Library in the plan (encoding version 3, opt-in). The
+    model asks; the loop records the answer in the store; the receipt holds
+    its digest; replay reads the stored answer.
+  - om-library implements the port over EdgeShard. BM25 first. JSON stays
+    inside this crate. A point's payload holds only: source digest, span,
+    and the digest of the receipt that admitted it.
+  - Admission by receipt only. Three writers: archived spans of finished
+    runs (PH-1), verified findings and lessons of the frontier loop (PH-3),
+    and research sources that passed verification (PH-4's rule). Withdrawal
+    by provenance deletes exactly the points one receipt admitted.
+  - Start: if a hosted collection is configured and reachable, pull a
+    snapshot or a partial one, check it, record the manifest digest. If it
+    is not reachable, use the local shard as it is. If there is neither, the
+    tool is refused with a named hole and never answers empty in silence.
+  - Writes back to the hosted collection go through a chained queue file,
+    flushed off the turn path.
+  - The searcher thread pool is capped by a stated setting, since om-loop
+    shares four performance cores with the server.
+
+4.4 Wire what is built before adding to it
+
+  om-loop gets plan options for the archive, the checker and judges, and one
+  MCP tool. Otherwise the new log would describe a harness that only runs a
+  shell, and the library would have no archived spans to hold.
+
+4.5 What this design does not include, and why
+
+  SurrealDB and the GlobalMind (M-7, owner's discussion first). Dense
+  embeddings (no embedding model; question Q4). Any change of harness code
+  by the harness (Q16 stands). The packet-plan engine's fate (F-8).
+
+
+5. HYPOTHESES AND THEIR BOUNDS (drafts; binding only when frozen in
+   ONE_MIND section 6 under R14, after the owner's word)
+
+  H-OBS-1  The projection loses nothing and invents nothing. For every run
+           folder of the A-1 set and of the test suites: rebuild twice, the
+           canonical dump is byte-equal; every decision row's digest is an
+           entry of a chain that verifies. Kill: one row with no chained
+           entry behind it.
+  H-OBS-2  Live indexing is free at the scale of a turn. On the M1, paired
+           and interleaved (R16), indexing on against off: added wall time
+           per turn at most 5 ms and at most 1% of the turn. Reasoning: one
+           transaction of about ten rows measured 0.08 ms here, and a turn
+           costs seconds of model time. Kill: above 2%, and indexing moves
+           to after the run only.
+  H-OBS-3  Indexing changes no receipt. The loop log's head is equal with
+           indexing on and off, and every digest of a plan without the new
+           clock points equals today's.
+  H-OBS-4  The export is faithful and harmless. Spans sent equal rows
+           selected; each carries its entry digest; with the endpoint down
+           the run's outcome and head are unchanged.
+  H-LIB-1  No server needed. With the network denied, a start serves the
+           local shard and a run with library calls finishes.
+  H-LIB-2  Replay does not need the shard. A run with library calls replays
+           to the same chain after the shard directory is deleted.
+  H-LIB-3  It fits beside the model. On the M1, om-loop's resident memory
+           with a BM25 shard of 100,000 passages is at most 200 MB (the
+           server's pool is 4.3 to 4.7 GB of 8). 34 MB for 20,000 dense
+           vectors here is the only figure so far. Kill: above the bound
+           with cold storage settings, the shard is cut or the question of
+           a separate process goes to the owner, since that would no longer
+           be "embedded".
+  H-LIB-4  Same shard, same query, same bytes. 1,000 repeats and a reload
+           give the same ids and score bits, on the M1, with the index
+           built. If this fails nothing breaks (H-LIB-2), but the receipt
+           must then say the answer is not reproducible from the shard.
+  H-LIB-5  The library helps. Not yet statable with a bound. BFCL tasks do
+           not need a library, and no published figure exists for a
+           retrieval library helping a 0.8B model on long-horizon tasks, so
+           there is nothing to cite and nothing fair to predict. First a
+           measured retrieval quality on a library of this repository's own
+           records, with a preregistration; then a harness comparison on
+           the DEV split of PR-HAR-1 once F-7 is cleared.
+
+
+6. PREDICTED NEXT STEPS, in order, from where the published wins came
+
+  1. Wire the built parts into om-loop (4.4). Every frontier harness that
+     reports numbers runs its whole loop from one command.
+  2. The projection and decision table over today's records (4.2), then the
+     clock points and the server join.
+  3. The library port with recorded answers, then om-library on Edge with
+     BM25 and admission by receipt (4.3).
+  4. Clone from the hosted collection and export to hosted HyperDX, when
+     those two endpoints exist (questions Q2, Q3).
+  5. The first harness T row: the PR-HAR-1 task set run with everything
+     recorded, then the learning half of the ship gate under Q16 (A-6): a
+     skill, policy or memory change chosen from the decision log, judged on
+     held-out tasks, kept or reverted by receipt.
+
+
+7. PACKETS PROPOSED FOR A LATER BRIGADE (not dispatched, not in ONE_MIND)
+
+  id     scope                                   done when
+  HW-1   om-harness-model/src/main.rs, tests:    the four pieces run from the
+         plan options for archive, checker       command on the reference
+         and judges, one MCP tool                server; their 8.7 rows go
+  OBS-1  new crate om-telemetry (rusqlite        H-OBS-1, H-OBS-3 pass;
+         bundled): schema, projection, decision  three planted faults fail
+         table, `om-loop index`, live sink       (dropped row, wrong digest,
+                                                 older schema refused)
+  OBS-2  om-ir harness_loop (new clock points,   latency per call in the
+         opt-in), om-loop (server request id)    record; old digests equal
+  OBS-3  OTLP exporter from SQLite, GenAI names  H-OBS-4 against a real
+         pinned at one version                   ClickStack
+  LIB-1  intake audit of PLE frontier/n3.py,     AUDIT.txt classing each
+         RESEARCH_LIBRARY_EDGE_DESIGN and the    part HAVE / CORRECT / DROP /
+         migrate script (read only)              BUILD
+  LIB-2  om-ir and om-harness: LibraryPort,      H-LIB-2 on a recorded port;
+         tool target, plan v3, replay            v1 and v2 digests equal
+  LIB-3  new crate om-library on qdrant-edge:    H-LIB-1 passes; withdrawal
+         BM25, admission, withdrawal, identity   removes exactly one
+                                                 receipt's points
+  LIB-4  clone from hosted, chained upload queue a bad or partial snapshot is
+                                                 refused and the run goes on
+  M1-H   the M1 measurements                     H-OBS-2, H-LIB-3, H-LIB-4
+
+  Independent of each other at the start: HW-1, OBS-1, LIB-1, LIB-2. Then
+  OBS-2 and LIB-3. OBS-3 and LIB-4 wait on the owner's endpoints. Under the
+  owner's rule of fewer PRs, I would land this as two PRs, telemetry and
+  library, with HW-1 inside the first.
+
+  If he agrees, PH-4 in ONE_MIND 8.4.8 is split: the Qdrant Edge half
+  becomes LIB-1 to LIB-4 and no longer waits on M-7; the SurrealDB half
+  keeps the name PH-4 and its dependency.
+
+
+8. QUESTIONS FOR THE OWNER (what the discussion is for)
+
+  Q1  SQLite and HyperDX both, SQLite the local authority and HyperDX the
+      hosted copy fed from it. Is that the meaning of "hyper dx or sql
+      lite"?
+  Q2  Is there a hosted HyperDX (ClickStack) endpoint today? Without one,
+      OBS-3 can only be tested against a local container on a machine with
+      spare memory. And for HTTPS: a TLS library in the harness edge, or a
+      local collector that forwards?
+  Q3  Is there a live hosted Qdrant collection to clone from (PLE's research
+      library), or does the library start empty, as the mind does since the
+      disk was lost?
+  Q4  BM25 first, dense vectors later from the served model's own states?
+      My recommendation, because it needs no second model in the process.
+  Q5  "Qdrant Edge embedded" now means the research library and the
+      harness's cross-run memory. The GlobalMind stays with SurrealDB and
+      M-7. Agreed?
+  Q6  The weight: 352 packages against 84 and a 46 MB binary. Linked into
+      om-loop by default (embedded as asked, and counted wired by G-WIRE),
+      or behind a build feature?
+  Q7  What may leave the machine in the export. My default: digests, counts
+      and times; no prompt text or tool output unless a flag says so.
+  Q8  PR-HAR-1 Amendment 1, the task set, is still a draft waiting on his
+      word. Nothing in the harness gets a T row before it binds.
+
+
+9. WHAT THIS CARD DOES NOT CLAIM
+
+  No figure here is from the M1. The two probes are a build check and a
+  sizing aid on a shared cloud VM; they are not ledger rows and decide
+  nothing. I did not read Qdrant Edge's source beyond its manifest and file
+  list, nor run its approximate index, its BM25 or a snapshot from a server.
+  The one-owner-per-shard limit is from a 2026-11 note, not re-checked. The
+  frontier harness facts are those of IR-C-HARF-01 at its pins, whose own
+  review is owed.
+
+
+10. REPRODUCE (cloud host: Linux x86-64, 4 cores, rustc 1.97.0)
+
+  Sources and lock files: evidence/harness/r22-probe/{qdrant-edge,sqlite}/.
+  Each is its own cargo workspace, so the lab's lock file is untouched.
+    cd evidence/harness/r22-probe/qdrant-edge
+    cargo build --release --locked
+    ./target/release/r22-probe-qdrant-edge DIR
+    cd ../sqlite
+    cargo build --release --locked
+    ./target/release/r22-probe-sqlite FILE FULL
+
+  Package counts (`grep -c '^name = ' Cargo.lock`, less the probe itself)
+    qdrant-edge probe 352; sqlite probe 11; the lab workspace 84.
+
+  Qdrant Edge probe
+    Vectors: splitmix64 of the point id mapped to [-1, 1), 64 dimensions,
+    20,000 points, cosine, payload and vectors Memory::Cold, upserts of
+    1,000. Query: nearest 8 to vector(20007), asked twice, then after
+    drop(shard) and EdgeShard::load.
+    cargo build --release      dependency closure: 234 s
+    ./qe DIR                   two runs:
+      rss_start_kb 4576 | 4552
+      upsert_20000_ms 72 | 69
+      rss_after_upsert_kb 33752 | 34152
+      query_same_twice true
+      self_is_top1 true
+      query_200_ms 88 | 74
+      same_after_reload true
+      rss_after_reload_kb 35116 | 35096
+      top8 NumId(11635):3ef72e5c NumId(19755):3eed044c NumId(8067):3ee5e6ea
+           NumId(11086):3ee2cf1a NumId(3234):3ee14ab3 NumId(18631):3ede4e14
+           NumId(3825):3ed730ff NumId(1658):3ed628b0   (equal in four shards)
+    binary 46,538,304 bytes; shard directory 15 MB on disk.
+    Calls used: EdgeConfigBuilder, EdgeVectorParamsBuilder, EdgeShard::new,
+    update(UpsertPoints(PointsList)), query(QueryRequestBuilder with
+    ScoringQuery::Vector(QueryEnum::Nearest(NamedQuery))), EdgeShard::load:
+    the calls of the vendor's quickstart snippets.
+
+  SQLite probe
+    One table (run, seq, kind, digest, turn, millis) WITHOUT ROWID and one
+    index; journal_mode WAL; 2,000 transactions of 10 inserts.
+    build 43 s; binary 2,619,984 bytes
+      synchronous NORMAL  mean_us_per_turn 79   worst_us 3527
+      synchronous FULL    mean_us_per_turn 142  worst_us 2068
+
+  Times and memory above are from the first builds and runs, made as
+  packages `qe` and `sq` before the sources were moved here and renamed;
+  the committed sources differ from those by their header comment only and
+  were rebuilt and rerun (same eight ids and score bits). CI does not build
+  the probes. LIB-3 and OBS-1 would carry real tests in their place.
+
+  Sources read 2026-12-18
+    crates.io registry records: qdrant-edge, rusqlite
+    qdrant.tech/documentation/edge/ (index, edge-api, edge-quickstart,
+      edge-data-synchronization-patterns, quickstart snippets)
+    github.com/hyperdxio/hyperdx README;
+      clickhouse.com/docs/clickstack/ingesting-data/collector,
+      /managing/config
+    github.com/open-telemetry/semantic-conventions-genai release v0.1.0;
+      opentelemetry.io/blog/2026/genai-observability/
+
+
+11. OWNER'S ANSWERS AND THE RULINGS THAT FOLLOW (2026-12-18 20:28Z)
+
+  The owner answered section 8 in the project chat (voice-typed). What he
+  decided, in order:
+
+  A-1  Qdrant is split. The hosted Qdrant endpoint holds the research
+       library; it is not held on the constrained machine. The harness has
+       the model query the hosted endpoint first. The embedded Qdrant Edge
+       shard is the harness's short-term memory: after research, a summary
+       is committed there, and the agentic run recalls from it.
+       This replaces section 4's reading (Edge as the research library).
+  A-2  A hosted HyperDX endpoint exists. For now the embedded store is
+       built; the export waits.
+  A-3  What telemetry may leave the machine is left to this thread; he
+       objects if he disagrees.
+  A-4  Every large agentic run follows R22 as first principles: it always
+       researches and hypothesizes before it builds.
+  A-5  The brigade is the default way to attack a problem: layered
+       adversarial audit and certification, no drift, coherent and
+       refactored code, parity proven before shipping, quality gates and
+       throughput benchmarks as proof.
+
+  Not answered, so ruled here on technical grounds and open to his objection:
+
+  R-1  (Q4) The short-term memory is keyword search (BM25) first. There is
+       no embedding model beside the served model on the 8 GB M1, and BM25
+       needs none. Vectors are added when a measured embedding source
+       exists.
+  R-2  (Q6) qdrant-edge sits behind a cargo feature (`edge`) of the new
+       crate. The default workspace build and gate stay at their present
+       weight; the shipped om-loop build turns the feature on, and one CI
+       job builds and tests it. Without the feature, a plan that names the
+       memory is refused at start with an error that names the feature.
+  R-3  (Q7, A-3) Egress is off by default. When the owner turns the export
+       on, it carries only timings, counts, digests, decision kinds and
+       token counts. It never carries prompt or reply text, file contents,
+       paths, or any secret. It requires TLS; a plain-text endpoint is
+       refused.
+  R-4  (Q8) PR-HAR-1 Amendment 1 stays DRAFT. Making a preregistration
+       binding is the owner's word and he has not given it.
+
+  Design as revised
+    hosted library   LibraryPort. One HTTPS query per research step; the
+                     answer is kept in the run folder by digest, so replay
+                     never needs the network (H-LIB-2 unchanged). Needs the
+                     endpoint, collection, embedding rule and key from the
+                     owner; until then the port refuses with an error that
+                     names what is missing. Needs TLS at the edge, which the
+                     harness does not have today (F-7).
+    short-term       MemoryPort on an embedded EdgeShard, BM25. Two calls:
+    memory           commit (a summary with the digests of the library
+                     answers it came from) and recall. Each recall answer is
+                     kept by digest like a library answer. H-LIB-1, H-LIB-3
+                     and H-LIB-4 now read on this store.
+    run policy       The plan carries phases: research, hypothesize, build.
+                     A build-phase tool call is refused until the run holds
+                     a research record (hosted query, then a committed
+                     summary) and a hypothesis record. Refusal is an error
+                     naming the missing record, not a silent skip.
+    telemetry        Section 4 unchanged: the receipt chain is the only
+                     authority; SQLite is a projection that can be rebuilt.
+
+  Packets as dispatched (first wave, disjoint files)
+    HW-1   as in section 7.
+    OBS-1  as in section 7.
+    MEM-1  new crate om-memory on qdrant-edge (feature `edge`): commit,
+           recall, BM25, identity of the shard, withdrawal by receipt.
+           Replaces LIB-3. Done when H-LIB-1 and H-LIB-4 pass in the cloud
+           and three planted faults fail (a point without a receipt, a
+           changed summary, an older schema).
+  Second wave, after the first is certified
+    PORT-1 om-ir and om-harness: LibraryPort, MemoryPort, the tool
+           targets, the phased plan and its refusals, replay (was LIB-2,
+           now carries A-4).
+    OBS-2  as in section 7.
+    LIB-H  the hosted client over TLS (was LIB-4). Waits on the endpoint.
+    OBS-3  the export under R-3. Waits on the endpoint.
+    M1-H   as in section 7.
+  LIB-1 (the PLE intake audit) is done by the orchestrator before PORT-1.
+
+  All of it lands in this pull request, per the rule of fewer PRs. Each
+  subagent pushes to its own submit/har-* branch; the orchestrator audits,
+  runs the gates and merges into submit/harness-r22. The independent R15
+  is the nightly review's.
+
+
+12. FAIL FORWARD (owner, 2026-12-18 20:35Z), added to the run policy
+
+  The owner's rule: when the harness meets a problem it has not seen, or
+  misses a quality gate, it logs what failed, where and why, and it changes
+  its approach during the run. It does not try, stop, and try the same
+  thing again. Failure is acceptable when each attempt gets closer or
+  learns something new. Perfection is not the goal; continuous, intelligent
+  failing forward is.
+
+  How it is built (packet PORT-1, with om-frontier, which is PH-3's
+  frontier loop and is tests-only today):
+    attempt record   Each attempt at a gated step writes a record to the
+                     receipt chain: the approach's digest, the gate, the
+                     gate's measured result, what failed, where, and the
+                     stated cause.
+    no same retry    A new attempt whose approach digest equals an earlier
+                     attempt's at the same gate is refused with an error
+                     naming the earlier attempt. This catches only the
+                     byte-identical retry, so it is the floor, not the rule.
+    stated change    A new attempt must name the earlier attempt it answers
+                     and what it changes (a hypothesis record, as in the
+                     hypothesize phase). The checker, not the model,
+                     decides whether the gate result moved.
+    progress         Progress is the gate's own measurement (tests passing,
+                     checker findings, bound distance), never the model's
+                     report of itself. An attempt with no movement and no
+                     new record in the short-term memory counts as stalled.
+    bound            A stated number of stalled attempts ends the step with
+                     a failure record. Failing forward has to terminate.
+    persistence      Failure records go to the SQLite decision table and a
+                     summary goes to the short-term memory, so a later run
+                     recalls what was tried and does not start from zero.
+
+  Open point, stated rather than hidden: a gate whose result is only pass
+  or fail gives no distance. For such gates the only evidence of progress
+  is a new finding, and the stall bound does the work. Preregistered in
+  PORT-1 before it is built.
+
+
+13. CONTEXT CONTINUITY: SITREP AND RESET (owner, 2026-12-18 20:40Z)
+
+  Idea (owner). The embedded short-term memory and the model's access to
+  its own telemetry carry a long run across the context limit. At each
+  compaction the harness writes a situation report (goal, objective state,
+  telemetry summary, short-term-memory summary), saves it to the short-term
+  memory, and injects it again every time. His question: once the report is
+  written and everything is tracked, what are the consequences of deleting
+  the context window instead of compacting it?
+
+  What already exists. PH-1 (on main, not wired until HW-1) archives every
+  context the model was shown, by digest, and recalls any of it exactly by
+  reference. So nothing a reset drops is lost from the record. What a reset
+  drops is only what is in the window and in no record.
+
+  Frontier, first read (secondary sources, 2026-12-18; primaries are owed
+  before the preregistration is frozen, so no number is cited here):
+    - Recall from a window degrades as the window fills, well below the
+      limit ("context rot"; Chroma's report; Liu et al. 2023, "Lost in the
+      Middle"). A larger window delays this and does not remove it.
+    - The published practice for long runs is three moves: compaction,
+      structured notes kept outside the window, and sub-agents with clean
+      windows that return a short summary (Anthropic's context engineering
+      post; Sourcegraph's 2026 guide repeats it).
+    - A stated known failure of compaction: what the summary leaves out is
+      retried by the fresh window.
+    - IR-C-HARF-01 (this repo): none of the 14 harnesses audited rebuilds
+      its context from a verifiable record. Their summaries are model text.
+  Not found yet: a controlled comparison of reset-from-report against
+  compaction on one task set. If none exists, this measurement is new.
+
+  Consequences of deleting the window (the answer, before measurement)
+    gained   The window stays small, so each turn is faster and holds less
+             memory on the 8 GB M1; no degradation from a full window; the
+             next context is built by the harness from records, so it is
+             replayable and auditable in a way a compacted window is not.
+    lost     (1) Understanding that was never written down: what the model
+             inferred from code it read, a constraint stated once, why an
+             in-flight choice was made. (2) The report's omissions are
+             invisible: the model cannot miss what it does not know it
+             dropped. (3) Re-reading cost: files and results are fetched
+             again. (4) The server's cached prefix is gone at every reset
+             (compaction also discards most of it).
+    so       The report cannot be only the model's own summary. It has two
+             parts, and the first is not written by the model.
+
+  Design
+    harness part   Written by the harness from the receipt chain and the
+    (facts)        SQLite projection, no model call: the goal verbatim, the
+                   phase, the gate table with measured results, the last
+                   attempts with their failure causes (section 12), files
+                   changed, pending tool state, open items, and exact
+                   references to archived contexts.
+    model part     Written by the model before the reset: what it now
+    (understanding) understands, the hypothesis in play, the next step and
+                   why. Checked by the harness for the required fields;
+                   a report missing one is refused and asked again.
+    saved          The whole report is a receipt in the chain and an entry
+                   in the short-term memory, so later runs recall it.
+    injected       After a reset or a compaction the harness injects the
+                   report itself; the model is not trusted to go and read
+                   it. Budget fixed at one tenth of the window to start,
+                   facts first; the bound is a preregistered parameter,
+                   not a guess left in code. Everything else is on demand:
+                   exact recall by reference, and a typed query on its own
+                   telemetry.
+    readback       First step after a reset: the model restates goal, gate
+                   state and next step; the harness compares the first two
+                   with its own records and refuses to continue on a
+                   mismatch. This catches a bad reset at once instead of
+                   thirty turns later.
+
+  PR-CTX-1 (DRAFT, not frozen)
+    Arms, same model, same task set, same token ceiling per task:
+      A  compaction as the frontier does it (model summary replaces the
+         history, recent turns kept)
+      B  report, then reset (this section)
+      C  compaction with the report injected (the owner's first form)
+    Measured per task: gate pass; attempts to pass; repeated mistakes
+    (a failure cause recorded twice at one gate, plus refused identical
+    retries); tokens in and out; wall time; exact-recall calls after a
+    reset (how much the report missed).
+    Order: A is run first, twice, to measure its own run-to-run spread;
+    the bound B and C must beat or stay inside is set from that spread
+    before either is run (the rule used for PR-MLX-3).
+    Kill line: if B passes fewer gates than A beyond that spread, reset is
+    not the default and C is judged alone.
+    Needs: the task set. PR-HAR-1 Amendment 1 is still DRAFT (R-4); this
+    preregistration cannot be frozen before it is.
+    Packet: CTX-1, second wave, after PORT-1 and OBS-2 (it needs the phase
+    records, the attempt records and the after-reply hook).
+
+  13a. THE WORK GRAPH BESIDE THE REPORT (owner, 2026-12-18 20:46Z)
+
+  The owner: a reset needs the recurrent, context-relational typed IR DAG
+  as a code graph, as well as the report.
+
+  Why it is right. The report is a list. What section 13 names as lost,
+  understanding never written down, is mostly relations: this function is
+  called from there, this file was read because of that failure, this edit
+  answers that gate. A list does not carry relations; a typed graph does.
+
+  What exists, stated exactly. om-dag version 1 (ONE_MIND 3.5.2) is a DAG
+  of typed prompt spans keyed by span identity, built to reuse cached
+  state. It has a Code span kind. It is not yet a graph of files and
+  symbols with typed links between them, and the typed-link walk with
+  use-learned strengths (DAG-4, 3.5.3) is designed and not built; it
+  waits on PR-MEM-2. So this is a build on om-dag, not a switch to turn on.
+
+  Design
+    nodes      What the receipts prove the run touched: a file, a span of
+               it that was read, an edit, a command, a gate result, an
+               attempt (section 12), a hypothesis, a report. Each node
+               holds the digest of the receipt that proves it.
+    links,     Written by the harness from receipts, no model call: read,
+    proven     edited, ran, failed-at, passed-at, answers (attempt to
+               attempt), produced-by. Order in time gives the recurrence.
+    links,     Written by the model: calls, defines, depends-on, because.
+    claimed    Kept under their own type and never mixed with proven
+               links. A claimed link is checked when a later read can
+               prove or deny it.
+    one graph  The span identity of a read file is the om-dag node
+               identity. So the work graph and the cache index name the
+               same thing, and a file fetched again after a reset reuses
+               its cached state on our server instead of being computed
+               again. This removes most of the re-reading cost listed in
+               section 13, and no other harness can do it, because none
+               shares an identity with its server's cache.
+    injected   Not the whole graph. The nodes within a set number of typed
+               links of the open items in the report, proven links first,
+               inside the one-tenth budget shared with the report. The
+               rest is recalled on demand by a typed-link walk from a
+               named node (relational neighbourhood), never by wording.
+    stored     In the run folder as receipts; projected to SQLite for
+               cross-run queries. The short-term memory holds summaries,
+               not the graph.
+
+  PR-CTX-1 gains a fourth arm:
+      D  report and work graph, then reset
+  B is kept so the graph's own contribution is measured (D against B),
+  and the added measure is re-read cost after a reset: prompt ids computed
+  again against ids reused from cache.
+  Packets: CTX-1 (report, reset, readback) then CTX-2 (work graph on
+  om-dag). CTX-2 is coordinated with the engine thread, which owns om-dag
+  and DAG-4.
+
+
+14. TASK DECOMPOSITION: A SCOPED SLICE OF THE WORK GRAPH FOR EACH AGENT
+    (owner, 2026-12-18 20:49Z)
+
+  The owner: decomposition is orchestrator policy. Giving each agent a
+  scope, a lane and its own cloned workspace to build, prove and test in
+  is not enough; each agent is also assigned a scoped version of the code
+  graph.
+
+  Why. A subagent starts with an empty window, which is a reset by
+  construction. Today its only carry-over is a prose brief written by the
+  orchestrator, which has exactly the fault section 13 names: what the
+  brief leaves out, the subagent cannot miss. A slice of the graph is the
+  same cure applied to delegation.
+
+  An observation from this brigade's own first wave (2026-12-18). HW-1 and
+  OBS-1 were given disjoint lanes in prose. Both still edited the same
+  inventory rows of ONE_MIND 8.7 and 8.8 and the same test list file, and
+  the merge conflicted in both. Neither agent was wrong; the briefs did
+  not mark those nodes as shared. A slice with its boundary marked would
+  have shown the overlap before dispatch.
+
+  Design
+    slice      The orchestrator selects the nodes the task must change
+               (interior) by a typed-link walk from the task's targets,
+               then adds every node one proven link outside them
+               (boundary). The slice is a receipt: its node list, the
+               digest of each node at the time of the cut, and the walk
+               that produced it.
+    rights     Interior nodes may be changed. Boundary nodes may be read
+               and not changed; a change to one is refused in the agent's
+               workspace with an error naming the node and the owner of
+               the slice it belongs to. A node no slice lists is outside:
+               the agent asks the orchestrator, it does not reach.
+    before     Two slices whose interiors share a node are refused at
+    dispatch   dispatch: the orchestrator merges the two tasks, orders
+               them, or splits the node. Interiors that only touch each
+               other's boundaries are allowed and listed as seams.
+    return     The agent hands back its changes and its slice as grown:
+               nodes it added, links it proved, links it claims, attempts
+               and failures (section 12). This is its report in graph
+               form, checked against its receipts, not taken on its word.
+    merge      Slices merge by node identity. Proven links are united.
+               A boundary node whose digest changed since the cut means
+               another slice moved under this one: every agent whose
+               boundary held it gets its seam tests run again before
+               certification. A claimed link that a proven link from
+               another slice contradicts is flagged to the orchestrator.
+    audit      The adversarial audit reads the seams first, because the
+               defects of decomposed work live there and no single agent
+               could have seen them.
+
+  What it does not claim. A slice cut too narrow starves the agent and a
+  slice cut too wide is the full context again. The walk depth is a
+  measured parameter, not a constant chosen here.
+
+  PR-CTX-1 extension (DRAFT): on tasks that decompose into at least two
+  lanes, compare subagents briefed in prose alone with subagents given
+  prose and a slice. Measured: merge conflicts, seam defects found at
+  audit, changes outside the lane, tokens each agent spent finding its
+  bearings before its first edit, and gate pass after merge.
+  Packet: CTX-3, after CTX-2.
+
+  On whether this beats compaction: it does not make the window larger
+  and it does not make a model remember. It changes the question from
+  what to forget to what to fetch, and makes the fetch exact, typed and
+  cheap. Whether that is better than compaction on real tasks is what
+  PR-CTX-1 measures; until it is run, this is a design with a reason to
+  expect a gain, not a result.
+
+
+15. FIRST WAVE: ORCHESTRATOR'S AUDIT (2026-12-18). Not the independent
+    R15; that is the nightly review's, and no CERTIFIED line is written
+    here.
+
+  HW-1   submit/har-hw1 at 3206c84. om-loop gains plan options for the
+         archive, the checker (run_loop_verified), six one-run judges and
+         MCP tools. Audit: the parity test compares a default run with a
+         run recorded from the build before (plan, transcript and store
+         byte-equal; log equal entry by entry but for clock readings and
+         two identities that hold a port and a path, both recomputed and
+         asserted). The campaign receipt leaves every field the record
+         does not hold missing; three judges therefore always refuse
+         today and say what they lack. No invented value found.
+  OBS-1  submit/har-obs1 at 9e07b2e. om-telemetry: schema v1, index and
+         verify from run folders, decision table of 16 kinds, typed
+         queries, `om-loop index`. Audit: chain check is om-harness's
+         own; H-OBS-1 and the no-write half of H-OBS-3 are tested on
+         generated runs and on the three recorded M1 runs; seven planted
+         fault kinds fail. No live sink, so the other half of H-OBS-3 is
+         open. Cloud rate 10,240 to 17,010 rows/s (not a ledger row).
+  MEM-1  submit/har-mem1 at 033e625. om-memory behind feature `edge`:
+         commit, recall, withdraw, verify; BM25; identity record. Audit:
+         19 feature tests rerun by the orchestrator, pass; H-LIB-1 shown
+         three ways (no client in the lock closure, a network namespace
+         with no route, zero network system calls); H-LIB-4 holds in the
+         cloud at 500 entries without a built index. Found by the agent
+         and kept: score bits differ across build order in 4 of 50
+         queries, so the answer digest carries no score. Library only.
+
+  Merged tree (this branch): fmt, clippy -D warnings, 2,105 workspace
+  tests passed and 0 failed, the eight om-freeze checks after the fold,
+  check_readme, gen_index --check. The edge-feature job runs in CI.
+
+  Seams the merge exposed (the case cited in section 14): ONE_MIND 8.7
+  and 8.8 rows, the om-harness-model test list, README crate count,
+  Cargo.toml members and Cargo.lock were each edited by two or three
+  packets and conflicted. Resolved by hand; the count is now 21 crates.
+
+  Weight, as measured: the default lock goes from 84 to 402 packages
+  even though qdrant-edge is optional (a lock lists optional packages).
+  The default build does not compile them. R-2 holds for build time and
+  not for the size of the lock; stated so the owner can object.
+
+  Open after this wave, none hidden: a commit to the memory is not
+  synced to disk until flush (about 2.4 ms each if synced every time;
+  PORT-1 must choose); pair judges are refused, not wired; nothing here
+  was run with a model, only with the protocol peer; nothing was run on
+  the M1 (H-OBS-2, H-LIB-3, H-LIB-4 with an index).
+
+
+16. SECOND WAVE (dispatched 2026-12-18 23:10Z on the owner's question,
+    23:04Z, why sections 12 to 14 were staying design only)
+
+  Ruling. Building the mechanism does not wait for the nightly review or
+  for the task set. Only the judged comparison PR-CTX-1 waits for the
+  task set. The review certifies both waves together.
+
+  Hypotheses, each a pass or fail on the build (stated before it):
+    H-LOOP-1  Nothing old moves. A plan without the new fields, and its
+              log, have the digests they had; the HW-1 parity test holds.
+    H-LOOP-2  Phase refusal. Under a phased plan a build-phase tool call
+              made before the run holds a research record and a
+              hypothesis record is refused, and the error names the
+              missing record. With both present it runs.
+    H-LOOP-3  No same retry. An attempt whose approach digest equals an
+              earlier attempt's at the same gate is refused, naming the
+              earlier attempt's receipt.
+    H-LOOP-4  Failing forward ends. After the plan's stated number of
+              stalled attempts (gate result not moved and no new memory
+              entry) the step closes with a failure record.
+    H-LOOP-5  Hooks. Readings after a reply and after a tool returns
+              exist when the plan asks for them; per-call latency is
+              derivable from the record; a plan that does not ask is
+              byte-equal with before.
+    H-LOOP-6  Memory by digest. Commit and recall go through a port; each
+              answer is kept in the run folder by digest; the run replays
+              to the same head with the shard deleted (H-LIB-2).
+    H-SIT-1   The report's facts are a function of the record: one run
+              folder gives one byte string, on any machine.
+    H-SIT-2   Every fact carries the digest of the receipt that proves
+              it; a planted change to a fact fails verification.
+    H-SIT-3   The rendering keeps to its budget, facts first, and where
+              it cuts it says what was cut and how to recall it.
+    H-SIT-4   Readback. A restated goal or gate table that differs from
+              the record is refused, naming the difference.
+
+  Packets and the seam between them (section 14 applied by hand)
+    LOOP-2  interior: om-ir harness_loop and trace, om-harness agent
+            loop, run, log and replay, om-harness-model main.rs.
+            Carries PORT-1 and OBS-2 as one packet, because both change
+            the record format and two agents there would collide.
+    SIT-1   interior: one new file, om-harness/src/agent/sitrep.rs, and
+            its tests. Reads the record through the existing readers.
+            Pure functions: facts, rendering, readback comparison.
+    seam    The record format. SIT-1 reads it as it is on this branch
+            today and may not change it. om-harness/src/agent/mod.rs,
+            the test list files, ONE_MIND 8.7 and 8.8, README and Cargo
+            files are boundary for both: each agent adds its own lines
+            only and reports them, and the orchestrator merges.
+    after   CTX-1b joins them: the reset in the loop, the report as a
+            receipt and a memory entry, attempts in the report.
+    third   CTX-2 (work graph on om-dag) and CTX-3 (slices), after the
+            engine thread agrees how the graph sits on the DAG.
+
+  14a. THE ORCHESTRATOR'S OWN PASS (owner, 2026-12-18 23:05Z)
+
+  The owner: the orchestrator does the same R22 pass when it designs the
+  task decomposition, but with a fresh deep-dive research pull, and then
+  submits what the hosted Qdrant lacks into it, to keep it current.
+
+  As policy, in order:
+    1  query the hosted library for the problem (as every run does);
+    2  pull fresh research from the frontier, regardless of what step 1
+       returned, because the library only knows what it was last given;
+    3  difference: what step 2 found that step 1 did not return;
+    4  design the decomposition and cut the slices (section 14) from both;
+    5  submit the difference to the hosted library;
+    6  commit the summary to the short-term memory, as any run does.
+
+  Rules for step 5, since it is the first thing this harness writes
+  outside the machine (ruling R-3 covered telemetry only):
+    - Only research from public sources is submitted, each entry with
+      its source, the date read, and the digest of the receipt of the
+      pull that found it. Never the owner's code, prompts, replies,
+      paths or run records.
+    - An entry is checked against the library first and not submitted
+      twice; a changed source supersedes its old entry by reference, it
+      does not silently overwrite it.
+    - The submission is a queued, chained record in the run folder first
+      and is sent from there, so what was sent can be shown and a failed
+      send is retried, not lost. Over TLS only.
+    - Writing is the orchestrator's right. A subagent proposes entries in
+      its returned slice; it does not write to the library itself.
+  Built in LIB-H (the hosted client), which now needs a write path as
+  well as a read path, and still waits on the endpoint.
+
+  13b. CORRECTION TO 13a (2026-12-18 23:08Z, from the engine thread, which
+       owns om-dag; reading at main 89cbbe0)
+
+  13a said that a file read again after a reset "reuses its cached state
+  on our server" because the work graph's node and the om-dag node share
+  an identity. That is wrong as written. Three reasons, each from the code:
+    - The span identity chains the whole prefix (om-transduce span.rs).
+      After a reset the prefix before the file is different, so the node
+      may be found but its state is not reusable. On Qwen3.5 this is
+      forced: 18 of 24 layers are gated-delta (recurrent).
+    - A file's span ids are not the file's bytes. The span kind is
+      ToolResult, it carries template wrapping that depends on its
+      neighbours (a run's first result and later ones are wrapped
+      differently, om-server chat.rs), and the salt is the model identity
+      digest. The harness cannot compute the identity; only the server's
+      transducer path can.
+    - Reuse reaches only chunk-cut page edges and prefill-written state.
+  The sentence "this removes most of the re-reading cost" is withdrawn.
+
+  What replaces it
+    - The work graph lives on the harness side and borrows nothing from
+      om-dag's store. (om-dag evicts leaf-first under a token ceiling and
+      would drop the graph exactly when memory is tight; the graph must
+      outlive a reset.)
+    - A file span in the graph is named by a key with no parent in it:
+      SHA-256 of path, commit and bytes.
+    - The om-dag identity is recorded only as an observed link, "cached
+      at", taken from the server, never computed by the harness.
+    - To make reuse after a reset possible at all, the harness pins the
+      file spans it re-injects directly after the system and tool-schema
+      spans, in one canonical order (path, then commit). Their prefix is
+      then the same across resets, and those spans, up to the last chunk
+      cut, can be reused. How much that saves is a measurement (the
+      re-read measure of arm D), not a claim.
+    - A session with the typed-link walk on logs which nodes the walk
+      handed in and which the agent asked for itself. Without that the
+      session cannot serve as ground truth for PR-MEM-2, since the walk
+      itself causes re-reads. The harness walk uses exact, unweighted,
+      proven links and claims nothing about retrieval quality; PR-MEM-2's
+      arm T stays the judge of that.
+
+17. SECOND WAVE: ORCHESTRATOR'S AUDIT (2026-12-19). Not the independent
+    R15; no certificate is written here. The nightly review owns that.
+
+  Packets as submitted
+    LOOP-2  submit/har-loop2 6f6177c (three commits on 48ca128)
+            Plan version 4 with a run policy (hooks, phases, attempts,
+            memory); an empty policy keeps the version 1 to 3 bytes.
+            Entry kinds Attempt and Served; dispositions Noted, Memory,
+            MemoryFailed; refusals PhaseMissing, SameApproach,
+            AttemptUnstated; outcome Stalled. Ports: ModelPort::served_id,
+            MemoryPort, run_loop_ports. om-loop flags --hooks,
+            --build-tool, --stall-limit, --memory, --memory-recall-k.
+            om-telemetry schema 2 (latency, request id, attempt
+            decisions).
+    SIT-1   submit/har-sit1 507bc6e. om-harness::agent::sitrep: facts
+            from the verified chain, verify, render under a byte budget
+            with announced cuts, readback.
+    SIT-2   submit/har-sit1 ba89b36 (the seam). Facts encoding version 2:
+            policy, research and hypothesis records, attempts, memory
+            answers, request ids and hook latency. Goal text that could
+            pass for report structure is refused.
+
+  What I checked myself
+    - Synthetic-code and owner-path search over each diff: nothing.
+    - SIT-1: 22 tests and the om-harness suite rerun; two further mutants
+      of mine (gate order check off, closed-without-finish item off),
+      both killed.
+    - LOOP-2: read attempt_terms and record_attempt against section 12.
+      Progress is the gate's own findings digest, never the model's
+      word; an identical approach at the same gate is refused naming the
+      earlier receipt; the stall bound closes the run.
+    - Merged tree at ba89b36: fmt, clippy on the workspace and on
+      om-harness-model with the edge feature, cargo test --workspace
+      2,164 passed 0 failed 25 ignored, edge suite 70 passed 2 ignored,
+      om-freeze verify and all seven checks after the fold, check_readme,
+      gen_index --check, fold_log --check-pr origin/main.
+
+  Hypotheses
+    H-LOOP-1..6 and H-SIT-1..4 each have a named test that fails under a
+    mutant (lists in the packet reports; 9 mutants LOOP-2, 12 SIT-1,
+    10 SIT-2, 2 mine). None is measured with a model or on the M1.
+
+  Known limits, carried as owed
+    - The approach digest can be dodged by rewording the summary or by a
+      cheap call between attempts, and "moved" is any change of the
+      findings digest. The stall bound is a backstop, not a proof of
+      progress. A stricter measure needs a gate that returns a number
+      (PORT-1's GateReading); owed.
+    - The stall count is a running total, not consecutive.
+    - A request id above i64::MAX makes the telemetry index refuse the
+      run. Owed: store it as text.
+    - A shard flush that fails after a write is receipted MemoryFailed
+      while the entry may be present; a later identical commit then does
+      not count as new.
+    - Sitrep: AttemptUnstated's fault subtype is not recomputed; a memory
+      commit's content digest is not rehashed against the store text;
+      a missing phase is not an open item; the budget is bytes, not
+      tokens; the facts bytes are not persisted (CTX-1b).
+    - LIB-H (hosted library pull before the memory commit) is not built:
+      endpoint and key not given.
+    - Schema-1 telemetry databases are refused by schema 2; rebuild by
+      re-indexing the run folders (the database is a projection).
+
+  Next: CTX-1b, the reset inside the loop.
+
+18. THE RESET IN THE LOOP (CTX-1b): ORCHESTRATOR'S AUDIT (2026-12-19).
+    Not the independent R15; no certificate is written here.
+
+  Packet as submitted: submit/har-loop2 77aaa4e (two commits on f35ab24).
+    - Plan version 5 only when a reset is asked; other plans keep their
+      bytes. ResetPolicy: trigger and budget in permille of the window,
+      readback limit 1..=8. Archive and reset together are refused.
+    - At a turn start past the trigger the loop builds the facts from the
+      chain so far, stores them, renders them under the budget, stores
+      the text, stores the dropped messages as one span, commits the
+      text to the plan's memory if it names one, mints a Reset entry, and
+      sends the model the system text, the tool offers and the report
+      only.
+    - Budget rule, stated and recorded in the entry, not measured with a
+      tokenizer: tokens = window x budget_permille / 1000; bytes =
+      tokens x 4.
+    - Readback gate: nothing but the restate tool runs until the
+      restatement matches the stored facts; a wrong one is refused with
+      the differences; the limit closes the run (readback_failed). A
+      report that cannot fit closes the run (report_unrenderable); it is
+      never cut silently.
+    - report_recall returns a cut section exactly, by the reference its
+      cut notice gives.
+    - Replay rebuilds each report from the record and refuses, naming
+      the reset, when the digests differ. Sitrep facts version 3 list
+      every earlier reset in the part that is never cut. Telemetry
+      schema 3. om-loop: --reset-trigger-permille,
+      --reset-budget-permille, --readback-limit.
+
+  What I checked myself
+    - Synthetic-code and owner-path search over the diff: nothing.
+    - Read the H-CTX-2 test: it compares the recorded request bytes with
+      system + report and checks the dropped span message by message.
+    - Mutant of mine: the rule "no reset while a readback is due or in
+      the turn after a matched one" removed. It SURVIVED all ten of the
+      packet's tests. I added
+      h_ctx_3_no_second_reset_while_a_readback_is_due_or_just_matched
+      (two real runs, replayed); the mutant now fails it.
+    - Merged tree: fmt, clippy (workspace and edge), cargo test
+      --workspace 2,181 passed 0 failed 25 ignored before my test (2,182
+      with it), edge suite 75 passed 2 ignored, om-freeze verify and the
+      seven checks after the fold, check_readme, gen_index --check,
+      fold_log --check-pr origin/main.
+
+  What this does not show
+    - Whether a model restarted from the report does the work as well as
+      one whose window was compacted. That is PR-CTX-1, and it needs the
+      task set (PR-HAR-1 Amendment 1, still DRAFT) and a model. Nothing
+      here ran with a model or on the M1.
+    - The 4 bytes per token rule is a stated constant. On the M1 the
+      real ratio must be read from the endpoint's own token counts
+      before any judged run.
+
+  Owed
+    - A model that never calls restate is not counted as a wrong
+      readback; the run ends at the idle or turn limit instead.
+    - report_recall is not clipped to the result limit.
+    - The commit at a reset takes no hook reading.
+    - File spans are dropped at a reset and none is pinned (section 13b
+      rule): CTX-2.
+
+  Next: CTX-2 (harness-side work graph, pinned file spans) and CTX-3
+  (scoped slices at dispatch).
+
+19. THE WORK GRAPH (CTX-2): ORCHESTRATOR'S AUDIT (2026-12-19). Not the
+    independent R15; no certificate is written here.
+
+  Packet as submitted: submit/har-loop2 2f72060 (three commits on
+  ebf1237).
+    - Files enter the record: a harness-served read (ToolTarget
+      FileRead) through a WorkspacePort; the plan holds a workspace name
+      and a declared commit, never a path. File key =
+      SHA-256("om-file-v1" 0 path 0 commit 0 bytes). Answers are stored
+      by digest; replay needs no workspace.
+    - om-harness::agent::graph: nodes Goal, Research, Hypothesis,
+      Attempt, GateRow, Call, File, MemoryEntry, Reset; nine typed
+      links, each with the entries that prove it; claimed links kept in
+      a separate list and never walked. Canonical bytes, digest, verify
+      naming the first differing node or link.
+    - At a reset with a graph policy: the neighbourhood of the open
+      items to the plan's depth is listed in the report, and the file
+      nodes reached are pinned whole right after the system text in
+      canonical order (path, then commit) under a file budget; the rest
+      are named as cut. A Handed entry after the Reset records what was
+      handed in. Handed-in and asked-for reads are kept apart per file
+      (the PR-MEM-2 ground-truth rule).
+    - graph_walk tool: exact proven neighbours, refusals receipted.
+    - Plan version 6 only when asked; telemetry schema 4; om-loop
+      --workspace, --workspace-commit, --graph-depth,
+      --graph-file-budget-permille.
+
+  What I checked myself
+    - Synthetic-code and owner-path search over the diff: nothing.
+    - Read DirWorkspace: the root is canonicalised at open; each read
+      canonicalises root + path and refuses a result outside the root,
+      a non-file, and a file over the limit (checked again after the
+      read). Absolute paths and ".." are refused by the loop before the
+      port is asked.
+    - Merged tree: fmt, clippy (workspace and edge), cargo test
+      --workspace 2,202 passed 0 failed 25 ignored, edge suite 86
+      passed 2 ignored, om-freeze verify and the seven checks after the
+      fold, check_readme, gen_index --check, fold_log --check-pr.
+    - The packet's 23 mutants: four guard mutants first survived its
+      own tests and it tightened the assertions to exact messages. I
+      ran none of my own on this packet; the nightly review should.
+
+  What it is and is not
+    This is a work graph over the run's record plus file identity. It
+    is not a parsed code graph: there is no calls or imports link. The
+    owner asked for the typed relational DAG "as a code graph"; this
+    packet gives the typed, proven, run-side half. Parsed code links
+    are a later packet and need a language front end (K-CODE graphs of
+    PR-MEM-3 are the nearest built thing, in om-bench).
+
+  Owed
+    - Between the path check and the open a path component could be
+      swapped for a symlink (check-then-use). The workspace is the
+      owner's own folder, so the exposure is small; the fix is to open
+      relative to a directory handle without following links.
+    - No exclusion list: a file such as a key file inside the workspace
+      can be read by the model and then sits in the run store and goes
+      to the model endpoint. Owed before any run on a real workspace:
+      a plan-declared exclusion list, refused as a receipted fault.
+    - The declared commit is not checked against the folder.
+    - A pinned file is whole or cut; no line span is pinned.
+    - No "cached at" link until the server reports om-dag ids. No
+      cross-run graph. Memory plus graph on the real shard untested.
+    - Nothing run with a model or on the M1.
+
+  Next: CTX-3, scoped slices at dispatch.
+
+20. SCOPED SLICES (CTX-3): ORCHESTRATOR'S AUDIT (2026-12-19). Not the
+    independent R15; no certificate is written here.
+
+  Packet as submitted: submit/har-loop2 d63c18b (four commits on
+  f543b0c).
+    Part A (from the section 19 audit)
+    - Workspace exclusions in the plan (path, name, name prefix, name
+      suffix), refused before the port is asked, never pinned, never in
+      a manifest. om-loop applies a default set whenever --workspace is
+      given (.git, .env, .env.*, id_rsa*, id_ed25519*, *.key, *.pem,
+      .ssh, .aws, .npmrc, .netrc) unless told not to.
+    - Every path with a symlink in any component is refused, including
+      a link to a file inside the root; the opened handle's device and
+      inode are compared with the checked path, and the walk is done
+      again after the open.
+    Part B
+    - om-harness::agent::slice: manifest of a workspace; a decomposition
+      in a strict line-based text; dispatch_check (refuses overlapping
+      interiors in every form, a path both interior and boundary in one
+      slice, a rule matching nothing, a moved base) giving resolved
+      slices, uncovered files and seams; submission_check (a change
+      outside the interior is refused naming it); merge (each path from
+      its owner; the seams whose path moved, in the order the audit
+      reads them).
+    - In a run: the plan carries the slice; a read outside interior and
+      boundary is a receipted refusal before the port is asked; pinning
+      and graph_walk stay inside the slice; file nodes are marked
+      interior or boundary; the report states the slice.
+    - om-loop manifest, om-loop slice check | submit | merge, and
+      --slice with --slice-name. Plan version 7 only with exclusions or
+      a slice.
+
+  What I checked myself
+    - Synthetic-code and owner-path search over the diff: nothing.
+    - Merged tree at d63c18b: fmt, clippy (workspace and edge), cargo
+      test --workspace 2,219 passed 0 failed 25 ignored, edge suite 92
+      passed 2 ignored, om-freeze verify and the seven checks after the
+      fold, check_readme, gen_index --check, fold_log --check-pr.
+    - Ran the release binary on this repository's own harness crates
+      (88 files, 11 exclusions; manifest in 6 ms on the cloud machine).
+      I wrote the decomposition of this thread's second wave as it was
+      really dispatched: the loop packet and the report packet both
+      changing crates/om-harness/src/agent/mod.rs. slice check refuses
+      it, naming both slices and the file. With mod.rs owned by one and
+      boundary to the other it resolves, with three seams.
+
+  What that check also shows
+    The seam that actually broke the second wave was not mod.rs. It was
+    the report's exhaustive match over the entry kinds that the loop
+    packet extended in crates/om-ir/src/harness_loop.rs. A file-level
+    slice finds it only if the report's slice names that file as
+    boundary, which the orchestrator must know to write. A parsed code
+    graph (who matches on which type) would find it without being
+    told. That is the case for the parsed-links packet.
+
+  Mutants (the packet's): 30 of 32 killed. One is equivalent (the guard
+  cannot be reached through merge). One is killed only by message text:
+  a boundary file is never also interior, so the change is refused
+  either way.
+
+  Owed
+    - Symbol-level slices; parsed code links.
+    - A dispatcher: nothing starts agents from a decomposition yet.
+    - The orchestrator's research pass and the library write-back
+      (section 14a) wait on the hosted endpoint (LIB-H).
+    - The slice digest is carried by the plan and not recomputed in the
+      run.
+    - A workspace plan from om-loop is now version 7 (default
+      exclusions); a link to a file inside the workspace is refused.
+    - Nothing run with a model or on the M1.
+
+21. PR-HAR-1 AMENDMENT 1: AUDIT FOR HOLES (owner, 2026-12-19 04:28Z:
+    "Certify there is no holes in the amendment"). Orchestrator's
+    audit, not the independent R15; no certificate is written here.
+
+  Verdict
+    Revision 1 (ONE_MIND section 6, 2026-12-17) could not be certified.
+    It had fifteen holes. Revision 2 replaces it in the same place and
+    closes each one by a rule or by a named gate whose outcome is fixed
+    in advance. It stays DRAFT: only the owner's word makes it binding,
+    and the nightly review reads it with the rest of PR 131.
+
+  The holes in revision 1 and how revision 2 closes each
+     1. No decider. Success was set aside at this model size and nothing
+        took its place. Closed: the block's falsifier is evaluated only
+        on a set that is not FLOORED (a rule with a number); a floored
+        primary set is written as "not testable", never as a pass.
+     2. Cost "at equal tasks" rewarded stopping early, and cost per
+        passed task divides by almost nothing at the floor. Closed:
+        cost is compared only where both arms ended the same way, the
+        early-stop rate is printed beside it, cost per pass needs ten
+        passes in each arm.
+     3. Replay fidelity and audit completeness were named, not defined,
+        and had no meaning for a baseline. Closed: both defined; audit
+        completeness is counted from outside every arm; an arm with no
+        replay is "none", not zero; our own bound is 100%.
+     4. The suite's runner is itself the loop. The pilot as written
+        (`bfcl generate --skip-server-setup`) would have measured the
+        model with no harness in it. Closed: one shared adapter outside
+        every arm; the suite's runner is not used. The first draft of
+        2026-12-15 said this and revision 1 had lost it.
+     5. JSON at the boundary. The suite's function documents are JSON.
+        Closed: converted once at the adapter's edge to typed tool
+        declarations; none crosses our model boundary.
+     6. om-loop cannot take a second user turn (one task text per run),
+        so it could not run the multi-turn set at all. Closed: gate P0
+        and packet HAR-TURN before the pilot.
+     7. The roster's ability to drive the local endpoint was called "the
+        first check of the amendment" in section 7.3 and the amendment
+        held no such check. Closed: gate P-ROSTER with an exclusion rule
+        and a minimum of two baselines.
+     8. "Same budgets" with no numbers. Closed: the numbers of the first
+        draft are carried (context cap, tokens per call, wall limits).
+     9. Version "recorded at install", so the task set was fixed after
+        the freeze; "200 entries each" was a V3 figure. Closed: version
+        2026.3.23 pinned (read from the package index today); entry
+        counts and file digests written to the manifest at pin, not
+        asserted.
+    10. Determinism was checked on one entry, and five rounds of greedy
+        runs were left unexplained. Closed: gate P7 on every pool task
+        with no model, gate P8 per arm, and a rule for which numbers
+        need rounds.
+    11. The long-context category may not fit the window. Closed: a
+        removal rule by token count before any run, count reported.
+    12. Which om-loop configuration is the arm was not said. Closed:
+        OM-A (no policy flag) and OM-B (run policy on), both labelled.
+    13. The manifest did not exist and "before the first run" did not
+        say whether the pilot is a run. Closed: path named; committed
+        before the pilot.
+    14. Two texts (the long draft of 2026-12-15 and the short revision
+        1) disagreed on categories and budgets, and a sentence waited
+        for an audit that arrived on 2026-12-15. Closed: one text; the
+        draft file is marked superseded.
+    15. It was being read as PR-CTX-1's task set too. These sessions are
+        too short to reach a reset. Closed: said in the text; PR-CTX-1
+        names its own sets.
+
+  What is still not known, and why that is not a hole
+    Five outside facts are unread from a primary source: the per-turn
+    step limit, the entry counts, the checkpoint's default mode, what
+    the two game packages expose, memory beside the model on the M1.
+    Each has a gate (P4, P5) that reads or measures it before anything
+    is counted and a fixed consequence. Two numbers are mine and the
+    owner may move them before binding: the 5% floor bound and the 24
+    machine hours.
+
+  What I cannot do
+    Certify my own text. Run any of it: no pilot has run and the adapter
+    and HAR-TURN are unbuilt.
+
+22. PARSED CODE GRAPH: A PARSER NATIVE TO THE ARCHITECTURE (owner,
+    2026-12-19 04:28Z: "propose a parsing solution that's native to our
+    systems architecture ... no json in the model boundary and we're
+    native in rust, structural ir, and c++"). R22 pass. A proposal and
+    one probe; nothing else is built.
+
+  22.1 What it has to fix
+    The work graph (section 19) knows files, not code. Slices (section
+    20) are file-level. The second wave broke on a seam no file rule
+    saw: the report's matches over enums that the loop packet extended
+    in crates/om-ir/src/harness_loop.rs.
+
+  22.2 The frontier, and what each route costs here
+    - Language servers (rust-analyzer, clangd): another process, JSON
+      over a pipe, answers that depend on the build state. Refused by
+      the rule.
+    - Index dumps (rustdoc's JSON, SCIP, LSIF, Kythe): JSON or protobuf
+      written by an outside tool; rustdoc's needs nightly. Refused.
+    - rust-analyzer's crates in process: 0.0.372 on 2026-12-15, a new
+      unstable interface every week. Refused for drift.
+    - A compiler's own parser for C++ (libclang, LLVM 18 here): exact,
+      but its answer depends on flags, headers and the target. Checked
+      here: native/rt/rt_accel_metal.mm stops at a missing Foundation
+      header and rt_mlx_model_executor.cpp reports two errors on this
+      machine, and would not on the M1. So the same bytes give two
+      graphs on two machines.
+    - syn (pure Rust, the whole Rust grammar): 2.0.119 and 3.0.10 are
+      already in the lab's lock file as build-time packages.
+    - tree-sitter 0.27.3 (2026-12-14) with the C++ grammar 0.23.4
+      (2024-11-11): a C runtime compiled into the program, in process,
+      keeps going past errors, four packages the lock does not have.
+    - Graph-guided agents (RepoGraph arXiv 2410.14684, LocAgent arXiv
+      2503.09089) build their graphs from syntax trees of this kind.
+      Found by search; not re-read this pass, so no figure is quoted.
+
+  22.3 The rule that decides
+    The code graph must be a pure function of tracked bytes, as the
+    file key already is, so that two machines and a replay build the
+    same bytes. That makes a syntax parser the authority and rules out
+    every route whose answer depends on a toolchain. A compiler's facts
+    may be added later only as observed links that carry the toolchain
+    that saw them, the status the "cached at" link has.
+
+  22.4 Probe (evidence/harness/r22-probe/code-parse, a stand-alone
+       cargo package; output in RESULT-093db68.txt; two runs gave the
+       same lines apart from timings)
+    Rust, by syn
+      569 of 569 tracked .rs files parsed, none refused. 9.75 MB,
+      14,423 items, 2,397 match expressions, 1.0 s.
+      Matches naming a variant of the five enums of the broken seam:
+        EntryKind    41 in 22 files,  9 with no catch-all arm
+        Disposition  23 in 11 files, 16 with no catch-all arm
+        CallRefusal  11 in  5 files, 10 with no catch-all arm
+        SchemaWhy     4 in  4 files,  4 with no catch-all arm
+        LoopOutcome   6 in  4 files,  6 with no catch-all arm
+      crates/om-harness/src/agent/sitrep.rs holds 24 of the matches
+      with no catch-all arm. That is the file that stopped compiling.
+      The probe also names the others nobody listed: om-telemetry
+      project.rs, replay.rs, graph.rs, log.rs, shown.rs, trace.rs and
+      om-frontier entry.rs.
+      Limit, and it shows: the probe goes by the last path segment, and
+      there are two enums called EntryKind (om-core receipt.rs and
+      om-ir harness_loop.rs). It cannot tell them apart. Names must be
+      resolved through the imports (22.5 D4).
+      19,337 macro calls were not looked into.
+    C family, by the tree-sitter C++ grammar, no preprocessor
+      128 files, 77 with no error node, 51 with 1,077 error nodes;
+      1,614 function definitions found; 0.4 s.
+        .cpp 42 of 65 clean, .h 32 of 39, .cc 1 of 1,
+        .mm 1 of 11, .metal 1 of 12.
+      The single errors in C++ files are test macros that open a body
+      and a brace split across an #ifdef. Objective-C++ and Metal are
+      mostly unreadable to this grammar.
+    The Rust to C++ seam
+      71 functions are declared extern "C" in Rust. 60 are declared by
+      the same name in a tracked header. The other 11 are system or
+      sandbox functions, and om_abi_layout, which no tracked header
+      declares.
+    Weight
+      syn adds no package to the lab's lock. tree-sitter and the C++
+      grammar add four.
+
+  22.5 Design
+    D1 Two pure steps. Unit facts: one file's bytes in, its symbols and
+       raw references out, kept under the file key, so an unchanged
+       file is never parsed twice. Link step: the unit facts of a
+       manifest in, one graph and its digest out.
+    D2 Rust units by syn. Symbols: module, function, struct, enum with
+       its variants, trait, impl, constant, static, type alias, macro
+       definition, extern declaration. Each has its byte span, a
+       surface digest (what a user of it depends on: an enum's
+       variants and their fields, a struct's fields, a function's
+       signature, a trait's items) and a body digest over its tokens,
+       so a comment or a blank line moves neither. References: paths
+       in imports, types, expressions and patterns; each match with
+       the paths of its arms and whether an arm catches all; impl of a
+       trait for a type. The bodies of the standard macros that hold
+       expressions are parsed as expressions. Any other macro call is
+       a hole: its span is recorded and the path-shaped tokens inside
+       are kept as claimed references only.
+    D3 C family units by the tree-sitter C++ grammar, behind a cargo
+       feature that the shipped om-loop turns on. Functions, records,
+       enums, include lines, calls by name. Every error node is a hole
+       with its span, and a symbol that touches a hole is not emitted
+       as proven. Objective-C++ and Metal files stay file-level until
+       packet CODE-5 says how they are read.
+    D4 Link step, by rule and with no types. Rust: the module tree from
+       the module declarations and the file layout; import maps with
+       aliases, globs and re-exports followed to a stated depth of 8;
+       crate names read from each workspace member's manifest by a
+       strict line reader that refuses a form it does not know. A path
+       that resolves to exactly one symbol is a proven link, and its
+       proof is the file key, the span and the chain of imports. One
+       that resolves to nothing in the workspace is external and is
+       counted. One that resolves to more than one is ambiguous: a
+       claimed link to each, counted, never walked. A method call has
+       no type here, so it is a claimed link by name. C family:
+       include links by path; a call to a name with one definition is a
+       unique-name link, otherwise claimed. A Rust extern "C"
+       declaration and a C declaration of the same name are a proven
+       link, because exact name equality is the linker's own rule.
+    D5 Symbol identity: SHA-256("om-sym-v1" 0 root 0 qualified path 0
+       kind). It does not move when the symbol is edited; its version
+       is the pair of digests. Link kinds: defines, contains, imports,
+       refers to, calls, matches on (with the catch-all flag),
+       implements, includes, abi, same symbol.
+    D6 Where it lives. Types and one canonical binary encoding in
+       om-ir (module code_graph), in the style of harness_loop: no
+       serde, no JSON. The parsers in a new crate om-code. om-harness
+       reaches it through a port (as it reaches the workspace), so the
+       pure loop keeps its tests and gains no dependency.
+    D7 The floor. Symbol-level facts only refine. A file with a hole, a
+       Rust file syn refuses, or a symbol whose body holds an
+       ambiguous or unresolved reference is handled at file level,
+       which is today's rule and is sound. A refusal is printed with
+       file, line and reason; nothing is skipped quietly. A file that
+       is half edited during a run refuses, and its last good version
+       stays addressable by its file key.
+    D8 What the harness gains.
+       - Slices by symbol. The boundary is computed (what the interior
+         refers to, and what refers to the interior), not written by
+         hand. A seam has moved when a boundary symbol's surface digest
+         changed. A match with no catch-all arm on a changed enum is a
+         hard seam: the build stops. A match with a catch-all arm is a
+         soft seam: the build passes and the new case falls through.
+         The audit reads soft seams first, because nothing else flags
+         them.
+       - At the model boundary, two typed tool targets in the next
+         plan version, used only when a plan asks: read one symbol by
+         name and get its exact span, and walk code links. Their
+         results are typed text spans rendered by the harness, as
+         graph_walk's are now. A reset can pin symbols in place of
+         files.
+       - One extractor. The file-reference extractor in om-bench
+         (K-CODE of PR-MEM-3) is replaced by the same unit facts; its
+         published numbers keep their label until rerun.
+    D9 What it does not do, stated on every link and counted in every
+       run: no type inference, no trait dispatch, no macro expansion,
+       no evaluation of cfg (both sides are kept), no overload or
+       template resolution.
+
+  22.6 Hypotheses, written before the build
+    H-PARSE-1 Every tracked .rs file at the head parses. Probe: 569 of
+              569. Falsified by one refusal.
+    H-PARSE-2 The graph of one manifest is byte-equal across two builds
+              and across this machine and the M1.
+    H-PARSE-3 The seam is found without being told. For each of the
+              five enums, add a variant in a scratch copy, compile,
+              and collect the compiler's non-exhaustive-match errors.
+              The graph's hard seams must hold every one of them
+              (recall 100%); extra ones are counted and reported.
+    H-PARSE-4 At least 95% of path references in crates/ resolve to one
+              workspace symbol or are classed external. The bound is a
+              bet with no measurement behind it; CODE-2 replaces it
+              with the measured figure before anything relies on it.
+    H-PARSE-5 A full index of the repository takes under 5 s here
+              (probe: 1.4 s for both parses, no link step) and a
+              re-index after one file changed under 100 ms. The M1 is
+              unmeasured.
+    H-PARSE-6 Pinning symbols is much smaller than pinning files. The
+              five enum definitions are 15,916 bytes of the 308,686
+              bytes of harness_loop.rs, 5.2%. Bound for the second
+              wave's seam set as a whole: at most 20% of the file
+              bytes.
+    H-PARSE-7 The lab's lock grows by four packages with the feature
+              on and by none with it off.
+
+  22.7 Packets
+    CODE-1 om-ir code_graph (types, encoding) and om-code Rust unit
+           facts. H-PARSE-1, 2.
+    CODE-2 The link step and name resolution, with the compiler
+           cross-check as a test. H-PARSE-3, 4, 5. After CODE-1.
+    CODE-3 C family unit facts behind the feature, and the abi link.
+           H-PARSE-7. Beside CODE-1.
+    CODE-4 Harness: the port, symbol slices and seams, the two tool
+           targets, symbol pins at a reset. H-PARSE-6. After CODE-2.
+    CODE-5 M1: digest equality and timings; decide how Objective-C++
+           and Metal are read (a grammar probe, or compiler-observed
+           links made on the Mac).
+    HAR-TURN (from section 21) a second user turn in one om-loop
+           session.
+
+  22.8 Open
+    Whether resolution without types is enough is exactly H-PARSE-3 and
+    H-PARSE-4; if either fails the fallback is the file-level floor,
+    not a language server. The C++ grammar is two years old; C++20
+    constructs in native/rt that it misreads show up as holes and are
+    counted, not hidden.
+
+23. FOURTH WAVE, FIRST HALF (CODE-1, HAR-TURN): ORCHESTRATOR'S AUDIT
+    (2026-12-19). Dispatched on the owner's choice "Build now, bind
+    after night review" (card, 05:23Z). Not the independent R15; no
+    certificate is written here.
+
+  CODE-1 as submitted: submit/har-code1 665bdde
+    - om-ir::code_graph: the types of one file's facts and one
+      canonical binary encoding ("om-code-facts" version 1) with a
+      strict decoder. No serde, no JSON.
+    - New crate om-code: rust_unit (syn), the surface and body digests
+      over a stated token rendering, the standard expression macros
+      read as expressions, every other macro call a hole with claimed
+      references, a bound on nesting and chain length checked before
+      syn is called, and the tool om-code (unit, index).
+    - Cargo.lock gains one package, om-code itself.
+    H-PARSE-1  570 of 570 tracked .rs files parse, none refused.
+    H-PARSE-2  two runs byte-equal; round trip exact; the decoder
+               refuses every truncation, trailing byte, unknown tag
+               and broken order tried.
+    H-PARSE-5  (first part) release index of the repository 2.2 s here.
+    The seam fixture agrees with an independent token scan. It reads
+    two matches on SchemaWhy in sitrep.rs where the probe of section
+    22.4 read one: the second is inside a format! call, which the
+    probe did not open and this build does. The probe's counts in 22.4
+    are therefore low wherever a match sits in a macro.
+    Departures from section 22 that I accept: the hashes are computed
+    in om-code because om-ir has no SHA-256 (om-ir states the exact
+    preimages); a syn node it does not model refuses the whole file
+    instead of leaving a hole; matches! is a match with a catch-all;
+    the surface of an enum, struct or trait is the whole item, which
+    over-states movement and is the safe side.
+    My mutants: a function's surface reduced to its name, and a tuple
+    pattern catching all when any element does. Both killed. The
+    packet's own 16 were all killed after two tests were added.
+    Open, for the nightly review to attack: whether the pre-parse
+    bound covers every construct syn recurses on; the catch-all
+    heuristic for an upper-case lone identifier; two items under
+    different cfg with the same path share one identity.
+
+  HAR-TURN as submitted: submit/har-loop2 86e482f
+    - Plan version 8, used only with a turn policy: turns listed in the
+      plan, or supplied by a turn port after each yield. The task is
+      user turn 1.
+    - A turn is yielded by a call to the plan's one yield tool, alone
+      in its reply. A reply with no call is idle as before.
+    - Entry kind UserTurn, disposition Yielded, outcomes TurnsDone and
+      TurnSourceFailed. Sitrep facts version 5 carry every turn; the
+      report restates the current turn and earlier ones are recalled
+      exactly. The work graph gains the turn node and a for_turn link.
+      Telemetry schema 5. om-loop --turns FILE (a stated text format).
+    - Replay rebuilds the chain with no model and no port.
+    My mutants (5): four killed. One survived: dropping the reading
+    taken after the turn port answers left every test green, so the
+    time a turn source takes could vanish from the record unnoticed. I
+    added a test (5f0f950) and the mutant now fails it. The packet's
+    own 18: 17 killed, 1 equivalent.
+    What I rule on
+    - Turns beside the archive policy are refused. Accepted: the reset
+      is the supported route.
+    - Phases restart at each user turn; the stall count and repeat
+      count are per run. Accepted as stated.
+    Open
+    - A yield must be a tool call. The benchmark's own loop ends a turn
+      when the model answers with no call. A 0.8B model that answers in
+      plain text would sit idle in our arm until the idle limit, and
+      that would count against the harness. The adapter (packet A-2)
+      must either map a no-call reply to a yield at its edge, or the
+      loop needs a policy flag for it. To settle before gate P0.
+    - Tools that appear only in a later turn (the missing-function
+      category) are not supported; that category cannot run in our arm
+      until they are.
+    - The turn port is reached by tests only; no command offers one.
+    - A port that ends at the first yield leaves no identity in the
+      chain.
+
+  Merged tree (submit/harness-r22)
+    fmt and clippy clean; 2,299 tests pass, 0 fail, 25 ignored; the
+    edge build of om-harness-model 98 pass; every om-freeze check, the
+    index check, the readme check and the row check pass.
+    Nothing was run with a model or on the M1.
+
+  Next: CODE-2 (link step, name resolution, compiler cross-check) and
+  CODE-3 (C family, abi link), then CODE-4.
+
+24. HAR-ARGS (packet from the toroidal recall thread, 2026-12-19 07:02Z):
+    ORCHESTRATOR'S AUDIT. Not the independent R15 review; no certificate.
+
+  The defect (I read both ends before dispatch)
+    A call whose arguments are not one strict JSON object is refused by
+    the loop, correctly. But the call stayed in the history as a native
+    call, and the wire edge wrote its raw argument text back on every
+    later request. om-server's history reader refuses such a history
+    (tools.rs, earlier_call). So one malformed call made every later
+    request of the run unservable by our own engine. API models emit
+    such calls routinely.
+
+  What was built (a3dd043, builder's packet; merged here)
+    Plan version 9 (RunPolicy.held_calls). Under it a malformed call is
+    kept out of the assistant message's calls; one bracketed line per
+    held call is appended to the reply's text (tool, id, length, UTF-8
+    flag, SHA-256 of the arguments, at most 512 bytes of them, quoted
+    with every control character escaped), and its refusal follows the
+    reply's last tool result as a notice of role Held(n). The record's
+    shown digest is the digest of that notice, so the record says what
+    was sent. Plans 1 to 8 decode and replay as before; a record of one
+    plan is refused under another. om-loop writes version 9 by default;
+    --native-malformed-calls writes the earlier plan byte for byte.
+    om-server gained one public function (text.rs chat_history) used by
+    tests only, so the regression test checks the loop's encoded
+    requests against the server's own reader.
+
+  Acceptance (builder's run, not repeated by me)
+    scripts/bench/relay_harness.sh lives on PR 135's branch. In a
+    discarded local merge of a3dd043 into that branch (d2a80b4) arm B
+    printed "prepared: 6 of 6; refused by reason: none", run Finished,
+    replay the same chain. The peer is a fixed-reply fixture: this
+    measures the request side only. No model ran.
+
+  My audit
+    Read the loop change and the text functions line by line. Ordering
+    holds: held notices are pushed after every tool result of the reply,
+    so no tool result is parted from its call and no result names a
+    call that is gone. Truncated, finish-beside and yield-beside replies
+    keep their refusal reasons.
+    My mutants: (A) feed takes the first held number instead of the
+    call's own: 3 of 6 agent_held tests fail. (B) the held notice drops
+    the refusal's own words: 3 of 6 fail. Both killed. Builder's 14:
+    13 killed at once, 1 survived (telemetry role word) and was killed
+    by a test the builder then added.
+    Merged tree (this branch with 99b69a3): fmt clean, clippy clean
+    with warnings denied, 2,312 tests pass, 0 fail, 25 ignored.
+
+  Open (mine to carry)
+    - The 512-byte bound covers the arguments only. The tool name and
+      the call id are quoted but not bounded; a huge name grows the
+      history by its size on each held call. The request limit (typed
+      Unrenderable at 8 MiB) is the only stop. To bound in the next
+      loop packet.
+    - The builder saw, in arm B, 4 of 5 later prompts extend an earlier
+      prompt (arm A: 5 of 5). Cause not established. If the rendered
+      prompt of an earlier turn changes once a notice follows a held
+      call, cached state after that point is lost once per held call.
+      Passed to the recall thread, whose relay path measures it.
+    - Both arms of PR-HAR-1 (OM-A, OM-B) now run version 9 by default.
+      That is a correction of what is sent, not a policy under test;
+      the amendment's "no policy flags" arm keeps that meaning. Stated
+      here so the nightly review reads it with the amendment.
+    - Only the three argument faults are held. A call that parsed but
+      is refused for another reason is still sent natively.
+    - The sitrep facts do not carry the held-calls flag.
+    - Nothing was run with a model or on the M1.
+
+25. CODE-2 (LINK STEP OF THE CODE GRAPH): ORCHESTRATOR'S AUDIT
+    (2026-12-19). Not the independent R15 review; no certificate.
+
+  What was built (c66a9f7, builder's packet)
+    om-ir::code_link: graph types, canonical encoding, strict decoder,
+    graph digest; links kept apart by type as proven and claimed
+    (ambiguous, external, unresolved with one of 13 reasons, method
+    calls by name). om-code: workspace manifests by a strict line
+    reader (no package added to the lock), module tree with #[path],
+    import maps (aliases, groups, globs, self/super/crate, re-exports to
+    depth 8), name resolution, seams (HARD, SOFT, USE, FILE), commands
+    `om-code link` and `om-code seams`. Unit facts are now version 2
+    (module declarations); version 1 is refused.
+
+  Hypotheses, as measured by the builder
+    H-PARSE-3 (decisive): for each of the five enums, a probe variant
+      was added in a scratch copy and the compiler's non-exhaustive
+      match errors collected over four rounds. Compiler sites 42; all
+      42 are HARD seams. Recall 100%. Precision 100% on four enums and
+      5 of 11 on CallRefusal: six matches over Disposition hold a
+      nested Refused(_) arm that the top-level catch-all flag does not
+      see. That errs to the safe side. Evidence:
+      evidence/harness/code-graph/H-PARSE-3-99b69a3.txt. The compiler is
+      an oracle in an ignored test only; the product path never calls
+      it.
+    H-PARSE-4: the 95% bet of section 22 is NOT met as worded. Of
+      209,384 path references: proven 34.55%, external 20.16%,
+      ambiguous 0.02%, unresolved 45.27%. Nearly all the unresolved
+      (43.40% of all) are single names in no recorded scope: locals and
+      generic parameters, which unit facts do not record. Without
+      those, 96.66% are proven or external. The honest reading: item
+      paths resolve; local scope is a hole the facts do not yet cover,
+      and every such site falls to the file floor when it names the
+      changed thing.
+    H-PARSE-5: 3.76 s and 3.51 s for the whole workspace (release
+      build, cloud VM, not the M1); two runs, same digest, same
+      13,030,067 bytes. Order independence tested by reversed and
+      rotated file lists.
+    The two enums named EntryKind are told apart (tested).
+
+  My audit
+    Read seams.rs in full and the evidence file. Three mutants of mine:
+    (X2) a refused file no longer forced to the file floor: killed.
+    (X3) re-export depth off by one: killed.
+    (X1) the file floor reads only the FIRST segment of an unresolved
+    path: SURVIVED. An arm such as K::A behind a type alias names only
+    the variant, in its second segment; with X1 that site vanished from
+    the answer while the compiler stops there. The shipped code was
+    right; no test held it. I added
+    an_unresolved_arm_naming_only_a_variant_widens_to_its_file and X1
+    now fails it. Builder's 16 mutants: all killed.
+    Merged tree (with section 24's HAR-ARGS): fmt clean, clippy clean
+    with warnings denied, 2,348 tests pass, 0 fail, 26 ignored; every
+    om-freeze check, the index check, the readme check and the row
+    check pass.
+
+  Open
+    - No type inference: method calls are claimed by name only; local
+      and generic names are unresolved. CODE-4 must treat a method on a
+      changed type as file-level, not as absent.
+    - cfg is not evaluated (twins come out ambiguous); type aliases are
+      not followed; macros are not expanded; privacy is not checked.
+    - The catch-all flag reads top-level arms only (precision cost).
+    - The oracle ran on Linux with all targets: code compiled only on
+      macOS was not cross-checked.
+    - A renaming hidden inside a macro hole that never writes the name
+      escapes the file floor (stated in seams.rs).
+    - The manifest reader refuses workspace = true dependencies and
+      member globs; the workspace uses neither today, and it fails loud
+      if one appears.
+    - 177 .rs files under sandbox/ and evidence/ belong to no member:
+      listed, not linked.
+    - A stale "(=1)" in the code_graph.rs module docs beside version 2.
+    - Reached by tests and the command line only, until CODE-4.
+
+  Also decided today (packet HAR-NOTICE, from the recall thread's
+  measurement on PR 135): harness notices sent as user messages make the
+  measured chat template re-render every assistant turn since the task,
+  so the shared prompt prefix, and with it cached state, is lost at each
+  notice. Ruling: nothing the harness appends inside a tool chain is a
+  user message when a tool result can carry it. Held calls stay native
+  with an empty-object placeholder and their refusal is that call's
+  tool result; a notice after a reply with tool results rides in the
+  last one. Plan version 9 is redefined to this before any record of it
+  exists. Section 24's text form is superseded when that packet lands.
+
+26. HAR-NOTICE (PREFIX-STABLE HISTORY) AND THE NIGHTLY REVIEW'S TWO
+    MUTANTS: ORCHESTRATOR'S AUDIT (2026-12-19). Not the independent R15
+    review; no certificate. Supersedes the text form of section 24.
+
+  The finding (the recall thread's, PR 135, relay-r22.txt 6.4 and 7)
+    Every harness notice was a message of role user. The measured chat
+    template writes an empty think block at the head of each assistant
+    turn after the last user message that is not a tool response, and
+    omits it before. So each notice moved that point and every
+    assistant turn since the task was rendered again: request 4 kept
+    467 of request 3's 588 prompt tokens. This held for the held-call
+    notice of section 24 and for the seven older notice kinds.
+
+  My ruling, as built (52534c2, builder's packet)
+    Nothing the harness appends inside a tool chain is a user message
+    when a tool result can carry it. Plan version 9 now means
+    prefix-stable history (RunPolicy.prefix_stable); no record of the
+    earlier version 9 exists outside tests. Under it:
+    - a call whose arguments cannot be read stays a native call with
+      the empty object as its arguments; its tool result is one
+      bracketed line (length, UTF-8 flag, SHA-256, at most 512 bytes
+      quoted) and then the refusal's own words;
+    - a notice given while the last reply's results are not yet sent
+      rides at the end of the last tool result as one quoted bracketed
+      line that states the byte count of the result above it;
+    - a reply whose call has an empty or non-UTF-8 id or name, which no
+      history can carry, is refused whole at intake with a typed fault;
+      names in harness text are cut at 64 bytes.
+    NoticeRole::Held and its tag are removed. --legacy-history writes
+    plans 1 to 8 byte for byte.
+    Still user messages, by design: a notice after a reply with no call
+    (idle, a cut reply, time warning, schedule, time up), a notice at
+    the first turn, the archive pointer, the reset's own messages, and
+    real user turns.
+
+  Acceptance (builder's run in a discarded merge with PR 135 at edc831b)
+    Arm A and arm B both: "prepared: 6 of 6; refused by reason: none"
+    and "requests that rewrite earlier context (...): none"; 5 of 5
+    later prompts extend the earlier one in both arms. Request side
+    only, through a fixed-reply fixture: no model, no served cache.
+
+  One departure from my ruling, accepted
+    I asked that a rider change the carrying call's shown digest. For
+    tail notices it does. For lead notices (time warning, schedule,
+    time up) it cannot: the call's receipt is sealed before the clock
+    reading that decides the notice. The next receipt's lead notice and
+    request digest say what was sent. Accepted; stated in run.rs.
+
+  The nightly review's surviving mutants (PR 137)
+    C131 (sitrep audit accepts a readback recorded as matching that
+    differs): test h_ctx_3_the_audit_refuses_a_readback_recorded_as_
+    matching_that_differs; the mutant now fails it.
+    E131 (second identity check after the open dropped): a second seam
+    in read_with and test a_file_replaced_after_the_open_is_refused_by_
+    the_second_walk; the mutant, and the stronger one that drops the
+    whole second walk, now fail.
+
+  My audit
+    Read the rider code. Four mutants of mine: a user turn stops the
+    rider search (killed, h_notice_7); a normal request does not close
+    the rider (killed, h_notice_6); the reset does not close the rider
+    (survived: equivalent, since after a reset no tool result remains
+    to ride in); the summary request does not close it (survived:
+    equivalent, the run ends there, as the builder also found).
+    Builder's 20: 18 killed, one replaced by a simplification, one
+    equivalent.
+    Merged tree (with CODE-2): fmt clean, clippy clean with warnings
+    denied, 2,366 tests pass, 0 fail, 26 ignored; the edge build 92
+    pass, 2 ignored; every om-freeze check, the index check, the readme
+    check and the row check pass.
+
+  Open
+    - A rider is text inside a tool result. A tool whose output forges
+      a bracketed harness line is told from a real one only by position
+      and the stated byte count. To harden: a per-run nonce in the
+      bracket.
+    - The wording of the after-open refusal reuses "swapped between the
+      check and the open".
+    - Only argument faults are held; other malformed replies are
+      refused whole. The sitrep facts do not carry the policy flag.
+    - Measured on the request side only. Whether the served cache is in
+      fact kept must be measured on the engine (M1).
+
+  Review handling from today
+    The nightly review gave PR 131 no verdict (59,000 lines; pushes
+    during the run). It is now five stacked pieces: PR 138 (adfcae9),
+    139 (ebf1237), 140 (093db68), 141 (99b69a3), each a fixed commit,
+    and PR 131 on top. This head is the last push to PR 131; it is
+    frozen from here. CODE-3 and CODE-4 go to a new branch on top.
