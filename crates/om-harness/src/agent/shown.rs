@@ -212,6 +212,19 @@ pub(crate) fn rider_text(role: NoticeRole, before: usize, text: &[u8]) -> String
     )
 }
 
+/// Packet HAR-LIVE: the repeat notice under a live policy. One sentence of
+/// fact: which call, how many times it was made in the run, how many times
+/// in a row it returned the same result, and that result's SHA-256 (the
+/// digest of the text the model was shown). It gives no instruction: a
+/// repeat the task asked for is not a fault, and what to do next is the
+/// model's to decide.
+pub(crate) fn repeat_fact_text(name: &[u8], made: u32, same: u32, result: &Digest32) -> String {
+    format!(
+        "Notice: the call {} with the same arguments has been made {made} times in this run; the last {same} of them returned the same result (result_sha256={result}).",
+        name_text(name)
+    )
+}
+
 /// Packet HAR-NOTICE: [`unknown_tool_text`] under a prefix-stable plan, the
 /// name shown by [`name_text`].
 pub(crate) fn unknown_tool_name_text(name: &[u8]) -> String {
@@ -388,7 +401,18 @@ pub(crate) fn recall_bytes(message: &Message) -> Vec<u8> {
             out.extend_from_slice(b"[notice] ");
             out.extend_from_slice(text);
         }
-        Message::Assistant { text, calls } => {
+        Message::Assistant {
+            text,
+            calls,
+            reasoning,
+        } => {
+            if let Some(reasoning) = reasoning {
+                // Packet HAR-LIVE: the reasoning the endpoint returned with
+                // the reply comes first, as it did in the reply.
+                out.extend_from_slice(b"[assistant reasoning] ");
+                out.extend_from_slice(reasoning);
+                out.extend_from_slice(b"\n");
+            }
             out.extend_from_slice(b"[assistant] ");
             out.extend_from_slice(text);
             for c in calls {
@@ -741,6 +765,34 @@ pub(crate) fn clip(text: &str, limit: usize, digest_hex: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Packet HAR-LIVE: a recalled assistant message shows the reasoning it
+    /// carried, first and under its own mark, and one without reasoning is
+    /// shown as it always was.
+    #[test]
+    fn a_recalled_assistant_message_shows_its_reasoning_first() {
+        let message = |reasoning: Option<&[u8]>| Message::Assistant {
+            text: b"said".to_vec(),
+            calls: vec![om_ir::harness_loop::CallRef {
+                id: b"c1".to_vec(),
+                name: b"echo".to_vec(),
+                raw_arguments: b"{}".to_vec(),
+            }],
+            reasoning: reasoning.map(<[u8]>::to_vec),
+        };
+        assert_eq!(
+            recall_bytes(&message(None)),
+            b"[assistant] said\n[call id=c1 name=echo] {}"
+        );
+        assert_eq!(
+            recall_bytes(&message(Some(b"why"))),
+            b"[assistant reasoning] why\n[assistant] said\n[call id=c1 name=echo] {}"
+        );
+        assert_eq!(
+            recall_bytes(&message(Some(b""))),
+            b"[assistant reasoning] \n[assistant] said\n[call id=c1 name=echo] {}"
+        );
+    }
+
     /// Packet HAR-NOTICE: a name is shown whole up to 64 bytes, and cut at
     /// a character boundary past that, with its length.
     #[test]
@@ -773,6 +825,7 @@ mod tests {
                 name: long.clone().into_bytes(),
                 raw_arguments: b"{}".to_vec(),
             }],
+            reasoning: None,
         }];
         let before = String::from_utf8(pointer_text(b"w", b"recall", 1, &span, false)).unwrap();
         assert!(

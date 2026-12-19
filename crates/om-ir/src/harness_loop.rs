@@ -103,15 +103,17 @@
 //!           | 0x03 notice role text:bytes
 //!           | 0x04 assistant text:bytes call_count:u32 (<= 128) (id:bytes name:bytes arguments:bytes)*
 //!           | 0x05 tool_result id:bytes text:bytes
+//!           | 0x06 assistant with reasoning: the fields of 0x04, then reasoning:bytes (<= 1 MiB)
 //! role      = 0x01 time_warning | 0x02 time_up | 0x03 schedule index:u32
 //!           | 0x04 idle_continue | 0x05 repeat_warning | 0x06 truncated
 //!           | 0x07 archived index:u32 (>= 1) | 0x08 reset index:u32 (>= 1)
 //!           | 0x09 pinned index:u32 (>= 1)
 //!
-//! reply     = "om-loop-reply" (13 bytes)  version:u16 (=1)
+//! reply     = "om-loop-reply" (13 bytes)  version:u16 (=1, =2 with a reasoning text)
 //!             text:bytes (<= 8 MiB)  call_count:u32 (<= 32)  call*
 //!             stop:u8  truncated:bool  prompt_tokens:u32  completion_tokens:u32
 //!             raw:bytes (<= 32 MiB)
+//!             reasoning:bytes (<= 1 MiB, version 2 only)
 //! call      = id:bytes (<= 256)  name:bytes (<= 256)  arguments:bytes (<= 1 MiB)  args
 //! args      = 0x01 parsed count:u32 (<= 64) (name:bytes value)* (strictly ascending)  forward:bytes
 //!           | 0x02 malformed fault:u8
@@ -187,6 +189,22 @@ pub const LOOP_PLAN_VERSION_PREFIX: u16 = 9;
 /// is prefix-stable. A plan without a code policy keeps its version 1 to 9
 /// bytes.
 pub const LOOP_PLAN_VERSION_CODE: u16 = 10;
+/// The loop plan encoding version of a plan that carries a live policy
+/// (packet HAR-LIVE, [`RunPolicy::live`]): version 9's tail, then the code
+/// policy as an option (`0x01` none, `0x02` the `code` production), then
+/// the `live` production (the grace of the summary call, in milliseconds).
+/// Every version 11 plan is prefix-stable. A plan without a live policy
+/// keeps its version 1 to 10 bytes.
+pub const LOOP_PLAN_VERSION_LIVE: u16 = 11;
+/// Longest reasoning text of one reply, in bytes (packet HAR-LIVE). A reply
+/// with more is refused; none of it is kept.
+pub const MAX_REASONING_BYTES: usize = 1 << 20;
+/// The least limit a model call is given under a live policy (packet
+/// HAR-LIVE), in milliseconds. A call that starts with less time left to
+/// the wall than this still gets this much, so the run may pass its wall by
+/// at most this before the summary call; a shorter limit would spend an
+/// attempt on a call that cannot return.
+pub const MIN_MODEL_CALL_MILLIS: u64 = 1_000;
 /// Most seams one seam walk lists (packet CODE-4); a code policy's bound
 /// is at most this.
 pub const MAX_SEAM_LINES: u32 = 4096;
@@ -228,8 +246,12 @@ pub const REQUEST_MAGIC: &[u8; 15] = b"om-loop-request";
 pub const REQUEST_VERSION: u16 = 1;
 /// First bytes of a model reply encoding.
 pub const REPLY_MAGIC: &[u8; 13] = b"om-loop-reply";
-/// The reply encoding version this build writes and reads.
+/// The reply encoding version of a reply with no reasoning text.
 pub const REPLY_VERSION: u16 = 1;
+/// The reply encoding version of a reply that carries a reasoning text
+/// (packet HAR-LIVE): version 1 with `reasoning:bytes` appended. A reply
+/// without one keeps its version 1 bytes.
+pub const REPLY_VERSION_REASONING: u16 = 2;
 /// First bytes of a loop entry encoding.
 pub const ENTRY_MAGIC: &[u8; 13] = b"om-loop-entry";
 /// The entry encoding version this build writes and reads.
@@ -1156,6 +1178,31 @@ pub struct TurnPolicy {
     pub source: TurnSource,
 }
 
+/// The live policy of a plan (packet HAR-LIVE). `Some` makes the plan
+/// version 11, and with it the loop:
+///
+/// - keeps a reply's reasoning text ([`ModelReply::reasoning`]) and sends it
+///   back, verbatim, on that reply's assistant message in every later
+///   request, for exactly the replies that carried one. A reset drops it
+///   with the span it is part of; nothing of it is carried into the report;
+/// - offers the same tools in the summary request as in every other
+///   request (the tool list is part of the prompt's prefix) and still runs
+///   no call of the summary reply;
+/// - gives each model call the model-call limit or the time left to the
+///   wall, whichever is less, and never less than
+///   [`MIN_MODEL_CALL_MILLIS`]; gives the summary call the model-call limit
+///   or `summary_grace_millis`, whichever is less; reads the run control
+///   before a retry wait ([`InputPoint::BeforeWait`]) and waits no longer
+///   than the time left;
+/// - writes the repeat notice itself, as a statement of fact with no
+///   instruction, once for each distinct call (name and arguments).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LivePolicy {
+    /// How long the summary call after the wall may take, in milliseconds:
+    /// [`MIN_MODEL_CALL_MILLIS`] to the largest wall budget.
+    pub summary_grace_millis: u64,
+}
+
 /// What a plan asks of the loop beyond the rules every plan has (packet
 /// LOOP-2). All of it is opt-in: [`RunPolicy::default`] asks nothing, and a
 /// plan that asks nothing has the encoding and the digest it had before.
@@ -1200,6 +1247,9 @@ pub struct RunPolicy {
     /// Packet CODE-4. `Some` makes the plan version 10; needs `workspace`
     /// and `prefix_stable`.
     pub code: Option<CodePolicy>,
+    /// Packet HAR-LIVE. `Some` makes the plan version 11; needs
+    /// `prefix_stable`.
+    pub live: Option<LivePolicy>,
 }
 
 impl RunPolicy {
@@ -1216,6 +1266,7 @@ impl RunPolicy {
             && self.turns.is_none()
             && !self.prefix_stable
             && self.code.is_none()
+            && self.live.is_none()
     }
 
     /// True when the plan needs version 7 (packet CTX-3): its workspace
@@ -1300,6 +1351,7 @@ impl LoopPlan {
         let mut out = Vec::new();
         out.extend_from_slice(LOOP_PLAN_MAGIC);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.live.is_some() => LOOP_PLAN_VERSION_LIVE,
             _ if p.policy.code.is_some() => LOOP_PLAN_VERSION_CODE,
             _ if p.policy.prefix_stable => LOOP_PLAN_VERSION_PREFIX,
             _ if p.policy.turns.is_some() => LOOP_PLAN_VERSION_TURNS,
@@ -1358,6 +1410,7 @@ impl LoopPlan {
             || version == LOOP_PLAN_VERSION_TURNS
             || version == LOOP_PLAN_VERSION_PREFIX
             || version == LOOP_PLAN_VERSION_CODE
+            || version == LOOP_PLAN_VERSION_LIVE
         {
             match &p.archive {
                 None => put_u8(&mut out, 0x01),
@@ -1379,12 +1432,16 @@ impl LoopPlan {
                 || version == LOOP_PLAN_VERSION_TURNS
                 || version == LOOP_PLAN_VERSION_PREFIX
                 || version == LOOP_PLAN_VERSION_CODE
+                || version == LOOP_PLAN_VERSION_LIVE
             {
                 put_work(&mut out, &p.policy);
                 if version != LOOP_PLAN_VERSION_WORK {
                     put_scope(&mut out, &p.policy);
                 }
-                if version == LOOP_PLAN_VERSION_PREFIX || version == LOOP_PLAN_VERSION_CODE {
+                if version == LOOP_PLAN_VERSION_PREFIX
+                    || version == LOOP_PLAN_VERSION_CODE
+                    || version == LOOP_PLAN_VERSION_LIVE
+                {
                     match &p.policy.turns {
                         None => put_u8(&mut out, 0x01),
                         Some(turns) => {
@@ -1394,6 +1451,16 @@ impl LoopPlan {
                     }
                     if version == LOOP_PLAN_VERSION_CODE {
                         put_code(&mut out, &p.policy);
+                    }
+                    if let (LOOP_PLAN_VERSION_LIVE, Some(live)) = (version, &p.policy.live) {
+                        match &p.policy.code {
+                            None => put_u8(&mut out, 0x01),
+                            Some(_) => {
+                                put_u8(&mut out, 0x02);
+                                put_code(&mut out, &p.policy);
+                            }
+                        }
+                        out.extend_from_slice(&live.summary_grace_millis.to_le_bytes());
                     }
                 } else if let Some(turns) = &p.policy.turns {
                     put_turns(&mut out, turns);
@@ -1515,7 +1582,8 @@ impl LoopPlan {
             | LOOP_PLAN_VERSION_SCOPE
             | LOOP_PLAN_VERSION_TURNS
             | LOOP_PLAN_VERSION_PREFIX
-            | LOOP_PLAN_VERSION_CODE => {
+            | LOOP_PLAN_VERSION_CODE
+            | LOOP_PLAN_VERSION_LIVE => {
                 let (at, tag) = r.tag("policy plan archive")?;
                 let archive = match tag {
                     0x01 => None,
@@ -1535,11 +1603,16 @@ impl LoopPlan {
                 if version == LOOP_PLAN_VERSION_RESET {
                     policy.reset = Some(read_reset(&mut r)?);
                 }
-                if version == LOOP_PLAN_VERSION_PREFIX || version == LOOP_PLAN_VERSION_CODE {
+                if version == LOOP_PLAN_VERSION_PREFIX
+                    || version == LOOP_PLAN_VERSION_CODE
+                    || version == LOOP_PLAN_VERSION_LIVE
+                {
                     // Version 9: the version 6 and 7 tails as written (empty
                     // is allowed), then the turns as an option. The version
                     // is the prefix-stable policy. Version 10 (packet
                     // CODE-4) is version 9 and then the code policy.
+                    // Version 11 (packet HAR-LIVE) is version 9, then the
+                    // code policy as an option, then the live policy.
                     read_work(&mut r, &mut policy)?;
                     read_scope(&mut r, &mut policy)?;
                     let (at, tag) = r.tag("plan turns")?;
@@ -1551,6 +1624,17 @@ impl LoopPlan {
                     policy.prefix_stable = true;
                     if version == LOOP_PLAN_VERSION_CODE {
                         read_code(&mut r, &mut policy)?;
+                    }
+                    if version == LOOP_PLAN_VERSION_LIVE {
+                        let (at, tag) = r.tag("plan code")?;
+                        match tag {
+                            0x01 => {}
+                            0x02 => read_code(&mut r, &mut policy)?,
+                            other => return Err(r.unknown_tag("plan code", at, other)),
+                        }
+                        policy.live = Some(LivePolicy {
+                            summary_grace_millis: r.u64("summary grace milliseconds")?,
+                        });
                     }
                 } else if version == LOOP_PLAN_VERSION_TURNS {
                     // Version 8: the version 6 and 7 tails, each as written
@@ -2000,6 +2084,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         turns: None,
         prefix_stable: false,
         code: None,
+        live: None,
     })
 }
 
@@ -2027,12 +2112,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_TURNS
         && found != LOOP_PLAN_VERSION_PREFIX
         && found != LOOP_PLAN_VERSION_CODE
+        && found != LOOP_PLAN_VERSION_LIVE
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE}"
             ),
         ));
     }
@@ -2469,6 +2555,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
     check_work(p, file_read, graph_walk)?;
     check_turns(p, yields)?;
     check_code(p, symbol_read, seam_walk)?;
+    check_live(&p.policy)?;
     if let Some(v) = &p.verifier {
         if !valid_name(&v.name) {
             return Err(broken(
@@ -2739,6 +2826,28 @@ fn check_reset(p: &LoopPlanParts, restate: usize, report_recall: usize) -> Resul
 
 /// The rules of a code policy and of a slice's symbol rules (packet
 /// CODE-4).
+/// The rules of a live policy (packet HAR-LIVE).
+fn check_live(policy: &RunPolicy) -> Result<(), Broken> {
+    let Some(live) = &policy.live else {
+        return Ok(());
+    };
+    if !policy.prefix_stable {
+        return Err(broken(
+            "a live policy needs a prefix-stable history (a version 11 plan is one)",
+            "live=some, prefix_stable=false",
+        ));
+    }
+    if live.summary_grace_millis < MIN_MODEL_CALL_MILLIS
+        || live.summary_grace_millis > MAX_WALL_MILLIS
+    {
+        return Err(broken(
+            "the summary grace of a live policy is outside 1_000 ..= 86_400_000 milliseconds",
+            format!("summary_grace_millis={}", live.summary_grace_millis),
+        ));
+    }
+    Ok(())
+}
+
 fn check_code(p: &LoopPlanParts, symbol_read: usize, seam_walk: usize) -> Result<(), Broken> {
     let policy = &p.policy;
     let want = usize::from(policy.code.is_some());
@@ -3369,6 +3478,10 @@ pub enum Message {
     Assistant {
         text: Vec<u8>,
         calls: Vec<CallRef>,
+        /// The reasoning text the endpoint returned with this reply (packet
+        /// HAR-LIVE), sent back verbatim. `None` when the reply carried
+        /// none, and always under a plan with no live policy.
+        reasoning: Option<Vec<u8>>,
     },
     /// The result of the call whose id this is.
     ToolResult {
@@ -3395,7 +3508,9 @@ impl Message {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelRequest {
     pub messages: Vec<Message>,
-    /// The tools offered. Empty on the summary turn.
+    /// The tools offered. Empty on the summary turn of a plan with no live
+    /// policy; under a live policy the summary turn offers what every
+    /// other turn offers.
     pub tools: Vec<ToolOffer>,
     pub sampling: Sampling,
 }
@@ -3513,7 +3628,24 @@ fn check_messages(messages: &[Message]) -> Result<(), Broken> {
         let (texts, calls): (Vec<&Vec<u8>>, &[CallRef]) = match m {
             Message::System(t) | Message::User(t) => (vec![t], &[]),
             Message::Notice { text, .. } => (vec![text], &[]),
-            Message::Assistant { text, calls } => (vec![text], calls),
+            Message::Assistant {
+                text,
+                calls,
+                reasoning,
+            } => {
+                if let Some(reasoning) = reasoning {
+                    if reasoning.len() > MAX_REASONING_BYTES {
+                        return Err(broken(
+                            "an assistant message's reasoning is longer than the limit",
+                            format!(
+                                "message={at}, len={}, max={MAX_REASONING_BYTES}",
+                                reasoning.len()
+                            ),
+                        ));
+                    }
+                }
+                (vec![text], calls)
+            }
             Message::ToolResult { call_id, text } => (vec![call_id, text], &[]),
         };
         if texts.iter().any(|t| t.len() > MAX_MESSAGE_BYTES) {
@@ -3600,12 +3732,21 @@ fn put_message(out: &mut Vec<u8>, m: &Message) {
             put_role(out, *role);
             put_bytes(out, text);
         }
-        Message::Assistant { text, calls } => {
-            put_u8(out, 0x04);
+        Message::Assistant {
+            text,
+            calls,
+            reasoning,
+        } => {
+            // One message, one byte string: tag 0x04 has no reasoning and
+            // tag 0x06 always has one.
+            put_u8(out, if reasoning.is_some() { 0x06 } else { 0x04 });
             put_bytes(out, text);
             put_u32(out, calls.len());
             for c in calls {
                 put_call_ref(out, c);
+            }
+            if let Some(reasoning) = reasoning {
+                put_bytes(out, reasoning);
             }
         }
         Message::ToolResult { call_id, text } => {
@@ -3628,14 +3769,23 @@ fn read_message(r: &mut Reader<'_>) -> Result<Message, OmError> {
                 text: r.text("notice text", 0, MAX_MESSAGE_BYTES)?,
             }
         }
-        0x04 => {
+        0x04 | 0x06 => {
             let text = r.text("assistant text", 0, MAX_MESSAGE_BYTES)?;
             let k = r.count("assistant calls", MAX_MESSAGE_CALLS)?;
             let mut calls = Vec::with_capacity(k);
             for _ in 0..k {
                 calls.push(read_call_ref(r)?);
             }
-            Message::Assistant { text, calls }
+            let reasoning = if tag == 0x06 {
+                Some(r.text("assistant reasoning", 0, MAX_REASONING_BYTES)?)
+            } else {
+                None
+            };
+            Message::Assistant {
+                text,
+                calls,
+                reasoning,
+            }
         }
         0x05 => Message::ToolResult {
             call_id: r.text("call id", 0, MAX_CALL_ID_BYTES)?,
@@ -3778,6 +3928,11 @@ pub struct ModelReply {
     /// The reply as the endpoint sent it, verbatim (C9 b). May be empty for a
     /// hand-built case that has no wire form.
     pub raw: Vec<u8>,
+    /// The reasoning text the endpoint returned beside the reply's content
+    /// (packet HAR-LIVE), verbatim: `Some` exactly when the endpoint sent
+    /// one, the empty text included. The edge reads it only for a plan with
+    /// a live policy, and the loop keeps none under any other plan.
+    pub reasoning: Option<Vec<u8>>,
 }
 
 fn check_reply(p: &ModelReply) -> Result<(), Broken> {
@@ -3786,6 +3941,14 @@ fn check_reply(p: &ModelReply) -> Result<(), Broken> {
             "a reply text or raw reply is longer than the limit",
             format!("text_len={}, raw_len={}", p.text.len(), p.raw.len()),
         ));
+    }
+    if let Some(reasoning) = &p.reasoning {
+        if reasoning.len() > MAX_REASONING_BYTES {
+            return Err(broken(
+                "a reply's reasoning is longer than the limit",
+                format!("len={}, max={MAX_REASONING_BYTES}", reasoning.len()),
+            ));
+        }
     }
     if p.calls.len() > MAX_REPLY_CALLS {
         return Err(broken(
@@ -3851,7 +4014,11 @@ impl ModelReply {
         check_reply(self).map_err(|(what, detail)| site_refuse(&what, detail))?;
         let mut out = Vec::new();
         out.extend_from_slice(REPLY_MAGIC);
-        out.extend_from_slice(&REPLY_VERSION.to_le_bytes());
+        let version = match self.reasoning {
+            None => REPLY_VERSION,
+            Some(_) => REPLY_VERSION_REASONING,
+        };
+        out.extend_from_slice(&version.to_le_bytes());
         put_bytes(&mut out, &self.text);
         put_u32(&mut out, self.calls.len());
         for c in &self.calls {
@@ -3909,13 +4076,32 @@ impl ModelReply {
         out.extend_from_slice(&self.usage.prompt_tokens.to_le_bytes());
         out.extend_from_slice(&self.usage.completion_tokens.to_le_bytes());
         put_bytes(&mut out, &self.raw);
+        if let Some(reasoning) = &self.reasoning {
+            put_bytes(&mut out, reasoning);
+        }
         Ok(out)
     }
 
     /// Reads a reply back. Refuses, with the byte offset, anything malformed.
     pub fn decode(bytes: &[u8]) -> Result<ModelReply, OmError> {
         let mut r = Reader::for_site(bytes, 0, "harness.loop.decode");
-        r.header(REPLY_MAGIC, REPLY_VERSION, "model reply")?;
+        let at = r.at();
+        if r.take(REPLY_MAGIC.len(), "kind tag")? != REPLY_MAGIC {
+            return Err(r.refuse_at(
+                at,
+                "the input is not a model reply encoding",
+                format!("expected={}", String::from_utf8_lossy(REPLY_MAGIC)),
+            ));
+        }
+        let at = r.at();
+        let version = r.u16("version")?;
+        if version != REPLY_VERSION && version != REPLY_VERSION_REASONING {
+            return Err(r.refuse_at(
+                at,
+                "unknown model reply encoding version",
+                format!("version={version}, supported={REPLY_VERSION},{REPLY_VERSION_REASONING}"),
+            ));
+        }
         let text = r.text("reply text", 0, MAX_MESSAGE_BYTES)?;
         let n = r.count("calls", MAX_REPLY_CALLS)?;
         let mut calls = Vec::with_capacity(n);
@@ -3982,6 +4168,11 @@ impl ModelReply {
             completion_tokens: r.u32("completion tokens")?,
         };
         let raw = r.text("raw reply", 0, MAX_RAW_REPLY_BYTES)?;
+        let reasoning = if version == REPLY_VERSION_REASONING {
+            Some(r.text("reply reasoning", 0, MAX_REASONING_BYTES)?)
+        } else {
+            None
+        };
         r.finish("model reply")?;
         let reply = ModelReply {
             text,
@@ -3990,6 +4181,7 @@ impl ModelReply {
             truncated,
             usage,
             raw,
+            reasoning,
         };
         check_reply(&reply).map_err(|(what, detail)| r.refuse_at(0, &what, detail))?;
         Ok(reply)
@@ -4621,6 +4813,11 @@ pub enum InputPoint {
     /// After call `index` of the turn returned from its executor or the
     /// memory port. Read only under a plan whose policy asks for hooks.
     AfterTool(u32),
+    /// After model attempt `attempt` of the turn failed and before the wait
+    /// for its retry (from 1). Read only under a plan with a live policy
+    /// (packet HAR-LIVE): the wait is no longer than the time this reading
+    /// leaves to the wall.
+    BeforeWait(u32),
 }
 
 /// What the gate measured for one attempt (packet LOOP-2): the verifier's
@@ -5787,6 +5984,10 @@ impl LoopEntryBody {
                         put_u8(&mut out, 0x05);
                         out.extend_from_slice(&i.to_le_bytes());
                     }
+                    InputPoint::BeforeWait(a) => {
+                        put_u8(&mut out, 0x06);
+                        out.extend_from_slice(&a.to_le_bytes());
+                    }
                 }
                 out.extend_from_slice(&elapsed_millis.to_le_bytes());
                 put_bool(&mut out, *cancelled);
@@ -6027,6 +6228,11 @@ impl LoopEntryBody {
                         "a reading after a model attempt names attempt 0",
                     )?),
                     0x05 => InputPoint::AfterTool(r.u32("call index")?),
+                    0x06 => InputPoint::BeforeWait(nonzero_u32(
+                        &mut r,
+                        "failed attempt",
+                        "a reading before a retry wait names attempt 0",
+                    )?),
                     other => return Err(r.unknown_tag("input point", pat, other)),
                 };
                 EntryKind::Input {
@@ -6896,7 +7102,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 11;
+        bytes[12] = 12;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -7433,6 +7639,7 @@ mod tests {
                         name: b"remote".to_vec(),
                         raw_arguments: b"{\"q\":\"x\"}".to_vec(),
                     }],
+                    reasoning: None,
                 },
                 Message::ToolResult {
                     call_id: b"c1".to_vec(),
@@ -7538,6 +7745,7 @@ mod tests {
                 };
                 MAX_MESSAGE_CALLS + 1
             ],
+            reasoning: None,
         };
         assert!(message(q.encode().unwrap_err()).contains("more calls than the limit"));
         let mut q = request();
@@ -7620,7 +7828,96 @@ mod tests {
                 completion_tokens: 20,
             },
             raw: b"{\"choices\":[]}".to_vec(),
+            reasoning: None,
         }
+    }
+
+    /// Packet HAR-LIVE: a reply with a reasoning text is version 2, the
+    /// version 1 bytes and then the text; without one it is the version 1
+    /// reply of before, byte for byte.
+    #[test]
+    fn a_reply_with_reasoning_is_version_2_and_one_without_keeps_version_1() {
+        let plain = reply().encode().unwrap();
+        assert_eq!(&plain[13..15], &[1, 0]);
+        for text in [&b"because"[..], &b""[..], "caf\u{e9} \n".as_bytes()] {
+            let mut p = reply();
+            p.reasoning = Some(text.to_vec());
+            let bytes = p.encode().unwrap();
+            assert_eq!(&bytes[13..15], &[2, 0]);
+            // Version 1's bytes after the version, then the reasoning.
+            let mut expected = plain.clone();
+            expected[13] = 2;
+            expected.extend_from_slice(&(text.len() as u32).to_le_bytes());
+            expected.extend_from_slice(text);
+            assert_eq!(bytes, expected);
+            let back = ModelReply::decode(&bytes).unwrap();
+            assert_eq!(back, p);
+            assert_eq!(back.reasoning.as_deref(), Some(text));
+            hostile(&bytes, ModelReply::decode, |p| p.encode().unwrap());
+        }
+        // The bound is checked by encode and by decode.
+        let mut long = reply();
+        long.reasoning = Some(vec![b'r'; MAX_REASONING_BYTES + 1]);
+        let e = message(long.encode().unwrap_err());
+        assert!(
+            e.contains("a reply's reasoning is longer than the limit")
+                && e.contains("len=1048577, max=1048576"),
+            "{e}"
+        );
+        let mut at_limit = reply();
+        at_limit.reasoning = Some(vec![b'r'; MAX_REASONING_BYTES]);
+        let mut bytes = at_limit.encode().unwrap();
+        assert_eq!(ModelReply::decode(&bytes).unwrap(), at_limit);
+        let at = bytes.len() - MAX_REASONING_BYTES - 4;
+        bytes[at..at + 4].copy_from_slice(&(MAX_REASONING_BYTES as u32 + 1).to_le_bytes());
+        bytes.push(b'r');
+        assert!(ModelReply::decode(&bytes).is_err());
+        // An unknown version names both it reads.
+        let mut v3 = plain.clone();
+        v3[13] = 3;
+        let e = message(ModelReply::decode(&v3).unwrap_err());
+        assert!(e.contains("version=3, supported=1,2"), "{e}");
+    }
+
+    /// Packet HAR-LIVE: an assistant message with a reasoning text is tag
+    /// 0x06, the fields of tag 0x04 and then the text; without one it is
+    /// the tag 0x04 message of before.
+    #[test]
+    fn an_assistant_message_with_reasoning_has_its_own_tag() {
+        let assistant = |reasoning: Option<&[u8]>| Message::Assistant {
+            text: b"t".to_vec(),
+            calls: vec![CallRef {
+                id: b"c1".to_vec(),
+                name: b"remote".to_vec(),
+                raw_arguments: b"{}".to_vec(),
+            }],
+            reasoning: reasoning.map(<[u8]>::to_vec),
+        };
+        let plain = encode_span(&[assistant(None)]).unwrap();
+        assert_eq!(plain[18], 0x04);
+        for text in [&b"why"[..], &b""[..]] {
+            let with = encode_span(&[assistant(Some(text))]).unwrap();
+            let mut expected = plain.clone();
+            expected[18] = 0x06;
+            expected.extend_from_slice(&(text.len() as u32).to_le_bytes());
+            expected.extend_from_slice(text);
+            assert_eq!(with, expected);
+            assert_eq!(decode_span(&with).unwrap(), vec![assistant(Some(text))]);
+            hostile(&with, decode_span, |m| encode_span(m).unwrap());
+        }
+        assert_eq!(decode_span(&plain).unwrap(), vec![assistant(None)]);
+        // In a request too, and the bound is checked.
+        let mut q = request();
+        q.messages[4] = assistant(Some(b"why"));
+        let bytes = q.encode().unwrap();
+        assert_eq!(ModelRequest::decode(&bytes).unwrap(), q);
+        q.messages[4] = assistant(Some(&vec![b'r'; MAX_REASONING_BYTES + 1]));
+        let e = message(q.encode().unwrap_err());
+        assert!(
+            e.contains("an assistant message's reasoning is longer than the limit")
+                && e.contains("message=4, len=1048577, max=1048576"),
+            "{e}"
+        );
     }
 
     #[test]
@@ -8209,6 +8506,7 @@ mod tests {
             InputPoint::AfterWait(2),
             InputPoint::AfterModel(1),
             InputPoint::AfterTool(0),
+            InputPoint::BeforeWait(1),
         ] {
             out.push(entry(EntryKind::Input {
                 turn: 1,
@@ -8569,6 +8867,7 @@ mod tests {
             turns: None,
             prefix_stable: false,
             code: None,
+            live: None,
         };
         p
     }
@@ -9661,5 +9960,120 @@ mod tests {
             0
         )
         .is_err());
+        // Packet HAR-LIVE: a reading before a retry wait follows a failed
+        // attempt, and attempts count from 1.
+        let e = message(
+            LoopEntryBody::decode(
+                &encode_with(EntryKind::Input {
+                    turn: 1,
+                    point: InputPoint::BeforeWait(0),
+                    elapsed_millis: 0,
+                    cancelled: false,
+                }),
+                0,
+            )
+            .unwrap_err(),
+        );
+        assert!(
+            e.contains("a reading before a retry wait names attempt 0"),
+            "{e}"
+        );
+    }
+
+    /// Packet HAR-LIVE (plan half): a plan with a live policy is version
+    /// 11, alone and beside a code policy, and round trips; without it the
+    /// same parts are the version 9 or version 10 plan of before.
+    #[test]
+    fn a_plan_with_a_live_policy_is_version_11_round_trips_and_resists_damage() {
+        let live = Some(LivePolicy {
+            summary_grace_millis: 30_000,
+        });
+        let mut alone = parts();
+        alone.policy.prefix_stable = true;
+        let nine = LoopPlan::new(alone.clone()).unwrap().encode();
+        assert_eq!(&nine[12..14], &[9, 0]);
+        alone.policy.live = live;
+        let plan = LoopPlan::new(alone.clone()).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &[11, 0]);
+        // Version 9's bytes, then "no code" and the grace.
+        let mut expected = nine.clone();
+        expected[12] = 11;
+        expected.push(0x01);
+        expected.extend_from_slice(&30_000u64.to_le_bytes());
+        assert_eq!(bytes, expected);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        assert_eq!(back.parts().policy.live, live);
+        assert_eq!(back.encode(), bytes);
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+
+        // Beside a code policy: version 10's bytes, with the code behind
+        // its tag, then the grace.
+        let mut coded = code_parts();
+        let ten = LoopPlan::new(coded.clone()).unwrap().encode();
+        assert_eq!(&ten[12..14], &[10, 0]);
+        coded.policy.code = None;
+        coded
+            .tools
+            .retain(|t| !matches!(t.target, ToolTarget::SymbolRead | ToolTarget::SeamWalk));
+        let ten_less_code = LoopPlan::new(coded).unwrap().encode();
+        let code_len = ten.len() - ten_less_code.len();
+        let mut coded = code_parts();
+        coded.policy.live = live;
+        let plan = LoopPlan::new(coded).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &[11, 0]);
+        assert_eq!(bytes.len(), ten.len() + 1 + 8);
+        assert_eq!(bytes[14..ten.len() - 37], ten[14..ten.len() - 37]);
+        assert!(code_len > 37, "the tools are part of the difference");
+        assert_eq!(bytes[ten.len() - 37], 0x02);
+        assert_eq!(bytes[ten.len() - 36..ten.len() + 1], ten[ten.len() - 37..]);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        assert_eq!(back.encode(), bytes);
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+
+        // The code tag is closed, and the grace has a range.
+        let at = expected.len() - 9;
+        let mut bad = expected.clone();
+        bad[at] = 0x03;
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(e.contains("plan code"), "{e}");
+        for (grace, ok) in [
+            (MIN_MODEL_CALL_MILLIS - 1, false),
+            (MIN_MODEL_CALL_MILLIS, true),
+            (MAX_WALL_MILLIS, true),
+            (MAX_WALL_MILLIS + 1, false),
+        ] {
+            let mut p = alone.clone();
+            p.policy.live = Some(LivePolicy {
+                summary_grace_millis: grace,
+            });
+            let built = LoopPlan::new(p);
+            assert_eq!(built.is_ok(), ok, "grace={grace}");
+            let mut raw = expected.clone();
+            let end = raw.len();
+            raw[end - 8..].copy_from_slice(&grace.to_le_bytes());
+            let read = LoopPlan::decode(&raw);
+            assert_eq!(read.is_ok(), ok, "grace={grace}");
+            if !ok {
+                let e = message(read.unwrap_err());
+                assert!(
+                    e.contains("the summary grace of a live policy is outside")
+                        && e.contains(&format!("summary_grace_millis={grace}")),
+                    "{e}"
+                );
+            }
+        }
+        // A live policy needs the prefix-stable history.
+        let mut loose = alone.clone();
+        loose.policy.prefix_stable = false;
+        let e = message(LoopPlan::new(loose).unwrap_err());
+        assert!(
+            e.contains("a live policy needs a prefix-stable history")
+                && e.contains("live=some, prefix_stable=false"),
+            "{e}"
+        );
     }
 }

@@ -32,7 +32,14 @@
 //! `no-finish-reason`, `tool-calls-empty`, `args-object`, `call-no-id`,
 //! `content-null`, `content-absent`, `unknown-members`, `models`,
 //! `models-none`, `huge-header`, `status-garbage`, `content-encoding`,
-//! `reset`, `stall`, `hold`, `served`. See `fixture` below for each.
+//! `reset`, `stall`, `hold`, `served`, `reasoned-call`, `reasoned-text`,
+//! `reasoning-not-text`, `needs`. See `fixture` below for each.
+//!
+//! One line reads the request (packet HAR-LIVE): `needs<TAB>BYTES<TAB>
+//! FIXTURE...` serves the inner fixture when the request holds `BYTES`
+//! exactly, and otherwise a 400 whose body names what is missing. It is the
+//! check an endpoint makes when it requires a member to be sent back; the
+//! bytes are the test's, and the peer decides nothing else.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -93,6 +100,18 @@ fn completion(
     };
     format!(
         "{{\"id\":\"fixture-1\",\"object\":\"chat.completion\",\"model\":\"peer-model\",\"choices\":[{{\"index\":0,\"message\":{{\"role\":\"assistant\",{content}\"refusal\":null{calls_json}}},\"finish_reason\":\"{finish}\"}}]{usage}}}"
+    )
+}
+
+/// `completion` with a `reasoning_content` member after `refusal`.
+fn with_reasoning(completion: &str, reasoning: &str) -> String {
+    completion.replacen(
+        "\"refusal\":null",
+        &format!(
+            "\"refusal\":null,\"reasoning_content\":\"{}\"",
+            escape(reasoning)
+        ),
+        1,
     )
 }
 
@@ -342,6 +361,42 @@ fn fixture(fields: &[&str]) -> Serve {
                 body.as_bytes(),
             ))
         }
+        // Packet HAR-LIVE: a reply with a `reasoning_content` member beside
+        // its content, the way an endpoint that returns its reasoning does.
+        // `reasoned-call<TAB>REASONING<TAB>ID<TAB>NAME<TAB>ARGUMENTS` and
+        // `reasoned-text<TAB>REASONING<TAB>TEXT`.
+        "reasoned-call" => Serve::Bytes(json_ok(&with_reasoning(
+            &completion(
+                Some(""),
+                &[Call {
+                    id: arg(2),
+                    name: arg(3),
+                    arguments: arg(4),
+                }],
+                "tool_calls",
+                Some((20, 9)),
+            ),
+            arg(1),
+        ))),
+        "reasoned-text" => Serve::Bytes(json_ok(&with_reasoning(
+            &completion(Some(arg(2)), &[], "stop", Some((11, 7))),
+            arg(1),
+        ))),
+        // The `finish-call` reply with a `reasoning_content` that is not a
+        // string.
+        "reasoning-not-text" => Serve::Bytes(json_ok(
+            &completion(
+                None,
+                &[Call {
+                    id: "call_fin",
+                    name: "finish",
+                    arguments: "{\"summary\":\"fixture done\"}",
+                }],
+                "tool_calls",
+                Some((12, 6)),
+            )
+            .replacen("\"refusal\":null", "\"refusal\":null,\"reasoning_content\":7", 1),
+        )),
         "reset" => Serve::Reset,
         "stall" => Serve::Stall(arg(1).parse().unwrap_or(5000)),
         "hold" => Serve::Hold,
@@ -452,7 +507,27 @@ fn main() {
         let serve = match lines.get(n) {
             Some(line) => {
                 let fields: Vec<&str> = line.split('\t').collect();
-                fixture(&fields)
+                if fields[0] == "needs" && fields.len() > 2 {
+                    let wanted = fields[1].as_bytes();
+                    if request.windows(wanted.len()).any(|w| w == wanted) {
+                        fixture(&fields[2..])
+                    } else {
+                        let body = format!(
+                            "{{\"error\":{{\"message\":\"the request does not hold the bytes this line needs: {}\",\"type\":\"invalid_request_error\"}}}}",
+                            escape(fields[1])
+                        );
+                        Serve::Bytes(http(
+                            "400 Bad Request",
+                            &[
+                                ("Content-Type", "application/json".to_string()),
+                                ("Content-Length", body.len().to_string()),
+                            ],
+                            body.as_bytes(),
+                        ))
+                    }
+                } else {
+                    fixture(&fields)
+                }
             }
             None => {
                 let body = "the protocol peer's script is spent";

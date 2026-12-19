@@ -26,6 +26,7 @@
 //!                 [--readback-limit N]]
 //!                [--turns FILE] [--legacy-history]
 //!                [--code [--code-max-seams N]]
+//!                [--summary-grace-seconds N] [--pre-live-plan]
 //!                TASKFILE
 //! ```
 //!
@@ -234,9 +235,10 @@
 //!
 //! # A prefix-stable history (packets HAR-ARGS and HAR-NOTICE)
 //!
-//! Not opt-in, unlike the options above: every plan this command builds is
-//! version 9 (`RunPolicy::prefix_stable`), so with no option the plan is the
-//! one of before with that policy added and its digest differs. Inside a
+//! Not opt-in, unlike the options above: every plan this command builds has
+//! the policy of version 9 (`RunPolicy::prefix_stable`), so with no option
+//! the plan is the one of before with that policy added and its digest
+//! differs. Inside a
 //! tool chain every request is the request before it with messages added at
 //! its end; nothing earlier is rewritten, and no user message is added:
 //!
@@ -265,6 +267,59 @@
 //!   byte), whose history is the one of plans 1 to 8: a malformed call
 //!   stays native with its arguments as the endpoint sent them, its refusal
 //!   alone is its tool result, and every notice is a user message.
+//!
+//! # The live policy (packet HAR-LIVE)
+//!
+//! Not opt-in either: every plan this command builds without
+//! `--legacy-history` or `--pre-live-plan` is version 11
+//! (`RunPolicy::live`). It is the default because runs against live
+//! providers showed that the plan of before cannot be relied on there: a
+//! provider that returns `reasoning_content` refuses, with HTTP 400, every
+//! later request whose assistant message leaves it out, so the run dies on
+//! its second request; the summary request dropped the tool list and so
+//! shared no prompt prefix with the request before it; and a run given a
+//! wall of 60 seconds took 364. Under version 11:
+//!
+//! - A reply's `message.reasoning_content`, when it is a string, is kept
+//!   with the reply (by digest, like every part of it) and sent back, the
+//!   same string, on that assistant message in every later request. A
+//!   reply without one adds nothing to its message. A member that is not a
+//!   string or null, or a text over 1 MiB, is a `Malformed` reply. A reset
+//!   drops the text with the span it is part of: the situation report
+//!   holds none of it, and the first request after a reset holds no
+//!   assistant message.
+//! - The summary request after the wall offers the same tools as every
+//!   other request. The time-up notice says to answer without them; it
+//!   rides in the last tool result when one is unsent and is a user message
+//!   otherwise. A call the summary reply makes anyway is not run: it is
+//!   recorded as refused (skipped, time up), and the summary is the content
+//!   that came beside it. An empty content is no summary: `run.txt` then
+//!   shows the last non-empty reply text under the label `PartialLastText`,
+//!   or no summary line.
+//! - The wall bounds the run. A model call's limit is
+//!   `min(model-call limit, time left to the wall)`, never under 1 second;
+//!   the wait before a retry is no longer than the time left; the summary
+//!   call's limit is `min(model-call limit, --summary-grace-seconds)`. The
+//!   longest a run can take is therefore
+//!   `wall + 1 s + min(model-call limit, summary grace)`, plus the loop's
+//!   own work between calls and the time of the ports that take no limit
+//!   from the wall (the finish verifier, the memory, the workspace and code
+//!   reads). `run.txt` states the three numbers and the sum.
+//! - The repeat notice states a fact and gives no instruction: which call,
+//!   how many times it was made in the run, how many times in a row it
+//!   returned the same result, and that result's SHA-256. Each distinct
+//!   call (name and arguments) gets one such notice in a run. It refuses
+//!   nothing and counts toward no stall; the attempt rule's refusal of an
+//!   identical retry is a separate rule and is unchanged.
+//!
+//! - `--summary-grace-seconds N`: the limit of the summary call, default 30
+//!   (the summary is at most 512 tokens: 30 seconds is 512 tokens at 20
+//!   tokens a second with 4 seconds for the prompt). 1 to 86400.
+//! - `--pre-live-plan`: the plan of before this policy (version 9, or 10
+//!   with `--code`), byte for byte, and the run of before: the reasoning
+//!   text ignored, the summary request without tools, the summary call and
+//!   every retry wait not bound by the wall, and the repeat notice the fixed
+//!   instruction, given again at every third repeat.
 //!
 //! # Manifests and slices (packet CTX-3)
 //!
@@ -341,9 +396,10 @@ use om_harness_model::{
 use om_ir::harness::{Capability, CapabilitySet, Digest32};
 use om_ir::harness_loop::{
     ArchivePolicy, AttemptPolicy, CodePolicy, Confinement, EntryKind, Exclusion, FinishVerifier,
-    GraphPolicy, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, MemoryRef, ParamDecl, ParamType,
-    PhasePolicy, ProcessTool, ResetPolicy, RetryPolicy, RunPolicy, Sampling, SliceRef,
+    GraphPolicy, LivePolicy, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, MemoryRef, ParamDecl,
+    ParamType, PhasePolicy, ProcessTool, ResetPolicy, RetryPolicy, RunPolicy, Sampling, SliceRef,
     TokenCeiling, ToolDecl, ToolOffer, ToolTarget, TurnPolicy, TurnSource, WorkspaceRef,
+    MIN_MODEL_CALL_MILLIS,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -389,7 +445,14 @@ struct Args {
     legacy_history: bool,
     /// `--code` with its seam bound (packet CODE-4).
     code: Option<u32>,
+    /// Packet HAR-LIVE: the summary call's limit in milliseconds, for a
+    /// plan with the live policy; `None` under `--legacy-history` or
+    /// `--pre-live-plan`.
+    live_grace_millis: Option<u64>,
 }
+
+/// The summary call's limit when `--summary-grace-seconds` is not given.
+const DEFAULT_SUMMARY_GRACE_SECONDS: u64 = 30;
 
 /// Most seams one seam walk lists when `--code-max-seams` is not given.
 const DEFAULT_CODE_MAX_SEAMS: u32 = 256;
@@ -450,7 +513,17 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]]] \
-         [--turns FILE] [--legacy-history] TASKFILE"
+         [--turns FILE] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] TASKFILE\n\
+         \n\
+         The plan is version 11 (the live policy) unless --legacy-history or --pre-live-plan is given. It is the \
+         default because a provider that returns reasoning_content refuses every later request that leaves it out, \
+         the summary request of before dropped the tool list (and with it the prompt's prefix), and the wall of \
+         before did not bound the run. Under it a reply's reasoning_content is sent back on its assistant message, \
+         the summary request offers the same tools, the repeat notice states a fact once for each distinct call, and \
+         the longest run is wall + 1 s + min(model-call limit, summary grace), plus the loop's own work and the \
+         ports that take no limit from the wall (verifier, memory, workspace, code).\n  \
+         --summary-grace-seconds N  the limit of the summary call after the wall (default 30, 1 to 86400)\n  \
+         --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte"
     );
     ExitCode::from(2)
 }
@@ -482,6 +555,8 @@ fn parse_args() -> Result<Args, String> {
     let mut campaign = None;
     let mut hooks = false;
     let mut legacy_history = false;
+    let mut pre_live_plan = false;
+    let mut summary_grace_seconds: Option<u64> = None;
     let mut build_tools: Vec<String> = Vec::new();
     let mut stall_limit = None;
     let mut memory_dir: Option<PathBuf> = None;
@@ -579,6 +654,13 @@ fn parse_args() -> Result<Args, String> {
             "--campaign" => campaign = Some(value("--campaign")?),
             "--hooks" => hooks = true,
             "--legacy-history" => legacy_history = true,
+            "--pre-live-plan" => pre_live_plan = true,
+            "--summary-grace-seconds" => {
+                summary_grace_seconds = Some(num(
+                    "--summary-grace-seconds",
+                    value("--summary-grace-seconds")?,
+                )?)
+            }
             "--build-tool" => {
                 let name = value("--build-tool")?;
                 if build_tools.contains(&name) {
@@ -767,6 +849,7 @@ fn parse_args() -> Result<Args, String> {
         }
         (true, max) => Some(max.unwrap_or(DEFAULT_CODE_MAX_SEAMS)),
     };
+    let live_grace_millis = live_grace(legacy_history, pre_live_plan, summary_grace_seconds)?;
     // Sorted: the plan names its build tools in ascending order.
     build_tools.sort();
     if turns.is_some() && archive.is_some() {
@@ -815,7 +898,59 @@ fn parse_args() -> Result<Args, String> {
         turns,
         legacy_history,
         code,
+        live_grace_millis,
     })
+}
+
+/// Packet HAR-LIVE: the summary grace of the plan's live policy in
+/// milliseconds, or `None` for a plan without one (`--legacy-history`, whose
+/// history is not prefix-stable, or `--pre-live-plan`).
+fn live_grace(
+    legacy_history: bool,
+    pre_live_plan: bool,
+    seconds: Option<u64>,
+) -> Result<Option<u64>, String> {
+    let old = match (legacy_history, pre_live_plan) {
+        (true, _) => Some("--legacy-history"),
+        (false, true) => Some("--pre-live-plan"),
+        (false, false) => None,
+    };
+    match (old, seconds) {
+        (Some(flag), Some(_)) => Err(format!(
+            "--summary-grace-seconds and {flag}: the summary grace is of plan version 11, which {flag} does not build"
+        )),
+        (Some(_), None) => Ok(None),
+        (None, seconds) => {
+            let seconds = seconds.unwrap_or(DEFAULT_SUMMARY_GRACE_SECONDS);
+            if !(1..=86_400).contains(&seconds) {
+                return Err(format!(
+                    "--summary-grace-seconds is outside 1 to 86400 (given {seconds})"
+                ));
+            }
+            Ok(Some(seconds * 1000))
+        }
+    }
+}
+
+/// Packet HAR-LIVE: the lines `run.txt` states about the wall, for a plan
+/// with the live policy; empty otherwise.
+fn wall_lines(plan: &LoopPlan) -> String {
+    let parts = plan.parts();
+    let Some(live) = parts.policy.live else {
+        return String::new();
+    };
+    let wall = parts.budget.wall_millis;
+    let call = parts.budget.model_call_wall_millis;
+    let grace = live.summary_grace_millis;
+    let summary = call.min(grace);
+    format!(
+        "wall_millis: {wall}\n\
+         model_call_limit_millis: min({call}, time left to the wall), never under {MIN_MODEL_CALL_MILLIS}\n\
+         summary_grace_millis: {grace}\n\
+         summary_call_limit_millis: min({call}, {grace}) = {summary}\n\
+         longest_run_millis: {wall} + {MIN_MODEL_CALL_MILLIS} + {summary} = {} (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)\n",
+        wall + MIN_MODEL_CALL_MILLIS + summary
+    )
 }
 
 /// The longest reply asked for when none is stated: a quarter of the window,
@@ -1124,6 +1259,11 @@ fn plan_for(
         turns,
         prefix_stable: !args.legacy_history,
         code,
+        live: args
+            .live_grace_millis
+            .map(|summary_grace_millis| LivePolicy {
+                summary_grace_millis,
+            }),
     };
     LoopPlan::new(LoopPlanParts {
         system: b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec(),
@@ -1375,6 +1515,9 @@ fn run(args: Args) -> Result<(), String> {
     let mut config = HttpConfig::new(&args.endpoint, &args.model);
     config.bearer = bearer;
     config.context_window = args.context_window;
+    // Packet HAR-LIVE: the reply's reasoning text is read exactly when the
+    // plan sends it back.
+    config.reasoning = args.live_grace_millis.is_some();
     let (mut port, note) = HttpModelPort::connect(config).map_err(|e| e.to_string())?;
     println!("endpoint: {note}");
     let max_output_tokens = args
@@ -1546,6 +1689,7 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&format!("log_head: {head}\n"));
     text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
     text.push_str(&format!("{replay_text}\n"));
+    text.push_str(&wall_lines(&plan));
     if let Some(code) = &linked {
         text.push_str(&graph_lines(code));
     }

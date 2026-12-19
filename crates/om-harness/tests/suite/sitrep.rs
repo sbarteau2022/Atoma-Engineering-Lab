@@ -2079,6 +2079,26 @@ fn a_rechained_policy_record_that_breaks_a_cross_check_builds_nothing() {
         "{why}"
     );
 
+    // Packet HAR-LIVE: a reading before a retry wait under a plan with no
+    // live policy.
+    let folder = stalled_run(&dir.path().join("no-live"));
+    rechain(&folder, |b| {
+        let i = b
+            .iter()
+            .position(|e| matches!(e.kind, EntryKind::Input { .. }))
+            .unwrap();
+        let mut extra = b[i].clone();
+        if let EntryKind::Input { point, .. } = &mut extra.kind {
+            *point = InputPoint::BeforeWait(1);
+        }
+        b.insert(i + 1, extra);
+    });
+    let why = facts_from_folder(&folder).unwrap_err().to_string();
+    assert!(
+        why.contains("a reading before a retry wait under a plan with no live policy"),
+        "{why}"
+    );
+
     // A turn after the stall limit was reached.
     let folder = stalled_run(&dir.path().join("past-limit"));
     rechain(&folder, |b| {

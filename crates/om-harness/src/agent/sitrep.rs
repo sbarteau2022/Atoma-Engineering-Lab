@@ -1799,9 +1799,10 @@ fn latencies(readings: &[(u32, InputPoint, u64, At)]) -> (Vec<LatencyFact>, Vec<
                 *a,
             ),
             InputPoint::AfterTool(i) => (InputPoint::BeforeCall(*i), &mut tools, *i),
-            InputPoint::TurnStart | InputPoint::AfterWait(_) | InputPoint::BeforeCall(_) => {
-                continue
-            }
+            InputPoint::TurnStart
+            | InputPoint::AfterWait(_)
+            | InputPoint::BeforeCall(_)
+            | InputPoint::BeforeWait(_) => continue,
         };
         if let Some((begin, from)) = reading(readings, *turn, start) {
             if let Some(millis) = end.checked_sub(begin) {
@@ -2083,11 +2084,18 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             format!("entry={}, turn={turn}", at.seq),
                         ));
                     }
+                    InputPoint::BeforeWait(_) if plan.parts().policy.live.is_none() => {
+                        return Err(refuse(
+                            "a reading before a retry wait under a plan with no live policy",
+                            format!("entry={}, turn={turn}", at.seq),
+                        ));
+                    }
                     InputPoint::AfterModel(_)
                     | InputPoint::AfterTool(_)
                     | InputPoint::TurnStart
                     | InputPoint::AfterWait(_)
-                    | InputPoint::BeforeCall(_) => {}
+                    | InputPoint::BeforeCall(_)
+                    | InputPoint::BeforeWait(_) => {}
                 }
                 last_reading = Some((*elapsed_millis, at));
                 readings.push((*turn, *point, *elapsed_millis, at));

@@ -159,6 +159,7 @@ fn calling(id: &str, name: &str, param: &str, value: &str) -> ModelReply {
             completion_tokens: 1,
         },
         raw: Vec::new(),
+        reasoning: None,
     }
 }
 
@@ -1821,6 +1822,7 @@ fn answer(text: &str) -> ModelReply {
             completion_tokens: 1,
         },
         raw: Vec::new(),
+        reasoning: None,
     }
 }
 

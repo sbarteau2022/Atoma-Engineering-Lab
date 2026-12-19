@@ -100,7 +100,7 @@ fn symbol_tool(name: &str, target: ToolTarget) -> ToolDecl {
 }
 
 /// A workspace plan with a code policy and the two symbol tools.
-fn with_code(graph: Digest32, max_seams: u32) -> LoopPlanParts {
+pub(super) fn with_code(graph: Digest32, max_seams: u32) -> LoopPlanParts {
     let mut p = with_work(parts(), None);
     p.policy.prefix_stable = true;
     p.tools
