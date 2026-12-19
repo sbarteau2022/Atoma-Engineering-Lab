@@ -1,0 +1,27 @@
+RELAY-LIVE model choice, by card 4.6 d (evidence/review/relay-r22.txt), written and
+committed 2026-12-19 ~14:50Z BEFORE the first chat call to any host. Only GET /models
+was called before this file. Raw lists beside it: models-reflection.raw.json
+(GET https://api.reflection.ai/openai/v1/models) and models-nvidia.raw.json
+(GET https://integrate.api.nvidia.com/v1/models), both HTTP 200 at 14:44Z.
+
+Reflection (one id names Beam 1.0, 501B-A23B):
+  Beam-1.0-501B-A23B          window 1048576 (list: context_length)     RUN
+
+NVIDIA (the five families the owner named). Every entry of the NVIDIA list carries the
+same `created` (735790403), so "latest created" breaks no tie.
+  Kimi 3.1 Pro    moonshotai/kimi-k3.1-pro       window 1048576 (list: context_window)   RUN
+  Mistral 4 Large ABSENT: the only "mistral" id is nvidia/nv-embedqa-mistral-7b-v2, an
+                  embedding model, not Mistral 4 Large.                                  NOT RUN
+  MiniMax         minimaxai/minimax-m3.1-flash   (the family's only entry)
+                  window 1000000: the list states none; the provider's model page
+                  https://build.nvidia.com/minimaxai/minimax-m3.1-flash/modelcard says
+                  "Context window: Up to 1M tokens". The lower reading of "1M" is taken;
+                  it only bounds what the relay refuses, and no run nears it.           RUN
+  Nemotron        UNDECIDED: no version was stated and nine ids containing "nemotron" tie
+                  on `created`, so the rule picks none. Put to the owner.               NOT RUN
+  GLM             z-ai/glm-5.3-flash             (the family's only entry)
+                  window 1048576: the list states none; the provider's model page
+                  https://build.nvidia.com/z-ai/glm-5-3-flash/modelcard says "Context
+                  length up to 1,048,576 tokens".                                         RUN
+
+Order (4.6 e): Beam T1, Beam T2, then Kimi, MiniMax, GLM, each T1 then T2.
