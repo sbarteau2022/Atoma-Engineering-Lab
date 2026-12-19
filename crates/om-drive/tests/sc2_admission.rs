@@ -10,6 +10,8 @@
 //!   behind it that do, skip-ahead window k = 4.
 //! - Mixed lanes: an interactive request behind held background load, and
 //!   the background still finishing.
+//! - Packet SC-2b (`fcfs-lane` version 2): the same traces re-measured with
+//!   numbers preregistered in the report's §7 before the run.
 //! - Replay: a run under `fcfs-lane` verifies byte for byte through
 //!   `verify_run` in every regulator mode; Off and Shadow write the same
 //!   scheduler decisions.
@@ -194,6 +196,25 @@ fn p1_long_first() -> Vec<Request> {
 /// are first preemptions of sequences that were never victims before
 /// (5 of the 7), which no rule of this packet addresses.
 ///
+/// SC-2b (`fcfs-lane` version 2; predicted before the run, unchanged at
+/// 56 / 7 / 2 / 166 from the take order and admission preemption, which
+/// read no field P1 sets): diagnosis of the 7 (which grower preempted
+/// whom, at which step) found two policy-rule causes. (a) At step 22 a
+/// short request preempted the long one (19 pages, 75 computed tokens)
+/// because the cheap candidate was protected: version 2 does not take an
+/// own-class victim whose expected loss exceeds the grower's while the
+/// step holds another sequence. (b) A victim re-admitted when only its
+/// first chunk fitted was short again within steps and preempted again
+/// (generated 0): version 2 holds a recompute, while anything runs, until
+/// its whole prompt fits. Rule (b) was chosen after reading P1's trace,
+/// so P1 does not test it independently. MEASURED: 49 steps, 5
+/// preemptions, worst 2, 64 computed tokens thrown away; steps and worst
+/// meet H-SC-1, 5 > 4 does not. The 5 left are the long request's
+/// decodes growing into pages that requests admitted on a first-chunk fit
+/// hold: the fit rule admits without reserving for the growth of what
+/// runs (the default's lazy admission, by design); no rule of this packet
+/// changes it.
+///
 /// ACTING (after merging SC-1c, `7988336`): `fcfs-lane+regulated` gives 53
 /// steps, 1 preemption, 16 computed tokens thrown away, which meets H-SC-1;
 /// `fcfs-reuse+regulated` gives the same four numbers on this trace, so the
@@ -231,7 +252,11 @@ fn h_sc_1_p1_long_first_at_24_pages_under_fcfs_lane() {
     assert!(lane.steps <= 64, "H-SC-1 killed: {} steps", lane.steps);
     assert!(lane.steps <= 56 && worst <= 2);
     assert!(lane.stats.preemptions > 4, "H-SC-1 now met: update the row");
-    assert_eq!(lane.stats.preempted_tokens, 166);
+    assert!(
+        lane.stats.preemptions < 7,
+        "SC-2b's rules no longer reach P1"
+    );
+    assert_eq!(lane.stats.preempted_tokens, 64);
     // Acting: the regulator over fcfs-lane (fcfs-lane+regulated), and over
     // fcfs-reuse for comparison, on the same trace.
     let acting = |p, name| {
@@ -278,7 +303,7 @@ fn h_sc_1_p1_long_first_at_24_pages_under_fcfs_lane() {
     );
 }
 
-const PIN_P1: (u64, u64, u64) = (56, 7, 2);
+const PIN_P1: (u64, u64, u64) = (49, 5, 2);
 const PIN_P1_ACTING: (u64, u64, u64, u64) = (53, 1, 1, 16);
 
 // ------------------------------------------------------------- H-SC-2
@@ -415,15 +440,13 @@ fn mixed(load: bool) -> Vec<(u64, Request)> {
     out
 }
 
-/// The stated bound: an interactive request arriving behind background load
-/// gets its first token no later than with the load absent plus the steps
-/// from its arrival until a running slot is free (admission does not
-/// preempt a running sequence, so a full set of running background
-/// sequences is waited for; the waiting background queue is not). The
-/// trace was written expecting a free slot at arrival; the run shows all
-/// six slots held then, so the bound is the measured slot wait, read from
-/// the run. Background still finishes with its tokens and the interactive
-/// request is never the victim.
+/// The stated bound (packet SC-2b): an interactive request arriving behind
+/// background load gets its first token within 1 + 2 = 3 steps of its
+/// arrival (the load-absent value plus 2). Background still finishes with
+/// its tokens and the interactive request is never the victim.
+///
+/// SC-2 (version 1) measured 5 with the bound read as load-absent plus
+/// slot wait (2 steps); the account below is kept as it was.
 ///
 /// MEASURED, BOUND NOT MET (2026-12-19, first run): first token 5 steps
 /// after arrival against 1 with the load absent and 13 under `fcfs-reuse`
@@ -434,6 +457,14 @@ fn mixed(load: bool) -> Vec<(u64, Request)> {
 /// admission order, and the background sequences were admitted earlier.
 /// Class order inside a step (the take order) is fixed structure of the
 /// core, not a decision point of this packet; it is owed.
+///
+/// SC-2b, MEASURED, BOUND MET (`fcfs-lane` version 2, predicted <= 3,
+/// expected 1, before the run): first token 1 step after arrival, equal to
+/// the load-absent run (FCFS 13). The interactive request took the slot of
+/// a running background request (admission preemption, by expected loss),
+/// was offered the step's budget first (take order) and its 8-token prompt
+/// ran in one piece. Two background sequences were preempted (each once,
+/// 0 generated tokens lost); all eight finished with their tokens.
 #[test]
 fn an_interactive_request_behind_background_load_is_not_held_by_it() {
     let f = Fixture::new(false);
@@ -460,23 +491,24 @@ fn an_interactive_request_behind_background_load_is_not_held_by_it() {
         lane.stats.preemptions,
         lane.victims,
     );
-    // Steps from the interactive arrival (step 6) until a slot is free.
+    // Every slot was held when it arrived: the slot it ran in was taken.
     let max = mixed_shape().max_running as usize;
-    let slot_wait = lane
-        .running_at
-        .range(6..)
-        .find(|(_, &n)| n < max)
-        .map(|(&t, _)| t - 6)
-        .unwrap();
-    println!("mixed lanes: slot wait {slot_wait}");
-    // The bound as stated is NOT met: see the test's documentation.
+    assert_eq!(lane.running_at[&6], max);
+    // The bound: 1 + 2 steps.
     assert!(
-        lane.ttft[&20] > absent.ttft[&20] + slot_wait,
-        "the stated bound now holds: update the row and this test"
+        lane.ttft[&20] <= absent.ttft[&20] + 2,
+        "the stated bound does not hold: {} against {} absent",
+        lane.ttft[&20],
+        absent.ttft[&20]
     );
-    // What is met: the waiting background queue does not hold it.
     assert!(lane.ttft[&20] < fcfs.ttft[&20]);
-    assert_eq!(slot_wait, 2);
+    // Only background sequences lost a slot or pages, each at most
+    // OVERTAKE_LIMIT times.
+    assert!(lane
+        .victims
+        .iter()
+        .all(|(&id, &(n, _))| (1..=8).contains(&id)
+            && n <= u64::from(om_sched::policy::OVERTAKE_LIMIT)));
     // No starvation: every background request finished, with its tokens.
     for id in 1..=8u64 {
         assert_eq!(lane.tokens[&id], fcfs.tokens[&id], "request {id}");
@@ -491,7 +523,7 @@ fn an_interactive_request_behind_background_load_is_not_held_by_it() {
     );
 }
 
-const PIN_MIXED: (u64, u64, u64) = (5, 1, 13);
+const PIN_MIXED: (u64, u64, u64) = (1, 1, 13);
 
 // --------------------------------------------------------------- replay
 

@@ -141,12 +141,34 @@ fn a_background_request_is_overtaken_at_most_eight_times() {
     let order = admitted_order(&s);
     let at = order.iter().position(|&r| r == 1).unwrap();
     assert_eq!(at, 8, "admitted after eight overtakes: {order:?}");
-    assert_eq!(order.len(), 13);
     // Each of the eight was written as admitted ahead of it.
-    assert_eq!(ahead(&s).len(), 8);
-    assert!(ahead(&s)
-        .iter()
-        .all(|&(r, i, c)| r != 1 && i >= 1 && c == 0));
+    let before: Vec<_> = ahead(&s).into_iter().take(8).collect();
+    assert!(before.iter().all(|&(r, i, c)| r != 1 && i >= 1 && c == 0));
+    // fcfs-lane v2 (packet SC-2b): once running it may lose its slot to a
+    // waiting interactive request (admission preemption), at most
+    // OVERTAKE_LIMIT times, and is admitted again; every request finishes.
+    let by_admission = preempted_for(&s)
+        .into_iter()
+        .filter(|&(v, f)| v == 1 && f != 1)
+        .count();
+    assert!(by_admission <= crate::policy::OVERTAKE_LIMIT as usize);
+    assert_eq!(order.iter().filter(|&&r| r == 1).count(), 1 + by_admission);
+    let mut distinct = order.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 13);
+}
+
+fn preempted_for(s: &Session) -> Vec<(u64, u64)> {
+    decisions(s)
+        .into_iter()
+        .filter_map(|d| match d {
+            Decision::Preempted {
+                victim, for_seq, ..
+            } => Some((victim, for_seq)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// An admission order outside its options faults the core by name.
@@ -189,4 +211,131 @@ fn only_a_policy_with_an_order_writes_an_admission_ahead() {
     assert!(ahead(&pressed(Box::new(crate::policy::FcfsLazyLru))).is_empty());
     assert!(ahead(&pressed(Box::new(crate::policy::FcfsReuse))).is_empty());
     assert!(!ahead(&pressed(Box::new(crate::policy::FcfsLane))).is_empty());
+}
+
+// ------------------------------------------------------- packet SC-2b
+
+/// A policy that answers what `fcfs-lane` answers except at the two new
+/// points, where it answers `take` / `preempt` as given.
+struct Answers {
+    take: fn(&crate::policy::TakeOrderView<'_>) -> Option<Vec<usize>>,
+    preempt: fn(&crate::policy::AdmissionPreemptView<'_>) -> Option<usize>,
+}
+
+impl Policy for Answers {
+    fn id(&self) -> crate::policy::PolicyId {
+        crate::policy::FcfsLane.id()
+    }
+    fn rules(&self) -> &'static str {
+        "scripted answers"
+    }
+    fn admission(&self, v: &crate::policy::AdmissionView) -> Admission {
+        crate::policy::FcfsLane.admission(v)
+    }
+    fn admission_order(&self, v: &crate::policy::WaitingView<'_>) -> Option<Vec<usize>> {
+        crate::policy::FcfsLane.admission_order(v)
+    }
+    fn take_order(&self, v: &crate::policy::TakeOrderView<'_>) -> Option<Vec<usize>> {
+        (self.take)(v)
+    }
+    fn admission_preempt(&self, v: &crate::policy::AdmissionPreemptView<'_>) -> Option<usize> {
+        (self.preempt)(v)
+    }
+    fn evict(&self, v: &EvictionView<'_>) -> Vec<crate::policy::Victim> {
+        crate::policy::FcfsLane.evict(v)
+    }
+    fn take(&self, v: &SeqView) -> Take {
+        crate::policy::FcfsLane.take(v)
+    }
+    fn preempt(&self, v: &PreemptView<'_>) -> Option<usize> {
+        crate::policy::FcfsLane.preempt(v)
+    }
+}
+
+/// A take order that is not a permutation faults the core by name.
+#[test]
+fn a_take_order_that_is_not_a_permutation_faults_by_name() {
+    let mut s = session_with(
+        cfg(false, false),
+        Box::new(Answers {
+            take: |v| Some(vec![0; v.running.len() + 1]),
+            preempt: |_| None,
+        }),
+    );
+    s.submit(req(1, vec![1, 2, 3], 1)).unwrap();
+    let e = s.next_step().unwrap_err();
+    assert_eq!(e.kind, RefusalKind::PolicyAnswer);
+    assert_eq!(e.detail, [POINT_TAKE_ORDER, 2, 1]);
+    let mut s = session_with(
+        cfg(false, false),
+        Box::new(Answers {
+            take: |v| Some(vec![v.running.len()]),
+            preempt: |_| None,
+        }),
+    );
+    s.submit(req(1, vec![1, 2, 3], 1)).unwrap();
+    let e = s.next_step().unwrap_err();
+    assert_eq!(e.detail, [POINT_TAKE_ORDER, 1, 1]);
+}
+
+/// An admission preemption out of range faults the core by name.
+#[test]
+fn an_admission_preemption_out_of_range_faults_by_name() {
+    let mut k = cfg(false, false);
+    k.max_running = 1;
+    let mut s = session_with(
+        k,
+        Box::new(Answers {
+            take: |_| None,
+            preempt: |v| Some(v.candidates.len()),
+        }),
+    );
+    s.submit(background(req(1, vec![1, 2, 3], 4))).unwrap();
+    s.submit(req(2, vec![4, 5, 6], 1)).unwrap();
+    let e = s.next_step().unwrap_err();
+    assert_eq!(e.kind, RefusalKind::PolicyAnswer);
+    assert_eq!(e.detail, [POINT_ADMIT_PREEMPT, 1, 1]);
+}
+
+/// Every slot held by background: an interactive request arriving behind
+/// them takes the slot of the cheapest one, is taken first in its step,
+/// and the run replays; the background request finishes.
+#[test]
+fn an_interactive_request_preempts_a_background_one_for_a_slot_and_replays() {
+    let mut k = cfg(false, false);
+    k.max_running = 2;
+    let mut s = session_with(k, Box::new(crate::policy::FcfsLane));
+    s.submit(background(req(1, (1..=8).collect(), 6))).unwrap();
+    s.submit(background(req(2, (10..=13).collect(), 6)))
+        .unwrap();
+    for _ in 0..3 {
+        step(&mut s);
+    }
+    s.submit(req(3, (20..=23).collect(), 2)).unwrap();
+    let _ = run(&mut s, scripted_answers);
+    // Request 2 (4 computed + its decodes) costs less than request 1.
+    let p = preempted_for(&s);
+    assert_eq!(p.first(), Some(&(2, 3)), "{p:?}");
+    let order = admitted_order(&s);
+    assert_eq!(order.iter().filter(|&&r| r == 2).count(), 2);
+    assert!(order.contains(&3));
+    crate::replay::verify(
+        s.input_log(),
+        s.decision_log(),
+        Box::new(crate::policy::FcfsLane),
+    )
+    .unwrap();
+    // fcfs-reuse: nobody is preempted for an admission.
+    let mut k = cfg(false, false);
+    k.max_running = 2;
+    let mut r = session_with(k, Box::new(crate::policy::FcfsReuse));
+    r.submit(background(req(1, (1..=8).collect(), 6))).unwrap();
+    r.submit(background(req(2, (10..=13).collect(), 6)))
+        .unwrap();
+    for _ in 0..3 {
+        step(&mut r);
+    }
+    r.submit(req(3, (20..=23).collect(), 2)).unwrap();
+    let _ = run(&mut r, scripted_answers);
+    assert!(preempted_for(&r).is_empty());
 }

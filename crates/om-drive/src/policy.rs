@@ -103,7 +103,9 @@
 //! unregulated `fcfs-lane` run's (tested in `tests/sc2_admission.rs`).
 //! Acting reports [`LANE_ACTING_POLICY_NAME`] and [`lane_acting_rules`]:
 //! the admission order (window, class order, barrier) and the re-admission
-//! guard are `fcfs-lane`'s and are never handed to the regulator; the
+//! guard are `fcfs-lane`'s and are never handed to the regulator, and so
+//! (packet SC-2b, `fcfs-lane` version 2, this policy version 2) are its
+//! take order and its admission preemption; the
 //! admission rule is asked as above for each request the order names (the
 //! same two lossless options, the same cost terms); evict, settle and
 //! shrink are as over `fcfs-reuse`; at preempt option 0 is `fcfs-lane`'s
@@ -253,16 +255,16 @@ predicted error 0 except at evict; ties go to the default";
 /// policy (`fcfs-lane`).
 pub const LANE_ACTING_POLICY_NAME: &str = "fcfs-lane+regulated";
 /// The version of that policy.
-pub const LANE_ACTING_POLICY_VERSION: u32 = 1;
+pub const LANE_ACTING_POLICY_VERSION: u32 = 2;
 
 /// Packet SC-2. What the acting regulated policy over `fcfs-lane` states
 /// before the rules of the acting policy over `fcfs-reuse`, which follow it
 /// in [`lane_acting_rules`].
 pub const LANE_ACTING_OWN_RULES: &str = "\
 the policy fcfs-lane asks first and its answer is the default option of every decision; \
-the admission order (the window of 4 by class rank then queue order, the barrier after 8 overtakes) and the re-admission guard are fcfs-lane's and are not asked; \
+the admission order (the window of 4 by class rank then queue order, the barrier after 8 overtakes), the take order (class rank, then admission order), admission preemption of a less urgent class and the re-admission guard are fcfs-lane's (version 2) and are not asked; \
 admission is asked, as below, for each request the order names; \
-preempt: option 0 is fcfs-lane's victim; option 1 (fcfs-lazy-lru's victim) is offered only when, besides the conditions below, it is of the same class rank as option 0; when fcfs-lane answers nobody (the guard) nothing is asked; \
+preempt: option 0 is fcfs-lane's victim; option 1 (fcfs-lazy-lru's victim) is offered only when, besides the conditions below, it is of the same class rank as option 0; when fcfs-lane answers nobody (the guard, or its own-class victim costs more than the grower) nothing is asked; \
 every other rule as fcfs-reuse+regulated version 3 with fcfs-lane in place of fcfs-reuse, whose rules are: ";
 
 /// Packet SC-2. The rules of the acting regulated policy over `fcfs-lane`:
@@ -1223,6 +1225,20 @@ impl Policy for RegulatedPolicy {
         self.inner.policy().admission_order(view)
     }
 
+    fn take_order(&self, view: &om_sched::policy::TakeOrderView<'_>) -> Option<Vec<usize>> {
+        // Packet SC-2b: the take order is the wrapped policy's, not asked.
+        self.inner.policy().take_order(view)
+    }
+
+    fn admission_preempt(
+        &self,
+        view: &om_sched::policy::AdmissionPreemptView<'_>,
+    ) -> Option<usize> {
+        // Packet SC-2b: admission preemption is the wrapped policy's, not
+        // asked.
+        self.inner.policy().admission_preempt(view)
+    }
+
     fn evict(&self, view: &EvictionView<'_>) -> Vec<Victim> {
         if self.inner.reuse_family() {
             return self.evict_reuse(view);
@@ -1511,6 +1527,7 @@ mod tests {
             class: 0,
             position: 0,
             requeued: false,
+            prompt_pages: 0,
         }
     }
 

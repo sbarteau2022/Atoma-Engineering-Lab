@@ -46,16 +46,18 @@
 //! predictions (Laplace's and the cells'), and which one prices an
 //! eviction is the regulator's choice, by accumulated surprise.
 //!
-//! The third policy, [`FcfsLane`] (`fcfs-lane`, version 1, packet SC-2,
-//! the same report's D4), is `fcfs-reuse` with the admission and victim
+//! The third policy, [`FcfsLane`] (`fcfs-lane`, version 2, packet SC-2,
+//! the same report's D4; version 2 is packet SC-2b), is `fcfs-reuse` with the admission and victim
 //! rules below; its rules text is [`LANE_OWN_RULES`] followed by the whole
 //! of [`REUSE_RULES`], so a change to `fcfs-reuse` changes its digest:
 //!
 //! | Method | Rule | Frontier |
 //! |---|---|---|
 //! | [`Policy::admission_order`] | the barrier alone (the first waiting request overtaken [`OVERTAKE_LIMIT`] = 8 times or more), else the waiting requests by (class rank, queue position), the first [`SKIP_AHEAD_WINDOW`] = 4 | bounded skip-ahead and quotas (LIT-A-SCHED-27, -44); the overtake bound is JustFit's (-44) |
-//! | [`Policy::admission`] | the default's fit rule, asked for each request of the order; a hold moves on to the next | |
-//! | [`Policy::preempt`] | re-admission guard: a grower preempted before, fewer than [`PROTECT_STEPS`] steps since re-admission, preempts nobody while the step holds another sequence; else the highest class rank present, then `fcfs-reuse`'s rule | two classes, interactive over background (LIT-A-SCHED-46) |
+//! | [`Policy::admission`] | the default's fit rule, asked for each request of the order; a hold moves on to the next; version 2: while any sequence runs, a request put back by a preemption is held until its whole recompute fits (`prompt_pages`) | |
+//! | [`Policy::preempt`] | re-admission guard: a grower preempted before, fewer than [`PROTECT_STEPS`] steps since re-admission, preempts nobody while the step holds another sequence; else the highest class rank present, then `fcfs-reuse`'s rule; version 2: a victim of the grower's own class whose [`expected_loss`] exceeds the grower's is not taken while the step holds another sequence (the grower waits instead) | two classes, interactive over background (LIT-A-SCHED-46) |
+//! | [`Policy::take_order`] (v2) | the running sequences by (class rank, admission order) | class order inside a step |
+//! | [`Policy::admission_preempt`] (v2) | a running sequence of a less urgent class than the waiting request, not [`protected`] and preempted fewer than [`OVERTAKE_LIMIT`] times: the least urgent class present, then the lowest [`expected_loss`], ties to the latest admitted | the overtake bound again (LIT-A-SCHED-44) as the starvation bound |
 //! | [`Policy::evict`], [`Policy::take`], [`Policy::shrink`] | `fcfs-reuse`'s | |
 //!
 //! Why the guard and not "hold a re-admission until its first chunk fits
@@ -69,7 +71,9 @@
 //! admissions of any class, then nothing behind it is admitted before it.
 //!
 //! Fixed structure, not a decision point: decode sequences are considered
-//! before prefill sequences, each in admission order; the waiting queue is
+//! before prefill sequences, each in the take order ([`Policy::take_order`],
+//! admission order by default; the step-ahead decode plan keeps admission
+//! order); the waiting queue is
 //! FIFO with preempted requests in front; leaf-first eviction restricts the
 //! candidates; the budget is flat (one unit per query token).
 //!
@@ -155,6 +159,11 @@ pub struct AdmissionView {
     pub position: u32,
     /// Packet SC-2. The request was put back by a preemption.
     pub requeued: bool,
+    /// Packet SC-2b. Pages its whole prompt needs beyond its cache hit (for
+    /// a request put back by a preemption, its whole recompute), plus the
+    /// pages that requests admitted earlier in this pass still draw at
+    /// their first step, as `pages_needed` counts them.
+    pub prompt_pages: u32,
 }
 
 /// Packet SC-2. One waiting request as the admission order reads it.
@@ -177,6 +186,33 @@ pub struct WaitingView<'a> {
     pub waiting: &'a [WaitingEntry],
     pub running: u32,
     pub max_running: u32,
+}
+
+/// Packet SC-2b. One running sequence as the take order reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TakeEntry {
+    pub seq_id: u64,
+    /// The rank of its lane class (0 = interactive, 1 = background).
+    pub class: u8,
+}
+
+/// Packet SC-2b. What the take order reads: the running sequences, in
+/// admission order (index = position in that order).
+#[derive(Clone, Copy, Debug)]
+pub struct TakeOrderView<'a> {
+    pub running: &'a [TakeEntry],
+}
+
+/// Packet SC-2b. What the admission-preemption rule reads: a waiting request
+/// the admission order named that cannot be admitted now (no running slot
+/// is free, or it was held), and the running sequences it could displace.
+#[derive(Clone, Copy, Debug)]
+pub struct AdmissionPreemptView<'a> {
+    pub waiting: WaitingEntry,
+    /// Every running sequence, in admission order.
+    pub candidates: &'a [RunView],
+    /// A running slot is free (the request was held for pages or snapshots).
+    pub slot_free: bool,
 }
 
 /// What the eviction rule reads.
@@ -352,6 +388,26 @@ pub trait Policy {
     /// front is asked and a hold ends the pass, and the digest of a policy
     /// that answers `None` is not changed by this method.
     fn admission_order(&self, _view: &WaitingView<'_>) -> Option<Vec<usize>> {
+        None
+    }
+
+    /// Packet SC-2b. The order in which the running sequences are offered
+    /// the step's token budget, as a permutation of the indices of
+    /// `view.running`; asked once per phase of a step (decodes, then
+    /// prefills, as before), and the core faults on anything but a
+    /// permutation. `None` (the default) is admission order, and the digest
+    /// of a policy that answers `None` is not changed by this method.
+    fn take_order(&self, _view: &TakeOrderView<'_>) -> Option<Vec<usize>> {
+        None
+    }
+
+    /// Packet SC-2b. A waiting request named by the admission order cannot
+    /// be admitted now: preempt one running sequence for it (an index into
+    /// `view.candidates`, which the core preempts by recompute and then asks
+    /// admission again), or `None`. Asked only under a policy with an
+    /// admission order. The default answers `None`, and the digest of a
+    /// policy that answers `None` is not changed by this method.
+    fn admission_preempt(&self, _view: &AdmissionPreemptView<'_>) -> Option<usize> {
         None
     }
 
@@ -861,21 +917,26 @@ pub const MAX_ADMISSION_WINDOW: usize = 16;
 
 /// Packet SC-2. The third policy: `fcfs-reuse` with admission beyond the
 /// front request (bounded skip-ahead), class order with an overtake bound,
-/// a re-admission guard and class-first victims. Version 1.
+/// a re-admission guard and class-first victims. Version 2 (packet SC-2b)
+/// adds the class take order, admission preemption of a less urgent class
+/// and the own-class victim cost check.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FcfsLane;
 
 /// The name of the lane policy.
 pub const LANE_POLICY_NAME: &str = "fcfs-lane";
 /// The version of the lane policy.
-pub const LANE_POLICY_VERSION: u32 = 1;
+pub const LANE_POLICY_VERSION: u32 = 2;
 
 /// The rules `fcfs-lane` adds to or replaces in `fcfs-reuse`. Every constant
 /// the code reads is stated. [`FcfsLane::rules`] is this text followed by
 /// `fcfs-reuse`'s whole rules text ([`REUSE_RULES`]), so a change of
 /// `fcfs-reuse`'s rules is a change of this policy's digest.
 pub const LANE_OWN_RULES: &str = "admission: the waiting queue is FIFO with requests put back by a preemption in front; a request's overtake count is the number of requests behind it in the queue admitted while it waited; when a waiting request has been overtaken 8 times or more, the first such in queue order is the barrier and is the only request considered, so nothing behind it is admitted before it; otherwise the waiting requests are ordered by class rank (0 interactive first, then 1 background, then higher ranks), queue order within a class, and the first 4 of that order are the window; each request of the window, in that order, is admitted iff pages_free >= pages_needed and snapshots_free >= snapshots_needed after eviction (pages_needed counting the first-step pages of the requests admitted earlier in the pass), else it is held and the next is considered; after every admission the window is taken again; the pass ends when max_running sequences run or every request of the window is held; an admission at queue index i > 0 is recorded with i, and adds 1 to the overtake count of each of the i requests ahead of it; \
-preempt: re-admission guard: a sequence that needs pages, was preempted before and has completed fewer than 8 steps since its re-admission preempts nobody while the step already holds another sequence (it is left out of the step, short of pages); otherwise, among the running sequences other than the one that needs pages, only those of the highest class rank present (the least urgent) are candidates, and among them fcfs-reuse's preempt rule chooses; \
+admission of a recompute: while any sequence runs, a request put back by a preemption is admitted only iff pages_free after eviction covers the pages of its whole prompt (what it had computed, recomputed) beyond its cache hit, counted as pages_needed counts them, else it is held as above; \
+admission preemption: when the request the order names first (and not yet held in the pass) cannot be admitted, because max_running sequences run or because it was held, one running sequence is preempted for it iff one is eligible, and the request is asked again; eligible: a class rank above the waiting request's, not protected (preempted before and fewer than 8 steps completed since its re-admission), and preempted fewer than 8 times in all; among the eligible, the highest class rank present, then the lowest expected loss = computed tokens x (times preempted + 1), ties to the most recently admitted; so a background request loses its slot to an admission at most 8 times, and waiting it is overtaken at most 8 times before it is the barrier; \
+take order: inside each phase of a step (decodes, then prefills) the running sequences are offered the budget by class rank, admission order within a class; \
+preempt: re-admission guard: a sequence that needs pages, was preempted before and has completed fewer than 8 steps since its re-admission preempts nobody while the step already holds another sequence (it is left out of the step, short of pages); otherwise, among the running sequences other than the one that needs pages, only those of the highest class rank present (the least urgent) are candidates, and among them fcfs-reuse's preempt rule chooses; when the victim so chosen is of the class rank of the sequence that needs pages and its expected loss exceeds that sequence's own, nobody is preempted while the step already holds another sequence (the cheaper loss is the one that waits); \
 every other point, and these points where the text above does not replace them, as fcfs-reuse version 3, whose rules are: ";
 
 impl FcfsLane {
@@ -910,11 +971,45 @@ impl Policy for FcfsLane {
     }
 
     fn admission(&self, view: &AdmissionView) -> Admission {
+        // Version 2: a recompute is admitted only when it fits whole.
+        if view.requeued && view.running > 0 && view.pages_free < view.prompt_pages {
+            return Admission::Hold;
+        }
         FcfsLazyLru.admission(view)
     }
 
     fn admission_order(&self, view: &WaitingView<'_>) -> Option<Vec<usize>> {
         Some(Self::order(view))
+    }
+
+    fn take_order(&self, view: &TakeOrderView<'_>) -> Option<Vec<usize>> {
+        let mut idx: Vec<usize> = (0..view.running.len()).collect();
+        idx.sort_by_key(|&i| (view.running[i].class, i));
+        Some(idx)
+    }
+
+    fn admission_preempt(&self, view: &AdmissionPreemptView<'_>) -> Option<usize> {
+        let eligible = |c: &RunView| {
+            c.class > view.waiting.class && !protected(c) && c.times_preempted < OVERTAKE_LIMIT
+        };
+        let top = view
+            .candidates
+            .iter()
+            .filter(|c| eligible(c))
+            .map(|c| c.class)
+            .max()?;
+        let mut best: Option<(usize, u64)> = None;
+        for (i, c) in view.candidates.iter().enumerate() {
+            if !eligible(c) || c.class != top {
+                continue;
+            }
+            let loss = expected_loss(c);
+            // `<=`: a later candidate (admitted later) wins a tie.
+            if best.is_none_or(|(_, b)| loss <= b) {
+                best = Some((i, loss));
+            }
+        }
+        best.map(|(i, _)| i)
     }
 
     fn evict(&self, view: &EvictionView<'_>) -> Vec<Victim> {
@@ -940,12 +1035,21 @@ impl Policy for FcfsLane {
             .filter(|&i| view.candidates[i].class == top)
             .collect();
         let sub: Vec<RunView> = idx.iter().map(|&i| view.candidates[i]).collect();
-        FcfsReuse
+        let pick = FcfsReuse
             .preempt(&PreemptView {
                 candidates: &sub,
                 ..*view
             })
-            .map(|j| idx[j])
+            .map(|j| idx[j])?;
+        // Version 2: within the grower's own class the cheaper loss waits.
+        let victim = &view.candidates[pick];
+        if victim.class == view.grower.class
+            && expected_loss(victim) > expected_loss(&view.grower)
+            && !view.step_empty
+        {
+            return None;
+        }
+        Some(pick)
     }
 }
 
@@ -1088,6 +1192,7 @@ mod tests {
             class: 0,
             position: 0,
             requeued: false,
+            prompt_pages: 0,
         };
         assert_eq!(p.admission(&v), Admission::Admit);
         v.pages_free = 1;
@@ -1356,6 +1461,7 @@ mod tests {
             class: 0,
             position: 0,
             requeued: false,
+            prompt_pages: 0,
         };
         assert_eq!(FcfsReuse.admission(&a), FcfsLazyLru.admission(&a));
         for v in [
@@ -1601,12 +1707,100 @@ mod tests {
                 step_empty,
             })
         };
-        // Re-admitted 7 steps ago: guarded unless the step is empty.
-        assert_eq!(pick(rc(9, 8, 1, 7, 0), false), None);
-        assert_eq!(pick(rc(9, 8, 1, 7, 0), true), Some(1));
+        // Re-admitted 7 steps ago: guarded unless the step is empty. (The
+        // grower's loss, 20 x 2 or 20, exceeds the victim's 12, so the
+        // version 2 cost check does not apply.)
+        assert_eq!(pick(rc(9, 20, 1, 7, 0), false), None);
+        assert_eq!(pick(rc(9, 20, 1, 7, 0), true), Some(1));
         // At 8 steps, or never preempted: not guarded.
-        assert_eq!(pick(rc(9, 8, 1, 8, 0), false), Some(1));
-        assert_eq!(pick(rc(9, 8, 0, 0, 0), false), Some(1));
+        assert_eq!(pick(rc(9, 20, 1, 8, 0), false), Some(1));
+        assert_eq!(pick(rc(9, 20, 0, 0, 0), false), Some(1));
+    }
+
+    #[test]
+    fn a_grower_cheaper_than_its_own_class_victim_waits() {
+        let pick = |c: &[RunView], grower: RunView, step_empty: bool| {
+            FcfsLane.preempt(&PreemptView {
+                growing: 9,
+                candidates: c,
+                grower,
+                step_empty,
+            })
+        };
+        // Same class: the victim's loss 12 exceeds the grower's 8.
+        let c = [rc(1, 40, 0, 0, 0), rc(2, 12, 0, 0, 0)];
+        assert_eq!(pick(&c, rc(9, 8, 0, 0, 0), false), None);
+        assert_eq!(pick(&c, rc(9, 8, 0, 0, 0), true), Some(1));
+        // Equal losses: the victim is taken.
+        assert_eq!(pick(&c, rc(9, 12, 0, 0, 0), false), Some(1));
+        // A less urgent victim is taken whatever it costs.
+        let c = [rc(1, 40, 0, 0, 1)];
+        assert_eq!(pick(&c, rc(9, 1, 0, 0, 0), false), Some(0));
+    }
+
+    #[test]
+    fn the_take_order_is_class_then_admission() {
+        let r = [
+            TakeEntry {
+                seq_id: 5,
+                class: 1,
+            },
+            TakeEntry {
+                seq_id: 6,
+                class: 0,
+            },
+            TakeEntry {
+                seq_id: 7,
+                class: 1,
+            },
+            TakeEntry {
+                seq_id: 8,
+                class: 0,
+            },
+        ];
+        assert_eq!(
+            FcfsLane.take_order(&TakeOrderView { running: &r }),
+            Some(vec![1, 3, 0, 2])
+        );
+        assert_eq!(FcfsReuse.take_order(&TakeOrderView { running: &r }), None);
+        assert_eq!(FcfsLazyLru.take_order(&TakeOrderView { running: &r }), None);
+    }
+
+    #[test]
+    fn admission_preempts_only_a_less_urgent_unprotected_unspent_class() {
+        let w = |class| WaitingEntry {
+            request: 20,
+            class,
+            requeued: false,
+            overtaken: 0,
+        };
+        let ask = |c: &[RunView], class| {
+            FcfsLane.admission_preempt(&AdmissionPreemptView {
+                waiting: w(class),
+                candidates: c,
+                slot_free: false,
+            })
+        };
+        // Lowest expected loss among the background: 30 x 1 < 20 x 2.
+        let c = [rc(1, 4, 0, 0, 0), rc(2, 20, 1, 9, 1), rc(3, 30, 0, 0, 1)];
+        assert_eq!(ask(&c, 0), Some(2));
+        // A background request waiting preempts nobody of its own class.
+        assert_eq!(ask(&c, 1), None);
+        // Protected (re-admitted 3 steps ago) and spent (8 preemptions)
+        // background sequences are not eligible.
+        let c = [rc(2, 20, 1, 3, 1), rc(3, 30, 8, 50, 1), rc(4, 4, 0, 0, 0)];
+        assert_eq!(ask(&c, 0), None);
+        // Ties go to the most recently admitted.
+        let c = [rc(2, 10, 0, 0, 1), rc(3, 10, 0, 0, 1)];
+        assert_eq!(ask(&c, 0), Some(1));
+        assert_eq!(
+            FcfsReuse.admission_preempt(&AdmissionPreemptView {
+                waiting: w(0),
+                candidates: &c,
+                slot_free: false,
+            }),
+            None
+        );
     }
 
     #[test]

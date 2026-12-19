@@ -46,7 +46,12 @@
 //!   a re-admission guard, class-first victims): P1 in 56 steps and 7
 //!   preemptions, none preempted more than twice, so H-SC-1 is met on steps
 //!   and on the worst victim and not on preemptions
-//!   (`om-drive/tests/sc2_admission.rs`). The B4 and M6 flags
+//!   (`om-drive/tests/sc2_admission.rs`). Packet SC-2b (`fcfs-lane`
+//!   version 2: class take order, admission preemption of background for
+//!   interactive, the own-class victim cost check, whole-recompute
+//!   re-admission): P1 in 49 steps and 5 preemptions, worst victim 2, still
+//!   not met on preemptions; the mixed-lane interactive request's first
+//!   token in 1 step, its stated bound of 3 met. The B4 and M6 flags
 //!   of the source (calibrated budget, superpage, SRPT, prefix-hit order,
 //!   weighted budget, session hazard, spill) are off by default there, have
 //!   no caller, and rest on simulated evidence; they are not here.

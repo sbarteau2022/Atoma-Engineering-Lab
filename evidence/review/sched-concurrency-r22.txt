@@ -373,6 +373,13 @@ SC-2 (cloud) D4 bounded skip-ahead with class quota; Fill-and-Squeeze test (H-SC
      P1 Off: the take order and admission preemption change nothing there (every P1 request
      is interactive), predicted 56 steps, 7 preemptions, worst 2, 166 tokens; whether the 7
      fall depends on the diagnosis, and no number is predicted for that before it.
+     SC-2b MEASURED: mixed lanes, interactive first token 1 step after arrival (met, as
+     predicted), all background finished. P1 Off 49 steps, 5 preemptions, worst 2, 64 tokens
+     (H-SC-1 still not met on preemptions). Diagnosis found two rule causes, both fixed in
+     v2: a cheap grower preempting the costly long request because the cheap candidate was
+     protected, and victims re-admitted on a first-chunk fit preempted again at once. The
+     whole-recompute rule was read off P1's trace, so P1 does not test it independently.
+     The 5 left come from first-chunk admission not reserving for the growth of what runs.
 SC-3 (cloud) D5 `Lane` in om-ir + Request + input receipt + server route field + harness side;
      codec version bump with refusal of the old version by name.
 SC-4 (cloud, then M1) D1 width decision with the SV-8 controller reused; reference-engine

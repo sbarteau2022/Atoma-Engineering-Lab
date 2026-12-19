@@ -21,11 +21,11 @@
 //! | Here | Source | State |
 //! |---|---|---|
 //! | `lookup` | `lookup`, 760-782 | carried |
-//! | `admit` | `admit`, 1105-1177 | carried; the admit-or-hold step is [`Policy::admission`]; every admit and hold is recorded (F10); packet SC-2: under a policy with an admission order ([`Policy::admission_order`]) the order's requests are asked in turn and an admission at queue index above 0 is recorded (`AdmittedAhead`) |
+//! | `admit` | `admit`, 1105-1177 | carried; the admit-or-hold step is [`Policy::admission`]; every admit and hold is recorded (F10); packet SC-2: under a policy with an admission order ([`Policy::admission_order`]) the order's requests are asked in turn and an admission at queue index above 0 is recorded (`AdmittedAhead`); packet SC-2b: a request the order names that cannot be admitted (no slot, or held) is offered to [`Policy::admission_preempt`], which may preempt one running sequence for it |
 //! | `evict_pages` | `evict_pages`, 807-896 | carried; leaf-first filter and refcount rule kept; victims come from [`Policy::evict`]; each round is one typed record with a per-victim outcome (F12); the Host placement is recorded as not honoured |
 //! | `evict_snapshots` | `evict_snapshots`, 956-969 | carried |
 //! | `preempt` | `preempt`, 1181-1211 | carried; adds a per-request thrash count (F14) |
-//! | `build_step` | `next_step`, 1228-1380 | carried with flat weights; the take decision is [`Policy::take`], the victim is [`Policy::preempt`]; running out of pages ends only that request (F2) |
+//! | `build_step` | `next_step`, 1228-1380 | carried with flat weights; the take decision is [`Policy::take`], the victim is [`Policy::preempt`]; running out of pages ends only that request (F2); packet SC-2b: within each phase the sequences are taken in [`Policy::take_order`] (admission order by default) |
 //! | `register_full_blocks` | `register_full_blocks`, 1384-1442 | carried without the typed trie and the session hazard |
 //! | `finish` | `finish`, 1445-1474 | carried |
 //! | `complete_step` | `complete_step`, 1484-1577 | rebuilt: validate everything, then apply (F4, F7) |
@@ -76,10 +76,10 @@ use crate::log::{
 };
 use crate::pages::{key as pkey, BlockHash, BlockManager};
 use crate::policy::{
-    buckets_of, calibrated_probability, policy_digest, reuse_probability, Admission, AdmissionView,
-    DraftView, EvictionView, PageMeta, Phase, Placement, Policy, PreemptView, Ratio,
-    ReuseCalibration, RunView, SeqView, Settled, ShrinkView, Take, WaitingEntry, WaitingView,
-    MAX_ADMISSION_WINDOW,
+    buckets_of, calibrated_probability, policy_digest, reuse_probability, Admission,
+    AdmissionPreemptView, AdmissionView, DraftView, EvictionView, PageMeta, Phase, Placement,
+    Policy, PreemptView, Ratio, ReuseCalibration, RunView, SeqView, Settled, ShrinkView, Take,
+    TakeEntry, TakeOrderView, WaitingEntry, WaitingView, MAX_ADMISSION_WINDOW,
 };
 use crate::record::{
     CancelState, Decision, EvictStop, InputEvent, NoPlanReason, PlanEntry, PlanLimit, Release,
@@ -153,6 +153,10 @@ pub const POINT_PREEMPT: u64 = 4;
 pub const POINT_SHRINK: u64 = 5;
 /// See [`POINT_EVICT`]. Packet SC-2: the admission order.
 pub const POINT_ORDER: u64 = 6;
+/// See [`POINT_EVICT`]. Packet SC-2b: the take order.
+pub const POINT_TAKE_ORDER: u64 = 7;
+/// See [`POINT_EVICT`]. Packet SC-2b: admission preemption.
+pub const POINT_ADMIT_PREEMPT: u64 = 8;
 
 fn skey(s: SnapRef) -> (u32, u32) {
     (s.index, s.generation)
@@ -1610,10 +1614,11 @@ impl SchedulerCore {
     fn admit(&mut self) -> Result<(), Refusal> {
         let mut committed_pages = 0usize;
         let mut held: BTreeSet<u64> = BTreeSet::new();
-        while self.running.len() < self.cfg.max_running as usize {
+        loop {
             if self.waiting.is_empty() {
                 break;
             }
+            let full = self.running.len() >= self.cfg.max_running as usize;
             let entries: Vec<WaitingEntry> = self
                 .waiting
                 .iter()
@@ -1631,7 +1636,7 @@ impl SchedulerCore {
             });
             let Some(order) = order else {
                 // Head of line: the front only, a hold ends the pass.
-                if !self.try_admit(0, &mut committed_pages)? {
+                if full || !self.try_admit(0, &mut committed_pages)? {
                     break;
                 }
                 continue;
@@ -1649,11 +1654,91 @@ impl SchedulerCore {
             let Some(&pick) = order.iter().find(|&&i| !held.contains(&entries[i].request)) else {
                 break;
             };
-            if !self.try_admit(pick, &mut committed_pages)? {
-                held.insert(entries[pick].request);
+            if !full && self.try_admit(pick, &mut committed_pages)? {
+                continue;
             }
+            // Packet SC-2b: not admitted (no slot, or held); the policy may
+            // preempt a running sequence for it, and then it is asked again.
+            if self.admission_preempt(entries[pick], !full)? {
+                continue;
+            }
+            if full {
+                break;
+            }
+            held.insert(entries[pick].request);
         }
         Ok(())
+    }
+
+    /// Packet SC-2b. Asks the policy whether to preempt a running sequence
+    /// for the waiting request `w`, and preempts it if so; answers whether
+    /// it did.
+    fn admission_preempt(&mut self, w: WaitingEntry, slot_free: bool) -> Result<bool, Refusal> {
+        let candidates: Vec<RunView> = self.running.iter().map(|s| self.run_view(s)).collect();
+        let Some(pick) = self.policy.admission_preempt(&AdmissionPreemptView {
+            waiting: w,
+            candidates: &candidates,
+            slot_free,
+        }) else {
+            return Ok(false);
+        };
+        if pick >= candidates.len() {
+            return Err(Refusal::new(
+                RefusalKind::PolicyAnswer,
+                w.request,
+                [POINT_ADMIT_PREEMPT, pick as u64, candidates.len() as u64],
+            ));
+        }
+        self.preempt(pick, w.request)?;
+        Ok(true)
+    }
+
+    /// One running sequence as the preemption rules read it.
+    fn run_view(&self, s: &Seq) -> RunView {
+        RunView {
+            seq_id: s.req.id,
+            pages_held: s.pages.len() as u32,
+            generated: s.generated,
+            times_preempted: self.times_preempted.get(&s.req.id).copied().unwrap_or(0),
+            computed: s.computed,
+            steps: s.steps,
+            class: s.req.lane.class.rank(),
+        }
+    }
+
+    /// Packet SC-2b. The running sequences' ids in the order the policy
+    /// offers them the step's budget: its take order, else admission order.
+    fn take_order(&self) -> Result<Vec<u64>, Refusal> {
+        let entries: Vec<TakeEntry> = self
+            .running
+            .iter()
+            .map(|s| TakeEntry {
+                seq_id: s.req.id,
+                class: s.req.lane.class.rank(),
+            })
+            .collect();
+        let Some(order) = self.policy.take_order(&TakeOrderView { running: &entries }) else {
+            return Ok(entries.iter().map(|e| e.seq_id).collect());
+        };
+        // A permutation: every index once, in range.
+        let fault = |i: usize| {
+            Refusal::new(
+                RefusalKind::PolicyAnswer,
+                entries.first().map_or(0, |e| e.seq_id),
+                [POINT_TAKE_ORDER, i as u64, entries.len() as u64],
+            )
+        };
+        if order.len() != entries.len() {
+            return Err(fault(order.len()));
+        }
+        let mut seen = vec![false; entries.len()];
+        for &i in &order {
+            if i >= entries.len() || seen[i] {
+                return Err(fault(i));
+            }
+            seen[i] = true;
+        }
+        Ok(order.iter().map(|&i| entries[i].seq_id).collect())
     }
 
     /// Asks the policy about `waiting[idx]` and admits it if it fits and
@@ -1714,6 +1799,9 @@ impl SchedulerCore {
             class,
             position: idx as u32,
             requeued: was_requeued,
+            prompt_pages: (*committed_pages
+                + (prompt_len.div_ceil(pt) as usize).saturating_sub(hit_pages.len()))
+                as u32,
         };
         let short = self.free_pages.len() < total_need_pages || self.free_snaps.len() < need_snaps;
         // The policy may hold a request that fits. It may not admit one
@@ -1939,7 +2027,8 @@ impl SchedulerCore {
     }
 
     /// Source `next_step`, 1233-1380: decode sequences first, then prefill
-    /// sequences, each in admission order, within the token budget and the
+    /// sequences, each in admission order (packet SC-2b: in the policy's
+    /// take order when it states one), within the token budget and the
     /// per-step sequence cap, with pages assigned lazily.
     fn build_step(&mut self) -> Result<Option<StepPlan>, Refusal> {
         let pt = self.cfg.page_tokens;
@@ -1948,7 +2037,7 @@ impl SchedulerCore {
         let mut budget = cap;
         let mut chosen: Vec<(u64, u32, u64)> = Vec::new();
         for phase_decode in [true, false] {
-            let order: Vec<u64> = self.running.iter().map(|s| s.req.id).collect();
+            let order = self.take_order()?;
             for seq_id in order {
                 if chosen.len() >= self.cfg.max_seqs_per_step as usize || budget == 0 {
                     break;
@@ -2054,26 +2143,13 @@ impl SchedulerCore {
                         }
                     }
                     while self.free_pages.len() < missing {
-                        let run_view = |s: &Seq| RunView {
-                            seq_id: s.req.id,
-                            pages_held: s.pages.len() as u32,
-                            generated: s.generated,
-                            times_preempted: self
-                                .times_preempted
-                                .get(&s.req.id)
-                                .copied()
-                                .unwrap_or(0),
-                            computed: s.computed,
-                            steps: s.steps,
-                            class: s.req.lane.class.rank(),
-                        };
                         let candidates: Vec<RunView> = self
                             .running
                             .iter()
                             .filter(|s| s.req.id != seq_id)
-                            .map(run_view)
+                            .map(|s| self.run_view(s))
                             .collect();
-                        let grower = run_view(&self.running[i]);
+                        let grower = self.run_view(&self.running[i]);
                         let answer = self.policy.preempt(&PreemptView {
                             growing: seq_id,
                             candidates: &candidates,
