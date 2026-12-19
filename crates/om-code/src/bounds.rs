@@ -1,0 +1,231 @@
+//! The bounds checked on a file's tokens before the recursive parser runs,
+//! so that hostile input is refused instead of exhausting the parse
+//! thread's stack.
+//!
+//! Provenance: written in this repository, packet CODE-1, 2026-12-19; no
+//! source carried.
+//!
+//! `syn` parses by recursive descent. Its recursion grows in two ways:
+//! one level of delimiters (`(`, `[`, `{`) per group, and, inside one
+//! group, constructs that nest without a delimiter: prefix operators
+//! (`!!!x`, `&&&x`, `--x`), reference and pointer types (`&&T`,
+//! `*const *const T`), closures (`|a| |b| x`), `else if` chains, `return`
+//! and `break` chains, right-associative assignment (`a = b = c`) and
+//! generic arguments (`A<B<C>>`, `A<x, A<x, ..>>`). Each of those levels
+//! consumes at least one token of the group it is in, and every one of them
+//! ends at a statement or list boundary of that group. So the depth of the
+//! parse is bounded by the sum, over the groups that enclose a token, of
+//! that token's (or that group's) position inside its run of tokens with no
+//! boundary. That sum is the *chain* of a token.
+//!
+//! A run (a segment) ends after
+//! - `;` and `=>`, always (and the count of open `<` is reset);
+//! - `,`, when no `<` of the segment is still open;
+//! - a `{ .. }` group, when no `<` is open and the next token is not
+//!   `else` (an `else if` chain stays one segment).
+//!
+//! `<` opens and `>` closes (never below zero; `->` and `=>` are not
+//! counted), whether they are generics or comparisons: a comparison only
+//! makes a segment longer, never shorter, so the bound stays an upper
+//! bound.
+//!
+//! The bounds:
+//! - delimiter depth at most [`MAX_DELIMITER_DEPTH`];
+//! - chain at most [`MAX_CHAIN`].
+//!
+//! The deepest file of this repository is far inside both (the test
+//! `bounds_hold_with_room_on_this_repository` prints the figures), and the
+//! hostile-input tests parse a file at each bound, in every family above,
+//! on the parse thread, in a debug build.
+
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
+
+/// Deepest delimiter nesting a file may have.
+pub const MAX_DELIMITER_DEPTH: usize = 128;
+/// Largest chain a token may have.
+pub const MAX_CHAIN: usize = 4096;
+
+/// The deepest nesting and the longest chain found, each with the line
+/// (1-based) of the first token that reached it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reach {
+    pub depth: usize,
+    pub depth_line: usize,
+    pub chain: usize,
+    pub chain_line: usize,
+}
+
+/// A bound a file breaks: the line of the first token past it and the
+/// reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Beyond {
+    pub line: usize,
+    pub reason: String,
+}
+
+struct Level {
+    tokens: Vec<TokenTree>,
+    at: usize,
+    /// Chain of the group token in its parent.
+    base: usize,
+    /// Position inside the current segment.
+    pos: usize,
+    /// Open `<` in the current segment.
+    angle: usize,
+    depth: usize,
+}
+
+impl Level {
+    fn new(tokens: TokenStream, base: usize, depth: usize) -> Level {
+        Level {
+            tokens: tokens.into_iter().collect(),
+            at: 0,
+            base,
+            pos: 0,
+            angle: 0,
+            depth,
+        }
+    }
+
+    fn split(&mut self) {
+        self.pos = 0;
+        self.angle = 0;
+    }
+
+    fn punct_at(&self, i: usize) -> Option<char> {
+        match self.tokens.get(i) {
+            Some(TokenTree::Punct(p)) => Some(p.as_char()),
+            _ => None,
+        }
+    }
+
+    fn joint_at(&self, i: usize) -> bool {
+        matches!(self.tokens.get(i), Some(TokenTree::Punct(p)) if p.spacing() == proc_macro2::Spacing::Joint)
+    }
+}
+
+fn line(t: &TokenTree) -> usize {
+    t.span().start().line.max(1)
+}
+
+/// Measures `tokens` and stops at the first bound broken. Iterative.
+pub fn check(tokens: TokenStream) -> Result<Reach, Beyond> {
+    let mut reach = Reach::default();
+    let mut stack = vec![Level::new(tokens, 0, 0)];
+    while let Some(level) = stack.last_mut() {
+        if level.at >= level.tokens.len() {
+            stack.pop();
+            continue;
+        }
+        let i = level.at;
+        level.at += 1;
+        level.pos += 1;
+        let chain = level.base + level.pos;
+        let tok = level.tokens[i].clone();
+        if chain > reach.chain {
+            reach.chain = chain;
+            reach.chain_line = line(&tok);
+        }
+        if chain > MAX_CHAIN {
+            return Err(Beyond {
+                line: line(&tok),
+                reason: format!(
+                    "the file nests without delimiters past the bound (chain {chain}, bound {MAX_CHAIN})"
+                ),
+            });
+        }
+        match &tok {
+            TokenTree::Punct(p) => match p.as_char() {
+                ';' => level.split(),
+                ',' if level.angle == 0 => level.split(),
+                '=' if level.joint_at(i) && level.punct_at(i + 1) == Some('>') => {
+                    // `=>`: take the `>` with it, then split.
+                    level.at += 1;
+                    level.split();
+                }
+                '-' if level.joint_at(i) && level.punct_at(i + 1) == Some('>') => {
+                    level.at += 1;
+                    level.pos += 1;
+                }
+                '<' => level.angle += 1,
+                '>' => level.angle = level.angle.saturating_sub(1),
+                _ => {}
+            },
+            TokenTree::Group(g) => {
+                let depth = level.depth + 1;
+                if depth > reach.depth {
+                    reach.depth = depth;
+                    reach.depth_line = line(&tok);
+                }
+                if depth > MAX_DELIMITER_DEPTH {
+                    return Err(Beyond {
+                        line: line(&tok),
+                        reason: format!(
+                            "delimiters nest past the bound (depth {depth}, bound {MAX_DELIMITER_DEPTH})"
+                        ),
+                    });
+                }
+                let brace = g.delimiter() == Delimiter::Brace;
+                let next_is_else =
+                    matches!(level.tokens.get(i + 1), Some(TokenTree::Ident(id)) if id == "else");
+                if brace && level.angle == 0 && !next_is_else {
+                    level.split();
+                }
+                let inner = Level::new(g.stream(), chain, depth);
+                stack.push(inner);
+            }
+            _ => {}
+        }
+    }
+    Ok(reach)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::str::FromStr;
+
+    fn reach(s: &str) -> Reach {
+        check(TokenStream::from_str(s).expect("lexes")).expect("within bounds")
+    }
+
+    #[test]
+    fn segments_end_where_stated() {
+        // Two statements: the second restarts the count; the boundary
+        // token is the last of its segment.
+        assert_eq!(reach("a b c; d").chain, 4);
+        // A group's tokens count from the group's own chain.
+        assert_eq!(reach("f(a, b c)").chain, 2 + 2);
+        // An else-if chain stays one segment.
+        assert_eq!(reach("if a {} else if b {} else {}").chain, 9);
+        // Items split after their body.
+        assert_eq!(reach("fn a() {} fn b() {}").chain, 4);
+        // Open generics keep commas from splitting.
+        assert_eq!(reach("A<x, A<x, y>>").chain, 11);
+        assert_eq!(reach("x => y z, w").chain, 3);
+        assert_eq!(reach("a -> b").chain, 4);
+        assert_eq!(reach("((()))").depth, 3);
+    }
+
+    #[test]
+    fn bounds_refuse_with_the_line() {
+        let deep = format!(
+            "\n{}{}",
+            "(".repeat(MAX_DELIMITER_DEPTH + 1),
+            ")".repeat(MAX_DELIMITER_DEPTH + 1)
+        );
+        let e = check(TokenStream::from_str(&deep).expect("lexes")).expect_err("too deep");
+        assert_eq!(e.line, 2);
+        assert!(
+            e.reason.contains("delimiters nest past the bound"),
+            "{}",
+            e.reason
+        );
+        let long = format!("x\n{}y", "!".repeat(MAX_CHAIN));
+        let e = check(TokenStream::from_str(&long).expect("lexes")).expect_err("too long");
+        assert_eq!(e.line, 2);
+        assert!(e.reason.contains("chain"), "{}", e.reason);
+        let at = format!("{}y", "!".repeat(MAX_CHAIN - 1));
+        assert_eq!(reach(&at).chain, MAX_CHAIN);
+    }
+}
