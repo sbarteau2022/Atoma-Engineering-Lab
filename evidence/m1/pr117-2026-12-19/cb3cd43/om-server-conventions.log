@@ -1,0 +1,23 @@
+== 2026-12-19T19:54:54Z BEFORE
+vm.swapusage: total = 5120.00M  used = 3470.00M  free = 1650.00M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/dev/pr117-notls head 7ef30e0a54b65de6c5b038be34847fd221bb148b
+== cmd: cargo test --release --offline --locked -p om-server --features mlx --test conventions -- --nocapture --test-threads=1
+   Compiling om-server v0.1.0 (/Users/alexbutkovich/dev/pr117-notls/crates/om-server)
+    Finished `release` profile [optimized] target(s) in 1.64s
+     Running tests/conventions.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-server/39683afad0faffb5/out/conventions-39683afad0faffb5)
+
+running 2 tests
+test a_planted_gated_offset_is_refused_by_name_on_the_4bit_checkpoint ... ok
+test a_planted_gated_offset_is_refused_by_name_on_the_8bit_checkpoint ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.99s
+
+== exit 0
+== 2026-12-19T19:55:03Z AFTER
+vm.swapusage: total = 5120.00M  used = 3470.00M  free = 1650.00M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

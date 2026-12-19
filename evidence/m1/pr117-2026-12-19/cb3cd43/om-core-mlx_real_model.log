@@ -1,0 +1,41 @@
+== 2026-12-19T19:20:00Z BEFORE
+vm.swapusage: total = 5120.00M  used = 3990.06M  free = 1129.94M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/dev/pr117-notls head 7ef30e0a54b65de6c5b038be34847fd221bb148b
+== cmd: cargo test --release --offline --locked -p om-core --features mlx --test mlx_real_model -- --nocapture --test-threads=1
+   Compiling libc v0.2.191
+   Compiling om-ir v0.1.0 (/Users/alexbutkovich/dev/pr117-notls/crates/om-ir)
+   Compiling serde v1.0.230
+   Compiling om-engine-sys v0.1.0 (/Users/alexbutkovich/dev/pr117-notls/crates/om-engine-sys)
+   Compiling om-core v0.1.0 (/Users/alexbutkovich/dev/pr117-notls/crates/om-core)
+   Compiling cpufeatures v0.2.17
+   Compiling sha2 v0.10.9
+   Compiling om-discover v0.1.0 (/Users/alexbutkovich/dev/pr117-notls/crates/om-discover)
+    Finished `release` profile [optimized] target(s) in 21.61s
+     Running tests/mlx_real_model.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-core/da166dfdad41b31b/out/mlx_real_model-da166dfdad41b31b)
+
+running 13 tests
+test a_planted_norm_offset_is_refused_naming_the_role ... ok
+test a_seeded_step_is_refused_by_name ... ok
+test a_tensor_under_the_text_prefix_that_the_forward_does_not_read_is_refused ... ok
+test a_tower_no_prefix_declares_is_refused_by_tensor_name ... ok
+test an_empty_ignored_prefix_is_refused_before_the_engine ... ok
+test an_engine_whose_known_answer_is_not_the_pinned_one_is_refused ... ok
+test another_geometry_is_refused_naming_what_differs ... ok
+test another_weights_digest_is_refused_with_both_values ... ok
+test the_4bit_checkpoint_hands_a_prefilled_sequence_over_through_the_pool ... ok
+test the_4bit_checkpoint_runs_a_step_under_both_attention_reads ... ok
+test the_8bit_checkpoint_hands_a_prefilled_sequence_over_through_the_pool ... ok
+test the_8bit_checkpoint_runs_a_step_under_both_attention_reads ... ok
+test the_other_checkpoint_is_refused_for_this_identity ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 51.38s
+
+== exit 0
+== 2026-12-19T19:21:14Z AFTER
+vm.swapusage: total = 5120.00M  used = 3934.06M  free = 1185.94M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

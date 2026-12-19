@@ -1,0 +1,376 @@
+== 2026-12-19T19:18:29Z BEFORE
+vm.swapusage: total = 5120.00M  used = 4054.06M  free = 1065.94M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix head cb3cd431e024a972b9b9d67ec16f33f478949a4d45fb65ade96812761bda3dce
+== cmd: native/rt/tests/run_tests.sh
+=== test_plan_validator
+PASS valid_multi_seq_shared_prefix_recurrent
+PASS valid_multi_seq_shared_prefix_attention_only
+PASS valid_seeded_sampling_and_drafts
+PASS rejects_drafts_without_blocks
+PASS valid_greedy_ignores_sampling_params
+PASS valid_empty_plan
+PASS valid_positions_at_u32_limit
+PASS copy_plan_is_deep
+PASS rejects_abi_version
+PASS rejects_mode_not_single_bit
+PASS rejects_null_with_count
+PASS rejects_counts_above_limits
+PASS accepts_counts_at_limits
+PASS rejects_cu_seqlens_shape
+PASS rejects_query_len_mismatch
+PASS rejects_zero_query_len
+PASS rejects_first_position_mismatch
+PASS rejects_block_count_mismatch
+PASS rejects_position_overflow
+PASS rejects_block_range_out_of_bounds
+PASS rejects_page_index_out_of_range
+PASS rejects_page_generation_zero
+PASS rejects_zero_page_tokens
+PASS rejects_tokens_out_of_vocab
+PASS rejects_duplicate_seq_id
+PASS rejects_flags_and_reserved
+PASS rejects_emit_logits_not_bool
+PASS rejects_draft_count_above_max
+PASS rejects_drafts_whose_positions_overflow_uint32
+PASS rejects_draft_range_out_of_bounds
+PASS rejects_sampling_kind
+PASS rejects_seeded_temperature
+PASS rejects_seeded_top_p
+PASS rejects_missing_snapshot_in_with_context
+PASS rejects_snapshot_in_without_context
+PASS rejects_none_snapshot_with_index
+PASS rejects_missing_snapshot_out
+PASS rejects_snapshot_index_out_of_range
+PASS rejects_duplicate_snapshot_out
+PASS rejects_snapshot_out_aliasing_snapshot_in
+PASS rejects_snapshots_without_recurrent_layers
+PASS rejects_written_page_shared_with_reader
+PASS rejects_written_page_shared_with_writer
+PASS rejects_written_page_twice_in_own_table
+PASS rejects_overlapping_ranges_covering_written_slot
+PASS accepts_shared_read_pages_in_any_order
+PASS written_slots_prefill
+PASS written_slots_decode_across_page_boundary
+PASS written_slots_page_tokens_one
+PASS written_slots_rejects_bad_args
+PASS canonical_identical_for_copies
+PASS canonical_changes_with_every_field
+PASS valid_embed_spans_non_overlapping
+PASS rejects_invalid_embed_spans
+54 tests, 0 failures
+=== test_pools
+PASS pool_initial_state
+PASS pool_alloc_zero_and_generations
+PASS pool_alloc_all_or_nothing
+PASS pool_empty_pool
+PASS pool_zero_fill_on_alloc_and_realloc
+PASS pool_stale_after_free
+PASS pool_unknown_refs_are_stale
+PASS pool_spill_restore_roundtrip
+PASS pool_restore_stale_host_refs
+PASS pool_spill_without_host_slot
+PASS pool_restore_without_device_page
+PASS pool_spill_pinned_is_busy
+PASS pool_copy
+PASS pool_free_validates_all_first
+PASS pool_pin_all_or_nothing
+PASS pool_pin_counts_stack
+PASS pool_counters_through_lifecycle
+PASS snap_initial_and_alloc_all_or_nothing
+PASS snap_empty_store
+PASS snap_zero_fill_on_realloc
+PASS snap_stale_refs
+PASS snap_free_validates_all_first
+PASS snap_pin_all_or_nothing_and_stacking
+PASS a_pool_whose_bytes_overflow_is_refused_by_name
+PASS checked_mul_and_checked_int_refuse_what_does_not_fit
+PASS a_null_buffer_is_refused_by_the_pool
+PASS the_pool_checks_refuse_what_the_calls_refuse_and_change_nothing
+PASS page_slot_retires_instead_of_wrapping
+PASS page_slot_handing_out_max_generation_then_retires
+PASS spill_then_restore_retires_exhausted_host_slot
+PASS snapshot_slot_retires_instead_of_wrapping
+PASS debug_hook_rejects_live_slots
+PASS a_flipped_byte_in_any_block_of_a_page_is_refused_by_name
+PASS a_flipped_byte_in_any_block_of_a_snapshot_is_refused_by_name
+PASS no_nonce_repeats_across_ten_thousand_writes
+PASS a_used_up_write_number_is_refused_by_name
+PASS content_check_needs_a_key
+PASS content_check_off_computes_no_digest_and_on_digests_what_is_live
+PASS copy_forward_makes_the_source_immutable
+39 tests, 0 failures
+=== test_sha256
+PASS nist_empty
+PASS nist_abc
+PASS nist_two_block
+PASS nist_million_a
+PASS incremental_split_every_offset
+PASS update_u32_u64_little_endian
+PASS empty_update_is_noop
+7 tests, 0 failures
+=== test_content_tag
+PASS both_paths_give_the_nist_tags
+PASS both_paths_agree_at_every_length_and_past_the_parallel_size
+PASS a_nonce_holds_every_field
+PASS write_numbers_rise_and_refuse_at_the_end
+PASS each_key_from_the_system_is_its_own
+5 tests, 0 failures
+=== test_attention
+PASS single_sequence_prefill
+PASS decode_with_context
+PASS three_sequences_one_plan
+PASS gqa_ratios_1_2_4
+PASS sliding_window
+PASS page_tokens_1_and_16
+PASS nonzero_layer_offset
+PASS batch_invariance_bitwise
+PASS invalid_head_ratio_and_layer
+9 tests, 0 failures
+=== test_position
+PASS tppe_matches_owner_reference_tppe_pages_py
+PASS tppe_state_matches_tppe_rs_coordinates
+PASS tppe_spirals_out_strictly
+PASS tppe_fails_closed
+PASS rope_half_split_partial_like_qwen
+PASS rope_proportional_like_gemma4_global
+PASS rope_interleaved_and_nope
+PASS validate_position_rejects_bad_geometry
+8 tests, 0 failures
+=== test_reference_executor
+PASS shape_and_layout
+PASS same_plan_twice_bit_identical
+PASS chunked_prefill_continuity
+PASS batch_invariance
+PASS greedy_is_argmax_lowest_index
+PASS greedy_tie_break_picks_lowest_index
+PASS seeded_sampling_deterministic_and_seed_sensitive
+PASS construction_rejections
+PASS kv_sharing_layout_and_behaviour
+PASS drafts_unsupported_on_that_sequence_only
+PASS resume_from_the_deepest_checkpoint_matches_a_full_replay
+PASS a_non_finite_logit_row_is_refused_and_not_sampled
+12 tests, 0 failures
+=== test_engine
+PASS version_and_describe
+PASS invalid_model_descs
+PASS invalid_pool_descs
+PASS mlx_executor_unsupported
+PASS weight_conventions_are_stated_and_checked
+PASS null_arguments
+PASS page_and_snapshot_management
+PASS prefill_two_sequences
+PASS determinism_across_fresh_engines
+PASS batch_invariance
+PASS decode_continues_prefill
+PASS state_io_restart_equals_continuous
+PASS busy_at_max_in_flight_one
+PASS not_ready_and_pinned_pages_busy
+PASS not_ready_polling_converges
+PASS unknown_ticket
+PASS collect_small_buffers_does_not_consume
+PASS stale_refs_rejected_at_submit
+PASS invalid_plan_rejected_at_submit
+PASS draft_plan_completes_unsupported
+PASS destroy_with_uncollected_tickets
+PASS relayed_decode_equals_the_planned_decode
+PASS an_unresolvable_relay_fails_its_sequence_alone
+PASS a_malformed_relay_is_refused_at_submit
+PASS step_capture_holds_what_a_live_read_gives
+PASS a_failed_step_is_captured_too
+PASS unreleased_captures_bound_submit
+PASS end_sequence_refuses_only_for_its_own_step
+PASS a_refused_pool_call_does_not_tell_the_executor_the_pools_changed
+29 tests, 0 failures
+=== test_rope_tppe_ab
+RoPE (A) vs TPPE (B) — preregistration v1.0.1
+    H1 arm A: deterministic yes, batch-invariant yes, chunk-continuous yes
+    H1 arm B: deterministic yes, batch-invariant yes, chunk-continuous yes
+H1  PASS       both arms keep determinism, batch invariance and chunked-prefill continuity (prefix-cache exactness: Rust scheduler gates, run separately)
+    H2 A max |dscore|/(|q||k|) = 2.276e-08  (threshold <= 1e-4)
+    H2 B max |dscore|/(|q||k|) = 9.328e-03  (predicted (0, 0.1025]); B min = 3.850e-11
+H2  PASS       A translation-invariant; B deviates only through the radial scale, within the derived bound
+    H3 max |theta - linear law| over p <= 262144 = 1.010e-07 rad (threshold <= 1e-5); max |psi| = 0.000e+00
+H3  PASS       positional-only TPPE phases are locked to the linear law (delta = 0)
+    H4 at p = 262144: w = 6258.2 turns, u = 21.9606, rho = 0.999999999420, margin = 5.803e-10
+H4  PASS       TPPE stays finite, inside the ball and strictly spiralling to 262144 positions
+    H5 relocation error / |k|: A 2.934e-08, B 2.951e-08 (threshold <= 1e-4)
+H5  PASS       re-rotating a stored key equals encoding it at the new position (toy K is prefix-independent: says nothing about cross-prefix reuse)
+    H6 ns per encoded 64-dim head (CPU reference, sanitizer build, median of 5): A 2709, B 4112
+H6  PASS       cost reported (no threshold); TPPE phases are table lookups after the first visit
+0 hypothesis(es) falsified
+=== test_diag
+PASS diag_builder_shape
+PASS long_message_is_visibly_cut
+PASS refusals_name_site_field_and_values
+PASS in_flight_limit_says_how_many
+  step failure text: ticket 1 plan 55 seq[1] seq_id=8: reference executor: speculative drafts are not implemented by the CPU oracle for this step: drafts are verified after one query token with context (draft_count=2, query_len=6, context_len=0)
+PASS per_sequence_refusal_keeps_its_reason
+  step failure text: ticket 1 plan 9: executor failed: RT_INTERNAL: tppe: radius failed strict spiral expansion at position 51
+PASS executor_failure_keeps_its_message
+PASS step_timeline_is_ordered_and_sums_to_the_totals
+PASS timeline_does_not_touch_receipts
+PASS bf16_without_a_backend_is_refused_not_downgraded
+PASS pin_and_unpin_are_all_or_nothing
+10 tests, 0 failures
+=== test_completion
+rt_engine_destroy: engine ended faulted: completion: rt_complete_fn threw; the callback must not throw (ticket=1, cause=unexpected exception: test callback broke its contract)
+rt_engine_destroy: engine ended faulted: completion: rt_complete_fn threw; the callback must not throw (ticket=1, cause=unexpected exception: test callback broke its contract)
+rt_engine_destroy: engine ended faulted: worker: could not queue the completion callback for the completion thread; delivered on the execution thread (cause=out of host memory)
+rt_engine_destroy: engine ended faulted: worker: could not queue the completion callback for the completion thread; delivered on the execution thread (cause=out of host memory)
+rt_engine_destroy: engine ended faulted: worker: could not queue the completion callback for the completion thread; delivered on the execution thread (cause=out of host memory)
+PASS the_default_is_inline_and_the_extension_is_announced
+PASS mode_refusals_say_why
+PASS inline_a_parked_callback_holds_the_next_step_and_is_measured
+PASS detached_a_parked_callback_does_not_hold_the_next_step
+PASS the_mode_does_not_touch_tokens_or_receipts
+PASS destroy_delivers_every_owed_callback
+  fault text: completion: rt_complete_fn threw; the callback must not throw (ticket=1, cause=unexpected exception: test callback broke its contract)
+  fault text: completion: rt_complete_fn threw; the callback must not throw (ticket=1, cause=unexpected exception: test callback broke its contract)
+PASS a_throwing_callback_latches_the_fault_with_its_text
+PASS under_load_every_callback_runs_exactly_once_and_in_order
+PASS detached_the_backlog_is_reported_and_none_of_it_is_lost
+PASS destroy_blocks_on_a_parked_callback_and_delivers_after_its_release
+PASS a_callback_that_reenters_the_engine_does_not_deadlock
+PASS inline_gap_of_a_ticket_queued_before_the_previous_finished
+  fault text: worker: could not queue the completion callback for the completion thread; delivered on the execution thread (cause=out of host memory)
+PASS detached_a_failed_hand_over_faults_the_engine_and_still_delivers_once
+PASS detached_a_failed_hand_over_keeps_callbacks_one_at_a_time_and_in_order
+PASS detached_a_failed_hand_over_waits_for_the_tickets_still_owed_before_it
+PASS the_completion_refusals_carry_their_values
+16 tests, 0 failures
+=== test_fault
+rt_engine_destroy: engine ended faulted: worker: unpin failed after the step; pins may be leaked (ticket=2, pool=pages, cause=RT_INVALID_ARGUMENT: unpin: page 2 has 0 pins, unpinning 1)
+rt_engine_destroy: engine ended faulted: worker: queued ticket is missing from the ticket map (ticket=2, in_flight=1)
+rt_engine_destroy: engine ended faulted: completion: rt_complete_fn threw; the callback must not throw (ticket=1, cause=unexpected exception: test callback broke its contract)
+PASS break_refusals_say_why
+  fault text: worker: unpin failed after the step; pins may be leaked (ticket=2, pool=pages, cause=RT_INVALID_ARGUMENT: unpin: page 2 has 0 pins, unpinning 1)
+PASS a_lost_pin_latches_the_fault_and_every_later_submit_is_refused
+  fault text: worker: queued ticket is missing from the ticket map (ticket=2, in_flight=1)
+PASS a_vanished_ticket_latches_the_fault
+PASS a_second_fault_is_not_dropped_and_a_step_reports_its_own_cause
+PASS pin_and_unpin_forget_their_counts_when_the_refusal_text_runs_out_of_memory
+PASS corrupt_page_byte_is_refused_by_the_next_deterministic_read
+PASS content_check_is_off_by_default_and_a_deterministic_step_does_not_hash
+7 tests, 0 failures
+=== test_substrate
+  substrate os=2 arch=2 logical_cores=8 perf_cores=4 memory_bytes=8589934592 page_bytes=16384 backends=1 known=15 cpu="Apple M1"
+PASS substrate_reports_this_machine
+PASS substrate_null_out_is_refused
+  accel kind=1 unified_memory=1 working_set_bytes=5726633984 max_buffer_bytes=4294967296 known=7 name="Apple M1"
+PASS accelerator_is_reported_or_named_as_unprobed
+PASS accelerator_null_out_is_refused
+  accel_arch kind=1 known=1 arch_id="applegpu_g13g" families_asked=63 families=49 features_probed=7 features=7 note=""
+PASS accelerator_arch_is_reported_or_named_as_unprobed
+PASS accelerator_arch_null_out_is_refused
+6 tests, 0 failures
+=== test_qmv_rows_check
+PASS calls_that_keep_every_rule_are_taken
+PASS rows_zero_is_refused_by_name
+PASS rows_above_the_cap_are_refused_by_name
+PASS cols_not_a_multiple_of_512_are_refused_by_name
+PASS the_other_rules_are_refused_by_name
+PASS the_first_broken_rule_is_named
+PASS a_matrix_the_32_bit_offsets_cannot_index_is_refused_by_name
+7 tests, 0 failures
+=== test_sampling
+PASS finite_rows_pass
+PASS an_empty_row_is_refused
+PASS a_non_finite_value_is_refused_at_its_first_index
+PASS greedy_on_a_passed_row_is_the_lowest_index_of_the_maximum
+PASS seeded_on_a_passed_row_is_fixed_by_its_inputs_and_stays_in_top_k
+PASS the_greedy_rule_answers_zero_on_a_nan_first_row_and_the_check_refuses_that_row
+6 tests, 0 failures
+=== test_paged_decode
+device architecture: applegpu_g13g
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1 L=8 shuffled (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=17 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=17 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=17 L=8 shuffled (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1024 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1024 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1024 L=8 shuffled (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=4096 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=4096 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=4096 L=8 shuffled (unsupported -> gather path)
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=1 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=1 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=1 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=2 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=2 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=2 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=8193 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=8193 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=8193 L=8 shuffled (unsupported -> gather path)
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=1 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=1 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=1 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=2 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=2 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=2 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=8 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=8 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=8 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=1 identity 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=1 reversed 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=1 shuffled 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=2 identity 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=2 reversed 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=2 shuffled 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=8 identity 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=8 reversed 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=8 shuffled 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] negative control ctx=64 corrupted block table detected=1
+  [PASS] negative control ctx=2048 corrupted block table detected=1
+  [PASS] negative control ctx=9000 corrupted block table detected=1
+U-BIT: 120 pass, 0 fail, 15 skipped (unsupported shapes), negative controls ok
+=== test_qmv_rows
+8-bit: 0 outputs differ; 518 sums of eight depend on the order
+PASS at_8bit_each_row_has_the_bits_mlx_gives_it_alone
+4-bit: 0 outputs differ; 518 sums of eight depend on the order
+PASS at_4bit_each_row_has_the_bits_mlx_gives_it_alone
+RU 8-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_8bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+RU 4-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_4bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+PASS ru_refuses_the_planted_faults_before_launch
+5 tests, 0 failures
+=== test_mlx_model_executor
+PASS settings_default_is_valid
+PASS settings_refusals
+PASS weights_descriptor_refusals
+PASS unimplemented_shapes_are_refused_by_name
+PASS unproven_steps_are_refused_by_name
+PASS the_verify_arm_takes_only_the_gates_drafts
+PASS construction_refusals
+7 tests, 0 failures
+
+=== summary: 18 passed, 0 failed
+  PASS test_plan_validator
+  PASS test_pools
+  PASS test_sha256
+  PASS test_content_tag
+  PASS test_attention
+  PASS test_position
+  PASS test_reference_executor
+  PASS test_engine
+  PASS test_rope_tppe_ab
+  PASS test_diag
+  PASS test_completion
+  PASS test_fault
+  PASS test_substrate
+  PASS test_qmv_rows_check
+  PASS test_sampling
+  PASS test_paged_decode
+  PASS test_qmv_rows
+  PASS test_mlx_model_executor
+== exit 0
+== 2026-12-19T19:20:00Z AFTER
+vm.swapusage: total = 5120.00M  used = 3990.06M  free = 1129.94M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

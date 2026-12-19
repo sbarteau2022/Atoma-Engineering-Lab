@@ -1,0 +1,15 @@
+== 2026-12-19T19:21:49Z BEFORE
+vm.swapusage: total = 5120.00M  used = 3934.06M  free = 1185.94M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/dev/pr117-notls head 7ef30e0a54b65de6c5b038be34847fd221bb148b
+== cmd: /Users/alexbutkovich/dev/targets/mtest/mc1/release/mc1-chk /Users/alexbutkovich/models/Qwen3.5-0.8B-8bit
+discovered: WeightConventions { ffn_activation: Silu, norm_offsets: NormOffsets { input: 0.0, post_attention: 0.0, final_norm: 0.0, q: 0.0, k: 0.0, gated: 0.0 }, gated_delta: Some(GatedDeltaConventions { l2_eps: 1e-6, conv_activation: Silu, gate_activation: Silu, conv_layout: ChannelKernel }), source: "mlx-lm 0.32.2 (wheel mlx_lm-0.32.2-py3-none-any.whl, sha256 5c0991248cfff5872503d74f466d2532dd8cb7fb3670cb9be7a06d7305dadc04, the release the PR-MLX reference figures were taken with); models/qwen3_5.py (sha256 851449fd9989d6bf4b3c4fed92ddc3be5f1e781eb2246f89c54d7eff2518d9c6): sanitize lines 350-372 (norm_keys input_layernorm, post_attention_layernorm, model.norm, q_norm, k_norm take +1 when has_unsanitized_conv1d; conv1d moveaxis(2, 1) when shape[-1] != 1), line 169 `nn.silu(self.conv1d(...))`, line 181 `normalize_qk(..., eps=1e-6)`, line 21 MLP = qwen3_next Qwen3NextMLP, line 22 RMSNormGated = qwen3_next Qwen3NextRMSNormGated (weight not in norm_keys); models/qwen3_5_moe.py (sha256 ef9e8e1f6a5c097b29587c8330e8eb9c9cbdc52fbb4597fbc2362606c1996619) line 52 hands its weights to the same sanitize; models/qwen3_next.py (sha256 67ca08a4d08cb7be124965e95399735e556f1eaeb21a16bc23cb88d1ac035e11) line 162 `swiglu(gate_proj(x), up_proj(x))`, line 69 `precise_swiglu(hidden, gate, x)`; models/activations.py lines 10-18 (both are silu(gate) * x); reference sanitize applies: false" }
+engine OPENED
+== exit 0
+== 2026-12-19T19:21:54Z AFTER
+vm.swapusage: total = 5120.00M  used = 3934.06M  free = 1185.94M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

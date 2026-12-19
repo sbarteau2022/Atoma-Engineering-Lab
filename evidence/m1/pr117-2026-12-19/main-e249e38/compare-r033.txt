@@ -1,0 +1,2 @@
+8bit: 413 lines compared with R-033, 0 differ, 0 extra
+4bit: 413 lines compared with R-033, 0 differ, 0 extra

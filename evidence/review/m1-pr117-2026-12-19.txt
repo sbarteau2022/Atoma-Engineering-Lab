@@ -1,0 +1,16 @@
+M1 sitting, 2026-12-19, second part. Apple M1, 8 GB. Files: evidence/m1/pr117-2026-12-19/. One build or model at a time.
+The Mac has no copy of the 36 crates the lock pins for om-server's optional `upstream-tls` feature. Runs marked (*) used a git archive
+of the named commit with those two optional dependencies taken out (notls.diff); the feature is off by default, so the code
+compiled is that of a default build. `upstream-tls` itself was not built or tested.
+
+MLX: main at e249e38f1406ba514e363b5ac6f4ee425f2f2c26d1205a4e615d3ba0cb190018 om-server mlx tests PASS (*)
+  All suites pass, 7 tests ignored by the repository; replay 413 lines per checkpoint, 0 differ from R-033.
+
+MLX: PR 117 at cb3cd431e024a972b9b9d67ec16f33f478949a4d45fb65ade96812761bda3dce PASS
+  Step 1 PASS: native/rt/tests/run_tests.sh, 18 of 18 suites (the commit itself, checked out).
+  Step 3 PASS (*): the planted offset is refused by name on both checkpoints, at Driver::open; both open when nothing is planted.
+    core.mlx: the weight conventions handed to the engine are not the ones discovery stated
+    (convention=norm_offset[gated], handed=1, stated=0)
+    om-core mlx_real_model: 13 of 13. om-server conventions: 2 of 2.
+  Step 4 PASS (*): four replays, 413 lines each, 0 differ from R-033.
+  Steps 2 and 6 were taken at d10255b and not repeated here (evidence/review/m1-day-2026-12-19.txt). Steps 0 and 5 NOT RUN: no script.
