@@ -196,3 +196,77 @@ and wire it in". Parts 1 to 4 are written and committed BEFORE any number of par
   6.5 What this does not show: any M1 time, joule or acceptance figure; any PR-RECALL-1
       cell (its preconditions (a), (c), (d) are still unmet); lane R together with lane S
       in one run (each is served alone today).
+
+7. ARM TORUS-REL: A RELATIONAL (CODE-GRAPH) ADDRESS. PREREGISTERED BEFORE ANY NUMBER.
+  Asked: Stewart 2026-12-19 04:35Z ("This of the same concept as the code graph that's native
+  to the brigade"), go 04:42Z. Reading: part 6.4's "near means similar" address, built from
+  the typed relational context the brigade's code graph carries, instead of token hashes
+  (wording) or hidden states (needs the M1). Cloud-testable on CODE because it needs no
+  model weights.
+  7.1 Grounding.
+      - Frontier: Oilbird (F-4, LIT-A-SPEC-06) is the pattern: exact key first, a second key
+        where near means similar, drafts still verified. Its second key is hidden states;
+        here it is structure. Lane-recency card parts 9-10 (PR 132) measured a SHAPE address
+        on these corpora: +5-10% accepted tokens but 71-94% empty drafts. That is the prior:
+        coverage, not precision, limits a second key.
+      - Code graph in the repo today: om-bench K-CODE (file-level import edges, PR-MEM-3)
+        is too coarse for a per-token address. The symbol-level graph (harness card §22,
+        packets CODE-1..5, syn + tree-sitter) is proposed, not built. So this arm uses the
+        token-level slice of that graph that can be computed honestly now: the typed
+        CONTAINMENT path (which scopes enclose this token, and of what kind). Cross-symbol
+        edges (calls, uses, defines) are NOT in this arm.
+      - No future leak: the address of a position may use only the bytes up to it. A probe
+        (tree-sitter 0.27.3, tree-sitter-rust 0.24.2) showed a parse of an unfinished prefix
+        collapses the open scopes into one ERROR node (`fn main() { let x = foo(1, ` ->
+        integer_literal < ERROR < source_file), so a prefix parse loses exactly the structure
+        wanted. The honest address is therefore a prefix-only typed SCOPE TRACKER over the
+        raw source bytes (comments, strings, raw strings, chars and lifetimes skipped):
+        each `{` `(` `[` pushes a scope typed by what opened it, each closer pops.
+  7.2 The scope address.
+      Scope kinds: `{` typed by the last keyword since the previous `;` `{` `}` at the same
+      depth (fn, impl, trait, mod, struct, enum, union, match, if, else, for, while, loop,
+      unsafe, async, closure `|..|`, arm `=>`), else struct-literal after an identifier, else
+      block. `(`: macro after `!`, params after `fn <name>`, call after an identifier or a
+      closer, else group. `[`: attribute after `#`, index after an identifier or a closer,
+      else array. Level 0 of the path is the current statement's lead keyword (let, return,
+      if, match, use, pub, fn, impl, struct, enum, const, static, type, mod, trait, for,
+      while, loop, else expr). Path = level 0, then the scopes innermost first, depth <= 16.
+      Each position's token is mapped to source bytes through the tokenizer's own id bytes
+      (a file whose id bytes do not concatenate to its source is excluded and counted).
+      Address: theta_j = sum_i (unit(seed', j, kind_i) >> i) mod 2^32, D = 8, the same
+      integer kernel (1+cos)^4 and table as part 3; seed' = seed ^ 0x73636f7065 ("scope").
+  7.3 Arms (CODE only; HOME leave-one-stream-out and HELD-OUT, corpora of part 4).
+      F         freq (the lane default, part 6.3).
+      S1-scope  F's exact candidates, consensus weighted by the scope kernel.
+      FB-*      F's verdict when F has exact candidates; when F misses, the last-token
+                bucket (the most recent <= 1024 positions with the same last token and a
+                stored token after them, outside the excluded stream) votes through the
+                consensus of part 3.4, with 16 voters chosen per arm:
+      FB-scope  the 16 highest scope-kernel scores, weighted by score.
+      FB-hash   the 16 highest token-hash scores (the store's own address), weighted.
+      FB-flat   the 16 most recent, weight 1 (no address).
+      FB-exact  the 16 most recent whose scope path's first 4 levels equal the query's,
+                weight 1 (exact structure, no kernel).
+      FB-oracle as FB-scope, the path read from a FULL-FILE tree-sitter parse (named
+                ancestors' kind ids). It sees the future: a diagnostic ceiling for a better
+                parser, never a candidate rule.
+      Metrics as part 4, plus on fallback steps alone: cover and precision.
+  7.4 Hypotheses (HELD-OUT decides; HOME printed beside).
+      H-R1 (the second key pays): FB-scope T/S exceeds F's by >= 2% relative.
+      H-R2 (structure beats wording at equal machinery): FB-scope exceeds FB-hash by >= 2%.
+      H-R3 (the kernel acts on a relational address): FB-scope exceeds FB-flat by >= 2% and
+           is not below FB-exact.
+      H-R4 (expected to HOLD, re-weighting inside the exact bucket, part 6.4): S1-scope is
+           within 1% of F.
+      H-R5 (cost): FB-scope ns per ask <= 30x F's.
+      Prior: H-R1 small or failing (lane card parts 9-10); H-R2 expected to hold.
+  7.5 Consequences, fixed now.
+      - H-R1 and H-R2 hold: the scope address goes into om-torus recall_store as a second key
+        (rule `scope`, exact first) selectable on lane R, in PR 135, with tests; the default
+        moves only if its HOME T/S beats freq's (HOME-only choice, as part 4).
+      - H-R2 fails: the syntax containment path is not the relational address; the next arm
+        is the symbol-level code graph (cross-symbol typed edges, harness CODE-1) or hidden
+        states (TORUS-SEM, M1). Nothing is built into crates/.
+      - FB-oracle well above FB-scope (>= 2% T/S) with H-R2 holding: structure helps and the
+        prefix tracker is the limit; the next step is a parser that types open scopes better.
+      - No PR-RECALL-1 cell, no M1 figure, no prose or JSONL claim is read from this.
