@@ -25,3 +25,15 @@ same `created` (735790403), so "latest created" breaks no tie.
                   length up to 1,048,576 tokens".                                         RUN
 
 Order (4.6 e): Beam T1, Beam T2, then Kimi, MiniMax, GLM, each T1 then T2.
+
+ADDENDUM 2026-12-19 ~15:52Z, after the eight runs above and BEFORE any Nemotron call.
+The owner's standing preference is not to be asked for routine picks, so the Nemotron tie
+is broken by a rule fixed here: the largest current chat/instruct Nemotron on the NVIDIA
+list, by total parameters in the id, excluding embedding, safety/guard, retriever and
+decision models (/v1/decisions-only endpoints).
+  Nemotron        nvidia/nemotron-3-ultra-550b-a55b (550B total; next is super-vl-120b)
+                  window 1000000: the list states none; the provider's model page
+                  https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b/modelcard
+                  says "Context Length: Up to 1M tokens"; the lower reading of "1M" is
+                  taken, as for MiniMax.                                                RUN
+Mistral 4 Large stays NOT RUN: it is not on the NVIDIA list.
