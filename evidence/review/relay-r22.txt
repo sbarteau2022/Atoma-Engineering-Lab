@@ -574,6 +574,31 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
            to repeat ("run sleep 15 four times"); the notice is a false positive there.
       Not a finding: Kimi and MiniMax timing out. NVIDIA's free endpoints stalled today;
            streaming (3.10 LIMITS) would show whether tokens were flowing.
+  6.7 Result 6: Nemotron, added after 6.6 (2026-12-19 15:49Z to 15:51Z). The tie of 6.6 was
+      broken by a rule written and pushed BEFORE any Nemotron call (3c44ef1, MODELS.txt
+      addendum): the largest current chat/instruct Nemotron by total parameters, leaving
+      out embedding, guard, retriever and decision-only models ->
+      nvidia/nemotron-3-ultra-550b-a55b, window 1000000 ("up to 1M" on its model page,
+      lower reading). Same build, scripts, confinement and options as 6.6.
+        run          outcome     turns calls exchanges     upstream_ms
+        nemotron T1  Finished     2    1     200 x2        4453, 2897
+        nemotron T2  TimeBudget   5    3     200 x5        9989, 1623, 1996, 2966, 3292
+      Both records verify; harness join 7 of 7; own edge prepared 7 of 7; no cached
+      tokens stated (0 of 1100 and 0 of 2681).
+      H-RL5 with Nemotron: finished 2 of 10. Nemotron answered in 1.6 to 10 s, against
+            229 to 289 s for GLM and no reply in 300 s for Kimi and MiniMax on the same
+            host: the NVIDIA stalls of 6.6 are per model, not the relay or the proxy.
+      H-RL9: T1 "none"; T2 exchange 5 keeps 3 of 710 tokens, the time-up summary again
+            (F-L2). Prefix share: T1 471 of 608 (0.77), T2 1605 of 2144 (0.75).
+      H-RL10: T1 replay 2 of 2 byte-identical, same outcome (holds). T2 (no prediction)
+            3 of 5: request 4's time_warning notice depends on the clock (the replay
+            ran without the upstream's latency, so the warning came later); then the
+            replay's turn 5 met F-L5.
+      HAR-NOTICE (part 7 owed "a run with a time warning"): Nemotron T2 is that run. Its
+            requests 4 and 5 carry both repeat_warning and time_warning notices; the
+            model made 3 of the 4 `sleep 15` calls before the 60 s wall. F-L7 holds here
+            too (repeat_warning on the repeats the task asked for).
+      Mistral 4 Large: still NOT RUN, not on the NVIDIA list.
 7. NEXT (packets, re-ranked by part 6)
   RELAY-LIVE  the first live runs (4.3, plan fixed in 4.6): a thread on the environment
               that allows the API hosts and holds the keys as secrets (both saved by the
