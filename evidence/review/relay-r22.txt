@@ -292,6 +292,81 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
                EXERCISED.
          H-RL10 again: Beam T1 replay byte-identical (its tools may print the clock; a miss
                whose only difference is clock text is reported as F-L6, not a kill).
+  4.9 ADDENDUM for the two relay findings of RELAY-LIVE-2 (F-L8 and F-L10, part 6.8),
+      written 2026-12-19 ~18:45Z and pushed BEFORE the code and before any of the lines
+      below is read. Both are this thread's: the report and the replay.
+      Grounding.
+      F-L8. The own-edge section renders each recorded request with this server's
+      template, which ends every prompt with a generation prompt (for the Qwen3.5
+      template `<|im_start|>assistant\n<think>\n\n</think>\n\n`). The lines "hold an
+      earlier request's whole prompt" and "rewrite earlier context" (3.1, 6.4) compare
+      a later prompt with the WHOLE earlier prompt, generation prompt included. The
+      generation prompt is not context the client sent: it is the server opening the
+      reply, and what stands in its place in the next request is the reply as the
+      client sends it back. A reply with reasoning renders its own think block there,
+      and a request that follows an unanswered one goes on with a user turn, so both
+      differ from the generation prompt without any earlier message having changed.
+      The same distinction is drawn upstream of us: QwenLM/Qwen3.6 issue 131 ("chat
+      template emits empty historical <think> blocks, causing prompt drift and cache
+      invalidation", read as a search excerpt only) separates the generation prompt of
+      a new turn from how COMPLETED turns are written again as context; only the
+      second is a rewrite. HAR-NOTICE and F-L2 were of the second kind (3 of 588, 3 of
+      710 tokens kept); 6.8's "481 of 484" is of the first.
+      F-L10. 4.7 b answers a recorded fault with the status the live edge gives it.
+      For client_gone the live edge gave the client NOTHING: it had left. Answering
+      504 on replay hands om-loop an answer it never had, and it retries (6.8: 6
+      requests for 2). The record-and-replay proxies looked at replay answers only
+      (mitmproxy server replay; WireMock records completed responses and offers faults
+      and delays as stubs written by hand; both read as search excerpts), so an
+      exchange with no answer has no precedent to copy; the faithful reading of the
+      record is "no answer came while this client waited".
+      Design.
+      a. F-L8. A prepared request's CONTEXT is its prompt before the generation prompt:
+         the ids before the start of the last span, which `render_chat` cuts for the
+         generation prompt on every chat request (`add_generation_prompt` is always
+         set at the edge). The two lines are judged against the earlier request's
+         context: "hold an earlier request's whole context" and "rewrite earlier
+         context (exchange: tokens kept of the context of the prepared request before
+         it)". A new line lists the later requests that keep that context whole and
+         do not go on with its generation prompt, as "exchange: tokens kept of the
+         generation prompt". The token line "prefix an earlier request already held"
+         is unchanged: a cache holds the generation prompt's tokens too, and that line
+         counts tokens, not requests. Report only; no record changes, and a report can
+         be made again from every kept record.
+      b. F-L10. A replayed exchange whose recorded outcome is client_gone is not
+         answered: it is held until this client leaves (recorded again as
+         client_gone) or the relay is stopped (shutdown, 503). The relay's own time
+         limit is a live setting and does not end the hold. Every other recorded
+         fault is answered as in 4.7 b, because the live client did get that answer.
+         scripts/bench/relay_replay_self.sh sends such an exchange with a 2 s limit of
+         its own and counts it as recorded when no answer came inside it.
+      Hypotheses (the 7-token generation prompt is itself a prediction, from 6.8's
+      "6 with no reply": one shared `<|im_start|>` plus 6).
+      H-RF4 (F-L8, RELAY-LIVE-2 records): "rewrite earlier context" reads "none" on
+            beam-T1-r2, beam-T2-r2 and glm-T2-r2; whole context 2 of 2, 1 of 1, 1 of 1;
+            the new line reads "2: 4 of 7, 3: 4 of 7", "2: 4 of 7" and "2: 1 of 7".
+            Kill: any other line.
+      H-RF5 (F-L8 hides no real rewrite, first-sitting records of 6.6 and 6.7): every
+            exchange listed as a rewrite there is still listed, with the same tokens
+            kept and a denominator 7 smaller ("2: 3 of 477" where it read "2: 3 of
+            484", "3: 3 of 464", "5: 3 of 703"); the records that read "none" still
+            do, and none of the ten gains an entry on the new line (the old harness
+            did not send reasoning back). Kill: a rewrite gone, or any other count.
+      H-RF6 (F-L10, glm-T2-r2 re-driven against the replay by the om-loop that made
+            the record, PR 144 at 6361a72, with --wall-seconds 60 as live; the run has
+            no tool call, so nothing a model wrote is executed): om-loop sends 2
+            requests, not 6; the replay's
+            outcome column is client_gone twice; outcome TimeBudget, 2 turns, 0 tool
+            calls; the run ends within 95 s. Kill: another count or column. Predicted
+            too, not a kill of the relay claim: both requests byte-identical (a
+            difference made of a measured time would be F-L9's kind).
+      H-RF7 (fixture): a record holding client_gone for a request, replayed: a client
+            with a 1 s limit gets no answer, the replay records client_gone, and the
+            same request sent again is held again (the last outcome stands); a stop
+            with the request held answers 503 and records shutdown. Control: on the
+            code before the change the first is answered 504 at once.
+      Not claimed: a replay still answers every ANSWERED exchange at once, so a run
+      whose course depended on how long an answer took still departs (RELAY-4).
 5. BUILD
   5.1 crates/om-server/src/relay.rs (record, chain, verify, replay, transport),
       relay_report.rs (the report), http.rs (`ServerConfig.relay`, the relay route, models
