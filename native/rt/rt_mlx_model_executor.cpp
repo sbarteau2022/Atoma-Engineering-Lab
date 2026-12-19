@@ -38,6 +38,7 @@
 // dense(), its tensors in check_tensors() and resolve_weights(), and its
 // branch in run_seq(). It is proven by the parity run PR-MLX-1 and by nothing
 // else.
+#include "rt_mlx_device.h"
 #include "rt_mlx_model_executor.h"
 #include "rt_paged_sdpa.h"
 #include "rt_sampling.h"
@@ -54,7 +55,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#if defined(__APPLE__)
 #include <dispatch/dispatch.h>
+#endif
 #include <type_traits>
 #include <unordered_set>
 #include <time.h>
@@ -115,7 +118,7 @@ private:
         Pool() {
             free.reserve(kMaxExecutors);
             for (size_t i = 0; i < kMaxExecutors; ++i)
-                free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));
+                free.push_back(mx::new_thread_unsafe_stream(rt_mlx_device()));
         }
     };
     static Pool& pool() {
@@ -174,9 +177,12 @@ void rt_scatter_kv_rows(const mx::array& src, uint32_t Hkv, uint32_t D, uint32_t
     }
 }
 
-// Fork-join over [0, n) on GCD's global queue. Bodies must not throw (callers validate first).
+// Fork-join over [0, n) on GCD's global queue. Bodies must not throw (callers validate first). Off Apple hardware
+// (the cloud test build, rt_mlx_device.h) there is no GCD and the bodies run in order on the caller's thread: the
+// bytes written are the same, only the time differs, and no time is read from that build.
 template <class F>
 void rt_parallel_for(size_t n, F&& f) {
+#if defined(__APPLE__)
     if (n <= 1) {
         for (size_t i = 0; i < n; ++i) f(i);
         return;
@@ -186,6 +192,9 @@ void rt_parallel_for(size_t n, F&& f) {
     } ctx{&f};
     dispatch_apply_f(n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), &ctx,
                      [](void* c, size_t i) { (*static_cast<Ctx*>(c)->f)(i); });
+#else
+    for (size_t i = 0; i < n; ++i) f(i);
+#endif
 }
 
 // Row-major bit copy of an evaluated bfloat16 array (any shape/strides) into a contiguous destination.
@@ -1651,8 +1660,8 @@ private:
                     mx::slice(epool, {int(sp.embed.index), off}, {int(sp.embed.index) + 1, off + len}, *s_),
                     mx::bfloat16, *s_);
                 span_arr = mx::reshape(span_arr, {1, int(sp.rows), hidden_}, *s_);
-                x = mx::slice_update(x, span_arr, {0, int(sp.query_offset), 0},
-                                     {1, int(sp.query_offset + sp.rows), hidden_}, *s_);
+                x = mx::slice_update(x, span_arr, mx::Shape{0, int(sp.query_offset), 0},
+                                     mx::Shape{1, int(sp.query_offset + sp.rows), hidden_}, *s_);
             }
         }
         const bool arm_step = gpu_greedy && L == 1 && s.embed_count == 0 && plan.seqs.size() == 1;
@@ -2040,7 +2049,7 @@ private:
     mutable std::unordered_set<std::string> read_;  // tensors the forward's checks named; cleared after construction
     // GPU family string the paged kernel's selection reads (it mirrors MLX's own routing).
     std::string arch_ = [] {
-        const auto& info = mx::device_info(mx::Device::gpu);
+        const auto info = mx::device_info(rt_mlx_device());
         auto it = info.find("architecture");
         if (it == info.end()) return std::string();
         if (const auto* a = std::get_if<std::string>(&it->second)) return *a;

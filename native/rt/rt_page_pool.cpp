@@ -3,6 +3,9 @@
 // Generation-tagged KV page pool with host spill slots. PROPOSED.
 // Implements rt_page_pool.h. Not thread-safe; the engine mutex guards calls.
 #include "rt_page_pool.h"
+#ifdef RT_HAVE_MLX_EXECUTOR
+#include "rt_mlx_device.h"
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -76,9 +79,9 @@ PagePool::PagePool(uint32_t page_count, uint32_t host_slots, uint64_t page_float
         const auto dt = use_bf16_ ? mlx::core::bfloat16 : mlx::core::float32;
         device_pool_ = mlx::core::zeros({checked_int(page_count, "PagePool: page_count"),
                                          checked_int(page_floats, "PagePool: page_floats")},
-                                        dt, mlx::core::Device::gpu);
+                                        dt, rt::rt_mlx_device());
         mlx::core::eval(device_pool_);
-        mlx::core::synchronize(mlx::core::default_stream(mlx::core::Device::gpu));
+        mlx::core::synchronize(mlx::core::default_stream(rt::rt_mlx_device()));
     } else if (use_bf16_) {
         device_pool_ = mlx::core::zeros({0}, mlx::core::bfloat16);
     }

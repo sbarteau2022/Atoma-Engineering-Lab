@@ -23,15 +23,25 @@ ALL_TESTS=(test_plan_validator test_pools test_sha256 test_content_tag test_atte
 MLX_TESTS=(test_paged_decode test_qmv_rows test_mlx_model_executor)
 MLX_NOTE=""
 if [ -n "${OM_MLX_ROOT:-}" ]; then
-    for part in include/mlx/mlx.h lib/libmlx.dylib; do
+    # macOS: MLX with Metal (libmlx.dylib), every MLX suite. Linux: MLX's CPU library (libmlx.so, the mlx-cpu wheel
+    # of the pinned version), which has no Metal kernels: only the executor suite runs there, on the CPU, and the
+    # two kernel suites are named as not run (packet T-S1a, ONE_MIND.md 3.4.5.2).
+    if [ "$(uname -s)" = Darwin ]; then MLX_LIB=lib/libmlx.dylib; else MLX_LIB=lib/libmlx.so; fi
+    for part in include/mlx/mlx.h "$MLX_LIB"; do
         if [ ! -f "$OM_MLX_ROOT/$part" ]; then
             echo "OM_MLX_ROOT does not hold MLX's C++ library (missing=$OM_MLX_ROOT/$part)" >&2
             exit 1
         fi
     done
-    ALL_TESTS+=("${MLX_TESTS[@]}")
     MLX_FLAGS=(-DRT_HAVE_MLX_EXECUTOR -isystem "$OM_MLX_ROOT/include")
-    MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -lobjc -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)" -framework Accelerate)
+    if [ "$(uname -s)" = Darwin ]; then
+        ALL_TESTS+=("${MLX_TESTS[@]}")
+        MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -lobjc -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)" -framework Accelerate)
+    else
+        ALL_TESTS+=(test_mlx_model_executor)
+        MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)")
+        MLX_NOTE="MLX kernel suites not run (no Metal on this machine): test_paged_decode test_qmv_rows"
+    fi
 else
     MLX_NOTE="MLX suites not run (OM_MLX_ROOT unset): ${MLX_TESTS[*]}"
 fi
