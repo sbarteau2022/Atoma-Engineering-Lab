@@ -123,6 +123,76 @@ and wire it in". Parts 1 to 4 are written and committed BEFORE any number of par
       address (phases from the served model's hidden states, F-4), which needs the M1.
     - No PR-RECALL-1 cell is read from this; these are cloud proxies only.
 
-5. BUILD (filled in after part 4's commit)
+5. BUILD (written after part 4's commit 9dd9c66, which was pushed before any number)
+  5.1 crates/om-torus/src/recall_store.rs: Store (build from id streams, encode/decode a
+      versioned file "OMRSTORE" v1, SHA-256 digest over the encoding), the address of 3.1,
+      the score of 3.2, the four rules of 3.4, verdicts Recall/Hold/Miss, and Chain (the
+      receipt chain of 3.4). Tests crates/om-torus/tests/recall_store.rs (8): round trip and
+      digest, refusals by name, each rule's choice on hand-built stores, cap and stream end,
+      a case where the torus and the flat vote disagree as designed, the chain binding every
+      field, and a pinned digest of addresses and scores (every quantity is an integer, so
+      the digest must be equal on the M1; owed: run it there).
+  5.2 Lane R: om-drive lane.rs (DraftSource::{Session, Recall}, RecallLane, proposer key
+      "recall", rules text naming store digest, parameters and rule), om-ir ProposalKind::Recall
+      (tag 0x03), om-server flags --draft recall --recall-store FILE --recall-rule R (also on
+      verify-run), subcommand `om-server recall-store --out FILE IDS...` (ids as `om-server ids`
+      writes them). Tests: lane unit tests (proposal tokens, kind, prefix binding, length, cap
+      and stop-token cuts, Miss/Hold propose nothing, chain per read, forget), rules text and
+      lane equality by digest; CLI parse and store-builder refusals; end to end over HTTP on
+      the reference engine (crates/om-server/tests/recall_lane.rs): for rules freq, torus and
+      recent, every reply equals the run without the lane, proposals are admitted, all of
+      kind Recall under key "recall", recalled tokens survive the verify, and the record
+      verifies only with the same store and rule (refused with no lane, another store,
+      another rule, or lane S).
+  5.3 Deviations from part 3, declared: V-1 the cosine is read from a 65,536-entry table
+      built once from om-fixed's CORDIC at the angle's top 16 bits (2^-16 turn), so a read
+      costs 8 lookups per candidate; still integer and bit-exact. V-2 [Rule::Recent] compares
+      at most 64 tokens back (MAX_COMPARE). V-3 a candidate with no stored token after it is
+      not a candidate. None changes a rule's definition in 3.4.
+  5.4 Measurement tool: scripts/bench/recall_store.sh (corpora pinned to 846f244 as part 4
+      says) and scripts/bench/recall_store/ (its own workspace). Output:
+      evidence/review/toroidal-recall-r22.out.txt. 18 s on the cloud host.
 
-6. RESULTS (filled in after part 5)
+6. RESULTS (cloud, 2026-12-19; text as its own model; not M1 acceptance; parameters as in 3)
+  6.1 Tokens per model step (T/S), HELD-OUT (HOME beside):
+                 recent(D1)      freq(D2)        torus(B)        flat(B0)
+      CODE       1.2930 (1.4736) 1.3061 (1.5063) 1.2729 (1.4452) 1.2734 (1.4460)
+      PROSE      1.1312 (1.1025) 1.1381 (1.1083) 1.1331 (1.1044) 1.1335 (1.1060)
+      JSONL      3.6913 (4.8548) 4.1517 (5.3697) 3.8490 (5.0484) 3.8490 (5.0127)
+      HELD-OUT B against D1: CODE -1.55%, PROSE +0.17%, JSONL +4.27%. B against D2: -2.54%,
+      -0.44%, -7.29%. B against B0: -0.04%, -0.04%, +0.00%. Precision (accepted over drafted)
+      B minus D1: -4.7, -8.0, -16.6 points. ns per ask B over D1: 5.1x, 3.9x, 1.5x.
+      JSONL is small (19 + 19 streams, 3,563 store tokens): read its figures as indicative.
+  6.2 Verdicts against part 4, unchanged:
+      H1 FAILS, on JSONL only (B +4.27% over D1; within 2% or below on CODE and PROSE).
+      H2 FAILS on all three: B beats neither D1 nor D2 by 5% anywhere; it loses to D2 on all.
+      H3 FAILS: the toroidal weight changes T/S by under 0.05% against the flat vote on
+         HELD-OUT. Over token-hash addresses the kernel does nothing measurable.
+      H4 FAILS: B's precision is LOWER than D1's on all three (consensus drafts run longer).
+      H5 HOLDS: B costs 1.5x to 5.1x D1 per ask, under the 30x line.
+      What does carry: consensus over the store beats single most-recent copying where the
+      store repeats itself (D2 over D1: +1.0% CODE, +0.6% PROSE, +12.5% JSONL on HELD-OUT),
+      which is SuffixDecoding's published finding (F-2), reproduced on our token streams.
+  6.3 Consequences, as part 4 fixed them:
+      - Lane R is wired, off by default (`--draft recall`), every rule selectable by name.
+      - Default rule = freq: HOME T/S summed over the three corpora is recent 7.4309, freq
+        7.9843, torus 7.5980, flat 7.5647 (chosen on HOME only).
+      - The toroidal score over token-hash addresses adds nothing the published drafters
+        lack. The frontier predicted this (F-3) and the measurement agrees.
+  6.4 Fail forward: what this rules out and what it points at.
+      Ruled out: the D-2 kernel as a re-weighting of contexts that already share an exact
+      three-token link, when the address is folded from token hashes. Within such a bucket
+      the hash address only restates "how many older tokens also agree", which the exact
+      match already sees; the kernel's smoothness has nothing to act on (authors' reading;
+      the per-bucket score spread was not measured).
+      Pointed at: the kernel needs an address in which NEAR MEANS SIMILAR, not EQUAL: phases
+      from the served model's own hidden states at committed positions (Oilbird's second key,
+      F-4, +24-29% accepted length on tool traffic), folded onto T^D and scored by the same
+      integer kernel, used where the exact link misses (store first exact, then toroidal).
+      That needs the model's states, so it runs on the M1, not in this container (no weights
+      here; Hugging Face is not reachable from the cloud host). Proposed packet TORUS-SEM:
+      preregister on HOME of the A-3 sessions, arms D2 (exact, freq) vs D2 + toroidal
+      semantic fallback, kill if the fallback adds under 5% T/S on HELD-OUT.
+  6.5 What this does not show: any M1 time, joule or acceptance figure; any PR-RECALL-1
+      cell (its preconditions (a), (c), (d) are still unmet); lane R together with lane S
+      in one run (each is served alone today).

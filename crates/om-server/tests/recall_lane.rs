@@ -1,0 +1,194 @@
+//! `om-server --engine reference --draft recall`, end to end over loopback
+//! sockets (packet TORUS-RECALL, `evidence/review/toroidal-recall-r22.txt`):
+//! requests go through HTTP, the edge, the driver with lane R on (the
+//! toroidal recall store), the regulator's binding and the CPU reference
+//! executor's exact verify. Every request's tokens are the ones the driver
+//! makes without the lane, the lane's proposals are of kind Recall, and the
+//! record verifies only with the same store and rule.
+//!
+//! The reference executor loads no weights; no token here is a model's.
+//!
+//! Provenance: written in this repository, 2026-12-19, packet TORUS-RECALL.
+
+mod common;
+
+use common::*;
+use hyper::{StatusCode, Version};
+use om_drive::{DraftLane, DraftLength, DraftSource, EngineSpec, LaneTables, RecallLane};
+use om_ir::proposal::{ProposalKind, ProposalVerdict};
+use om_ir::regulator::EventBody;
+use om_regulator::RegulatorLog;
+use om_sched::InputLog;
+use om_server::reference::ReferenceConfig;
+use om_torus::recall_store::{Rule, Store, CARD_PARAMS};
+use std::sync::Arc;
+
+fn tokens_of(j: &serde_json::Value) -> Vec<u32> {
+    j["tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_u64().unwrap() as u32)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_record_verifies() {
+    let plain = ReferenceConfig::default();
+    // The store holds earlier sessions: each prompt and the reply the driver
+    // gave it without any lane (found with a server that never serves).
+    let probe = start("recall-probe", Options::default()).await;
+    let reqs: Vec<(Vec<u32>, u32)> = vec![
+        (prompt(3, 21), 24),
+        (prompt(8, 17), 30),
+        (prompt(5, 9), 20),
+        (prompt(11, 33), 28),
+    ];
+    let sessions: Vec<Vec<u32>> = reqs
+        .iter()
+        .map(|(p, n)| {
+            let want = oracle(&probe.spec, &probe.identity, &plain, p, *n, &[]).0;
+            p.iter().chain(&want).copied().collect()
+        })
+        .collect();
+    let _ = probe.shutdown().await;
+    let store = Arc::new(Store::build(CARD_PARAMS, &sessions).unwrap());
+    let other = Arc::new(Store::build(CARD_PARAMS, &sessions[..2]).unwrap());
+    for (rule, length) in [
+        (Rule::Freq, DraftLength::MatchLength),
+        (Rule::Torus, DraftLength::MatchLength),
+        (Rule::Recent, DraftLength::Fixed(3)),
+    ] {
+        let lane = DraftLane {
+            length,
+            source: DraftSource::Recall(RecallLane {
+                store: Arc::clone(&store),
+                rule,
+            }),
+        };
+        let srv = start(
+            "recall-lane",
+            Options {
+                reference: ReferenceConfig {
+                    draft: Some(lane.clone()),
+                    ..ReferenceConfig::default()
+                },
+                ..Options::default()
+            },
+        )
+        .await;
+        for (i, (p, n)) in reqs.iter().enumerate() {
+            let stream = i % 2 == 1;
+            let a = post_json(
+                Version::HTTP_11,
+                srv.addr,
+                "/v1/generate",
+                &generate_body(p, *n, stream),
+            )
+            .await;
+            assert_eq!(
+                a.status,
+                StatusCode::OK,
+                "{rule:?} request {i}: {:?}",
+                a.body
+            );
+            let got = if stream {
+                streamed_tokens(&parse_sse(&a.body))
+            } else {
+                tokens_of(&a.json())
+            };
+            let want = oracle(&srv.spec, &srv.identity, &plain, p, *n, &[]).0;
+            assert_eq!(got, want, "{rule:?} request {i}");
+        }
+        let (end, dir, spec) = srv.shutdown().await;
+        let rec = end.record.unwrap();
+        let rd = |f: &str| std::fs::read(rec.dir.join(f)).unwrap();
+        let reg = RegulatorLog::decode_verified(
+            &rd(om_drive::run::FILE_REGULATOR),
+            rec.manifest.heads.regulator,
+        )
+        .unwrap();
+        let inputs =
+            InputLog::decode_verified(&rd(om_drive::run::FILE_INPUTS), rec.manifest.heads.input)
+                .unwrap();
+        let admitted = reg
+            .receipts()
+            .iter()
+            .filter(|r| {
+                matches!(&r.body().event,
+                    EventBody::Propose(b) if b.verdict == ProposalVerdict::Admitted)
+            })
+            .count();
+        assert!(admitted > 0, "{rule:?}: no recall proposal was admitted");
+        // Every proposal of the run is lane R's, of kind Recall.
+        let key = om_regulator::proposal::lane_key(om_drive::lane::RECALL_LANE);
+        for r in reg.receipts() {
+            if let EventBody::Propose(b) = &r.body().event {
+                assert_eq!(b.key, key, "{rule:?}");
+                assert_eq!(b.header.fields().kind, ProposalKind::Recall, "{rule:?}");
+            }
+        }
+        let tables = LaneTables::rebuild(&reg, &inputs).unwrap();
+        let passes: u64 = tables.cost.values().map(|c| c.passes).sum();
+        let accepted: u64 = tables.cost.values().map(|c| c.accepted).sum();
+        assert_eq!(passes, admitted as u64, "{rule:?}");
+        assert!(
+            accepted > 0,
+            "{rule:?}: no recalled token survived the verify"
+        );
+        // The record verifies only with the lane, store and rule it was served with.
+        let served = EngineSpec {
+            draft: Some(lane.clone()),
+            ..spec.clone()
+        };
+        let v = om_drive::verify_run(&dir.0, rec.digest, &served).unwrap();
+        assert!(v.plans_rerun > 0);
+        assert!(
+            om_drive::verify_run(&dir.0, rec.digest, &spec).is_err(),
+            "{rule:?}: no lane"
+        );
+        let another_store = EngineSpec {
+            draft: Some(DraftLane {
+                length,
+                source: DraftSource::Recall(RecallLane {
+                    store: Arc::clone(&other),
+                    rule,
+                }),
+            }),
+            ..spec.clone()
+        };
+        let e = om_drive::verify_run(&dir.0, rec.digest, &another_store)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("scheduler policy"), "{rule:?}: {e}");
+        let another_rule = EngineSpec {
+            draft: Some(DraftLane {
+                length,
+                source: DraftSource::Recall(RecallLane {
+                    store: Arc::clone(&store),
+                    rule: if rule == Rule::Flat {
+                        Rule::Freq
+                    } else {
+                        Rule::Flat
+                    },
+                }),
+            }),
+            ..spec.clone()
+        };
+        assert!(om_drive::verify_run(&dir.0, rec.digest, &another_rule).is_err());
+        let session = EngineSpec {
+            draft: Some(DraftLane {
+                length,
+                source: DraftSource::Session,
+            }),
+            ..spec
+        };
+        assert!(om_drive::verify_run(&dir.0, rec.digest, &session).is_err());
+    }
+}
+
+#[test]
+fn the_proposal_kind_of_lane_r_is_recall() {
+    assert_eq!(ProposalKind::Recall.tag(), 0x03);
+    assert_eq!(ProposalKind::from_tag(0x03), Some(ProposalKind::Recall));
+}

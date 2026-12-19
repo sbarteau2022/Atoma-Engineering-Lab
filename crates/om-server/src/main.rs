@@ -33,14 +33,18 @@ const USAGE: &str =
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
-                  [--draft lookup [--draft-len N]] [--pipeline-depth 1|2]]
+                  [--draft lookup|recall [--draft-len N]
+                   [--recall-store FILE] [--recall-rule recent|freq|torus|flat]]
+                  [--pipeline-depth 1|2]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
                   [--working-reserve BYTES] [--overlap on|off]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
                   [--pipeline-depth 1|2]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
-                 [--engine reference|mlx] [--draft lookup [--draft-len N]]
+                 [--engine reference|mlx] [--draft lookup|recall [--draft-len N]
+                  [--recall-store FILE] [--recall-rule R]]
+       om-server recall-store --out FILE IDS_FILE...
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
        om-server ids --tokenizer-dir DIR --text FILE --max-bytes N --count N --out FILE
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
@@ -118,8 +122,19 @@ const USAGE: &str =
                   tokens are the ones of a run without it. The regulator
                   then holds two entries per running sequence. verify-run of
                   such a run needs the same --draft flags.
-  --draft-len N   with --draft lookup: draft N tokens (1 to 16) instead of
-                  as many as the match is long (at most 16)
+  --draft recall  with --engine reference: OFF BY DEFAULT. Turn on draft lane
+                  R (packet TORUS-RECALL): the toroidal recall store given by
+                  --recall-store, written from earlier sessions, is read at
+                  every step of the one greedy decode sequence; what it
+                  recalls is a draft, admitted or refused by the regulator
+                  and verified exactly, so the tokens are the ones of a run
+                  without it. The store's digest and rule are part of the
+                  scheduler policy: verify-run needs the same flags and file.
+  --recall-store FILE  with --draft recall: the store (om-server recall-store)
+  --recall-rule R with --draft recall: recent, freq, torus or flat (default
+                  freq, the HOME winner of toroidal-recall-r22.txt part 6)
+  --draft-len N   with --draft lookup or recall: draft at most N tokens
+                  (1 to 16) instead of as many as the lane offers (at most 16)
   --ref-pages, --ref-max-running, --ref-max-waiting, --ref-ingress
                   sizes of the reference pool, the scheduler and the driver's
                   ingress (defaults 256, 4, 64, 64)
@@ -184,6 +199,11 @@ enum Command {
         count: usize,
         out: PathBuf,
     },
+    /// `recall-store`: a toroidal recall store from token-id files (lane R).
+    RecallStore {
+        out: PathBuf,
+        inputs: Vec<PathBuf>,
+    },
     /// `d2 verify`: the four D-2 modules against the check script's vectors.
     D2Verify {
         vectors: PathBuf,
@@ -232,25 +252,47 @@ enum EngineConfig {
     Mlx(MlxConfig),
 }
 
-/// `--draft lookup` and `--draft-len N`, read in either order and joined
-/// once every argument is read.
+/// `--draft lookup|recall`, `--draft-len N`, `--recall-store FILE` and
+/// `--recall-rule R`, read in any order and joined once every argument is read.
 #[derive(Default)]
 struct DraftFlags {
-    lookup: bool,
+    lane: Option<&'static str>,
     len: Option<u8>,
+    store: Option<PathBuf>,
+    rule: Option<String>,
 }
+
+/// Lane R's read rule when `--recall-rule` is not given: the rule with the
+/// best HOME tokens per step in `evidence/review/toroidal-recall-r22.txt`
+/// part 6, chosen on HOME only as part 4 fixed before the measurement.
+const RECALL_DEFAULT_RULE: om_torus::recall_store::Rule = om_torus::recall_store::Rule::Freq;
 
 impl DraftFlags {
     fn draft(&mut self, v: &str) -> Result<(), String> {
-        match v {
-            "lookup" => {
-                self.lookup = true;
-                Ok(())
+        let lane = match v {
+            "lookup" => "lookup",
+            "recall" => "recall",
+            _ => {
+                return Err(format!(
+                    "--draft {v}: need lookup or recall; no other draft lane exists"
+                ))
             }
-            _ => Err(format!(
-                "--draft {v}: need lookup; no other draft lane exists"
-            )),
+        };
+        if let Some(old) = self.lane.filter(|o| *o != lane) {
+            return Err(format!(
+                "--draft {v}: --draft {old} was given; one lane only"
+            ));
         }
+        self.lane = Some(lane);
+        Ok(())
+    }
+
+    fn store(&mut self, v: &str) {
+        self.store = Some(PathBuf::from(v));
+    }
+
+    fn rule(&mut self, v: &str) {
+        self.rule = Some(v.to_string());
     }
 
     fn len(&mut self, v: &str) -> Result<(), String> {
@@ -264,11 +306,50 @@ impl DraftFlags {
     /// The lane, checked by om-drive's own rule; `None` when `--draft` was
     /// not given.
     fn lane(self) -> Result<Option<DraftLane>, String> {
-        let lane = match (self.lookup, self.len) {
-            (false, None) => return Ok(None),
-            (false, Some(n)) => return Err(format!("--draft-len {n} belongs to --draft lookup")),
-            (true, n) => DraftLane {
-                length: n.map_or(DraftLength::MatchLength, DraftLength::Fixed),
+        let recall_flags = self.store.is_some() || self.rule.is_some();
+        if self.lane != Some("recall") && recall_flags {
+            let flag = if self.store.is_some() {
+                "--recall-store"
+            } else {
+                "--recall-rule"
+            };
+            return Err(format!("{flag} belongs to --draft recall"));
+        }
+        let length = self
+            .len
+            .map_or(DraftLength::MatchLength, DraftLength::Fixed);
+        let lane = match (self.lane, self.len) {
+            (None, None) => return Ok(None),
+            (None, Some(n)) => {
+                return Err(format!(
+                    "--draft-len {n} belongs to --draft lookup or --draft recall"
+                ))
+            }
+            (Some("recall"), _) => {
+                let path = self
+                    .store
+                    .ok_or("--draft recall needs --recall-store FILE (a store written by om-server recall-store)")?;
+                let rule = match self.rule.as_deref() {
+                    None => RECALL_DEFAULT_RULE,
+                    Some(r) => om_torus::recall_store::Rule::parse(r).ok_or_else(|| {
+                        format!("--recall-rule {r}: need recent, freq, torus or flat")
+                    })?,
+                };
+                let bytes = std::fs::read(&path)
+                    .map_err(|e| format!("--recall-store {}: {e}", path.display()))?;
+                let store = om_torus::recall_store::Store::decode(&bytes)
+                    .map_err(|e| format!("--recall-store {}: {e}", path.display()))?;
+                DraftLane {
+                    length,
+                    source: om_drive::DraftSource::Recall(om_drive::RecallLane {
+                        store: Arc::new(store),
+                        rule,
+                    }),
+                }
+            }
+            (Some(_), _) => DraftLane {
+                length,
+                source: om_drive::DraftSource::Session,
             },
         };
         lane.check().map_err(|e| e.to_string())?;
@@ -313,6 +394,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     if args.peek().map(String::as_str) == Some("d2") {
         args.next();
         return parse_d2(args);
+    }
+    if args.peek().map(String::as_str) == Some("recall-store") {
+        args.next();
+        return parse_recall_store(args);
     }
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -440,7 +525,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 engine_flags.push(("--checkpoint-stride", None));
             }
             "--draft" => {
-                let v = args.next().ok_or("--draft needs lookup")?;
+                let v = args.next().ok_or("--draft needs lookup or recall")?;
                 draft.draft(&v)?;
                 engine_flags.push(("--draft", Some(EngineName::Reference)));
             }
@@ -448,6 +533,18 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 let v = args.next().ok_or("--draft-len needs a count")?;
                 draft.len(&v)?;
                 engine_flags.push(("--draft-len", Some(EngineName::Reference)));
+            }
+            "--recall-store" => {
+                let v = args.next().ok_or("--recall-store needs a file")?;
+                draft.store(&v);
+                engine_flags.push(("--recall-store", Some(EngineName::Reference)));
+            }
+            "--recall-rule" => {
+                let v = args
+                    .next()
+                    .ok_or("--recall-rule needs recent, freq, torus or flat")?;
+                draft.rule(&v);
+                engine_flags.push(("--recall-rule", Some(EngineName::Reference)));
             }
             "--help" | "-h" => return Ok(Command::Help),
             other => return Err(format!("unknown argument {other}")),
@@ -513,8 +610,10 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             }
             "--model" => model = Some(PathBuf::from(value("a checkpoint directory")?)),
             "--engine" => engine = EngineName::parse(&value("mlx or reference")?)?,
-            "--draft" => draft.draft(&value("lookup")?)?,
+            "--draft" => draft.draft(&value("lookup or recall")?)?,
             "--draft-len" => draft.len(&value("a count")?)?,
+            "--recall-store" => draft.store(&value("a file")?),
+            "--recall-rule" => draft.rule(&value("recent, freq, torus or flat")?),
             other => return Err(format!("verify-run: unknown argument {other}")),
         }
     }
@@ -556,6 +655,67 @@ fn parse_ids(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
         count: count.ok_or("ids needs --count N")?,
         out: out.ok_or("ids needs --out FILE")?,
     })
+}
+
+/// The arguments after `recall-store`: `--out FILE` and one or more id files.
+fn parse_recall_store(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let (mut out, mut inputs) = (None, Vec::new());
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--out" => out = Some(PathBuf::from(args.next().ok_or("--out needs a file")?)),
+            other if other.starts_with("--") => {
+                return Err(format!("recall-store: unknown argument {other}"))
+            }
+            other => inputs.push(PathBuf::from(other)),
+        }
+    }
+    if inputs.is_empty() {
+        return Err(
+            "recall-store needs one or more id files (as om-server ids writes them)".into(),
+        );
+    }
+    Ok(Command::RecallStore {
+        out: out.ok_or("recall-store needs --out FILE")?,
+        inputs,
+    })
+}
+
+/// Writes a recall store from id files, one stream each, in the order given
+/// (later files are more recent), with the card's parameters. Prints the
+/// store's digest, the digest a lane and a replay bind.
+fn recall_store_build(out: &std::path::Path, inputs: &[PathBuf]) -> Result<String, String> {
+    use om_torus::recall_store::{Store, CARD_PARAMS};
+    let mut streams = Vec::with_capacity(inputs.len());
+    for p in inputs {
+        let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        if b.len() % 4 != 0 {
+            return Err(format!(
+                "{}: {} bytes is not a whole number of little-endian u32 ids",
+                p.display(),
+                b.len()
+            ));
+        }
+        streams.push(
+            b.chunks_exact(4)
+                .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect::<Vec<u32>>(),
+        );
+    }
+    let store = Store::build(CARD_PARAMS, &streams).map_err(|e| e.to_string())?;
+    if out.exists() {
+        return Err(format!(
+            "{}: exists; a store is written once",
+            out.display()
+        ));
+    }
+    std::fs::write(out, store.encode()).map_err(|e| format!("{}: {e}", out.display()))?;
+    let d: String = store.digest().iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!(
+        "recall_store: {}\nstreams: {}\ntokens: {}\nsha256: {d}\n",
+        out.display(),
+        store.streams(),
+        store.len()
+    ))
 }
 
 /// The arguments after `d2`.
@@ -754,7 +914,7 @@ fn main() -> ExitCode {
         draft,
     } = &command
     {
-        return verify(*engine, run_dir, *manifest_digest, model, *draft);
+        return verify(*engine, run_dir, *manifest_digest, model, draft.clone());
     }
     if let Command::D2Verify {
         vectors,
@@ -763,6 +923,18 @@ fn main() -> ExitCode {
     } = &command
     {
         return d2_verify(vectors, receipt.as_deref(), replay.as_deref());
+    }
+    if let Command::RecallStore { out, inputs } = &command {
+        return match recall_store_build(out, inputs) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("om-server: recall-store: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if let Command::Ids {
         tokenizer_dir,
@@ -799,6 +971,7 @@ fn main() -> ExitCode {
         Command::Help
         | Command::VerifyRun { .. }
         | Command::D2Verify { .. }
+        | Command::RecallStore { .. }
         | Command::Ids { .. } => {
             unreachable!("handled above")
         }
@@ -1017,9 +1190,22 @@ fn start(
     match attached {
         AttachedEngine::Reference(pair, config) => {
             let (identity, spec) = *pair;
-            let label = match config.draft {
+            let label = match &config.draft {
                 None => REFERENCE_LABEL.to_string(),
-                Some(lane) => format!("{REFERENCE_LABEL}; draft lane lookup on ({lane:?})"),
+                Some(lane) => match &lane.source {
+                    om_drive::DraftSource::Session => {
+                        format!(
+                            "{REFERENCE_LABEL}; draft lane lookup on ({:?})",
+                            lane.length
+                        )
+                    }
+                    om_drive::DraftSource::Recall(r) => {
+                        format!(
+                            "{REFERENCE_LABEL}; draft lane recall on ({:?}, {r:?})",
+                            lane.length
+                        )
+                    }
+                },
             };
             (label, reference::start(identity, spec, config, run_dir))
         }
@@ -1298,23 +1484,25 @@ mod tests {
         assert_eq!(
             draft_of(&["--draft", "lookup"]),
             Ok(Some(DraftLane {
-                length: DraftLength::MatchLength
+                length: DraftLength::MatchLength,
+                source: om_drive::DraftSource::Session,
             }))
         );
         // Either order.
         assert_eq!(
             draft_of(&["--draft-len", "4", "--draft", "lookup"]),
             Ok(Some(DraftLane {
-                length: DraftLength::Fixed(4)
+                length: DraftLength::Fixed(4),
+                source: om_drive::DraftSource::Session,
             }))
         );
         assert_eq!(
             draft_of(&["--draft", "mtp"]),
-            Err("--draft mtp: need lookup; no other draft lane exists".into())
+            Err("--draft mtp: need lookup or recall; no other draft lane exists".into())
         );
         assert_eq!(
             draft_of(&["--draft-len", "4"]),
-            Err("--draft-len 4 belongs to --draft lookup".into())
+            Err("--draft-len 4 belongs to --draft lookup or --draft recall".into())
         );
         assert_eq!(
             draft_of(&["--draft", "lookup", "--draft-len", "300"]),
@@ -1327,6 +1515,84 @@ mod tests {
                 "{e}"
             );
         }
+        // Lane R (packet TORUS-RECALL): the store file is read and bound.
+        let dir = std::env::temp_dir().join(format!("om-recall-flags-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ids = dir.join("s0.ids");
+        let raw: Vec<u8> = [1u32, 2, 3, 4, 5, 1, 2, 3, 6]
+            .iter()
+            .flat_map(|t| t.to_le_bytes())
+            .collect();
+        std::fs::write(&ids, &raw).unwrap();
+        let file = dir.join("store.omr");
+        let text = recall_store_build(&file, std::slice::from_ref(&ids)).unwrap();
+        assert!(
+            text.contains("streams: 1") && text.contains("tokens: 9"),
+            "{text}"
+        );
+        assert!(recall_store_build(&file, std::slice::from_ref(&ids))
+            .unwrap_err()
+            .contains("exists"));
+        std::fs::write(dir.join("odd.ids"), [1u8, 2, 3]).unwrap();
+        assert!(
+            recall_store_build(&dir.join("x.omr"), &[dir.join("odd.ids")])
+                .unwrap_err()
+                .contains("not a whole number")
+        );
+        let f = file.to_str().unwrap();
+        match draft_of(&["--draft", "recall", "--recall-store", f]) {
+            Ok(Some(DraftLane {
+                length: DraftLength::MatchLength,
+                source: om_drive::DraftSource::Recall(r),
+            })) => {
+                assert_eq!(r.rule, RECALL_DEFAULT_RULE);
+                let want = om_torus::recall_store::Store::decode(&std::fs::read(&file).unwrap())
+                    .unwrap()
+                    .digest();
+                assert_eq!(r.store.digest(), want);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            draft_of(&["--recall-rule", "torus", "--draft", "recall", "--recall-store", f, "--draft-len", "2"]),
+            Ok(Some(DraftLane { length: DraftLength::Fixed(2), source: om_drive::DraftSource::Recall(r) }))
+                if r.rule == om_torus::recall_store::Rule::Torus
+        ));
+        assert_eq!(
+            draft_of(&["--draft", "recall"]),
+            Err("--draft recall needs --recall-store FILE (a store written by om-server recall-store)".into())
+        );
+        assert_eq!(
+            draft_of(&["--draft", "lookup", "--recall-store", f]),
+            Err("--recall-store belongs to --draft recall".into())
+        );
+        assert_eq!(
+            draft_of(&["--recall-rule", "torus"]),
+            Err("--recall-rule belongs to --draft recall".into())
+        );
+        assert_eq!(
+            draft_of(&[
+                "--draft",
+                "recall",
+                "--recall-store",
+                f,
+                "--recall-rule",
+                "nearest"
+            ]),
+            Err("--recall-rule nearest: need recent, freq, torus or flat".into())
+        );
+        assert_eq!(
+            draft_of(&["--draft", "recall", "--draft", "lookup"]),
+            Err("--draft lookup: --draft recall was given; one lane only".into())
+        );
+        let e =
+            draft_of(&["--draft", "recall", "--recall-store", ids.to_str().unwrap()]).unwrap_err();
+        assert!(
+            e.contains("not a recall store") && e.contains("magic"),
+            "{e}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
             parse(&[
                 "--engine",
@@ -1362,7 +1628,8 @@ mod tests {
             verify(&["--draft", "lookup", "--draft-len", "2"]),
             Ok(Command::VerifyRun {
                 draft: Some(DraftLane {
-                    length: DraftLength::Fixed(2)
+                    length: DraftLength::Fixed(2),
+                    source: om_drive::DraftSource::Session,
                 }),
                 ..
             })

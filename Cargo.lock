@@ -353,6 +353,7 @@ dependencies = [
  "om-ir",
  "om-regulator",
  "om-sched",
+ "om-torus",
  "sha2",
 ]
 

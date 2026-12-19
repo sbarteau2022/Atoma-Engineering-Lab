@@ -442,7 +442,9 @@ impl Pipeline {
             .collect();
         let mode = reg.mode();
         let prep = forward_prep(&identity, env);
-        let lane_state = lane.map(|l| LaneState::new(l, identity.digest(), reg.policy_digest()));
+        let lane_state = lane
+            .clone()
+            .map(|l| LaneState::new(l, identity.digest(), reg.policy_digest()));
         let lane_key = lane_state.as_ref().map(|l| l.key);
         let shared = Rc::new(RefCell::new(Shared {
             reg,

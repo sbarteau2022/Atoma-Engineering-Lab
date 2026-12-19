@@ -69,15 +69,62 @@ use om_sched::policy::{
     Take, Victim,
 };
 use om_sched::record::InputEvent;
+use om_torus::recall_store::{Chain, Rule, Store, Verdict};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// The shortest suffix match the lane drafts from (LIT-A-SPEC-08).
 pub const MIN_MATCH: u32 = 3;
 
 /// The name lane S's proposer key is made from (`om_regulator::proposal::lane_key`).
 pub const LOOKUP_LANE: &str = "lookup";
+
+/// The name lane R's proposer key is made from (packet TORUS-RECALL).
+pub const RECALL_LANE: &str = "recall";
+
+/// Lane R's store and read rule (`om_torus::recall_store`, packet
+/// TORUS-RECALL, `evidence/review/toroidal-recall-r22.txt`). Two lanes are
+/// equal when their stores have the same digest and their rules agree.
+#[derive(Clone)]
+pub struct RecallLane {
+    pub store: Arc<Store>,
+    pub rule: Rule,
+}
+
+impl PartialEq for RecallLane {
+    fn eq(&self, other: &Self) -> bool {
+        self.rule == other.rule && self.store.digest() == other.store.digest()
+    }
+}
+
+impl Eq for RecallLane {}
+
+impl std::fmt::Debug for RecallLane {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Recall(store={}, rule={})",
+            hex32(&self.store.digest()),
+            self.rule.name()
+        )
+    }
+}
+
+fn hex32(d: &[u8; 32]) -> String {
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Where a lane's drafts come from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DraftSource {
+    /// Lane S: the sequence's own earlier tokens (`--draft lookup`).
+    Session,
+    /// Lane R: a store of earlier sessions read by the toroidal recall
+    /// store's rule (`--draft recall --recall-store FILE`).
+    Recall(RecallLane),
+}
 
 /// How many tokens the lane drafts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,9 +137,10 @@ pub enum DraftLength {
 }
 
 /// The draft lane an operator turned on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DraftLane {
     pub length: DraftLength,
+    pub source: DraftSource,
 }
 
 impl DraftLane {
@@ -112,6 +160,28 @@ impl DraftLane {
 
     /// The draft rule in words, hashed into the scheduler policy's digest.
     pub fn rules(&self) -> String {
+        if let DraftSource::Recall(r) = &self.source {
+            let p = r.store.params();
+            let length = match self.length {
+                DraftLength::Fixed(n) => format!("at most {n} tokens (fixed by the operator)"),
+                DraftLength::MatchLength => "as many tokens as the read offers".to_string(),
+            };
+            return format!(
+                "lane R (recall): the toroidal recall store sha256={} (dims {}, window {}, degree {}, cap {}, seed {:#x}), \
+                 read by rule {} over every token of the one greedy decode sequence of a step; \
+                 drafts the continuation the read offers, {length}, at most the core's cap, cut before the request's first stop token; \
+                 Hold and Miss draft nothing; \
+                 the proposal is bound to the model identity, the prefix chain hash, the regulator policy and the step, \
+                 and only a proposal the regulator admits is planned",
+                hex32(&r.store.digest()),
+                p.dims,
+                p.window,
+                p.degree,
+                p.cap,
+                p.seed,
+                r.rule.name()
+            );
+        }
         let length = match self.length {
             DraftLength::Fixed(n) => format!("{n} tokens (fixed by the operator)"),
             DraftLength::MatchLength => "as many tokens as the match is long".to_string(),
@@ -678,6 +748,8 @@ pub(crate) struct LaneState {
     /// The regulator policy's digest the lane makes its proposals under.
     pub policy: Digest32,
     automata: BTreeMap<u64, Automaton>,
+    /// Lane R: the receipt chain of each sequence's recall reads.
+    chains: BTreeMap<u64, Chain>,
     pub planned: Option<Planned>,
     pub tables: LaneTables,
     /// What the last ask cost, counted where the work is done: tokens
@@ -689,12 +761,17 @@ pub(crate) struct LaneState {
 
 impl LaneState {
     pub fn new(config: DraftLane, model: Digest32, policy: Digest32) -> LaneState {
+        let name = match config.source {
+            DraftSource::Session => LOOKUP_LANE,
+            DraftSource::Recall(_) => RECALL_LANE,
+        };
         LaneState {
-            key: lane_key(LOOKUP_LANE),
+            key: lane_key(name),
             config,
             model,
             policy,
             automata: BTreeMap::new(),
+            chains: BTreeMap::new(),
             planned: None,
             tables: LaneTables::default(),
             #[cfg(test)]
@@ -706,11 +783,64 @@ impl LaneState {
     /// pages.
     pub fn forget(&mut self, seq: u64) {
         self.automata.remove(&seq);
+        self.chains.remove(&seq);
+    }
+
+    /// Lane R's receipt chain head and read count for a live sequence.
+    #[cfg(test)]
+    pub fn recall_chain(&self, seq: u64) -> Option<([u8; 32], u64)> {
+        self.chains.get(&seq).map(|c| (c.head(), c.count()))
+    }
+
+    /// Lane R: the store's read of everything the sequence holds, chained
+    /// into the sequence's receipt chain, as a proposal of kind `Recall`.
+    fn propose_recall(
+        &mut self,
+        r: &RecallLane,
+        view: &DraftView<'_>,
+    ) -> Result<Option<Proposal>, OmError> {
+        let verdict = r.store.read(view.tokens, r.rule, None);
+        self.chains
+            .entry(view.seq_id)
+            .or_default()
+            .record(&r.store, r.rule, view.tokens, &verdict);
+        let Verdict::Recall { tokens, .. } = verdict else {
+            return Ok(None);
+        };
+        let want = match self.config.length {
+            DraftLength::Fixed(n) => usize::from(n),
+            DraftLength::MatchLength => tokens.len(),
+        }
+        .min(view.cap as usize)
+        .min(usize::from(MAX_DRAFTS))
+        .min(tokens.len());
+        let take = tokens[..want]
+            .iter()
+            .position(|t| view.stop_tokens.contains(t))
+            .unwrap_or(want);
+        if take == 0 {
+            return Ok(None);
+        }
+        let (prefix, _) = fold_prefix(view.chain, view.tokens, view.page_tokens, view.salt);
+        let fields = ProposalFields {
+            kind: ProposalKind::Recall,
+            model: self.model,
+            prefix,
+            prefix_len: view.tokens.len() as u32,
+            policy: self.policy,
+            made_at_step: u64::from(view.steps),
+            expires_after_steps: 0,
+        };
+        Proposal::new(fields, tokens[..take].to_vec()).map(Some)
     }
 
     /// The lane's proposal for the sequence `view` shows, or `None` when the
     /// lane abstains.
     fn propose(&mut self, view: &DraftView<'_>) -> Result<Option<Proposal>, OmError> {
+        if let DraftSource::Recall(r) = &self.config.source {
+            let r = r.clone();
+            return self.propose_recall(&r, view);
+        }
         let a = self
             .automata
             .entry(view.seq_id)
@@ -982,6 +1112,7 @@ mod tests {
         for n in [0u8, 17] {
             let e = DraftLane {
                 length: DraftLength::Fixed(n),
+                source: DraftSource::Session,
             }
             .check()
             .unwrap_err()
@@ -1024,11 +1155,114 @@ mod tests {
 
     /// The tokens lane S proposes for `tokens`, or `None` when it abstains.
     fn proposed(length: DraftLength, tokens: &[u32], stop: &[u32], cap: u32) -> Option<Vec<u32>> {
-        let mut lane = LaneState::new(DraftLane { length }, digest(1), digest(2));
+        let mut lane = LaneState::new(
+            DraftLane {
+                length,
+                source: DraftSource::Session,
+            },
+            digest(1),
+            digest(2),
+        );
         let chain = core_chain(tokens, 4, b"s");
         lane.propose(&view(tokens, &chain, stop, cap))
             .unwrap()
             .map(|p| p.tokens().to_vec())
+    }
+
+    /// Lane R's proposal for `tokens` over a store of `sessions`.
+    fn recalled(
+        length: DraftLength,
+        sessions: &[Vec<u32>],
+        rule: Rule,
+        tokens: &[u32],
+        stop: &[u32],
+        cap: u32,
+    ) -> (Option<Proposal>, LaneState) {
+        let store = Arc::new(Store::build(om_torus::recall_store::CARD_PARAMS, sessions).unwrap());
+        let mut lane = LaneState::new(
+            DraftLane {
+                length,
+                source: DraftSource::Recall(RecallLane { store, rule }),
+            },
+            digest(1),
+            digest(2),
+        );
+        let chain = core_chain(tokens, 4, b"s");
+        let p = lane.propose(&view(tokens, &chain, stop, cap)).unwrap();
+        (p, lane)
+    }
+
+    #[test]
+    fn lane_r_proposes_the_recalled_continuation_cut_by_length_cap_and_stop_token() {
+        let sessions = vec![vec![9, 1, 2, 3, 4, 5, 6, 7, 8]];
+        let t = [7, 1, 2, 3];
+        let m = DraftLength::MatchLength;
+        let (p, lane) = recalled(m, &sessions, Rule::Freq, &t, &[], 16);
+        let p = p.unwrap();
+        assert_eq!(p.tokens(), &[4, 5, 6, 7, 8]);
+        assert_eq!(p.kind(), ProposalKind::Recall);
+        assert_eq!(p.fields().prefix, prefix_digest(&t, 4, b"s"));
+        assert_eq!(p.fields().prefix_len, 4);
+        assert_eq!(lane.key, lane_key(RECALL_LANE));
+        // One read, chained.
+        assert_eq!(lane.recall_chain(1).unwrap().1, 1);
+        // A fixed length, the core's cap, and a stop token each cut it.
+        let tok = |l, stop: &[u32], cap| {
+            recalled(l, &sessions, Rule::Freq, &t, stop, cap)
+                .0
+                .map(|p| p.tokens().to_vec())
+        };
+        assert_eq!(tok(DraftLength::Fixed(2), &[], 16), Some(vec![4, 5]));
+        assert_eq!(tok(m, &[], 3), Some(vec![4, 5, 6]));
+        assert_eq!(tok(m, &[6], 16), Some(vec![4, 5]));
+        // A stop token first: nothing is proposed, the read is still chained.
+        let (p, lane) = recalled(m, &sessions, Rule::Freq, &t, &[4], 16);
+        assert!(p.is_none());
+        assert_eq!(lane.recall_chain(1).unwrap().1, 1);
+        // Miss and Hold propose nothing.
+        assert!(tok(m, &[], 16).is_some());
+        assert!(recalled(m, &sessions, Rule::Freq, &[5, 5, 5], &[], 16)
+            .0
+            .is_none());
+        let split = vec![vec![1, 2, 3, 10], vec![1, 2, 3, 11], vec![1, 2, 3, 12]];
+        assert!(recalled(m, &split, Rule::Torus, &[1, 2, 3], &[], 16)
+            .0
+            .is_none());
+        // Forgetting the sequence drops its chain.
+        let (_, mut lane) = recalled(m, &sessions, Rule::Freq, &t, &[], 16);
+        lane.forget(1);
+        assert!(lane.recall_chain(1).is_none());
+    }
+
+    #[test]
+    fn lane_r_rules_name_the_store_digest_and_the_rule() {
+        let a = Arc::new(
+            Store::build(om_torus::recall_store::CARD_PARAMS, &[vec![1, 2, 3, 4]]).unwrap(),
+        );
+        let b = Arc::new(
+            Store::build(om_torus::recall_store::CARD_PARAMS, &[vec![1, 2, 3, 5]]).unwrap(),
+        );
+        let lane = |store: &Arc<Store>, rule| DraftLane {
+            length: DraftLength::MatchLength,
+            source: DraftSource::Recall(RecallLane {
+                store: Arc::clone(store),
+                rule,
+            }),
+        };
+        let r = lane(&a, Rule::Torus).rules();
+        assert!(
+            r.starts_with("lane R (recall)")
+                && r.contains(&hex32(&a.digest()))
+                && r.contains("rule torus"),
+            "{r}"
+        );
+        assert_ne!(r, lane(&b, Rule::Torus).rules());
+        assert_ne!(r, lane(&a, Rule::Freq).rules());
+        assert_eq!(
+            lane(&a, Rule::Torus),
+            lane(&Arc::new((*a).clone()), Rule::Torus)
+        );
+        assert_ne!(lane(&a, Rule::Torus), lane(&b, Rule::Torus));
     }
 
     #[test]
@@ -1059,7 +1293,14 @@ mod tests {
         // A match shorter than three tokens is no match.
         assert_eq!(proposed(m, &[1, 2, 7, 1, 2], &[], 16), None);
         // The proposal binds the chain hash of the tokens it was made over.
-        let mut lane = LaneState::new(DraftLane { length: m }, digest(1), digest(2));
+        let mut lane = LaneState::new(
+            DraftLane {
+                length: m,
+                source: DraftSource::Session,
+            },
+            digest(1),
+            digest(2),
+        );
         let chain = core_chain(&t, 4, b"s");
         let p = lane.propose(&view(&t, &chain, &[], 16)).unwrap().unwrap();
         let fields = p.header(proposal_digest(&p)).fields();
@@ -1081,13 +1322,18 @@ mod tests {
         let policy = regulator_policy(Mode::Shadow, 2, unit_weights().unwrap()).unwrap();
         let lane = DraftLane {
             length: DraftLength::MatchLength,
+            source: DraftSource::Session,
         };
         let shared = Rc::new(RefCell::new(Shared {
             reg: crate::policy::RegSide::live(policy),
             know: crate::policy::Knowledge::new(),
             fault: None,
             backend: om_ir::substrate::Backend::Reference,
-            lane: Some(LaneState::new(lane, digest(1), policy_digest(&policy))),
+            lane: Some(LaneState::new(
+                lane.clone(),
+                digest(1),
+                policy_digest(&policy),
+            )),
         }));
         shared
             .borrow_mut()
@@ -1631,6 +1877,7 @@ mod record_faults {
         };
         let lane = super::DraftLane {
             length: super::DraftLength::MatchLength,
+            source: crate::DraftSource::Session,
         };
         let open = |backend| {
             let engine = build_engine(&cfg, &spec, &f.identity).unwrap();
@@ -1641,7 +1888,7 @@ mod record_faults {
                 RegSide::live(cfg.regulator),
                 backend,
                 None,
-                Some(lane),
+                Some(lane.clone()),
             )
         };
         let Err(e) = open(Backend::Mlx) else {

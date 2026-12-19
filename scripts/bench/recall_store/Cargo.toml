@@ -1,0 +1,18 @@
+# Measures the toroidal recall store's read rules on real token streams
+# (evidence/review/toroidal-recall-r22.txt, part 6). Its own workspace: the
+# repository's workspace never builds it.
+[workspace]
+
+[package]
+name = "recall-store-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+om-discover = { path = "../../../crates/om-discover" }
+om-transduce = { path = "../../../crates/om-transduce" }
+om-torus = { path = "../../../crates/om-torus" }
+
+[profile.release]
+debug = false
