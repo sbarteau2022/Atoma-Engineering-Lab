@@ -5,3 +5,4 @@
 /sandbox/*/reference/target
 __pycache__/
 .DS_Store
+/scripts/bench/lane_rules/target
