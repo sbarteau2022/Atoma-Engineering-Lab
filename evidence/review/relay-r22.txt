@@ -479,7 +479,9 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
       4.6 fixes them. Environment "Atoma lab (model APIs)" read first (both hosts, one
       Authorization secret each). Build: 6f9e30f (merge of this PR's e88b0d5 and PR 131's
       5827e91, conflicts as 4.6 b says; the "keep ours" Cargo.lock did not hold the merged
-      tree, so cargo regenerated it at build and that lock is committed separately);
+      tree, so cargo regenerated it at build; that lock is on PR 146's branch, a561036).
+      This card section lands on main WITHOUT PR 131's code: the runs used it, main does
+      not hold it until PR 131 merges. Build branch: PR 146 (claude/project-thread-o2cxpp).
       model ids and windows committed in 60ed863
       BEFORE the first chat call (evidence/review/relay-live/MODELS.txt, raw /models lists
       beside it). Raw report and replays: evidence/review/relay-live/relay-live.out.txt;
