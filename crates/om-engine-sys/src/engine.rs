@@ -927,20 +927,54 @@ mod sys {
         unsafe { rt_engine_describe(h.0.as_ptr(), out, err) }
     }
 
+    /// A slice length as the `uint32_t` count the ABI takes. A length above
+    /// `u32::MAX` used to be cut by `as u32`, so the engine would allocate,
+    /// free or read fewer entries than the slice holds and report success
+    /// (outside audit 2026-12-19, ONE_MIND.md 8.4.21). It is refused here
+    /// instead: `err` is written as the engine writes it and the call
+    /// returns `RT_INVALID_ARGUMENT` without crossing into C.
+    pub(super) fn count_u32(
+        len: usize,
+        site: &str,
+        what: &str,
+        err: &mut abi::rt_error,
+    ) -> Result<u32, i32> {
+        u32::try_from(len).map_err(|_| {
+            let text = format!(
+                "{site}: {what} does not fit the ABI's uint32 count (len={len}, limit={})",
+                u32::MAX
+            );
+            err.status = abi::RT_INVALID_ARGUMENT;
+            err.message = [0; 256];
+            for (dst, src) in err.message.iter_mut().zip(text.bytes().take(255)) {
+                *dst = src as std::ffi::c_char;
+            }
+            abi::RT_INVALID_ARGUMENT
+        })
+    }
+
     pub fn page_alloc(
         h: &mut Handle,
         out: &mut [abi::rt_page_ref],
         err: &mut abi::rt_error,
     ) -> i32 {
+        let count = match count_u32(out.len(), "rt_page_alloc", "out", err) {
+            Ok(n) => n,
+            Err(status) => return status,
+        };
         // SAFETY: `h` is live; `out` is a slice of exactly `count` entries,
         // which the engine fills.
-        unsafe { rt_page_alloc(h.0.as_ptr(), out.len() as u32, out.as_mut_ptr(), err) }
+        unsafe { rt_page_alloc(h.0.as_ptr(), count, out.as_mut_ptr(), err) }
     }
 
     pub fn page_free(h: &mut Handle, pages: &[abi::rt_page_ref], err: &mut abi::rt_error) -> i32 {
+        let count = match count_u32(pages.len(), "rt_page_free", "pages", err) {
+            Ok(n) => n,
+            Err(status) => return status,
+        };
         // SAFETY: `h` is live; `pages` is a slice of exactly `count` entries
         // the engine only reads.
-        unsafe { rt_page_free(h.0.as_ptr(), pages.as_ptr(), pages.len() as u32, err) }
+        unsafe { rt_page_free(h.0.as_ptr(), pages.as_ptr(), count, err) }
     }
 
     pub fn snapshot_alloc(
@@ -948,8 +982,12 @@ mod sys {
         out: &mut [abi::rt_snapshot_ref],
         err: &mut abi::rt_error,
     ) -> i32 {
+        let count = match count_u32(out.len(), "rt_snapshot_alloc", "out", err) {
+            Ok(n) => n,
+            Err(status) => return status,
+        };
         // SAFETY: as `page_alloc`.
-        unsafe { rt_snapshot_alloc(h.0.as_ptr(), out.len() as u32, out.as_mut_ptr(), err) }
+        unsafe { rt_snapshot_alloc(h.0.as_ptr(), count, out.as_mut_ptr(), err) }
     }
 
     pub fn snapshot_free(
@@ -957,8 +995,12 @@ mod sys {
         snaps: &[abi::rt_snapshot_ref],
         err: &mut abi::rt_error,
     ) -> i32 {
+        let count = match count_u32(snaps.len(), "rt_snapshot_free", "snaps", err) {
+            Ok(n) => n,
+            Err(status) => return status,
+        };
         // SAFETY: as `page_free`.
-        unsafe { rt_snapshot_free(h.0.as_ptr(), snaps.as_ptr(), snaps.len() as u32, err) }
+        unsafe { rt_snapshot_free(h.0.as_ptr(), snaps.as_ptr(), count, err) }
     }
 
     pub fn page_read_raw(
@@ -1039,18 +1081,31 @@ mod sys {
     /// Submits a plan. The `rt_step_plan` is built here from the buffers
     /// borrowed for the call; the engine copies the plan before returning.
     pub fn submit(h: &mut Handle, buf: &PlanBuf, ticket: &mut u64, err: &mut abi::rt_error) -> i32 {
+        let mut counts = [0u32; 4];
+        for (slot, (len, what)) in counts.iter_mut().zip([
+            (buf.seqs.len(), "seqs"),
+            (buf.tokens.len(), "tokens"),
+            (buf.block_table.len(), "block_table"),
+            (buf.drafts.len(), "draft_tokens"),
+        ]) {
+            *slot = match count_u32(len, "rt_submit", what, err) {
+                Ok(n) => n,
+                Err(status) => return status,
+            };
+        }
+        let [seq_count, token_count, block_table_len, draft_token_count] = counts;
         let plan = abi::rt_step_plan {
             abi_version: abi::RT_ABI_VERSION,
             mode: abi::RT_MODE_DETERMINISTIC,
             plan_id: buf.plan_id,
             seqs: buf.seqs.as_ptr(),
-            seq_count: buf.seqs.len() as u32,
-            token_count: buf.tokens.len() as u32,
+            seq_count,
+            token_count,
             tokens: buf.tokens.as_ptr(),
             cu_seqlens: buf.cu_seqlens.as_ptr(),
             block_table: buf.block_table.as_ptr(),
-            block_table_len: buf.block_table.len() as u32,
-            draft_token_count: buf.drafts.len() as u32,
+            block_table_len,
+            draft_token_count,
             draft_tokens: if buf.drafts.is_empty() {
                 std::ptr::null()
             } else {
@@ -1149,9 +1204,15 @@ mod sys {
         err: &mut abi::rt_error,
     ) -> i32 {
         buf.result.seqs = buf.seqs.as_mut_ptr();
-        buf.result.seq_capacity = buf.seqs.len() as u32;
+        buf.result.seq_capacity = match count_u32(buf.seqs.len(), "rt_collect", "seqs", err) {
+            Ok(n) => n,
+            Err(status) => return status,
+        };
         buf.result.tokens = buf.tokens.as_mut_ptr();
-        buf.result.token_capacity = buf.tokens.len() as u32;
+        buf.result.token_capacity = match count_u32(buf.tokens.len(), "rt_collect", "tokens", err) {
+            Ok(n) => n,
+            Err(status) => return status,
+        };
         buf.result.logits = if buf.logits.is_empty() {
             std::ptr::null_mut()
         } else {
@@ -1965,5 +2026,45 @@ impl Engine {
             return Err(engine_error("capture_release", st, &err));
         }
         Ok(cap)
+    }
+}
+
+#[cfg(test)]
+mod count_tests {
+    use super::{abi, sys};
+
+    /// Outside audit 2026-12-19 (ONE_MIND.md 8.4.21): a length the ABI's
+    /// uint32 count cannot hold is refused with the engine's error shape,
+    /// and one it can hold passes unchanged.
+    #[test]
+    fn a_length_above_u32_is_refused_by_name_and_not_cut() {
+        let mut err = abi::rt_error {
+            status: 0,
+            message: [0; 256],
+        };
+        assert_eq!(sys::count_u32(0, "rt_page_free", "pages", &mut err), Ok(0));
+        assert_eq!(
+            sys::count_u32(u32::MAX as usize, "rt_page_free", "pages", &mut err),
+            Ok(u32::MAX)
+        );
+        assert_eq!(err.status, 0);
+        // Before the fix `as u32` turned this length into 1.
+        let over = u32::MAX as usize + 2;
+        assert_eq!(
+            sys::count_u32(over, "rt_page_free", "pages", &mut err),
+            Err(abi::RT_INVALID_ARGUMENT)
+        );
+        assert_eq!(err.status, abi::RT_INVALID_ARGUMENT);
+        let text: Vec<u8> = err
+            .message
+            .iter()
+            .take_while(|c| **c != 0)
+            .map(|c| *c as u8)
+            .collect();
+        assert_eq!(
+            String::from_utf8(text).unwrap(),
+            "rt_page_free: pages does not fit the ABI's uint32 count (len=4294967297, \
+             limit=4294967295)"
+        );
     }
 }

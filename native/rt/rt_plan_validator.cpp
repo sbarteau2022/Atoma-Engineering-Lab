@@ -221,6 +221,14 @@ void validate_plan(const OwnedPlan& plan, const ModelShape& model, const PoolSha
             invalid(seq_field(i, "context_len") + ": context_len + query_len = " +
                     std::to_string(total) + " overflows uint32 positions");
         }
+        // A draft that is accepted takes a position after the query, so the positions of the whole row
+        // must fit as well. Without this a plan with large pages could pass the block count below while
+        // context + query + accepted wraps a uint32 position in the executor (outside audit 2026-12-19,
+        // ONE_MIND.md 8.4.21).
+        if (total + s.draft_count > UINT32_MAX) {
+            invalid(seq_field(i, "draft_count") + ": context_len + query_len + draft_count = " +
+                    std::to_string(total + s.draft_count) + " overflows uint32 positions");
+        }
         // Accepted drafts commit K/V after the query tokens, so the blocks must cover
         // context_len + query_len + draft_count (the executor writes up to context + query + accepted).
         const uint64_t want_blocks = ceil_div(total + s.draft_count, pool.page_tokens);
