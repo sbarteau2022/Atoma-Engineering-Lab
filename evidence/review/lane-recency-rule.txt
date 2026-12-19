@@ -351,3 +351,18 @@ Parts 1 to 4 are written and committed BEFORE any measurement of part 5 is run.
            phrase whole, W gives it whole at 2.0 points of all boundaries or
            more on at least three of the four, and at least 20 percent of W's
            answers there are WHOLE. KILL: under 0.5 points on all four.
+  8.5 Added 2026-12-19 01:20Z, still before any run of part 8's arms. The
+      owner: "Same as the atom, the address is the compilation of context to
+      give precise location. Here it's enough relational context to not just
+      pick the exact word but to be able to accurately pick the next batch of
+      tokens". So the address of a boundary is the chain of phrases before it,
+      and the claim is that a deep enough address picks the next batch
+      accurately. Measured with arm F: its answers are split by ADDRESS DEPTH,
+      the number of preceding phrases that agree with the chosen occurrence
+      (1, 2, 3, 4 to 7, 8 or more), and WHOLE and accepted tokens are reported
+      per depth, with the share of boundaries at each depth.
+      H-13 Accuracy rises with address depth: on at least three of the four
+           general texts F's WHOLE share at depth 3 or more is at least 20
+           points above its share at depth 1, and at depth 8 or more it is at
+           least 80 percent. KILL: the depth-3-or-more share is within 5
+           points of depth 1 on all four (context depth does not locate).
