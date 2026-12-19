@@ -42,7 +42,8 @@
 //! away from a choice that held for less than twice the dwell doubles it. A
 //! switch away from one that held longer halves it, never below the
 //! cool-down, if the choice before that one held as well: one long hold
-//! between two short ones gives nothing back. So a switch says: every one of the
+//! between two short ones gives nothing back. The dwell never grows past
+//! [`Tuning::dwell_ceiling`] (version 4). So a switch says: every one of the
 //! candidate's last `window` consecutive runs was cheaper, by more than the
 //! hysteresis, than every one of the chosen variant's last `window` runs.
 //! The margin therefore grows with the measured spread of both, and the
@@ -59,9 +60,30 @@
 //!   in a bounded number of steps can tell a series that alternates between
 //!   two such levels from a real change, so the dwell does it by outcome: as
 //!   long as every second choice or more is left before it held twice the
-//!   dwell, the dwell only grows, and `n` early leavings take more than
-//!   `cooldown * (2^(n-1) - 1)` steps. Levels that all hold for more than
-//!   twice the dwell are followed each time.
+//!   dwell, the dwell grows, and `n` early leavings take more than
+//!   `cooldown * (2^(n-1) - 1)` steps, until the dwell reaches
+//!   [`Tuning::dwell_ceiling`]; from there such a series is followed at
+//!   most once per ceiling. Levels that all hold for more than twice the
+//!   dwell are followed each time. Version 3 had no ceiling, and a dwell
+//!   pumped by deliberate swaps made the controller deaf to a real
+//!   slowdown for as long as the dwell (the review's S7: 32,767 steps); the
+//!   worst case is now [`Tuning::worst_slowdown_response`].
+//! - The mirror of the first bullet (finding N2, the incumbent lock): a
+//!   chosen variant whose cost falls below every candidate's band-raised
+//!   maximum at least once in every `window` consecutive runs is never
+//!   left, whatever its mean. One cheap run in a window is enough; the
+//!   review's S2 kept A at 800 / 2,000 (mean 1,400) against a steady 1,000
+//!   for 5,000 steps at half-periods 6 and 7, +36 % to +38 % over the
+//!   better fixed arm. Exploration does not break a lock whose cheap runs
+//!   come in phases. The rule is not changed for it: any switch statistic
+//!   that answers a real change in bounded time can be held by such a
+//!   series (the first bullet's argument). It is held to PR-SV8-1's kill
+//!   criterion (within 0.965 of the better fixed arm) on real timings.
+//! - The price of these limits (finding N3) is measured, not bounded: for
+//!   the review's S2 series under version 4, `tests/selection.rs` states
+//!   the excess over the better fixed arm. Against version 3 the ceiling
+//!   lowers it at half-period 8 and raises it at 16; at 800 / 2,000 it
+//!   stays 11 % to 13 %, outside the kill criterion in simulation.
 //! - Two variants of equal mean cost under noise wider than the hysteresis
 //!   can still be switched between, with a probability that falls
 //!   geometrically in `window`. `tests/selection.rs` states the counts for
@@ -103,7 +125,9 @@ use std::fmt;
 pub const SELECTION_MAGIC: &[u8] = b"om-regulator-selection";
 /// The selection-ledger version this build writes. It stands for the rule in
 /// the module text; every number the rule reads is in [`Tuning`].
-pub const SELECTION_VERSION: u16 = 3;
+/// Version 4 (packet SC-8, finding N1 of `evidence/review/sv8-join-R15.txt`):
+/// the dwell has a ceiling, [`Tuning::dwell_ceiling`]. Version 3 had none.
+pub const SELECTION_VERSION: u16 = 4;
 
 /// The largest cost the controller takes, in nanoseconds per row. Above it a
 /// signed prediction error would not fit the receipt's field.
@@ -317,6 +341,30 @@ impl Tuning {
     /// passed.
     pub const fn recovery_response_bound(&self) -> u32 {
         self.window as u32
+    }
+
+    /// The most the dwell grows to (version 4, finding N1 of
+    /// `evidence/review/sv8-join-R15.txt`): `stale_after`, or the cool-down
+    /// when that is longer. Derived, not fitted: `stale_after` is the
+    /// controller's own horizon past which a measurement is no evidence for
+    /// a switch, and the dwell is evidence of the same kind (earlier choices
+    /// were left early) used to hold the present choice, so it gets the same
+    /// horizon. The cool-down stays its floor (ONE_MIND.md §3.4.5).
+    pub const fn dwell_ceiling(&self) -> u32 {
+        if self.stale_after > self.cooldown {
+            self.stale_after
+        } else {
+            self.cooldown
+        }
+    }
+
+    /// Steps within which the controller leaves a chosen variant that alone
+    /// became dearer, whatever the dwell stands at: the dwell's ceiling,
+    /// then [`Tuning::slowdown_response_bound`]. It holds when no
+    /// exploration step falls among them.
+    pub const fn worst_slowdown_response(&self) -> u32 {
+        self.dwell_ceiling()
+            .saturating_add(self.slowdown_response_bound())
     }
 
     fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
@@ -1216,7 +1264,10 @@ impl Controller {
                 if let Some(held) = held {
                     let regime = held >= 2 * u64::from(self.dwell);
                     if !regime {
-                        self.dwell = self.dwell.saturating_mul(2);
+                        self.dwell = self
+                            .dwell
+                            .saturating_mul(2)
+                            .min(self.tuning.dwell_ceiling());
                     } else if self.settled {
                         self.dwell = (self.dwell / 2).max(self.tuning.cooldown);
                     }

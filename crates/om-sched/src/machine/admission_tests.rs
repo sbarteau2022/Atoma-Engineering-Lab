@@ -442,6 +442,101 @@ fn a_lowered_width_caps_the_rows_and_preempts_nobody() {
     assert!(!d.iter().any(|x| matches!(x, Decision::Preempted { .. })));
 }
 
+/// fcfs-lane at every point, with the width the test sets (packet SC-7).
+struct SetWidth(std::rc::Rc<std::cell::Cell<u32>>);
+
+impl Policy for SetWidth {
+    fn id(&self) -> crate::policy::PolicyId {
+        crate::policy::FcfsLane.id()
+    }
+    fn rules(&self) -> &'static str {
+        "fcfs-lane, width set by the test"
+    }
+    fn admission(&self, v: &crate::policy::AdmissionView) -> Admission {
+        crate::policy::FcfsLane.admission(v)
+    }
+    fn admission_order(&self, v: &crate::policy::WaitingView<'_>) -> Option<Vec<usize>> {
+        crate::policy::FcfsLane.admission_order(v)
+    }
+    fn take_order(&self, v: &crate::policy::TakeOrderView<'_>) -> Option<Vec<usize>> {
+        crate::policy::FcfsLane.take_order(v)
+    }
+    fn admission_preempt(&self, v: &crate::policy::AdmissionPreemptView<'_>) -> Option<usize> {
+        crate::policy::FcfsLane.admission_preempt(v)
+    }
+    fn evict(&self, v: &EvictionView<'_>) -> Vec<crate::policy::Victim> {
+        crate::policy::FcfsLane.evict(v)
+    }
+    fn take(&self, v: &SeqView) -> Take {
+        crate::policy::FcfsLane.take(v)
+    }
+    fn preempt(&self, v: &PreemptView<'_>) -> Option<usize> {
+        crate::policy::FcfsLane.preempt(v)
+    }
+    fn width(&self, _v: &crate::policy::WidthView<'_>) -> Option<u32> {
+        Some(self.0.get())
+    }
+}
+
+/// Three background requests decoding at width 4, then the width set to 1
+/// and an interactive request submitted: the decisions of the next step.
+fn interactive_under_a_lowered_width() -> Vec<Decision> {
+    let mut k = cfg(false, false);
+    k.max_running = 4;
+    let width = std::rc::Rc::new(std::cell::Cell::new(4));
+    let mut s = session_with(k, Box::new(SetWidth(std::rc::Rc::clone(&width))));
+    for id in 1..=3u64 {
+        s.submit(background(req(id, vec![id as u32; 4], 8)))
+            .unwrap();
+    }
+    step(&mut s);
+    step(&mut s);
+    assert_eq!(s.running_ids().len(), 3);
+    let before = decisions(&s).len();
+    width.set(1);
+    s.submit(req(9, vec![9; 4], 2)).unwrap();
+    step(&mut s);
+    decisions(&s)[before..].to_vec()
+}
+
+/// Packet SC-7. Under a width below what runs, the request a sequence was
+/// preempted for gets that sequence's slot: one victim, not one per
+/// running sequence until the running set is under the width.
+#[test]
+fn a_request_preempted_for_takes_the_victims_slot_whatever_the_width() {
+    let d = interactive_under_a_lowered_width();
+    let victims: Vec<(u64, u64)> = d
+        .iter()
+        .filter_map(|x| match x {
+            Decision::Preempted {
+                victim, for_seq, ..
+            } => Some((*victim, *for_seq)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(victims.len(), 1, "{d:?}");
+    assert_eq!(victims[0].1, 9);
+    assert!(d
+        .iter()
+        .any(|x| matches!(x, Decision::Admitted { request: 9, .. })));
+}
+
+/// Packet SC-7. Under a width below what runs, the step's rows go to the
+/// first sequences of the take order (interactive first), even when the
+/// sequences behind it are decoding and it is in prefill.
+#[test]
+fn under_a_lowered_width_the_rows_follow_the_take_order_across_phases() {
+    let d = interactive_under_a_lowered_width();
+    let planned: Vec<Vec<u64>> = d
+        .iter()
+        .filter_map(|x| match x {
+            Decision::Planned { entries, .. } => Some(entries.iter().map(|e| e.seq_id).collect()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(planned, vec![vec![9]], "{d:?}");
+}
+
 /// A width answer outside 1..=max_running faults the core by name.
 #[test]
 fn a_width_outside_its_range_faults_by_name() {

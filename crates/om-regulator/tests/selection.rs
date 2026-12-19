@@ -111,6 +111,8 @@ fn controller(seed_a: Option<u64>, seed_b: Option<u64>, exploration: u16, rng: u
 struct Step {
     decision: Decision,
     chosen_after: VariantId,
+    /// The dwell after the step.
+    dwell: u32,
 }
 
 /// Runs `steps` steps; `cost(step, variant)` is the planted cost.
@@ -123,6 +125,7 @@ fn run(c: &mut Controller, steps: u64, cost: impl Fn(u64, VariantId) -> u64) -> 
             Step {
                 decision,
                 chosen_after: c.chosen(),
+                dwell: c.dwell(),
             }
         })
         .collect()
@@ -355,28 +358,38 @@ fn a_level_shorter_than_the_window_is_never_followed() {
 }
 
 #[test]
-fn a_series_that_keeps_alternating_between_two_levels_is_followed_ever_more_rarely() {
+fn a_series_that_keeps_alternating_between_two_levels_is_followed_at_most_once_per_ceiling() {
     // Periods 32 and 64: A holds each level for 16 and 32 runs, longer than
     // the window, so each level can be confirmed. Following it would switch
     // once per level, 312 and 156 times in 5,000 steps. Each choice is left
-    // before it held twice the dwell, so the dwell doubles. The counts of
-    // these four runs are 17, 9, 9 and 9.
+    // before it held twice the dwell, so the dwell doubles, up to its
+    // ceiling (version 4: stale_after, 64), and from there the switches are
+    // at least that far apart. Version 3 (no ceiling) counted 17, 9, 9 and
+    // 9; version 4 counts 52, 57, 52 and 56 (SC-8, preregistered at most
+    // 81: 5,000 / 64 plus the doublings from 16).
+    let ceiling = tuning(0).dwell_ceiling();
+    assert_eq!(ceiling, STALE_AFTER);
     for (period, exploration) in [(32, 50), (32, 100), (64, 50), (64, 100)] {
         let mut c = controller(Some(1_100), Some(1_000), exploration, 7);
         let steps = run(&mut c, 5_000, square(period));
         let n = switches(b(), &steps);
+        println!("period {period}, exploration {exploration}/1000: {n} switches");
         assert!(
-            (2..=24).contains(&n),
+            (2..=81).contains(&n),
             "period {period}, exploration {exploration}/1000: {n} switches"
         );
-        assert!(c.dwell() >= 16 * COOLDOWN, "dwell {}", c.dwell());
-        // The gaps between switches grow: the last is far above the first.
+        assert_eq!(c.dwell(), ceiling);
+        // Once at the ceiling, no two switches are closer than it.
         let at: Vec<usize> = (1..steps.len())
             .filter(|&i| steps[i].chosen_after != steps[i - 1].chosen_after)
             .collect();
-        let first_gap = at[1] - at[0];
-        let last_gap = at[at.len() - 1] - at[at.len() - 2];
-        assert!(last_gap >= 8 * first_gap, "gaps {first_gap} and {last_gap}");
+        let from = steps
+            .iter()
+            .position(|s| s.dwell == ceiling)
+            .expect("the dwell reached its ceiling");
+        for w in at.windows(2).filter(|w| w[0] > from) {
+            assert!(w[1] - w[0] >= ceiling as usize, "switches at {w:?}");
+        }
     }
 }
 
@@ -387,14 +400,16 @@ fn a_level_exactly_as_long_as_the_window_is_the_edge_of_the_rule() {
     // which exploration hits now and then, and A is left again only on the
     // one step in 16 on which its window holds a whole dear level. Each
     // such pair doubles the dwell, and a long hold between two of them
-    // gives nothing back. The counts of these two runs are 9 and 11.
-    // While A is chosen the run pays A's mean, 2.5 % above B's: inside the
-    // band, which is all a band promises.
+    // gives nothing back, up to the dwell's ceiling. Version 3 counted 9
+    // and 11; version 4 (ceiling 64) counts 36 and 28, under the preregistered
+    // bound of 81. While A is chosen the run pays A's mean, 2.5 % above B's:
+    // inside the band, which is all a band promises.
     for exploration in [50, 100] {
         let mut c = controller(Some(1_100), Some(1_000), exploration, 7);
         let steps = run(&mut c, 5_000, square(16));
         let n = switches(b(), &steps);
-        assert!(n <= 16, "exploration {exploration}/1000: {n}");
+        println!("square(16), exploration {exploration}/1000: {n} switches");
+        assert!(n <= 81, "exploration {exploration}/1000: {n}");
     }
 }
 
@@ -429,7 +444,7 @@ fn the_dwell_doubles_on_a_choice_left_early_and_halves_on_one_that_held() {
     assert_eq!((c.chosen(), c.dwell()), (b(), COOLDOWN));
 
     const LONG: u64 = 20_000;
-    let (mut doubled, mut kept, mut halved, mut floored) = (0, 0, 0, 0);
+    let (mut doubled, mut kept, mut halved, mut floored, mut capped) = (0, 0, 0, 0, 0);
     // Whether the choice before the present one held.
     let mut settled = true;
     // What the test does before swapping: nothing, or a long hold.
@@ -442,7 +457,11 @@ fn the_dwell_doubles_on_a_choice_left_early_and_halves_on_one_that_held() {
         // No switch inside the dwell.
         assert!(held >= u64::from(before), "held {held}, dwell {before}");
         let regime = held >= 2 * u64::from(before);
-        let expected = if !regime {
+        let expected = if !regime && before * 2 > STALE_AFTER {
+            // Version 4: the dwell stops at its ceiling.
+            capped += 1;
+            STALE_AFTER
+        } else if !regime {
             doubled += 1;
             before * 2
         } else if !settled {
@@ -462,11 +481,140 @@ fn the_dwell_doubles_on_a_choice_left_early_and_halves_on_one_that_held() {
         assert_eq!(c.ledger().receipts().last().unwrap().body().dwell, expected);
     }
     assert!(
-        doubled >= 3 && kept >= 2 && halved >= 2 && floored >= 1,
-        "{doubled} {kept} {halved} {floored}"
+        doubled >= 2 && capped >= 1 && kept >= 2 && halved >= 2 && floored >= 1,
+        "{doubled} {capped} {kept} {halved} {floored}"
     );
     assert_eq!(c.dwell(), COOLDOWN);
 }
+
+/// Finding N1 (evidence/review/sv8-join-R15.txt S7): deliberate swaps
+/// right after each switch pump the dwell; a genuine 4x slowdown of the
+/// variant chosen right after the last of them is left within
+/// `worst_slowdown_response` (ceiling 64 + 2 x window = 80 steps). Version 3
+/// took 32,767 steps in the review's S7. Measured: left after 64 steps, as
+/// soon as the dwell (at its ceiling) passed.
+#[test]
+fn a_pumped_dwell_stops_at_its_ceiling_and_a_real_slowdown_is_still_left_in_bounded_steps() {
+    let t = tuning(0);
+    assert_eq!(
+        t.worst_slowdown_response(),
+        STALE_AFTER + 2 * u32::from(WINDOW)
+    );
+    // Exploration at 20 % keeps the other variant's window current, as in
+    // the doubling test; without it a dear chosen variant is left only when
+    // the other was last seen cheap.
+    let mut c = controller(Some(1_000), Some(2_000), 200, 1);
+    let cheap = std::cell::Cell::new(a());
+    let dear = std::cell::Cell::new(2_000u64);
+    let go = |c: &mut Controller| {
+        run(
+            c,
+            1,
+            |_, v| if v == cheap.get() { 1_000 } else { dear.get() },
+        );
+    };
+    for _ in 0..40 {
+        go(&mut c);
+    }
+    let swap = |c: &mut Controller| {
+        cheap.set(if cheap.get() == a() { b() } else { a() });
+        let from = c.chosen();
+        let mut held = 0u64;
+        while c.chosen() == from {
+            go(c);
+            held += 1;
+            assert!(held < 100_000, "never left");
+        }
+        held
+    };
+    for _ in 0..12 {
+        swap(&mut c);
+    }
+    assert_eq!(
+        c.dwell(),
+        t.dwell_ceiling(),
+        "the dwell is pumped to its ceiling"
+    );
+    // Right after the last switch the chosen variant becomes 4x dearer.
+    dear.set(4_000);
+    let held = swap(&mut c);
+    println!("N1: a 4x slowdown after a pumped dwell is left after {held} steps");
+    assert!(
+        held <= u64::from(t.worst_slowdown_response()),
+        "held {held}"
+    );
+    assert_eq!(held, 64, "the measured response moved");
+}
+
+/// Finding N2, the incumbent lock, stated and shown: a chosen variant with
+/// a cheap phase in every window is never left, whatever its mean. A at
+/// 800 for 6 steps then 2,000 for 6 (mean 1,400), B steady at 1,000, A
+/// chosen: kept for all 5,000 steps under exploration, paying 40 % over
+/// fixed B (the review's S2 measured +36 % to +38 %). Not changed by
+/// version 4; held to PR-SV8-1's kill criterion on real timings.
+#[test]
+fn a_chosen_variant_with_a_cheap_phase_in_every_window_is_never_left() {
+    for exploration in [50, 100] {
+        let mut c = controller(Some(900), Some(1_000), exploration, 7);
+        let cost = |step: u64, v: VariantId| {
+            if v != a() {
+                1_000
+            } else if (step / 6).is_multiple_of(2) {
+                800
+            } else {
+                2_000
+            }
+        };
+        let steps = run(&mut c, 5_000, cost);
+        assert_eq!(switches(a(), &steps), 0, "exploration {exploration}/1000");
+    }
+}
+
+/// Finding N3, the price of the stated limits, measured under version 4 on
+/// the review's S2 series: A alternates 800 with a dear level every `half`
+/// steps, B steady at 1,000, B chosen first. The excess is the
+/// controller's total planted cost against the cheaper fixed arm, in
+/// thousandths (negative: it beat both). Version 3's figures, from the
+/// review (S2): 800/1250 at half 8 to 12, 0 to +30; at half 16 to 64, -11
+/// to -35; 800/2000 at half 8 to 12, +117 to +247; at 16 to 64, +48 to +146.
+#[test]
+fn the_price_of_the_stated_limits_under_version_4() {
+    let mut got = Vec::new();
+    for (dear, half) in [(1_250u64, 8u64), (1_250, 16), (2_000, 8), (2_000, 16)] {
+        for exploration in [50u16, 100] {
+            let mut c = controller(Some(1_100), Some(1_000), exploration, 7);
+            let cost = move |step: u64, v: VariantId| {
+                if v != a() {
+                    1_000
+                } else if (step / half).is_multiple_of(2) {
+                    800
+                } else {
+                    dear
+                }
+            };
+            let first = c.step();
+            let steps = run(&mut c, 5_000, cost);
+            let paid: u64 = steps
+                .iter()
+                .enumerate()
+                .map(|(i, s)| cost(first + i as u64, s.decision.variant))
+                .sum();
+            let fixed = |v| (first..first + 5_000).map(|k| cost(k, v)).sum::<u64>();
+            let best = fixed(a()).min(fixed(b()));
+            let excess = (paid as i64 - best as i64) * 1_000 / best as i64;
+            println!(
+                "N3: A 800/{dear}, half {half}, exploration {exploration}/1000: {} switches, excess {excess}/1000",
+                switches(b(), &steps)
+            );
+            got.push(excess);
+        }
+    }
+    assert_eq!(got, PRICE_V4, "the measured price moved");
+}
+
+/// Measured 2026-12-19 (SC-8): 800/1250 half 8: +7, 0; half 16: -6, -14;
+/// 800/2000 half 8: +126, +116; half 16: +114, +112 (exploration 50, 100).
+const PRICE_V4: [i64; 8] = [7, 0, -6, -14, 126, 116, 114, 112];
 
 #[test]
 fn the_controller_returns_to_a_recovered_variant_once_a_run_shows_it() {

@@ -482,6 +482,28 @@ SC-8 (cloud) SC-7's core rules unit-tested; SV-8's owed N1 to N3 (evidence/revie
      N3 (price of the stated limit): re-measured under version 4 on the review's S2 rows
      800/1250 and 800/2000 at half-periods 8 and 16; no number predicted beyond the switch
      bound.
+     MEASURED 2026-12-19 (no constant moved). Every "no change" prediction held: P1 86 / 2 /
+     1 / 33, mixed 79 / 1 / 1, R-035 settling (3, 1) (om-drive sc4_width, 3 tests);
+     om-intel calibration 7 and kernel_network 29 green; selection's ledger bytes differ
+     in the version field only (SELECTION_VERSION is the only change to what put() writes).
+     N1: a pumped dwell stops at 64 = stale_after and a real slowdown after it (dear cost
+     to 4,000) is left in 64 steps, under the stated worst case of 80. Alternation at
+     periods 32 and 64: 52 / 57 / 52 / 56 switches per 5,000 steps (v3 17 / 9 / 9 / 9),
+     inside the preregistered 81; edge rows 36 and 28 (v3 9 and 11). N2: A at 800 / 2,000,
+     half 6, seeded 900 against B at 1,000, is kept for all 5,000 steps at exploration 50
+     and 100 (0 switches), as predicted. N3, excess over the better fixed arm, per mille,
+     exploration 50 / 100, v4 (v3 = the same run with the ceiling removed):
+       800/1250 half 8:   +7 /   0   (v3 +23 /  +9)
+       800/1250 half 16:  -6 / -14   (v3 -15 / -21)
+       800/2000 half 8: +126 / +116  (v3 +228 / +176)
+       800/2000 half 16: +114 / +112 (v3 +87 / +86)
+     So the ceiling is cheaper at half 8 (by 9 to 102 per mille) and dearer at half 16 (by
+     7 to 27 per mille): not a gain on every row. Either way the
+     800/2000 rows stay 11 to 13 % above always-B, outside PR-SV8-1's 0.965 in this
+     simulation: the limit N2 states is real and not fixed here; PR-SV8-1 on M1 timings
+     decides it. SC-7's rules: two om-sched unit tests (admission_tests) kill M1 (slot
+     hand-over removed) and M2 (rows_for disabled) with no end-to-end pin, 193 passed / 1
+     failed each.
 SC-5 (M1) D2 width-against-drafts; needs SC-4 and the lane's acceptance row.
 SC-6 (doc) FRONTIER LIT-A-SCHED-53..58 entries (3.2) plus the speculation-under-batching read
      (3.3); PR-SCHED-3 reviewed under R15 and frozen.

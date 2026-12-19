@@ -52,7 +52,9 @@ use std::rc::Rc;
 /// The name of the width policy over `fcfs-lane` (plain or regulated).
 pub const WIDTH_POLICY_NAME: &str = "fcfs-lane+width";
 /// Its version.
-pub const WIDTH_POLICY_VERSION: u32 = 1;
+/// Version 2 (packet SC-8): the controller is selection version 4, whose
+/// dwell stops at its ceiling (`stale_after`, 64).
+pub const WIDTH_POLICY_VERSION: u32 = 2;
 
 /// SV-8's tuning, as its own tests state it (`om-regulator/tests/selection.rs`).
 pub const WIDTH_HYSTERESIS: u16 = 50;
@@ -68,7 +70,7 @@ pub const WIDTH_RNG_SEED: u64 = 1;
 /// What the width policy states before the wrapped policy's rules.
 pub const WIDTH_OWN_RULES: &str = "\
 width: the most sequences that may run and be in one step, asked once per step request before admission; \
-it is SV-8's selection controller (om-regulator selection version 3, width vocabulary) over the candidates 1, 2, 4, ... below max_running and max_running, \
+it is SV-8's selection controller (om-regulator selection version 4, width vocabulary, dwell ceiling max(stale_after, cool-down)) over the candidates 1, 2, 4, ... below max_running and max_running, \
 tuning hysteresis 50/1000, cool-down 16, stale after 64, window 8, exploration none, rng seed 1, no seed costs; \
 a candidate's cost is a measured step's logged encode_ns over its rows, in nanoseconds per row, recorded against the width the controller last answered when the step was planned under it, one per answer; \
 until a step is measured the answer stays; \
