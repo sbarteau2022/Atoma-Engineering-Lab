@@ -1863,6 +1863,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-code"
+version = "0.1.0"
+dependencies = [
+ "om-harness",
+ "om-ir",
+ "proc-macro2",
+ "quote",
+ "sha2 0.10.9",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "om-core"
 version = "0.1.0"
 dependencies = [

@@ -21,6 +21,7 @@ members = [
     "crates/om-dag",
     "crates/om-memory",
     "crates/om-telemetry",
+    "crates/om-code",
 ]
 resolver = "2"
 
