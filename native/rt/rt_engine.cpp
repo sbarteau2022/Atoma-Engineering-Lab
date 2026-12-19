@@ -251,6 +251,9 @@ struct rt_engine {
     const Clock::time_point epoch = Clock::now();  // zero of every *_ns stamp
 
     mutable std::mutex mu;
+#ifdef RT_TESTING
+    uint64_t testing_pool_changes = 0;  // guarded by mu; rt_testing_pool_changes reads it
+#endif
     std::condition_variable cv;
     std::deque<uint64_t> queue;
     std::unordered_map<uint64_t, Ticket> tickets;  // node-based: refs survive rehash
@@ -1295,6 +1298,12 @@ int32_t rt_engine_completion_get(const rt_engine* engine, rt_completion_stats* o
 }
 
 #ifdef RT_TESTING
+uint64_t rt_testing_pool_changes(rt_engine* engine) {
+    if (!engine) return 0;
+    std::lock_guard<std::mutex> lk(engine->mu);
+    return engine->testing_pool_changes;
+}
+
 int32_t rt_testing_break(rt_engine* engine, uint32_t what, uint64_t* ticket, rt_error* err) {
     static const char kSite[] = "rt_testing_break";
     if (!engine) return null_arg(err, kSite, "engine");
@@ -1624,6 +1633,20 @@ int32_t rt_page_alloc(rt_engine* engine, uint32_t count, rt_page_ref* out, rt_er
     });
 }
 
+namespace {
+
+// The one place the engine tells its executor that a pool is about to change. Every caller has already run the
+// call's refusals (PagePool::check_free and its like), so the executor's wait and its dropped step are paid only by
+// a call that goes on to change the pool. The count exists in test builds only and is what the tests read.
+void pools_will_change(rt_engine* engine) {
+#ifdef RT_TESTING
+    ++engine->testing_pool_changes;
+#endif
+    engine->executor->pools_changed();
+}
+
+}  // namespace
+
 int32_t rt_page_free(rt_engine* engine, const rt_page_ref* pages, uint32_t count, rt_error* err) {
     static const char kSite[] = "rt_page_free";
     if (!engine) return null_arg(err, kSite, "engine");
@@ -1631,7 +1654,10 @@ int32_t rt_page_free(rt_engine* engine, const rt_page_ref* pages, uint32_t count
     if (!pages) return null_arg(err, kSite, "pages");
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
-        engine->executor->pools_changed();
+        // Refusals first: a call that is refused (stale ref, pinned page, duplicate) must not make the executor
+        // wait for its GPU work and discard the step it holds ahead (outside audit 2026-12-19, ONE_MIND.md 8.4.21).
+        engine->pages.check_free(pages, count);
+        pools_will_change(engine);
         engine->pages.free(pages, count);
     });
 }
@@ -1641,7 +1667,8 @@ int32_t rt_page_copy(rt_engine* engine, rt_page_ref src, rt_page_ref dst, rt_err
     if (!engine) return null_arg(err, kSite, "engine");
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
-        engine->executor->pools_changed();
+        engine->pages.check_copy(src, dst);
+        pools_will_change(engine);
         engine->pages.copy(src, dst);
     });
 }
@@ -1685,7 +1712,8 @@ int32_t rt_snapshot_free(rt_engine* engine, const rt_snapshot_ref* snaps, uint32
     if (!snaps) return null_arg(err, kSite, "snaps");
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
-        engine->executor->pools_changed();
+        engine->snapshots.check_free(snaps, count);
+        pools_will_change(engine);
         engine->snapshots.free(snaps, count);
     });
 }
@@ -1743,7 +1771,7 @@ int32_t rt_page_write(rt_engine* engine, rt_page_ref page, const float* in, uint
         std::lock_guard<std::mutex> lk(engine->mu);
         check_floats(floats, engine->pages.page_floats(), "page");
         engine->pages.check_unpinned(page);
-        engine->executor->pools_changed();
+        pools_will_change(engine);
         engine->pages.write_floats(page, in, floats);
     });
 }
@@ -1767,8 +1795,8 @@ int32_t rt_snapshot_write(rt_engine* engine, rt_snapshot_ref snap, const float* 
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
         check_floats(floats, engine->snapshots.floats_per_snapshot(), "snapshot");
-        engine->snapshots.check_unpinned(snap);
-        engine->executor->pools_changed();
+        engine->snapshots.check_write(snap);
+        pools_will_change(engine);
         engine->snapshots.write_floats(snap, in, floats);
     });
 }
@@ -1791,7 +1819,8 @@ int32_t rt_page_write_raw(rt_engine* engine, rt_page_ref page, const void* in, u
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
         engine->pages.check_unpinned(page);
-        engine->executor->pools_changed();
+        engine->pages.check_write_raw(in, bytes);
+        pools_will_change(engine);
         engine->pages.write_raw(page, in, bytes);
     });
 }
@@ -1813,8 +1842,9 @@ int32_t rt_snapshot_write_raw(rt_engine* engine, rt_snapshot_ref snap, const voi
     if (!in) return null_arg(err, kSite, "in");
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
-        engine->snapshots.check_unpinned(snap);
-        engine->executor->pools_changed();
+        engine->snapshots.check_write(snap);
+        engine->snapshots.check_write_raw(in, bytes);
+        pools_will_change(engine);
         engine->snapshots.write_raw(snap, in, bytes);
     });
 }

@@ -8,6 +8,7 @@
 
 #include <cstring>
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <set>
 #include <vector>
@@ -429,6 +430,39 @@ RT_TEST(resume_from_the_deepest_checkpoint_matches_a_full_replay) {
     }
     CHECK(threw);
     CHECK(same_floats(snap_copy(part, deepest), at_page[1]));
+}
+
+// Outside audit 2026-12-19 (ONE_MIND.md 8.4.21). A caller can write any bytes into a page (rt_page_write), so a
+// NaN can reach the logits of a later step. Before the fix the greedy pick compared against NaN, kept index 0 and
+// returned it as the token with RT_OK; the seeded sort had no strict weak order (undefined behaviour). Now the row
+// is refused by name, on that sequence alone, and no token is returned for it.
+RT_TEST(a_non_finite_logit_row_is_refused_and_not_sampled) {
+    for (int kind = 0; kind < 2; ++kind) {
+        Harness h(toy_model());
+        auto pg = h.pages.alloc(8);
+        auto sn = h.snaps.alloc(4);
+        SeqIn pre{1, kPrompt, 0, {pg[0], pg[1], pg[2], pg[3]}, {}, sn[0], {}, 1, {}};
+        SeqIn other_pre{2, {7, 8, 9}, 0, {pg[4]}, {}, sn[1], {}, 1, {}};
+        ExecOutput o0 = run(h, build(h, {pre, other_pre}));
+        CHECK(o0.seqs[0].status == RT_OK && o0.seqs[1].status == RT_OK);
+        // Poison sequence 1's first page of K/V.
+        float* d = h.pages.data(pg[0]);
+        for (uint64_t k = 0; k < h.pages.page_floats(); ++k) d[k] = std::numeric_limits<float>::quiet_NaN();
+        SeqIn dec{1, {o0.seqs[0].tokens[0]}, uint32_t(kPrompt.size()), {pg[0], pg[1], pg[2], pg[3]}, sn[0], sn[2],
+                  kind == 0 ? rt_sample_spec{} : seeded(5, 0.8f, 10, 0.9f), 1, {}};
+        SeqIn other{2, {o0.seqs[1].tokens[0]}, 3, {pg[4]}, sn[1], sn[3], {}, 1, {}};
+        ExecOutput o = run(h, build(h, {dec, other}));
+        CHECK(o.seqs.size() == 2);
+        CHECK(o.seqs[0].status == RT_INTERNAL);
+        CHECK(o.seqs[0].tokens.empty());
+        const std::string why = o.seqs[0].error;
+        CHECK(why.find("reference executor: a logit row is empty or holds a non-finite value and is not sampled") !=
+              std::string::npos);
+        CHECK(why.find("seq_id=1") != std::string::npos && why.find("vocab=64") != std::string::npos);
+        if (o.seqs[0].status != RT_INTERNAL) std::fprintf(stderr, "  status %d tokens %zu '%s'\n", o.seqs[0].status, o.seqs[0].tokens.size(), why.c_str());
+        // The neighbour in the same step is untouched.
+        CHECK(o.seqs[1].status == RT_OK && o.seqs[1].tokens.size() == 1);
+    }
 }
 
 RT_TEST_MAIN()

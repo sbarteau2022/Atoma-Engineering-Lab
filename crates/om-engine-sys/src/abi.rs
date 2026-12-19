@@ -388,6 +388,39 @@ pub struct rt_accel_arch {
     pub note: [c_char; 128],
 }
 
+/// `rt_substrate` (packet P2-15): the host the engine runs on. Its offsets
+/// are compared with the header's by `verify_layout` since the outside audit
+/// of 2026-12-19 (ONE_MIND.md 8.4.21); before that this mirror lived in
+/// `lib.rs` with its size pinned and its offsets unchecked.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct rt_substrate {
+    pub os: u32,
+    pub arch: u32,
+    pub logical_cores: u32,
+    pub perf_cores: u32,
+    pub memory_bytes: u64,
+    pub page_bytes: u32,
+    pub backends: u32,
+    pub known: u32,
+    pub reserved: u32,
+    pub cpu_name: [c_char; 96],
+}
+
+/// `rt_accel` (packet P2-15): the accelerator the engine could run on.
+/// Offsets checked by `verify_layout`, as `rt_substrate`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct rt_accel {
+    pub kind: u32,
+    pub unified_memory: u32,
+    pub working_set_bytes: u64,
+    pub max_buffer_bytes: u64,
+    pub known: u32,
+    pub reserved: u32,
+    pub name: [c_char; 96],
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct rt_step_detail {
@@ -437,6 +470,8 @@ const _: () = {
     assert!(size_of::<rt_step_result>() == 120);
     assert!(size_of::<rt_step_detail>() == 384);
     assert!(size_of::<rt_accel_arch>() == 216);
+    assert!(size_of::<rt_substrate>() == 136);
+    assert!(size_of::<rt_accel>() == 128);
 };
 
 macro_rules! layout {
@@ -513,6 +548,13 @@ pub const LAYOUT: &[(&str, usize)] = layout! {
     rt_accel_arch {
         kind, known, families_asked, families, features_probed, features, arch_id, note,
     }
+    rt_substrate {
+        os, arch, logical_cores, perf_cores, memory_bytes, page_bytes, backends, known, reserved,
+        cpu_name,
+    }
+    rt_accel {
+        kind, unified_memory, working_set_bytes, max_buffer_bytes, known, reserved, name,
+    }
 };
 
 fn compare(header: &[u32]) -> Result<(), OmError> {
@@ -558,7 +600,36 @@ mod tests {
         verify_layout().unwrap();
         let (_, header) = crate::ffi::abi_layout();
         assert_eq!(header.len(), LAYOUT.len());
-        assert_eq!(header.len(), 224, "198 fields and 26 struct sizes");
+        assert_eq!(header.len(), 243, "215 fields and 28 struct sizes");
+    }
+
+    /// Outside audit 2026-12-19 (ONE_MIND.md 8.4.21): `rt_substrate` and
+    /// `rt_accel` had a pinned size and no offset check, so two fields of
+    /// one width could trade places unseen. Each is now in the list, and a
+    /// swap inside either is named.
+    #[test]
+    fn a_moved_field_of_the_hardware_records_is_named() {
+        let at = |name: &str| LAYOUT.iter().position(|(n, _)| *n == name).unwrap();
+        let (_, header) = crate::ffi::abi_layout();
+        let mut moved = header.clone();
+        moved.swap(at("rt_substrate.page_bytes"), at("rt_substrate.backends"));
+        assert_eq!(
+            compare(&moved).unwrap_err().to_string(),
+            "abi.layout: the Rust mirror and rt_abi.h disagree (field=rt_substrate.page_bytes, \
+             rust=24, header=28)"
+        );
+        let mut moved = header;
+        moved.swap(
+            at("rt_accel.working_set_bytes"),
+            at("rt_accel.max_buffer_bytes"),
+        );
+        assert_eq!(
+            compare(&moved).unwrap_err().to_string(),
+            "abi.layout: the Rust mirror and rt_abi.h disagree (field=rt_accel.working_set_bytes, \
+             rust=8, header=16)"
+        );
+        assert_eq!(LAYOUT[at("sizeof(rt_substrate)")].1, 136);
+        assert_eq!(LAYOUT[at("sizeof(rt_accel)")].1, 128);
     }
 
     #[test]
@@ -576,7 +647,7 @@ mod tests {
         assert_eq!(
             compare(&header).unwrap_err().to_string(),
             "abi.layout: the Rust mirror and rt_abi.h list a different number of fields \
-             (rust=224, header=223)"
+             (rust=243, header=242)"
         );
     }
 }

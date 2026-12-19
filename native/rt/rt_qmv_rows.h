@@ -8,9 +8,11 @@
 // summed as MLX's vector kernel sums it alone, and the matrix is read once for all of them.
 #pragma once
 
+#include <stdexcept>
 #include <string>
 
 #include "mlx/mlx.h"
+#include "rt_qmv_rows_check.h"
 
 namespace rt {
 
@@ -100,8 +102,13 @@ inline const char* rt_qmv_rows_body() {
 
 // Whether the kernel has the matrix [out, cols]. MLX takes the kernel ported here when cols is a multiple of 512.
 inline bool rt_qmv_rows_takes(const mlx::core::array& scales, int group, int bits) {
-    return group == 64 && (bits == 4 || bits == 8) && scales.ndim() == 2 && scales.shape(1) % 8 == 0 &&
-           scales.shape(0) % 8 == 0;
+    if (!(group == 64 && (bits == 4 || bits == 8) && scales.ndim() == 2 && scales.shape(1) % 8 == 0 &&
+          scales.shape(0) % 8 == 0)) {
+        return false;
+    }
+    // A matrix the kernel's 32-bit offsets cannot index is not this kernel's (rt_qmv_rows_check.h).
+    return qmv_rows_offsets_refusal(kQmvRowsMax, static_cast<long long>(scales.shape(1)) * 64, scales.shape(0), bits)
+        .empty();
 }
 
 // x [rows, cols] bf16 with 1 <= rows <= kQmvRowsMax, row-contiguous after MLX's own check. Returns [rows, out] bf16.
@@ -111,6 +118,16 @@ inline mlx::core::array rt_qmv_rows(const mlx::core::array& x, const mlx::core::
     namespace mx = mlx::core;
     static const auto kernel =
         mx::fast::metal_kernel("rt_qmv_rows", {"w", "scales", "biases", "x"}, {"y"}, rt_qmv_rows_body());
+    // Every rule of the family is checked on the host before launch: the kernel cannot report a broken one.
+    if (x.ndim() != 2 || w.ndim() != 2 || scales.ndim() != 2) {
+        throw std::invalid_argument("rt_qmv_rows: x, w and scales are matrices (x.ndim=" + std::to_string(x.ndim()) +
+                                    ", w.ndim=" + std::to_string(w.ndim()) + ", scales.ndim=" +
+                                    std::to_string(scales.ndim()) + ")");
+    }
+    const QmvRowsCall call{x.shape(0), x.shape(1), w.shape(0), bits, w.shape(1), scales.shape(0), scales.shape(1)};
+    if (const std::string why = qmv_rows_refusal(call, kQmvRowsMax); !why.empty()) {
+        throw std::invalid_argument("rt_qmv_rows: " + why);
+    }
     const int rows = x.shape(0), out = w.shape(0);
     return kernel({w, scales, biases, x}, {mx::Shape{rows, out}}, {mx::bfloat16}, {32, out / 4, 1}, {32, 2, 1},
                   {{"T", mx::bfloat16}, {"BITS", bits}, {"COLS", x.shape(1)}, {"OUT", out}, {"ROWS", rows}},

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -31,7 +32,26 @@ inline int32_t check_sample_spec(const rt_sample_spec& sp) {
     return RT_OK;
 }
 
-// `sp` must have passed check_sample_spec; logits.size() > 0.
+// RT_OK when `logits` can be sampled: at least one entry and every entry finite. RT_INTERNAL otherwise, with the
+// first offending index in *at (0 for an empty row). A NaN breaks the strict weak order the seeded sort needs
+// (undefined behaviour in std::stable_sort), pins the greedy argmax to whatever index it started from, and +Inf
+// turns the softmax into NaN, so a row that fails here is refused by the caller and never sampled (outside audit,
+// 2026-12-19, ONE_MIND.md 8.4.21). One pass over the row; the caller pays it once a sampled row.
+inline int32_t check_logits(const float* logits, size_t n, size_t* at) {
+    if (at) *at = 0;
+    if (n == 0) return RT_INTERNAL;
+    for (size_t i = 0; i < n; ++i)
+        if (!std::isfinite(logits[i])) {
+            if (at) *at = i;
+            return RT_INTERNAL;
+        }
+    return RT_OK;
+}
+inline int32_t check_logits(const std::vector<float>& logits, size_t* at) {
+    return check_logits(logits.data(), logits.size(), at);
+}
+
+// `sp` must have passed check_sample_spec and `logits` check_logits.
 inline uint32_t sample_token(const std::vector<float>& logits, const rt_sample_spec& sp, uint64_t seq_id,
                              uint32_t position) {
     const uint32_t V = uint32_t(logits.size());
