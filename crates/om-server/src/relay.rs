@@ -13,7 +13,8 @@
 //!
 //! - **Record** ([`Record`]): `exchanges/NNNNNN.request.json` (the client's
 //!   bytes), `NNNNNN.forwarded.json` (what was sent upstream: the same object
-//!   with `model` set to the upstream's id) and `NNNNNN.response.body`;
+//!   with `model` set to the upstream's id and a `lane` member, this server's
+//!   own, checked and removed) and `NNNNNN.response.body`;
 //!   `relay.log`, one tab-separated line per exchange, each ending in the
 //!   chain digest `SHA-256("om-relay-v1" ‖ previous digest ‖ line)`;
 //!   `relay.head`, the last digest in hex. Durations are not in the chain
@@ -776,6 +777,16 @@ impl Relay {
                     .into(),
             ));
         }
+        // Packet SC-3: the lane is this server's scheduling member, read by
+        // the engine routes' rules and not forwarded. The relay schedules
+        // nothing, and an upstream that refuses unknown members would refuse
+        // the call; dropping it also keeps the forwarded bytes, which a
+        // replay is keyed by, those of a body without one.
+        if let Some(lane) = obj.remove("lane") {
+            let wire: Option<crate::text::WireLane> = serde_json::from_value(lane)
+                .map_err(|e| Unforwardable(format!("lane: not a valid lane object: {e}")))?;
+            crate::text::lane_of(wire).map_err(|e| Unforwardable(e.to_string()))?;
+        }
         obj.insert("model".into(), self.cfg.model.clone().into());
         Ok(v.to_string().into_bytes())
     }
@@ -1154,6 +1165,50 @@ mod tests {
         );
         assert!(!dst.exists());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Packet SC-3: a body's `lane` is checked by the engine routes' rules and
+    /// not forwarded, so the upstream never sees this server's member and the
+    /// forwarded bytes are those of the same body without it.
+    #[test]
+    fn a_lane_is_checked_and_not_forwarded() {
+        let dir = std::env::temp_dir().join(format!("om-relay-lane-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let relay = Relay::open(RelayConfig {
+            mode: Mode::Live {
+                url: UpstreamUrl::parse("http://127.0.0.1:9/v1").unwrap(),
+                bearer: None,
+                timeout: Duration::from_secs(1),
+            },
+            model: "m".into(),
+            context_window: 8,
+            run_dir: dir.clone(),
+        })
+        .unwrap();
+        let plain = br#"{"messages":[],"max_tokens":3}"#;
+        let want = relay.forwardable(plain).unwrap();
+        assert!(!String::from_utf8_lossy(&want).contains("lane"));
+        let laned = br#"{"messages":[],"max_tokens":3,"lane":{"class":1,"agent":2,"workflow":3}}"#;
+        assert_eq!(relay.forwardable(laned).unwrap(), want);
+        assert_eq!(
+            relay
+                .forwardable(br#"{"messages":[],"max_tokens":3,"lane":null}"#)
+                .unwrap(),
+            want
+        );
+        for (body, why) in [
+            (&br#"{"max_tokens":3,"lane":{"class":8}}"#[..], "class=8"),
+            (br#"{"max_tokens":3,"lane":{"agent":0}}"#, "agent 0"),
+            (
+                br#"{"max_tokens":3,"lane":{"rank":1}}"#,
+                "not a valid lane object",
+            ),
+        ] {
+            let Unforwardable(e) = relay.forwardable(body).unwrap_err();
+            assert!(e.contains(why), "{e}");
+        }
+        drop(relay);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Review N-135-1: only an address written as IPv4 loopback is this

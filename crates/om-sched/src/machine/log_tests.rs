@@ -252,6 +252,13 @@ impl Fuzz {
             stop_tokens: stop,
             cache_salt: salt,
             deadline,
+            // Packet SC-3: mixed lanes, from the id so the random draws (and
+            // so every workload this generator has made) stay as they were.
+            lane: crate::types::Lane {
+                class: crate::types::LaneClass::from_rank((id % 3) as u8).unwrap(),
+                agent: std::num::NonZeroU64::new(id % 5),
+                workflow: std::num::NonZeroU64::new(id % 2),
+            },
         }
     }
 
@@ -1162,6 +1169,11 @@ fn every_event() -> Vec<InputEvent> {
         stop_tokens: vec![1, 2],
         cache_salt: b"salt".to_vec(),
         deadline,
+        lane: crate::types::Lane {
+            class: crate::types::LaneClass::MAX,
+            agent: std::num::NonZeroU64::new(u64::MAX),
+            workflow: deadline.and_then(std::num::NonZeroU64::new),
+        },
     };
     let (pages, snapshots) = pool(&cfg(true, true));
     let mut plan_result = StepResult::from_answers(4, &[(1, RT_OK, vec![5]), (2, 6, vec![0])]);
@@ -1251,6 +1263,142 @@ fn every_record_round_trips_canonically() {
         assert_eq!(back.encode(), bytes);
     }
     assert_eq!(etags.len(), 8, "every input tag was written: {etags:?}");
+}
+
+// Packet SC-3. The lane is part of the submit's canonical bytes, so the input
+// receipt's digest changes with any part of it; a lane that cannot be read is
+// refused under the decoder's own shape, with its offset.
+#[test]
+fn the_lane_is_hashed_into_the_input_receipt() {
+    use crate::types::{Lane, LaneClass};
+    use std::num::NonZeroU64;
+    let body = |lane: Lane| {
+        let mut r = req(4, vec![1, 2, 3], 2);
+        r.lane = lane;
+        InputBody {
+            seq: 0,
+            prev: Digest32::ZERO,
+            policy: crate::log::sha256(b"p"),
+            event: InputEvent::Submit(r),
+        }
+    };
+    let base = Lane::interactive();
+    let variants = [
+        base,
+        Lane {
+            class: LaneClass::BACKGROUND,
+            ..base
+        },
+        Lane {
+            class: LaneClass::MAX,
+            ..base
+        },
+        Lane {
+            agent: NonZeroU64::new(1),
+            ..base
+        },
+        Lane {
+            workflow: NonZeroU64::new(1),
+            ..base
+        },
+        Lane {
+            agent: NonZeroU64::new(1),
+            workflow: NonZeroU64::new(2),
+            ..base
+        },
+        Lane {
+            agent: NonZeroU64::new(2),
+            workflow: NonZeroU64::new(1),
+            ..base
+        },
+    ];
+    let mut digests = BTreeSet::new();
+    for lane in variants {
+        let b = body(lane);
+        let bytes = b.encode();
+        assert_eq!(InputBody::decode(&bytes, 0).unwrap(), b);
+        // The lane is the last field of the request, and the request the last
+        // of a submit: the body ends with the lane's own canonical bytes.
+        assert!(bytes.ends_with(&lane.encode()), "{lane:?}");
+        digests.insert(crate::log::sha256(&bytes).0);
+    }
+    assert_eq!(
+        digests.len(),
+        variants.len(),
+        "every lane has its own receipt"
+    );
+    // A class above the maximum, an id of 0 under the some tag and an unknown
+    // tag are refused, by name and offset.
+    let good = body(base).encode();
+    let lane_at = good.len() - base.encode().len();
+    for (patch, want) in [
+        (vec![8u8, 1, 1], "class=8"),
+        (vec![0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1], "agent id is 0"),
+        (vec![0, 1, 9], "unknown workflow tag"),
+    ] {
+        let mut bad = good[..lane_at].to_vec();
+        bad.extend_from_slice(&patch);
+        let e = InputBody::decode(&bad, 0).unwrap_err().to_string();
+        assert!(
+            e.contains("sched.decode: a request lane is not readable")
+                && e.contains(want)
+                && e.contains("offset="),
+            "{e}"
+        );
+    }
+}
+
+// Packet SC-3. An input body of an earlier version is refused by name, never
+// read as if its submits held a lane: a version 2 submit ends at its deadline,
+// and reading on would take the next bytes, or invented zeros, for a lane
+// nobody sent.
+#[test]
+fn an_earlier_input_version_is_refused_by_name() {
+    assert_eq!(crate::record::INPUT_VERSION, 3);
+    let at = crate::record::INPUT_MAGIC.len();
+    let good = InputBody {
+        seq: 0,
+        prev: Digest32::ZERO,
+        policy: crate::log::sha256(b"p"),
+        event: InputEvent::Submit(req(4, vec![1, 2, 3], 2)),
+    }
+    .encode();
+    // A version 2 submit: the same bytes without the lane, version 2.
+    let mut v2 = good[..good.len() - crate::types::Lane::interactive().encode().len()].to_vec();
+    v2[at..at + 2].copy_from_slice(&2u16.to_le_bytes());
+    let e = InputBody::decode(&v2, 100).unwrap_err().to_string();
+    assert!(
+        e.contains("input version 2 is no longer read")
+            && e.contains("offset=114")
+            && e.contains("supported=3")
+            && e.contains("no lane"),
+        "{e}"
+    );
+    let mut v1 = v2.clone();
+    v1[at..at + 2].copy_from_slice(&1u16.to_le_bytes());
+    let e = InputBody::decode(&v1, 0).unwrap_err().to_string();
+    assert!(
+        e.contains("input version 1 is no longer read") && e.contains("DAG-2a"),
+        "{e}"
+    );
+    // A version this build never wrote is still the header's refusal.
+    let mut v9 = good.clone();
+    v9[at..at + 2].copy_from_slice(&9u16.to_le_bytes());
+    let e = InputBody::decode(&v9, 0).unwrap_err().to_string();
+    assert!(
+        e.contains("unknown input version") && e.contains("version=9"),
+        "{e}"
+    );
+    // A whole log of version 2 bodies is refused at its first frame.
+    let mut log = crate::log::INPUT_LOG_MAGIC.to_vec();
+    log.extend_from_slice(&crate::log::LOG_VERSION.to_le_bytes());
+    log.extend_from_slice(&(v2.len() as u32).to_le_bytes());
+    log.extend_from_slice(&v2);
+    log.extend_from_slice(&crate::log::sha256(&v2).0);
+    let e = InputLog::decode_verified(&log, crate::log::sha256(&v2))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("input version 2 is no longer read"), "{e}");
 }
 
 // Decisions and inputs that a real run produced reach (nearly) every tag too.
@@ -1377,6 +1525,11 @@ fn a_damaged_record_is_refused_with_its_offset() {
 // f00ca06169d6626e867b3c16eba7a5dded5e867a96576da3c11a340f26e4a410,
 // previous decision head
 // 06c178e8590495e2edab78ce27f23782e5e867949f37fba8193fad81fb5f267b.
+// Renewed for packet SC-3: input bodies are version 3 and every submit ends
+// with its lane (here interactive, no agent, no workflow: three bytes), so
+// the input head moved; the core does not act on the lane and decisions carry
+// no input bytes, so the decision head did not. Previous input head
+// b4048728e88da39b54c51177a581c8ee08279c6521f82baf8362b0583014658d.
 #[test]
 fn golden_chain_heads_for_a_fixed_script() {
     let mut c = session(cfg(true, true));
@@ -1391,7 +1544,7 @@ fn golden_chain_heads_for_a_fixed_script() {
     run(&mut c, scripted_answers);
     assert_eq!(
         c.input_head().to_string(),
-        "b4048728e88da39b54c51177a581c8ee08279c6521f82baf8362b0583014658d"
+        "52e45a544155a730ff278b6aae5c806c813c46598a619b6a4204bea7259cd40f"
     );
     assert_eq!(
         c.decision_head().to_string(),

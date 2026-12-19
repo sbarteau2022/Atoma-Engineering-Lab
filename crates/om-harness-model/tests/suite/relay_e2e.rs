@@ -177,8 +177,16 @@ fn the_harness_runs_through_the_server_and_again_from_the_servers_record() {
         );
         let forwarded = read(ex.join(format!("{n:06}.forwarded.json")));
         assert_eq!(forwarded, peer.request_body(n), "forwarded {n}");
-        let a: serde_json::Value = serde_json::from_slice(&asked).unwrap();
+        let mut a: serde_json::Value = serde_json::from_slice(&asked).unwrap();
         let f: serde_json::Value = serde_json::from_slice(&forwarded).unwrap();
+        // Packet SC-3: the harness sends its run's lane (interactive, the
+        // workflow id from the plan digest); the relay checks it and does not
+        // forward it, and the rest is the harness's own object.
+        let lane = a.as_object_mut().unwrap().remove("lane").expect("a lane");
+        assert_eq!(lane["class"], 0, "{lane}");
+        assert!(lane["workflow"].as_u64().is_some_and(|w| w > 0), "{lane}");
+        assert!(lane.get("agent").is_none(), "{lane}");
+        assert!(f.get("lane").is_none());
         assert_eq!(
             a, f,
             "the forwarded object is the harness's own (model peer-model)"

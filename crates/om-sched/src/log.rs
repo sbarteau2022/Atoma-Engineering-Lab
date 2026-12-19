@@ -144,6 +144,7 @@ impl Body for InputBody {
         w.0
     }
     fn decode(bytes: &[u8], base: usize) -> Result<Self, OmError> {
+        crate::record::refuse_old_input_version(bytes, base)?;
         let mut r = Reader::new(bytes, base);
         r.header(INPUT_MAGIC, INPUT_VERSION, "input")?;
         let seq = r.u64("seq")?;

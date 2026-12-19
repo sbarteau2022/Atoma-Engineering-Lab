@@ -445,6 +445,7 @@ pub fn oracle(
         stop_tokens: stop.to_vec(),
         cache_salt: identity.digest().0.to_vec(),
         deadline: None,
+        lane: om_sched::types::Lane::interactive(),
     })
     .unwrap();
     d.run_until_idle().unwrap();
