@@ -152,6 +152,20 @@ pub const LOOP_PLAN_VERSION_VERIFIER: u16 = 3;
 /// The loop plan encoding version of a plan whose [`RunPolicy`] asks
 /// anything (packet LOOP-2).
 pub const LOOP_PLAN_VERSION_POLICY: u16 = 4;
+/// The loop plan encoding version of a plan whose [`RunPolicy`] asks for a
+/// reset (packet CTX-1b): version 4 with the `reset` production after the
+/// policy. A plan with no reset keeps its version 1 to 4 bytes.
+pub const LOOP_PLAN_VERSION_RESET: u16 = 5;
+/// Most wrong readbacks a reset policy may allow.
+pub const MAX_READBACK_LIMIT: u32 = 8;
+/// The fixed rule that turns a token budget into a byte budget for the
+/// situation report (packet CTX-1b): `bytes = tokens * BYTES_PER_TOKEN`. It is
+/// a stated rule, not a tokenizer measurement; the request the endpoint
+/// measures after a reset is the ground truth, and the reset records both
+/// numbers.
+pub const REPORT_BYTES_PER_TOKEN: u64 = 4;
+/// Most bytes of a restated goal, gate list, attempt list or next step.
+pub const MAX_RESTATE_FIELD_BYTES: u32 = 65536;
 /// Most build tools a phased plan names.
 pub const MAX_BUILD_TOOLS: usize = 64;
 /// Largest stall limit of an attempt policy.
@@ -447,6 +461,18 @@ pub enum ToolTarget {
     /// A recall from the plan's named memory through the memory port. It
     /// takes exactly one required string, `query`.
     MemoryRecall,
+    /// The readback after a reset (packet CTX-1b). It takes exactly four
+    /// required strings, `attempts`, `gates`, `goal` and `next_step`, and
+    /// is checked against the facts the reset's report was rendered from.
+    /// No executor is asked. A plan with a reset policy declares exactly one;
+    /// a plan without one declares none.
+    Restate,
+    /// The exact recall of a section a reset's report cut (packet CTX-1b).
+    /// It takes exactly one required string, `cut`, of the form the report's
+    /// cut lines print: `sitrep=<64 hex> <section>[<first>..=<last>]`. It is
+    /// answered from the facts of that reset, uncut. A plan with a reset
+    /// policy declares at most one; a plan without one declares none.
+    ReportRecall,
 }
 
 /// A tool as the plan declares it: the offer and what a call does.
@@ -613,6 +639,24 @@ pub struct MemoryRef {
     pub recall_limit: u32,
 }
 
+/// The reset of the context window (packet CTX-1b, R22 card section 13).
+/// When the next request could pass `trigger_permille` of the window (the
+/// measure the archive uses), the loop builds the situation report's facts
+/// from the chain, renders them under `budget_permille` of the window, stores
+/// both, and replaces the history with the system text and the report as one
+/// notice. The model's first call after it must be the restate tool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResetPolicy {
+    /// 1 ..= `window_stop_permille`, and above `budget_permille`.
+    pub trigger_permille: u16,
+    /// The report's budget, in thousandths of the window's tokens, 1 ..=
+    /// 1000; turned into bytes by [`REPORT_BYTES_PER_TOKEN`].
+    pub budget_permille: u16,
+    /// Wrong readbacks after one reset before the run closes with
+    /// [`LoopOutcome::ReadbackFailed`], 1 ..= [`MAX_READBACK_LIMIT`].
+    pub readback_limit: u32,
+}
+
 /// What a plan asks of the loop beyond the rules every plan has (packet
 /// LOOP-2). All of it is opt-in: [`RunPolicy::default`] asks nothing, and a
 /// plan that asks nothing has the encoding and the digest it had before.
@@ -626,12 +670,19 @@ pub struct RunPolicy {
     pub phases: Option<PhasePolicy>,
     pub attempts: Option<AttemptPolicy>,
     pub memory: Option<MemoryRef>,
+    /// Packet CTX-1b. `Some` makes the plan version 5; never beside an
+    /// archive policy.
+    pub reset: Option<ResetPolicy>,
 }
 
 impl RunPolicy {
     /// True when the policy asks nothing.
     pub fn is_empty(&self) -> bool {
-        !self.hooks && self.phases.is_none() && self.attempts.is_none() && self.memory.is_none()
+        !self.hooks
+            && self.phases.is_none()
+            && self.attempts.is_none()
+            && self.memory.is_none()
+            && self.reset.is_none()
     }
 }
 
@@ -706,6 +757,7 @@ impl LoopPlan {
         let mut out = Vec::new();
         out.extend_from_slice(LOOP_PLAN_MAGIC);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.reset.is_some() => LOOP_PLAN_VERSION_RESET,
             _ if !p.policy.is_empty() => LOOP_PLAN_VERSION_POLICY,
             (_, Some(_)) => LOOP_PLAN_VERSION_VERIFIER,
             (Some(_), None) => LOOP_PLAN_VERSION_ARCHIVE,
@@ -751,7 +803,7 @@ impl LoopPlan {
         for grant in p.capabilities.grants() {
             out.extend_from_slice(&grant.encode());
         }
-        if version == LOOP_PLAN_VERSION_POLICY {
+        if version == LOOP_PLAN_VERSION_POLICY || version == LOOP_PLAN_VERSION_RESET {
             match &p.archive {
                 None => put_u8(&mut out, 0x01),
                 Some(a) => {
@@ -767,6 +819,9 @@ impl LoopPlan {
                 }
             }
             put_policy(&mut out, &p.policy);
+            if let Some(reset) = &p.policy.reset {
+                put_reset(&mut out, reset);
+            }
             return out;
         }
         match (&p.archive, &p.verifier) {
@@ -875,7 +930,7 @@ impl LoopPlan {
         })?;
         let mut policy = RunPolicy::default();
         let (archive, verifier) = match version {
-            LOOP_PLAN_VERSION_POLICY => {
+            LOOP_PLAN_VERSION_POLICY | LOOP_PLAN_VERSION_RESET => {
                 let (at, tag) = r.tag("policy plan archive")?;
                 let archive = match tag {
                     0x01 => None,
@@ -892,6 +947,9 @@ impl LoopPlan {
                 };
                 let at = r.at();
                 policy = read_policy(&mut r)?;
+                if version == LOOP_PLAN_VERSION_RESET {
+                    policy.reset = Some(read_reset(&mut r)?);
+                }
                 if policy.is_empty() {
                     // One plan, one byte string: a plan that asks nothing
                     // is version 1, 2 or 3.
@@ -956,6 +1014,20 @@ fn read_archive(r: &mut Reader<'_>) -> Result<ArchivePolicy, OmError> {
         trigger_permille,
         keep_recent_turns,
         pointer_text,
+    })
+}
+
+fn put_reset(out: &mut Vec<u8>, p: &ResetPolicy) {
+    out.extend_from_slice(&p.trigger_permille.to_le_bytes());
+    out.extend_from_slice(&p.budget_permille.to_le_bytes());
+    out.extend_from_slice(&p.readback_limit.to_le_bytes());
+}
+
+fn read_reset(r: &mut Reader<'_>) -> Result<ResetPolicy, OmError> {
+    Ok(ResetPolicy {
+        trigger_permille: r.u16("reset trigger permille")?,
+        budget_permille: r.u16("reset budget permille")?,
+        readback_limit: r.u32("readback limit")?,
     })
 }
 
@@ -1025,6 +1097,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         phases,
         attempts,
         memory,
+        reset: None,
     })
 }
 
@@ -1046,12 +1119,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_ARCHIVE
         && found != LOOP_PLAN_VERSION_VERIFIER
         && found != LOOP_PLAN_VERSION_POLICY
+        && found != LOOP_PLAN_VERSION_RESET
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET}"
             ),
         ));
     }
@@ -1233,6 +1307,26 @@ fn check_tool(index: usize, tool: &ToolDecl, attempts: bool) -> Result<(), Broke
                 ));
             }
         }
+        ToolTarget::Restate => {
+            if !exactly_strings(
+                &tool.offer.params,
+                &[b"attempts", b"gates", b"goal", b"next_step"],
+            ) || !strings_within(&tool.offer.params, MAX_RESTATE_FIELD_BYTES as usize)
+            {
+                return Err(broken(
+                    "the restate tool takes exactly four required strings of at most 65536 bytes, attempts, gates, goal and next_step",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
+        ToolTarget::ReportRecall => {
+            if !exactly_strings(&tool.offer.params, &[b"cut"]) {
+                return Err(broken(
+                    "the report recall tool takes exactly one required string, cut",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
         ToolTarget::Tool(_) => {}
         ToolTarget::Recall => {
             let int_named = |p: &ParamDecl, name: &[u8]| {
@@ -1339,6 +1433,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
     let mut recall = 0usize;
     let (mut research, mut hypothesis, mut commit, mut recollect) =
         (0usize, 0usize, 0usize, 0usize);
+    let (mut restate, mut report_recall) = (0usize, 0usize);
     for (at, tool) in p.tools.iter().enumerate() {
         check_tool(at, tool, p.policy.attempts.is_some())?;
         match tool.target {
@@ -1346,6 +1441,8 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
             ToolTarget::Hypothesis => hypothesis += 1,
             ToolTarget::MemoryCommit => commit += 1,
             ToolTarget::MemoryRecall => recollect += 1,
+            ToolTarget::Restate => restate += 1,
+            ToolTarget::ReportRecall => report_recall += 1,
             _ => {}
         }
         if p.tools[..at]
@@ -1404,6 +1501,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
         }
     }
     check_policy(p, research, hypothesis, commit, recollect)?;
+    check_reset(p, restate, report_recall)?;
     if let Some(v) = &p.verifier {
         if !valid_name(&v.name) {
             return Err(broken(
@@ -1538,6 +1636,61 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
         return Err(broken(
             "the result clip is outside 256 ..= 4194304 bytes",
             format!("result_clip_bytes={}", p.result_clip_bytes),
+        ));
+    }
+    Ok(())
+}
+
+/// The rules of a reset policy (packet CTX-1b). `restate` and
+/// `report_recall` are how many tools of each target the plan declares.
+fn check_reset(p: &LoopPlanParts, restate: usize, report_recall: usize) -> Result<(), Broken> {
+    let wanted = usize::from(p.policy.reset.is_some());
+    if restate != wanted {
+        return Err(broken(
+            "a plan with a reset policy declares exactly one restate tool, and a plan without one declares none",
+            format!("restate_tools={restate}, reset={}", p.policy.reset.is_some()),
+        ));
+    }
+    if report_recall > wanted {
+        return Err(broken(
+            "a plan with a reset policy declares at most one report recall tool, and a plan without one declares none",
+            format!(
+                "report_recall_tools={report_recall}, reset={}",
+                p.policy.reset.is_some()
+            ),
+        ));
+    }
+    let Some(reset) = &p.policy.reset else {
+        return Ok(());
+    };
+    if p.archive.is_some() {
+        return Err(broken(
+            "a plan asks for both an archive and a reset: each replaces the history its own way, and one run has one",
+            "archive=some, reset=some",
+        ));
+    }
+    if reset.trigger_permille == 0 || reset.trigger_permille > p.budget.window_stop_permille {
+        return Err(broken(
+            "the reset trigger is outside 1 ..= window_stop_permille",
+            format!(
+                "trigger_permille={}, window_stop_permille={}",
+                reset.trigger_permille, p.budget.window_stop_permille
+            ),
+        ));
+    }
+    if reset.budget_permille == 0 || reset.budget_permille >= reset.trigger_permille {
+        return Err(broken(
+            "the report budget is outside 1 ..< trigger_permille (a report as large as the trigger would reset again at once)",
+            format!(
+                "budget_permille={}, trigger_permille={}",
+                reset.budget_permille, reset.trigger_permille
+            ),
+        ));
+    }
+    if reset.readback_limit == 0 || reset.readback_limit > MAX_READBACK_LIMIT {
+        return Err(broken(
+            "the readback limit is outside 1 ..= 8",
+            format!("readback_limit={}", reset.readback_limit),
         ));
     }
     Ok(())
@@ -1699,6 +1852,8 @@ fn put_tool_decl(out: &mut Vec<u8>, tool: &ToolDecl) {
         ToolTarget::Hypothesis => put_u8(out, 0x06),
         ToolTarget::MemoryCommit => put_u8(out, 0x07),
         ToolTarget::MemoryRecall => put_u8(out, 0x08),
+        ToolTarget::Restate => put_u8(out, 0x09),
+        ToolTarget::ReportRecall => put_u8(out, 0x0a),
     }
 }
 
@@ -1818,6 +1973,8 @@ fn read_tool_decl(r: &mut Reader<'_>) -> Result<ToolDecl, OmError> {
         0x06 => ToolTarget::Hypothesis,
         0x07 => ToolTarget::MemoryCommit,
         0x08 => ToolTarget::MemoryRecall,
+        0x09 => ToolTarget::Restate,
+        0x0a => ToolTarget::ReportRecall,
         other => return Err(r.unknown_tag("tool target", at, other)),
     };
     Ok(ToolDecl { offer, target })
@@ -1885,6 +2042,9 @@ pub enum NoticeRole {
     /// The pointer to archive number `n` (from 1) of the run (packet PH-1).
     /// It stays in the pinned head of the history for the rest of the run.
     Archived(u32),
+    /// The situation report of reset number `n` (from 1) of the run (packet
+    /// CTX-1b): after a reset it is the only message beside the system text.
+    Reset(u32),
 }
 
 /// A call as it appears in the history: what the endpoint produced, verbatim
@@ -1955,6 +2115,10 @@ fn put_role(out: &mut Vec<u8>, role: NoticeRole) {
             put_u8(out, 0x07);
             out.extend_from_slice(&n.to_le_bytes());
         }
+        NoticeRole::Reset(n) => {
+            put_u8(out, 0x08);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
     }
 }
 
@@ -1975,6 +2139,11 @@ fn read_role(r: &mut Reader<'_>) -> Result<NoticeRole, OmError> {
             }
             NoticeRole::Archived(n)
         }
+        0x08 => NoticeRole::Reset(nonzero_u32(
+            r,
+            "reset number",
+            "a report notice names reset 0",
+        )?),
         other => return Err(r.unknown_tag("notice role", at, other)),
     })
 }
@@ -2667,6 +2836,23 @@ pub enum CallRefusal {
     /// An attempt that does not say what it answers or what it changes
     /// (packet LOOP-2). The gate was not asked.
     AttemptUnstated(AttemptFault),
+    /// A call other than the restate tool while the readback of reset
+    /// `reset` is due (packet CTX-1b). Nothing ran.
+    ReadbackDue {
+        reset: u32,
+    },
+    /// A restatement that differs from the facts of reset `reset`, or that
+    /// does not parse; `tries` counts the wrong readbacks of that reset, this
+    /// one included. The model was shown the differences.
+    ReadbackWrong {
+        reset: u32,
+        tries: u32,
+    },
+    /// A restate call when no readback is due.
+    ReadbackNotDue,
+    /// A report recall whose `cut` names no section of a report this run
+    /// made, or indices past that section's end.
+    NoSuchCut,
 }
 
 /// Why an attempt was refused as unstated (packet LOOP-2).
@@ -2753,6 +2939,14 @@ pub enum Disposition {
     /// The memory port was asked and could not answer (packet LOOP-2). Its
     /// words are in the run's faults, beside the chain.
     MemoryFailed { op: MemoryOp, memory: Digest32 },
+    /// The readback of reset `reset` matched its facts (packet CTX-1b).
+    /// `next_step` is the digest of the stated next step as stored: kept,
+    /// never judged.
+    Restated { reset: u32, next_step: Digest32 },
+    /// A report recall answered from the facts of a reset (packet CTX-1b):
+    /// `facts` is the digest of those facts' encoding, `text` of the
+    /// section lines shown, uncut.
+    ReportRecalled { facts: Digest32, text: Digest32 },
 }
 
 /// One call of a turn, by digest. `shown` is the digest of the text the model
@@ -2840,6 +3034,13 @@ pub enum LoopOutcome {
     /// (packet LOOP-2, fail forward): the step closed with a failure
     /// record.
     Stalled,
+    /// A reset was due and its situation report could not be rendered
+    /// under the budget (packet CTX-1b). The words are in the run's faults.
+    /// Never a silent truncation.
+    ReportUnrenderable,
+    /// The plan's number of wrong readbacks after one reset was reached
+    /// (packet CTX-1b).
+    ReadbackFailed,
 }
 
 /// What the summary of a close is (C75 b: labelled, never passed off as a
@@ -2919,7 +3120,46 @@ pub struct AttemptBody {
     pub stalled_total: u32,
 }
 
-/// The eight kinds of entry of the chain.
+/// What became of the memory commit of a reset's report (packet CTX-1b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResetMemory {
+    /// The plan names no memory.
+    None,
+    /// The memory port committed the report text. `answer` is the digest of
+    /// the [`MemoryAnswer::encode`] bytes in the store.
+    Committed { memory: Digest32, answer: Digest32 },
+    /// The memory port was asked and could not answer; the reset happened
+    /// all the same. Its words are in the run's faults.
+    Failed { memory: Digest32 },
+}
+
+/// One reset of the context window (packet CTX-1b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResetBody {
+    pub turn: u32,
+    /// The reset's number in the run, from 1.
+    pub number: u32,
+    /// Digest of the situation report facts' encoding, in the store.
+    pub facts: Digest32,
+    /// Digest of the rendered report text, in the store, and its length.
+    pub text: Digest32,
+    pub text_len: u64,
+    /// The report budget: `window * budget_permille / 1000` tokens, and
+    /// those tokens times [`REPORT_BYTES_PER_TOKEN`] bytes.
+    pub budget_tokens: u64,
+    pub budget_bytes: u64,
+    /// Sections the rendering cut.
+    pub cuts: u32,
+    /// The indices of the history messages the reset dropped,
+    /// `dropped_first..=dropped_last` (the system text, index 0, is never
+    /// dropped), and the digest of their [`encode_span`] in the store.
+    pub dropped_first: u32,
+    pub dropped_last: u32,
+    pub dropped: Digest32,
+    pub memory: ResetMemory,
+}
+
+/// The kinds of entry of the chain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EntryKind {
     /// First entry. `plan` is SHA-256 of the plan's encoding; `model` the
@@ -2983,12 +3223,16 @@ pub enum EntryKind {
     ///             | 0x09 noted kind:u8 (0x01 research | 0x02 hypothesis) record:digest
     ///             | 0x0a memory op:u8 (0x01 commit | 0x02 recall) memory:digest answer:digest
     ///             | 0x0b memory_failed op:u8 memory:digest
+    ///             | 0x0c restated reset:u32 (>= 1) next_step:digest
+    ///             | 0x0d report_recalled facts:digest (not zero) text:digest
     /// reason = 0x01 unknown_tool | 0x02 args_malformed fault:u8 | 0x03 schema field:digest why:u8
     ///        | 0x04 finish_beside_others | 0x05 reply_truncated | 0x06 call_budget
     ///        | 0x07 tool_budget | 0x08 denied argument:u32 | 0x09 skipped cause:u8
     ///        | 0x0a no_such_archive | 0x0b phase_missing missing:u8 (1 research, 2 hypothesis, 3 both)
     ///        | 0x0c same_approach earlier:digest
     ///        | 0x0d attempt_unstated fault:u8 (1 names_none, 2 no_such_attempt, 3 no_cause, 4 no_change)
+    ///        | 0x0e readback_due reset:u32 (>= 1) | 0x0f readback_wrong reset:u32 (>= 1) tries:u32 (>= 1)
+    ///        | 0x10 readback_not_due | 0x11 no_such_cut
     /// why = 0x01 missing .. 0x06 not_text | 0x07 empty
     /// ended = 0x01 exited code:i32 | 0x02 signaled | 0x03 timed_out | 0x04 output_limit
     ///       | 0x05 tool_returned | 0x06 tool_failed
@@ -3040,6 +3284,19 @@ pub enum EntryKind {
         attempt: u32,
         request_id: u64,
     },
+    /// One reset of the context window (packet CTX-1b). Minted at the start
+    /// of turn `turn`, after its `TurnStart` reading and before its request
+    /// is built.
+    ///
+    /// ```text
+    /// 0x09 turn:u32 (>= 1) number:u32 (>= 1) facts:digest (not zero)
+    ///      text:digest text_len:u64 (<= budget_bytes) budget_tokens:u64 (>= 1)
+    ///      budget_bytes:u64 (= budget_tokens * 4) cuts:u32
+    ///      dropped_first:u32 (>= 1) dropped_last:u32 (>= dropped_first) dropped:digest
+    ///      memory:(0x01 none | 0x02 committed memory:digest answer:digest
+    ///             | 0x03 failed memory:digest)
+    /// ```
+    Reset(ResetBody),
     /// The one typed outcome, last in the chain.
     ///
     /// ```text
@@ -3047,6 +3304,7 @@ pub enum EntryKind {
     /// outcome = 0x01 finished | 0x02 idle_limit | 0x03 turn_limit | 0x04 token_ceiling
     ///         | 0x05 time_budget | 0x06 tool_call_limit | 0x07 context_window
     ///         | 0x08 cancelled | 0x09 model_failed kind:u8 | 0x0a stalled
+    ///         | 0x0b report_unrenderable | 0x0c readback_failed
     /// label = 0x01 finish_claim | 0x02 partial_last_text | 0x03 time_summary
     /// ```
     Close {
@@ -3199,6 +3457,17 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
                 },
             );
         }
+        CallRefusal::ReadbackDue { reset } => {
+            put_u8(out, 0x0e);
+            out.extend_from_slice(&reset.to_le_bytes());
+        }
+        CallRefusal::ReadbackWrong { reset, tries } => {
+            put_u8(out, 0x0f);
+            out.extend_from_slice(&reset.to_le_bytes());
+            out.extend_from_slice(&tries.to_le_bytes());
+        }
+        CallRefusal::ReadbackNotDue => put_u8(out, 0x10),
+        CallRefusal::NoSuchCut => put_u8(out, 0x11),
     }
 }
 
@@ -3276,6 +3545,15 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
                 other => return Err(r.unknown_tag("attempt fault", fat, other)),
             })
         }
+        0x0e => CallRefusal::ReadbackDue {
+            reset: nonzero_u32(r, "reset number", "a readback refusal names reset 0")?,
+        },
+        0x0f => CallRefusal::ReadbackWrong {
+            reset: nonzero_u32(r, "reset number", "a readback refusal names reset 0")?,
+            tries: nonzero_u32(r, "wrong readbacks", "a wrong readback counts 0 tries")?,
+        },
+        0x10 => CallRefusal::ReadbackNotDue,
+        0x11 => CallRefusal::NoSuchCut,
         other => return Err(r.unknown_tag("call refusal", at, other)),
     })
 }
@@ -3351,6 +3629,16 @@ fn put_disposition(out: &mut Vec<u8>, d: &Disposition) {
             put_u8(out, 0x0b);
             put_u8(out, memory_op_tag(*op));
             put_digest(out, memory);
+        }
+        Disposition::Restated { reset, next_step } => {
+            put_u8(out, 0x0c);
+            out.extend_from_slice(&reset.to_le_bytes());
+            put_digest(out, next_step);
+        }
+        Disposition::ReportRecalled { facts, text } => {
+            put_u8(out, 0x0d);
+            put_digest(out, facts);
+            put_digest(out, text);
         }
     }
 }
@@ -3465,6 +3753,14 @@ fn read_disposition(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
         0x0b => Disposition::MemoryFailed {
             op: read_memory_op(r)?,
             memory: read_nonzero_digest(r, "memory identity", "a memory failure names no memory")?,
+        },
+        0x0c => Disposition::Restated {
+            reset: nonzero_u32(r, "reset number", "a readback names reset 0")?,
+            next_step: r.digest("next step")?,
+        },
+        0x0d => Disposition::ReportRecalled {
+            facts: read_nonzero_digest(r, "report facts", "a report recall names no facts")?,
+            text: r.digest("recalled section text")?,
         },
         other => return Err(r.unknown_tag("disposition", at, other)),
     })
@@ -3614,6 +3910,8 @@ impl LoopEntryBody {
                         put_u8(&mut out, kind.tag());
                     }
                     LoopOutcome::Stalled => put_u8(&mut out, 0x0a),
+                    LoopOutcome::ReportUnrenderable => put_u8(&mut out, 0x0b),
+                    LoopOutcome::ReadbackFailed => put_u8(&mut out, 0x0c),
                 }
                 out.extend_from_slice(&turns.to_le_bytes());
                 out.extend_from_slice(&tool_calls.to_le_bytes());
@@ -3669,6 +3967,32 @@ impl LoopEntryBody {
                 out.extend_from_slice(&turn.to_le_bytes());
                 out.extend_from_slice(&attempt.to_le_bytes());
                 out.extend_from_slice(&request_id.to_le_bytes());
+            }
+            EntryKind::Reset(b) => {
+                put_u8(&mut out, 0x09);
+                out.extend_from_slice(&b.turn.to_le_bytes());
+                out.extend_from_slice(&b.number.to_le_bytes());
+                put_digest(&mut out, &b.facts);
+                put_digest(&mut out, &b.text);
+                out.extend_from_slice(&b.text_len.to_le_bytes());
+                out.extend_from_slice(&b.budget_tokens.to_le_bytes());
+                out.extend_from_slice(&b.budget_bytes.to_le_bytes());
+                out.extend_from_slice(&b.cuts.to_le_bytes());
+                out.extend_from_slice(&b.dropped_first.to_le_bytes());
+                out.extend_from_slice(&b.dropped_last.to_le_bytes());
+                put_digest(&mut out, &b.dropped);
+                match b.memory {
+                    ResetMemory::None => put_u8(&mut out, 0x01),
+                    ResetMemory::Committed { memory, answer } => {
+                        put_u8(&mut out, 0x02);
+                        put_digest(&mut out, &memory);
+                        put_digest(&mut out, &answer);
+                    }
+                    ResetMemory::Failed { memory } => {
+                        put_u8(&mut out, 0x03);
+                        put_digest(&mut out, &memory);
+                    }
+                }
             }
         }
         out
@@ -3841,6 +4165,8 @@ impl LoopEntryBody {
                         )
                     }
                     0x0a => LoopOutcome::Stalled,
+                    0x0b => LoopOutcome::ReportUnrenderable,
+                    0x0c => LoopOutcome::ReadbackFailed,
                     other => return Err(r.unknown_tag("outcome", oat, other)),
                 };
                 let turns = r.u32("turns")?;
@@ -3903,11 +4229,85 @@ impl LoopEntryBody {
                     request_id: r.u64("request id")?,
                 }
             }
+            0x09 => EntryKind::Reset(read_reset_body(&mut r)?),
             other => return Err(r.unknown_tag("entry kind", kat, other)),
         };
         r.finish("loop entry")?;
         Ok(LoopEntryBody { prev, seq, kind })
     }
+}
+
+fn read_reset_body(r: &mut Reader<'_>) -> Result<ResetBody, OmError> {
+    let turn = nonzero_u32(r, "turn", "a reset names turn 0")?;
+    let number = nonzero_u32(r, "reset number", "a reset is numbered 0")?;
+    let facts = read_nonzero_digest(r, "report facts", "a reset names no facts")?;
+    let text = r.digest("report text")?;
+    let text_len = r.u64("report text length")?;
+    let tat = r.at();
+    let budget_tokens = r.u64("report budget tokens")?;
+    if budget_tokens == 0 {
+        return Err(r.refuse_at(
+            tat,
+            "a reset's report budget is 0 tokens",
+            "budget_tokens=0",
+        ));
+    }
+    let bat = r.at();
+    let budget_bytes = r.u64("report budget bytes")?;
+    if Some(budget_bytes) != budget_tokens.checked_mul(REPORT_BYTES_PER_TOKEN) {
+        return Err(r.refuse_at(
+            bat,
+            "a reset's byte budget is not its token budget times the fixed rule",
+            format!(
+                "budget_tokens={budget_tokens}, budget_bytes={budget_bytes}, bytes_per_token={REPORT_BYTES_PER_TOKEN}"
+            ),
+        ));
+    }
+    if text_len > budget_bytes {
+        return Err(r.refuse_at(
+            bat,
+            "a reset's report is longer than its byte budget",
+            format!("text_len={text_len}, budget_bytes={budget_bytes}"),
+        ));
+    }
+    let cuts = r.u32("report cuts")?;
+    let dropped_first = nonzero_u32(r, "dropped first", "a reset drops the system text")?;
+    let lat = r.at();
+    let dropped_last = r.u32("dropped last")?;
+    if dropped_last < dropped_first {
+        return Err(r.refuse_at(
+            lat,
+            "a reset's dropped span ends before it starts",
+            format!("dropped_first={dropped_first}, dropped_last={dropped_last}"),
+        ));
+    }
+    let dropped = r.digest("dropped span")?;
+    let (mat, mtag) = r.tag("reset memory")?;
+    let memory = match mtag {
+        0x01 => ResetMemory::None,
+        0x02 => ResetMemory::Committed {
+            memory: read_nonzero_digest(r, "memory identity", "a reset commit names no memory")?,
+            answer: r.digest("memory answer")?,
+        },
+        0x03 => ResetMemory::Failed {
+            memory: read_nonzero_digest(r, "memory identity", "a reset commit names no memory")?,
+        },
+        other => return Err(r.unknown_tag("reset memory", mat, other)),
+    };
+    Ok(ResetBody {
+        turn,
+        number,
+        facts,
+        text,
+        text_len,
+        budget_tokens,
+        budget_bytes,
+        cuts,
+        dropped_first,
+        dropped_last,
+        dropped,
+        memory,
+    })
 }
 
 fn read_attempt(r: &mut Reader<'_>) -> Result<AttemptBody, OmError> {
@@ -4964,6 +5364,10 @@ mod tests {
                     role: NoticeRole::Archived(3),
                     text: b"a".to_vec(),
                 },
+                Message::Notice {
+                    role: NoticeRole::Reset(2),
+                    text: b"report".to_vec(),
+                },
             ],
             tools: vec![offer(
                 "remote",
@@ -5327,6 +5731,23 @@ mod tests {
             }));
             out.push(record(Disposition::MemoryFailed { op, memory: d(13) }));
         }
+        out.push(record(Disposition::Refused(CallRefusal::ReadbackDue {
+            reset: 2,
+        })));
+        out.push(record(Disposition::Refused(CallRefusal::ReadbackWrong {
+            reset: 2,
+            tries: 3,
+        })));
+        out.push(record(Disposition::Refused(CallRefusal::ReadbackNotDue)));
+        out.push(record(Disposition::Refused(CallRefusal::NoSuchCut)));
+        out.push(record(Disposition::Restated {
+            reset: 1,
+            next_step: d(15),
+        }));
+        out.push(record(Disposition::ReportRecalled {
+            facts: d(16),
+            text: d(17),
+        }));
         out
     }
 
@@ -5387,6 +5808,59 @@ mod tests {
             ..first
         };
         vec![first, stalled, passed]
+    }
+
+    fn reset_body(memory: ResetMemory) -> ResetBody {
+        ResetBody {
+            turn: 5,
+            number: 2,
+            facts: d(20),
+            text: d(21),
+            text_len: 400,
+            budget_tokens: 100,
+            budget_bytes: 400,
+            cuts: 3,
+            dropped_first: 1,
+            dropped_last: 9,
+            dropped: d(22),
+            memory,
+        }
+    }
+
+    #[test]
+    fn a_reset_entry_that_breaks_a_rule_is_refused_naming_it() {
+        type Change = fn(&mut ResetBody);
+        let cases: [(&str, Change); 6] = [
+            ("a reset names turn 0", |b| b.turn = 0),
+            ("a reset is numbered 0", |b| b.number = 0),
+            ("a reset names no facts", |b| b.facts = Digest32::ZERO),
+            ("not its token budget times the fixed rule", |b| {
+                b.budget_bytes += 1
+            }),
+            ("longer than its byte budget", |b| b.text_len = 401),
+            ("ends before it starts", |b| b.dropped_last = 0),
+        ];
+        for (want, change) in cases {
+            let mut body = reset_body(ResetMemory::None);
+            change(&mut body);
+            let bytes = entry(EntryKind::Reset(body)).encode();
+            let e = message(LoopEntryBody::decode(&bytes, 0).unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        let mut zero_budget = reset_body(ResetMemory::None);
+        zero_budget.budget_tokens = 0;
+        zero_budget.budget_bytes = 0;
+        zero_budget.text_len = 0;
+        let e = message(
+            LoopEntryBody::decode(&entry(EntryKind::Reset(zero_budget)).encode(), 0).unwrap_err(),
+        );
+        assert!(e.contains("report budget is 0 tokens"), "{e}");
+        let mut drops_system = reset_body(ResetMemory::None);
+        drops_system.dropped_first = 0;
+        let e = message(
+            LoopEntryBody::decode(&entry(EntryKind::Reset(drops_system)).encode(), 0).unwrap_err(),
+        );
+        assert!(e.contains("a reset drops the system text"), "{e}");
     }
 
     fn entry(kind: EntryKind) -> LoopEntryBody {
@@ -5459,7 +5933,19 @@ mod tests {
             LoopOutcome::ContextWindow,
             LoopOutcome::Cancelled,
             LoopOutcome::Stalled,
+            LoopOutcome::ReportUnrenderable,
+            LoopOutcome::ReadbackFailed,
         ];
+        for memory in [
+            ResetMemory::None,
+            ResetMemory::Committed {
+                memory: d(13),
+                answer: d(14),
+            },
+            ResetMemory::Failed { memory: d(13) },
+        ] {
+            out.push(entry(EntryKind::Reset(reset_body(memory))));
+        }
         for attempt in attempts() {
             out.push(entry(EntryKind::Attempt(attempt)));
         }
@@ -5775,6 +6261,7 @@ mod tests {
                 name: b"short_term".to_vec(),
                 recall_limit: 5,
             }),
+            reset: None,
         };
         p
     }
@@ -5794,6 +6281,155 @@ mod tests {
         let hooks_only = LoopPlan::new(hooks_only).unwrap().encode();
         assert_eq!(&hooks_only[12..14], &[4, 0]);
         assert_eq!(LoopPlan::decode(&hooks_only).unwrap().encode(), hooks_only);
+    }
+
+    fn reset_parts() -> LoopPlanParts {
+        let mut p = parts();
+        p.tools.push(ToolDecl {
+            offer: offer(
+                "restate",
+                vec![
+                    short("attempts", 100),
+                    short("gates", 100),
+                    short("goal", 100),
+                    short("next_step", 100),
+                ],
+            ),
+            target: ToolTarget::Restate,
+        });
+        p.tools.push(ToolDecl {
+            offer: offer("report_recall", vec![short("cut", 200)]),
+            target: ToolTarget::ReportRecall,
+        });
+        p.policy.reset = Some(ResetPolicy {
+            trigger_permille: 700,
+            budget_permille: 100,
+            readback_limit: 2,
+        });
+        p
+    }
+
+    /// H-CTX-1 (plan half): a reset plan is version 5 and round trips; a
+    /// version 4 plan keeps its bytes, which end with the four policy bytes.
+    #[test]
+    fn a_plan_with_a_reset_is_version_5_round_trips_and_resists_damage() {
+        let plan = LoopPlan::new(reset_parts()).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &[5, 0]);
+        // The reset production is the last eight bytes.
+        assert_eq!(&bytes[bytes.len() - 8..], &[188, 2, 100, 0, 2, 0, 0, 0]);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        assert_eq!(back.encode(), bytes);
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        let v4 = LoopPlan::new(policy_parts()).unwrap();
+        let v4_bytes = v4.encode();
+        assert_eq!(&v4_bytes[12..14], &[4, 0]);
+        assert_eq!(
+            LoopPlan::decode(&v4_bytes).unwrap().parts().policy.reset,
+            None
+        );
+        // A version 5 header on version 4 bytes: the reset is missing.
+        let mut lied = v4_bytes.clone();
+        lied[12] = 5;
+        assert!(LoopPlan::decode(&lied).is_err());
+    }
+
+    #[test]
+    fn a_reset_policy_that_breaks_a_rule_is_refused_naming_it() {
+        let cases: Vec<(&str, Breaker)> = vec![
+            (
+                "exactly one restate tool",
+                Box::new(|p| p.tools.retain(|t| !matches!(t.target, ToolTarget::Restate))),
+            ),
+            (
+                "exactly one restate tool",
+                Box::new(|p| p.policy.reset = None),
+            ),
+            (
+                "at most one report recall tool",
+                Box::new(|p| {
+                    let mut again = p.tools.last().unwrap().clone();
+                    again.offer.name = b"report_recall_2".to_vec();
+                    p.tools.push(again);
+                }),
+            ),
+            (
+                "both an archive and a reset",
+                Box::new(|p| {
+                    p.archive = archive_parts().archive;
+                    p.tools.extend(
+                        archive_parts()
+                            .tools
+                            .into_iter()
+                            .filter(|t| matches!(t.target, ToolTarget::Recall)),
+                    );
+                }),
+            ),
+            (
+                "reset trigger is outside",
+                Box::new(|p| p.policy.reset.as_mut().unwrap().trigger_permille = 0),
+            ),
+            (
+                "reset trigger is outside",
+                Box::new(|p| {
+                    p.policy.reset.as_mut().unwrap().trigger_permille =
+                        p.budget.window_stop_permille + 1
+                }),
+            ),
+            (
+                "report budget is outside",
+                Box::new(|p| p.policy.reset.as_mut().unwrap().budget_permille = 0),
+            ),
+            (
+                "report budget is outside",
+                Box::new(|p| p.policy.reset.as_mut().unwrap().budget_permille = 700),
+            ),
+            (
+                "readback limit is outside",
+                Box::new(|p| p.policy.reset.as_mut().unwrap().readback_limit = 0),
+            ),
+            (
+                "readback limit is outside",
+                Box::new(|p| p.policy.reset.as_mut().unwrap().readback_limit = 9),
+            ),
+            (
+                "the restate tool takes exactly four",
+                Box::new(|p| {
+                    let t = p
+                        .tools
+                        .iter_mut()
+                        .find(|t| matches!(t.target, ToolTarget::Restate))
+                        .unwrap();
+                    t.offer.params.pop();
+                }),
+            ),
+            (
+                "the report recall tool takes exactly one",
+                Box::new(|p| {
+                    let t = p
+                        .tools
+                        .iter_mut()
+                        .find(|t| matches!(t.target, ToolTarget::ReportRecall))
+                        .unwrap();
+                    t.offer.params[0].name = b"section".to_vec();
+                }),
+            ),
+        ];
+        assert!(LoopPlan::new(reset_parts()).is_ok());
+        for (want, change) in cases {
+            let mut p = reset_parts();
+            change(&mut p);
+            let e = message(LoopPlan::new(p).unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        // A restate tool in a plan with no reset is refused as well.
+        let mut stray = parts();
+        stray
+            .tools
+            .push(reset_parts().tools[reset_parts().tools.len() - 2].clone());
+        let e = message(LoopPlan::new(stray).unwrap_err());
+        assert!(e.contains("exactly one restate tool"), "{e}");
     }
 
     /// H-LOOP-1: a plan that asks nothing keeps its version and its bytes.

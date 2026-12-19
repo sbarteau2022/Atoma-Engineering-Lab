@@ -37,6 +37,7 @@
 //! ```text
 //! Open entry     open                                 (no input)
 //! Archive entry  archive                              (no input)
+//! Reset entry    reset              TurnStart         (packet CTX-1b)
 //! Intent entry   intent             BeforeCall(call)
 //! Attempt entry  attempt            AfterTool(call)   (packet LOOP-2)
 //! Turn entry     turn_shape         TurnStart
@@ -46,6 +47,7 @@
 //!                call_refused | call_gated | call_ran | call_executor_failed
 //!                finish_accepted | finish_refused | recall_served
 //!                note_kept | memory_answered | memory_failed
+//!                readback_ok | readback_refused  (packet CTX-1b)
 //!                                   BeforeCall(i)     (one for each call i)
 //!                notice_tail                          (if a tail notice was added)
 //! Close entry    close
@@ -70,8 +72,8 @@ use om_harness::{sha256, LoopLog, LoopReceipt};
 use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind};
 use om_ir::harness_loop::{
     ArgFault, AttemptFault, CallRecord, CallRefusal, Disposition, EntryKind, GateResult,
-    InputPoint, LoopOutcome, LoopPlan, MemoryOp, ModelFailureKind, NoteKind, NoticeRole, SchemaWhy,
-    SkipCause, StopReason, SummaryLabel, TurnBody, TurnShape,
+    InputPoint, LoopOutcome, LoopPlan, MemoryOp, ModelFailureKind, NoteKind, NoticeRole,
+    ResetMemory, SchemaWhy, SkipCause, StopReason, SummaryLabel, TurnBody, TurnShape,
 };
 use om_ir::OmError;
 use std::collections::BTreeMap;
@@ -105,6 +107,8 @@ fn outcome_name(outcome: LoopOutcome) -> String {
         LoopOutcome::Cancelled => "cancelled".to_string(),
         LoopOutcome::ModelFailed(kind) => format!("model_failed_{}", failure_name(kind)),
         LoopOutcome::Stalled => "stalled".to_string(),
+        LoopOutcome::ReportUnrenderable => "report_unrenderable".to_string(),
+        LoopOutcome::ReadbackFailed => "readback_failed".to_string(),
     }
 }
 
@@ -142,6 +146,7 @@ fn notice_name(role: NoticeRole) -> (&'static str, Option<i64>) {
         NoticeRole::RepeatWarning => ("repeat_warning", None),
         NoticeRole::Truncated => ("truncated", None),
         NoticeRole::Archived(i) => ("archived", Some(i64::from(i))),
+        NoticeRole::Reset(i) => ("reset", Some(i64::from(i))),
     }
 }
 
@@ -242,6 +247,14 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
             None,
             None,
         ),
+        CallRefusal::ReadbackDue { reset } => {
+            ("readback_due".to_string(), Some(i64::from(*reset)), None)
+        }
+        CallRefusal::ReadbackWrong { reset: _, tries } => {
+            ("readback_wrong".to_string(), Some(i64::from(*tries)), None)
+        }
+        CallRefusal::ReadbackNotDue => ("readback_not_due".to_string(), None, None),
+        CallRefusal::NoSuchCut => ("no_such_cut".to_string(), None, None),
     }
 }
 
@@ -581,6 +594,31 @@ impl<'a> Builder<'a> {
                     ),
                     &[("span", *span), ("pinned", *pinned)],
                 ),
+                EntryKind::Reset(r) => {
+                    let input = self.input_at(r.turn, InputPoint::TurnStart);
+                    let mut from =
+                        vec![("facts", r.facts), ("text", r.text), ("dropped", r.dropped)];
+                    let choice = match r.memory {
+                        ResetMemory::None => "no_memory",
+                        ResetMemory::Committed { memory, answer } => {
+                            from.push(("memory", memory));
+                            from.push(("answer", answer));
+                            "committed"
+                        }
+                        ResetMemory::Failed { memory } => {
+                            from.push(("memory", memory));
+                            "commit_failed"
+                        }
+                    };
+                    self.decide(
+                        entry,
+                        &mut ordinal,
+                        Some(r.turn),
+                        input,
+                        (DecisionKind::Reset, choice, Some(i64::from(r.number))),
+                        &from,
+                    );
+                }
                 EntryKind::Turn(t) => {
                     self.turn(entry, t, &mut ordinal)?;
                     turn_count += 1;
@@ -813,7 +851,26 @@ impl<'a> Builder<'a> {
                 if let Some(f) = field {
                     from.push(("field", f));
                 }
-                (kind, choice, arg) = (DecisionKind::CallRefused, word, n);
+                let decided = match refusal {
+                    CallRefusal::ReadbackDue { .. }
+                    | CallRefusal::ReadbackWrong { .. }
+                    | CallRefusal::ReadbackNotDue => DecisionKind::ReadbackRefused,
+                    CallRefusal::UnknownTool
+                    | CallRefusal::ArgsMalformed(_)
+                    | CallRefusal::Schema { .. }
+                    | CallRefusal::FinishBesideOthers
+                    | CallRefusal::ReplyTruncated
+                    | CallRefusal::CallBudget
+                    | CallRefusal::ToolBudget
+                    | CallRefusal::Denied { .. }
+                    | CallRefusal::Skipped(_)
+                    | CallRefusal::NoSuchArchive
+                    | CallRefusal::PhaseMissing { .. }
+                    | CallRefusal::SameApproach { .. }
+                    | CallRefusal::AttemptUnstated(_)
+                    | CallRefusal::NoSuchCut => DecisionKind::CallRefused,
+                };
+                (kind, choice, arg) = (decided, word, n);
             }
             Disposition::Gated {
                 kind: gate,
@@ -914,6 +971,24 @@ impl<'a> Builder<'a> {
                 row.executor = Some(*memory);
                 from.push(("memory", *memory));
                 (kind, choice, arg) = (DecisionKind::MemoryFailed, op_name(*op).to_string(), None);
+            }
+            Disposition::Restated { reset, next_step } => {
+                row.disposition = "restated".to_string();
+                row.result = Some(*next_step);
+                row.detail_arg = Some(i64::from(*reset));
+                from.push(("next_step", *next_step));
+                (kind, choice, arg) = (
+                    DecisionKind::ReadbackOk,
+                    "restated".to_string(),
+                    Some(i64::from(*reset)),
+                );
+            }
+            Disposition::ReportRecalled { facts, text } => {
+                row.disposition = "report_recalled".to_string();
+                row.result = Some(*text);
+                from.push(("facts", *facts));
+                from.push(("text", *text));
+                (kind, choice, arg) = (DecisionKind::RecallServed, "report".to_string(), None);
             }
         }
         let input = self.input_at(turn, InputPoint::BeforeCall(index));

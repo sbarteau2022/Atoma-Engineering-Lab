@@ -18,6 +18,17 @@
 //! an older file's content is to delete it and index the run folders again.
 //! A file that has tables but no version is refused too.
 //!
+//! # Version 3
+//!
+//! Version 3 (packet CTX-1b) adds the decision kinds `reset` (one for each
+//! `Reset` entry, chosen from its facts, report text and dropped span),
+//! `readback_ok` and `readback_refused`, the notice word `reset`, the
+//! refusal word `no_such_cut`, the disposition words `restated` and
+//! `report_recalled`, and the outcome words `report_unrenderable` and
+//! `readback_failed`. No column is added or changed. A version 2 file is
+//! refused like any other version: a version 2 reader would refuse the new
+//! decision kinds when it read them, so the version names the vocabulary.
+//!
 //! # Version 2
 //!
 //! Version 2 (packet LOOP-2) adds `model_call.request_id` (the server's
@@ -53,7 +64,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
 /// The schema version this build writes and reads.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// `application_id` of a telemetry file: "OMT1" as a big-endian integer.
 pub const APPLICATION_ID: i32 = 0x4F4D_5431;

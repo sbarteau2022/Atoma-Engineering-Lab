@@ -17,6 +17,7 @@ mod agent_kit;
 mod agent_loop;
 mod agent_policy;
 mod agent_replay;
+mod agent_reset;
 mod campaign_judges;
 mod digests;
 mod encoding;

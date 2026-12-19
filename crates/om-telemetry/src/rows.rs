@@ -52,7 +52,9 @@ pub enum DecisionKind {
     FinishAccepted,
     /// A `finish` the verifier refused; the run went on.
     FinishRefused,
-    /// A recall was answered from the archive. `arg` is the message index.
+    /// A recall was answered from the archive (`choice` `served`, `arg` the
+    /// message index) or from a reset's report (`choice` `report`, packet
+    /// CTX-1b).
     RecallServed,
     /// A typed research or hypothesis record was kept (packet LOOP-2).
     /// `choice` is `research` or `hypothesis`.
@@ -66,13 +68,25 @@ pub enum DecisionKind {
     /// entry). `choice` is `passed`, `moved`, `not_moved` or `stalled`;
     /// `arg` is the attempt's number.
     Attempt,
+    /// The window was reset to a situation report (packet CTX-1b, the `Reset`
+    /// entry). `choice` is `committed`, `commit_failed` or `no_memory`, what
+    /// became of the report at the memory port; `arg` is the reset's number.
+    Reset,
+    /// The readback after a reset matched the report (packet CTX-1b).
+    /// `arg` is the reset's number.
+    ReadbackOk,
+    /// A call was refused by the readback gate (packet CTX-1b). `choice` is
+    /// `readback_due` (another tool was called first; `arg` the reset),
+    /// `readback_wrong` (the readback did not match; `arg` the wrong tries so
+    /// far) or `readback_not_due` (no readback was due).
+    ReadbackRefused,
     /// The run closed. `choice` is the outcome.
     Close,
 }
 
 impl DecisionKind {
     /// Every kind, in the order of the table in the module docs.
-    pub const ALL: [DecisionKind; 20] = [
+    pub const ALL: [DecisionKind; 23] = [
         DecisionKind::Open,
         DecisionKind::Archive,
         DecisionKind::Intent,
@@ -92,6 +106,9 @@ impl DecisionKind {
         DecisionKind::MemoryAnswered,
         DecisionKind::MemoryFailed,
         DecisionKind::Attempt,
+        DecisionKind::Reset,
+        DecisionKind::ReadbackOk,
+        DecisionKind::ReadbackRefused,
         DecisionKind::Close,
     ];
 
@@ -117,6 +134,9 @@ impl DecisionKind {
             DecisionKind::MemoryAnswered => "memory_answered",
             DecisionKind::MemoryFailed => "memory_failed",
             DecisionKind::Attempt => "attempt",
+            DecisionKind::Reset => "reset",
+            DecisionKind::ReadbackOk => "readback_ok",
+            DecisionKind::ReadbackRefused => "readback_refused",
             DecisionKind::Close => "close",
         }
     }

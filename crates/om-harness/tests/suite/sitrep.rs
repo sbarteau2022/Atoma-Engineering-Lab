@@ -800,10 +800,18 @@ fn the_recorded_runs_give_facts_that_verify() {
 
 /// The facts digest of the recorded three-step run, computed once on the
 /// machine that wrote this test (Linux x86_64). Another machine that gets
-/// another digest breaks H-SIT-1. Re-pinned for facts version 2 (packet
-/// SIT-2); the version 1 digest was
-/// d86766a5f9234edee52947a1878c634b2293e0f2ed77e5b02a0c619d4535ba04.
-const THREE_STEP_FACTS: &str = "6105021676ac28a1cdec9141370d3a1bbc186bec22ea5639a4b7c2e2c1af9c35";
+/// another digest breaks H-SIT-1. Re-pinned for facts version 3 (packet
+/// CTX-1b); the version 1 digest was
+/// d86766a5f9234edee52947a1878c634b2293e0f2ed77e5b02a0c619d4535ba04, and
+/// the version 2 digest is [`THREE_STEP_FACTS_V2`].
+const THREE_STEP_FACTS: &str = "aeae4830d581d6bfbe4b153dcbce715fb0dafd1e3b93f91306e9c9ace11c5f7e";
+
+/// The version 2 digest of the same run (packet SIT-2). Version 3 changed
+/// nothing for a run without a reset but the version field and the two
+/// empty fields it appends (no reset policy, no resets), and the test below
+/// proves it by rebuilding these bytes from the version 3 ones.
+const THREE_STEP_FACTS_V2: &str =
+    "6105021676ac28a1cdec9141370d3a1bbc186bec22ea5639a4b7c2e2c1af9c35";
 
 #[test]
 fn h_sit_1_one_folder_gives_one_byte_string_at_any_path() {
@@ -824,6 +832,13 @@ fn h_sit_1_one_folder_gives_one_byte_string_at_any_path() {
     }
     let three = facts_from_folder(&evidence("m1/harness/three-step")).unwrap();
     assert_eq!(three.digest().to_string(), THREE_STEP_FACTS);
+    // Version 3 = version 2 + no reset policy (0x01) + no resets (count 0).
+    let v3 = three.encode();
+    let (body, tail) = v3.split_at(v3.len() - 5);
+    assert_eq!(tail, &[0x01, 0, 0, 0, 0]);
+    let mut v2 = body.to_vec();
+    v2[15..17].copy_from_slice(&2u16.to_le_bytes());
+    assert_eq!(om_harness::sha256(&v2).to_string(), THREE_STEP_FACTS_V2);
 }
 
 #[test]
@@ -1193,8 +1208,11 @@ fn a_run_without_a_policy_has_empty_new_sections() {
         ] {
             assert!(!text.contains(absent), "{n}: {absent}");
         }
-        // The version 2 bytes.
-        assert_eq!(&f.encode()[15..17], &[2, 0]);
+        // The version 3 bytes (packet CTX-1b; version 2 before it). A run
+        // without a reset policy has no reset section either.
+        assert_eq!(&f.encode()[15..17], &[3, 0]);
+        assert!(f.policy.reset.is_none() && f.resets.is_empty(), "{n}");
+        assert!(!text.contains("== resets"), "{n}");
     }
 }
 
@@ -1589,13 +1607,15 @@ fn an_entry_kind_this_reader_does_not_know_fails_loud_naming_the_kind() {
     let folder = clean(dir.path());
     let bytes = fs::read(folder.join("loop.log")).unwrap();
     let all = frames(&bytes);
-    // Keep the Open entry and append a well-chained entry of kind 0x09.
+    // Keep the Open entry and append a well-chained entry of kind 0x0a
+    // (0x09 is the Reset entry of packet CTX-1b; 0x09 was the unknown tag
+    // here before it).
     let mut body = Vec::new();
     body.extend_from_slice(b"om-loop-entry");
     body.extend_from_slice(&1u16.to_le_bytes());
     body.extend_from_slice(&all[0].2 .0);
     body.extend_from_slice(&1u64.to_le_bytes());
-    body.push(0x09);
+    body.push(0x0a);
     body.extend_from_slice(&[0u8; 8]);
     let digest = sha256(&body);
     let mut log = bytes[..all[0].0 + 36 + all[0].1.len()].to_vec();
@@ -1606,7 +1626,7 @@ fn an_entry_kind_this_reader_does_not_know_fails_loud_naming_the_kind() {
     fs::write(folder.join("loop.head"), format!("{digest}\n")).unwrap();
     let why = facts_from_folder(&folder).unwrap_err().to_string();
     assert!(
-        why.contains("unknown entry kind tag") && why.contains("tag=0x09"),
+        why.contains("unknown entry kind tag") && why.contains("tag=0x0a"),
         "{why}"
     );
 }

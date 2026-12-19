@@ -22,6 +22,8 @@
 //!                [--judge NAME...] [--campaign NAME]
 //!                [--hooks] [--build-tool NAME...] [--stall-limit N]
 //!                [--memory DIR [--memory-recall-k N]]
+//!                [--reset-trigger-permille N [--reset-budget-permille N]
+//!                 [--readback-limit N]]
 //!                TASKFILE
 //! ```
 //!
@@ -108,6 +110,30 @@
 //!   digest, so the run replays with DIR deleted. Needs the build feature
 //!   `edge`; without it the run is refused before anything is written.
 //!
+//! # Reset options (packet CTX-1b)
+//!
+//! Opt-in as well: with none of them the plan is byte for byte the one the
+//! options above make.
+//!
+//! - `--reset-trigger-permille N` (1 ..= 900, the window stop): when a turn
+//!   starts with the last request at N thousandths of the window or more,
+//!   the loop writes the situation report of the run so far, stores it,
+//!   and replaces the whole history with it: the next request holds the
+//!   system message, the tool schemas and the report, nothing else. With
+//!   `--memory` the report is also committed to the short-term memory. The
+//!   plan offers `restate` (`goal`, `gates`, `attempts`, `next_step`): the
+//!   first call after a reset must be it, and it is checked against the
+//!   report's facts; and `report_recall` (`cut`), which reads a section the
+//!   report cut back from the stored facts, uncut. Refused beside
+//!   `--archive-trigger-permille`: one run replaces its history one way.
+//! - `--reset-budget-permille N` (default 100, 1 ..< the trigger): the share
+//!   of the window the report may take, in tokens; the report's bytes are at
+//!   most 4 per token of it (`om_ir::harness_loop::REPORT_BYTES_PER_TOKEN`).
+//!   A report that cannot be rendered within it closes the run as
+//!   `ReportUnrenderable`.
+//! - `--readback-limit N` (default 3, 1 ..= 8): wrong readbacks of one reset
+//!   before the run closes as `ReadbackFailed`.
+//!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
 //! (the token itself never appears on a command line or in the output).
 //!
@@ -167,7 +193,7 @@ use om_ir::harness::{Capability, CapabilitySet, Digest32};
 use om_ir::harness_loop::{
     ArchivePolicy, AttemptPolicy, Confinement, EntryKind, FinishVerifier, LoopBudget, LoopPlan,
     LoopPlanParts, LoopTexts, MemoryRef, ParamDecl, ParamType, PhasePolicy, ProcessTool,
-    RetryPolicy, RunPolicy, Sampling, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
+    ResetPolicy, RetryPolicy, RunPolicy, Sampling, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -200,6 +226,7 @@ struct Args {
     build_tools: Vec<String>,
     stall_limit: Option<u32>,
     memory: Option<(PathBuf, u32)>,
+    reset: Option<ResetPolicy>,
 }
 
 /// The name the plan gives the memory `--memory` opens.
@@ -207,6 +234,13 @@ const MEMORY_NAME: &[u8] = b"short_term";
 
 /// How many entries one recall asks for when `--memory-recall-k` is not given.
 const DEFAULT_RECALL_K: u32 = 5;
+
+/// The report's share of the window when `--reset-budget-permille` is not
+/// given.
+const DEFAULT_RESET_BUDGET_PERMILLE: u16 = 100;
+
+/// Wrong readbacks of one reset allowed when `--readback-limit` is not given.
+const DEFAULT_READBACK_LIMIT: u32 = 3;
 
 /// `--mcp-server`, its digest and the tools asked of it.
 struct McpArgs {
@@ -242,7 +276,8 @@ fn usage(why: &str) -> ExitCode {
          [--cancel-file PATH] [--no-executor] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...] \
          [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
-         [--memory DIR [--memory-recall-k N]] TASKFILE"
+         [--memory DIR [--memory-recall-k N]] \
+         [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] TASKFILE"
     );
     ExitCode::from(2)
 }
@@ -277,6 +312,9 @@ fn parse_args() -> Result<Args, String> {
     let mut stall_limit = None;
     let mut memory_dir: Option<PathBuf> = None;
     let mut recall_k: Option<u32> = None;
+    let mut reset_trigger: Option<u16> = None;
+    let mut reset_budget: Option<u16> = None;
+    let mut readback_limit: Option<u32> = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -367,6 +405,21 @@ fn parse_args() -> Result<Args, String> {
             "--memory-recall-k" => {
                 recall_k = Some(num("--memory-recall-k", value("--memory-recall-k")?)?)
             }
+            "--reset-trigger-permille" => {
+                reset_trigger = Some(num(
+                    "--reset-trigger-permille",
+                    value("--reset-trigger-permille")?,
+                )?)
+            }
+            "--reset-budget-permille" => {
+                reset_budget = Some(num(
+                    "--reset-budget-permille",
+                    value("--reset-budget-permille")?,
+                )?)
+            }
+            "--readback-limit" => {
+                readback_limit = Some(num("--readback-limit", value("--readback-limit")?)?)
+            }
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => {
                 if task.replace(PathBuf::from(other)).is_some() {
@@ -412,6 +465,26 @@ fn parse_args() -> Result<Args, String> {
         (None, Some(_)) => return Err("--memory-recall-k needs --memory".to_string()),
         (Some(dir), k) => Some((dir, k.unwrap_or(DEFAULT_RECALL_K))),
     };
+    let reset = match reset_trigger {
+        None if reset_budget.is_some() => {
+            return Err("--reset-budget-permille needs --reset-trigger-permille".to_string())
+        }
+        None if readback_limit.is_some() => {
+            return Err("--readback-limit needs --reset-trigger-permille".to_string())
+        }
+        None => None,
+        Some(_) if archive.is_some() => {
+            return Err(
+                "--reset-trigger-permille and --archive-trigger-permille each replace the history their own way; give one"
+                    .to_string(),
+            )
+        }
+        Some(trigger_permille) => Some(ResetPolicy {
+            trigger_permille,
+            budget_permille: reset_budget.unwrap_or(DEFAULT_RESET_BUDGET_PERMILLE),
+            readback_limit: readback_limit.unwrap_or(DEFAULT_READBACK_LIMIT),
+        }),
+    };
     // Sorted: the plan names its build tools in ascending order.
     build_tools.sort();
     if campaign.is_some() && judges.is_empty() {
@@ -447,6 +520,7 @@ fn parse_args() -> Result<Args, String> {
         build_tools,
         stall_limit,
         memory,
+        reset,
     })
 }
 
@@ -632,6 +706,29 @@ fn plan_for(
             recall_limit: *recall_limit,
         }
     });
+    if args.reset.is_some() {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"restate".to_vec(),
+                description: b"Read back the situation report after a reset. It must be your first call after one; anything else is refused until it matches the report.".to_vec(),
+                params: vec![
+                    str_param(b"attempts", 65536, b"Each attempt of the report as <number>=pass|fail, with /stalled after a stalled one, comma separated; empty if none."),
+                    str_param(b"gates", 65536, b"Each gate verdict of the report as <attempt>=pass|fail|not_judged, comma separated; empty if none."),
+                    str_param(b"goal", 65536, b"The goal: its text as the report gives it, or sha256=<hex> of it."),
+                    str_param(b"next_step", 65536, b"What you will do next. Kept, not checked."),
+                ],
+            },
+            target: ToolTarget::Restate,
+        });
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"report_recall".to_vec(),
+                description: b"Read back a section the situation report cut, exactly, from the stored facts. Give the cut as the report prints it.".to_vec(),
+                params: vec![str_param(b"cut", 256, b"The cut, as sitrep=<hex> <section>[<first>..=<last>].")],
+            },
+            target: ToolTarget::ReportRecall,
+        });
+    }
     let policy = RunPolicy {
         hooks: args.hooks,
         phases,
@@ -639,6 +736,7 @@ fn plan_for(
             .stall_limit
             .map(|stall_limit| AttemptPolicy { stall_limit }),
         memory,
+        reset: args.reset,
     };
     LoopPlan::new(LoopPlanParts {
         system: b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec(),

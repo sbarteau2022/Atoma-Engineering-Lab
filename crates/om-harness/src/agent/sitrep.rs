@@ -248,7 +248,8 @@ use om_ir::harness_loop::{
     decode_note, decode_span, encode_note, note_fields, ArgFault, ArgValue, AttemptFault, CallArgs,
     CallRecord, CallRefusal, Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, LoopPlan,
     MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall,
-    NoteKind, ParamType, SchemaWhy, SkipCause, SummaryLabel, TokenCeiling, ToolTarget, TurnBody,
+    NoteKind, ParamType, ResetMemory, SchemaWhy, SkipCause, SummaryLabel, TokenCeiling, ToolTarget,
+    TurnBody, REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 use std::fs;
@@ -261,8 +262,10 @@ pub const SITREP_MAGIC: &[u8; 15] = b"om-sitrep-facts";
 /// memory calls and the hook readings of packet LOOP-2, and the new call
 /// outcomes, refusals, outcome and open item. Every facts digest of version
 /// 1 changes, a run without a policy included (the version is in the
-/// bytes).
-pub const SITREP_VERSION: u16 = 2;
+/// bytes). Version 3 (packet CTX-1b) appends the reset policy and the
+/// resets, and adds the readback outcomes, refusals and run outcomes; every
+/// version 2 digest changes.
+pub const SITREP_VERSION: u16 = 3;
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.sitrep: {what} ({detail})"))
@@ -399,6 +402,11 @@ pub enum CallOutcome {
     },
     /// The memory port was asked and could not answer.
     MemoryFailed { op: MemoryOp, memory: Digest32 },
+    /// The readback of reset `reset` matched its facts (packet CTX-1b);
+    /// `next_step` is the stated next step's digest in the store.
+    Restated { reset: u32, next_step: Digest32 },
+    /// A section of a reset's report, recalled uncut (packet CTX-1b).
+    ReportRecalled { facts: Digest32, text: Digest32 },
 }
 
 /// The three ways a call is reported.
@@ -434,7 +442,9 @@ impl CallOutcome {
             CallOutcome::Finished { .. }
             | CallOutcome::Recalled { .. }
             | CallOutcome::Noted { .. }
-            | CallOutcome::Memory { .. } => CallClass::Ran,
+            | CallOutcome::Memory { .. }
+            | CallOutcome::Restated { .. }
+            | CallOutcome::ReportRecalled { .. } => CallClass::Ran,
         }
     }
 }
@@ -573,7 +583,8 @@ pub struct ArchiveFact {
 /// Something the record proves is not finished.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpenItem {
-    /// The chain has no `Close` entry: the run was cut off. `at` is the last
+    /// The chain has no `Close` entry: the run was cut off, or (packet
+    /// CTX-1b) the facts are of a live run at a reset. `at` is the last
     /// entry.
     NoOutcome { at: At },
     /// An `Intent` whose turn has no receipt: the call was about to be made
@@ -632,7 +643,44 @@ pub struct PolicyFact {
     pub phases: Option<PhasesPolicyFact>,
     pub stall_limit: Option<u32>,
     pub memory: Option<MemoryPolicyFact>,
+    /// Packet CTX-1b.
+    pub reset: Option<ResetPolicyFact>,
     /// The `Open` entry.
+    pub at: At,
+}
+
+/// The reset rule of the plan (packet CTX-1b).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResetPolicyFact {
+    pub trigger_permille: u16,
+    pub budget_permille: u16,
+    pub readback_limit: u32,
+    pub restate_tool: Vec<u8>,
+    pub report_recall_tool: Option<Vec<u8>>,
+}
+
+/// One reset of the context window (packet CTX-1b): the entry's fields,
+/// and what became of its readback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResetFact {
+    pub number: u32,
+    pub turn: u32,
+    /// Digest of the facts the report was rendered from, in the store.
+    pub facts: Digest32,
+    pub text: Digest32,
+    pub text_len: u64,
+    pub budget_tokens: u64,
+    pub budget_bytes: u64,
+    pub cuts: u32,
+    pub dropped_first: u32,
+    pub dropped_last: u32,
+    pub dropped: Digest32,
+    pub memory: ResetMemory,
+    /// Wrong readbacks of this reset so far.
+    pub wrong: u32,
+    /// The turn receipt that holds its correct readback; `None` while due.
+    pub restated: Option<At>,
+    /// The `Reset` entry.
     pub at: At,
 }
 
@@ -787,6 +835,8 @@ pub struct SitrepFacts {
     pub attempts: Vec<AttemptFact>,
     pub memory: Vec<MemoryFact>,
     pub hooks: HooksFact,
+    /// Packet CTX-1b (facts version 3): every reset, in order.
+    pub resets: Vec<ResetFact>,
 }
 
 // ------------------------------------------------------- reading the folder
@@ -1015,6 +1065,14 @@ fn outcome_of(d: &Disposition) -> CallOutcome {
             op: *op,
             memory: *memory,
         },
+        Disposition::Restated { reset, next_step } => CallOutcome::Restated {
+            reset: *reset,
+            next_step: *next_step,
+        },
+        Disposition::ReportRecalled { facts, text } => CallOutcome::ReportRecalled {
+            facts: *facts,
+            text: *text,
+        },
     }
 }
 
@@ -1092,11 +1150,22 @@ fn policy_fact(plan: &LoopPlan, at: At) -> Result<PolicyFact, OmError> {
             recall_tool: needed(|t| matches!(t, ToolTarget::MemoryRecall), "memory_recall")?,
         }),
     };
+    let reset = match &p.reset {
+        None => None,
+        Some(r) => Some(ResetPolicyFact {
+            trigger_permille: r.trigger_permille,
+            budget_permille: r.budget_permille,
+            readback_limit: r.readback_limit,
+            restate_tool: needed(|t| matches!(t, ToolTarget::Restate), "restate")?,
+            report_recall_tool: tool_named(plan, |t| matches!(t, ToolTarget::ReportRecall)),
+        }),
+    };
     Ok(PolicyFact {
         hooks: p.hooks,
         phases,
         stall_limit: p.attempts.map(|a| a.stall_limit),
         memory,
+        reset,
         at,
     })
 }
@@ -1165,6 +1234,31 @@ pub fn facts<S: DeliverableStore + ?Sized>(
     plan: &LoopPlan,
     store: &S,
 ) -> Result<SitrepFacts, OmError> {
+    facts_at(log, plan, store, true)
+}
+
+/// The facts the loop renders at a reset (packet CTX-1b): [`facts`]
+/// without rebuilding the reports of earlier resets, which the loop made
+/// itself. The record is still read and checked entry by entry.
+pub(crate) fn facts_for_reset<S: DeliverableStore + ?Sized>(
+    log: &LoopLog,
+    plan: &LoopPlan,
+    store: &S,
+) -> Result<SitrepFacts, OmError> {
+    facts_at(log, plan, store, false)
+}
+
+/// [`facts`]; `deep` also rebuilds, for each reset, the facts of the chain
+/// before it and its rendering, and checks every readback and report
+/// recall against them (packet CTX-1b). The rebuild of a prefix is not
+/// deep: the outer pass checks each reset once, in order, so the cost is
+/// one prefix per reset and not one per reset per reset.
+fn facts_at<S: DeliverableStore + ?Sized>(
+    log: &LoopLog,
+    plan: &LoopPlan,
+    store: &S,
+    deep: bool,
+) -> Result<SitrepFacts, OmError> {
     let entries = log.entries();
     let Some(first) = entries.first() else {
         return Err(refuse("the chain holds no entry", "entries=0"));
@@ -1182,7 +1276,8 @@ pub fn facts<S: DeliverableStore + ?Sized>(
         | EntryKind::Archive { .. }
         | EntryKind::Close { .. }
         | EntryKind::Attempt(_)
-        | EntryKind::Served { .. } => {
+        | EntryKind::Served { .. }
+        | EntryKind::Reset(_) => {
             return Err(refuse("the first entry is not an Open", "entry=0"));
         }
     };
@@ -1240,6 +1335,9 @@ pub fn facts<S: DeliverableStore + ?Sized>(
     let mut readings: Vec<(u32, InputPoint, u64, At)> = Vec::new();
     let mut served: Vec<ServedFact> = Vec::new();
     let mut previous: Option<&EntryKind> = None;
+    // Packet CTX-1b: the resets, and (deep) the facts each was rendered from.
+    let mut resets: Vec<ResetFact> = Vec::new();
+    let mut reset_facts: Vec<SitrepFacts> = Vec::new();
 
     for entry in entries {
         let at = At::of(entry);
@@ -1381,6 +1479,113 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                 args,
                 ..
             } => intents.push((*turn, *call, *executor, *args, at)),
+            EntryKind::Reset(b) => {
+                let Some(rp) = &policy.reset else {
+                    return Err(refuse(
+                        "a reset under a plan with no reset policy",
+                        format!("entry={}", at.seq),
+                    ));
+                };
+                let place =
+                    |what: &str| refuse(what, format!("entry={}, reset={}", at.seq, b.number));
+                let turns_so_far = last_turn.map_or(0, |(t, _)| t.turn);
+                if b.number as usize != resets.len() + 1 || b.turn != turns_so_far + 1 {
+                    return Err(place(
+                        "a reset is not the next reset, in the turn being made",
+                    ));
+                }
+                if resets.last().is_some_and(|r| r.restated.is_none()) {
+                    return Err(place(
+                        "a reset while the readback of the reset before it is due",
+                    ));
+                }
+                let tokens = u64::from(window) * u64::from(rp.budget_permille) / 1000;
+                if b.budget_tokens != tokens || b.budget_bytes != tokens * REPORT_BYTES_PER_TOKEN {
+                    return Err(place(
+                        "a reset's budget is not the window's share the plan names, by the fixed rule",
+                    ));
+                }
+                let text = load(store, &b.text, "report text", &at)?;
+                if text.len() as u64 != b.text_len {
+                    return Err(place(
+                        "a report in the store is not the length its reset recorded",
+                    ));
+                }
+                let dropped = decode_span(&load(store, &b.dropped, "dropped span", &at)?)?;
+                if dropped.len() as u64
+                    != u64::from(b.dropped_last) - u64::from(b.dropped_first) + 1
+                {
+                    return Err(place(
+                        "a dropped span holds another number of messages than its reset recorded",
+                    ));
+                }
+                let facts_bytes = load(store, &b.facts, "report facts", &at)?;
+                match (&policy.memory, b.memory) {
+                    (None, ResetMemory::None) => {}
+                    (Some(_), ResetMemory::Committed { memory: m, answer }) => {
+                        let bytes = load(store, &answer, "reset memory answer", &at)?;
+                        let decoded = MemoryAnswer::decode(&bytes)?;
+                        match decoded {
+                            MemoryAnswer::Committed { .. } => {}
+                            MemoryAnswer::Recalled { .. } => {
+                                return Err(place(
+                                    "a reset's memory answer is a recall, not a commit",
+                                ))
+                            }
+                        }
+                        if memory.first().is_some_and(|f| f.memory != m) {
+                            return Err(place(
+                                "a reset's commit names another memory than the run's memory calls",
+                            ));
+                        }
+                    }
+                    (Some(_), ResetMemory::Failed { memory: m }) => {
+                        if memory.first().is_some_and(|f| f.memory != m) {
+                            return Err(place(
+                                "a reset's commit names another memory than the run's memory calls",
+                            ));
+                        }
+                    }
+                    (None, ResetMemory::Committed { .. } | ResetMemory::Failed { .. })
+                    | (Some(_), ResetMemory::None) => return Err(place(
+                        "a reset's memory commit does not match whether the plan names a memory",
+                    )),
+                }
+                if deep {
+                    let prior = facts_at(&log.prefix(at.seq as usize)?, plan, store, false)?;
+                    if prior.encode() != facts_bytes {
+                        return Err(place(
+                            "the facts a reset stored are not the facts the chain before it gives",
+                        ));
+                    }
+                    let rendered = render(&prior, b.budget_bytes as usize)?;
+                    if sha256(rendered.text.as_bytes()) != b.text
+                        || rendered.cuts.len() as u64 != u64::from(b.cuts)
+                    {
+                        return Err(place(
+                            "a reset's report is not the rendering of its facts under its budget",
+                        ));
+                    }
+                    reset_facts.push(prior);
+                }
+                resets.push(ResetFact {
+                    number: b.number,
+                    turn: b.turn,
+                    facts: b.facts,
+                    text: b.text,
+                    text_len: b.text_len,
+                    budget_tokens: b.budget_tokens,
+                    budget_bytes: b.budget_bytes,
+                    cuts: b.cuts,
+                    dropped_first: b.dropped_first,
+                    dropped_last: b.dropped_last,
+                    dropped: b.dropped,
+                    memory: b.memory,
+                    wrong: 0,
+                    restated: None,
+                    at,
+                });
+            }
             EntryKind::Archive {
                 turn,
                 index,
@@ -1550,7 +1755,9 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                         | Disposition::Recalled { .. }
                         | Disposition::Noted { .. }
                         | Disposition::Memory { .. }
-                        | Disposition::MemoryFailed { .. } => {}
+                        | Disposition::MemoryFailed { .. }
+                        | Disposition::Restated { .. }
+                        | Disposition::ReportRecalled { .. } => {}
                     }
                     if record.name == finish_digest {
                         let detail = match &record.disposition {
@@ -1576,7 +1783,9 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                             | Disposition::Recalled { .. }
                             | Disposition::Noted { .. }
                             | Disposition::Memory { .. }
-                            | Disposition::MemoryFailed { .. } => return Err(refuse(
+                            | Disposition::MemoryFailed { .. }
+                            | Disposition::Restated { .. }
+                            | Disposition::ReportRecalled { .. } => return Err(refuse(
                                 "a call of the finish tool has a disposition a finish cannot have",
                                 format!("entry={}, call={index}", at.seq),
                             )),
@@ -1600,7 +1809,9 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                     match &record.disposition {
                         Disposition::Noted { .. }
                         | Disposition::Memory { .. }
-                        | Disposition::MemoryFailed { .. } => {
+                        | Disposition::MemoryFailed { .. }
+                        | Disposition::Restated { .. }
+                        | Disposition::ReportRecalled { .. } => {
                             if sha256(&native.call.raw_arguments) != record.args {
                                 return Err(place(
                                     "a call the loop answered does not hash its arguments to the receipt's argument digest",
@@ -1615,6 +1826,19 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                         | Disposition::FinishRefused { .. }
                         | Disposition::Recalled { .. } => {}
                     }
+                    // Packet CTX-1b: the readback gate and the report recall.
+                    check_reset_call(
+                        &policy,
+                        &mut resets,
+                        &reset_facts,
+                        deep,
+                        native,
+                        record,
+                        store,
+                        &at,
+                        index,
+                        t.turn,
+                    )?;
                     // Phases: a refusal must name what was missing; a build
                     // tool or a hypothesis the loop did not refuse must have
                     // had its records.
@@ -1718,7 +1942,9 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                         | Disposition::Finished { .. }
                         | Disposition::FinishRefused { .. }
                         | Disposition::Recalled { .. }
-                        | Disposition::Noted { .. } => None,
+                        | Disposition::Noted { .. }
+                        | Disposition::Restated { .. }
+                        | Disposition::ReportRecalled { .. } => None,
                     };
                     if let Some((op, m, answer)) = memory_call {
                         let Some(mp) = &policy.memory else {
@@ -1798,7 +2024,9 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                         | Disposition::Recalled { .. }
                         | Disposition::Noted { .. }
                         | Disposition::Memory { .. }
-                        | Disposition::MemoryFailed { .. } => None,
+                        | Disposition::MemoryFailed { .. }
+                        | Disposition::Restated { .. }
+                        | Disposition::ReportRecalled { .. } => None,
                     };
                     match (policy.stall_limit, gate) {
                         (Some(_), Some(gate)) => {
@@ -1873,7 +2101,9 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                         | Disposition::Recalled { .. }
                         | Disposition::Noted { .. }
                         | Disposition::Memory { .. }
-                        | Disposition::MemoryFailed { .. } => {
+                        | Disposition::MemoryFailed { .. }
+                        | Disposition::Restated { .. }
+                        | Disposition::ReportRecalled { .. } => {
                             since.push((record.name, record.args))
                         }
                     }
@@ -1923,6 +2153,22 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                             outcome_name(outcome),
                             limit_turn.is_some()
                         ),
+                    ));
+                }
+                let limit_hit = match (&policy.reset, resets.last()) {
+                    (Some(rp), Some(r)) => r.restated.is_none() && r.wrong >= rp.readback_limit,
+                    (None, _) | (Some(_), None) => false,
+                };
+                if (*outcome == LoopOutcome::ReadbackFailed) != limit_hit {
+                    return Err(refuse(
+                        "the run closed readback_failed without a reset reaching the readback limit, or reached it and closed otherwise",
+                        format!("entry={}, outcome={}", at.seq, outcome_name(outcome)),
+                    ));
+                }
+                if *outcome == LoopOutcome::ReportUnrenderable && policy.reset.is_none() {
+                    return Err(refuse(
+                        "the run closed report_unrenderable under a plan with no reset policy",
+                        format!("entry={}", at.seq),
                     ));
                 }
                 close = Some(CloseFact {
@@ -1989,7 +2235,9 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                 | LoopOutcome::ToolCallLimit
                 | LoopOutcome::ContextWindow
                 | LoopOutcome::Cancelled
-                | LoopOutcome::ModelFailed(_),
+                | LoopOutcome::ModelFailed(_)
+                | LoopOutcome::ReportUnrenderable
+                | LoopOutcome::ReadbackFailed,
                 _,
             ) => open.push(OpenItem::ClosedWithoutFinish {
                 outcome: c.outcome,
@@ -2069,7 +2317,162 @@ pub fn facts<S: DeliverableStore + ?Sized>(
             model: model_latency,
             tools: tool_latency,
         },
+        resets,
     })
+}
+
+/// The readback gate and the report recall of one call (packet CTX-1b),
+/// checked against the resets so far. `reset_facts` holds, in a deep
+/// pass, the facts each reset was rendered from.
+#[allow(clippy::too_many_arguments)]
+fn check_reset_call<S: DeliverableStore + ?Sized>(
+    policy: &PolicyFact,
+    resets: &mut [ResetFact],
+    reset_facts: &[SitrepFacts],
+    deep: bool,
+    native: &NativeCall,
+    record: &CallRecord,
+    store: &S,
+    at: &At,
+    index: u32,
+    turn: u32,
+) -> Result<(), OmError> {
+    let place = |what: &str| refuse(what, format!("entry={}, turn={turn}, call={index}", at.seq));
+    let due = resets
+        .last()
+        .filter(|r| r.restated.is_none())
+        .map(|r| r.number);
+    let restate_tool = policy.reset.as_ref().map(|r| r.restate_tool.as_slice());
+    let recall_tool = policy
+        .reset
+        .as_ref()
+        .and_then(|r| r.report_recall_tool.as_deref());
+    let is_restate = restate_tool == Some(native.call.name.as_slice());
+    let is_recall = recall_tool == Some(native.call.name.as_slice());
+    // The readback the call states, and whether it matches (deep only).
+    let judged = |reset: u32| -> Result<Option<Result<(), String>>, OmError> {
+        if !deep {
+            return Ok(None);
+        }
+        let held = reset_facts
+            .get(reset as usize - 1)
+            .ok_or_else(|| place("a readback names a reset whose facts were not rebuilt"))?;
+        let field = |name: &[u8]| text_value(native, name).unwrap_or_default();
+        Ok(Some(
+            parse_restated(
+                field(b"goal"),
+                field(b"gates"),
+                field(b"attempts"),
+                field(b"next_step"),
+            )
+            .and_then(|r| readback(held, &r).map_err(|e| e.to_string())),
+        ))
+    };
+    match &record.disposition {
+        Disposition::Restated { reset, next_step } => {
+            if !is_restate || due != Some(*reset) {
+                return Err(place(
+                    "a readback that is not a restate call of the reset whose readback is due",
+                ));
+            }
+            let stored = load(store, next_step, "next step", at)?;
+            if text_value(native, b"next_step") != Some(stored.as_slice()) {
+                return Err(place(
+                    "a readback's stored next step is not the reply's next_step",
+                ));
+            }
+            if let Some(Err(why)) = judged(*reset)? {
+                return Err(place(&format!(
+                    "a readback recorded as matching differs from its reset's facts: {why}"
+                )));
+            }
+            resets[*reset as usize - 1].restated = Some(*at);
+        }
+        Disposition::Refused(CallRefusal::ReadbackWrong { reset, tries }) => {
+            if !is_restate || due != Some(*reset) {
+                return Err(place(
+                    "a wrong readback that is not a restate call of the reset whose readback is due",
+                ));
+            }
+            let r = &mut resets[*reset as usize - 1];
+            if *tries != r.wrong + 1 {
+                return Err(place(
+                    "a wrong readback's count is not the one before it plus one",
+                ));
+            }
+            if let Some(Ok(())) = judged(*reset)? {
+                return Err(place(
+                    "a readback recorded as wrong matches its reset's facts",
+                ));
+            }
+            r.wrong = *tries;
+        }
+        Disposition::Refused(CallRefusal::ReadbackDue { reset }) => {
+            if is_restate || due != Some(*reset) {
+                return Err(place(
+                    "a readback-due refusal of a restate call, or when no readback was due",
+                ));
+            }
+        }
+        Disposition::Refused(CallRefusal::ReadbackNotDue) => {
+            if !is_restate || due.is_some() {
+                return Err(place(
+                    "a readback-not-due refusal of another tool, or while a readback was due",
+                ));
+            }
+        }
+        Disposition::Refused(CallRefusal::NoSuchCut) => {
+            if !is_recall {
+                return Err(place(
+                    "a no-such-cut refusal of a call that is not a report recall",
+                ));
+            }
+        }
+        Disposition::ReportRecalled { facts, text } => {
+            if !is_recall || due.is_some() {
+                return Err(place(
+                    "a report recall by another tool, or while a readback was due",
+                ));
+            }
+            let Some(i) = resets.iter().position(|r| r.facts == *facts) else {
+                return Err(place(
+                    "a report recall names facts no reset of the run stored",
+                ));
+            };
+            let stored = load(store, text, "recalled section", at)?;
+            if deep {
+                let cut = text_value(native, b"cut")
+                    .ok_or_else(|| place("a report recall's reply has no cut argument"))
+                    .and_then(|c| parse_cut(c).map_err(|why| place(&why)))?;
+                let held = reset_facts.get(i).ok_or_else(|| {
+                    place("a report recall names a reset whose facts were not rebuilt")
+                })?;
+                let again = recall_section(held, &cut.section, cut.first, cut.last)?;
+                if cut.facts != *facts || again.as_bytes() != stored.as_slice() {
+                    return Err(place(
+                        "a recalled section is not the section its cut names, rebuilt from the reset's facts",
+                    ));
+                }
+            }
+        }
+        Disposition::Refused(_) => {}
+        Disposition::Gated { .. }
+        | Disposition::Ran { .. }
+        | Disposition::ExecutorFailed { .. }
+        | Disposition::Finished { .. }
+        | Disposition::FinishRefused { .. }
+        | Disposition::Recalled { .. }
+        | Disposition::Noted { .. }
+        | Disposition::Memory { .. }
+        | Disposition::MemoryFailed { .. } => {
+            if let Some(reset) = due {
+                return Err(place(&format!(
+                    "a call went past the loop while the readback of reset {reset} was due"
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------- the encoding
@@ -2150,6 +2553,8 @@ fn put_outcome(e: &mut Enc, o: &LoopOutcome) {
             e.u8(failure_tag(*k));
         }
         LoopOutcome::Stalled => e.u8(0x0a),
+        LoopOutcome::ReportUnrenderable => e.u8(0x0b),
+        LoopOutcome::ReadbackFailed => e.u8(0x0c),
     }
 }
 
@@ -2239,6 +2644,17 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
                 AttemptFault::NoChange => 0x04,
             });
         }
+        CallRefusal::ReadbackDue { reset } => {
+            e.u8(0x0e);
+            e.u32(*reset);
+        }
+        CallRefusal::ReadbackWrong { reset, tries } => {
+            e.u8(0x0f);
+            e.u32(*reset);
+            e.u32(*tries);
+        }
+        CallRefusal::ReadbackNotDue => e.u8(0x10),
+        CallRefusal::NoSuchCut => e.u8(0x11),
     }
 }
 
@@ -2369,6 +2785,31 @@ fn put_call_outcome(e: &mut Enc, o: &CallOutcome) {
             e.u8(op_tag(*op));
             e.digest(memory);
         }
+        CallOutcome::Restated { reset, next_step } => {
+            e.u8(0x0b);
+            e.u32(*reset);
+            e.digest(next_step);
+        }
+        CallOutcome::ReportRecalled { facts, text } => {
+            e.u8(0x0c);
+            e.digest(facts);
+            e.digest(text);
+        }
+    }
+}
+
+fn put_reset_memory(e: &mut Enc, m: &ResetMemory) {
+    match m {
+        ResetMemory::None => e.u8(0x01),
+        ResetMemory::Committed { memory, answer } => {
+            e.u8(0x02);
+            e.digest(memory);
+            e.digest(answer);
+        }
+        ResetMemory::Failed { memory } => {
+            e.u8(0x03);
+            e.digest(memory);
+        }
     }
 }
 
@@ -2376,7 +2817,7 @@ impl SitrepFacts {
     /// The canonical bytes:
     ///
     /// ```text
-    /// facts    = "om-sitrep-facts" (15 bytes) version:u16 (=2)
+    /// facts    = "om-sitrep-facts" (15 bytes) version:u16 (=3)
     ///            head:digest entries:u64
     ///            goal plan standing
     ///            call_count:u32 call*  failure_count:u32 failure*
@@ -2384,6 +2825,9 @@ impl SitrepFacts {
     ///            archive_count:u32 archive*  open_count:u32 open*
     ///            policy phases attempt_count:u32 attempt*
     ///            memory_count:u32 memory*  hooks
+    ///            reset_policy:opt(trigger:u16 budget:u16 limit:u32 restate_tool:bytes
+    ///                             report_recall_tool:opt(bytes))
+    ///            reset_count:u32 reset*
     /// at       = seq:u64 receipt:digest
     /// goal     = text:bytes digest:digest at shown:opt(at)
     /// plan     = digest:digest model:digest window:u32 at
@@ -2425,6 +2869,11 @@ impl SitrepFacts {
     /// hooks    = count:u32 (turn:u32 attempt:u32 request_id:u64 at)*
     ///            count:u32 latency* (model)  count:u32 latency* (tools)
     /// latency  = turn:u32 index:u32 millis:u64 from:at to:at
+    /// reset    = number:u32 turn:u32 facts:digest text:digest text_len:u64
+    ///            budget_tokens:u64 budget_bytes:u64 cuts:u32 dropped_first:u32
+    ///            dropped_last:u32 dropped:digest
+    ///            memory:(0x01 | 0x02 memory:digest answer:digest | 0x03 memory:digest)
+    ///            wrong:u32 restated:opt(at) at
     /// ```
     ///
     /// The tags of outcomes, refusals, endings and failure kinds are this
@@ -2705,6 +3154,33 @@ impl SitrepFacts {
                 put_latency(&mut e, l);
             }
         }
+
+        // Packet CTX-1b (version 3).
+        e.opt(&self.policy.reset, |e, r| {
+            e.u16(r.trigger_permille);
+            e.u16(r.budget_permille);
+            e.u32(r.readback_limit);
+            e.bytes(&r.restate_tool);
+            e.opt(&r.report_recall_tool, |e, t| e.bytes(t));
+        });
+        e.count(self.resets.len());
+        for r in &self.resets {
+            e.u32(r.number);
+            e.u32(r.turn);
+            e.digest(&r.facts);
+            e.digest(&r.text);
+            e.u64(r.text_len);
+            e.u64(r.budget_tokens);
+            e.u64(r.budget_bytes);
+            e.u32(r.cuts);
+            e.u32(r.dropped_first);
+            e.u32(r.dropped_last);
+            e.digest(&r.dropped);
+            put_reset_memory(&mut e, &r.memory);
+            e.u32(r.wrong);
+            e.opt(&r.restated, |e, a| e.at(a));
+            e.at(&r.at);
+        }
         e.0
     }
 
@@ -2873,6 +3349,7 @@ pub fn verify<S: DeliverableStore + ?Sized>(
         phases,
         stall_limit,
         memory,
+        reset,
         at
     );
     for (name, h, r) in [
@@ -2935,6 +3412,29 @@ pub fn verify<S: DeliverableStore + ?Sized>(
             Ok(())
         })?;
     }
+    same_list("resets", &held.resets, &d.resets, |n, h, d| {
+        same!(
+            n,
+            h,
+            d,
+            number,
+            turn,
+            facts,
+            text,
+            text_len,
+            budget_tokens,
+            budget_bytes,
+            cuts,
+            dropped_first,
+            dropped_last,
+            dropped,
+            memory,
+            wrong,
+            restated,
+            at
+        );
+        Ok(())
+    })?;
     // Every field is compared above; this is the whole value, so a field
     // added to the facts and left out of the lists above still fails here.
     if *held != d {
@@ -3014,6 +3514,8 @@ fn outcome_name(o: &LoopOutcome) -> String {
         LoopOutcome::Cancelled => "cancelled".to_string(),
         LoopOutcome::ModelFailed(k) => format!("model_failed_{}", failure_name(*k)),
         LoopOutcome::Stalled => "stalled".to_string(),
+        LoopOutcome::ReportUnrenderable => "report_unrenderable".to_string(),
+        LoopOutcome::ReadbackFailed => "readback_failed".to_string(),
     }
 }
 
@@ -3068,6 +3570,12 @@ fn refusal_name(r: &CallRefusal) -> String {
             AttemptFault::NoChange => "attempt_no_change",
         }
         .to_string(),
+        CallRefusal::ReadbackDue { reset } => format!("readback_due reset={reset}"),
+        CallRefusal::ReadbackWrong { reset, tries } => {
+            format!("readback_wrong reset={reset} tries={tries}")
+        }
+        CallRefusal::ReadbackNotDue => "readback_not_due".to_string(),
+        CallRefusal::NoSuchCut => "no_such_cut".to_string(),
     }
 }
 
@@ -3156,6 +3664,12 @@ fn call_line(c: &CallFact) -> String {
             "memory {} could not answer; memory sha256={memory}",
             op_name(*op)
         ),
+        CallOutcome::Restated { reset, next_step } => {
+            format!("readback of reset {reset} matched; next step sha256={next_step}")
+        }
+        CallOutcome::ReportRecalled { facts, text } => {
+            format!("report section recalled from sitrep={facts}; text sha256={text}")
+        }
     };
     format!(
         "  turn {} call {} {}: {}: {}; args sha256={}; shown sha256={}; {}\n",
@@ -3217,7 +3731,7 @@ fn gate_line(r: &GateRow) -> String {
 fn open_line(o: &OpenItem) -> String {
     match o {
         OpenItem::NoOutcome { at } => format!(
-            "  the chain has no Close entry: the run was cut off; last {}\n",
+            "  the chain has no Close entry: the run is still going (a report written at a reset) or was cut off; last {}\n",
             at_text(at)
         ),
         OpenItem::CallWithoutResult {
@@ -3507,6 +4021,37 @@ fn standing_lines(f: &SitrepFacts) -> Vec<(String, At)> {
     out
 }
 
+fn reset_line(r: &ResetFact) -> String {
+    format!(
+        "  reset {} (turn {}): facts sha256={}; report sha256={} ({} of {} bytes, {} tokens at {REPORT_BYTES_PER_TOKEN} bytes each, {} cut sections); dropped messages {}..={} (span sha256={}); memory {}; readback {}; {}\n",
+        r.number,
+        r.turn,
+        r.facts,
+        r.text,
+        r.text_len,
+        r.budget_bytes,
+        r.budget_tokens,
+        r.cuts,
+        r.dropped_first,
+        r.dropped_last,
+        r.dropped,
+        match r.memory {
+            ResetMemory::None => "none".to_string(),
+            ResetMemory::Committed { memory, answer } => {
+                format!("committed (memory sha256={memory}, answer sha256={answer})")
+            }
+            ResetMemory::Failed { memory } => {
+                format!("failed (memory sha256={memory})")
+            }
+        },
+        match &r.restated {
+            Some(at) => format!("matched after {} wrong, {}", r.wrong, at_text(at)),
+            None => format!("due, {} wrong", r.wrong),
+        },
+        at_text(&r.at)
+    )
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -3682,83 +4227,9 @@ fn cut_line(
     )
 }
 
-/// The text the harness injects after a reset, at most `budget_bytes`
-/// bytes. Order: a header, the goal, the gate table and, under an attempt
-/// policy, one compact line per attempt at the gate (number, verdict, moved
-/// or stalled): these are never cut. Then open items, the most recent
-/// failures, and (packet LOOP-2, each only under the policy that makes it)
-/// the attempts' cause and changes, the hypothesis records, the research
-/// records and the memory calls, all newest first; then the verifier's
-/// findings, the standing, archives, commands, every call, every model
-/// failure and (under hooks) the request ids and latencies.
-///
-/// A goal with a line that begins `== ` or `SITUATION REPORT` is refused,
-/// naming its byte offset (see the module documentation).
-/// Where a section does not fit, its lowest-priority items are cut (the
-/// oldest, in every list but the open items and the standing, which keep
-/// their record order) and one line says how many, their indices in the
-/// facts, the facts digest and the chain entries that prove them.
-///
-/// The smallest budget is the header, the goal, the gate table and, for
-/// every other section, the shorter of the whole section and its title with
-/// the line announcing it cut whole: a budget below that is refused naming
-/// the bytes needed, since a rendering that cut silently would break
-/// H-SIT-3.
-pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmError> {
-    let digest = facts.digest();
-    let goal_text = std::str::from_utf8(&facts.goal.text).map_err(|_| {
-        refuse(
-            "the goal is not UTF-8 and cannot be injected as text",
-            format!("goal_sha256={}", facts.goal.digest),
-        )
-    })?;
-    if let Some(offset) = framing_line(&facts.goal.text) {
-        return Err(refuse(
-            "the goal holds a line the report's structure could be mistaken for (it begins \"== \" or \"SITUATION REPORT\") and is injected unquoted",
-            format!("byte_offset={offset}, goal_sha256={}", facts.goal.digest),
-        ));
-    }
-    let mut fixed = String::new();
-    fixed.push_str(&format!(
-        "SITUATION REPORT, harness facts: sitrep={digest} chain head={} ({} entries)\n",
-        facts.head, facts.entries
-    ));
-    fixed.push_str(&format!(
-        "== goal (sha256={}, {} bytes; plan sha256={}; {}{})\n",
-        facts.goal.digest,
-        facts.goal.text.len(),
-        facts.plan.digest,
-        at_text(&facts.goal.at),
-        match &facts.goal.shown_at {
-            Some(at) => format!("; first shown in {}", at_text(at)),
-            None => "; no request recorded".to_string(),
-        }
-    ));
-    fixed.push_str(goal_text);
-    fixed.push('\n');
-    fixed.push_str(&format!(
-        "== gate table: finish tool {}, {} ({} attempts)\n",
-        quote(&facts.gates.finish_tool),
-        match &facts.gates.verifier {
-            Some(v) => format!("verifier {}", quote(v)),
-            None => "no verifier: a finish is a claim, not judged".to_string(),
-        },
-        facts.gates.rows.len()
-    ));
-    for r in &facts.gates.rows {
-        fixed.push_str(&gate_line(r));
-    }
-    if let Some(limit) = facts.policy.stall_limit {
-        fixed.push_str(&format!(
-            "== attempts at the gate ({}; {} stalled, limit {limit})\n",
-            facts.attempts.len(),
-            facts.standing.stalled_total
-        ));
-        for a in &facts.attempts {
-            fixed.push_str(&attempt_row_line(a));
-        }
-    }
-
+/// The sections of the report after its fixed part, in the order they are
+/// rendered, each item with its index in the facts' list for that section.
+fn sections(facts: &SitrepFacts) -> Vec<Section> {
     let mut sections = Vec::new();
     sections.push(Section {
         name: "open",
@@ -3959,6 +4430,103 @@ pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmEr
         });
     }
 
+    sections
+}
+
+/// The text the harness injects after a reset, at most `budget_bytes`
+/// bytes. Order: a header, the goal, the gate table and, under an attempt
+/// policy, one compact line per attempt at the gate (number, verdict, moved
+/// or stalled): these are never cut. Then open items, the most recent
+/// failures, and (packet LOOP-2, each only under the policy that makes it)
+/// the attempts' cause and changes, the hypothesis records, the research
+/// records and the memory calls, all newest first; then the verifier's
+/// findings, the standing, archives, commands, every call, every model
+/// failure and (under hooks) the request ids and latencies.
+///
+/// A goal with a line that begins `== ` or `SITUATION REPORT` is refused,
+/// naming its byte offset (see the module documentation).
+/// Where a section does not fit, its lowest-priority items are cut (the
+/// oldest, in every list but the open items and the standing, which keep
+/// their record order) and one line says how many, their indices in the
+/// facts, the facts digest and the chain entries that prove them.
+///
+/// The smallest budget is the header, the goal, the gate table and, for
+/// every other section, the shorter of the whole section and its title with
+/// the line announcing it cut whole: a budget below that is refused naming
+/// the bytes needed, since a rendering that cut silently would break
+/// H-SIT-3.
+pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmError> {
+    let digest = facts.digest();
+    let goal_text = std::str::from_utf8(&facts.goal.text).map_err(|_| {
+        refuse(
+            "the goal is not UTF-8 and cannot be injected as text",
+            format!("goal_sha256={}", facts.goal.digest),
+        )
+    })?;
+    if let Some(offset) = framing_line(&facts.goal.text) {
+        return Err(refuse(
+            "the goal holds a line the report's structure could be mistaken for (it begins \"== \" or \"SITUATION REPORT\") and is injected unquoted",
+            format!("byte_offset={offset}, goal_sha256={}", facts.goal.digest),
+        ));
+    }
+    let mut fixed = String::new();
+    fixed.push_str(&format!(
+        "SITUATION REPORT, harness facts: sitrep={digest} chain head={} ({} entries)\n",
+        facts.head, facts.entries
+    ));
+    fixed.push_str(&format!(
+        "== goal (sha256={}, {} bytes; plan sha256={}; {}{})\n",
+        facts.goal.digest,
+        facts.goal.text.len(),
+        facts.plan.digest,
+        at_text(&facts.goal.at),
+        match &facts.goal.shown_at {
+            Some(at) => format!("; first shown in {}", at_text(at)),
+            None => "; no request recorded".to_string(),
+        }
+    ));
+    fixed.push_str(goal_text);
+    fixed.push('\n');
+    fixed.push_str(&format!(
+        "== gate table: finish tool {}, {} ({} attempts)\n",
+        quote(&facts.gates.finish_tool),
+        match &facts.gates.verifier {
+            Some(v) => format!("verifier {}", quote(v)),
+            None => "no verifier: a finish is a claim, not judged".to_string(),
+        },
+        facts.gates.rows.len()
+    ));
+    for r in &facts.gates.rows {
+        fixed.push_str(&gate_line(r));
+    }
+    if let Some(limit) = facts.policy.stall_limit {
+        fixed.push_str(&format!(
+            "== attempts at the gate ({}; {} stalled, limit {limit})\n",
+            facts.attempts.len(),
+            facts.standing.stalled_total
+        ));
+        for a in &facts.attempts {
+            fixed.push_str(&attempt_row_line(a));
+        }
+    }
+    if let Some(r) = &facts.policy.reset {
+        fixed.push_str(&format!(
+            "== resets ({}; restate tool {}, readback limit {}{})\n",
+            facts.resets.len(),
+            quote(&r.restate_tool),
+            r.readback_limit,
+            match &r.report_recall_tool {
+                Some(t) => format!("; recall a cut section with {}(cut=\"sitrep=<facts> <section>[<first>..=<last>]\")", quote(t)),
+                None => "; no report recall tool".to_string(),
+            }
+        ));
+        for reset in &facts.resets {
+            fixed.push_str(&reset_line(reset));
+        }
+    }
+
+    let sections = sections(facts);
+
     // What each section costs at the least: the whole section, or its title
     // and the line announcing all its items cut, whichever is shorter.
     let reserve: Vec<usize> = sections
@@ -4040,6 +4608,185 @@ pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmEr
         text,
         cuts,
         facts: digest,
+    })
+}
+
+// ----------------------------------------------------------------- recall
+
+/// A cut reference as the report prints it:
+/// `sitrep=<64 hex> <section>[<first>..=<last>]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CutRef {
+    pub facts: Digest32,
+    pub section: String,
+    pub first: usize,
+    pub last: usize,
+}
+
+/// Lowercase hex of 32 bytes, or `None`.
+fn parse_hex32(text: &str) -> Option<Digest32> {
+    if text.len() != 64
+        || !text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(Digest32(out))
+}
+
+/// Reads a cut reference, exactly: no space but the one after the digest,
+/// lowercase hex, decimal indices with `first <= last`. Refuses anything
+/// else, naming what it expected.
+pub fn parse_cut(text: &[u8]) -> Result<CutRef, String> {
+    let bad = || {
+        "expected sitrep=<64 lowercase hex> <section>[<first>..=<last>], as a cut line prints it"
+            .to_string()
+    };
+    let text = std::str::from_utf8(text).map_err(|_| bad())?;
+    let rest = text.strip_prefix("sitrep=").ok_or_else(bad)?;
+    let (hex, rest) = rest.split_once(' ').ok_or_else(bad)?;
+    let facts = parse_hex32(hex).ok_or_else(bad)?;
+    let (section, range) = rest.split_once('[').ok_or_else(bad)?;
+    let range = range.strip_suffix(']').ok_or_else(bad)?;
+    let (a, b) = range.split_once("..=").ok_or_else(bad)?;
+    let number = |t: &str| {
+        if t.is_empty() || !t.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        t.parse::<usize>().ok()
+    };
+    let (Some(first), Some(last)) = (number(a), number(b)) else {
+        return Err(bad());
+    };
+    if section.is_empty() || first > last {
+        return Err(bad());
+    }
+    Ok(CutRef {
+        facts,
+        section: section.to_string(),
+        first,
+        last,
+    })
+}
+
+/// The lines of section `name` whose indices in the facts are
+/// `first..=last`, uncut, in the order the report keeps them (packet
+/// CTX-1b: the recall a cut line names). Refuses a section the report does
+/// not have, or indices past its end.
+pub fn recall_section(
+    facts: &SitrepFacts,
+    name: &str,
+    first: usize,
+    last: usize,
+) -> Result<String, OmError> {
+    let all = sections(facts);
+    let Some(section) = all.iter().find(|s| s.name == name) else {
+        return Err(refuse(
+            "the report has no section of that name",
+            format!(
+                "section={name}, sections={}",
+                all.iter().map(|s| s.name).collect::<Vec<_>>().join(",")
+            ),
+        ));
+    };
+    let count = section.items.iter().map(|i| i.0 + 1).max().unwrap_or(0);
+    if first > last || last >= count {
+        return Err(refuse(
+            "the indices are past the end of the section",
+            format!("section={name}, first={first}, last={last}, items={count}"),
+        ));
+    }
+    let mut text = header_line(section);
+    for item in &section.items {
+        if (first..=last).contains(&item.0) {
+            text.push_str(&item.1);
+        }
+    }
+    Ok(text)
+}
+
+/// Reads a restate call's four strings (packet CTX-1b) into a
+/// [`Restated`]. The goal is `sha256=<64 lowercase hex>` (the digest form)
+/// or the goal's text; `gates` is a comma-separated list of
+/// `<attempt>=pass|fail|not_judged`; `attempts` of
+/// `<number>=pass|fail`, with `/stalled` after a stalled one; either list
+/// may be empty. Spaces around an item are allowed. A malformed item is
+/// refused naming it: the loop counts that as a wrong readback.
+pub fn parse_restated(
+    goal: &[u8],
+    gates: &[u8],
+    attempts: &[u8],
+    next_step: &[u8],
+) -> Result<Restated, String> {
+    let goal = match std::str::from_utf8(goal)
+        .ok()
+        .and_then(|g| g.strip_prefix("sha256="))
+        .and_then(parse_hex32)
+    {
+        Some(d) => RestatedGoal::Digest(d),
+        None => RestatedGoal::Text(goal.to_vec()),
+    };
+    let items = |field: &str, bytes: &[u8]| -> Result<Vec<(u32, String)>, String> {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| format!("{field} is not UTF-8"))?
+            .trim();
+        if text.is_empty() {
+            return Ok(Vec::new());
+        }
+        text.split(',')
+            .map(|item| {
+                let item = item.trim();
+                let (n, v) = item
+                    .split_once('=')
+                    .ok_or_else(|| format!("{field} item {item:?} has no '='"))?;
+                let n = n
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|_| format!("{field} item {item:?} does not start with a number"))?;
+                Ok((n, v.trim().to_string()))
+            })
+            .collect()
+    };
+    let verdict = |field: &str, v: &str| match v {
+        "pass" => Ok(GateVerdict::Pass),
+        "fail" => Ok(GateVerdict::Fail),
+        "not_judged" | "not judged" => Ok(GateVerdict::NotJudged),
+        other => Err(format!(
+            "{field} verdict {other:?} is not pass, fail or not_judged"
+        )),
+    };
+    let mut restated_gates = Vec::new();
+    for (attempt, v) in items("gates", gates)? {
+        restated_gates.push(RestatedGate {
+            attempt,
+            verdict: verdict("gates", &v)?,
+        });
+    }
+    let mut restated_attempts = Vec::new();
+    for (number, v) in items("attempts", attempts)? {
+        let (v, stalled) = match v.strip_suffix("/stalled") {
+            Some(head) => (head.to_string(), true),
+            None => (v, false),
+        };
+        restated_attempts.push(RestatedAttempt {
+            number,
+            verdict: verdict("attempts", &v)?,
+            stalled,
+        });
+    }
+    let next_step = std::str::from_utf8(next_step)
+        .map_err(|_| "next_step is not UTF-8".to_string())?
+        .to_string();
+    Ok(Restated {
+        goal,
+        gates: restated_gates,
+        attempts: restated_attempts,
+        next_step,
     })
 }
 

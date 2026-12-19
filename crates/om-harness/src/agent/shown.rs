@@ -355,6 +355,39 @@ pub(crate) fn memory_failed_text(op: MemoryOp) -> &'static str {
     }
 }
 
+/// A call other than the restate tool while a readback is due (packet
+/// CTX-1b).
+pub(crate) fn readback_due_text(reset: u32, restate_tool: &[u8]) -> String {
+    format!(
+        "refused: the context was reset (reset {reset}); the first call must be {} restating the goal, the gate table and the attempts from the situation report",
+        String::from_utf8_lossy(restate_tool)
+    )
+}
+
+/// A restate call with no readback due.
+pub(crate) fn readback_not_due_text() -> &'static str {
+    "refused: no readback is due; restate only right after a reset"
+}
+
+/// A wrong readback, with the comparison's own words.
+pub(crate) fn readback_wrong_text(reset: u32, tries: u32, limit: u32, why: &str) -> String {
+    format!(
+        "refused: the restatement of reset {reset} differs from the record (wrong readback {tries} of {limit} allowed): {why}"
+    )
+}
+
+/// A matched readback.
+pub(crate) fn restated_text(reset: u32, next_step: &Digest32) -> String {
+    format!(
+        "ok: the readback of reset {reset} matches the record; next step kept (sha256={next_step})"
+    )
+}
+
+/// A report recall that names no section of a report of this run.
+pub(crate) fn no_such_cut_text(why: &str) -> String {
+    format!("refused: no such cut section in this run's reports: {why}")
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

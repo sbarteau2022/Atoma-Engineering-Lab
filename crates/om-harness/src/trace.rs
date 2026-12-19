@@ -693,6 +693,8 @@ pub(crate) fn record_turn(log: &LoopLog, index: usize) -> Result<(), OmError> {
                     Disposition::Recalled { span, .. } => Some(*span),
                     Disposition::Noted { record, .. } => Some(*record),
                     Disposition::Memory { answer, .. } => Some(*answer),
+                    Disposition::Restated { next_step, .. } => Some(*next_step),
+                    Disposition::ReportRecalled { text, .. } => Some(*text),
                     _ => None,
                 },
                 receipt,
@@ -720,6 +722,9 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         // stored bytes; a memory port that failed is an executor that failed.
         Disposition::Noted { .. } | Disposition::Memory { .. } => OutcomeClass::Recalled,
         Disposition::MemoryFailed { .. } => OutcomeClass::ExecutorFailed,
+        // Packet CTX-1b: a matched readback and a report recall are answered
+        // by the loop from the store, as a recall is.
+        Disposition::Restated { .. } | Disposition::ReportRecalled { .. } => OutcomeClass::Recalled,
     }
 }
 

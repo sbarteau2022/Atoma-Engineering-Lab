@@ -32,6 +32,10 @@ pub fn entry_reason(log: &LoopLog) -> Option<EntryReason> {
         // refused its finish at least once, so it reads as
         // `CheckerPastBudget` below.
         LoopOutcome::Stalled => {}
+        // Packet CTX-1b: a run whose report could not be rendered under its
+        // budget, or whose readback failed its limit, closed without a
+        // finish, so it is an open problem like a budget closure.
+        LoopOutcome::ReportUnrenderable | LoopOutcome::ReadbackFailed => {}
     }
     let mut refused = false;
     let mut repeat = false;

@@ -48,7 +48,7 @@ use crate::executor::{CallLimits, Execution};
 use crate::store::DeliverableStore;
 use om_ir::harness::{Budget, Capability, Command, Digest32, Dispatch, RefusalKind, ToolCall};
 use om_ir::harness_loop::{
-    Disposition, EntryKind, InputPoint, MemoryAnswer, ModelFailureKind, ModelReply,
+    Disposition, EntryKind, InputPoint, MemoryAnswer, ModelFailureKind, ModelReply, ResetMemory,
 };
 use om_ir::OmError;
 use std::collections::VecDeque;
@@ -418,7 +418,9 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                         // or the stored findings.
                         Disposition::Refused(_)
                         | Disposition::Recalled { .. }
-                        | Disposition::Noted { .. } => {}
+                        | Disposition::Noted { .. }
+                        | Disposition::Restated { .. }
+                        | Disposition::ReportRecalled { .. } => {}
                         Disposition::Memory { memory, answer, .. } => {
                             memory_identity.get_or_insert(*memory);
                             let bytes = load(store, answer, "memory answer", turn.turn)?;
@@ -444,7 +446,27 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                     }
                 }
             }
-            _ => {}
+            // Packet CTX-1b: the report's commit is the memory's answer, in
+            // chain order with the calls' (a reset comes before its turn's
+            // calls). The report itself is rebuilt by the machine from the
+            // chain and compared below.
+            EntryKind::Reset(b) => match b.memory {
+                ResetMemory::None => {}
+                ResetMemory::Committed { memory, answer } => {
+                    memory_identity.get_or_insert(memory);
+                    let bytes = load(store, &answer, "reset memory answer", b.turn)?;
+                    memory_answers.push_back(Ok(MemoryAnswer::decode(&bytes)?));
+                }
+                ResetMemory::Failed { memory } => {
+                    memory_identity.get_or_insert(memory);
+                    memory_answers.push_back(Err(()));
+                }
+            },
+            EntryKind::Open { .. }
+            | EntryKind::Intent { .. }
+            | EntryKind::Archive { .. }
+            | EntryKind::Attempt(_)
+            | EntryKind::Close { .. } => {}
         }
     }
 
@@ -507,6 +529,19 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
 
     let replayed = run.log.entries();
     for (index, (recorded, again)) in entries.iter().zip(replayed).enumerate() {
+        if let (EntryKind::Reset(was), EntryKind::Reset(is)) =
+            (&recorded.body().kind, &again.body().kind)
+        {
+            if was != is {
+                return Err(refuse_replay(
+                    "a reset's report rebuilt from the record is not the one recorded",
+                    format!(
+                        "entry={index}, reset={}, recorded_facts={}, rebuilt_facts={}, recorded_text={}, rebuilt_text={}",
+                        was.number, was.facts, is.facts, was.text, is.text
+                    ),
+                ));
+            }
+        }
         if recorded.digest() != again.digest() {
             return Err(refuse_replay(
                 "an entry differs",

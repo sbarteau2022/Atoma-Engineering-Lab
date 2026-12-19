@@ -12,6 +12,7 @@
 
 mod common;
 
+mod ctx1b_options;
 mod http_client;
 mod hw1_options;
 mod index_command;

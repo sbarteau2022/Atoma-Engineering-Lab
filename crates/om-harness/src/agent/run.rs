@@ -111,6 +111,7 @@ use super::ports::{
     Dispatched, LoopPorts, MemoryPort, ModelPort, RunControl, ToolPort, VerifierPort, VerifyAnswer,
 };
 use super::shown;
+use super::sitrep::{self, SitrepFacts};
 use crate::digest::sha256;
 use crate::executor::CallLimits;
 use crate::store::DeliverableStore;
@@ -121,8 +122,9 @@ use om_ir::harness_loop::{
     AttemptBody, AttemptFault, CallArgs, CallRecord, CallRef, CallRefusal, Confinement,
     Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp,
     Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, NoticeRole,
-    NoticeWhen, ParamType, ReplyRecord, SchemaWhy, SkipCause, SummaryLabel, SummaryRecord,
-    TokenCeiling, ToolDecl, ToolTarget, TurnBody, TurnShape,
+    NoticeWhen, ParamType, ReplyRecord, ResetBody, ResetMemory, ResetPolicy, SchemaWhy, SkipCause,
+    SummaryLabel, SummaryRecord, TokenCeiling, ToolDecl, ToolTarget, TurnBody, TurnShape,
+    REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 
@@ -227,6 +229,10 @@ pub enum FaultSite {
     /// it gave back does not fit the call (the chain records
     /// `ExecutorFailed`).
     ToolCall { call: u32 },
+    /// Reset `number` (packet CTX-1b): the report could not be rendered
+    /// (the run closes `report_unrenderable`), or the memory could not
+    /// commit it (the chain records `Failed` and the reset happened).
+    Reset { number: u32 },
 }
 
 /// What a turn decided about the run.
@@ -303,6 +309,17 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     /// that was not refused or gated, in order: the work an approach digest
     /// is made of.
     since_attempt: Vec<(Digest32, Digest32)>,
+    /// Packet CTX-1b: each reset's facts and their digest, by number less
+    /// one; the readback and the report recall are answered from them.
+    resets: Vec<(Digest32, SitrepFacts)>,
+    /// The readback due: the reset's number and its wrong readbacks so far.
+    readback: Option<(u32, u32)>,
+    /// The readback limit was reached by a call of this turn.
+    readback_failed: bool,
+    /// The turn whose call matched the latest readback: another reset waits
+    /// until a turn after it has completed, so a report is never followed
+    /// by a report with no work between.
+    restated_turn: Option<u32>,
 }
 
 /// What the loop keeps of one attempt at the gate.
@@ -527,6 +544,10 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         stalled_total: 0,
         stall_reached: false,
         since_attempt: Vec::new(),
+        resets: Vec::new(),
+        readback: None,
+        readback_failed: false,
+        restated_turn: None,
     })
 }
 
@@ -682,6 +703,33 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 }
                 _ => false,
             };
+            let reset = match &plan.parts().policy.reset {
+                Some(policy)
+                    if needed > window * u64::from(policy.trigger_permille) / 1000
+                        && self.reset_allowed() =>
+                {
+                    match self.reset(policy)? {
+                        Ok(number) => Some(number),
+                        Err(words) => {
+                            self.fault(
+                                FaultSite::Reset {
+                                    number: self.resets.len() as u32 + 1,
+                                },
+                                words,
+                            );
+                            return Ok(After::Stop(LoopOutcome::ReportUnrenderable));
+                        }
+                    }
+                }
+                Some(_) | None => None,
+            };
+            if let Some(number) = reset {
+                // The window is the system text and the report: no other
+                // notice joins it this turn.
+                self.last_context = None;
+                self.check_pinned()?;
+                return self.normal_turn(Some(NoticeRole::Reset(number)));
+            }
             if archived {
                 // The size of the smaller request is known once the endpoint
                 // reports it.
@@ -769,6 +817,112 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             pinned: self.pinned,
         });
         Ok(true)
+    }
+
+    /// True when a reset may be made now (packet CTX-1b): no readback is
+    /// due, and a turn after the last matched readback has completed.
+    fn reset_allowed(&self) -> bool {
+        self.readback.is_none() && self.restated_turn.is_none_or(|t| self.completed > t)
+    }
+
+    /// One reset (packet CTX-1b, R22 card section 13): the facts of the
+    /// chain so far, their rendering under the budget, both stored; the
+    /// history but the system text stored as one span and dropped; the
+    /// report committed to the plan's memory when it names one; the
+    /// `Reset` entry; and the window becomes the system text and the
+    /// report. Returns the reset's number, or the words of a render refusal
+    /// (nothing is minted or changed then, and the run closes
+    /// `report_unrenderable`: never a silent truncation).
+    ///
+    /// The budget is `window * budget_permille / 1000` tokens, turned into
+    /// bytes by [`REPORT_BYTES_PER_TOKEN`]; both are in the entry. The
+    /// commit is not counted as a new memory entry for the stall rule: the
+    /// report restates the record, it learns nothing. No hook reading is
+    /// taken around the commit (no call index names it).
+    fn reset(&mut self, policy: &ResetPolicy) -> Result<Result<u32, String>, OmError> {
+        let plan: &'a LoopPlan = self.plan;
+        let number = self.resets.len() as u32 + 1;
+        let facts = sitrep::facts_for_reset(&self.log, plan, &*self.store)?;
+        let budget_tokens = u64::from(self.window) * u64::from(policy.budget_permille) / 1000;
+        if budget_tokens == 0 {
+            return Ok(Err(format!(
+                "reset {number}: the report budget is 0 tokens (window={}, budget_permille={})",
+                self.window, policy.budget_permille
+            )));
+        }
+        let budget_bytes = budget_tokens * REPORT_BYTES_PER_TOKEN;
+        let Ok(budget) = usize::try_from(budget_bytes) else {
+            return Ok(Err(format!(
+                "reset {number}: the byte budget does not fit this machine (budget_bytes={budget_bytes})"
+            )));
+        };
+        let rendered = match sitrep::render(&facts, budget) {
+            Ok(r) => r,
+            Err(e) => {
+                return Ok(Err(format!(
+                    "reset {number}: the situation report cannot be rendered under its budget ({budget_tokens} tokens, {budget_bytes} bytes at {REPORT_BYTES_PER_TOKEN} bytes per token): {e}"
+                )))
+            }
+        };
+        let facts_digest = self.store.put(&facts.encode())?;
+        let text = rendered.text.into_bytes();
+        let text_digest = self.store.put(&text)?;
+        let dropped: Vec<Message> = self.messages[1..].to_vec();
+        let dropped_digest = self.store.put(&encode_span(&dropped)?)?;
+        let memory = match self.memory.as_mut() {
+            None => ResetMemory::None,
+            Some((port, id)) => {
+                let id = *id;
+                let receipt = self.log.head();
+                let sources = self.research.clone();
+                let answered = port.commit(&text, receipt, &sources).and_then(|answer| {
+                    match answer {
+                        MemoryAnswer::Committed { .. } => {}
+                        MemoryAnswer::Recalled { .. } => {
+                            return Err(refuse(
+                                "the memory port answered a commit with a recall",
+                                format!("reset={number}"),
+                            ))
+                        }
+                    }
+                    answer.encode()
+                });
+                match answered {
+                    Ok(bytes) => ResetMemory::Committed {
+                        memory: id,
+                        answer: self.store.put(&bytes)?,
+                    },
+                    Err(e) => {
+                        self.fault(FaultSite::Reset { number }, e.to_string());
+                        ResetMemory::Failed { memory: id }
+                    }
+                }
+            }
+        };
+        self.log.mint(EntryKind::Reset(ResetBody {
+            turn: self.turn_number(),
+            number,
+            facts: facts_digest,
+            text: text_digest,
+            text_len: text.len() as u64,
+            budget_tokens,
+            budget_bytes,
+            cuts: rendered.cuts.len() as u32,
+            dropped_first: 1,
+            dropped_last: dropped.len() as u32,
+            dropped: dropped_digest,
+            memory,
+        }));
+        self.messages.truncate(1);
+        self.messages.push(Message::Notice {
+            role: NoticeRole::Reset(number),
+            text,
+        });
+        self.pinned_len = self.messages.len();
+        self.pinned = span_digest(&self.messages)?;
+        self.resets.push((facts_digest, facts));
+        self.readback = Some((number, 0));
+        Ok(Ok(number))
     }
 
     /// At most one notice at the head of a turn.
@@ -1140,6 +1294,9 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         if self.stall_reached {
             return Ok(After::Stop(LoopOutcome::Stalled));
         }
+        if self.readback_failed {
+            return Ok(After::Stop(LoopOutcome::ReadbackFailed));
+        }
         if ceiling_hit {
             return Ok(After::Stop(LoopOutcome::TokenCeiling));
         }
@@ -1256,6 +1413,22 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 shown::unknown_tool_text(&call.name),
             ));
         };
+        if let Some((reset, _)) = self.readback {
+            if !matches!(decl.target, ToolTarget::Restate) {
+                let restate = plan
+                    .parts()
+                    .tools
+                    .iter()
+                    .find(|t| matches!(t.target, ToolTarget::Restate))
+                    .map(|t| t.offer.name.as_slice())
+                    .unwrap_or_default();
+                return Ok(refused(
+                    CallRefusal::ReadbackDue { reset },
+                    raw,
+                    shown::readback_due_text(reset, restate),
+                ));
+            }
+        }
         let (values, forward) = match &native.args {
             CallArgs::Malformed(fault) => {
                 return Ok(refused(
@@ -1485,6 +1658,111 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     ),
                     text,
                 ))
+            }
+            ToolTarget::Restate => {
+                let Some((reset, tries)) = self.readback else {
+                    return Ok(refused(
+                        CallRefusal::ReadbackNotDue,
+                        raw,
+                        shown::readback_not_due_text().to_string(),
+                    ));
+                };
+                let mut fields: [&[u8]; 4] = [&[], &[], &[], &[]];
+                for (slot, name) in
+                    fields
+                        .iter_mut()
+                        .zip([b"goal".as_slice(), b"gates", b"attempts", b"next_step"])
+                {
+                    *slot = text_arg(values, name).ok_or_else(|| {
+                        refuse(
+                            "a restate call passed the schema check and lacks a string field",
+                            format!(
+                                "turn={}, call={index}, field={}",
+                                self.turn_number(),
+                                String::from_utf8_lossy(name)
+                            ),
+                        )
+                    })?;
+                }
+                let [goal, gates, attempts, next_step] = fields;
+                let Some((_, facts)) = self.resets.get(reset as usize - 1) else {
+                    return Err(refuse(
+                        "a readback is due for a reset whose facts the run does not hold",
+                        format!("reset={reset}"),
+                    ));
+                };
+                let verdict = sitrep::parse_restated(goal, gates, attempts, next_step)
+                    .and_then(|r| sitrep::readback(facts, &r).map_err(|e| e.to_string()));
+                match verdict {
+                    Ok(()) => {
+                        let kept = self.store.put(next_step)?;
+                        self.readback = None;
+                        self.restated_turn = Some(self.turn_number());
+                        let text = shown::restated_text(reset, &kept);
+                        Ok((
+                            record(
+                                raw,
+                                Disposition::Restated {
+                                    reset,
+                                    next_step: kept,
+                                },
+                                &text,
+                            ),
+                            text,
+                        ))
+                    }
+                    Err(why) => {
+                        let tries = tries + 1;
+                        self.readback = Some((reset, tries));
+                        let limit = parts.policy.reset.map_or(0, |r| r.readback_limit);
+                        if tries >= limit {
+                            self.readback_failed = true;
+                        }
+                        Ok(refused(
+                            CallRefusal::ReadbackWrong { reset, tries },
+                            raw,
+                            shown::readback_wrong_text(reset, tries, limit, &why),
+                        ))
+                    }
+                }
+            }
+            ToolTarget::ReportRecall => {
+                let Some(cut) = text_arg(values, b"cut") else {
+                    return Err(refuse(
+                        "a report recall passed the schema check and lacks its string",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                let found = sitrep::parse_cut(cut).and_then(|c| {
+                    let (_, facts) = self
+                        .resets
+                        .iter()
+                        .find(|(d, _)| *d == c.facts)
+                        .ok_or_else(|| format!("no reset of this run stored sitrep={}", c.facts))?;
+                    sitrep::recall_section(facts, &c.section, c.first, c.last)
+                        .map(|text| (c.facts, text))
+                        .map_err(|e| e.to_string())
+                });
+                match found {
+                    Err(why) => Ok(refused(
+                        CallRefusal::NoSuchCut,
+                        raw,
+                        shown::no_such_cut_text(&why),
+                    )),
+                    Ok((facts, text)) => {
+                        // Uncut: the section's lines as the facts give them,
+                        // not clipped to the result limit.
+                        let kept = self.store.put(text.as_bytes())?;
+                        Ok((
+                            record(
+                                raw,
+                                Disposition::ReportRecalled { facts, text: kept },
+                                &text,
+                            ),
+                            text,
+                        ))
+                    }
+                }
             }
             ToolTarget::Research | ToolTarget::Hypothesis => {
                 let kind = if matches!(decl.target, ToolTarget::Research) {
