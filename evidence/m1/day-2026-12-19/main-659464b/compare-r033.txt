@@ -1,0 +1,8 @@
+replay1 8bit
+8bit: 413 lines compared with R-033, 0 differ, 0 extra
+replay1 4bit
+4bit: 413 lines compared with R-033, 0 differ, 0 extra
+replay2 8bit
+8bit: 413 lines compared with R-033, 0 differ, 0 extra
+replay2 4bit
+4bit: 413 lines compared with R-033, 0 differ, 0 extra

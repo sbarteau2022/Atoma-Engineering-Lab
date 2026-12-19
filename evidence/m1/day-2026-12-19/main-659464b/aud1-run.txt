@@ -1,0 +1,17 @@
+== M1b test_mlx_model_executor under tsan
+build rc=0
+run rc=0
+0
+== M2
+build rc=0
+M2 30 of 30
+== M3
+M3 8BIT rc=0
+AUD1-M3 PASS
+M3 4BIT rc=0
+AUD1-M3 PASS
+== M1c the same program with the C++ under tsan (real forward and K/V write)
+tsan forward rc=101
+0
+error: linking with `cc` failed: exit status: 1
+error: could not compile `aud1-m3` (bin "aud1-m3") due to 1 previous error
