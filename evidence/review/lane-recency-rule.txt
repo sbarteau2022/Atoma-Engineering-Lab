@@ -688,3 +688,39 @@ Parts 1 to 4 are written and committed BEFORE any measurement of part 5 is run.
       depth 3 of it is common and constrains the next words weakly. If it
       misses or is killed, the phrase-and-shape line stops and the card says
       what the address would need that DraftView does not carry (10.6).
+  10.5 RESULTS (2026-12-19, after commit 073605c fixed 10.3 and 10.4; raw
+      output is the last table of lane-recency-rule.out.txt; every earlier
+      table reproduces to the digit; the tool asserts the shape address never
+      reads the phrase it predicts). Where T is silent: added answers as %
+      of boundaries / added accepted tokens as % of T's / added answers that
+      accept nothing, %.
+        corpus  T acc   SH2              SH3              SH6              SHM
+        P3       0.16   44.8 27.2 94.5   20.9  9.6 94.0    1.7 0.8 92.3     6.3 4.2 92.6
+        P5       0.58   43.7 15.1 92.2   25.3  9.2 91.5    2.7 2.7 86.3     9.6 8.4 86.0
+        CODE     1.75   16.0  8.8 74.0    8.3  5.4 70.7    2.1 1.7 63.5     7.3 7.0 61.7
+        PROSE    0.77   48.2 13.1 90.9   30.6  8.9 90.7    4.1 3.9 81.4    12.0 8.4 83.1
+        JSONL    9.86    4.9  2.7 46.5    3.9  2.7 32.5    2.1 2.1 11.4     4.4 3.1 29.7
+        EDIT    12.12    3.9  0.2 82.4    1.8  0.1 81.7    0.4 0.0 76.9     1.7 0.2 64.5
+      H-19 MISSED on its second clause, not killed. SH3 adds 9.6, 9.2, 5.4
+           and 8.9 percent to T's accepted tokens (5 or more on all four),
+           but 94.0, 91.5, 70.7 and 90.7 percent of its added answers accept
+           nothing (80 or under on CODE only). My recorded expectation (a
+           miss) was right about the precision and wrong about the tokens:
+           I did not expect shape alone to place any.
+      H-20 HOLDS on all four. With one exact phrase as an anchor (SHM) the
+           empty share falls to 92.6, 86.0, 61.7 and 83.1, on a third as
+           many answers, for 4.2, 8.4, 7.0 and 8.4 percent more tokens.
+      H-21 HOLDS on all four. The empty share falls with depth: SH2 to SH6
+           is 94.5 to 92.3, 92.2 to 86.3, 74.0 to 63.5, 90.9 to 81.4.
+      What this says about the owner's statement. At these boundaries no
+      wording match of 3 tokens exists (where the previous phrase itself
+      agrees it is 1 or 2 tokens long, so most anchors sit further back,
+      across a phrase that differs). Relational context alone still places
+      tokens there, and more context places them more precisely (H-21), and
+      an exact anchor inside the relation more precisely again (H-20). The
+      direction is his. The precision is not yet there on prose: 5 drafts in
+      6 commit nothing. On code SHM yields 1.7 accepted tokens per added
+      draft against T's 2.7 per draft at boundaries.
+      Declared before it is run, exploratory, not a line: SHM's answers split
+      by the number of exact agreements among the 4 aligned places (1, 2, 3
+      or 4), to see whether more exact anchors buy the precision.

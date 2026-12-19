@@ -786,6 +786,10 @@ struct Locate {
     class: [(u64, u64); 5],
     /// Open boundaries and recoverable tokens under flags F8 and N32.
     flag: [(u64, u64); 2],
+    /// T's accepted tokens over all boundaries.
+    t_accepted: u64,
+    /// Part 10.3, where T is silent: SH2, SH3, SH4, SH6, SHM.
+    sh: [Arm; 5],
 }
 
 fn locate(t: &[u32], structural: &[bool], from: usize) -> Locate {
@@ -830,10 +834,51 @@ fn locate(t: &[u32], structural: &[bool], from: usize) -> Locate {
             out.boundaries += 1;
             let want = span(j).len().min(DRAFT);
             let i = at - 1;
-            let acc = ends[i]
+            let tt = ends[i]
                 .as_ref()
                 .filter(|g| g.len >= MIN_MATCH)
-                .map_or(0, |g| run_from(t, g.e as usize, i));
+                .map(|g| run_from(t, g.e as usize, i));
+            let acc = tt.unwrap_or(0);
+            out.t_accepted += acc as u64;
+            if tt.is_none() {
+                // The 16 tokens that followed phrase k, against what comes.
+                let follow = |k: usize| {
+                    assert!(k + 1 < j, "the shape address reads the phrase it predicts");
+                    let p = starts[k + 1];
+                    (0..DRAFT)
+                        .take_while(|&r| at + r < n && t[p + r] == t[at + r])
+                        .count()
+                };
+                if let Some((k, depth)) = deepest(&shape, j) {
+                    for (slot, d) in [2, 3, 4, 6].into_iter().enumerate() {
+                        if depth >= d {
+                            out.sh[slot].add(follow(k), false);
+                        }
+                    }
+                }
+                let mut best: Option<((usize, usize), usize)> = None;
+                for k in (0..j - 1).rev() {
+                    if shape[k] != shape[j - 1] {
+                        continue;
+                    }
+                    let exact = (0..4usize.min(k + 1).min(j))
+                        .filter(|&a| ids[k - a] == ids[j - 1 - a])
+                        .count();
+                    if exact == 0 {
+                        continue;
+                    }
+                    let mut m = 1;
+                    while m < DEPTH && m <= k && shape[k - m] == shape[j - 1 - m] {
+                        m += 1;
+                    }
+                    if best.is_none_or(|b| (exact, m) > b.0) {
+                        best = Some(((exact, m), k));
+                    }
+                }
+                if let Some((_, k)) = best {
+                    out.sh[4].add(follow(k), false);
+                }
+            }
             if let Some(occ) = seen.get(&ids[j]).filter(|_| acc < want) {
                 out.open += 1;
                 let gain = (want - acc) as u64;
@@ -1180,6 +1225,26 @@ fn main() -> ExitCode {
                 " | {:>5.1} {:>5.2}",
                 100.0 * c.0 as f64 / r.open.max(1) as f64,
                 c.1 as f64 / b
+            );
+        }
+        println!();
+    }
+    println!();
+    println!("H-19 to H-21  shape address where T is silent (part 10.3): added answers % of boundaries / added accepted tokens per boundary / added as % of T's accepted / nothing accepted % of added answers");
+    println!(
+        "{:<6} | {:>5} | {:>23} | {:>23} | {:>23} | {:>23} | {:>23}",
+        "corpus", "T acc", "SH2", "SH3", "SH4", "SH6", "SHM"
+    );
+    for (name, r) in &part10 {
+        let b = r.boundaries.max(1) as f64;
+        print!("{name:<6} | {:>5.2}", r.t_accepted as f64 / b);
+        for a in &r.sh {
+            print!(
+                " | {:>5.1} {:>5.3} {:>5.1} {:>5.1}",
+                100.0 * a.answered as f64 / b,
+                a.accepted as f64 / b,
+                100.0 * a.accepted as f64 / r.t_accepted.max(1) as f64,
+                100.0 * a.wrong as f64 / a.answered.max(1) as f64
             );
         }
         println!();
