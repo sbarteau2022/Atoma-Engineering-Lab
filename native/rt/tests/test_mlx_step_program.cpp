@@ -151,12 +151,12 @@ struct Open {
 
 struct Counts {
     uint32_t mode = 0;
-    uint64_t programs = 0, steps = 0, traces = 0;
+    uint64_t programs = 0, steps = 0, traces = 0, stacked = 0;
 };
 Counts counts(rt_engine* e) {
     Counts c;
     rt_error err{};
-    if (rt_engine_step_program_get(e, &c.mode, &c.programs, &c.steps, &c.traces, &err) != RT_OK)
+    if (rt_engine_step_program_get(e, &c.mode, &c.programs, &c.steps, &c.traces, &c.stacked, &err) != RT_OK)
         die("rt_engine_step_program_get", err);
     return c;
 }
@@ -201,7 +201,38 @@ Outcome run(Open& o, Driver& d, const std::vector<std::vector<uint64_t>>& groups
     return out;
 }
 
-RT_TEST(the_program_is_bit_equal_to_the_lazy_step) {
+// How many of the state's floats differ between two runs of a sequence, and the first of them.
+size_t state_difference(const std::vector<uint8_t>& x, const std::vector<uint8_t>& y, size_t i) {
+    const float* fa = reinterpret_cast<const float*>(x.data());
+    const float* fb = reinterpret_cast<const float*>(y.data());
+    size_t first = 0, count = 0;
+    for (size_t f = 0; f < kStateBytes / 4; ++f)
+        if (std::memcmp(fa + f, fb + f, 4) != 0 && count++ == 0) first = f;
+    if (count)
+        std::fprintf(stderr, "  sequence %zu: %zu of %llu floats differ, first at %zu (%a vs %a)\n", i, count,
+                     (unsigned long long)(kStateBytes / 4), first, double(fa[first]), double(fb[first]));
+    return count;
+}
+
+Outcome run_mode(const std::string& shard, uint32_t mode, const std::vector<std::vector<uint64_t>>& groups,
+                 uint32_t prompt_len, uint32_t steps, Counts& c) {
+    Open o(shard);
+    Driver d(o.model, kPageTokens, o.factory());
+    rt_error err{};
+    if (rt_engine_set_step_program(d.engine(), mode, &err) != RT_OK) die("rt_engine_set_step_program", err);
+    Outcome out = run(o, d, groups, prompt_len, steps);
+    c = counts(d.engine());
+    return out;
+}
+
+// What the program guarantees, and what it does not (CI run of 40fd6ab, 2026-12-19). A program run replays itself
+// bit for bit, and stacking the projections changes no bit of it. Against the lazy step the tokens are the same, but
+// the bits of the state are the same only where MLX computes a fused kernel the way it computes the separate ops:
+// on the Linux CPU library a fused kernel is C++ compiled on the host (g++ -O3, the host's libm for exp), while a
+// separate op is the library's own vectorized kernel, so the last bits of exp and of what follows can differ by host
+// (they matched on the cloud's Ubuntu 24.04 and differed on CI's 26.04). There the state difference is printed, not
+// asserted; on Apple (Metal) it is asserted, and R-033 of packet MC-T-S1a measures it on the served model.
+RT_TEST(the_program_replays_itself_and_keeps_the_lazy_tokens) {
     const std::string shard = write_checkpoint(11);
     // Sequence 1 alone, then sequence 2 alone with another prompt of the same length (every key it needs is
     // already traced), then sequences 3 and 4 in the same plans. 20 decode steps from a 7-token prompt cross a
@@ -209,37 +240,33 @@ RT_TEST(the_program_is_bit_equal_to_the_lazy_step) {
     const std::vector<std::vector<uint64_t>> groups = {{1}, {2}, {3, 4}};
     const uint32_t prompt_len = 7, steps = 20;
 
-    Open lazy_open(shard);
-    Driver lazy(lazy_open.model, kPageTokens, lazy_open.factory());
-    const Outcome a = run(lazy_open, lazy, groups, prompt_len, steps);
-    const Counts ca = counts(lazy.engine());
-    CHECK(ca.mode == RT_STEP_PROGRAM_OFF && ca.programs == 0 && ca.steps == 0 && ca.traces == 0);
+    Counts ca, cb, cc, cd;
+    const Outcome a = run_mode(shard, RT_STEP_PROGRAM_OFF, groups, prompt_len, steps, ca);
+    const Outcome b = run_mode(shard, RT_STEP_PROGRAM_COMPILED, groups, prompt_len, steps, cb);
+    const Outcome b2 = run_mode(shard, RT_STEP_PROGRAM_COMPILED, groups, prompt_len, steps, cc);
+    const Outcome f = run_mode(shard, RT_STEP_PROGRAM_FUSED, groups, prompt_len, steps, cd);
+    CHECK(ca.mode == RT_STEP_PROGRAM_OFF && ca.programs == 0 && ca.steps == 0 && ca.traces == 0 && ca.stacked == 0);
 
-    Open prog_open(shard);
-    Driver prog(prog_open.model, kPageTokens, prog_open.factory());
-    rt_error err{};
-    CHECK(rt_engine_set_step_program(prog.engine(), RT_STEP_PROGRAM_COMPILED, &err) == RT_OK);
-    const Outcome b = run(prog_open, prog, groups, prompt_len, steps);
-    const Counts cb = counts(prog.engine());
-
-    CHECK(a.emitted.size() == 4 && b.emitted.size() == 4);
-    for (size_t i = 0; i < a.emitted.size() && i < b.emitted.size(); ++i) {
+    CHECK(a.emitted.size() == 4 && b.emitted.size() == 4 && b2.emitted.size() == 4 && f.emitted.size() == 4);
+    size_t lazy_diff = 0;
+    for (size_t i = 0; i < 4 && i < a.emitted.size() && i < b.emitted.size() && i < b2.emitted.size() &&
+                       i < f.emitted.size();
+         ++i) {
         CHECK(a.emitted[i].size() == steps + 1);
-        CHECK(a.emitted[i] == b.emitted[i]);
-        CHECK(a.state[i] == b.state[i]);
-        if (a.state[i] != b.state[i]) {
-            // Which floats differ, and by how much: names the part of the state a difference sits in.
-            const float* fa = reinterpret_cast<const float*>(a.state[i].data());
-            const float* fb = reinterpret_cast<const float*>(b.state[i].data());
-            size_t first = 0, count = 0;
-            for (size_t f = 0; f < kStateBytes / 4; ++f)
-                if (std::memcmp(fa + f, fb + f, 4) != 0) {
-                    if (count++ == 0) first = f;
-                }
-            std::fprintf(stderr, "  sequence %zu: %zu of %llu floats differ, first at %zu (%a vs %a)\n", i, count,
-                         (unsigned long long)(kStateBytes / 4), first, double(fa[first]), double(fb[first]));
-        }
+        CHECK(a.emitted[i] == b.emitted[i]);    // the program keeps the lazy step's tokens
+        CHECK(b.emitted[i] == b2.emitted[i]);   // and replays itself
+        CHECK(b.state[i] == b2.state[i]);
+        CHECK(b.emitted[i] == f.emitted[i]);    // stacking the projections changes no bit
+        CHECK(b.state[i] == f.state[i]);
+        if (b.state[i] != f.state[i]) state_difference(b.state[i], f.state[i], i);
+        lazy_diff += state_difference(a.state[i], b.state[i], i);
     }
+#if defined(__APPLE__)
+    CHECK(lazy_diff == 0);
+#else
+    std::fprintf(stderr, "  program vs lazy step on this host: %zu state floats differ (not asserted off Apple)\n",
+                 lazy_diff);
+#endif
     // The tokens are not all one value: the comparison has something to tell apart.
     bool varied = false;
     for (uint32_t t : a.emitted[0]) varied = varied || t != a.emitted[0][0];
@@ -248,12 +275,18 @@ RT_TEST(the_program_is_bit_equal_to_the_lazy_step) {
 
     // Every sequence ran its 20 single-token steps through the program (the gather read has no rows pass). That
     // read keys each context length, so sequence 1 traced 20 keys and sequences 2, 3 and 4 replayed all of them.
-    CHECK(cb.mode == RT_STEP_PROGRAM_COMPILED);
-    CHECK(cb.steps == 4ull * steps);
-    CHECK(cb.programs == steps);
-    CHECK(cb.traces == steps);
-    std::fprintf(stderr, "  step program: programs=%llu steps=%llu traces=%llu\n", (unsigned long long)cb.programs,
-                 (unsigned long long)cb.steps, (unsigned long long)cb.traces);
+    for (const Counts* c : {&cb, &cc, &cd}) {
+        CHECK(c->steps == 4ull * steps);
+        CHECK(c->programs == steps);
+        CHECK(c->traces == steps);
+    }
+    CHECK(cb.mode == RT_STEP_PROGRAM_COMPILED && cb.stacked == 0);
+    // The model has one attention layer (q|k|v), one gated-delta layer (its four input projections) and a dense
+    // feed-forward in each (gate|up): four groups.
+    CHECK(cd.mode == RT_STEP_PROGRAM_FUSED && cd.stacked == 4);
+    std::fprintf(stderr, "  step program: programs=%llu steps=%llu traces=%llu stacked=%llu\n",
+                 (unsigned long long)cd.programs, (unsigned long long)cd.steps, (unsigned long long)cd.traces,
+                 (unsigned long long)cd.stacked);
     std::remove(shard.c_str());
 }
 
@@ -263,11 +296,12 @@ RT_TEST(the_setting_is_refused_where_it_is_not_measured) {
     {
         Open o(shard);
         Driver d(o.model, kPageTokens, o.factory());
-        CHECK(rt_engine_set_step_program(d.engine(), 2, &err) == RT_INVALID_ARGUMENT);
+        CHECK(rt_engine_set_step_program(d.engine(), 3, &err) == RT_INVALID_ARGUMENT);
         CHECK(std::strstr(err.message, "mode") != nullptr);
         // With the overlapped step on, and the other way round.
         CHECK(rt_engine_set_overlap(d.engine(), 1, &err) == RT_OK);
         CHECK(rt_engine_set_step_program(d.engine(), RT_STEP_PROGRAM_COMPILED, &err) == RT_BUSY);
+        CHECK(rt_engine_set_step_program(d.engine(), RT_STEP_PROGRAM_FUSED, &err) == RT_BUSY);
         CHECK(rt_engine_set_overlap(d.engine(), 0, &err) == RT_OK);
         CHECK(rt_engine_set_step_program(d.engine(), RT_STEP_PROGRAM_COMPILED, &err) == RT_OK);
         CHECK(rt_engine_set_overlap(d.engine(), 1, &err) == RT_BUSY);

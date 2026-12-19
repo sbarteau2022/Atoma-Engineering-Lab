@@ -582,10 +582,15 @@ public:
         if (mode != RT_STEP_PROGRAM_OFF && verify_arm_)
             fail(RT_UNSUPPORTED, Diag("mlx executor: the step program and the verify arm are not measured together")
                                      .kv("mode", mode));
+        if (mode == RT_STEP_PROGRAM_FUSED) stack_projections();
+        // A program is traced with the reads of the mode it ran under (stacked or separate projections), so a
+        // change of mode drops the programs traced so far.
+        if (mode != program_) programs_.clear();
         program_ = mode;
+        fused_ = mode == RT_STEP_PROGRAM_FUSED;
     }
     StepProgramCounts step_program_counts() const override {
-        return {prog_count_.load(), prog_steps_.load(), prog_traces_.load()};
+        return {prog_count_.load(), prog_steps_.load(), prog_traces_.load(), stacked_groups_};
     }
     void end_sequence(uint64_t seq_id) override {
         if (!overlap_) return;
@@ -610,6 +615,13 @@ private:
         int group, bits;
     };
 
+    // Several quantized projections of one input, stacked along their outputs: `outs` are the members' widths in
+    // order, so the stacked product's last axis splits back into the members' products.
+    struct Stacked {
+        QLinear cat;
+        std::vector<int> outs;
+    };
+
     struct LayerWeights {
         LayerWeights(mx::array in_norm, mx::array post_norm)
             : input_norm(std::move(in_norm)), post_attn_norm(std::move(post_norm)) {}
@@ -625,6 +637,9 @@ private:
         std::optional<QLinear> shared_gate_proj, shared_up_proj, shared_down_proj, shared_expert_gate;
         // Dense feed-forward (RT_MLP_DENSE). New code, not from the source.
         std::optional<QLinear> ff_gate_proj, ff_up_proj, ff_down_proj;
+        // Packet T-S1a, the fused step: projections that read the same input, stacked along their outputs so one
+        // launch computes them all (q|k|v, gate|up, in_proj qkv|z|b|a). The members above become views of it.
+        std::optional<Stacked> st_attn, st_ffn, st_gd;
     };
 
     struct ResolvedWeights {
@@ -895,9 +910,66 @@ private:
         });
     }
 
+    // Packet T-S1a, the fused step. Stacks each layer's projections that read one input into one weight, once, and
+    // makes the members views of it, so the memory held does not grow and every other path reads the same bytes it
+    // read before. Members are stacked only if they share the quantization (group and bits) and the input width;
+    // a group that does not is left as separate launches, and stacked_count() says how many groups were stacked.
+    void stack_projections() {
+        if (stacked_groups_ > 0) return;
+        auto stack = [this](std::initializer_list<std::optional<QLinear>*> members) -> std::optional<Stacked> {
+            for (std::optional<QLinear>* m : members)
+                if (!*m) return std::nullopt;
+            const QLinear& first = ***members.begin();
+            std::vector<mx::array> w, sc, bi;
+            Stacked st{first, {}};
+            for (std::optional<QLinear>* m : members) {
+                const QLinear& q = **m;
+                if (q.group != first.group || q.bits != first.bits || q.weight.shape(1) != first.weight.shape(1) ||
+                    q.scales.shape(1) != first.scales.shape(1))
+                    return std::nullopt;
+                w.push_back(q.weight);
+                sc.push_back(q.scales);
+                bi.push_back(q.biases);
+                st.outs.push_back(q.weight.shape(0));
+            }
+            st.cat.weight = mx::concatenate(w, 0, *s_);
+            st.cat.scales = mx::concatenate(sc, 0, *s_);
+            st.cat.biases = mx::concatenate(bi, 0, *s_);
+            mx::eval({st.cat.weight, st.cat.scales, st.cat.biases});
+            int off = 0;
+            std::vector<mx::array> views;
+            for (std::optional<QLinear>* m : members) {
+                QLinear& q = **m;
+                const int n = q.weight.shape(0);
+                q.weight = mx::slice(st.cat.weight, {off, 0}, {off + n, st.cat.weight.shape(1)}, *s_);
+                q.scales = mx::slice(st.cat.scales, {off, 0}, {off + n, st.cat.scales.shape(1)}, *s_);
+                q.biases = mx::slice(st.cat.biases, {off, 0}, {off + n, st.cat.biases.shape(1)}, *s_);
+                views.insert(views.end(), {q.weight, q.scales, q.biases});
+                off += n;
+            }
+            mx::eval(views);
+            mx::synchronize(*s_);
+            return st;
+        };
+        for (LayerWeights& l : w_->layers) {
+            if ((l.st_attn = stack({&l.q_proj, &l.k_proj, &l.v_proj}))) ++stacked_groups_;
+            if ((l.st_ffn = stack({&l.ff_gate_proj, &l.ff_up_proj}))) ++stacked_groups_;
+            if ((l.st_gd = stack({&l.in_proj_qkv, &l.in_proj_z, &l.in_proj_b, &l.in_proj_a}))) ++stacked_groups_;
+        }
+    }
+
     // ---- forward building blocks (stream s_, native bfloat16) -------------
     mx::array linear(const mx::array& x, const QLinear& q) const {
         return mx::quantized_matmul(x, q.weight, q.scales, q.biases, true, q.group, q.bits, "affine", *s_);
+    }
+
+    // The members' products from one launch over their stacked weights (packet T-S1a, the fused step).
+    std::vector<mx::array> linear_stacked(const mx::array& x, const Stacked& st) const {
+        auto y = linear(x, st.cat);
+        mx::Shape at;
+        int off = 0;
+        for (size_t i = 0; i + 1 < st.outs.size(); ++i) at.push_back(off += st.outs[i]);
+        return mx::split(y, at, -1, *s_);
     }
 
     // x [N, 1, H], N rows of one or of several sequences: each row's result has the bits linear() gives it alone.
@@ -1050,6 +1122,10 @@ private:
     // down_proj(silu(gate_proj(x)) * up_proj(x)), the form of Qwen3NextMLP in mlx-lm 0.32.2 qwen3_next.py.
     // Same kernels as the shared expert of the MoE path above (linear, swiglu, linear).
     mx::array dense(const mx::array& x, const LayerWeights& lw) const {
+        if (fused_ && lw.st_ffn) {
+            const auto gu = linear_stacked(x, *lw.st_ffn);
+            return linear(swiglu(gu[0], gu[1]), *lw.ff_down_proj);
+        }
         return linear(swiglu(linear(x, *lw.ff_gate_proj), linear(x, *lw.ff_up_proj)), *lw.ff_down_proj);
     }
 
@@ -1067,7 +1143,9 @@ private:
         const rt_layer_desc& Ld = layers_[li];
         const LayerWeights& lw = w_->layers[li];
         const int L = x.shape(1), Hq = int(Ld.q_heads), Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
-        auto qp = linear(x, *lw.q_proj);
+        std::optional<std::vector<mx::array>> st;
+        if (fused_ && lw.st_attn) st = linear_stacked(x, *lw.st_attn);
+        auto qp = st ? (*st)[0] : linear(x, *lw.q_proj);
         mx::array q = qp, gate = qp;
         if (cfg_.attn_output_gate) {
             auto parts = mx::split(mx::reshape(qp, {1, L, Hq, 2 * D}, *s_), 2, -1, *s_);
@@ -1076,8 +1154,8 @@ private:
         } else {
             q = mx::reshape(qp, {1, L, Hq, D}, *s_);
         }
-        auto k = mx::reshape(linear(x, *lw.k_proj), {1, L, Hkv, D}, *s_);
-        auto v = mx::reshape(linear(x, *lw.v_proj), {1, L, Hkv, D}, *s_);
+        auto k = mx::reshape(st ? (*st)[1] : linear(x, *lw.k_proj), {1, L, Hkv, D}, *s_);
+        auto v = mx::reshape(st ? (*st)[2] : linear(x, *lw.v_proj), {1, L, Hkv, D}, *s_);
         if (cfg_.attn_qk_norm) {
             q = rms(q, *lw.q_norm);
             k = rms(k, *lw.k_norm);
@@ -1147,10 +1225,13 @@ private:
         const int L = x.shape(1), Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads),
                   Dk = int(cfg_.gd_key_dim), Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
         const int kd = Hk * Dk, cd = 2 * kd + Hv * Dv;
-        auto qkv = linear(x, *lw.in_proj_qkv);
-        auto z = linear(x, *lw.in_proj_z);  // [1, L, Hv*Dv]; the gated norm output is reshaped to match (one view node)
-        auto b = linear(x, *lw.in_proj_b);
-        auto a = linear(x, *lw.in_proj_a);
+        std::optional<std::vector<mx::array>> st;
+        if (fused_ && lw.st_gd) st = linear_stacked(x, *lw.st_gd);
+        auto qkv = st ? (*st)[0] : linear(x, *lw.in_proj_qkv);
+        // [1, L, Hv*Dv]; the gated norm output is reshaped to match (one view node)
+        auto z = st ? (*st)[1] : linear(x, *lw.in_proj_z);
+        auto b = st ? (*st)[2] : linear(x, *lw.in_proj_b);
+        auto a = st ? (*st)[3] : linear(x, *lw.in_proj_a);
         auto conv_in = mx::concatenate({conv, qkv}, 1, *s_);
         conv = mx::slice(conv_in, {0, L, 0}, {1, L + K - 1, cd}, *s_);
         auto conv_out = silu(mx::conv1d(conv_in, *lw.conv1d_w, 1, 0, 1, cd, *s_));
@@ -2229,6 +2310,8 @@ private:
     bool verify_arm_ = false;  // packet U-1: RT_MLX_ARM_VERIFY
     // Packet T-S1a. `program_` is fixed before the first step; the programs are made and run on the engine's worker.
     uint32_t program_ = RT_STEP_PROGRAM_OFF;
+    bool fused_ = false;           // RT_STEP_PROGRAM_FUSED: single-sequence steps read the stacked projections
+    uint64_t stacked_groups_ = 0;  // projection groups stacked by stack_projections()
     uint32_t attention_layers_ = 0;
     mutable std::unordered_map<std::string, CompiledFn> programs_;
     mutable std::atomic<uint64_t> prog_count_{0}, prog_steps_{0}, prog_traces_{0};

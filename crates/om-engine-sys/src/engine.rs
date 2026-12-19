@@ -299,22 +299,28 @@ pub struct OverlapStats {
 
 /// The persistent step program (`rt_engine_set_step_program`, packet
 /// T-S1a): `Compiled` runs a single-token greedy step of one sequence as a
-/// program traced once per key and replayed after; `Off` builds every step.
+/// program traced once per key and replayed after; `Fused` is `Compiled`
+/// with each layer's projections that read one input (q|k|v, gate|up, the
+/// gated-delta input projections) stacked into one launch; `Off` builds every
+/// step.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StepProgram {
     #[default]
     Off,
     Compiled,
+    Fused,
 }
 
 /// The step program's setting and counts: `programs` keys traced, `steps`
-/// steps that ran through one, `traces` traces MLX made for them.
+/// steps that ran through one, `traces` traces MLX made for them, `stacked`
+/// projection groups `Fused` stacked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StepProgramStats {
     pub mode: StepProgram,
     pub programs: u64,
     pub steps: u64,
     pub traces: u64,
+    pub stacked: u64,
 }
 
 /// How a sequence's last row becomes a token.
@@ -881,6 +887,7 @@ mod sys {
             programs: *mut u64,
             steps: *mut u64,
             traces: *mut u64,
+            stacked: *mut u64,
             err: *mut abi::rt_error,
         ) -> i32;
         fn rt_engine_kernel_answer(
@@ -1232,10 +1239,10 @@ mod sys {
 
     pub fn step_program_get(
         h: &Handle,
-        out: &mut (u32, u64, u64, u64),
+        out: &mut (u32, u64, u64, u64, u64),
         err: &mut abi::rt_error,
     ) -> i32 {
-        // SAFETY: `h` is live; the four counters and `err` are exclusive
+        // SAFETY: `h` is live; the five counters and `err` are exclusive
         // references, each written once by the callee.
         unsafe {
             rt_engine_step_program_get(
@@ -1244,6 +1251,7 @@ mod sys {
                 &mut out.1,
                 &mut out.2,
                 &mut out.3,
+                &mut out.4,
                 err,
             )
         }
@@ -1561,6 +1569,7 @@ impl Engine {
         let raw = match mode {
             StepProgram::Off => abi::RT_STEP_PROGRAM_OFF,
             StepProgram::Compiled => abi::RT_STEP_PROGRAM_COMPILED,
+            StepProgram::Fused => abi::RT_STEP_PROGRAM_FUSED,
         };
         let status = sys::set_step_program(&mut self.handle, raw, &mut err);
         if status != abi::RT_OK {
@@ -1571,7 +1580,7 @@ impl Engine {
 
     /// The step program's setting and counts (`rt_engine_step_program_get`).
     pub fn step_program_stats(&self) -> Result<StepProgramStats, OmError> {
-        let (mut raw, mut err) = ((0u32, 0u64, 0u64, 0u64), blank_error());
+        let (mut raw, mut err) = ((0u32, 0u64, 0u64, 0u64, 0u64), blank_error());
         let status = sys::step_program_get(&self.handle, &mut raw, &mut err);
         if status != abi::RT_OK {
             return Err(engine_error("step_program_stats", status, &err));
@@ -1579,6 +1588,7 @@ impl Engine {
         let mode = match raw.0 {
             abi::RT_STEP_PROGRAM_OFF => StepProgram::Off,
             abi::RT_STEP_PROGRAM_COMPILED => StepProgram::Compiled,
+            abi::RT_STEP_PROGRAM_FUSED => StepProgram::Fused,
             other => {
                 return Err(OmError::Refused(format!(
                     "engine.step_program_stats: the engine reports a mode this crate does not know (mode={other})"
@@ -1590,6 +1600,7 @@ impl Engine {
             programs: raw.1,
             steps: raw.2,
             traces: raw.3,
+            stacked: raw.4,
         })
     }
 

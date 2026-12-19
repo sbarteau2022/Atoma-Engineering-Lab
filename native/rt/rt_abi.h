@@ -876,12 +876,20 @@ int32_t rt_engine_rows_get(const rt_engine* engine, uint64_t* passes, uint64_t* 
  * change, so RT_ABI_VERSION stays 3. */
 #define RT_STEP_PROGRAM_OFF 0u
 #define RT_STEP_PROGRAM_COMPILED 1u
+/* COMPILED, and each layer's projections that read one input (q|k|v,
+ * gate|up, the gated-delta input projections) stacked into one weight so a
+ * single-sequence step computes them in one launch each. The stacking is done
+ * once, here, and is not undone; the separate projections become views of the
+ * stacked weight, so no memory is added. */
+#define RT_STEP_PROGRAM_FUSED 2u
 int32_t rt_engine_set_step_program(rt_engine* engine, uint32_t mode, rt_error* err);
 /* `programs` is the number of keys traced so far, `steps` the steps that ran
  * through a program and `traces` the traces MLX made for them (a trace past
- * the first of a key means an input changed shape: the pool grew). */
+ * the first of a key means an input changed shape: the pool grew). `stacked`
+ * is the number of projection groups RT_STEP_PROGRAM_FUSED stacked (0 before
+ * FUSED is first set, or for a checkpoint whose groups differ in quantization). */
 int32_t rt_engine_step_program_get(const rt_engine* engine, uint32_t* mode, uint64_t* programs, uint64_t* steps,
-                                   uint64_t* traces, rt_error* err);
+                                   uint64_t* traces, uint64_t* stacked, rt_error* err);
 
 int32_t rt_engine_completion_get(const rt_engine* engine, rt_completion_stats* out, rt_error* err);
 

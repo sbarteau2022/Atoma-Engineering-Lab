@@ -45,6 +45,7 @@ struct RowCounts {
 // Packet T-S1a (rt_engine_step_program_get): keys traced, steps run through a program, traces MLX made.
 struct StepProgramCounts {
     uint64_t programs = 0, steps = 0, traces = 0;
+    uint64_t stacked = 0;  // projection groups read as one stacked matmul (RT_STEP_PROGRAM_FUSED)
 };
 
 class Executor {

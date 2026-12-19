@@ -1172,8 +1172,9 @@ int32_t rt_engine_set_step_program(rt_engine* engine, uint32_t mode, rt_error* e
     static const char kSite[] = "rt_engine_set_step_program";
     if (!engine) return null_arg(err, kSite, "engine");
     return guarded(err, kSite, [&] {
-        if (mode != RT_STEP_PROGRAM_OFF && mode != RT_STEP_PROGRAM_COMPILED)
-            rt::fail(RT_INVALID_ARGUMENT, Diag("mode: need RT_STEP_PROGRAM_OFF or RT_STEP_PROGRAM_COMPILED").kv("got", mode));
+        if (mode != RT_STEP_PROGRAM_OFF && mode != RT_STEP_PROGRAM_COMPILED && mode != RT_STEP_PROGRAM_FUSED)
+            rt::fail(RT_INVALID_ARGUMENT,
+                     Diag("mode: need RT_STEP_PROGRAM_OFF, RT_STEP_PROGRAM_COMPILED or RT_STEP_PROGRAM_FUSED").kv("got", mode));
         std::lock_guard<std::mutex> lk(engine->mu);
         if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", mode));
         if (engine->submitted != 0)
@@ -1188,13 +1189,14 @@ int32_t rt_engine_set_step_program(rt_engine* engine, uint32_t mode, rt_error* e
 }
 
 int32_t rt_engine_step_program_get(const rt_engine* engine, uint32_t* mode, uint64_t* programs, uint64_t* steps,
-                                   uint64_t* traces, rt_error* err) {
+                                   uint64_t* traces, uint64_t* stacked, rt_error* err) {
     static const char kSite[] = "rt_engine_step_program_get";
     if (!engine) return null_arg(err, kSite, "engine");
     if (!mode) return null_arg(err, kSite, "mode");
     if (!programs) return null_arg(err, kSite, "programs");
     if (!steps) return null_arg(err, kSite, "steps");
     if (!traces) return null_arg(err, kSite, "traces");
+    if (!stacked) return null_arg(err, kSite, "stacked");
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
         const rt::StepProgramCounts c = engine->executor->step_program_counts();
@@ -1202,6 +1204,7 @@ int32_t rt_engine_step_program_get(const rt_engine* engine, uint32_t* mode, uint
         *programs = c.programs;
         *steps = c.steps;
         *traces = c.traces;
+        *stacked = c.stacked;
     });
 }
 

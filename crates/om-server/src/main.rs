@@ -41,12 +41,13 @@ const USAGE: &str =
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
                   [--working-reserve BYTES] [--overlap on|off]
-                  [--step-program off|compiled]
+                  [--step-program off|compiled|fused]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
                   [--pipeline-depth 1|2]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx] [--draft lookup|recall [--draft-len N]
                   [--recall-store FILE] [--recall-rule R]]
+                 [--step-program off|compiled|fused]
        om-server relay --upstream-url URL | --replay DIR
                  --upstream-model ID --context-window TOKENS --run-dir DIR
                  [--api-key-env VAR] [--timeout-seconds S]
@@ -93,11 +94,16 @@ const USAGE: &str =
                   runs alone has its next step enqueued before the token of
                   this one is read. A step past a reply's end is discarded.
                   The replies are the same either way.
-  --step-program  with --engine mlx: off (default) or compiled. Compiled, a
-                  sequence's single-token step runs as a program traced once
-                  per shape and replayed, not built again each step (packet
-                  T-S1a). The replies are the same either way. Refused with
-                  --overlap on. Not yet measured on the M1.
+  --step-program  with --engine mlx: off (default), compiled or fused.
+                  Compiled, a sequence's single-token step runs as a program
+                  traced once per shape and replayed, not built again each
+                  step (packet T-S1a). Fused is compiled with each layer's
+                  projections that read one input (q|k|v, gate|up, the
+                  gated-delta input projections) stacked into one launch. The
+                  tokens are the same in every mode; the last bits of the
+                  state may not be, so verify-run of such a run needs the same
+                  --step-program. Refused with --overlap on. Not yet measured
+                  on the M1.
   --pipeline-depth
                   with --engine: steps in flight, 1 or 2 (packet ASYNC-1). At
                   2 the scheduler plans step N+1 while the engine runs step N,
@@ -283,6 +289,8 @@ enum Command {
         model: PathBuf,
         /// The draft lane the run was served with (`--draft`).
         draft: Option<DraftLane>,
+        /// The step program the run was served with (`--step-program`).
+        step_program: StepProgram,
     },
     /// `ids`: token ids of the head of a text file, for a measurement input.
     Ids {
@@ -652,15 +660,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 engine_flags.push(("--overlap", Some(EngineName::Mlx)));
             }
             "--step-program" => {
-                mlx_config.step_program = match args
-                    .next()
-                    .ok_or("--step-program needs off or compiled")?
-                    .as_str()
-                {
-                    "off" => StepProgram::Off,
-                    "compiled" => StepProgram::Compiled,
-                    v => return Err(format!("--step-program {v}: need off or compiled")),
-                };
+                mlx_config.step_program = mlx::parse_step_program(
+                    &args
+                        .next()
+                        .ok_or("--step-program needs off, compiled or fused")?,
+                )?;
                 engine_flags.push(("--step-program", Some(EngineName::Mlx)));
             }
             "--pipeline-depth" => {
@@ -775,6 +779,7 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
     let mut model = None;
     let mut engine = EngineName::Reference;
     let mut draft = DraftFlags::default();
+    let mut step_program = StepProgram::Off;
     while let Some(a) = args.next() {
         let mut value = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
         match a.as_str() {
@@ -792,6 +797,9 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             "--draft-len" => draft.len(&value("a count")?)?,
             "--recall-store" => draft.store(&value("a file")?),
             "--recall-rule" => draft.rule(&value("recent, freq, torus, flat or scope")?),
+            "--step-program" => {
+                step_program = mlx::parse_step_program(&value("off, compiled or fused")?)?
+            }
             other => return Err(format!("verify-run: unknown argument {other}")),
         }
     }
@@ -802,8 +810,15 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             engine.name()
         ));
     }
+    if step_program != StepProgram::Off && engine != EngineName::Mlx {
+        return Err(format!(
+            "verify-run: --step-program belongs to --engine mlx, not to --engine {}",
+            engine.name()
+        ));
+    }
     Ok(Command::VerifyRun {
         draft,
+        step_program,
         engine,
         run_dir: run_dir.ok_or("verify-run needs --run-dir DIR")?,
         manifest_digest: digest.ok_or("verify-run needs --manifest-digest HEX")?,
@@ -1381,9 +1396,17 @@ fn main() -> ExitCode {
         manifest_digest,
         model,
         draft,
+        step_program,
     } = &command
     {
-        return verify(*engine, run_dir, *manifest_digest, model, draft.clone());
+        return verify(
+            *engine,
+            run_dir,
+            *manifest_digest,
+            model,
+            draft.clone(),
+            *step_program,
+        );
     }
     if let Command::D2Verify {
         vectors,
@@ -1648,12 +1671,19 @@ fn verify(
     digest: [u8; 32],
     model: &std::path::Path,
     draft: Option<DraftLane>,
+    step_program: StepProgram,
 ) -> ExitCode {
     let spec = match engine {
         EngineName::Reference => {
             reference::engine_spec(model).map(|spec| om_drive::EngineSpec { draft, ..spec })
         }
-        EngineName::Mlx => mlx::attach_checkpoint(model).map(|a| a.spec),
+        EngineName::Mlx => mlx::attach_checkpoint(model).map(|a| {
+            let mut spec = a.spec;
+            if let om_drive::Executor::Mlx(source) = &mut spec.executor {
+                source.step_program = step_program;
+            }
+            spec
+        }),
     };
     let spec = match spec {
         Ok(s) => s,
@@ -1939,14 +1969,12 @@ async fn run(
                     );
                     let p = end.step_program;
                     eprintln!(
-                        "om-server: step program: mode={} programs={} steps={} traces={}",
-                        match p.mode {
-                            StepProgram::Off => "off",
-                            StepProgram::Compiled => "compiled",
-                        },
+                        "om-server: step program: mode={} programs={} steps={} traces={} stacked={}",
+                        mlx::step_program_name(p.mode),
                         p.programs,
                         p.steps,
-                        p.traces
+                        p.traces,
+                        p.stacked
                     );
                 }
             }
@@ -2515,6 +2543,7 @@ mod tests {
                 manifest_digest: [0xab; 32],
                 model: "/m".into(),
                 draft: None,
+                step_program: StepProgram::Off,
             })
         );
     }

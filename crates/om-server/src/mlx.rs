@@ -791,9 +791,11 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                     ..settings(&facts)
                 },
                 // Serving sets these from its own flags. `verify-run` leaves
-                // them off, so a record is replayed without the overlapped
-                // step and with every step built (a record served through the
-                // step program verifies only if the program changed no bit).
+                // the overlapped step off (it changes no bit) and sets the
+                // step program from its own --step-program: a record served
+                // through the program is replayed through it, since a program
+                // keeps the lazy step's tokens but not always the last bits of
+                // its state (test_mlx_step_program, CI 2026-12-19).
                 overlap: false,
                 step_program: StepProgram::Off,
             })),
@@ -1016,15 +1018,34 @@ pub fn check_overlap(cfg: &MlxConfig, sched: &SchedulerConfig, lane: bool) -> Re
 /// program reads its state from the pools, so the two are not built
 /// together, and nothing has measured them together.
 pub fn check_step_program(cfg: &MlxConfig) -> Result<(), OmError> {
-    if cfg.step_program == StepProgram::Compiled && cfg.overlap {
-        return Err(OmError::Refused(
-            "server.mlx: --step-program compiled with --overlap on: the step program is not built \
+    if cfg.step_program != StepProgram::Off && cfg.overlap {
+        return Err(OmError::Refused(format!(
+            "server.mlx: --step-program {} with --overlap on: the step program is not built \
              for the overlapped step, and nothing has measured the two together (packet T-S1a); \
-             pass --overlap off"
-                .to_string(),
-        ));
+             pass --overlap off",
+            step_program_name(cfg.step_program)
+        )));
     }
     Ok(())
+}
+
+/// The `--step-program` value of a mode.
+pub fn step_program_name(p: StepProgram) -> &'static str {
+    match p {
+        StepProgram::Off => "off",
+        StepProgram::Compiled => "compiled",
+        StepProgram::Fused => "fused",
+    }
+}
+
+/// A `--step-program` value (`serve` and `verify-run`).
+pub fn parse_step_program(v: &str) -> Result<StepProgram, String> {
+    match v {
+        "off" => Ok(StepProgram::Off),
+        "compiled" => Ok(StepProgram::Compiled),
+        "fused" => Ok(StepProgram::Fused),
+        v => Err(format!("--step-program {v}: need off, compiled or fused")),
+    }
 }
 
 /// Starts the MLX backend for an attached checkpoint ([`Backend::start`]).
@@ -1065,11 +1086,7 @@ pub fn start(
     // built, so a timing read names it.
     lines.push(AttachFact {
         name: "step_program",
-        value: match cfg.step_program {
-            StepProgram::Off => "off",
-            StepProgram::Compiled => "compiled",
-        }
-        .to_string(),
+        value: step_program_name(cfg.step_program).to_string(),
         source: "--step-program".to_string(),
     });
     let backend = BackendConfig {
@@ -1115,6 +1132,19 @@ mod tests {
             ..on
         })
         .unwrap();
+        let fused = MlxConfig {
+            step_program: StepProgram::Fused,
+            ..MlxConfig::default()
+        };
+        let e = check_step_program(&fused).unwrap_err().to_string();
+        assert!(
+            e.starts_with("server.mlx: --step-program fused with --overlap on"),
+            "{e}"
+        );
+        for p in [StepProgram::Off, StepProgram::Compiled, StepProgram::Fused] {
+            assert_eq!(parse_step_program(step_program_name(p)), Ok(p));
+        }
+        assert!(parse_step_program("lazy").is_err());
     }
 
     #[test]

@@ -89,6 +89,7 @@ pub const RT_TENSORS_SAFETENSORS_V1: u32 = 1;
 /// `rt_engine_set_step_program` modes (packet T-S1a).
 pub const RT_STEP_PROGRAM_OFF: u32 = 0;
 pub const RT_STEP_PROGRAM_COMPILED: u32 = 1;
+pub const RT_STEP_PROGRAM_FUSED: u32 = 2;
 
 pub const RT_MLX_ATTN_GATHER_SDPA: u32 = 1;
 pub const RT_MLX_ATTN_PAGED_DECODE: u32 = 2;
