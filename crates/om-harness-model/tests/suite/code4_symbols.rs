@@ -429,6 +429,175 @@ fn a_symbol_slice_is_checked_submitted_and_merged_with_computed_seams() {
     assert!(e.contains("--spliced-out belongs to slice merge"), "{e}");
 }
 
+/// Two slices change different symbols of one file: the merge puts the
+/// file together, builds the graph of the merged tree with the real parser
+/// and proves the spliced file in it before it writes anything. The soft
+/// and use seams are bounded in the text, the full list goes to the file
+/// asked for, and the text carries that list's digest.
+#[test]
+fn a_file_two_slices_changed_is_spliced_proven_and_its_seams_bounded() {
+    let dir = TempDir::new("code4-splice");
+    let root = repo(&dir, "base");
+    let manifest = |root: &Path, out: &Path| {
+        ok(&om_loop(&[
+            "manifest",
+            "--workspace",
+            s(root),
+            "--workspace-commit",
+            COMMIT,
+            s(out),
+        ]));
+        std::fs::read(out).unwrap()
+    };
+    let base_path = dir.path().join("base.manifest");
+    let base = manifest(&root, &base_path);
+    let code = graph_digest(&ok(&om_loop(&code_args("digest", &root))));
+    let decomp = dir.path().join("two.decomp");
+    std::fs::write(
+        &decomp,
+        format!(
+            "om-decomposition v2\nbase {}\ncode {code}\nslice enum\ninterior-symbol k/src/kind.rs::Kind\n\
+             slice meth\ninterior-symbol k/src/kind.rs::<impl Kind>::tag\nslice report\ninterior k/src/user.rs\n",
+            om_harness::sha256(&base)
+        ),
+    )
+    .unwrap();
+    let with_c = KIND_RS.replace("    B,\n}", "    B,\n    C,\n}");
+    let with_20 = KIND_RS.replace("Kind::B => 2,", "Kind::B => 20,");
+    let both = with_c.replace("Kind::B => 2,", "Kind::B => 20,");
+    let enum_tree = repo(&dir, "enum");
+    write(&enum_tree, "k/src/kind.rs", &with_c);
+    let meth_tree = repo(&dir, "meth");
+    write(&meth_tree, "k/src/kind.rs", &with_20);
+    let enum_manifest = dir.path().join("enum.manifest");
+    manifest(&enum_tree, &enum_manifest);
+    let meth_manifest = dir.path().join("meth.manifest");
+    manifest(&meth_tree, &meth_manifest);
+    let enum_sub = format!("enum={}@{}", s(&enum_manifest), s(&enum_tree));
+    let meth_sub = format!("meth={}@{}", s(&meth_manifest), s(&meth_tree));
+    let spliced_out = dir.path().join("spliced");
+    let seams_out = dir.path().join("seams.txt");
+    let args = [
+        "slice",
+        "merge",
+        s(&decomp),
+        s(&base_path),
+        &enum_sub,
+        &meth_sub,
+        "--workspace",
+        s(&root),
+        "--spliced-out",
+        s(&spliced_out),
+        "--seams-out",
+        s(&seams_out),
+    ];
+    let merged = ok(&om_loop(&args));
+    assert_eq!(merged, ok(&om_loop(&args)));
+    // The spliced file holds both changes and is proven: the enum and its
+    // three variants are the slice enum's, the method and the block around
+    // it the slice meth's; nothing is the base's and nothing is uncompared.
+    assert_eq!(
+        std::fs::read_to_string(spliced_out.join("k/src/kind.rs")).unwrap(),
+        both
+    );
+    assert!(
+        merged.contains(&format!(
+            "spliced 1\n  k/src/kind.rs sha256={} proven in the merged graph: definitions=6 owned=6 base=0 enclosing=0\n",
+            om_harness::sha256(both.as_bytes())
+        )),
+        "{merged}"
+    );
+    // The full seam list is the file, and its digest is in the text.
+    let full = std::fs::read(&seams_out).unwrap();
+    assert!(
+        merged.contains(&format!(
+            "computed seams 16\n  soft 1\n  hard 3\n  file 0\n  abi 0\n  use 12\ncomputed seams sha256={}\n",
+            om_harness::sha256(&full)
+        )),
+        "{merged}"
+    );
+    let full = String::from_utf8(full).unwrap();
+    assert_eq!(full.lines().count(), 16);
+    // Hard seams in full: the other slice's match and the method the
+    // second owner changed (in the base tree and in its own).
+    for line in [
+        "  hard owner=enum reader=report tree=base k/src/user.rs:4 in name: ",
+        "  hard owner=enum reader=meth tree=base k/src/kind.rs:8 in <impl Kind>::tag: ",
+        "  hard owner=enum reader=meth tree=meth k/src/kind.rs:8 in <impl Kind>::tag: ",
+    ] {
+        assert!(
+            merged.lines().any(|l| l.starts_with(line)),
+            "{line:?} not in {merged}"
+        );
+    }
+    // Four use sites of one reader and file: three shown, one counted.
+    let block: Vec<&str> = merged
+        .lines()
+        .skip_while(|l| *l != "  use reader=report file=k/src/user.rs sites=4")
+        .take(5)
+        .collect();
+    assert_eq!(block.len(), 5, "{merged}");
+    assert!(block[1..4]
+        .iter()
+        .all(|l| l.starts_with("    use owner=enum reader=report tree=base k/src/user.rs:")));
+    assert_eq!(block[4], "    and 1 more");
+    // Exactly three sites: all shown, and no line for a rest of none.
+    let block: Vec<&str> = merged
+        .lines()
+        .skip_while(|l| *l != "  use reader=- file=k/src/soft.rs sites=3")
+        .take(5)
+        .collect();
+    assert!(block[1..4]
+        .iter()
+        .all(|l| l.starts_with("    use owner=enum reader=- tree=base k/src/soft.rs:")));
+    assert!(block[4].starts_with("  use reader="), "{merged}");
+    assert!(!merged.contains("and 0 more"), "{merged}");
+    assert_eq!(
+        full.lines()
+            .filter(|l| l.starts_with("  use owner=enum reader=report tree=base k/src/user.rs:"))
+            .count(),
+        4
+    );
+
+    // A submitted tree that moved after its manifest was taken: its graph
+    // is not the manifest's, refused, and nothing is written.
+    write(&meth_tree, "k/src/kind.rs", &with_20.replace("20", "21"));
+    let late = dir.path().join("late");
+    let e = refused(
+        &om_loop(&[
+            "slice",
+            "merge",
+            s(&decomp),
+            s(&base_path),
+            &enum_sub,
+            &meth_sub,
+            "--workspace",
+            s(&root),
+            "--spliced-out",
+            s(&late),
+        ]),
+        1,
+    );
+    assert!(e.starts_with("om-loop: harness.slice:"), "{e}");
+    assert!(!late.exists());
+
+    // The options of the merge are refused elsewhere.
+    let e = refused(
+        &om_loop(&[
+            "slice",
+            "check",
+            s(&decomp),
+            s(&base_path),
+            "--workspace",
+            s(&root),
+            "--seams-out",
+            s(&seams_out),
+        ]),
+        1,
+    );
+    assert!(e.contains("--seams-out belongs to slice merge"), "{e}");
+}
+
 fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
     format!("call\t{id}\t{tool}\t{args}")
 }

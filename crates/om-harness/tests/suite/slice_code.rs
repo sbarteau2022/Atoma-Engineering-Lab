@@ -12,8 +12,9 @@ use super::agent_graph::{Files, A_RS, B_RS, COMMIT};
 use super::code_kit::{code_of, tree, with_file, Tree};
 use om_harness::agent::code::{CodePort, SeamClass};
 use om_harness::agent::slice::{
-    dispatch_check, dispatch_check_code, merge, merge_code, submission_check,
+    dispatch_check, dispatch_check_code, merge, merge_code, splice_check_code, submission_check,
     submission_check_code, CodeMoved, CodeSubmission, Decomposition, Dispatch, Manifest, Merged,
+    SpliceProof, MERGE_SEAM_SITES_SHOWN,
 };
 use om_harness::sha256;
 use om_ir::harness_loop::{SliceRole, SymbolRule};
@@ -942,7 +943,10 @@ fn a_file_two_slices_changed_by_symbol_is_put_together() {
         let again = tree(&with_file(&BASE, "src/kind.rs", &both));
         assert_eq!(entry.key, again.manifest.get(b"src/kind.rs").unwrap().key);
         assert_eq!(m.digest, again.manifest.digest());
-        assert!(m.text().contains("spliced 1\n  src/kind.rs sha256="));
+        assert!(m.text().contains(&format!(
+            "spliced 1\n  src/kind.rs sha256={} unproven: not checked against a graph of the merged tree\n",
+            sha256(both.as_bytes())
+        )));
     }
     // Twice is refused, and a slice of no decomposition is refused.
     let e = merged(&t, THREE, &[("loop", &loop_tree), ("loop", &loop_tree)]).unwrap_err();
@@ -1021,4 +1025,356 @@ fn a_declared_symbol_seam_moves_with_the_owners_surface() {
     .unwrap();
     assert_eq!(m.moved.len(), 1);
     assert_eq!(m.moved[0].path, b"src/kind.rs");
+}
+
+// --------------------------------------------------------- the spliced file
+
+/// The merge of `subs` and then the proof of its spliced files against
+/// `merged_code`, the graph of the merged tree.
+fn proven(
+    t: &Tree,
+    body: &str,
+    subs: &[(&str, &Tree)],
+    change: impl FnOnce(&mut Merged),
+    merged_code: &dyn CodePort,
+) -> Result<Merged, String> {
+    let submissions: Vec<CodeSubmission<'_>> = subs
+        .iter()
+        .map(|(name, tree)| CodeSubmission {
+            slice: name.as_bytes().to_vec(),
+            manifest: &tree.manifest,
+            code: &tree.code,
+        })
+        .collect();
+    let d = decomp(t, body);
+    let mut m = merge_code(&d, &t.manifest, &t.code, &submissions).map_err(|e| e.to_string())?;
+    change(&mut m);
+    splice_check_code(&d, &t.manifest, &t.code, &submissions, &mut m, merged_code)
+        .map_err(|e| e.to_string())?;
+    Ok(m)
+}
+
+/// A merge result whose spliced `src/kind.rs` is `text` instead of what the
+/// merge put together: the bytes, and the manifest entry of those bytes.
+fn splice_replaced(text: &str) -> impl FnOnce(&mut Merged) + '_ {
+    move |m: &mut Merged| {
+        let other = tree(&with_file(&BASE, "src/kind.rs", text));
+        m.spliced = vec![(b"src/kind.rs".to_vec(), text.as_bytes().to_vec())];
+        m.manifest = other.manifest;
+        m.digest = m.manifest.digest();
+    }
+}
+
+/// A clean splice is proven in the graph of the merged tree: the file is
+/// at symbol level there, the two owned definitions are their owners', the
+/// others are the base's, and nothing was gained or lost.
+#[test]
+fn a_clean_splice_is_proven_in_the_graph_of_the_merged_tree() {
+    let t = tree(&BASE);
+    let loop_tree = tree(&with_file(&BASE, "src/kind.rs", &kind_with_c()));
+    let misc_tree = tree(&with_file(&BASE, "src/kind.rs", &kind_with_count_3()));
+    let both = kind_with_c().replace("    2\n}", "    3\n}");
+    let merged_tree = tree(&with_file(&BASE, "src/kind.rs", &both));
+    let subs = [("loop", &loop_tree), ("misc", &misc_tree)];
+    let m = proven(&t, THREE, &subs, |_| {}, &merged_tree.code).unwrap();
+    // Kind and count are owned; the impl block and its method are no
+    // slice's and are the base's.
+    assert_eq!(
+        m.splice_proofs,
+        [SpliceProof {
+            path: b"src/kind.rs".to_vec(),
+            key: merged_tree.manifest.get(b"src/kind.rs").unwrap().key,
+            definitions: 4,
+            owned: 2,
+            base: 2,
+            enclosing: 0,
+        }]
+    );
+    let text = m.text();
+    assert!(
+        text.contains(&format!(
+            "spliced 1\n  src/kind.rs sha256={} proven in the merged graph: definitions=4 owned=2 base=2 enclosing=0\n",
+            sha256(both.as_bytes())
+        )),
+        "{text}"
+    );
+    assert_eq!(
+        proven(&t, THREE, &subs, |_| {}, &merged_tree.code)
+            .unwrap()
+            .text(),
+        text
+    );
+    // A merge that spliced nothing has nothing to prove, whatever graph
+    // is given.
+    let one = proven(&t, THREE, &[("loop", &loop_tree)], |_| {}, &t.code).unwrap();
+    assert_eq!(one.splice_proofs, []);
+}
+
+/// Pieces that do not go together: the graph of the merged tree holds the
+/// spliced file at file level (what a parser answers for bytes that do not
+/// parse), or was built from other bytes, or does not hold it. Each is a
+/// refusal that names the file and the hole.
+#[test]
+fn a_splice_the_merged_graph_cannot_read_as_symbols_is_refused() {
+    let t = tree(&BASE);
+    let loop_tree = tree(&with_file(&BASE, "src/kind.rs", &kind_with_c()));
+    let misc_tree = tree(&with_file(&BASE, "src/kind.rs", &kind_with_count_3()));
+    let both = kind_with_c().replace("    2\n}", "    3\n}");
+    let subs = [("loop", &loop_tree), ("misc", &misc_tree)];
+    let mut floored = code_of(&with_file(&BASE, "src/kind.rs", &both));
+    floored
+        .set_floor("src/kind.rs", "syntax error at line 5: unexpected `}`")
+        .unwrap();
+    let e = proven(&t, THREE, &subs, |_| {}, &floored).unwrap_err();
+    assert_eq!(
+        e,
+        "harness.slice: a spliced file is at file level in the merged tree's code graph: its pieces do not go together as symbols (path=\"src/kind.rs\", side=merged, hole=syntax error at line 5: unexpected `}`)"
+    );
+    // The base tree's graph is not the merged tree's.
+    let e = proven(&t, THREE, &subs, |_| {}, &t.code).unwrap_err();
+    assert!(
+        e.starts_with("harness.slice: the merged tree's code graph was not built from the spliced bytes (path=\"src/kind.rs\", side=merged, manifest_key="),
+        "{e}"
+    );
+    // The bytes handed on as the splice are not the merged manifest's.
+    let merged_tree = tree(&with_file(&BASE, "src/kind.rs", &both));
+    let e = proven(
+        &t,
+        THREE,
+        &subs,
+        |m| m.spliced[0].1.push(b'\n'),
+        &merged_tree.code,
+    )
+    .unwrap_err();
+    assert!(
+        e.starts_with("harness.slice: the merged tree's code graph was not built from the spliced bytes (path=\"src/kind.rs\", side=merged, manifest_key="),
+        "{e}"
+    );
+    // A graph with no such file.
+    let without: Vec<(&str, &str)> = BASE
+        .iter()
+        .copied()
+        .filter(|(p, _)| *p != "src/kind.rs")
+        .collect();
+    let e = proven(&t, THREE, &subs, |_| {}, &code_of(&without)).unwrap_err();
+    assert!(
+        e.starts_with("harness.slice: the merged tree's code graph does not hold a spliced file (path=\"src/kind.rs\", side=merged"),
+        "{e}"
+    );
+}
+
+/// A spliced file that is not what its owners and the base say, symbol by
+/// symbol, is refused naming the file, the symbol and the side it differs
+/// from. Each case is a splice with one thing wrong, read by a graph built
+/// from exactly those bytes.
+#[test]
+fn a_splice_whose_symbols_are_not_their_owners_or_the_bases_is_refused() {
+    let t = tree(&BASE);
+    let loop_tree = tree(&with_file(&BASE, "src/kind.rs", &kind_with_c()));
+    let misc_tree = tree(&with_file(&BASE, "src/kind.rs", &kind_with_count_3()));
+    let both = kind_with_c().replace("    2\n}", "    3\n}");
+    let subs = [("loop", &loop_tree), ("misc", &misc_tree)];
+    let cases: [(String, &str); 6] = [
+        // The method no slice owns moved.
+        (
+            both.replace("Kind::B => 2,", "Kind::B => 9,"),
+            "a symbol no slice owns is not the base's in the spliced file (path=\"src/kind.rs\", symbol=\"<impl Kind>\", side=base, differs=surface)",
+        ),
+        // The enum is not the one its owner submitted: the body.
+        (
+            both.replace("    C,\n", "    D,\n"),
+            "an owned symbol is not its owner's in the spliced file (path=\"src/kind.rs\", symbol=\"Kind\", side=slice loop, differs=surface)",
+        ),
+        // The other owner's function is the base's, not its owner's.
+        (
+            kind_with_c(),
+            "an owned symbol is not its owner's in the spliced file (path=\"src/kind.rs\", symbol=\"count\", side=slice misc, differs=body)",
+        ),
+        // A definition nobody submitted.
+        (
+            format!("{both}\npub fn extra() -> u32 {{\n    1\n}}\n"),
+            "a spliced file gained a definition (path=\"src/kind.rs\", symbol=\"extra\", side=no graph: 0 definitions expected, the merged graph holds 1)",
+        ),
+        // A definition is gone.
+        (
+            both.replace("\npub fn count() -> u32 {\n    3\n}\n", ""),
+            "a spliced file lost a definition (path=\"src/kind.rs\", symbol=\"count\", side=slice misc: 1 definitions expected, the merged graph holds 0)",
+        ),
+        // Bytes between the items, in no symbol.
+        (
+            both.replace("\nimpl Kind {", "\n// moved\nimpl Kind {"),
+            "bytes outside every owned symbol are not the base's in the spliced file (path=\"src/kind.rs\", symbol=-, side=base)",
+        ),
+    ];
+    for (text, want) in &cases {
+        let code = code_of(&with_file(&BASE, "src/kind.rs", text));
+        let e = proven(&t, THREE, &subs, splice_replaced(text), &code).unwrap_err();
+        assert_eq!(e, format!("harness.slice: {want}"), "{text}");
+    }
+}
+
+const TWO_RS: &str = "pub struct T;\n\nimpl T {\n    pub fn a(&self) -> u8 {\n        1\n    }\n    pub fn b(&self) -> u8 {\n        2\n    }\n}\n\npub fn free2() -> u8 {\n    7\n}\n";
+
+/// A definition that encloses owned symbols is in the merged graph what
+/// the owners made of it. With one owner inside it, it is that owner's;
+/// with two, no graph holds it and it is counted as enclosing, held by the
+/// definitions inside it and the bytes outside them.
+#[test]
+fn a_block_that_encloses_owned_symbols_is_its_owners_or_is_counted() {
+    let mut files = BASE.to_vec();
+    files.push(("src/two.rs", TWO_RS));
+    files.sort();
+    let t = tree(&files);
+    let a2 = TWO_RS.replace("        1\n", "        11\n");
+    let b2 = TWO_RS.replace("        2\n", "        22\n");
+    let f2 = TWO_RS.replace("    7\n", "    77\n");
+    let a_tree = tree(&with_file(&files, "src/two.rs", &a2));
+    let b_tree = tree(&with_file(&files, "src/two.rs", &b2));
+    let f_tree = tree(&with_file(&files, "src/two.rs", &f2));
+    let body = "slice one\ninterior-symbol src/two.rs::<impl T>::a\nslice two\ninterior-symbol src/two.rs::<impl T>::b\nslice three\ninterior-symbol src/two.rs::free2\n";
+    // Two owners inside the impl block.
+    let ab = a2.replace("        2\n", "        22\n");
+    let m = proven(
+        &t,
+        body,
+        &[("one", &a_tree), ("two", &b_tree)],
+        |_| {},
+        &code_of(&with_file(&files, "src/two.rs", &ab)),
+    )
+    .unwrap();
+    let p = &m.splice_proofs[0];
+    // T, the impl block, a, b and free2: a and b are their owners', T is
+    // the base's and so is free2 (its owner submitted nothing), and the
+    // block is in no graph.
+    assert_eq!(
+        (p.definitions, p.owned, p.base, p.enclosing),
+        (5, 2, 2, 1),
+        "{p:?}"
+    );
+    assert_eq!(m.spliced[0].1, ab.as_bytes());
+    // One owner inside it, another outside: the block is the first one's.
+    let af = a2.replace("    7\n", "    77\n");
+    let subs = [("one", &a_tree), ("three", &f_tree)];
+    let m = proven(
+        &t,
+        body,
+        &subs,
+        |_| {},
+        &code_of(&with_file(&files, "src/two.rs", &af)),
+    )
+    .unwrap();
+    let p = &m.splice_proofs[0];
+    // a, free2 and the block (slice one's) are owners'; T and b (its
+    // owner submitted nothing) are the base's.
+    assert_eq!(
+        (p.definitions, p.owned, p.base, p.enclosing),
+        (5, 3, 2, 0),
+        "{p:?}"
+    );
+    // ... and a block that is not that owner's is refused, naming it.
+    let wrong = af.replace("        2\n", "        9\n");
+    let other = tree(&with_file(&files, "src/two.rs", &wrong));
+    let e = proven(
+        &t,
+        body,
+        &subs,
+        |m| {
+            m.spliced = vec![(b"src/two.rs".to_vec(), wrong.as_bytes().to_vec())];
+            m.manifest = other.manifest.clone();
+        },
+        &other.code,
+    )
+    .unwrap_err();
+    assert_eq!(
+        e,
+        "harness.slice: an owned symbol is not its owner's in the spliced file (path=\"src/two.rs\", symbol=\"<impl T>\", side=slice one, differs=surface)"
+    );
+}
+
+// ------------------------------------------------------------ the seam text
+
+const MANY_RS: &str = "use crate::kind::Kind;\n\npub fn m1(k: Kind) -> u8 {\n    match k {\n        Kind::A => 1,\n        _ => 0,\n    }\n}\n\npub fn m2(k: Kind) -> u8 {\n    match k {\n        Kind::A => 2,\n        _ => 0,\n    }\n}\n\npub fn m3(k: Kind) -> u8 {\n    match k {\n        Kind::A => 3,\n        _ => 0,\n    }\n}\n\npub fn m4(k: Kind) -> u8 {\n    match k {\n        Kind::A => 4,\n        _ => 0,\n    }\n}\n\npub fn m5(k: Kind) -> u8 {\n    match k {\n        Kind::B => 5,\n        _ => 0,\n    }\n}\n";
+
+/// The merge's text prints the hard, FILE and ABI seams in full and the
+/// soft and use seams bounded: a count for each reader slice and file, the
+/// first sites, and a line for the rest. The digest of every seam's line
+/// is in the text, and `seams_text` is that full list.
+#[test]
+fn the_merge_text_bounds_soft_and_use_seams_and_hides_nothing() {
+    let mut files = BASE.to_vec();
+    files.push(("src/many.rs", MANY_RS));
+    files.sort();
+    let t = tree(&files);
+    let body = "slice loop\ninterior-symbol src/kind.rs::Kind\nslice report\ninterior src/use.rs\nslice wide\ninterior src/many.rs\n";
+    let loop_tree = tree(&with_file(&files, "src/kind.rs", &kind_with_c()));
+    let m = merged(&t, body, &[("loop", &loop_tree)]).unwrap();
+    let soft_in_many = m
+        .code_moved
+        .iter()
+        .filter(|c| c.class == SeamClass::Soft && c.path == b"src/many.rs")
+        .count();
+    assert_eq!(soft_in_many, 5);
+    assert_eq!(MERGE_SEAM_SITES_SHOWN, 3);
+    let text = m.text();
+    let full = m.seams_text();
+    // Every seam is one line of the full list, and its digest is stated.
+    assert_eq!(full.lines().count(), m.code_moved.len());
+    assert!(
+        text.contains(&format!(
+            "computed seams sha256={}\n",
+            sha256(full.as_bytes())
+        )),
+        "{text}"
+    );
+    // The five soft seams of one reader and file: a count, three sites,
+    // and the rest as a number.
+    let block: Vec<&str> = text
+        .lines()
+        .skip_while(|l| *l != "  soft reader=wide file=src/many.rs sites=5")
+        .take(5)
+        .collect();
+    assert_eq!(block.len(), 5, "{text}");
+    for (line, f) in block[1..4].iter().zip(["m1", "m2", "m3"]) {
+        assert!(
+            line.starts_with("    soft owner=loop reader=wide tree=base src/many.rs:")
+                && line.contains(&format!(" in {f}: ")),
+            "{line}"
+        );
+    }
+    assert_eq!(block[4], "    and 2 more");
+    assert!(
+        !text.contains(" in m4: ") && !text.contains(" in m5: "),
+        "{text}"
+    );
+    assert!(
+        full.contains(" in m4: ") && full.contains(" in m5: "),
+        "{full}"
+    );
+    // A group within the bound has no such line.
+    let small: Vec<&str> = text
+        .lines()
+        .skip_while(|l| *l != "  soft reader=report file=src/use.rs sites=1")
+        .take(3)
+        .collect();
+    assert!(small[1].starts_with("    soft owner=loop reader=report tree=base src/use.rs:"));
+    assert!(!small[2].contains("more"), "{text}");
+    // Hard, FILE and ABI seams are each printed, as in the full list.
+    for c in &m.code_moved {
+        let line = full
+            .lines()
+            .find(|l| {
+                l.contains(&format!(" {}:{}", String::from_utf8_lossy(&c.path), c.line))
+                    && l.trim_start().starts_with(c.class.name())
+            })
+            .unwrap();
+        match c.class {
+            SeamClass::Hard | SeamClass::File | SeamClass::Abi => {
+                assert!(text.lines().any(|l| l == line), "{line}")
+            }
+            SeamClass::Soft | SeamClass::Use => {}
+        }
+    }
+    // No line of the bounded text is longer than the full list's, and the
+    // text is shorter than it would be unbounded.
+    assert!(text.lines().filter(|l| l.contains(" soft owner=")).count() < 6 + 1);
 }

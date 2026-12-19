@@ -189,11 +189,30 @@
 //! an audit: soft first (nothing else flags them), then hard, file, abi and
 //! use.
 //!
+//! A file two slices changed by symbol is put together by position
+//! ([`Merged::spliced`]): new bytes that no graph was built from. The merge
+//! is not done until [`splice_check_code`] has proven each such file in a
+//! graph of the merged tree: the file is at symbol level there (a file the
+//! merged graph floors is refused, naming why); the graph was built from
+//! exactly the spliced bytes; every definition inside an owner's symbol
+//! rule has the surface and body digests of the owner's submitted graph;
+//! every other definition has the base graph's; no name gained or lost a
+//! definition; and the bytes outside every owned span are the base's. A
+//! definition that encloses the symbols of two or more owners that changed
+//! the file (an `impl` block two slices changed methods of) is in no single
+//! graph: it is held by count and by the outside digest, and counted as
+//! `enclosing` in the proof. Each refusal names the file, the symbol and
+//! the side it differs from. [`Merged::text`] says `unproven` for a spliced
+//! file until then.
+//!
+//! [`Merged::text`] prints the hard, FILE and ABI seams in full and the
+//! soft and use seams as a count for each reader slice and file with the
+//! first [`MERGE_SEAM_SITES_SHOWN`] sites and an `and K more` line;
+//! [`Merged::seams_text`] is every seam, and its digest is in the text.
+//!
 //! Limits, stated: a symbol a submission adds has no users in the base
 //! tree, and no seam is computed for it (if it shadows an existing name,
-//! that shows as that name's seam only when its surface moved); a file two
-//! slices changed by symbol is put together by position and is not parsed
-//! again here, so the merged tree must be built before it is trusted; and
+//! that shows as that name's seam only when its surface moved); and
 //! the graphs are trusted to be the trees' (their file keys are checked
 //! against the manifests for every file compared, their link step is not
 //! re-run here).
@@ -201,7 +220,7 @@
 //! Provenance: written in this repository (packet CTX-3, 2026-12-19;
 //! version 2 packet CODE-4, 2026-12-19). No code from other repositories.
 
-use super::code::{CodePort, CodeRefusal, CodeSeam, SeamClass, SymbolFact};
+use super::code::{CodePort, CodeRefusal, CodeSeam, FileLevel, SeamClass, SymbolFact};
 use super::workspace::{self, listable, WorkspacePort};
 use crate::digest::sha256;
 use om_ir::harness::Digest32;
@@ -1420,9 +1439,42 @@ pub struct Merged {
     /// then by owner, reader, path and line.
     pub code_moved: Vec<CodeMoved>,
     /// The bytes of each file two or more slices changed by symbol, put
-    /// together from the base and each owner's spans. By path.
+    /// together from the base and each owner's spans. By path. These are
+    /// new bytes no graph was built from: [`splice_check_code`] proves
+    /// them against a graph of the merged tree and fills `splice_proofs`;
+    /// until then the text says `unproven`.
     pub spliced: Vec<(Vec<u8>, Vec<u8>)>,
+    /// One proof per spliced file, by path, once [`splice_check_code`]
+    /// has passed; empty before.
+    pub splice_proofs: Vec<SpliceProof>,
 }
+
+/// What [`splice_check_code`] proved of one spliced file in the graph of
+/// the merged tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpliceProof {
+    pub path: Vec<u8>,
+    /// The key of the spliced bytes, the merged manifest's and the merged
+    /// graph's.
+    pub key: Digest32,
+    /// Definitions the merged graph holds for the file.
+    pub definitions: u32,
+    /// Of them, those inside an owner's symbol rule, equal to the owner's
+    /// submitted graph.
+    pub owned: u32,
+    /// Those equal to the base graph's.
+    pub base: u32,
+    /// Those that enclose symbols of two or more owners that changed the
+    /// file (an `impl` whose methods two slices changed): no single graph
+    /// holds their digests, so they are held by count and by the digest of
+    /// the bytes outside every owned span.
+    pub enclosing: u32,
+}
+
+/// How many soft and use sites [`Merged::text`] prints for each reader
+/// slice and file before the `and K more` line. The hard, FILE and ABI
+/// seams are always printed in full; [`Merged::seams_text`] is every seam.
+pub const MERGE_SEAM_SITES_SHOWN: usize = 3;
 
 /// A declared symbol seam the merge moved.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -1509,32 +1561,106 @@ impl Merged {
                 self.code_moved.iter().filter(|m| m.class == class).count()
             ));
         }
-        for m in &self.code_moved {
-            out.push_str(&format!(
-                "  {} owner={} reader={} tree={} {}:{}{}: {}\n",
-                m.class.name(),
-                String::from_utf8_lossy(&m.owner),
-                String::from_utf8_lossy(&m.reader),
-                String::from_utf8_lossy(&m.tree),
-                String::from_utf8_lossy(&m.path),
-                m.line,
-                match &m.within {
-                    Some(w) => format!(" in {}", String::from_utf8_lossy(w)),
-                    None => String::new(),
-                },
-                m.why
-            ));
+        // Nothing is hidden by the bound below: this is the digest of
+        // every seam's line, the text `seams_text` gives.
+        out.push_str(&format!(
+            "computed seams sha256={}\n",
+            sha256(self.seams_text().as_bytes())
+        ));
+        // The audit order: soft, hard, file, abi, use. A reader must act
+        // on the hard, FILE and ABI seams, so each is printed; the soft
+        // and use seams are counted for each reader slice and file, with
+        // the first sites.
+        for class in [
+            SeamClass::Soft,
+            SeamClass::Hard,
+            SeamClass::File,
+            SeamClass::Abi,
+            SeamClass::Use,
+        ] {
+            let of_class = || self.code_moved.iter().filter(move |m| m.class == class);
+            match class {
+                SeamClass::Hard | SeamClass::File | SeamClass::Abi => {
+                    for m in of_class() {
+                        out.push_str(&seam_line(m));
+                    }
+                }
+                SeamClass::Soft | SeamClass::Use => {
+                    let mut groups: Vec<(&[u8], &[u8], Vec<&CodeMoved>)> = Vec::new();
+                    for m in of_class() {
+                        match groups
+                            .iter_mut()
+                            .find(|(r, p, _)| *r == m.reader.as_slice() && *p == m.path.as_slice())
+                        {
+                            Some((_, _, list)) => list.push(m),
+                            None => groups.push((&m.reader, &m.path, vec![m])),
+                        }
+                    }
+                    groups.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+                    for (reader, path, list) in groups {
+                        out.push_str(&format!(
+                            "  {} reader={} file={} sites={}\n",
+                            class.name(),
+                            String::from_utf8_lossy(reader),
+                            String::from_utf8_lossy(path),
+                            list.len()
+                        ));
+                        for m in list.iter().take(MERGE_SEAM_SITES_SHOWN) {
+                            out.push_str("  ");
+                            out.push_str(&seam_line(m));
+                        }
+                        if list.len() > MERGE_SEAM_SITES_SHOWN {
+                            out.push_str(&format!(
+                                "    and {} more\n",
+                                list.len() - MERGE_SEAM_SITES_SHOWN
+                            ));
+                        }
+                    }
+                }
+            }
         }
         out.push_str(&format!("spliced {}\n", self.spliced.len()));
         for (p, b) in &self.spliced {
+            let proof = match self.splice_proofs.iter().find(|x| x.path == *p) {
+                Some(x) => format!(
+                    "proven in the merged graph: definitions={} owned={} base={} enclosing={}",
+                    x.definitions, x.owned, x.base, x.enclosing
+                ),
+                None => "unproven: not checked against a graph of the merged tree".to_string(),
+            };
             out.push_str(&format!(
-                "  {} sha256={}\n",
+                "  {} sha256={} {proof}\n",
                 String::from_utf8_lossy(p),
                 sha256(b)
             ));
         }
         out
     }
+
+    /// Every computed seam, one line each, in audit order: the full list
+    /// [`Merged::text`] bounds. Its SHA-256 is the `computed seams sha256`
+    /// line of that text.
+    pub fn seams_text(&self) -> String {
+        self.code_moved.iter().map(seam_line).collect()
+    }
+}
+
+/// One computed seam as a line of text.
+fn seam_line(m: &CodeMoved) -> String {
+    format!(
+        "  {} owner={} reader={} tree={} {}:{}{}: {}\n",
+        m.class.name(),
+        String::from_utf8_lossy(&m.owner),
+        String::from_utf8_lossy(&m.reader),
+        String::from_utf8_lossy(&m.tree),
+        String::from_utf8_lossy(&m.path),
+        m.line,
+        match &m.within {
+            Some(w) => format!(" in {}", String::from_utf8_lossy(w)),
+            None => String::new(),
+        },
+        m.why
+    )
 }
 
 /// The merge of the module docs. `submissions` names each submitting slice
@@ -1637,6 +1763,7 @@ pub fn merge(
         moved_symbols: Vec::new(),
         code_moved: Vec::new(),
         spliced: Vec::new(),
+        splice_proofs: Vec::new(),
     })
 }
 
@@ -2327,6 +2454,7 @@ pub fn merge_code(
         moved_symbols,
         code_moved,
         spliced,
+        splice_proofs: Vec::new(),
     })
 }
 
@@ -2334,8 +2462,9 @@ pub fn merge_code(
 /// owner's definitions replaced by the owner's, definition for definition
 /// in span order. The submission check proved for each owner that its tree
 /// differs from the base only inside those spans and holds as many of
-/// them, so the result holds every owner's change and nothing else. It is
-/// put together by position and not parsed again here.
+/// them, so the result holds every owner's change and nothing else as
+/// bytes. It is put together by position and no graph was built from it:
+/// [`splice_check_code`] proves it in a graph of the merged tree.
 fn splice<'s>(
     base: &Manifest,
     base_port: &dyn CodePort,
@@ -2377,13 +2506,9 @@ fn splice<'s>(
                 .code
                 .symbol(path, &sym.rule.name)
                 .map_err(|r| cannot(format!("slice={}: {r}", shown(&set.slice))))?;
-            if now.len() != sym.defs.len() {
-                return Err(cannot(format!(
-                    "slice={}: {} has another number of definitions",
-                    shown(&set.slice),
-                    sym.rule.text()
-                )));
-            }
+            // The submission check already refused another number of
+            // definitions, and [`splice_check_code`] refuses a result that
+            // lost or gained one.
             for (d, f) in sym.defs.iter().zip(&now) {
                 let Some(cut) = theirs.get(f.start as usize..f.end as usize) else {
                     return Err(cannot(format!(
@@ -2412,6 +2537,251 @@ fn splice<'s>(
     }
     out.extend_from_slice(&old[at..]);
     Ok(out)
+}
+
+/// The proof of the spliced files of a [`merge_code`] result (see the
+/// module docs): `merged_port` is the code graph of the merged tree, the
+/// other arguments are the merge's own. On success `merged.splice_proofs`
+/// holds one proof for each spliced file; a merge that spliced nothing
+/// passes with none. Every refusal names the file, the symbol and the
+/// side it differs from.
+pub fn splice_check_code(
+    d: &Decomposition,
+    base: &Manifest,
+    base_port: &dyn CodePort,
+    submissions: &[CodeSubmission<'_>],
+    merged: &mut Merged,
+    merged_port: &dyn CodePort,
+) -> Result<(), OmError> {
+    let dispatch = dispatch_check_code(d, base, base_port)?;
+    let mut proofs = Vec::new();
+    for (path, bytes) in &merged.spliced {
+        let no = |what: &'static str, detail: String| {
+            refuse(what, format!("path={}, {detail}", shown(path)))
+        };
+        let Some(entry) = merged.manifest.get(path) else {
+            return Err(no(
+                "a spliced file is not in the merged manifest",
+                "side=merged".to_string(),
+            ));
+        };
+        let file = merged_port.file(path).map_err(|r| {
+            no(
+                "the merged tree's code graph does not hold a spliced file",
+                format!("side=merged: {r}"),
+            )
+        })?;
+        if file.key != entry.key || entry.content != sha256(bytes) {
+            return Err(no(
+                "the merged tree's code graph was not built from the spliced bytes",
+                format!(
+                    "side=merged, manifest_key={}, graph_key={}",
+                    entry.key, file.key
+                ),
+            ));
+        }
+        if let FileLevel::FileOnly(why) = &file.level {
+            return Err(no(
+                "a spliced file is at file level in the merged tree's code graph: its pieces do not go together as symbols",
+                format!("side=merged, hole={why}"),
+            ));
+        }
+        // Who owns what in this file, and whose graph speaks for it: the
+        // owner's submitted graph when it changed the file, else the base.
+        struct Owner<'x> {
+            slice: &'x [u8],
+            rules: Vec<&'x ResolvedSymbol>,
+            port: Option<&'x dyn CodePort>,
+        }
+        let mut owners: Vec<Owner<'_>> = Vec::new();
+        for r in &dispatch.slices {
+            let rules: Vec<&ResolvedSymbol> = r
+                .interior_symbols
+                .iter()
+                .filter(|s| s.rule.path == *path)
+                .collect();
+            if rules.is_empty() {
+                continue;
+            }
+            let sub = submissions.iter().find(|s| s.slice == r.spec.name);
+            let changed = sub.is_some_and(|s| {
+                s.manifest.get(path).map(|e| e.key) != base.get(path).map(|e| e.key)
+            });
+            owners.push(Owner {
+                slice: &r.spec.name,
+                rules,
+                port: sub.filter(|_| changed).map(|s| s.code),
+            });
+        }
+        let symbols = |port: &dyn CodePort, side: &str| {
+            port.symbols_of(path).map_err(|r| {
+                no(
+                    "a code graph cannot list the symbols of a spliced file",
+                    format!("side={side}: {r}"),
+                )
+            })
+        };
+        let base_syms = symbols(base_port, "base")?;
+        let merged_syms = symbols(merged_port, "merged")?;
+        // What the merged graph must hold: name, the digests when one
+        // graph holds them, and the side they come from.
+        type Want = (Vec<u8>, Option<(Digest32, Digest32)>, String);
+        let mut want: Vec<Want> = Vec::new();
+        for f in &base_syms {
+            if owners
+                .iter()
+                .any(|o| o.rules.iter().any(|r| name_within(&f.name, &r.rule.name)))
+            {
+                continue;
+            }
+            // The owners that changed the file and own a symbol inside
+            // this one.
+            let inside: Vec<&Owner<'_>> = owners
+                .iter()
+                .filter(|o| {
+                    o.port.is_some() && o.rules.iter().any(|r| name_within(&r.rule.name, &f.name))
+                })
+                .collect();
+            match inside.as_slice() {
+                [] => want.push((
+                    f.name.clone(),
+                    Some((f.surface, f.body)),
+                    "base".to_string(),
+                )),
+                [one] => {
+                    let side = format!("slice {}", String::from_utf8_lossy(one.slice));
+                    let port = one.port.unwrap_or(base_port);
+                    let nth = base_syms
+                        .iter()
+                        .filter(|b| b.name == f.name)
+                        .position(|b| b.start == f.start)
+                        .unwrap_or(0);
+                    let theirs: Vec<SymbolFact> = symbols(port, &side)?
+                        .into_iter()
+                        .filter(|t| t.name == f.name)
+                        .collect();
+                    let Some(t) = theirs.get(nth) else {
+                        return Err(no(
+                            "a spliced file lost a definition",
+                            format!(
+                                "symbol={}, side={side}: its graph holds {} definitions of the name",
+                                shown(&f.name),
+                                theirs.len()
+                            ),
+                        ));
+                    };
+                    want.push((f.name.clone(), Some((t.surface, t.body)), side));
+                }
+                [_, _, ..] => want.push((f.name.clone(), None, "base".to_string())),
+            }
+        }
+        let mut cuts: [Vec<(u32, u32)>; 2] = [Vec::new(), Vec::new()];
+        for o in &owners {
+            let side = match o.port {
+                Some(_) => format!("slice {}", String::from_utf8_lossy(o.slice)),
+                None => "base".to_string(),
+            };
+            let port = o.port.unwrap_or(base_port);
+            for f in symbols(port, &side)? {
+                if o.rules.iter().any(|r| name_within(&f.name, &r.rule.name)) {
+                    want.push((f.name, Some((f.surface, f.body)), side.clone()));
+                }
+            }
+            for r in &o.rules {
+                cuts[0].extend(r.defs.iter().map(|d| (d.start, d.end)));
+                cuts[1].extend(
+                    merged_syms
+                        .iter()
+                        .filter(|f| f.name == r.rule.name)
+                        .map(|f| (f.start, f.end)),
+                );
+            }
+        }
+        // The set of definitions: nothing gained, nothing lost.
+        let mut names: Vec<&[u8]> = want
+            .iter()
+            .map(|w| w.0.as_slice())
+            .chain(merged_syms.iter().map(|f| f.name.as_slice()))
+            .collect();
+        names.sort();
+        names.dedup();
+        let mut proof = SpliceProof {
+            path: path.clone(),
+            key: entry.key,
+            definitions: merged_syms.len() as u32,
+            owned: 0,
+            base: 0,
+            enclosing: 0,
+        };
+        for name in names {
+            let wanted: Vec<&Want> = want.iter().filter(|w| w.0 == name).collect();
+            let found: Vec<&SymbolFact> = merged_syms.iter().filter(|f| f.name == name).collect();
+            if wanted.len() != found.len() {
+                let side = wanted.first().map_or("no graph", |w| w.2.as_str());
+                return Err(no(
+                    if found.len() > wanted.len() {
+                        "a spliced file gained a definition"
+                    } else {
+                        "a spliced file lost a definition"
+                    },
+                    format!(
+                        "symbol={}, side={side}: {} definitions expected, the merged graph holds {}",
+                        shown(name),
+                        wanted.len(),
+                        found.len()
+                    ),
+                ));
+            }
+            for (w, f) in wanted.iter().zip(&found) {
+                let Some((surface, body)) = w.1 else {
+                    proof.enclosing += 1;
+                    continue;
+                };
+                let differs = if f.surface != surface {
+                    Some("surface")
+                } else if f.body != body {
+                    Some("body")
+                } else {
+                    None
+                };
+                if let Some(which) = differs {
+                    return Err(no(
+                        if w.2 == "base" {
+                            "a symbol no slice owns is not the base's in the spliced file"
+                        } else {
+                            "an owned symbol is not its owner's in the spliced file"
+                        },
+                        format!("symbol={}, side={}, differs={which}", shown(name), w.2),
+                    ));
+                }
+                if w.2 == "base" {
+                    proof.base += 1;
+                } else {
+                    proof.owned += 1;
+                }
+            }
+        }
+        for c in &mut cuts {
+            c.sort();
+        }
+        let outside = |port: &dyn CodePort, cuts: &[(u32, u32)], side: &str| {
+            port.outside_digest(path, cuts).map_err(|r| {
+                no(
+                    "the owned spans of a spliced file do not cut it",
+                    format!("side={side}: {r}"),
+                )
+            })
+        };
+        if outside(base_port, &cuts[0], "base")? != outside(merged_port, &cuts[1], "merged")? {
+            return Err(no(
+                "bytes outside every owned symbol are not the base's in the spliced file",
+                "symbol=-, side=base".to_string(),
+            ));
+        }
+        proofs.push(proof);
+    }
+    merged.splice_proofs = proofs;
+    Ok(())
 }
 
 /// The slice whose interior holds the site `start` of `path` in the tree
