@@ -741,6 +741,7 @@ fn the_report_reads_the_record_through_this_servers_own_edge_and_lane_r() {
         "  prompt tokens, prepared requests in order: 8 18\n",
         "  prompt tokens: min 8 / median 8 / p90 8 / max 18 (n=2)\n",
         "  requests after the first that hold an earlier request's whole prompt as their prefix: 1 of 1\n",
+        "  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): none\n",
         "  prefix an earlier request already held: 8 of 18 prompt tokens after the first request (0.4444)\n",
         "  replies walked: 2; replies whose text the tokenizer refused: 0\n",
         // Reply 1 is [256]: the store drafts [257 256 258 ;] after "<x>a:",
@@ -769,6 +770,56 @@ fn the_report_reads_the_record_through_this_servers_own_edge_and_lane_r() {
             .join("\n")
     };
     assert_eq!(strip(&text), strip(&again));
+}
+
+/// A request that does not begin with the prompt before it is named, with how
+/// much of that prompt it keeps: the report has to say which exchange broke a
+/// prefix cache and where, or the count alone sends a reader to a debugger.
+#[test]
+fn the_report_names_the_request_that_rewrites_earlier_context() {
+    // Prompt 1 is "<x>u:abc;<x>a:" = [259 u : 257 ; 259 a :], 8 ids. Prompt 2
+    // is "<x>u:ab;<x>a:" = [259 u : 256 ; 259 a :], 8 ids, and shares only
+    // [259 u :] with prompt 1. Prompt 3 extends prompt 2 by its reply and a
+    // second user turn, so it is not named.
+    let ask_1 = r#"{"messages":[{"role":"user","content":"abc"}],"temperature":0,"max_tokens":4}"#;
+    let ask_2 = r#"{"messages":[{"role":"user","content":"ab"}],"temperature":0,"max_tokens":4}"#;
+    let ask_3 = r#"{"messages":[{"role":"user","content":"ab"},{"role":"assistant","content":"ab"},{"role":"user","content":"aa"}],"temperature":0,"max_tokens":4}"#;
+    let upstream = Upstream::start(vec![
+        Reply::Json(200, completion("ab", 8, 1)),
+        Reply::Json(200, completion("ab", 8, 1)),
+        Reply::Json(200, completion("ab", 18, 1)),
+    ]);
+    let run = Dir::new("relay-report-break");
+    let (srv, addr) = live(&upstream, &run.0, &[]);
+    for ask in [ask_1, ask_2, ask_3] {
+        let (status, _, _) = http(addr, "POST", "/v1/chat/completions", ask);
+        assert_eq!(status, "HTTP/1.1 200 OK");
+    }
+    assert_eq!(srv.terminate().0, 0);
+    let edge = text_edge();
+    let limits = om_server::ServerConfig::default();
+    let text = report(
+        &run.0,
+        &Inputs {
+            text: Some(&edge),
+            recall: None,
+            harness_run: None,
+            max_prompt_tokens: limits.max_prompt_tokens,
+            max_new_tokens: limits.max_new_tokens,
+        },
+    )
+    .unwrap();
+    println!("{text}");
+    for line in [
+        "  prepared: 3 of 3; refused by reason: none\n",
+        "  prompt tokens, prepared requests in order: 8 8 18\n",
+        "  requests after the first that hold an earlier request's whole prompt as their prefix: 1 of 2\n",
+        "  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): 2: 3 of 8\n",
+        // 3 held by request 2, 8 by request 3, of 8 + 18.
+        "  prefix an earlier request already held: 11 of 26 prompt tokens after the first request (0.4231)\n",
+    ] {
+        assert!(text.contains(line), "no line {line:?} in:\n{text}");
+    }
 }
 
 /// The TLS transport against a real HTTPS host: the proxy tunnel (when

@@ -256,6 +256,50 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
       e. Nothing in this part is a timing, a model result or a recall result. upstream_ms
          was recorded against a loopback fixture and is not reported.
 
+  6.4 Result 3, POST HOC (not preregistered): a cross-check the harness thread asked for
+      after it built HAR-ARGS (PR 131, submit/harness-r22 at 28f7d22). Run on a scratch
+      merge of d2a80b4 with 28f7d22 that is on no branch (two conflicts: Cargo.lock, ours
+      kept; om-harness-model tests/suite/main.rs, both mod lines kept). Fixture replies.
+        arm A: every reported line as in 6.2 (471 ... 787, whole-prefix 5 of 5).
+        arm B: prepared 6 of 6, refused none. HAR-ARGS does what it was written for.
+               prompt tokens 471 527 588 764 840 899; whole-prefix 4 of 5;
+               request 4 keeps 467 of request 3's 588 tokens.
+      Cause, established. The Qwen3.5 chat template (chat_template.jinja lines 67-76 and
+      100-104) opens every assistant turn that comes AFTER the last user message that is
+      not a tool response with "<think>\n\n</think>\n\n", and writes assistant turns
+      before that message without it. om-loop sends every notice as a user message
+      (om-harness-model wire.rs:198). The held call's refusal is a notice, so at request
+      4 the last query moves from the task to the notice and both assistant turns
+      before it lose their think block. What survives is the system text, the tools and
+      the task: 467 tokens, request 1's 471 less the 4 of the generation prompt's own
+      think block. Checked with an independent renderer (jinja2 on the same template
+      file): requests 2, 3, 5 and 6 extend the request before them, request 4 shares
+      1988 of 2489 characters, and the two texts part exactly at that block.
+      What it means beyond held calls. Nothing here is special to HAR-ARGS. The harness
+      has seven other notice kinds on main (time warning, time up, schedule, idle,
+      repeat, truncated, archive pointer), all sent as user messages. Under this
+      template each one makes a prefix cache drop every assistant and tool turn since
+      the previous user message, which in an agent run is the whole tool chain since the
+      task. The cost grows with the run: 121 tokens re-encoded here on a 2-call
+      history, all of it on a long one. Ordinary chat pays the same rule at each new
+      user turn, but there the span since the last query is one reply.
+      Not measured: a served cache (no engine in a relay), a model (fixture replies),
+      other chat templates (the rule is read from this one file only).
+      Options, for the harness thread (packet HAR-NOTICE, part 7); not decided here:
+        a. a notice that answers a reply rides in that reply's last tool result where
+           there is one, so no user message is added and nothing is re-rendered;
+        b. a held call stays a native call whose arguments are a placeholder object
+           and its refusal is an ordinary tool result (append-only on every edge);
+        c. not the server edge: the text of earlier turns changes, so no exact prefix
+           reuse applies, and rendering against the template's rule departs from the
+           layout the model was trained on.
+      Instrument. The report gained one line after this run, with a test
+      (`the_report_names_the_request_that_rewrites_earlier_context`): "requests that
+      rewrite earlier context (exchange: tokens kept of the prepared prompt before
+      it)". On the kept records it reads "none" for arm A and "4: 467 of 588" for arm B.
+      6.3 b stands for arm A and is now bounded: om-loop's context is append-only
+      under this template UNTIL a notice is sent.
+
 7. NEXT (packets, re-ranked by part 6)
   RELAY-LIVE  the first live runs (4.3): select the environment that allows the API hosts,
               save the keys as secrets, one thread, one task per model. Model ids are read
@@ -266,6 +310,11 @@ Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
               including our own edge. Fix-and-test: arm B of scripts/bench/relay_harness.sh
               then reports prepared 6 of 6, and a replay of an arm B record made before
               the change misses at turn 4 by design (the request changed).
+  HAR-NOTICE  (harness thread; found by 6.4) every om-loop notice is a user message, and
+              under the Qwen3.5 template a user message re-renders every assistant turn
+              since the one before it. Decide the notice's carrier (6.4 a or b) by what
+              the report then reads on arm B and on a run with a time warning: "requests
+              that rewrite earlier context: none". HAR-ARGS itself is built (PR 131).
   RELAY-2     recorded agentic load on our own engine: take a live record's requests, run
               them through `om-server --engine reference|mlx` with the recorded reply
               committed token by token (AgentReplay's teacher-forced replay), so the

@@ -268,6 +268,9 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
         let (mut whole, mut later) = (0u64, 0u64);
         let mut sizes = Vec::new();
         let mut earlier: Vec<usize> = Vec::new();
+        // Later requests that hold no earlier prompt whole: the exchange, and
+        // how much of the prepared request before it they still begin with.
+        let mut breaks: Vec<String> = Vec::new();
         for (i, e) in v.exchanges.iter().enumerate() {
             let body = own_body(&e.request).unwrap_or_else(|| e.request.clone());
             match edge.prepare(
@@ -296,6 +299,18 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
                         later_sum += ids.len() as u64;
                         later += 1;
                         whole += u64::from(all);
+                        if !all {
+                            let before = earlier
+                                .last()
+                                .and_then(|&j| prompts[j].as_deref())
+                                .unwrap_or(&[]);
+                            breaks.push(format!(
+                                "{}: {} of {}",
+                                i + 1,
+                                common_prefix(&ids, before),
+                                before.len()
+                            ));
+                        }
                     }
                     prompts[i] = Some(ids);
                     earlier.push(i);
@@ -335,6 +350,21 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
             let _ = writeln!(
                 out,
                 "  requests after the first that hold an earlier request's whole prompt as their prefix: {whole} of {later}"
+            );
+            let _ = writeln!(
+                out,
+                "  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it){}: {}",
+                if breaks.len() > 32 { " (first 32)" } else { "" },
+                if breaks.is_empty() {
+                    "none".into()
+                } else {
+                    breaks
+                        .iter()
+                        .take(32)
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                }
             );
             let _ = writeln!(
                 out,
