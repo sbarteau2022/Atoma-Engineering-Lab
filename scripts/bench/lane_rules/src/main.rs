@@ -790,6 +790,8 @@ struct Locate {
     t_accepted: u64,
     /// Part 10.3, where T is silent: SH2, SH3, SH4, SH6, SHM.
     sh: [Arm; 5],
+    /// SHM's answers by exact agreements among the 4 aligned places (1 to 4).
+    anchors: [Arm; 4],
 }
 
 fn locate(t: &[u32], structural: &[bool], from: usize) -> Locate {
@@ -875,8 +877,9 @@ fn locate(t: &[u32], structural: &[bool], from: usize) -> Locate {
                         best = Some(((exact, m), k));
                     }
                 }
-                if let Some((_, k)) = best {
+                if let Some(((exact, _), k)) = best {
                     out.sh[4].add(follow(k), false);
+                    out.anchors[exact - 1].add(follow(k), false);
                 }
             }
             if let Some(occ) = seen.get(&ids[j]).filter(|_| acc < want) {
@@ -1244,6 +1247,25 @@ fn main() -> ExitCode {
                 100.0 * a.answered as f64 / b,
                 a.accepted as f64 / b,
                 100.0 * a.accepted as f64 / r.t_accepted.max(1) as f64,
+                100.0 * a.wrong as f64 / a.answered.max(1) as f64
+            );
+        }
+        println!();
+    }
+    println!();
+    println!("10.5 exploratory, not a line: SHM by exact agreements among the 4 aligned places: answers % of boundaries / accepted tokens per answer / nothing accepted % of answers");
+    println!(
+        "{:<6} | {:>17} | {:>17} | {:>17} | {:>17}",
+        "corpus", "1 anchor", "2 anchors", "3 anchors", "4 anchors"
+    );
+    for (name, r) in &part10 {
+        let b = r.boundaries.max(1) as f64;
+        print!("{name:<6}");
+        for a in &r.anchors {
+            print!(
+                " | {:>5.2} {:>5.2} {:>5.1}",
+                100.0 * a.answered as f64 / b,
+                a.accepted as f64 / a.answered.max(1) as f64,
                 100.0 * a.wrong as f64 / a.answered.max(1) as f64
             );
         }
