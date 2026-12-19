@@ -10,6 +10,9 @@
 //! `old+new` scores the second file only. With no corpus it runs the self
 //! test and the stream counts alone.
 //!
+//! With corpora it then scores part 7's arms (most recent and most
+//! relational): E, S, V, R and the oracles O8 and Oall.
+//!
 //! Provenance: written in this repository for LANE-RECENCY, 2026-12-18.
 
 use std::collections::HashMap;
@@ -300,6 +303,160 @@ fn score(tokens: &[u32], from: usize) -> (Score, u64, u64) {
     (s, sam.switches, sam.walked)
 }
 
+/// Part 7: how many of the last `FRAME` structural tokens before `a` and
+/// before `b` agree, read backwards until the first difference.
+const FRAME: usize = 8;
+const CANDS: usize = 8;
+
+struct Skeleton {
+    /// Positions of structural tokens, ascending.
+    at: Vec<u32>,
+    /// `before[p]`: structural tokens at positions below `p`.
+    before: Vec<u32>,
+}
+
+impl Skeleton {
+    fn new(structural: &[bool]) -> Skeleton {
+        let mut at = Vec::new();
+        let mut before = Vec::with_capacity(structural.len() + 1);
+        for (i, &s) in structural.iter().enumerate() {
+            before.push(at.len() as u32);
+            if s {
+                at.push(i as u32);
+            }
+        }
+        before.push(at.len() as u32);
+        Skeleton { at, before }
+    }
+
+    fn relation(&self, t: &[u32], a: usize, b: usize) -> usize {
+        let (na, nb) = (self.before[a] as usize, self.before[b] as usize);
+        let mut k = 0;
+        while k < FRAME
+            && k < na
+            && k < nb
+            && t[self.at[na - 1 - k] as usize] == t[self.at[nb - 1 - k] as usize]
+        {
+            k += 1;
+        }
+        k
+    }
+}
+
+/// Arms of part 7.4 in order: E, S, V, R, O8, Oall.
+#[derive(Default)]
+struct Relational {
+    scored: u64,
+    hit: [u64; 6],
+    run: [u64; 4],
+    /// Positions where the 8 candidates do not all continue the same way.
+    split: u64,
+    /// Sum of candidates held (at most 8) and of all occurrences.
+    cands: u64,
+    occurrences: u64,
+}
+
+fn run_from(t: &[u32], end: usize, i: usize) -> usize {
+    let mut run = 0;
+    while run < DRAFT
+        && end + 1 + run <= i
+        && i + 1 + run < t.len()
+        && t[end + 1 + run] == t[i + 1 + run]
+    {
+        run += 1;
+    }
+    run
+}
+
+/// Literal agreement of the strings ending at `e` and at `i`, up to `cap`.
+fn agree(t: &[u32], e: usize, i: usize, cap: usize) -> usize {
+    let mut k = 0;
+    while k < cap && k <= e && t[e - k] == t[i - k] {
+        k += 1;
+    }
+    k
+}
+
+fn relational(t: &[u32], structural: &[bool], from: usize) -> Relational {
+    let sk = Skeleton::new(structural);
+    let mut sam = Sam::new();
+    let mut r = Relational::default();
+    let mut grams: HashMap<[u32; 3], Vec<u32>> = HashMap::new();
+    let n = t.len();
+    for i in 0..n {
+        let g = sam.push(t[i]);
+        let key = (i >= 2).then(|| [t[i - 2], t[i - 1], t[i]]);
+        if let (Some(g), Some(key)) = (g, key) {
+            if g.len >= MIN_MATCH && i >= from && i + 1 < n {
+                let len = g.len as usize;
+                let ends = grams.get(&key).map(Vec::as_slice).unwrap_or(&[]);
+                // Every earlier occurrence of the longest match, most recent first.
+                let mut cand: Vec<usize> = Vec::new();
+                let (mut all, mut any) = (0u64, false);
+                for &e in ends.iter().rev() {
+                    let e = e as usize;
+                    if agree(t, e, i, len) == len {
+                        all += 1;
+                        any |= t[e + 1] == t[i + 1];
+                        if cand.len() < CANDS {
+                            cand.push(e);
+                        }
+                    }
+                }
+                assert_eq!(cand.first().copied(), Some(g.e as usize), "E at {i}");
+                r.scored += 1;
+                r.cands += cand.len() as u64;
+                r.occurrences += all;
+                let next = |e: usize| t[e + 1];
+                r.split += u64::from(cand.iter().any(|&e| next(e) != next(cand[0])));
+                let start = i + 1 - len;
+                // S: highest relation, ties to the most recent.
+                let mut s = cand[0];
+                let mut best = sk.relation(t, start, s + 1 - len);
+                for &e in &cand[1..] {
+                    let rel = sk.relation(t, start, e + 1 - len);
+                    if rel > best {
+                        (s, best) = (e, rel);
+                    }
+                }
+                // V: the continuation most candidates hold, ties to the most recent holder.
+                let mut v = cand[0];
+                let mut votes = 0;
+                for &e in &cand {
+                    let c = cand.iter().filter(|&&x| next(x) == next(e)).count();
+                    if c > votes {
+                        (v, votes) = (e, c);
+                    }
+                }
+                // R: over the most recent occurrences of the last 3 tokens,
+                // relation first, then the longest literal match, then recent.
+                let mut rr = (0usize, 0usize, 0usize);
+                let mut first = true;
+                for &e in ends.iter().rev().take(CANDS) {
+                    let e = e as usize;
+                    let rel = sk.relation(t, i - 2, e - 2);
+                    let lit = agree(t, e, i, len);
+                    if first || (rel, lit) > (rr.1, rr.2) {
+                        rr = (e, rel, lit);
+                        first = false;
+                    }
+                }
+                for (k, e) in [cand[0], s, v, rr.0].into_iter().enumerate() {
+                    let run = run_from(t, e, i);
+                    r.hit[k] += u64::from(run > 0);
+                    r.run[k] += run as u64;
+                }
+                r.hit[4] += u64::from(cand.iter().any(|&e| next(e) == next(i)));
+                r.hit[5] += u64::from(any);
+            }
+        }
+        if let Some(key) = key {
+            grams.entry(key).or_default().push(i as u32);
+        }
+    }
+    r
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match self_test() {
@@ -368,6 +525,18 @@ fn main() -> ExitCode {
             .map(|i| i.ids)
             .map_err(|e| format!("{path}: {e:?}"))
     };
+    // Structural: decoded bytes not empty, no ASCII letter or digit, and no
+    // byte of a non-ASCII character (those count as content).
+    let structural = |ids: &[u32]| -> Vec<bool> {
+        ids.iter()
+            .map(|&id| {
+                program.bytes_of(id).is_some_and(|b| {
+                    !b.is_empty() && b.iter().all(|c| c.is_ascii() && !c.is_ascii_alphanumeric())
+                })
+            })
+            .collect()
+    };
+    let mut part7: Vec<(String, Relational)> = Vec::new();
     println!();
     println!("H-2 to H-4  rules on real token streams (E exact, B carry, C first); positions with a match of {MIN_MATCH} or more");
     println!(
@@ -411,6 +580,10 @@ fn main() -> ExitCode {
                 }
             },
         };
+        part7.push((
+            name.to_string(),
+            relational(&tokens, &structural(&tokens), from),
+        ));
         let (s, sw, _) = score(&tokens, from);
         let pct = |x: u64| 100.0 * x as f64 / s.scored.max(1) as f64;
         let mean = |x: u64| x as f64 / s.scored.max(1) as f64;
@@ -428,6 +601,24 @@ fn main() -> ExitCode {
             pct(s.same[2]),
             pct(s.carried),
             sw as f64 / tokens.len().max(1) as f64
+        );
+    }
+    println!();
+    println!("H-6 to H-9  which occurrence to draft from (part 7): E recent, S relation among the 8 most recent of the longest match, V vote, R relation first over the last 3 tokens, O8 and Oall oracles");
+    println!(
+        "{:<6} {:>7} | {:>6} {:>6} {:>6} {:>6} | {:>6} {:>6} | {:>6} {:>6} {:>6} {:>6} | {:>6} {:>6} {:>8}",
+        "corpus", "scored", "hit E", "hit S", "hit V", "hit R", "O8", "Oall", "run E", "run S", "run V", "run R", "split", "cands", "occur"
+    );
+    for (name, r) in &part7 {
+        let pct = |x: u64| 100.0 * x as f64 / r.scored.max(1) as f64;
+        let mean = |x: u64| x as f64 / r.scored.max(1) as f64;
+        println!(
+            "{name:<6} {:>7} | {:>6.2} {:>6.2} {:>6.2} {:>6.2} | {:>6.2} {:>6.2} | {:>6.3} {:>6.3} {:>6.3} {:>6.3} | {:>6.2} {:>6.2} {:>8.1}",
+            r.scored,
+            pct(r.hit[0]), pct(r.hit[1]), pct(r.hit[2]), pct(r.hit[3]),
+            pct(r.hit[4]), pct(r.hit[5]),
+            mean(r.run[0]), mean(r.run[1]), mean(r.run[2]), mean(r.run[3]),
+            pct(r.split), mean(r.cands), mean(r.occurrences)
         );
     }
     ExitCode::SUCCESS

@@ -243,3 +243,56 @@ Parts 1 to 4 are written and committed BEFORE any measurement of part 5 is run.
           KILL: R at or above E on two or more of the four (then relation
           first is the better order and the lane's rule is the wrong way round).
       If H-6 is killed, H-7 and H-8 are reported but cannot hold.
+
+  7.6 RESULTS (2026-12-19, cloud host; tool at this commit, corpora pinned as in
+      part 4; raw output in lane-recency-rule.out.txt, last table; the E column
+      reproduces part 5's E to the digit and the tool asserts at every scored
+      position that its first candidate is the automaton's exact end).
+      "Structural" as built: decoded bytes not empty, every byte ASCII and none
+      a letter or digit (a non-ASCII character counts as content).
+        corpus  hit E  hit S  hit V  hit R |   O8   Oall | split  occurrences
+        P3      46.29  46.00  45.90  46.00 | 49.12 49.41 | 24.90   2.9
+        P5      54.87  54.95  54.47  55.01 | 59.43 59.72 | 25.06   4.9
+        CODE    63.29  63.71  63.07  62.73 | 68.51 69.53 | 23.92   5.0
+        PROSE   53.62  53.26  53.66  52.76 | 58.46 59.13 | 26.42   5.0
+        JSONL   94.33  94.14  94.35  93.42 | 95.48 95.58 |  4.29   4.6
+        EDIT    93.44  93.54  93.46  82.58 | 94.64 94.84 |  4.32   2.3
+      split = share of scored positions where the candidates do not all
+      continue alike; occurrences = mean earlier occurrences of the longest
+      match.
+      H-6 HOLDS. Oall minus E: 3.12, 4.85, 6.24, 5.51 points on the four general
+          texts (1.25 and 1.40 on JSONL and EDIT). At a quarter of the positions
+          the candidates disagree, and a perfect chooser among same-wording
+          matches would add 3 to 6 points. Nearly all of it is within the 8 most
+          recent (O8 is within 1.0 of Oall everywhere).
+      H-7 MISSED, not killed by its line. S minus E: -0.29, +0.08, +0.42, -0.36.
+          The structural frame helps on code and hurts on prose; it is not a
+          better chooser than recency.
+      H-8 KILLED. V minus E: -0.39, -0.40, -0.22, +0.04. What most matches
+          continue with is no better than what the latest one continues with.
+      H-9 MISSED, not killed. R minus E: -0.29, +0.14, -0.56, -0.86 on general
+          text (predicted at least -1.0 on three), and -10.86 on EDIT, -0.91 on
+          JSONL. Relation first is never clearly better and is far worse on a
+          rewrite, so the present order (wording, then the tie-break) stands.
+  7.7 WHAT THIS SAYS ABOUT THE OWNER'S STATEMENT
+      "Most recent": supported twice now (part 5: first occurrence loses 2.5 to
+      3.6 points; here: neither frequency nor structure beats it).
+      "Most relational": there IS something to choose (3 to 6 points among
+      matches that word the same), and a relation read off punctuation and
+      layout does not find it. That tests the stand-in of 7.4, not the owner's
+      typed relation: span kinds and typed edges are not in the lane's view
+      (7.2) and no recorded agent session with them was scored here.
+      The larger gap is elsewhere: on general text 30 to 51 percent of scored
+      positions have NO earlier same-wording occurrence that continues
+      correctly (100 minus Oall). No choice among literal matches reaches
+      those; only a match by relation across different wording, or the model,
+      can.
+  7.8 NEXT, IN ORDER (nothing here is built)
+      a. Carry span boundaries and kinds in `DraftView` (the harness and om-dag
+         already know them) and score a typed chooser on recorded agent
+         sessions (A-3), same arms and oracles, preregistered first.
+      b. Use the split as a restraint signal before any chooser: where the
+         candidates disagree the draft is a coin toss, so draft short there and
+         long where they agree. That needs no relation and is measurable now.
+      c. M1 acceptance for whatever survives; these are text-as-its-own-model
+         numbers.
