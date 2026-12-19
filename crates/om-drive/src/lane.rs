@@ -1002,6 +1002,20 @@ impl Policy for DraftingPolicy {
     fn admission(&self, view: &AdmissionView) -> Admission {
         self.inner.admission(view)
     }
+    fn admission_order(&self, view: &om_sched::policy::WaitingView<'_>) -> Option<Vec<usize>> {
+        self.inner.admission_order(view)
+    }
+
+    fn take_order(&self, view: &om_sched::policy::TakeOrderView<'_>) -> Option<Vec<usize>> {
+        self.inner.take_order(view)
+    }
+
+    fn admission_preempt(
+        &self,
+        view: &om_sched::policy::AdmissionPreemptView<'_>,
+    ) -> Option<usize> {
+        self.inner.admission_preempt(view)
+    }
     fn evict(&self, view: &EvictionView<'_>) -> Vec<Victim> {
         self.inner.evict(view)
     }
@@ -1010,6 +1024,12 @@ impl Policy for DraftingPolicy {
     }
     fn preempt(&self, view: &PreemptView<'_>) -> Option<usize> {
         self.inner.preempt(view)
+    }
+    fn shrink(&self, view: &om_sched::policy::ShrinkView) -> Option<u32> {
+        self.inner.shrink(view)
+    }
+    fn settled(&self, outcome: &om_sched::policy::Settled) {
+        self.inner.settled(outcome)
     }
     fn draft_rules(&self) -> Option<String> {
         Some(self.rules.clone())
@@ -1425,7 +1445,8 @@ mod tests {
             .reg
             .event(|r| r.admit(SeqId(1), &[lane_key(LOOKUP_LANE)]))
             .unwrap();
-        let regulated = RegulatedPolicy::new(Rc::clone(&shared), Mode::Shadow);
+        let regulated =
+            RegulatedPolicy::over(Rc::clone(&shared), Mode::Shadow, crate::policy::Inner::Lru);
         (
             DraftingPolicy::new(regulated, Rc::clone(&shared), lane),
             shared,
@@ -1959,6 +1980,8 @@ mod record_faults {
             ms_per_tick: 1,
             pipeline_depth: 1,
             length_history: crate::LengthHistory::Withheld,
+            sched_policy: crate::SchedPolicy::FcfsLazyLru,
+            step_cost: crate::StepCost::Reported,
         };
         let spec = crate::EngineSpec {
             model: f.spec.model.clone(),
@@ -2149,6 +2172,8 @@ mod open_faults {
             ms_per_tick: 1,
             pipeline_depth: 2,
             length_history: crate::LengthHistory::Withheld,
+            sched_policy: crate::SchedPolicy::FcfsLazyLru,
+            step_cost: crate::StepCost::Reported,
         };
         let lane = super::DraftLane {
             length: super::DraftLength::MatchLength,

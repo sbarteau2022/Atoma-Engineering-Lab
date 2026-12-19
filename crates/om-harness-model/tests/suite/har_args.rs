@@ -179,7 +179,14 @@ fn h_args_1_after_a_malformed_call_every_later_request_is_read_by_our_own_edge()
     // The control: the plan of before.
     let peer = Peer::start(&lines);
     let native = dir.path().join("native");
-    ok(&om_loop(&peer, &native, &task, &["--legacy-history"]));
+    // Both runs send no lane (packet SC-3): their plans differ, so their
+    // workflow ids would, and requests 1 to 3 are compared byte for byte.
+    ok(&om_loop(
+        &peer,
+        &native,
+        &task,
+        &["--legacy-history", "--no-lane"],
+    ));
     let reads = edge_reads(&native);
     assert_eq!(reads.len(), 6);
     assert!(reads[..3].iter().all(Option::is_none), "{reads:?}");
@@ -195,7 +202,7 @@ fn h_args_1_after_a_malformed_call_every_later_request_is_read_by_our_own_edge()
     // before it with messages added at its end.
     let peer = Peer::start(&lines);
     let held = dir.path().join("held");
-    ok(&om_loop(&peer, &held, &task, &[]));
+    ok(&om_loop(&peer, &held, &task, &["--no-lane"]));
     let reads = edge_reads(&held);
     assert_eq!(reads, vec![None; 6], "prepared 6 of 6");
     assert_eq!(extensions(&held), vec![None; 5]);

@@ -42,7 +42,8 @@
 //! away from a choice that held for less than twice the dwell doubles it. A
 //! switch away from one that held longer halves it, never below the
 //! cool-down, if the choice before that one held as well: one long hold
-//! between two short ones gives nothing back. So a switch says: every one of the
+//! between two short ones gives nothing back. The dwell never grows past
+//! [`Tuning::dwell_ceiling`] (version 4). So a switch says: every one of the
 //! candidate's last `window` consecutive runs was cheaper, by more than the
 //! hysteresis, than every one of the chosen variant's last `window` runs.
 //! The margin therefore grows with the measured spread of both, and the
@@ -59,9 +60,30 @@
 //!   in a bounded number of steps can tell a series that alternates between
 //!   two such levels from a real change, so the dwell does it by outcome: as
 //!   long as every second choice or more is left before it held twice the
-//!   dwell, the dwell only grows, and `n` early leavings take more than
-//!   `cooldown * (2^(n-1) - 1)` steps. Levels that all hold for more than
-//!   twice the dwell are followed each time.
+//!   dwell, the dwell grows, and `n` early leavings take more than
+//!   `cooldown * (2^(n-1) - 1)` steps, until the dwell reaches
+//!   [`Tuning::dwell_ceiling`]; from there such a series is followed at
+//!   most once per ceiling. Levels that all hold for more than twice the
+//!   dwell are followed each time. Version 3 had no ceiling, and a dwell
+//!   pumped by deliberate swaps made the controller deaf to a real
+//!   slowdown for as long as the dwell (the review's S7: 32,767 steps); the
+//!   worst case is now [`Tuning::worst_slowdown_response`].
+//! - The mirror of the first bullet (finding N2, the incumbent lock): a
+//!   chosen variant whose cost falls below every candidate's band-raised
+//!   maximum at least once in every `window` consecutive runs is never
+//!   left, whatever its mean. One cheap run in a window is enough; the
+//!   review's S2 kept A at 800 / 2,000 (mean 1,400) against a steady 1,000
+//!   for 5,000 steps at half-periods 6 and 7, +36 % to +38 % over the
+//!   better fixed arm. Exploration does not break a lock whose cheap runs
+//!   come in phases. The rule is not changed for it: any switch statistic
+//!   that answers a real change in bounded time can be held by such a
+//!   series (the first bullet's argument). It is held to PR-SV8-1's kill
+//!   criterion (within 0.965 of the better fixed arm) on real timings.
+//! - The price of these limits (finding N3) is measured, not bounded: for
+//!   the review's S2 series under version 4, `tests/selection.rs` states
+//!   the excess over the better fixed arm. Against version 3 the ceiling
+//!   lowers it at half-period 8 and raises it at 16; at 800 / 2,000 it
+//!   stays 11 % to 13 %, outside the kill criterion in simulation.
 //! - Two variants of equal mean cost under noise wider than the hysteresis
 //!   can still be switched between, with a probability that falls
 //!   geometrically in `window`. `tests/selection.rs` states the counts for
@@ -72,6 +94,16 @@
 //! names that rule; two leading candidates of equal cost go to the lower
 //! variant id and the step's receipt names it. A candidate never takes the
 //! chosen variant's place on a tie: leading is a strict inequality.
+//!
+//! Packet SC-4 (`evidence/review/sched-concurrency-r22.txt` D1): the same
+//! controller over another vocabulary, [`Vocabulary::Width`]. Its candidates
+//! are scheduler widths (the most sequences a step may hold), the candidate
+//! id is the width itself, the site is [`WIDTH_SITE`], and every candidate's
+//! receipt is [`LosslessReceipt::RowInvariant`]: a width changes only when a
+//! row runs, never its bits (rows are row-invariant, S-7c). The rule, the
+//! tuning, the ledger and its replay are the kernel vocabulary's; a kernel
+//! ledger's bytes are unchanged (the header encodes the vocabulary only for
+//! widths). Built with [`Controller::new_widths`].
 //!
 //! The controller has no clock. Its ledger opens with a header that holds
 //! everything a replay needs besides the measured costs (policy, site,
@@ -93,7 +125,9 @@ use std::fmt;
 pub const SELECTION_MAGIC: &[u8] = b"om-regulator-selection";
 /// The selection-ledger version this build writes. It stands for the rule in
 /// the module text; every number the rule reads is in [`Tuning`].
-pub const SELECTION_VERSION: u16 = 3;
+/// Version 4 (packet SC-8, finding N1 of `evidence/review/sv8-join-R15.txt`):
+/// the dwell has a ceiling, [`Tuning::dwell_ceiling`]. Version 3 had none.
+pub const SELECTION_VERSION: u16 = 4;
 
 /// The largest cost the controller takes, in nanoseconds per row. Above it a
 /// signed prediction error would not fit the receipt's field.
@@ -113,6 +147,10 @@ pub enum LosslessReceipt {
     /// by the test the registry entry names
     /// (`om_ir::kernel::Family::EqualTo`).
     FamilyEqualRows,
+    /// Packet SC-4. A scheduler width: it decides when a row runs, never its
+    /// bits, because rows are row-invariant (S-7c). Only a width candidate
+    /// carries it.
+    RowInvariant,
 }
 
 impl LosslessReceipt {
@@ -120,6 +158,7 @@ impl LosslessReceipt {
         match self {
             LosslessReceipt::FamilyDefinition => "family-definition",
             LosslessReceipt::FamilyEqualRows => "family-equal-rows",
+            LosslessReceipt::RowInvariant => "row-invariant",
         }
     }
 
@@ -127,6 +166,7 @@ impl LosslessReceipt {
         match self {
             LosslessReceipt::FamilyDefinition => 0x01,
             LosslessReceipt::FamilyEqualRows => 0x02,
+            LosslessReceipt::RowInvariant => 0x03,
         }
     }
 }
@@ -136,6 +176,31 @@ impl fmt::Display for LosslessReceipt {
         f.write_str(self.name())
     }
 }
+
+/// Packet SC-4. What a controller's candidate ids name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Vocabulary {
+    /// Kernel variants at a kernel site (`om_ir::kernel`).
+    Kernel,
+    /// Scheduler widths at [`WIDTH_SITE`]: the id is the width, at least 1.
+    Width,
+}
+
+impl Vocabulary {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Vocabulary::Kernel => "kernel",
+            Vocabulary::Width => "width",
+        }
+    }
+}
+
+/// Packet SC-4. The site of a width controller: no kernel operation or band
+/// holds these ids, so a width ledger cannot be read as a kernel's.
+pub const WIDTH_SITE: Site = Site {
+    operation: OperationId(u16::MAX),
+    band: BandId(u16::MAX),
+};
 
 /// Where a controller acts: one kernel operation in one band.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -276,6 +341,30 @@ impl Tuning {
     /// passed.
     pub const fn recovery_response_bound(&self) -> u32 {
         self.window as u32
+    }
+
+    /// The most the dwell grows to (version 4, finding N1 of
+    /// `evidence/review/sv8-join-R15.txt`): `stale_after`, or the cool-down
+    /// when that is longer. Derived, not fitted: `stale_after` is the
+    /// controller's own horizon past which a measurement is no evidence for
+    /// a switch, and the dwell is evidence of the same kind (earlier choices
+    /// were left early) used to hold the present choice, so it gets the same
+    /// horizon. The cool-down stays its floor (ONE_MIND.md §3.4.5).
+    pub const fn dwell_ceiling(&self) -> u32 {
+        if self.stale_after > self.cooldown {
+            self.stale_after
+        } else {
+            self.cooldown
+        }
+    }
+
+    /// Steps within which the controller leaves a chosen variant that alone
+    /// became dearer, whatever the dwell stands at: the dwell's ceiling,
+    /// then [`Tuning::slowdown_response_bound`]. It holds when no
+    /// exploration step falls among them.
+    pub const fn worst_slowdown_response(&self) -> u32 {
+        self.dwell_ceiling()
+            .saturating_add(self.slowdown_response_bound())
     }
 
     fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
@@ -421,6 +510,8 @@ pub struct SelectionHeader {
     /// The first chosen variant.
     pub initial: VariantId,
     pub initial_rule: InitialRule,
+    /// Packet SC-4. What the candidate ids name.
+    pub vocabulary: Vocabulary,
 }
 
 impl SelectionHeader {
@@ -428,6 +519,11 @@ impl SelectionHeader {
     pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
         s.put(SELECTION_MAGIC);
         s.put(b"-header");
+        // Packet SC-4: a kernel header's bytes are as before; a width
+        // header says so before anything else.
+        if self.vocabulary == Vocabulary::Width {
+            s.put(b"-width");
+        }
         s.put(&SELECTION_VERSION.to_le_bytes());
         s.put(&self.policy.0);
         s.put(&self.site.operation.0.to_le_bytes());
@@ -617,7 +713,8 @@ impl SelectionLedger {
             )))
         };
         let h = &self.header;
-        let mut again = Controller::new(
+        let mut again = Controller::build(
+            h.vocabulary,
             policy,
             h.site,
             h.candidates.clone(),
@@ -782,6 +879,62 @@ impl Controller {
     pub fn new(
         policy: &Policy,
         site: Site,
+        candidates: Vec<Candidate>,
+        tuning: Tuning,
+        rng_seed: u64,
+        seeds_from: Option<Digest32>,
+    ) -> Result<Controller, OmError> {
+        Controller::build(
+            Vocabulary::Kernel,
+            policy,
+            site,
+            candidates,
+            tuning,
+            rng_seed,
+            seeds_from,
+        )
+    }
+
+    /// Packet SC-4. A controller whose candidates are the scheduler widths
+    /// `widths` (each at least 1, at most `u16::MAX`), at [`WIDTH_SITE`],
+    /// each with [`LosslessReceipt::RowInvariant`] and no seed cost. The
+    /// rule is the kernel vocabulary's. Refused by name as [`Controller::new`]
+    /// refuses, and a width of zero or above `u16::MAX`.
+    pub fn new_widths(
+        policy: &Policy,
+        widths: &[u32],
+        tuning: Tuning,
+        rng_seed: u64,
+    ) -> Result<Controller, OmError> {
+        let mut candidates = Vec::with_capacity(widths.len());
+        for &w in widths {
+            let id = u16::try_from(w).ok().filter(|&id| id >= 1).ok_or_else(|| {
+                OmError::Refused(format!(
+                    "selection.controller: a width outside 1..=65535 is no candidate \
+                     ({WIDTH_SITE}, width={w})"
+                ))
+            })?;
+            candidates.push(Candidate {
+                variant: VariantId(id),
+                receipt: LosslessReceipt::RowInvariant,
+                seed_cost: None,
+            });
+        }
+        Controller::build(
+            Vocabulary::Width,
+            policy,
+            WIDTH_SITE,
+            candidates,
+            tuning,
+            rng_seed,
+            None,
+        )
+    }
+
+    fn build(
+        vocabulary: Vocabulary,
+        policy: &Policy,
+        site: Site,
         mut candidates: Vec<Candidate>,
         tuning: Tuning,
         rng_seed: u64,
@@ -790,17 +943,29 @@ impl Controller {
         let refuse = |what: &str, detail: String| {
             OmError::Refused(format!("selection.controller: {what} ({site}{detail})"))
         };
-        if Operation::from_id(site.operation).is_none() {
-            return Err(refuse(
-                "the site's operation id is not in the kernel vocabulary",
-                String::new(),
-            ));
-        }
-        if let Err(e) = Band::from_id(site.band) {
-            return Err(refuse(
-                "the site's band id is not in the kernel vocabulary",
-                format!(": {e}"),
-            ));
+        match vocabulary {
+            Vocabulary::Kernel => {
+                if Operation::from_id(site.operation).is_none() {
+                    return Err(refuse(
+                        "the site's operation id is not in the kernel vocabulary",
+                        String::new(),
+                    ));
+                }
+                if let Err(e) = Band::from_id(site.band) {
+                    return Err(refuse(
+                        "the site's band id is not in the kernel vocabulary",
+                        format!(": {e}"),
+                    ));
+                }
+            }
+            Vocabulary::Width => {
+                if site != WIDTH_SITE {
+                    return Err(refuse(
+                        "a width controller's site is not the width site",
+                        String::new(),
+                    ));
+                }
+            }
         }
         if candidates.is_empty() {
             return Err(refuse("no candidate variant", String::new()));
@@ -815,10 +980,23 @@ impl Controller {
             }
         }
         for c in &candidates {
-            if KernelVariant::from_id(c.variant).is_none() {
+            let wrong = match vocabulary {
+                Vocabulary::Kernel if KernelVariant::from_id(c.variant).is_none() => {
+                    Some("a candidate's variant id is not in the kernel vocabulary")
+                }
+                Vocabulary::Kernel if c.receipt == LosslessReceipt::RowInvariant => {
+                    Some("a row-invariant receipt names a width, not a kernel variant")
+                }
+                Vocabulary::Width if c.variant.0 == 0 => Some("a width of zero is no width"),
+                Vocabulary::Width if c.receipt != LosslessReceipt::RowInvariant => {
+                    Some("a width candidate's receipt is not row-invariant")
+                }
+                _ => None,
+            };
+            if let Some(what) = wrong {
                 return Err(refuse(
-                    "a candidate's variant id is not in the kernel vocabulary",
-                    format!(", variant={}", c.variant.0),
+                    what,
+                    format!(", variant={}, receipt={}", c.variant.0, c.receipt),
                 ));
             }
             match c.seed_cost {
@@ -885,6 +1063,7 @@ impl Controller {
             candidates: candidates.clone(),
             initial: candidates[chosen].variant,
             initial_rule,
+            vocabulary,
         };
         Ok(Controller {
             site,
@@ -1085,7 +1264,10 @@ impl Controller {
                 if let Some(held) = held {
                     let regime = held >= 2 * u64::from(self.dwell);
                     if !regime {
-                        self.dwell = self.dwell.saturating_mul(2);
+                        self.dwell = self
+                            .dwell
+                            .saturating_mul(2)
+                            .min(self.tuning.dwell_ceiling());
                     } else if self.settled {
                         self.dwell = (self.dwell / 2).max(self.tuning.cooldown);
                     }

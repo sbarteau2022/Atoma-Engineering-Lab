@@ -14,6 +14,12 @@
 //! | `POST /v1/completions`, `POST /v1/chat/completions` | text in (see [`crate::text`]), text out in the OpenAI shape, streamed when `"stream": true` (see [`crate::reply`]); hole `H-ENGINE-01` (501) with no engine, `H-TOKENIZER-01` (501) with no tokenizer loaded |
 //! | `GET /v1/models` | the one model served by name, or an empty list when the server has no tokenizer loaded |
 //!
+//! Every generation body (`/v1/generate` and both text routes) may carry a
+//! `lane` object: the request's priority class (0 interactive, 1 background,
+//! up to 7) and its agent and workflow ids (packet SC-3). A body with no
+//! `lane` is interactive with no agent and no workflow; a class above 7 is
+//! refused by name (400). The rules are in [`crate::text`], "The lane".
+//!
 //! Status codes: 400 invalid input, 404 unknown path, 405 wrong method,
 //! 413 body too large, 422 a feature that is not built, 429 engine queue full
 //! (with `retry-after`), 500 the engine's ids could not be written as text,
@@ -311,6 +317,7 @@ fn backend_json(r: &BackendInfo) -> serde_json::Value {
     engine["pipeline_depth_asked"] = r.pipeline_depth_asked.into();
     // Null, not an absent key, when some step may be planned ahead.
     engine["no_step_ahead"] = r.no_step_ahead.into();
+    engine["sched_policy"] = r.sched_policy.into();
     engine["ingress"] = r.ingress.into();
     engine["cancel_refusals"] = r.faults.cancel_refusals().into();
     engine["pump_faults"] = r.faults.pump_faults().into();
@@ -329,6 +336,9 @@ struct GenerateBody {
     stop_tokens: Vec<u32>,
     #[serde(default)]
     stream: bool,
+    /// Packet SC-3: the request's lane ([`crate::text`] states the member).
+    #[serde(default)]
+    lane: Option<crate::text::WireLane>,
 }
 
 /// The request body, or the response that refuses it: too large, or unreadable.
@@ -624,12 +634,17 @@ async fn generate(state: &State, req: Request<Incoming>) -> Response<Body> {
             )),
         );
     }
+    let lane = match crate::text::lane_of(body.lane) {
+        Ok(lane) => lane,
+        Err(e) => return fail(state, &e),
+    };
     let stream = body.stream;
     let request = GenerateRequest {
         prompt_tokens: body.prompt_tokens,
         max_new_tokens: body.max_new_tokens,
         stop_tokens: body.stop_tokens,
         spans: None,
+        lane,
     };
     run(state, request, stream, None).await
 }
@@ -895,6 +910,7 @@ mod tests {
             pipeline_depth: 1,
             pipeline_depth_asked: 2,
             no_step_ahead: Some("typed_index"),
+            sched_policy: "fcfs-lazy-lru",
             ingress: 4,
             faults,
         };
@@ -906,6 +922,7 @@ mod tests {
         let open = BackendInfo {
             pipeline_depth: 2,
             no_step_ahead: None,
+            sched_policy: "fcfs-lazy-lru",
             ..info
         };
         assert!(backend_json(&open)["no_step_ahead"].is_null());

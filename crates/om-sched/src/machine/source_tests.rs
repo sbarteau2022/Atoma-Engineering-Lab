@@ -503,6 +503,7 @@ fn lazy_assignment_preempts_and_matches_unpressured_greedy_and_seeded() {
             stop_tokens: vec![],
             cache_salt: b"t6".to_vec(),
             deadline: None,
+            lane: crate::types::Lane::interactive(),
         };
         vec![
             mk(1, 1, RequestSampling::Greedy),

@@ -71,6 +71,7 @@ pub(super) fn req(id: u64, prompt: Vec<u32>, max_new: u32) -> Request {
         stop_tokens: vec![],
         cache_salt: b"test".to_vec(),
         deadline: None,
+        lane: crate::types::Lane::interactive(),
     }
 }
 
@@ -232,6 +233,9 @@ pub(super) enum Bad {
     PreemptOutOfRange,
     HoldAlways,
     AdmitAlways,
+    /// Packet SC-1: a shrink past what fits, and a shrink to nothing.
+    ShrinkPastFits,
+    ShrinkZero,
 }
 
 pub(super) struct Double(pub Bad);
@@ -286,6 +290,13 @@ impl crate::policy::Policy for Double {
         match self.0 {
             Bad::PreemptOutOfRange => Some(v.candidates.len()),
             _ => crate::policy::FcfsLazyLru.preempt(v),
+        }
+    }
+    fn shrink(&self, v: &crate::policy::ShrinkView) -> Option<u32> {
+        match self.0 {
+            Bad::ShrinkPastFits => Some(v.fits + 1),
+            Bad::ShrinkZero => Some(0),
+            _ => None,
         }
     }
 }

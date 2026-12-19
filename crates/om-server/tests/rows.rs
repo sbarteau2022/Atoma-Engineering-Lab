@@ -180,6 +180,8 @@ fn batch_equals_solo(variable: &str) {
             ms_per_tick: 1,
             pipeline_depth: 1,
             length_history: om_drive::LengthHistory::Withheld,
+            sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+            step_cost: om_drive::StepCost::Reported,
         };
         let mut run = Run {
             driver: Driver::open(cfg, &attached.spec, attached.identity.clone()).unwrap(),

@@ -49,12 +49,69 @@
 //! | evict (`Pages{keep, spill}`) | engine | `k = ask`, `ask/2`, `1` victims (the first `k` of the default's LRU order; distinct, at least 1). The core asks again until the need is met, so a smaller `k` changes the rounds, not the total, and cannot starve the caller | 0 (evicting runs no engine work) | 0 (same) | `k` | 0 |
 //! | preempt (`Pages{keep, spill}`) | stream: the sequence that needs pages | one option per distinct victim (`spill` = the victim's pages, `keep` = the others'); two victims holding equally many pages give one option and the default's victim represents it; "preempt nobody" is never offered, the core would starve | the victim's known tokens (prompt plus generated: the most a recompute can cost; a prefix hit would lower it and is unknown) | measured rate times tokens | the victim's pages | 0 |
 //!
-//! `predicted_error` is 0 everywhere: no predictor of surprise exists in this
-//! driver, so the surprise term is 0 for every option and cannot rank them
-//! (the regulator's weight of it is a policy parameter and has no effect
-//! here). Under the regulator's cost-only free energy the option with the
+//! # Over `fcfs-reuse` (packet SC-1)
+//!
+//! With `DriveConfig::sched_policy` = `FcfsReuse` the policy asked first is
+//! `om_sched::policy::FcfsReuse`, not `fcfs-lazy-lru`; Off and Shadow report
+//! its name, rules and digest and answer as it does, so their scheduler log
+//! is byte for byte an unregulated `fcfs-reuse` run's. Acting reports
+//! [`REUSE_ACTING_POLICY_NAME`] and [`REUSE_ACTING_RULES`]. Admission and
+//! take are asked as above. At preempt the options are `fcfs-reuse`'s
+//! victim (option 0) and `fcfs-lazy-lru`'s (option 1, when it is another
+//! sequence holding another number of pages and is not protected), each
+//! priced at its expected loss (`om_sched::policy::expected_loss`), so the
+//! free energy ranks by the reuse rule's own figure and the two agree.
+//! At evict (packets SC-1b and SC-1c, `fcfs-reuse+regulated` version 3)
+//! the options are the `k` victims of up to three orders: Laplace's rule,
+//! `fcfs-reuse`'s own (option 0, `PlanAction::Evict { rule: LaplaceOrder,
+//! count: k }`); the calibrated cells (`rule: ReuseOrder`,
+//! `FcfsReuse::rank_cells`, read from `EvictionView::calibration`); and
+//! `fcfs-lazy-lru`'s (`rule: DefaultOrder`), each offered only when it is
+//! another set of pages than every option before it; the rule in the action
+//! is what makes them distinct actions. Every option is priced with one
+//! predictor `P`, the one the regulator selects by surprise
+//! ([`om_regulator::regulator::Regulator::selected_predictor`]): fewer zero
+//! probabilities, then the lesser sum of finite surprises, ties and the
+//! start to Laplace's rule. The price is the expected recompute tokens, the
+//! sum over its victims of `P x page_tokens`, each `P` floored to Q32.31
+//! and the sum rounded half up to whole tokens; at the measured
+//! microseconds of those tokens; at `k` pages; and with `predicted_error`
+//! the sum over its victims of the binary entropy of `P` in Q32.31 nats
+//! ([`om_regulator::regulator::expected_outcome_surprise`]). That is the
+//! one place this driver sets `predicted_error`: the regulator reads it as
+//! expected surprise (`free_energy.rs`, `surprise = w.surprise x
+//! predicted_error`), and the entropy is exactly the expected surprise of
+//! the outcome the ledger will score for those victims. Every eviction the
+//! core settles ([`om_sched::Policy::settled`]) is written to the
+//! regulator's log as a Scored receipt, in every mode: what happened, and
+//! for each predictor its `P` and `-ln p` of what happened. LRU is not a
+//! candidate predictor: its order states no probability. Over
+//! `fcfs-lazy-lru` nothing is scored and its logs are unchanged. The shrink
+//! is `fcfs-reuse`'s and is not asked.
+//!
+//! Elsewhere `predicted_error` is 0: no predictor of surprise exists at the
+//! other points, so the surprise term is 0 for every option there and
+//! cannot rank them. Under the regulator's cost-only free energy the option with the
 //! fewest tokens, then the fewest pages, wins; ties go to the default, which
 //! is first.
+//!
+//! # Over `fcfs-lane` (packet SC-2)
+//!
+//! With `DriveConfig::sched_policy` = `FcfsLane` the policy asked first is
+//! `om_sched::FcfsLane`. Off and Shadow report its name, rules and digest
+//! and answer as it does, so their scheduler log is byte for byte an
+//! unregulated `fcfs-lane` run's (tested in `tests/sc2_admission.rs`).
+//! Acting reports [`LANE_ACTING_POLICY_NAME`] and [`lane_acting_rules`]:
+//! the admission order (window, class order, barrier) and the re-admission
+//! guard are `fcfs-lane`'s and are never handed to the regulator, and so
+//! (packet SC-2b, `fcfs-lane` version 2, this policy version 2) are its
+//! take order and its admission preemption; the
+//! admission rule is asked as above for each request the order names (the
+//! same two lossless options, the same cost terms); evict, settle and
+//! shrink are as over `fcfs-reuse`; at preempt option 0 is `fcfs-lane`'s
+//! victim and option 1 (`fcfs-lazy-lru`'s) is offered only when it is of
+//! option 0's class, so the regulator cannot undo the class order. No cost
+//! term is added.
 //!
 //! # Purity
 //!
@@ -106,16 +163,19 @@
 use crate::record::ForwardRecordClass;
 use om_ir::harness::Digest32;
 use om_ir::regulator::{
-    acting_lossless, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, SeqId,
-    Subject, Verdict, MAX_OPTIONS, Q32_31,
+    acting_lossless, Decision, DecisionPoint, Happened, Mode, PlanAction, PlanCost, PlanOption,
+    Predictor, SeqId, Subject, Verdict, VictimRule, MAX_OPTIONS, Q32_31,
 };
 use om_ir::substrate::Backend;
 use om_ir::OmError;
 use om_regulator::operator::pooled_key;
+use om_regulator::regulator::expected_outcome_surprise;
 use om_regulator::{Receipt, Regulator, RegulatorLog};
 use om_sched::abi::pages_needed;
 use om_sched::policy::{
-    Admission, AdmissionView, EvictionView, PolicyId, PreemptView, SeqView, Take, Victim,
+    calibrated_probability, expected_loss, protected, reuse_probability, Admission, AdmissionView,
+    EvictionView, FcfsLane, FcfsReuse, Placement, PolicyId, PreemptView, Ratio, SeqView, Settled,
+    ShrinkView, Take, Victim, WaitingView,
 };
 use om_sched::types::FinishReason;
 use om_sched::{FcfsLazyLru, Policy};
@@ -169,6 +229,78 @@ the run keeps the generated token counts of its last 64 requests that finished b
 for a request of prompt p and max_new_tokens m that has generated g tokens, take the kept counts above g; with fewer than 4 the prediction is p + m; \
 otherwise, the k counts sorted ascending, L is the one at index ceil(3k/4) - 1 and the prediction is p + min(m, L); integers only; nothing else differs"
 );
+
+/// Packet SC-1. The name an acting regulated policy reports over the reuse
+/// policy (`fcfs-reuse`).
+pub const REUSE_ACTING_POLICY_NAME: &str = "fcfs-reuse+regulated";
+/// The version of that policy. Version 2 (packet SC-1b): at evict the
+/// regulator chooses between the victim orders, and eviction outcomes are
+/// scored in its ledger. Version 3 (packet SC-1c): every outcome is scored
+/// under Laplace's rule and the calibrated cells, and options are priced
+/// with the predictor of lower accumulated surprise.
+pub const REUSE_ACTING_POLICY_VERSION: u32 = 3;
+
+/// Packet SC-1. The rules of the acting regulated policy over `fcfs-reuse`.
+pub(crate) const REUSE_ACTING_RULES: &str = "\
+the policy fcfs-reuse asks first and its answer is the default option of every decision; \
+once the engine has produced one timeline, a decision with two or more options is handed to the regulator and the regulator's choice is the answer, \
+only if every option is in its point's lossless set on the run's executor (om_ir::regulator::acting_lossless), and otherwise the decision is refused by name and the driver stops; \
+admission, take: as in fcfs-lazy-lru+regulated version 4 (the request's uncached prompt tokens and first pages plus the recompute admitting is expected to force; q, q/2 or 1 query tokens tying at the prefill's pending tokens); \
+shrink: not asked, fcfs-reuse's answer stands; \
+evict: the options are the k victims of each order, Laplace's rule (rule laplace order, fcfs-reuse's own and option 0), the calibrated cells (rule reuse order) and fcfs-lazy-lru's (rule default order), each offered only when it is another set of pages than every option before it; every option is priced with one predictor P, the one the regulator selects by surprise: the regulator scores every settled eviction under both predictors (Laplace's rule and the calibrated cells, each read when the block was evicted) as -ln of the probability each gave to what happened, in Q32.31 nats, and accumulates per predictor the count of zero probabilities and the sum of the finite surprises; it selects the predictor with fewer zero probabilities, then the lesser sum, ties and the start to Laplace's rule; an option's price is its expected recompute tokens, the sum over its victims of P x page_tokens, each P floored to Q32.31 and the sum rounded half up to whole tokens, at the measured microseconds of those tokens, at k pages, and with predicted error the sum over its victims of the binary entropy of P in Q32.31 nats; \
+preempt: option 0 is fcfs-reuse's victim, option 1 is fcfs-lazy-lru's victim (the most recently admitted other sequence), offered only when it is another sequence, frees another number of pages, and is not protected (or every candidate is protected); each priced at its expected loss, computed tokens x (times preempted + 1), at the measured microseconds of those tokens, pages freed not counted; \
+predicted error 0 except at evict; ties go to the default";
+
+/// Packet SC-2. The name an acting regulated policy reports over the lane
+/// policy (`fcfs-lane`).
+pub const LANE_ACTING_POLICY_NAME: &str = "fcfs-lane+regulated";
+/// The version of that policy.
+pub const LANE_ACTING_POLICY_VERSION: u32 = 2;
+
+/// Packet SC-2. What the acting regulated policy over `fcfs-lane` states
+/// before the rules of the acting policy over `fcfs-reuse`, which follow it
+/// in [`lane_acting_rules`].
+pub const LANE_ACTING_OWN_RULES: &str = "\
+the policy fcfs-lane asks first and its answer is the default option of every decision; \
+the admission order (the window of 4 by class rank then queue order, the barrier after 8 overtakes), the take order (class rank, then admission order), admission preemption of a less urgent class and the re-admission guard are fcfs-lane's (version 2) and are not asked; \
+admission is asked, as below, for each request the order names; \
+preempt: option 0 is fcfs-lane's victim; option 1 (fcfs-lazy-lru's victim) is offered only when, besides the conditions below, it is of the same class rank as option 0; when fcfs-lane answers nobody (the guard, or its own-class victim costs more than the grower) nothing is asked; \
+every other rule as fcfs-reuse+regulated version 3 with fcfs-lane in place of fcfs-reuse, whose rules are: ";
+
+/// Packet SC-2. The rules of the acting regulated policy over `fcfs-lane`:
+/// [`LANE_ACTING_OWN_RULES`] then `REUSE_ACTING_RULES`.
+pub fn lane_acting_rules() -> &'static str {
+    static RULES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    RULES.get_or_init(|| format!("{LANE_ACTING_OWN_RULES}{REUSE_ACTING_RULES}"))
+}
+
+/// Packet SC-1. Which scheduler policy the regulated policy wraps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Inner {
+    /// `fcfs-lazy-lru`, the default.
+    Lru,
+    /// `fcfs-reuse`.
+    Reuse,
+    /// Packet SC-2. `fcfs-lane`: `fcfs-reuse`'s eviction, shrink and
+    /// victim pricing, with its own admission order and victim choice.
+    Lane,
+}
+
+impl Inner {
+    fn policy(self) -> &'static dyn Policy {
+        match self {
+            Inner::Lru => &FcfsLazyLru,
+            Inner::Reuse => &FcfsReuse,
+            Inner::Lane => &FcfsLane,
+        }
+    }
+
+    /// `fcfs-reuse` or a policy built on it (packet SC-2): evict, settle and
+    /// preempt are regulated as over `fcfs-reuse`.
+    fn reuse_family(self) -> bool {
+        matches!(self, Inner::Reuse | Inner::Lane)
+    }
+}
 
 /// What the driver knows and the policy reads. Updated only by the pipeline,
 /// from inputs it has applied and from the engine's reports.
@@ -513,6 +645,13 @@ impl RegSide {
         }
     }
 
+    /// Packet SC-1c. The predictor the regulator selects by surprise.
+    pub fn selected_predictor(&self) -> Predictor {
+        match self {
+            RegSide::Live { reg, .. } | RegSide::Replay { reg, .. } => reg.selected_predictor(),
+        }
+    }
+
     /// Whether `(seq, key)` is admitted in the regulator.
     pub fn is_live(&self, seq: SeqId, key: om_ir::regulator::ProposerKey) -> bool {
         match self {
@@ -600,17 +739,21 @@ pub(crate) struct RegulatedPolicy {
     /// Whether the knowledge it reads holds the run's measured lengths
     /// (packet LENGTH-HISTORY): that is another policy, named as one.
     history: bool,
-    inner: FcfsLazyLru,
+    /// Packet SC-1. The scheduler policy asked first.
+    inner: Inner,
 }
 
 impl RegulatedPolicy {
-    pub fn new(shared: Rc<RefCell<Shared>>, mode: Mode) -> RegulatedPolicy {
+    /// The regulated policy over `inner` (packet SC-1). Reading the run's
+    /// measured lengths is a rule of the policy over `fcfs-lazy-lru` only;
+    /// the pipeline refuses the pair at open.
+    pub fn over(shared: Rc<RefCell<Shared>>, mode: Mode, inner: Inner) -> RegulatedPolicy {
         let history = shared.borrow().know.reads_history();
         RegulatedPolicy {
             shared,
             mode,
             history,
-            inner: FcfsLazyLru,
+            inner,
         }
     }
 
@@ -635,6 +778,62 @@ fn pooled(seq: u64) -> Subject {
         seq: SeqId(seq),
         key: pooled_key(),
     }
+}
+
+/// Packet SC-1b. A probability ratio in Q32.31, floored. `num <= den`
+/// always holds for the reuse estimates, which are below one.
+fn q_of(p: Ratio) -> Q32_31 {
+    let raw = (p.num.min(p.den) << 31) / p.den.max(1);
+    Q32_31(raw as i64)
+}
+
+/// Packet SC-1b. The price of evicting `victims`: expected recompute tokens
+/// (the sum of `P x page_tokens`, each `P` floored to Q32.31, the sum
+/// rounded half up to whole tokens) and the expected surprise (the sum of
+/// the binary entropy of each `P`, Q32.31 nats). `P` is the `predictor`'s:
+/// [`reuse_probability`] (Laplace) or [`calibrated_probability`] (cells).
+fn eviction_price(
+    view: &EvictionView<'_>,
+    victims: &[Victim],
+    predictor: Predictor,
+) -> Result<(u64, Q32_31), OmError> {
+    let mut tokens_q: u128 = 0;
+    let mut error: i64 = 0;
+    for v in victims {
+        let meta = view.candidates.get(v.candidate).ok_or_else(|| {
+            refuse(
+                "drive.evict",
+                "a victim is not a candidate",
+                format!(
+                    "candidate={}, candidates={}",
+                    v.candidate,
+                    view.candidates.len()
+                ),
+            )
+        })?;
+        let p = q_of(match predictor {
+            Predictor::Laplace => reuse_probability(meta, view.now),
+            Predictor::Cells => calibrated_probability(view.calibration, meta, view.now),
+        });
+        tokens_q += (p.0 as u128) * u128::from(view.page_tokens);
+        error = error
+            .checked_add(expected_outcome_surprise(p)?.0)
+            .ok_or_else(|| {
+                refuse(
+                    "drive.evict",
+                    "the expected surprise overflows",
+                    format!("victims={}", victims.len()),
+                )
+            })?;
+    }
+    let tokens = u64::try_from((tokens_q + (1 << 30)) >> 31).map_err(|_| {
+        refuse(
+            "drive.evict",
+            "the expected tokens overflow",
+            format!("victims={}", victims.len()),
+        )
+    })?;
+    Ok((tokens, Q32_31(error)))
 }
 
 fn cost(tokens: u64, micros: u64, pages: u32) -> PlanCost {
@@ -671,6 +870,11 @@ fn action_bytes(action: PlanAction) -> Vec<u8> {
             b
         }
         PlanAction::Speculate { draft_len, lanes } => vec![0x04, draft_len, lanes],
+        PlanAction::Evict { rule, count } => {
+            let mut b = vec![0x05, rule.tag()];
+            b.extend_from_slice(&count.to_le_bytes());
+            b
+        }
     }
 }
 
@@ -915,7 +1119,17 @@ pub(crate) fn speculation_choice(
 
 impl Policy for RegulatedPolicy {
     fn id(&self) -> PolicyId {
-        if self.mode == Mode::Acting && self.history {
+        if self.mode == Mode::Acting && self.inner == Inner::Lane {
+            PolicyId {
+                name: LANE_ACTING_POLICY_NAME,
+                version: LANE_ACTING_POLICY_VERSION,
+            }
+        } else if self.mode == Mode::Acting && self.inner == Inner::Reuse {
+            PolicyId {
+                name: REUSE_ACTING_POLICY_NAME,
+                version: REUSE_ACTING_POLICY_VERSION,
+            }
+        } else if self.mode == Mode::Acting && self.history {
             PolicyId {
                 name: HISTORY_POLICY_NAME,
                 version: HISTORY_POLICY_VERSION,
@@ -926,22 +1140,26 @@ impl Policy for RegulatedPolicy {
                 version: ACTING_POLICY_VERSION,
             }
         } else {
-            self.inner.id()
+            self.inner.policy().id()
         }
     }
 
     fn rules(&self) -> &'static str {
-        if self.mode == Mode::Acting && self.history {
+        if self.mode == Mode::Acting && self.inner == Inner::Lane {
+            lane_acting_rules()
+        } else if self.mode == Mode::Acting && self.inner == Inner::Reuse {
+            REUSE_ACTING_RULES
+        } else if self.mode == Mode::Acting && self.history {
             HISTORY_RULES
         } else if self.mode == Mode::Acting {
             ACTING_RULES
         } else {
-            self.inner.rules()
+            self.inner.policy().rules()
         }
     }
 
     fn admission(&self, view: &AdmissionView) -> Admission {
-        let default = self.inner.admission(view);
+        let default = self.inner.policy().admission(view);
         let asked = (|| {
             let mut sh = self.shared.borrow_mut();
             if !sh.know.measured() || default != Admission::Admit || view.running == 0 {
@@ -979,8 +1197,53 @@ impl Policy for RegulatedPolicy {
         self.settle(default, asked)
     }
 
+    fn settled(&self, outcome: &Settled) {
+        if !self.inner.reuse_family() {
+            return;
+        }
+        let predicted = q_of(outcome.predicted);
+        let happened = if outcome.asked_again {
+            Happened::AskedAgain
+        } else {
+            Happened::NotAskedAgain
+        };
+        // The borrow ends with the statement, before `settle` borrows again.
+        let laplace = q_of(outcome.laplace);
+        let asked = self.shared.borrow_mut().reg.event(|r| {
+            r.score(
+                Digest32(outcome.hash),
+                outcome.buckets,
+                happened,
+                &[(Predictor::Laplace, laplace), (Predictor::Cells, predicted)],
+            )
+        });
+        self.settle((), asked)
+    }
+
+    fn admission_order(&self, view: &WaitingView<'_>) -> Option<Vec<usize>> {
+        // Packet SC-2: the order is the wrapped policy's and is not asked.
+        self.inner.policy().admission_order(view)
+    }
+
+    fn take_order(&self, view: &om_sched::policy::TakeOrderView<'_>) -> Option<Vec<usize>> {
+        // Packet SC-2b: the take order is the wrapped policy's, not asked.
+        self.inner.policy().take_order(view)
+    }
+
+    fn admission_preempt(
+        &self,
+        view: &om_sched::policy::AdmissionPreemptView<'_>,
+    ) -> Option<usize> {
+        // Packet SC-2b: admission preemption is the wrapped policy's, not
+        // asked.
+        self.inner.policy().admission_preempt(view)
+    }
+
     fn evict(&self, view: &EvictionView<'_>) -> Vec<Victim> {
-        let default = self.inner.evict(view);
+        if self.inner.reuse_family() {
+            return self.evict_reuse(view);
+        }
+        let default = self.inner.policy().evict(view);
         let asked = (|| {
             let mut sh = self.shared.borrow_mut();
             let k = default.len();
@@ -1015,7 +1278,7 @@ impl Policy for RegulatedPolicy {
     }
 
     fn take(&self, view: &SeqView) -> Take {
-        let default = self.inner.take(view);
+        let default = self.inner.policy().take(view);
         let asked = (|| {
             let mut sh = self.shared.borrow_mut();
             let Take::Query(q) = default else {
@@ -1060,8 +1323,15 @@ impl Policy for RegulatedPolicy {
         self.settle(default, asked)
     }
 
+    fn shrink(&self, view: &ShrinkView) -> Option<u32> {
+        self.inner.policy().shrink(view)
+    }
+
     fn preempt(&self, view: &PreemptView<'_>) -> Option<usize> {
-        let default = self.inner.preempt(view);
+        if self.inner.reuse_family() {
+            return self.preempt_reuse(view);
+        }
+        let default = self.inner.policy().preempt(view);
         let asked = (|| {
             let mut sh = self.shared.borrow_mut();
             let Some(d) = default else {
@@ -1110,6 +1380,117 @@ impl Policy for RegulatedPolicy {
     }
 }
 
+impl RegulatedPolicy {
+    /// Packets SC-1b and SC-1c. Evict over `fcfs-reuse`: Laplace's order,
+    /// the cells' order or the default order, as the regulator chooses,
+    /// priced with its selected predictor. See the module documentation.
+    fn evict_reuse(&self, view: &EvictionView<'_>) -> Vec<Victim> {
+        let default = FcfsReuse.evict(view);
+        let asked = (|| {
+            let mut sh = self.shared.borrow_mut();
+            if !sh.know.measured() || default.is_empty() {
+                return Ok(default.clone());
+            }
+            let take = |ranked: Vec<usize>| -> Vec<Victim> {
+                ranked
+                    .into_iter()
+                    .take(default.len())
+                    .map(|candidate| Victim {
+                        candidate,
+                        placement: Placement::Host,
+                    })
+                    .collect()
+            };
+            let set = |v: &[Victim]| v.iter().map(|x| x.candidate).collect::<BTreeSet<usize>>();
+            let mut sets: Vec<(VictimRule, Vec<Victim>)> =
+                vec![(VictimRule::LaplaceOrder, default.clone())];
+            for (rule, victims) in [
+                (VictimRule::ReuseOrder, take(FcfsReuse::rank_cells(view))),
+                (VictimRule::DefaultOrder, FcfsLazyLru.evict(view)),
+            ] {
+                if sets.iter().all(|(_, v)| set(v) != set(&victims)) {
+                    sets.push((rule, victims));
+                }
+            }
+            if sets.len() < 2 {
+                return Ok(default.clone());
+            }
+            let predictor = sh.reg.selected_predictor();
+            let mut options = Vec::with_capacity(sets.len());
+            for (rule, victims) in &sets {
+                let (rule, victims) = (*rule, victims);
+                let (tokens, error) = eviction_price(view, victims, predictor)?;
+                options.push((
+                    PlanAction::Evict {
+                        rule,
+                        count: victims.len() as u32,
+                    },
+                    PlanCost {
+                        expected_tokens: tokens,
+                        expected_micros: sh.know.micros(tokens),
+                        pages: victims.len() as u32,
+                        predicted_error: error,
+                        info_gain: None,
+                    },
+                ));
+            }
+            let chosen = sh
+                .ask(Subject::Engine, DecisionPoint::PageResidency, &options)?
+                .chosen();
+            Ok(sets.swap_remove(chosen).1)
+        })();
+        self.settle(default.clone(), asked)
+    }
+
+    /// Packet SC-1. The preemption of the policy over `fcfs-reuse`
+    /// (`REUSE_ACTING_RULES`): `fcfs-reuse`'s victim, and `fcfs-lazy-lru`'s
+    /// beside it when that is another option, each priced at its expected
+    /// loss. Off and Shadow answer `fcfs-reuse`'s victim. Packet SC-2: over
+    /// `fcfs-lane` option 0 is `fcfs-lane`'s victim (or nobody, the guard),
+    /// and option 1 is offered only in option 0's class.
+    fn preempt_reuse(&self, view: &PreemptView<'_>) -> Option<usize> {
+        let default = self.inner.policy().preempt(view);
+        let asked = (|| {
+            let mut sh = self.shared.borrow_mut();
+            let (Some(d), Some(l)) = (default, FcfsLazyLru.preempt(view)) else {
+                return Ok(default);
+            };
+            if !sh.know.measured() {
+                return Ok(default);
+            }
+            let all_protected = view.candidates.iter().all(protected);
+            let total: u32 = view
+                .candidates
+                .iter()
+                .fold(0u32, |a, c| a.saturating_add(c.pages_held));
+            let action_of = |i: usize| PlanAction::Pages {
+                keep: total - view.candidates[i].pages_held,
+                spill: view.candidates[i].pages_held,
+            };
+            let lru_offered = l != d
+                && action_of(l) != action_of(d)
+                && (all_protected || !protected(&view.candidates[l]))
+                && (self.inner != Inner::Lane
+                    || view.candidates[l].class == view.candidates[d].class);
+            if !lru_offered {
+                return Ok(default);
+            }
+            let reps = [d, l];
+            let mut options = Vec::with_capacity(2);
+            for &i in &reps {
+                let tokens = expected_loss(&view.candidates[i]);
+                options.push((action_of(i), cost(tokens, sh.know.micros(tokens), 0)));
+            }
+            let chosen = sh
+                .ask(pooled(view.growing), DecisionPoint::PageResidency, &options)?
+                .chosen();
+            // The option the caller must use: in Off and Shadow the default.
+            Ok(Some(reps[chosen]))
+        })();
+        self.settle(default, asked)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1128,7 +1509,7 @@ mod tests {
             lane: None,
         }));
         (
-            RegulatedPolicy::new(Rc::clone(&shared), Mode::Shadow),
+            RegulatedPolicy::over(Rc::clone(&shared), Mode::Shadow, Inner::Lru),
             shared,
         )
     }
@@ -1143,6 +1524,10 @@ mod tests {
             hit_tokens: 0,
             running: 1,
             max_running: 2,
+            class: 0,
+            position: 0,
+            requeued: false,
+            prompt_pages: 0,
         }
     }
 
@@ -1582,8 +1967,12 @@ mod tests {
                 lane: None,
             }))
         };
-        let withheld = RegulatedPolicy::new(shared(Knowledge::new()), Mode::Acting);
-        let in_run = RegulatedPolicy::new(shared(Knowledge::new().with_history()), Mode::Acting);
+        let withheld = RegulatedPolicy::over(shared(Knowledge::new()), Mode::Acting, Inner::Lru);
+        let in_run = RegulatedPolicy::over(
+            shared(Knowledge::new().with_history()),
+            Mode::Acting,
+            Inner::Lru,
+        );
         assert_eq!(withheld.id().name, ACTING_POLICY_NAME);
         assert_eq!(withheld.id().version, ACTING_POLICY_VERSION);
         assert_eq!(withheld.rules(), ACTING_RULES);
@@ -1602,5 +1991,175 @@ mod tests {
                 None
             )
         );
+    }
+
+    // ------------------------------------------------- packet SC-1: reuse
+
+    fn reuse_policy(mode: Mode) -> (RegulatedPolicy, Rc<RefCell<Shared>>) {
+        let reg = RegSide::live(regulator_policy(mode, 4, unit_weights().unwrap()).unwrap());
+        let mut know = Knowledge::new().with_pool(64, 4);
+        know.measure(1_000_000, 100);
+        let shared = Rc::new(RefCell::new(Shared {
+            reg,
+            know,
+            fault: None,
+            backend: Backend::Reference,
+            lane: None,
+        }));
+        (
+            RegulatedPolicy::over(Rc::clone(&shared), mode, Inner::Reuse),
+            shared,
+        )
+    }
+
+    fn receipts(shared: &Rc<RefCell<Shared>>) -> usize {
+        let sh = shared.borrow();
+        let RegSide::Live { log, .. } = &sh.reg else {
+            panic!("live");
+        };
+        log.receipts().len()
+    }
+
+    fn rv(
+        seq_id: u64,
+        computed: u32,
+        times_preempted: u32,
+        steps: u32,
+    ) -> om_sched::policy::RunView {
+        om_sched::policy::RunView {
+            seq_id,
+            pages_held: computed.div_ceil(4),
+            generated: 0,
+            times_preempted,
+            computed,
+            steps,
+            class: 0,
+        }
+    }
+
+    #[test]
+    fn over_fcfs_reuse_the_regulator_is_offered_both_victims_and_ranks_by_expected_loss() {
+        // The default (last admitted, 40 tokens) against fcfs-reuse's (8).
+        let c = [rv(1, 8, 0, 0), rv(2, 40, 0, 0)];
+        let view = PreemptView {
+            growing: 9,
+            candidates: &c,
+            grower: rv(9, 4, 0, 0),
+            step_empty: true,
+        };
+        for mode in [Mode::Shadow, Mode::Acting] {
+            let (p, shared) = reuse_policy(mode);
+            assert_eq!(p.preempt(&view), Some(0), "{mode:?}");
+            assert_eq!(receipts(&shared), 1, "{mode:?}: one decision asked");
+            assert!(shared.borrow().fault.is_none());
+        }
+        // The default's victim protected: it is not offered, nothing asked.
+        let c = [rv(1, 8, 0, 0), rv(2, 40, 1, 2)];
+        let (p, shared) = reuse_policy(Mode::Acting);
+        assert_eq!(
+            p.preempt(&PreemptView {
+                growing: 9,
+                candidates: &c,
+                grower: rv(9, 4, 0, 0),
+                step_empty: true,
+            }),
+            Some(0)
+        );
+        assert_eq!(receipts(&shared), 0);
+        // One victim for both rules: nothing asked.
+        let c = [rv(1, 40, 0, 0), rv(2, 8, 0, 0)];
+        let (p, shared) = reuse_policy(Mode::Shadow);
+        assert_eq!(
+            p.preempt(&PreemptView {
+                growing: 9,
+                candidates: &c,
+                grower: rv(9, 4, 0, 0),
+                step_empty: true,
+            }),
+            Some(1)
+        );
+        assert_eq!(receipts(&shared), 0);
+        // Off answers fcfs-reuse's victim and asks nothing either.
+        let c = [rv(1, 8, 0, 0), rv(2, 40, 0, 0)];
+        let (p, _) = reuse_policy(Mode::Off);
+        assert_eq!(
+            p.preempt(&PreemptView {
+                growing: 9,
+                candidates: &c,
+                grower: rv(9, 4, 0, 0),
+                step_empty: true,
+            }),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn over_fcfs_reuse_off_and_shadow_report_fcfs_reuse_and_acting_its_own_name() {
+        for mode in [Mode::Off, Mode::Shadow] {
+            let (p, _) = reuse_policy(mode);
+            assert_eq!(p.id(), FcfsReuse.id());
+            assert_eq!(p.rules(), FcfsReuse.rules());
+        }
+        let (p, _) = reuse_policy(Mode::Acting);
+        assert_eq!(p.id().name, REUSE_ACTING_POLICY_NAME);
+        assert_eq!(p.rules(), REUSE_ACTING_RULES);
+        assert!(REUSE_ACTING_RULES.contains("option 0 is fcfs-reuse's victim"));
+        // The shrink is fcfs-reuse's in every mode.
+        let v = ShrinkView {
+            seq_id: 1,
+            asked: 8,
+            fits: 2,
+            pending: 30,
+        };
+        assert_eq!(p.shrink(&v), Some(2));
+        let (lru, _) = policy();
+        assert_eq!(lru.shrink(&v), None);
+    }
+
+    /// Packet SC-1b. The price of an eviction option: P x page_tokens summed
+    /// and rounded, and the binary entropy of each P summed.
+    #[test]
+    fn an_eviction_option_is_priced_at_expected_recompute_and_expected_surprise() {
+        use om_sched::abi::PageRef;
+        use om_sched::policy::{PageMeta, Placement, ReuseCalibration};
+        let m = |index: u32, last_access: u64, hits: u64| PageMeta {
+            page: PageRef {
+                index,
+                generation: 1,
+            },
+            hash: [index as u8; 32],
+            last_access,
+            hits,
+            prefix_depth: 0,
+        };
+        // now 10: page 0 has P = 1/4 (hits 0, age 2), page 1 P = 1/2 (age 0).
+        let cands = [m(0, 8, 0), m(1, 10, 0)];
+        let cal = ReuseCalibration::new();
+        let view = EvictionView {
+            need: 2,
+            candidates: &cands,
+            now: 10,
+            page_tokens: 16,
+            calibration: &cal,
+            class: 0,
+        };
+        let v = |candidate| Victim {
+            candidate,
+            placement: Placement::Host,
+        };
+        let (tokens, error) = eviction_price(&view, &[v(0), v(1)], Predictor::Cells).unwrap();
+        assert_eq!(tokens, 12);
+        let h = |p: f64| -(p * p.ln() + (1.0 - p) * (1.0 - p).ln());
+        assert!(
+            (error.to_f64() - (h(0.25) + h(0.5))).abs() < 1e-6,
+            "{}",
+            error.to_f64()
+        );
+        let (tokens, _) = eviction_price(&view, &[v(0)], Predictor::Laplace).unwrap();
+        assert_eq!(tokens, 4);
+        let e = eviction_price(&view, &[v(5)], Predictor::Laplace)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("a victim is not a candidate"), "{e}");
     }
 }
