@@ -117,6 +117,11 @@ pub enum SchedPolicy {
     /// expected loss preempted with anti-thrash protection, a shrink before
     /// a preemption ([`om_sched::policy::FcfsReuse`]).
     FcfsReuse,
+    /// Packet SC-2 (`evidence/review/sched-concurrency-r22.txt` D4).
+    /// `fcfs-lane`: `fcfs-reuse` with bounded skip-ahead admission, class
+    /// order with an overtake bound, a re-admission guard and class-first
+    /// victims ([`om_sched::policy::FcfsLane`]).
+    FcfsLane,
 }
 
 /// Whether the acting regulator may read the reply lengths the run has

@@ -790,8 +790,25 @@ fn verify_run_inner(
             drafts.as_deref(),
         ),
     ];
+    // Packet SC-2: the lane policy, by its own two digests.
+    let lane_digests = [
+        om_sched::policy::policy_digest_of(
+            om_sched::policy::LANE_POLICY_NAME,
+            om_sched::policy::LANE_POLICY_VERSION,
+            om_sched::Policy::rules(&om_sched::FcfsLane),
+            drafts.as_deref(),
+        ),
+        om_sched::policy::policy_digest_of(
+            crate::policy::LANE_ACTING_POLICY_NAME,
+            crate::policy::LANE_ACTING_POLICY_VERSION,
+            crate::policy::lane_acting_rules(),
+            drafts.as_deref(),
+        ),
+    ];
     let sched_policy = if reuse_digests.contains(&manifest.sched_policy) {
         SchedPolicy::FcfsReuse
+    } else if lane_digests.contains(&manifest.sched_policy) {
+        SchedPolicy::FcfsLane
     } else {
         SchedPolicy::FcfsLazyLru
     };

@@ -1002,6 +1002,9 @@ impl Policy for DraftingPolicy {
     fn admission(&self, view: &AdmissionView) -> Admission {
         self.inner.admission(view)
     }
+    fn admission_order(&self, view: &om_sched::policy::WaitingView<'_>) -> Option<Vec<usize>> {
+        self.inner.admission_order(view)
+    }
     fn evict(&self, view: &EvictionView<'_>) -> Vec<Victim> {
         self.inner.evict(view)
     }

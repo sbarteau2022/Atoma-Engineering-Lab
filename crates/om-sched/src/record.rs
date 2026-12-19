@@ -402,6 +402,13 @@ pub enum Decision {
     /// An internal invariant broke, or a policy answered outside its options;
     /// the core stopped and refuses everything after this.
     Faulted { refusal: Refusal },
+    /// Packet SC-2. The request at index `index > 0` of the waiting queue
+    /// was admitted ahead of the `index` requests in front of it (bounded
+    /// skip-ahead or class order). Written just before its `Admitted`, and
+    /// only under a policy with an admission order
+    /// ([`crate::policy::Policy::admission_order`]): a log made under any
+    /// other policy holds no tag 20, so its bytes did not change.
+    AdmittedAhead { request: u64, index: u32, class: u8 },
 }
 
 // ------------------------------------------------------------------ writing
@@ -845,6 +852,16 @@ impl Decision {
                 put_page(w, page);
                 put_snap(w, snapshot);
             }
+            Decision::AdmittedAhead {
+                request,
+                index,
+                class,
+            } => {
+                w.u8(20);
+                w.u64(*request);
+                w.u32(*index);
+                w.u8(*class);
+            }
             Decision::Faulted { refusal } => {
                 w.u8(19);
                 put_refusal(w, refusal);
@@ -1269,6 +1286,32 @@ impl Decision {
             19 => Decision::Faulted {
                 refusal: get_refusal(r)?,
             },
+            20 => {
+                let request = r.u64("request")?;
+                let iat = r.at();
+                let index = r.u32("index")?;
+                if index == 0 {
+                    return Err(r.refuse_at(
+                        iat,
+                        "an admission ahead is at a queue index above 0",
+                        "index=0",
+                    ));
+                }
+                let cat = r.at();
+                let class = r.u8("class")?;
+                if class > om_ir::lane::LaneClass::MAX.rank() {
+                    return Err(r.refuse_at(
+                        cat,
+                        "an admission ahead names a class rank above the most a lane may have",
+                        format!("class={class}, max={}", om_ir::lane::LaneClass::MAX.rank()),
+                    ));
+                }
+                Decision::AdmittedAhead {
+                    request,
+                    index,
+                    class,
+                }
+            }
             tag => return Err(r.unknown_tag("decision", at, tag)),
         })
     }

@@ -79,7 +79,7 @@ pub mod types;
 pub use abi::{StepPlan, StepResult};
 pub use log::{DecisionLog, DecisionReceipt, InputLog, InputReceipt};
 pub use machine::{never_ahead, Applied, NoAhead, Output, SchedulerCore, Session};
-pub use policy::{FcfsLazyLru, FcfsReuse, Policy};
+pub use policy::{FcfsLane, FcfsLazyLru, FcfsReuse, Policy};
 pub use record::{Decision, InputEvent};
 pub use refusal::{Refusal, RefusalKind};
 pub use replay::{replay, verify, Replayed};

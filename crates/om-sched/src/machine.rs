@@ -78,7 +78,7 @@ use crate::pages::{key as pkey, BlockHash, BlockManager};
 use crate::policy::{
     buckets_of, calibrated_probability, policy_digest, Admission, AdmissionView, DraftView,
     EvictionView, PageMeta, Phase, Placement, Policy, PreemptView, Ratio, ReuseCalibration,
-    RunView, SeqView, Settled, ShrinkView, Take,
+    RunView, SeqView, Settled, ShrinkView, Take, WaitingEntry, WaitingView, MAX_ADMISSION_WINDOW,
 };
 use crate::record::{
     CancelState, Decision, EvictStop, InputEvent, NoPlanReason, PlanEntry, PlanLimit, Release,
@@ -150,6 +150,8 @@ pub const POINT_TAKE: u64 = 3;
 pub const POINT_PREEMPT: u64 = 4;
 /// See [`POINT_EVICT`]. Packet SC-1.
 pub const POINT_SHRINK: u64 = 5;
+/// See [`POINT_EVICT`]. Packet SC-2: the admission order.
+pub const POINT_ORDER: u64 = 6;
 
 fn skey(s: SnapRef) -> (u32, u32) {
     (s.index, s.generation)
@@ -416,6 +418,10 @@ pub struct SchedulerCore {
     typed: Option<typed::TypedIndex>,
     /// Requests put back by preemption, at the front of `waiting`.
     requeued: BTreeSet<u64>,
+    /// Packet SC-2. Per waiting request, how many requests behind it were
+    /// admitted while it waited. Kept only under a policy with an admission
+    /// order; bounded by the queue.
+    overtaken: BTreeMap<u64, u32>,
     fault: Option<Refusal>,
     /// The text of the error behind `fault`, when an index gave one. Not in
     /// the log, which holds the typed refusal.
@@ -631,6 +637,7 @@ impl SchedulerCore {
             blocks_info: BTreeMap::new(),
             typed,
             requeued: BTreeSet::new(),
+            overtaken: BTreeMap::new(),
             fault: None,
             fault_cause: None,
             cause: None,
@@ -1365,7 +1372,7 @@ impl SchedulerCore {
     /// A parent becomes a candidate once its last cached child is gone.
     /// Source `evict_pages`, 807-896. Each round is one decision record with
     /// an outcome per victim, and why the round ended (finding F12).
-    fn evict_pages(&mut self, need: usize) -> Result<(), Refusal> {
+    fn evict_pages(&mut self, need: usize, class: u8) -> Result<(), Refusal> {
         let mut left = need;
         while left > 0 {
             let candidates: Vec<PageMeta> = self
@@ -1394,6 +1401,7 @@ impl SchedulerCore {
                 now: self.tick,
                 page_tokens: self.cfg.page_tokens,
                 calibration: &self.calibration,
+                class,
             });
             if victims.len() > ask {
                 return Err(Refusal::new(
@@ -1589,139 +1597,210 @@ impl SchedulerCore {
     // ----------------------------------------------------------- admission
 
     /// FCFS admission with lazy per-block assignment (no `max_new_tokens`
-    /// reservation). Source `admit`, 1105-1177.
+    /// reservation). Source `admit`, 1105-1177. Under a policy without an
+    /// admission order only the front request is asked and a hold ends the
+    /// pass (the source's head of line). Packet SC-2: under a policy with an
+    /// order ([`Policy::admission_order`]), the requests it names are asked
+    /// in its order, a hold moves on to the next, and the order is asked
+    /// again after every admission.
     fn admit(&mut self) -> Result<(), Refusal> {
         let mut committed_pages = 0usize;
-        let pt = self.cfg.page_tokens;
+        let mut held: BTreeSet<u64> = BTreeSet::new();
         while self.running.len() < self.cfg.max_running as usize {
-            let Some(front) = self.waiting.front() else {
+            if self.waiting.is_empty() {
                 break;
-            };
-            let (hashes, hit_pages, hit_snap) = match self.lookup(front) {
-                Ok(hit) => hit,
-                Err(f) => {
-                    self.cause = f.cause;
-                    return Err(f.refusal);
-                }
-            };
-            let (request, prompt_len) = (front.id, front.prompt.len() as u32);
-            let was_requeued = self.requeued.contains(&request);
-            let hit_tokens = (hit_pages.len() as u32) * pt;
-            let first_q = match self
-                .typed
-                .as_ref()
-                .and_then(|t| t.next_cut(request, hit_tokens, prompt_len))
-            {
-                Some(cut) => cut - hit_tokens,
-                None => (prompt_len - hit_tokens).min(eff_chunk(&self.cfg)).max(1),
-            };
-            let need_pages =
-                ((hit_tokens + first_q).div_ceil(pt) as usize).saturating_sub(hit_pages.len());
-            let need_snaps = if self.cfg.has_recurrent { 2 } else { 0 };
-            for &p in &hit_pages {
-                self.blocks.acquire(p);
             }
-            let total_need_pages = committed_pages + need_pages;
-            if self.free_pages.len() < total_need_pages {
-                self.evict_pages(total_need_pages - self.free_pages.len())?;
-            }
-            if self.free_snaps.len() < need_snaps {
-                let keep = if hit_snap.is_some() {
-                    hashes.last().copied()
-                } else {
-                    None
-                };
-                self.evict_snapshots(need_snaps - self.free_snaps.len(), keep.as_ref())?;
-            }
-            let view = AdmissionView {
-                request,
-                pages_needed: total_need_pages as u32,
-                pages_free: self.free_pages.len() as u32,
-                snapshots_needed: need_snaps as u32,
-                snapshots_free: self.free_snaps.len() as u32,
-                hit_tokens,
+            let entries: Vec<WaitingEntry> = self
+                .waiting
+                .iter()
+                .map(|r| WaitingEntry {
+                    request: r.id,
+                    class: r.lane.class.rank(),
+                    requeued: self.requeued.contains(&r.id),
+                    overtaken: self.overtaken.get(&r.id).copied().unwrap_or(0),
+                })
+                .collect();
+            let order = self.policy.admission_order(&WaitingView {
+                waiting: &entries,
                 running: self.running.len() as u32,
                 max_running: self.cfg.max_running,
-            };
-            let short =
-                self.free_pages.len() < total_need_pages || self.free_snaps.len() < need_snaps;
-            // The policy may hold a request that fits. It may not admit one
-            // that does not fit: the core cannot honour that, so it holds.
-            if short || self.policy.admission(&view) == Admission::Hold {
-                for &p in &hit_pages {
-                    self.blocks.release(p);
+            });
+            let Some(order) = order else {
+                // Head of line: the front only, a hold ends the pass.
+                if !self.try_admit(0, &mut committed_pages)? {
+                    break;
                 }
-                self.pending.push(Decision::Held {
-                    request,
-                    pages_needed: view.pages_needed,
-                    pages_free: view.pages_free,
-                    snapshots_needed: view.snapshots_needed,
-                    snapshots_free: view.snapshots_free,
-                });
+                continue;
+            };
+            let mut seen = BTreeSet::new();
+            for &i in &order {
+                if order.len() > MAX_ADMISSION_WINDOW || i >= entries.len() || !seen.insert(i) {
+                    return Err(Refusal::new(
+                        RefusalKind::PolicyAnswer,
+                        entries.first().map_or(0, |e| e.request),
+                        [POINT_ORDER, i as u64, entries.len() as u64],
+                    ));
+                }
+            }
+            let Some(&pick) = order.iter().find(|&&i| !held.contains(&entries[i].request)) else {
                 break;
-            }
-            committed_pages += need_pages;
-            let Some(req) = self.waiting.pop_front() else {
-                return Err(inv(InvariantSite::RunningLookup, request, 1));
             };
-            self.requeued.remove(&req.id);
-            let mut own_snaps = Vec::with_capacity(need_snaps);
-            for _ in 0..need_snaps {
-                own_snaps.push(self.pop_snap()?);
+            if !self.try_admit(pick, &mut committed_pages)? {
+                held.insert(entries[pick].request);
             }
-            self.tick += 1;
-            for &p in &hit_pages {
-                if let Some(m) = self.meta.get_mut(&pkey(p)) {
-                    m.hits += 1;
-                    m.last_access = self.tick;
-                }
+        }
+        Ok(())
+    }
+
+    /// Asks the policy about `waiting[idx]` and admits it if it fits and
+    /// the policy admits it; answers whether it was admitted. A hold is
+    /// recorded. An admission at `idx > 0` (packet SC-2) is recorded with
+    /// its index and counts one overtake for each request ahead of it.
+    fn try_admit(&mut self, idx: usize, committed_pages: &mut usize) -> Result<bool, Refusal> {
+        let pt = self.cfg.page_tokens;
+        let Some(front) = self.waiting.get(idx) else {
+            return Err(inv(InvariantSite::RunningLookup, idx as u64, 7));
+        };
+        let (hashes, hit_pages, hit_snap) = match self.lookup(front) {
+            Ok(hit) => hit,
+            Err(f) => {
+                self.cause = f.cause;
+                return Err(f.refusal);
             }
-            let snap = if self.cfg.has_recurrent && !hit_pages.is_empty() {
-                let h = hashes
-                    .last()
-                    .ok_or_else(|| inv(InvariantSite::CachedSnapshot, request, 2))?;
-                let c = self
-                    .snap_cache
-                    .get_mut(h)
-                    .ok_or_else(|| inv(InvariantSite::CachedSnapshot, request, 3))?;
-                c.users += 1;
-                c.last_access = self.tick;
-                Some(c.snap)
+        };
+        let (request, prompt_len) = (front.id, front.prompt.len() as u32);
+        let class = front.lane.class.rank();
+        let was_requeued = self.requeued.contains(&request);
+        let hit_tokens = (hit_pages.len() as u32) * pt;
+        let first_q = match self
+            .typed
+            .as_ref()
+            .and_then(|t| t.next_cut(request, hit_tokens, prompt_len))
+        {
+            Some(cut) => cut - hit_tokens,
+            None => (prompt_len - hit_tokens).min(eff_chunk(&self.cfg)).max(1),
+        };
+        let need_pages =
+            ((hit_tokens + first_q).div_ceil(pt) as usize).saturating_sub(hit_pages.len());
+        let need_snaps = if self.cfg.has_recurrent { 2 } else { 0 };
+        for &p in &hit_pages {
+            self.blocks.acquire(p);
+        }
+        let total_need_pages = *committed_pages + need_pages;
+        if self.free_pages.len() < total_need_pages {
+            self.evict_pages(total_need_pages - self.free_pages.len(), class)?;
+        }
+        if self.free_snaps.len() < need_snaps {
+            let keep = if hit_snap.is_some() {
+                hashes.last().copied()
             } else {
                 None
             };
-            if let Some(t) = self.typed.as_mut() {
-                t.record_reuse(request, hit_tokens)
-                    .map_err(|_| inv(InvariantSite::Dag, request, 4))?;
+            self.evict_snapshots(need_snaps - self.free_snaps.len(), keep.as_ref())?;
+        }
+        let view = AdmissionView {
+            request,
+            pages_needed: total_need_pages as u32,
+            pages_free: self.free_pages.len() as u32,
+            snapshots_needed: need_snaps as u32,
+            snapshots_free: self.free_snaps.len() as u32,
+            hit_tokens,
+            running: self.running.len() as u32,
+            max_running: self.cfg.max_running,
+            class,
+            position: idx as u32,
+            requeued: was_requeued,
+        };
+        let short =
+            self.free_pages.len() < total_need_pages || self.free_snaps.len() < need_snaps;
+        // The policy may hold a request that fits. It may not admit one
+        // that does not fit: the core cannot honour that, so it holds.
+        if short || self.policy.admission(&view) == Admission::Hold {
+            for &p in &hit_pages {
+                self.blocks.release(p);
             }
-            self.stats.admitted += 1;
-            self.stats.prefix_hit_tokens += u64::from(hit_tokens);
-            self.pending.push(Decision::Admitted {
+            self.pending.push(Decision::Held {
                 request,
-                requeued: was_requeued,
-                hit_tokens,
-                hit_blocks: hit_pages.len() as u32,
                 pages_needed: view.pages_needed,
                 pages_free: view.pages_free,
                 snapshots_needed: view.snapshots_needed,
                 snapshots_free: view.snapshots_free,
             });
-            self.running.push(Seq {
-                tokens: req.prompt.clone(),
-                req,
-                computed: hit_tokens,
-                pages: hit_pages,
-                hashes,
-                draft_chain: Vec::new(),
-                snap,
-                own_snaps,
-                generated: 0,
-                prefix_hit: hit_tokens,
-                steps: 0,
-                doomed: None,
+            return Ok(false);
+        }
+        *committed_pages += need_pages;
+        let Some(req) = self.waiting.remove(idx) else {
+            return Err(inv(InvariantSite::RunningLookup, request, 1));
+        };
+        self.requeued.remove(&req.id);
+        self.overtaken.remove(&req.id);
+        if idx > 0 {
+            // Packet SC-2: admitted ahead of `idx` waiting requests.
+            for w in self.waiting.iter().take(idx) {
+                *self.overtaken.entry(w.id).or_insert(0) += 1;
+            }
+            self.pending.push(Decision::AdmittedAhead {
+                request,
+                index: idx as u32,
+                class,
             });
         }
-        Ok(())
+        let mut own_snaps = Vec::with_capacity(need_snaps);
+        for _ in 0..need_snaps {
+            own_snaps.push(self.pop_snap()?);
+        }
+        self.tick += 1;
+        for &p in &hit_pages {
+            if let Some(m) = self.meta.get_mut(&pkey(p)) {
+                m.hits += 1;
+                m.last_access = self.tick;
+            }
+        }
+        let snap = if self.cfg.has_recurrent && !hit_pages.is_empty() {
+            let h = hashes
+                .last()
+                .ok_or_else(|| inv(InvariantSite::CachedSnapshot, request, 2))?;
+            let c = self
+                .snap_cache
+                .get_mut(h)
+                .ok_or_else(|| inv(InvariantSite::CachedSnapshot, request, 3))?;
+            c.users += 1;
+            c.last_access = self.tick;
+            Some(c.snap)
+        } else {
+            None
+        };
+        if let Some(t) = self.typed.as_mut() {
+            t.record_reuse(request, hit_tokens)
+                .map_err(|_| inv(InvariantSite::Dag, request, 4))?;
+        }
+        self.stats.admitted += 1;
+        self.stats.prefix_hit_tokens += u64::from(hit_tokens);
+        self.pending.push(Decision::Admitted {
+            request,
+            requeued: was_requeued,
+            hit_tokens,
+            hit_blocks: hit_pages.len() as u32,
+            pages_needed: view.pages_needed,
+            pages_free: view.pages_free,
+            snapshots_needed: view.snapshots_needed,
+            snapshots_free: view.snapshots_free,
+        });
+        self.running.push(Seq {
+            tokens: req.prompt.clone(),
+            req,
+            computed: hit_tokens,
+            pages: hit_pages,
+            hashes,
+            draft_chain: Vec::new(),
+            snap,
+            own_snaps,
+            generated: 0,
+            prefix_hit: hit_tokens,
+            steps: 0,
+            doomed: None,
+        });
+        Ok(true)
     }
 
     // ---------------------------------------------------------- preemption
@@ -1934,8 +2013,9 @@ impl SchedulerCore {
                 }
                 let need = (self.running[i].computed + q).div_ceil(pt) as usize;
                 let mut missing = need.saturating_sub(self.running[i].pages.len());
+                let class = self.running[i].req.lane.class.rank();
                 if self.free_pages.len() < missing {
-                    self.evict_pages(missing - self.free_pages.len())?;
+                    self.evict_pages(missing - self.free_pages.len(), class)?;
                     // Packet SC-1: a prefill still short of pages may take a
                     // smaller piece that fits instead of preempting.
                     if self.free_pages.len() < missing
@@ -1971,26 +2051,31 @@ impl SchedulerCore {
                         }
                     }
                     while self.free_pages.len() < missing {
+                        let run_view = |s: &Seq| RunView {
+                            seq_id: s.req.id,
+                            pages_held: s.pages.len() as u32,
+                            generated: s.generated,
+                            times_preempted: self
+                                .times_preempted
+                                .get(&s.req.id)
+                                .copied()
+                                .unwrap_or(0),
+                            computed: s.computed,
+                            steps: s.steps,
+                            class: s.req.lane.class.rank(),
+                        };
                         let candidates: Vec<RunView> = self
                             .running
                             .iter()
                             .filter(|s| s.req.id != seq_id)
-                            .map(|s| RunView {
-                                seq_id: s.req.id,
-                                pages_held: s.pages.len() as u32,
-                                generated: s.generated,
-                                times_preempted: self
-                                    .times_preempted
-                                    .get(&s.req.id)
-                                    .copied()
-                                    .unwrap_or(0),
-                                computed: s.computed,
-                                steps: s.steps,
-                            })
+                            .map(run_view)
                             .collect();
+                        let grower = run_view(&self.running[i]);
                         let answer = self.policy.preempt(&PreemptView {
                             growing: seq_id,
                             candidates: &candidates,
+                            grower,
+                            step_empty: chosen.is_empty(),
                         });
                         let Some(pick) = answer else {
                             break;
@@ -2019,7 +2104,7 @@ impl SchedulerCore {
                             .position(|s| s.req.id == seq_id)
                             .ok_or_else(|| inv(InvariantSite::RunningLookup, seq_id, 3))?;
                         if self.free_pages.len() < missing {
-                            self.evict_pages(missing - self.free_pages.len())?;
+                            self.evict_pages(missing - self.free_pages.len(), class)?;
                         }
                     }
                 }
@@ -2616,6 +2701,7 @@ impl SchedulerCore {
             .ok_or_else(|| inv(InvariantSite::RunningLookup, pos as u64, 6))?;
         let id = req.id;
         self.requeued.remove(&id);
+        self.overtaken.remove(&id);
         if let Some(t) = self.typed.as_mut() {
             t.remove(id);
         }
@@ -3383,3 +3469,5 @@ mod support;
 mod typed_tests;
 #[cfg(test)]
 mod writer_tests;
+#[cfg(test)]
+mod admission_tests;

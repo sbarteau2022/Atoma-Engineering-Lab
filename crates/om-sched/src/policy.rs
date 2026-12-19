@@ -122,6 +122,35 @@ pub struct AdmissionView {
     pub hit_tokens: u32,
     pub running: u32,
     pub max_running: u32,
+    /// Packet SC-2. The rank of the request's lane class
+    /// ([`om_ir::lane::LaneClass::rank`], 0 = interactive, 1 = background).
+    pub class: u8,
+    /// Packet SC-2. The request's index in the waiting queue (0 = front).
+    pub position: u32,
+    /// Packet SC-2. The request was put back by a preemption.
+    pub requeued: bool,
+}
+
+/// Packet SC-2. One waiting request as the admission order reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaitingEntry {
+    pub request: u64,
+    /// The rank of its lane class (0 = interactive, 1 = background).
+    pub class: u8,
+    /// It was put back by a preemption.
+    pub requeued: bool,
+    /// How many requests behind it in the queue were admitted while it
+    /// waited (the overtake count; kept by the core from its inputs only).
+    pub overtaken: u32,
+}
+
+/// Packet SC-2. What the admission order reads: the waiting queue, front
+/// first (index = queue position).
+#[derive(Clone, Copy, Debug)]
+pub struct WaitingView<'a> {
+    pub waiting: &'a [WaitingEntry],
+    pub running: u32,
+    pub max_running: u32,
 }
 
 /// What the eviction rule reads.
@@ -141,6 +170,8 @@ pub struct EvictionView<'a> {
     /// [`calibrated_probability`]. Derived by the core from its inputs only,
     /// so a replay rebuilds it exactly; the policy reads it and stays pure.
     pub calibration: &'a ReuseCalibration,
+    /// Packet SC-2. The class rank of the request the pages are wanted for.
+    pub class: u8,
 }
 
 /// One chosen eviction: an index into the candidates and where the page goes.
@@ -209,6 +240,9 @@ pub struct RunView {
     /// admitted. With `times_preempted > 0`, the steps since its last
     /// re-admission.
     pub steps: u32,
+    /// Packet SC-2. The rank of the sequence's lane class (0 = interactive,
+    /// 1 = background; higher is less urgent).
+    pub class: u8,
 }
 
 /// What the preemption rule reads.
@@ -218,6 +252,12 @@ pub struct PreemptView<'a> {
     pub growing: u64,
     /// Every other running sequence, in admission order.
     pub candidates: &'a [RunView],
+    /// Packet SC-2. The sequence that needs pages, as a candidate would be
+    /// described (`grower.seq_id == growing`).
+    pub grower: RunView,
+    /// Packet SC-2. No sequence is in the step yet: if the grower takes
+    /// nothing, the step may hold nothing.
+    pub step_empty: bool,
 }
 
 /// Packet SC-1. What the shrink rule reads: a prefill that wants `asked`
@@ -273,8 +313,21 @@ pub trait Policy {
     /// rule is a change of digest.
     fn rules(&self) -> &'static str;
 
-    /// Admit or hold the front waiting request.
+    /// Admit or hold one waiting request: the front one, or under an
+    /// admission order ([`Policy::admission_order`]) the one the order names.
     fn admission(&self, view: &AdmissionView) -> Admission;
+
+    /// Packet SC-2. The waiting requests to consider for admission, as
+    /// indices into `view.waiting`, in the order to consider them; at most
+    /// [`MAX_ADMISSION_WINDOW`], distinct, each in range, else the core
+    /// faults. A request the admission rule holds does not stop the pass:
+    /// the next in the order is asked, and after every admission the order
+    /// is asked again. `None` (the default) is head-of-line FCFS: only the
+    /// front is asked and a hold ends the pass, and the digest of a policy
+    /// that answers `None` is not changed by this method.
+    fn admission_order(&self, _view: &WaitingView<'_>) -> Option<Vec<usize>> {
+        None
+    }
 
     /// Choose eviction victims among the candidates, in eviction order, at
     /// most `need` of them.
@@ -739,9 +792,132 @@ impl Policy for FcfsReuse {
     }
 }
 
+// ------------------------------------------------------- packet SC-2: lanes
+
+/// Packet SC-2. How many waiting requests one admission round considers:
+/// the bounded skip-ahead of LIT-A-SCHED-27 and -44, at the k of H-SC-2
+/// (`evidence/review/sched-concurrency-r22.txt` §5). A stated constant, not
+/// fitted to any trace; the freezer of PR-SCHED-3 settles it.
+pub const SKIP_AHEAD_WINDOW: usize = 4;
+
+/// Packet SC-2. The overtakes after which a waiting request becomes a
+/// barrier (nothing behind it is admitted before it): JustFit's bound, "a
+/// blocked request can be overtaken at most eight times" (LIT-A-SCHED-44).
+/// It is the class quota too: a background request is overtaken by at most
+/// this many admissions, of any class, before it is next. Taken from the
+/// frontier, not tuned here.
+pub const OVERTAKE_LIMIT: u32 = 8;
+
+/// Packet SC-2. The most indices an admission order may name; a longer
+/// answer is refused by the core as a policy answer outside its options.
+pub const MAX_ADMISSION_WINDOW: usize = 16;
+
+/// Packet SC-2. The third policy: `fcfs-reuse` with admission beyond the
+/// front request (bounded skip-ahead), class order with an overtake bound,
+/// a re-admission guard and class-first victims. Version 1.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FcfsLane;
+
+/// The name of the lane policy.
+pub const LANE_POLICY_NAME: &str = "fcfs-lane";
+/// The version of the lane policy.
+pub const LANE_POLICY_VERSION: u32 = 1;
+
+/// The rules `fcfs-lane` adds to or replaces in `fcfs-reuse`. Every constant
+/// the code reads is stated. [`FcfsLane::rules`] is this text followed by
+/// `fcfs-reuse`'s whole rules text ([`REUSE_RULES`]), so a change of
+/// `fcfs-reuse`'s rules is a change of this policy's digest.
+pub const LANE_OWN_RULES: &str = "admission: the waiting queue is FIFO with requests put back by a preemption in front; a request's overtake count is the number of requests behind it in the queue admitted while it waited; when a waiting request has been overtaken 8 times or more, the first such in queue order is the barrier and is the only request considered, so nothing behind it is admitted before it; otherwise the waiting requests are ordered by class rank (0 interactive first, then 1 background, then higher ranks), queue order within a class, and the first 4 of that order are the window; each request of the window, in that order, is admitted iff pages_free >= pages_needed and snapshots_free >= snapshots_needed after eviction (pages_needed counting the first-step pages of the requests admitted earlier in the pass), else it is held and the next is considered; after every admission the window is taken again; the pass ends when max_running sequences run or every request of the window is held; an admission at queue index i > 0 is recorded with i, and adds 1 to the overtake count of each of the i requests ahead of it; \
+preempt: re-admission guard: a sequence that needs pages, was preempted before and has completed fewer than 8 steps since its re-admission preempts nobody while the step already holds another sequence (it is left out of the step, short of pages); otherwise, among the running sequences other than the one that needs pages, only those of the highest class rank present (the least urgent) are candidates, and among them fcfs-reuse's preempt rule chooses; \
+every other point, and these points where the text above does not replace them, as fcfs-reuse version 2, whose rules are: ";
+
+impl FcfsLane {
+    /// The admission order of [`LANE_OWN_RULES`]: the barrier alone, else
+    /// the first [`SKIP_AHEAD_WINDOW`] by (class rank, queue position).
+    pub fn order(view: &WaitingView<'_>) -> Vec<usize> {
+        if let Some(b) = view
+            .waiting
+            .iter()
+            .position(|w| w.overtaken >= OVERTAKE_LIMIT)
+        {
+            return vec![b];
+        }
+        let mut idx: Vec<usize> = (0..view.waiting.len()).collect();
+        idx.sort_by_key(|&i| (view.waiting[i].class, i));
+        idx.truncate(SKIP_AHEAD_WINDOW);
+        idx
+    }
+}
+
+impl Policy for FcfsLane {
+    fn id(&self) -> PolicyId {
+        PolicyId {
+            name: LANE_POLICY_NAME,
+            version: LANE_POLICY_VERSION,
+        }
+    }
+
+    fn rules(&self) -> &'static str {
+        static RULES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        RULES.get_or_init(|| format!("{LANE_OWN_RULES}{REUSE_RULES}"))
+    }
+
+    fn admission(&self, view: &AdmissionView) -> Admission {
+        FcfsLazyLru.admission(view)
+    }
+
+    fn admission_order(&self, view: &WaitingView<'_>) -> Option<Vec<usize>> {
+        Some(Self::order(view))
+    }
+
+    fn evict(&self, view: &EvictionView<'_>) -> Vec<Victim> {
+        FcfsReuse.evict(view)
+    }
+
+    fn take(&self, view: &SeqView) -> Take {
+        FcfsReuse.take(view)
+    }
+
+    fn shrink(&self, view: &ShrinkView) -> Option<u32> {
+        FcfsReuse.shrink(view)
+    }
+
+    fn preempt(&self, view: &PreemptView<'_>) -> Option<usize> {
+        // The re-admission guard: the same predicate and window as the
+        // anti-thrash protection, applied to the grower.
+        if protected(&view.grower) && !view.step_empty {
+            return None;
+        }
+        let top = view.candidates.iter().map(|c| c.class).max()?;
+        let idx: Vec<usize> = (0..view.candidates.len())
+            .filter(|&i| view.candidates[i].class == top)
+            .collect();
+        let sub: Vec<RunView> = idx.iter().map(|&i| view.candidates[i]).collect();
+        FcfsReuse
+            .preempt(&PreemptView {
+                candidates: &sub,
+                ..*view
+            })
+            .map(|j| idx[j])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A grower never preempted: no guard applies to it.
+    fn grower(seq_id: u64) -> RunView {
+        RunView {
+            seq_id,
+            pages_held: 1,
+            generated: 0,
+            times_preempted: 0,
+            computed: 0,
+            steps: 0,
+            class: 0,
+        }
+    }
 
     fn pm(index: u32, last_access: u64) -> PageMeta {
         PageMeta {
@@ -782,6 +958,7 @@ mod tests {
             now: 10,
             page_tokens: 4,
             calibration: &ReuseCalibration::new(),
+            class: 0,
         });
         let pages: Vec<u32> = victims
             .iter()
@@ -795,6 +972,7 @@ mod tests {
             now: 10,
             page_tokens: 4,
             calibration: &ReuseCalibration::new(),
+            class: 0,
         });
         assert_eq!(all.len(), 4, "all candidates when need >= candidates");
     }
@@ -860,6 +1038,9 @@ mod tests {
             hit_tokens: 0,
             running: 0,
             max_running: 4,
+            class: 0,
+            position: 0,
+            requeued: false,
         };
         assert_eq!(p.admission(&v), Admission::Admit);
         v.pages_free = 1;
@@ -874,19 +1055,24 @@ mod tests {
             times_preempted: 0,
             computed: 0,
             steps: 0,
+            class: 0,
         };
         let c = [run(2), run(3)];
         assert_eq!(
             p.preempt(&PreemptView {
                 growing: 1,
-                candidates: &c
+                candidates: &c,
+                grower: grower(1),
+                step_empty: true,
             }),
             Some(1)
         );
         assert_eq!(
             p.preempt(&PreemptView {
                 growing: 1,
-                candidates: &[]
+                candidates: &[],
+                grower: grower(1),
+                step_empty: true,
             }),
             None
         );
@@ -986,6 +1172,7 @@ mod tests {
                 now,
                 page_tokens: 4,
                 calibration: &ReuseCalibration::new(),
+                class: 0,
             })
             .iter()
             .map(|v| cands[v.candidate].page.index)
@@ -1012,6 +1199,7 @@ mod tests {
                 now: 20,
                 page_tokens: 4,
                 calibration: &ReuseCalibration::new(),
+                class: 0,
             })
             .iter()
             .map(|v| cands[v.candidate].page.index)
@@ -1029,6 +1217,7 @@ mod tests {
             now: 20,
             page_tokens: 4,
             calibration: &ReuseCalibration::new(),
+            class: 0,
         });
         assert_eq!(all.len(), 4);
         assert!(all.iter().all(|v| v.placement == Placement::Host));
@@ -1042,6 +1231,7 @@ mod tests {
             times_preempted,
             computed,
             steps,
+            class: 0,
         }
     }
 
@@ -1050,6 +1240,8 @@ mod tests {
             .preempt(&PreemptView {
                 growing: 99,
                 candidates: c,
+                grower: grower(99),
+                step_empty: true,
             })
             .map(|i| c[i].seq_id)
     }
@@ -1114,6 +1306,9 @@ mod tests {
             hit_tokens: 0,
             running: 0,
             max_running: 4,
+            class: 0,
+            position: 0,
+            requeued: false,
         };
         assert_eq!(FcfsReuse.admission(&a), FcfsLazyLru.admission(&a));
         for v in [
@@ -1190,6 +1385,7 @@ mod tests {
             now: 20,
             page_tokens: 4,
             calibration: &cal,
+            class: 0,
         })
         .iter()
         .map(|&i| cands[i].page.index)
@@ -1203,10 +1399,151 @@ mod tests {
             now: 20,
             page_tokens: 4,
             calibration: &ReuseCalibration::new(),
+            class: 0,
         })
         .iter()
         .map(|&i| cands[i].page.index)
         .collect();
         assert_eq!(order, vec![1, 2]);
+    }
+
+    // ------------------------------------------------- packet SC-2: lanes
+
+    fn we(request: u64, class: u8, overtaken: u32) -> WaitingEntry {
+        WaitingEntry {
+            request,
+            class,
+            requeued: false,
+            overtaken,
+        }
+    }
+
+    fn order_of(w: &[WaitingEntry]) -> Vec<u64> {
+        FcfsLane
+            .admission_order(&WaitingView {
+                waiting: w,
+                running: 0,
+                max_running: 4,
+            })
+            .unwrap()
+            .into_iter()
+            .map(|i| w[i].request)
+            .collect()
+    }
+
+    #[test]
+    fn the_lane_order_is_class_then_queue_and_stops_at_the_window() {
+        assert_eq!((SKIP_AHEAD_WINDOW, OVERTAKE_LIMIT), (4, 8));
+        assert!(LANE_OWN_RULES.contains("the first 4 of that order"));
+        assert!(LANE_OWN_RULES.contains("8 times or more"));
+        assert!(LANE_OWN_RULES.contains("fewer than 8 steps"));
+        // Background in front, interactive behind: interactive first, FCFS
+        // within each class, four at most.
+        let w = [
+            we(1, 1, 0),
+            we(2, 1, 0),
+            we(3, 0, 0),
+            we(4, 1, 0),
+            we(5, 0, 0),
+            we(6, 0, 0),
+        ];
+        assert_eq!(order_of(&w), vec![3, 5, 6, 1]);
+        // An unnamed rank comes after background.
+        let w = [we(1, 7, 0), we(2, 1, 0), we(3, 2, 0)];
+        assert_eq!(order_of(&w), vec![2, 3, 1]);
+        assert_eq!(order_of(&[]), Vec::<u64>::new());
+        // The default has no order: head of line.
+        assert_eq!(
+            FcfsLazyLru.admission_order(&WaitingView {
+                waiting: &w,
+                running: 0,
+                max_running: 4
+            }),
+            None
+        );
+        assert_eq!(
+            FcfsReuse.admission_order(&WaitingView {
+                waiting: &w,
+                running: 0,
+                max_running: 4
+            }),
+            None
+        );
+    }
+
+    #[test]
+    fn a_request_overtaken_eight_times_is_a_barrier() {
+        let w = [we(1, 1, 7), we(2, 0, 0)];
+        assert_eq!(order_of(&w), vec![2, 1]);
+        let w = [we(1, 1, 8), we(2, 0, 0), we(3, 1, 9)];
+        assert_eq!(order_of(&w), vec![1], "the first barrier in queue order");
+    }
+
+    fn rc(id: u64, computed: u32, times_preempted: u32, steps: u32, class: u8) -> RunView {
+        RunView {
+            seq_id: id,
+            pages_held: computed.div_ceil(4),
+            generated: 0,
+            times_preempted,
+            computed,
+            steps,
+            class,
+        }
+    }
+
+    #[test]
+    fn lane_victims_are_the_least_urgent_class_first_then_reuse_rule() {
+        let pick = |c: &[RunView], grower: RunView, step_empty: bool| {
+            FcfsLane
+                .preempt(&PreemptView {
+                    growing: grower.seq_id,
+                    candidates: c,
+                    grower,
+                    step_empty,
+                })
+                .map(|i| c[i].seq_id)
+        };
+        let g = rc(9, 8, 0, 0, 0);
+        // The cheapest is interactive; the background one goes.
+        let c = [rc(1, 4, 0, 0, 0), rc(2, 40, 0, 0, 1)];
+        assert_eq!(pick(&c, g, false), Some(2));
+        assert_eq!(FcfsReuse.preempt(&PreemptView { growing: 9, candidates: &c, grower: g, step_empty: false }).map(|i| c[i].seq_id), Some(1));
+        // Within the class, fcfs-reuse's rule: lowest loss, protection.
+        let c = [rc(1, 40, 0, 0, 1), rc(2, 4, 1, 3, 1), rc(3, 12, 0, 0, 1), rc(4, 1, 0, 0, 0)];
+        assert_eq!(pick(&c, g, false), Some(3));
+        assert_eq!(pick(&[], g, true), None);
+    }
+
+    #[test]
+    fn a_readmitted_grower_preempts_nobody_while_its_step_holds_another() {
+        let c = [rc(1, 40, 0, 0, 0), rc(2, 12, 0, 0, 0)];
+        let pick = |grower: RunView, step_empty: bool| {
+            FcfsLane.preempt(&PreemptView {
+                growing: 9,
+                candidates: &c,
+                grower,
+                step_empty,
+            })
+        };
+        // Re-admitted 7 steps ago: guarded unless the step is empty.
+        assert_eq!(pick(rc(9, 8, 1, 7, 0), false), None);
+        assert_eq!(pick(rc(9, 8, 1, 7, 0), true), Some(1));
+        // At 8 steps, or never preempted: not guarded.
+        assert_eq!(pick(rc(9, 8, 1, 8, 0), false), Some(1));
+        assert_eq!(pick(rc(9, 8, 0, 0, 0), false), Some(1));
+    }
+
+    #[test]
+    fn the_lane_digest_is_its_own_and_follows_reuse_rules() {
+        assert_eq!(FcfsLane.rules(), format!("{LANE_OWN_RULES}{REUSE_RULES}"));
+        assert!(LANE_OWN_RULES.contains("as fcfs-reuse version 2"));
+        assert_eq!(REUSE_POLICY_VERSION, 2, "update LANE_OWN_RULES");
+        let d = policy_digest(&FcfsLane);
+        assert_ne!(d, policy_digest(&FcfsReuse));
+        assert_ne!(d, policy_digest(&FcfsLazyLru));
+        assert_eq!(
+            d,
+            policy_digest_of(LANE_POLICY_NAME, LANE_POLICY_VERSION, FcfsLane.rules(), None)
+        );
     }
 }

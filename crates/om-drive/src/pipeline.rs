@@ -274,11 +274,12 @@ fn check_depth(cfg: &DriveConfig) -> Result<(), OmError> {
             format!("pipeline_depth={}", cfg.pipeline_depth),
         ));
     }
-    if cfg.length_history == LengthHistory::InRun && cfg.sched_policy == SchedPolicy::FcfsReuse {
+    if cfg.length_history == LengthHistory::InRun && cfg.sched_policy != SchedPolicy::FcfsLazyLru
+    {
         return Err(refuse(
             "drive.open",
-            "length_history in-run is a rule of the regulated policy over fcfs-lazy-lru; over fcfs-reuse it is not built",
-            "sched_policy=FcfsReuse, length_history=InRun",
+            "length_history in-run is a rule of the regulated policy over fcfs-lazy-lru; over fcfs-reuse it is not built, nor over fcfs-lane",
+            format!("sched_policy={:?}, length_history=InRun", cfg.sched_policy),
         ));
     }
     if cfg.length_history == LengthHistory::InRun && cfg.regulator.mode() != Mode::Acting {
@@ -492,6 +493,7 @@ impl Pipeline {
             match cfg.sched_policy {
                 SchedPolicy::FcfsLazyLru => Inner::Lru,
                 SchedPolicy::FcfsReuse => Inner::Reuse,
+                SchedPolicy::FcfsLane => Inner::Lane,
             },
         );
         let policy: Box<dyn om_sched::Policy> = match lane {

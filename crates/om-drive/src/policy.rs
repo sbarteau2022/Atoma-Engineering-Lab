@@ -151,7 +151,8 @@ use om_regulator::{Receipt, Regulator, RegulatorLog};
 use om_sched::abi::pages_needed;
 use om_sched::policy::{
     calibrated_probability, expected_loss, protected, Admission, AdmissionView, EvictionView,
-    FcfsReuse, PolicyId, PreemptView, Ratio, SeqView, Settled, ShrinkView, Take, Victim,
+    FcfsLane, FcfsReuse, PolicyId, PreemptView, Ratio, SeqView, Settled, ShrinkView, Take, Victim,
+    WaitingView,
 };
 use om_sched::types::FinishReason;
 use om_sched::{FcfsLazyLru, Policy};
@@ -225,6 +226,29 @@ evict: option 0 is the k victims fcfs-reuse chose (PlanAction::Evict, rule reuse
 preempt: option 0 is fcfs-reuse's victim, option 1 is fcfs-lazy-lru's victim (the most recently admitted other sequence), offered only when it is another sequence, frees another number of pages, and is not protected (or every candidate is protected); each priced at its expected loss, computed tokens x (times preempted + 1), at the measured microseconds of those tokens, pages freed not counted; \
 predicted error 0 except at evict; ties go to the default";
 
+/// Packet SC-2. The name an acting regulated policy reports over the lane
+/// policy (`fcfs-lane`).
+pub const LANE_ACTING_POLICY_NAME: &str = "fcfs-lane+regulated";
+/// The version of that policy.
+pub const LANE_ACTING_POLICY_VERSION: u32 = 1;
+
+/// Packet SC-2. What the acting regulated policy over `fcfs-lane` states
+/// before the rules of the acting policy over `fcfs-reuse`, which follow it
+/// in [`lane_acting_rules`].
+pub const LANE_ACTING_OWN_RULES: &str = "\
+the policy fcfs-lane asks first and its answer is the default option of every decision; \
+the admission order (the window of 4 by class rank then queue order, the barrier after 8 overtakes) and the re-admission guard are fcfs-lane's and are not asked; \
+admission is asked, as below, for each request the order names; \
+preempt: option 0 is fcfs-lane's victim; option 1 (fcfs-lazy-lru's victim) is offered only when, besides the conditions below, it is of the same class rank as option 0; when fcfs-lane answers nobody (the guard) nothing is asked; \
+every other rule as fcfs-reuse+regulated version 2 with fcfs-lane in place of fcfs-reuse, whose rules are: ";
+
+/// Packet SC-2. The rules of the acting regulated policy over `fcfs-lane`:
+/// [`LANE_ACTING_OWN_RULES`] then `REUSE_ACTING_RULES`.
+pub fn lane_acting_rules() -> &'static str {
+    static RULES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    RULES.get_or_init(|| format!("{LANE_ACTING_OWN_RULES}{REUSE_ACTING_RULES}"))
+}
+
 /// Packet SC-1. Which scheduler policy the regulated policy wraps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Inner {
@@ -232,6 +256,9 @@ pub enum Inner {
     Lru,
     /// `fcfs-reuse`.
     Reuse,
+    /// Packet SC-2. `fcfs-lane`: `fcfs-reuse`'s eviction, shrink and
+    /// victim pricing, with its own admission order and victim choice.
+    Lane,
 }
 
 impl Inner {
@@ -239,7 +266,14 @@ impl Inner {
         match self {
             Inner::Lru => &FcfsLazyLru,
             Inner::Reuse => &FcfsReuse,
+            Inner::Lane => &FcfsLane,
         }
+    }
+
+    /// `fcfs-reuse` or a policy built on it (packet SC-2): evict, settle and
+    /// preempt are regulated as over `fcfs-reuse`.
+    fn reuse_family(self) -> bool {
+        matches!(self, Inner::Reuse | Inner::Lane)
     }
 }
 
@@ -1046,7 +1080,12 @@ pub(crate) fn speculation_choice(
 
 impl Policy for RegulatedPolicy {
     fn id(&self) -> PolicyId {
-        if self.mode == Mode::Acting && self.inner == Inner::Reuse {
+        if self.mode == Mode::Acting && self.inner == Inner::Lane {
+            PolicyId {
+                name: LANE_ACTING_POLICY_NAME,
+                version: LANE_ACTING_POLICY_VERSION,
+            }
+        } else if self.mode == Mode::Acting && self.inner == Inner::Reuse {
             PolicyId {
                 name: REUSE_ACTING_POLICY_NAME,
                 version: REUSE_ACTING_POLICY_VERSION,
@@ -1067,7 +1106,9 @@ impl Policy for RegulatedPolicy {
     }
 
     fn rules(&self) -> &'static str {
-        if self.mode == Mode::Acting && self.inner == Inner::Reuse {
+        if self.mode == Mode::Acting && self.inner == Inner::Lane {
+            lane_acting_rules()
+        } else if self.mode == Mode::Acting && self.inner == Inner::Reuse {
             REUSE_ACTING_RULES
         } else if self.mode == Mode::Acting && self.history {
             HISTORY_RULES
@@ -1118,7 +1159,7 @@ impl Policy for RegulatedPolicy {
     }
 
     fn settled(&self, outcome: &Settled) {
-        if self.inner != Inner::Reuse {
+        if !self.inner.reuse_family() {
             return;
         }
         let predicted = q_of(outcome.predicted);
@@ -1136,8 +1177,13 @@ impl Policy for RegulatedPolicy {
         self.settle((), asked)
     }
 
+    fn admission_order(&self, view: &WaitingView<'_>) -> Option<Vec<usize>> {
+        // Packet SC-2: the order is the wrapped policy's and is not asked.
+        self.inner.policy().admission_order(view)
+    }
+
     fn evict(&self, view: &EvictionView<'_>) -> Vec<Victim> {
-        if self.inner == Inner::Reuse {
+        if self.inner.reuse_family() {
             return self.evict_reuse(view);
         }
         let default = self.inner.policy().evict(view);
@@ -1225,7 +1271,7 @@ impl Policy for RegulatedPolicy {
     }
 
     fn preempt(&self, view: &PreemptView<'_>) -> Option<usize> {
-        if self.inner == Inner::Reuse {
+        if self.inner.reuse_family() {
             return self.preempt_reuse(view);
         }
         let default = self.inner.policy().preempt(view);
@@ -1326,7 +1372,7 @@ impl RegulatedPolicy {
     /// beside it when that is another option, each priced at its expected
     /// loss. Off and Shadow answer `fcfs-reuse`'s victim.
     fn preempt_reuse(&self, view: &PreemptView<'_>) -> Option<usize> {
-        let default = FcfsReuse.preempt(view);
+        let default = self.inner.policy().preempt(view);
         let asked = (|| {
             let mut sh = self.shared.borrow_mut();
             let (Some(d), Some(l)) = (default, FcfsLazyLru.preempt(view)) else {
@@ -1346,7 +1392,9 @@ impl RegulatedPolicy {
             };
             let lru_offered = l != d
                 && action_of(l) != action_of(d)
-                && (all_protected || !protected(&view.candidates[l]));
+                && (all_protected || !protected(&view.candidates[l]))
+                && (self.inner != Inner::Lane
+                    || view.candidates[l].class == view.candidates[d].class);
             if !lru_offered {
                 return Ok(default);
             }
@@ -1399,6 +1447,9 @@ mod tests {
             hit_tokens: 0,
             running: 1,
             max_running: 2,
+            class: 0,
+            position: 0,
+            requeued: false,
         }
     }
 
@@ -1904,6 +1955,7 @@ mod tests {
             times_preempted,
             computed,
             steps,
+            class: 0,
         }
     }
 
@@ -1914,6 +1966,8 @@ mod tests {
         let view = PreemptView {
             growing: 9,
             candidates: &c,
+            grower: rv(9, 4, 0, 0),
+            step_empty: true,
         };
         for mode in [Mode::Shadow, Mode::Acting] {
             let (p, shared) = reuse_policy(mode);
@@ -1927,7 +1981,9 @@ mod tests {
         assert_eq!(
             p.preempt(&PreemptView {
                 growing: 9,
-                candidates: &c
+                candidates: &c,
+                grower: rv(9, 4, 0, 0),
+                step_empty: true,
             }),
             Some(0)
         );
@@ -1938,7 +1994,9 @@ mod tests {
         assert_eq!(
             p.preempt(&PreemptView {
                 growing: 9,
-                candidates: &c
+                candidates: &c,
+                grower: rv(9, 4, 0, 0),
+                step_empty: true,
             }),
             Some(1)
         );
@@ -1949,7 +2007,9 @@ mod tests {
         assert_eq!(
             p.preempt(&PreemptView {
                 growing: 9,
-                candidates: &c
+                candidates: &c,
+                grower: rv(9, 4, 0, 0),
+                step_empty: true,
             }),
             Some(0)
         );
@@ -2003,6 +2063,7 @@ mod tests {
             now: 10,
             page_tokens: 16,
             calibration: &cal,
+            class: 0,
         };
         let v = |candidate| Victim {
             candidate,
