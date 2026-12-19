@@ -297,6 +297,21 @@ pub struct OverlapStats {
     pub dropped: u64,
 }
 
+/// What MLX's allocator holds, for the whole process: every engine in it
+/// reads the same numbers (packet MEM-1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryStats {
+    /// Bytes arrays use now.
+    pub active_bytes: u64,
+    /// Bytes no array uses, kept for reuse.
+    pub cache_bytes: u64,
+    /// The most `active_bytes` has been since the process started.
+    pub peak_active_bytes: u64,
+    /// The bound on `cache_bytes`, summed over the live engines that stated
+    /// one. `None`: none has, and MLX's default stands.
+    pub cache_limit_bytes: Option<u64>,
+}
+
 /// How a sequence's last row becomes a token.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sample {
@@ -849,6 +864,16 @@ mod sys {
             rows: *mut u64,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_engine_memory_get(
+            engine: *const RtEngine,
+            out: *mut abi::rt_memory_stats,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_set_cache_limit(
+            engine: *mut RtEngine,
+            bytes: u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_engine_kernel_answer(
             engine: *const RtEngine,
             out: *mut u8,
@@ -1188,6 +1213,16 @@ mod sys {
         unsafe { rt_engine_rows_get(h.0.as_ptr(), passes, rows, err) }
     }
 
+    pub fn memory_get(h: &Handle, out: &mut abi::rt_memory_stats, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; `out` and `err` are exclusive references.
+        unsafe { rt_engine_memory_get(h.0.as_ptr(), out, err) }
+    }
+
+    pub fn set_cache_limit(h: &mut Handle, bytes: u64, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_cache_limit(h.0.as_ptr(), bytes, err) }
+    }
+
     pub fn kernel_answer(h: &Handle, out: &mut [u8; 32], err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live; `out` is 32 writable bytes, which is what the
         // callee writes; `err` is an exclusive reference.
@@ -1488,6 +1523,39 @@ impl Engine {
             return Err(engine_error("rows_in_one_pass", status, &err));
         }
         Ok((passes, rows))
+    }
+
+    /// Bounds the freed buffers MLX keeps for reuse on this engine's behalf
+    /// (`rt_engine_set_cache_limit`, packet MEM-1). Before the first step.
+    pub fn set_cache_limit(&mut self, bytes: u64) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let status = sys::set_cache_limit(&mut self.handle, bytes, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_cache_limit", status, &err));
+        }
+        Ok(())
+    }
+
+    /// What MLX's allocator holds, for the whole process
+    /// (`rt_engine_memory_get`, packet MEM-1).
+    pub fn memory(&self) -> Result<MemoryStats, OmError> {
+        let mut raw = abi::rt_memory_stats {
+            active_bytes: 0,
+            cache_bytes: 0,
+            peak_active_bytes: 0,
+            cache_limit_bytes: 0,
+        };
+        let mut err = blank_error();
+        let status = sys::memory_get(&self.handle, &mut raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("memory", status, &err));
+        }
+        Ok(MemoryStats {
+            active_bytes: raw.active_bytes,
+            cache_bytes: raw.cache_bytes,
+            peak_active_bytes: raw.peak_active_bytes,
+            cache_limit_bytes: (raw.cache_limit_bytes > 0).then_some(raw.cache_limit_bytes),
+        })
     }
 
     /// What the executor's recurrent layer gives for fixed inputs, hashed

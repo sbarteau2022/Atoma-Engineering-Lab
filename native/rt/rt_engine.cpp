@@ -1229,6 +1229,31 @@ int32_t rt_engine_rows_get(const rt_engine* engine, uint64_t* passes, uint64_t* 
     });
 }
 
+int32_t rt_engine_memory_get(const rt_engine* engine, rt_memory_stats* out, rt_error* err) {
+    static const char kSite[] = "rt_engine_memory_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        const rt::MemoryCounts c = engine->executor->memory_counts();
+        *out = rt_memory_stats{c.active, c.cache, c.peak_active, c.cache_limit};
+    });
+}
+
+int32_t rt_engine_set_cache_limit(rt_engine* engine, uint64_t bytes, rt_error* err) {
+    static const char kSite[] = "rt_engine_set_cache_limit";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (bytes == 0) rt::fail(RT_INVALID_ARGUMENT, Diag("bytes: need at least 1").kv("got", bytes));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", bytes));
+        if (engine->submitted != 0)
+            rt::fail(RT_BUSY, Diag("the cache bound is fixed once a plan has been submitted")
+                                  .kv("submitted", engine->submitted)
+                                  .kv("asked", bytes));
+        engine->executor->set_cache_limit(bytes);
+    });
+}
+
 int32_t rt_engine_kernel_answer(const rt_engine* engine, uint8_t out[32], rt_error* err) {
     static const char kSite[] = "rt_engine_kernel_answer";
     if (!engine) return null_arg(err, kSite, "engine");

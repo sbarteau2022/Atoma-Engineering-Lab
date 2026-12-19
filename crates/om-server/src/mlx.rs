@@ -748,6 +748,8 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                 // Serving sets this from its own flag. `verify-run` leaves it
                 // off, so a record is replayed without the overlapped step.
                 overlap: false,
+                // `start` states it from the memory plan.
+                cache_limit_bytes: None,
             })),
             model: checkpoint.description,
             kv_dtype: facts.kv_dtype.value,
