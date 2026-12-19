@@ -122,9 +122,18 @@ fn macros_a_match_inside_a_hole_is_not_seen() {
 }
 
 #[test]
-fn macros_rules_definitions_are_symbols_not_holes() {
-    let f = parsed("#[macro_export]\nmacro_rules! m { ($x:expr) => { $x + undefined_name } }\nmacro_rules! n { () => {} }");
-    assert!(f.holes.is_empty());
+fn macros_rules_definitions_are_symbols_whose_bodies_are_holes() {
+    // Packet CODE-2: a `macro_rules!` body is code nobody parsed, so it is a
+    // hole inside its symbol, with the names it writes claimed (none after
+    // `$`).
+    let src = "#[macro_export]\nmacro_rules! m { ($x:expr) => { $x + undefined_name } }\nmacro_rules! n { () => {} }";
+    let f = parsed(src);
+    assert_eq!(f.holes.len(), 2);
+    assert_eq!(f.holes[0].enclosing, Some(0));
+    assert_eq!(f.holes[1].enclosing, Some(1));
+    let claimed: Vec<String> = f.holes[0].claimed.iter().map(|c| c.path.text()).collect();
+    assert_eq!(claimed, ["expr", "undefined_name"]);
+    assert!(f.holes[1].claimed.is_empty());
     assert_eq!(f.symbols.len(), 2);
     assert_eq!(f.symbols[0].name, b"m");
     assert_eq!(

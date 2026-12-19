@@ -9,6 +9,7 @@
 //! No JSON and no `String` identifiers live here (gate G-BND-1).
 
 pub mod code_graph;
+pub mod code_link;
 pub mod core;
 pub mod error;
 pub mod harness;

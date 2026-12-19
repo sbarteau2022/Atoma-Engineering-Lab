@@ -1776,3 +1776,89 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
       is refused for another reason is still sent natively.
     - The sitrep facts do not carry the held-calls flag.
     - Nothing was run with a model or on the M1.
+
+25. CODE-2 (LINK STEP OF THE CODE GRAPH): ORCHESTRATOR'S AUDIT
+    (2026-12-19). Not the independent R15 review; no certificate.
+
+  What was built (c66a9f7, builder's packet)
+    om-ir::code_link: graph types, canonical encoding, strict decoder,
+    graph digest; links kept apart by type as proven and claimed
+    (ambiguous, external, unresolved with one of 13 reasons, method
+    calls by name). om-code: workspace manifests by a strict line
+    reader (no package added to the lock), module tree with #[path],
+    import maps (aliases, groups, globs, self/super/crate, re-exports to
+    depth 8), name resolution, seams (HARD, SOFT, USE, FILE), commands
+    `om-code link` and `om-code seams`. Unit facts are now version 2
+    (module declarations); version 1 is refused.
+
+  Hypotheses, as measured by the builder
+    H-PARSE-3 (decisive): for each of the five enums, a probe variant
+      was added in a scratch copy and the compiler's non-exhaustive
+      match errors collected over four rounds. Compiler sites 42; all
+      42 are HARD seams. Recall 100%. Precision 100% on four enums and
+      5 of 11 on CallRefusal: six matches over Disposition hold a
+      nested Refused(_) arm that the top-level catch-all flag does not
+      see. That errs to the safe side. Evidence:
+      evidence/harness/code-graph/H-PARSE-3-99b69a3.txt. The compiler is
+      an oracle in an ignored test only; the product path never calls
+      it.
+    H-PARSE-4: the 95% bet of section 22 is NOT met as worded. Of
+      209,384 path references: proven 34.55%, external 20.16%,
+      ambiguous 0.02%, unresolved 45.27%. Nearly all the unresolved
+      (43.40% of all) are single names in no recorded scope: locals and
+      generic parameters, which unit facts do not record. Without
+      those, 96.66% are proven or external. The honest reading: item
+      paths resolve; local scope is a hole the facts do not yet cover,
+      and every such site falls to the file floor when it names the
+      changed thing.
+    H-PARSE-5: 3.76 s and 3.51 s for the whole workspace (release
+      build, cloud VM, not the M1); two runs, same digest, same
+      13,030,067 bytes. Order independence tested by reversed and
+      rotated file lists.
+    The two enums named EntryKind are told apart (tested).
+
+  My audit
+    Read seams.rs in full and the evidence file. Three mutants of mine:
+    (X2) a refused file no longer forced to the file floor: killed.
+    (X3) re-export depth off by one: killed.
+    (X1) the file floor reads only the FIRST segment of an unresolved
+    path: SURVIVED. An arm such as K::A behind a type alias names only
+    the variant, in its second segment; with X1 that site vanished from
+    the answer while the compiler stops there. The shipped code was
+    right; no test held it. I added
+    an_unresolved_arm_naming_only_a_variant_widens_to_its_file and X1
+    now fails it. Builder's 16 mutants: all killed.
+    Merged tree (with section 24's HAR-ARGS): fmt clean, clippy clean
+    with warnings denied, 2,348 tests pass, 0 fail, 26 ignored; every
+    om-freeze check, the index check, the readme check and the row
+    check pass.
+
+  Open
+    - No type inference: method calls are claimed by name only; local
+      and generic names are unresolved. CODE-4 must treat a method on a
+      changed type as file-level, not as absent.
+    - cfg is not evaluated (twins come out ambiguous); type aliases are
+      not followed; macros are not expanded; privacy is not checked.
+    - The catch-all flag reads top-level arms only (precision cost).
+    - The oracle ran on Linux with all targets: code compiled only on
+      macOS was not cross-checked.
+    - A renaming hidden inside a macro hole that never writes the name
+      escapes the file floor (stated in seams.rs).
+    - The manifest reader refuses workspace = true dependencies and
+      member globs; the workspace uses neither today, and it fails loud
+      if one appears.
+    - 177 .rs files under sandbox/ and evidence/ belong to no member:
+      listed, not linked.
+    - A stale "(=1)" in the code_graph.rs module docs beside version 2.
+    - Reached by tests and the command line only, until CODE-4.
+
+  Also decided today (packet HAR-NOTICE, from the recall thread's
+  measurement on PR 135): harness notices sent as user messages make the
+  measured chat template re-render every assistant turn since the task,
+  so the shared prompt prefix, and with it cached state, is lost at each
+  notice. Ruling: nothing the harness appends inside a tool chain is a
+  user message when a tool result can carry it. Held calls stay native
+  with an empty-object placeholder and their refusal is that call's
+  tool result; a notice after a reply with tool results rides in the
+  last one. Plan version 9 is redefined to this before any record of it
+  exists. Section 24's text form is superseded when that packet lands.

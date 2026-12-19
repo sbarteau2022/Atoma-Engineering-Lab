@@ -46,8 +46,11 @@
 //! file and never stands in for facts.
 
 pub mod bounds;
+pub mod link;
+pub mod manifest;
 pub mod render;
 pub mod rust;
+pub mod seams;
 
 use om_ir::code_graph::{facts_digest_preimage, symbol_id_preimage, SymbolKind, UnitFacts};
 use om_ir::harness::Digest32;
@@ -117,4 +120,11 @@ pub fn line_of(bytes: &[u8], offset: usize) -> u32 {
     let end = offset.min(bytes.len());
     let newlines = bytes[..end].iter().filter(|b| **b == b'\n').count();
     u32::try_from(newlines + 1).unwrap_or(u32::MAX)
+}
+
+/// The 1-based line of byte `offset`, from a table of line starts (the
+/// first is 0, as [`link::line_starts`] makes it).
+pub fn line_of_starts(starts: &[u32], offset: u32) -> u32 {
+    let n = starts.partition_point(|&s| s <= offset);
+    u32::try_from(n.max(1)).unwrap_or(u32::MAX)
 }

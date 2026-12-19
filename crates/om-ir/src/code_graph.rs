@@ -38,9 +38,14 @@
 //!
 //! The identity of a symbol is [`symbol_id_preimage`] hashed with SHA-256
 //! (D5): `"om-sym-v1" 0x00 root 0x00 qualified_path 0x00 kind`, where
-//! - `root` is the name of the crate the file belongs to, as its manifest's
-//!   `[package] name` writes it (for a C-family file, packet CODE-3 states
-//!   its own root);
+//! - `root` names the crate the file belongs to: for a package's library,
+//!   its manifest's `[package] name` as written; for any other target of
+//!   the package (a binary, test, example, bench or build script, each a
+//!   crate of its own), `<package name>#<kind>=<target name>`, with `kind`
+//!   one of `bin`, `test`, `example`, `bench`, `build` (packet CODE-2: the
+//!   targets of one package are distinct crates, so their items must not
+//!   share identities; for a C-family file, packet CODE-3 states its own
+//!   root);
 //! - `qualified_path` is the module path of the file inside that crate
 //!   (empty for the crate's root file, `agent::sitrep` for
 //!   `src/agent/sitrep.rs` of a crate whose root declares `mod agent` and
@@ -66,7 +71,8 @@
 //! facts     = "om-code-facts" (13 bytes)  version:u16 (=1)
 //!             file_key:digest  language:u8  byte_len:u64 (<= MAX_UNIT_BYTES when parsed)
 //!             status  expr_macros:u32
-//!             symbol_count:u32 symbol*  reference_count:u32 reference*
+//!             symbol_count:u32 symbol*  module_count:u32 module*
+//!             reference_count:u32 reference*
 //!             match_count:u32 match*  hole_count:u32 hole*
 //! language  = 0x01 rust   (0x02 is reserved for the C family, packet CODE-3,
 //!                          and refused by this build)
@@ -78,6 +84,12 @@
 //!           | 0x05 variant | 0x06 trait | 0x07 impl | 0x08 const
 //!           | 0x09 static | 0x0a type_alias | 0x0b macro_def | 0x0c extern_fn
 //! visibility= 0x01 public | 0x02 restricted | 0x03 private
+//! module    = symbol:u32  form:u8 (0x01 inline `mod m { .. }` | 0x02 file `mod m;`)
+//!             path_attr  (version 2, packet CODE-2: what the link step needs
+//!                         to find a module's file)
+//! path_attr = 0x01 none | 0x02 value:bytes (1 ..= 4096, UTF-8)
+//!           | 0x03 unreadable (more than one `path` attribute, one that is
+//!                  not `path = "literal"`, or a `cfg_attr` that names `path`)
 //! opt       = 0x01 none | 0x02 index:u32
 //! span      = start:u32  end:u32            (byte offsets, start <= end <= byte_len)
 //! path      = global:bool  qself:bool  segment_count:u32 (<= 256)
@@ -96,13 +108,15 @@
 //! # The rules ([`UnitFacts::check`]; the encoder and decoder apply the same)
 //!
 //! - A parsed unit is at most [`MAX_UNIT_BYTES`] long.
-//! - A refused unit has no symbols, references, matches or holes, and
-//!   `expr_macros` is 0.
+//! - A refused unit has no symbols, modules, references, matches or holes,
+//!   and `expr_macros` is 0.
 //! - Every span lies inside the file: `start <= end <= byte_len`.
 //! - Symbols are strictly ascending by `(start, end descending)`, so a
 //!   container comes before what it contains. A parent's index is smaller
 //!   than its child's and its span contains the child's. A variant's parent
 //!   is an enum.
+//! - Modules are strictly ascending by symbol index; each names a module
+//!   symbol, and every module symbol has exactly one.
 //! - References are strictly ascending by `(start, end, encoded bytes)`.
 //!   A path has at least one segment, except the path of a glob import
 //!   (`use ::*`). A glob import has no alias.
@@ -123,8 +137,9 @@ use std::cmp::Ordering;
 
 /// First bytes of a unit facts encoding.
 pub const FACTS_MAGIC: &[u8; 13] = b"om-code-facts";
-/// The unit facts encoding version this build writes and reads.
-pub const FACTS_VERSION: u16 = 1;
+/// The unit facts encoding version this build writes and reads. Version 2
+/// (packet CODE-2) added the module declarations; version 1 is refused.
+pub const FACTS_VERSION: u16 = 2;
 /// Domain of a symbol identity: SHA-256 of [`symbol_id_preimage`].
 pub const SYMBOL_ID_DOMAIN: &[u8] = b"om-sym-v1";
 /// Domain of a facts digest: SHA-256 of `"om-code-facts-v1" 0x00` and the
@@ -440,6 +455,30 @@ pub struct MatchFact {
     pub catch_all: bool,
 }
 
+/// A module's `#[path]` attribute as written (D4: the link step needs it to
+/// find the module's file).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PathAttr {
+    None,
+    /// `#[path = "value"]`, the literal's value.
+    Path(Vec<u8>),
+    /// A `path` attribute this build does not read: more than one, one that
+    /// is not a string literal, or a `cfg_attr` that names `path`. The link
+    /// step makes it a hole.
+    Unreadable,
+}
+
+/// One module symbol's declaration form (packet CODE-2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModDecl {
+    /// The index of the module symbol in [`UnitFacts::symbols`].
+    pub symbol: u32,
+    /// `mod m { .. }` (true) or `mod m;` (false, its items are in another
+    /// file).
+    pub inline: bool,
+    pub path_attr: PathAttr,
+}
+
 /// What kind of hole.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HoleKind {
@@ -479,6 +518,8 @@ pub struct UnitFacts {
     /// other macro calls are the holes).
     pub expr_macros: u32,
     pub symbols: Vec<Symbol>,
+    /// One per module symbol, by ascending symbol index.
+    pub modules: Vec<ModDecl>,
     pub references: Vec<Reference>,
     pub matches: Vec<MatchFact>,
     pub holes: Vec<Hole>,
@@ -520,6 +561,7 @@ impl UnitFacts {
             status: ParseStatus::Refused { line, reason },
             expr_macros: 0,
             symbols: Vec::new(),
+            modules: Vec::new(),
             references: Vec::new(),
             matches: Vec::new(),
             holes: Vec::new(),
@@ -579,6 +621,19 @@ impl UnitFacts {
         put_u32(&mut out, self.symbols.len());
         for s in &self.symbols {
             put_symbol(&mut out, s);
+        }
+        put_u32(&mut out, self.modules.len());
+        for m in &self.modules {
+            out.extend_from_slice(&m.symbol.to_le_bytes());
+            out.push(if m.inline { 0x01 } else { 0x02 });
+            match &m.path_attr {
+                PathAttr::None => out.push(0x01),
+                PathAttr::Path(v) => {
+                    out.push(0x02);
+                    put_bytes(&mut out, v);
+                }
+                PathAttr::Unreadable => out.push(0x03),
+            }
         }
         put_u32(&mut out, self.references.len());
         for r in &self.references {
@@ -648,6 +703,29 @@ impl UnitFacts {
         for _ in 0..n {
             symbols.push(read_symbol(&mut r)?);
         }
+        let n = count(&mut r, "modules")?;
+        let mut modules = Vec::with_capacity(n.min(4096));
+        for _ in 0..n {
+            let symbol = r.u32("module symbol index")?;
+            let at = r.at();
+            let inline = match r.u8("module form")? {
+                0x01 => true,
+                0x02 => false,
+                t => return Err(r.unknown_tag("module form", at, t)),
+            };
+            let at = r.at();
+            let path_attr = match r.u8("path attribute")? {
+                0x01 => PathAttr::None,
+                0x02 => PathAttr::Path(text(&mut r, "path attribute", 1, MAX_REASON_BYTES)?),
+                0x03 => PathAttr::Unreadable,
+                t => return Err(r.unknown_tag("path attribute", at, t)),
+            };
+            modules.push(ModDecl {
+                symbol,
+                inline,
+                path_attr,
+            });
+        }
         let n = count(&mut r, "references")?;
         let mut references = Vec::with_capacity(n.min(4096));
         for _ in 0..n {
@@ -712,6 +790,7 @@ impl UnitFacts {
             status,
             expr_macros,
             symbols,
+            modules,
             references,
             matches,
             holes,
@@ -723,12 +802,12 @@ impl UnitFacts {
 
 // ------------------------------------------------------------------- writing
 
-fn put_span(out: &mut Vec<u8>, s: &Span) {
+pub(crate) fn put_span(out: &mut Vec<u8>, s: &Span) {
     out.extend_from_slice(&s.start.to_le_bytes());
     out.extend_from_slice(&s.end.to_le_bytes());
 }
 
-fn put_opt(out: &mut Vec<u8>, v: Option<u32>) {
+pub(crate) fn put_opt(out: &mut Vec<u8>, v: Option<u32>) {
     match v {
         None => out.push(0x01),
         Some(i) => {
@@ -738,7 +817,7 @@ fn put_opt(out: &mut Vec<u8>, v: Option<u32>) {
     }
 }
 
-fn put_path(out: &mut Vec<u8>, p: &CodePath) {
+pub(crate) fn put_path(out: &mut Vec<u8>, p: &CodePath) {
     out.push(u8::from(p.global));
     out.push(u8::from(p.qself));
     put_u32(out, p.segments.len());
@@ -794,7 +873,7 @@ pub fn reference_cmp(a: &Reference, b: &Reference) -> Ordering {
 
 // ------------------------------------------------------------------- reading
 
-fn count(r: &mut Reader<'_>, field: &str) -> Result<usize, OmError> {
+pub(crate) fn count(r: &mut Reader<'_>, field: &str) -> Result<usize, OmError> {
     let at = r.at();
     let n = r.u32(field)? as usize;
     if n > MAX_ELEMENTS {
@@ -807,7 +886,12 @@ fn count(r: &mut Reader<'_>, field: &str) -> Result<usize, OmError> {
     Ok(n)
 }
 
-fn text(r: &mut Reader<'_>, field: &str, min: usize, max: usize) -> Result<Vec<u8>, OmError> {
+pub(crate) fn text(
+    r: &mut Reader<'_>,
+    field: &str,
+    min: usize,
+    max: usize,
+) -> Result<Vec<u8>, OmError> {
     let at = r.at();
     let len = r.u32(field)? as usize;
     if len < min || len > max {
@@ -828,7 +912,7 @@ fn text(r: &mut Reader<'_>, field: &str, min: usize, max: usize) -> Result<Vec<u
     Ok(bytes)
 }
 
-fn read_bool(r: &mut Reader<'_>, field: &str) -> Result<bool, OmError> {
+pub(crate) fn read_bool(r: &mut Reader<'_>, field: &str) -> Result<bool, OmError> {
     let at = r.at();
     match r.u8(field)? {
         0 => Ok(false),
@@ -841,7 +925,7 @@ fn read_bool(r: &mut Reader<'_>, field: &str) -> Result<bool, OmError> {
     }
 }
 
-fn read_opt(r: &mut Reader<'_>, field: &str) -> Result<Option<u32>, OmError> {
+pub(crate) fn read_opt(r: &mut Reader<'_>, field: &str) -> Result<Option<u32>, OmError> {
     let at = r.at();
     match r.u8(field)? {
         0x01 => Ok(None),
@@ -850,14 +934,14 @@ fn read_opt(r: &mut Reader<'_>, field: &str) -> Result<Option<u32>, OmError> {
     }
 }
 
-fn read_span(r: &mut Reader<'_>) -> Result<Span, OmError> {
+pub(crate) fn read_span(r: &mut Reader<'_>) -> Result<Span, OmError> {
     Ok(Span {
         start: r.u32("span start")?,
         end: r.u32("span end")?,
     })
 }
 
-fn read_path(r: &mut Reader<'_>) -> Result<CodePath, OmError> {
+pub(crate) fn read_path(r: &mut Reader<'_>) -> Result<CodePath, OmError> {
     let global = read_bool(r, "global path")?;
     let qself = read_bool(r, "qualified self")?;
     let at = r.at();
@@ -941,19 +1025,19 @@ fn read_reference(r: &mut Reader<'_>) -> Result<Reference, OmError> {
 
 // ------------------------------------------------------------------ the rules
 
-struct Broken {
-    what: String,
-    detail: String,
+pub(crate) struct Broken {
+    pub(crate) what: String,
+    pub(crate) detail: String,
 }
 
-fn broken(what: &str, detail: String) -> Broken {
+pub(crate) fn broken(what: &str, detail: String) -> Broken {
     Broken {
         what: what.to_string(),
         detail,
     }
 }
 
-fn utf8_within(bytes: &[u8], min: usize, max: usize) -> bool {
+pub(crate) fn utf8_within(bytes: &[u8], min: usize, max: usize) -> bool {
     bytes.len() >= min && bytes.len() <= max && std::str::from_utf8(bytes).is_ok()
 }
 
@@ -970,7 +1054,12 @@ fn check_span(byte_len: u64, s: &Span, what: &str, index: usize) -> Result<(), B
     Ok(())
 }
 
-fn check_path(p: &CodePath, allow_empty: bool, what: &str, index: usize) -> Result<(), Broken> {
+pub(crate) fn check_path(
+    p: &CodePath,
+    allow_empty: bool,
+    what: &str,
+    index: usize,
+) -> Result<(), Broken> {
     if p.segments.is_empty() && !allow_empty {
         return Err(broken("a path has no segment", format!("{what}={index}")));
     }
@@ -1046,6 +1135,7 @@ fn check_facts(f: &UnitFacts) -> Result<(), Broken> {
             ));
         }
         if !(f.symbols.is_empty()
+            && f.modules.is_empty()
             && f.references.is_empty()
             && f.matches.is_empty()
             && f.holes.is_empty()
@@ -1065,6 +1155,7 @@ fn check_facts(f: &UnitFacts) -> Result<(), Broken> {
         }
     }
     check_count(f.symbols.len(), "symbols")?;
+    check_count(f.modules.len(), "modules")?;
     check_count(f.references.len(), "references")?;
     check_count(f.matches.len(), "matches")?;
     check_count(f.holes.len(), "holes")?;
@@ -1116,6 +1207,46 @@ fn check_facts(f: &UnitFacts) -> Result<(), Broken> {
                         format!("symbol={i}, parent={p}"),
                     ));
                 }
+            }
+        }
+    }
+
+    let module_symbols = f
+        .symbols
+        .iter()
+        .filter(|s| s.kind == SymbolKind::Module)
+        .count();
+    if module_symbols != f.modules.len() {
+        return Err(broken(
+            "the module declarations do not match the module symbols",
+            format!(
+                "module_symbols={module_symbols}, modules={}",
+                f.modules.len()
+            ),
+        ));
+    }
+    for (i, m) in f.modules.iter().enumerate() {
+        if i > 0 && f.modules[i - 1].symbol >= m.symbol {
+            return Err(broken(
+                "modules are not strictly ascending by symbol index",
+                format!("module={i}"),
+            ));
+        }
+        match f.symbols.get(m.symbol as usize) {
+            Some(s) if s.kind == SymbolKind::Module => {}
+            _ => {
+                return Err(broken(
+                    "a module declaration names no module symbol",
+                    format!("module={i}, symbol={}", m.symbol),
+                ))
+            }
+        }
+        if let PathAttr::Path(v) = &m.path_attr {
+            if !utf8_within(v, 1, MAX_REASON_BYTES) {
+                return Err(broken(
+                    "a path attribute is empty, too long or not UTF-8",
+                    format!("module={i}, len={}", v.len()),
+                ));
             }
         }
     }
@@ -1270,6 +1401,7 @@ mod tests {
                     body: d(6),
                 },
             ],
+            modules: Vec::new(),
             references: vec![
                 Reference {
                     path: path(&["std", "fmt"]),
@@ -1547,6 +1679,92 @@ mod tests {
                 .contains("references are not strictly ascending"),
             "{e}"
         );
+    }
+
+    /// The sample with two module symbols before the enum: an inline one
+    /// with a `#[path]` and a file one.
+    fn with_modules() -> UnitFacts {
+        let mut f = sample();
+        let m = |name: &[u8], a: u32, b: u32| Symbol {
+            kind: SymbolKind::Module,
+            name: name.to_vec(),
+            parent: None,
+            span: span(a, b),
+            visibility: Visibility::Private,
+            surface: d(8),
+            body: d(9),
+        };
+        f.references[0].span = span(196, 199);
+        f.references.rotate_left(1);
+        f.matches[0].arms = vec![0, 1];
+        f.byte_len = 200;
+        f.symbols.insert(0, m(b"a", 0, 4));
+        f.symbols.insert(1, m(b"b", 5, 9));
+        for s in &mut f.symbols[2..] {
+            s.parent = s.parent.map(|p| p + 2);
+        }
+        for r in &mut f.references {
+            r.enclosing = r.enclosing.map(|p| p + 2);
+        }
+        f.matches[0].enclosing = Some(4);
+        f.holes[0].enclosing = Some(4);
+        f.modules = vec![
+            ModDecl {
+                symbol: 0,
+                inline: true,
+                path_attr: PathAttr::Path(b"x/y.rs".to_vec()),
+            },
+            ModDecl {
+                symbol: 1,
+                inline: false,
+                path_attr: PathAttr::Unreadable,
+            },
+        ];
+        f
+    }
+
+    #[test]
+    fn module_declarations_round_trip_and_are_checked() {
+        let f = with_modules();
+        let bytes = f.encode().expect("encodes");
+        assert_eq!(UnitFacts::decode(&bytes).expect("decodes"), f);
+        for cut in 0..bytes.len() {
+            assert!(UnitFacts::decode(&bytes[..cut]).is_err(), "cut={cut}");
+        }
+
+        let mut g = f.clone();
+        g.modules.pop();
+        refused_with(g, "do not match the module symbols");
+
+        let mut g = f.clone();
+        g.modules.swap(0, 1);
+        refused_with(g, "modules are not strictly ascending");
+
+        let mut g = f.clone();
+        g.modules[1].symbol = 2;
+        refused_with(g, "names no module symbol");
+
+        let mut g = f.clone();
+        g.modules[0].path_attr = PathAttr::Path(Vec::new());
+        refused_with(g, "a path attribute is empty");
+
+        // The form tag of the first module declaration, walked by hand:
+        // header, file key, language, length, status, expr_macros, symbol
+        // count, the symbols, the module count, the symbol index.
+        let mut syms = Vec::new();
+        for s in &f.symbols {
+            put_symbol(&mut syms, s);
+        }
+        let form_at = 13 + 2 + 32 + 1 + 8 + 1 + 4 + 4 + syms.len() + 4 + 4;
+        assert_eq!(bytes[form_at], 0x01, "the inline form tag");
+        let mut b = bytes.clone();
+        b[form_at] = 0x07;
+        let e = UnitFacts::decode(&b).expect_err("unknown form");
+        assert!(e.to_string().contains("unknown module form tag"), "{e}");
+        let mut b = bytes.clone();
+        b[form_at + 1] = 0x09;
+        let e = UnitFacts::decode(&b).expect_err("unknown path attribute");
+        assert!(e.to_string().contains("unknown path attribute tag"), "{e}");
     }
 
     #[test]

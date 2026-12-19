@@ -70,9 +70,9 @@ use crate::bounds;
 use crate::line_of;
 use crate::render::{self, Surface};
 use om_ir::code_graph::{
-    ClaimedRef, CodePath, Hole, HoleKind, Language, MatchFact, ParseStatus, Place, Reference, Span,
-    Symbol, SymbolKind, UnitFacts, Visibility, MAX_ELEMENTS, MAX_SEGMENTS, MAX_SEGMENT_BYTES,
-    MAX_SYMBOL_NAME_BYTES, MAX_UNIT_BYTES,
+    ClaimedRef, CodePath, Hole, HoleKind, Language, MatchFact, ModDecl, ParseStatus, PathAttr,
+    Place, Reference, Span, Symbol, SymbolKind, UnitFacts, Visibility, MAX_ELEMENTS, MAX_SEGMENTS,
+    MAX_SEGMENT_BYTES, MAX_SYMBOL_NAME_BYTES, MAX_UNIT_BYTES,
 };
 use om_ir::harness::Digest32;
 use proc_macro2::{LineColumn, TokenStream, TokenTree};
@@ -259,6 +259,8 @@ struct Sym {
     visibility: Visibility,
     surface: Digest32,
     body: Digest32,
+    /// For a module: inline or not, and its `#[path]` attribute.
+    module: Option<(bool, PathAttr)>,
 }
 
 struct Ref {
@@ -580,6 +582,7 @@ impl<'a> Collector<'a> {
             visibility,
             surface: surface.digest(kind.tag()),
             body: render::body_digest(body),
+            module: None,
         });
         self.syms.len() - 1
     }
@@ -669,7 +672,7 @@ impl<'a> Collector<'a> {
                             Visibility::Private
                         };
                         let name = self.ident_bytes(ident);
-                        self.symbol(
+                        let id = self.symbol(
                             SymbolKind::MacroDef,
                             name,
                             vis,
@@ -677,6 +680,12 @@ impl<'a> Collector<'a> {
                             &Self::whole(body.clone()),
                             body,
                         );
+                        // The body is a hole (packet CODE-2): what it
+                        // expands to is code nobody parsed, and a match on
+                        // an enum written there is a seam the link step
+                        // can only see at file level.
+                        let span = self.span(m.mac.span());
+                        self.within(id, |v| v.hole(&m.mac, span));
                     }
                     _ => self.visit_macro(&m.mac),
                 }
@@ -688,6 +697,7 @@ impl<'a> Collector<'a> {
                 s.piece(tokens(&m.ident));
                 let name = self.ident_bytes(&m.ident);
                 let id = self.symbol(SymbolKind::Module, name, visibility(&m.vis), at, &s, body);
+                self.syms[id].module = Some((m.content.is_some(), path_attribute(&m.attrs)));
                 self.within(id, |v| visit::visit_item_mod(v, m));
             }
             Item::Static(st) => {
@@ -1050,6 +1060,17 @@ impl<'a> Collector<'a> {
                 }
             })
             .collect();
+        let modules: Vec<ModDecl> = order
+            .iter()
+            .enumerate()
+            .filter_map(|(new, &o)| {
+                syms[o].module.as_ref().map(|(inline, attr)| ModDecl {
+                    symbol: new as u32,
+                    inline: *inline,
+                    path_attr: attr.clone(),
+                })
+            })
+            .collect();
         let mut with_old: Vec<(usize, Reference)> = refs
             .into_iter()
             .enumerate()
@@ -1106,6 +1127,7 @@ impl<'a> Collector<'a> {
             status: ParseStatus::Parsed,
             expr_macros,
             symbols,
+            modules,
             references,
             matches,
             holes,
@@ -1113,6 +1135,48 @@ impl<'a> Collector<'a> {
         facts.check().map_err(|e| e.to_string())?;
         Ok(facts)
     }
+}
+
+/// A module's `#[path]` attribute: none, one `path = "literal"`, or a form
+/// this build does not read (two of them, a value that is not a string
+/// literal, a `cfg_attr` whose tokens name `path`).
+fn path_attribute(attrs: &[syn::Attribute]) -> PathAttr {
+    let mut found = PathAttr::None;
+    for a in attrs {
+        if a.path().is_ident("path") {
+            let value = match &a.meta {
+                syn::Meta::NameValue(nv) => match &nv.value {
+                    Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(s),
+                        ..
+                    }) => Some(s.value().into_bytes()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            found = match (found, value) {
+                (PathAttr::None, Some(v)) if !v.is_empty() && v.len() <= MAX_SYMBOL_NAME_BYTES => {
+                    PathAttr::Path(v)
+                }
+                _ => PathAttr::Unreadable,
+            };
+        } else if a.path().is_ident("cfg_attr") {
+            let names_path = a
+                .meta
+                .require_list()
+                .map(|l| {
+                    l.tokens
+                        .clone()
+                        .into_iter()
+                        .any(|t| matches!(&t, TokenTree::Ident(i) if i == "path"))
+                })
+                .unwrap_or(true);
+            if names_path {
+                found = PathAttr::Unreadable;
+            }
+        }
+    }
+    found
 }
 
 fn generics_tokens(g: &syn::Generics) -> TokenStream {
