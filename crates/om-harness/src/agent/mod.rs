@@ -59,6 +59,6 @@ pub use run::{
 pub use sitrep::{
     facts as sitrep_facts, facts_from_folder as sitrep_facts_from_folder,
     readback as sitrep_readback, render as sitrep_render, verify as sitrep_verify,
-    verify_folder as sitrep_verify_folder, Rendered, Restated, RestatedGate, RestatedGoal,
-    SitrepFacts,
+    verify_folder as sitrep_verify_folder, Rendered, Restated, RestatedAttempt, RestatedGate,
+    RestatedGoal, SitrepFacts,
 };

@@ -3,7 +3,8 @@
 //! `evidence/review/harness-r22.txt` sections 13 and 16).
 //!
 //! Provenance: written in this repository (packet SIT-1, 2026-12-18, on the
-//! design of section 13, "Context continuity: sitrep and reset"). No source
+//! design of section 13, "Context continuity: sitrep and reset"; packet
+//! SIT-2, 2026-12-19, reads the record kinds of packet LOOP-2). No source
 //! file is carried. The run folder is read as `om-loop` writes it
 //! (`crates/om-harness-model/src/main.rs`), the way `om-telemetry`'s
 //! projection reads it.
@@ -49,6 +50,39 @@
 //! - the first request the model was sent, read from the store, must hold
 //!   the plan's task as a user message, byte for byte.
 //!
+//! The record kinds of packet LOOP-2 are checked the same way:
+//!
+//! - a hook reading (`AfterModel`, `AfterTool`) or a `Served` entry only
+//!   under a plan that asks for hooks, and a `Served` entry right after the
+//!   reading of its own model attempt;
+//! - a research or hypothesis record only from the plan's tool for its kind,
+//!   its stored bytes decoding to that kind in their one encoding, each field
+//!   equal to the reply's argument of the same name;
+//! - a phase refusal naming exactly the records the run lacked at that call,
+//!   and no build tool (or hypothesis) that the loop did not refuse while
+//!   the records it needs were missing;
+//! - a memory call only from the plan's tool for its operation, one memory
+//!   identity for the whole run, the stored answer decoding in its one
+//!   encoding, of the call's kind and within the recall limit; the argument
+//!   digest of every call the loop answered (records and memory) is the
+//!   SHA-256 of the reply's raw arguments;
+//! - an `Attempt` entry only under an attempt policy, numbered in order, at
+//!   the plan's gate (SHA-256 of the verifier's name), in the turn being made;
+//!   its `moved`, `stalled` and `stalled_total` recomputed by the loop's rule
+//!   (a pass, a first attempt or findings other than the answered attempt's
+//!   have moved; an attempt that has not moved is stalled when no memory
+//!   commit since the attempt before it wrote a new entry); its cause and
+//!   changes read from the store; and, at its turn receipt, tied to the
+//!   finish at its call: same verifier result, the reply's `answers`, `cause`
+//!   and `changes` equal to the entry's, and the approach digest recomputed
+//!   with `run::approach_digest` (the loop's own public function) from the
+//!   finish claim and the calls since the attempt before it. Every finish the
+//!   verifier judged under an attempt policy has its attempt entry. A
+//!   same-approach refusal names an earlier attempt whose approach is the
+//!   one the refused finish gives;
+//! - a `stalled` close exactly when an attempt reached the stall limit, and
+//!   no turn receipt after the turn of that attempt.
+//!
 //! Any of these failing is an error naming the entry and the digest; no fact
 //! is ever filled in around it.
 //!
@@ -84,7 +118,26 @@
 //!   plan's recall tool serves in this run;
 //! - open items: a chain with no `Close`; an `Intent` whose turn has no
 //!   receipt (a call issued, no result recorded); a last finish attempt that
-//!   was not accepted; a `Close` whose outcome is not `finished`.
+//!   was not accepted; a `Close` whose outcome is not `finished` (a
+//!   `stalled` close is its own item, naming the attempts, the stalled count
+//!   and the limit).
+//!
+//! And, for packet LOOP-2 (empty, or `None`, for a plan that asks nothing):
+//!
+//! - policy: hooks, the phase tools and build tools, the stall limit, the
+//!   memory's name, recall limit and tools, from the plan;
+//! - phases: every research and hypothesis record (its digest, its three
+//!   fields, the call and the turn receipt), and which kind a phased run
+//!   still lacks;
+//! - attempts: one per `Attempt` entry, with the cause and changes text and
+//!   its gate table row; the stalled count against the limit is in the
+//!   standing;
+//! - memory: every commit and recall (the summary or query from the reply,
+//!   the memory identity, the decoded answer: entry ids, already present,
+//!   the hits) and every memory failure, which is also a failed call;
+//! - hooks: the server's request id per model attempt, and per model attempt
+//!   and per call the latency the hook readings prove, by the rule of
+//!   `om-telemetry`'s projection (below).
 //!
 //! # What the record cannot tell, and is therefore absent
 //!
@@ -96,11 +149,29 @@
 //!   shell did, not a fact. So there is no list of files, and a command is
 //!   reported by its digest and its bytes, never parsed. What a tool server
 //!   did with its argument bytes is likewise not in the record.
-//! - **The model's understanding**: the hypothesis in play, why a step was
-//!   taken, the next step. That is the model's part of the report (CTX-1b).
-//! - **Phases, attempts with their approach and failure cause (section 12),
-//!   memory calls, per-call latency.** The record on this branch has no
-//!   entry kinds for them (packet LOOP-2 adds them).
+//! - **The model's understanding**: why a step was taken, the next step,
+//!   whether a hypothesis is still believed. That is the model's part of
+//!   the report (CTX-1b). A hypothesis *record* is a fact (what was stated,
+//!   when); that it is the one in play is not.
+//! - **Per-call latency of a run without hooks.** Latency is the difference
+//!   of two recorded readings: a plan that does not ask for hooks records no
+//!   `AfterModel` or `AfterTool` reading, so its facts have none. Under hooks
+//!   a model attempt or a call with a missing reading (a cut-off turn, a
+//!   finish with no verifier, a record kept by the loop with no port asked)
+//!   has none either; none is filled in.
+//! - **Whether an `AttemptUnstated` refusal was right.** The fault it names
+//!   is reported as recorded; recomputing it would restate the loop's check
+//!   of `answers`, `cause` and `changes` against the attempts so far, which
+//!   this reader does not do. It does check that such a refusal only occurs
+//!   under an attempt policy.
+//! - **The approach of an attempt whose turn has no receipt** (a run cut
+//!   off between the `Attempt` entry and its turn receipt): no reply is
+//!   named for it, so the approach is reported as recorded, unchecked, and
+//!   its gate row is `None`.
+//! - **What a memory holds beyond this run's answers**, and what a commit's
+//!   content digest is a digest of: that is the memory port's own rule (the
+//!   hand-built port and `om-memory` differ), so it is reported, not checked.
+//!   A memory failure's words are in the run's faults, not in the chain.
 //! - **Wall time spent after the last reading.** Only recorded readings are
 //!   used; no clock is read here.
 //! - **The words of a failure** (a model port's detail, an executor's
@@ -133,7 +204,9 @@
 //! none or `0x02` and the value. No map, no clock, no path, no locale and no
 //! float enters it, so one run folder gives one byte string on any machine
 //! (H-SIT-1). The layout is [`SitrepFacts::encode`]'s, magic
-//! `om-sitrep-facts` and version 1. There is no decoder: the facts are
+//! `om-sitrep-facts` and version 2 (packet SIT-2 appended the LOOP-2 facts
+//! and two standing fields, and added tags; every version 1 digest
+//! changed). There is no decoder: the facts are
 //! always derived from the record, and [`verify`] is how a held copy is
 //! checked.
 //!
@@ -152,16 +225,30 @@
 //! which is what a readback must catch, without making a small model copy a
 //! goal of up to 1 MiB. The cost of this rule: a model that restates the
 //! goal in its own words fails, by design, and must quote it or its digest.
-//! The next step is free text and is not compared.
+//! The attempts at the gate are compared like the gate table: every one, in
+//! order, with its verdict and whether it stalled. The next step is free
+//! text and is not compared.
+//!
+//! # The goal in the rendering
+//!
+//! Every recorded text but the goal is rendered quoted with Rust's escapes,
+//! so a line feed in it is `\n` and it cannot begin a line of the report.
+//! The goal is injected as it is (byte length and digest in its header), so
+//! a goal with a line that begins `== ` or `SITUATION REPORT` (after a line
+//! feed, a carriage return, or at the start) is refused by [`render`],
+//! naming the byte offset: such a line could be taken for the report's own
+//! structure. The task must be changed; it is never escaped silently.
 
 use super::log::{LoopLog, LoopReceipt};
+use super::run::approach_digest;
 use crate::digest::sha256;
 use crate::store::{DeliverableStore, DirStore};
 use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind, ToolId};
 use om_ir::harness_loop::{
-    decode_span, ArgFault, ArgValue, CallArgs, CallRecord, CallRefusal, Disposition, EntryKind,
-    LoopOutcome, LoopPlan, Message, ModelFailureKind, ModelReply, ModelRequest, ParamType,
-    SchemaWhy, SkipCause, SummaryLabel, TokenCeiling, ToolTarget, TurnBody,
+    decode_note, decode_span, encode_note, note_fields, ArgFault, ArgValue, AttemptFault, CallArgs,
+    CallRecord, CallRefusal, Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, LoopPlan,
+    MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall,
+    NoteKind, ParamType, SchemaWhy, SkipCause, SummaryLabel, TokenCeiling, ToolTarget, TurnBody,
 };
 use om_ir::OmError;
 use std::fs;
@@ -169,8 +256,13 @@ use std::path::{Path, PathBuf};
 
 /// First bytes of the facts encoding.
 pub const SITREP_MAGIC: &[u8; 15] = b"om-sitrep-facts";
-/// The facts encoding version this build writes.
-pub const SITREP_VERSION: u16 = 1;
+/// The facts encoding version this build writes. Version 2 (packet SIT-2)
+/// adds the run policy, the phase records, the attempts at the gate, the
+/// memory calls and the hook readings of packet LOOP-2, and the new call
+/// outcomes, refusals, outcome and open item. Every facts digest of version
+/// 1 changes, a run without a policy included (the version is in the
+/// bytes).
+pub const SITREP_VERSION: u16 = 2;
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.sitrep: {what} ({detail})"))
@@ -266,6 +358,11 @@ pub struct StandingFact {
     pub last_completion_tokens: Option<u32>,
     pub context_at: Option<At>,
     pub close: Option<CloseFact>,
+    /// Stalled attempts at the gate so far (the last attempt's count; 0 when
+    /// there is none), and the plan's stall limit (`None`: no attempt
+    /// policy). Packet LOOP-2.
+    pub stalled_total: u32,
+    pub stall_limit: Option<u32>,
 }
 
 /// What became of one call.
@@ -292,6 +389,16 @@ pub enum CallOutcome {
     FinishRefused { findings: Digest32 },
     /// A recall served from the store.
     Recalled { span: Digest32, message: u32 },
+    /// A research or hypothesis record kept in the store (packet LOOP-2).
+    Noted { kind: NoteKind, record: Digest32 },
+    /// The memory port answered; `answer` is its answer in the store.
+    Memory {
+        op: MemoryOp,
+        memory: Digest32,
+        answer: Digest32,
+    },
+    /// The memory port was asked and could not answer.
+    MemoryFailed { op: MemoryOp, memory: Digest32 },
 }
 
 /// The three ways a call is reported.
@@ -320,11 +427,14 @@ impl CallOutcome {
                 | Ended::OutputLimit
                 | Ended::ToolFailed => CallClass::Failed,
             },
-            CallOutcome::ExecutorFailed => CallClass::Failed,
+            CallOutcome::ExecutorFailed | CallOutcome::MemoryFailed { .. } => CallClass::Failed,
             CallOutcome::Refused(_) | CallOutcome::Gated(_) | CallOutcome::FinishRefused { .. } => {
                 CallClass::Refused
             }
-            CallOutcome::Finished { .. } | CallOutcome::Recalled { .. } => CallClass::Ran,
+            CallOutcome::Finished { .. }
+            | CallOutcome::Recalled { .. }
+            | CallOutcome::Noted { .. }
+            | CallOutcome::Memory { .. } => CallClass::Ran,
         }
     }
 }
@@ -481,8 +591,179 @@ pub enum OpenItem {
         verdict: GateVerdict,
         at: At,
     },
-    /// The run closed with an outcome other than `finished`.
+    /// The run closed with an outcome other than `finished` or `stalled`.
     ClosedWithoutFinish { outcome: LoopOutcome, at: At },
+    /// The run closed `stalled` (packet LOOP-2): `stalled_total` of its
+    /// `attempts` attempts at the gate were stalled, reaching the plan's
+    /// `stall_limit`. `at` is the `Close` entry.
+    Stalled {
+        attempts: u32,
+        stalled_total: u32,
+        stall_limit: u32,
+        at: At,
+    },
+}
+
+/// The phase rule of the plan (packet LOOP-2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhasesPolicyFact {
+    /// The names of the plan's research and hypothesis tools.
+    pub research_tool: Vec<u8>,
+    pub hypothesis_tool: Vec<u8>,
+    /// The build tools, refused until both records are held.
+    pub build_tools: Vec<Vec<u8>>,
+}
+
+/// The memory the plan names (packet LOOP-2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryPolicyFact {
+    pub name: Vec<u8>,
+    pub recall_limit: u32,
+    pub commit_tool: Vec<u8>,
+    pub recall_tool: Vec<u8>,
+}
+
+/// What the plan's run policy asks (packet LOOP-2), read from the plan the
+/// `Open` entry names. A plan that asks nothing has `hooks` false and every
+/// option `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyFact {
+    pub hooks: bool,
+    pub phases: Option<PhasesPolicyFact>,
+    pub stall_limit: Option<u32>,
+    pub memory: Option<MemoryPolicyFact>,
+    /// The `Open` entry.
+    pub at: At,
+}
+
+/// A research or hypothesis record the run holds (packet LOOP-2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteFact {
+    pub kind: NoteKind,
+    /// 1 for the run's first record of this kind.
+    pub number: u32,
+    pub turn: u32,
+    pub call: u32,
+    /// The record's digest in the store.
+    pub record: Digest32,
+    /// The three fields, in `note_fields` order (`finding`, `question`,
+    /// `source`; or `claim`, `refuted_if`, `test`), read from the store and
+    /// checked against the reply's arguments.
+    pub fields: [Vec<u8>; 3],
+    /// The turn receipt.
+    pub at: At,
+}
+
+/// Which records a phased run still lacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MissingPhase {
+    pub research: bool,
+    pub hypothesis: bool,
+}
+
+/// The phase records of the run (packet LOOP-2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhasesFact {
+    pub research: Vec<NoteFact>,
+    pub hypotheses: Vec<NoteFact>,
+    /// Under a phased plan, the record kinds the run does not hold yet (a
+    /// build tool is refused until both are held); `None` when the plan has
+    /// no phases or both are held.
+    pub missing: Option<MissingPhase>,
+}
+
+/// One attempt at the gate (packet LOOP-2, an `Attempt` entry).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttemptFact {
+    /// From 1.
+    pub number: u32,
+    pub turn: u32,
+    pub call: u32,
+    /// SHA-256 of the verifier's name.
+    pub gate: Digest32,
+    /// The approach digest, recomputed from the record when the attempt's
+    /// turn has a receipt (see the module documentation).
+    pub approach: Digest32,
+    /// The attempt this one answers; 0 for none.
+    pub answers: u32,
+    /// The stated cause of the answered attempt's failure, and what this
+    /// attempt changes: digests and the stored text.
+    pub cause: Digest32,
+    pub cause_text: Vec<u8>,
+    pub changes: Digest32,
+    pub changes_text: Vec<u8>,
+    /// The verifier's result.
+    pub result: GateResult,
+    pub moved: bool,
+    pub stalled: bool,
+    pub stalled_total: u32,
+    /// The gate table row (its `attempt`) of the same finish call; `None`
+    /// when the attempt's turn has no receipt (a cut-off run).
+    pub gate_row: Option<u32>,
+    /// The `Attempt` entry.
+    pub at: At,
+}
+
+impl AttemptFact {
+    pub fn verdict(&self) -> GateVerdict {
+        match self.result {
+            GateResult::Passed(_) => GateVerdict::Pass,
+            GateResult::Failed(_) => GateVerdict::Fail,
+        }
+    }
+}
+
+/// One memory call (packet LOOP-2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryFact {
+    pub op: MemoryOp,
+    pub turn: u32,
+    pub call: u32,
+    /// The summary committed or the query asked, from the reply (its
+    /// argument digest is the receipt's).
+    pub text: Vec<u8>,
+    /// The memory port's identity.
+    pub memory: Digest32,
+    /// The answer's digest and the answer read from the store; `None` when
+    /// the port could not answer (a failure: its words are not in the
+    /// chain).
+    pub answer: Option<(Digest32, MemoryAnswer)>,
+    /// The turn receipt.
+    pub at: At,
+}
+
+/// The request id the server gave for one model attempt (packet LOOP-2, a
+/// `Served` entry).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServedFact {
+    pub turn: u32,
+    pub attempt: u32,
+    pub request_id: u64,
+    pub at: At,
+}
+
+/// A latency: the difference of two recorded clock readings of one turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LatencyFact {
+    pub turn: u32,
+    /// The model attempt (from 1) or the call index (from 0).
+    pub index: u32,
+    pub millis: u64,
+    /// The starting and the ending reading.
+    pub from: At,
+    pub to: At,
+}
+
+/// What the hook readings prove (packet LOOP-2; empty unless the plan asks
+/// for hooks).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HooksFact {
+    pub served: Vec<ServedFact>,
+    /// Per model attempt: `AfterModel(a)` less `TurnStart` (a = 1) or
+    /// `AfterWait(a - 1)`.
+    pub model: Vec<LatencyFact>,
+    /// Per call: `AfterTool(i)` less `BeforeCall(i)`.
+    pub tools: Vec<LatencyFact>,
 }
 
 /// The harness's part of the situation report.
@@ -500,6 +781,12 @@ pub struct SitrepFacts {
     pub commands: Vec<CommandFact>,
     pub archives: Vec<ArchiveFact>,
     pub open: Vec<OpenItem>,
+    /// Packet LOOP-2 (facts version 2); empty for a plan that asks nothing.
+    pub policy: PolicyFact,
+    pub phases: PhasesFact,
+    pub attempts: Vec<AttemptFact>,
+    pub memory: Vec<MemoryFact>,
+    pub hooks: HooksFact,
 }
 
 // ------------------------------------------------------- reading the folder
@@ -715,7 +1002,158 @@ fn outcome_of(d: &Disposition) -> CallOutcome {
             span: *span,
             message: *message,
         },
+        Disposition::Noted { kind, record } => CallOutcome::Noted {
+            kind: *kind,
+            record: *record,
+        },
+        Disposition::Memory { op, memory, answer } => CallOutcome::Memory {
+            op: *op,
+            memory: *memory,
+            answer: *answer,
+        },
+        Disposition::MemoryFailed { op, memory } => CallOutcome::MemoryFailed {
+            op: *op,
+            memory: *memory,
+        },
     }
+}
+
+/// The string argument `name` of a parsed call, or `None`.
+fn text_value<'v>(call: &'v NativeCall, name: &[u8]) -> Option<&'v [u8]> {
+    match &call.args {
+        CallArgs::Parsed { values, .. } => values.iter().find_map(|(n, v)| match v {
+            ArgValue::Str(s) if n.as_slice() == name => Some(s.as_slice()),
+            ArgValue::Str(_)
+            | ArgValue::Int(_)
+            | ArgValue::Bool(_)
+            | ArgValue::Null
+            | ArgValue::Other(_) => None,
+        }),
+        CallArgs::Malformed(_) => None,
+    }
+}
+
+/// The integer argument `name` of a parsed call, or `None`.
+fn int_value(call: &NativeCall, name: &[u8]) -> Option<i64> {
+    match &call.args {
+        CallArgs::Parsed { values, .. } => values.iter().find_map(|(n, v)| match v {
+            ArgValue::Int(i) if n.as_slice() == name => Some(*i),
+            ArgValue::Int(_)
+            | ArgValue::Str(_)
+            | ArgValue::Bool(_)
+            | ArgValue::Null
+            | ArgValue::Other(_) => None,
+        }),
+        CallArgs::Malformed(_) => None,
+    }
+}
+
+/// The finish claim of a finish call as the loop reads it: the `summary`
+/// string, or the empty claim when it is absent.
+fn finish_summary(call: &NativeCall) -> Vec<u8> {
+    text_value(call, b"summary").map_or_else(Vec::new, <[u8]>::to_vec)
+}
+
+/// The name of the plan's tool with this target, if it declares one.
+fn tool_named(plan: &LoopPlan, want: fn(&ToolTarget) -> bool) -> Option<Vec<u8>> {
+    plan.parts()
+        .tools
+        .iter()
+        .find(|t| want(&t.target))
+        .map(|t| t.offer.name.clone())
+}
+
+/// The plan's policy as facts. A tool the policy needs and the plan does not
+/// declare is refused (the plan check rules it out).
+fn policy_fact(plan: &LoopPlan, at: At) -> Result<PolicyFact, OmError> {
+    let p = &plan.parts().policy;
+    let needed = |want: fn(&ToolTarget) -> bool, what: &str| {
+        tool_named(plan, want).ok_or_else(|| {
+            refuse(
+                "the plan's policy needs a tool the plan does not declare",
+                format!("tool={what}"),
+            )
+        })
+    };
+    let phases = match &p.phases {
+        None => None,
+        Some(ph) => Some(PhasesPolicyFact {
+            research_tool: needed(|t| matches!(t, ToolTarget::Research), "research")?,
+            hypothesis_tool: needed(|t| matches!(t, ToolTarget::Hypothesis), "hypothesis")?,
+            build_tools: ph.build_tools.clone(),
+        }),
+    };
+    let memory = match &p.memory {
+        None => None,
+        Some(m) => Some(MemoryPolicyFact {
+            name: m.name.clone(),
+            recall_limit: m.recall_limit,
+            commit_tool: needed(|t| matches!(t, ToolTarget::MemoryCommit), "memory_commit")?,
+            recall_tool: needed(|t| matches!(t, ToolTarget::MemoryRecall), "memory_recall")?,
+        }),
+    };
+    Ok(PolicyFact {
+        hooks: p.hooks,
+        phases,
+        stall_limit: p.attempts.map(|a| a.stall_limit),
+        memory,
+        at,
+    })
+}
+
+/// The latest reading of `point` in `turn`, as `om-telemetry`'s projection
+/// keys its readings (one per turn and point; a later one replaces an
+/// earlier).
+fn reading(
+    readings: &[(u32, InputPoint, u64, At)],
+    turn: u32,
+    point: InputPoint,
+) -> Option<(u64, At)> {
+    readings
+        .iter()
+        .rev()
+        .find(|r| r.0 == turn && r.1 == point)
+        .map(|r| (r.2, r.3))
+}
+
+/// The latencies the hook readings prove, by the rule of `om-telemetry`'s
+/// projection (`model_latency` and the call row's `latency_millis`): a
+/// model attempt `a` of turn `t` is `AfterModel(a)` less `TurnStart` (for
+/// the first attempt) or `AfterWait(a - 1)`; a call `i` is `AfterTool(i)`
+/// less `BeforeCall(i)`; both readings must be in the chain and the end must
+/// not be before the start, or there is no latency (never a stand-in).
+fn latencies(readings: &[(u32, InputPoint, u64, At)]) -> (Vec<LatencyFact>, Vec<LatencyFact>) {
+    let mut model = Vec::new();
+    let mut tools = Vec::new();
+    for (turn, point, end, to) in readings {
+        let (start, list, index) = match point {
+            InputPoint::AfterModel(a) => (
+                if *a == 1 {
+                    InputPoint::TurnStart
+                } else {
+                    InputPoint::AfterWait(a - 1)
+                },
+                &mut model,
+                *a,
+            ),
+            InputPoint::AfterTool(i) => (InputPoint::BeforeCall(*i), &mut tools, *i),
+            InputPoint::TurnStart | InputPoint::AfterWait(_) | InputPoint::BeforeCall(_) => {
+                continue
+            }
+        };
+        if let Some((begin, from)) = reading(readings, *turn, start) {
+            if let Some(millis) = end.checked_sub(begin) {
+                list.push(LatencyFact {
+                    turn: *turn,
+                    index,
+                    millis,
+                    from,
+                    to: *to,
+                });
+            }
+        }
+    }
+    (model, tools)
 }
 
 /// The facts of a verified chain. `log` is one this crate handed out (from a
@@ -742,7 +1180,9 @@ pub fn facts<S: DeliverableStore + ?Sized>(
         | EntryKind::Intent { .. }
         | EntryKind::Turn(_)
         | EntryKind::Archive { .. }
-        | EntryKind::Close { .. } => {
+        | EntryKind::Close { .. }
+        | EntryKind::Attempt(_)
+        | EntryKind::Served { .. } => {
             return Err(refuse("the first entry is not an Open", "entry=0"));
         }
     };
@@ -780,12 +1220,159 @@ pub fn facts<S: DeliverableStore + ?Sized>(
     let mut first_request_seen = false;
     let mut close: Option<CloseFact> = None;
 
+    // Packet LOOP-2.
+    let policy = policy_fact(plan, open_at)?;
+    let gate = parts.verifier.as_ref().map(|v| sha256(&v.name));
+    let mut research: Vec<NoteFact> = Vec::new();
+    let mut hypotheses: Vec<NoteFact> = Vec::new();
+    let mut attempts: Vec<AttemptFact> = Vec::new();
+    // The new memory entries the run had made when each attempt was made.
+    let mut learned_at: Vec<u32> = Vec::new();
+    let mut new_entries: u32 = 0;
+    // The attempt entry waiting for its turn receipt.
+    let mut pending: Option<usize> = None;
+    // The turn of the attempt that reached the stall limit.
+    let mut limit_turn: Option<u32> = None;
+    // The name and argument digests of the calls since the last attempt that
+    // the loop did not refuse or gate: what an approach digest is made of.
+    let mut since: Vec<(Digest32, Digest32)> = Vec::new();
+    let mut memory: Vec<MemoryFact> = Vec::new();
+    let mut readings: Vec<(u32, InputPoint, u64, At)> = Vec::new();
+    let mut served: Vec<ServedFact> = Vec::new();
+    let mut previous: Option<&EntryKind> = None;
+
     for entry in entries {
         let at = At::of(entry);
         match &entry.body().kind {
             EntryKind::Open { .. } => {}
-            EntryKind::Input { elapsed_millis, .. } => {
+            EntryKind::Input {
+                turn,
+                point,
+                elapsed_millis,
+                ..
+            } => {
+                match point {
+                    InputPoint::AfterModel(_) | InputPoint::AfterTool(_) if !policy.hooks => {
+                        return Err(refuse(
+                            "a hook reading under a plan that does not ask for hooks",
+                            format!("entry={}, turn={turn}", at.seq),
+                        ));
+                    }
+                    InputPoint::AfterModel(_)
+                    | InputPoint::AfterTool(_)
+                    | InputPoint::TurnStart
+                    | InputPoint::AfterWait(_)
+                    | InputPoint::BeforeCall(_) => {}
+                }
                 last_reading = Some((*elapsed_millis, at));
+                readings.push((*turn, *point, *elapsed_millis, at));
+            }
+            EntryKind::Served {
+                turn,
+                attempt,
+                request_id,
+            } => {
+                if !policy.hooks {
+                    return Err(refuse(
+                        "a served request id under a plan that does not ask for hooks",
+                        format!("entry={}, turn={turn}", at.seq),
+                    ));
+                }
+                let follows = matches!(
+                    previous,
+                    Some(EntryKind::Input { turn: t, point: InputPoint::AfterModel(a), .. })
+                        if t == turn && a == attempt
+                );
+                if !follows {
+                    return Err(refuse(
+                        "a served request id does not follow the reading after its model attempt",
+                        format!("entry={}, turn={turn}, attempt={attempt}", at.seq),
+                    ));
+                }
+                served.push(ServedFact {
+                    turn: *turn,
+                    attempt: *attempt,
+                    request_id: *request_id,
+                    at,
+                });
+            }
+            EntryKind::Attempt(a) => {
+                let (Some(limit), Some(gate)) = (policy.stall_limit, gate) else {
+                    return Err(refuse(
+                        "an attempt entry under a plan with no attempt policy",
+                        format!("entry={}", at.seq),
+                    ));
+                };
+                if pending.is_some() {
+                    return Err(refuse(
+                        "an attempt entry before the turn receipt of the attempt before it",
+                        format!("entry={}", at.seq),
+                    ));
+                }
+                let turns_so_far = last_turn.map_or(0, |(t, _)| t.turn);
+                if a.number as usize != attempts.len() + 1
+                    || a.gate != gate
+                    || a.turn != turns_so_far + 1
+                    || limit_turn.is_some()
+                {
+                    return Err(refuse(
+                        "an attempt entry is not the next attempt at the plan's gate in the turn being made",
+                        format!(
+                            "entry={}, number={}, attempts_before={}, turn={}, turns_before={turns_so_far}",
+                            at.seq,
+                            a.number,
+                            attempts.len(),
+                            a.turn
+                        ),
+                    ));
+                }
+                // Moved and stalled, recomputed by the rule of the loop: a
+                // pass, a first attempt, or findings that differ from those
+                // of the attempt answered have moved; an attempt that has
+                // not moved is stalled when the run made no new memory
+                // entry since the attempt before it.
+                let moved = match (a.result, a.answers) {
+                    (GateResult::Passed(_), _) | (_, 0) => true,
+                    (GateResult::Failed(now), n) => match attempts[n as usize - 1].result {
+                        GateResult::Failed(before) => now != before,
+                        GateResult::Passed(_) => true,
+                    },
+                };
+                let learned = learned_at.last().is_none_or(|before| new_entries > *before);
+                let stalled = !moved && !learned;
+                let total = attempts.last().map_or(0, |p| p.stalled_total) + u32::from(stalled);
+                if (moved, stalled, total) != (a.moved, a.stalled, a.stalled_total) {
+                    return Err(refuse(
+                        "an attempt's moved, stalled or stalled count is not what the record before it gives",
+                        format!(
+                            "entry={}, recorded=({}, {}, {}), derived=({moved}, {stalled}, {total})",
+                            at.seq, a.moved, a.stalled, a.stalled_total
+                        ),
+                    ));
+                }
+                if stalled && total >= limit {
+                    limit_turn = Some(a.turn);
+                }
+                attempts.push(AttemptFact {
+                    number: a.number,
+                    turn: a.turn,
+                    call: a.call,
+                    gate: a.gate,
+                    approach: a.approach,
+                    answers: a.answers,
+                    cause: a.cause,
+                    cause_text: load(store, &a.cause, "attempt cause", &at)?,
+                    changes: a.changes,
+                    changes_text: load(store, &a.changes, "attempt changes", &at)?,
+                    result: a.result,
+                    moved,
+                    stalled,
+                    stalled_total: total,
+                    gate_row: None,
+                    at,
+                });
+                learned_at.push(new_entries);
+                pending = Some(attempts.len() - 1);
             }
             EntryKind::Intent {
                 turn,
@@ -838,6 +1425,14 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                 });
             }
             EntryKind::Turn(t) => {
+                if let Some(lt) = limit_turn {
+                    if t.turn > lt {
+                        return Err(refuse(
+                            "a turn receipt after the turn whose attempt reached the stall limit",
+                            format!("entry={}, turn={}, stalled_turn={lt}", at.seq, t.turn),
+                        ));
+                    }
+                }
                 if !first_request_seen && t.request_len > 0 {
                     first_request_seen = true;
                     let bytes = load(store, &t.request, "request", &at)?;
@@ -952,7 +1547,10 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                         | Disposition::Gated { .. }
                         | Disposition::Finished { .. }
                         | Disposition::FinishRefused { .. }
-                        | Disposition::Recalled { .. } => {}
+                        | Disposition::Recalled { .. }
+                        | Disposition::Noted { .. }
+                        | Disposition::Memory { .. }
+                        | Disposition::MemoryFailed { .. } => {}
                     }
                     if record.name == finish_digest {
                         let detail = match &record.disposition {
@@ -975,7 +1573,10 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                             Disposition::Gated { .. }
                             | Disposition::Ran { .. }
                             | Disposition::ExecutorFailed { .. }
-                            | Disposition::Recalled { .. } => return Err(refuse(
+                            | Disposition::Recalled { .. }
+                            | Disposition::Noted { .. }
+                            | Disposition::Memory { .. }
+                            | Disposition::MemoryFailed { .. } => return Err(refuse(
                                 "a call of the finish tool has a disposition a finish cannot have",
                                 format!("entry={}, call={index}", at.seq),
                             )),
@@ -988,6 +1589,294 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                             at,
                         });
                     }
+                    // Packet LOOP-2: the call against the policy, the phase
+                    // records, the memory and the attempt at the gate.
+                    let place = |what: &str| {
+                        refuse(
+                            what,
+                            format!("entry={}, turn={}, call={index}", at.seq, t.turn),
+                        )
+                    };
+                    match &record.disposition {
+                        Disposition::Noted { .. }
+                        | Disposition::Memory { .. }
+                        | Disposition::MemoryFailed { .. } => {
+                            if sha256(&native.call.raw_arguments) != record.args {
+                                return Err(place(
+                                    "a call the loop answered does not hash its arguments to the receipt's argument digest",
+                                ));
+                            }
+                        }
+                        Disposition::Refused(_)
+                        | Disposition::Gated { .. }
+                        | Disposition::Ran { .. }
+                        | Disposition::ExecutorFailed { .. }
+                        | Disposition::Finished { .. }
+                        | Disposition::FinishRefused { .. }
+                        | Disposition::Recalled { .. } => {}
+                    }
+                    // Phases: a refusal must name what was missing; a build
+                    // tool or a hypothesis the loop did not refuse must have
+                    // had its records.
+                    let refused = matches!(record.disposition, Disposition::Refused(_));
+                    match &policy.phases {
+                        None => {
+                            if matches!(
+                                record.disposition,
+                                Disposition::Refused(CallRefusal::PhaseMissing { .. })
+                            ) {
+                                return Err(place("a phase refusal under a plan without phases"));
+                            }
+                        }
+                        Some(ph) => {
+                            let build = ph.build_tools.contains(&native.call.name);
+                            let is_hypothesis = native.call.name == ph.hypothesis_tool;
+                            let due = if build {
+                                Some((research.is_empty(), hypotheses.is_empty()))
+                                    .filter(|(r, h)| *r || *h)
+                            } else if is_hypothesis {
+                                research.is_empty().then_some((true, false))
+                            } else {
+                                None
+                            };
+                            if let Disposition::Refused(CallRefusal::PhaseMissing {
+                                research: r,
+                                hypothesis: h,
+                            }) = &record.disposition
+                            {
+                                if due != Some((*r, *h)) {
+                                    return Err(place(
+                                        "a phase refusal names other missing records than the run held at that call",
+                                    ));
+                                }
+                            } else if due.is_some() && !refused {
+                                return Err(place(
+                                    "a call the phase rule refuses was not refused: the run did not hold the records it needs",
+                                ));
+                            }
+                        }
+                    }
+                    // A research or hypothesis record.
+                    if let Disposition::Noted {
+                        kind,
+                        record: digest,
+                    } = &record.disposition
+                    {
+                        let tool = match (&policy.phases, kind) {
+                            (Some(ph), NoteKind::Research) => &ph.research_tool,
+                            (Some(ph), NoteKind::Hypothesis) => &ph.hypothesis_tool,
+                            (None, NoteKind::Research | NoteKind::Hypothesis) => {
+                                return Err(place("a kept record under a plan without phases"))
+                            }
+                        };
+                        if native.call.name != *tool {
+                            return Err(place(
+                                "a kept record's call is not the plan's tool for that record kind",
+                            ));
+                        }
+                        let bytes = load(store, digest, "note record", &at)?;
+                        let (stored, fields) = decode_note(&bytes)?;
+                        let [a, b, c] = &fields;
+                        if stored != *kind || encode_note(stored, [a, b, c])? != bytes {
+                            return Err(place(
+                                "a kept record in the store is another kind than its call record, or not in its one encoding",
+                            ));
+                        }
+                        for (name, field) in note_fields(stored).iter().zip(&fields) {
+                            if text_value(native, name) != Some(field.as_slice()) {
+                                return Err(place(
+                                    "a kept record's field is not the reply's argument of the same name",
+                                ));
+                            }
+                        }
+                        let list = match stored {
+                            NoteKind::Research => &mut research,
+                            NoteKind::Hypothesis => &mut hypotheses,
+                        };
+                        list.push(NoteFact {
+                            kind: stored,
+                            number: list.len() as u32 + 1,
+                            turn: t.turn,
+                            call: index,
+                            record: *digest,
+                            fields,
+                            at,
+                        });
+                    }
+                    // A memory call.
+                    let memory_call = match &record.disposition {
+                        Disposition::Memory {
+                            op,
+                            memory: m,
+                            answer,
+                        } => Some((*op, *m, Some(*answer))),
+                        Disposition::MemoryFailed { op, memory: m } => Some((*op, *m, None)),
+                        Disposition::Refused(_)
+                        | Disposition::Gated { .. }
+                        | Disposition::Ran { .. }
+                        | Disposition::ExecutorFailed { .. }
+                        | Disposition::Finished { .. }
+                        | Disposition::FinishRefused { .. }
+                        | Disposition::Recalled { .. }
+                        | Disposition::Noted { .. } => None,
+                    };
+                    if let Some((op, m, answer)) = memory_call {
+                        let Some(mp) = &policy.memory else {
+                            return Err(place("a memory call under a plan that names no memory"));
+                        };
+                        let (tool, field): (&Vec<u8>, &[u8]) = match op {
+                            MemoryOp::Commit => (&mp.commit_tool, b"summary"),
+                            MemoryOp::Recall => (&mp.recall_tool, b"query"),
+                        };
+                        if native.call.name != *tool {
+                            return Err(place(
+                                "a memory call's tool is not the plan's tool for its operation",
+                            ));
+                        }
+                        if memory.first().is_some_and(|f| f.memory != m) {
+                            return Err(place(
+                                "a memory call names another memory than the run's earlier memory calls",
+                            ));
+                        }
+                        let Some(text) = text_value(native, field) else {
+                            return Err(place("a memory call's reply has no text argument"));
+                        };
+                        let answer = match answer {
+                            None => None,
+                            Some(digest) => {
+                                let bytes = load(store, &digest, "memory answer", &at)?;
+                                let decoded = MemoryAnswer::decode(&bytes)?;
+                                if decoded.encode()? != bytes {
+                                    return Err(place(
+                                        "a memory answer in the store is not in its one encoding",
+                                    ));
+                                }
+                                let fits = match (&decoded, op) {
+                                    (MemoryAnswer::Committed { .. }, MemoryOp::Commit) => true,
+                                    (MemoryAnswer::Recalled { hits, .. }, MemoryOp::Recall) => {
+                                        hits.len() <= mp.recall_limit as usize
+                                    }
+                                    (MemoryAnswer::Committed { .. }, MemoryOp::Recall)
+                                    | (MemoryAnswer::Recalled { .. }, MemoryOp::Commit) => false,
+                                };
+                                if !fits {
+                                    return Err(place(
+                                        "a memory answer does not fit its call (another kind, or more hits than the plan's recall limit)",
+                                    ));
+                                }
+                                if let MemoryAnswer::Committed {
+                                    already_present: false,
+                                    ..
+                                } = decoded
+                                {
+                                    new_entries += 1;
+                                }
+                                Some((digest, decoded))
+                            }
+                        };
+                        memory.push(MemoryFact {
+                            op,
+                            turn: t.turn,
+                            call: index,
+                            text: text.to_vec(),
+                            memory: m,
+                            answer,
+                            at,
+                        });
+                    }
+                    // The attempt at the gate.
+                    let measured = match &record.disposition {
+                        Disposition::Finished { pass: Some(p), .. } => Some(GateResult::Passed(*p)),
+                        Disposition::FinishRefused { findings } => {
+                            Some(GateResult::Failed(*findings))
+                        }
+                        Disposition::Finished { pass: None, .. }
+                        | Disposition::Refused(_)
+                        | Disposition::Gated { .. }
+                        | Disposition::Ran { .. }
+                        | Disposition::ExecutorFailed { .. }
+                        | Disposition::Recalled { .. }
+                        | Disposition::Noted { .. }
+                        | Disposition::Memory { .. }
+                        | Disposition::MemoryFailed { .. } => None,
+                    };
+                    match (policy.stall_limit, gate) {
+                        (Some(_), Some(gate)) => {
+                            if let Some(result) = measured {
+                                let Some(i) = pending.filter(|i| {
+                                    attempts[*i].turn == t.turn && attempts[*i].call == index
+                                }) else {
+                                    return Err(place(
+                                        "a finish the verifier judged under an attempt policy has no attempt entry",
+                                    ));
+                                };
+                                let a = &mut attempts[i];
+                                let answers = int_value(native, b"answers");
+                                let summary = finish_summary(native);
+                                if a.result != result
+                                    || answers != Some(i64::from(a.answers))
+                                    || text_value(native, b"cause") != Some(&a.cause_text[..])
+                                    || text_value(native, b"changes") != Some(&a.changes_text[..])
+                                {
+                                    return Err(place(
+                                        "an attempt entry does not state the result, answers, cause or changes of its finish",
+                                    ));
+                                }
+                                if approach_digest(&gate, &sha256(&summary), &since) != a.approach {
+                                    return Err(place(
+                                        "an attempt's approach digest is not the one its finish and the calls since the attempt before it give",
+                                    ));
+                                }
+                                a.gate_row = Some(gate_rows.len() as u32);
+                                since.clear();
+                                pending = None;
+                            }
+                            if let Disposition::Refused(CallRefusal::SameApproach { earlier }) =
+                                &record.disposition
+                            {
+                                let approach = approach_digest(
+                                    &gate,
+                                    &sha256(&finish_summary(native)),
+                                    &since,
+                                );
+                                if !attempts
+                                    .iter()
+                                    .any(|a| a.at.receipt == *earlier && a.approach == approach)
+                                {
+                                    return Err(place(
+                                        "a same-approach refusal names no earlier attempt with the approach this finish gives",
+                                    ));
+                                }
+                            }
+                        }
+                        (None, _) | (Some(_), None) => {
+                            if matches!(
+                                record.disposition,
+                                Disposition::Refused(
+                                    CallRefusal::SameApproach { .. }
+                                        | CallRefusal::AttemptUnstated(_)
+                                )
+                            ) {
+                                return Err(place(
+                                    "an attempt refusal under a plan with no attempt policy",
+                                ));
+                            }
+                        }
+                    }
+                    match &record.disposition {
+                        Disposition::Refused(_)
+                        | Disposition::Gated { .. }
+                        | Disposition::Finished { .. }
+                        | Disposition::FinishRefused { .. } => {}
+                        Disposition::Ran { .. }
+                        | Disposition::ExecutorFailed { .. }
+                        | Disposition::Recalled { .. }
+                        | Disposition::Noted { .. }
+                        | Disposition::Memory { .. }
+                        | Disposition::MemoryFailed { .. } => {
+                            since.push((record.name, record.args))
+                        }
+                    }
                     calls.push(CallFact {
                         turn: t.turn,
                         index,
@@ -998,6 +1887,15 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                         outcome,
                         at,
                     });
+                }
+                if let Some(i) = pending {
+                    return Err(refuse(
+                        "an attempt entry whose turn receipt shows no judged finish at its call",
+                        format!(
+                            "entry={}, attempt_entry={}, call={}",
+                            at.seq, attempts[i].at.seq, attempts[i].call
+                        ),
+                    ));
                 }
                 last_turn = Some((t, at));
             }
@@ -1016,6 +1914,17 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                         bytes: load(store, &s.digest, "close summary", &at)?,
                     }),
                 };
+                if (*outcome == LoopOutcome::Stalled) != limit_turn.is_some() {
+                    return Err(refuse(
+                        "the run closed stalled without an attempt reaching the stall limit, or reached it and closed otherwise",
+                        format!(
+                            "entry={}, outcome={}, limit_reached={}",
+                            at.seq,
+                            outcome_name(outcome),
+                            limit_turn.is_some()
+                        ),
+                    ));
+                }
                 close = Some(CloseFact {
                     outcome: *outcome,
                     turns: *turns,
@@ -1026,6 +1935,7 @@ pub fn facts<S: DeliverableStore + ?Sized>(
                 });
             }
         }
+        previous = Some(&entry.body().kind);
     }
 
     let turns_used = last_turn.map_or(0, |(t, _)| t.turn);
@@ -1055,14 +1965,46 @@ pub fn facts<S: DeliverableStore + ?Sized>(
             });
         }
     }
+    let stalled_total = attempts.last().map_or(0, |a| a.stalled_total);
     if let Some(c) = &close {
-        if c.outcome != LoopOutcome::Finished {
-            open.push(OpenItem::ClosedWithoutFinish {
+        match (c.outcome, policy.stall_limit) {
+            (LoopOutcome::Finished, _) => {}
+            (LoopOutcome::Stalled, Some(stall_limit)) => open.push(OpenItem::Stalled {
+                attempts: attempts.len() as u32,
+                stalled_total,
+                stall_limit,
+                at: c.at,
+            }),
+            (LoopOutcome::Stalled, None) => {
+                return Err(refuse(
+                    "the run closed stalled under a plan with no attempt policy",
+                    format!("entry={}", c.at.seq),
+                ))
+            }
+            (
+                LoopOutcome::IdleLimit
+                | LoopOutcome::TurnLimit
+                | LoopOutcome::TokenCeiling
+                | LoopOutcome::TimeBudget
+                | LoopOutcome::ToolCallLimit
+                | LoopOutcome::ContextWindow
+                | LoopOutcome::Cancelled
+                | LoopOutcome::ModelFailed(_),
+                _,
+            ) => open.push(OpenItem::ClosedWithoutFinish {
                 outcome: c.outcome,
                 at: c.at,
-            });
+            }),
         }
     }
+    let missing = policy.phases.as_ref().and_then(|_| {
+        let m = MissingPhase {
+            research: research.is_empty(),
+            hypothesis: hypotheses.is_empty(),
+        };
+        (m.research || m.hypothesis).then_some(m)
+    });
+    let (model_latency, tool_latency) = latencies(&readings);
 
     let standing = StandingFact {
         turns_used,
@@ -1084,6 +2026,8 @@ pub fn facts<S: DeliverableStore + ?Sized>(
         last_completion_tokens: last_context.map(|(_, c, _)| c),
         context_at: last_context.map(|(_, _, at)| at),
         close,
+        stalled_total,
+        stall_limit: policy.stall_limit,
     };
 
     Ok(SitrepFacts {
@@ -1112,6 +2056,19 @@ pub fn facts<S: DeliverableStore + ?Sized>(
         commands,
         archives,
         open,
+        policy,
+        phases: PhasesFact {
+            research,
+            hypotheses,
+            missing,
+        },
+        attempts,
+        memory,
+        hooks: HooksFact {
+            served,
+            model: model_latency,
+            tools: tool_latency,
+        },
     })
 }
 
@@ -1192,6 +2149,7 @@ fn put_outcome(e: &mut Enc, o: &LoopOutcome) {
             e.u8(0x09);
             e.u8(failure_tag(*k));
         }
+        LoopOutcome::Stalled => e.u8(0x0a),
     }
 }
 
@@ -1240,6 +2198,7 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
                 SchemaWhy::OutOfRange => 0x04,
                 SchemaWhy::TooLong => 0x05,
                 SchemaWhy::NotText => 0x06,
+                SchemaWhy::Empty => 0x07,
             });
         }
         CallRefusal::FinishBesideOthers => e.u8(0x04),
@@ -1259,7 +2218,88 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
             });
         }
         CallRefusal::NoSuchArchive => e.u8(0x0a),
+        CallRefusal::PhaseMissing {
+            research,
+            hypothesis,
+        } => {
+            e.u8(0x0b);
+            e.bool(*research);
+            e.bool(*hypothesis);
+        }
+        CallRefusal::SameApproach { earlier } => {
+            e.u8(0x0c);
+            e.digest(earlier);
+        }
+        CallRefusal::AttemptUnstated(f) => {
+            e.u8(0x0d);
+            e.u8(match f {
+                AttemptFault::NamesNone => 0x01,
+                AttemptFault::NoSuchAttempt => 0x02,
+                AttemptFault::NoCause => 0x03,
+                AttemptFault::NoChange => 0x04,
+            });
+        }
     }
+}
+
+fn note_tag(k: NoteKind) -> u8 {
+    match k {
+        NoteKind::Research => 0x01,
+        NoteKind::Hypothesis => 0x02,
+    }
+}
+
+fn op_tag(op: MemoryOp) -> u8 {
+    match op {
+        MemoryOp::Commit => 0x01,
+        MemoryOp::Recall => 0x02,
+    }
+}
+
+fn put_gate_result(e: &mut Enc, r: &GateResult) {
+    match r {
+        GateResult::Passed(d) => {
+            e.u8(0x01);
+            e.digest(d);
+        }
+        GateResult::Failed(d) => {
+            e.u8(0x02);
+            e.digest(d);
+        }
+    }
+}
+
+fn put_memory_answer(e: &mut Enc, a: &MemoryAnswer) {
+    match a {
+        MemoryAnswer::Committed {
+            entry,
+            content,
+            already_present,
+        } => {
+            e.u8(0x01);
+            e.0.extend_from_slice(entry);
+            e.digest(content);
+            e.bool(*already_present);
+        }
+        MemoryAnswer::Recalled { answer, hits } => {
+            e.u8(0x02);
+            e.digest(answer);
+            e.count(hits.len());
+            for h in hits {
+                e.0.extend_from_slice(&h.entry);
+                e.digest(&h.receipt);
+                e.bytes(&h.text);
+            }
+        }
+    }
+}
+
+fn put_latency(e: &mut Enc, l: &LatencyFact) {
+    e.u32(l.turn);
+    e.u32(l.index);
+    e.u64(l.millis);
+    e.at(&l.from);
+    e.at(&l.to);
 }
 
 fn label_tag(l: SummaryLabel) -> u8 {
@@ -1313,6 +2353,22 @@ fn put_call_outcome(e: &mut Enc, o: &CallOutcome) {
             e.digest(span);
             e.u32(*message);
         }
+        CallOutcome::Noted { kind, record } => {
+            e.u8(0x08);
+            e.u8(note_tag(*kind));
+            e.digest(record);
+        }
+        CallOutcome::Memory { op, memory, answer } => {
+            e.u8(0x09);
+            e.u8(op_tag(*op));
+            e.digest(memory);
+            e.digest(answer);
+        }
+        CallOutcome::MemoryFailed { op, memory } => {
+            e.u8(0x0a);
+            e.u8(op_tag(*op));
+            e.digest(memory);
+        }
     }
 }
 
@@ -1320,12 +2376,14 @@ impl SitrepFacts {
     /// The canonical bytes:
     ///
     /// ```text
-    /// facts    = "om-sitrep-facts" (15 bytes) version:u16 (=1)
+    /// facts    = "om-sitrep-facts" (15 bytes) version:u16 (=2)
     ///            head:digest entries:u64
     ///            goal plan standing
     ///            call_count:u32 call*  failure_count:u32 failure*
     ///            gates  command_count:u32 command*
     ///            archive_count:u32 archive*  open_count:u32 open*
+    ///            policy phases attempt_count:u32 attempt*
+    ///            memory_count:u32 memory*  hooks
     /// at       = seq:u64 receipt:digest
     /// goal     = text:bytes digest:digest at shown:opt(at)
     /// plan     = digest:digest model:digest window:u32 at
@@ -1333,6 +2391,7 @@ impl SitrepFacts {
     ///            tokens_used:u64 ceiling:opt(u64) idle:u32 idle_limit:u32 turn_at:opt(at)
     ///            elapsed:opt(u64) wall:u64 reading_at:opt(at)
     ///            prompt:opt(u32) completion:opt(u32) context_at:opt(at) close:opt(close)
+    ///            stalled_total:u32 stall_limit:opt(u32)
     /// close    = outcome turns:u32 tool_calls:u32 tokens:u64
     ///            summary:opt(label:u8 digest:digest bytes:bytes) at
     /// call     = turn:u32 index:u32 tool:bytes id:digest args:digest shown:digest outcome at
@@ -1347,6 +2406,25 @@ impl SitrepFacts {
     ///            recall_tool:bytes at
     /// open     = 0x01 at | 0x02 turn:u32 call:u32 executor:digest args:digest at
     ///          | 0x03 attempt:u32 verdict:u8 at | 0x04 outcome at
+    ///          | 0x05 attempts:u32 stalled_total:u32 stall_limit:u32 at
+    /// policy   = hooks:bool
+    ///            phases:opt(research_tool:bytes hypothesis_tool:bytes count:u32 build:bytes*)
+    ///            stall_limit:opt(u32)
+    ///            memory:opt(name:bytes recall_limit:u32 commit_tool:bytes recall_tool:bytes) at
+    /// phases   = count:u32 note* (research)  count:u32 note* (hypotheses)
+    ///            missing:opt(research:bool hypothesis:bool)
+    /// note     = kind:u8 number:u32 turn:u32 call:u32 record:digest field:bytes x3 at
+    /// attempt  = number:u32 turn:u32 call:u32 gate:digest approach:digest answers:u32
+    ///            cause:digest cause_text:bytes changes:digest changes_text:bytes
+    ///            result:(0x01 pass:digest | 0x02 findings:digest)
+    ///            moved:bool stalled:bool stalled_total:u32 gate_row:opt(u32) at
+    /// memory   = op:u8 turn:u32 call:u32 text:bytes memory:digest
+    ///            answer:opt(digest (0x01 entry:16 content:digest already_present:bool
+    ///                             | 0x02 answer:digest count:u32 (entry:16 receipt:digest text:bytes)*))
+    ///            at
+    /// hooks    = count:u32 (turn:u32 attempt:u32 request_id:u64 at)*
+    ///            count:u32 latency* (model)  count:u32 latency* (tools)
+    /// latency  = turn:u32 index:u32 millis:u64 from:at to:at
     /// ```
     ///
     /// The tags of outcomes, refusals, endings and failure kinds are this
@@ -1398,6 +2476,8 @@ impl SitrepFacts {
             });
             e.at(&c.at);
         });
+        e.u32(s.stalled_total);
+        e.opt(&s.stall_limit, |e, v| e.u32(*v));
 
         e.count(self.calls.len());
         for c in &self.calls {
@@ -1524,6 +2604,105 @@ impl SitrepFacts {
                     put_outcome(&mut e, outcome);
                     e.at(at);
                 }
+                OpenItem::Stalled {
+                    attempts,
+                    stalled_total,
+                    stall_limit,
+                    at,
+                } => {
+                    e.u8(0x05);
+                    e.u32(*attempts);
+                    e.u32(*stalled_total);
+                    e.u32(*stall_limit);
+                    e.at(at);
+                }
+            }
+        }
+
+        // Packet LOOP-2 (version 2).
+        let p = &self.policy;
+        e.bool(p.hooks);
+        e.opt(&p.phases, |e, ph| {
+            e.bytes(&ph.research_tool);
+            e.bytes(&ph.hypothesis_tool);
+            e.count(ph.build_tools.len());
+            for b in &ph.build_tools {
+                e.bytes(b);
+            }
+        });
+        e.opt(&p.stall_limit, |e, v| e.u32(*v));
+        e.opt(&p.memory, |e, m| {
+            e.bytes(&m.name);
+            e.u32(m.recall_limit);
+            e.bytes(&m.commit_tool);
+            e.bytes(&m.recall_tool);
+        });
+        e.at(&p.at);
+
+        for list in [&self.phases.research, &self.phases.hypotheses] {
+            e.count(list.len());
+            for n in list {
+                e.u8(note_tag(n.kind));
+                e.u32(n.number);
+                e.u32(n.turn);
+                e.u32(n.call);
+                e.digest(&n.record);
+                for f in &n.fields {
+                    e.bytes(f);
+                }
+                e.at(&n.at);
+            }
+        }
+        e.opt(&self.phases.missing, |e, m| {
+            e.bool(m.research);
+            e.bool(m.hypothesis);
+        });
+
+        e.count(self.attempts.len());
+        for a in &self.attempts {
+            e.u32(a.number);
+            e.u32(a.turn);
+            e.u32(a.call);
+            e.digest(&a.gate);
+            e.digest(&a.approach);
+            e.u32(a.answers);
+            e.digest(&a.cause);
+            e.bytes(&a.cause_text);
+            e.digest(&a.changes);
+            e.bytes(&a.changes_text);
+            put_gate_result(&mut e, &a.result);
+            e.bool(a.moved);
+            e.bool(a.stalled);
+            e.u32(a.stalled_total);
+            e.opt(&a.gate_row, |e, v| e.u32(*v));
+            e.at(&a.at);
+        }
+
+        e.count(self.memory.len());
+        for m in &self.memory {
+            e.u8(op_tag(m.op));
+            e.u32(m.turn);
+            e.u32(m.call);
+            e.bytes(&m.text);
+            e.digest(&m.memory);
+            e.opt(&m.answer, |e, (d, a)| {
+                e.digest(d);
+                put_memory_answer(e, a);
+            });
+            e.at(&m.at);
+        }
+
+        e.count(self.hooks.served.len());
+        for s in &self.hooks.served {
+            e.u32(s.turn);
+            e.u32(s.attempt);
+            e.u64(s.request_id);
+            e.at(&s.at);
+        }
+        for list in [&self.hooks.model, &self.hooks.tools] {
+            e.count(list.len());
+            for l in list {
+                put_latency(&mut e, l);
             }
         }
         e.0
@@ -1643,7 +2822,9 @@ pub fn verify<S: DeliverableStore + ?Sized>(
         last_prompt_tokens,
         last_completion_tokens,
         context_at,
-        close
+        close,
+        stalled_total,
+        stall_limit
     );
     same_list("calls", &held.calls, &d.calls, |n, h, d| {
         same!(n, h, d, turn, index, tool, id, args, shown, outcome, at);
@@ -1684,6 +2865,76 @@ pub fn verify<S: DeliverableStore + ?Sized>(
         Ok(())
     })?;
     same_list("open", &held.open, &d.open, |_, _, _| Ok(()))?;
+    same!(
+        "policy",
+        held.policy,
+        d.policy,
+        hooks,
+        phases,
+        stall_limit,
+        memory,
+        at
+    );
+    for (name, h, r) in [
+        ("phases.research", &held.phases.research, &d.phases.research),
+        (
+            "phases.hypotheses",
+            &held.phases.hypotheses,
+            &d.phases.hypotheses,
+        ),
+    ] {
+        same_list(name, h, r, |n, h, d| {
+            same!(n, h, d, kind, number, turn, call, record, fields, at);
+            Ok(())
+        })?;
+    }
+    same!("phases", held.phases, d.phases, missing);
+    same_list("attempts", &held.attempts, &d.attempts, |n, h, d| {
+        same!(
+            n,
+            h,
+            d,
+            number,
+            turn,
+            call,
+            gate,
+            approach,
+            answers,
+            cause,
+            cause_text,
+            changes,
+            changes_text,
+            result,
+            moved,
+            stalled,
+            stalled_total,
+            gate_row,
+            at
+        );
+        Ok(())
+    })?;
+    same_list("memory", &held.memory, &d.memory, |n, h, d| {
+        same!(n, h, d, op, turn, call, text, memory, answer, at);
+        Ok(())
+    })?;
+    same_list(
+        "hooks.served",
+        &held.hooks.served,
+        &d.hooks.served,
+        |n, h, d| {
+            same!(n, h, d, turn, attempt, request_id, at);
+            Ok(())
+        },
+    )?;
+    for (name, h, r) in [
+        ("hooks.model", &held.hooks.model, &d.hooks.model),
+        ("hooks.tools", &held.hooks.tools, &d.hooks.tools),
+    ] {
+        same_list(name, h, r, |n, h, d| {
+            same!(n, h, d, turn, index, millis, from, to);
+            Ok(())
+        })?;
+    }
     // Every field is compared above; this is the whole value, so a field
     // added to the facts and left out of the lists above still fails here.
     if *held != d {
@@ -1762,6 +3013,7 @@ fn outcome_name(o: &LoopOutcome) -> String {
         LoopOutcome::ContextWindow => "context_window".to_string(),
         LoopOutcome::Cancelled => "cancelled".to_string(),
         LoopOutcome::ModelFailed(k) => format!("model_failed_{}", failure_name(*k)),
+        LoopOutcome::Stalled => "stalled".to_string(),
     }
 }
 
@@ -1783,6 +3035,7 @@ fn refusal_name(r: &CallRefusal) -> String {
                 SchemaWhy::OutOfRange => "out_of_range",
                 SchemaWhy::TooLong => "too_long",
                 SchemaWhy::NotText => "not_text",
+                SchemaWhy::Empty => "empty",
             }
         ),
         CallRefusal::FinishBesideOthers => "finish_beside_others".to_string(),
@@ -1797,6 +3050,38 @@ fn refusal_name(r: &CallRefusal) -> String {
         }
         .to_string(),
         CallRefusal::NoSuchArchive => "no_such_archive".to_string(),
+        CallRefusal::PhaseMissing {
+            research,
+            hypothesis,
+        } => format!(
+            "phase_missing{}{}",
+            if *research { " research" } else { "" },
+            if *hypothesis { " hypothesis" } else { "" }
+        ),
+        CallRefusal::SameApproach { earlier } => {
+            format!("same_approach as attempt receipt sha256={earlier}")
+        }
+        CallRefusal::AttemptUnstated(f) => match f {
+            AttemptFault::NamesNone => "attempt_names_none",
+            AttemptFault::NoSuchAttempt => "attempt_no_such_attempt",
+            AttemptFault::NoCause => "attempt_no_cause",
+            AttemptFault::NoChange => "attempt_no_change",
+        }
+        .to_string(),
+    }
+}
+
+fn note_name(k: NoteKind) -> &'static str {
+    match k {
+        NoteKind::Research => "research",
+        NoteKind::Hypothesis => "hypothesis",
+    }
+}
+
+fn op_name(op: MemoryOp) -> &'static str {
+    match op {
+        MemoryOp::Commit => "commit",
+        MemoryOp::Recall => "recall",
     }
 }
 
@@ -1860,6 +3145,17 @@ fn call_line(c: &CallFact) -> String {
         CallOutcome::Recalled { span, message } => {
             format!("recalled message {message} of span sha256={span}")
         }
+        CallOutcome::Noted { kind, record } => {
+            format!("{} record kept; sha256={record}", note_name(*kind))
+        }
+        CallOutcome::Memory { op, memory, answer } => format!(
+            "memory {} answered; memory sha256={memory}; answer sha256={answer}",
+            op_name(*op)
+        ),
+        CallOutcome::MemoryFailed { op, memory } => format!(
+            "memory {} could not answer; memory sha256={memory}",
+            op_name(*op)
+        ),
     };
     format!(
         "  turn {} call {} {}: {}: {}; args sha256={}; shown sha256={}; {}\n",
@@ -1948,6 +3244,15 @@ fn open_line(o: &OpenItem) -> String {
             outcome_name(outcome),
             at_text(at)
         ),
+        OpenItem::Stalled {
+            attempts,
+            stalled_total,
+            stall_limit,
+            at,
+        } => format!(
+            "  the run closed stalled: {stalled_total} of its {attempts} attempts at the gate stalled, the limit is {stall_limit}; {}\n",
+            at_text(at)
+        ),
     }
 }
 
@@ -1956,7 +3261,8 @@ fn open_at(o: &OpenItem) -> At {
         OpenItem::NoOutcome { at }
         | OpenItem::CallWithoutResult { at, .. }
         | OpenItem::FinishNotAccepted { at, .. }
-        | OpenItem::ClosedWithoutFinish { at, .. } => *at,
+        | OpenItem::ClosedWithoutFinish { at, .. }
+        | OpenItem::Stalled { at, .. } => *at,
     }
 }
 
@@ -2121,7 +3427,218 @@ fn standing_lines(f: &SitrepFacts) -> Vec<(String, At)> {
             ));
         }
     }
+    let p = &f.policy;
+    if p.hooks || p.phases.is_some() || p.stall_limit.is_some() || p.memory.is_some() {
+        out.push((
+            format!(
+                "  policy: hooks {}; phases {}; attempts {}; memory {}; {}\n",
+                if p.hooks { "on" } else { "off" },
+                match &p.phases {
+                    None => "none".to_string(),
+                    Some(ph) => format!(
+                        "research tool {}, hypothesis tool {}, build tools [{}]",
+                        quote(&ph.research_tool),
+                        quote(&ph.hypothesis_tool),
+                        ph.build_tools
+                            .iter()
+                            .map(|b| quote(b))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                },
+                match p.stall_limit {
+                    None => "none".to_string(),
+                    Some(l) => format!("stall limit {l}"),
+                },
+                match &p.memory {
+                    None => "none".to_string(),
+                    Some(m) => format!(
+                        "{} (recall limit {}, commit tool {}, recall tool {})",
+                        quote(&m.name),
+                        m.recall_limit,
+                        quote(&m.commit_tool),
+                        quote(&m.recall_tool)
+                    ),
+                },
+                at_text(&p.at)
+            ),
+            p.at,
+        ));
+    }
+    if p.phases.is_some() {
+        let ph = &f.phases;
+        let latest = ph
+            .research
+            .iter()
+            .chain(&ph.hypotheses)
+            .map(|n| n.at)
+            .max_by_key(|a| a.seq)
+            .unwrap_or(p.at);
+        out.push((
+            format!(
+                "  phases: {} research and {} hypothesis records held; {}; {}\n",
+                ph.research.len(),
+                ph.hypotheses.len(),
+                match ph.missing {
+                    None => "build tools allowed".to_string(),
+                    Some(m) => format!(
+                        "build tools refused until held:{}{}",
+                        if m.research { " research" } else { "" },
+                        if m.hypothesis { " hypothesis" } else { "" }
+                    ),
+                },
+                at_text(&latest)
+            ),
+            latest,
+        ));
+    }
+    if let Some(limit) = s.stall_limit {
+        let at = f.attempts.last().map_or(p.at, |a| a.at);
+        out.push((
+            format!(
+                "  attempts at the gate: {}, {} stalled of a limit of {limit}; {}\n",
+                f.attempts.len(),
+                s.stalled_total,
+                at_text(&at)
+            ),
+            at,
+        ));
+    }
     out
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn attempt_row_line(a: &AttemptFact) -> String {
+    format!(
+        "  attempt {}: {}, {}{}; gate row {}; entry {}\n",
+        a.number,
+        verdict_name(a.verdict()),
+        if a.moved { "moved" } else { "not moved" },
+        if a.stalled {
+            format!(", stalled ({})", a.stalled_total)
+        } else {
+            String::new()
+        },
+        a.gate_row
+            .map_or_else(|| "none (no turn receipt)".to_string(), |r| r.to_string()),
+        a.at.seq
+    )
+}
+
+fn attempt_detail_line(a: &AttemptFact) -> String {
+    format!(
+        "  attempt {} (turn {} call {}) answers {}: cause {}; changes {}; approach sha256={}; {}; {}\n",
+        a.number,
+        a.turn,
+        a.call,
+        a.answers,
+        quote(&a.cause_text),
+        quote(&a.changes_text),
+        a.approach,
+        match a.result {
+            GateResult::Passed(d) => format!("passed, pass receipt sha256={d}"),
+            GateResult::Failed(d) => format!("failed, findings sha256={d}"),
+        },
+        at_text(&a.at)
+    )
+}
+
+fn note_line(n: &NoteFact) -> String {
+    let names = note_fields(n.kind);
+    format!(
+        "  {} {} (turn {} call {}): {}: {}; {}: {}; {}: {}; sha256={}; {}\n",
+        note_name(n.kind),
+        n.number,
+        n.turn,
+        n.call,
+        String::from_utf8_lossy(names[0]),
+        quote(&n.fields[0]),
+        String::from_utf8_lossy(names[1]),
+        quote(&n.fields[1]),
+        String::from_utf8_lossy(names[2]),
+        quote(&n.fields[2]),
+        n.record,
+        at_text(&n.at)
+    )
+}
+
+fn memory_line(m: &MemoryFact) -> String {
+    let answered = match &m.answer {
+        None => "the memory could not answer (its words are not in the chain)".to_string(),
+        Some((
+            d,
+            MemoryAnswer::Committed {
+                entry,
+                content,
+                already_present,
+            },
+        )) => format!(
+            "entry {} {}; content sha256={content}; answer sha256={d}",
+            hex(entry),
+            if *already_present {
+                "already held"
+            } else {
+                "new"
+            }
+        ),
+        Some((d, MemoryAnswer::Recalled { answer, hits })) => format!(
+            "{} hits [{}]; memory answer sha256={answer}; answer sha256={d}",
+            hits.len(),
+            hits.iter()
+                .map(|h| format!("{} {}", hex(&h.entry), quote(&h.text)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    format!(
+        "  turn {} call {} {} {}: {}; memory sha256={}; {}\n",
+        m.turn,
+        m.call,
+        op_name(m.op),
+        quote(&m.text),
+        answered,
+        m.memory,
+        at_text(&m.at)
+    )
+}
+
+fn served_line(s: &ServedFact) -> String {
+    format!(
+        "  turn {} model attempt {}: request id {}; {}\n",
+        s.turn,
+        s.attempt,
+        s.request_id,
+        at_text(&s.at)
+    )
+}
+
+fn latency_line(what: &str, l: &LatencyFact) -> String {
+    format!(
+        "  turn {} {what} {}: {} ms, between entries {} and {}\n",
+        l.turn, l.index, l.millis, l.from.seq, l.to.seq
+    )
+}
+
+/// The byte offset of the first line of `text` that could be taken for the
+/// report's own structure: a line (after a line feed or a carriage return,
+/// or at the start) that begins `== ` or `SITUATION REPORT`.
+fn framing_line(text: &[u8]) -> Option<usize> {
+    let starts = std::iter::once(0).chain(
+        text.iter()
+            .enumerate()
+            .filter(|(_, b)| **b == b'\n' || **b == b'\r')
+            .map(|(i, _)| i + 1),
+    );
+    for start in starts {
+        let line = &text[start..];
+        if line.starts_with(b"== ") || line.starts_with(b"SITUATION REPORT") {
+            return Some(start);
+        }
+    }
+    None
 }
 
 /// A section: its name, its title, and its items as (index in the facts'
@@ -2166,9 +3683,17 @@ fn cut_line(
 }
 
 /// The text the harness injects after a reset, at most `budget_bytes`
-/// bytes. Order: a header, the goal, the gate table (these three are never
-/// cut), then open items, the most recent failures, the verifier's findings,
-/// the standing, archives, commands, every call and every model failure.
+/// bytes. Order: a header, the goal, the gate table and, under an attempt
+/// policy, one compact line per attempt at the gate (number, verdict, moved
+/// or stalled): these are never cut. Then open items, the most recent
+/// failures, and (packet LOOP-2, each only under the policy that makes it)
+/// the attempts' cause and changes, the hypothesis records, the research
+/// records and the memory calls, all newest first; then the verifier's
+/// findings, the standing, archives, commands, every call, every model
+/// failure and (under hooks) the request ids and latencies.
+///
+/// A goal with a line that begins `== ` or `SITUATION REPORT` is refused,
+/// naming its byte offset (see the module documentation).
 /// Where a section does not fit, its lowest-priority items are cut (the
 /// oldest, in every list but the open items and the standing, which keep
 /// their record order) and one line says how many, their indices in the
@@ -2187,6 +3712,12 @@ pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmEr
             format!("goal_sha256={}", facts.goal.digest),
         )
     })?;
+    if let Some(offset) = framing_line(&facts.goal.text) {
+        return Err(refuse(
+            "the goal holds a line the report's structure could be mistaken for (it begins \"== \" or \"SITUATION REPORT\") and is injected unquoted",
+            format!("byte_offset={offset}, goal_sha256={}", facts.goal.digest),
+        ));
+    }
     let mut fixed = String::new();
     fixed.push_str(&format!(
         "SITUATION REPORT, harness facts: sitrep={digest} chain head={} ({} entries)\n",
@@ -2216,6 +3747,16 @@ pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmEr
     ));
     for r in &facts.gates.rows {
         fixed.push_str(&gate_line(r));
+    }
+    if let Some(limit) = facts.policy.stall_limit {
+        fixed.push_str(&format!(
+            "== attempts at the gate ({}; {} stalled, limit {limit})\n",
+            facts.attempts.len(),
+            facts.standing.stalled_total
+        ));
+        for a in &facts.attempts {
+            fixed.push_str(&attempt_row_line(a));
+        }
     }
 
     let mut sections = Vec::new();
@@ -2249,6 +3790,58 @@ pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmEr
             })
             .collect(),
     });
+    if facts.policy.stall_limit.is_some() {
+        sections.push(Section {
+            name: "attempts",
+            title: "attempts at the gate, what each answers and changes, newest first".to_string(),
+            items: facts
+                .attempts
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, a)| (i, attempt_detail_line(a), a.at))
+                .collect(),
+        });
+    }
+    if facts.policy.phases.is_some() {
+        sections.push(Section {
+            name: "phases.hypotheses",
+            title: "hypothesis records, newest first".to_string(),
+            items: facts
+                .phases
+                .hypotheses
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, n)| (i, note_line(n), n.at))
+                .collect(),
+        });
+        sections.push(Section {
+            name: "phases.research",
+            title: "research records, newest first".to_string(),
+            items: facts
+                .phases
+                .research
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, n)| (i, note_line(n), n.at))
+                .collect(),
+        });
+    }
+    if facts.policy.memory.is_some() {
+        sections.push(Section {
+            name: "memory",
+            title: "memory calls, newest first".to_string(),
+            items: facts
+                .memory
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, m)| (i, memory_line(m), m.at))
+                .collect(),
+        });
+    }
     sections.push(Section {
         name: "gates.rows",
         title: "verifier findings, newest first".to_string(),
@@ -2327,6 +3920,44 @@ pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmEr
             .map(|(i, f)| (i, model_failure_line(f), f.at))
             .collect(),
     });
+    if facts.policy.hooks {
+        sections.push(Section {
+            name: "hooks.served",
+            title: "request ids the server gave, newest first".to_string(),
+            items: facts
+                .hooks
+                .served
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, s)| (i, served_line(s), s.at))
+                .collect(),
+        });
+        sections.push(Section {
+            name: "hooks.model",
+            title: "model attempt latencies, newest first".to_string(),
+            items: facts
+                .hooks
+                .model
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, l)| (i, latency_line("model attempt", l), l.to))
+                .collect(),
+        });
+        sections.push(Section {
+            name: "hooks.tools",
+            title: "call latencies, newest first".to_string(),
+            items: facts
+                .hooks
+                .tools
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, l)| (i, latency_line("call", l), l.to))
+                .collect(),
+        });
+    }
 
     // What each section costs at the least: the whole section, or its title
     // and the line announcing all its items cut, whichever is shorter.
@@ -2430,12 +4061,23 @@ pub struct RestatedGate {
     pub verdict: GateVerdict,
 }
 
+/// One attempt at the gate as the model restated it (packet LOOP-2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RestatedAttempt {
+    pub number: u32,
+    pub verdict: GateVerdict,
+    pub stalled: bool,
+}
+
 /// What the model restates right after a reset.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Restated {
     pub goal: RestatedGoal,
     /// Every finish attempt, in order.
     pub gates: Vec<RestatedGate>,
+    /// Every attempt at the gate (`Attempt` entries), in order: empty for a
+    /// plan with no attempt policy.
+    pub attempts: Vec<RestatedAttempt>,
     /// The model's next step, free text. Never compared.
     pub next_step: String,
 }
@@ -2508,6 +4150,47 @@ pub fn readback(facts: &SitrepFacts, restated: &Restated) -> Result<(), OmError>
             ));
         } else if restated.gates[..j].iter().any(|x| x.attempt == g.attempt) {
             diffs.push(format!("gate attempt {} restated twice", g.attempt));
+        }
+    }
+    let recorded = &facts.attempts;
+    for (i, a) in recorded.iter().enumerate() {
+        match restated.attempts.iter().position(|r| r.number == a.number) {
+            None => diffs.push(format!(
+                "attempt {} missing (recorded {}{})",
+                a.number,
+                verdict_name(a.verdict()),
+                if a.stalled { ", stalled" } else { "" }
+            )),
+            Some(p) => {
+                let r = restated.attempts[p];
+                if r.verdict != a.verdict() {
+                    diffs.push(format!(
+                        "attempt {} restated {} recorded {}",
+                        a.number,
+                        verdict_name(r.verdict),
+                        verdict_name(a.verdict())
+                    ));
+                }
+                if r.stalled != a.stalled {
+                    diffs.push(format!(
+                        "attempt {} restated stalled={} recorded stalled={}",
+                        a.number, r.stalled, a.stalled
+                    ));
+                }
+                if p != i {
+                    diffs.push(format!(
+                        "attempt {} restated at position {p}, recorded at {i}",
+                        a.number
+                    ));
+                }
+            }
+        }
+    }
+    for (j, r) in restated.attempts.iter().enumerate() {
+        if !recorded.iter().any(|a| a.number == r.number) {
+            diffs.push(format!("attempt {} restated and not recorded", r.number));
+        } else if restated.attempts[..j].iter().any(|x| x.number == r.number) {
+            diffs.push(format!("attempt {} restated twice", r.number));
         }
     }
     if diffs.is_empty() {

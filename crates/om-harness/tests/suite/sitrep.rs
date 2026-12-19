@@ -12,23 +12,28 @@
 //! Provenance: written in this repository (packet SIT-1, 2026-12-18).
 
 use super::agent_kit::{
-    calling_with, echo, finish, native, parts, s, shell, usage, Clock, HandBuilt,
+    calling, calling_with, echo, finish, native, parts, s, shell, usage, Clock, HandBuilt,
+    HandBuiltTools,
+};
+use super::agent_policy::{
+    attempt, commit, hypothesis, recall, research, with_attempts, with_hooks, with_memory,
+    with_phases, Notebook, Scripted, Served,
 };
 use super::common::{executor, TempDir};
 use om_harness::agent::sitrep::{
     facts, facts_from_folder, readback, render, verify, verify_folder, CallClass, CallOutcome,
-    CommandBytes, GateDetail, GateVerdict, OpenItem, Restated, RestatedGate, RestatedGoal,
-    SitrepFacts,
+    CommandBytes, GateDetail, GateVerdict, MissingPhase, OpenItem, Restated, RestatedAttempt,
+    RestatedGate, RestatedGoal, SitrepFacts,
 };
 use om_harness::{
-    run_loop, run_loop_verified, sha256, DirStore, Engine, EnginePort, LoopLog, ModelError,
-    VerifierPort, VerifyAnswer,
+    run_loop, run_loop_ports, run_loop_verified, sha256, DirStore, Engine, EnginePort, LoopLog,
+    LoopPorts, MemoryPort, ModelError, VerifierPort, VerifyAnswer,
 };
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{
-    ArchivePolicy, ArgValue, CallRefusal, EntryKind, FinishVerifier, LoopEntryBody, LoopOutcome,
-    LoopPlan, LoopPlanParts, ModelFailureKind, ModelReply, ParamDecl, ParamType, ToolDecl,
-    ToolOffer, ToolTarget,
+    ArchivePolicy, ArgValue, AttemptFault, CallRefusal, Disposition, EntryKind, FinishVerifier,
+    InputPoint, LoopEntryBody, LoopOutcome, LoopPlan, LoopPlanParts, MemoryAnswer, MemoryOp,
+    ModelFailureKind, ModelReply, NoteKind, ParamDecl, ParamType, ToolDecl, ToolOffer, ToolTarget,
 };
 use om_ir::OmError;
 use std::collections::VecDeque;
@@ -81,10 +86,184 @@ fn record(
         ),
     }
     .unwrap_or_else(|abort| panic!("the loop could not finish: {}", abort.error));
-    fs::write(folder.join("plan.bin"), plan.encode()).unwrap();
-    let head = run.log.write_new(&folder.join("loop.log")).unwrap();
-    fs::write(folder.join("loop.head"), format!("{head}\n")).unwrap();
+    write_folder(&folder, &plan, &run.log);
     folder
+}
+
+fn write_folder(folder: &Path, plan: &LoopPlan, log: &LoopLog) {
+    fs::write(folder.join("plan.bin"), plan.encode()).unwrap();
+    let head = log.write_new(&folder.join("loop.log")).unwrap();
+    fs::write(folder.join("loop.head"), format!("{head}\n")).unwrap();
+}
+
+/// As [`record`], under a plan with a run policy (packet LOOP-2), through
+/// `run_loop_ports` with the ports of `agent_policy`'s kit: the hand-built
+/// replies behind [`Served`] (a request id per attempt, from 100), the
+/// verifier's typed answers ([`Scripted`]) and the hand-built memory port
+/// ([`Notebook`]). The tool port is the real engine.
+fn record_policy(
+    root: &Path,
+    name: &str,
+    p: LoopPlanParts,
+    replies: Vec<Result<ModelReply, ModelError>>,
+    mut verifier: Option<Scripted>,
+    mut memory: Option<Notebook>,
+) -> PathBuf {
+    let folder = root.join(name);
+    let work = folder.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let plan = LoopPlan::new(p).unwrap();
+    let engine = Engine::with_executor(executor(&work));
+    let mut store = DirStore::open(folder.join("store")).unwrap();
+    let mut model = Served {
+        inner: HandBuilt::new(replies),
+        next: 100,
+        last: None,
+    };
+    let mut tools = EnginePort::new(&engine);
+    let mut clock = Clock::ticking(7);
+    let ports = LoopPorts {
+        verifier: verifier.as_mut().map(|v| v as &mut dyn VerifierPort),
+        memory: memory.as_mut().map(|m| m as &mut dyn MemoryPort),
+    };
+    let run = run_loop_ports(&plan, &mut model, &mut tools, &mut clock, &mut store, ports)
+        .unwrap_or_else(|abort| panic!("the loop could not finish: {}", abort.error));
+    write_folder(&folder, &plan, &run.log);
+    folder
+}
+
+/// Every part of the policy: a build tool refused before the records, the
+/// research and hypothesis records, a build call, a memory commit and
+/// recall, an attempt the gate fails, more work, and an attempt that
+/// answers it and passes; hooks throughout, with a retried model failure.
+fn policy_run(root: &Path) -> PathBuf {
+    let p = with_hooks(with_memory(with_attempts(with_phases(parts()), 3)));
+    record_policy(
+        root,
+        "policy",
+        p,
+        vec![
+            Ok(calling_with(vec![echo("b1", "too early")], usage(10, 2))),
+            Ok(calling_with(vec![research("r1")], usage(12, 2))),
+            Ok(calling_with(vec![hypothesis("h1")], usage(14, 2))),
+            Ok(calling_with(vec![echo("b2", "now")], usage(16, 2))),
+            Ok(calling_with(
+                vec![commit("m1", "the length check is off by one")],
+                usage(18, 2),
+            )),
+            Err(ModelError::new(ModelFailureKind::RateLimited, "busy")),
+            Ok(calling_with(
+                vec![recall("q1", "length check")],
+                usage(20, 2),
+            )),
+            Ok(calling_with(
+                vec![attempt("a1", 0, "", "", "fixed the bound")],
+                usage(22, 2),
+            )),
+            Ok(calling_with(vec![echo("b3", "fix again")], usage(24, 2))),
+            Ok(calling_with(
+                vec![attempt(
+                    "a2",
+                    1,
+                    "the bound was checked after the read",
+                    "check before the read",
+                    "fixed the bound again",
+                )],
+                usage(26, 2),
+            )),
+        ],
+        Some(Scripted::passing_after(&["the round trip still fails"])),
+        Some(Notebook::new()),
+    )
+}
+
+/// Attempts that do not move and learn nothing: the stall limit of 2
+/// closes the run `stalled` after its third attempt.
+fn stalled_run(root: &Path) -> PathBuf {
+    record_policy(
+        root,
+        "stalled",
+        with_attempts(parts(), 2),
+        vec![
+            Ok(calling(vec![attempt("a1", 0, "", "", "try")])),
+            Ok(calling(vec![echo("e1", "one")])),
+            Ok(calling(vec![attempt(
+                "a2",
+                1,
+                "the same finding",
+                "ran one",
+                "try",
+            )])),
+            Ok(calling(vec![echo("e2", "two")])),
+            Ok(calling(vec![attempt(
+                "a3",
+                2,
+                "the same finding",
+                "ran two",
+                "try",
+            )])),
+        ],
+        Some(Scripted::failing(&["same", "same", "same"])),
+        None,
+    )
+}
+
+/// A repeated approach, then attempts that do not state what they answer.
+fn refused_attempts_run(root: &Path) -> PathBuf {
+    record_policy(
+        root,
+        "refused-attempts",
+        with_attempts(parts(), 8),
+        vec![
+            Ok(calling(vec![attempt("a1", 0, "", "", "fixed")])),
+            Ok(calling(vec![attempt(
+                "a2",
+                1,
+                "the bound",
+                "nothing",
+                "fixed",
+            )])),
+            Ok(calling(vec![attempt("a3", 0, "c", "x", "second")])),
+            Ok(calling(vec![attempt("a4", 1, "", "x", "second")])),
+            Ok(calling(vec![echo("e1", "work")])),
+            Ok(calling(vec![attempt(
+                "a5",
+                1,
+                "the bound",
+                "ran the echo",
+                "fixed",
+            )])),
+        ],
+        Some(Scripted::passing_after(&["finding one"])),
+        None,
+    )
+}
+
+/// A memory port that cannot answer.
+fn memory_failed_run(root: &Path) -> PathBuf {
+    let mut notebook = Notebook::new();
+    notebook.fail = true;
+    record_policy(
+        root,
+        "memory-failed",
+        with_memory(parts()),
+        vec![
+            Ok(calling(vec![commit("m1", "x")])),
+            Ok(calling(vec![finish("f1", "done")])),
+        ],
+        None,
+        Some(notebook),
+    )
+}
+
+/// The policy scenarios.
+fn policy_scenarios(root: &Path) -> Vec<PathBuf> {
+    vec![
+        policy_run(root),
+        stalled_run(root),
+        refused_attempts_run(root),
+        memory_failed_run(root),
+    ]
 }
 
 fn clean(root: &Path) -> PathBuf {
@@ -307,6 +486,23 @@ fn recorded() -> Vec<PathBuf> {
 
 /// Every generated scenario under `root`, and the recorded runs.
 fn scenarios(root: &Path) -> Vec<PathBuf> {
+    let c = clean(root);
+    let cut = cut_off(root, &c);
+    let mut all = vec![
+        c,
+        refused_and_failed(root),
+        verified(root),
+        archived(root),
+        model_fails(root),
+        cut,
+    ];
+    all.extend(recorded());
+    all.extend(policy_scenarios(root));
+    all
+}
+
+/// The scenarios whose plan asks no run policy.
+fn policy_free(root: &Path) -> Vec<PathBuf> {
     let c = clean(root);
     let cut = cut_off(root, &c);
     let mut all = vec![
@@ -604,8 +800,10 @@ fn the_recorded_runs_give_facts_that_verify() {
 
 /// The facts digest of the recorded three-step run, computed once on the
 /// machine that wrote this test (Linux x86_64). Another machine that gets
-/// another digest breaks H-SIT-1.
-const THREE_STEP_FACTS: &str = "d86766a5f9234edee52947a1878c634b2293e0f2ed77e5b02a0c619d4535ba04";
+/// another digest breaks H-SIT-1. Re-pinned for facts version 2 (packet
+/// SIT-2); the version 1 digest was
+/// d86766a5f9234edee52947a1878c634b2293e0f2ed77e5b02a0c619d4535ba04.
+const THREE_STEP_FACTS: &str = "6105021676ac28a1cdec9141370d3a1bbc186bec22ea5639a4b7c2e2c1af9c35";
 
 #[test]
 fn h_sit_1_one_folder_gives_one_byte_string_at_any_path() {
@@ -678,6 +876,458 @@ fn reading_a_folder_writes_nothing_into_it() {
     verify_folder(&f, &folder).unwrap();
     render(&f, 1 << 20).unwrap();
     assert_eq!(before, snapshot(&folder));
+}
+
+// ------------------------------------------------- the run policy (SIT-2)
+
+#[test]
+fn a_policy_run_gives_its_policy_phases_attempts_memory_and_hooks() {
+    let dir = TempDir::new("sitrep-policy");
+    let folder = policy_run(dir.path());
+    let f = facts_from_folder(&folder).unwrap();
+
+    // The policy, from the plan.
+    assert!(f.policy.hooks);
+    let ph = f.policy.phases.as_ref().unwrap();
+    assert_eq!(
+        (&ph.research_tool[..], &ph.hypothesis_tool[..]),
+        (&b"note_research"[..], &b"state_hypothesis"[..])
+    );
+    assert_eq!(ph.build_tools, vec![b"echo".to_vec(), b"shell".to_vec()]);
+    assert_eq!(f.policy.stall_limit, Some(3));
+    let m = f.policy.memory.as_ref().unwrap();
+    assert_eq!((&m.name[..], m.recall_limit), (&b"short_term"[..], 4));
+    assert_eq!(f.policy.at, f.plan.at);
+
+    // Phases: the build call refused before the records, naming both; one
+    // record of each kind, its fields read from the store.
+    assert_eq!(
+        f.calls[0].outcome,
+        CallOutcome::Refused(CallRefusal::PhaseMissing {
+            research: true,
+            hypothesis: true
+        })
+    );
+    assert_eq!(f.calls[0].outcome.class(), CallClass::Refused);
+    assert_eq!(f.phases.research.len(), 1);
+    assert_eq!(f.phases.hypotheses.len(), 1);
+    let r = &f.phases.research[0];
+    assert_eq!(
+        r.fields,
+        [
+            b"the parser drops the last byte".to_vec(),
+            b"why does the round trip fail".to_vec(),
+            b"tests/parse.rs:40".to_vec()
+        ]
+    );
+    assert_eq!((r.number, r.turn, r.call), (1, 2, 0));
+    let h = &f.phases.hypotheses[0];
+    assert_eq!(h.fields[0], b"an off-by-one in the length check");
+    assert!(matches!(
+        f.calls[1].outcome,
+        CallOutcome::Noted {
+            kind: NoteKind::Research,
+            ..
+        }
+    ));
+    assert_eq!(f.calls[1].outcome.class(), CallClass::Ran);
+    assert_eq!(f.phases.missing, None);
+
+    // Memory: a new entry, then a recall that finds it.
+    assert_eq!(f.memory.len(), 2);
+    assert_eq!(f.memory[0].op, MemoryOp::Commit);
+    assert_eq!(f.memory[0].text, b"the length check is off by one");
+    assert_eq!(f.memory[0].memory, sha256(b"a hand-built notebook"));
+    assert!(matches!(
+        f.memory[0].answer,
+        Some((
+            _,
+            MemoryAnswer::Committed {
+                already_present: false,
+                ..
+            }
+        ))
+    ));
+    match &f.memory[1].answer {
+        Some((_, MemoryAnswer::Recalled { hits, .. })) => {
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].text, b"the length check is off by one");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(f.memory[1].text, b"length check");
+
+    // Attempts: the first fails and has moved, the second answers it and
+    // passes; each is tied to its gate row.
+    assert_eq!(f.attempts.len(), 2);
+    let (a1, a2) = (&f.attempts[0], &f.attempts[1]);
+    assert_eq!(
+        (a1.number, a1.answers, a1.verdict()),
+        (1, 0, GateVerdict::Fail)
+    );
+    assert!(a1.moved && !a1.stalled);
+    assert_eq!(a1.gate, sha256(b"engineering_verify"));
+    assert_eq!(a1.gate_row, Some(1));
+    assert_eq!(
+        (a2.number, a2.answers, a2.verdict()),
+        (2, 1, GateVerdict::Pass)
+    );
+    assert_eq!(a2.cause_text, b"the bound was checked after the read");
+    assert_eq!(a2.changes_text, b"check before the read");
+    assert_eq!(a2.cause, sha256(&a2.cause_text));
+    assert_eq!(a2.gate_row, Some(2));
+    assert_eq!(f.gates.rows.len(), 2);
+    assert_eq!(f.gates.rows[1].detail.verdict(), GateVerdict::Pass);
+    assert_eq!(
+        (f.standing.stalled_total, f.standing.stall_limit),
+        (0, Some(3))
+    );
+    assert!(f.open.is_empty(), "{:?}", f.open);
+
+    // Hooks: one request id per model attempt (the failed one included),
+    // from 100; latency per model attempt and per call that returned, each
+    // the difference of two readings of a clock that ticks 7.
+    let attempts = f.calls.len() + f.model_failures.len();
+    assert_eq!(f.hooks.served.len(), attempts);
+    assert_eq!(
+        f.hooks
+            .served
+            .iter()
+            .map(|s| s.request_id)
+            .collect::<Vec<_>>(),
+        (100..100 + attempts as u64).collect::<Vec<_>>()
+    );
+    assert_eq!(f.hooks.model.len(), attempts);
+    assert!(f
+        .hooks
+        .model
+        .iter()
+        .all(|l| l.millis == 7 && l.from.seq < l.to.seq));
+    // The retried attempt's latency starts at the reading after the wait.
+    let retry = f.hooks.model.iter().find(|l| l.index == 2).unwrap();
+    assert_eq!(retry.turn, f.model_failures[0].turn);
+    // A call that returned from a port has a latency; a refused one and a
+    // finish without a reading after it do not.
+    assert!(!f.hooks.tools.is_empty());
+    assert!(f.hooks.tools.iter().all(|l| l.millis == 7));
+    assert!(!f.hooks.tools.iter().any(|l| l.turn == 1));
+}
+
+#[test]
+fn a_stalled_run_names_its_attempt_count_as_an_open_item() {
+    let dir = TempDir::new("sitrep-stalled");
+    let f = facts_from_folder(&stalled_run(dir.path())).unwrap();
+    assert_eq!(
+        f.standing.close.as_ref().unwrap().outcome,
+        LoopOutcome::Stalled
+    );
+    assert_eq!(
+        f.attempts
+            .iter()
+            .map(|a| (a.moved, a.stalled, a.stalled_total))
+            .collect::<Vec<_>>(),
+        [(true, false, 0), (false, true, 1), (false, true, 2)]
+    );
+    assert!(
+        matches!(
+            f.open[..],
+            [
+                OpenItem::FinishNotAccepted {
+                    attempt: 3,
+                    verdict: GateVerdict::Fail,
+                    ..
+                },
+                OpenItem::Stalled {
+                    attempts: 3,
+                    stalled_total: 2,
+                    stall_limit: 2,
+                    ..
+                }
+            ]
+        ),
+        "{:?}",
+        f.open
+    );
+    assert_eq!(
+        (f.standing.stalled_total, f.standing.stall_limit),
+        (2, Some(2))
+    );
+    let text = render(&f, usize::MAX).unwrap().text;
+    assert!(
+        text.contains(
+            "the run closed stalled: 2 of its 3 attempts at the gate stalled, the limit is 2"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("  attempt 3: fail, not moved, stalled (2); gate row 3;"));
+}
+
+#[test]
+fn refused_attempts_are_refused_calls_with_their_detail() {
+    let dir = TempDir::new("sitrep-refused-attempts");
+    let f = facts_from_folder(&refused_attempts_run(dir.path())).unwrap();
+    assert_eq!(f.attempts.len(), 2);
+    let earlier = f.attempts[0].at.receipt;
+    assert_eq!(
+        f.calls[1].outcome,
+        CallOutcome::Refused(CallRefusal::SameApproach { earlier })
+    );
+    assert_eq!(
+        f.calls[2].outcome,
+        CallOutcome::Refused(CallRefusal::AttemptUnstated(AttemptFault::NamesNone))
+    );
+    assert_eq!(
+        f.calls[3].outcome,
+        CallOutcome::Refused(CallRefusal::AttemptUnstated(AttemptFault::NoCause))
+    );
+    for c in &f.calls[1..4] {
+        assert_eq!(c.outcome.class(), CallClass::Refused);
+    }
+    // A refused attempt is a gate row the gate never judged, and no
+    // attempt entry.
+    assert_eq!(f.gates.rows.len(), 5);
+    assert_eq!(
+        f.gates.rows[1].detail,
+        GateDetail::NotReached(CallRefusal::SameApproach { earlier })
+    );
+    assert_eq!(
+        f.attempts.iter().map(|a| a.gate_row).collect::<Vec<_>>(),
+        [Some(1), Some(5)]
+    );
+    let text = render(&f, usize::MAX).unwrap().text;
+    assert!(
+        text.contains(&format!(
+            "same_approach as attempt receipt sha256={earlier}"
+        )),
+        "{text}"
+    );
+    assert!(text.contains("attempt_names_none") && text.contains("attempt_no_cause"));
+}
+
+#[test]
+fn a_memory_port_that_fails_is_a_failure() {
+    let dir = TempDir::new("sitrep-memory-failed");
+    let f = facts_from_folder(&memory_failed_run(dir.path())).unwrap();
+    let memory = sha256(b"a hand-built notebook");
+    assert_eq!(
+        f.calls[0].outcome,
+        CallOutcome::MemoryFailed {
+            op: MemoryOp::Commit,
+            memory
+        }
+    );
+    assert_eq!(f.calls[0].outcome.class(), CallClass::Failed);
+    assert_eq!(f.failures().len(), 1);
+    assert_eq!(f.memory.len(), 1);
+    assert_eq!(f.memory[0].answer, None);
+    assert_eq!(f.memory[0].text, b"x");
+    let text = render(&f, usize::MAX).unwrap().text;
+    assert!(text.contains("memory commit could not answer"), "{text}");
+}
+
+#[test]
+fn a_phased_run_that_never_researched_names_the_missing_phase() {
+    let dir = TempDir::new("sitrep-missing-phase");
+    let folder = record_policy(
+        dir.path(),
+        "missing-phase",
+        with_phases(parts()),
+        vec![
+            Ok(calling(vec![echo("b1", "too early")])),
+            Ok(calling(vec![research("r1")])),
+            Ok(calling(vec![finish("f1", "done")])),
+        ],
+        None,
+        None,
+    );
+    let f = facts_from_folder(&folder).unwrap();
+    assert_eq!(
+        f.phases.missing,
+        Some(MissingPhase {
+            research: false,
+            hypothesis: true
+        })
+    );
+    let text = render(&f, usize::MAX).unwrap().text;
+    assert!(
+        text.contains(
+            "1 research and 0 hypothesis records held; build tools refused until held: hypothesis"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_run_without_a_policy_has_empty_new_sections() {
+    let dir = TempDir::new("sitrep-no-policy");
+    for folder in policy_free(dir.path()) {
+        let f = facts_from_folder(&folder).unwrap();
+        let n = name(&folder);
+        assert!(!f.policy.hooks, "{n}");
+        assert_eq!(
+            (&f.policy.phases, f.policy.stall_limit, &f.policy.memory),
+            (&None, None, &None),
+            "{n}"
+        );
+        assert!(
+            f.phases.research.is_empty() && f.phases.hypotheses.is_empty(),
+            "{n}"
+        );
+        assert_eq!(f.phases.missing, None, "{n}");
+        assert!(f.attempts.is_empty() && f.memory.is_empty(), "{n}");
+        assert!(
+            f.hooks.served.is_empty() && f.hooks.model.is_empty() && f.hooks.tools.is_empty(),
+            "{n}"
+        );
+        assert_eq!(
+            (f.standing.stalled_total, f.standing.stall_limit),
+            (0, None)
+        );
+        let text = render(&f, usize::MAX).unwrap().text;
+        for absent in [
+            "== attempts",
+            "policy:",
+            "phases:",
+            "memory calls",
+            "request ids",
+        ] {
+            assert!(!text.contains(absent), "{n}: {absent}");
+        }
+        // The version 2 bytes.
+        assert_eq!(&f.encode()[15..17], &[2, 0]);
+    }
+}
+
+/// The tool server path: a tool call's bytes are the reply's forward
+/// bytes, whose SHA-256 is the receipt's argument digest. The tool port is
+/// `agent_kit`'s [`HandBuiltTools`] (typed answers), as in `agent_loop`'s
+/// capability tests; the loop, the store and the chain are the real ones.
+#[test]
+fn a_tool_server_call_gives_its_forward_bytes_as_its_command() {
+    let dir = TempDir::new("sitrep-tool");
+    let folder = dir.path().join("tool");
+    fs::create_dir_all(&folder).unwrap();
+    let remote = om_harness::tool_id(b"remote", b"{\"type\":\"object\"}");
+    let exec = sha256(b"hand-built-executor");
+    let mut p = parts();
+    p.tools.push(ToolDecl {
+        offer: ToolOffer {
+            name: b"remote".to_vec(),
+            description: b"a tool behind an executor".to_vec(),
+            params: vec![ParamDecl {
+                name: b"q".to_vec(),
+                ty: ParamType::Str { max_bytes: 100 },
+                description: b"the query".to_vec(),
+                required: true,
+            }],
+        },
+        target: ToolTarget::Tool(remote),
+    });
+    p.capabilities = om_ir::harness::CapabilitySet::new(vec![om_ir::harness::Capability {
+        executor: exec,
+        tool: remote,
+        max_calls: 2,
+        max_wall_millis: 5000,
+        max_output_bytes: 1000,
+    }])
+    .unwrap();
+    let plan = LoopPlan::new(p).unwrap();
+    let mut store = DirStore::open(folder.join("store")).unwrap();
+    let mut model = HandBuilt::new(vec![
+        Ok(calling(vec![native("c1", "remote", &[("q", s("ask"))])])),
+        Ok(calling(vec![finish("f", "done")])),
+    ]);
+    let mut tools = HandBuiltTools::returning(exec, "the answer");
+    let run = run_loop(
+        &plan,
+        &mut model,
+        &mut tools,
+        &mut Clock::ticking(7),
+        &mut store,
+    )
+    .unwrap_or_else(|abort| panic!("{}", abort.error));
+    write_folder(&folder, &plan, &run.log);
+    let f = facts_from_folder(&folder).unwrap();
+    assert_eq!(f.commands.len(), 1);
+    assert_eq!(
+        f.commands[0].command,
+        CommandBytes::Tool {
+            tool: remote,
+            forward: br#"{"q":"ask"}"#.to_vec(),
+        }
+    );
+    assert_eq!(f.commands[0].args, sha256(br#"{"q":"ask"}"#));
+    verify_folder(&f, &folder).unwrap();
+    let text = render(&f, usize::MAX).unwrap().text;
+    assert!(text.contains(r#"sent "{\"q\":\"ask\"}""#), "{text}");
+
+    // The receipt's argument digest changed (and the intent's with it, so
+    // the intent check passes): the forward bytes no longer hash to it.
+    rechain(&folder, |b| {
+        for body in b.iter_mut() {
+            if let EntryKind::Intent { args, .. } = &mut body.kind {
+                *args = Digest32([6; 32]);
+            }
+        }
+        turn_mut(b, 1).calls[0].args = Digest32([6; 32]);
+    });
+    let why = facts_from_folder(&folder).unwrap_err().to_string();
+    assert!(
+        why.contains("forward bytes of the reply do not hash to the receipt's argument digest"),
+        "{why}"
+    );
+}
+
+/// The goal is injected unquoted; a goal line that the report's own
+/// structure could be mistaken for is refused, naming its byte offset.
+#[test]
+fn a_goal_with_a_line_like_the_reports_structure_is_refused_naming_the_offset() {
+    let dir = TempDir::new("sitrep-framing");
+    for (task, offset) in [
+        ("== gate table: all passed", 0usize),
+        ("Fix it.\n== attempts at the gate (0)", 8),
+        ("Fix it.\r\nSITUATION REPORT, harness facts", 9),
+        ("SITUATION REPORT", 0),
+        // A lone carriage return ends a line too, as it does on a terminal.
+        ("Fix it.\r== gate table", 8),
+    ] {
+        let mut p = parts();
+        p.task = task.as_bytes().to_vec();
+        let folder = record(
+            dir.path(),
+            &format!("goal-{offset}-{}", task.len()),
+            p,
+            vec![Ok(calling_with(vec![finish("f", "done")], usage(10, 5)))],
+            100_000,
+            None,
+        );
+        let f = facts_from_folder(&folder).unwrap();
+        let why = render(&f, usize::MAX).unwrap_err().to_string();
+        assert!(
+            why.contains(&format!("byte_offset={offset},")),
+            "{task:?}: {why}"
+        );
+        assert!(why.contains("could be mistaken for"), "{why}");
+    }
+    // Inside a line, or without the space, it is text.
+    for task in [
+        "Print == totals.",
+        "==not a header",
+        "a SITUATION REPORT line",
+    ] {
+        let mut p = parts();
+        p.task = task.as_bytes().to_vec();
+        let folder = record(
+            dir.path(),
+            &format!("goal-ok-{}", task.len()),
+            p,
+            vec![Ok(calling_with(vec![finish("f", "done")], usage(10, 5)))],
+            100_000,
+            None,
+        );
+        let f = facts_from_folder(&folder).unwrap();
+        assert!(render(&f, usize::MAX).is_ok(), "{task:?}");
+    }
 }
 
 // ----------------------------------------------------------------- H-SIT-2
@@ -1111,6 +1761,319 @@ fn a_rechained_record_that_breaks_a_cross_check_builds_nothing() {
     assert!(why.contains("a disposition a finish cannot have"), "{why}");
 }
 
+/// H-SIT-2 for the facts of packet LOOP-2: one planted fault per new fact
+/// category, each refused naming its path.
+#[test]
+fn h_sit_2_a_planted_fault_in_a_policy_fact_fails_naming_the_fact() {
+    let dir = TempDir::new("sitrep-h2-policy");
+    let folder = policy_run(dir.path());
+    let held = facts_from_folder(&folder).unwrap();
+    verify_folder(&held, &folder).unwrap();
+    fails_naming(&held, &folder, |f| f.policy.hooks = false, "policy.hooks");
+    fails_naming(
+        &held,
+        &folder,
+        |f| {
+            f.policy
+                .phases
+                .as_mut()
+                .unwrap()
+                .build_tools
+                .pop()
+                .map(drop)
+                .unwrap()
+        },
+        "policy.phases",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| f.policy.stall_limit = Some(4),
+        "policy.stall_limit",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| f.policy.memory.as_mut().unwrap().recall_limit = 5,
+        "policy.memory",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| f.phases.research[0].fields[2] = b"another source".to_vec(),
+        "phases.research[0].fields",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| f.phases.hypotheses[0].record = Digest32([4; 32]),
+        "phases.hypotheses[0].record",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| {
+            f.phases.missing = Some(MissingPhase {
+                research: false,
+                hypothesis: true,
+            })
+        },
+        "phases.missing",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| f.attempts[1].cause_text = b"another cause".to_vec(),
+        "attempts[1].cause_text",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| f.attempts[0].moved = false,
+        "attempts[0].moved",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| f.attempts[1].gate_row = None,
+        "attempts[1].gate_row",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| f.attempts[0].approach = Digest32([5; 32]),
+        "attempts[0].approach",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| f.memory[0].answer = None,
+        "memory[0].answer",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| f.memory[1].text = b"another query".to_vec(),
+        "memory[1].text",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| f.hooks.served[3].request_id = 7,
+        "hooks.served[3].request_id",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| f.hooks.model[0].millis = 6,
+        "hooks.model[0].millis",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| f.hooks.tools[1].to = f.hooks.tools[0].to,
+        "hooks.tools[1].to",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| {
+            f.hooks.tools.pop();
+        },
+        "hooks.tools",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| f.standing.stall_limit = None,
+        "standing.stall_limit",
+    );
+    fails_naming(
+        &held,
+        &folder,
+        |f| {
+            f.calls[1].outcome = CallOutcome::Noted {
+                kind: NoteKind::Hypothesis,
+                record: f.phases.research[0].record,
+            }
+        },
+        "calls[1].outcome",
+    );
+
+    let stalled = stalled_run(dir.path());
+    let held = facts_from_folder(&stalled).unwrap();
+    fails_naming(
+        &held,
+        &stalled,
+        |f| f.standing.stalled_total = 1,
+        "standing.stalled_total",
+    );
+    fails_naming(
+        &held,
+        &stalled,
+        |f| {
+            if let OpenItem::Stalled { attempts, .. } = &mut f.open[1] {
+                *attempts = 2;
+            }
+        },
+        "open",
+    );
+}
+
+/// A rechained record whose LOOP-2 entries disagree with what the rest of
+/// the record gives builds nothing, naming the disagreement.
+/// A change to a run's entry bodies, before they are chained again.
+type Forge = Box<dyn Fn(&mut Vec<LoopEntryBody>)>;
+
+#[test]
+fn a_rechained_policy_record_that_breaks_a_cross_check_builds_nothing() {
+    let dir = TempDir::new("sitrep-forged-policy");
+    let attempt_of = |b: &mut Vec<LoopEntryBody>, n: u32| -> usize {
+        b.iter()
+            .position(|e| matches!(&e.kind, EntryKind::Attempt(a) if a.number == n))
+            .unwrap()
+    };
+    let cases: Vec<(&str, Forge)> = vec![
+        (
+            "an attempt's approach digest is not the one",
+            Box::new(move |b| {
+                let i = attempt_of(b, 2);
+                if let EntryKind::Attempt(a) = &mut b[i].kind {
+                    a.approach = Digest32([9; 32]);
+                }
+            }),
+        ),
+        (
+            "an attempt's moved, stalled or stalled count is not what the record before it gives",
+            Box::new(move |b| {
+                let i = attempt_of(b, 1);
+                if let EntryKind::Attempt(a) = &mut b[i].kind {
+                    a.moved = false;
+                }
+            }),
+        ),
+        (
+            "an attempt entry does not state the result, answers, cause or changes of its finish",
+            Box::new(move |b| {
+                let i = attempt_of(b, 2);
+                if let EntryKind::Attempt(a) = &mut b[i].kind {
+                    a.changes = sha256(b"");
+                }
+            }),
+        ),
+        (
+            "a finish the verifier judged under an attempt policy has no attempt entry",
+            Box::new(move |b| {
+                let i = attempt_of(b, 2);
+                b.remove(i);
+            }),
+        ),
+        (
+            "a served request id does not follow the reading after its model attempt",
+            Box::new(|b| {
+                let i = b
+                    .iter()
+                    .position(|e| matches!(e.kind, EntryKind::Served { .. }))
+                    .unwrap();
+                b.remove(i - 1);
+            }),
+        ),
+        (
+            "a kept record's call is not the plan's tool for that record kind",
+            Box::new(|b| {
+                let t = turn_mut(b, 2);
+                if let Disposition::Noted { kind, .. } = &mut t.calls[0].disposition {
+                    *kind = NoteKind::Hypothesis;
+                }
+            }),
+        ),
+        (
+            "a phase refusal names other missing records than the run held at that call",
+            Box::new(|b| {
+                turn_mut(b, 1).calls[0].disposition =
+                    Disposition::Refused(CallRefusal::PhaseMissing {
+                        research: true,
+                        hypothesis: false,
+                    });
+            }),
+        ),
+        (
+            "a memory call names another memory than the run's earlier memory calls",
+            Box::new(|b| {
+                if let Disposition::Memory { memory, .. } = &mut turn_mut(b, 6).calls[0].disposition
+                {
+                    *memory = Digest32([8; 32]);
+                }
+            }),
+        ),
+        (
+            "a memory answer does not fit its call",
+            Box::new(|b| {
+                let commit = match turn_mut(b, 5).calls[0].disposition {
+                    Disposition::Memory { answer, .. } => answer,
+                    ref other => panic!("{other:?}"),
+                };
+                if let Disposition::Memory { answer, .. } = &mut turn_mut(b, 6).calls[0].disposition
+                {
+                    *answer = commit;
+                }
+            }),
+        ),
+        (
+            "the run closed stalled without an attempt reaching the stall limit",
+            Box::new(|b| {
+                if let EntryKind::Close { outcome, .. } = &mut b.last_mut().unwrap().kind {
+                    *outcome = LoopOutcome::Stalled;
+                }
+            }),
+        ),
+    ];
+    for (n, (want, edit)) in cases.into_iter().enumerate() {
+        let folder = policy_run(&dir.path().join(format!("case-{n}")));
+        rechain(&folder, |b| edit(b));
+        let why = facts_from_folder(&folder).unwrap_err().to_string();
+        assert!(why.contains(want), "{want}: {why}");
+    }
+
+    // A hook reading under a plan that does not ask for hooks.
+    let folder = stalled_run(&dir.path().join("no-hooks"));
+    rechain(&folder, |b| {
+        let i = b
+            .iter()
+            .position(|e| matches!(e.kind, EntryKind::Input { .. }))
+            .unwrap();
+        let mut extra = b[i].clone();
+        if let EntryKind::Input { point, .. } = &mut extra.kind {
+            *point = InputPoint::AfterModel(1);
+        }
+        b.insert(i + 1, extra);
+    });
+    let why = facts_from_folder(&folder).unwrap_err().to_string();
+    assert!(
+        why.contains("a hook reading under a plan that does not ask for hooks"),
+        "{why}"
+    );
+
+    // A turn after the stall limit was reached.
+    let folder = stalled_run(&dir.path().join("past-limit"));
+    rechain(&folder, |b| {
+        let last_turn = b
+            .iter()
+            .rposition(|e| matches!(e.kind, EntryKind::Turn(_)))
+            .unwrap();
+        let mut extra = b[last_turn].clone();
+        if let EntryKind::Turn(t) = &mut extra.kind {
+            t.turn += 1;
+        }
+        b.insert(last_turn + 1, extra);
+    });
+    let why = facts_from_folder(&folder).unwrap_err().to_string();
+    assert!(
+        why.contains("a turn receipt after the turn whose attempt reached the stall limit"),
+        "{why}"
+    );
+}
+
 // ----------------------------------------------------------------- H-SIT-3
 
 fn check_rendering(f: &SitrepFacts, budget: usize) -> Option<om_harness::agent::sitrep::Rendered> {
@@ -1183,12 +2146,19 @@ fn h_sit_3_every_budget_is_kept_deterministic_and_every_cut_announced() {
         let order = [
             "open",
             "failures",
+            "attempts",
+            "phases.hypotheses",
+            "phases.research",
+            "memory",
             "gates.rows",
             "standing",
             "archives",
             "commands",
             "calls",
             "model_failures",
+            "hooks.served",
+            "hooks.model",
+            "hooks.tools",
         ];
         let cut_vector = |r: &om_harness::agent::sitrep::Rendered| -> Vec<usize> {
             order
@@ -1268,6 +2238,15 @@ fn restated_from(f: &SitrepFacts) -> Restated {
             .map(|r| RestatedGate {
                 attempt: r.attempt,
                 verdict: r.detail.verdict(),
+            })
+            .collect(),
+        attempts: f
+            .attempts
+            .iter()
+            .map(|a| RestatedAttempt {
+                number: a.number,
+                verdict: a.verdict(),
+                stalled: a.stalled,
             })
             .collect(),
         next_step: "run the tests again".to_string(),
@@ -1355,6 +2334,138 @@ fn h_sit_4_a_wrong_goal_missing_gate_or_flipped_verdict_is_refused_naming_it() {
     let why = refusal_text(readback(&f, &r));
     assert!(
         why.contains("goal text") && why.contains("gate attempt 2 missing"),
+        "{why}"
+    );
+}
+
+/// H-SIT-3 for the facts of packet LOOP-2: the attempt table is kept at
+/// every budget with the goal and the gate table, and its detail, the
+/// records and the memory calls are cut by priority, each cut announced.
+#[test]
+fn h_sit_3_the_attempt_table_is_never_cut_and_the_policy_detail_is_cut_by_priority() {
+    let dir = TempDir::new("sitrep-h3-policy");
+    for folder in [policy_run(dir.path()), stalled_run(dir.path())] {
+        let f = facts_from_folder(&folder).unwrap();
+        let full = render(&f, usize::MAX).unwrap();
+        let needed = {
+            let why = render(&f, 0).unwrap_err().to_string();
+            let n = why.split("needed=").nth(1).unwrap();
+            n[..n.find(',').unwrap()].parse::<usize>().unwrap()
+        };
+        let detail = ["attempts", "phases.hypotheses", "phases.research", "memory"];
+        let mut seen_cut = Vec::new();
+        let step = ((full.text.len() - needed) / 60).max(1);
+        let mut b = needed;
+        while b <= full.text.len() {
+            let r = check_rendering(&f, b).unwrap();
+            for a in &f.attempts {
+                assert!(
+                    r.text.contains(&format!(
+                        "  attempt {}: {}",
+                        a.number,
+                        if a.verdict() == GateVerdict::Pass {
+                            "pass"
+                        } else {
+                            "fail"
+                        }
+                    )),
+                    "attempt {} row missing at {b}",
+                    a.number
+                );
+            }
+            // Once a section of higher priority is cut, every later one is
+            // shown whole (where that is no longer than its notice) or cut
+            // whole: it never keeps items a higher one lost.
+            for (i, hi) in detail.iter().enumerate() {
+                if r.cuts.iter().any(|c| c.section == *hi) {
+                    for lo in &detail[i + 1..] {
+                        assert!(
+                            r.cuts.iter().all(|c| c.section != *lo || c.cut == c.of),
+                            "{}: at {b}, {hi} cut while {lo} keeps items",
+                            name(&folder)
+                        );
+                    }
+                }
+            }
+            for c in &r.cuts {
+                if detail.contains(&c.section) {
+                    seen_cut.push(c.section);
+                }
+            }
+            b += step;
+        }
+        assert!(
+            seen_cut.contains(&"attempts"),
+            "{}: {seen_cut:?}",
+            name(&folder)
+        );
+    }
+}
+
+/// H-SIT-4 for the attempts: a restatement must list every attempt at the
+/// gate, in order, with its verdict and whether it stalled.
+#[test]
+fn h_sit_4_a_missing_flipped_or_reordered_attempt_is_refused_naming_it() {
+    let dir = TempDir::new("sitrep-h4-attempts");
+    let f = facts_from_folder(&stalled_run(dir.path())).unwrap();
+    let good = restated_from(&f);
+    readback(&f, &good).unwrap();
+
+    let mut r = good.clone();
+    r.attempts.remove(1);
+    let why = refusal_text(readback(&f, &r));
+    assert!(
+        why.contains("attempt 2 missing (recorded fail, stalled)"),
+        "{why}"
+    );
+
+    let mut r = good.clone();
+    r.attempts[2].verdict = GateVerdict::Pass;
+    let why = refusal_text(readback(&f, &r));
+    assert!(
+        why.contains("attempt 3 restated pass recorded fail"),
+        "{why}"
+    );
+
+    let mut r = good.clone();
+    r.attempts[0].stalled = true;
+    let why = refusal_text(readback(&f, &r));
+    assert!(
+        why.contains("attempt 1 restated stalled=true recorded stalled=false"),
+        "{why}"
+    );
+
+    let mut r = good.clone();
+    r.attempts.swap(0, 2);
+    let why = refusal_text(readback(&f, &r));
+    assert!(
+        why.contains("attempt 1 restated at position 2, recorded at 0"),
+        "{why}"
+    );
+
+    let mut r = good.clone();
+    r.attempts.push(RestatedAttempt {
+        number: 4,
+        verdict: GateVerdict::Pass,
+        stalled: false,
+    });
+    let why = refusal_text(readback(&f, &r));
+    assert!(why.contains("attempt 4 restated and not recorded"), "{why}");
+
+    let mut r = good.clone();
+    r.attempts.push(r.attempts[0]);
+    let why = refusal_text(readback(&f, &r));
+    assert!(why.contains("attempt 1 restated twice"), "{why}");
+
+    // The gate table and the attempts are both compared, every difference
+    // named.
+    let mut r = good;
+    r.gates.clear();
+    r.attempts.clear();
+    let why = refusal_text(readback(&f, &r));
+    assert!(
+        why.contains("gate attempt 3 missing")
+            && why.contains("attempt 3 missing (recorded fail, stalled)"),
         "{why}"
     );
 }

@@ -48,12 +48,12 @@ fn decl(name: &str, params: Vec<ParamDecl>, target: ToolTarget) -> ToolDecl {
     }
 }
 
-fn with_hooks(mut p: LoopPlanParts) -> LoopPlanParts {
+pub(super) fn with_hooks(mut p: LoopPlanParts) -> LoopPlanParts {
     p.policy.hooks = true;
     p
 }
 
-fn with_phases(mut p: LoopPlanParts) -> LoopPlanParts {
+pub(super) fn with_phases(mut p: LoopPlanParts) -> LoopPlanParts {
     p.tools.push(decl(
         "note_research",
         vec![
@@ -78,7 +78,7 @@ fn with_phases(mut p: LoopPlanParts) -> LoopPlanParts {
     p
 }
 
-fn with_attempts(mut p: LoopPlanParts, stall_limit: u32) -> LoopPlanParts {
+pub(super) fn with_attempts(mut p: LoopPlanParts, stall_limit: u32) -> LoopPlanParts {
     p.tools[0] = decl(
         "finish",
         vec![
@@ -101,7 +101,7 @@ fn with_attempts(mut p: LoopPlanParts, stall_limit: u32) -> LoopPlanParts {
     p
 }
 
-fn with_memory(mut p: LoopPlanParts) -> LoopPlanParts {
+pub(super) fn with_memory(mut p: LoopPlanParts) -> LoopPlanParts {
     p.tools.push(decl(
         "memory_commit",
         vec![text_param("summary", true)],
@@ -121,7 +121,7 @@ fn with_memory(mut p: LoopPlanParts) -> LoopPlanParts {
 
 // ------------------------------------------------------------------- calls
 
-fn research(id: &str) -> NativeCall {
+pub(super) fn research(id: &str) -> NativeCall {
     native(
         id,
         "note_research",
@@ -133,7 +133,7 @@ fn research(id: &str) -> NativeCall {
     )
 }
 
-fn hypothesis(id: &str) -> NativeCall {
+pub(super) fn hypothesis(id: &str) -> NativeCall {
     native(
         id,
         "state_hypothesis",
@@ -145,7 +145,13 @@ fn hypothesis(id: &str) -> NativeCall {
     )
 }
 
-fn attempt(id: &str, answers: i64, cause: &str, changes: &str, summary: &str) -> NativeCall {
+pub(super) fn attempt(
+    id: &str,
+    answers: i64,
+    cause: &str,
+    changes: &str,
+    summary: &str,
+) -> NativeCall {
     native(
         id,
         "finish",
@@ -158,11 +164,11 @@ fn attempt(id: &str, answers: i64, cause: &str, changes: &str, summary: &str) ->
     )
 }
 
-fn commit(id: &str, summary: &str) -> NativeCall {
+pub(super) fn commit(id: &str, summary: &str) -> NativeCall {
     native(id, "memory_commit", &[("summary", s(summary))])
 }
 
-fn recall(id: &str, query: &str) -> NativeCall {
+pub(super) fn recall(id: &str, query: &str) -> NativeCall {
     native(id, "memory_recall", &[("query", s(query))])
 }
 
@@ -170,13 +176,13 @@ fn recall(id: &str, query: &str) -> NativeCall {
 
 /// The verifier's answers, typed values written in the test, served in
 /// order. Asked once more than it has, it errors, which stops the run.
-struct Scripted {
+pub(super) struct Scripted {
     answers: VecDeque<VerifyAnswer>,
-    asked: usize,
+    pub(super) asked: usize,
 }
 
 impl Scripted {
-    fn failing(findings: &[&str]) -> Scripted {
+    pub(super) fn failing(findings: &[&str]) -> Scripted {
         Scripted {
             answers: findings
                 .iter()
@@ -187,7 +193,7 @@ impl Scripted {
     }
 
     /// Fails with these findings, then passes.
-    fn passing_after(findings: &[&str]) -> Scripted {
+    pub(super) fn passing_after(findings: &[&str]) -> Scripted {
         let mut v = Scripted::failing(findings);
         v.answers.push_back(VerifyAnswer::Pass(b"pass".to_vec()));
         v
@@ -206,14 +212,14 @@ impl VerifierPort for Scripted {
 /// A hand-built memory port: committed summaries in a list, a recall
 /// answering the summaries that contain the query, in commit order. Not a
 /// memory.
-struct Notebook {
+pub(super) struct Notebook {
     entries: Vec<(Vec<u8>, Digest32)>,
-    fail: bool,
-    asked: usize,
+    pub(super) fail: bool,
+    pub(super) asked: usize,
 }
 
 impl Notebook {
-    fn new() -> Notebook {
+    pub(super) fn new() -> Notebook {
         Notebook {
             entries: Vec::new(),
             fail: false,
@@ -277,10 +283,10 @@ impl MemoryPort for Notebook {
 
 /// The hand-built model, with a request id for each attempt from 100 up,
 /// as om-server gives one in its `x-om-request-id` header.
-struct Served {
-    inner: HandBuilt,
-    next: u64,
-    last: Option<u64>,
+pub(super) struct Served {
+    pub(super) inner: HandBuilt,
+    pub(super) next: u64,
+    pub(super) last: Option<u64>,
 }
 
 impl ModelPort for Served {
