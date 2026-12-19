@@ -155,7 +155,9 @@ fn a_folder_that_was_never_indexed_is_lost() {
 
 #[test]
 fn an_older_schema_version_is_refused_naming_both_versions() {
-    for found in [0i64, 2, 99] {
+    // Packet LOOP-2 moved the schema to version 2: version 1 is now the
+    // older one, and 3 the next newer.
+    for found in [0i64, 1, 3, 99] {
         let root = TempDir::new("version");
         let (db, folders) = indexed(&root);
         sql(&db, &format!("PRAGMA user_version = {found}"));

@@ -691,6 +691,8 @@ pub(crate) fn record_turn(log: &LoopLog, index: usize) -> Result<(), OmError> {
                 output: match &call.disposition {
                     Disposition::Ran { output, .. } => Some(*output),
                     Disposition::Recalled { span, .. } => Some(*span),
+                    Disposition::Noted { record, .. } => Some(*record),
+                    Disposition::Memory { answer, .. } => Some(*answer),
                     _ => None,
                 },
                 receipt,
@@ -712,6 +714,12 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         Disposition::Finished { .. } => OutcomeClass::Finished,
         Disposition::FinishRefused { .. } => OutcomeClass::Refused,
         Disposition::Recalled { .. } => OutcomeClass::Recalled,
+        // Packet LOOP-2: the trace has no class of its own for a typed note
+        // or a memory answer. Each is answered by the loop or its memory port
+        // from the store, as a recall is, and the step's output names the
+        // stored bytes; a memory port that failed is an executor that failed.
+        Disposition::Noted { .. } | Disposition::Memory { .. } => OutcomeClass::Recalled,
+        Disposition::MemoryFailed { .. } => OutcomeClass::ExecutorFailed,
     }
 }
 

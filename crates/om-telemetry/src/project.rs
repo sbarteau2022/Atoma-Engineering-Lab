@@ -38,19 +38,26 @@
 //! Open entry     open                                 (no input)
 //! Archive entry  archive                              (no input)
 //! Intent entry   intent             BeforeCall(call)
+//! Attempt entry  attempt            AfterTool(call)   (packet LOOP-2)
 //! Turn entry     turn_shape         TurnStart
 //!                notice_lead        TurnStart         (if a lead notice was added)
 //!                model_retry        AfterWait(k)      (each failed attempt k that another followed)
 //!                model_gave_up                        (a last failed attempt with no reply after it)
 //!                call_refused | call_gated | call_ran | call_executor_failed
 //!                finish_accepted | finish_refused | recall_served
+//!                note_kept | memory_answered | memory_failed
 //!                                   BeforeCall(i)     (one for each call i)
 //!                notice_tail                          (if a tail notice was added)
 //! Close entry    close
 //! ```
 //!
 //! An `Input` entry is a recorded reading, not a decision, and has a row in
-//! `input` only. A decision the loop takes without recording anything (that
+//! `input` only. A `Served` entry (packet LOOP-2) is a recorded fact, not a
+//! decision: its request id is the `request_id` of its attempt's
+//! `model_call` row. The latency columns are differences of two recorded
+//! readings and are left empty when either reading is not in the chain
+//! (every plan without hooks).
+//! A decision the loop takes without recording anything (that
 //! a turn made no call, that a retry was due) is not invented: only what an
 //! entry states is projected.
 
@@ -62,9 +69,9 @@ use crate::schema::refuse;
 use om_harness::{sha256, LoopLog, LoopReceipt};
 use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind};
 use om_ir::harness_loop::{
-    ArgFault, CallRecord, CallRefusal, Disposition, EntryKind, InputPoint, LoopOutcome, LoopPlan,
-    ModelFailureKind, NoticeRole, SchemaWhy, SkipCause, StopReason, SummaryLabel, TurnBody,
-    TurnShape,
+    ArgFault, AttemptFault, CallRecord, CallRefusal, Disposition, EntryKind, GateResult,
+    InputPoint, LoopOutcome, LoopPlan, MemoryOp, ModelFailureKind, NoteKind, NoticeRole, SchemaWhy,
+    SkipCause, StopReason, SummaryLabel, TurnBody, TurnShape,
 };
 use om_ir::OmError;
 use std::collections::BTreeMap;
@@ -97,6 +104,7 @@ fn outcome_name(outcome: LoopOutcome) -> String {
         LoopOutcome::ContextWindow => "context_window".to_string(),
         LoopOutcome::Cancelled => "cancelled".to_string(),
         LoopOutcome::ModelFailed(kind) => format!("model_failed_{}", failure_name(kind)),
+        LoopOutcome::Stalled => "stalled".to_string(),
     }
 }
 
@@ -188,6 +196,7 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
                 SchemaWhy::OutOfRange => "schema_out_of_range",
                 SchemaWhy::TooLong => "schema_too_long",
                 SchemaWhy::NotText => "schema_not_text",
+                SchemaWhy::Empty => "schema_empty",
             }
             .to_string(),
             None,
@@ -211,6 +220,28 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
             None,
         ),
         CallRefusal::NoSuchArchive => ("no_such_archive".to_string(), None, None),
+        CallRefusal::PhaseMissing {
+            research,
+            hypothesis,
+        } => (
+            "phase_missing".to_string(),
+            Some(i64::from(u8::from(*research) | u8::from(*hypothesis) << 1)),
+            None,
+        ),
+        CallRefusal::SameApproach { earlier } => {
+            ("same_approach".to_string(), None, Some(*earlier))
+        }
+        CallRefusal::AttemptUnstated(fault) => (
+            match fault {
+                AttemptFault::NamesNone => "attempt_names_none",
+                AttemptFault::NoSuchAttempt => "attempt_no_such_attempt",
+                AttemptFault::NoCause => "attempt_no_cause",
+                AttemptFault::NoChange => "attempt_no_change",
+            }
+            .to_string(),
+            None,
+            None,
+        ),
     }
 }
 
@@ -326,8 +357,11 @@ struct Builder<'a> {
     run_id: Digest32,
     tool_names: &'a BTreeMap<Digest32, String>,
     out: Projection,
-    /// (turn, point) -> sequence number of the `Input` entry.
-    inputs: BTreeMap<(u32, u8, u32), u64>,
+    /// (turn, point) -> sequence number and elapsed reading of the `Input`
+    /// entry.
+    inputs: BTreeMap<(u32, u8, u32), (u64, u64)>,
+    /// (turn, attempt) -> the request id of a `Served` entry.
+    served: BTreeMap<(u32, u32), u64>,
 }
 
 fn point_key(turn: u32, point: InputPoint) -> (u32, u8, u32) {
@@ -335,6 +369,15 @@ fn point_key(turn: u32, point: InputPoint) -> (u32, u8, u32) {
         InputPoint::TurnStart => (turn, 1, 0),
         InputPoint::BeforeCall(i) => (turn, 2, i),
         InputPoint::AfterWait(a) => (turn, 3, a),
+        InputPoint::AfterModel(a) => (turn, 4, a),
+        InputPoint::AfterTool(i) => (turn, 5, i),
+    }
+}
+
+fn op_name(op: MemoryOp) -> &'static str {
+    match op {
+        MemoryOp::Commit => "commit",
+        MemoryOp::Recall => "recall",
     }
 }
 
@@ -345,11 +388,36 @@ impl<'a> Builder<'a> {
             tool_names,
             out: Projection::default(),
             inputs: BTreeMap::new(),
+            served: BTreeMap::new(),
         }
     }
 
     fn input_at(&self, turn: u32, point: InputPoint) -> Option<u64> {
-        self.inputs.get(&point_key(turn, point)).copied()
+        self.inputs
+            .get(&point_key(turn, point))
+            .map(|(seq, _)| *seq)
+    }
+
+    fn elapsed_at(&self, turn: u32, point: InputPoint) -> Option<u64> {
+        self.inputs.get(&point_key(turn, point)).map(|(_, e)| *e)
+    }
+
+    /// `end` less `start`, when both readings are in the chain. Readings
+    /// never go back (the loop keeps the largest), so this never underflows
+    /// on a chain the loop wrote; a hand-made one that goes back has none.
+    fn between(&self, turn: u32, start: InputPoint, end: InputPoint) -> Option<u64> {
+        let (s, e) = (self.elapsed_at(turn, start)?, self.elapsed_at(turn, end)?);
+        e.checked_sub(s)
+    }
+
+    /// The latency of model attempt `attempt` of `turn` (from 1).
+    fn model_latency(&self, turn: u32, attempt: u32) -> Option<u64> {
+        let start = if attempt == 1 {
+            InputPoint::TurnStart
+        } else {
+            InputPoint::AfterWait(attempt - 1)
+        };
+        self.between(turn, start, InputPoint::AfterModel(attempt))
     }
 
     fn decide(
@@ -404,9 +472,13 @@ impl<'a> Builder<'a> {
                     InputPoint::TurnStart => ("turn_start", None),
                     InputPoint::BeforeCall(i) => ("before_call", Some(*i)),
                     InputPoint::AfterWait(a) => ("after_wait", Some(*a)),
+                    InputPoint::AfterModel(a) => ("after_model", Some(*a)),
+                    InputPoint::AfterTool(i) => ("after_tool", Some(*i)),
                 };
-                self.inputs
-                    .insert(point_key(*turn, *point), entry.body().seq);
+                self.inputs.insert(
+                    point_key(*turn, *point),
+                    (entry.body().seq, *elapsed_millis),
+                );
                 self.out.inputs.push(InputRow {
                     run_id: self.run_id,
                     entry_seq: entry.body().seq,
@@ -417,6 +489,14 @@ impl<'a> Builder<'a> {
                     elapsed_millis: *elapsed_millis,
                     cancelled: *cancelled,
                 });
+            }
+            if let EntryKind::Served {
+                turn,
+                attempt,
+                request_id,
+            } = &entry.body().kind
+            {
+                self.served.insert((*turn, *attempt), *request_id);
             }
         }
 
@@ -438,7 +518,30 @@ impl<'a> Builder<'a> {
                     (DecisionKind::Open, "opened", Some(i64::from(*w))),
                     &[("plan", *p), ("model", *m)],
                 ),
-                EntryKind::Input { .. } => {}
+                EntryKind::Input { .. } | EntryKind::Served { .. } => {}
+                EntryKind::Attempt(a) => {
+                    let input = self.input_at(a.turn, InputPoint::AfterTool(a.call));
+                    let (choice, result) = match a.result {
+                        GateResult::Passed(d) => ("passed", ("pass", d)),
+                        GateResult::Failed(d) if a.stalled => ("stalled", ("findings", d)),
+                        GateResult::Failed(d) if a.moved => ("moved", ("findings", d)),
+                        GateResult::Failed(d) => ("not_moved", ("findings", d)),
+                    };
+                    self.decide(
+                        entry,
+                        &mut ordinal,
+                        Some(a.turn),
+                        input,
+                        (DecisionKind::Attempt, choice, Some(i64::from(a.number))),
+                        &[
+                            ("gate", a.gate),
+                            ("approach", a.approach),
+                            ("cause", a.cause),
+                            ("changes", a.changes),
+                            result,
+                        ],
+                    );
+                }
                 EntryKind::Intent {
                     turn,
                     call,
@@ -601,6 +704,8 @@ impl<'a> Builder<'a> {
                 prompt_tokens: None,
                 completion_tokens: None,
                 stop: None,
+                request_id: self.served.get(&(t.turn, attempt)).copied(),
+                latency_millis: self.model_latency(t.turn, attempt),
             });
             let retried = i + 1 < t.failures.len() || t.reply.is_some();
             let (decision, input) = if retried {
@@ -621,10 +726,11 @@ impl<'a> Builder<'a> {
             );
         }
         if let Some(reply) = &t.reply {
+            let attempt = count32(t.failures.len() + 1)?;
             self.out.model_calls.push(ModelCallRow {
                 run_id: self.run_id,
                 turn: t.turn,
-                attempt: count32(t.failures.len() + 1)?,
+                attempt,
                 entry_seq: seq,
                 receipt,
                 request: t.request,
@@ -634,6 +740,8 @@ impl<'a> Builder<'a> {
                 prompt_tokens: Some(reply.usage.prompt_tokens),
                 completion_tokens: Some(reply.usage.completion_tokens),
                 stop: Some(stop_name(reply.stop).to_string()),
+                request_id: self.served.get(&(t.turn, attempt)).copied(),
+                latency_millis: self.model_latency(t.turn, attempt),
             });
         }
         for (index, call) in t.calls.iter().enumerate() {
@@ -680,6 +788,11 @@ impl<'a> Builder<'a> {
             result: None,
             result_len: None,
             pass: None,
+            latency_millis: self.between(
+                turn,
+                InputPoint::BeforeCall(index),
+                InputPoint::AfterTool(index),
+            ),
         };
         let mut from: Vec<(&str, Digest32)> = vec![
             ("call_id", call.id),
@@ -773,6 +886,34 @@ impl<'a> Builder<'a> {
                     "served".to_string(),
                     Some(i64::from(*message)),
                 );
+            }
+            Disposition::Noted { kind: note, record } => {
+                let word = match note {
+                    NoteKind::Research => "research",
+                    NoteKind::Hypothesis => "hypothesis",
+                };
+                row.disposition = "noted".to_string();
+                row.detail = Some(word.to_string());
+                row.result = Some(*record);
+                from.push(("record", *record));
+                (kind, choice, arg) = (DecisionKind::NoteKept, word.to_string(), None);
+            }
+            Disposition::Memory { op, memory, answer } => {
+                row.disposition = "memory".to_string();
+                row.detail = Some(op_name(*op).to_string());
+                row.executor = Some(*memory);
+                row.result = Some(*answer);
+                from.push(("memory", *memory));
+                from.push(("answer", *answer));
+                (kind, choice, arg) =
+                    (DecisionKind::MemoryAnswered, op_name(*op).to_string(), None);
+            }
+            Disposition::MemoryFailed { op, memory } => {
+                row.disposition = "memory_failed".to_string();
+                row.detail = Some(op_name(*op).to_string());
+                row.executor = Some(*memory);
+                from.push(("memory", *memory));
+                (kind, choice, arg) = (DecisionKind::MemoryFailed, op_name(*op).to_string(), None);
             }
         }
         let input = self.input_at(turn, InputPoint::BeforeCall(index));

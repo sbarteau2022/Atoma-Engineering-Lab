@@ -20,6 +20,8 @@
 //!                [--verifier engineering_verify]
 //!                [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...]
 //!                [--judge NAME...] [--campaign NAME]
+//!                [--hooks] [--build-tool NAME...] [--stall-limit N]
+//!                [--memory DIR [--memory-recall-k N]]
 //!                TASKFILE
 //! ```
 //!
@@ -78,6 +80,34 @@
 //!   `run.txt`; a refusal is a recorded result, not a failure of the
 //!   command. Judges that compare two runs are refused.
 //!
+//! # Run policy options (packet LOOP-2)
+//!
+//! Each is opt-in, as the HW-1 options are: with none of them the plan is
+//! the one the options above make, byte for byte (no policy is encoded).
+//!
+//! - `--hooks`: the loop reads the run control after each model attempt and
+//!   after each tool returns (the readings give the latencies `om-loop index`
+//!   projects) and records `om-server`'s `x-om-request-id` when an answer
+//!   carries one.
+//! - `--build-tool NAME` (repeatable): research, hypothesize, build. The plan
+//!   offers `note_research` (finding, question, source) and
+//!   `state_hypothesis` (claim, refuted_if, test); a call of a named build
+//!   tool is refused until the run holds a research record and a hypothesis
+//!   record, and the refusal names what is missing. NAME must be a tool the
+//!   plan declares (`shell`, `recall`, an `--mcp-tool`).
+//! - `--stall-limit N` (needs `--verifier`): fail forward. Every `finish` is
+//!   an attempt at the verifier's gate; `finish` then takes `answers` (the
+//!   attempt it answers, 0 for the first), `cause` and `changes` beside
+//!   `summary`. The same approach at the same gate is refused naming the
+//!   earlier attempt's receipt, and after N stalled attempts the run closes
+//!   as `Stalled`.
+//! - `--memory DIR` and `--memory-recall-k N` (default 5, 1 ..= 32): the
+//!   embedded short-term memory (`om-memory`'s shard at DIR, named
+//!   `short_term` in the plan), offered as `memory_commit` (summary) and
+//!   `memory_recall` (query). Every answer is kept in the run's store by
+//!   digest, so the run replays with DIR deleted. Needs the build feature
+//!   `edge`; without it the run is refused before anything is written.
+//!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
 //! (the token itself never appears on a command line or in the output).
 //!
@@ -125,18 +155,19 @@
 
 use om_frontier::{entry_reason, EntryReason};
 use om_harness::{
-    replay_loop, run_loop, run_loop_verified, sha256, DirStore, Engine, EnginePort, Executor,
-    LoopFault, LoopLog, ModelPort, ProcessConfig, ProcessExecutor, ToolExecutor,
+    replay_loop, run_loop, run_loop_ports, run_loop_verified, sha256, DirStore, Engine, EnginePort,
+    Executor, LoopFault, LoopLog, LoopPorts, ModelPort, ProcessConfig, ProcessExecutor,
+    ToolExecutor,
 };
 use om_harness_mcp::{file_sha256, tool_offer, EngineeringVerifier, McpConfig, McpStdio};
 use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
 use om_harness_model::http::Url;
-use om_harness_model::{ExchangeOutcome, HttpConfig, HttpModelPort, WallClock};
+use om_harness_model::{ExchangeOutcome, HttpConfig, HttpModelPort, ShardMemory, WallClock};
 use om_ir::harness::{Capability, CapabilitySet, Digest32};
 use om_ir::harness_loop::{
-    ArchivePolicy, Confinement, EntryKind, FinishVerifier, LoopBudget, LoopPlan, LoopPlanParts,
-    LoopTexts, ParamDecl, ParamType, ProcessTool, RetryPolicy, Sampling, TokenCeiling, ToolDecl,
-    ToolOffer, ToolTarget,
+    ArchivePolicy, AttemptPolicy, Confinement, EntryKind, FinishVerifier, LoopBudget, LoopPlan,
+    LoopPlanParts, LoopTexts, MemoryRef, ParamDecl, ParamType, PhasePolicy, ProcessTool,
+    RetryPolicy, RunPolicy, Sampling, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -165,7 +196,17 @@ struct Args {
     mcp: Option<McpArgs>,
     judges: Vec<Judge>,
     campaign: Option<String>,
+    hooks: bool,
+    build_tools: Vec<String>,
+    stall_limit: Option<u32>,
+    memory: Option<(PathBuf, u32)>,
 }
+
+/// The name the plan gives the memory `--memory` opens.
+const MEMORY_NAME: &[u8] = b"short_term";
+
+/// How many entries one recall asks for when `--memory-recall-k` is not given.
+const DEFAULT_RECALL_K: u32 = 5;
 
 /// `--mcp-server`, its digest and the tools asked of it.
 struct McpArgs {
@@ -200,7 +241,8 @@ fn usage(why: &str) -> ExitCode {
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
          [--cancel-file PATH] [--no-executor] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...] \
-         [--judge NAME...] [--campaign NAME] TASKFILE"
+         [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
+         [--memory DIR [--memory-recall-k N]] TASKFILE"
     );
     ExitCode::from(2)
 }
@@ -230,6 +272,11 @@ fn parse_args() -> Result<Args, String> {
     let mut mcp_tools: Vec<String> = Vec::new();
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
+    let mut hooks = false;
+    let mut build_tools: Vec<String> = Vec::new();
+    let mut stall_limit = None;
+    let mut memory_dir: Option<PathBuf> = None;
+    let mut recall_k: Option<u32> = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -307,6 +354,19 @@ fn parse_args() -> Result<Args, String> {
                 judges.push(judge);
             }
             "--campaign" => campaign = Some(value("--campaign")?),
+            "--hooks" => hooks = true,
+            "--build-tool" => {
+                let name = value("--build-tool")?;
+                if build_tools.contains(&name) {
+                    return Err(format!("--build-tool {name} is named twice"));
+                }
+                build_tools.push(name);
+            }
+            "--stall-limit" => stall_limit = Some(num("--stall-limit", value("--stall-limit")?)?),
+            "--memory" => memory_dir = Some(PathBuf::from(value("--memory")?)),
+            "--memory-recall-k" => {
+                recall_k = Some(num("--memory-recall-k", value("--memory-recall-k")?)?)
+            }
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => {
                 if task.replace(PathBuf::from(other)).is_some() {
@@ -341,6 +401,19 @@ fn parse_args() -> Result<Args, String> {
         }
         (None, _) => return Err("--mcp-server-sha256 and --mcp-tool need --mcp-server".to_string()),
     };
+    if stall_limit.is_some() && verifier.is_none() {
+        return Err(
+            "--stall-limit needs --verifier: the verifier is the gate an attempt is measured at"
+                .to_string(),
+        );
+    }
+    let memory = match (memory_dir, recall_k) {
+        (None, None) => None,
+        (None, Some(_)) => return Err("--memory-recall-k needs --memory".to_string()),
+        (Some(dir), k) => Some((dir, k.unwrap_or(DEFAULT_RECALL_K))),
+    };
+    // Sorted: the plan names its build tools in ascending order.
+    build_tools.sort();
     if campaign.is_some() && judges.is_empty() {
         return Err(
             "--campaign names the campaign of the judged receipt; give a --judge".to_string(),
@@ -370,6 +443,10 @@ fn parse_args() -> Result<Args, String> {
         mcp,
         judges,
         campaign,
+        hooks,
+        build_tools,
+        stall_limit,
+        memory,
     })
 }
 
@@ -384,6 +461,16 @@ fn default_max_output(window: Option<u32>) -> u32 {
 struct McpTools {
     decls: Vec<ToolDecl>,
     capabilities: CapabilitySet,
+}
+
+/// A required string parameter.
+fn str_param(name: &[u8], max_bytes: u32, description: &[u8]) -> ParamDecl {
+    ParamDecl {
+        name: name.to_vec(),
+        ty: ParamType::Str { max_bytes },
+        description: description.to_vec(),
+        required: true,
+    }
 }
 
 fn plan_for(
@@ -405,16 +492,36 @@ fn plan_for(
             b"The engineering manifest you built, as one JSON object.",
         ),
     };
+    let summary_param = ParamDecl {
+        name: b"summary".to_vec(),
+        ty: ParamType::Str { max_bytes: 8192 },
+        description: summary_description.to_vec(),
+        required: false,
+    };
+    // Under `--stall-limit` every finish is an attempt and says which attempt
+    // it answers, what caused that one to fail and what this one changes.
+    let (finish_description, finish_params) = match args.stall_limit {
+        None => (finish_description.to_vec(), vec![summary_param]),
+        Some(_) => (
+            b"End the task. Call it alone, after you have seen the results you need. Each call is an attempt at the check; if the check finds faults you are shown them and the task goes on. A later attempt names the attempt it answers, what caused that one to fail and what it changes; the same approach twice is refused.".to_vec(),
+            vec![
+                ParamDecl {
+                    name: b"answers".to_vec(),
+                    ty: ParamType::Int { lo: 0, hi: 1_000_000 },
+                    description: b"The number of the attempt this one answers, from 1; 0 for the first attempt.".to_vec(),
+                    required: true,
+                },
+                str_param(b"cause", 4096, b"What made the answered attempt fail, and where. Anything for the first attempt."),
+                str_param(b"changes", 4096, b"What this attempt does differently from the one it answers. Anything for the first attempt."),
+                summary_param,
+            ],
+        ),
+    };
     let finish = ToolDecl {
         offer: ToolOffer {
             name: b"finish".to_vec(),
-            description: finish_description.to_vec(),
-            params: vec![ParamDecl {
-                name: b"summary".to_vec(),
-                ty: ParamType::Str { max_bytes: 8192 },
-                description: summary_description.to_vec(),
-                required: false,
-            }],
+            description: finish_description,
+            params: finish_params,
         },
         target: ToolTarget::Finish,
     };
@@ -468,6 +575,71 @@ fn plan_for(
         }
     });
     tools.extend(mcp.decls);
+    let phases = if args.build_tools.is_empty() {
+        None
+    } else {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"note_research".to_vec(),
+                description: b"Record one research finding before you build: what you found, the question it answers and where you found it.".to_vec(),
+                params: vec![
+                    str_param(b"finding", 16384, b"What you found."),
+                    str_param(b"question", 16384, b"The question it answers."),
+                    str_param(b"source", 16384, b"Where you found it (a file, a command's output, a document)."),
+                ],
+            },
+            target: ToolTarget::Research,
+        });
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"state_hypothesis".to_vec(),
+                description: b"State one hypothesis before you build: the claim, what result would refute it and the test that would show it. Needs a research record first.".to_vec(),
+                params: vec![
+                    str_param(b"claim", 16384, b"What you believe is true."),
+                    str_param(b"refuted_if", 16384, b"The result that would show the claim is false."),
+                    str_param(b"test", 16384, b"How you will test it."),
+                ],
+            },
+            target: ToolTarget::Hypothesis,
+        });
+        Some(PhasePolicy {
+            build_tools: args
+                .build_tools
+                .iter()
+                .map(|n| n.as_bytes().to_vec())
+                .collect(),
+        })
+    };
+    let memory = args.memory.as_ref().map(|(_, recall_limit)| {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"memory_commit".to_vec(),
+                description: b"Keep a summary in the short-term memory, admitted by this run's record so far and covering the research records it holds.".to_vec(),
+                params: vec![str_param(b"summary", 65536, b"The summary to keep.")],
+            },
+            target: ToolTarget::MemoryCommit,
+        });
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"memory_recall".to_vec(),
+                description: b"Search the short-term memory by keywords. The result lists the best entries, each with the receipt that admitted it.".to_vec(),
+                params: vec![str_param(b"query", 4096, b"Keywords to search for.")],
+            },
+            target: ToolTarget::MemoryRecall,
+        });
+        MemoryRef {
+            name: MEMORY_NAME.to_vec(),
+            recall_limit: *recall_limit,
+        }
+    });
+    let policy = RunPolicy {
+        hooks: args.hooks,
+        phases,
+        attempts: args
+            .stall_limit
+            .map(|stall_limit| AttemptPolicy { stall_limit }),
+        memory,
+    };
     LoopPlan::new(LoopPlanParts {
         system: b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec(),
         task,
@@ -510,6 +682,7 @@ fn plan_for(
             .verifier
             .as_ref()
             .map(|name| FinishVerifier { name: name.clone() }),
+        policy,
     })
     .map_err(|e| e.to_string())
 }
@@ -616,6 +789,12 @@ fn frontier_line(log: &LoopLog) -> &'static str {
 }
 
 fn run(args: Args) -> Result<(), String> {
+    // The memory first: a build without it refuses before anything is
+    // written.
+    let mut memory = match &args.memory {
+        None => None,
+        Some((dir, _)) => Some(ShardMemory::open(dir, MEMORY_NAME).map_err(|e| e.to_string())?),
+    };
     let task = fs::read(&args.task)
         .map_err(|e| format!("cannot read the task file {}: {e}", args.task.display()))?;
     if std::str::from_utf8(&task).is_err() {
@@ -703,7 +882,18 @@ fn run(args: Args) -> Result<(), String> {
     let mut tools = EnginePort::new(&engine);
 
     let started = SystemTime::now();
-    let ran = if plan.parts().verifier.is_some() {
+    let ran = if let Some(memory) = memory.as_mut() {
+        let mut checker = EngineeringVerifier;
+        let ports = LoopPorts {
+            verifier: if plan.parts().verifier.is_some() {
+                Some(&mut checker)
+            } else {
+                None
+            },
+            memory: Some(memory),
+        };
+        run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
+    } else if plan.parts().verifier.is_some() {
         // The one checker `--verifier` accepts.
         let mut checker = EngineeringVerifier;
         run_loop_verified(

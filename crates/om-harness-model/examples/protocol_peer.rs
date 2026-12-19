@@ -32,7 +32,7 @@
 //! `no-finish-reason`, `tool-calls-empty`, `args-object`, `call-no-id`,
 //! `content-null`, `content-absent`, `unknown-members`, `models`,
 //! `models-none`, `huge-header`, `status-garbage`, `content-encoding`,
-//! `reset`, `stall`, `hold`. See `fixture` below for each.
+//! `reset`, `stall`, `hold`, `served`. See `fixture` below for each.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -327,6 +327,26 @@ fn fixture(fields: &[&str]) -> Serve {
         "reset" => Serve::Reset,
         "stall" => Serve::Stall(arg(1).parse().unwrap_or(5000)),
         "hold" => Serve::Hold,
+        // `served<TAB>VALUE<TAB>FIXTURE...`: the inner fixture's answer with
+        // an `x-om-request-id: VALUE` header after the status line, the way
+        // om-server marks every answer.
+        "served" if fields.len() > 2 => match fixture(&fields[2..]) {
+            Serve::Bytes(bytes) => {
+                let line_end = bytes
+                    .windows(2)
+                    .position(|w| w == b"\r\n")
+                    .map_or(bytes.len(), |i| i + 2);
+                let mut out = bytes[..line_end].to_vec();
+                out.extend_from_slice(format!("x-om-request-id: {}\r\n", arg(1)).as_bytes());
+                out.extend_from_slice(&bytes[line_end..]);
+                Serve::Bytes(out)
+            }
+            _ => Serve::Bytes(http(
+                "500 Fixture Error",
+                &[("Content-Length", "0".to_string())],
+                b"",
+            )),
+        },
         other => {
             let body = format!("unknown fixture {other}");
             Serve::Bytes(http(

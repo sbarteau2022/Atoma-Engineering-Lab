@@ -252,6 +252,7 @@ fn plan(turns: u32, process_calls: u32) -> LoopPlan {
         capabilities: om_ir::harness::CapabilitySet::empty(),
         archive: None,
         verifier: None,
+        policy: Default::default(),
     })
     .unwrap_or_else(|e| panic!("the plan is not valid: {e}"))
 }
@@ -329,6 +330,8 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         Disposition::Finished { .. } => OutcomeClass::Finished,
         Disposition::FinishRefused { .. } => OutcomeClass::Refused,
         Disposition::Recalled { .. } => OutcomeClass::Recalled,
+        Disposition::Noted { .. } | Disposition::Memory { .. } => OutcomeClass::Recalled,
+        Disposition::MemoryFailed { .. } => OutcomeClass::ExecutorFailed,
     }
 }
 

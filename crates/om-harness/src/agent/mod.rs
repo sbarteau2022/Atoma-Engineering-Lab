@@ -48,11 +48,14 @@ pub mod sitrep;
 
 pub use log::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION, MAX_ENTRY_BYTES};
 pub use ports::{
-    Dispatched, EnginePort, ModelError, ModelPort, Reading, RunControl, ToolPort, VerifierPort,
-    VerifyAnswer,
+    Dispatched, EnginePort, LoopPorts, MemoryPort, ModelError, ModelPort, Reading, RunControl,
+    ToolPort, VerifierPort, VerifyAnswer,
 };
 pub use replay::replay_loop;
-pub use run::{run_loop, run_loop_verified, FaultSite, LoopAbort, LoopFault, LoopRun};
+pub use run::{
+    approach_digest, run_loop, run_loop_ports, run_loop_verified, FaultSite, LoopAbort, LoopFault,
+    LoopRun,
+};
 pub use sitrep::{
     facts as sitrep_facts, facts_from_folder as sitrep_facts_from_folder,
     readback as sitrep_readback, render as sitrep_render, verify as sitrep_verify,

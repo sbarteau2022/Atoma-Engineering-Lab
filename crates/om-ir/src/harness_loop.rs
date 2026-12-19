@@ -149,6 +149,15 @@ pub const LOOP_PLAN_VERSION_ARCHIVE: u16 = 2;
 /// The loop plan encoding version of a plan that names a finish verifier
 /// (packet PH-2). Version 1 and version 2 bytes are unchanged.
 pub const LOOP_PLAN_VERSION_VERIFIER: u16 = 3;
+/// The loop plan encoding version of a plan whose [`RunPolicy`] asks
+/// anything (packet LOOP-2).
+pub const LOOP_PLAN_VERSION_POLICY: u16 = 4;
+/// Most build tools a phased plan names.
+pub const MAX_BUILD_TOOLS: usize = 64;
+/// Largest stall limit of an attempt policy.
+pub const MAX_STALL_LIMIT: u32 = 64;
+/// Largest recall limit of a named memory.
+pub const MAX_RECALL_LIMIT: u32 = 32;
 /// First bytes of an archived span encoding (packet PH-1).
 pub const SPAN_MAGIC: &[u8; 12] = b"om-loop-span";
 /// The archived span encoding version this build writes and reads.
@@ -423,6 +432,21 @@ pub enum ToolTarget {
     /// 0), and answers with the message as the model was shown it, read back
     /// from the store by digest. No executor is asked.
     Recall,
+    /// The loop's typed research record (packet LOOP-2, the research phase
+    /// of a phased plan). It takes exactly three required strings,
+    /// `finding`, `question` and `source`, each non-empty. The record is
+    /// [`encode_note`] of them, kept in the store; no executor is asked.
+    Research,
+    /// The loop's typed hypothesis record (packet LOOP-2, the hypothesize
+    /// phase). It takes exactly three required strings, `claim`,
+    /// `refuted_if` and `test`, each non-empty. Kept as [`encode_note`].
+    Hypothesis,
+    /// A commit to the plan's named memory through the memory port (packet
+    /// LOOP-2). It takes exactly one required string, `summary`.
+    MemoryCommit,
+    /// A recall from the plan's named memory through the memory port. It
+    /// takes exactly one required string, `query`.
+    MemoryRecall,
 }
 
 /// A tool as the plan declares it: the offer and what a call does.
@@ -556,6 +580,61 @@ pub struct FinishVerifier {
     pub name: Vec<u8>,
 }
 
+/// The phases of a phased plan (packet LOOP-2, owner answer A-4: every run
+/// researches and hypothesizes before it builds). A call of a build tool is
+/// refused until the run holds a research record and a hypothesis record; a
+/// hypothesis is refused until it holds a research record. The refusal
+/// names the missing record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhasePolicy {
+    /// The names of the build-phase tools, 1 to 64, strictly ascending, each
+    /// a declared tool that is not the research or the hypothesis tool.
+    pub build_tools: Vec<Vec<u8>>,
+}
+
+/// Fail forward (packet LOOP-2, R22 card section 12). Each `finish` of a
+/// plan with a verifier is an attempt at the verifier's gate and leaves an
+/// [`EntryKind::Attempt`] record. A plan with this policy needs a verifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttemptPolicy {
+    /// After this many stalled attempts at the gate the run closes with
+    /// [`LoopOutcome::Stalled`], 1 ..= 64.
+    pub stall_limit: u32,
+}
+
+/// The memory a plan names (packet LOOP-2, H-LIB-2). The plan names it and
+/// declares the commit and recall tools; the caller hands the loop the port.
+/// Where the memory lives (a directory) is not in the plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryRef {
+    /// 1 to 64 bytes of `[A-Za-z0-9_-]`.
+    pub name: Vec<u8>,
+    /// How many entries one recall asks for, 1 ..= 32.
+    pub recall_limit: u32,
+}
+
+/// What a plan asks of the loop beyond the rules every plan has (packet
+/// LOOP-2). All of it is opt-in: [`RunPolicy::default`] asks nothing, and a
+/// plan that asks nothing has the encoding and the digest it had before.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunPolicy {
+    /// Read the run control after each model attempt and after each tool
+    /// returns, and record the server's request id when the model port has
+    /// one ([`InputPoint::AfterModel`], [`InputPoint::AfterTool`],
+    /// [`EntryKind::Served`]).
+    pub hooks: bool,
+    pub phases: Option<PhasePolicy>,
+    pub attempts: Option<AttemptPolicy>,
+    pub memory: Option<MemoryRef>,
+}
+
+impl RunPolicy {
+    /// True when the policy asks nothing.
+    pub fn is_empty(&self) -> bool {
+        !self.hooks && self.phases.is_none() && self.attempts.is_none() && self.memory.is_none()
+    }
+}
+
 /// The fields of a plan, before they are checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoopPlanParts {
@@ -582,6 +661,9 @@ pub struct LoopPlanParts {
     /// and the version 1 or 2 encoding, including a version 2 plan that has
     /// an archive and no verifier. `Some` is version 3.
     pub verifier: Option<FinishVerifier>,
+    /// Packet LOOP-2. An empty policy keeps the version 1, 2 or 3 encoding;
+    /// any other is version 4.
+    pub policy: RunPolicy,
 }
 
 /// A plan that has passed every rule in the module documentation. Private
@@ -624,6 +706,7 @@ impl LoopPlan {
         let mut out = Vec::new();
         out.extend_from_slice(LOOP_PLAN_MAGIC);
         let version = match (&p.archive, &p.verifier) {
+            _ if !p.policy.is_empty() => LOOP_PLAN_VERSION_POLICY,
             (_, Some(_)) => LOOP_PLAN_VERSION_VERIFIER,
             (Some(_), None) => LOOP_PLAN_VERSION_ARCHIVE,
             (None, None) => LOOP_PLAN_VERSION,
@@ -667,6 +750,24 @@ impl LoopPlan {
         put_u32(&mut out, p.capabilities.grants().len());
         for grant in p.capabilities.grants() {
             out.extend_from_slice(&grant.encode());
+        }
+        if version == LOOP_PLAN_VERSION_POLICY {
+            match &p.archive {
+                None => put_u8(&mut out, 0x01),
+                Some(a) => {
+                    put_u8(&mut out, 0x02);
+                    put_archive(&mut out, a);
+                }
+            }
+            match &p.verifier {
+                None => put_u8(&mut out, 0x01),
+                Some(v) => {
+                    put_u8(&mut out, 0x02);
+                    put_bytes(&mut out, &v.name);
+                }
+            }
+            put_policy(&mut out, &p.policy);
+            return out;
         }
         match (&p.archive, &p.verifier) {
             (Some(a), None) => put_archive(&mut out, a),
@@ -772,7 +873,36 @@ impl LoopPlan {
                 format!("cause=\"{cause}\""),
             )
         })?;
+        let mut policy = RunPolicy::default();
         let (archive, verifier) = match version {
+            LOOP_PLAN_VERSION_POLICY => {
+                let (at, tag) = r.tag("policy plan archive")?;
+                let archive = match tag {
+                    0x01 => None,
+                    0x02 => Some(read_archive(&mut r)?),
+                    other => return Err(r.unknown_tag("policy plan archive", at, other)),
+                };
+                let (at, tag) = r.tag("policy plan verifier")?;
+                let verifier = match tag {
+                    0x01 => None,
+                    0x02 => Some(FinishVerifier {
+                        name: r.text("verifier name", 1, MAX_NAME_BYTES)?,
+                    }),
+                    other => return Err(r.unknown_tag("policy plan verifier", at, other)),
+                };
+                let at = r.at();
+                policy = read_policy(&mut r)?;
+                if policy.is_empty() {
+                    // One plan, one byte string: a plan that asks nothing
+                    // is version 1, 2 or 3.
+                    return Err(r.refuse_at(
+                        at,
+                        "a version 4 plan whose policy asks nothing",
+                        "policy=empty",
+                    ));
+                }
+                (archive, verifier)
+            }
             LOOP_PLAN_VERSION_ARCHIVE => (Some(read_archive(&mut r)?), None),
             LOOP_PLAN_VERSION_VERIFIER => {
                 let (at, tag) = r.tag("finish verifier archive")?;
@@ -799,6 +929,7 @@ impl LoopPlan {
             capabilities,
             archive,
             verifier,
+            policy,
         };
         // Offsets cannot be kept for rules over a whole plan; the first one
         // broken is named at the start of the plan body.
@@ -828,6 +959,75 @@ fn read_archive(r: &mut Reader<'_>) -> Result<ArchivePolicy, OmError> {
     })
 }
 
+fn put_policy(out: &mut Vec<u8>, p: &RunPolicy) {
+    put_bool(out, p.hooks);
+    match &p.phases {
+        None => put_u8(out, 0x01),
+        Some(ph) => {
+            put_u8(out, 0x02);
+            put_u32(out, ph.build_tools.len());
+            for name in &ph.build_tools {
+                put_bytes(out, name);
+            }
+        }
+    }
+    match &p.attempts {
+        None => put_u8(out, 0x01),
+        Some(a) => {
+            put_u8(out, 0x02);
+            out.extend_from_slice(&a.stall_limit.to_le_bytes());
+        }
+    }
+    match &p.memory {
+        None => put_u8(out, 0x01),
+        Some(m) => {
+            put_u8(out, 0x02);
+            put_bytes(out, &m.name);
+            out.extend_from_slice(&m.recall_limit.to_le_bytes());
+        }
+    }
+}
+
+fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
+    let hooks = r.bool_("hooks")?;
+    let (at, tag) = r.tag("phases")?;
+    let phases = match tag {
+        0x01 => None,
+        0x02 => {
+            let n = r.count("build tools", MAX_BUILD_TOOLS)?;
+            let mut build_tools = Vec::with_capacity(n);
+            for _ in 0..n {
+                build_tools.push(r.text("build tool name", 0, MAX_NAME_BYTES)?);
+            }
+            Some(PhasePolicy { build_tools })
+        }
+        other => return Err(r.unknown_tag("phases", at, other)),
+    };
+    let (at, tag) = r.tag("attempts")?;
+    let attempts = match tag {
+        0x01 => None,
+        0x02 => Some(AttemptPolicy {
+            stall_limit: r.u32("stall limit")?,
+        }),
+        other => return Err(r.unknown_tag("attempts", at, other)),
+    };
+    let (at, tag) = r.tag("memory")?;
+    let memory = match tag {
+        0x01 => None,
+        0x02 => Some(MemoryRef {
+            name: r.text("memory name", 0, MAX_NAME_BYTES)?,
+            recall_limit: r.u32("recall limit")?,
+        }),
+        other => return Err(r.unknown_tag("memory", at, other)),
+    };
+    Ok(RunPolicy {
+        hooks,
+        phases,
+        attempts,
+        memory,
+    })
+}
+
 /// Reads the plan's magic and version: version 1 (no archive policy and no
 /// verifier), version 2 (an archive policy follows the capabilities) or
 /// version 3 (a finish verifier, and an archive policy only if its tag says so).
@@ -845,12 +1045,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
     if found != LOOP_PLAN_VERSION
         && found != LOOP_PLAN_VERSION_ARCHIVE
         && found != LOOP_PLAN_VERSION_VERIFIER
+        && found != LOOP_PLAN_VERSION_POLICY
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY}"
             ),
         ));
     }
@@ -935,9 +1136,52 @@ pub fn check_offer(index: usize, offer: &ToolOffer) -> Result<(), (String, Strin
     check_params(index, &offer.params)
 }
 
-fn check_tool(index: usize, tool: &ToolDecl) -> Result<(), Broken> {
+/// True when `params` are exactly required strings with these names, in
+/// this (ascending) order.
+fn exactly_strings(params: &[ParamDecl], names: &[&[u8]]) -> bool {
+    params.len() == names.len()
+        && params.iter().zip(names).all(|(p, name)| {
+            p.name.as_slice() == *name && matches!(p.ty, ParamType::Str { .. }) && p.required
+        })
+}
+
+/// Every string parameter's limit is at most `max` bytes.
+fn strings_within(params: &[ParamDecl], max: usize) -> bool {
+    params.iter().all(|p| match p.ty {
+        ParamType::Str { max_bytes } => max_bytes as usize <= max,
+        _ => true,
+    })
+}
+
+/// The finish parameters of a plan with an attempt policy (packet LOOP-2):
+/// `answers` (a required integer from 0), `cause` and `changes` (required
+/// strings) and `summary` (an optional string).
+fn attempt_finish_params(params: &[ParamDecl]) -> bool {
+    match params {
+        [a, c, h, s] => {
+            a.name == b"answers"
+                && matches!(a.ty, ParamType::Int { lo, .. } if lo >= 0)
+                && a.required
+                && exactly_strings(&[c.clone(), h.clone()], &[b"cause", b"changes"])
+                && s.name == b"summary"
+                && matches!(s.ty, ParamType::Str { .. })
+                && !s.required
+        }
+        _ => false,
+    }
+}
+
+fn check_tool(index: usize, tool: &ToolDecl, attempts: bool) -> Result<(), Broken> {
     check_offer(index, &tool.offer)?;
     match &tool.target {
+        ToolTarget::Finish if attempts => {
+            if !attempt_finish_params(&tool.offer.params) {
+                return Err(broken(
+                    "under an attempt policy the finish tool takes exactly answers (a required integer from 0), cause and changes (required strings) and summary (an optional string)",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
         ToolTarget::Finish => {
             let ok = match tool.offer.params.as_slice() {
                 [] => true,
@@ -947,6 +1191,44 @@ fn check_tool(index: usize, tool: &ToolDecl) -> Result<(), Broken> {
             if !ok {
                 return Err(broken(
                     "the finish tool takes at most an optional string parameter named summary",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
+        ToolTarget::Research => {
+            if !exactly_strings(&tool.offer.params, &[b"finding", b"question", b"source"])
+                || !strings_within(&tool.offer.params, MAX_NOTE_FIELD_BYTES)
+            {
+                return Err(broken(
+                    "the research tool takes exactly three required strings of at most 16384 bytes, finding, question and source",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
+        ToolTarget::Hypothesis => {
+            if !exactly_strings(&tool.offer.params, &[b"claim", b"refuted_if", b"test"])
+                || !strings_within(&tool.offer.params, MAX_NOTE_FIELD_BYTES)
+            {
+                return Err(broken(
+                    "the hypothesis tool takes exactly three required strings of at most 16384 bytes, claim, refuted_if and test",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
+        ToolTarget::MemoryCommit => {
+            if !exactly_strings(&tool.offer.params, &[b"summary"])
+                || !strings_within(&tool.offer.params, MAX_MEMORY_TEXT_BYTES)
+            {
+                return Err(broken(
+                    "the memory commit tool takes exactly one required string of at most 65536 bytes, summary",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
+        ToolTarget::MemoryRecall => {
+            if !exactly_strings(&tool.offer.params, &[b"query"]) {
+                return Err(broken(
+                    "the memory recall tool takes exactly one required string, query",
                     format!("tool={index}, params={}", tool.offer.params.len()),
                 ));
             }
@@ -1055,8 +1337,17 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
     }
     let mut finish = 0usize;
     let mut recall = 0usize;
+    let (mut research, mut hypothesis, mut commit, mut recollect) =
+        (0usize, 0usize, 0usize, 0usize);
     for (at, tool) in p.tools.iter().enumerate() {
-        check_tool(at, tool)?;
+        check_tool(at, tool, p.policy.attempts.is_some())?;
+        match tool.target {
+            ToolTarget::Research => research += 1,
+            ToolTarget::Hypothesis => hypothesis += 1,
+            ToolTarget::MemoryCommit => commit += 1,
+            ToolTarget::MemoryRecall => recollect += 1,
+            _ => {}
+        }
         if p.tools[..at]
             .iter()
             .any(|t| t.offer.name == tool.offer.name)
@@ -1112,6 +1403,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
             ));
         }
     }
+    check_policy(p, research, hypothesis, commit, recollect)?;
     if let Some(v) = &p.verifier {
         if !valid_name(&v.name) {
             return Err(broken(
@@ -1251,6 +1543,101 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
     Ok(())
 }
 
+/// The rules of a [`RunPolicy`] (packet LOOP-2). `research` and the other
+/// counts are how many tools of each loop-answered target the plan declares.
+fn check_policy(
+    p: &LoopPlanParts,
+    research: usize,
+    hypothesis: usize,
+    commit: usize,
+    recall: usize,
+) -> Result<(), Broken> {
+    let policy = &p.policy;
+    let phased = usize::from(policy.phases.is_some());
+    if research != phased || hypothesis != phased {
+        return Err(broken(
+            "a phased plan declares exactly one research tool and one hypothesis tool, and a plan without phases declares none",
+            format!(
+                "research_tools={research}, hypothesis_tools={hypothesis}, phased={}",
+                policy.phases.is_some()
+            ),
+        ));
+    }
+    if let Some(phases) = &policy.phases {
+        if phases.build_tools.is_empty() || phases.build_tools.len() > MAX_BUILD_TOOLS {
+            return Err(broken(
+                "a phased plan names 1 to 64 build tools",
+                format!("build_tools={}", phases.build_tools.len()),
+            ));
+        }
+        let mut previous: Option<&[u8]> = None;
+        for (at, name) in phases.build_tools.iter().enumerate() {
+            if previous.is_some_and(|prev| name.as_slice() <= prev) {
+                return Err(broken(
+                    "the build tools are not strictly ascending by name",
+                    format!("build_tool={at}, name={}", shown(name)),
+                ));
+            }
+            previous = Some(name);
+            let declared = p.tools.iter().find(|t| t.offer.name == *name);
+            match declared.map(|t| &t.target) {
+                None => {
+                    return Err(broken(
+                        "a build tool names no declared tool",
+                        format!("build_tool={at}, name={}", shown(name)),
+                    ))
+                }
+                Some(ToolTarget::Research | ToolTarget::Hypothesis) => {
+                    return Err(broken(
+                        "a build tool names the research or the hypothesis tool",
+                        format!("build_tool={at}, name={}", shown(name)),
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    if let Some(a) = &policy.attempts {
+        if a.stall_limit == 0 || a.stall_limit > MAX_STALL_LIMIT {
+            return Err(broken(
+                "the stall limit is outside 1 ..= 64",
+                format!("stall_limit={}", a.stall_limit),
+            ));
+        }
+        if p.verifier.is_none() {
+            return Err(broken(
+                "an attempt policy needs a finish verifier: the verifier is the gate an attempt is measured at",
+                "verifier=none",
+            ));
+        }
+    }
+    let named = usize::from(policy.memory.is_some());
+    if commit != named || recall != named {
+        return Err(broken(
+            "a plan that names a memory declares exactly one memory commit tool and one memory recall tool, and a plan that names none declares neither",
+            format!(
+                "commit_tools={commit}, recall_tools={recall}, memory={}",
+                policy.memory.is_some()
+            ),
+        ));
+    }
+    if let Some(m) = &policy.memory {
+        if !valid_name(&m.name) {
+            return Err(broken(
+                "a memory name is not 1 to 64 bytes of [A-Za-z0-9_-]",
+                format!("name={}", shown(&m.name)),
+            ));
+        }
+        if m.recall_limit == 0 || m.recall_limit > MAX_RECALL_LIMIT {
+            return Err(broken(
+                "a memory's recall limit is outside 1 ..= 32",
+                format!("recall_limit={}", m.recall_limit),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn put_param(out: &mut Vec<u8>, p: &ParamDecl) {
     put_bytes(out, &p.name);
     match p.ty {
@@ -1308,6 +1695,10 @@ fn put_tool_decl(out: &mut Vec<u8>, tool: &ToolDecl) {
             out.extend_from_slice(&p.max_output_bytes.to_le_bytes());
         }
         ToolTarget::Recall => put_u8(out, 0x04),
+        ToolTarget::Research => put_u8(out, 0x05),
+        ToolTarget::Hypothesis => put_u8(out, 0x06),
+        ToolTarget::MemoryCommit => put_u8(out, 0x07),
+        ToolTarget::MemoryRecall => put_u8(out, 0x08),
     }
 }
 
@@ -1423,6 +1814,10 @@ fn read_tool_decl(r: &mut Reader<'_>) -> Result<ToolDecl, OmError> {
             })
         }
         0x04 => ToolTarget::Recall,
+        0x05 => ToolTarget::Research,
+        0x06 => ToolTarget::Hypothesis,
+        0x07 => ToolTarget::MemoryCommit,
+        0x08 => ToolTarget::MemoryRecall,
         other => return Err(r.unknown_tag("tool target", at, other)),
     };
     Ok(ToolDecl { offer, target })
@@ -2218,6 +2613,10 @@ pub enum SchemaWhy {
     TooLong,
     /// A string that is not UTF-8 (it cannot reach a process as text).
     NotText,
+    /// A field of a typed record (a research or hypothesis note, a memory
+    /// summary or query, or an attempt's cause or change) that must say
+    /// something is empty (packet LOOP-2).
+    Empty,
 }
 
 /// Why a call was refused before any executor was asked.
@@ -2250,6 +2649,54 @@ pub enum CallRefusal {
     /// A recall named an archive this run has not made, or a message past
     /// the end of that archive (packet PH-1).
     NoSuchArchive,
+    /// Under a phased plan, a build tool was called before the run held a
+    /// research record and a hypothesis record, or a hypothesis before it
+    /// held a research record (packet LOOP-2). The flags say which record
+    /// is missing; at least one is true.
+    PhaseMissing {
+        research: bool,
+        hypothesis: bool,
+    },
+    /// An attempt at a gate whose approach digest equals an earlier
+    /// attempt's at the same gate (packet LOOP-2). `earlier` is the digest
+    /// of that attempt's [`EntryKind::Attempt`] receipt. The gate was not
+    /// asked.
+    SameApproach {
+        earlier: Digest32,
+    },
+    /// An attempt that does not say what it answers or what it changes
+    /// (packet LOOP-2). The gate was not asked.
+    AttemptUnstated(AttemptFault),
+}
+
+/// Why an attempt was refused as unstated (packet LOOP-2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttemptFault {
+    /// `answers` is 0 and the run has made an attempt at this gate before: a
+    /// new attempt names the attempt it answers.
+    NamesNone,
+    /// `answers` names no attempt this run made at this gate.
+    NoSuchAttempt,
+    /// `answers` names an attempt and `cause` (why that attempt failed) is
+    /// empty.
+    NoCause,
+    /// `answers` names an attempt and `changes` (what this attempt changes)
+    /// is empty.
+    NoChange,
+}
+
+/// Which typed record a note is (packet LOOP-2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteKind {
+    Research,
+    Hypothesis,
+}
+
+/// Which memory operation a call made (packet LOOP-2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryOp {
+    Commit,
+    Recall,
 }
 
 /// What became of one call of a turn.
@@ -2292,6 +2739,20 @@ pub enum Disposition {
     /// A recall answered from the store (packet PH-1): `span` is the digest
     /// of the archived span read back, `message` the index in it.
     Recalled { span: Digest32, message: u32 },
+    /// A typed research or hypothesis record was kept (packet LOOP-2).
+    /// `record` is the digest of its [`encode_note`] bytes in the store.
+    Noted { kind: NoteKind, record: Digest32 },
+    /// The memory port answered (packet LOOP-2). `memory` is the port's
+    /// identity; `answer` the digest of the [`MemoryAnswer::encode`] bytes in
+    /// the store, which replay reads instead of the memory.
+    Memory {
+        op: MemoryOp,
+        memory: Digest32,
+        answer: Digest32,
+    },
+    /// The memory port was asked and could not answer (packet LOOP-2). Its
+    /// words are in the run's faults, beside the chain.
+    MemoryFailed { op: MemoryOp, memory: Digest32 },
 }
 
 /// One call of a turn, by digest. `shown` is the digest of the text the model
@@ -2375,6 +2836,10 @@ pub enum LoopOutcome {
     Cancelled,
     /// The model could not be reached or read (C47, C71).
     ModelFailed(ModelFailureKind),
+    /// The plan's number of stalled attempts at the gate was reached
+    /// (packet LOOP-2, fail forward): the step closed with a failure
+    /// record.
+    Stalled,
 }
 
 /// What the summary of a close is (C75 b: labelled, never passed off as a
@@ -2404,9 +2869,57 @@ pub enum InputPoint {
     BeforeCall(u32),
     /// After the wait before retry number `attempt` (1 for the first retry).
     AfterWait(u32),
+    /// After model attempt `attempt` of the turn returned, a reply or a
+    /// failure (from 1). Read only under a plan whose policy asks for hooks
+    /// (packet LOOP-2).
+    AfterModel(u32),
+    /// After call `index` of the turn returned from its executor or the
+    /// memory port. Read only under a plan whose policy asks for hooks.
+    AfterTool(u32),
 }
 
-/// The six kinds of entry of the chain.
+/// What the gate measured for one attempt (packet LOOP-2): the verifier's
+/// own answer, never the model's claim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateResult {
+    /// The verifier passed; the digest of its pass receipt.
+    Passed(Digest32),
+    /// The verifier refused; the digest of its findings.
+    Failed(Digest32),
+}
+
+/// One attempt at a gate (packet LOOP-2, R22 card section 12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttemptBody {
+    pub turn: u32,
+    /// The call of the turn that made the attempt (the `finish`).
+    pub call: u32,
+    /// The attempt's number at this gate, from 1.
+    pub number: u32,
+    /// SHA-256 of the gate's name (the verifier).
+    pub gate: Digest32,
+    /// The approach digest (see `om-harness`'s run module for its bytes).
+    pub approach: Digest32,
+    /// The attempt this one answers, 0 for none (the first).
+    pub answers: u32,
+    /// Digest of the stated cause of the answered attempt's failure, as
+    /// stored (the empty string's digest for a first attempt that states
+    /// none).
+    pub cause: Digest32,
+    /// Digest of what this attempt states it changes, as stored.
+    pub changes: Digest32,
+    pub result: GateResult,
+    /// Whether the gate result moved from the answered attempt's: passed,
+    /// or findings whose digest differs. True for a first attempt.
+    pub moved: bool,
+    /// Whether this attempt is stalled: not moved, and no new memory entry
+    /// since the attempt before it at this gate.
+    pub stalled: bool,
+    /// Stalled attempts at this gate so far, this one included.
+    pub stalled_total: u32,
+}
+
+/// The eight kinds of entry of the chain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EntryKind {
     /// First entry. `plan` is SHA-256 of the plan's encoding; `model` the
@@ -2427,6 +2940,7 @@ pub enum EntryKind {
     /// ```text
     /// 0x02 turn:u32 (>= 1) point elapsed_millis:u64 cancelled:bool
     /// point = 0x01 turn_start | 0x02 before_call index:u32 | 0x03 after_wait attempt:u32
+    ///       | 0x04 after_model attempt:u32 (>= 1) | 0x05 after_tool index:u32
     /// ```
     Input {
         turn: u32,
@@ -2466,10 +2980,16 @@ pub enum EntryKind {
     ///             | 0x06 recalled span:digest message:u32
     ///             | 0x07 finished summary:digest pass:digest
     ///             | 0x08 finish_refused findings:digest
+    ///             | 0x09 noted kind:u8 (0x01 research | 0x02 hypothesis) record:digest
+    ///             | 0x0a memory op:u8 (0x01 commit | 0x02 recall) memory:digest answer:digest
+    ///             | 0x0b memory_failed op:u8 memory:digest
     /// reason = 0x01 unknown_tool | 0x02 args_malformed fault:u8 | 0x03 schema field:digest why:u8
     ///        | 0x04 finish_beside_others | 0x05 reply_truncated | 0x06 call_budget
     ///        | 0x07 tool_budget | 0x08 denied argument:u32 | 0x09 skipped cause:u8
-    ///        | 0x0a no_such_archive
+    ///        | 0x0a no_such_archive | 0x0b phase_missing missing:u8 (1 research, 2 hypothesis, 3 both)
+    ///        | 0x0c same_approach earlier:digest
+    ///        | 0x0d attempt_unstated fault:u8 (1 names_none, 2 no_such_attempt, 3 no_cause, 4 no_change)
+    /// why = 0x01 missing .. 0x06 not_text | 0x07 empty
     /// ended = 0x01 exited code:i32 | 0x02 signaled | 0x03 timed_out | 0x04 output_limit
     ///       | 0x05 tool_returned | 0x06 tool_failed
     /// ```
@@ -2496,13 +3016,37 @@ pub enum EntryKind {
         messages: u32,
         pinned: Digest32,
     },
+    /// One attempt at a gate (packet LOOP-2). Minted after the verifier
+    /// answered a `finish` of a plan with an attempt policy, before the turn
+    /// receipt.
+    ///
+    /// ```text
+    /// 0x07 turn:u32 (>= 1) call:u32 number:u32 (>= 1) gate:digest approach:digest
+    ///      answers:u32 (< number) cause:digest changes:digest
+    ///      result:(0x01 passed pass:digest | 0x02 failed findings:digest)
+    ///      moved:bool stalled:bool stalled_total:u32
+    /// ```
+    Attempt(AttemptBody),
+    /// The request id the server gave for model attempt `attempt` of turn
+    /// `turn` (packet LOOP-2; om-server's `x-om-request-id`). Minted after
+    /// the `AfterModel` reading of that attempt, only under hooks and only
+    /// when the model port has one.
+    ///
+    /// ```text
+    /// 0x08 turn:u32 (>= 1) attempt:u32 (>= 1) request_id:u64
+    /// ```
+    Served {
+        turn: u32,
+        attempt: u32,
+        request_id: u64,
+    },
     /// The one typed outcome, last in the chain.
     ///
     /// ```text
     /// 0x05 outcome turns:u32 tool_calls:u32 tokens:u64 summary:(0x01 | 0x02 label:u8 digest)
     /// outcome = 0x01 finished | 0x02 idle_limit | 0x03 turn_limit | 0x04 token_ceiling
     ///         | 0x05 time_budget | 0x06 tool_call_limit | 0x07 context_window
-    ///         | 0x08 cancelled | 0x09 model_failed kind:u8
+    ///         | 0x08 cancelled | 0x09 model_failed kind:u8 | 0x0a stalled
     /// label = 0x01 finish_claim | 0x02 partial_last_text | 0x03 time_summary
     /// ```
     Close {
@@ -2608,6 +3152,7 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
                     SchemaWhy::OutOfRange => 0x04,
                     SchemaWhy::TooLong => 0x05,
                     SchemaWhy::NotText => 0x06,
+                    SchemaWhy::Empty => 0x07,
                 },
             );
         }
@@ -2631,6 +3176,29 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
             );
         }
         CallRefusal::NoSuchArchive => put_u8(out, 0x0a),
+        CallRefusal::PhaseMissing {
+            research,
+            hypothesis,
+        } => {
+            put_u8(out, 0x0b);
+            put_u8(out, u8::from(*research) | (u8::from(*hypothesis) << 1));
+        }
+        CallRefusal::SameApproach { earlier } => {
+            put_u8(out, 0x0c);
+            put_digest(out, earlier);
+        }
+        CallRefusal::AttemptUnstated(fault) => {
+            put_u8(out, 0x0d);
+            put_u8(
+                out,
+                match fault {
+                    AttemptFault::NamesNone => 0x01,
+                    AttemptFault::NoSuchAttempt => 0x02,
+                    AttemptFault::NoCause => 0x03,
+                    AttemptFault::NoChange => 0x04,
+                },
+            );
+        }
     }
 }
 
@@ -2659,6 +3227,7 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
                     0x04 => SchemaWhy::OutOfRange,
                     0x05 => SchemaWhy::TooLong,
                     0x06 => SchemaWhy::NotText,
+                    0x07 => SchemaWhy::Empty,
                     other => return Err(r.unknown_tag("schema reason", wat, other)),
                 },
             }
@@ -2680,6 +3249,33 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
             })
         }
         0x0a => CallRefusal::NoSuchArchive,
+        0x0b => {
+            let (mat, mask) = r.tag("missing records")?;
+            if !(1..=3).contains(&mask) {
+                return Err(r.refuse_at(
+                    mat,
+                    "a phase refusal names no missing record, or an unknown one",
+                    format!("mask={mask:#04x}"),
+                ));
+            }
+            CallRefusal::PhaseMissing {
+                research: mask & 1 != 0,
+                hypothesis: mask & 2 != 0,
+            }
+        }
+        0x0c => CallRefusal::SameApproach {
+            earlier: r.digest("earlier attempt receipt")?,
+        },
+        0x0d => {
+            let (fat, f) = r.tag("attempt fault")?;
+            CallRefusal::AttemptUnstated(match f {
+                0x01 => AttemptFault::NamesNone,
+                0x02 => AttemptFault::NoSuchAttempt,
+                0x03 => AttemptFault::NoCause,
+                0x04 => AttemptFault::NoChange,
+                other => return Err(r.unknown_tag("attempt fault", fat, other)),
+            })
+        }
         other => return Err(r.unknown_tag("call refusal", at, other)),
     })
 }
@@ -2734,7 +3330,54 @@ fn put_disposition(out: &mut Vec<u8>, d: &Disposition) {
             put_digest(out, span);
             out.extend_from_slice(&message.to_le_bytes());
         }
+        Disposition::Noted { kind, record } => {
+            put_u8(out, 0x09);
+            put_u8(
+                out,
+                match kind {
+                    NoteKind::Research => 0x01,
+                    NoteKind::Hypothesis => 0x02,
+                },
+            );
+            put_digest(out, record);
+        }
+        Disposition::Memory { op, memory, answer } => {
+            put_u8(out, 0x0a);
+            put_u8(out, memory_op_tag(*op));
+            put_digest(out, memory);
+            put_digest(out, answer);
+        }
+        Disposition::MemoryFailed { op, memory } => {
+            put_u8(out, 0x0b);
+            put_u8(out, memory_op_tag(*op));
+            put_digest(out, memory);
+        }
     }
+}
+
+fn memory_op_tag(op: MemoryOp) -> u8 {
+    match op {
+        MemoryOp::Commit => 0x01,
+        MemoryOp::Recall => 0x02,
+    }
+}
+
+fn read_memory_op(r: &mut Reader<'_>) -> Result<MemoryOp, OmError> {
+    let (at, tag) = r.tag("memory operation")?;
+    match tag {
+        0x01 => Ok(MemoryOp::Commit),
+        0x02 => Ok(MemoryOp::Recall),
+        other => Err(r.unknown_tag("memory operation", at, other)),
+    }
+}
+
+fn read_nonzero_digest(r: &mut Reader<'_>, field: &str, what: &str) -> Result<Digest32, OmError> {
+    let at = r.at();
+    let d = r.digest(field)?;
+    if d == Digest32::ZERO {
+        return Err(r.refuse_at(at, what, format!("{field}=0000000000000000")));
+    }
+    Ok(d)
 }
 
 fn read_disposition(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
@@ -2802,6 +3445,27 @@ fn read_disposition(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
             span: r.digest("recalled span digest")?,
             message: r.u32("recalled message index")?,
         },
+        0x09 => {
+            let (kat, k) = r.tag("note kind")?;
+            let kind = match k {
+                0x01 => NoteKind::Research,
+                0x02 => NoteKind::Hypothesis,
+                other => return Err(r.unknown_tag("note kind", kat, other)),
+            };
+            Disposition::Noted {
+                kind,
+                record: r.digest("note record")?,
+            }
+        }
+        0x0a => Disposition::Memory {
+            op: read_memory_op(r)?,
+            memory: read_nonzero_digest(r, "memory identity", "a memory answer names no memory")?,
+            answer: r.digest("memory answer")?,
+        },
+        0x0b => Disposition::MemoryFailed {
+            op: read_memory_op(r)?,
+            memory: read_nonzero_digest(r, "memory identity", "a memory failure names no memory")?,
+        },
         other => return Err(r.unknown_tag("disposition", at, other)),
     })
 }
@@ -2860,6 +3524,14 @@ impl LoopEntryBody {
                     InputPoint::AfterWait(a) => {
                         put_u8(&mut out, 0x03);
                         out.extend_from_slice(&a.to_le_bytes());
+                    }
+                    InputPoint::AfterModel(a) => {
+                        put_u8(&mut out, 0x04);
+                        out.extend_from_slice(&a.to_le_bytes());
+                    }
+                    InputPoint::AfterTool(i) => {
+                        put_u8(&mut out, 0x05);
+                        out.extend_from_slice(&i.to_le_bytes());
                     }
                 }
                 out.extend_from_slice(&elapsed_millis.to_le_bytes());
@@ -2941,6 +3613,7 @@ impl LoopEntryBody {
                         put_u8(&mut out, 0x09);
                         put_u8(&mut out, kind.tag());
                     }
+                    LoopOutcome::Stalled => put_u8(&mut out, 0x0a),
                 }
                 out.extend_from_slice(&turns.to_le_bytes());
                 out.extend_from_slice(&tool_calls.to_le_bytes());
@@ -2962,6 +3635,40 @@ impl LoopEntryBody {
                 out.extend_from_slice(&span_len.to_le_bytes());
                 out.extend_from_slice(&messages.to_le_bytes());
                 put_digest(&mut out, pinned);
+            }
+            EntryKind::Attempt(a) => {
+                put_u8(&mut out, 0x07);
+                out.extend_from_slice(&a.turn.to_le_bytes());
+                out.extend_from_slice(&a.call.to_le_bytes());
+                out.extend_from_slice(&a.number.to_le_bytes());
+                put_digest(&mut out, &a.gate);
+                put_digest(&mut out, &a.approach);
+                out.extend_from_slice(&a.answers.to_le_bytes());
+                put_digest(&mut out, &a.cause);
+                put_digest(&mut out, &a.changes);
+                match a.result {
+                    GateResult::Passed(d) => {
+                        put_u8(&mut out, 0x01);
+                        put_digest(&mut out, &d);
+                    }
+                    GateResult::Failed(d) => {
+                        put_u8(&mut out, 0x02);
+                        put_digest(&mut out, &d);
+                    }
+                }
+                put_bool(&mut out, a.moved);
+                put_bool(&mut out, a.stalled);
+                out.extend_from_slice(&a.stalled_total.to_le_bytes());
+            }
+            EntryKind::Served {
+                turn,
+                attempt,
+                request_id,
+            } => {
+                put_u8(&mut out, 0x08);
+                out.extend_from_slice(&turn.to_le_bytes());
+                out.extend_from_slice(&attempt.to_le_bytes());
+                out.extend_from_slice(&request_id.to_le_bytes());
             }
         }
         out
@@ -3001,6 +3708,12 @@ impl LoopEntryBody {
                     0x01 => InputPoint::TurnStart,
                     0x02 => InputPoint::BeforeCall(r.u32("call index")?),
                     0x03 => InputPoint::AfterWait(r.u32("retry attempt")?),
+                    0x04 => InputPoint::AfterModel(nonzero_u32(
+                        &mut r,
+                        "model attempt",
+                        "a reading after a model attempt names attempt 0",
+                    )?),
+                    0x05 => InputPoint::AfterTool(r.u32("call index")?),
                     other => return Err(r.unknown_tag("input point", pat, other)),
                 };
                 EntryKind::Input {
@@ -3127,6 +3840,7 @@ impl LoopEntryBody {
                                 .ok_or_else(|| r.unknown_tag("failure kind", fat, f))?,
                         )
                     }
+                    0x0a => LoopOutcome::Stalled,
                     other => return Err(r.unknown_tag("outcome", oat, other)),
                 };
                 let turns = r.u32("turns")?;
@@ -3178,11 +3892,80 @@ impl LoopEntryBody {
                     pinned: r.digest("pinned head digest")?,
                 }
             }
+            0x07 => EntryKind::Attempt(read_attempt(&mut r)?),
+            0x08 => {
+                let turn = nonzero_u32(&mut r, "turn", "a served request id names turn 0")?;
+                let attempt =
+                    nonzero_u32(&mut r, "attempt", "a served request id names attempt 0")?;
+                EntryKind::Served {
+                    turn,
+                    attempt,
+                    request_id: r.u64("request id")?,
+                }
+            }
             other => return Err(r.unknown_tag("entry kind", kat, other)),
         };
         r.finish("loop entry")?;
         Ok(LoopEntryBody { prev, seq, kind })
     }
+}
+
+fn read_attempt(r: &mut Reader<'_>) -> Result<AttemptBody, OmError> {
+    let turn = nonzero_u32(r, "turn", "an attempt names turn 0")?;
+    let call = r.u32("call")?;
+    let number = nonzero_u32(r, "attempt number", "an attempt is numbered 0")?;
+    let gate = read_nonzero_digest(r, "gate", "an attempt names no gate")?;
+    let approach = r.digest("approach")?;
+    let aat = r.at();
+    let answers = r.u32("answers")?;
+    if answers >= number {
+        return Err(r.refuse_at(
+            aat,
+            "an attempt answers itself or a later attempt",
+            format!("answers={answers}, number={number}"),
+        ));
+    }
+    let cause = r.digest("cause")?;
+    let changes = r.digest("changes")?;
+    let (rat, rtag) = r.tag("gate result")?;
+    let result = match rtag {
+        0x01 => GateResult::Passed(r.digest("gate pass")?),
+        0x02 => GateResult::Failed(r.digest("gate findings")?),
+        other => return Err(r.unknown_tag("gate result", rat, other)),
+    };
+    let moved = r.bool_("moved")?;
+    let sat = r.at();
+    let stalled = r.bool_("stalled")?;
+    if stalled && (moved || matches!(result, GateResult::Passed(_))) {
+        return Err(r.refuse_at(
+            sat,
+            "an attempt is stalled and its gate result moved or passed",
+            format!("moved={moved}"),
+        ));
+    }
+    let tat = r.at();
+    let stalled_total = r.u32("stalled total")?;
+    if stalled_total > number || (stalled && stalled_total == 0) {
+        return Err(r.refuse_at(
+            tat,
+            "an attempt's stalled count is not possible for its number",
+            format!("stalled_total={stalled_total}, number={number}, stalled={stalled}"),
+        ));
+    }
+    Ok(AttemptBody {
+        turn,
+        call,
+        number,
+        gate,
+        approach,
+        answers,
+        cause,
+        changes,
+        result,
+        moved,
+        stalled,
+        stalled_total,
+    })
 }
 
 fn nonzero_u32(r: &mut Reader<'_>, field: &str, what: &str) -> Result<u32, OmError> {
@@ -3207,6 +3990,214 @@ pub fn tool_dispatch(
         args,
         args_len,
         grant,
+    }
+}
+
+// ------------------------------------------------- typed records (LOOP-2)
+
+/// First bytes of a note encoding (a research or hypothesis record).
+pub const NOTE_MAGIC: &[u8; 12] = b"om-loop-note";
+/// The note encoding version this build writes and reads.
+pub const NOTE_VERSION: u16 = 1;
+/// Longest field of a note, in bytes.
+pub const MAX_NOTE_FIELD_BYTES: usize = 16 * 1024;
+/// First bytes of a memory answer encoding.
+pub const MEMORY_ANSWER_MAGIC: &[u8; 14] = b"om-loop-memory";
+/// The memory answer encoding version this build writes and reads.
+pub const MEMORY_ANSWER_VERSION: u16 = 1;
+/// Longest text of one recalled entry, in bytes (om-memory's own bound).
+pub const MAX_MEMORY_TEXT_BYTES: usize = 64 * 1024;
+
+/// The field names of a note of `kind`, in the order they are encoded (the
+/// ascending order of the tool's parameters).
+pub fn note_fields(kind: NoteKind) -> [&'static [u8]; 3] {
+    match kind {
+        NoteKind::Research => [b"finding", b"question", b"source"],
+        NoteKind::Hypothesis => [b"claim", b"refuted_if", b"test"],
+    }
+}
+
+/// The canonical bytes of a research or hypothesis record (packet LOOP-2):
+///
+/// ```text
+/// note = "om-loop-note" (12 bytes) version:u16 (=1) kind:u8 (0x01 research | 0x02 hypothesis)
+///        field:bytes x 3 (each 1 ..= 16384 bytes of UTF-8, in the order of [`note_fields`])
+/// ```
+///
+/// Refuses an empty, too long or non-UTF-8 field, naming it.
+pub fn encode_note(kind: NoteKind, fields: [&[u8]; 3]) -> Result<Vec<u8>, OmError> {
+    let names = note_fields(kind);
+    for (name, field) in names.iter().zip(fields) {
+        if field.is_empty() || field.len() > MAX_NOTE_FIELD_BYTES || !is_utf8(field) {
+            return Err(site_refuse(
+                "a note field is empty, too long or not UTF-8",
+                format!(
+                    "field={}, len={}, max={MAX_NOTE_FIELD_BYTES}",
+                    shown(name),
+                    field.len()
+                ),
+            ));
+        }
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(NOTE_MAGIC);
+    out.extend_from_slice(&NOTE_VERSION.to_le_bytes());
+    put_u8(
+        &mut out,
+        match kind {
+            NoteKind::Research => 0x01,
+            NoteKind::Hypothesis => 0x02,
+        },
+    );
+    for field in fields {
+        put_bytes(&mut out, field);
+    }
+    Ok(out)
+}
+
+/// Reads a note back. `encode_note(decode_note(b)) == b`.
+pub fn decode_note(bytes: &[u8]) -> Result<(NoteKind, [Vec<u8>; 3]), OmError> {
+    let mut r = Reader::for_site(bytes, 0, "harness.loop.decode");
+    r.header(NOTE_MAGIC, NOTE_VERSION, "note")?;
+    let (at, tag) = r.tag("note kind")?;
+    let kind = match tag {
+        0x01 => NoteKind::Research,
+        0x02 => NoteKind::Hypothesis,
+        other => return Err(r.unknown_tag("note kind", at, other)),
+    };
+    let mut fields: [Vec<u8>; 3] = Default::default();
+    for field in fields.iter_mut() {
+        let at = r.at();
+        *field = r.text("note field", 1, MAX_NOTE_FIELD_BYTES)?;
+        need_utf8(&r, at, "note field", field)?;
+    }
+    r.finish("note")?;
+    Ok((kind, fields))
+}
+
+/// One recalled entry of a memory answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryHit {
+    /// The entry's id in the memory (16 bytes).
+    pub entry: [u8; 16],
+    /// The digest of the receipt that admitted the entry.
+    pub receipt: Digest32,
+    /// The entry's summary text, as committed.
+    pub text: Vec<u8>,
+}
+
+/// What the memory port answered (packet LOOP-2). The loop keeps its
+/// encoding in the run's store by digest and replay reads it from there,
+/// never from the memory (H-LIB-2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MemoryAnswer {
+    /// A commit: the entry's id, its content digest, and whether it was
+    /// already held (nothing new was written).
+    Committed {
+        entry: [u8; 16],
+        content: Digest32,
+        already_present: bool,
+    },
+    /// A recall: the memory's own answer digest and the hits, best first.
+    Recalled {
+        answer: Digest32,
+        hits: Vec<MemoryHit>,
+    },
+}
+
+impl MemoryAnswer {
+    /// The canonical encoding:
+    ///
+    /// ```text
+    /// memory_answer = "om-loop-memory" (14 bytes) version:u16 (=1)
+    ///   ( 0x01 committed entry:16 content:digest already_present:bool
+    ///   | 0x02 recalled answer:digest hit_count:u32 (<= 32)
+    ///          (entry:16 receipt:digest text:bytes (1 ..= 65536, UTF-8))* )
+    /// ```
+    ///
+    /// Refuses what [`MemoryAnswer::decode`] would refuse.
+    pub fn encode(&self) -> Result<Vec<u8>, OmError> {
+        let mut out = Vec::new();
+        out.extend_from_slice(MEMORY_ANSWER_MAGIC);
+        out.extend_from_slice(&MEMORY_ANSWER_VERSION.to_le_bytes());
+        match self {
+            MemoryAnswer::Committed {
+                entry,
+                content,
+                already_present,
+            } => {
+                put_u8(&mut out, 0x01);
+                out.extend_from_slice(entry);
+                put_digest(&mut out, content);
+                put_bool(&mut out, *already_present);
+            }
+            MemoryAnswer::Recalled { answer, hits } => {
+                if hits.len() > MAX_RECALL_LIMIT as usize {
+                    return Err(site_refuse(
+                        "a memory answer holds more hits than the recall limit allows",
+                        format!("hits={}, max={MAX_RECALL_LIMIT}", hits.len()),
+                    ));
+                }
+                put_u8(&mut out, 0x02);
+                put_digest(&mut out, answer);
+                put_u32(&mut out, hits.len());
+                for (at, hit) in hits.iter().enumerate() {
+                    if hit.text.is_empty()
+                        || hit.text.len() > MAX_MEMORY_TEXT_BYTES
+                        || !is_utf8(&hit.text)
+                    {
+                        return Err(site_refuse(
+                            "a recalled entry's text is empty, too long or not UTF-8",
+                            format!("hit={at}, len={}", hit.text.len()),
+                        ));
+                    }
+                    out.extend_from_slice(&hit.entry);
+                    put_digest(&mut out, &hit.receipt);
+                    put_bytes(&mut out, &hit.text);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Reads an answer back. `decode(encode(x)) == x`.
+    pub fn decode(bytes: &[u8]) -> Result<MemoryAnswer, OmError> {
+        let mut r = Reader::for_site(bytes, 0, "harness.loop.decode");
+        r.header(MEMORY_ANSWER_MAGIC, MEMORY_ANSWER_VERSION, "memory answer")?;
+        let (at, tag) = r.tag("memory answer kind")?;
+        let id = |r: &mut Reader<'_>| -> Result<[u8; 16], OmError> {
+            let mut entry = [0u8; 16];
+            entry.copy_from_slice(r.take(16, "entry id")?);
+            Ok(entry)
+        };
+        let answer = match tag {
+            0x01 => MemoryAnswer::Committed {
+                entry: id(&mut r)?,
+                content: r.digest("entry content")?,
+                already_present: r.bool_("already present")?,
+            },
+            0x02 => {
+                let answer = r.digest("memory answer digest")?;
+                let n = r.count("hits", MAX_RECALL_LIMIT as usize)?;
+                let mut hits = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let entry = id(&mut r)?;
+                    let receipt = r.digest("hit receipt")?;
+                    let at = r.at();
+                    let text = r.text("hit text", 1, MAX_MEMORY_TEXT_BYTES)?;
+                    need_utf8(&r, at, "hit text", &text)?;
+                    hits.push(MemoryHit {
+                        entry,
+                        receipt,
+                        text,
+                    });
+                }
+                MemoryAnswer::Recalled { answer, hits }
+            }
+            other => return Err(r.unknown_tag("memory answer kind", at, other)),
+        };
+        r.finish("memory answer")?;
+        Ok(answer)
     }
 }
 
@@ -3349,6 +4340,7 @@ mod tests {
             .unwrap(),
             archive: None,
             verifier: None,
+            policy: RunPolicy::default(),
         }
     }
 
@@ -4297,6 +5289,44 @@ mod tests {
             message: 4,
         }));
         out.push(record(Disposition::Refused(CallRefusal::NoSuchArchive)));
+        // Packet LOOP-2.
+        out.push(record(Disposition::Refused(CallRefusal::Schema {
+            field: d(8),
+            why: SchemaWhy::Empty,
+        })));
+        for (research, hypothesis) in [(true, false), (false, true), (true, true)] {
+            out.push(record(Disposition::Refused(CallRefusal::PhaseMissing {
+                research,
+                hypothesis,
+            })));
+        }
+        out.push(record(Disposition::Refused(CallRefusal::SameApproach {
+            earlier: d(11),
+        })));
+        for fault in [
+            AttemptFault::NamesNone,
+            AttemptFault::NoSuchAttempt,
+            AttemptFault::NoCause,
+            AttemptFault::NoChange,
+        ] {
+            out.push(record(Disposition::Refused(CallRefusal::AttemptUnstated(
+                fault,
+            ))));
+        }
+        for kind in [NoteKind::Research, NoteKind::Hypothesis] {
+            out.push(record(Disposition::Noted {
+                kind,
+                record: d(12),
+            }));
+        }
+        for op in [MemoryOp::Commit, MemoryOp::Recall] {
+            out.push(record(Disposition::Memory {
+                op,
+                memory: d(13),
+                answer: d(14),
+            }));
+            out.push(record(Disposition::MemoryFailed { op, memory: d(13) }));
+        }
         out
     }
 
@@ -4323,6 +5353,40 @@ mod tests {
             tool_calls_total: 5,
             idle_turns: 1,
         }
+    }
+
+    /// One attempt of each shape the loop makes (packet LOOP-2).
+    fn attempts() -> Vec<AttemptBody> {
+        let first = AttemptBody {
+            turn: 2,
+            call: 0,
+            number: 1,
+            gate: d(20),
+            approach: d(21),
+            answers: 0,
+            cause: d(22),
+            changes: d(23),
+            result: GateResult::Failed(d(24)),
+            moved: true,
+            stalled: false,
+            stalled_total: 0,
+        };
+        let stalled = AttemptBody {
+            number: 3,
+            answers: 2,
+            moved: false,
+            stalled: true,
+            stalled_total: 2,
+            ..first
+        };
+        let passed = AttemptBody {
+            number: 4,
+            answers: 3,
+            result: GateResult::Passed(d(25)),
+            stalled_total: 2,
+            ..first
+        };
+        vec![first, stalled, passed]
     }
 
     fn entry(kind: EntryKind) -> LoopEntryBody {
@@ -4375,6 +5439,8 @@ mod tests {
             InputPoint::TurnStart,
             InputPoint::BeforeCall(3),
             InputPoint::AfterWait(2),
+            InputPoint::AfterModel(1),
+            InputPoint::AfterTool(0),
         ] {
             out.push(entry(EntryKind::Input {
                 turn: 1,
@@ -4392,7 +5458,16 @@ mod tests {
             LoopOutcome::ToolCallLimit,
             LoopOutcome::ContextWindow,
             LoopOutcome::Cancelled,
+            LoopOutcome::Stalled,
         ];
+        for attempt in attempts() {
+            out.push(entry(EntryKind::Attempt(attempt)));
+        }
+        out.push(entry(EntryKind::Served {
+            turn: 2,
+            attempt: 3,
+            request_id: u64::MAX,
+        }));
         for outcome in outcomes
             .into_iter()
             .chain(ModelFailureKind::ALL.map(LoopOutcome::ModelFailed))
@@ -4634,5 +5709,422 @@ mod tests {
                 grant: Some(g)
             }
         );
+    }
+
+    // ------------------------------------------------------------ LOOP-2
+
+    fn short(name: &str, max: u32) -> ParamDecl {
+        param(name, ParamType::Str { max_bytes: max }, true)
+    }
+
+    /// A plan that asks every part of the LOOP-2 policy.
+    fn policy_parts() -> LoopPlanParts {
+        let mut p = parts();
+        p.tools[0] = ToolDecl {
+            offer: offer(
+                "finish",
+                vec![
+                    param("answers", ParamType::Int { lo: 0, hi: 64 }, true),
+                    short("cause", 100),
+                    short("changes", 100),
+                    param("summary", ParamType::Str { max_bytes: 100 }, false),
+                ],
+            ),
+            target: ToolTarget::Finish,
+        };
+        p.tools.push(ToolDecl {
+            offer: offer(
+                "note_research",
+                vec![
+                    short("finding", 100),
+                    short("question", 100),
+                    short("source", 100),
+                ],
+            ),
+            target: ToolTarget::Research,
+        });
+        p.tools.push(ToolDecl {
+            offer: offer(
+                "state_hypothesis",
+                vec![
+                    short("claim", 100),
+                    short("refuted_if", 100),
+                    short("test", 100),
+                ],
+            ),
+            target: ToolTarget::Hypothesis,
+        });
+        p.tools.push(ToolDecl {
+            offer: offer("memory_commit", vec![short("summary", 100)]),
+            target: ToolTarget::MemoryCommit,
+        });
+        p.tools.push(ToolDecl {
+            offer: offer("memory_recall", vec![short("query", 100)]),
+            target: ToolTarget::MemoryRecall,
+        });
+        p.verifier = Some(FinishVerifier {
+            name: b"engineering_verify".to_vec(),
+        });
+        p.policy = RunPolicy {
+            hooks: true,
+            phases: Some(PhasePolicy {
+                build_tools: vec![b"plain".to_vec(), b"run".to_vec()],
+            }),
+            attempts: Some(AttemptPolicy { stall_limit: 3 }),
+            memory: Some(MemoryRef {
+                name: b"short_term".to_vec(),
+                recall_limit: 5,
+            }),
+        };
+        p
+    }
+
+    #[test]
+    fn a_plan_with_a_policy_is_version_4_round_trips_and_resists_damage() {
+        let plan = LoopPlan::new(policy_parts()).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &[4, 0]);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        assert_eq!(back.encode(), bytes);
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        // Each part alone is version 4 too, and round trips.
+        let mut hooks_only = parts();
+        hooks_only.policy.hooks = true;
+        let hooks_only = LoopPlan::new(hooks_only).unwrap().encode();
+        assert_eq!(&hooks_only[12..14], &[4, 0]);
+        assert_eq!(LoopPlan::decode(&hooks_only).unwrap().encode(), hooks_only);
+    }
+
+    /// H-LOOP-1: a plan that asks nothing keeps its version and its bytes.
+    #[test]
+    fn an_empty_policy_keeps_versions_1_2_and_3_and_their_bytes() {
+        let v1 = LoopPlan::new(parts()).unwrap().encode();
+        assert_eq!(&v1[12..14], &[1, 0]);
+        let v2 = LoopPlan::new(archive_parts()).unwrap().encode();
+        assert_eq!(&v2[12..14], &[2, 0]);
+        let mut verified = parts();
+        verified.verifier = Some(FinishVerifier {
+            name: b"engineering_verify".to_vec(),
+        });
+        let v3 = LoopPlan::new(verified).unwrap().encode();
+        assert_eq!(&v3[12..14], &[3, 0]);
+        for bytes in [&v1, &v2, &v3] {
+            assert_eq!(LoopPlan::decode(bytes).unwrap().encode(), *bytes);
+            assert!(LoopPlan::decode(bytes).unwrap().parts().policy.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_version_4_plan_whose_policy_asks_nothing_is_refused() {
+        // A hooks-only plan with its hooks flag turned off: the policy is
+        // the last four bytes (hooks, phases, attempts, memory).
+        let mut hooks_only = parts();
+        hooks_only.policy.hooks = true;
+        let mut bytes = LoopPlan::new(hooks_only).unwrap().encode();
+        let at = bytes.len() - 4;
+        assert_eq!(&bytes[at..], &[0x01, 0x01, 0x01, 0x01]);
+        bytes[at] = 0x00;
+        let e = message(LoopPlan::decode(&bytes).unwrap_err());
+        assert!(
+            e.contains("a version 4 plan whose policy asks nothing"),
+            "{e}"
+        );
+    }
+
+    /// One change to a plan's parts.
+    type Breaker = Box<dyn Fn(&mut LoopPlanParts)>;
+
+    #[test]
+    fn a_policy_that_breaks_a_rule_is_refused_naming_it() {
+        let cases: Vec<(&str, Breaker)> = vec![
+            (
+                "exactly one research tool",
+                Box::new(|p| {
+                    p.tools
+                        .retain(|t| !matches!(t.target, ToolTarget::Research));
+                }),
+            ),
+            (
+                "exactly one research tool",
+                Box::new(|p| p.policy.phases = None),
+            ),
+            (
+                "1 to 64 build tools",
+                Box::new(|p| {
+                    p.policy.phases = Some(PhasePolicy {
+                        build_tools: vec![],
+                    });
+                }),
+            ),
+            (
+                "not strictly ascending",
+                Box::new(|p| {
+                    p.policy.phases = Some(PhasePolicy {
+                        build_tools: vec![b"run".to_vec(), b"plain".to_vec()],
+                    });
+                }),
+            ),
+            (
+                "names no declared tool",
+                Box::new(|p| {
+                    p.policy.phases = Some(PhasePolicy {
+                        build_tools: vec![b"nothing".to_vec()],
+                    });
+                }),
+            ),
+            (
+                "names the research or the hypothesis tool",
+                Box::new(|p| {
+                    p.policy.phases = Some(PhasePolicy {
+                        build_tools: vec![b"note_research".to_vec()],
+                    });
+                }),
+            ),
+            (
+                "stall limit is outside",
+                Box::new(|p| {
+                    p.policy.attempts = Some(AttemptPolicy { stall_limit: 0 });
+                }),
+            ),
+            (
+                "stall limit is outside",
+                Box::new(|p| {
+                    p.policy.attempts = Some(AttemptPolicy { stall_limit: 65 });
+                }),
+            ),
+            (
+                "an attempt policy needs a finish verifier",
+                Box::new(|p| p.verifier = None),
+            ),
+            (
+                "exactly one memory commit tool",
+                Box::new(|p| p.policy.memory = None),
+            ),
+            (
+                "memory name is not",
+                Box::new(|p| {
+                    p.policy.memory = Some(MemoryRef {
+                        name: b"a b".to_vec(),
+                        recall_limit: 5,
+                    });
+                }),
+            ),
+            (
+                "recall limit is outside",
+                Box::new(|p| {
+                    p.policy.memory = Some(MemoryRef {
+                        name: b"m".to_vec(),
+                        recall_limit: 33,
+                    });
+                }),
+            ),
+            (
+                "under an attempt policy the finish tool",
+                Box::new(|p| {
+                    p.tools[0].offer.params.remove(0);
+                }),
+            ),
+            (
+                "the research tool takes exactly three",
+                Box::new(|p| {
+                    let t = p
+                        .tools
+                        .iter_mut()
+                        .find(|t| matches!(t.target, ToolTarget::Research))
+                        .unwrap();
+                    t.offer.params[0].ty = ParamType::Str { max_bytes: 16385 };
+                }),
+            ),
+            (
+                "the memory recall tool takes exactly one",
+                Box::new(|p| {
+                    let t = p
+                        .tools
+                        .iter_mut()
+                        .find(|t| matches!(t.target, ToolTarget::MemoryRecall))
+                        .unwrap();
+                    t.offer.params[0].required = false;
+                }),
+            ),
+        ];
+        assert!(LoopPlan::new(policy_parts()).is_ok());
+        for (want, change) in cases {
+            let mut p = policy_parts();
+            change(&mut p);
+            let e = message(LoopPlan::new(p).unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_note_round_trips_resists_damage_and_refuses_an_empty_field() {
+        for kind in [NoteKind::Research, NoteKind::Hypothesis] {
+            let bytes = encode_note(kind, [b"one", b"two", b"three"]).unwrap();
+            assert_eq!(&bytes[..12], b"om-loop-note");
+            let (back, fields) = decode_note(&bytes).unwrap();
+            assert_eq!(back, kind);
+            assert_eq!(
+                fields,
+                [b"one".to_vec(), b"two".to_vec(), b"three".to_vec()]
+            );
+            hostile(&bytes, decode_note, |(k, f)| {
+                encode_note(*k, [&f[0], &f[1], &f[2]]).unwrap()
+            });
+            for at in 0..3 {
+                let mut fields: [&[u8]; 3] = [b"a", b"b", b"c"];
+                fields[at] = b"";
+                let e = message(encode_note(kind, fields).unwrap_err());
+                assert!(e.contains("a note field is empty"), "{e}");
+                assert!(
+                    e.contains(&format!("field={}", shown(note_fields(kind)[at]))),
+                    "{e}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_memory_answer_round_trips_and_resists_damage() {
+        let answers = [
+            MemoryAnswer::Committed {
+                entry: [7; 16],
+                content: d(3),
+                already_present: false,
+            },
+            MemoryAnswer::Committed {
+                entry: [7; 16],
+                content: d(3),
+                already_present: true,
+            },
+            MemoryAnswer::Recalled {
+                answer: d(4),
+                hits: vec![],
+            },
+            MemoryAnswer::Recalled {
+                answer: d(4),
+                hits: vec![
+                    MemoryHit {
+                        entry: [1; 16],
+                        receipt: d(5),
+                        text: b"first".to_vec(),
+                    },
+                    MemoryHit {
+                        entry: [2; 16],
+                        receipt: d(6),
+                        text: b"second".to_vec(),
+                    },
+                ],
+            },
+        ];
+        for answer in answers {
+            let bytes = answer.encode().unwrap();
+            assert_eq!(&bytes[..14], b"om-loop-memory");
+            assert_eq!(MemoryAnswer::decode(&bytes).unwrap(), answer);
+            hostile(&bytes, MemoryAnswer::decode, |a| a.encode().unwrap());
+        }
+        let empty_hit = MemoryAnswer::Recalled {
+            answer: d(4),
+            hits: vec![MemoryHit {
+                entry: [1; 16],
+                receipt: d(5),
+                text: Vec::new(),
+            }],
+        };
+        let e = message(empty_hit.encode().unwrap_err());
+        assert!(e.contains("a recalled entry's text is empty"), "{e}");
+    }
+
+    #[test]
+    fn an_attempt_or_served_entry_that_breaks_a_field_rule_is_refused() {
+        let encode_with = |kind: EntryKind| entry(kind).encode();
+        let base = attempts()[0];
+        let cases = [
+            (AttemptBody { turn: 0, ..base }, "an attempt names turn 0"),
+            (
+                AttemptBody { number: 0, ..base },
+                "an attempt is numbered 0",
+            ),
+            (
+                AttemptBody {
+                    gate: Digest32::ZERO,
+                    ..base
+                },
+                "an attempt names no gate",
+            ),
+            (
+                AttemptBody { answers: 1, ..base },
+                "an attempt answers itself or a later attempt",
+            ),
+            (
+                AttemptBody {
+                    stalled: true,
+                    stalled_total: 1,
+                    ..base
+                },
+                "an attempt is stalled and its gate result moved or passed",
+            ),
+            (
+                AttemptBody {
+                    stalled_total: 2,
+                    ..base
+                },
+                "an attempt's stalled count is not possible",
+            ),
+        ];
+        for (body, want) in cases {
+            let e = message(
+                LoopEntryBody::decode(&encode_with(EntryKind::Attempt(body)), 0).unwrap_err(),
+            );
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        for (turn, attempt) in [(0, 1), (1, 0)] {
+            assert!(LoopEntryBody::decode(
+                &encode_with(EntryKind::Served {
+                    turn,
+                    attempt,
+                    request_id: 9,
+                }),
+                0
+            )
+            .is_err());
+        }
+        // A phase refusal that names no missing record.
+        let mut t = turn();
+        t.calls = vec![CallRecord {
+            id: d(1),
+            name: d(1),
+            args: d(1),
+            disposition: Disposition::Refused(CallRefusal::PhaseMissing {
+                research: false,
+                hypothesis: false,
+            }),
+            shown: d(1),
+        }];
+        assert!(LoopEntryBody::decode(&encode_with(EntryKind::Turn(t)), 0).is_err());
+        // A memory answer that names no memory.
+        let mut t = turn();
+        t.calls = vec![CallRecord {
+            id: d(1),
+            name: d(1),
+            args: d(1),
+            disposition: Disposition::Memory {
+                op: MemoryOp::Commit,
+                memory: Digest32::ZERO,
+                answer: d(2),
+            },
+            shown: d(1),
+        }];
+        assert!(LoopEntryBody::decode(&encode_with(EntryKind::Turn(t)), 0).is_err());
+        assert!(LoopEntryBody::decode(
+            &encode_with(EntryKind::Input {
+                turn: 1,
+                point: InputPoint::AfterModel(0),
+                elapsed_millis: 0,
+                cancelled: false,
+            }),
+            0
+        )
+        .is_err());
     }
 }

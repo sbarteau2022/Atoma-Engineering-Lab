@@ -11,8 +11,12 @@
 //! The sentences are English and fixed here; the wording of notices the loop
 //! adds on a schedule is plan data instead (C12 b).
 
+use om_ir::harness::Digest32;
 use om_ir::harness::{Ended, RefusalKind};
-use om_ir::harness_loop::{ArgFault, ArgValue, Message, ParamType, SchemaWhy, ToolOffer};
+use om_ir::harness_loop::{
+    ArgFault, ArgValue, AttemptFault, MemoryAnswer, MemoryOp, Message, NoteKind, ParamType,
+    SchemaWhy, ToolOffer,
+};
 
 fn lossy(bytes: &[u8]) -> String {
     format!("{:?}", String::from_utf8_lossy(bytes))
@@ -63,6 +67,7 @@ fn why_text(why: SchemaWhy) -> &'static str {
         SchemaWhy::OutOfRange => "outside its range",
         SchemaWhy::TooLong => "longer than its limit",
         SchemaWhy::NotText => "not valid UTF-8",
+        SchemaWhy::Empty => "empty, and this record must say something",
     }
 }
 
@@ -254,6 +259,104 @@ pub(crate) fn no_archive_text(archive: i64, message: i64, archives: usize) -> St
     format!(
         "refused: no such archived message in this run (archive={archive}, message={message}, archives={archives})"
     )
+}
+
+/// A phased plan refused a call because a record is missing (packet
+/// LOOP-2). Names each missing record and the tool that makes it.
+pub(crate) fn phase_text(
+    tool: &[u8],
+    research: bool,
+    hypothesis: bool,
+    research_tool: &[u8],
+    hypothesis_tool: &[u8],
+) -> String {
+    let mut missing = Vec::new();
+    if research {
+        missing.push(format!(
+            "a research record (call {} first)",
+            lossy(research_tool)
+        ));
+    }
+    if hypothesis {
+        missing.push(format!(
+            "a hypothesis record (call {} first)",
+            lossy(hypothesis_tool)
+        ));
+    }
+    format!(
+        "refused: this run builds only after it researches and hypothesizes; it holds no {} (tool={})",
+        missing.join(" and no "),
+        lossy(tool)
+    )
+}
+
+/// A typed record was kept (packet LOOP-2).
+pub(crate) fn noted_text(kind: NoteKind, record: &Digest32, count: usize) -> String {
+    let what = match kind {
+        NoteKind::Research => "research",
+        NoteKind::Hypothesis => "hypothesis",
+    };
+    format!("ok: {what} record {count} kept (sha256={record})")
+}
+
+/// An attempt was refused because its approach is an earlier one's.
+pub(crate) fn same_approach_text(earlier: &Digest32, number: u32) -> String {
+    format!(
+        "refused: this attempt's approach is the approach of attempt {number} at this gate (receipt sha256={earlier}); the gate was not asked. Change what you do before you try again."
+    )
+}
+
+/// An attempt was refused because it does not say what it answers or what
+/// it changes.
+pub(crate) fn attempt_unstated_text(fault: AttemptFault, made: usize) -> String {
+    let why = match fault {
+        AttemptFault::NamesNone => {
+            "answers is 0 and an attempt was made before: name the attempt this one answers"
+        }
+        AttemptFault::NoSuchAttempt => "answers names no attempt made at this gate",
+        AttemptFault::NoCause => "cause is empty: say why the answered attempt failed",
+        AttemptFault::NoChange => "changes is empty: say what this attempt changes",
+    };
+    format!("refused: {why} (attempts_made={made}); the gate was not asked")
+}
+
+/// The memory answered (packet LOOP-2). Built from the typed answer only.
+pub(crate) fn memory_text(answer: &MemoryAnswer) -> String {
+    match answer {
+        MemoryAnswer::Committed {
+            entry,
+            content,
+            already_present,
+        } => format!(
+            "ok: committed (entry={}, content sha256={content}, already_present={already_present})",
+            hex(entry)
+        ),
+        MemoryAnswer::Recalled { answer, hits } => {
+            let mut out = format!("recalled {} entries (answer sha256={answer})", hits.len());
+            for (at, hit) in hits.iter().enumerate() {
+                out.push_str(&format!(
+                    "\n[{} entry={} receipt={}] {}",
+                    at + 1,
+                    hex(&hit.entry),
+                    hit.receipt,
+                    String::from_utf8_lossy(&hit.text)
+                ));
+            }
+            out
+        }
+    }
+}
+
+/// The memory port could not answer. The words are a fault, not here.
+pub(crate) fn memory_failed_text(op: MemoryOp) -> &'static str {
+    match op {
+        MemoryOp::Commit => "error: the memory could not commit",
+        MemoryOp::Recall => "error: the memory could not recall",
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Keeps the head and the tail of `text` when it is longer than `limit`

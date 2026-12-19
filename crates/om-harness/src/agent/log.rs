@@ -338,6 +338,20 @@ impl LoopLog {
                         ));
                     }
                 }
+                EntryKind::Attempt(a) => {
+                    if a.turn != turn_seen + 1 {
+                        return Err(place(
+                            "an attempt record that does not belong to the turn in progress",
+                        ));
+                    }
+                }
+                EntryKind::Served { turn, .. } => {
+                    if *turn != turn_seen + 1 {
+                        return Err(place(
+                            "a served request id that does not belong to the turn in progress",
+                        ));
+                    }
+                }
                 EntryKind::Turn(t) => {
                     if t.turn != turn_seen + 1 {
                         return Err(place("a turn receipt that is not the next turn"));

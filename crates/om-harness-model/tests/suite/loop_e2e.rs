@@ -206,6 +206,7 @@ impl World {
             capabilities,
             archive: None,
             verifier: None,
+            policy: Default::default(),
         })
         .unwrap();
         let store = DirStore::open(dir.path().join("store")).unwrap();

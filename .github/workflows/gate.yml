@@ -156,3 +156,11 @@ jobs:
 
       - name: Test om-memory with the edge feature
         run: cargo test -p om-memory --features edge
+
+      # LOOP-2: the memory port of om-loop over the shard (om-harness-model's
+      # `edge` forwards om-memory's).
+      - name: Clippy om-harness-model with the edge feature, warnings denied
+        run: cargo clippy -p om-harness-model --features edge --all-targets -- -D warnings
+
+      - name: Test om-harness-model with the edge feature
+        run: cargo test -p om-harness-model --features edge
