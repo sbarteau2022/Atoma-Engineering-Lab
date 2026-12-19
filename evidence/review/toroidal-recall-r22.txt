@@ -371,6 +371,9 @@ and wire it in". Parts 1 to 4 are written and committed BEFORE any number of par
       whose sequence was re-planned could have typed the wrong scope. The cursor now keeps
       the fed ids and restarts unless the context extends them
       (`a_context_that_differs_before_its_last_fed_token_restarts_the_cursor`).
+      Checked, not assumed: `scripts/bench/recall_store.sh rel` was run again after the
+      fix and every number of part 7 reproduced exactly (held-out code T/S: scope 1.4597,
+      S1-scope 1.2894, token-hash 1.4053, no address 1.4081, exact 1.4445, oracle 1.4789).
   9.2 Store::build_with_pieces gave a stream id outside the byte table no bytes, silently.
       It is refused by number (`a_stream_id_outside_the_byte_table_is_refused_by_number`).
   9.3 Part 7 and the adjustment row said the byte-table store format is v3. The code
