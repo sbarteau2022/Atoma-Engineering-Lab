@@ -1,0 +1,128 @@
+TOROIDAL RECALL (R22): ground, preregister, build, test in the cloud, wire in
+Author: thread "Wire toroidal recall into the served path", 2026-12-19. Base: main 846f244.
+Asked by the owner 2026-12-19 03:01Z: "Run r22 on the torodial recall, test it in the cloud
+and wire it in". Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
+
+1. CONTEXT (the code this lands in)
+  1.1 crates/om-torus/src/recall.rs (T-B). A Sequence holds one RunningQ state of the D-2
+      kernel k(D) = (1 + cos D)^n (Part K) over (weight, phase, value) triples, reads it at
+      a query phase, and returns Recall(Q32.31 quotient) or Miss -> Hold, with a chained
+      SHA-256 receipt. Callers: its tests only (ONE_MIND §8.7 row "om-torus::recall").
+  1.2 THE HOLE. The read returns a scalar (a kernel-weighted mean of stored values), not a
+      token. POSTULATE P-KV in the same file says §3.7 maps no key onto a phase and the
+      caller must pass one; nothing on main does. So "recall asked first, the recalled
+      token emitted" (PR-RECALL-1 arm B) has no defined token and no defined address. A
+      wire from the server to recall.rs as it stands would be a wire to a number nobody
+      can emit: it would only look done (standing rule 2026-12-17).
+  1.3 The served place a recall can enter losslessly already exists: draft lane S
+      (crates/om-drive/src/lane.rs, B1-LANE / LANE-LINEAR). Off by default
+      (`om-server serve --engine reference --draft lookup`); the scheduler asks the draft
+      rule for a step of one greedy decode sequence; the proposal is typed
+      (om_ir::proposal::Proposal), bound to model identity, prefix chain hash, regulator
+      policy digest and step; the regulator admits or refuses it and receipts the verdict;
+      only admitted tokens are planned; the executor's exact greedy verify (U-1) emits the
+      tokens of the run without the lane. Lane S reads only the sequence's own tokens.
+  1.4 What PR-RECALL-1 (ONE_MIND §6, DRAFT) needs from this: arm B = "the recall read asked
+      first at every emitted position ... on Recall the recalled token is emitted, on Hold
+      or Miss the model generates"; arm C = B with the store empty; arm D = an exact
+      token-suffix drafter over the same HOME store (SuffixDecoding / prompt lookup form),
+      drafts verified under the greedy rule; its exactness rule voids any hit that changes
+      a reply. Its store is written from HOME sessions only. None of A-3's sessions exist
+      yet, so no PR-RECALL-1 sitting can run; this packet builds the arm, it does not sit it.
+  1.5 Neighbours: om-dag (typed context DAG, exact shared start), PR 132 (lane S relational
+      address; 61-90% of next phrases are new to the session, "which is recall, not the
+      lane"), H3 x T2 addressing in MetaHackathon hypermind-nested-kv (owner's source ruling
+      2026-12-17), the Q12 rule (lossless first).
+
+2. FRONTIER (FRONTIER.md block A-SPEC, read 2026-12-15, re-read here)
+  F-1 Lookup stores replace draft models losslessly and it is old news: REST (LIT-A-SPEC-01),
+      prompt lookup, SuffixDecoding (-03), SAM decoding (-04). Every drafted token is checked.
+  F-2 SuffixDecoding: suffix trees over prompts and earlier outputs across requests; scores
+      candidate continuations by how often they followed, speculates more when acceptance
+      is likely; up to 5.3x on agent work. That is frequency consensus over the store.
+  F-3 LIT-A-SPEC-08 (van den Bosch 2026): most-recent match beats earliest; "weighting and
+      backoff add nothing at 30-40x the drafting cost"; abstaining on weak evidence saves
+      energy. THIS IS THE PRIOR AGAINST A KERNEL-WEIGHTED READ OVER TOKEN CONTEXTS.
+  F-4 Oilbird (-06): about half of what the best exact drafter misses on tool traffic is in
+      the store but unreachable by exact match; a second key (cosine over the verifier's
+      hidden states) lifts accepted length 24-29%. The gain came from a SEMANTIC key.
+  F-5 kNN-LM (-24..28): emitting the lookup without verify is lossy; ruled out by Q12.
+  Reading: the frontier says (a) the read must be a drafter verified by the model, (b) the
+  exact suffix over the store is the bar, (c) weighting token contexts is predicted to add
+  nothing, (d) where relational keys paid, the key came from the model's own states.
+
+3. DESIGN (what is built; parameters fixed here, none tuned afterwards)
+  3.1 Address. A context's address is a point on the torus T^D: for the last L tokens,
+      theta_j = sum_{i=0..L-1} (u_j(t_{-i}) >> i)  (mod 2^32 turns), u_j(t) a fixed 32-bit
+      hash of (seed, j, t). Weight 2^-i per step back: the most recent tokens set the angle,
+      older ones bend it less and less. Exact integer arithmetic, wraps by definition.
+      D = 8, L = 16, seed fixed in code. This closes P-KV for token contexts; it is NOT a
+      semantic key (F-4): with token hashes, near means "agrees on recent tokens".
+  3.2 Score. k(D) = ((1 + cos pi a) / 2)^n per dimension, a = D as a signed Q32.31 angle in
+      units of pi (the wrapped u32 difference is that word exactly), cos by om-fixed CORDIC,
+      n = 4 (the kernel's degree), summed over the D dimensions in i64. Every step is
+      integer: the score of a candidate is bit-exact on any machine.
+  3.3 Store. Token streams (one per session or file) with their stream ids; an exact
+      typed link first: an index from the last three tokens (the minimum match of
+      LIT-A-SPEC-08) to the positions that followed them, oldest first; the most recent
+      M = 1024 positions of a bucket are the candidates (cap stated, same for every arm).
+      A candidate from the asking stream itself is not taken (the store is cross-session;
+      the session is lane S's). Store digest = SHA-256 over parameters and tokens.
+  3.4 Read rules (draft at most 16 tokens, never past the end of a candidate's stream):
+      D1 recent  (arm D, prompt lookup / REST form): longest exact backward match among
+                 candidates (>= 3), ties to the most recent; draft as many tokens as the
+                 match is long (lane S's MatchLength rule), at most 16.
+      D2 freq    (SuffixDecoding form): candidates with the longest exact match; then token
+                 by token the continuation token with the most candidates, keeping only the
+                 candidates that agree; stop when the top token's share is below 1/2.
+      B  torus   (the toroidal read): every candidate weighted by its score (3.2); token by
+                 token the continuation token with the most weight, keeping the agreeing
+                 candidates; stop when the top share of weight is below 1/2 (Hold).
+      B0 flat    (ablation of B): B with every weight 1.
+      Verdicts: Recall(tokens, record) when the first token clears its share; Hold when the
+      bucket is not empty but no token clears; Miss when the bucket is empty. Each answer
+      chains a receipt (store digest, rule, context digest, verdict, tokens).
+  3.5 Wiring. Lane R in om-drive beside lane S: same Proposal envelope with a new kind
+      Recall (tag 0x03), its own proposer key ("recall"), same regulator binding, same
+      exact verify. Server: `--draft recall --recall-store FILE [--recall-rule R]`, OFF by
+      default, reference engine only (as lane S; the MLX executor refuses drafts today).
+      The store digest and rule are in the lane's rules text, so the scheduler policy
+      digest binds them and a replay with another store is refused.
+
+4. PREREGISTRATION (frozen at this commit; part 6 reports against it unchanged)
+  Workload (cloud, real Qwen3.5-0.8B tokenizer, branch fixtures/qwen35-tokenizer; text as
+  its own model: a drafted token is accepted while it equals the next token of the text,
+  as the greedy model would on its own output; this is not M1 acceptance):
+    CODE  : HOME = every .rs file of crates/om-sched, om-drive, om-ir, om-server at 846f244;
+            HELD-OUT = every .rs file of crates/om-torus, om-regulator, om-harness, om-dag.
+    PROSE : ONE_MIND.md at 846f244 cut at its 14 "## " sections (text before the first is
+            dropped); HOME = sections 0, 2, 4, ..., 12,
+            HELD-OUT = sections 1, 3, ..., 13 (one stream per section).
+    JSONL : evidence/intake/tokenizer/tool-parity/cases.jsonl at 846f244, one stream per
+            line; HOME = first half of the lines, HELD-OUT = second half.
+  HOME figure = asking each HOME stream with the store of the other HOME streams
+  (leave-one-stream-out); HELD-OUT figure = asking each HELD-OUT stream with the HOME store.
+  Decode loop simulated: at each position ask, accept the common prefix a of draft and
+  text, advance a + 1 (one model step). Metrics per arm and split: tokens per step (T/S),
+  share of steps with a draft (cover), accepted / drafted (precision), ns per ask.
+  Hypotheses (HELD-OUT decides; HOME printed beside):
+    H1 (frontier prior F-3, expected HOLD): B's T/S is within 2% (relative) of D1's or
+       below it, on all three corpora.
+    H2 (the toroidal claim, expected FAIL): B's T/S exceeds both D1's and D2's by >= 5%
+       relative on at least 2 of the 3 corpora.
+    H3 (does the kernel do anything): B's T/S exceeds B0's by >= 2% relative on >= 2 of 3.
+    H4 (restraint): B's precision exceeds D1's by >= 10 points on >= 2 of 3.
+    H5 (cost): B's ns per ask is <= 30x D1's (F-3's 30-40x figure), on all three.
+  Consequences, fixed now:
+    - The served lane R is wired whatever the result (the owner asked for the wire, and
+      PR-RECALL-1 cannot sit arm B without it), OFF by default.
+    - Its default rule (--recall-rule unset) is the arm with the best HOME T/S summed over
+      the three corpora, chosen on HOME only; the toroidal rule stays selectable by name.
+      If H2 fails, the card says the toroidal score over token-hash addresses adds nothing
+      the published drafters lack, and names the next arm: the same kernel over a SEMANTIC
+      address (phases from the served model's hidden states, F-4), which needs the M1.
+    - No PR-RECALL-1 cell is read from this; these are cloud proxies only.
+
+5. BUILD (filled in after part 4's commit)
+
+6. RESULTS (filled in after part 5)
