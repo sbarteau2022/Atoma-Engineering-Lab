@@ -14,6 +14,7 @@ mod common;
 
 mod ctx1b_options;
 mod ctx2_options;
+mod ctx3_slices;
 mod http_client;
 mod hw1_options;
 mod index_command;

@@ -395,6 +395,45 @@ fn without_the_workspace_options_the_plan_has_no_workspace() {
     assert!(handed(&log).is_empty());
 }
 
+/// Packet CTX-3, H-SL-1 through the command: with the default exclusions
+/// dropped and no slice, the plan the CTX-2 options write is the version 6
+/// plan byte for byte. The digest was taken from `om-loop` at commit
+/// f543b0c, before CTX-3, with these flags and this task.
+#[test]
+fn without_exclusions_or_a_slice_the_plan_keeps_its_ctx2_bytes() {
+    let peer = Peer::start(&["finish-call"]);
+    let dir = TempDir::new("ctx2-parity");
+    let root = workspace(&dir);
+    let flags = [
+        "--reset-trigger-permille",
+        "200",
+        "--workspace",
+        root.to_str().unwrap(),
+        "--workspace-commit",
+        COMMIT,
+        "--graph-depth",
+        "2",
+        "--graph-file-budget-permille",
+        "50",
+    ];
+    let out = dir.path().join("run");
+    let mut bare = flags.to_vec();
+    bare.push("--workspace-no-default-excludes");
+    ok(&om_loop(&peer, &out, &task_file(&dir), &bare));
+    let bytes = std::fs::read(out.join("plan.bin")).unwrap();
+    assert_eq!(&bytes[12..14], &[6, 0]);
+    assert_eq!(
+        om_harness::sha256(&bytes).to_string(),
+        "3cb1829b6ebfa6be67daa932b72a743a4f971a3392729cc000b6f25e59271adf"
+    );
+    // With the defaults (the CTX-3 default) the plan is version 7.
+    let peer = Peer::start(&["finish-call"]);
+    let out = dir.path().join("run7");
+    ok(&om_loop(&peer, &out, &task_file(&dir), &flags));
+    let bytes = std::fs::read(out.join("plan.bin")).unwrap();
+    assert_eq!(&bytes[12..14], &[7, 0]);
+}
+
 /// Usage errors exit 2 naming the rule; a plan rule the options break, or a
 /// workspace that is not a directory, exits 1 before anything is written.
 #[test]

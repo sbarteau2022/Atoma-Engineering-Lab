@@ -38,7 +38,7 @@ use std::collections::BTreeSet;
 // ------------------------------------------------------------------- plans
 
 /// The declared commit: 20 bytes, as a SHA-1 commit is.
-const COMMIT: [u8; 20] = [0xab; 20];
+pub(super) const COMMIT: [u8; 20] = [0xab; 20];
 
 fn decl(name: &str, params: Vec<ParamDecl>, target: ToolTarget) -> ToolDecl {
     ToolDecl {
@@ -71,7 +71,7 @@ fn str_param(name: &str, max_bytes: u32) -> ParamDecl {
 
 /// The workspace with its file read tool, and the graph policy with its
 /// walk tool when `graph` is given.
-fn with_work(mut p: LoopPlanParts, graph: Option<GraphPolicy>) -> LoopPlanParts {
+pub(super) fn with_work(mut p: LoopPlanParts, graph: Option<GraphPolicy>) -> LoopPlanParts {
     p.tools.push(decl(
         "file_read",
         vec![
@@ -97,19 +97,19 @@ fn with_work(mut p: LoopPlanParts, graph: Option<GraphPolicy>) -> LoopPlanParts 
     p
 }
 
-const DEPTH_2: GraphPolicy = GraphPolicy {
+pub(super) const DEPTH_2: GraphPolicy = GraphPolicy {
     depth: 2,
     file_budget_permille: 200,
 };
 
 /// Reset at 500 permille, report 100 permille, files under `graph`.
-fn graph_plan(graph: GraphPolicy) -> LoopPlan {
+pub(super) fn graph_plan(graph: GraphPolicy) -> LoopPlan {
     plan(with_work(with_reset(parts(), 500, 100, 3), Some(graph)))
 }
 
 // ------------------------------------------------------------------- calls
 
-fn read(id: &str, path: &str) -> NativeCall {
+pub(super) fn read(id: &str, path: &str) -> NativeCall {
     native(id, "file_read", &[("path", s(path))])
 }
 
@@ -125,7 +125,7 @@ fn read_lines(id: &str, path: &str, first: i64, last: i64) -> NativeCall {
     )
 }
 
-fn walk(id: &str, node: &str, link: &str) -> NativeCall {
+pub(super) fn walk(id: &str, node: &str, link: &str) -> NativeCall {
     native(id, "graph_walk", &[("link", s(link)), ("node", s(node))])
 }
 
@@ -136,13 +136,13 @@ type Answer = Result<Vec<u8>, WorkspaceFault>;
 
 /// A hand-built workspace: each path answers its versions in order (the
 /// last one again once they run out), or a fault. Counts what it is asked.
-struct Files {
+pub(super) struct Files {
     files: Vec<(Vec<u8>, Vec<Answer>)>,
-    asked: Vec<Vec<u8>>,
+    pub(super) asked: Vec<Vec<u8>>,
 }
 
 impl Files {
-    fn new(files: &[(&str, &str)]) -> Files {
+    pub(super) fn new(files: &[(&str, &str)]) -> Files {
         Files {
             files: files
                 .iter()
@@ -152,7 +152,12 @@ impl Files {
         }
     }
 
-    fn with(mut self, path: &str, answers: Vec<Answer>) -> Files {
+    /// Forgets every file: a replay that asked would now be refused.
+    pub(super) fn files_cleared(&mut self) {
+        self.files.clear();
+    }
+
+    pub(super) fn with(mut self, path: &str, answers: Vec<Answer>) -> Files {
         self.files.push((path.as_bytes().to_vec(), answers));
         self
     }
@@ -190,14 +195,14 @@ impl WorkspacePort for Files {
     }
 }
 
-const A_RS: &str = "pub fn a() -> u32 {\n    1\n}\n";
-const B_RS: &str = "pub fn b() -> u32 {\n    a() + 1\n}\n";
+pub(super) const A_RS: &str = "pub fn a() -> u32 {\n    1\n}\n";
+pub(super) const B_RS: &str = "pub fn b() -> u32 {\n    a() + 1\n}\n";
 
-fn two_files() -> Files {
+pub(super) fn two_files() -> Files {
     Files::new(&[("src/a.rs", A_RS), ("src/b.rs", B_RS)])
 }
 
-fn run_ws(
+pub(super) fn run_ws(
     rig: &mut Rig,
     plan: &LoopPlan,
     model: &mut dyn ModelPort,
@@ -226,7 +231,7 @@ fn run_ws(
 
 /// The file key computed here, from its definition, not by the code under
 /// test: SHA-256 of "om-file-v1" 0 path 0 commit 0 bytes.
-fn key_of(path: &str, bytes: &str) -> Digest32 {
+pub(super) fn key_of(path: &str, bytes: &str) -> Digest32 {
     let mut pre = b"om-file-v1\0".to_vec();
     pre.extend_from_slice(path.as_bytes());
     pre.push(0);
@@ -237,7 +242,7 @@ fn key_of(path: &str, bytes: &str) -> Digest32 {
 }
 
 /// The pinned message of a file, from its stated form.
-fn pinned_of(path: &str, bytes: &str) -> Vec<u8> {
+pub(super) fn pinned_of(path: &str, bytes: &str) -> Vec<u8> {
     let lines = bytes.split_inclusive('\n').count();
     format!(
         "== file {path} at commit {} (key sha256={}, {} bytes, {lines} lines), whole, as read in this run\n{bytes}",
@@ -248,7 +253,7 @@ fn pinned_of(path: &str, bytes: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-fn handed_of(run: &LoopRun) -> Vec<(u64, HandedBody)> {
+pub(super) fn handed_of(run: &LoopRun) -> Vec<(u64, HandedBody)> {
     run.log
         .entries()
         .iter()
@@ -268,7 +273,7 @@ fn file_node(g: &WorkGraph, key: Digest32) -> &graph::FileFacts {
 }
 
 /// The run folder of a run: plan, chain, head and a copy of the store.
-fn write_folder(rig: &Rig, plan: &LoopPlan, log: &LoopLog) -> std::path::PathBuf {
+pub(super) fn write_folder(rig: &Rig, plan: &LoopPlan, log: &LoopLog) -> std::path::PathBuf {
     let folder = rig.dir.path().join("folder");
     let store = folder.join("store");
     std::fs::create_dir_all(&store).unwrap();
@@ -364,7 +369,7 @@ const CTX1B_HEAD: &str = "5199d22ccc7e3a94f7f598526a185e253e5f0f107456d5558f947e
 /// after it, two files read, a memory commit and a recall, a failed attempt
 /// judged by its gate row, a second version of a file, a reset that drops
 /// calls, and an attempt that answers the first.
-fn full_run(rig: &mut Rig) -> (LoopPlan, LoopRun, HandBuilt) {
+pub(super) fn full_run(rig: &mut Rig) -> (LoopPlan, LoopRun, HandBuilt) {
     let plan = plan(with_work(
         with_reset(
             with_memory(with_attempts(with_phases(parts()), 8)),
