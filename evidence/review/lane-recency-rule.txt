@@ -625,3 +625,66 @@ Parts 1 to 4 are written and committed BEFORE any measurement of part 5 is run.
       if one of them holds at least a third; if R4 holds the most, the phrase
       is not marked by nearby wording at all and the phrase line of attack
       stops here with that on record.
+  10.2 DIAGNOSTIC RESULT (2026-12-19, after commit 942d0a3 fixed 10.1; raw
+      output is the last table of lane-recency-rule.out.txt; earlier tables
+      reproduce to the digit). Per cent of open boundaries, and recoverable
+      tokens per boundary in brackets:
+        corpus  open   R0 follow    R1 shape     R2 skip     R3 near     R4 none      F8     N32
+        P3       7.2    3.7 (0.01)  33.3 (0.07)  0.0 (0.00)  9.3 (0.02)  53.7 (0.10)  40.7   25.0
+        P5      17.0   11.9 (0.05)  51.4 (0.25)  0.6 (0.00)  3.9 (0.02)  32.1 (0.16)  15.2   27.4
+        CODE    22.9   10.4 (0.08)  41.0 (0.33)  5.0 (0.04)  6.1 (0.05)  37.5 (0.29)   8.8   25.2
+        PROSE   18.1    9.5 (0.04)  57.1 (0.30)  1.1 (0.01)  4.7 (0.02)  27.6 (0.14)  18.9   24.0
+        JSONL   11.3   48.9 (0.17)  35.2 (0.12)  1.7 (0.01)  6.9 (0.03)   7.3 (0.03)  33.9   51.9
+        EDIT     7.7   18.3 (0.05)  32.5 (0.09)  6.9 (0.02)  9.8 (0.03)  32.5 (0.09)   5.3   13.8
+      Reading. (a) The exact follow (R0) reaches about a tenth of the open
+      boundaries on general text; the skip (R2) and the shared nearby phrase
+      (R3) almost none. Exact phrase wording around the place does not mark
+      it. (b) R1, the shape of the phrase before, holds 35, 52, 42 and 59
+      percent of the recoverable tokens on general text: at least a third on
+      all four, the most on three (R4 leads on P3). By the rule fixed in 10.1
+      the next address is built from shape. (c) Caution written before the
+      next run: R1 is a permissive class. Shapes are few (a shape is a
+      closing punctuation), so "some earlier occurrence follows the same
+      shape" is easy to satisfy and says little about whether a rule can
+      FIND that occurrence among the many phrases that follow the same shape.
+      (d) Size of the prize: everything recoverable is 0.20, 0.48, 0.79 and
+      0.51 tokens per boundary against T's 0.16, 0.58, 1.75 and 0.77
+      accepted. A perfect chooser over R1 alone adds 0.07 to 0.33.
+      (e) Recency of the phrase itself (N32) marks a quarter; frequency (F8)
+      less, except P3.
+  10.3 Design under test (fixed now, before its run): the shape address.
+      A phrase's address identity is its shape instead of its wording. Shape
+      depth at boundary j for an earlier phrase k = number of consecutive
+      phrases ending at k whose shapes equal those ending at j-1 (cap 16).
+      The draft is the 16 tokens that followed k (not one phrase: lesson 3 of
+      9.6). The arm never replaces T: it answers ONLY where T is silent, so
+      T's accepted tokens are kept and every added answer is one the lane
+      does not make today. This is the direct test of the owner's statement
+      that relational context, not wording, can place the next batch of
+      tokens: at these boundaries there is no wording match of 3 tokens.
+        SHd  (d = 2, 3, 4, 6) T silent and shape depth >= d: draft from the
+             deepest shape address, ties to the most recent.
+        SHM  T silent; among earlier phrases whose shape equals phrase j-1's,
+             keep those with at least one exact phrase agreement in the 4
+             aligned places before; choose by most exact agreements, then
+             shape depth, then recency.
+      Reported: added answers (% of boundaries), added accepted tokens per
+      boundary and as a share of T's, and the share of added answers with
+      nothing accepted.
+      Not measured here, and it decides the worth: what a wrong draft costs
+      on the served path (a verify row that commits nothing). That number is
+      M1 work (SPEC-S1), so any line below is necessary, not sufficient.
+  10.4 Hypotheses and kill lines (general text = P3, P5, CODE, PROSE):
+      H-19 SH3 adds at least 5 percent to T's accepted tokens per boundary
+           on three of the four, with at most 80 percent of its added
+           answers accepting nothing. KILL: under 1 percent added on all
+           four, or over 95 percent accepting nothing on all four.
+      H-20 SHM's added answers accept nothing less often than SH3's on all
+           four (an exact anchor makes the shape address findable). KILL:
+           more often on three or more.
+      H-21 Deeper is better: the share accepting nothing falls from SH2 to
+           SH6 on three of the four. KILL: rises on three or more.
+      My expectation, on record: H-19 misses. Shape is closing punctuation;
+      depth 3 of it is common and constrains the next words weakly. If it
+      misses or is killed, the phrase-and-shape line stops and the card says
+      what the address would need that DraftView does not carry (10.6).

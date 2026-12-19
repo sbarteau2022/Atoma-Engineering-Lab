@@ -777,6 +777,107 @@ fn address(t: &[u32], structural: &[bool], from: usize) -> Address {
     out
 }
 
+/// Part 10.1 diagnostic (an oracle: it reads the phrase it describes).
+#[derive(Default)]
+struct Locate {
+    boundaries: u64,
+    open: u64,
+    /// Open boundaries and recoverable tokens in classes R0 to R4.
+    class: [(u64, u64); 5],
+    /// Open boundaries and recoverable tokens under flags F8 and N32.
+    flag: [(u64, u64); 2],
+}
+
+fn locate(t: &[u32], structural: &[bool], from: usize) -> Locate {
+    let n = t.len();
+    let mut starts = vec![0usize];
+    for p in 0..n.saturating_sub(1) {
+        if structural[p] && !structural[p + 1] {
+            starts.push(p + 1);
+        }
+    }
+    let count = starts.len();
+    let span = |j: usize| starts[j]..starts.get(j + 1).copied().unwrap_or(n);
+    let mut intern: HashMap<&[u32], u32> = HashMap::new();
+    let ids: Vec<u32> = (0..count)
+        .map(|j| {
+            let next = intern.len() as u32;
+            *intern.entry(&t[span(j)]).or_insert(next)
+        })
+        .collect();
+    let mut shapes: HashMap<Vec<u32>, u32> = HashMap::new();
+    let shape: Vec<u32> = (0..count)
+        .map(|j| {
+            let mut key: Vec<u32> = Vec::new();
+            for p in span(j) {
+                let sym = if structural[p] { t[p] + 1 } else { 0 };
+                if sym != 0 || key.last() != Some(&0) {
+                    key.push(sym);
+                }
+            }
+            let next = shapes.len() as u32;
+            *shapes.entry(key).or_insert(next)
+        })
+        .collect();
+    let mut sam = Sam::new();
+    let ends: Vec<Option<Ends>> = t.iter().map(|&c| sam.push(c)).collect();
+    let mut seen: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut freq = vec![0u32; intern.len()];
+    let mut out = Locate::default();
+    for j in 0..count {
+        let at = starts[j];
+        if j >= 1 && at >= from && j + 1 < count {
+            out.boundaries += 1;
+            let want = span(j).len().min(DRAFT);
+            let i = at - 1;
+            let acc = ends[i]
+                .as_ref()
+                .filter(|g| g.len >= MIN_MATCH)
+                .map_or(0, |g| run_from(t, g.e as usize, i));
+            if let Some(occ) = seen.get(&ids[j]).filter(|_| acc < want) {
+                out.open += 1;
+                let gain = (want - acc) as u64;
+                let near = |k: usize| {
+                    (1..=4usize.min(k))
+                        .any(|a| (1..=4usize.min(j)).any(|b| ids[k - a] == ids[j - b]))
+                };
+                let class = occ
+                    .iter()
+                    .map(|&k| k as usize)
+                    .map(|k| {
+                        if k >= 1 && ids[k - 1] == ids[j - 1] {
+                            0
+                        } else if k >= 1 && shape[k - 1] == shape[j - 1] {
+                            1
+                        } else if k >= 2 && j >= 2 && ids[k - 2] == ids[j - 2] {
+                            2
+                        } else if near(k) {
+                            3
+                        } else {
+                            4
+                        }
+                    })
+                    .min()
+                    .unwrap_or(4);
+                out.class[class].0 += 1;
+                out.class[class].1 += gain;
+                let mine = freq[ids[j] as usize];
+                if freq.iter().filter(|&&f| f > mine).count() < 8 {
+                    out.flag[0].0 += 1;
+                    out.flag[0].1 += gain;
+                }
+                if occ.last().is_some_and(|&k| j - k as usize <= 32) {
+                    out.flag[1].0 += 1;
+                    out.flag[1].1 += gain;
+                }
+            }
+        }
+        seen.entry(ids[j]).or_default().push(j as u32);
+        freq[ids[j] as usize] += 1;
+    }
+    out
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match self_test() {
@@ -859,6 +960,7 @@ fn main() -> ExitCode {
     let mut part7: Vec<(String, Relational)> = Vec::new();
     let mut part8: Vec<(String, Phrases)> = Vec::new();
     let mut part9: Vec<(String, Address)> = Vec::new();
+    let mut part10: Vec<(String, Locate)> = Vec::new();
     println!();
     println!("H-2 to H-4  rules on real token streams (E exact, B carry, C first); positions with a match of {MIN_MATCH} or more");
     println!(
@@ -905,6 +1007,10 @@ fn main() -> ExitCode {
         part9.push((
             name.to_string(),
             address(&tokens, &structural(&tokens), from),
+        ));
+        part10.push((
+            name.to_string(),
+            locate(&tokens, &structural(&tokens), from),
         ));
         part8.push((
             name.to_string(),
@@ -1056,6 +1162,24 @@ fn main() -> ExitCode {
                 100.0 * a.answered as f64 / b,
                 a.accepted as f64 / b,
                 100.0 * a.wrong as f64 / a.answered.max(1) as f64
+            );
+        }
+        println!();
+    }
+    println!();
+    println!("10.1 diagnostic (oracle, not a rule): open = next phrase seen before and T does not give it whole, % of boundaries; per class and flag: % of open boundaries / recoverable tokens per boundary");
+    println!(
+        "{:<6} | {:>5} | {:>11} | {:>11} | {:>11} | {:>11} | {:>11} | {:>11} | {:>11}",
+        "corpus", "open", "R0 follow", "R1 shape", "R2 skip", "R3 near", "R4 none", "F8", "N32"
+    );
+    for (name, r) in &part10 {
+        let b = r.boundaries.max(1) as f64;
+        print!("{name:<6} | {:>5.1}", 100.0 * r.open as f64 / b);
+        for c in r.class.iter().chain(&r.flag) {
+            print!(
+                " | {:>5.1} {:>5.2}",
+                100.0 * c.0 as f64 / r.open.max(1) as f64,
+                c.1 as f64 / b
             );
         }
         println!();
