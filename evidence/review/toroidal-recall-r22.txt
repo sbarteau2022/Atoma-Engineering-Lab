@@ -330,3 +330,34 @@ and wire it in". Parts 1 to 4 are written and committed BEFORE any number of par
         - Arms FB-hash, FB-flat, FB-exact, FB-oracle and S1-scope stay in the bench only.
       Next (not built): cross-symbol edges (calls, uses, defines) from the symbol-level code
       graph (harness card §22, CODE-1..2) as a richer address; the M1 cost of failed drafts.
+
+8. ARM TORUS-API: RECALL ON API-MODEL AGENTIC TRANSCRIPTS. PREREGISTERED BEFORE ANY NUMBER.
+  Owner 2026-12-19 05:35Z: "If we could run API models through this and make progress we
+  could do more, faster". Waiting on a provider key in the cloud environment (none is set;
+  nothing below has run).
+  8.1 What an API model can and cannot give.
+      - Hosted APIs do not take a client's draft tokens, so lane R cannot speed an API
+        model itself. The one exception found (OpenAI Predicted Outputs, gpt-4o / gpt-4.1
+        families) takes one predicted string per request; it is a side arm, not the path.
+      - What it gives is data: real agentic transcripts (tool calls, tool results, code
+        edits) driven through om-harness's HTTP model port, in volume, without the M1.
+        Recall's best corpus so far was tool-call JSONL (freq 4.152 T/S held-out) from a
+        0.8B model's streams; API transcripts are the workload recall is for.
+  8.2 Corpus. Transcripts of om-harness runs with the API model as the loop's model, split
+      by run: HOME = runs 1..k, HELD-OUT = later runs on other tasks. Each transcript's
+      assistant turns are tokenized with the served tokenizer (Qwen3.5-0.8B), so a draft is
+      judged by exact text match after re-tokenization, the same test the greedy verify
+      applies. Assistant text only is scored; tool results go into the store (they are
+      context the next turn copies from) but are never scored.
+  8.3 Arms: freq, scope (on code-bearing turns), and the store built from (a) the run's
+      own earlier turns only, (b) plus all HOME runs. Metric T/S as part 4, by turn kind
+      (tool call, code edit, prose).
+  8.4 Hypotheses (HELD-OUT decides).
+      H-A1: freq T/S on tool-call turns >= 2.0 with store (b).
+      H-A2: store (b) beats store (a) by >= 5% relative (cross-run memory pays).
+      H-A3: scope beats freq on code-edit turns by >= 2% relative (part 7 carries over from
+            source files to edits written by a model).
+  8.5 Consequences, fixed now: H-A2 holds -> the A-3 trace recorder writes recall stores
+      from harness sessions by default (store from A-3 sessions, §8.7 lane R row). H-A2
+      fails -> cross-run recall is not the lever on this workload; the store stays per
+      session. No tok/s claim, no PR-RECALL-1 cell is read from text-only replay.
