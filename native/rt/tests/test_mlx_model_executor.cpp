@@ -321,7 +321,9 @@ RT_TEST(construction_refusals) {
             "tensor=language_model.model.norm.weight", "offset=1");
     // An unknown activation code is refused before any shard is read.
     REFUSES(([] {
-                const rt_model_desc m = with_manifest(small_model());
+                // The model is held for the whole case: the descriptor points into its layer list.
+                const Model model = small_model();
+                const rt_model_desc m = with_manifest(model);
                 Weights w({"/nonexistent/x.safetensors"});
                 w.cv.ffn_activation = 7;
                 (void)rt::make_mlx_model_executor(m, w.w, w.cv, rt::default_mlx_settings(), 16);

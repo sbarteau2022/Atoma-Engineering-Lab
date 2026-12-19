@@ -268,6 +268,32 @@ fn another_weights_digest_is_refused_with_both_values() {
     );
 }
 
+/// Packet MC-1, MC-1-M1 step 3: an offset planted on the gated norm role
+/// after discovery is refused naming the role and both values, before the
+/// engine is built (it was caught only by the kernel pin, unnamed, at
+/// d10255b).
+#[test]
+fn a_planted_norm_offset_is_refused_naming_the_role() {
+    let Some(real) = real("OM_MLX_MODEL_8BIT") else {
+        return;
+    };
+    let mut planted = real.weights.clone();
+    planted.conventions.norm_offsets.gated = 1.0;
+    let mut checkpoint = real.checkpoint();
+    checkpoint.weights = &planted;
+    let text = refusal(mlx_engine(
+        &real.identity,
+        checkpoint,
+        &settings(AttnRead::GatherSdpa),
+        POOL,
+    ));
+    assert!(
+        text.starts_with("discover.conventions: the weight conventions handed over")
+            && text.contains("convention=norm_offset[gated], handed=1, checkpoint=0"),
+        "{text}"
+    );
+}
+
 #[test]
 fn the_other_checkpoint_is_refused_for_this_identity() {
     let (Some(eight), Some(four)) = (real("OM_MLX_MODEL_8BIT"), real("OM_MLX_MODEL_4BIT")) else {

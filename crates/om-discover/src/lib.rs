@@ -41,4 +41,4 @@ pub use template::{
 };
 pub use towers::{discover_towers, towers_from_config, Towers, TOWER_KEYS};
 pub use vocabulary::{vocab_digest, vocabulary, vocabulary_from_json, VOCAB_DIGEST_SCHEME};
-pub use weights::{discover_weights, weights_from_config, TensorShape};
+pub use weights::{check_conventions, discover_weights, weights_from_config, TensorShape};

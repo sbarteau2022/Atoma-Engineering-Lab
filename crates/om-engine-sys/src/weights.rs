@@ -178,6 +178,58 @@ pub struct WeightConventions {
     pub source: String,
 }
 
+impl WeightConventions {
+    /// The first convention (in `rt_weight_conventions` order) on which
+    /// `self` and `other` disagree, as `(field, self's value, other's value)`.
+    /// `source` is provenance text, not a convention, and is not compared.
+    /// Offsets compare by their bits, so `0` and `-0` differ.
+    pub fn first_difference(&self, other: &Self) -> Option<(String, String, String)> {
+        if self.ffn_activation != other.ffn_activation {
+            return Some((
+                "ffn_activation".into(),
+                self.ffn_activation.name().into(),
+                other.ffn_activation.name().into(),
+            ));
+        }
+        let (a, b) = (self.norm_offsets.as_array(), other.norm_offsets.as_array());
+        for (role, (x, y)) in NormOffsets::ROLES.iter().zip(a.iter().zip(b.iter())) {
+            if x.to_bits() != y.to_bits() {
+                return Some((
+                    format!("norm_offset[{role}]"),
+                    format!("{x}"),
+                    format!("{y}"),
+                ));
+            }
+        }
+        let gd = |g: &Option<GatedDeltaConventions>| match g {
+            None => vec![("gated_delta", "absent".to_string())],
+            Some(g) => vec![
+                ("gd_l2_eps", format!("{}", g.l2_eps)),
+                ("gd_conv_activation", g.conv_activation.name().to_string()),
+                ("gd_gate_activation", g.gate_activation.name().to_string()),
+                ("gd_conv_layout", g.conv_layout.name().to_string()),
+            ],
+        };
+        let (a, b) = (gd(&self.gated_delta), gd(&other.gated_delta));
+        if a.len() != b.len() {
+            let present = |g: &Option<GatedDeltaConventions>| {
+                if g.is_some() { "present" } else { "absent" }.to_string()
+            };
+            return Some((
+                "gated_delta".into(),
+                present(&self.gated_delta),
+                present(&other.gated_delta),
+            ));
+        }
+        for ((field, x), (_, y)) in a.into_iter().zip(b) {
+            if x != y {
+                return Some((field.into(), x, y));
+            }
+        }
+        None
+    }
+}
+
 /// The typed form of `rt_weights_desc`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WeightsDesc {
@@ -502,6 +554,51 @@ impl RawWeights {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gd() -> GatedDeltaConventions {
+        GatedDeltaConventions {
+            l2_eps: 1e-6,
+            conv_activation: Activation::Silu,
+            gate_activation: Activation::Silu,
+            conv_layout: ConvLayout::ChannelKernel,
+        }
+    }
+
+    #[test]
+    fn the_first_convention_that_differs_is_named_with_both_values() {
+        let a = WeightConventions {
+            ffn_activation: Activation::Silu,
+            norm_offsets: NormOffsets::default(),
+            gated_delta: Some(gd()),
+            source: "a".into(),
+        };
+        let mut b = a.clone();
+        b.source = "b".into();
+        assert_eq!(a.first_difference(&b), None);
+        b.norm_offsets.k = 1.0;
+        b.norm_offsets.gated = 1.0;
+        assert_eq!(
+            a.first_difference(&b),
+            Some(("norm_offset[k]".into(), "0".into(), "1".into()))
+        );
+        let mut c = a.clone();
+        c.norm_offsets.input = -0.0;
+        assert_eq!(
+            a.first_difference(&c),
+            Some(("norm_offset[input]".into(), "0".into(), "-0".into()))
+        );
+        let mut d = a.clone();
+        d.gated_delta.as_mut().unwrap().l2_eps = 1e-5;
+        assert_eq!(
+            a.first_difference(&d),
+            Some(("gd_l2_eps".into(), "0.000001".into(), "0.00001".into()))
+        );
+        d.gated_delta = None;
+        assert_eq!(
+            a.first_difference(&d),
+            Some(("gated_delta".into(), "present".into(), "absent".into()))
+        );
+    }
     use om_ir::core::Fact;
     use om_ir::model::{FamilyStatus, LayerDescription, Mixer, ModelNumerics};
 

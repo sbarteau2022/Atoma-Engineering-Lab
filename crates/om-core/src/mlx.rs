@@ -14,9 +14,12 @@
 //! identity's weights digest to the engine as the fingerprint every receipt
 //! carries.
 //!
-//! Nothing here reads a file: `om-discover` reads the folder and the caller
-//! hands over what it read (`Checkpoint::description`,
-//! `Checkpoint::weights_digest`, `discover_weights`).
+//! `om-discover` reads the folder and the caller hands over what it read
+//! (`Checkpoint::description`, `Checkpoint::weights_digest`,
+//! `discover_weights`). One read is made here: the shard headers and
+//! `config.json` again, through `discover_weights`, so that the weight
+//! conventions handed over are checked against the ones the folder states
+//! (packet MC-1).
 //!
 //! Proven by a ledger row or not at all: `om-server` serves an engine built
 //! here only for a checkpoint with a passing PR-MLX-3 row (R-030; the list is
@@ -60,7 +63,8 @@ pub struct MlxCheckpoint<'a> {
 ///
 /// Refuses, naming the cause and both values: a weights digest that is not
 /// the identity's; a layer list, vocabulary size or hidden size that is not
-/// the identity's; whatever [`Engine::mlx`] refuses; and, as `H-KERNEL-PIN-01`,
+/// the identity's; weight conventions that are not the ones the folder
+/// states, naming the convention; whatever [`Engine::mlx`] refuses; and, as `H-KERNEL-PIN-01`,
 /// an engine whose known answer is not the pinned one.
 pub fn mlx_engine(
     identity: &Identity,
@@ -118,6 +122,11 @@ pub fn mlx_engine(
             ),
         ));
     }
+    // Packet MC-1: the conventions handed over must be the ones the folder
+    // states. A descriptor changed after discovery (MC-1-M1 step 3) is
+    // refused naming the convention and both values, before any weight is
+    // loaded, not left for the kernel pin to catch without a name.
+    om_discover::check_conventions(checkpoint.dir, &checkpoint.weights.conventions)?;
     let engine = Engine::mlx(
         checkpoint.description,
         checkpoint.weights,

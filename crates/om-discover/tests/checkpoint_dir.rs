@@ -17,8 +17,8 @@
 
 use om_discover::safetensors::{read_header, Header, Tensor};
 use om_discover::{
-    discover, discover_weights, family_of, from_config_json, identity_bytes, manifest_fingerprint,
-    DtypeTotal,
+    check_conventions, discover, discover_weights, family_of, from_config_json, identity_bytes,
+    manifest_fingerprint, DtypeTotal,
 };
 use om_engine_sys::weights::ConvLayout;
 use om_ir::core::Fact;
@@ -841,4 +841,55 @@ fn an_identity_is_64_hexadecimal_characters() {
         refusal(identity_bytes(&format!("{}zz", &hex[..62]))),
         "discover.identity: holds a byte that is not a hexadecimal digit (byte=0x7a, at=62)"
     );
+}
+
+/// Packet MC-1, MC-1-M1 step 3: conventions changed after discovery are
+/// refused by name, the convention and both values, before any weight is
+/// loaded (the M1 found the planted offset caught only by the kernel pin,
+/// which names neither).
+#[test]
+fn conventions_changed_after_discovery_are_refused_naming_the_convention() {
+    let dir = Dir::new("weights-conventions-check");
+    dir.write("config.json", quantized_config().as_bytes());
+    dir.write(
+        "model-00002-of-00002.safetensors",
+        &second_shard_with_conv(&[8, 4, 1]),
+    );
+    dir.write("model-00001-of-00002.safetensors", &first_shard(0));
+    let w = discover_weights(dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    check_conventions(dir.path(), &w.conventions).unwrap_or_else(|e| panic!("{e}"));
+
+    let mut planted = w.conventions.clone();
+    planted.norm_offsets.gated = 1.0;
+    let text = refusal(check_conventions(dir.path(), &planted));
+    assert!(
+        text.starts_with(
+            "discover.conventions: the weight conventions handed over are not the ones the \
+             checkpoint states"
+        ) && text.contains("convention=norm_offset[gated], handed=1, checkpoint=0"),
+        "{text}"
+    );
+
+    let mut moved = w.conventions.clone();
+    moved.gated_delta.as_mut().unwrap().conv_layout = ConvLayout::ChannelOneKernel;
+    let text = refusal(check_conventions(dir.path(), &moved));
+    assert!(
+        text.contains(
+            "convention=gd_conv_layout, handed=channel_one_kernel, checkpoint=channel_kernel"
+        ),
+        "{text}"
+    );
+
+    let mut dropped = w.conventions.clone();
+    dropped.gated_delta = None;
+    let text = refusal(check_conventions(dir.path(), &dropped));
+    assert!(
+        text.contains("convention=gated_delta, handed=absent, checkpoint=present"),
+        "{text}"
+    );
+
+    // The source text is provenance, not a convention.
+    let mut renamed = w.conventions.clone();
+    renamed.source = "another citation".into();
+    check_conventions(dir.path(), &renamed).unwrap_or_else(|e| panic!("{e}"));
 }
