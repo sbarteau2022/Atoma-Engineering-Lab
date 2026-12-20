@@ -28,5 +28,6 @@ mod real_endpoint;
 mod recorded_runs;
 mod recorder;
 mod relay_e2e;
+mod text_yield;
 mod turn_options;
 mod wire_form;

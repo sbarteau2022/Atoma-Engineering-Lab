@@ -108,13 +108,17 @@ pub enum DecisionKind {
     /// `delivered` (the next user turn followed), `ended` (no turn was left)
     /// or `source_failed`; `arg` is the user turn the yield answered.
     Yielded,
+    /// A reply with no tool call yielded the user turn (packet HAR-YIELD,
+    /// the `TextYield` entry). `choice` and `arg` as for [`Self::Yielded`];
+    /// there is no call, so no `tool_call` row.
+    TextYielded,
     /// The run closed. `choice` is the outcome.
     Close,
 }
 
 impl DecisionKind {
     /// Every kind, in the order of the table in the module docs.
-    pub const ALL: [DecisionKind; 30] = [
+    pub const ALL: [DecisionKind; 31] = [
         DecisionKind::Open,
         DecisionKind::Archive,
         DecisionKind::Intent,
@@ -144,6 +148,7 @@ impl DecisionKind {
         DecisionKind::SeamWalked,
         DecisionKind::UserTurn,
         DecisionKind::Yielded,
+        DecisionKind::TextYielded,
         DecisionKind::Close,
     ];
 
@@ -179,6 +184,7 @@ impl DecisionKind {
             DecisionKind::SeamWalked => "seam_walked",
             DecisionKind::UserTurn => "user_turn",
             DecisionKind::Yielded => "yielded",
+            DecisionKind::TextYielded => "text_yielded",
             DecisionKind::Close => "close",
         }
     }

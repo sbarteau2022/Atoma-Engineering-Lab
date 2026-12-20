@@ -657,7 +657,8 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
             | EntryKind::Attempt(_)
             | EntryKind::Served { .. }
             | EntryKind::Reset(_)
-            | EntryKind::UserTurn(_) => None,
+            | EntryKind::UserTurn(_)
+            | EntryKind::TextYield(_) => None,
         })
         .collect();
     let mut files: Vec<NodeFact> = Vec::new();

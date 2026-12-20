@@ -196,6 +196,20 @@ pub const LOOP_PLAN_VERSION_CODE: u16 = 10;
 /// Every version 11 plan is prefix-stable. A plan without a live policy
 /// keeps its version 1 to 10 bytes.
 pub const LOOP_PLAN_VERSION_LIVE: u16 = 11;
+/// The loop plan encoding version of a plan whose turn policy ends a user
+/// turn with a reply that holds no tool call ([`TurnPolicy::text_yields`],
+/// packet HAR-YIELD): version 9's tail (the turns production is then
+/// always present), then the code policy as an option (`0x01` none,
+/// `0x02` the `code` production), the live policy as an option (`0x01`
+/// none, `0x02` the summary grace in milliseconds), and the turn end
+/// `0x02` (a reply with no tool call yields). Every version 12 plan is
+/// prefix-stable and takes more than one user turn; no plan of an earlier
+/// version has text yields, and a plan without them keeps its version 1 to
+/// 11 bytes.
+pub const LOOP_PLAN_VERSION_TEXT_YIELDS: u16 = 12;
+/// The one turn end byte a version 12 plan carries: a reply with no tool
+/// call, not cut by the output limit, yields the user turn.
+const TURN_END_TEXT_REPLY: u8 = 0x02;
 /// Longest reasoning text of one reply, in bytes (packet HAR-LIVE). A reply
 /// with more is refused; none of it is kept.
 pub const MAX_REASONING_BYTES: usize = 1 << 20;
@@ -1176,6 +1190,13 @@ pub enum TurnSource {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TurnPolicy {
     pub source: TurnSource,
+    /// Packet HAR-YIELD. `true` makes the plan version 12: a reply with no
+    /// tool call that the output limit did not cut is the yield of the
+    /// current user turn (its text is the reply handed to the source), and
+    /// the plan declares no yield tool, so a turn ends one way. `false`
+    /// keeps the yield tool of packet HAR-TURN, and a reply with no call is
+    /// idle. Needs a prefix-stable history.
+    pub text_yields: bool,
 }
 
 /// The live policy of a plan (packet HAR-LIVE). `Some` makes the plan
@@ -1351,6 +1372,9 @@ impl LoopPlan {
         let mut out = Vec::new();
         out.extend_from_slice(LOOP_PLAN_MAGIC);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.turns.as_ref().is_some_and(|t| t.text_yields) => {
+                LOOP_PLAN_VERSION_TEXT_YIELDS
+            }
             _ if p.policy.live.is_some() => LOOP_PLAN_VERSION_LIVE,
             _ if p.policy.code.is_some() => LOOP_PLAN_VERSION_CODE,
             _ if p.policy.prefix_stable => LOOP_PLAN_VERSION_PREFIX,
@@ -1411,6 +1435,7 @@ impl LoopPlan {
             || version == LOOP_PLAN_VERSION_PREFIX
             || version == LOOP_PLAN_VERSION_CODE
             || version == LOOP_PLAN_VERSION_LIVE
+            || version == LOOP_PLAN_VERSION_TEXT_YIELDS
         {
             match &p.archive {
                 None => put_u8(&mut out, 0x01),
@@ -1433,6 +1458,7 @@ impl LoopPlan {
                 || version == LOOP_PLAN_VERSION_PREFIX
                 || version == LOOP_PLAN_VERSION_CODE
                 || version == LOOP_PLAN_VERSION_LIVE
+                || version == LOOP_PLAN_VERSION_TEXT_YIELDS
             {
                 put_work(&mut out, &p.policy);
                 if version != LOOP_PLAN_VERSION_WORK {
@@ -1441,6 +1467,7 @@ impl LoopPlan {
                 if version == LOOP_PLAN_VERSION_PREFIX
                     || version == LOOP_PLAN_VERSION_CODE
                     || version == LOOP_PLAN_VERSION_LIVE
+                    || version == LOOP_PLAN_VERSION_TEXT_YIELDS
                 {
                     match &p.policy.turns {
                         None => put_u8(&mut out, 0x01),
@@ -1461,6 +1488,25 @@ impl LoopPlan {
                             }
                         }
                         out.extend_from_slice(&live.summary_grace_millis.to_le_bytes());
+                    }
+                    if version == LOOP_PLAN_VERSION_TEXT_YIELDS {
+                        // Packet HAR-YIELD: the code and live policies as
+                        // options, then the turn end.
+                        match &p.policy.code {
+                            None => put_u8(&mut out, 0x01),
+                            Some(_) => {
+                                put_u8(&mut out, 0x02);
+                                put_code(&mut out, &p.policy);
+                            }
+                        }
+                        match &p.policy.live {
+                            None => put_u8(&mut out, 0x01),
+                            Some(live) => {
+                                put_u8(&mut out, 0x02);
+                                out.extend_from_slice(&live.summary_grace_millis.to_le_bytes());
+                            }
+                        }
+                        put_u8(&mut out, TURN_END_TEXT_REPLY);
                     }
                 } else if let Some(turns) = &p.policy.turns {
                     put_turns(&mut out, turns);
@@ -1583,7 +1629,8 @@ impl LoopPlan {
             | LOOP_PLAN_VERSION_TURNS
             | LOOP_PLAN_VERSION_PREFIX
             | LOOP_PLAN_VERSION_CODE
-            | LOOP_PLAN_VERSION_LIVE => {
+            | LOOP_PLAN_VERSION_LIVE
+            | LOOP_PLAN_VERSION_TEXT_YIELDS => {
                 let (at, tag) = r.tag("policy plan archive")?;
                 let archive = match tag {
                     0x01 => None,
@@ -1606,6 +1653,7 @@ impl LoopPlan {
                 if version == LOOP_PLAN_VERSION_PREFIX
                     || version == LOOP_PLAN_VERSION_CODE
                     || version == LOOP_PLAN_VERSION_LIVE
+                    || version == LOOP_PLAN_VERSION_TEXT_YIELDS
                 {
                     // Version 9: the version 6 and 7 tails as written (empty
                     // is allowed), then the turns as an option. The version
@@ -1635,6 +1683,42 @@ impl LoopPlan {
                         policy.live = Some(LivePolicy {
                             summary_grace_millis: r.u64("summary grace milliseconds")?,
                         });
+                    }
+                    if version == LOOP_PLAN_VERSION_TEXT_YIELDS {
+                        // Version 12 (packet HAR-YIELD): version 9, then the
+                        // code and live policies as options, then the turn
+                        // end. The version is the text yield: a version 12
+                        // plan without turns is not one plan's bytes.
+                        let (at, tag) = r.tag("plan code")?;
+                        match tag {
+                            0x01 => {}
+                            0x02 => read_code(&mut r, &mut policy)?,
+                            other => return Err(r.unknown_tag("plan code", at, other)),
+                        }
+                        let (at, tag) = r.tag("plan live")?;
+                        match tag {
+                            0x01 => {}
+                            0x02 => {
+                                policy.live = Some(LivePolicy {
+                                    summary_grace_millis: r.u64("summary grace milliseconds")?,
+                                })
+                            }
+                            other => return Err(r.unknown_tag("plan live", at, other)),
+                        }
+                        let (at, tag) = r.tag("turn end")?;
+                        if tag != TURN_END_TEXT_REPLY {
+                            return Err(r.unknown_tag("turn end", at, tag));
+                        }
+                        match &mut policy.turns {
+                            Some(turns) => turns.text_yields = true,
+                            None => {
+                                return Err(r.refuse_at(
+                                    at,
+                                    "a version 12 plan with no turn policy (its text yields end user turns)",
+                                    "turns=none",
+                                ))
+                            }
+                        }
                     }
                 } else if version == LOOP_PLAN_VERSION_TURNS {
                     // Version 8: the version 6 and 7 tails, each as written
@@ -1952,7 +2036,10 @@ fn read_turns(r: &mut Reader<'_>) -> Result<TurnPolicy, OmError> {
         },
         other => return Err(r.unknown_tag("turn source", at, other)),
     };
-    Ok(TurnPolicy { source })
+    Ok(TurnPolicy {
+        source,
+        text_yields: false,
+    })
 }
 
 /// The `code` production of a version 10 plan (packet CODE-4):
@@ -2113,12 +2200,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_PREFIX
         && found != LOOP_PLAN_VERSION_CODE
         && found != LOOP_PLAN_VERSION_LIVE
+        && found != LOOP_PLAN_VERSION_TEXT_YIELDS
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS}"
             ),
         ));
     }
@@ -2698,16 +2786,29 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
 /// The rules of a turn policy (packet HAR-TURN). `yields` is how many yield
 /// tools the plan declares.
 fn check_turns(p: &LoopPlanParts, yields: usize) -> Result<(), Broken> {
-    let wanted = usize::from(p.policy.turns.is_some());
+    let text_yields = p.policy.turns.as_ref().is_some_and(|t| t.text_yields);
+    let wanted = usize::from(p.policy.turns.is_some() && !text_yields);
     if yields != wanted {
         return Err(broken(
-            "a plan with a turn policy declares exactly one yield tool, and a plan without one declares none",
-            format!("yield_tools={yields}, turns={}", p.policy.turns.is_some()),
+            "a plan with a turn policy declares exactly one yield tool, a plan whose turns end with a text reply (text yields) declares none, and a plan without a turn policy declares none",
+            format!(
+                "yield_tools={yields}, turns={}, text_yields={text_yields}",
+                p.policy.turns.is_some()
+            ),
         ));
     }
     let Some(turns) = &p.policy.turns else {
         return Ok(());
     };
+    if turns.text_yields && !p.policy.prefix_stable {
+        // Packet HAR-YIELD: the next user turn follows the reply that
+        // yielded, and nothing earlier is rewritten; that is the history of
+        // version 9 and later, and the version 12 encoding is built on it.
+        return Err(broken(
+            "a plan whose turns end with a text reply (text yields) needs a prefix-stable history",
+            "text_yields=true, prefix_stable=false",
+        ));
+    }
     if p.task.is_empty() {
         return Err(broken(
             "a plan with a turn policy has an empty task (the task is user turn 1, and a user turn says something)",
@@ -4678,6 +4779,22 @@ pub struct UserTurnBody {
     pub from: TurnFrom,
 }
 
+/// A user turn that a reply with no tool call yielded (packet HAR-YIELD,
+/// a plan with [`TurnPolicy::text_yields`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextYieldBody {
+    /// The model turn whose reply yielded, from 1.
+    pub turn: u32,
+    /// The user turn the reply answered, from 1.
+    pub user_turn: u32,
+    /// SHA-256 of the reply's text, which is in the store (an empty text
+    /// is the empty bytes' digest), and its length.
+    pub reply: Digest32,
+    pub reply_len: u64,
+    /// What the turn source answered when asked for turn `user_turn + 1`.
+    pub next: YieldNext,
+}
+
 /// One call of a turn, by digest. `shown` is the digest of the text the model
 /// was shown as the call's result.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -5085,6 +5202,17 @@ pub enum EntryKind {
     ///      from:(0x01 plan | 0x02 port identity:digest (not zero))
     /// ```
     UserTurn(UserTurnBody),
+    /// A reply with no tool call yielded the user turn (packet HAR-YIELD,
+    /// only under a plan with text yields). Minted during the model turn
+    /// `turn`, after its reply and before the `UserTurn` entry of the turn
+    /// it delivered (if any) and before that turn's receipt.
+    ///
+    /// ```text
+    /// 0x0c turn:u32 (>= 1) user_turn:u32 (>= 1) reply:digest
+    ///      reply_len:u64 (<= 8 MiB)
+    ///      next:(0x01 delivered | 0x02 ended | 0x03 source_failed)
+    /// ```
+    TextYield(TextYieldBody),
     /// The one typed outcome, last in the chain.
     ///
     /// ```text
@@ -6170,6 +6298,14 @@ impl LoopEntryBody {
                     }
                 }
             }
+            EntryKind::TextYield(y) => {
+                put_u8(&mut out, 0x0c);
+                out.extend_from_slice(&y.turn.to_le_bytes());
+                out.extend_from_slice(&y.user_turn.to_le_bytes());
+                put_digest(&mut out, &y.reply);
+                out.extend_from_slice(&y.reply_len.to_le_bytes());
+                put_u8(&mut out, yield_next_tag(y.next));
+            }
             EntryKind::UserTurn(u) => {
                 put_u8(&mut out, 0x0b);
                 out.extend_from_slice(&u.index.to_le_bytes());
@@ -6429,11 +6565,63 @@ impl LoopEntryBody {
             0x09 => EntryKind::Reset(read_reset_body(&mut r)?),
             0x0a => EntryKind::Handed(read_handed_body(&mut r)?),
             0x0b => EntryKind::UserTurn(read_user_turn(&mut r)?),
+            0x0c => EntryKind::TextYield(read_text_yield(&mut r)?),
             other => return Err(r.unknown_tag("entry kind", kat, other)),
         };
         r.finish("loop entry")?;
         Ok(LoopEntryBody { prev, seq, kind })
     }
+}
+
+/// The tag of what a turn source answered a yield with, in a call's
+/// disposition and in a text yield entry alike.
+fn yield_next_tag(next: YieldNext) -> u8 {
+    match next {
+        YieldNext::Delivered => 0x01,
+        YieldNext::Ended => 0x02,
+        YieldNext::SourceFailed => 0x03,
+    }
+}
+
+fn read_yield_next(r: &mut Reader<'_>) -> Result<YieldNext, OmError> {
+    let (at, tag) = r.tag("yield next")?;
+    match tag {
+        0x01 => Ok(YieldNext::Delivered),
+        0x02 => Ok(YieldNext::Ended),
+        0x03 => Ok(YieldNext::SourceFailed),
+        other => Err(r.unknown_tag("yield next", at, other)),
+    }
+}
+
+fn read_text_yield(r: &mut Reader<'_>) -> Result<TextYieldBody, OmError> {
+    let turn = nonzero_u32(
+        r,
+        "text yield turn",
+        "a text yield entry names model turn 0",
+    )?;
+    let user_turn = nonzero_u32(
+        r,
+        "text yield user turn",
+        "a text yield entry names user turn 0",
+    )?;
+    let reply = r.digest("text yield reply")?;
+    let lat = r.at();
+    let reply_len = r.u64("text yield reply length")?;
+    if reply_len > MAX_MESSAGE_BYTES as u64 {
+        return Err(r.refuse_at(
+            lat,
+            "a text yield entry's reply is longer than a reply's text may be",
+            format!("reply_len={reply_len}, max={MAX_MESSAGE_BYTES}"),
+        ));
+    }
+    let next = read_yield_next(r)?;
+    Ok(TextYieldBody {
+        turn,
+        user_turn,
+        reply,
+        reply_len,
+        next,
+    })
 }
 
 fn read_user_turn(r: &mut Reader<'_>) -> Result<UserTurnBody, OmError> {
@@ -7102,7 +7290,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 12;
+        bytes[12] = 13;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -8922,6 +9110,7 @@ mod tests {
         });
         turned.policy.turns = Some(TurnPolicy {
             source: TurnSource::Listed(vec![b"second".to_vec()]),
+            text_yields: false,
         });
         let with_turns = check(turned.clone());
         assert_eq!(with_turns.last(), Some(&b'd'));
@@ -10075,5 +10264,187 @@ mod tests {
                 && e.contains("live=some, prefix_stable=false"),
             "{e}"
         );
+    }
+
+    /// Packet HAR-YIELD: the parts of a plan whose user turns end with a
+    /// reply that holds no call: a listed turn, no yield tool, the
+    /// prefix-stable history.
+    fn text_yield_parts() -> LoopPlanParts {
+        let mut p = parts();
+        p.policy.prefix_stable = true;
+        p.policy.turns = Some(TurnPolicy {
+            source: TurnSource::Listed(vec![b"second".to_vec()]),
+            text_yields: true,
+        });
+        p
+    }
+
+    /// Packet HAR-YIELD (plan half): a plan whose turns end with a text
+    /// reply is version 12: version 9's bytes with the turns, then the
+    /// code option, the live option and the turn end byte. It round trips
+    /// and resists damage; the same parts without the switch are the plan
+    /// of before, byte for byte, and their digest differs.
+    #[test]
+    fn a_plan_with_text_yields_is_version_12_round_trips_and_resists_damage() {
+        let yielding = text_yield_parts();
+        let plan = LoopPlan::new(yielding.clone()).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &[12, 0]);
+        // The plan of before: the same turns with a yield tool, version 9.
+        let mut before = yielding.clone();
+        before.policy.turns.as_mut().unwrap().text_yields = false;
+        before.tools.push(ToolDecl {
+            offer: offer("yield_turn", Vec::new()),
+            target: ToolTarget::Yield,
+        });
+        let nine = LoopPlan::new(before.clone()).unwrap().encode();
+        assert_eq!(&nine[12..14], &[9, 0]);
+        // Version 9 with no yield tool and the three version 12 bytes.
+        let mut toolless = yielding.clone();
+        toolless.policy.turns = None;
+        let nine_bare = LoopPlan::new(toolless).unwrap().encode();
+        let mut expected = nine_bare[..nine_bare.len() - 1].to_vec();
+        expected[12] = 12;
+        expected.push(0x02);
+        put_turns(&mut expected, yielding.policy.turns.as_ref().unwrap());
+        expected.extend_from_slice(&[0x01, 0x01, 0x02]);
+        assert_eq!(bytes, expected);
+        assert_ne!(bytes, nine);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        assert!(back.parts().policy.turns.as_ref().unwrap().text_yields);
+        assert_eq!(back.encode(), bytes);
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        // The version 9 plan of before still decodes to no text yields.
+        let old = LoopPlan::decode(&nine).unwrap();
+        assert!(!old.parts().policy.turns.as_ref().unwrap().text_yields);
+        assert_eq!(old.encode(), nine);
+
+        // With a live policy and a code policy: both behind their tags.
+        let mut live = yielding.clone();
+        live.policy.live = Some(LivePolicy {
+            summary_grace_millis: 30_000,
+        });
+        let live_bytes = LoopPlan::new(live.clone()).unwrap().encode();
+        assert_eq!(&live_bytes[12..14], &[12, 0]);
+        let mut grace = vec![0x01, 0x02];
+        grace.extend_from_slice(&30_000u64.to_le_bytes());
+        grace.push(0x02);
+        assert!(live_bytes.ends_with(&grace));
+        let back = LoopPlan::decode(&live_bytes).unwrap();
+        assert_eq!(back.parts().policy.live, live.policy.live);
+        assert_eq!(back.encode(), live_bytes);
+        hostile(&live_bytes, LoopPlan::decode, LoopPlan::encode);
+        let mut coded = code_parts();
+        coded.policy.turns = yielding.policy.turns.clone();
+        let coded_plan = LoopPlan::new(coded).unwrap();
+        let coded_bytes = coded_plan.encode();
+        assert_eq!(&coded_bytes[12..14], &[12, 0]);
+        let back = LoopPlan::decode(&coded_bytes).unwrap();
+        assert_eq!(back, coded_plan);
+        assert!(back.parts().policy.code.is_some());
+        hostile(&coded_bytes, LoopPlan::decode, LoopPlan::encode);
+
+        // The turn end byte is closed.
+        let mut bad = bytes.clone();
+        let last = bad.len() - 1;
+        bad[last] = 0x03;
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(e.contains("turn end"), "{e}");
+        // A version 12 header on a plan with no turns is refused by name.
+        let mut no_turns = nine_bare.clone();
+        no_turns[12] = 12;
+        let last = no_turns.len() - 1;
+        no_turns.truncate(last);
+        no_turns.extend_from_slice(&[0x01, 0x01, 0x01, 0x02]);
+        let e = message(LoopPlan::decode(&no_turns).unwrap_err());
+        assert!(e.contains("a version 12 plan with no turn policy"), "{e}");
+    }
+
+    /// Packet HAR-YIELD: the plan's rules around text yields.
+    #[test]
+    fn a_text_yield_plan_offers_no_yield_tool_and_keeps_the_prefix_stable_history() {
+        let mut with_tool = text_yield_parts();
+        with_tool.tools.push(ToolDecl {
+            offer: offer("yield_turn", Vec::new()),
+            target: ToolTarget::Yield,
+        });
+        let e = message(LoopPlan::new(with_tool).unwrap_err());
+        assert!(e.contains("yield"), "{e}");
+        let mut loose = text_yield_parts();
+        loose.policy.prefix_stable = false;
+        let e = message(LoopPlan::new(loose).unwrap_err());
+        assert!(
+            e.contains("needs a prefix-stable history")
+                && e.contains("text_yields=true, prefix_stable=false"),
+            "{e}"
+        );
+        // A port source is as good as a listed one.
+        let mut port = text_yield_parts();
+        port.policy.turns = Some(TurnPolicy {
+            source: TurnSource::Port {
+                name: b"next_turn".to_vec(),
+            },
+            text_yields: true,
+        });
+        let plan = LoopPlan::new(port).unwrap();
+        assert_eq!(LoopPlan::decode(&plan.encode()).unwrap(), plan);
+    }
+
+    /// Packet HAR-YIELD (chain half): a text yield entry round trips for
+    /// each next, and one that breaks a rule is refused naming it.
+    #[test]
+    fn a_text_yield_entry_round_trips_and_is_refused_naming_its_rule() {
+        let sound = TextYieldBody {
+            turn: 3,
+            user_turn: 1,
+            reply: d(40),
+            reply_len: 5,
+            next: YieldNext::Delivered,
+        };
+        for next in [
+            YieldNext::Delivered,
+            YieldNext::Ended,
+            YieldNext::SourceFailed,
+        ] {
+            let e = entry(EntryKind::TextYield(TextYieldBody { next, ..sound }));
+            let bytes = e.encode();
+            assert_eq!(LoopEntryBody::decode(&bytes, 0).unwrap(), e);
+            hostile(
+                &bytes,
+                |b| LoopEntryBody::decode(b, 0),
+                LoopEntryBody::encode,
+            );
+        }
+        // An empty reply is a reply.
+        let empty = entry(EntryKind::TextYield(TextYieldBody {
+            reply_len: 0,
+            ..sound
+        }));
+        assert_eq!(LoopEntryBody::decode(&empty.encode(), 0).unwrap(), empty);
+        type Change = fn(&mut TextYieldBody);
+        let cases: [(&str, Change); 4] = [
+            ("names model turn 0", |b| b.turn = 0),
+            ("names user turn 0", |b| b.user_turn = 0),
+            ("longer than a reply's text may be", |b| {
+                b.reply_len = MAX_MESSAGE_BYTES as u64 + 1
+            }),
+            ("", |b| b.reply_len = MAX_MESSAGE_BYTES as u64),
+        ];
+        for (want, change) in cases {
+            let mut body = sound;
+            change(&mut body);
+            match LoopEntryBody::decode(&entry(EntryKind::TextYield(body)).encode(), 0) {
+                Ok(_) => assert!(want.is_empty(), "{want}: decoded"),
+                Err(e) => {
+                    let e = message(e);
+                    assert!(!want.is_empty() && e.contains(want), "{want}: {e}");
+                }
+            }
+        }
+        let mut bytes = entry(EntryKind::TextYield(sound)).encode();
+        let last = bytes.len() - 1;
+        bytes[last] = 0x04;
+        assert!(LoopEntryBody::decode(&bytes, 0).is_err());
     }
 }

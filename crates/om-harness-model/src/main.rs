@@ -18,13 +18,14 @@
 //!                [--no-executor] [--no-lane]
 //!                [--archive-trigger-permille N --archive-keep-turns N]
 //!                [--verifier engineering_verify]
-//!                [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...]
+//!                [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...
+//!                 [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME]]
 //!                [--judge NAME...] [--campaign NAME]
 //!                [--hooks] [--build-tool NAME...] [--stall-limit N]
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
-//!                [--turns FILE] [--legacy-history]
+//!                [--turns FILE] [--text-yields] [--legacy-history]
 //!                [--code [--code-max-seams N]]
 //!                [--summary-grace-seconds N] [--pre-live-plan]
 //!                TASKFILE
@@ -78,7 +79,8 @@
 //! - `--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...`: tools of
 //!   an MCP stdio server (`om_harness_mcp::McpStdio`). The program is pinned
 //!   by the SHA-256 of its file, runs in `DIR/work` with only `PATH` in its
-//!   environment, and each named tool must be in its `tools/list`. A tool is
+//!   environment (but see `--mcp-env` below), and each named tool must be in
+//!   its `tools/list`. A tool is
 //!   offered under its listed name, with parameters read from its
 //!   `inputSchema` (`om_harness_mcp::tool_offer`; what that cannot state
 //!   exactly is refused), and granted `--max-tool-calls` calls, 30 seconds
@@ -236,9 +238,67 @@
 //!   its result; with none left the run closes as `TurnsDone`. `finish`
 //!   still ends the whole run. Refused beside `--archive-trigger-permille`,
 //!   which would archive the session's earlier turns out of the history;
-//!   `--reset-trigger-permille` keeps them in its report. A turn source
-//!   other than a file (a port that asks a person) is not offered by this
-//!   command.
+//!   `--reset-trigger-permille` keeps them in its report. The other turn
+//!   source this command offers is an MCP tool, `--turns-tool` below.
+//!
+//! # Text yields and a turn tool (packet HAR-YIELD)
+//!
+//! Opt-in as well: without these options the plan is byte for byte the one
+//! the options above make, and `run.txt` holds no line about them.
+//!
+//! - `--text-yields` (needs `--turns` or `--turns-tool`): a reply with no
+//!   tool call that the output limit did not cut is the end of the model's
+//!   answer to the user's current message. Its text is handed to the turn
+//!   source (an empty text as the empty string), the chain records it in a
+//!   `TextYield` entry, no idle notice is given and the idle count is not
+//!   raised, and the next user turn follows the assistant message as a user
+//!   message (nothing earlier in the history changes). With no turn left the
+//!   run closes as `TurnsDone`. A cut reply is not a yield (it gets the
+//!   truncated notice as before), nor is a reply with calls, a reply that
+//!   reaches the token ceiling (the run closes `TokenCeiling`), a reply when
+//!   a readback after a reset is due (`--reset-trigger-permille`: it is idle
+//!   and gets the idle notice, as before), or the summary reply after the
+//!   wall (the run closes `TimeBudget`). The plan is version 12: version
+//!   11's policy (or 9's, or 10's, under `--pre-live-plan` and `--code`)
+//!   with an explicit turn end. It offers no `yield_turn`, and its system
+//!   message has one sentence more, which says that a reply with no tool
+//!   call hands the turn back. `finish` still ends the whole run. Refused
+//!   beside `--legacy-history` (version 12 keeps the prefix-stable history).
+//! - `--turns-tool NAME` (needs `--mcp-server`; refused beside `--turns`,
+//!   beside an `--mcp-tool` of the same name and beside
+//!   `--archive-trigger-permille`): the user turns after the task come from
+//!   the server's tool NAME, which must be in its `tools/list` and is never
+//!   offered to the model. NAME is the plan's turn port name, so it must be
+//!   1 to 64 bytes of `[A-Za-z0-9_-]`. When the model yields turn N - 1 (by
+//!   `yield_turn`, or by a text reply under `--text-yields`) the tool is
+//!   called with the arguments `{"index":N,"reply":"<text>"}` (N from 2;
+//!   canonical compact JSON). Its result text must be exactly
+//!   `om-loop turn v1` and a line feed followed by the turn (at least one
+//!   byte, UTF-8, at most 1 MiB), or exactly `om-loop turns end v1` and a
+//!   line feed, which ends the session (`TurnsDone`). A failed call
+//!   (`isError` or a JSON-RPC error), a timeout (30 seconds, or the wall if
+//!   less), an answer over 1 MiB and every other text close the run as
+//!   `TurnSourceFailed`, with the words in `run.txt`'s faults
+//!   (`om_harness_mcp::turns` states the contract exactly). Each `UserTurn`
+//!   entry records the port's identity, which binds the server's identity
+//!   (program SHA-256, arguments, environment, working directory, tool
+//!   list), the tool's name and id and the call limits; `run.txt` states it
+//!   on its `turns_tool` line. Replay answers from the record and starts no
+//!   server. The server is shared with the `--mcp-tool`s: a fault of either
+//!   ends the session for both. With `--no-executor` the turn tool is still
+//!   called.
+//! - `--mcp-arg VALUE` (repeatable; needs `--mcp-server`): one argument of
+//!   the server's command line, in the order given.
+//! - `--mcp-env KEY=VALUE` (repeatable; needs `--mcp-server`): one variable
+//!   of the server's environment, which is otherwise cleared but for
+//!   `PATH=/usr/bin:/bin:/usr/local/bin`; `--mcp-env PATH=...` replaces that.
+//!   KEY is the text before the first `=` (so it holds none; VALUE may), and
+//!   an empty KEY, a missing `=`, a NUL byte and a KEY given twice are
+//!   refused naming `--mcp-env`.
+//!
+//!   Both are part of the server's identity, and so of every grant's
+//!   executor in the plan and of the turn port's identity, and each is a
+//!   line of `run.txt` (`mcp_arg:` and `mcp_env:`, quoted).
 //!
 //! # A prefix-stable history (packets HAR-ARGS and HAR-NOTICE)
 //!
@@ -383,12 +443,16 @@
 
 use om_frontier::{entry_reason, EntryReason};
 use om_harness::agent::code::CodePort;
+use om_harness::agent::TurnPort;
 use om_harness::{
-    replay_loop, run_loop, run_loop_ports, run_loop_verified, sha256, DirStore, Engine, EnginePort,
-    Executor, LoopFault, LoopLog, LoopPorts, ModelPort, ProcessConfig, ProcessExecutor,
+    replay_loop, run_loop, run_loop_ports, run_loop_verified, sha256, CallLimits, DirStore, Engine,
+    EnginePort, Executor, LoopFault, LoopLog, LoopPorts, ModelPort, ProcessConfig, ProcessExecutor,
     ToolExecutor,
 };
-use om_harness_mcp::{file_sha256, tool_offer, EngineeringVerifier, McpConfig, McpStdio};
+use om_harness_mcp::{
+    file_sha256, split as mcp_split, tool_offer, EngineeringVerifier, McpConfig, McpShared,
+    McpStdio, McpTurnPort,
+};
 use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
 use om_harness_model::code_command::{code_command, graph_lines, linked_workspace};
 use om_harness_model::http::Url;
@@ -449,6 +513,8 @@ struct Args {
     slice: Option<(PathBuf, Vec<u8>)>,
     /// `--turns FILE` (packet HAR-TURN).
     turns: Option<PathBuf>,
+    /// `--text-yields`: a reply with no tool call ends the user's turn.
+    text_yields: bool,
     /// `--legacy-history` (packets HAR-ARGS and HAR-NOTICE): the plan of
     /// before, with no prefix-stable policy.
     legacy_history: bool,
@@ -483,11 +549,50 @@ const DEFAULT_READBACK_LIMIT: u32 = 3;
 /// `--graph-file-budget-permille` is not given.
 const DEFAULT_GRAPH_FILE_BUDGET_PERMILLE: u16 = 200;
 
-/// `--mcp-server`, its digest and the tools asked of it.
+/// `--mcp-server`, its digest, its arguments and environment, the tools
+/// asked of it and the tool that serves the user turns.
 struct McpArgs {
     program: PathBuf,
     sha256: Digest32,
     tools: Vec<String>,
+    /// `--mcp-arg`, in order.
+    args: Vec<String>,
+    /// `--mcp-env`, in the order given; each key once.
+    env: Vec<(String, String)>,
+    /// `--turns-tool`.
+    turns_tool: Option<String>,
+}
+
+/// The child's environment when no `--mcp-env` names `PATH`.
+const MCP_DEFAULT_PATH: &str = "/usr/bin:/bin:/usr/local/bin";
+
+/// A turn call's output bound: the server's line bound, 1 MiB.
+const TURN_CALL_MAX_OUTPUT_BYTES: u64 = 1 << 20;
+
+/// `--mcp-env KEY=VALUE`: KEY is the text before the first `=`, so it holds
+/// no `=`; it must not be empty, and neither may hold a NUL byte.
+fn mcp_env_pair(text: &str) -> Result<(String, String), String> {
+    let Some((key, value)) = text.split_once('=') else {
+        return Err(format!("--mcp-env needs KEY=VALUE, got {text:?} (no =)"));
+    };
+    if key.is_empty() {
+        return Err(format!("--mcp-env {text:?} has an empty KEY"));
+    }
+    if key.contains('\0') || value.contains('\0') {
+        return Err(format!(
+            "--mcp-env KEY={key:?}: a NUL byte cannot be passed in an environment"
+        ));
+    }
+    Ok((key.to_string(), value.to_string()))
+}
+
+/// Whether `name` can be a plan's turn port name: 1 to 64 bytes of
+/// `[A-Za-z0-9_-]`.
+fn turn_port_name_ok(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 /// The one checker built (packet PH-2).
@@ -515,14 +620,15 @@ fn usage(why: &str) -> ExitCode {
          [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] \
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
          [--cancel-file PATH] [--no-executor] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
-         [--verifier engineering_verify] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...] \
+         [--verifier engineering_verify] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
+         [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME]] \
          [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]]] \
-         [--turns FILE] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] TASKFILE\n\
+         [--turns FILE] [--text-yields] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] TASKFILE\n\
          \n\
          The plan is version 11 (the live policy) unless --legacy-history or --pre-live-plan is given. It is the \
          default because a provider that returns reasoning_content refuses every later request that leaves it out, \
@@ -532,7 +638,11 @@ fn usage(why: &str) -> ExitCode {
          the longest run is wall + 1 s + min(model-call limit, summary grace), plus the loop's own work and the \
          ports that take no limit from the wall (verifier, memory, workspace, code).\n  \
          --summary-grace-seconds N  the limit of the summary call after the wall (default 30, 1 to 86400)\n  \
-         --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte"
+         --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte\n  \
+         --text-yields              a reply with no tool call hands the turn back (plan version 12; needs --turns or --turns-tool)\n  \
+         --turns-tool NAME          the user turns come from the MCP server's tool NAME, never offered to the model\n  \
+         --mcp-arg VALUE            an argument of the MCP server's command line, in order\n  \
+         --mcp-env KEY=VALUE        a variable of the MCP server's environment (otherwise only PATH)"
     );
     ExitCode::from(2)
 }
@@ -561,6 +671,10 @@ fn parse_args() -> Result<Args, String> {
     let mut mcp_server: Option<PathBuf> = None;
     let mut mcp_sha256 = None;
     let mut mcp_tools: Vec<String> = Vec::new();
+    let mut mcp_args: Vec<String> = Vec::new();
+    let mut mcp_env: Vec<(String, String)> = Vec::new();
+    let mut turns_tool: Option<String> = None;
+    let mut text_yields = false;
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
     let mut hooks = false;
@@ -655,6 +769,26 @@ fn parse_args() -> Result<Args, String> {
                 }
                 mcp_tools.push(name);
             }
+            "--mcp-arg" => mcp_args.push(value("--mcp-arg")?),
+            "--mcp-env" => {
+                let (key, val) = mcp_env_pair(&value("--mcp-env")?)?;
+                if mcp_env.iter().any(|(k, _)| *k == key) {
+                    return Err(format!("--mcp-env names the KEY {key:?} twice"));
+                }
+                mcp_env.push((key, val));
+            }
+            "--turns-tool" => {
+                let name = value("--turns-tool")?;
+                if !turn_port_name_ok(&name) {
+                    return Err(format!(
+                        "--turns-tool {name:?} is not 1 to 64 bytes of [A-Za-z0-9_-], the plan's turn port names"
+                    ));
+                }
+                if turns_tool.replace(name).is_some() {
+                    return Err("--turns-tool is given twice".to_string());
+                }
+            }
+            "--text-yields" => text_yields = true,
             "--judge" => {
                 let judge = Judge::parse(&value("--judge")?)?;
                 if judges.contains(&judge) {
@@ -744,14 +878,46 @@ fn parse_args() -> Result<Args, String> {
             return Err("--archive-keep-turns needs --archive-trigger-permille".to_string())
         }
     };
+    if mcp_server.is_none() {
+        let without = [
+            (!mcp_args.is_empty(), "--mcp-arg"),
+            (!mcp_env.is_empty(), "--mcp-env"),
+            (turns_tool.is_some(), "--turns-tool"),
+        ];
+        if let Some((_, flag)) = without.iter().find(|(given, _)| *given) {
+            return Err(format!(
+                "{flag} needs --mcp-server: it is of the MCP server's process"
+            ));
+        }
+    }
+    if let Some(name) = &turns_tool {
+        if mcp_tools.contains(name) {
+            return Err(format!(
+                "--turns-tool {name} is also an --mcp-tool; the turn tool is never offered to the model"
+            ));
+        }
+        if turns.is_some() {
+            return Err(
+                "--turns-tool and --turns: the user turns come from one source; give one"
+                    .to_string(),
+            );
+        }
+    }
     let mcp = match (mcp_server, mcp_sha256) {
         (None, None) if mcp_tools.is_empty() => None,
-        (Some(program), Some(sha256)) if !mcp_tools.is_empty() => Some(McpArgs {
-            program,
-            sha256,
-            tools: mcp_tools,
-        }),
-        (Some(_), Some(_)) => return Err("--mcp-server needs at least one --mcp-tool".to_string()),
+        (Some(program), Some(sha256)) if !mcp_tools.is_empty() || turns_tool.is_some() => {
+            Some(McpArgs {
+                program,
+                sha256,
+                tools: mcp_tools,
+                args: mcp_args,
+                env: mcp_env,
+                turns_tool,
+            })
+        }
+        (Some(_), Some(_)) => {
+            return Err("--mcp-server needs at least one --mcp-tool or a --turns-tool".to_string())
+        }
         (Some(_), None) => {
             return Err(
                 "--mcp-server needs --mcp-server-sha256, the digest of the program file"
@@ -863,9 +1029,25 @@ fn parse_args() -> Result<Args, String> {
     let live_grace_millis = live_grace(legacy_history, pre_live_plan, summary_grace_seconds)?;
     // Sorted: the plan names its build tools in ascending order.
     build_tools.sort();
-    if turns.is_some() && archive.is_some() {
+    let turn_flag = match (&turns, mcp.as_ref().and_then(|m| m.turns_tool.as_ref())) {
+        (Some(_), _) => Some("--turns"),
+        (None, Some(_)) => Some("--turns-tool"),
+        (None, None) => None,
+    };
+    if let (Some(flag), Some(_)) = (turn_flag, archive) {
+        return Err(format!(
+            "{flag} and --archive-trigger-permille: a session's earlier turns would be archived out of the history; give one (--reset-trigger-permille keeps them)"
+        ));
+    }
+    if text_yields && turn_flag.is_none() {
         return Err(
-            "--turns and --archive-trigger-permille: a session's earlier turns would be archived out of the history; give one (--reset-trigger-permille keeps them)"
+            "--text-yields needs a turn source (--turns FILE or --turns-tool NAME): a reply with no tool call hands the turn back to it"
+                .to_string(),
+        );
+    }
+    if text_yields && legacy_history {
+        return Err(
+            "--text-yields and --legacy-history: text yields are of plan version 12, which keeps the prefix-stable history"
                 .to_string(),
         );
     }
@@ -908,6 +1090,7 @@ fn parse_args() -> Result<Args, String> {
         graph,
         slice,
         turns,
+        text_yields,
         legacy_history,
         code,
         live_grace_millis,
@@ -991,7 +1174,7 @@ fn str_param(name: &[u8], max_bytes: u32, description: &[u8]) -> ParamDecl {
 fn plan_for(
     args: &Args,
     task: Vec<u8>,
-    turns: Option<Vec<Vec<u8>>>,
+    turns: Option<TurnSource>,
     max_output_tokens: u32,
     mcp: McpTools,
     slice: Option<SliceRef>,
@@ -1239,7 +1422,15 @@ fn plan_for(
             target: ToolTarget::SeamWalk,
         });
     }
-    let turns = turns.map(|list| {
+    let turns = turns.map(|source| {
+        // Under text yields a reply with no tool call hands the turn back,
+        // and no yield tool is offered.
+        if args.text_yields {
+            return TurnPolicy {
+                source,
+                text_yields: true,
+            };
+        }
         tools.push(ToolDecl {
             offer: ToolOffer {
                 name: b"yield_turn".to_vec(),
@@ -1254,7 +1445,8 @@ fn plan_for(
             target: ToolTarget::Yield,
         });
         TurnPolicy {
-            source: TurnSource::Listed(list),
+            source,
+            text_yields: false,
         }
     });
     let policy = RunPolicy {
@@ -1277,8 +1469,12 @@ fn plan_for(
                 summary_grace_millis,
             }),
     };
+    let mut system = b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec();
+    if args.text_yields {
+        system.extend_from_slice(b" A reply with no tool call is your answer to the user's current message and hands the turn back; the user's next message, if there is one, follows it.");
+    }
     LoopPlan::new(LoopPlanParts {
-        system: b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec(),
+        system,
         task,
         tools,
         sampling: Sampling {
@@ -1330,7 +1526,7 @@ fn mcp_tools(
     mcp: &McpArgs,
     work: &Path,
     args: &Args,
-) -> Result<(McpTools, ToolExecutor<McpStdio>), String> {
+) -> Result<(McpTools, ToolExecutor<McpShared>, Option<McpTurnPort>), String> {
     let program = fs::canonicalize(&mcp.program)
         .map_err(|e| format!("cannot find the MCP server {}: {e}", mcp.program.display()))?;
     let found = file_sha256(&program).map_err(|e| e.to_string())?;
@@ -1342,10 +1538,8 @@ fn mcp_tools(
         ));
     }
     let mut config = McpConfig::new(program, mcp.sha256, work.to_path_buf());
-    config.env = vec![(
-        "PATH".to_string(),
-        "/usr/bin:/bin:/usr/local/bin".to_string(),
-    )];
+    config.args = mcp.args.clone();
+    config.env = mcp_child_env(mcp);
     let server = McpStdio::start(config).map_err(|e| e.to_string())?;
     let mut decls = Vec::new();
     let mut picked = Vec::new();
@@ -1373,8 +1567,14 @@ fn mcp_tools(
         server.protocol_version(),
         mcp.tools
     );
-    let executor = ToolExecutor::new(server).map_err(|e| e.to_string())?;
     let wall = args.wall_seconds * 1000;
+    let turn_limits = CallLimits {
+        wall_millis: 30_000.min(wall),
+        max_output_bytes: TURN_CALL_MAX_OUTPUT_BYTES,
+    };
+    let (shared, turn_port) =
+        mcp_split(server, mcp.turns_tool.as_deref(), turn_limits).map_err(|e| e.to_string())?;
+    let executor = ToolExecutor::new(shared).map_err(|e| e.to_string())?;
     let grants = picked
         .into_iter()
         .map(|tool| Capability {
@@ -1392,7 +1592,45 @@ fn mcp_tools(
             capabilities,
         },
         executor,
+        turn_port,
     ))
+}
+
+/// The MCP child's whole environment: `PATH` as before unless an
+/// `--mcp-env` names it, then each `--mcp-env` pair, sorted by key.
+fn mcp_child_env(mcp: &McpArgs) -> Vec<(String, String)> {
+    let mut env = mcp.env.clone();
+    if !env.iter().any(|(k, _)| k == "PATH") {
+        env.push(("PATH".to_string(), MCP_DEFAULT_PATH.to_string()));
+    }
+    env.sort();
+    env
+}
+
+/// The `run.txt` lines of the MCP server's arguments, its environment and
+/// the turn tool, each only when given (a run without them writes none).
+fn mcp_lines(args: &Args, turn_port: Option<&McpTurnPort>) -> String {
+    let mut text = String::new();
+    let Some(mcp) = &args.mcp else {
+        return text;
+    };
+    for arg in &mcp.args {
+        text.push_str(&format!("mcp_arg: {arg:?}\n"));
+    }
+    for (key, value) in &mcp.env {
+        text.push_str(&format!("mcp_env: {key:?}={value:?}\n"));
+    }
+    if let Some(port) = turn_port {
+        let limits = port.limits();
+        text.push_str(&format!(
+            "turns_tool: {} identity={} wall_millis={} max_output_bytes={}\n",
+            port.tool_name(),
+            port.identity(),
+            limits.wall_millis,
+            limits.max_output_bytes
+        ));
+    }
+    text
 }
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -1493,7 +1731,7 @@ fn run(args: Args) -> Result<(), String> {
         Some(file) => {
             let bytes = fs::read(file)
                 .map_err(|e| format!("cannot read the turns file {}: {e}", file.display()))?;
-            Some(parse_turns(&bytes)?)
+            Some(TurnSource::Listed(parse_turns(&bytes)?))
         }
     };
     fs::create_dir_all(&args.out)
@@ -1545,17 +1783,29 @@ fn run(args: Args) -> Result<(), String> {
     let max_output_tokens = args
         .max_output_tokens
         .unwrap_or_else(|| default_max_output(port.context_window()));
-    let (mcp_tools, mcp_executor) = match &args.mcp {
+    let (mcp_tools, mcp_executor, mut turn_port) = match &args.mcp {
         None => (
             McpTools {
                 decls: Vec::new(),
                 capabilities: CapabilitySet::empty(),
             },
             None,
+            None,
         ),
         Some(mcp) => {
-            let (tools, executor) = mcp_tools(mcp, &work, &args)?;
-            (tools, Some(executor))
+            let (tools, executor, port) = mcp_tools(mcp, &work, &args)?;
+            (tools, Some(executor), port)
+        }
+    };
+    // `--turns-tool`: the plan names the port by the tool's name.
+    let turns = match (turns, &turn_port) {
+        (Some(listed), None) => Some(listed),
+        (None, Some(port)) => Some(TurnSource::Port {
+            name: port.tool_name().as_bytes().to_vec(),
+        }),
+        (None, None) => None,
+        (Some(_), Some(_)) => {
+            return Err("--turns-tool and --turns: give one turn source".to_string())
         }
     };
     let plan = plan_for(
@@ -1598,7 +1848,7 @@ fn run(args: Args) -> Result<(), String> {
     let mut tools = EnginePort::new(&engine);
 
     let started = SystemTime::now();
-    let ran = if memory.is_some() || workspace.is_some() {
+    let ran = if memory.is_some() || workspace.is_some() || turn_port.is_some() {
         let mut checker = EngineeringVerifier;
         let ports = LoopPorts {
             verifier: if plan.parts().verifier.is_some() {
@@ -1609,7 +1859,7 @@ fn run(args: Args) -> Result<(), String> {
             memory: memory.as_mut().map(|m| m as _),
             workspace: workspace.as_mut().map(|w| w as _),
             code: linked.as_ref().map(|c| c as &dyn CodePort),
-            turns: None,
+            turns: turn_port.as_mut().map(|p| p as &mut dyn TurnPort),
         };
         run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
     } else if plan.parts().verifier.is_some() {
@@ -1668,6 +1918,7 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&format!("entries_minted: {}\n", abort.log.len()));
             text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
             text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
+            text.push_str(&mcp_lines(&args, turn_port.as_ref()));
             if let Some(code) = &linked {
                 text.push_str(&graph_lines(code));
             }
@@ -1725,6 +1976,7 @@ fn run(args: Args) -> Result<(), String> {
         text.push_str(&format!("lane: {}\n", lane_text(&lane)));
     }
     text.push_str(&format!("{replay_text}\n"));
+    text.push_str(&mcp_lines(&args, turn_port.as_ref()));
     text.push_str(&wall_lines(&plan));
     if let Some(code) = &linked {
         text.push_str(&graph_lines(code));
