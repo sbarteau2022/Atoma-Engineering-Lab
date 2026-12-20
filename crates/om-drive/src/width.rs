@@ -322,4 +322,64 @@ mod tests {
         let _ = st.answer(&[seen(next, 10), seen(next, 11)]).unwrap();
         assert_eq!(st.controller.ledger().receipts().len(), 2);
     }
+
+    /// A refusal of the controller is not swallowed: the width point answers
+    /// `max_running` and the refusal is the run's fault (the pipeline stops
+    /// the driver after the input), the first kept first. Here the refusal
+    /// is a cost above the largest the ledger holds (`MAX_COST`), which the
+    /// core's `u64` cost can carry.
+    #[test]
+    fn a_controller_refusal_is_the_runs_fault() {
+        use om_regulator::selection::MAX_COST;
+        let reg = crate::config::regulator_policy(
+            om_ir::regulator::Mode::Off,
+            4,
+            crate::config::unit_weights().unwrap(),
+        )
+        .unwrap();
+        let shared = Rc::new(RefCell::new(Shared {
+            reg: crate::policy::RegSide::live(reg),
+            know: crate::policy::Knowledge::new(),
+            fault: None,
+            backend: om_ir::substrate::Backend::Reference,
+            lane: None,
+        }));
+        let p = WidthPolicy::over(
+            Box::new(om_sched::policy::FcfsLazyLru),
+            &reg,
+            4,
+            Rc::clone(&shared),
+        )
+        .unwrap();
+        fn view(observed: &[WidthObservation]) -> WidthView<'_> {
+            WidthView {
+                max_running: 4,
+                running: 0,
+                waiting: 0,
+                table: &[],
+                observed,
+            }
+        }
+        let too_big_at = |plan_width| {
+            [WidthObservation {
+                plan_width,
+                rows: 1,
+                ns_per_row: MAX_COST + 1,
+            }]
+        };
+        let first = p.width(&view(&[])).unwrap();
+        assert!(shared.borrow().fault.is_none());
+        let too_big = too_big_at(first);
+        assert_eq!(p.width(&view(&too_big)), Some(4));
+        let fault = shared.borrow().fault.as_ref().map(ToString::to_string);
+        let fault = fault.expect("the refusal is the run's fault");
+        assert!(
+            fault.contains("selection.controller.record"),
+            "the fault names the controller's refusal: {fault}"
+        );
+        // A second refusal in the same input is kept after the first.
+        assert_eq!(p.width(&view(&too_big)), Some(4));
+        let fault = shared.borrow().fault.as_ref().map(ToString::to_string);
+        assert!(fault.unwrap().contains("; then: "));
+    }
 }

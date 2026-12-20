@@ -251,7 +251,14 @@ fn cell_line(line: &str) -> Result<Option<(u32, u8, String, VerifyCost)>, String
 }
 
 fn parse() -> Result<Vec<Cell>, String> {
-    for (path, text, pin) in PINS {
+    check_pins(&PINS)?;
+    parse_from(SUMMARY, RECORD_8BIT, RECORD_4BIT)
+}
+
+/// Each `(path, text, pin)`: the text's SHA-256 is the pin, or the first
+/// that is not is refused by name.
+fn check_pins(pins: &[(&str, &str, &str)]) -> Result<(), String> {
+    for &(path, text, pin) in pins {
         let got: String = Sha256::digest(text.as_bytes())
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -262,7 +269,7 @@ fn parse() -> Result<Vec<Cell>, String> {
             ));
         }
     }
-    parse_from(SUMMARY, RECORD_8BIT, RECORD_4BIT)
+    Ok(())
 }
 
 /// The cells of a reader output and its two records; every cell of the
@@ -505,6 +512,23 @@ mod tests {
         assert!(parse_from(SUMMARY, RECORD_4BIT, RECORD_4BIT)
             .unwrap_err()
             .contains("names checkpoint"));
+    }
+
+    /// The pins hold for the committed files, and a file that is not the
+    /// pinned one is refused by name (the table is then never read).
+    #[test]
+    fn a_file_that_is_not_the_pinned_one_is_refused() {
+        assert_eq!(check_pins(&PINS), Ok(()));
+        let (path, text, pin) = PINS[1];
+        let changed = format!("{text} ");
+        let err = check_pins(&[PINS[0], (path, &changed, pin)]).unwrap_err();
+        assert!(
+            err.starts_with("evidence/m1/spec-s1/8bit.txt has SHA-256 ")
+                && err.ends_with(&format!(
+                    ", not {pin}: it is not the file ledger row R-042 rests on"
+                )),
+            "{err}"
+        );
     }
 
     #[test]
