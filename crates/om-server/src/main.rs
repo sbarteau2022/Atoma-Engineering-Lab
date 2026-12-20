@@ -37,13 +37,13 @@ const USAGE: &str =
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
                   [--draft lookup|recall [--draft-len N]
                    [--recall-store FILE] [--recall-rule recent|freq|torus|flat|scope]]
-                  [--pipeline-depth 1|2]]
+                  [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
                   [--working-reserve BYTES] [--overlap on|off]
                   [--step-program off|compiled|fused] [--math library|pinned]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
-                  [--pipeline-depth 1|2]]
+                  [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx] [--draft lookup|recall [--draft-len N]
                   [--recall-store FILE] [--recall-rule R]]
@@ -137,6 +137,18 @@ const USAGE: &str =
                   printed.
   --regulator     with --engine: shadow (default) or off. The server
                   does not offer acting.
+  --sched-policy  with --engine: the scheduler policy (packet SC-7).
+                  fcfs-lazy-lru (default; every run before the flag),
+                  fcfs-reuse (reuse-ranked eviction, loss-ranked
+                  preemption), fcfs-lane (fcfs-reuse with bounded
+                  skip-ahead by lane class, class take order and admission
+                  preemption) or fcfs-lane+width (fcfs-lane with the width
+                  chosen by SV-8's controller from the logged step costs).
+                  The run record names it by digest; verify-run finds it
+                  there. Any other value is refused.
+  --step-cost     with --engine: reported, the only value served: each
+                  step's cost is the executor's own encode_ns, the input
+                  fcfs-lane+width reads. A stated table is refused.
   --draft lookup  with --engine reference: OFF BY DEFAULT. Turn on draft lane
                   S (packet B1-LANE): a suffix automaton over the tokens of
                   the one greedy decode sequence of a step drafts what
@@ -523,6 +535,10 @@ fn parse_count(flag: &str, v: &str) -> Result<u32, String> {
     }
 }
 
+/// What `--sched-policy` accepts (packet SC-7).
+const SCHED_POLICY_NEEDS: &str =
+    "need fcfs-lazy-lru (the default), fcfs-reuse, fcfs-lane or fcfs-lane+width";
+
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
     let mut listen: SocketAddr = "127.0.0.1:4800".parse().expect("default address parses");
     let mut edge_threads = EdgeThreads::Auto;
@@ -684,6 +700,26 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 config.pipeline_depth = n;
                 mlx_config.pipeline_depth = n;
                 engine_flags.push(("--pipeline-depth", None));
+            }
+            "--sched-policy" => {
+                let v = args.next().ok_or(SCHED_POLICY_NEEDS)?;
+                let p = om_drive::SchedPolicy::from_name(&v)
+                    .ok_or_else(|| format!("--sched-policy {v}: {SCHED_POLICY_NEEDS}"))?;
+                config.sched_policy = p;
+                mlx_config.sched_policy = p;
+                engine_flags.push(("--sched-policy", None));
+            }
+            "--step-cost" => {
+                let v = args.next().ok_or("--step-cost needs reported")?;
+                match v.as_str() {
+                    "reported" => {}
+                    "table" => return Err(
+                        "--step-cost table: a stated cost table is a simulation input (om-drive StepCost::Table), not served; need reported"
+                            .into(),
+                    ),
+                    _ => return Err(format!("--step-cost {v}: need reported")),
+                }
+                engine_flags.push(("--step-cost", None));
             }
             "--prefix" => {
                 let v = args.next().ok_or("--prefix needs off, pages or dag")?;
@@ -1822,6 +1858,12 @@ fn start_lines(bound: SocketAddr, label: &str, i: &om_server::BackendInfo) -> Ve
             ));
         }
     }
+    if i.sched_policy != om_drive::SchedPolicy::FcfsLazyLru.name() {
+        lines.push(format!(
+            "om-server: scheduler policy {} (--sched-policy)",
+            i.sched_policy
+        ));
+    }
     if let om_server::EngineKind::Mlx { facts, .. } = &i.kind {
         for f in facts {
             lines.push(format!(
@@ -2305,6 +2347,7 @@ mod tests {
             pipeline_depth: served,
             pipeline_depth_asked: asked,
             no_step_ahead: why,
+            sched_policy: "fcfs-lazy-lru",
             ingress: 64,
             faults: Arc::default(),
         };
@@ -2329,6 +2372,75 @@ mod tests {
             assert_eq!(lines.len(), 1, "{lines:#?}");
             assert!(lines[0].contains(&format!("pipeline_depth={served})")));
         }
+    }
+
+    #[test]
+    fn the_sched_policy_is_named_and_reaches_either_engine() {
+        // Packet SC-7: the default is the policy every run before the flag
+        // took; each name reaches the engine's config; any other is refused.
+        assert_eq!(
+            ReferenceConfig::default().sched_policy,
+            om_drive::SchedPolicy::FcfsLazyLru
+        );
+        assert_eq!(
+            MlxConfig::default().sched_policy,
+            om_drive::SchedPolicy::FcfsLazyLru
+        );
+        for engine in ["reference", "mlx"] {
+            for p in om_drive::SchedPolicy::ALL {
+                let Ok(Command::Serve {
+                    engine: Some(args), ..
+                }) = parse(&[
+                    "--engine",
+                    engine,
+                    "--model",
+                    "/m",
+                    "--run-dir",
+                    "/r",
+                    "--sched-policy",
+                    p.name(),
+                    "--step-cost",
+                    "reported",
+                ])
+                else {
+                    panic!("--engine {engine} --sched-policy {} is selected", p.name());
+                };
+                let got = match args.config {
+                    EngineConfig::Reference(c) => c.sched_policy,
+                    EngineConfig::Mlx(c) => c.sched_policy,
+                };
+                assert_eq!(got, p);
+            }
+        }
+        let with = |flag: &str, v: &str| {
+            parse(&[
+                "--engine",
+                "reference",
+                "--model",
+                "/m",
+                "--run-dir",
+                "/r",
+                flag,
+                v,
+            ])
+        };
+        assert_eq!(
+            with("--sched-policy", "fcfs-lane+regulated"),
+            Err(format!(
+                "--sched-policy fcfs-lane+regulated: {SCHED_POLICY_NEEDS}"
+            ))
+        );
+        assert!(with("--step-cost", "table")
+            .unwrap_err()
+            .starts_with("--step-cost table: a stated cost table is a simulation input"));
+        assert_eq!(
+            with("--step-cost", "wall"),
+            Err("--step-cost wall: need reported".into())
+        );
+        assert_eq!(
+            parse(&["--sched-policy", "fcfs-lane"]),
+            Err("--sched-policy belongs to --engine; without it no engine is linked (hole H-ENGINE-01)".into())
+        );
     }
 
     #[test]
@@ -2443,6 +2555,7 @@ mod tests {
                 prefix: PrefixChoice::Pages,
                 draft: None,
                 pipeline_depth: 2,
+                sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
             })
         );
         // Acting is not offered, and a reference-only flag alone is refused.

@@ -15,7 +15,7 @@
 //!                [--max-turns N] [--max-tool-calls N] [--wall-seconds N]
 //!                [--model-call-seconds N] [--max-output-tokens N]
 //!                [--temperature-milli N] [--seed N] [--cancel-file PATH]
-//!                [--no-executor]
+//!                [--no-executor] [--no-lane]
 //!                [--archive-trigger-permille N --archive-keep-turns N]
 //!                [--verifier engineering_verify]
 //!                [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...]
@@ -45,6 +45,13 @@
 //! temperature 0, the only one served until sampled replies exist, and replies
 //! of at most a quarter of the context window or 2048 tokens, whichever is
 //! less, so that the window also holds the task and the turns.
+//!
+//! Every call is sent in a lane (packet SC-3, `om_harness_model::run_lane`):
+//! interactive, with the run's workflow id taken from the plan digest. This
+//! loop is the root agent; fan-out to sub-agents, whose calls would be
+//! background, is not built. `--no-lane` sends no `lane` member, for an
+//! endpoint that refuses members it does not know (`om-server` reads it,
+//! `om-server relay` drops it, OpenAI's own API refuses it).
 //!
 //! `--no-executor` gives the engine nothing to run a call with: every `shell`
 //! call is refused at the gate (G-HAR-1). The plan is the same.
@@ -391,7 +398,7 @@ use om_harness_model::slice_command::{
 };
 use om_harness_model::turns_file::parse_turns;
 use om_harness_model::{
-    DirWorkspace, ExchangeOutcome, HttpConfig, HttpModelPort, ShardMemory, WallClock,
+    run_lane, DirWorkspace, ExchangeOutcome, HttpConfig, HttpModelPort, ShardMemory, WallClock,
 };
 use om_ir::harness::{Capability, CapabilitySet, Digest32};
 use om_ir::harness_loop::{
@@ -401,6 +408,7 @@ use om_ir::harness_loop::{
     TokenCeiling, ToolDecl, ToolOffer, ToolTarget, TurnPolicy, TurnSource, WorkspaceRef,
     MIN_MODEL_CALL_MILLIS,
 };
+use om_ir::lane::Lane;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -423,6 +431,7 @@ struct Args {
     seed: Option<u64>,
     cancel_file: Option<PathBuf>,
     no_executor: bool,
+    no_lane: bool,
     archive: Option<(u16, u32)>,
     verifier: Option<Vec<u8>>,
     mcp: Option<McpArgs>,
@@ -505,7 +514,7 @@ fn usage(why: &str) -> ExitCode {
         "usage: om-loop --endpoint URL --model NAME --out DIR (--token-ceiling N | --tokens-unlimited) \
          [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] \
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
-         [--cancel-file PATH] [--no-executor] [--archive-trigger-permille N --archive-keep-turns N] \
+         [--cancel-file PATH] [--no-executor] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...] \
          [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
@@ -545,6 +554,7 @@ fn parse_args() -> Result<Args, String> {
     let mut seed = None;
     let mut cancel_file = None;
     let mut no_executor = false;
+    let mut no_lane = false;
     let mut archive_trigger: Option<u16> = None;
     let mut archive_keep: Option<u32> = None;
     let mut verifier = None;
@@ -611,6 +621,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--seed" => seed = Some(num("--seed", value("--seed")?)?),
             "--no-executor" => no_executor = true,
+            "--no-lane" => no_lane = true,
             "--cancel-file" => cancel_file = Some(PathBuf::from(value("--cancel-file")?)),
             "--archive-trigger-permille" => {
                 archive_trigger = Some(num(
@@ -882,6 +893,7 @@ fn parse_args() -> Result<Args, String> {
         seed,
         cancel_file,
         no_executor,
+        no_lane,
         archive,
         verifier,
         mcp,
@@ -1388,6 +1400,16 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// The words of each failure the chain records by kind only.
+/// A lane as `run.txt` and the console show it.
+fn lane_text(lane: &Lane) -> String {
+    format!(
+        "class={} agent={} workflow={}",
+        lane.class.rank(),
+        lane.agent.map_or("none".to_string(), |a| a.to_string()),
+        lane.workflow.map_or("none".to_string(), |w| w.to_string())
+    )
+}
+
 fn fault_lines(faults: &[LoopFault]) -> String {
     let mut text = format!("faults: {}\n", faults.len());
     for fault in faults {
@@ -1546,6 +1568,15 @@ fn run(args: Args) -> Result<(), String> {
         code_policy,
     )?;
     write(&out.join("plan.bin"), &plan.encode())?;
+    // Before the loop opens: it records the port's identity, which names the
+    // lane (packet SC-3).
+    if args.no_lane {
+        println!("lane: none sent (--no-lane)");
+    } else {
+        let lane = run_lane(&sha256(&plan.encode())).map_err(|e| e.to_string())?;
+        port.set_lane(lane);
+        println!("lane: {}", lane_text(&lane));
+    }
 
     let engine = if args.no_executor {
         Engine::without_executor()
@@ -1688,6 +1719,11 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
     text.push_str(&format!("log_head: {head}\n"));
     text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
+    // Only a run that sent a lane says so: a `--no-lane` run's run.txt is
+    // the build before's.
+    if let Some(lane) = port.lane() {
+        text.push_str(&format!("lane: {}\n", lane_text(&lane)));
+    }
     text.push_str(&format!("{replay_text}\n"));
     text.push_str(&wall_lines(&plan));
     if let Some(code) = &linked {

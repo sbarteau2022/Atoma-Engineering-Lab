@@ -695,7 +695,7 @@ fn f12_a_duplicate_victim_is_recorded_and_not_counted() {
         "two one-block chains, two leaf candidates"
     );
     let before = c.stats().host_placements_dropped;
-    c.core.evict_pages(2).unwrap();
+    c.core.evict_pages(2, 0).unwrap();
     let round = c
         .core
         .pending
@@ -755,7 +755,7 @@ fn evicting(c: &mut Session) {
 
 #[test]
 fn a_policy_answer_outside_its_options_latches_a_typed_fault() {
-    let cases: [(Bad, Workload, u64); 5] = [
+    let cases: [(Bad, Workload, u64); 7] = [
         (Bad::EvictOutOfRange, evicting, POINT_EVICT),
         (Bad::EvictTooMany, evicting, POINT_EVICT),
         (
@@ -769,6 +769,8 @@ fn a_policy_answer_outside_its_options_latches_a_typed_fault() {
             POINT_TAKE,
         ),
         (Bad::PreemptOutOfRange, pressure, POINT_PREEMPT),
+        (Bad::ShrinkPastFits, pressure, POINT_SHRINK),
+        (Bad::ShrinkZero, pressure, POINT_SHRINK),
     ];
     for (bad, workload, point) in cases {
         let (mut c, e) = policy_fault(bad, workload);
@@ -1027,7 +1029,7 @@ fn lru_evicts_the_block_that_was_used_least_recently() {
             .map(|b| b.hash)
     };
     let (x, y) = (hash_of(&c, 1).unwrap(), hash_of(&c, 9).unwrap());
-    c.core.evict_pages(1).unwrap();
+    c.core.evict_pages(1, 0).unwrap();
     assert!(hash_of(&c, 1) == Some(x), "the block just used stays");
     assert!(
         hash_of(&c, 9).is_none(),
@@ -1070,7 +1072,7 @@ fn a_policy_may_not_name_more_victims_than_were_asked() {
     c.submit(req(2, vec![9, 9, 9, 9, 8], 1)).unwrap();
     run(&mut c, scripted_answers);
     assert_eq!(c.cached_blocks().len(), 2, "two leaf candidates");
-    let e = c.core.evict_pages(1).unwrap_err();
+    let e = c.core.evict_pages(1, 0).unwrap_err();
     assert_eq!(e.kind, RefusalKind::PolicyAnswer);
     assert_eq!(e.detail, [POINT_EVICT, 2, 1], "two answers for one wanted");
     assert_eq!(c.cached_blocks().len(), 2, "nothing was evicted");
@@ -1095,7 +1097,7 @@ fn eviction_is_leaf_first_and_never_orphans_a_block() {
         "three blocks, parents first"
     );
     for expected in [vec![1, 5], vec![1], vec![]] {
-        c.core.evict_pages(1).unwrap();
+        c.core.evict_pages(1, 0).unwrap();
         assert_eq!(depth_tokens(&c), expected, "the deepest block goes first");
         assert_eq!(c.orphaned_cached_pages(), 0);
         c.check_conservation().unwrap();

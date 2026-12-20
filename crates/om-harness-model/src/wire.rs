@@ -14,7 +14,9 @@
 //!
 //! One JSON object: `model`, `messages`, `tools` (omitted when none are
 //! offered), `temperature`, `top_p`, `max_tokens`, `seed` (when the plan sets
-//! one) and `"stream": false`. A system message is `role: system`; the task,
+//! one), `lane` (when the port has one, packet SC-3: `{"class": rank}` and
+//! `agent` and `workflow` when named, the member `om-server` schedules by) and
+//! `"stream": false`. A system message is `role: system`; the task,
 //! and every loop-owned notice, `role: user`; an assistant message carries its
 //! text as `content` and its calls as `tool_calls` with the argument text
 //! exactly as the endpoint produced it, and, when the message holds a
@@ -80,6 +82,7 @@ use om_ir::harness_loop::{
     ArgFault, ArgValue, CallArgs, CallRef, Message, ModelFailureKind, ModelReply, ModelRequest,
     NativeCall, OtherKind, ParamType, StopReason, ToolOffer, Usage, MAX_REASONING_BYTES,
 };
+use om_ir::lane::Lane;
 
 /// What the strict reader says of a repeated member name.
 pub const DUPLICATE_MEMBER: &str = "a member name appears twice";
@@ -178,8 +181,13 @@ fn put_param_schema(out: &mut Vec<u8>, offer: &ToolOffer, at: usize) -> Result<(
     Ok(())
 }
 
-/// The request body for `model` and `request`.
-pub fn render_request(model: &str, request: &ModelRequest) -> Result<Vec<u8>, ModelError> {
+/// The request body for `model` and `request`, with the `lane` member when
+/// `lane` is given.
+pub fn render_request(
+    model: &str,
+    request: &ModelRequest,
+    lane: Option<&Lane>,
+) -> Result<Vec<u8>, ModelError> {
     let mut out = Vec::with_capacity(1024);
     out.push(b'{');
     put_key(&mut out, "model");
@@ -323,6 +331,16 @@ pub fn render_request(model: &str, request: &ModelRequest) -> Result<Vec<u8>, Mo
     );
     if let Some(seed) = s.seed {
         out.extend_from_slice(format!(",\"seed\":{seed}").as_bytes());
+    }
+    if let Some(lane) = lane {
+        out.extend_from_slice(format!(",\"lane\":{{\"class\":{}", lane.class.rank()).as_bytes());
+        if let Some(agent) = lane.agent {
+            out.extend_from_slice(format!(",\"agent\":{agent}").as_bytes());
+        }
+        if let Some(workflow) = lane.workflow {
+            out.extend_from_slice(format!(",\"workflow\":{workflow}").as_bytes());
+        }
+        out.push(b'}');
     }
     out.extend_from_slice(b",\"stream\":false}");
     Ok(out)

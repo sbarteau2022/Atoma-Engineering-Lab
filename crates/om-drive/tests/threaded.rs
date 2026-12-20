@@ -68,6 +68,16 @@ fn spec(seed: u32, len: u32, max_new: u32) -> SubmitSpec {
         cache_salt: Vec::new(),
         deadline: None,
         spans: None,
+        // Packet SC-3: mixed lanes, so the replay checks below cover them.
+        lane: om_sched::types::Lane {
+            class: if seed.is_multiple_of(3) {
+                om_sched::types::LaneClass::BACKGROUND
+            } else {
+                om_sched::types::LaneClass::INTERACTIVE
+            },
+            agent: std::num::NonZeroU64::new(u64::from(seed % 4)),
+            workflow: std::num::NonZeroU64::new(7),
+        },
     }
 }
 

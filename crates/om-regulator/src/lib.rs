@@ -23,7 +23,13 @@
 //!   shortens or stops drafting;
 //! - [`hold`]: the hold state machine of §3.7.8 (packet J-9), Emit, Hold,
 //!   Collapse and FailClosed, which consumes the governor's throttle;
-//! - [`Regulator`]: the five events, each answering one sealed [`Receipt`];
+//! - [`Regulator`]: the events, each answering one sealed [`Receipt`]; the
+//!   Outcome event (packet SC-1b) scores a settled eviction, `-ln p` of what
+//!   happened against the probability the caller predicted, and changes no
+//!   conviction state; the Scored event (packet SC-1c) scores one settled
+//!   eviction under each candidate predictor and accumulates per predictor
+//!   the zero probabilities and the sum of finite surprises, from which
+//!   [`Regulator::selected_predictor`] picks the lower (ties to Laplace);
 //! - [`RegulatorLog`] and [`replay`]: the chain, verified against a head the
 //!   caller holds, and the rebuild.
 //!
@@ -88,6 +94,6 @@ pub use regulator::{replay, Decided, Proposed, Regulator};
 pub use selection::{
     require_receipt, selection_body_digest, Candidate, Controller, Decision, ExplorationShare,
     InitialRule, LosslessReceipt, Reason, SelectionHeader, SelectionLedger, SelectionReceipt,
-    SelectionReceiptBody, SelectionTable, Site, Tie, Tuning, MAX_COST, SELECTION_MAGIC,
-    SELECTION_VERSION,
+    SelectionReceiptBody, SelectionTable, Site, Tie, Tuning, Vocabulary, MAX_COST, SELECTION_MAGIC,
+    SELECTION_VERSION, WIDTH_SITE,
 };

@@ -150,6 +150,7 @@ fn request(id: u64, prompt: Vec<u32>) -> Request {
         stop_tokens: Vec::new(),
         cache_salt: Vec::new(),
         deadline: None,
+        lane: om_sched::types::Lane::interactive(),
     }
 }
 
@@ -160,6 +161,8 @@ fn open(attached: &Attached, sched: &SchedulerConfig) -> Driver {
         ms_per_tick: 1,
         pipeline_depth: 1,
         length_history: om_drive::LengthHistory::Withheld,
+        sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+        step_cost: om_drive::StepCost::Reported,
     };
     Driver::open(cfg, &attached.spec, attached.identity.clone()).unwrap()
 }
