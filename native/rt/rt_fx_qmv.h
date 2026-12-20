@@ -101,7 +101,7 @@ RTFXQ_SOURCE(RTFX_EMIT_CODE)
 inline const char* rtfxq_metal_header() {
     static const char* text =
         "#define thread_or_host_u32 thread const rtfx_u32*\n"
-        "#define rtfx_dev_i32 const device rtfx_i32*\n" RTFXQ_SOURCE(RTFX_EMIT_TEXT);
+        "#define rtfx_dev_i32 const device rtfx_i32*\n" RTFXQ_SOURCE(RTFX_EMIT_TEXT) "\n";
     return text;
 }
 inline const char* rtfxq_source_text() {

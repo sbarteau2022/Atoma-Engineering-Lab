@@ -191,7 +191,7 @@ RTFX_SOURCE(RTFX_EMIT_CODE)
 // The functions as Metal text, to put in a kernel's header. The out-parameter of rtfx_exp2 is a thread pointer.
 inline const char* rtfx_metal_header() {
     static const char* text = RTFX_METAL_PRELUDE "#define RTFX_EXP2_VALUES " RTFX_EXP2_VALUES_TEXT "\n"
-        "#define thread_or_host_i32 thread rtfx_i32*\n" RTFX_SOURCE(RTFX_EMIT_TEXT);
+        "#define thread_or_host_i32 thread rtfx_i32*\n" RTFX_SOURCE(RTFX_EMIT_TEXT) "\n";
     return text;
 }
 
