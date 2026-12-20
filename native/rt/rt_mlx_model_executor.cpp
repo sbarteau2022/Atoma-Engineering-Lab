@@ -41,6 +41,7 @@
 #include "rt_mlx_device.h"
 #include "rt_mlx_model_executor.h"
 #include "rt_paged_sdpa.h"
+#include "rt_exact_qmv_mlx.h"
 #include "rt_pmath_mlx.h"
 #include "rt_sampling.h"
 #include "rt_qmv_rows.h"
@@ -605,11 +606,22 @@ public:
     // mode is read when a function is traced and is process-wide, so the compiled helpers are re-made here and
     // the programs dropped, both re-traced under the new mode. On the GPU fusion stays: a fused Metal kernel is
     // built by the device's own compiler, which is part of the device, not of the host.
+    //
+    // RT_MATH_EXACT (packet T-S1d) is pinned math plus the exact quantized matrix-vector product (rt_exact_qmv_mlx.h)
+    // in every quantized product of the step. Every matrix must be one the exact kernel takes; one that is not is
+    // named and the mode refused, never served half exact.
     void set_math(uint32_t mode) override {
-        const bool pinned = mode == RT_MATH_PINNED;
-        if (pinned == pinned_) return;
+        const bool pinned = mode == RT_MATH_PINNED || mode == RT_MATH_EXACT;
+        const bool exact = mode == RT_MATH_EXACT;
+        if (exact && !exact_) {
+            if (const std::string why = exact_refusal(); !why.empty())
+                fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_EXACT cannot take this checkpoint: " + why));
+        }
+        if (pinned == pinned_ && exact == exact_) return;
         programs_.clear();
         prog_sigs_.clear();
+        exact_ = exact;
+        if (pinned == pinned_) return;
         pinned_ = pinned;
         if (s_ && s_->device == mx::Device(mx::Device::cpu)) {
             mx::set_compile_mode(pinned ? mx::CompileMode::no_fuse : mx::CompileMode::enabled);
@@ -989,7 +1001,34 @@ private:
 
     // ---- forward building blocks (stream s_, native bfloat16) -------------
     mx::array linear(const mx::array& x, const QLinear& q) const {
+        if (exact_) {
+            ++pinned_nodes_;
+            return rt::exact_qmv(x, q.weight, q.scales, q.biases, q.group, q.bits, *s_);
+        }
         return mx::quantized_matmul(x, q.weight, q.scales, q.biases, true, q.group, q.bits, "affine", *s_);
+    }
+    // The first matrix of the checkpoint the exact kernel cannot take, named, or empty. A stacked group's weights are
+    // row views of its members, so the members' check covers it.
+    std::string exact_refusal() const {
+        if (!w_) return "no weights are loaded";
+        std::vector<std::pair<std::string, const QLinear*>> all{{"embed_tokens", &w_->embed_tokens}};
+        if (w_->lm_head) all.push_back({"lm_head", &*w_->lm_head});
+        for (size_t i = 0; i < w_->layers.size(); ++i) {
+            const LayerWeights& l = w_->layers[i];
+            const std::pair<const char*, const std::optional<QLinear>*> named[] = {
+                {"q_proj", &l.q_proj},         {"k_proj", &l.k_proj},       {"v_proj", &l.v_proj},
+                {"o_proj", &l.o_proj},         {"in_proj_qkv", &l.in_proj_qkv}, {"in_proj_z", &l.in_proj_z},
+                {"in_proj_a", &l.in_proj_a},   {"in_proj_b", &l.in_proj_b}, {"out_proj", &l.out_proj},
+                {"ff_gate_proj", &l.ff_gate_proj}, {"ff_up_proj", &l.ff_up_proj}, {"ff_down_proj", &l.ff_down_proj}};
+            for (const auto& [n, q] : named)
+                if (*q) all.push_back({"layers." + std::to_string(i) + "." + n, &**q});
+            if (layers_[i].mlp_kind != RT_MLP_DENSE) return "layers." + std::to_string(i) + ": MoE experts (gather_qmm) have no exact kernel";
+        }
+        for (const auto& [n, q] : all)
+            if (const std::string why = rt::exact_qmv_takes(q->weight, q->scales, q->biases, q->group, q->bits);
+                !why.empty())
+                return n + ": " + why;
+        return "";
     }
 
     // The members' products from one launch over their stacked weights (packet T-S1a, the fused step).
@@ -1005,6 +1044,8 @@ private:
     mx::array linear_rows(const mx::array& x, const QLinear& q) const {
         const int N = x.shape(0), H = x.shape(-1);
         auto flat = mx::reshape(x, {N, H}, *s_);
+        // The exact product takes each row on its own already, at any count of rows.
+        if (exact_) return mx::reshape(linear(flat, q), {N, 1, q.weight.shape(0)}, *s_);
         std::vector<mx::array> y;
         // kQmvRowsPerCall rows a launch (rt_qmv_rows.h, H-ROWS-SPILL); each row keeps the bits it has alone.
         for (int at = 0; at < N; at += kQmvRowsPerCall) {
@@ -2378,6 +2419,7 @@ private:
     // Packet T-S1a. `program_` is fixed before the first step; the programs are made and run on the engine's worker.
     uint32_t program_ = RT_STEP_PROGRAM_OFF;
     bool pinned_ = false;
+    bool exact_ = false;  // RT_MATH_EXACT: the exact quantized product in linear() (packet T-S1d)
     bool nofuse_set_ = false;  // this executor turned MLX fusion off (pinned math on the CPU)  // RT_MATH_PINNED
     mutable std::atomic<uint64_t> pinned_nodes_{0};
     bool fused_ = false;           // RT_STEP_PROGRAM_FUSED: single-sequence steps read the stacked projections

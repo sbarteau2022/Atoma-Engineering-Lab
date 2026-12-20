@@ -18,9 +18,9 @@ OUT_DIR=${OUT_DIR:-${TMPDIR:-/tmp}/rt-tests}
 mkdir -p "$OUT_DIR"
 FLAGS=(-std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -pthread -DRT_TESTING -Inative/rt -Inative/rt/tests)
 
-ALL_TESTS=(test_plan_validator test_pools test_sha256 test_content_tag test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_completion test_fault test_substrate test_qmv_rows_check test_sampling test_pmath)
+ALL_TESTS=(test_plan_validator test_pools test_sha256 test_content_tag test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_completion test_fault test_substrate test_qmv_rows_check test_sampling test_pmath test_exact_qmv)
 
-MLX_TESTS=(test_paged_decode test_qmv_rows test_mlx_model_executor test_mlx_step_program test_mlx_pmath)
+MLX_TESTS=(test_paged_decode test_qmv_rows test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv)
 MLX_NOTE=""
 if [ -n "${OM_MLX_ROOT:-}" ]; then
     # macOS: MLX with Metal (libmlx.dylib), every MLX suite. Linux: MLX's CPU library (libmlx.so, the mlx-cpu wheel
@@ -38,7 +38,7 @@ if [ -n "${OM_MLX_ROOT:-}" ]; then
         ALL_TESTS+=("${MLX_TESTS[@]}")
         MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -lobjc -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)" -framework Accelerate)
     else
-        ALL_TESTS+=(test_mlx_model_executor test_mlx_step_program test_mlx_pmath)
+        ALL_TESTS+=(test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv)
         MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)")
         MLX_NOTE="MLX kernel suites not run (no Metal on this machine): test_paged_decode test_qmv_rows"
     fi
@@ -47,13 +47,13 @@ else
 fi
 
 is_mlx_test() {
-    case "$1" in test_paged_decode | test_qmv_rows | test_mlx_model_executor | test_mlx_step_program | test_mlx_pmath) return 0 ;; *) return 1 ;; esac
+    case "$1" in test_paged_decode | test_qmv_rows | test_mlx_model_executor | test_mlx_step_program | test_mlx_pmath | test_mlx_exact_qmv) return 0 ;; *) return 1 ;; esac
 }
 
 sources_for() {
     case "$1" in
         test_paged_decode) echo "rt_paged_sdpa.cpp" ;;
-        test_qmv_rows | test_qmv_rows_check | test_sampling | test_pmath | test_mlx_pmath) echo "" ;;
+        test_qmv_rows | test_qmv_rows_check | test_sampling | test_pmath | test_exact_qmv | test_mlx_pmath | test_mlx_exact_qmv) echo "" ;;
         test_mlx_model_executor)
             echo "rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_mlx_step_program)

@@ -1066,6 +1066,7 @@ pub fn math_name(m: Math) -> &'static str {
     match m {
         Math::Library => "library",
         Math::Pinned => "pinned",
+        Math::Exact => "exact",
     }
 }
 
@@ -1074,7 +1075,8 @@ pub fn parse_math(v: &str) -> Result<Math, String> {
     match v {
         "library" => Ok(Math::Library),
         "pinned" => Ok(Math::Pinned),
-        v => Err(format!("--math {v}: need library or pinned")),
+        "exact" => Ok(Math::Exact),
+        v => Err(format!("--math {v}: need library, pinned or exact")),
     }
 }
 
@@ -1188,7 +1190,7 @@ mod tests {
     #[test]
     fn the_math_is_the_library_by_default_and_parses_both_names() {
         assert_eq!(MlxConfig::default().math, Math::Library);
-        for m in [Math::Library, Math::Pinned] {
+        for m in [Math::Library, Math::Pinned, Math::Exact] {
             assert_eq!(parse_math(math_name(m)), Ok(m));
         }
         assert!(parse_math("fast").is_err());

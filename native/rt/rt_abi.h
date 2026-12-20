@@ -902,6 +902,12 @@ int32_t rt_engine_step_program_get(const rt_engine* engine, uint32_t* mode, uint
  * Added without a struct change, so RT_ABI_VERSION stays 3. */
 #define RT_MATH_LIBRARY 0u
 #define RT_MATH_PINNED 1u
+/* Packet T-S1d (ONE_MIND.md 3.4.5.4): RT_MATH_EXACT is RT_MATH_PINNED plus the
+ * exact quantized matrix-vector product (rt_exact_qmv.h) in every quantized
+ * product of the step: integer sums, so a vector's result is the same on
+ * every device, alone or batched. RT_UNSUPPORTED, naming the matrix, for a
+ * checkpoint with a matrix the exact kernel cannot take. */
+#define RT_MATH_EXACT 2u
 int32_t rt_engine_set_math(rt_engine* engine, uint32_t mode, rt_error* err);
 /* `pinned_nodes` counts the pinned ops the executor has put in its graphs
  * (a compiled step's ops count once, when traced). */

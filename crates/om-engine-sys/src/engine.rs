@@ -333,6 +333,9 @@ pub enum Math {
     #[default]
     Library,
     Pinned,
+    /// Pinned math plus the exact quantized matrix-vector product in every
+    /// quantized product of the step (packet T-S1d, ONE_MIND 3.4.5.4).
+    Exact,
 }
 
 /// The math setting and the pinned ops the executor has put in its graphs.
@@ -1650,6 +1653,7 @@ impl Engine {
         let raw = match mode {
             Math::Library => abi::RT_MATH_LIBRARY,
             Math::Pinned => abi::RT_MATH_PINNED,
+            Math::Exact => abi::RT_MATH_EXACT,
         };
         let status = sys::set_math(&mut self.handle, raw, &mut err);
         if status != abi::RT_OK {
@@ -1668,6 +1672,7 @@ impl Engine {
         let mode = match raw.0 {
             abi::RT_MATH_LIBRARY => Math::Library,
             abi::RT_MATH_PINNED => Math::Pinned,
+            abi::RT_MATH_EXACT => Math::Exact,
             other => {
                 return Err(OmError::Refused(format!(
                     "engine.math_stats: the engine reports a math this crate does not know (mode={other})"

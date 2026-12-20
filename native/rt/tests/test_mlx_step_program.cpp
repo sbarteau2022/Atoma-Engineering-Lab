@@ -336,6 +336,38 @@ RT_TEST(pinned_math_makes_the_program_and_the_lazy_step_bit_equal) {
     std::remove(shard.c_str());
 }
 
+// Packet T-S1d (ONE_MIND.md 3.4.5.4): with RT_MATH_EXACT every quantized product of the step is the exact kernel,
+// whose sums are integer sums. The lazy step, the compiled program and the fused program (stacked weights, where the
+// library kernel changed 74 to 82 replies on Metal) give the same tokens and the same state bits.
+RT_TEST(exact_math_makes_lazy_compiled_and_fused_bit_equal) {
+    const std::string shard = write_checkpoint(13);
+    const std::vector<std::vector<uint64_t>> groups = {{1}, {2}, {3, 4}};
+    const uint32_t prompt_len = 7, steps = 20;
+    Counts ca, cb, cf, cp;
+    uint64_t na = 0, nb = 0, nf = 0, np = 0;
+    const Outcome p = run_mode(shard, RT_STEP_PROGRAM_OFF, groups, prompt_len, steps, cp, RT_MATH_PINNED, &np);
+    const Outcome a = run_mode(shard, RT_STEP_PROGRAM_OFF, groups, prompt_len, steps, ca, RT_MATH_EXACT, &na);
+    const Outcome b = run_mode(shard, RT_STEP_PROGRAM_COMPILED, groups, prompt_len, steps, cb, RT_MATH_EXACT, &nb);
+    const Outcome f = run_mode(shard, RT_STEP_PROGRAM_FUSED, groups, prompt_len, steps, cf, RT_MATH_EXACT, &nf);
+    CHECK(na > np && nb > 0 && nf > 0);
+    CHECK(a.emitted.size() == 4 && b.emitted.size() == 4 && f.emitted.size() == 4 && p.emitted.size() == 4);
+    size_t tokens_vs_pinned = 0;
+    for (size_t i = 0; i < 4 && i < a.emitted.size() && i < b.emitted.size() && i < f.emitted.size() &&
+                       i < p.emitted.size();
+         ++i) {
+        CHECK(a.emitted[i] == b.emitted[i]);
+        CHECK(a.emitted[i] == f.emitted[i]);
+        CHECK(state_difference(a.state[i], b.state[i], i) == 0);
+        CHECK(state_difference(a.state[i], f.state[i], i) == 0);
+        for (size_t t = 0; t < a.emitted[i].size() && t < p.emitted[i].size(); ++t)
+            tokens_vs_pinned += a.emitted[i][t] != p.emitted[i][t];
+    }
+    std::fprintf(stderr, "  exact: lazy = compiled = fused in tokens and state; exact nodes lazy=%llu; vs pinned "
+                         "library products: %zu of %u tokens differ\n",
+                 (unsigned long long)na, tokens_vs_pinned, 4 * (steps + 1));
+    std::remove(shard.c_str());
+}
+
 RT_TEST(the_setting_is_refused_where_it_is_not_measured) {
     const std::string shard = write_checkpoint(12);
     rt_error err{};
@@ -343,7 +375,7 @@ RT_TEST(the_setting_is_refused_where_it_is_not_measured) {
         Open o(shard);
         Driver d(o.model, kPageTokens, o.factory());
         CHECK(rt_engine_set_step_program(d.engine(), 3, &err) == RT_INVALID_ARGUMENT);
-        CHECK(rt_engine_set_math(d.engine(), 2, &err) == RT_INVALID_ARGUMENT);
+        CHECK(rt_engine_set_math(d.engine(), 3, &err) == RT_INVALID_ARGUMENT);
         CHECK(std::strstr(err.message, "mode") != nullptr);
         // With the overlapped step on, and the other way round.
         CHECK(rt_engine_set_overlap(d.engine(), 1, &err) == RT_OK);

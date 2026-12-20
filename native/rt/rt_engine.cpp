@@ -1213,8 +1213,9 @@ int32_t rt_engine_set_math(rt_engine* engine, uint32_t mode, rt_error* err) {
     static const char kSite[] = "rt_engine_set_math";
     if (!engine) return null_arg(err, kSite, "engine");
     return guarded(err, kSite, [&] {
-        if (mode != RT_MATH_LIBRARY && mode != RT_MATH_PINNED)
-            rt::fail(RT_INVALID_ARGUMENT, Diag("mode: need RT_MATH_LIBRARY or RT_MATH_PINNED").kv("got", mode));
+        if (mode != RT_MATH_LIBRARY && mode != RT_MATH_PINNED && mode != RT_MATH_EXACT)
+            rt::fail(RT_INVALID_ARGUMENT,
+                     Diag("mode: need RT_MATH_LIBRARY, RT_MATH_PINNED or RT_MATH_EXACT").kv("got", mode));
         std::lock_guard<std::mutex> lk(engine->mu);
         if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", mode));
         if (engine->submitted != 0)

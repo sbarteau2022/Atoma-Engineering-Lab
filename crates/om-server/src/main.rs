@@ -41,13 +41,13 @@ const USAGE: &str =
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
                   [--working-reserve BYTES] [--overlap on|off]
-                  [--step-program off|compiled|fused] [--math library|pinned]
+                  [--step-program off|compiled|fused] [--math library|pinned|exact]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
                   [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx] [--draft lookup|recall [--draft-len N]
                   [--recall-store FILE] [--recall-rule R]]
-                 [--step-program off|compiled|fused] [--math library|pinned]
+                 [--step-program off|compiled|fused] [--math library|pinned|exact]
        om-server relay --upstream-url URL | --replay DIR
                  --upstream-model ID --context-window TOKENS --run-dir DIR
                  [--api-key-env VAR] [--timeout-seconds S]
@@ -687,7 +687,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             }
             "--math" => {
                 mlx_config.math =
-                    mlx::parse_math(&args.next().ok_or("--math needs library or pinned")?)?;
+                    mlx::parse_math(&args.next().ok_or("--math needs library, pinned or exact")?)?;
                 engine_flags.push(("--math", Some(EngineName::Mlx)));
             }
             "--pipeline-depth" => {
@@ -844,7 +844,7 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             "--step-program" => {
                 step_program = mlx::parse_step_program(&value("off, compiled or fused")?)?
             }
-            "--math" => math = mlx::parse_math(&value("library or pinned")?)?,
+            "--math" => math = mlx::parse_math(&value("library, pinned or exact")?)?,
             other => return Err(format!("verify-run: unknown argument {other}")),
         }
     }
