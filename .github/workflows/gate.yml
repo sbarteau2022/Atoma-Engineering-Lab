@@ -157,6 +157,9 @@ jobs:
       - name: Check out
         uses: actions/checkout@v7
 
+      - name: Fixed-point tables are what their generator writes
+        run: python3 scripts/fx/gen_fx_tables.py --check
+
       - name: Portable suites
         run: OUT_DIR="$RUNNER_TEMP/rt-tests" native/rt/tests/run_tests.sh
 
@@ -164,7 +167,7 @@ jobs:
         run: |
           root=$(scripts/verify/mlx_cpu_root.sh "$RUNNER_TEMP/mlx-cpu")
           OM_MLX_ROOT="$root" OUT_DIR="$RUNNER_TEMP/rt-mlx-tests" \
-            native/rt/tests/run_tests.sh test_mlx_model_executor test_mlx_step_program test_mlx_pmath
+            native/rt/tests/run_tests.sh test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv
 
   # The short-term memory's engine (qdrant-edge, ~310 packages) sits behind the
   # non-default `edge` feature of om-memory (R22 card ruling R-2), so the job
