@@ -238,15 +238,16 @@ pub fn read_answer(index: u32, result: &[u8]) -> Result<TurnAnswer, String> {
     let Value::Object(members) = &node.value else {
         return Err(format!("the result is {}, not an object", node.kind()));
     };
-    if let Some(other) = members.iter().find(|m| m.key != "content") {
-        // `isError` is absent or false here: the transport answered a
-        // returned call.
-        if !(other.key == "isError" && other.value.as_bool() == Some(false)) {
-            return Err(format!(
-                "the result has the member {:?}; only content is read",
-                other.key
-            ));
-        }
+    // `isError` is absent or false here: the transport answered a returned
+    // call. Every member is checked, wherever it stands.
+    if let Some(other) = members
+        .iter()
+        .find(|m| m.key != "content" && !(m.key == "isError" && m.value.as_bool() == Some(false)))
+    {
+        return Err(format!(
+            "the result has the member {:?}; only content is read",
+            other.key
+        ));
     }
     let items = node
         .get("content")
@@ -417,6 +418,13 @@ mod tests {
         let flagged =
             br#"{"content":[{"type":"text","text":"om-loop turns end v1\n"}],"isError":false}"#;
         assert_eq!(read_answer(2, flagged).unwrap(), TurnAnswer::End);
+        let failed =
+            br#"{"content":[{"type":"text","text":"om-loop turns end v1\n"}],"isError":true}"#;
+        assert!(read_answer(2, failed).unwrap_err().contains("isError"));
+        let after = br#"{"content":[{"type":"text","text":"om-loop turns end v1\n"}],"isError":false,"structuredContent":{}}"#;
+        assert!(read_answer(2, after)
+            .unwrap_err()
+            .contains("structuredContent"));
     }
 
     #[test]

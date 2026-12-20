@@ -13,6 +13,7 @@ use super::agent_kit::*;
 use super::agent_reset::{
     big, get, kinds_of, rechain, replays, restate, turns_of, with_reset, GOAL,
 };
+use super::agent_turns::with_listed;
 use om_harness::agent::sitrep::{self, facts};
 use om_harness::agent::{TurnAnswer, TurnPort};
 use om_harness::{
@@ -532,4 +533,45 @@ fn a_forged_text_yield_is_refused() {
         (y.reply, y.reply_len) = (first.reply, first.reply_len);
     }
     refused(&mut rig, &swapped, "an entry differs");
+    // The reply the store holds, with a length it does not have.
+    let mut long = kinds.clone();
+    if let EntryKind::TextYield(y) = &mut long[at(2)] {
+        y.reply_len += 1;
+    }
+    refused(
+        &mut rig,
+        &long,
+        "a text yield's reply in the store is not the length its entry recorded",
+    );
+}
+
+/// A text yield entry in the chain of a run whose plan has no text yields
+/// is refused by the facts, naming the plan.
+#[test]
+fn a_text_yield_under_a_plan_without_them_is_refused() {
+    let mut rig = Rig::new("text-yield-unplanned");
+    let yielding = plan(with_text_yields(parts(), listed(&[])));
+    let mut model = HandBuilt::replies(vec![say("one")]);
+    let first = run(&mut rig, &yielding, &mut model, None);
+    assert_eq!(first.outcome, LoopOutcome::TurnsDone, "{:?}", first.faults);
+    let body = text_yields(&first)[0];
+
+    // A turn plan that hands turns back by the yield tool, not by text.
+    let plain = plan(with_listed(parts(), &[]));
+    let mut model = HandBuilt::replies(vec![finish_reply()]);
+    let second = run(&mut rig, &plain, &mut model, None);
+    sound(&mut rig, &plain, &second);
+    let mut kinds = kinds_of(&second.log);
+    let user_turn = kinds
+        .iter()
+        .position(|k| matches!(k, EntryKind::UserTurn(u) if u.index == 1))
+        .unwrap();
+    kinds.insert(user_turn + 1, EntryKind::TextYield(body));
+    let (bytes, head) = rechain(&second.log, &kinds);
+    let log = LoopLog::decode_verified(&bytes, head).unwrap();
+    let why = facts(&log, &plain, &rig.store).unwrap_err().to_string();
+    assert!(
+        why.contains("a text yield entry under a plan whose turns do not end with a text reply"),
+        "{why}"
+    );
 }

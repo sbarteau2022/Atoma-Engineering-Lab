@@ -167,10 +167,27 @@ fn the_port_identity_binds_the_server_the_tool_and_the_limits() {
     };
     let (a, server_a) = identity(&[], 20_000);
     let (b, server_b) = identity(&["--extra"], 20_000);
-    let (c, _) = identity(&[], 10_000);
     assert_ne!(a, b, "another argument is another port");
     assert_ne!(server_a, server_b);
-    assert_ne!(a, c, "other limits are another port");
+    // One server, run three times: the same limits are the same port, and
+    // either limit changed is another port on the same server.
+    let (_rig, config) = scripted("turns-limits", &["end"], &[]);
+    let ported = |wall: u64, output: u64| {
+        let server = McpStdio::start(config.clone()).unwrap();
+        let (shared, port) = split(server, Some("next_turn"), limits(wall, output)).unwrap();
+        (port.unwrap().identity(), shared.identity())
+    };
+    let (same, server_same) = ported(20_000, 1 << 20);
+    let (again, server_again) = ported(20_000, 1 << 20);
+    let (slower, server_slower) = ported(10_000, 1 << 20);
+    let (smaller, server_smaller) = ported(20_000, 1 << 10);
+    assert_eq!(same, again, "the same server and limits are the same port");
+    assert_eq!(server_same, server_again);
+    assert_eq!(server_same, server_slower);
+    assert_eq!(server_same, server_smaller);
+    assert_ne!(same, slower, "another wall limit is another port");
+    assert_ne!(same, smaller, "another output limit is another port");
+    assert_ne!(same, server_same, "the port is not the server's identity");
     // The shared transport has the server's own identity, and no turn tool
     // leaves the server as it was.
     let (_rig, config) = scripted("turns-none", &["end"], &[]);
