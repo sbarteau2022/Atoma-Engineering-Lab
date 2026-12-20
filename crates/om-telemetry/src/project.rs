@@ -40,6 +40,7 @@
 //! Reset entry    reset              TurnStart         (packet CTX-1b)
 //! Handed entry   files_handed                         (packet CTX-2)
 //! UserTurn entry user_turn                            (packet HAR-TURN)
+//! TextYield entry text_yielded                        (packet HAR-YIELD)
 //! Intent entry   intent             BeforeCall(call)
 //! Attempt entry  attempt            AfterTool(call)   (packet LOOP-2)
 //! Turn entry     turn_shape         TurnStart
@@ -730,6 +731,25 @@ impl<'a> Builder<'a> {
                         None,
                         (DecisionKind::UserTurn, choice, Some(i64::from(u.index))),
                         &from,
+                    );
+                }
+                EntryKind::TextYield(y) => {
+                    let choice = match y.next {
+                        YieldNext::Delivered => "delivered",
+                        YieldNext::Ended => "ended",
+                        YieldNext::SourceFailed => "source_failed",
+                    };
+                    self.decide(
+                        entry,
+                        &mut ordinal,
+                        Some(y.turn),
+                        None,
+                        (
+                            DecisionKind::TextYielded,
+                            choice,
+                            Some(i64::from(y.user_turn)),
+                        ),
+                        &[("reply", y.reply)],
                     );
                 }
                 EntryKind::Turn(t) => {

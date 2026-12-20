@@ -18,6 +18,15 @@
 //! an older file's content is to delete it and index the run folders again.
 //! A file that has tables but no version is refused too.
 //!
+//! # Version 7
+//!
+//! Version 7 (packet HAR-YIELD) adds the decision kind `text_yielded` (one
+//! for each `TextYield` entry: a reply with no tool call yielded the user
+//! turn; `choice` `delivered`, `ended` or `source_failed`, `arg` the user
+//! turn it answered, input the reply; it has no `tool_call` row, since no
+//! call was made). No column is added or changed. A version 6 file is
+//! refused like any other version.
+//!
 //! # Version 6
 //!
 //! Version 6 (packet CODE-4) adds the decision kinds `symbol_read` (a call
@@ -100,7 +109,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
 /// The schema version this build writes and reads.
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 7;
 
 /// `application_id` of a telemetry file: "OMT1" as a big-endian integer.
 pub const APPLICATION_ID: i32 = 0x4F4D_5431;

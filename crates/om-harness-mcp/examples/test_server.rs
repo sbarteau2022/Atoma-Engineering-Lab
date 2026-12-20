@@ -20,6 +20,17 @@
 //! `KEY=VALUE` per line, sorted), `cwd` (its working directory), `args` (its
 //! command line, one argument per line).
 //!
+//! With `--turns-script PATH` it also lists `next_turn` (integer `index`,
+//! string `reply`), a turn source for `om_harness_mcp::turns`: each call
+//! takes the next line of the script, in order, and answers by its first
+//! word: `turn TEXT` the contract's turn header and TEXT, `end` the
+//! contract's end line, `error` a call with `isError: true`, `echo` a turn
+//! that quotes the index and reply it was sent, `two` a content of two text
+//! items, `raw TEXT` exactly TEXT (with each `\n` written as a line feed),
+//! `sleep MS` the end line after MS milliseconds. Past the last line it
+//! answers `isError: true`. `--turns-log PATH` appends the arguments of each
+//! `next_turn` call, as received, one call per line.
+//!
 //! Options: `--mode-file PATH` reads the mode from a file instead; `--tee PATH` appends every byte written to stdout to PATH, so a
 //! test can learn the exact offsets of what the client read; `--pidfile PATH`
 //! writes the process id at startup; `--server-version V` sets the version in
@@ -48,7 +59,15 @@ use om_harness_mcp::json::{self, Node};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+
+/// The next line of the turns script a `next_turn` call takes.
+static NEXT_SCRIPT_LINE: AtomicUsize = AtomicUsize::new(0);
+
+/// The `next_turn` tool's input schema.
+const TURN_TOOL_SCHEMA: &str = r#"{"type":"object","properties":{"index":{"type":"integer"},"reply":{"type":"string"}},"required":["index","reply"]}"#;
 
 struct Out {
     tee: Option<File>,
@@ -118,9 +137,12 @@ struct Settings {
     mode: String,
     version: String,
     oversize: usize,
+    /// `--turns-script`: the script's lines; `None` without it.
+    turns: Option<Vec<String>>,
+    turns_log: Option<PathBuf>,
 }
 
-fn tools_for(mode: &str) -> Vec<String> {
+fn tools_for(mode: &str, turns: bool) -> Vec<String> {
     let mut tools: Vec<String> = TOOLS
         .iter()
         .map(|(name, schema)| {
@@ -138,6 +160,9 @@ fn tools_for(mode: &str) -> Vec<String> {
         "bad-tool-name" => tools.push(tool_json("has space", r#"{"type":"object"}"#)),
         "no-input-schema" => tools.push("{\"name\":\"bare\"}".to_string()),
         _ => {}
+    }
+    if turns {
+        tools.push(tool_json("next_turn", TURN_TOOL_SCHEMA));
     }
     tools
 }
@@ -208,7 +233,7 @@ fn handle_list(out: &mut Out, id: i64, params: Option<&Node>, input: &[u8], s: &
         .and_then(|m| m.value.as_str())
         .map(str::to_string);
     let _ = input;
-    let tools = tools_for(&s.mode);
+    let tools = tools_for(&s.mode, s.turns.is_some());
     if s.mode == "page-cycle" {
         let page = if cursor.is_none() {
             tools.join(",")
@@ -290,6 +315,60 @@ fn honest_result(name: &str, arguments: Option<&Node>, input: &[u8]) -> Result<S
     }
 }
 
+/// The answer of a `next_turn` call: the next line of the script.
+fn turn_result(
+    script: &[String],
+    arguments: Option<&Node>,
+    input: &[u8],
+    log: Option<&PathBuf>,
+) -> String {
+    if let Some(path) = log {
+        let mut line = arguments.map_or(&b""[..], |a| a.bytes(input)).to_vec();
+        line.push(b'\n');
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut f| f.write_all(&line))
+            .expect("append to the turns log");
+    }
+    let failed = |text: &str| {
+        format!(
+            "{{\"content\":[{{\"type\":\"text\",\"text\":{}}}],\"isError\":true}}",
+            quoted(text)
+        )
+    };
+    let at = NEXT_SCRIPT_LINE.fetch_add(1, Ordering::SeqCst);
+    let Some(line) = script.get(at) else {
+        return failed("the turns script is exhausted");
+    };
+    let (word, rest) = line.split_once(' ').unwrap_or((line.as_str(), ""));
+    match word {
+        "turn" => text_result(&format!("om-loop turn v1\n{rest}")),
+        "end" => text_result("om-loop turns end v1\n"),
+        "error" => failed("no turn for you"),
+        "echo" => {
+            let index = arguments
+                .and_then(|a| a.get("index"))
+                .and_then(|m| m.value.as_i64())
+                .unwrap_or(-1);
+            let reply = arguments
+                .and_then(|a| a.get("reply"))
+                .and_then(|m| m.value.as_str())
+                .unwrap_or("<none>");
+            text_result(&format!("om-loop turn v1\nturn {index}, you said: {reply}"))
+        }
+        "two" => "{\"content\":[{\"type\":\"text\",\"text\":\"om-loop turns end v1\\n\"},{\"type\":\"text\",\"text\":\"x\"}]}".to_string(),
+        "raw" => text_result(&rest.replace("\\n", "\n")),
+        "sleep" => {
+            let ms: u64 = rest.parse().expect("sleep needs milliseconds");
+            std::thread::sleep(Duration::from_millis(ms));
+            text_result("om-loop turns end v1\n")
+        }
+        other => failed(&format!("unknown script word {other}")),
+    }
+}
+
 fn handle_call(out: &mut Out, id: i64, params: Option<&Node>, input: &[u8], s: &Settings) {
     let name = params
         .and_then(|p| p.get("name"))
@@ -298,6 +377,11 @@ fn handle_call(out: &mut Out, id: i64, params: Option<&Node>, input: &[u8], s: &
         .to_string();
     let arguments = params.and_then(|p| p.get("arguments")).map(|m| &m.value);
     let head = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":");
+    if let (Some(script), "next_turn") = (&s.turns, name.as_str()) {
+        let result = turn_result(script, arguments, input, s.turns_log.as_ref());
+        out.line(&format!("{head}{result}}}"));
+        return;
+    }
     let result = match honest_result(&name, arguments, input) {
         Ok(result) => result,
         Err(message) => {
@@ -409,6 +493,8 @@ fn main() {
     let mut tee: Option<File> = None;
     let mut version = "1.0.0".to_string();
     let mut oversize = 200_000usize;
+    let mut turns = None;
+    let mut turns_log = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -444,6 +530,16 @@ fn main() {
                     .parse()
                     .expect("--oversize is a number");
             }
+            "--turns-script" => {
+                let path = args.next().expect("--turns-script needs a path");
+                let text = std::fs::read_to_string(path).expect("read the turns script");
+                turns = Some(text.lines().map(str::to_string).collect::<Vec<_>>());
+            }
+            "--turns-log" => {
+                turns_log = Some(PathBuf::from(
+                    args.next().expect("--turns-log needs a path"),
+                ))
+            }
             // Arguments the `args` tool reports; ignored here.
             _ => {}
         }
@@ -452,6 +548,8 @@ fn main() {
         mode,
         version,
         oversize,
+        turns,
+        turns_log,
     };
     let mut out = Out { tee };
     let stdin = std::io::stdin();

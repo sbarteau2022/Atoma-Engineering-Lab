@@ -77,7 +77,8 @@
 //!
 //! - **What yields the turn.** A call of the plan's one tool of target
 //!   `Yield`, accepted by the schema like any call, *alone* in its reply. A
-//!   reply that is text with no call is idle, as before; it never yields. A
+//!   reply that is text with no call is idle, as before; it never yields
+//!   (under a plan without text yields; see the next section). A
 //!   yield beside any other call refuses the whole turn before any side
 //!   effect (`YieldBesideOthers`), checked after a finish beside others and
 //!   before each call. A yield while a readback is due is refused
@@ -113,6 +114,34 @@
 //!   `report_recall` brings any of them back by its entry.
 //! - **Graph.** A user turn is a node `user:N`; each call links `for_turn`
 //!   to the user turn it answered.
+//!
+//! # Text yields (packet HAR-YIELD, plan version 12)
+//!
+//! A turn policy may set `text_yields`: then the plan offers no tool of
+//! target `Yield`, and the user's turn ends with a reply.
+//!
+//! - **What yields the turn.** A reply with no call that the output limit
+//!   did not cut. Its text (the empty text too) is stored, the source is
+//!   asked for the next turn with it, exactly as for a yield call, and a
+//!   `TextYield` entry records the model turn, the user turn it answered,
+//!   the reply's digest and length, and what the source answered. It is
+//!   minted after the asking and before the delivered turn's `UserTurn`
+//!   entry, both before the turn's receipt.
+//! - **Not a yield.** A cut reply (the truncated notice, as before); a
+//!   reply with calls, text beside them or not; a reply that reached the
+//!   token ceiling (the run ends `TokenCeiling` and the source is not
+//!   asked); a reply while a readback is due (it is idle and gets the idle
+//!   notice: the readback must be the first call after a reset); and the
+//!   summary reply after the wall (the run ends `TimeBudget`).
+//! - **What follows.** A delivered turn follows the assistant message as a
+//!   user message, so the history stays prefix-stable (version 12 requires
+//!   the prefix-stable policy). No idle notice is given and the idle count
+//!   starts over. With no turn left the run ends `TurnsDone`; a failing
+//!   source is a fault at `TextYield` and the run ends `TurnSourceFailed`.
+//!   No hook reading follows a text yield (none follows a reply with no
+//!   call). `finish` still ends the whole run.
+//! - **Replay** reads the `TextYield` entry and the `UserTurn` entry after
+//!   it, as it reads a yield call's disposition: no port is asked.
 //!
 //! # Prefix-stable history (packets HAR-ARGS and HAR-NOTICE, plan version 9)
 //!
@@ -221,8 +250,8 @@ use om_ir::harness_loop::{
     LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply,
     ModelRequest, NativeCall, NoteKind, NoticeRole, NoticeWhen, ParamType, PathFault, ReplyRecord,
     ResetBody, ResetMemory, ResetPolicy, SchemaWhy, SkipCause, SummaryLabel, SummaryRecord,
-    TokenCeiling, ToolDecl, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, UserTurnBody,
-    YieldNext, MAX_SYMBOL_READ_BYTES, MAX_USER_TURN_BYTES, MIN_MODEL_CALL_MILLIS,
+    TextYieldBody, TokenCeiling, ToolDecl, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource,
+    UserTurnBody, YieldNext, MAX_SYMBOL_READ_BYTES, MAX_USER_TURN_BYTES, MIN_MODEL_CALL_MILLIS,
     REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
@@ -345,6 +374,11 @@ pub enum FaultSite {
     /// or answered what the loop cannot take (the chain records
     /// `source_failed` and the run closes `turn_source_failed`).
     TurnSource { call: u32 },
+    /// The text yield of the turn (packet HAR-YIELD): the turn source
+    /// refused, or answered what the loop cannot take (the `TextYield`
+    /// entry records `source_failed` and the run closes
+    /// `turn_source_failed`).
+    TextYield,
 }
 
 /// What a turn decided about the run.
@@ -1674,6 +1708,20 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             }
         }
 
+        // Packet HAR-YIELD: under text yields an uncut reply with no call is
+        // the yield of the current user turn, unless a readback is due (the
+        // reset's readback must be the first call; such a reply is idle, as
+        // under any plan) or this reply reached the token ceiling (the run
+        // ends here, and no source is asked for a turn it would not take).
+        let text_yield = self.text_yields()
+            && !reply.truncated
+            && reply.calls.is_empty()
+            && !ceiling_hit
+            && self.readback.is_none();
+        if text_yield {
+            self.text_yield(reply)?;
+        }
+
         // Packet HAR-NOTICE: what the reply put into the history (its
         // assistant message, then one tool result per call) has not been
         // sent yet. Whether a notice can ride is `rider_target`'s answer:
@@ -1686,6 +1734,10 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         if reply.truncated {
             self.idle += 1;
             tail = Some((NoticeRole::Truncated, parts.texts.truncated.clone()));
+        } else if text_yield {
+            // Packet HAR-YIELD: a text yield is not idle and earns no
+            // notice; the count starts over, as after a yield call.
+            self.idle = 0;
         } else if reply.calls.is_empty() {
             self.idle += 1;
             if self.idle < parts.budget.idle_turn_limit {
@@ -3120,7 +3172,37 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         let reply_digest = self.store.put(&reply)?;
         let current = self.user_turn;
         let asked = current + 1;
-        let answer: Result<Option<(Vec<u8>, TurnFrom)>, String> = match &turns.source {
+        let answer = self.ask_turn_source(&turns.source, &reply, Some(index))?;
+        let next = self.take_turn_answer(asked, answer, FaultSite::TurnSource { call: index })?;
+        let text = match next {
+            YieldNext::Delivered => shown::yield_delivered_text(current, asked),
+            YieldNext::Ended => shown::yield_ended_text(current),
+            YieldNext::SourceFailed => shown::yield_failed_text(current),
+        };
+        Ok((
+            Disposition::Yielded {
+                user_turn: current,
+                reply: reply_digest,
+                next,
+            },
+            text,
+        ))
+    }
+
+    /// Asks the plan's turn source for user turn `self.user_turn + 1`,
+    /// handing it `reply` (packets HAR-TURN and HAR-YIELD): from the plan's
+    /// list, or from the port. `Ok(Err(words))` is a source that failed;
+    /// `Ok(Ok(None))` no turn left. Under hooks a port's answer is followed
+    /// by the `AfterTool` reading of `call`, when the yield was a call.
+    #[allow(clippy::type_complexity)]
+    fn ask_turn_source(
+        &mut self,
+        source: &TurnSource,
+        reply: &[u8],
+        call: Option<u32>,
+    ) -> Result<Result<Option<(Vec<u8>, TurnFrom)>, String>, OmError> {
+        let asked = self.user_turn + 1;
+        Ok(match source {
             TurnSource::Listed(list) => Ok(list
                 .get(asked as usize - 2)
                 .map(|text| (text.clone(), TurnFrom::Plan))),
@@ -3128,12 +3210,14 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 let Some((port, id)) = self.turn_port.as_mut() else {
                     return Err(refuse(
                         "the plan takes its user turns from a turn port and no turn port was given",
-                        format!("turn={}, call={index}", self.turn_number()),
+                        format!("turn={}, user_turn={asked}", self.turn_number()),
                     ));
                 };
                 let id = *id;
-                let answered = port.next_turn(asked, &reply);
-                self.after_tool(index);
+                let answered = port.next_turn(asked, reply);
+                if let Some(index) = call {
+                    self.after_tool(index);
+                }
                 match answered {
                     Err(e) => Err(format!(
                         "user turn {asked}: the turn source refused: {e}"
@@ -3155,8 +3239,20 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     Ok(TurnAnswer::Turn { text, .. }) => Ok(Some((text, TurnFrom::Port(id)))),
                 }
             }
-        };
-        let (next, text) = match answer {
+        })
+    }
+
+    /// Takes the source's answer for user turn `asked`: a delivered turn is
+    /// stored, its `UserTurn` entry minted and its text queued to follow;
+    /// no turn left, or a fault (kept at `site`), ends the session after
+    /// this turn's receipt.
+    fn take_turn_answer(
+        &mut self,
+        asked: u32,
+        answer: Result<Option<(Vec<u8>, TurnFrom)>, String>,
+        site: FaultSite,
+    ) -> Result<YieldNext, OmError> {
+        Ok(match answer {
             Ok(Some((text, from))) => {
                 let digest = self.store.put(&text)?;
                 self.log.mint(EntryKind::UserTurn(UserTurnBody {
@@ -3169,29 +3265,72 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 self.user_turn = asked;
                 self.phase_mark = (self.research.len(), self.hypotheses.len());
                 self.pending_user = Some(text);
-                (
-                    YieldNext::Delivered,
-                    shown::yield_delivered_text(current, asked),
-                )
+                YieldNext::Delivered
             }
             Ok(None) => {
                 self.turns_over = Some(LoopOutcome::TurnsDone);
-                (YieldNext::Ended, shown::yield_ended_text(current))
+                YieldNext::Ended
             }
             Err(words) => {
-                self.fault(FaultSite::TurnSource { call: index }, words);
+                self.fault(site, words);
                 self.turns_over = Some(LoopOutcome::TurnSourceFailed);
-                (YieldNext::SourceFailed, shown::yield_failed_text(current))
+                YieldNext::SourceFailed
             }
+        })
+    }
+
+    /// A text yield (packet HAR-YIELD): `reply`'s text is stored, the
+    /// source is asked for the next user turn with it, the `TextYield`
+    /// entry is minted with what it answered, then the delivered turn's
+    /// `UserTurn` entry; the turn's text follows the reply in the history
+    /// as the user's own message.
+    fn text_yield(&mut self, reply: &ModelReply) -> Result<(), OmError> {
+        let plan: &'a LoopPlan = self.plan;
+        let Some(turns) = &plan.parts().policy.turns else {
+            return Err(refuse(
+                "a text yield under a plan with no turn policy (the caller rules this out)",
+                format!("turn={}", self.turn_number()),
+            ));
         };
-        Ok((
-            Disposition::Yielded {
-                user_turn: current,
-                reply: reply_digest,
-                next,
-            },
-            text,
-        ))
+        let reply_digest = self.store.put(&reply.text)?;
+        let current = self.user_turn;
+        let answer = self.ask_turn_source(&turns.source, &reply.text, None)?;
+        // The entry names what the source answered, so it is minted after
+        // the asking and before the delivered turn's entry.
+        let next = match &answer {
+            Ok(Some(_)) => YieldNext::Delivered,
+            Ok(None) => YieldNext::Ended,
+            Err(_) => YieldNext::SourceFailed,
+        };
+        self.log.mint(EntryKind::TextYield(TextYieldBody {
+            turn: self.turn_number(),
+            user_turn: current,
+            reply: reply_digest,
+            reply_len: reply.text.len() as u64,
+            next,
+        }));
+        let taken = self.take_turn_answer(current + 1, answer, FaultSite::TextYield)?;
+        if taken != next {
+            return Err(refuse(
+                "a text yield's answer was taken as another than its entry records",
+                format!("turn={}", self.turn_number()),
+            ));
+        }
+        if let Some(user) = self.pending_user.take() {
+            self.messages.push(Message::User(user));
+        }
+        Ok(())
+    }
+
+    /// True for a plan whose user turns end with a reply that holds no
+    /// tool call (packet HAR-YIELD).
+    fn text_yields(&self) -> bool {
+        self.plan
+            .parts()
+            .policy
+            .turns
+            .as_ref()
+            .is_some_and(|t| t.text_yields)
     }
 
     /// Checks what a `finish` under an attempt policy states (packet LOOP-2)

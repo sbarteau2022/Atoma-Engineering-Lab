@@ -151,6 +151,17 @@
 //!   cuts it, and lists the earlier ones, newest first, in the cuttable
 //!   section `user_turns`; `report_recall` recalls any of them by entry.
 //!
+//! And, for packet HAR-YIELD (facts version 6, used only when the plan's
+//! turns end with a text reply, so every other run keeps its version 3, 4
+//! or 5 bytes):
+//!
+//! - text yields: every `TextYield` entry in chain order, with its model
+//!   turn, the user turn it answered, the reply's digest and length (the
+//!   text checked against the stored reply of that turn's receipt, which
+//!   must hold no call and not be cut) and what the source answered. The
+//!   render lists them, newest first, in the cuttable section
+//!   `text_yields`; the turn policy fact names no yield tool.
+//!
 //! # What the record cannot tell, and is therefore absent
 //!
 //! None of these is filled with a stand-in:
@@ -267,7 +278,7 @@ use om_ir::harness_loop::{
     CallRecord, CallRefusal, CodeFault, Disposition, EntryKind, GateResult, GraphFault, InputPoint,
     LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply,
     ModelRequest, NativeCall, NoteKind, ParamType, PathFault, ResetMemory, SchemaWhy, SkipCause,
-    SummaryLabel, TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnSource, YieldNext,
+    SummaryLabel, TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext,
     MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
@@ -294,6 +305,27 @@ pub const SITREP_VERSION_SLICED: u16 = 4;
 /// the user turns. A run with no turn policy keeps its version 3 or 4
 /// bytes.
 pub const SITREP_VERSION_TURNS: u16 = 5;
+/// The facts encoding version of a run whose turns end with a text reply
+/// (packet HAR-YIELD): version 5 with an empty yield tool name (the plan
+/// has none), then the text yields. A run under a yield tool keeps its
+/// version 5 bytes.
+pub const SITREP_VERSION_TEXT_YIELDS: u16 = 6;
+
+/// A user turn that a reply with no tool call yielded (packet HAR-YIELD),
+/// from its `TextYield` entry, checked against the turn's reply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextYieldFact {
+    /// The model turn whose reply yielded.
+    pub turn: u32,
+    /// The user turn it answered.
+    pub user_turn: u32,
+    /// SHA-256 of the reply's text (in the store) and its length.
+    pub reply: Digest32,
+    pub reply_len: u64,
+    pub next: YieldNext,
+    /// The `TextYield` entry.
+    pub at: At,
+}
 
 /// A user turn the session received (packet HAR-TURN), from its
 /// `UserTurn` entry, with its text read from the store.
@@ -313,7 +345,10 @@ pub struct UserTurnFact {
 /// The turn rule of the plan (packet HAR-TURN).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TurnsPolicyFact {
+    /// The plan's yield tool; empty under text yields, whose plan has none.
     pub yield_tool: Vec<u8>,
+    /// Packet HAR-YIELD: a reply with no tool call yields the turn.
+    pub text_yields: bool,
     /// `Some(n)`: n turns listed in the plan after the task; `None`: the
     /// turns come from the port named `port`.
     pub listed: Option<u32>,
@@ -970,6 +1005,9 @@ pub struct SitrepFacts {
     /// Packet HAR-TURN (facts version 5): every user turn received, in
     /// order; empty under a plan with no turn policy.
     pub user_turns: Vec<UserTurnFact>,
+    /// Packet HAR-YIELD (facts version 6): every text yield, in order;
+    /// empty under a plan without text yields.
+    pub text_yields: Vec<TextYieldFact>,
 }
 
 // ------------------------------------------------------- reading the folder
@@ -1741,7 +1779,12 @@ fn policy_fact(plan: &LoopPlan, at: At) -> Result<PolicyFact, OmError> {
     let turns = match &p.turns {
         None => None,
         Some(t) => Some(TurnsPolicyFact {
-            yield_tool: needed(|t| matches!(t, ToolTarget::Yield), "yield")?,
+            yield_tool: if t.text_yields {
+                Vec::new()
+            } else {
+                needed(|t| matches!(t, ToolTarget::Yield), "yield")?
+            },
+            text_yields: t.text_yields,
             listed: match &t.source {
                 TurnSource::Listed(list) => Some(list.len() as u32),
                 TurnSource::Port { .. } => None,
@@ -1873,7 +1916,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         | EntryKind::Served { .. }
         | EntryKind::Reset(_)
         | EntryKind::Handed(_)
-        | EntryKind::UserTurn(_) => {
+        | EntryKind::UserTurn(_)
+        | EntryKind::TextYield(_) => {
             return Err(refuse("the first entry is not an Open", "entry=0"));
         }
     };
@@ -1948,6 +1992,10 @@ fn facts_at<S: DeliverableStore + ?Sized>(
     let mut phase_mark: (usize, usize) = (0, 0);
     let mut port_id: Option<Digest32> = None;
     let mut session_over: Option<(LoopOutcome, u32)> = None;
+    // Packet HAR-YIELD: the text yields, and the one whose model turn's
+    // receipt is still to come.
+    let mut text_yields: Vec<TextYieldFact> = Vec::new();
+    let mut text_yield_due: Option<usize> = None;
 
     for entry in entries {
         let at = At::of(entry);
@@ -1963,7 +2011,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                 | EntryKind::Attempt(_)
                 | EntryKind::Served { .. }
                 | EntryKind::Reset(_)
-                | EntryKind::UserTurn(_) => false,
+                | EntryKind::UserTurn(_)
+                | EntryKind::TextYield(_) => false,
             };
             if !handed {
                 return Err(refuse(
@@ -1974,6 +2023,39 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         }
         match &entry.body().kind {
             EntryKind::Open { .. } => {}
+            EntryKind::TextYield(y) => {
+                let place = |what: &str| refuse(what, format!("entry={}, turn={}", at.seq, y.turn));
+                if !policy.turns.as_ref().is_some_and(|t| t.text_yields) {
+                    return Err(place(
+                        "a text yield entry under a plan whose turns do not end with a text reply",
+                    ));
+                }
+                let turns_so_far = last_turn.map_or(0, |(t, _)| t.turn);
+                if y.turn != turns_so_far + 1
+                    || text_yield_due.is_some()
+                    || turn_due.is_some()
+                    || y.user_turn != user_turns.len() as u32
+                {
+                    return Err(place(
+                        "a text yield entry is not in its place (once in the model turn being made, before the user turn it delivered, for the user turn received last)",
+                    ));
+                }
+                let reply = load(store, &y.reply, "text yield reply", &at)?;
+                if reply.len() as u64 != y.reply_len {
+                    return Err(place(
+                        "a text yield's reply in the store is not the length its entry recorded",
+                    ));
+                }
+                text_yield_due = Some(text_yields.len());
+                text_yields.push(TextYieldFact {
+                    turn: y.turn,
+                    user_turn: y.user_turn,
+                    reply: y.reply,
+                    reply_len: y.reply_len,
+                    next: y.next,
+                    at,
+                });
+            }
             EntryKind::UserTurn(u) => {
                 if policy.turns.is_none() {
                     return Err(refuse(
@@ -3006,6 +3088,60 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         at,
                     });
                 }
+                // Packet HAR-YIELD: the text yield of this model turn, if
+                // any, against its reply and the user turn it delivered.
+                if let Some(i) = text_yield_due.take() {
+                    let y = &text_yields[i];
+                    let place = |what: &str| {
+                        refuse(
+                            what,
+                            format!("entry={}, turn={}, text_yield={}", at.seq, t.turn, y.at.seq),
+                        )
+                    };
+                    let Some(reply) = &reply else {
+                        return Err(place("a text yield in a model turn with no reply"));
+                    };
+                    if y.turn != t.turn
+                        || t.shape != TurnShape::Normal
+                        || !reply.calls.is_empty()
+                        || reply.truncated
+                        || sha256(&reply.text) != y.reply
+                    {
+                        return Err(place(
+                            "a text yield whose model turn is not a normal turn with an uncut reply that holds no call, or whose reply text is not the one stored",
+                        ));
+                    }
+                    let Some(tp) = &policy.turns else {
+                        return Err(place("a text yield under a plan with no turn policy"));
+                    };
+                    let current = y.user_turn;
+                    let delivered = turn_due.take();
+                    match y.next {
+                        YieldNext::Delivered => {
+                            if delivered != Some(current + 1) {
+                                return Err(place(
+                                    "a delivered text yield with no user turn entry in its model turn",
+                                ));
+                            }
+                        }
+                        YieldNext::Ended => {
+                            if delivered.is_some() || tp.listed.is_some_and(|n| n + 1 != current) {
+                                return Err(place(
+                                    "a text yield ended the session with a turn received, or with listed turns left",
+                                ));
+                            }
+                            session_over = Some((LoopOutcome::TurnsDone, t.turn));
+                        }
+                        YieldNext::SourceFailed => {
+                            if delivered.is_some() || tp.listed.is_some() {
+                                return Err(place(
+                                    "a text yield's source failed with a turn received, or under listed turns (which cannot fail)",
+                                ));
+                            }
+                            session_over = Some((LoopOutcome::TurnSourceFailed, t.turn));
+                        }
+                    }
+                }
                 if let Some(due) = turn_due {
                     return Err(refuse(
                         "a user turn entry whose model turn's receipt holds no delivered yield",
@@ -3237,6 +3373,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
             new: sl.new.clone(),
         }),
         user_turns,
+        text_yields,
     })
 }
 
@@ -4079,7 +4216,10 @@ impl SitrepFacts {
         let mut e = Enc(Vec::new());
         e.0.extend_from_slice(SITREP_MAGIC);
         let turned = self.policy.turns.is_some();
-        e.u16(if turned {
+        let text_yields = self.policy.turns.as_ref().is_some_and(|t| t.text_yields);
+        e.u16(if text_yields {
+            SITREP_VERSION_TEXT_YIELDS
+        } else if turned {
             SITREP_VERSION_TURNS
         } else if self.slice.is_some() {
             SITREP_VERSION_SLICED
@@ -4417,6 +4557,18 @@ impl SitrepFacts {
                 e.at(&u.at);
             }
         }
+        // Packet HAR-YIELD (version 6 only).
+        if text_yields {
+            e.count(self.text_yields.len());
+            for y in &self.text_yields {
+                e.u32(y.turn);
+                e.u32(y.user_turn);
+                e.digest(&y.reply);
+                e.u64(y.reply_len);
+                e.u8(yield_next_tag(y.next));
+                e.at(&y.at);
+            }
+        }
         e.0
     }
 
@@ -4593,6 +4745,15 @@ pub fn verify<S: DeliverableStore + ?Sized>(
         same!(n, h, d, index, after_turn, text, digest, from, at);
         Ok(())
     })?;
+    same_list(
+        "text_yields",
+        &held.text_yields,
+        &d.text_yields,
+        |n, h, d| {
+            same!(n, h, d, turn, user_turn, reply, reply_len, next, at);
+            Ok(())
+        },
+    )?;
     for (name, h, r) in [
         ("phases.research", &held.phases.research, &d.phases.research),
         (
@@ -4728,17 +4889,20 @@ fn quote(bytes: &[u8]) -> String {
 /// where it came from, and its text quoted (a turn is not injected
 /// unquoted, so no line of it can pass for the report's structure).
 fn current_turn_text(facts: &SitrepFacts, tp: &TurnsPolicyFact) -> String {
+    // Packet HAR-YIELD: under text yields the plan has no yield tool; the
+    // line says what ends a turn instead.
+    let ends = if tp.text_yields {
+        "a reply with no tool call ends it".to_string()
+    } else {
+        format!("yield tool {}", quote(&tp.yield_tool))
+    };
     let Some(u) = facts.user_turns.last() else {
-        return format!(
-            "== current user turn: none received (yield tool {})\n",
-            quote(&tp.yield_tool)
-        );
+        return format!("== current user turn: none received ({ends})\n");
     };
     let mut text = format!(
-        "== current user turn {} of {} received (yield tool {}; {}; sha256={}, {} bytes; {})\n",
+        "== current user turn {} of {} received ({ends}; {}; sha256={}, {} bytes; {})\n",
         u.index,
         facts.user_turns.len(),
-        quote(&tp.yield_tool),
         turn_source_text(tp),
         u.digest,
         u.text.len(),
@@ -4780,6 +4944,25 @@ fn user_turn_line(u: &UserTurnFact) -> String {
         u.digest,
         quote(&u.text),
         at_text(&u.at)
+    )
+}
+
+/// A text yield's line (packet HAR-YIELD): the same facts a yield call's
+/// line states (the user turn, the reply's digest, what the source
+/// answered), with the reply's length and the model turn.
+fn text_yield_line(y: &TextYieldFact) -> String {
+    format!(
+        "  model turn {} yielded user turn {} with a reply holding no tool call; reply sha256={}, {} bytes; {}; {}\n",
+        y.turn,
+        y.user_turn,
+        y.reply,
+        y.reply_len,
+        match y.next {
+            YieldNext::Delivered => "the next user turn arrived",
+            YieldNext::Ended => "no user turn was left",
+            YieldNext::SourceFailed => "the turn source failed",
+        },
+        at_text(&y.at)
     )
 }
 
@@ -5654,6 +5837,20 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
                 .enumerate()
                 .rev()
                 .map(|(i, u)| (i, user_turn_line(u), u.at))
+                .collect(),
+        });
+    }
+    // Packet HAR-YIELD: the replies that yielded, newest first.
+    if facts.policy.turns.as_ref().is_some_and(|t| t.text_yields) {
+        sections.push(Section {
+            name: "text_yields",
+            title: "replies with no tool call that yielded a user turn, newest first".to_string(),
+            items: facts
+                .text_yields
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, y)| (i, text_yield_line(y), y.at))
                 .collect(),
         });
     }

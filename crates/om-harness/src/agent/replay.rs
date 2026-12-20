@@ -21,8 +21,9 @@
 //!   port) answers with what the chain records: each `UserTurn` entry from
 //!   the port gives back its text from the store by digest, a
 //!   `Yielded { Ended }` call gives back the end, and a
-//!   `Yielded { SourceFailed }` call the refusal; its identity is the one
-//!   the first such entry names. A listed plan needs no port: the turns are
+//!   `Yielded { SourceFailed }` call the refusal, and a `TextYield` entry
+//!   (packet HAR-YIELD) the end or the refusal it records in the same way;
+//!   its identity is the one the first such entry names. A listed plan needs no port: the turns are
 //!   in the plan.
 //!
 //! The machine mints a fresh log. Replay accepts only if that log is, entry by
@@ -810,6 +811,14 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                     }));
                 }
             }
+            // Packet HAR-YIELD: a text yield is asked of the source like a
+            // yield call; a delivered turn is answered from the `UserTurn`
+            // entry that follows it, the end and the failure here.
+            EntryKind::TextYield(y) => match y.next {
+                YieldNext::Delivered => {}
+                YieldNext::Ended => turn_answers.push_back(Ok(TurnAnswer::End)),
+                YieldNext::SourceFailed => turn_answers.push_back(Err(())),
+            },
             EntryKind::Open { .. }
             | EntryKind::Intent { .. }
             | EntryKind::Archive { .. }
