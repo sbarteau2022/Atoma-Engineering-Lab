@@ -1502,6 +1502,35 @@ mod tests {
         assert_eq!(FcfsReuse.shrink(&none), None);
     }
 
+    /// `fcfs-lane` version 2, "admission of a recompute": while a sequence
+    /// runs, a request put back by a preemption is admitted iff pages_free
+    /// covers its whole prompt (`prompt_pages`), at the line and on either
+    /// side of it; with nothing running, or for a request never preempted,
+    /// the default rule answers.
+    #[test]
+    fn lane_admits_a_recompute_iff_its_whole_prompt_fits() {
+        let at = |requeued: bool, running: u32, pages_free: u32| AdmissionView {
+            request: 1,
+            pages_needed: 2,
+            pages_free,
+            snapshots_needed: 0,
+            snapshots_free: 0,
+            hit_tokens: 0,
+            running,
+            max_running: 4,
+            class: 0,
+            position: 0,
+            requeued,
+            prompt_pages: 6,
+        };
+        assert_eq!(FcfsLane.admission(&at(true, 1, 5)), Admission::Hold);
+        assert_eq!(FcfsLane.admission(&at(true, 1, 6)), Admission::Admit);
+        assert_eq!(FcfsLane.admission(&at(true, 1, 7)), Admission::Admit);
+        for v in [at(true, 0, 5), at(false, 1, 5), at(true, 1, 1)] {
+            assert_eq!(FcfsLane.admission(&v), FcfsLazyLru.admission(&v));
+        }
+    }
+
     #[test]
     fn reuse_admits_and_takes_as_the_default() {
         let a = AdmissionView {
