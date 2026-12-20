@@ -89,10 +89,68 @@ RTFX_FN rtfx_i64 rtfx_add_round(rtfx_i64 a, rtfx_i32 ea, rtfx_i64 b, rtfx_i32 eb
     if (sticky) sum.lo |= (rtfx_u64)1; \
     return (rtfx_i64)rtfx_rne_sar128(sum, 4).lo; \
 } \
+RTFX_FN rtfx_i32 rtfx_msb_abs64(rtfx_i64 v) { \
+    if (v == 0) return -1; \
+    return rtfx_msb64(v < 0 ? ((rtfx_u64)0) - (rtfx_u64)v : (rtfx_u64)v); \
+} \
+RTFX_FN rtfx_u128 rtfx_abs128(rtfx_u128 v) { return rtfx_is_neg(v) ? rtfx_neg(v) : v; } \
+RTFX_FN rtfx_i64 rtfx_round_onto(rtfx_u128 p, rtfx_i32 sft) { \
+    return (rtfx_i64)(sft >= 0 ? rtfx_rne_sar128(p, sft).lo : rtfx_shl(p, -sft).lo); \
+} \
+RTFX_FN rtfx_u64 rtfx_norm_rs(rtfx_u128 D, rtfx_i32 ed, rtfx_u64 c, rtfx_u32 eps_bits, thread_or_host_i32 out_shift) { \
+    rtfx_u128 C = rtfx_mul_u64(c, (((rtfx_u64)1) << 23) | (rtfx_u64)(eps_bits & 0x7fffffu)); \
+    rtfx_i32 ec = (rtfx_i32)((eps_bits >> 23) & 0xffu) - 150; \
+    bool dz = D.hi == (rtfx_u64)0 && D.lo == (rtfx_u64)0; \
+    rtfx_i32 tc = rtfx_msb128(C) + ec; \
+    rtfx_i32 top = dz ? tc : (rtfx_msb128(D) + ed > tc ? rtfx_msb128(D) + ed : tc); \
+    rtfx_i32 g = top - 120; \
+    rtfx_u128 sum = rtfx_mk(0, 0); \
+    bool sticky = false; \
+    for (rtfx_i32 i = 0; i < 2; ++i) { \
+        rtfx_u128 v = i == 0 ? D : C; \
+        rtfx_i32 ev = i == 0 ? ed : ec; \
+        if (v.hi == (rtfx_u64)0 && v.lo == (rtfx_u64)0) continue; \
+        if (ev >= g) sum = rtfx_add(sum, rtfx_shl(v, ev - g)); \
+        else { \
+            rtfx_i32 k = g - ev; \
+            rtfx_u128 f = k >= 128 ? rtfx_mk(0, 0) : rtfx_shr(v, k); \
+            if (k >= 128 || !rtfx_eq(rtfx_shl(f, k), v)) sticky = true; \
+            sum = rtfx_add(sum, f); \
+        } \
+    } \
+    sum = rtfx_shl(sum, 1); \
+    if (sticky) sum.lo |= (rtfx_u64)1; \
+    rtfx_i32 sh = rtfx_msb128(sum) - 62; \
+    rtfx_u128 N1 = sh > 0 ? rtfx_rne_sar128(sum, sh) : rtfx_shl(sum, -sh); \
+    rtfx_i32 eN = g - 1 + sh; \
+    if (rtfx_msb128(N1) > 62) { N1 = rtfx_shr(N1, 1); eN += 1; } \
+    if ((eN & 1) != 0) { N1 = rtfx_shl(N1, 1); eN -= 1; } \
+    rtfx_i32 two_k = (127 - (rtfx_msb64(c) + 1)) & ~1; \
+    *out_shift = two_k / 2 + eN / 2; \
+    return rtfx_isqrt128(rtfx_div128(rtfx_shl(rtfx_mk(0, c), two_k), N1)); \
+} \
+RTFX_FN rtfx_u128 rtfx_norm_elem(rtfx_i64 x, rtfx_u64 s, rtfx_u16 w, bool has_w, thread_or_host_i32 out_we) { \
+    rtfx_i64 wsig = 1; \
+    *out_we = 0; \
+    if (has_w) { \
+        rtfx_i32 be = (rtfx_i32)((w >> 7) & 0xffu); \
+        wsig = be == 0 ? 0 : (rtfx_i64)(128u | (w & 0x7fu)); \
+        if ((w & 0x8000u) != 0u) wsig = -wsig; \
+        *out_we = be - 134; \
+    } \
+    rtfx_u128 a = rtfx_mul_i64(x, (rtfx_i64)(s >> 1)); \
+    rtfx_u128 p = rtfx_add(rtfx_shl(a, 1), (s & (rtfx_u64)1) != (rtfx_u64)0 ? rtfx_from_i64(x) : rtfx_mk(0, 0)); \
+    return rtfx_mul128_lo(p, rtfx_from_i64(wsig)); \
+} \
+RTFX_FN rtfx_u128 rtfx_swiglu_elem(rtfx_i32 g, rtfx_i32 ge, rtfx_i32 u) { \
+    return rtfx_mul_i64((rtfx_i64)g * (rtfx_i64)u, (rtfx_i64)rtfx_sigmoid62(g, ge)); \
+} \
 )
 // clang-format on
 
+#define thread_or_host_i32 rtfx_i32*
 RTFXO_SOURCE(RTFX_EMIT_CODE)
+#undef thread_or_host_i32
 
 inline const char* rtfxo_metal_header() {
     static const char* text = RTFXO_SOURCE(RTFX_EMIT_TEXT) "\n";
@@ -108,10 +166,12 @@ namespace rt {
 // The top bit of the residual's mantissas (fx_residual_add keeps every sum at or below it).
 constexpr rtfx_i32 kFxResidualTop = 61;
 
-inline rtfx_i32 fx_msb_abs64(rtfx_i64 v) {
-    if (v == 0) return -1;
-    const rtfx_u64 a = v < 0 ? rtfx_u64(0) - rtfx_u64(v) : rtfx_u64(v);
-    return rtfx_msb64(a);
+inline rtfx_i32 fx_msb_abs64(rtfx_i64 v) { return rtfx_msb_abs64(v); }
+
+// Whether a float32's bits are an eps the norms take: positive, finite and normal.
+inline bool fx_eps_ok(rtfx_u32 eps_bits) {
+    const rtfx_u32 be = (eps_bits >> 23) & 0xffu;
+    return (eps_bits >> 31) == 0 && be != 0 && be != 255;
 }
 
 // RMSNorm (mean = true: x / sqrt(mean(x^2) + eps)) or the L2 norm (mean = false: x / sqrt(sum(x^2) + eps)) of one
@@ -129,79 +189,26 @@ inline rtfx_i32 fx_msb_abs64(rtfx_i64 v) {
 //     rounding per element, ties to even.
 inline bool fx_norm(const rtfx_i64* xm, rtfx_i32 xe, int n, const rtfx_u16* w, rtfx_u32 eps_bits, bool mean,
                     rtfx_i32* ym, rtfx_i32* ye) {
-    const rtfx_i32 eps_be = rtfx_i32((eps_bits >> 23) & 0xffu);
-    if ((eps_bits >> 31) != 0 || eps_be == 0 || eps_be == 255 || n <= 0 || n >= (1 << 16)) return false;
-    const rtfx_u64 eps_m = (rtfx_u64(1) << 23) | (eps_bits & 0x7fffffu);
-    const rtfx_i32 eps_e = eps_be - 150;
+    if (!fx_eps_ok(eps_bits) || n <= 0 || n >= (1 << 16)) return false;
     rtfx_i32 msb = -1;
-    for (int i = 0; i < n; ++i) msb = std::max(msb, fx_msb_abs64(xm[i]));
+    for (int i = 0; i < n; ++i) {
+        msb = std::max(msb, rtfx_msb_abs64(xm[i]));
+        if (w != nullptr && ((w[i] >> 7) & 0xffu) == 255) return false;
+    }
     const rtfx_i32 u = std::max(0, msb - 54);
     rtfx_u128 D = rtfx_mk(0, 0);
     for (int i = 0; i < n; ++i) {
         const rtfx_i64 v = rtfx_rne_sar64(xm[i], u);
         D = rtfx_add(D, rtfx_mul_i64(v, v));
     }
-    const rtfx_u64 c = mean ? rtfx_u64(n) : 1;
-    // Step 2: S = D 2^ed + C 2^ec, C = c eps_m, rounded once to 63 bits by a sticky sum on a 2^-70 relative grid.
-    const rtfx_u128 C = rtfx_mul_u64(c, eps_m);
-    const rtfx_i32 ed = 2 * (xe + u), ec = eps_e;
-    const rtfx_i32 td = D.hi == 0 && D.lo == 0 ? -1000000 : rtfx_msb128(D) + ed;
-    const rtfx_i32 tc = rtfx_msb128(C) + ec;
-    const rtfx_i32 top = std::max(td, tc);
-    const rtfx_i32 g = top - 120;  // both terms on this grid are below 2^121; the sum below 2^122
-    rtfx_u128 sum = rtfx_mk(0, 0);
-    bool sticky = false;
-    for (int i = 0; i < 2; ++i) {
-        const rtfx_u128 v = i == 0 ? D : C;
-        const rtfx_i32 ev = i == 0 ? ed : ec;
-        if (v.hi == 0 && v.lo == 0) continue;
-        if (ev >= g) {
-            sum = rtfx_add(sum, rtfx_shl(v, ev - g));
-        } else {
-            const rtfx_i32 k = g - ev;
-            const rtfx_u128 f = k >= 128 ? rtfx_mk(0, 0) : rtfx_shr(v, k);
-            if (k >= 128 || !rtfx_eq(rtfx_shl(f, k), v)) sticky = true;
-            sum = rtfx_add(sum, f);
-        }
-    }
-    sum = rtfx_shl(sum, 1);
-    if (sticky) sum.lo |= 1;
-    // sum is S on the grid 2^(g-1); round it to 63 significant bits, then make the exponent even.
-    const rtfx_i32 sh = rtfx_msb128(sum) - 62;
-    rtfx_u128 N1 = sh > 0 ? rtfx_rne_sar128(sum, sh) : rtfx_shl(sum, -sh);
-    rtfx_i32 eN = g - 1 + sh;
-    if (rtfx_msb128(N1) > 62) {  // the rounding carried to 2^63
-        N1 = rtfx_shr(N1, 1);
-        eN += 1;
-    }
-    if ((eN & 1) != 0) {
-        N1 = rtfx_shl(N1, 1);
-        eN -= 1;
-    }
-    // Step 3.
-    const rtfx_i32 two_k = (127 - (rtfx_msb64(c) + 1)) & ~1;
-    const rtfx_u64 s = rtfx_isqrt128(rtfx_div128(rtfx_shl(rtfx_mk(0, c), two_k), N1));
-    const rtfx_i32 base = xe - two_k / 2 - eN / 2;  // y_i = xm_i * s * w_i * 2^(base + we_i)
-    // Step 4: P_i = |xm_i| * s * |w sig_i| (at most 63 + 34 + 8 bits), exponent base + we_i.
+    rtfx_i32 shift = 0;
+    const rtfx_u64 s = rtfx_norm_rs(D, 2 * (xe + u), mean ? rtfx_u64(n) : 1, eps_bits, &shift);
+    const rtfx_i32 base = xe - shift;
     rtfx_i32 ytop = -1000000;
-    std::vector<rtfx_u128> P(static_cast<size_t>(n));
-    std::vector<rtfx_i32> pe(static_cast<size_t>(n));
     for (int i = 0; i < n; ++i) {
-        rtfx_i64 wsig = 1;
         rtfx_i32 we = 0;
-        if (w != nullptr) {
-            const rtfx_i32 be = rtfx_i32((w[i] >> 7) & 0xffu);
-            if (be == 255) return false;
-            wsig = be == 0 ? 0 : rtfx_i64(128u | (w[i] & 0x7fu));
-            if ((w[i] & 0x8000u) != 0) wsig = -wsig;
-            we = be - 134;
-        }
-        const rtfx_u128 a = rtfx_mul_i64(xm[i], rtfx_i64(s >> 1));  // s < 2^64; s >> 1 and the low bit below
-        rtfx_u128 p = rtfx_add(rtfx_shl(a, 1), (s & 1) != 0 ? rtfx_from_i64(xm[i]) : rtfx_mk(0, 0));
-        p = rtfx_mul128_lo(p, rtfx_from_i64(wsig));
-        P[size_t(i)] = p;
-        pe[size_t(i)] = base + we;
-        const rtfx_u128 mag = rtfx_is_neg(p) ? rtfx_neg(p) : p;
+        const rtfx_u128 p = rtfx_norm_elem(xm[i], s, w != nullptr ? w[i] : 0, w != nullptr, &we);
+        const rtfx_u128 mag = rtfx_abs128(p);
         if (mag.hi != 0 || mag.lo != 0) ytop = std::max(ytop, rtfx_msb128(mag) + base + we);
     }
     if (ytop == -1000000) {
@@ -211,8 +218,9 @@ inline bool fx_norm(const rtfx_i64* xm, rtfx_i32 xe, int n, const rtfx_u16* w, r
     }
     const rtfx_i32 grid = ytop - 29;
     for (int i = 0; i < n; ++i) {
-        const rtfx_i32 sft = grid - pe[size_t(i)];
-        ym[i] = rtfx_i32(sft >= 0 ? rtfx_rne_sar128(P[size_t(i)], sft).lo : rtfx_shl(P[size_t(i)], -sft).lo);
+        rtfx_i32 we = 0;
+        const rtfx_u128 p = rtfx_norm_elem(xm[i], s, w != nullptr ? w[i] : 0, w != nullptr, &we);
+        ym[i] = rtfx_i32(rtfx_round_onto(p, grid - (base + we)));
     }
     *ye = grid;
     return true;
@@ -225,11 +233,9 @@ inline void fx_swiglu(const rtfx_i32* gm, rtfx_i32 ge, const rtfx_i32* um, rtfx_
     std::vector<rtfx_u128> P(static_cast<size_t>(n));
     rtfx_i32 msb = -1;
     for (int i = 0; i < n; ++i) {
-        const rtfx_u64 sg = rtfx_sigmoid62(gm[i], ge);
-        const rtfx_i64 gu = rtfx_i64(gm[i]) * rtfx_i64(um[i]);  // below 2^62
-        const rtfx_u128 a = rtfx_mul_i64(gu, rtfx_i64(sg));    // sg <= 2^62
+        const rtfx_u128 a = rtfx_swiglu_elem(gm[i], ge, um[i]);  // g u below 2^62, sigmoid62 at most 2^62
         P[size_t(i)] = a;
-        const rtfx_u128 mag = rtfx_is_neg(a) ? rtfx_neg(a) : a;
+        const rtfx_u128 mag = rtfx_abs128(a);
         msb = std::max(msb, rtfx_msb128(mag));
     }
     if (msb < 0) {
@@ -239,7 +245,7 @@ inline void fx_swiglu(const rtfx_i32* gm, rtfx_i32 ge, const rtfx_i32* um, rtfx_
     }
     const rtfx_i32 sft = msb - 29;
     for (int i = 0; i < n; ++i)
-        ym[i] = rtfx_i32(sft >= 0 ? rtfx_rne_sar128(P[size_t(i)], sft).lo : rtfx_shl(P[size_t(i)], -sft).lo);
+        ym[i] = rtfx_i32(rtfx_round_onto(P[size_t(i)], sft));
     *ye = ge + ue - 62 + sft;
 }
 
