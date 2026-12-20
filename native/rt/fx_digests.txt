@@ -1,7 +1,9 @@
 # The contract of the fixed-point step's integer library (rt_fx.h, ONE_MIND.md 3.4.5.5, packet T-S1e FX-0).
 # FNV-1a 64 digests. exp2_tab: over the 4096 table values as 8 little-endian bytes each (scripts/fx/gen_fx_tables.py
-# writes the table and the same digest). cases: test_fx's fixed cases of every function. A change of either is a
-# change of the contract and is recorded in ONE_MIND.md before it lands.
+# writes the table and the same digest). cases: test_fx's fixed cases of every function. qmv_cases: test_fx_qmv's
+# (FX-1). ops_cases: test_fx_ops's (FX-2: norm, sigmoid, SwiGLU, residual add). A change of any is a change of the
+# contract and is recorded in ONE_MIND.md before it lands.
 exp2_tab 41e514ce82667e12
 cases 47a3fa4732b984dc
 qmv_cases 7cc0e2244f51ac66
+ops_cases 1115d253a30a20bf

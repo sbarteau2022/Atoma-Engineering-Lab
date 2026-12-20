@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -104,6 +105,18 @@ RT_TEST(shifts_round_to_nearest_with_ties_to_even) {
     CHECK(rtfx_rne_sar64(5, 1) == 2 && rtfx_rne_sar64(7, 1) == 4);
     CHECK(rtfx_rne_sar64(-5, 1) == -2 && rtfx_rne_sar64(-7, 1) == -4);
     CHECK(rtfx_rne_sar64(3, 2) == 1 && rtfx_rne_sar64(-1, 1) == 0);
+    // Shifts past the width give the rounded value, 0 (|v| <= 2^63 or 2^127, so at most a tie at -1/2).
+    const int64_t lo64 = std::numeric_limits<int64_t>::min();
+    CHECK(rtfx_rne_sar64(lo64, 63) == -1 && rtfx_rne_sar64(lo64, 64) == 0 && rtfx_rne_sar64(-1, 64) == 0);
+    const rtfx_u128 top = rtfx_mk(0x7fffffffffffffffull, ~0ull), bottom = rtfx_mk(0x8000000000000000ull, 0);
+    CHECK(rtfx_eq(rtfx_rne_sar128(top, 127), rtfx_mk(0, 1)));
+    CHECK(rtfx_eq(rtfx_rne_sar128(bottom, 127), rtfx_from_i64(-1)));
+    for (int sh : {128, 129, 130, 200, 1000}) {
+        CHECK(rtfx_eq(rtfx_rne_sar128(top, sh), rtfx_mk(0, 0)));
+        CHECK(rtfx_eq(rtfx_rne_sar128(bottom, sh), rtfx_mk(0, 0)));
+        CHECK(rtfx_eq(rtfx_rne_sar128(rtfx_mk(0, 1), sh), rtfx_mk(0, 0)));
+        CHECK(rtfx_rne_sar64(std::numeric_limits<int64_t>::max(), sh) == 0 && rtfx_rne_sar64(lo64, sh) == 0);
+    }
 }
 
 RT_TEST(isqrt_and_the_integer_reciprocal_sqrt_meet_their_definitions) {

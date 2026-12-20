@@ -17,8 +17,11 @@
 //  rtfx_mul_u64(a, b)   the full 128-bit product, from four 32x32 products.
 //  rtfx_mul_i64(a, b)   the signed full product.
 //  rtfx_msb64(v), rtfx_msb128(v)  index of the highest set bit, -1 for zero.
-//  rtfx_rne_sar64(v, s) v / 2^s rounded to nearest, ties to even (s in [0, 63]; s = 0 returns v).
-//  rtfx_rne_sar128(v, s) the same for a signed 128-bit value, s in [0, 127].
+//  rtfx_rne_sar64(v, s) v / 2^s rounded to nearest, ties to even, for any s >= 0 (s = 0 returns v; s >= 64 gives 0,
+//                       which is the rounded value since |v| <= 2^63).
+//  rtfx_rne_sar128(v, s) the same for a signed 128-bit value; s >= 128 gives 0 (|v| <= 2^127). Before 2026-12-20 the
+//                       domain was s <= 127 and s >= 129 returned 1 for a positive v; FX-1's requantisation could
+//                       reach it for a row whose exponents sit more than about 98 binades below the vector's top.
 //  rtfx_div128(n, d)    floor(n / d), both unsigned 128-bit, d nonzero (bitwise long division, 128 steps).
 //  rtfx_isqrt128(n)     floor(sqrt(n)) for unsigned 128-bit n (64 steps).
 //  rtfx_rsqrt(n, k)     floor(sqrt(floor(2^(2k) / n))) for n > 0, k in [0, 63]: the integer 1/sqrt of RMSNorm.
@@ -114,6 +117,7 @@ RTFX_FN rtfx_i32 rtfx_msb64(rtfx_u64 v) { \
 RTFX_FN rtfx_i32 rtfx_msb128(rtfx_u128 v) { return v.hi != (rtfx_u64)0 ? 64 + rtfx_msb64(v.hi) : rtfx_msb64(v.lo); } \
 RTFX_FN rtfx_i64 rtfx_rne_sar64(rtfx_i64 v, rtfx_i32 s) { \
     if (s <= 0) return v; \
+    if (s >= 64) return 0; \
     rtfx_i64 q = v >> s; \
     rtfx_u64 rem = (rtfx_u64)v & ((((rtfx_u64)1) << (rtfx_u64)s) - (rtfx_u64)1); \
     rtfx_u64 tie = ((rtfx_u64)1) << (rtfx_u64)(s - 1); \
@@ -122,6 +126,7 @@ RTFX_FN rtfx_i64 rtfx_rne_sar64(rtfx_i64 v, rtfx_i32 s) { \
 } \
 RTFX_FN rtfx_u128 rtfx_rne_sar128(rtfx_u128 v, rtfx_i32 s) { \
     if (s <= 0) return v; \
+    if (s >= 128) return rtfx_mk(0, 0); \
     rtfx_u128 q = rtfx_sar(v, s); \
     rtfx_u128 rem = rtfx_sub(v, rtfx_shl(q, s)); \
     rtfx_u128 tie = rtfx_shl(rtfx_mk(0, 1), s - 1); \
