@@ -1722,6 +1722,7 @@ mod tests {
                 },
                 overlap: false,
                 step_program: Default::default(),
+                math: Default::default(),
             })),
             kernels: Some(one.clone()),
             model: f.spec.model.clone(),

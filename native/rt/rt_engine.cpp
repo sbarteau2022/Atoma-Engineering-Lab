@@ -273,6 +273,7 @@ struct rt_engine {
     bool shutting_down = false;
     bool overlap = false;  // rt_engine_set_overlap
     uint32_t step_program = RT_STEP_PROGRAM_OFF;  // rt_engine_set_step_program
+    uint32_t math = RT_MATH_LIBRARY;              // rt_engine_set_math
     bool capture = false;  // rt_engine_set_capture (packet ASYNC-1)
     // Collected tickets' captures, kept until rt_capture_release.
     std::unordered_map<uint64_t, std::vector<Captured>> captures;
@@ -1205,6 +1206,35 @@ int32_t rt_engine_step_program_get(const rt_engine* engine, uint32_t* mode, uint
         *steps = c.steps;
         *traces = c.traces;
         *stacked = c.stacked;
+    });
+}
+
+int32_t rt_engine_set_math(rt_engine* engine, uint32_t mode, rt_error* err) {
+    static const char kSite[] = "rt_engine_set_math";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (mode != RT_MATH_LIBRARY && mode != RT_MATH_PINNED)
+            rt::fail(RT_INVALID_ARGUMENT, Diag("mode: need RT_MATH_LIBRARY or RT_MATH_PINNED").kv("got", mode));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", mode));
+        if (engine->submitted != 0)
+            rt::fail(RT_BUSY, Diag("the math is fixed once a plan has been submitted")
+                                  .kv("submitted", engine->submitted)
+                                  .kv("asked", mode));
+        engine->executor->set_math(mode);
+        engine->math = mode;
+    });
+}
+
+int32_t rt_engine_math_get(const rt_engine* engine, uint32_t* mode, uint64_t* pinned_nodes, rt_error* err) {
+    static const char kSite[] = "rt_engine_math_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!mode) return null_arg(err, kSite, "mode");
+    if (!pinned_nodes) return null_arg(err, kSite, "pinned_nodes");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        *mode = engine->math;
+        *pinned_nodes = engine->executor->pinned_nodes();
     });
 }
 

@@ -323,6 +323,25 @@ pub struct StepProgramStats {
     pub stacked: u64,
 }
 
+/// The math of the executor's transcendental ops (`rt_engine_set_math`,
+/// packet T-S1c): `Library` is MLX's own; `Pinned` computes silu, swiglu,
+/// x * sigmoid(gate) and the gated-delta gates with the pinned functions of
+/// `native/rt/rt_pmath.h` (IEEE add, multiply and fma only), the same code
+/// on the CPU and the GPU and not fused by a compiled step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Math {
+    #[default]
+    Library,
+    Pinned,
+}
+
+/// The math setting and the pinned ops the executor has put in its graphs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MathStats {
+    pub mode: Math,
+    pub pinned_nodes: u64,
+}
+
 /// How a sequence's last row becomes a token.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sample {
@@ -890,6 +909,13 @@ mod sys {
             stacked: *mut u64,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_engine_set_math(engine: *mut RtEngine, mode: u32, err: *mut abi::rt_error) -> i32;
+        fn rt_engine_math_get(
+            engine: *const RtEngine,
+            mode: *mut u32,
+            pinned_nodes: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_engine_kernel_answer(
             engine: *const RtEngine,
             out: *mut u8,
@@ -1257,6 +1283,17 @@ mod sys {
         }
     }
 
+    pub fn set_math(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_math(h.0.as_ptr(), mode, err) }
+    }
+
+    pub fn math_get(h: &Handle, out: &mut (u32, u64), err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; the two outputs and `err` are exclusive
+        // references, each written once by the callee.
+        unsafe { rt_engine_math_get(h.0.as_ptr(), &mut out.0, &mut out.1, err) }
+    }
+
     pub fn kernel_answer(h: &Handle, out: &mut [u8; 32], err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live; `out` is 32 writable bytes, which is what the
         // callee writes; `err` is an exclusive reference.
@@ -1601,6 +1638,45 @@ impl Engine {
             steps: raw.2,
             traces: raw.3,
             stacked: raw.4,
+        })
+    }
+
+    /// Sets the math of the executor's transcendental ops
+    /// (`rt_engine_set_math`, packet T-S1c). The engine refuses with `BUSY`
+    /// once a step has been submitted, and with `UNSUPPORTED` on an executor
+    /// that has no pinned math.
+    pub fn set_math(&mut self, mode: Math) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let raw = match mode {
+            Math::Library => abi::RT_MATH_LIBRARY,
+            Math::Pinned => abi::RT_MATH_PINNED,
+        };
+        let status = sys::set_math(&mut self.handle, raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_math", status, &err));
+        }
+        Ok(())
+    }
+
+    /// The math setting and the pinned ops built (`rt_engine_math_get`).
+    pub fn math_stats(&self) -> Result<MathStats, OmError> {
+        let (mut raw, mut err) = ((0u32, 0u64), blank_error());
+        let status = sys::math_get(&self.handle, &mut raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("math_stats", status, &err));
+        }
+        let mode = match raw.0 {
+            abi::RT_MATH_LIBRARY => Math::Library,
+            abi::RT_MATH_PINNED => Math::Pinned,
+            other => {
+                return Err(OmError::Refused(format!(
+                    "engine.math_stats: the engine reports a math this crate does not know (mode={other})"
+                )))
+            }
+        };
+        Ok(MathStats {
+            mode,
+            pinned_nodes: raw.1,
         })
     }
 

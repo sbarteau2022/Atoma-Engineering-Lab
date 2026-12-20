@@ -91,6 +91,10 @@ pub const RT_STEP_PROGRAM_OFF: u32 = 0;
 pub const RT_STEP_PROGRAM_COMPILED: u32 = 1;
 pub const RT_STEP_PROGRAM_FUSED: u32 = 2;
 
+/// `rt_engine_set_math` modes (packet T-S1c).
+pub const RT_MATH_LIBRARY: u32 = 0;
+pub const RT_MATH_PINNED: u32 = 1;
+
 pub const RT_MLX_ATTN_GATHER_SDPA: u32 = 1;
 pub const RT_MLX_ATTN_PAGED_DECODE: u32 = 2;
 pub const RT_MLX_MOE_DECODE_FAST: u32 = 1;

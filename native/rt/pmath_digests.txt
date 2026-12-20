@@ -1,0 +1,11 @@
+# Packet T-S1c (ONE_MIND.md 3.4.5.3): FNV-1a 64 of each pinned function's output bits over every 4099th
+# float bit pattern and 12 special values (NaN outputs folded to 0x7fc00000). Asserted by
+# crates/om-pmath/tests/pmath.rs and native/rt/tests/test_pmath.cpp; the M1 packet asserts them for Metal.
+exp 6ee05bee1553d164
+log 77f43e671e3269d0
+log1p fc328260a91e99b9
+recip 265b5f62c913eb87
+rsqrt d541dfbb3ff23369
+sigmoid 8b969e018d97a0d8
+silu a0f4b100dfce604a
+softplus a17a613b0d484b00

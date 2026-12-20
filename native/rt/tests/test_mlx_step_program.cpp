@@ -215,13 +215,20 @@ size_t state_difference(const std::vector<uint8_t>& x, const std::vector<uint8_t
 }
 
 Outcome run_mode(const std::string& shard, uint32_t mode, const std::vector<std::vector<uint64_t>>& groups,
-                 uint32_t prompt_len, uint32_t steps, Counts& c) {
+                 uint32_t prompt_len, uint32_t steps, Counts& c, uint32_t math = RT_MATH_LIBRARY,
+                 uint64_t* pinned_nodes = nullptr) {
     Open o(shard);
     Driver d(o.model, kPageTokens, o.factory());
     rt_error err{};
     if (rt_engine_set_step_program(d.engine(), mode, &err) != RT_OK) die("rt_engine_set_step_program", err);
+    if (rt_engine_set_math(d.engine(), math, &err) != RT_OK) die("rt_engine_set_math", err);
     Outcome out = run(o, d, groups, prompt_len, steps);
     c = counts(d.engine());
+    uint32_t got = 99;
+    uint64_t nodes = 0;
+    if (rt_engine_math_get(d.engine(), &got, &nodes, &err) != RT_OK) die("rt_engine_math_get", err);
+    if (got != math) die("rt_engine_math_get: mode", err);
+    if (pinned_nodes) *pinned_nodes = nodes;
     return out;
 }
 
@@ -290,6 +297,45 @@ RT_TEST(the_program_replays_itself_and_keeps_the_lazy_tokens) {
     std::remove(shard.c_str());
 }
 
+// Packet T-S1c (ONE_MIND.md 3.4.5.3): with the pinned math the ops whose bits the CPU library's fused kernels
+// changed (silu, swiglu, the sigmoid gate, the gated-delta gates) are custom nodes that compile does not fuse, so the
+// program and the lazy step run the same code for them. Prediction H-PM-2: their states are then bit-equal on
+// every host, where the library math's are only on Apple. Against the library math the pinned run is a different
+// computation (closer to the exact graph, test_mlx_pmath): its tokens are reported, not asserted.
+RT_TEST(pinned_math_makes_the_program_and_the_lazy_step_bit_equal) {
+    const std::string shard = write_checkpoint(11);
+    const std::vector<std::vector<uint64_t>> groups = {{1}, {2}, {3, 4}};
+    const uint32_t prompt_len = 7, steps = 20;
+    Counts cl, ca, cb, cf;
+    uint64_t na = 0, nb = 0, nf = 0, nl = 0;
+    const Outcome lib = run_mode(shard, RT_STEP_PROGRAM_OFF, groups, prompt_len, steps, cl, RT_MATH_LIBRARY, &nl);
+    const Outcome a = run_mode(shard, RT_STEP_PROGRAM_OFF, groups, prompt_len, steps, ca, RT_MATH_PINNED, &na);
+    const Outcome b = run_mode(shard, RT_STEP_PROGRAM_COMPILED, groups, prompt_len, steps, cb, RT_MATH_PINNED, &nb);
+    const Outcome f = run_mode(shard, RT_STEP_PROGRAM_FUSED, groups, prompt_len, steps, cf, RT_MATH_PINNED, &nf);
+    CHECK(nl == 0);
+    CHECK(na > 0 && nb > 0 && nf > 0);
+    CHECK(cb.steps == 4ull * steps && cf.steps == 4ull * steps);
+    size_t lazy_diff = 0, tokens_vs_library = 0, state_vs_library = 0;
+    CHECK(a.emitted.size() == 4 && b.emitted.size() == 4 && f.emitted.size() == 4 && lib.emitted.size() == 4);
+    for (size_t i = 0; i < 4 && i < a.emitted.size() && i < b.emitted.size() && i < f.emitted.size() &&
+                       i < lib.emitted.size();
+         ++i) {
+        CHECK(a.emitted[i] == b.emitted[i]);
+        CHECK(b.emitted[i] == f.emitted[i]);
+        CHECK(b.state[i] == f.state[i]);
+        lazy_diff += state_difference(a.state[i], b.state[i], i);
+        for (size_t t = 0; t < a.emitted[i].size() && t < lib.emitted[i].size(); ++t)
+            tokens_vs_library += a.emitted[i][t] != lib.emitted[i][t];
+        state_vs_library += a.state[i] != lib.state[i];
+    }
+    CHECK(lazy_diff == 0);
+    std::fprintf(stderr, "  pinned: program vs lazy %zu state floats differ; pinned nodes lazy=%llu compiled=%llu "
+                         "fused=%llu; vs library math: %zu of %u tokens differ, %zu of 4 states differ\n",
+                 lazy_diff, (unsigned long long)na, (unsigned long long)nb, (unsigned long long)nf, tokens_vs_library,
+                 4 * (steps + 1), state_vs_library);
+    std::remove(shard.c_str());
+}
+
 RT_TEST(the_setting_is_refused_where_it_is_not_measured) {
     const std::string shard = write_checkpoint(12);
     rt_error err{};
@@ -297,6 +343,7 @@ RT_TEST(the_setting_is_refused_where_it_is_not_measured) {
         Open o(shard);
         Driver d(o.model, kPageTokens, o.factory());
         CHECK(rt_engine_set_step_program(d.engine(), 3, &err) == RT_INVALID_ARGUMENT);
+        CHECK(rt_engine_set_math(d.engine(), 2, &err) == RT_INVALID_ARGUMENT);
         CHECK(std::strstr(err.message, "mode") != nullptr);
         // With the overlapped step on, and the other way round.
         CHECK(rt_engine_set_overlap(d.engine(), 1, &err) == RT_OK);
@@ -315,6 +362,7 @@ RT_TEST(the_setting_is_refused_where_it_is_not_measured) {
         d.build(b, seqs, 1, 0);
         d.run(b, rt_collect);
         CHECK(rt_engine_set_step_program(d.engine(), RT_STEP_PROGRAM_COMPILED, &err) == RT_BUSY);
+        CHECK(rt_engine_set_math(d.engine(), RT_MATH_PINNED, &err) == RT_BUSY);
     }
     {
         // The reference executor has no step program.
@@ -322,6 +370,9 @@ RT_TEST(the_setting_is_refused_where_it_is_not_measured) {
         Driver ref(m, kPageTokens, 64, 16);
         CHECK(rt_engine_set_step_program(ref.engine(), RT_STEP_PROGRAM_COMPILED, &err) == RT_UNSUPPORTED);
         CHECK(std::strstr(err.message, "no step program") != nullptr);
+        CHECK(rt_engine_set_math(ref.engine(), RT_MATH_PINNED, &err) == RT_UNSUPPORTED);
+        CHECK(std::strstr(err.message, "no pinned math") != nullptr);
+        CHECK(rt_engine_set_math(ref.engine(), RT_MATH_LIBRARY, &err) == RT_OK);
         CHECK(rt_engine_set_step_program(ref.engine(), RT_STEP_PROGRAM_OFF, &err) == RT_OK);
         Counts c = counts(ref.engine());
         CHECK(c.mode == RT_STEP_PROGRAM_OFF && c.programs == 0);

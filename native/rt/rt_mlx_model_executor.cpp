@@ -41,6 +41,7 @@
 #include "rt_mlx_device.h"
 #include "rt_mlx_model_executor.h"
 #include "rt_paged_sdpa.h"
+#include "rt_pmath_mlx.h"
 #include "rt_sampling.h"
 #include "rt_qmv_rows.h"
 #include "rt_sha256.h"
@@ -589,6 +590,14 @@ public:
         program_ = mode;
         fused_ = mode == RT_STEP_PROGRAM_FUSED;
     }
+    // Packet T-S1c, rt_engine_set_math. A program is traced with the ops of the math it ran under, so a change of
+    // math drops the programs traced so far.
+    void set_math(uint32_t mode) override {
+        const bool pinned = mode == RT_MATH_PINNED;
+        if (pinned != pinned_) programs_.clear();
+        pinned_ = pinned;
+    }
+    uint64_t pinned_nodes() const override { return pinned_nodes_.load(); }
     StepProgramCounts step_program_counts() const override {
         return {prog_count_.load(), prog_steps_.load(), prog_traces_.load(), stacked_groups_};
     }
@@ -1006,9 +1015,28 @@ private:
         return mx::fast::rms_norm(x, weight, cfg_.norm_eps, *s_);
     }
 
-    mx::array silu(const mx::array& x) const { return c_silu_({x})[0]; }
-    mx::array swiglu(const mx::array& gate, const mx::array& up) const { return c_swiglu_({gate, up})[0]; }
-    mx::array sig_mul(const mx::array& x, const mx::array& gate) const { return c_sig_mul_({x, gate})[0]; }
+    // RT_MATH_PINNED takes rt_pmath's ops (rt_pmath_mlx.h) in place of the compiled library ones.
+    mx::array silu(const mx::array& x) const {
+        if (!pinned_) return c_silu_({x})[0];
+        ++pinned_nodes_;
+        return rt::pinned_silu(x, *s_);
+    }
+    mx::array swiglu(const mx::array& gate, const mx::array& up) const {
+        if (!pinned_) return c_swiglu_({gate, up})[0];
+        ++pinned_nodes_;
+        return rt::pinned_swiglu(gate, up, *s_);
+    }
+    mx::array sig_mul(const mx::array& x, const mx::array& gate) const {
+        if (!pinned_) return c_sig_mul_({x, gate})[0];
+        ++pinned_nodes_;
+        return rt::pinned_sig_mul(x, gate, *s_);
+    }
+    // The gated-delta gates {g float32, beta bfloat16} of a, b [.., Hv].
+    std::vector<mx::array> gd_gates(const mx::array& a, const mx::array& b, const LayerWeights& lw) const {
+        if (!pinned_) return c_gd_gates_({a, b, *lw.dt_bias, *lw.A_log});
+        ++pinned_nodes_;
+        return rt::pinned_gd_gates(a, b, *lw.dt_bias, *lw.A_log, *s_);
+    }
 
     // x [1, L, H] bf16
     mx::array embed(const std::vector<uint32_t>& tokens) const {
@@ -1075,7 +1103,9 @@ private:
             auto g = linear(x, *lw.shared_expert_gate);
             // residual + (routed + sigmoid(g) * shared) as one fused elementwise op; every intermediate stays in
             // bf16 exactly as in the three separate ops (sig_mul, add, residual add).
-            if (resid) return c_moe_tail_({sh, g, y, *resid})[0];
+            // the pinned form keeps the compiled tail's order: resid + (y + sh * sigmoid(g))
+            if (resid) return pinned_ ? mx::add(*resid, mx::add(y, sig_mul(sh, g), *s_), *s_)
+                                      : c_moe_tail_({sh, g, y, *resid})[0];
             return mx::add(y, sig_mul(sh, g), *s_);
         }
         (void)H;
@@ -1241,7 +1271,7 @@ private:
         auto v = mx::reshape(parts[2], {1, L, Hv, Dv}, *s_);
         q = c_scale_({mx::fast::rms_norm(q, std::nullopt, gd_rms_eps_, *s_), *gd_q_scale_})[0];
         k = c_scale_({mx::fast::rms_norm(k, std::nullopt, gd_rms_eps_, *s_), *gd_inv_scale_})[0];
-        auto gb = c_gd_gates_({a, b, *lw.dt_bias, *lw.A_log});
+        auto gb = gd_gates(a, b, lw);
         auto res = mx::fast::gated_delta_update(q, k, v, gb[0], gb[1], state, std::nullopt, *s_);
         state = res[1];
         auto o = swiglu(z, mx::reshape(rms(res[0], *lw.gd_norm), {1, L, Hv * Dv}, *s_));
@@ -1292,7 +1322,7 @@ private:
         auto v = mx::reshape(parts[2], {N, 1, Hv, Dv}, *s_);
         q = c_scale_({mx::fast::rms_norm(q, std::nullopt, gd_rms_eps_, *s_), *gd_q_scale_})[0];
         k = c_scale_({mx::fast::rms_norm(k, std::nullopt, gd_rms_eps_, *s_), *gd_inv_scale_})[0];
-        auto gb = c_gd_gates_({a, b, *lw.dt_bias, *lw.A_log});
+        auto gb = gd_gates(a, b, lw);
         std::vector<mx::array> y;
         for (int r = 0; r < N; ++r) {
             mx::array& state = state_of(r);
@@ -2310,6 +2340,8 @@ private:
     bool verify_arm_ = false;  // packet U-1: RT_MLX_ARM_VERIFY
     // Packet T-S1a. `program_` is fixed before the first step; the programs are made and run on the engine's worker.
     uint32_t program_ = RT_STEP_PROGRAM_OFF;
+    bool pinned_ = false;  // RT_MATH_PINNED
+    mutable std::atomic<uint64_t> pinned_nodes_{0};
     bool fused_ = false;           // RT_STEP_PROGRAM_FUSED: single-sequence steps read the stacked projections
     uint64_t stacked_groups_ = 0;  // projection groups stacked by stack_projections()
     uint32_t attention_layers_ = 0;

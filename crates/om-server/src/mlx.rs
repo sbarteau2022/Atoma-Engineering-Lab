@@ -67,7 +67,7 @@ use crate::engine::{AttachFact, EngineHandle, EngineKind};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, discover_towers, discover_weights, template, vocabulary, Towers};
 use om_drive::{EngineSpec, Executor, MlxSource};
-use om_engine_sys::engine::{AttnRead, MlxSettings, MoePath, StepProgram, TestArm};
+use om_engine_sys::engine::{AttnRead, Math, MlxSettings, MoePath, StepProgram, TestArm};
 use om_engine_sys::weights::{NormOffsets, WeightConventions};
 use om_intel::kernels::{bands_within, bind_bands, needs, BoundBands, Machine, Registry};
 use om_intel::{size_memory, Operator, Purpose};
@@ -396,6 +396,11 @@ pub struct MlxConfig {
     /// nothing has measured the two together. Off by default until the M1
     /// measures it (MC-T-S1a).
     pub step_program: StepProgram,
+    /// The math of the transcendental ops (`--math`, packet T-S1c): `Library`
+    /// (the default, MLX's own) or `Pinned` (rt_pmath: the same bits on the
+    /// CPU and the GPU, compiled or not). Library by default until the M1
+    /// measures the pinned kernels (MC-T-S1b).
+    pub math: Math,
     /// Prefix reuse (`--prefix`, packet DAG-2b): `Off` (the default) or `Dag`.
     /// The page index is refused: it can hand a block that decode steps wrote
     /// to a prompt that would have prefilled it, and then the bytes differ.
@@ -429,6 +434,7 @@ impl Default for MlxConfig {
             regulator: RegulatorChoice::Shadow,
             overlap: true,
             step_program: StepProgram::Off,
+            math: Math::Library,
             prefix: PrefixChoice::Off,
             checkpoint_stride: None,
             pipeline_depth: 1,
@@ -798,6 +804,9 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                 // its state (test_mlx_step_program, CI 2026-12-19).
                 overlap: false,
                 step_program: StepProgram::Off,
+                // and the math from its own --math: the pinned and the
+                // library ops are different computations.
+                math: Math::Library,
             })),
             model: checkpoint.description,
             kv_dtype: facts.kv_dtype.value,
@@ -1048,6 +1057,23 @@ pub fn parse_step_program(v: &str) -> Result<StepProgram, String> {
     }
 }
 
+/// The `--math` value of a mode.
+pub fn math_name(m: Math) -> &'static str {
+    match m {
+        Math::Library => "library",
+        Math::Pinned => "pinned",
+    }
+}
+
+/// A `--math` value (`serve` and `verify-run`).
+pub fn parse_math(v: &str) -> Result<Math, String> {
+    match v {
+        "library" => Ok(Math::Library),
+        "pinned" => Ok(Math::Pinned),
+        v => Err(format!("--math {v}: need library or pinned")),
+    }
+}
+
 /// Starts the MLX backend for an attached checkpoint ([`Backend::start`]).
 /// `device_budget_bytes` is the accelerator record's working set.
 pub fn start(
@@ -1067,6 +1093,7 @@ pub fn start(
     if let Executor::Mlx(source) = &mut spec.executor {
         source.overlap = cfg.overlap;
         source.step_program = cfg.step_program;
+        source.math = cfg.math;
     }
     let planned = plan_sourced(
         &spec.model.facts(),
@@ -1088,6 +1115,12 @@ pub fn start(
         name: "step_program",
         value: step_program_name(cfg.step_program).to_string(),
         source: "--step-program".to_string(),
+    });
+    // Packet T-S1c: and with which math its transcendental ops are computed.
+    lines.push(AttachFact {
+        name: "math",
+        value: math_name(cfg.math).to_string(),
+        source: "--math".to_string(),
     });
     let backend = BackendConfig {
         sched: planned.sched,
@@ -1145,6 +1178,15 @@ mod tests {
             assert_eq!(parse_step_program(step_program_name(p)), Ok(p));
         }
         assert!(parse_step_program("lazy").is_err());
+    }
+
+    #[test]
+    fn the_math_is_the_library_by_default_and_parses_both_names() {
+        assert_eq!(MlxConfig::default().math, Math::Library);
+        for m in [Math::Library, Math::Pinned] {
+            assert_eq!(parse_math(math_name(m)), Ok(m));
+        }
+        assert!(parse_math("fast").is_err());
     }
 
     #[test]

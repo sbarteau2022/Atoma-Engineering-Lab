@@ -5,7 +5,7 @@
 //! rebuilt, not carried; it answers the audit findings of
 //! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
 
-use om_engine_sys::engine::{MlxSettings, StepProgram};
+use om_engine_sys::engine::{Math, MlxSettings, StepProgram};
 use om_engine_sys::weights::{WeightConventions, WeightsDesc};
 use om_ir::model::{Dtype, ModelDescription};
 use om_ir::regulator::{
@@ -80,6 +80,9 @@ pub struct MlxSource {
     /// The persistent step program (`Engine::set_step_program`, packet
     /// T-S1a). The engine refuses it with `overlap` on.
     pub step_program: StepProgram,
+    /// The math of the executor's transcendental ops (`Engine::set_math`,
+    /// packet T-S1c).
+    pub math: Math,
 }
 
 /// Configuration of a driver.

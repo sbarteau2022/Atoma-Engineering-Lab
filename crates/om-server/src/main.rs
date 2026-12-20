@@ -15,7 +15,7 @@
 //! shutdown path are real.
 
 use om_drive::{DraftLane, DraftLength};
-use om_engine_sys::engine::StepProgram;
+use om_engine_sys::engine::{Math, StepProgram};
 use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
 use om_ir::harness::Digest32;
 use om_ir::regulator::MAX_DRAFTS;
@@ -41,13 +41,13 @@ const USAGE: &str =
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
                   [--working-reserve BYTES] [--overlap on|off]
-                  [--step-program off|compiled|fused]
+                  [--step-program off|compiled|fused] [--math library|pinned]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
                   [--pipeline-depth 1|2]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx] [--draft lookup|recall [--draft-len N]
                   [--recall-store FILE] [--recall-rule R]]
-                 [--step-program off|compiled|fused]
+                 [--step-program off|compiled|fused] [--math library|pinned]
        om-server relay --upstream-url URL | --replay DIR
                  --upstream-model ID --context-window TOKENS --run-dir DIR
                  [--api-key-env VAR] [--timeout-seconds S]
@@ -291,6 +291,8 @@ enum Command {
         draft: Option<DraftLane>,
         /// The step program the run was served with (`--step-program`).
         step_program: StepProgram,
+        /// The math the run was served with (`--math`).
+        math: Math,
     },
     /// `ids`: token ids of the head of a text file, for a measurement input.
     Ids {
@@ -667,6 +669,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 )?;
                 engine_flags.push(("--step-program", Some(EngineName::Mlx)));
             }
+            "--math" => {
+                mlx_config.math =
+                    mlx::parse_math(&args.next().ok_or("--math needs library or pinned")?)?;
+                engine_flags.push(("--math", Some(EngineName::Mlx)));
+            }
             "--pipeline-depth" => {
                 let v = args.next().ok_or("--pipeline-depth needs 1 or 2")?;
                 let n = match v.as_str() {
@@ -780,6 +787,7 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
     let mut engine = EngineName::Reference;
     let mut draft = DraftFlags::default();
     let mut step_program = StepProgram::Off;
+    let mut math = Math::Library;
     while let Some(a) = args.next() {
         let mut value = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
         match a.as_str() {
@@ -800,6 +808,7 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             "--step-program" => {
                 step_program = mlx::parse_step_program(&value("off, compiled or fused")?)?
             }
+            "--math" => math = mlx::parse_math(&value("library or pinned")?)?,
             other => return Err(format!("verify-run: unknown argument {other}")),
         }
     }
@@ -816,9 +825,16 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             engine.name()
         ));
     }
+    if math != Math::Library && engine != EngineName::Mlx {
+        return Err(format!(
+            "verify-run: --math belongs to --engine mlx, not to --engine {}",
+            engine.name()
+        ));
+    }
     Ok(Command::VerifyRun {
         draft,
         step_program,
+        math,
         engine,
         run_dir: run_dir.ok_or("verify-run needs --run-dir DIR")?,
         manifest_digest: digest.ok_or("verify-run needs --manifest-digest HEX")?,
@@ -1397,6 +1413,7 @@ fn main() -> ExitCode {
         model,
         draft,
         step_program,
+        math,
     } = &command
     {
         return verify(
@@ -1406,6 +1423,7 @@ fn main() -> ExitCode {
             model,
             draft.clone(),
             *step_program,
+            *math,
         );
     }
     if let Command::D2Verify {
@@ -1672,6 +1690,7 @@ fn verify(
     model: &std::path::Path,
     draft: Option<DraftLane>,
     step_program: StepProgram,
+    math: Math,
 ) -> ExitCode {
     let spec = match engine {
         EngineName::Reference => {
@@ -1681,6 +1700,7 @@ fn verify(
             let mut spec = a.spec;
             if let om_drive::Executor::Mlx(source) = &mut spec.executor {
                 source.step_program = step_program;
+                source.math = math;
             }
             spec
         }),
@@ -2544,6 +2564,7 @@ mod tests {
                 model: "/m".into(),
                 draft: None,
                 step_program: StepProgram::Off,
+                math: Math::Library,
             })
         );
     }

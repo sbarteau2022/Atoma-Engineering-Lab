@@ -891,6 +891,22 @@ int32_t rt_engine_set_step_program(rt_engine* engine, uint32_t mode, rt_error* e
 int32_t rt_engine_step_program_get(const rt_engine* engine, uint32_t* mode, uint64_t* programs, uint64_t* steps,
                                    uint64_t* traces, uint64_t* stacked, rt_error* err);
 
+/* Packet T-S1c (ONE_MIND.md 3.4.5.3): pinned math. With RT_MATH_PINNED the
+ * MLX executor computes silu, swiglu, x * sigmoid(gate) and the gated-delta
+ * gates of its bfloat16 graphs with rt_pmath's functions (rt_pmath_mlx.h):
+ * built from IEEE add, multiply and fma alone, the same code on the CPU and
+ * on the GPU, and not fused by a compiled step, so the bits of those ops do
+ * not depend on the host's libm, the device or whether the step was
+ * compiled. RT_MATH_LIBRARY keeps MLX's own ops. Set before the first plan is
+ * submitted (RT_BUSY after); RT_UNSUPPORTED from an executor that has none.
+ * Added without a struct change, so RT_ABI_VERSION stays 3. */
+#define RT_MATH_LIBRARY 0u
+#define RT_MATH_PINNED 1u
+int32_t rt_engine_set_math(rt_engine* engine, uint32_t mode, rt_error* err);
+/* `pinned_nodes` counts the pinned ops the executor has put in its graphs
+ * (a compiled step's ops count once, when traced). */
+int32_t rt_engine_math_get(const rt_engine* engine, uint32_t* mode, uint64_t* pinned_nodes, rt_error* err);
+
 int32_t rt_engine_completion_get(const rt_engine* engine, rt_completion_stats* out, rt_error* err);
 
 /* What the engine is running on. Read once at attach time and stored next to

@@ -79,6 +79,11 @@ public:
         if (mode != RT_STEP_PROGRAM_OFF) fail(RT_UNSUPPORTED, "this executor has no step program");
     }
     virtual StepProgramCounts step_program_counts() const { return {}; }
+    // Packet T-S1c, rt_engine_set_math. An executor without pinned math refuses RT_MATH_PINNED.
+    virtual void set_math(uint32_t mode) {
+        if (mode != RT_MATH_LIBRARY) fail(RT_UNSUPPORTED, "this executor has no pinned math");
+    }
+    virtual uint64_t pinned_nodes() const { return 0; }
 };
 
 // Deterministic CPU toy model for tests (RT_EXECUTOR_REFERENCE). Contract:
