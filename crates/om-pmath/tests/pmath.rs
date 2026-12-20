@@ -100,10 +100,11 @@ fn ulps(got: f32, want: f64) -> f64 {
 
 /// The largest error over the sweep's finite inputs whose reference result is
 /// a normal, finite float, against float64 std (a reference, not a twin).
+/// The reference reads its input as the contract does: a subnormal as zero.
 fn worst(f: fn(f32) -> f32, r: fn(f64) -> f64) -> f64 {
     let mut worst = 0.0f64;
     for x in sweep().filter(|x| x.is_finite()) {
-        let want = r(x as f64);
+        let want = r(pm::ftz(x) as f64);
         if !want.is_finite()
             || (want as f32).abs() < f32::MIN_POSITIVE
             || (want as f32).is_infinite()
@@ -161,4 +162,22 @@ fn special_values() {
     assert_eq!(pm::sigmoid(200.0), 1.0);
     assert_eq!(pm::softplus(200.0), 200.0);
     assert_eq!(pm::div(1.0, 3.0), 1.0f32 / 3.0);
+}
+
+/// The flush-to-zero contract, on the values a device that flushes would
+/// change (evidence/m1/ts1c: the M1's GPU).
+#[test]
+fn subnormals_are_zeros_of_their_sign() {
+    let sub = f32::from_bits(0x0000_0001);
+    assert_eq!(pm::ftz(sub).to_bits(), 0);
+    assert_eq!(pm::ftz(-sub).to_bits(), 0x8000_0000);
+    assert_eq!(pm::ftz(f32::MIN_POSITIVE), f32::MIN_POSITIVE);
+    assert_eq!(pm::log1p(sub).to_bits(), 0); // not the subnormal back
+    assert_eq!(pm::log(sub), f32::NEG_INFINITY);
+    assert_eq!(pm::rsqrt(sub), f32::INFINITY);
+    assert_eq!(pm::exp(-100.0), 0.0); // e^-100 is below the normal range
+    assert_eq!(pm::recip(f32::MAX), 0.0);
+    assert_eq!(pm::sigmoid(-100.0), 0.0);
+    assert_eq!(pm::div(1e-30, 1e10), 0.0);
+    assert_eq!(pm::div(1e-30, 1e-10), 1e-30f32 / 1e-10);
 }

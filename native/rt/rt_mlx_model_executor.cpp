@@ -587,7 +587,10 @@ public:
         if (mode == RT_STEP_PROGRAM_FUSED) stack_projections();
         // A program is traced with the reads of the mode it ran under (stacked or separate projections), so a
         // change of mode drops the programs traced so far.
-        if (mode != program_) programs_.clear();
+        if (mode != program_) {
+            programs_.clear();
+            prog_sigs_.clear();
+        }
         program_ = mode;
         fused_ = mode == RT_STEP_PROGRAM_FUSED;
     }
@@ -606,6 +609,7 @@ public:
         const bool pinned = mode == RT_MATH_PINNED;
         if (pinned == pinned_) return;
         programs_.clear();
+        prog_sigs_.clear();
         pinned_ = pinned;
         if (s_ && s_->device == mx::Device(mx::Device::cpu)) {
             mx::set_compile_mode(pinned ? mx::CompileMode::no_fuse : mx::CompileMode::enabled);
@@ -1894,7 +1898,19 @@ private:
             it = programs_.emplace(key, mx::compile(std::move(traced))).first;
             ++prog_count_;
         }
+        // A second trace of a key means MLX found the inputs unlike the ones it traced with (PR-TS1A-1 gate 1
+        // wants none). MC-T-S1a saw one per run on the M1's paged read; this names the key and both input
+        // signatures so the cause is read, not guessed.
+        std::string sig = prog_signature(args);
+        const uint64_t traces_before = prog_traces_.load();
+        const auto seen = prog_sigs_.find(key);
         std::vector<mx::array> outs = it->second(args);
+        if (prog_traces_.load() != traces_before && seen != prog_sigs_.end()) {
+            ++prog_retraces_;
+            std::fprintf(stderr, "RT_STEP_PROGRAM retrace key=%s first=[%s] now=[%s]\n", key.c_str(),
+                         seen->second.c_str(), sig.c_str());
+        }
+        if (seen == prog_sigs_.end()) prog_sigs_.emplace(key, std::move(sig));
         ++prog_steps_;
 
         // The outputs are build_step's, in push_state's order: the token, each attention layer's new K and V, each
@@ -2363,6 +2379,21 @@ private:
     uint64_t stacked_groups_ = 0;  // projection groups stacked by stack_projections()
     uint32_t attention_layers_ = 0;
     mutable std::unordered_map<std::string, CompiledFn> programs_;
+    mutable std::unordered_map<std::string, std::string> prog_sigs_;  // each key's inputs at its first step
+    mutable std::atomic<uint64_t> prog_retraces_{0};
+    // What MLX's compile cache can tell inputs apart by: dtype (as MLX's enum value), shape, layout flags.
+    static std::string prog_signature(const std::vector<mx::array>& a) {
+        std::string out;
+        for (const mx::array& x : a) {
+            out += "t" + std::to_string(int(x.dtype().val())) + "(";
+            for (size_t d = 0; d < x.shape().size(); ++d) out += (d ? "," : "") + std::to_string(x.shape()[d]);
+            out += ")";
+            if (x.flags().row_contiguous) out += "r";
+            if (!x.is_available()) out += "l";
+            out += " ";
+        }
+        return out;
+    }
     mutable std::atomic<uint64_t> prog_count_{0}, prog_steps_{0}, prog_traces_{0};
     mutable std::atomic<uint64_t> row_passes_{0}, row_rows_{0};
     std::vector<std::string> ignored_;

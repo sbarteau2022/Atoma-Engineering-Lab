@@ -35,6 +35,21 @@ fn fma(a: f32, b: f32, c: f32) -> f32 {
     a.mul_add(b, c)
 }
 
+/// The flush-to-zero contract: a value below the normal range (a subnormal)
+/// is a zero of its sign, on the way in and on the way out of every public
+/// function. Apple's GPUs flush subnormals in float arithmetic (measured on
+/// the M1, evidence/m1/ts1c), so this is the one behaviour every device can
+/// give; done here by bits, so no device can change it.
+#[inline(always)]
+pub fn ftz(x: f32) -> f32 {
+    let b = x.to_bits();
+    if b & 0x7f80_0000 == 0 {
+        f32::from_bits(b & 0x8000_0000)
+    } else {
+        x
+    }
+}
+
 const LOG2E: u32 = 0x3fb8_aa3b;
 const SHIFT: u32 = 0x4b40_0000; // 1.5 * 2^23: adding it rounds to an integer
 const LN2_HI: u32 = 0x3f31_7218;
@@ -61,7 +76,14 @@ pub fn scale2(p: f32, n: i32) -> f32 {
         if m < -126 {
             return 0.0 * p;
         }
-        (p * pow(m)) * pow(-126)
+        // Either the result is below the normal range, which pinned math
+        // returns as zero (decided here on the exact value, not after a
+        // rounding), or the second product is exact.
+        let t = p * pow(m);
+        if t.abs() < 1.0 {
+            return 0.0 * p;
+        }
+        t * pow(-126)
     } else {
         p * pow(n)
     }
@@ -88,7 +110,7 @@ fn exp_parts(x: f32) -> (f32, i32) {
 }
 
 /// e^x.
-pub fn exp(x: f32) -> f32 {
+fn exp_n(x: f32) -> f32 {
     if x.is_nan() {
         return x;
     }
@@ -100,6 +122,11 @@ pub fn exp(x: f32) -> f32 {
     }
     let (p, k) = exp_parts(x);
     scale2(p, k)
+}
+
+/// exp under the flush-to-zero contract (see `ftz`).
+pub fn exp(x: f32) -> f32 {
+    ftz(exp_n(ftz(x)))
 }
 
 /// `(m, e)` with `x = m * 2^e` and `m` in [1, 2), for finite `x > 0`.
@@ -128,7 +155,7 @@ fn recip_unit(m: f32) -> f32 {
 }
 
 /// 1/x.
-pub fn recip(x: f32) -> f32 {
+fn recip_n(x: f32) -> f32 {
     if x.is_nan() {
         return x;
     }
@@ -151,8 +178,13 @@ pub fn recip(x: f32) -> f32 {
     }
 }
 
+/// recip under the flush-to-zero contract (see `ftz`).
+pub fn recip(x: f32) -> f32 {
+    ftz(recip_n(ftz(x)))
+}
+
 /// a / b, as a * (1/b) with one correction step.
-pub fn div(a: f32, b: f32) -> f32 {
+fn div_core(a: f32, b: f32) -> f32 {
     let y = recip(b);
     let q = a * y;
     if !q.is_finite() || q == 0.0 || !y.is_finite() || y == 0.0 {
@@ -162,8 +194,35 @@ pub fn div(a: f32, b: f32) -> f32 {
     fma(r, y, q)
 }
 
+/// a / b. An operand below 2^-64 is scaled by 2^80 first, so the
+/// correction's residual never falls below the normal range, where a device
+/// that flushes it would round differently.
+fn div_n(a: f32, b: f32) -> f32 {
+    let (ma, mb) = (a.abs(), b.abs());
+    let sa = ma != 0.0 && ma < fb(0x1f80_0000); // 2^-64
+    let sb = mb != 0.0 && mb < fb(0x1f80_0000);
+    let up = fb(0x6780_0000); // 2^80
+    let q = div_core(if sa { a * up } else { a }, if sb { b * up } else { b });
+    if sa == sb {
+        return q;
+    }
+    if sb {
+        return q * up;
+    }
+    if q.abs() < fb(0x2880_0000) {
+        // q * 2^-80 is below the normal range (2^-46 = 2^-126 * 2^80)
+        return 0.0 * q;
+    }
+    q * fb(0x1780_0000) // 2^-80, exact
+}
+
+/// a / b under the flush-to-zero contract.
+pub fn div(a: f32, b: f32) -> f32 {
+    ftz(div_n(ftz(a), ftz(b)))
+}
+
 /// 1/sqrt(x).
-pub fn rsqrt(x: f32) -> f32 {
+fn rsqrt_n(x: f32) -> f32 {
     if x.is_nan() || x < 0.0 {
         return f32::NAN;
     }
@@ -193,8 +252,13 @@ pub fn rsqrt(x: f32) -> f32 {
     scale2(y, -(e / 2))
 }
 
+/// rsqrt under the flush-to-zero contract (see `ftz`).
+pub fn rsqrt(x: f32) -> f32 {
+    ftz(rsqrt_n(ftz(x)))
+}
+
 /// The natural logarithm.
-pub fn log(x: f32) -> f32 {
+fn log_n(x: f32) -> f32 {
     if x.is_nan() || x < 0.0 {
         return f32::NAN;
     }
@@ -217,6 +281,11 @@ pub fn log(x: f32) -> f32 {
     fma(k, fb(LN2_HI9), lo)
 }
 
+/// log under the flush-to-zero contract (see `ftz`).
+pub fn log(x: f32) -> f32 {
+    ftz(log_n(ftz(x)))
+}
+
 /// log(1 + f) for f in [sqrt(1/2) - 1, sqrt(2) - 1], in fdlibm's form
 /// f - (f^2/2 - s (f^2/2 + R(s^2))) with s = f / (2 + f), so the rounding of
 /// s touches only the small correction.
@@ -236,7 +305,7 @@ fn log1p_reduced(f: f32) -> f32 {
 }
 
 /// log(1 + u).
-pub fn log1p(u: f32) -> f32 {
+fn log1p_n(u: f32) -> f32 {
     if u.is_nan() || u < -1.0 {
         return f32::NAN;
     }
@@ -255,9 +324,14 @@ pub fn log1p(u: f32) -> f32 {
     fma(c, recip(v), log(v))
 }
 
+/// log1p under the flush-to-zero contract (see `ftz`).
+pub fn log1p(x: f32) -> f32 {
+    ftz(log1p_n(ftz(x)))
+}
+
 /// 1 / (1 + e^-x); for x < 0 as e^x / (1 + e^x), so a result below the
 /// normal range keeps the precision of e^x.
-pub fn sigmoid(x: f32) -> f32 {
+fn sigmoid_n(x: f32) -> f32 {
     if x.is_nan() {
         return x;
     }
@@ -268,10 +342,15 @@ pub fn sigmoid(x: f32) -> f32 {
     e * recip(1.0 + e)
 }
 
+/// sigmoid under the flush-to-zero contract (see `ftz`).
+pub fn sigmoid(x: f32) -> f32 {
+    ftz(sigmoid_n(ftz(x)))
+}
+
 /// x * sigmoid(x). Below -64, where 1 + e^x is 1, as x e^x formed from the
 /// parts of e^x so that a result near the bottom of the normal range is
 /// rounded once.
-pub fn silu(x: f32) -> f32 {
+fn silu_n(x: f32) -> f32 {
     if x.is_nan() {
         return x;
     }
@@ -282,14 +361,48 @@ pub fn silu(x: f32) -> f32 {
         let (p, k) = exp_parts(x);
         return scale2(x * p, k);
     }
-    x * sigmoid(x)
+    mul_low(x, sigmoid(x))
+}
+
+/// a * b, where a product at or below 2^-125 is formed with the smaller
+/// operand scaled by 2^24: a product that would land just under 2^-126
+/// rounds up to it with subnormals kept but flushes on a device that
+/// flushes before rounding (x86 FTZ, the M1's GPU); scaled, every step is
+/// normal, so both give these bits.
+fn mul_low(a: f32, b: f32) -> f32 {
+    let p = a * b;
+    if p.is_nan() || p.abs() > fb(0x0100_0000) {
+        // above 2^-125, or not finite
+        return p;
+    }
+    let up = fb(0x4b80_0000); // 2^24
+    let q = if a.abs() < b.abs() {
+        (a * up) * b
+    } else {
+        a * (b * up)
+    };
+    if q.abs() < fb(0x0c80_0000) {
+        // q * 2^-24 is below 2^-126
+        return 0.0 * q;
+    }
+    q * fb(0x3380_0000) // 2^-24, exact
+}
+
+/// silu under the flush-to-zero contract (see `ftz`).
+pub fn silu(x: f32) -> f32 {
+    ftz(silu_n(ftz(x)))
 }
 
 /// log(1 + e^x) = max(x, 0) + log1p(e^-|x|).
-pub fn softplus(x: f32) -> f32 {
+fn softplus_n(x: f32) -> f32 {
     if x.is_nan() {
         return x;
     }
     let m = if x > 0.0 { x } else { 0.0 };
     m + log1p(exp(-x.abs()))
+}
+
+/// softplus under the flush-to-zero contract (see `ftz`).
+pub fn softplus(x: f32) -> f32 {
+    ftz(softplus_n(ftz(x)))
 }

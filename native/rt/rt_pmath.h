@@ -7,6 +7,12 @@
 // contract: crates/om-pmath/tests/pmath.rs and tests/test_pmath.cpp assert them, and the M1 packet asserts them for
 // the Metal build.
 //
+// Flush to zero (2026-12-20): Apple's GPUs flush subnormal floats in arithmetic (measured on the M1,
+// evidence/m1/ts1c), and no kernel can turn that off. So the contract is that behaviour, on every device: every
+// public function reads a subnormal input as a zero of its sign and returns a subnormal result as one (rtpm_ftz, by
+// bits). rtpm_scale2 below 2^-126 decides zero on the unrounded value and rtpm_div scales operands below 2^-64, so
+// no internal step rounds differently on a device that flushes; checked exhaustively against x86 FTZ|DAZ.
+//
 // One source for both languages: the functions are the argument of RTPM_SOURCE. C++ compiles them here; a Metal
 // kernel gets them as text from rtpm_metal_header() (rt_pmath_mlx.h), its own prelude defining the RTPM_ macros
 // for Metal. So the text has no preprocessor line and no comment inside RTPM_SOURCE (the preprocessor drops
@@ -54,6 +60,9 @@ inline rtpm_u32 rtpm_bits(float f) {
     "#define RTPM_NAN RTPM_F(0x7fc00000u)\n"
 
 // The functions, in order:
+//  rtpm_ftz(x)          x, or a zero of its sign if x is subnormal.
+//  rtpm_mul_low(a, b)   a * b, with a product at or below 2^-125 formed scaled by 2^24 so that one landing just
+//                       under 2^-126 rounds the same where subnormals are flushed (silu's last product).
 //  rtpm_pow2(e)         2^e for e in [-126, 127].
 //  rtpm_scale2(p, n)    p * 2^n with one rounding, for normal p with |p| < 2^24 and any n.
 //  rtpm_exp_parts(x)    e^x = p * 2^k, p in [0.7, 1.42], for x in [EXP_MIN, EXP_MAX]: k by the shift trick, the
@@ -61,7 +70,8 @@ inline rtpm_u32 rtpm_bits(float f) {
 //  rtpm_exp(x)          e^x.
 //  rtpm_split_of(x)     x = m * 2^e, m in [1, 2), for finite x > 0.
 //  rtpm_recip_unit(m)   1/m on [1, 2): line start 24/17 - 8/17 m, four Newton steps in fma.
-//  rtpm_recip, rtpm_div, rtpm_rsqrt (line start, five Newton steps), rtpm_log (fdlibm's log1p form on
+//  Each public function f is f_n wrapped in rtpm_ftz on its input and output.
+//  rtpm_recip, rtpm_div (div_core with operands below 2^-64 scaled by 2^80), rtpm_rsqrt (line start, five Newton steps), rtpm_log (fdlibm's log1p form on
 //  [sqrt2/2, sqrt2]), rtpm_log1p, rtpm_sigmoid (by the sign of x), rtpm_silu (below -64 through exp_parts, so no
 //  subnormal sigmoid is multiplied), rtpm_softplus (max(x, 0) + log1p(e^-|x|)).
 //  rtpm_bf16_f(b)       the float a bfloat16 holds; rtpm_bf16(x) x rounded to bfloat16, to nearest even, NaN to the
@@ -71,6 +81,21 @@ inline rtpm_u32 rtpm_bits(float f) {
 //  rtpm_gd_gate(a, b, dt_bias, A_log): the gated-delta gates, g = e^(-e^A_log * softplus(a + dt_bias)) in float32
 //  and beta = sigmoid(b) in bfloat16, as the executor's library graph computes them.
 #define RTPM_SOURCE(EMIT) EMIT( \
+RTPM_FN float rtpm_ftz(float x) { \
+    rtpm_u32 b = RTPM_BITS(x); \
+    return (b & 0x7f800000u) == 0u ? RTPM_F(b & 0x80000000u) : x; \
+} \
+ \
+RTPM_FN float rtpm_mul_low(float a, float b) { \
+    float p = a * b; \
+    if (!((p < 0.0f ? -p : p) <= RTPM_F(0x01000000u))) return p; \
+    float ma = a < 0.0f ? -a : a; \
+    float mb = b < 0.0f ? -b : b; \
+    float q = ma < mb ? (a * RTPM_F(0x4b800000u)) * b : a * (b * RTPM_F(0x4b800000u)); \
+    if ((q < 0.0f ? -q : q) < RTPM_F(0x0c800000u)) return 0.0f * q; \
+    return q * RTPM_F(0x33800000u); \
+} \
+ \
 RTPM_FN float rtpm_pow2(rtpm_i32 e) { return RTPM_F(((rtpm_u32)(e + 127)) << 23); } \
  \
 RTPM_FN float rtpm_scale2(float p, rtpm_i32 n) { \
@@ -84,7 +109,9 @@ RTPM_FN float rtpm_scale2(float p, rtpm_i32 n) { \
     if (n < -126) { \
         rtpm_i32 m = n + 126; \
         if (m < -126) return 0.0f * p; \
-        return (p * rtpm_pow2(m)) * rtpm_pow2(-126); \
+        float t = p * rtpm_pow2(m); \
+        if ((t < 0.0f ? -t : t) < 1.0f) return 0.0f * p; \
+        return t * rtpm_pow2(-126); \
     } \
     return p * rtpm_pow2(n); \
 } \
@@ -113,13 +140,14 @@ RTPM_FN rtpm_parts rtpm_exp_parts(float x) { \
     return out; \
 } \
  \
-RTPM_FN float rtpm_exp(float x) { \
+RTPM_FN float rtpm_exp_n(float x) { \
     if (RTPM_ISNAN(x)) return x; \
     if (x > RTPM_F(0x42b17218u)) return RTPM_INF; \
     if (x < RTPM_F(0xc2cff1b4u)) return 0.0f; \
     rtpm_parts e = rtpm_exp_parts(x); \
     return rtpm_scale2(e.p, e.k); \
 } \
+RTPM_FN float rtpm_exp(float x) { return rtpm_ftz(rtpm_exp_n(rtpm_ftz(x))); } \
  \
 struct rtpm_split { \
     float m; \
@@ -148,7 +176,7 @@ RTPM_FN float rtpm_recip_unit(float m) { \
     return RTPM_FMA(y, e, y); \
 } \
  \
-RTPM_FN float rtpm_recip(float x) { \
+RTPM_FN float rtpm_recip_n(float x) { \
     if (RTPM_ISNAN(x)) return x; \
     if (x == 0.0f) return (RTPM_BITS(x) >> 31) ? -RTPM_INF : RTPM_INF; \
     if (RTPM_ISINF(x)) return x < 0.0f ? -0.0f : 0.0f; \
@@ -156,8 +184,9 @@ RTPM_FN float rtpm_recip(float x) { \
     float y = rtpm_scale2(rtpm_recip_unit(s.m), -s.e); \
     return x < 0.0f ? -y : y; \
 } \
+RTPM_FN float rtpm_recip(float x) { return rtpm_ftz(rtpm_recip_n(rtpm_ftz(x))); } \
  \
-RTPM_FN float rtpm_div(float a, float b) { \
+RTPM_FN float rtpm_div_core(float a, float b) { \
     float y = rtpm_recip(b); \
     float q = a * y; \
     if (RTPM_ISNAN(q) || RTPM_ISINF(q) || q == 0.0f || RTPM_ISINF(y) || y == 0.0f) return q; \
@@ -165,7 +194,20 @@ RTPM_FN float rtpm_div(float a, float b) { \
     return RTPM_FMA(r, y, q); \
 } \
  \
-RTPM_FN float rtpm_rsqrt(float x) { \
+RTPM_FN float rtpm_div_n(float a, float b) { \
+    float ma = a < 0.0f ? -a : a; \
+    float mb = b < 0.0f ? -b : b; \
+    bool sa = ma != 0.0f && ma < RTPM_F(0x1f800000u); \
+    bool sb = mb != 0.0f && mb < RTPM_F(0x1f800000u); \
+    float q = rtpm_div_core(sa ? a * RTPM_F(0x67800000u) : a, sb ? b * RTPM_F(0x67800000u) : b); \
+    if (sa == sb) return q; \
+    if (sb) return q * RTPM_F(0x67800000u); \
+    if ((q < 0.0f ? -q : q) < RTPM_F(0x28800000u)) return 0.0f * q; \
+    return q * RTPM_F(0x17800000u); \
+} \
+RTPM_FN float rtpm_div(float a, float b) { return rtpm_ftz(rtpm_div_n(rtpm_ftz(a), rtpm_ftz(b))); } \
+ \
+RTPM_FN float rtpm_rsqrt_n(float x) { \
     if (RTPM_ISNAN(x) || x < 0.0f) return RTPM_NAN; \
     if (x == 0.0f) return RTPM_INF; \
     if (RTPM_ISINF(x)) return 0.0f; \
@@ -186,6 +228,7 @@ RTPM_FN float rtpm_rsqrt(float x) { \
     } \
     return rtpm_scale2(y, -(e / 2)); \
 } \
+RTPM_FN float rtpm_rsqrt(float x) { return rtpm_ftz(rtpm_rsqrt_n(rtpm_ftz(x))); } \
  \
 RTPM_FN float rtpm_log1p_reduced(float f) { \
     float s = rtpm_div(f, 2.0f + f); \
@@ -202,7 +245,7 @@ RTPM_FN float rtpm_log1p_reduced(float f) { \
     return f - c; \
 } \
  \
-RTPM_FN float rtpm_log(float x) { \
+RTPM_FN float rtpm_log_n(float x) { \
     if (RTPM_ISNAN(x) || x < 0.0f) return RTPM_NAN; \
     if (x == 0.0f) return -RTPM_INF; \
     if (RTPM_ISINF(x)) return x; \
@@ -218,8 +261,9 @@ RTPM_FN float rtpm_log(float x) { \
     float lo = RTPM_FMA(k, RTPM_F(0x35bfbe8eu), l); \
     return RTPM_FMA(k, RTPM_F(0x3f317200u), lo); \
 } \
+RTPM_FN float rtpm_log(float x) { return rtpm_ftz(rtpm_log_n(rtpm_ftz(x))); } \
  \
-RTPM_FN float rtpm_log1p(float u) { \
+RTPM_FN float rtpm_log1p_n(float u) { \
     if (RTPM_ISNAN(u) || u < -1.0f) return RTPM_NAN; \
     if (u == -1.0f) return -RTPM_INF; \
     if (RTPM_ISINF(u)) return u; \
@@ -228,35 +272,39 @@ RTPM_FN float rtpm_log1p(float u) { \
     float c = u - (v - 1.0f); \
     return RTPM_FMA(c, rtpm_recip(v), rtpm_log(v)); \
 } \
+RTPM_FN float rtpm_log1p(float x) { return rtpm_ftz(rtpm_log1p_n(rtpm_ftz(x))); } \
  \
-RTPM_FN float rtpm_sigmoid(float x) { \
+RTPM_FN float rtpm_sigmoid_n(float x) { \
     if (RTPM_ISNAN(x)) return x; \
     if (x >= 0.0f) return rtpm_recip(1.0f + rtpm_exp(-x)); \
     float e = rtpm_exp(x); \
     return e * rtpm_recip(1.0f + e); \
 } \
+RTPM_FN float rtpm_sigmoid(float x) { return rtpm_ftz(rtpm_sigmoid_n(rtpm_ftz(x))); } \
  \
-RTPM_FN float rtpm_silu(float x) { \
+RTPM_FN float rtpm_silu_n(float x) { \
     if (RTPM_ISNAN(x)) return x; \
     if (x < -64.0f) { \
         if (x < RTPM_F(0xc2cff1b4u)) return -0.0f; \
         rtpm_parts e = rtpm_exp_parts(x); \
         return rtpm_scale2(x * e.p, e.k); \
     } \
-    return x * rtpm_sigmoid(x); \
+    return rtpm_mul_low(x, rtpm_sigmoid(x)); \
 } \
+RTPM_FN float rtpm_silu(float x) { return rtpm_ftz(rtpm_silu_n(rtpm_ftz(x))); } \
  \
-RTPM_FN float rtpm_softplus(float x) { \
+RTPM_FN float rtpm_softplus_n(float x) { \
     if (RTPM_ISNAN(x)) return x; \
     float m = x > 0.0f ? x : 0.0f; \
     return m + rtpm_log1p(rtpm_exp(-(x < 0.0f ? -x : x))); \
 } \
+RTPM_FN float rtpm_softplus(float x) { return rtpm_ftz(rtpm_softplus_n(rtpm_ftz(x))); } \
  \
-RTPM_FN float rtpm_bf16_f(rtpm_u16 b) { return RTPM_F(((rtpm_u32)b) << 16); } \
+RTPM_FN float rtpm_bf16_f(rtpm_u16 b) { return rtpm_ftz(RTPM_F(((rtpm_u32)b) << 16)); } \
  \
 RTPM_FN rtpm_u16 rtpm_bf16(float x) { \
     if (RTPM_ISNAN(x)) return (rtpm_u16)0x7fc0u; \
-    rtpm_u32 b = RTPM_BITS(x); \
+    rtpm_u32 b = RTPM_BITS(rtpm_ftz(x)); \
     b = b + 0x7fffu + ((b >> 16) & 1u); \
     return (rtpm_u16)(b >> 16); \
 } \
