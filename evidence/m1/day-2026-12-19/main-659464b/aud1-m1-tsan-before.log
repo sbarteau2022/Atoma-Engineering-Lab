@@ -1,0 +1,181 @@
+== 2026-12-19T16:41:13Z BEFORE
+vm.swapusage: total = 4096.00M  used = 2804.94M  free = 1291.06M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-specs1 head bcf2011d63a7d142e682f741fe5f3b1b77051fbd5103e10c7c16a356c9bbc4c9
+== cmd: /Users/alexbutkovich/dev/targets/mtest/tsan-before/aarch64-apple-darwin/release/aud1-m3 /Users/alexbutkovich/models/Qwen3.5-0.8B-4bit
+==================
+WARNING: ThreadSanitizer: data race (pid=12951)
+  Write of size 1 at 0x0001189d9b0e by thread T13:
+    #0 rt::PagePool::host_row(unsigned int) <null> (aud1-m3:arm64+0x1000ea984)
+    #1 rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)::operator()(unsigned long) const <null> (aud1-m3:arm64+0x10014b1c4)
+    #2 void rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long) <null> (aud1-m3:arm64+0x10014b67c)
+    #3 __wrap_dispatch_apply_f_block_invoke <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x8fe24)
+    #4 _dispatch_client_callout2 <null> (libdispatch.dylib:arm64e+0x1b5b4)
+    #5 rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const <null> (aud1-m3:arm64+0x1001480b4)
+    #6 rt::(anonymous namespace)::MlxModelExecutor::execute(rt::OwnedPlan const&, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::ExecOutput&) <null> (aud1-m3:arm64+0x10011d178)
+    #7 rt_engine::run_ticket(unsigned long long, (anonymous namespace)::Ticket&) <null> (aud1-m3:arm64+0x1000ccfa4)
+    #8 rt_engine::worker_loop() <null> (aud1-m3:arm64+0x1000cafc0)
+    #9 void* std::__1::__thread_proxy[abi:nqe220106]<std::__1::tuple<std::__1::unique_ptr<std::__1::__thread_struct, std::__1::default_delete<std::__1::__thread_struct>>, rt_engine::rt_engine(rt_model_desc const&, rt_pool_desc const&, void (*)(void*, unsigned long long), void*, rt_weights_desc const*, rt_mlx_settings const*)::'lambda'()>>(void*) <null> (aud1-m3:arm64+0x1000ca650)
+
+  Previous write of size 1 at 0x0001189d9b0e by thread T12:
+    #0 rt::PagePool::host_row(unsigned int) <null> (aud1-m3:arm64+0x1000ea984)
+    #1 rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)::operator()(unsigned long) const <null> (aud1-m3:arm64+0x10014b1c4)
+    #2 void rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long) <null> (aud1-m3:arm64+0x10014b67c)
+    #3 __wrap_dispatch_apply_f_block_invoke <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x8fe24)
+    #4 _dispatch_client_callout2 <null> (libdispatch.dylib:arm64e+0x1b5b4)
+
+  Location is heap block of size 704 at 0x0001189d9b00 allocated by main thread:
+    #0 operator new(unsigned long) <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x91ad0)
+    #1 rt::PagePool::PagePool(unsigned int, unsigned int, unsigned long long, bool) <null> (aud1-m3:arm64+0x1000e610c)
+    #2 rt::PagePool::PagePool(unsigned int, unsigned int, unsigned long long, bool) <null> (aud1-m3:arm64+0x1000e6bfc)
+    #3 rt_engine::rt_engine(rt_model_desc const&, rt_pool_desc const&, void (*)(void*, unsigned long long), void*, rt_weights_desc const*, rt_mlx_settings const*) <null> (aud1-m3:arm64+0x1000c9718)
+    #4 rt_engine_create_mlx <null> (aud1-m3:arm64+0x1000b487c)
+    #5 _RNvMs8_NtCsh1xXs6z7wTU_13om_engine_sys6engineNtB5_6Engine3mlx <null> (aud1-m3:arm64+0x1000acfcc)
+
+  Thread T13 (tid=124816, running) created by main thread at:
+    #0 pthread_create <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x33bac)
+    #1 std::__1::thread::thread[abi:nqe220106]<rt_engine::rt_engine(rt_model_desc const&, rt_pool_desc const&, void (*)(void*, unsigned long long), void*, rt_weights_desc const*, rt_mlx_settings const*)::'lambda'(), 0>(rt_engine::rt_engine(rt_model_desc const&, rt_pool_desc const&, void (*)(void*, unsigned long long), void*, rt_weights_desc const*, rt_mlx_settings const*)::'lambda'()&&) <null> (aud1-m3:arm64+0x1000ca558)
+    #2 rt_engine::rt_engine(rt_model_desc const&, rt_pool_desc const&, void (*)(void*, unsigned long long), void*, rt_weights_desc const*, rt_mlx_settings const*) <null> (aud1-m3:arm64+0x1000c9d74)
+    #3 rt_engine_create_mlx <null> (aud1-m3:arm64+0x1000b487c)
+    #4 _RNvMs8_NtCsh1xXs6z7wTU_13om_engine_sys6engineNtB5_6Engine3mlx <null> (aud1-m3:arm64+0x1000acfcc)
+
+  Thread T12 (tid=124804, running) is a GCD worker thread
+
+SUMMARY: ThreadSanitizer: data race (aud1-m3:arm64+0x1000ea984) in rt::PagePool::host_row(unsigned int)+0x23c
+==================
+==================
+WARNING: ThreadSanitizer: data race (pid=12951)
+  Write of size 1 at 0x0001189d9b0e by thread T2:
+    #0 rt::PagePool::host_row(unsigned int) <null> (aud1-m3:arm64+0x1000ea984)
+    #1 rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)::operator()(unsigned long) const <null> (aud1-m3:arm64+0x10014b1c4)
+    #2 void rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long) <null> (aud1-m3:arm64+0x10014b67c)
+    #3 __wrap_dispatch_apply_f_block_invoke <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x8fe24)
+    #4 _dispatch_client_callout2 <null> (libdispatch.dylib:arm64e+0x1b5b4)
+
+  Previous write of size 1 at 0x0001189d9b0e by thread T1:
+    #0 rt::PagePool::host_row(unsigned int) <null> (aud1-m3:arm64+0x1000ea984)
+    #1 rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)::operator()(unsigned long) const <null> (aud1-m3:arm64+0x10014b1c4)
+    #2 void rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long) <null> (aud1-m3:arm64+0x10014b67c)
+    #3 __wrap_dispatch_apply_f_block_invoke <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x8fe24)
+    #4 _dispatch_client_callout2 <null> (libdispatch.dylib:arm64e+0x1b5b4)
+
+  Location is heap block of size 704 at 0x0001189d9b00 allocated by main thread:
+    #0 operator new(unsigned long) <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x91ad0)
+    #1 rt::PagePool::PagePool(unsigned int, unsigned int, unsigned long long, bool) <null> (aud1-m3:arm64+0x1000e610c)
+    #2 rt::PagePool::PagePool(unsigned int, unsigned int, unsigned long long, bool) <null> (aud1-m3:arm64+0x1000e6bfc)
+    #3 rt_engine::rt_engine(rt_model_desc const&, rt_pool_desc const&, void (*)(void*, unsigned long long), void*, rt_weights_desc const*, rt_mlx_settings const*) <null> (aud1-m3:arm64+0x1000c9718)
+    #4 rt_engine_create_mlx <null> (aud1-m3:arm64+0x1000b487c)
+    #5 _RNvMs8_NtCsh1xXs6z7wTU_13om_engine_sys6engineNtB5_6Engine3mlx <null> (aud1-m3:arm64+0x1000acfcc)
+
+  Thread T2 (tid=124769, running) is a GCD worker thread
+
+  Thread T1 (tid=124768, running) is a GCD worker thread
+
+SUMMARY: ThreadSanitizer: data race (aud1-m3:arm64+0x1000ea984) in rt::PagePool::host_row(unsigned int)+0x23c
+==================
+==================
+WARNING: ThreadSanitizer: data race (pid=12951)
+  Write of size 1 at 0x0001189d9cc6 by thread T18:
+    #0 rt::PagePool::host_row(unsigned int) <null> (aud1-m3:arm64+0x1000ea984)
+    #1 rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)::operator()(unsigned long) const <null> (aud1-m3:arm64+0x10014b1c4)
+    #2 void rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long) <null> (aud1-m3:arm64+0x10014b67c)
+    #3 __wrap_dispatch_apply_f_block_invoke <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x8fe24)
+    #4 _dispatch_client_callout2 <null> (libdispatch.dylib:arm64e+0x1b5b4)
+
+  Previous write of size 1 at 0x0001189d9cc6 by thread T13:
+    #0 rt::PagePool::host_row(unsigned int) <null> (aud1-m3:arm64+0x1000ea984)
+    #1 rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)::operator()(unsigned long) const <null> (aud1-m3:arm64+0x10014b1c4)
+    #2 void rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const::'lambda'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long) <null> (aud1-m3:arm64+0x10014b67c)
+    #3 __wrap_dispatch_apply_f_block_invoke <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x8fe24)
+    #4 _dispatch_client_callout2 <null> (libdispatch.dylib:arm64e+0x1b5b4)
+    #5 rt::(anonymous namespace)::MlxModelExecutor::commit(rt::OwnedPlan const&, rt::(anonymous namespace)::MlxModelExecutor::StepIn const&, rt::(anonymous namespace)::MlxModelExecutor::StepGraph const&, rt::PagePool&, rt::SnapshotStore&, rt::SeqOutput&, unsigned long long&) const <null> (aud1-m3:arm64+0x1001480b4)
+    #6 rt::(anonymous namespace)::MlxModelExecutor::execute(rt::OwnedPlan const&, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::ExecOutput&) <null> (aud1-m3:arm64+0x10011a05c)
+    #7 rt_engine::run_ticket(unsigned long long, (anonymous namespace)::Ticket&) <null> (aud1-m3:arm64+0x1000ccfa4)
+    #8 rt_engine::worker_loop() <null> (aud1-m3:arm64+0x1000cafc0)
+    #9 void* std::__1::__thread_proxy[abi:nqe220106]<std::__1::tuple<std::__1::unique_ptr<std::__1::__thread_struct, std::__1::default_delete<std::__1::__thread_struct>>, rt_engine::rt_engine(rt_model_desc const&, rt_pool_desc const&, void (*)(void*, unsigned long long), void*, rt_weights_desc const*, rt_mlx_settings const*)::'lambda'()>>(void*) <null> (aud1-m3:arm64+0x1000ca650)
+
+  Location is heap block of size 704 at 0x0001189d9b00 allocated by main thread:
+    #0 operator new(unsigned long) <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x91ad0)
+    #1 rt::PagePool::PagePool(unsigned int, unsigned int, unsigned long long, bool) <null> (aud1-m3:arm64+0x1000e610c)
+    #2 rt::PagePool::PagePool(unsigned int, unsigned int, unsigned long long, bool) <null> (aud1-m3:arm64+0x1000e6bfc)
+    #3 rt_engine::rt_engine(rt_model_desc const&, rt_pool_desc const&, void (*)(void*, unsigned long long), void*, rt_weights_desc const*, rt_mlx_settings const*) <null> (aud1-m3:arm64+0x1000c9718)
+    #4 rt_engine_create_mlx <null> (aud1-m3:arm64+0x1000b487c)
+    #5 _RNvMs8_NtCsh1xXs6z7wTU_13om_engine_sys6engineNtB5_6Engine3mlx <null> (aud1-m3:arm64+0x1000acfcc)
+
+  Thread T18 (tid=124904, running) is a GCD worker thread
+
+  Thread T13 (tid=124816, running) created by main thread at:
+    #0 pthread_create <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x33bac)
+    #1 std::__1::thread::thread[abi:nqe220106]<rt_engine::rt_engine(rt_model_desc const&, rt_pool_desc const&, void (*)(void*, unsigned long long), void*, rt_weights_desc const*, rt_mlx_settings const*)::'lambda'(), 0>(rt_engine::rt_engine(rt_model_desc const&, rt_pool_desc const&, void (*)(void*, unsigned long long), void*, rt_weights_desc const*, rt_mlx_settings const*)::'lambda'()&&) <null> (aud1-m3:arm64+0x1000ca558)
+    #2 rt_engine::rt_engine(rt_model_desc const&, rt_pool_desc const&, void (*)(void*, unsigned long long), void*, rt_weights_desc const*, rt_mlx_settings const*) <null> (aud1-m3:arm64+0x1000c9d74)
+    #3 rt_engine_create_mlx <null> (aud1-m3:arm64+0x1000b487c)
+    #4 _RNvMs8_NtCsh1xXs6z7wTU_13om_engine_sys6engineNtB5_6Engine3mlx <null> (aud1-m3:arm64+0x1000acfcc)
+
+SUMMARY: ThreadSanitizer: data race (aud1-m3:arm64+0x1000ea984) in rt::PagePool::host_row(unsigned int)+0x23c
+==================
+ok   clean pass: step 0, sequence 0 status 0
+ok   clean pass: step 0, sequence 1 status 0
+ok   clean pass: step 1, sequence 0 status 0
+ok   clean pass: step 1, sequence 1 status 0
+ok   clean pass: step 2, sequence 0 status 0
+ok   clean pass: step 2, sequence 1 status 0
+ok   clean pass: step 3, sequence 0 status 0
+ok   clean pass: step 3, sequence 1 status 0
+     rows passes (4, 8), tokens [[26, 198, 2, 198], [197, 197, 320, 197]]
+ok   clean pass: ran as a rows pass exactly when two sequences step
+     status=0 failure="" tokens=[0]
+FAIL NaN alone: step 0, the sequence with the NaN is refused RT_INTERNAL, naming the row
+FAIL NaN alone: step 1, the sequence with the NaN is refused RT_INTERNAL, naming the row
+FAIL NaN alone: step 2, the sequence with the NaN is refused RT_INTERNAL, naming the row
+FAIL NaN alone: step 3, the sequence with the NaN is refused RT_INTERNAL, naming the row
+     rows passes (0, 0), tokens [[], []]
+ok   NaN alone: ran as a rows pass exactly when two sequences step
+ok   NaN alone: after the page is restored, status 0
+ok   NaN alone: after the page is restored, status 0
+ok   NaN alone: after the page is restored, status 0
+ok   NaN alone: after the page is restored, status 0
+FAIL NaN alone: restored tokens [0, 0, 0, 0] are the clean run's
+     status=0 failure="" tokens=[0]
+FAIL NaN first in the pass: step 0, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN first in the pass: step 0, sequence 1 status 0
+FAIL NaN first in the pass: step 1, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN first in the pass: step 1, sequence 1 status 0
+FAIL NaN first in the pass: step 2, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN first in the pass: step 2, sequence 1 status 0
+FAIL NaN first in the pass: step 3, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN first in the pass: step 3, sequence 1 status 0
+     rows passes (4, 8), tokens [[], [197, 197, 320, 197]]
+ok   NaN first in the pass: ran as a rows pass exactly when two sequences step
+ok   NaN first in the pass: the neighbour's tokens are the clean run's
+ok   NaN first in the pass: after the page is restored, status 0
+ok   NaN first in the pass: after the page is restored, status 0
+ok   NaN first in the pass: after the page is restored, status 0
+ok   NaN first in the pass: after the page is restored, status 0
+FAIL NaN first in the pass: restored tokens [0, 0, 0, 0] are the clean run's
+ok   NaN second in the pass: step 0, sequence 1 status 0
+     status=0 failure="" tokens=[0]
+FAIL NaN second in the pass: step 0, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN second in the pass: step 1, sequence 1 status 0
+FAIL NaN second in the pass: step 1, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN second in the pass: step 2, sequence 1 status 0
+FAIL NaN second in the pass: step 2, the sequence with the NaN is refused RT_INTERNAL, naming the row
+ok   NaN second in the pass: step 3, sequence 1 status 0
+FAIL NaN second in the pass: step 3, the sequence with the NaN is refused RT_INTERNAL, naming the row
+     rows passes (4, 8), tokens [[], [197, 197, 320, 197]]
+ok   NaN second in the pass: ran as a rows pass exactly when two sequences step
+ok   NaN second in the pass: the neighbour's tokens are the clean run's
+ok   NaN second in the pass: after the page is restored, status 0
+ok   NaN second in the pass: after the page is restored, status 0
+ok   NaN second in the pass: after the page is restored, status 0
+ok   NaN second in the pass: after the page is restored, status 0
+FAIL NaN second in the pass: restored tokens [0, 0, 0, 0] are the clean run's
+AUD1-M3 FAIL
+ThreadSanitizer: reported 3 warnings
+== exit 134
+== 2026-12-19T16:41:27Z AFTER
+vm.swapusage: total = 4096.00M  used = 2796.94M  free = 1299.06M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

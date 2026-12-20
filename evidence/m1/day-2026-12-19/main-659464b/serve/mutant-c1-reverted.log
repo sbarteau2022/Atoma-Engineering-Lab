@@ -1,0 +1,14 @@
+=== test_qmv_rows
+8-bit: 0 outputs differ; 518 sums of eight depend on the order
+PASS at_8bit_each_row_has_the_bits_mlx_gives_it_alone
+4-bit: 0 outputs differ; 518 sums of eight depend on the order
+PASS at_4bit_each_row_has_the_bits_mlx_gives_it_alone
+RU 8-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_8bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+RU 4-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_4bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+PASS ru_refuses_the_planted_faults_before_launch
+5 tests, 0 failures
+
+=== summary: 1 passed, 0 failed
+  PASS test_qmv_rows

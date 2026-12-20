@@ -17,10 +17,11 @@
 //! - [`RunControl`]: the clock and the cancel flag as inputs. Every reading
 //!   the loop acts on is recorded in the chain.
 
+use super::workspace::WorkspacePort;
 use crate::engine::Engine;
 use crate::executor::{CallLimits, Execution};
 use om_ir::harness::{Budget, Capability, Command, Digest32, RefusalKind, ToolCall};
-use om_ir::harness_loop::{ModelFailureKind, ModelReply, ModelRequest};
+use om_ir::harness_loop::{MemoryAnswer, ModelFailureKind, ModelReply, ModelRequest};
 use om_ir::OmError;
 
 /// A failed model call: the closed kind the chain records, and the port's
@@ -68,6 +69,17 @@ pub trait ModelPort {
         request: &ModelRequest,
         wall_millis: u64,
     ) -> Result<ModelReply, ModelError>;
+
+    /// The request id the server gave for the last [`complete`] call, when
+    /// it gave one (packet LOOP-2: om-server's `x-om-request-id` header).
+    /// The loop reads it only under a plan whose policy asks for hooks, and
+    /// records it as an [`om_ir::harness_loop::EntryKind::Served`] entry.
+    /// A port that has none keeps this default.
+    ///
+    /// [`complete`]: ModelPort::complete
+    fn served_id(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// One reading of the run control.
@@ -136,6 +148,80 @@ pub enum VerifyAnswer {
 /// the finish claim (empty when the call omitted it).
 pub trait VerifierPort {
     fn verify(&mut self, name: &[u8], summary: &[u8]) -> Result<VerifyAnswer, OmError>;
+}
+
+/// The memory a plan names (packet LOOP-2, H-LIB-2): commit and recall,
+/// offered to the model as typed tools.
+///
+/// The loop keeps every answer in the run's store by digest
+/// ([`MemoryAnswer::encode`]) and the receipt names that digest, so replay
+/// reads the stored answer and never needs the memory: a run's record does
+/// not depend on the memory surviving. A failure is the port's `Err`; the
+/// loop receipts it as `MemoryFailed` and keeps the words as a fault.
+pub trait MemoryPort {
+    /// A digest of what this memory is (its schema, its configuration and
+    /// the name the plan gives it). Not zero. Named in every receipt of a
+    /// call that reached it.
+    fn identity(&self) -> Digest32;
+
+    /// Commits `summary`. `receipt` is the head of the run's chain when the
+    /// call was made (never zero), `sources` the digests of the research
+    /// records the run holds, in order. Answers [`MemoryAnswer::Committed`].
+    fn commit(
+        &mut self,
+        summary: &[u8],
+        receipt: Digest32,
+        sources: &[Digest32],
+    ) -> Result<MemoryAnswer, OmError>;
+
+    /// Recalls at most `k` entries for `query`, best first. Answers
+    /// [`MemoryAnswer::Recalled`].
+    fn recall(&mut self, query: &[u8], k: u32) -> Result<MemoryAnswer, OmError>;
+}
+
+/// What a turn source answers when asked for user turn `index` (packet
+/// HAR-TURN).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TurnAnswer {
+    /// The turn asked for. `index` must be the one asked: any other (a turn
+    /// already given, given twice, or one ahead) is a source fault, and the
+    /// run closes `turn_source_failed`.
+    Turn { index: u32, text: Vec<u8> },
+    /// No turn is left: the session is over.
+    End,
+}
+
+/// The source of the user turns after the first, for a plan whose turn
+/// policy names a port (packet HAR-TURN). It is asked for turn `n + 1` only
+/// after the model yielded turn `n`, with the reply the model handed back,
+/// so an adapter can compute the next turn from it. Each answer is
+/// recorded (the text in the store, its digest in a `UserTurn` entry), so
+/// replay answers from the record and never asks a port.
+pub trait TurnPort {
+    /// A stable identity, recorded in each `UserTurn` entry. Not all zero.
+    fn identity(&self) -> Digest32;
+    /// The next turn. `reply` is the yield's `reply` text (empty when the
+    /// model gave none). An `Err` is a source that refused; its words are
+    /// kept in the run's faults.
+    fn next_turn(&mut self, index: u32, reply: &[u8]) -> Result<TurnAnswer, OmError>;
+}
+
+/// The ports a run is handed beside the model, the tools and the run
+/// control. Each is asked only when the plan names what it serves.
+#[derive(Default)]
+pub struct LoopPorts<'a> {
+    /// The finish verifier, for a plan that names one.
+    pub verifier: Option<&'a mut dyn VerifierPort>,
+    /// The memory, for a plan whose policy names one.
+    pub memory: Option<&'a mut dyn MemoryPort>,
+    /// The workspace, for a plan whose policy names one (packet CTX-2).
+    pub workspace: Option<&'a mut dyn WorkspacePort>,
+    /// The turn source, for a plan whose turn policy names a port (packet
+    /// HAR-TURN). A plan whose turns are listed never asks it.
+    pub turns: Option<&'a mut dyn TurnPort>,
+    /// The code graph, for a plan whose policy names one (packet CODE-4).
+    /// Its digest must be the plan's.
+    pub code: Option<&'a dyn super::code::CodePort>,
 }
 
 /// The tools of an [`Engine`]: its process executor and its tool executors.

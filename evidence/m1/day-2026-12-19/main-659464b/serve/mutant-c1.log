@@ -1,0 +1,15 @@
+=== test_qmv_rows
+  CHECK failed native/rt/tests/test_qmv_rows.cpp:68: wrong == 0
+8-bit: 30 outputs differ; 518 sums of eight depend on the order
+FAIL at_8bit_each_row_has_the_bits_mlx_gives_it_alone
+4-bit: 0 outputs differ; 518 sums of eight depend on the order
+PASS at_4bit_each_row_has_the_bits_mlx_gives_it_alone
+RU 8-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_8bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+RU 4-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_4bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+PASS ru_refuses_the_planted_faults_before_launch
+5 tests, 1 failures
+
+=== summary: 0 passed, 1 failed
+  FAIL test_qmv_rows (run)

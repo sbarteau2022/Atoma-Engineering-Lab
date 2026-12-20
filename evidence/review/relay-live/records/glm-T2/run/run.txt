@@ -1,0 +1,13 @@
+outcome: TimeBudget
+turns: 2
+tool_calls: 0
+tokens_reported: 0
+http_exchanges: 2
+log_head: b9e117781695e012a5768ab033720152328c625e39209ece5e007be3d7b33caa
+plan_digest: 6d056dff96152287125d3ce537f5be6537f8febee83c04eb3e10ff1580e108d3
+replay: the same chain
+frontier: this run opens no goal
+failed_attempts: 2
+faults: 2
+fault: turn=1 site=ModelCall { attempt: 1 } text=http: the wall budget passed
+fault: turn=2 site=ModelCall { attempt: 1 } text=status=504, body="{\"error\":{\"code\":\"upstream_timeo"

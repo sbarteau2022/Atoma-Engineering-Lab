@@ -84,6 +84,13 @@ jobs:
       - name: Clippy, warnings denied
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # The relay's TLS client is behind a feature the workspace build leaves
+      # off; a feature CI never compiles rots (packet RELAY-1).
+      - name: Clippy and the relay tests with upstream-tls, warnings denied
+        run: |
+          cargo clippy --package om-server --features upstream-tls --all-targets -- -D warnings
+          cargo test --package om-server --features upstream-tls --test relay
+
       - name: Workspace tests
         run: cargo test --workspace
 
@@ -121,3 +128,90 @@ jobs:
 
       - name: Reproduction kit (rows that need no M1)
         run: bash scripts/repro/all.sh
+
+  # The short-term memory's engine (qdrant-edge, ~310 packages) sits behind the
+  # non-default `edge` feature of om-memory (R22 card ruling R-2), so the job
+  # above neither builds nor tests it and stays at its present weight. This job
+  # does, in its own runner and cache. The 20,000-entry latency report
+  # (tests/latency.rs, ignored by default) is run by hand in release.
+  memory:
+    name: om-memory with the edge feature
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # SHA-256 repository: see the first step of the job above.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install the stable Rust toolchain with clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache the Cargo registry and the target directory
+        uses: Swatinem/rust-cache@v2
+
+      # The om-harness-model suite builds the om-server binary with --offline
+      # (the relay end-to-end test), so every crate of the lock must already be
+      # in the registry cache; the feature-scoped commands of this job fetch
+      # only their own package's.
+      - name: Fetch every crate of the lock
+        run: cargo fetch --locked
+
+      - name: Clippy om-memory with the edge feature, warnings denied
+        run: cargo clippy -p om-memory --features edge --all-targets -- -D warnings
+
+      - name: Test om-memory with the edge feature
+        run: cargo test -p om-memory --features edge
+
+      # LOOP-2: the memory port of om-loop over the shard (om-harness-model's
+      # `edge` forwards om-memory's).
+      - name: Clippy om-harness-model with the edge feature, warnings denied
+        run: cargo clippy -p om-harness-model --features edge --all-targets -- -D warnings
+
+      - name: Test om-harness-model with the edge feature
+        run: cargo test -p om-harness-model --features edge
+
+  # The C-family unit facts of om-code (tree-sitter and its C++ grammar, four
+  # packages, two of them compiled with a C compiler) sit behind the
+  # non-default `c-family` feature (R22 card section 22, H-PARSE-7, packet
+  # CODE-3), so the job above compiles no C for it and its om-code refuses a
+  # C-family file by name. This job builds and tests om-code with the feature:
+  # the mixed-language index, the ABI links and their seams.
+  code-c-family:
+    name: om-code with the c-family feature
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # SHA-256 repository: see the first step of the first job.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install the stable Rust toolchain with clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache the Cargo registry and the target directory
+        uses: Swatinem/rust-cache@v2
+
+      # The om-harness-model suite builds the om-server binary with --offline
+      # (the relay end-to-end test), so every crate of the lock must already be
+      # in the registry cache; the feature-scoped commands of this job fetch
+      # only their own package's.
+      - name: Fetch every crate of the lock
+        run: cargo fetch --locked
+
+      - name: Clippy om-code with the c-family feature, warnings denied
+        run: cargo clippy -p om-code --features c-family --all-targets -- -D warnings
+
+      - name: Test om-code with the c-family feature
+        run: cargo test -p om-code --features c-family
+
+      # Packet CODE-4: `om-loop` passes the feature through to om-code, and
+      # with it reads C-family files into the graph a run asks.
+      - name: Clippy om-harness-model with the c-family feature, warnings denied
+        run: cargo clippy -p om-harness-model --features c-family --all-targets -- -D warnings
+
+      - name: Test om-harness-model with the c-family feature
+        run: cargo test -p om-harness-model --features c-family

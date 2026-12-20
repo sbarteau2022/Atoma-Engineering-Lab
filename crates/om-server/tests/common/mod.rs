@@ -435,6 +435,8 @@ pub fn oracle(
         ms_per_tick: 1,
         pipeline_depth: 1,
         length_history: om_drive::LengthHistory::Withheld,
+        sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+        step_cost: om_drive::StepCost::Reported,
     };
     let mut d = Driver::open(drive, spec, identity.clone()).unwrap();
     d.submit(SchedRequest {
@@ -445,6 +447,7 @@ pub fn oracle(
         stop_tokens: stop.to_vec(),
         cache_salt: identity.digest().0.to_vec(),
         deadline: None,
+        lane: om_sched::types::Lane::interactive(),
     })
     .unwrap();
     d.run_until_idle().unwrap();

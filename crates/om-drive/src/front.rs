@@ -69,7 +69,7 @@ use om_core::Identity;
 use om_engine_sys::engine::OverlapStats;
 use om_ir::text::Span;
 use om_ir::OmError;
-use om_sched::types::{Request, RequestSampling};
+use om_sched::types::{Lane, Request, RequestSampling};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::future::poll_fn;
@@ -94,6 +94,10 @@ pub struct SubmitSpec {
     /// scheduler refuses spans under any other index (refusal 45) and spans
     /// that do not tile the prompt (44).
     pub spans: Option<Vec<Span>>,
+    /// Packet SC-3. The request's class, agent and workflow, recorded with
+    /// the submit and hashed into its input receipt. The scheduler does not
+    /// act on it yet.
+    pub lane: Lane,
 }
 
 /// Why a submit did not give a stream.
@@ -479,6 +483,7 @@ impl ServiceHandle {
             stop_tokens: spec.stop_tokens,
             cache_salt: spec.cache_salt,
             deadline: spec.deadline,
+            lane: spec.lane,
         };
         (req, spec.spans)
     }
@@ -927,6 +932,7 @@ mod tests {
             cache_salt: Vec::new(),
             deadline: None,
             spans: None,
+            lane: Lane::interactive(),
         }
     }
 

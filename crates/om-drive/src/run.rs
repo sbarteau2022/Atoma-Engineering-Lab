@@ -67,7 +67,7 @@
 //! fresh engine would not fail the same way, and the logged `StepFailed`
 //! input is applied as logged.
 
-use crate::config::{DriveConfig, EngineSpec, LengthHistory};
+use crate::config::{DriveConfig, EngineSpec, LengthHistory, SchedPolicy};
 // `ForwardEnv` lets a caller inject a substrate, an accelerator, a kernel
 // registry or model needs. It is reachable from outside the crate only
 // under the `test-seam` feature (off by default; see Cargo.toml).
@@ -505,7 +505,7 @@ pub fn run_with_env(
         spec.executor.backend(),
         env,
         kernels,
-        spec.draft,
+        spec.draft.clone(),
     )?;
     let mut completions = Vec::new();
     for req in requests {
@@ -761,7 +761,7 @@ fn verify_run_inner(
     // Packet LENGTH-HISTORY: reading the run's measured lengths is another
     // scheduler policy, so the record's policy digest says whether the run
     // did. Any other digest replays withheld and is compared below.
-    let drafts = spec.draft.map(|l| l.rules());
+    let drafts = spec.draft.as_ref().map(|l| l.rules());
     let history_digest = om_sched::policy::policy_digest_of(
         crate::policy::HISTORY_POLICY_NAME,
         crate::policy::HISTORY_POLICY_VERSION,
@@ -773,12 +773,70 @@ fn verify_run_inner(
     } else {
         LengthHistory::Withheld
     };
+    // Packet SC-1: the reuse policy, plain (off, shadow) or regulated
+    // (acting), is named by its own digests; any other replays over
+    // fcfs-lazy-lru and is compared below.
+    let reuse_digests = [
+        om_sched::policy::policy_digest_of(
+            om_sched::policy::REUSE_POLICY_NAME,
+            om_sched::policy::REUSE_POLICY_VERSION,
+            om_sched::policy::REUSE_RULES,
+            drafts.as_deref(),
+        ),
+        om_sched::policy::policy_digest_of(
+            crate::policy::REUSE_ACTING_POLICY_NAME,
+            crate::policy::REUSE_ACTING_POLICY_VERSION,
+            crate::policy::REUSE_ACTING_RULES,
+            drafts.as_deref(),
+        ),
+    ];
+    // Packet SC-2: the lane policy, by its own two digests.
+    let lane_digests = [
+        om_sched::policy::policy_digest_of(
+            om_sched::policy::LANE_POLICY_NAME,
+            om_sched::policy::LANE_POLICY_VERSION,
+            om_sched::Policy::rules(&om_sched::FcfsLane),
+            drafts.as_deref(),
+        ),
+        om_sched::policy::policy_digest_of(
+            crate::policy::LANE_ACTING_POLICY_NAME,
+            crate::policy::LANE_ACTING_POLICY_VERSION,
+            crate::policy::lane_acting_rules(),
+            drafts.as_deref(),
+        ),
+    ];
+    // Packet SC-4: the width policy over the lane policy, by its own two
+    // digests. Its answers read only logged step costs, so it replays with
+    // the reported costs whatever the run was fed.
+    let width_digests = [
+        om_sched::Policy::rules(&om_sched::FcfsLane),
+        crate::policy::lane_acting_rules(),
+    ]
+    .map(|inner| {
+        om_sched::policy::policy_digest_of(
+            crate::width::WIDTH_POLICY_NAME,
+            crate::width::WIDTH_POLICY_VERSION,
+            &crate::width::width_rules(inner),
+            drafts.as_deref(),
+        )
+    });
+    let sched_policy = if reuse_digests.contains(&manifest.sched_policy) {
+        SchedPolicy::FcfsReuse
+    } else if lane_digests.contains(&manifest.sched_policy) {
+        SchedPolicy::FcfsLane
+    } else if width_digests.contains(&manifest.sched_policy) {
+        SchedPolicy::FcfsLaneWidth
+    } else {
+        SchedPolicy::FcfsLazyLru
+    };
     let cfg = DriveConfig {
         sched: config.clone(),
         regulator: *reg_log.policy(),
         ms_per_tick: manifest.ms_per_tick,
         pipeline_depth: verify_depth,
         length_history,
+        sched_policy,
+        step_cost: crate::config::StepCost::Reported,
     };
     let identity = recorded.identity().clone();
     // The record states whether the run bound kernels (K-R3): a run whose
@@ -820,7 +878,7 @@ fn verify_run_inner(
         spec.executor.backend(),
         forward_env,
         kernels,
-        spec.draft,
+        spec.draft.clone(),
     )
     .map_err(|e| named(FILE_INPUTS, e))?;
     // The scheduler policy's digest hashes the draft rule (packet B1-LANE):
@@ -834,7 +892,7 @@ fn verify_run_inner(
             format!(
                 "file={FILE_MANIFEST}, logged={}, replay={replay_policy}, replay_draft={}",
                 manifest.sched_policy,
-                spec.draft.map_or("none".to_string(), |l| format!("{:?}", l.length)),
+                spec.draft.as_ref().map_or("none".to_string(), |l| format!("{:?} {:?}", l.length, l.source)),
             ),
         ));
     }

@@ -33,7 +33,8 @@
 //! of a model's forward pass and per band of a step, the one registered
 //! variant, or a refusal that names the operation, the band and the hole
 //! (§3.4.5). [`speculation`] uses it to say which draft lengths may be put
-//! before the regulator at all (§3.6).
+//! before the regulator at all (§3.6). [`verify_cost`] holds what a verify
+//! pass measured on the M1 (PR-SPEC-S1), refusing every cell not sat.
 //!
 //! None of the values is claimed to be optimal. Preregistration PR-AI-1
 //! (§6) is the test of that claim.
@@ -45,6 +46,7 @@ pub mod resolve;
 pub mod rule;
 pub mod speculation;
 pub mod tokenizer;
+pub mod verify_cost;
 
 pub use calibration::{
     in_motion, lossless_receipt, CalibrationRecord, CalibrationStore, DeviceFingerprint,

@@ -1,7 +1,8 @@
 //! The om-harness-model test suite: one test binary. The HTTP client is
 //! tested against the real protocol peer process (never called a model), the
 //! loop end to end against the peer, the real MCP test server and the real
-//! process executor, and the recorder as a program. Three runs recorded on a
+//! process executor, the recorder as a program, and the recorder through
+//! `om-server relay` (packet RELAY-1). Three runs recorded on a
 //! real model are replayed from their files. The tests against a real
 //! endpoint are `#[ignore]`d and need `OM_MODEL_ENDPOINT` and
 //! `OM_MODEL_NAME`.
@@ -12,9 +13,20 @@
 
 mod common;
 
+mod code4_symbols;
+mod ctx1b_options;
+mod ctx2_options;
+mod ctx3_slices;
+mod har_args;
+mod har_live;
 mod http_client;
+mod hw1_options;
+mod index_command;
+mod loop2_options;
 mod loop_e2e;
 mod real_endpoint;
 mod recorded_runs;
 mod recorder;
+mod relay_e2e;
+mod turn_options;
 mod wire_form;

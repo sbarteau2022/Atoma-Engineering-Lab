@@ -14,13 +14,13 @@
 //! refusal, an admission or a hold, an eviction round, a page grant, a
 //! preemption, a batch, a finish.
 //!
-//! # The canonical encoding (input version 2, decision and plan version 1)
+//! # The canonical encoding (input version 3, decision and plan version 1)
 //!
 //! The byte rules are those of [`crate::codec`]. Offsets below are the
 //! offsets a refusal reports.
 //!
 //! ```text
-//! input body    = "om-sched-input" (14 bytes)  version:u16 (=2)
+//! input body    = "om-sched-input" (14 bytes)  version:u16 (=3)
 //!                 seq:u64  prev:digest  policy:digest  event
 //! decision body = "om-sched-decision" (17 bytes)  version:u16 (=1)
 //!                 seq:u64  prev:digest  policy:digest  input:u64  decision
@@ -39,15 +39,21 @@
 //!          | 0x09 request spans                 SubmitTyped
 //!          | 0x0a                             RequestStepAhead
 //! spans    = count:u32 (kind:u8 start:u32 end:u32)*   kind = index in SpanKind::ALL
-//! request  = id:u64 prompt:u32s max_new:u32 sampling stop:u32s salt:bytes deadline
+//! request  = id:u64 prompt:u32s max_new:u32 sampling stop:u32s salt:bytes deadline lane
 //! sampling = 0x01 | 0x02 seed:u64 temperature:f32 top_p:f32 top_k:u32
 //! deadline = 0x01 | 0x02 tick:u64
+//! lane     = class:u8 (<= 7) agent:opt_id workflow:opt_id   (om_ir::lane)
+//! opt_id   = 0x01 | 0x02 id:u64 (id not 0)
 //! config   = page_tokens vocab.. prefix_index:u8 (see `put_config`)
 //! ```
 //!
 //! `bool` is `0x01` false, `0x02` true; an optional digest is `0x01` or `0x02`
 //! and 32 bytes. Decisions are one tag byte and their fields in declaration
-//! order (see [`Decision`]). `decode(encode(x)) == x` and
+//! order (see [`Decision`]). Tag 20 (`AdmittedAhead`, packet SC-2) was
+//! added without a version change: only a policy with an admission order
+//! writes it, so every log of another policy is byte for byte what it was,
+//! and a reader older than the tag refuses it by name. Tag 21 (`Width`, packet
+//! SC-4) likewise: only a policy that answers a width writes it. `decode(encode(x)) == x` and
 //! `encode(decode(b)) == b` for every accepted `b`: one value has one byte
 //! string. The record and log sealing is in [`crate::log`].
 //!
@@ -81,10 +87,47 @@ pub const PLAN_MAGIC: &[u8; 13] = b"om-sched-plan";
 /// The encoding version of decision bodies and plans.
 pub const RECORD_VERSION: u16 = 1;
 /// The encoding version of input bodies. Version 2 (packet DAG-2a) added the
-/// config's `prefix_index` byte and the `SubmitTyped` event (0x09). A log
-/// written at version 1 is refused as an unknown version, by name, not read
-/// as a malformed record (outside review of DAG-2a, N2).
-pub const INPUT_VERSION: u16 = 2;
+/// config's `prefix_index` byte and the `SubmitTyped` event (0x09). Version 3
+/// (packet SC-3) added the request's lane after its deadline. A log written
+/// at an earlier version is refused by name ([`refuse_old_input_version`]),
+/// never read as a malformed record (outside review of DAG-2a, N2) and never
+/// read as if its requests held a lane: a version 2 submit has no lane, and
+/// giving it one would put a value in the record that nobody sent.
+pub const INPUT_VERSION: u16 = 3;
+
+/// What each earlier input version lacks, for the refusal that names it.
+const OLD_INPUT_VERSIONS: [(u16, &str); 2] = [
+    (
+        1,
+        "it predates the config's prefix_index and the typed submit (packet DAG-2a)",
+    ),
+    (
+        2,
+        "it predates the request lane (packet SC-3); its submits carry no lane",
+    ),
+];
+
+/// Refuses an input body written at an earlier version, by name. `bytes` is
+/// the body from its start; `base` the offset of `bytes[0]` in its stream.
+/// Answers `Ok` for anything that is not an earlier input version, which the
+/// ordinary header check then reads or refuses.
+pub(crate) fn refuse_old_input_version(bytes: &[u8], base: usize) -> Result<(), OmError> {
+    let at = INPUT_MAGIC.len();
+    if bytes.len() < at + 2 || &bytes[..at] != INPUT_MAGIC {
+        return Ok(());
+    }
+    let v = u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    match OLD_INPUT_VERSIONS.iter().find(|(old, _)| *old == v) {
+        Some((_, why)) => Err(crate::codec::refuse(
+            &format!("input version {v} is no longer read"),
+            format!(
+                "offset={}, version={v}, supported={INPUT_VERSION}; {why}",
+                base + at
+            ),
+        )),
+        None => Ok(()),
+    }
+}
 
 const MAX_STEP_TOKENS: usize = MAX_SEQS_PER_PLAN * (MAX_DRAFTS + 1);
 const MAX_BLOCK_TOKENS: usize = 1 << 20;
@@ -363,6 +406,17 @@ pub enum Decision {
     /// An internal invariant broke, or a policy answered outside its options;
     /// the core stopped and refuses everything after this.
     Faulted { refusal: Refusal },
+    /// Packet SC-2. The request at index `index > 0` of the waiting queue
+    /// was admitted ahead of the `index` requests in front of it (bounded
+    /// skip-ahead or class order). Written just before its `Admitted`, and
+    /// only under a policy with an admission order
+    /// ([`crate::policy::Policy::admission_order`]): a log made under any
+    /// other policy holds no tag 20, so its bytes did not change.
+    AdmittedAhead { request: u64, index: u32, class: u8 },
+    /// Packet SC-4. The policy answered a width ([`crate::policy::Policy::width`]),
+    /// from 1 to `max_running`. Written only when a policy answers one: a
+    /// log made under a policy that does not holds no tag 21.
+    Width { width: u32 },
 }
 
 // ------------------------------------------------------------------ writing
@@ -491,6 +545,9 @@ fn put_request(w: &mut Writer, r: &Request) {
             w.u64(t);
         }
     }
+    let mut lane = Vec::with_capacity(om_ir::lane::LANE_MAX_BYTES);
+    r.lane.encode_into(&mut lane);
+    w.raw(&lane);
 }
 
 fn put_seq_result(w: &mut Writer, s: &SeqResult) {
@@ -803,6 +860,20 @@ impl Decision {
                 put_page(w, page);
                 put_snap(w, snapshot);
             }
+            Decision::AdmittedAhead {
+                request,
+                index,
+                class,
+            } => {
+                w.u8(20);
+                w.u64(*request);
+                w.u32(*index);
+                w.u8(*class);
+            }
+            Decision::Width { width } => {
+                w.u8(21);
+                w.u32(*width);
+            }
             Decision::Faulted { refusal } => {
                 w.u8(19);
                 put_refusal(w, refusal);
@@ -958,6 +1029,7 @@ fn get_request(r: &mut Reader<'_>) -> Result<Request, OmError> {
         0x02 => Some(r.u64("deadline tick")?),
         tag => return Err(r.unknown_tag("deadline", at, tag)),
     };
+    let lane = r.lane()?;
     Ok(Request {
         id,
         prompt,
@@ -966,6 +1038,7 @@ fn get_request(r: &mut Reader<'_>) -> Result<Request, OmError> {
         stop_tokens,
         cache_salt,
         deadline,
+        lane,
     })
 }
 
@@ -1225,6 +1298,40 @@ impl Decision {
             19 => Decision::Faulted {
                 refusal: get_refusal(r)?,
             },
+            20 => {
+                let request = r.u64("request")?;
+                let iat = r.at();
+                let index = r.u32("index")?;
+                if index == 0 {
+                    return Err(r.refuse_at(
+                        iat,
+                        "an admission ahead is at a queue index above 0",
+                        "index=0",
+                    ));
+                }
+                let cat = r.at();
+                let class = r.u8("class")?;
+                if class > om_ir::lane::LaneClass::MAX.rank() {
+                    return Err(r.refuse_at(
+                        cat,
+                        "an admission ahead names a class rank above the most a lane may have",
+                        format!("class={class}, max={}", om_ir::lane::LaneClass::MAX.rank()),
+                    ));
+                }
+                Decision::AdmittedAhead {
+                    request,
+                    index,
+                    class,
+                }
+            }
+            21 => {
+                let cat = r.at();
+                let width = r.u32("width")?;
+                if width == 0 {
+                    return Err(r.refuse_at(cat, "a width of zero is no width", "width=0"));
+                }
+                Decision::Width { width }
+            }
             tag => return Err(r.unknown_tag("decision", at, tag)),
         })
     }

@@ -388,6 +388,8 @@ pub fn drive_config(f: &Fixture, s: Shape, mode: Mode) -> DriveConfig {
         // Packet ASYNC-1: the driver's default, two steps in flight.
         pipeline_depth: 2,
         length_history: om_drive::LengthHistory::Withheld,
+        sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+        step_cost: om_drive::StepCost::Reported,
     }
 }
 
@@ -425,6 +427,7 @@ pub fn request(id: u64, prompt: Vec<u32>, max_new: u32) -> Request {
         stop_tokens: Vec::new(),
         cache_salt: Vec::new(),
         deadline: None,
+        lane: om_sched::types::Lane::interactive(),
     }
 }
 

@@ -100,6 +100,76 @@ pub struct DriveConfig {
     /// packet, byte for byte. `InRun` is another policy, with a name and
     /// digest of its own, and is refused outside `Acting`.
     pub length_history: LengthHistory,
+    /// Packet SC-1 (`evidence/review/sched-concurrency-r22.txt` D3). The
+    /// scheduler policy the regulator is attached to. `FcfsLazyLru` is the
+    /// policy of every run before the packet, byte for byte. `FcfsReuse`
+    /// is another policy, with a name and digest of its own.
+    pub sched_policy: SchedPolicy,
+    /// Packet SC-4. What a step's logged cost is. `Reported` is every run
+    /// before the packet, byte for byte.
+    pub step_cost: StepCost,
+}
+
+/// Packet SC-1. Which scheduler policy a run uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchedPolicy {
+    /// `fcfs-lazy-lru`: LRU eviction, the most recently admitted sequence
+    /// preempted ([`om_sched::FcfsLazyLru`]).
+    FcfsLazyLru,
+    /// `fcfs-reuse`: the lowest predicted reuse evicted, the lowest
+    /// expected loss preempted with anti-thrash protection, a shrink before
+    /// a preemption ([`om_sched::policy::FcfsReuse`]).
+    FcfsReuse,
+    /// Packet SC-2 (`evidence/review/sched-concurrency-r22.txt` D4).
+    /// `fcfs-lane`: `fcfs-reuse` with bounded skip-ahead admission, class
+    /// order with an overtake bound, a re-admission guard and class-first
+    /// victims ([`om_sched::policy::FcfsLane`]).
+    FcfsLane,
+    /// Packet SC-4 (`evidence/review/sched-concurrency-r22.txt` D1).
+    /// `fcfs-lane+width`: `fcfs-lane` (plain, or regulated in Acting) with
+    /// the width chosen by SV-8's controller (`crate::width::WidthPolicy`).
+    FcfsLaneWidth,
+}
+
+impl SchedPolicy {
+    /// Every policy, in the order a flag lists them.
+    pub const ALL: [SchedPolicy; 4] = [
+        SchedPolicy::FcfsLazyLru,
+        SchedPolicy::FcfsReuse,
+        SchedPolicy::FcfsLane,
+        SchedPolicy::FcfsLaneWidth,
+    ];
+
+    /// The policy's name as its digest states it (packet SC-7: the server's
+    /// `--sched-policy` value). Under an acting regulator the digest names
+    /// the regulated variant; the server offers no acting.
+    pub fn name(self) -> &'static str {
+        match self {
+            SchedPolicy::FcfsLazyLru => om_sched::policy::DEFAULT_POLICY_NAME,
+            SchedPolicy::FcfsReuse => om_sched::policy::REUSE_POLICY_NAME,
+            SchedPolicy::FcfsLane => om_sched::policy::LANE_POLICY_NAME,
+            SchedPolicy::FcfsLaneWidth => crate::width::WIDTH_POLICY_NAME,
+        }
+    }
+
+    /// The policy [`SchedPolicy::name`] names, `None` for any other text.
+    pub fn from_name(name: &str) -> Option<SchedPolicy> {
+        SchedPolicy::ALL.into_iter().find(|p| p.name() == name)
+    }
+}
+
+/// Packet SC-4. What a step's cost, as the scheduler's input log records it
+/// (`StepResult::encode_ns`), is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepCost {
+    /// The executor's own `encode_ns`, as reported. Every run before the
+    /// packet.
+    Reported,
+    /// A stated table instead: a step of `n` rows is logged as costing
+    /// `table[n - 1]` nanoseconds (0, no measurement, past the table's
+    /// end). A simulation input, for the reference engine; the log records
+    /// the value fed, so a replay reads it as it reads a measured one.
+    Table(Vec<u64>),
 }
 
 /// Whether the acting regulator may read the reply lengths the run has

@@ -5,14 +5,19 @@
 //! carried.
 //!
 //! This slice holds the error type and the hole registry (§0.4, §8.6), the
-//! hardware record (§3.4.3) and the model facts that selection reads (§3.4.4).
+//! hardware record (§3.4.3) and the model facts that selection reads (§3.4.4),
+//! among the other typed records listed below; [`lane`] is a request's priority
+//! class and agent and workflow ids (packet SC-3).
 //! No JSON and no `String` identifiers live here (gate G-BND-1).
 
+pub mod code_graph;
+pub mod code_link;
 pub mod core;
 pub mod error;
 pub mod harness;
 pub mod harness_loop;
 pub mod kernel;
+pub mod lane;
 pub mod memory;
 pub mod model;
 pub mod proposal;

@@ -12,6 +12,7 @@
 use crate::abi::{PageRef, SnapRef};
 use crate::determinism::Mode;
 use crate::pages::BlockHash;
+pub use om_ir::lane::{Lane, LaneClass};
 
 /// Longest prompt, in tokens, that the encoding accepts.
 pub const MAX_PROMPT_TOKENS: usize = 1 << 24;
@@ -120,6 +121,11 @@ pub struct Request {
     /// finished if it is not already. `None` means no deadline. A deadline not
     /// after the current tick is refused at submit.
     pub deadline: Option<u64>,
+    /// Packet SC-3. The priority class and the agent and workflow that sent
+    /// the request ([`om_ir::lane`]). Recorded with the submit and hashed into
+    /// its input receipt; the core does not act on it yet (packets SC-1 and
+    /// SC-2 will read it).
+    pub lane: Lane,
 }
 
 /// Why a request finished.
@@ -189,6 +195,14 @@ pub struct SchedStats {
     /// planned ahead: they finish when that step completes, and its token for
     /// them is dropped.
     pub late_finishes: u64,
+    /// Packet SC-1. Evicted blocks computed again later: an evicted block
+    /// whose hash enters the cache again by a step (not by an `Adopt`)
+    /// while it is among the last `page_count` evicted. The ground truth an
+    /// eviction rule's prediction is scored against.
+    pub evicted_reasked_blocks: u64,
+    /// Packet SC-1. Tokens recompute preemptions threw away: the sum of the
+    /// victims' computed tokens at each preemption.
+    pub preempted_tokens: u64,
 }
 
 /// Persistence work the core asks its driver to do (sans-IO). Emitted only

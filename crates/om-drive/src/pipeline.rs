@@ -13,11 +13,11 @@
 //! functions with the inputs read from a log, so a replay is not a second
 //! implementation that could agree with the first by accident.
 
-use crate::config::{DriveConfig, EngineSpec, Executor, LengthHistory, MlxSource};
+use crate::config::{DriveConfig, EngineSpec, Executor, LengthHistory, MlxSource, SchedPolicy};
 use crate::lane::{DraftLane, DraftingPolicy, LaneState, LaneTables};
 use crate::map;
 use crate::policy::{
-    prefill_choice, refuse, refused_enumeration, speculation_choice, Knowledge, RegSide,
+    prefill_choice, refuse, refused_enumeration, speculation_choice, Inner, Knowledge, RegSide,
     RegulatedPolicy, Shared,
 };
 use crate::record::{
@@ -109,6 +109,8 @@ pub(crate) struct Pipeline {
     pub core: SchedulerCore,
     shared: Rc<RefCell<Shared>>,
     pub engine: Engine,
+    /// Packet SC-4. What a step's logged cost is.
+    step_cost: crate::config::StepCost,
     rec: Recorder,
     pub inputs: InputLog,
     pub decisions: DecisionLog,
@@ -272,6 +274,13 @@ fn check_depth(cfg: &DriveConfig) -> Result<(), OmError> {
             "drive.open",
             "pipeline_depth must be 1 or 2",
             format!("pipeline_depth={}", cfg.pipeline_depth),
+        ));
+    }
+    if cfg.length_history == LengthHistory::InRun && cfg.sched_policy != SchedPolicy::FcfsLazyLru {
+        return Err(refuse(
+            "drive.open",
+            "length_history in-run is a rule of the regulated policy over fcfs-lazy-lru; over fcfs-reuse it is not built, nor over fcfs-lane",
+            format!("sched_policy={:?}, length_history=InRun", cfg.sched_policy),
         ));
     }
     if cfg.length_history == LengthHistory::InRun && cfg.regulator.mode() != Mode::Acting {
@@ -464,7 +473,9 @@ impl Pipeline {
             .collect();
         let mode = reg.mode();
         let prep = forward_prep(&identity, env);
-        let lane_state = lane.map(|l| LaneState::new(l, identity.digest(), reg.policy_digest()));
+        let lane_state = lane
+            .clone()
+            .map(|l| LaneState::new(l, identity.digest(), reg.policy_digest()));
         let lane_key = lane_state.as_ref().map(|l| l.key);
         let shared = Rc::new(RefCell::new(Shared {
             reg,
@@ -477,11 +488,28 @@ impl Pipeline {
             backend,
             lane: lane_state,
         }));
-        let regulated = RegulatedPolicy::new(Rc::clone(&shared), mode);
-        let policy: Box<dyn om_sched::Policy> = match lane {
+        let regulated = RegulatedPolicy::over(
+            Rc::clone(&shared),
+            mode,
+            match cfg.sched_policy {
+                SchedPolicy::FcfsLazyLru => Inner::Lru,
+                SchedPolicy::FcfsReuse => Inner::Reuse,
+                SchedPolicy::FcfsLane | SchedPolicy::FcfsLaneWidth => Inner::Lane,
+            },
+        );
+        let mut policy: Box<dyn om_sched::Policy> = match lane {
             Some(l) => Box::new(DraftingPolicy::new(regulated, Rc::clone(&shared), l)),
             None => Box::new(regulated),
         };
+        if cfg.sched_policy == SchedPolicy::FcfsLaneWidth {
+            // Packet SC-4: the width point over the whole of the above.
+            policy = Box::new(crate::width::WidthPolicy::over(
+                policy,
+                &cfg.regulator,
+                cfg.sched.max_running,
+                Rc::clone(&shared),
+            )?);
+        }
         let (core, applied) = SchedulerCore::open(cfg.sched.clone(), pages, snaps, policy)?;
         if core.never_ahead() != served.no_ahead {
             return Err(refuse(
@@ -498,6 +526,7 @@ impl Pipeline {
             core,
             shared,
             engine,
+            step_cost: cfg.step_cost.clone(),
             rec: Recorder::new(identity, cfg.sched.page_tokens, cfg.ms_per_tick, kernels)?,
             inputs: InputLog::new(),
             decisions: DecisionLog::new(),
@@ -1078,7 +1107,17 @@ impl Pipeline {
                 format!("plan_id={plan_id}, cause=\"{e}\""),
             )
         })?;
-        let result = map::step_result(&plan, &report)?;
+        let mut result = map::step_result(&plan, &report)?;
+        if let crate::config::StepCost::Table(t) = &self.step_cost {
+            // Packet SC-4: the stated table's cost for a step of this many
+            // rows, logged as the step's cost.
+            result.encode_ns = plan
+                .seqs()
+                .len()
+                .checked_sub(1)
+                .and_then(|i| t.get(i).copied())
+                .unwrap_or(0);
+        }
         Ok((
             plan,
             Executed::Report {

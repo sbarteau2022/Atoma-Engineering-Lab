@@ -1,0 +1,11 @@
+# A stand-alone probe, not a member of the lab workspace.
+[package]
+name = "r22-probe-sqlite"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }

@@ -209,6 +209,72 @@ fn a_chat_body_becomes_these_ids_the_stop_set_and_the_token_limit() {
     assert_eq!(got.model, None);
 }
 
+/// Packet HAR-LIVE: an assistant message of the history may carry a
+/// `reasoning_content` field (a harness sends back what a provider
+/// returned). The edge reads it and the template renders it as the turn's
+/// reasoning, exactly as it renders reasoning written between the marks in
+/// the content; a null field is no field. Before this packet the request
+/// was refused, naming `feature=reasoning_content`.
+#[test]
+fn a_reasoning_content_field_in_the_history_is_rendered_as_the_turns_reasoning() {
+    let ids = |body: &str| {
+        small_edge()
+            .prepare(TextRoute::ChatCompletions, body.as_bytes(), 100, 100)
+            .unwrap_or_else(|e| panic!("{body}: {e}"))
+            .request
+            .prompt_tokens
+    };
+    let field = ids(
+        r#"{"messages":[{"role":"user","content":"abc"},{"role":"assistant","content":"c","reasoning_content":"b"}],"temperature":0,"max_tokens":4}"#,
+    );
+    // "<x>u:abc;" "<x>A:b|c;" and the generation prompt "<x>a:".
+    assert_eq!(
+        field,
+        [259, 117, 58, 257, 59, 259, 65, 58, 98, 124, 99, 59, 259, 97, 58]
+    );
+    // The same turn with its reasoning between the marks in the content.
+    let marks = ids(
+        r#"{"messages":[{"role":"user","content":"abc"},{"role":"assistant","content":"(b)c"}],"temperature":0,"max_tokens":4}"#,
+    );
+    assert_eq!(field, marks);
+    // A null field is no field: the content is split as before.
+    let null = ids(
+        r#"{"messages":[{"role":"user","content":"abc"},{"role":"assistant","content":"(b)c","reasoning_content":null}],"temperature":0,"max_tokens":4}"#,
+    );
+    assert_eq!(null, marks);
+    // Before the last user query the field is dropped, as the template
+    // drops it: "<x>u:abc;" "<x>a:c;" "<x>u:ab;" "<x>a:".
+    let before = ids(
+        r#"{"messages":[{"role":"user","content":"abc"},{"role":"assistant","content":"c","reasoning_content":"b"},{"role":"user","content":"ab"}],"temperature":0,"max_tokens":4}"#,
+    );
+    assert_eq!(
+        before,
+        [259, 117, 58, 257, 59, 259, 97, 58, 99, 59, 259, 117, 58, 256, 59, 259, 97, 58]
+    );
+    // A field that is not a string is a body the edge does not read, and a
+    // field on a message that is not the assistant's is invalid.
+    let e = refusal(
+        TextRoute::ChatCompletions,
+        r#"{"messages":[{"role":"user","content":"abc"},{"role":"assistant","content":"c","reasoning_content":7}],"temperature":0,"max_tokens":4}"#,
+        100,
+        100,
+    );
+    assert!(matches!(e, OmError::Invalid(_)), "{e}");
+    let e = refusal(
+        TextRoute::ChatCompletions,
+        r#"{"messages":[{"role":"user","content":"abc","reasoning_content":"b"}],"temperature":0,"max_tokens":4}"#,
+        100,
+        100,
+    );
+    assert_eq!(
+        e,
+        OmError::Invalid(
+            "a message that is not the assistant's carries a reasoning_content field (message=0, role=user)"
+                .into()
+        )
+    );
+}
+
 #[test]
 fn a_completion_body_becomes_the_ids_of_its_prompt_with_no_template() {
     let got = small_edge()
@@ -350,7 +416,7 @@ fn what_the_edge_cannot_carry_is_refused_by_name_and_what_is_wrong_is_invalid() 
             100,
         ),
         OmError::Invalid(
-            "body is not a valid text request: unknown field `frequency_penalty`, expected one of `prompt`, `max_tokens`, `stream`, `model`, `temperature`, `top_p`, `seed`, `n` at line 1 column 65"
+            "body is not a valid text request: unknown field `frequency_penalty`, expected one of `prompt`, `max_tokens`, `stream`, `model`, `temperature`, `top_p`, `seed`, `n`, `lane` at line 1 column 65"
                 .into()
         )
     );
@@ -1167,6 +1233,7 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
                 pipeline_depth: 1,
                 pipeline_depth_asked: 1,
                 no_step_ahead: None,
+                sched_policy: "fcfs-lazy-lru",
                 ingress: 1,
                 faults: Arc::default(),
             },
@@ -1330,5 +1397,108 @@ async fn the_real_files_write_mlx_lms_recorded_ids_as_the_reply_a_person_would_r
         j["om"]["egress"],
         serde_json::json!({"ids": 9, "bytes": 32, "special_ids": 0, "bytes_held": 0})
     );
+    srv.shutdown().await;
+}
+
+// ---- packet SC-3: the request's lane --------------------------------------------------------------
+
+fn lane(class: u8, agent: Option<u64>, workflow: Option<u64>) -> om_ir::lane::Lane {
+    om_ir::lane::Lane {
+        class: om_ir::lane::LaneClass::from_rank(class).unwrap(),
+        agent: agent.and_then(std::num::NonZeroU64::new),
+        workflow: workflow.and_then(std::num::NonZeroU64::new),
+    }
+}
+
+/// `body` with `member` added at the end.
+fn with(body: &str, member: &str) -> String {
+    format!("{},{member}}}", body.strip_suffix('}').unwrap())
+}
+
+#[test]
+fn a_text_body_with_no_lane_is_interactive_and_a_lane_is_read_as_given() {
+    for (route, body) in [
+        (TextRoute::ChatCompletions, CHAT),
+        (TextRoute::Completions, COMPLETION),
+    ] {
+        let got = |b: &str| small_edge().prepare(route, b.as_bytes(), 100, 100);
+        assert_eq!(got(body).unwrap().request.lane, lane(0, None, None));
+        assert_eq!(
+            got(&with(body, r#""lane":null"#)).unwrap().request.lane,
+            lane(0, None, None)
+        );
+        assert_eq!(
+            got(&with(
+                body,
+                r#""lane":{"class":1,"agent":3,"workflow":18446744073709551615}"#
+            ))
+            .unwrap()
+            .request
+            .lane,
+            lane(1, Some(3), Some(u64::MAX))
+        );
+        assert_eq!(
+            got(&with(body, r#""lane":{"workflow":9}"#))
+                .unwrap()
+                .request
+                .lane,
+            lane(0, None, Some(9))
+        );
+        assert_eq!(
+            got(&with(body, r#""lane":{"class":7,"agent":null}"#))
+                .unwrap()
+                .request
+                .lane,
+            lane(7, None, None)
+        );
+        for (member, want) in [
+            (r#""lane":{"class":8}"#, "class=8, max=7"),
+            (r#""lane":{"class":300}"#, "class=300, max=7"),
+            (r#""lane":{"agent":0}"#, "agent 0 is not an id"),
+            (r#""lane":{"workflow":0}"#, "workflow 0 is not an id"),
+            (r#""lane":{"priority":1}"#, "unknown field `priority`"),
+            (r#""lane":{"class":-1}"#, "integer `-1`"),
+        ] {
+            let e = got(&with(body, member)).unwrap_err();
+            assert!(
+                matches!(e, OmError::Invalid(_)) && e.to_string().contains(want),
+                "{route:?} {member}: {e:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_generate_route_submits_the_lane_defaults_to_interactive_and_refuses_a_class_by_name() {
+    let (engine, mut rx) = EngineHandle::channel(4);
+    let srv = start(engine, ServerConfig::default()).await;
+    let plain = r#"{"prompt_tokens":[1,2,3],"max_new_tokens":1}"#;
+    for v in BOTH {
+        for (body, want) in [
+            (plain.to_string(), lane(0, None, None)),
+            (
+                with(plain, r#""lane":{"class":1,"agent":5,"workflow":6}"#),
+                lane(1, Some(5), Some(6)),
+            ),
+            (with(plain, r#""lane":{"class":4}"#), lane(4, None, None)),
+        ] {
+            let mut script = tokens(&[7]);
+            script.push(done(FinishReason::Length));
+            let (status, _, bytes, request) =
+                exchange(v, &srv, &mut rx, "/v1/generate", &body, script).await;
+            assert_eq!(status, StatusCode::OK, "{v:?} {body}: {bytes:?}");
+            assert_eq!(request.lane, want, "{v:?} {body}");
+        }
+        // Refused at the edge, by name, and never submitted.
+        for (member, want) in [
+            (r#""lane":{"class":8}"#, "class=8"),
+            (r#""lane":{"agent":0}"#, "agent 0 is not an id"),
+        ] {
+            let (status, j) = answer(v, &srv, "/v1/generate", &with(plain, member)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{v:?} {member}: {j}");
+            assert!(j.to_string().contains(want), "{v:?} {member}: {j}");
+        }
+        assert!(rx.try_recv().is_err(), "a refused lane is never submitted");
+    }
     srv.shutdown().await;
 }

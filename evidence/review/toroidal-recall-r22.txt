@@ -1,0 +1,382 @@
+TOROIDAL RECALL (R22): ground, preregister, build, test in the cloud, wire in
+Author: thread "Wire toroidal recall into the served path", 2026-12-19. Base: main 846f244.
+Asked by the owner 2026-12-19 03:01Z: "Run r22 on the torodial recall, test it in the cloud
+and wire it in". Parts 1 to 4 are written and committed BEFORE any number of part 6 is run.
+
+1. CONTEXT (the code this lands in)
+  1.1 crates/om-torus/src/recall.rs (T-B). A Sequence holds one RunningQ state of the D-2
+      kernel k(D) = (1 + cos D)^n (Part K) over (weight, phase, value) triples, reads it at
+      a query phase, and returns Recall(Q32.31 quotient) or Miss -> Hold, with a chained
+      SHA-256 receipt. Callers: its tests only (ONE_MIND §8.7 row "om-torus::recall").
+  1.2 THE HOLE. The read returns a scalar (a kernel-weighted mean of stored values), not a
+      token. POSTULATE P-KV in the same file says §3.7 maps no key onto a phase and the
+      caller must pass one; nothing on main does. So "recall asked first, the recalled
+      token emitted" (PR-RECALL-1 arm B) has no defined token and no defined address. A
+      wire from the server to recall.rs as it stands would be a wire to a number nobody
+      can emit: it would only look done (standing rule 2026-12-17).
+  1.3 The served place a recall can enter losslessly already exists: draft lane S
+      (crates/om-drive/src/lane.rs, B1-LANE / LANE-LINEAR). Off by default
+      (`om-server serve --engine reference --draft lookup`); the scheduler asks the draft
+      rule for a step of one greedy decode sequence; the proposal is typed
+      (om_ir::proposal::Proposal), bound to model identity, prefix chain hash, regulator
+      policy digest and step; the regulator admits or refuses it and receipts the verdict;
+      only admitted tokens are planned; the executor's exact greedy verify (U-1) emits the
+      tokens of the run without the lane. Lane S reads only the sequence's own tokens.
+  1.4 What PR-RECALL-1 (ONE_MIND §6, DRAFT) needs from this: arm B = "the recall read asked
+      first at every emitted position ... on Recall the recalled token is emitted, on Hold
+      or Miss the model generates"; arm C = B with the store empty; arm D = an exact
+      token-suffix drafter over the same HOME store (SuffixDecoding / prompt lookup form),
+      drafts verified under the greedy rule; its exactness rule voids any hit that changes
+      a reply. Its store is written from HOME sessions only. None of A-3's sessions exist
+      yet, so no PR-RECALL-1 sitting can run; this packet builds the arm, it does not sit it.
+  1.5 Neighbours: om-dag (typed context DAG, exact shared start), PR 132 (lane S relational
+      address; 61-90% of next phrases are new to the session, "which is recall, not the
+      lane"), H3 x T2 addressing in MetaHackathon hypermind-nested-kv (owner's source ruling
+      2026-12-17), the Q12 rule (lossless first).
+
+2. FRONTIER (FRONTIER.md block A-SPEC, read 2026-12-15, re-read here)
+  F-1 Lookup stores replace draft models losslessly and it is old news: REST (LIT-A-SPEC-01),
+      prompt lookup, SuffixDecoding (-03), SAM decoding (-04). Every drafted token is checked.
+  F-2 SuffixDecoding: suffix trees over prompts and earlier outputs across requests; scores
+      candidate continuations by how often they followed, speculates more when acceptance
+      is likely; up to 5.3x on agent work. That is frequency consensus over the store.
+  F-3 LIT-A-SPEC-08 (van den Bosch 2026): most-recent match beats earliest; "weighting and
+      backoff add nothing at 30-40x the drafting cost"; abstaining on weak evidence saves
+      energy. THIS IS THE PRIOR AGAINST A KERNEL-WEIGHTED READ OVER TOKEN CONTEXTS.
+  F-4 Oilbird (-06): about half of what the best exact drafter misses on tool traffic is in
+      the store but unreachable by exact match; a second key (cosine over the verifier's
+      hidden states) lifts accepted length 24-29%. The gain came from a SEMANTIC key.
+  F-5 kNN-LM (-24..28): emitting the lookup without verify is lossy; ruled out by Q12.
+  Reading: the frontier says (a) the read must be a drafter verified by the model, (b) the
+  exact suffix over the store is the bar, (c) weighting token contexts is predicted to add
+  nothing, (d) where relational keys paid, the key came from the model's own states.
+
+3. DESIGN (what is built; parameters fixed here, none tuned afterwards)
+  3.1 Address. A context's address is a point on the torus T^D: for the last L tokens,
+      theta_j = sum_{i=0..L-1} (u_j(t_{-i}) >> i)  (mod 2^32 turns), u_j(t) a fixed 32-bit
+      hash of (seed, j, t). Weight 2^-i per step back: the most recent tokens set the angle,
+      older ones bend it less and less. Exact integer arithmetic, wraps by definition.
+      D = 8, L = 16, seed fixed in code. This closes P-KV for token contexts; it is NOT a
+      semantic key (F-4): with token hashes, near means "agrees on recent tokens".
+  3.2 Score. k(D) = ((1 + cos pi a) / 2)^n per dimension, a = D as a signed Q32.31 angle in
+      units of pi (the wrapped u32 difference is that word exactly), cos by om-fixed CORDIC,
+      n = 4 (the kernel's degree), summed over the D dimensions in i64. Every step is
+      integer: the score of a candidate is bit-exact on any machine.
+  3.3 Store. Token streams (one per session or file) with their stream ids; an exact
+      typed link first: an index from the last three tokens (the minimum match of
+      LIT-A-SPEC-08) to the positions that followed them, oldest first; the most recent
+      M = 1024 positions of a bucket are the candidates (cap stated, same for every arm).
+      A candidate from the asking stream itself is not taken (the store is cross-session;
+      the session is lane S's). Store digest = SHA-256 over parameters and tokens.
+  3.4 Read rules (draft at most 16 tokens, never past the end of a candidate's stream):
+      D1 recent  (arm D, prompt lookup / REST form): longest exact backward match among
+                 candidates (>= 3), ties to the most recent; draft as many tokens as the
+                 match is long (lane S's MatchLength rule), at most 16.
+      D2 freq    (SuffixDecoding form): candidates with the longest exact match; then token
+                 by token the continuation token with the most candidates, keeping only the
+                 candidates that agree; stop when the top token's share is below 1/2.
+      B  torus   (the toroidal read): every candidate weighted by its score (3.2); token by
+                 token the continuation token with the most weight, keeping the agreeing
+                 candidates; stop when the top share of weight is below 1/2 (Hold).
+      B0 flat    (ablation of B): B with every weight 1.
+      Verdicts: Recall(tokens, record) when the first token clears its share; Hold when the
+      bucket is not empty but no token clears; Miss when the bucket is empty. Each answer
+      chains a receipt (store digest, rule, context digest, verdict, tokens).
+  3.5 Wiring. Lane R in om-drive beside lane S: same Proposal envelope with a new kind
+      Recall (tag 0x03), its own proposer key ("recall"), same regulator binding, same
+      exact verify. Server: `--draft recall --recall-store FILE [--recall-rule R]`, OFF by
+      default, reference engine only (as lane S; the MLX executor refuses drafts today).
+      The store digest and rule are in the lane's rules text, so the scheduler policy
+      digest binds them and a replay with another store is refused.
+
+4. PREREGISTRATION (frozen at this commit; part 6 reports against it unchanged)
+  Workload (cloud, real Qwen3.5-0.8B tokenizer, branch fixtures/qwen35-tokenizer; text as
+  its own model: a drafted token is accepted while it equals the next token of the text,
+  as the greedy model would on its own output; this is not M1 acceptance):
+    CODE  : HOME = every .rs file of crates/om-sched, om-drive, om-ir, om-server at 846f244;
+            HELD-OUT = every .rs file of crates/om-torus, om-regulator, om-harness, om-dag.
+    PROSE : ONE_MIND.md at 846f244 cut at its 14 "## " sections (text before the first is
+            dropped); HOME = sections 0, 2, 4, ..., 12,
+            HELD-OUT = sections 1, 3, ..., 13 (one stream per section).
+    JSONL : evidence/intake/tokenizer/tool-parity/cases.jsonl at 846f244, one stream per
+            line; HOME = first half of the lines, HELD-OUT = second half.
+  HOME figure = asking each HOME stream with the store of the other HOME streams
+  (leave-one-stream-out); HELD-OUT figure = asking each HELD-OUT stream with the HOME store.
+  Decode loop simulated: at each position ask, accept the common prefix a of draft and
+  text, advance a + 1 (one model step). Metrics per arm and split: tokens per step (T/S),
+  share of steps with a draft (cover), accepted / drafted (precision), ns per ask.
+  Hypotheses (HELD-OUT decides; HOME printed beside):
+    H1 (frontier prior F-3, expected HOLD): B's T/S is within 2% (relative) of D1's or
+       below it, on all three corpora.
+    H2 (the toroidal claim, expected FAIL): B's T/S exceeds both D1's and D2's by >= 5%
+       relative on at least 2 of the 3 corpora.
+    H3 (does the kernel do anything): B's T/S exceeds B0's by >= 2% relative on >= 2 of 3.
+    H4 (restraint): B's precision exceeds D1's by >= 10 points on >= 2 of 3.
+    H5 (cost): B's ns per ask is <= 30x D1's (F-3's 30-40x figure), on all three.
+  Consequences, fixed now:
+    - The served lane R is wired whatever the result (the owner asked for the wire, and
+      PR-RECALL-1 cannot sit arm B without it), OFF by default.
+    - Its default rule (--recall-rule unset) is the arm with the best HOME T/S summed over
+      the three corpora, chosen on HOME only; the toroidal rule stays selectable by name.
+      If H2 fails, the card says the toroidal score over token-hash addresses adds nothing
+      the published drafters lack, and names the next arm: the same kernel over a SEMANTIC
+      address (phases from the served model's hidden states, F-4), which needs the M1.
+    - No PR-RECALL-1 cell is read from this; these are cloud proxies only.
+
+5. BUILD (written after part 4's commit 9dd9c66, which was pushed before any number)
+  5.1 crates/om-torus/src/recall_store.rs: Store (build from id streams, encode/decode a
+      versioned file "OMRSTORE" v1, SHA-256 digest over the encoding), the address of 3.1,
+      the score of 3.2, the four rules of 3.4, verdicts Recall/Hold/Miss, and Chain (the
+      receipt chain of 3.4). Tests crates/om-torus/tests/recall_store.rs (8): round trip and
+      digest, refusals by name, each rule's choice on hand-built stores, cap and stream end,
+      a case where the torus and the flat vote disagree as designed, the chain binding every
+      field, and a pinned digest of addresses and scores (every quantity is an integer, so
+      the digest must be equal on the M1; owed: run it there).
+  5.2 Lane R: om-drive lane.rs (DraftSource::{Session, Recall}, RecallLane, proposer key
+      "recall", rules text naming store digest, parameters and rule), om-ir ProposalKind::Recall
+      (tag 0x03), om-server flags --draft recall --recall-store FILE --recall-rule R (also on
+      verify-run), subcommand `om-server recall-store --out FILE IDS...` (ids as `om-server ids`
+      writes them). Tests: lane unit tests (proposal tokens, kind, prefix binding, length, cap
+      and stop-token cuts, Miss/Hold propose nothing, chain per read, forget), rules text and
+      lane equality by digest; CLI parse and store-builder refusals; end to end over HTTP on
+      the reference engine (crates/om-server/tests/recall_lane.rs): for rules freq, torus and
+      recent, every reply equals the run without the lane, proposals are admitted, all of
+      kind Recall under key "recall", recalled tokens survive the verify, and the record
+      verifies only with the same store and rule (refused with no lane, another store,
+      another rule, or lane S).
+  5.3 Deviations from part 3, declared: V-1 the cosine is read from a 65,536-entry table
+      built once from om-fixed's CORDIC at the angle's top 16 bits (2^-16 turn), so a read
+      costs 8 lookups per candidate; still integer and bit-exact. V-2 [Rule::Recent] compares
+      at most 64 tokens back (MAX_COMPARE). V-3 a candidate with no stored token after it is
+      not a candidate. None changes a rule's definition in 3.4.
+  5.4 Measurement tool: scripts/bench/recall_store.sh (corpora pinned to 846f244 as part 4
+      says) and scripts/bench/recall_store/ (its own workspace). Output:
+      evidence/review/toroidal-recall-r22.out.txt. 18 s on the cloud host.
+
+6. RESULTS (cloud, 2026-12-19; text as its own model; not M1 acceptance; parameters as in 3)
+  6.1 Tokens per model step (T/S), HELD-OUT (HOME beside):
+                 recent(D1)      freq(D2)        torus(B)        flat(B0)
+      CODE       1.2930 (1.4736) 1.3061 (1.5063) 1.2729 (1.4452) 1.2734 (1.4460)
+      PROSE      1.1312 (1.1025) 1.1381 (1.1083) 1.1331 (1.1044) 1.1335 (1.1060)
+      JSONL      3.6913 (4.8548) 4.1517 (5.3697) 3.8490 (5.0484) 3.8490 (5.0127)
+      HELD-OUT B against D1: CODE -1.55%, PROSE +0.17%, JSONL +4.27%. B against D2: -2.54%,
+      -0.44%, -7.29%. B against B0: -0.04%, -0.04%, +0.00%. Precision (accepted over drafted)
+      B minus D1: -4.7, -8.0, -16.6 points. ns per ask B over D1: 5.1x, 3.9x, 1.5x.
+      JSONL is small (19 + 19 streams, 3,563 store tokens): read its figures as indicative.
+  6.2 Verdicts against part 4, unchanged:
+      H1 FAILS, on JSONL only (B +4.27% over D1; within 2% or below on CODE and PROSE).
+      H2 FAILS on all three: B beats neither D1 nor D2 by 5% anywhere; it loses to D2 on all.
+      H3 FAILS: the toroidal weight changes T/S by under 0.05% against the flat vote on
+         HELD-OUT. Over token-hash addresses the kernel does nothing measurable.
+      H4 FAILS: B's precision is LOWER than D1's on all three (consensus drafts run longer).
+      H5 HOLDS: B costs 1.5x to 5.1x D1 per ask, under the 30x line.
+      What does carry: consensus over the store beats single most-recent copying where the
+      store repeats itself (D2 over D1: +1.0% CODE, +0.6% PROSE, +12.5% JSONL on HELD-OUT),
+      which is SuffixDecoding's published finding (F-2), reproduced on our token streams.
+  6.3 Consequences, as part 4 fixed them:
+      - Lane R is wired, off by default (`--draft recall`), every rule selectable by name.
+      - Default rule = freq: HOME T/S summed over the three corpora is recent 7.4309, freq
+        7.9843, torus 7.5980, flat 7.5647 (chosen on HOME only).
+      - The toroidal score over token-hash addresses adds nothing the published drafters
+        lack. The frontier predicted this (F-3) and the measurement agrees.
+  6.4 Fail forward: what this rules out and what it points at.
+      Ruled out: the D-2 kernel as a re-weighting of contexts that already share an exact
+      three-token link, when the address is folded from token hashes. Within such a bucket
+      the hash address only restates "how many older tokens also agree", which the exact
+      match already sees; the kernel's smoothness has nothing to act on (authors' reading;
+      the per-bucket score spread was not measured).
+      Pointed at: the kernel needs an address in which NEAR MEANS SIMILAR, not EQUAL: phases
+      from the served model's own hidden states at committed positions (Oilbird's second key,
+      F-4, +24-29% accepted length on tool traffic), folded onto T^D and scored by the same
+      integer kernel, used where the exact link misses (store first exact, then toroidal).
+      That needs the model's states, so it runs on the M1, not in this container (no weights
+      here; Hugging Face is not reachable from the cloud host). Proposed packet TORUS-SEM:
+      preregister on HOME of the A-3 sessions, arms D2 (exact, freq) vs D2 + toroidal
+      semantic fallback, kill if the fallback adds under 5% T/S on HELD-OUT.
+  6.5 What this does not show: any M1 time, joule or acceptance figure; any PR-RECALL-1
+      cell (its preconditions (a), (c), (d) are still unmet); lane R together with lane S
+      in one run (each is served alone today).
+
+7. ARM TORUS-REL: A RELATIONAL (CODE-GRAPH) ADDRESS. PREREGISTERED BEFORE ANY NUMBER.
+  Asked: Stewart 2026-12-19 04:35Z ("This of the same concept as the code graph that's native
+  to the brigade"), go 04:42Z. Reading: part 6.4's "near means similar" address, built from
+  the typed relational context the brigade's code graph carries, instead of token hashes
+  (wording) or hidden states (needs the M1). Cloud-testable on CODE because it needs no
+  model weights.
+  7.1 Grounding.
+      - Frontier: Oilbird (F-4, LIT-A-SPEC-06) is the pattern: exact key first, a second key
+        where near means similar, drafts still verified. Its second key is hidden states;
+        here it is structure. Lane-recency card parts 9-10 (PR 132) measured a SHAPE address
+        on these corpora: +5-10% accepted tokens but 71-94% empty drafts. That is the prior:
+        coverage, not precision, limits a second key.
+      - Code graph in the repo today: om-bench K-CODE (file-level import edges, PR-MEM-3)
+        is too coarse for a per-token address. The symbol-level graph (harness card §22,
+        packets CODE-1..5, syn + tree-sitter) is proposed, not built. So this arm uses the
+        token-level slice of that graph that can be computed honestly now: the typed
+        CONTAINMENT path (which scopes enclose this token, and of what kind). Cross-symbol
+        edges (calls, uses, defines) are NOT in this arm.
+      - No future leak: the address of a position may use only the bytes up to it. A probe
+        (tree-sitter 0.27.3, tree-sitter-rust 0.24.2) showed a parse of an unfinished prefix
+        collapses the open scopes into one ERROR node (`fn main() { let x = foo(1, ` ->
+        integer_literal < ERROR < source_file), so a prefix parse loses exactly the structure
+        wanted. The honest address is therefore a prefix-only typed SCOPE TRACKER over the
+        raw source bytes (comments, strings, raw strings, chars and lifetimes skipped):
+        each `{` `(` `[` pushes a scope typed by what opened it, each closer pops.
+  7.2 The scope address.
+      Scope kinds: `{` typed by the last keyword since the previous `;` `{` `}` at the same
+      depth (fn, impl, trait, mod, struct, enum, union, match, if, else, for, while, loop,
+      unsafe, async, closure `|..|`, arm `=>`), else struct-literal after an identifier, else
+      block. `(`: macro after `!`, params after `fn <name>`, call after an identifier or a
+      closer, else group. `[`: attribute after `#`, index after an identifier or a closer,
+      else array. Level 0 of the path is the current statement's lead keyword (let, return,
+      if, match, use, pub, fn, impl, struct, enum, const, static, type, mod, trait, for,
+      while, loop, else expr). Path = level 0, then the scopes innermost first, depth <= 16.
+      Each position's token is mapped to source bytes through the tokenizer's own id bytes
+      (a file whose id bytes do not concatenate to its source is excluded and counted).
+      Address: theta_j = sum_i (unit(seed', j, kind_i) >> i) mod 2^32, D = 8, the same
+      integer kernel (1+cos)^4 and table as part 3; seed' = seed ^ 0x73636f7065 ("scope").
+  7.3 Arms (CODE only; HOME leave-one-stream-out and HELD-OUT, corpora of part 4).
+      F         freq (the lane default, part 6.3).
+      S1-scope  F's exact candidates, consensus weighted by the scope kernel.
+      FB-*      F's verdict when F has exact candidates; when F misses, the last-token
+                bucket (the most recent <= 1024 positions with the same last token and a
+                stored token after them, outside the excluded stream) votes through the
+                consensus of part 3.4, with 16 voters chosen per arm:
+      FB-scope  the 16 highest scope-kernel scores, weighted by score.
+      FB-hash   the 16 highest token-hash scores (the store's own address), weighted.
+      FB-flat   the 16 most recent, weight 1 (no address).
+      FB-exact  the 16 most recent whose scope path's first 4 levels equal the query's,
+                weight 1 (exact structure, no kernel).
+      FB-oracle as FB-scope, the path read from a FULL-FILE tree-sitter parse (named
+                ancestors' kind ids). It sees the future: a diagnostic ceiling for a better
+                parser, never a candidate rule.
+      Metrics as part 4, plus on fallback steps alone: cover and precision.
+  7.4 Hypotheses (HELD-OUT decides; HOME printed beside).
+      H-R1 (the second key pays): FB-scope T/S exceeds F's by >= 2% relative.
+      H-R2 (structure beats wording at equal machinery): FB-scope exceeds FB-hash by >= 2%.
+      H-R3 (the kernel acts on a relational address): FB-scope exceeds FB-flat by >= 2% and
+           is not below FB-exact.
+      H-R4 (expected to HOLD, re-weighting inside the exact bucket, part 6.4): S1-scope is
+           within 1% of F.
+      H-R5 (cost): FB-scope ns per ask <= 30x F's.
+      Prior: H-R1 small or failing (lane card parts 9-10); H-R2 expected to hold.
+  7.5 Consequences, fixed now.
+      - H-R1 and H-R2 hold: the scope address goes into om-torus recall_store as a second key
+        (rule `scope`, exact first) selectable on lane R, in PR 135, with tests; the default
+        moves only if its HOME T/S beats freq's (HOME-only choice, as part 4).
+      - H-R2 fails: the syntax containment path is not the relational address; the next arm
+        is the symbol-level code graph (cross-symbol typed edges, harness CODE-1) or hidden
+        states (TORUS-SEM, M1). Nothing is built into crates/.
+      - FB-oracle well above FB-scope (>= 2% T/S) with H-R2 holding: structure helps and the
+        prefix tracker is the limit; the next step is a parser that types open scopes better.
+      - No PR-RECALL-1 cell, no M1 figure, no prose or JSONL claim is read from this.
+  7.6 Results (run: scripts/bench/recall_store.sh rel; full output beside this card in
+      toroidal-recall-r22.rel.out.txt; CODE corpora of part 4, 0 streams excluded).
+      HELD-OUT T/S (HOME in brackets); fallback precision, ns per ask:
+        F          1.3061 (1.5063)                       6848
+        S1-scope   1.2894 (1.4707)                      13312
+        FB-scope   1.4597 (1.6789)  fb_prec 0.1055      25526
+        FB-hash    1.4053 (1.6170)  fb_prec 0.0838      29751
+        FB-flat    1.4081 (1.6176)  fb_prec 0.0569       8505
+        FB-exact   1.4445 (1.6591)  fb_prec 0.0764      13234
+        FB-oracle  1.4789 (1.7003)  fb_prec 0.1190      27089
+      Fallback cover (share of fallback steps that draft) ~0.33 for FB-scope.
+      The store's own rule (scope(store), om-torus read_scoped with a kept cursor) prints
+      the same figures as the bench arm FB-scope on every column, HOME and HELD-OUT: the
+      build is the measured arm.
+      Verdicts:
+        H-R1 HOLDS: FB-scope / F = 1.1176 (+11.8%, bar 2%).
+        H-R2 HOLDS: FB-scope / FB-hash = 1.0387 (+3.9%, bar 2%).
+        H-R3 HOLDS: FB-scope / FB-flat = 1.0367 (+3.7%), and above FB-exact (+1.05%).
+        H-R4 FAILS, narrowly: S1-scope / F = 0.9872 (-1.28%, bar 1%). Re-weighting inside
+             the exact bucket costs a little, as part 6.4 found for torus; not built.
+        H-R5 HOLDS: 25526 / 6848 = 3.7x (bar 30x).
+        FB-oracle / FB-scope = 1.013 (+1.3%, under the 2% bar): the prefix tracker is
+             not the limit; a better parser of open scopes buys little here.
+      What the numbers say, without flattering them:
+        - Most of the gain is having a second key at all: FB-flat alone is +7.8% over F.
+          Structure adds 3.7-3.9 points on top, and the kernel on the relational address
+          beats exact structure matching by 1 point.
+        - The token-hash address (the store's own, part 3) does no better than no address
+          (FB-hash 1.4053 vs FB-flat 1.4081). This is the answer to "why did the toroidal
+          read add nothing": its address carried wording, not relation.
+        - Fallback precision is low (10.6% of fallback drafts' tokens are accepted). T/S
+          counts only what is accepted; what failed drafts cost in verify on the M1 is not
+          measured (SPEC-S1 owes it). The gain is a cloud token-level figure, not tok/s.
+  7.7 Build (consequence 7.5, first line).
+      - crates/om-torus/src/scope.rs: the prefix-only scope tracker (moved from the bench,
+        unchanged logic, 3 unit tests).
+      - om-torus recall_store: rule `scope` (tag 5). A store may carry a byte table (id ->
+        token bytes, format v2); a store without one still writes v1 bytes, so every
+        existing digest is unchanged. read_scoped(ctx, cursor, exclude): the exact 3-token
+        key first (= freq); on a miss, the last-token bucket (<= 1024 most recent) votes
+        through the top 16 scope-kernel scores. ScopeCursor keeps the tracker per sequence
+        and restarts when the context does not extend the one it saw; a kept cursor reads
+        the same as a fresh one (test).
+      - om-drive lane R: one cursor per sequence under rule scope, dropped with the
+        sequence. om-server: `recall-store --tokenizer-dir DIR` writes the byte table from
+        the tokenizer's program; `--recall-rule scope` is refused for a store without a
+        table and for a table that differs from --tokenizer-dir's in any id. Served
+        end-to-end test (tests/recall_lane.rs) passes under scope, and fails verify when
+        the same streams come without a table.
+      Deviations, recorded:
+        - Store fix found while building: read() returned Miss on an empty exact bucket
+          before the fallback could run; scope is handled first now (test covers it).
+        - The default stays freq. 7.5 says the default moves "only if" scope beats freq on
+          HOME; it does (1.6789 vs 1.5063), but that condition is necessary, not
+          sufficient: scope is measured on Rust source only, needs a byte table every
+          store does not carry, and its failed-draft cost on the M1 is unmeasured. Scope
+          is opt-in on lane R until PR-RECALL-1 or SPEC-S1 measures it on the served path.
+        - Arms FB-hash, FB-flat, FB-exact, FB-oracle and S1-scope stay in the bench only.
+      Next (not built): cross-symbol edges (calls, uses, defines) from the symbol-level code
+      graph (harness card §22, CODE-1..2) as a richer address; the M1 cost of failed drafts.
+
+8. ARM TORUS-API: RECALL ON API-MODEL AGENTIC TRANSCRIPTS. PREREGISTERED BEFORE ANY NUMBER.
+  Owner 2026-12-19 05:35Z: "If we could run API models through this and make progress we
+  could do more, faster". Waiting on a provider key in the cloud environment (none is set;
+  nothing below has run).
+  8.1 What an API model can and cannot give.
+      - Hosted APIs do not take a client's draft tokens, so lane R cannot speed an API
+        model itself. The one exception found (OpenAI Predicted Outputs, gpt-4o / gpt-4.1
+        families) takes one predicted string per request; it is a side arm, not the path.
+      - What it gives is data: real agentic transcripts (tool calls, tool results, code
+        edits) driven through om-harness's HTTP model port, in volume, without the M1.
+        Recall's best corpus so far was tool-call JSONL (freq 4.152 T/S held-out) from a
+        0.8B model's streams; API transcripts are the workload recall is for.
+  8.2 Corpus. Transcripts of om-harness runs with the API model as the loop's model, split
+      by run: HOME = runs 1..k, HELD-OUT = later runs on other tasks. Each transcript's
+      assistant turns are tokenized with the served tokenizer (Qwen3.5-0.8B), so a draft is
+      judged by exact text match after re-tokenization, the same test the greedy verify
+      applies. Assistant text only is scored; tool results go into the store (they are
+      context the next turn copies from) but are never scored.
+  8.3 Arms: freq, scope (on code-bearing turns), and the store built from (a) the run's
+      own earlier turns only, (b) plus all HOME runs. Metric T/S as part 4, by turn kind
+      (tool call, code edit, prose).
+  8.4 Hypotheses (HELD-OUT decides).
+      H-A1: freq T/S on tool-call turns >= 2.0 with store (b).
+      H-A2: store (b) beats store (a) by >= 5% relative (cross-run memory pays).
+      H-A3: scope beats freq on code-edit turns by >= 2% relative (part 7 carries over from
+            source files to edits written by a model).
+  8.5 Consequences, fixed now: H-A2 holds -> the A-3 trace recorder writes recall stores
+      from harness sessions by default (store from A-3 sessions, §8.7 lane R row). H-A2
+      fails -> cross-run recall is not the lever on this workload; the store stays per
+      session. No tok/s claim, no PR-RECALL-1 cell is read from text-only replay.
+
+9. AUDIT OF THIS PACKET'S CODE (2026-12-19, asked by the owner: "audit this")
+  Read again by the thread on another model before the nightly independent review. Three
+  findings, all fixed with tests (crates/om-torus/tests/recall_store.rs):
+  9.1 ScopeCursor::advance kept its tracker state when the new context had the same length
+      and last token as the fed one but differed earlier. No measured number used such a
+      sequence (parts 6 and 7 walk one stream forward), so no result changes; a served lane
+      whose sequence was re-planned could have typed the wrong scope. The cursor now keeps
+      the fed ids and restarts unless the context extends them
+      (`a_context_that_differs_before_its_last_fed_token_restarts_the_cursor`).
+      Checked, not assumed: `scripts/bench/recall_store.sh rel` was run again after the
+      fix and every number of part 7 reproduced exactly (held-out code T/S: scope 1.4597,
+      S1-scope 1.2894, token-hash 1.4053, no address 1.4081, exact 1.4445, oracle 1.4789).
+  9.2 Store::build_with_pieces gave a stream id outside the byte table no bytes, silently.
+      It is refused by number (`a_stream_id_outside_the_byte_table_is_refused_by_number`).
+  9.3 Part 7 and the adjustment row said the byte-table store format is v3. The code
+      writes version 2 (VERSION_PIECES). The texts are corrected.
+  Not findings: the store digest covers the byte table; replay refuses another store, rule
+  or lane; lane R stays off by default and reference-only.

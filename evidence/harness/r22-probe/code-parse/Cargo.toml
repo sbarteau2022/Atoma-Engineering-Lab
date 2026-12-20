@@ -1,0 +1,18 @@
+# A stand-alone probe, not a member of the lab workspace: the empty
+# [workspace] table keeps its packages out of the lab's lock file.
+# Question: can Rust and C-family sources of this repository be parsed in
+# process, with no JSON and no outside tool, into the facts a symbol-level
+# code graph needs? (R22 card section 21.)
+[package]
+name = "r22-probe-code-parse"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+syn = { version = "=2.0.119", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+tree-sitter = "=0.27.3"
+tree-sitter-cpp = "=0.23.4"

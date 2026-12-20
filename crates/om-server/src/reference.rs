@@ -93,6 +93,9 @@ pub struct ReferenceConfig {
     /// §3.4.1.1). 2 by default: the scheduler plans step N+1 while the engine
     /// runs step N, wherever the result of N cannot change that plan.
     pub pipeline_depth: u32,
+    /// The scheduler policy (packet SC-7, `--sched-policy`). `fcfs-lazy-lru`
+    /// by default, the path every run before the packet took.
+    pub sched_policy: om_drive::SchedPolicy,
 }
 
 impl Default for ReferenceConfig {
@@ -108,6 +111,7 @@ impl Default for ReferenceConfig {
             prefix: PrefixChoice::Pages,
             draft: None,
             pipeline_depth: 2,
+            sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         }
     }
 }
@@ -233,7 +237,7 @@ pub fn start(
     run_dir: &Path,
 ) -> Result<(Backend, EngineHandle), OmError> {
     let spec = EngineSpec {
-        draft: cfg.draft,
+        draft: cfg.draft.clone(),
         ..spec
     };
     let backend = BackendConfig {
@@ -243,6 +247,7 @@ pub fn start(
         regulator: cfg.regulator,
         max_positions: None,
         pipeline_depth: cfg.pipeline_depth,
+        sched_policy: cfg.sched_policy,
     };
     Backend::start(EngineKind::Reference, identity, spec, backend, run_dir)
 }

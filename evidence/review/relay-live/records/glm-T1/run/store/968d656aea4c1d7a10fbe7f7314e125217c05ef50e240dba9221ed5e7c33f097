@@ -1,0 +1,1 @@
+Created two small files in the scratch directory and read them back. file_one.txt (48 bytes) holds a two-line greeting: "Hello from file one!" and "This is a small text file." file_two.csv (9 bytes) holds a single CSV row of numbers: "42,17,99". Both were verified via cat and ls -l, with contents and sizes matching what was written.
