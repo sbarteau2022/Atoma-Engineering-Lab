@@ -135,7 +135,21 @@ impl std::error::Error for ReadFail {}
 /// A component the measurer refuses (over 8,192 nodes, malformed, too small
 /// for a quadruple) is written as that refusal. The graph is not shrunk.
 pub fn run_dir(graphs_dir: &Path, out_dir: &Path) -> Result<(), RunFail> {
-    fs::create_dir_all(out_dir).map_err(RunFail::Io)?;
+    let parent = out_dir.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(RunFail::Io)?;
+    // Stage every output in a sibling directory so a refusal (or any other
+    // failure) leaves the requested output directory untouched.
+    let stage_name = format!(
+        ".{}-staging",
+        out_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("out")
+    );
+    let stage = parent.join(stage_name);
+    let _ = fs::remove_dir_all(&stage);
+    fs::create_dir_all(&stage).map_err(RunFail::Io)?;
+
     let mut names = Vec::new();
     for ent in fs::read_dir(graphs_dir).map_err(RunFail::Io)? {
         let ent = ent.map_err(RunFail::Io)?;
@@ -150,8 +164,15 @@ pub fn run_dir(graphs_dir: &Path, out_dir: &Path) -> Result<(), RunFail> {
     }
     names.sort();
     for path in names {
-        run_one(&path, out_dir)?;
+        if let Err(e) = run_one(&path, &stage) {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(e);
+        }
     }
+    if out_dir.exists() {
+        fs::remove_dir_all(out_dir).map_err(RunFail::Io)?;
+    }
+    fs::rename(&stage, out_dir).map_err(RunFail::Io)?;
     Ok(())
 }
 
