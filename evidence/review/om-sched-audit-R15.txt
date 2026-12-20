@@ -1,0 +1,34 @@
+REVIEW (R15): crates/om-sched, adversarial audit
+
+Commit audited: 661ec0e5256f9608c8232c2abe4bac063cc8f9f7235c34ec6a0bbfee1f87ac96
+Branch: submit/audit-om-sched
+
+Commands run:
+- cargo fmt -p om-sched -- --check: clean
+- cargo clippy -p om-sched --all-targets -- -D warnings: clean
+- cargo test -p om-sched: 195 passed, 0 failed, 0 ignored (unit + integration + doc)
+- cargo mutants -p om-sched --file crates/om-sched/src/pages.rs -j 1 --timeout 120: 24 mutants, 23 caught, 1 missed
+- python3 scripts/docs/fold_log.py --check-pr origin/main: passed
+
+Attack summary:
+1. Claims vs code: inspected lib.rs guarantees (deterministic replay, refusal by name, typed chained receipts, bounded pool/queue). No unwrap/unsafe/hash-ordered containers on the decision path; policy ties sort by explicit (index, generation).
+2. Recorded evidence replay: no committed result artifact is produced by om-sched itself; replay is exercised by the crate's own encode/decode and replay tests. The historical scheduler-intake real-defect note (44/43 byte mismatch in the eviction victim) was already fixed and verified by the decoder length check.
+3. Silent fallbacks / lossy casts: reviewed policy.rs, abi.rs, log.rs, typed.rs, machine.rs. Saturating and fallback conversions are either documented saturation points (pages_needed, u32::MAX) or unreachable bounds. No hidden determinism trap found.
+4. Order and determinism: BTreeMap/BTreeSet only; max_by/min_by not used; sort_unstable keys shown above cannot tie in a receipt-affecting way.
+5. Boundaries: empty/zero-edge/one-element cases are covered by the existing source, fuzz (400 seeds) and typed tests. No new boundary failure reproduced.
+6. Filesystem/state: the crate holds no files itself; logs are in-memory through Session. No destructive operations in this crate.
+7. Unsafe/FFI: none (only a doc comment mentions pointers).
+8. Test strength: mutation sweep of pages.rs found one survivor.
+
+Findings:
+- F1 (fixed): BlockManager::refcount was a mutation survivor (always returning 0). The behaviour is used by external callers and tests asserted other behaviour; refcount now has a direct regression test. Fix: added pages::tests::refcount_returns_the_acquired_count. No runtime change required; the implementation already incremented/decremented correctly.
+
+Mutants surviving (before F1's test): pages.rs:133:9 refcount -> u32 with 0. Killed by the new test.
+
+Could not test:
+- A full-crate mutation sweep was not run; only pages.rs was swept due to the 195-test cost. The rest of the crate rests on its existing 195 tests and the documented deterministic replay checks.
+- No source or behavior change beyond the added test; therefore no adjustment-log row is needed.
+
+Findings fixed: F1.
+Findings left with cause: none identified by reproducible evidence.
+Mutants survived (after F1's test): none known for the swept file.
