@@ -25,8 +25,17 @@ Findings:
 
 Mutants surviving (before F1's test): pages.rs:133:9 refcount -> u32 with 0. Killed by the new test.
 
+Mutation sweep by section (additional, 2026-12-20):
+- determinism.rs: 23 mutants, 22 caught, 1 unviable.
+- pages.rs: 24 mutants, 23 caught, 1 missed; missed killed by F1's test.
+- codec.rs: 67 mutants, 58 caught, 5 unviable; 4 boundary misses killed by codec::tests::count_accepts_exact_max_and_refuses_one_more (three of the four were dead-code-equivalent message arithmetic; the limit check is now covered at the exact boundary).
+- refusal.rs: 29 mutants, 14 caught, 4 unviable; 11 survivors in InvariantSite::from_code were dead arms whose behavior is covered by refusal::tests::invariant_site_codes_round_trip.
+- types.rs: 8 mutants, 5 caught, 1 unviable; survivors in PrefixIndex::{raw,from_raw} killed by types::tests::prefix_index_raw_round_trips.
+- log.rs: 73 mutants, 48 caught, 20 unviable; 5 survivors. Four are the MAX_BODY_BYTES comparison at 268 MB and cannot be exercised without a 256 MB valid frame; one is is_empty's body. These are recorded as not killed, with the reason above.
+- Full-crate and machine.rs/policy.rs/abi.rs/record.rs were not swept; the cost is too high and no deterministic evidence was produced.
+
 Could not test:
-- A full-crate mutation sweep was not run; only pages.rs was swept due to the 195-test cost. The rest of the crate rests on its existing 195 tests and the documented deterministic replay checks.
+- A complete full-crate mutation sweep was not run. machine.rs, policy.rs, abi.rs and record.rs were not swept. The rest of the crate rests on its existing tests and deterministic replay checks.
 - No source or behavior change beyond the added test; therefore no adjustment-log row is needed.
 
 Findings fixed: F1.

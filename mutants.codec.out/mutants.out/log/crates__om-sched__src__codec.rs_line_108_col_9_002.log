@@ -1,0 +1,401 @@
+
+*** crates/om-sched/src/codec.rs:108:9: replace Reader<'a>::take -> Result<&'a[u8], OmError> with Ok(Vec::leak(vec![1]))
+
+*** mutation diff:
+--- crates/om-sched/src/codec.rs
++++ replace Reader<'a>::take -> Result<&'a[u8], OmError> with Ok(Vec::leak(vec![1]))
+@@ -100,32 +100,17 @@
+         self.refuse_at(
+             offset,
+             &format!("unknown {field} tag"),
+             format!("tag={tag:#04x}"),
+         )
+     }
+ 
+     fn take(&mut self, n: usize, field: &str) -> Result<&'a [u8], OmError> {
+-        let available = self.bytes.len() - self.pos;
+-        match self
+-            .pos
+-            .checked_add(n)
+-            .and_then(|end| self.bytes.get(self.pos..end))
+-        {
+-            Some(s) => {
+-                self.pos += n;
+-                Ok(s)
+-            }
+-            None => Err(self.refuse_at(
+-                self.at(),
+-                "input ends inside a field",
+-                format!("field={field}, needed={n}, available={available}"),
+-            )),
+-        }
++        Ok(Vec::leak(vec![1])) /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     pub fn u8(&mut self, field: &str) -> Result<u8, OmError> {
+         Ok(self.take(1, field)?[0])
+     }
+     pub fn u16(&mut self, field: &str) -> Result<u16, OmError> {
+         let b = self.take(2, field)?;
+         Ok(u16::from_le_bytes([b[0], b[1]]))
+
+
+*** /Users/alexbutkovich/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo test --no-run --verbose --package=om-sched@0.1.0
+       Fresh version_check v0.9.5
+       Fresh typenum v1.20.1
+       Fresh cfg-if v1.0.5
+       Fresh smallvec v1.16.6
+       Fresh om-ir v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/crates/om-ir)
+       Fresh unicode-normalization-alignments v0.1.12
+       Fresh generic-array v0.14.7
+       Fresh libc v0.2.191
+       Fresh unicode-general-category v1.1.0
+       Fresh crypto-common v0.1.7
+       Fresh block-buffer v0.10.4
+       Fresh cpufeatures v0.2.17
+       Fresh digest v0.10.7
+       Fresh sha2 v0.10.9
+       Fresh om-transduce v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/crates/om-transduce)
+       Fresh om-dag v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/crates/om-dag)
+       Dirty om-sched v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/crates/om-sched): the file `crates/om-sched/src/codec.rs` has changed (1797795112.191105594s, 20s after last build at 1797795092.828370811s)
+   Compiling om-sched v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/crates/om-sched)
+     Running `/Users/alexbutkovich/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc --crate-name om_sched --edition=2021 crates/om-sched/src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 -C split-debuginfo=unpacked --forbid=unsafe_code --test --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=1981fb631953c46e -C extra-filename=-1f8497c3aeb0fbe2 --out-dir /private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-sched/1f8497c3aeb0fbe2/out -C incremental=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/incremental -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/block-buffer/e31229224337e44d/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/cfg-if/36912b8c03534c3c/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/cpufeatures/fcfe645206cb3cbd/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/crypto-common/1863e46f94d39bb6/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/digest/d2551b3953f1959d/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/generic-array/770bb7c5302f72a3/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/libc/4ff20a29ea81a02d/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-ir/495000739a2568c6/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-transduce/666410472b6dcff6/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/sha2/5d6d3d82ff8d2021/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/smallvec/f095b2a5e3e4b96d/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/typenum/3bb42f8d0a7dc2e7/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/unicode-general-category/fa998e88f2233c40/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/unicode-normalization-alignments/3a1d4a67d7ecda20/out --extern om_dag=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-dag/d39d0178fef38367/out/libom_dag-d39d0178fef38367.rlib --extern om_ir=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-ir/495000739a2568c6/out/libom_ir-495000739a2568c6.rlib --extern sha2=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/sha2/5d6d3d82ff8d2021/out/libsha2-5d6d3d82ff8d2021.rlib --force-warn=unused_crate_dependencies`
+     Running `/Users/alexbutkovich/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc --crate-name om_sched --edition=2021 crates/om-sched/src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --crate-type lib --emit=dep-info,metadata,link -C embed-bitcode=no -C debuginfo=2 -C split-debuginfo=unpacked --forbid=unsafe_code --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=808bedc15d563e60 -C extra-filename=-aa52586f9a5d5663 --out-dir /private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-sched/aa52586f9a5d5663/out -C incremental=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/incremental -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/block-buffer/e31229224337e44d/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/cfg-if/36912b8c03534c3c/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/cpufeatures/fcfe645206cb3cbd/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/crypto-common/1863e46f94d39bb6/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/digest/d2551b3953f1959d/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/generic-array/770bb7c5302f72a3/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/libc/4ff20a29ea81a02d/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-ir/495000739a2568c6/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-transduce/666410472b6dcff6/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/sha2/5d6d3d82ff8d2021/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/smallvec/f095b2a5e3e4b96d/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/typenum/3bb42f8d0a7dc2e7/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/unicode-general-category/fa998e88f2233c40/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/unicode-normalization-alignments/3a1d4a67d7ecda20/out --extern om_dag=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-dag/d39d0178fef38367/out/libom_dag-d39d0178fef38367.rmeta --extern om_ir=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-ir/495000739a2568c6/out/libom_ir-495000739a2568c6.rmeta --extern sha2=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/sha2/5d6d3d82ff8d2021/out/libsha2-5d6d3d82ff8d2021.rmeta --force-warn=unused_crate_dependencies`
+warning: unused variable: `n`
+   --> crates/om-sched/src/codec.rs:107:24
+    |
+107 | ...e(&mut self, n: usize, field: &s...
+    |                 ^ help: if this is intentional, prefix it with an underscore: `_n`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `field`
+   --> crates/om-sched/src/codec.rs:107:34
+    |
+107 | ... n: usize, field: &str) -> Resul...
+    |               ^^^^^ help: if this is intentional, prefix it with an underscore: `_field`
+
+warning: `om-sched` (lib) generated 2 warnings (run `cargo fix --lib -p om-sched` to apply 2 suggestions)
+     Running `/Users/alexbutkovich/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc --crate-name abi_header --edition=2021 crates/om-sched/tests/abi_header.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 -C split-debuginfo=unpacked --forbid=unsafe_code --test --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=2487683b13375b5f -C extra-filename=-007de38dd0bd2133 --out-dir /private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-sched/007de38dd0bd2133/out -C incremental=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/incremental -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/block-buffer/e31229224337e44d/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/cfg-if/36912b8c03534c3c/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/cpufeatures/fcfe645206cb3cbd/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/crypto-common/1863e46f94d39bb6/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/digest/d2551b3953f1959d/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/generic-array/770bb7c5302f72a3/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/libc/4ff20a29ea81a02d/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-dag/d39d0178fef38367/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-ir/495000739a2568c6/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-transduce/666410472b6dcff6/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/sha2/5d6d3d82ff8d2021/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/smallvec/f095b2a5e3e4b96d/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/typenum/3bb42f8d0a7dc2e7/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/unicode-general-category/fa998e88f2233c40/out -L dependency=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/unicode-normalization-alignments/3a1d4a67d7ecda20/out --extern om_dag=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-dag/d39d0178fef38367/out/libom_dag-d39d0178fef38367.rlib --extern om_ir=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-ir/495000739a2568c6/out/libom_ir-495000739a2568c6.rlib --extern om_sched=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-sched/aa52586f9a5d5663/out/libom_sched-aa52586f9a5d5663.rlib --extern sha2=/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/sha2/5d6d3d82ff8d2021/out/libsha2-5d6d3d82ff8d2021.rlib --force-warn=unused_crate_dependencies`
+warning: `om-sched` (lib test) generated 2 warnings (2 duplicates)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.78s
+  Executable `/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-sched/1f8497c3aeb0fbe2/out/om_sched-1f8497c3aeb0fbe2`
+  Executable `/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-sched/007de38dd0bd2133/out/abi_header-007de38dd0bd2133`
+
+*** result: Success
+
+*** /Users/alexbutkovich/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo test --verbose --package=om-sched@0.1.0
+       Fresh version_check v0.9.5
+       Fresh typenum v1.20.1
+       Fresh smallvec v1.16.6
+       Fresh cfg-if v1.0.5
+       Fresh om-ir v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/crates/om-ir)
+       Fresh unicode-normalization-alignments v0.1.12
+       Fresh generic-array v0.14.7
+       Fresh libc v0.2.191
+       Fresh unicode-general-category v1.1.0
+       Fresh block-buffer v0.10.4
+       Fresh crypto-common v0.1.7
+       Fresh cpufeatures v0.2.17
+       Fresh digest v0.10.7
+       Fresh sha2 v0.10.9
+       Fresh om-transduce v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/crates/om-transduce)
+       Fresh om-dag v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/crates/om-dag)
+warning: unused variable: `n`
+   --> crates/om-sched/src/codec.rs:107:24
+    |
+107 | ...e(&mut self, n: usize, field: &s...
+    |                 ^ help: if this is intentional, prefix it with an underscore: `_n`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `field`
+   --> crates/om-sched/src/codec.rs:107:34
+    |
+107 | ... n: usize, field: &str) -> Resul...
+    |               ^^^^^ help: if this is intentional, prefix it with an underscore: `_field`
+
+warning: `om-sched` (lib) generated 2 warnings (run `cargo fix --lib -p om-sched` to apply 2 suggestions)
+warning: `om-sched` (lib test) generated 2 warnings (2 duplicates)
+       Fresh om-sched v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/crates/om-sched)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.06s
+     Running `/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/zed-agent-terminal-nRpCam/cargo-mutants-Atoma-Engineering-Lab-kt0Gfb.tmp/target/debug/build/om-sched/1f8497c3aeb0fbe2/out/om_sched-1f8497c3aeb0fbe2`
+
+running 198 tests
+test determinism::tests::splitmix64_reference_vector ... ok
+test determinism::tests::mode_raw_matches_abi ... ok
+test determinism::tests::derive_seed_is_stable ... ok
+test determinism::tests::derive_seed_golden_values ... ok
+test codec::tests::count_accepts_exact_max_and_refuses_one_more ... FAILED
+test determinism::tests::derive_seed_distinct_across_inputs ... ok
+test machine::admission_tests::an_admission_order_out_of_range_faults_by_name ... ok
+test machine::admission_tests::a_width_outside_its_range_faults_by_name ... ok
+test machine::admission_tests::a_take_order_that_is_not_a_permutation_faults_by_name ... ok
+test machine::admission_tests::an_admission_preemption_out_of_range_faults_by_name ... ok
+test machine::admission_tests::a_request_preempted_for_takes_the_victims_slot_whatever_the_width ... ok
+test machine::admission_tests::a_background_request_is_overtaken_at_most_eight_times ... ok
+test machine::admission_tests::a_lowered_width_caps_the_rows_and_preempts_nobody ... ok
+test machine::admission_tests::the_width_rule_reads_measured_steps_from_the_log_only ... ok
+test machine::admission_tests::an_interactive_request_preempts_a_background_one_for_a_slot_and_replays ... ok
+test machine::admission_tests::width_one_serialises_and_is_recorded ... ok
+test machine::admission_tests::under_a_lowered_width_the_rows_follow_the_take_order_across_phases ... ok
+test machine::admission_tests::fcfs_lane_decides_byte_for_byte_as_before_the_width_point ... ok
+test machine::ahead_tests::a_cancel_with_two_steps_in_flight_finishes_after_the_second ... ok
+test machine::admission_tests::only_a_policy_with_an_order_writes_an_admission_ahead ... ok
+test machine::ahead_tests::a_whole_step_failure_with_a_step_ahead_finishes_after_it ... ok
+test machine::ahead_tests::a_stop_is_seen_one_step_late_with_the_same_completion ... ok
+test machine::admission_tests::a_request_that_fits_is_admitted_ahead_of_a_held_one_and_replays ... ok
+test machine::ahead_tests::a_depth_two_log_replays_byte_for_byte ... FAILED
+test machine::ahead_tests::ahead_is_planned_only_where_the_result_cannot_change_it ... ok
+test machine::ahead_tests::each_run_long_reason_alone_is_named_and_declines_the_step_ahead ... ok
+test machine::ahead_tests::results_are_taken_in_plan_order ... ok
+test machine::ahead_tests::with_relay_refuses_what_the_engine_refuses ... ok
+test machine::defect_tests::a_policy_may_hold_but_cannot_admit_what_does_not_fit ... ok
+test machine::ahead_tests::each_unsafe_condition_alone_declines_the_step_ahead ... ok
+test machine::defect_tests::a_policy_may_not_name_more_victims_than_were_asked ... ok
+test machine::defect_tests::a_second_open_and_a_zero_id_are_refused ... ok
+test machine::defect_tests::eviction_is_leaf_first_and_never_orphans_a_block ... ok
+test machine::defect_tests::f12_a_duplicate_victim_is_recorded_and_not_counted ... ok
+test machine::admission_tests::the_default_policy_decides_byte_for_byte_as_before_the_packet ... ok
+test machine::ahead_tests::ahead_plans_equal_depth_one_plans ... ok
+test machine::defect_tests::f12_each_eviction_round_is_a_typed_record ... ok
+test machine::defect_tests::f17_configurations_the_source_accepted_are_refused ... ok
+test machine::ahead_tests::an_engine_failure_is_seen_one_step_late_with_the_same_reason ... ok
+test machine::defect_tests::f18_an_output_an_input_never_gets_is_a_typed_invariant_naming_both ... ok
+test machine::defect_tests::f2_request_that_cannot_fit_the_pool_is_refused_at_submit ... ok
+test machine::defect_tests::f2_pool_exhausted_ends_only_that_request_and_the_core_keeps_planning ... ok
+test machine::defect_tests::f4_a_failing_row_needs_no_valid_token ... ok
+test machine::defect_tests::f2_the_bound_is_exact_and_a_request_at_the_bound_completes ... ok
+test machine::defect_tests::f5_cancel_in_flight_releases_at_the_step_boundary ... ok
+test machine::defect_tests::f3_engine_status_finishes_only_that_sequence_and_planning_continues ... ok
+test machine::defect_tests::f4_an_invalid_result_changes_nothing_and_the_right_one_still_applies ... ok
+test machine::defect_tests::f5_cancel_in_flight_then_failed_step_is_still_cancelled ... ok
+test machine::defect_tests::f3_failed_step_finishes_only_its_sequences_and_the_core_goes_on ... ok
+test machine::defect_tests::f5_cancel_running_releases_pages_and_finishes_with_a_typed_reason ... ok
+test machine::defect_tests::f6_a_full_queue_refuses_with_typed_backpressure ... ok
+test machine::defect_tests::f6_deadline_finishes_a_running_request_and_releases_its_pages ... ok
+test machine::defect_tests::f6_deadline_in_flight_finishes_at_the_step_boundary ... ok
+test machine::defect_tests::f6_deadline_finishes_a_waiting_request ... ok
+test machine::defect_tests::f6_time_is_an_input_and_may_not_run_backwards ... ok
+test machine::defect_tests::f14_preemptions_are_counted_per_request_in_the_decision_record ... ok
+test machine::defect_tests::f5_cancel_waiting_and_unknown ... ok
+test machine::defect_tests::lru_evicts_the_block_that_was_used_least_recently ... ok
+test machine::defect_tests::f7_last_completed_is_set_only_after_the_result_is_accepted ... ok
+test machine::draft_tests::a_drafting_policy_has_its_own_digest_and_the_default_keeps_its_own ... ok
+test machine::draft_tests::a_result_whose_accepted_drafts_are_not_the_planned_ones_is_refused ... ok
+test machine::draft_tests::a_wrong_draft_answer_is_refused_by_name ... ok
+test machine::defect_tests::f1_refusals_do_not_stop_the_core ... ok
+test machine::draft_tests::the_cap_is_the_abi_maximum_and_what_the_request_may_still_generate ... ok
+test machine::draft_tests::the_draft_view_carries_the_stop_tokens_of_the_drafted_sequence_not_the_first_running ... ok
+test machine::defect_tests::f5_cancel_leaves_other_requests_unchanged ... ok
+test machine::defect_tests::a_policy_answer_outside_its_options_latches_a_typed_fault ... ok
+test machine::draft_tests::drafts_are_asked_only_for_one_greedy_decode_sequence ... ok
+test machine::log_tests::a_damaged_record_is_refused_with_its_offset ... FAILED
+test machine::defect_tests::preemption_takes_the_most_recently_admitted_other_sequence ... ok
+test machine::log_tests::a_log_takes_only_the_receipt_that_continues_it ... ok
+test machine::log_tests::an_earlier_input_version_is_refused_by_name ... FAILED
+test machine::log_tests::a_different_arrival_order_gives_a_different_but_replayable_log ... ok
+test machine::log_tests::every_record_round_trips_canonically ... FAILED
+test machine::log_tests::golden_chain_heads_for_a_fixed_script ... ok
+test machine::fuzz_tests::two_live_sequences_that_share_a_start_read_only_what_their_own_prompts_write ... ok
+test machine::draft_tests::a_drafted_run_produces_the_tokens_of_the_run_without_drafts ... ok
+test machine::log_tests::every_decision_names_the_input_that_caused_it ... ok
+test machine::defect_tests::f8_nothing_grows_with_the_requests_served ... ok
+test machine::log_tests::reordered_dropped_and_forged_frames_are_refused ... FAILED
+test machine::log_tests::replay_refuses_logs_that_cannot_be_replayed ... ok
+test machine::draft_tests::the_draft_view_carries_the_chain_of_every_full_page_before_the_query_token ... ok
+test machine::log_tests::the_lane_is_hashed_into_the_input_receipt ... FAILED
+test machine::log_tests::the_test_generator_is_the_published_splitmix64_stream ... ok
+test machine::log_tests::a_log_with_any_byte_changed_is_refused ... FAILED
+test machine::reuse_tests::a_run_under_fcfs_reuse_replays_byte_for_byte_and_not_under_the_default ... ok
+test machine::reuse_tests::a_short_prefill_shrinks_before_anything_is_preempted_under_fcfs_reuse ... ok
+test machine::reuse_tests::an_evicted_block_computed_again_is_counted_once_and_an_adopt_is_not ... ok
+test machine::reuse_tests::every_settled_eviction_is_counted_once_and_reported_to_the_policy ... ok
+test machine::log_tests::replay_reproduces_the_decision_log_byte_for_byte_and_the_state ... FAILED
+test machine::reuse_tests::the_default_policy_never_shrinks ... ok
+test machine::reuse_tests::the_evicted_memory_keeps_only_the_last_page_count_hashes ... ok
+test machine::source_tests::a_model_without_recurrent_layers_does_not_need_a_stride ... ok
+test machine::source_tests::a_recurrent_plan_without_a_checkpoint_stride_is_refused ... ok
+test machine::source_tests::adopt_block_refuses_bad_records ... ok
+test machine::source_tests::adopt_keeps_two_snapshots_free ... ok
+test machine::reuse_tests::the_default_policy_sees_the_same_kind_of_counts_and_keeps_its_digest ... ok
+test machine::source_tests::b4_chunk_default_is_page_sized ... ok
+test machine::source_tests::adopted_blocks_serve_prefix_hits_like_computed_ones ... ok
+test machine::source_tests::b4_prefixhit_requeue_cancel_front ... ok
+test machine::source_tests::b4_prefixhit_off_keeps_fcfs_order ... ok
+test machine::source_tests::b4_srpt_off_and_ties_keep_admission_order ... ok
+test machine::source_tests::b4_prefixhit_requeue_preempt_twice_with_arrivals ... ok
+test machine::source_tests::b4_velserve_budget_override_off_is_default ... ok
+test machine::source_tests::decode_first_then_prefill_within_budget ... ok
+test machine::source_tests::different_salt_never_shares ... ok
+test machine::source_tests::engine_error_finishes_only_that_request ... ok
+test machine::source_tests::eviction_frees_cached_blocks_for_new_admissions ... ok
+test machine::source_tests::fully_cached_prompt_still_computes_one_token ... ok
+test machine::source_tests::head_of_line_waits_for_pages ... ok
+test machine::source_tests::mismatched_results_are_rejected ... ok
+test machine::source_tests::persist_emits_each_new_block_once_with_its_chain ... ok
+test machine::source_tests::persist_off_emits_nothing ... ok
+test machine::source_tests::prefix_hit_reuses_cached_pages_and_skips_compute ... ok
+test machine::source_tests::lazy_assignment_preempts_and_matches_unpressured_greedy_and_seeded ... ok
+test machine::source_tests::recurrent_align_mode_chunks_on_boundaries_and_resumes_from_snapshot ... ok
+test machine::source_tests::recurrent_hit_without_snapshot_is_not_used ... ok
+test machine::source_tests::recurrent_resume_uses_the_state_written_at_that_exact_position ... ok
+test machine::source_tests::single_request_runs_to_length_and_returns_every_page ... ok
+test machine::source_tests::stop_token_ends_early ... ok
+test machine::source_tests::submit_rejects_invalid_requests ... ok
+test machine::source_tests::token_budget_and_seq_cap_hold ... ok
+test machine::typed::tests::a_block_listed_under_a_sibling_is_found_from_a_span_that_is_a_node ... ok
+test machine::typed::tests::a_gap_in_a_block_list_stops_the_reuse_before_it ... ok
+test machine::typed::tests::a_longest_shared_start_gone_from_the_cache_leaves_a_shorter_one_that_is_cached ... ok
+test machine::typed::tests::a_node_evicted_from_the_dag_keeps_the_listings_of_its_cached_pages ... ok
+test machine::typed::tests::a_shared_start_under_another_kind_salt_or_parent_is_not_reused ... ok
+test machine::typed::tests::a_span_that_differs_reuses_the_blocks_of_its_longest_shared_start ... ok
+test machine::source_tests::replay_is_deterministic ... ok
+test machine::typed::tests::inside_a_partly_shared_span_reuse_stops_at_a_chunk_edge ... ok
+test machine::typed::tests::only_a_kept_page_is_listed_and_a_forgotten_one_is_not_reused ... ok
+test machine::typed_tests::a_dag_budget_that_cannot_hold_a_chunk_beside_the_decodes_is_refused ... ok
+test machine::typed_tests::a_cancelled_or_finished_request_leaves_no_path ... ok
+test machine::typed_tests::a_listed_block_that_is_not_this_prompt_s_chain_is_a_typed_fault ... ok
+test machine::typed_tests::a_lookup_the_index_refuses_latches_a_fault_that_keeps_the_index_s_text ... ok
+test machine::typed_tests::a_policy_that_trims_a_planned_chunk_is_refused ... ok
+test machine::typed_tests::a_page_filled_by_a_chunk_the_prompt_cut_short_is_not_reused ... ok
+test machine::typed_tests::a_recurrent_model_reuses_only_up_to_its_deepest_checkpoint_at_a_cut ... ok
+test machine::typed_tests::a_recurrent_model_reuses_only_where_a_checkpoint_is_stored ... ok
+test machine::typed_tests::a_prompt_is_cut_at_the_same_ids_with_the_dag_and_without ... ok
+test machine::typed_tests::a_shared_system_prompt_and_document_are_reused_up_to_their_page_aligned_end ... ok
+test machine::typed_tests::a_shared_start_whose_pages_are_gone_leaves_a_shorter_cached_one_to_reuse ... ok
+test machine::typed_tests::a_typed_log_replays_to_the_same_decisions ... ok
+test machine::typed_tests::a_typed_submit_is_refused_without_the_dag_or_with_spans_that_do_not_tile ... ok
+test machine::typed_tests::an_identical_prompt_leaves_its_last_chunk_to_compute ... ok
+test machine::typed_tests::an_input_log_of_version_1_is_refused_by_its_version ... ok
+test machine::typed_tests::an_untyped_prompt_is_one_span_and_reused_only_whole ... ok
+test machine::typed_tests::prefill_runs_whole_planned_chunks_whatever_the_load ... ok
+test machine::typed_tests::a_small_pool_under_preemption_keeps_the_plan_and_the_outputs ... ok
+test machine::typed_tests::reuse_stops_at_a_planned_cut_not_at_any_page_edge ... ok
+test machine::typed_tests::state_written_by_decode_is_never_reused_where_the_page_index_would ... ok
+test machine::typed_tests::the_dag_index_needs_the_prefix_cache_and_no_persistence ... ok
+test machine::typed_tests::the_input_log_keeps_each_span_s_kind_and_bounds ... FAILED
+test machine::typed_tests::the_same_document_after_another_system_prompt_is_not_reused ... ok
+test machine::writer_tests::p0_the_oracle_is_quiet_on_a_plain_shared_prefix ... ok
+test machine::writer_tests::p1_a_third_request_never_reuses_what_the_first_one_decoded ... ok
+test machine::writer_tests::p1r_nor_its_recurrent_checkpoint ... ok
+test machine::writer_tests::p2_the_same_ids_under_other_spans_are_not_reused ... ok
+test machine::writer_tests::p4_a_prompt_end_checkpoint_is_never_read_at_another_plan ... ok
+test machine::typed_tests::reuse_is_counted_in_the_dag_and_the_dag_stays_under_the_pool ... ok
+test machine::writer_tests::p5_a_page_evicted_then_written_again_by_decode_is_not_reused ... ok
+test pages::tests::chain_hash_layout_is_the_persisted_identity ... ok
+test pages::tests::lookup_stops_at_the_first_miss_and_forget_unindexes ... ok
+test pages::tests::prefix_hit_is_the_minimum_across_groups_and_a_missing_group_is_zero ... ok
+test pages::tests::refcount_returns_the_acquired_count ... ok
+test policy::tests::a_grower_cheaper_than_its_own_class_victim_waits ... ok
+test policy::tests::a_readmitted_grower_preempts_nobody_while_its_step_holds_another ... ok
+test policy::tests::a_readmitted_victim_is_protected_for_the_stated_steps_unless_all_are ... ok
+test policy::tests::a_request_overtaken_eight_times_is_a_barrier ... ok
+test policy::tests::admission_and_preemption_rules ... ok
+test policy::tests::admission_preempts_only_a_less_urgent_unprotected_unspent_class ... ok
+test policy::tests::lane_admits_a_recompute_iff_its_whole_prompt_fits ... ok
+test policy::tests::lane_victims_are_the_least_urgent_class_first_then_reuse_rule ... ok
+test policy::tests::log2_buckets_are_bit_lengths ... ok
+test policy::tests::lru_orders_by_age_then_page_and_stops_at_need ... ok
+test policy::tests::reuse_admits_and_takes_as_the_default ... ok
+test policy::tests::reuse_evicts_lowest_predicted_reuse_then_lru_then_page_index ... ok
+test policy::tests::reuse_preempts_the_lowest_expected_loss_and_a_tie_goes_to_the_latest ... ok
+test policy::tests::reuse_shrinks_to_what_fits_and_the_default_never_does ... ok
+test policy::tests::take_rules_follow_the_source ... ok
+test policy::tests::the_calibrated_estimate_reads_its_cell_and_falls_back_to_laplace ... ok
+test policy::tests::the_default_digest_did_not_move_and_the_reuse_digest_is_its_own ... ok
+test policy::tests::the_digest_names_name_version_and_rules ... ok
+test policy::tests::the_lane_digest_is_its_own_and_follows_reuse_rules ... ok
+test policy::tests::the_lane_order_is_class_then_queue_and_stops_at_the_window ... ok
+test policy::tests::the_ratio_order_is_exact_and_never_overflows ... ok
+test policy::tests::the_reuse_estimate_is_the_rule_of_succession_over_hits_and_age ... ok
+test policy::tests::the_take_order_is_class_then_admission ... ok
+test refusal::tests::codes_are_unique_nonzero_and_round_trip ... ok
+test refusal::tests::display_has_the_house_shape ... ok
+test refusal::tests::invariant_site_codes_round_trip ... ok
+test machine::writer_tests::the_small_pool_workload_reuses_only_what_its_own_plan_writes ... ok
+test machine::log_tests::two_runs_over_the_same_input_log_give_identical_plans_and_digests ... FAILED
+test machine::log_tests::real_runs_reach_the_decision_kinds_they_can ... ok
+test machine::log_tests::random_interleaving_plain ... ok
+test machine::log_tests::random_interleaving_with_prefix_cache ... ok
+test machine::log_tests::random_interleaving_recurrent_with_prefix_cache ... ok
+test machine::fuzz_tests::fuzz ... ok
+
+failures:
+
+---- codec::tests::count_accepts_exact_max_and_refuses_one_more stdout ----
+
+thread 'codec::tests::count_accepts_exact_max_and_refuses_one_more' (941626) panicked at crates/om-sched/src/codec.rs:120:38:
+index out of bounds: the len is 1 but the index is 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- machine::ahead_tests::a_depth_two_log_replays_byte_for_byte stdout ----
+
+thread 'machine::ahead_tests::a_depth_two_log_replays_byte_for_byte' (941648) panicked at crates/om-sched/src/machine/ahead_tests.rs:457:88:
+called `Result::unwrap()` on an `Err` value: Refused("sched.log: a receipt body is malformed (log=input, receipt=0, cause=\"sched.decode: the input is not a input (offset=24, expected=om-sched-input)\")")
+
+---- machine::log_tests::a_damaged_record_is_refused_with_its_offset stdout ----
+
+thread 'machine::log_tests::a_damaged_record_is_refused_with_its_offset' (941700) panicked at crates/om-sched/src/machine/log_tests.rs:1477:5:
+assertion failed: DecisionBody::decode(&extra,
+                0).unwrap_err().to_string().contains("bytes after")
+
+---- machine::log_tests::an_earlier_input_version_is_refused_by_name stdout ----
+
+thread 'machine::log_tests::an_earlier_input_version_is_refused_by_name' (941704) panicked at crates/om-sched/src/machine/log_tests.rs:1394:5:
+sched.decode: the input is not a input (offset=0, expected=om-sched-input)
+
+---- machine::log_tests::every_record_round_trips_canonically stdout ----
+
+thread 'machine::log_tests::every_record_round_trips_canonically' (941706) panicked at crates/om-sched/src/machine/log_tests.rs:1252:52:
+called `Result::unwrap()` on an `Err` value: Refused("sched.decode: the input is not a decision (offset=0, expected=om-sched-decision)")
+
+---- machine::log_tests::reordered_dropped_and_forged_frames_are_refused stdout ----
+
+thread 'machine::log_tests::reordered_dropped_and_forged_frames_are_refused' (941713) panicked at crates/om-sched/src/machine/log_tests.rs:834:5:
+assertion failed: DecisionLog::decode_verified(&join(&all), head).is_ok()
+
+---- machine::log_tests::the_lane_is_hashed_into_the_input_receipt stdout ----
+
+thread 'machine::log_tests::the_lane_is_hashed_into_the_input_receipt' (941716) panicked at crates/om-sched/src/machine/log_tests.rs:1325:49:
+called `Result::unwrap()` on an `Err` value: Refused("sched.decode: the input is not a input (offset=0, expected=om-sched-input)")
+
+---- machine::log_tests::a_log_with_any_byte_changed_is_refused stdout ----
+
+thread 'machine::log_tests::a_log_with_any_byte_changed_is_refused' (941703) panicked at crates/om-sched/src/machine/log_tests.rs:800:9:
+sched.log: a receipt body is malformed (log=input, receipt=0, cause="sched.decode: the input is not a input (offset=24, expected=om-sched-input)")
+
+---- machine::log_tests::replay_reproduces_the_decision_log_byte_for_byte_and_the_state stdout ----
+
+thread 'machine::log_tests::replay_reproduces_the_decision_log_byte_for_byte_and_the_state' (941715) panicked at crates/om-sched/src/machine/log_tests.rs:604:71:
+called `Result::unwrap()` on an `Err` value: Refused("sched.log: a receipt body is malformed (log=input, receipt=0, cause=\"sched.decode: the input is not a input (offset=24, expected=om-sched-input)\")")
+
+---- machine::typed_tests::the_input_log_keeps_each_span_s_kind_and_bounds stdout ----
+
+thread 'machine::typed_tests::the_input_log_keeps_each_span_s_kind_and_bounds' (941787) panicked at crates/om-sched/src/machine/typed_tests.rs:567:65:
+called `Result::unwrap()` on an `Err` value: Refused("sched.decode: the input is not a input (offset=0, expected=om-sched-input)")
+
+---- machine::log_tests::two_runs_over_the_same_input_log_give_identical_plans_and_digests stdout ----
+
+thread 'machine::log_tests::two_runs_over_the_same_input_log_give_identical_plans_and_digests' (941718) panicked at crates/om-sched/src/machine/log_tests.rs:685:43:
+called `Result::unwrap()` on an `Err` value: Refused("sched.decode: the input is not a plan (offset=0, expected=om-sched-plan)")
+
+
+failures:
+    codec::tests::count_accepts_exact_max_and_refuses_one_more
+    machine::ahead_tests::a_depth_two_log_replays_byte_for_byte
+    machine::log_tests::a_damaged_record_is_refused_with_its_offset
+    machine::log_tests::a_log_with_any_byte_changed_is_refused
+    machine::log_tests::an_earlier_input_version_is_refused_by_name
+    machine::log_tests::every_record_round_trips_canonically
+    machine::log_tests::reordered_dropped_and_forged_frames_are_refused
+    machine::log_tests::replay_reproduces_the_decision_log_byte_for_byte_and_the_state
+    machine::log_tests::the_lane_is_hashed_into_the_input_receipt
+    machine::log_tests::two_runs_over_the_same_input_log_give_identical_plans_and_digests
+    machine::typed_tests::the_input_log_keeps_each_span_s_kind_and_bounds
+
+test result: FAILED. 187 passed; 11 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.78s
+
+error: test failed, to rerun pass `-p om-sched --lib`
+
+*** result: Failure(101)

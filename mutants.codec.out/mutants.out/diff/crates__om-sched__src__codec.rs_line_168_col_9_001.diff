@@ -1,0 +1,38 @@
+--- crates/om-sched/src/codec.rs
++++ replace Reader<'a>::count -> Result<usize, OmError> with Ok(1)
+@@ -160,34 +160,17 @@
+             0x02 => Ok(true),
+             tag => Err(self.unknown_tag(field, at, tag)),
+         }
+     }
+ 
+     /// A count of elements of `elem_size` bytes each, at most `max`, and no
+     /// more than the remaining input can hold.
+     pub fn count(&mut self, field: &str, elem_size: usize, max: usize) -> Result<usize, OmError> {
+-        let at = self.at();
+-        let n = self.u32(field)? as usize;
+-        if n > max {
+-            return Err(self.refuse_at(
+-                at,
+-                "a count is above its limit",
+-                format!("field={field}, count={n}, max={max}"),
+-            ));
+-        }
+-        let remaining = self.bytes.len() - self.pos;
+-        if n.saturating_mul(elem_size) > remaining {
+-            return Err(self.refuse_at(
+-                at,
+-                "a count is larger than the input that follows",
+-                format!("field={field}, count={n}, available={remaining}"),
+-            ));
+-        }
+-        Ok(n)
++        Ok(1) /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     pub fn bytes(&mut self, field: &str, max: usize) -> Result<Vec<u8>, OmError> {
+         let n = self.count(field, 1, max)?;
+         Ok(self.take(n, field)?.to_vec())
+     }
+ 
+     pub fn u32s(&mut self, field: &str, max: usize) -> Result<Vec<u32>, OmError> {

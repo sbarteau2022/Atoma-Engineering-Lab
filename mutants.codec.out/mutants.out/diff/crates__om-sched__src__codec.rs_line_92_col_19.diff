@@ -1,0 +1,21 @@
+--- crates/om-sched/src/codec.rs
++++ replace + with - in Reader<'a>::at
+@@ -84,17 +84,17 @@
+             bytes,
+             pos: 0,
+             base,
+         }
+     }
+ 
+     /// The offset of the next byte, counted from the start of the stream.
+     pub fn at(&self) -> usize {
+-        self.base + self.pos
++        self.base - /* ~ changed by cargo-mutants ~ */ self.pos
+     }
+ 
+     pub fn refuse_at(&self, offset: usize, what: &str, detail: impl fmt::Display) -> OmError {
+         refuse(what, format!("offset={offset}, {detail}"))
+     }
+ 
+     pub fn unknown_tag(&self, field: &str, offset: usize, tag: u8) -> OmError {
+         self.refuse_at(

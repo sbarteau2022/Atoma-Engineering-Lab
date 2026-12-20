@@ -1,0 +1,21 @@
+--- crates/om-sched/src/codec.rs
++++ replace += with *= in Reader<'a>::lane
+@@ -201,17 +201,17 @@
+ 
+     /// A request's lane ([`om_ir::lane`]), refused under this reader's
+     /// `sched.decode:` shape with the offset of the field.
+     pub fn lane(&mut self) -> Result<om_ir::lane::Lane, OmError> {
+         let at = self.at();
+         let rest = &self.bytes[self.pos..];
+         match om_ir::lane::Lane::decode_prefix(rest, at) {
+             Ok((lane, used)) => {
+-                self.pos += used;
++                self.pos *= /* ~ changed by cargo-mutants ~ */ used;
+                 Ok(lane)
+             }
+             Err(e) => Err(refuse("a request lane is not readable", e)),
+         }
+     }
+ 
+     /// Reads the kind tag and version that start a record.
+     pub fn header(&mut self, magic: &[u8], version: u16, kind: &str) -> Result<(), OmError> {

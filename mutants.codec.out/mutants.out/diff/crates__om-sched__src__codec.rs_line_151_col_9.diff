@@ -1,0 +1,24 @@
+--- crates/om-sched/src/codec.rs
++++ replace Reader<'a>::digest -> Result<Digest32, OmError> with Ok(Default::default())
+@@ -143,20 +143,17 @@
+         let mut a = [0u8; 8];
+         a.copy_from_slice(b);
+         Ok(u64::from_le_bytes(a))
+     }
+     pub fn f32(&mut self, field: &str) -> Result<f32, OmError> {
+         Ok(f32::from_bits(self.u32(field)?))
+     }
+     pub fn digest(&mut self, field: &str) -> Result<Digest32, OmError> {
+-        let b = self.take(32, field)?;
+-        let mut a = [0u8; 32];
+-        a.copy_from_slice(b);
+-        Ok(Digest32(a))
++        Ok(Default::default()) /* ~ changed by cargo-mutants ~ */
+     }
+     pub fn bool(&mut self, field: &str) -> Result<bool, OmError> {
+         let at = self.at();
+         match self.u8(field)? {
+             0x01 => Ok(false),
+             0x02 => Ok(true),
+             tag => Err(self.unknown_tag(field, at, tag)),
+         }

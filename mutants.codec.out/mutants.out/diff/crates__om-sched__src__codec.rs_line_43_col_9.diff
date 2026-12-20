@@ -1,0 +1,21 @@
+--- crates/om-sched/src/codec.rs
++++ replace Writer::f32 with ()
+@@ -35,17 +35,17 @@
+     }
+     pub fn i32(&mut self, v: i32) {
+         self.0.extend_from_slice(&v.to_le_bytes());
+     }
+     pub fn u64(&mut self, v: u64) {
+         self.0.extend_from_slice(&v.to_le_bytes());
+     }
+     pub fn f32(&mut self, v: f32) {
+-        self.u32(v.to_bits());
++        () /* ~ changed by cargo-mutants ~ */
+     }
+     pub fn raw(&mut self, v: &[u8]) {
+         self.0.extend_from_slice(v);
+     }
+     /// A count or length. Every list the crate writes is far below `u32::MAX`
+     /// (limits are checked before a record is built).
+     pub fn len(&mut self, n: usize) {
+         self.u32(n as u32);

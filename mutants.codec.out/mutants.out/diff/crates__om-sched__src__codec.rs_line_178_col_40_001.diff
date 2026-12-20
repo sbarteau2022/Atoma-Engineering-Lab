@@ -1,0 +1,21 @@
+--- crates/om-sched/src/codec.rs
++++ replace > with < in Reader<'a>::count
+@@ -170,17 +170,17 @@
+         if n > max {
+             return Err(self.refuse_at(
+                 at,
+                 "a count is above its limit",
+                 format!("field={field}, count={n}, max={max}"),
+             ));
+         }
+         let remaining = self.bytes.len() - self.pos;
+-        if n.saturating_mul(elem_size) > remaining {
++        if n.saturating_mul(elem_size) < /* ~ changed by cargo-mutants ~ */ remaining {
+             return Err(self.refuse_at(
+                 at,
+                 "a count is larger than the input that follows",
+                 format!("field={field}, count={n}, available={remaining}"),
+             ));
+         }
+         Ok(n)
+     }

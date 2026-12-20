@@ -1,0 +1,29 @@
+--- crates/om-sched/src/codec.rs
++++ replace Reader<'a>::lane -> Result<om_ir::lane::Lane, OmError> with Ok(Default::default())
+@@ -197,25 +197,17 @@
+             v.push(self.u32(field)?);
+         }
+         Ok(v)
+     }
+ 
+     /// A request's lane ([`om_ir::lane`]), refused under this reader's
+     /// `sched.decode:` shape with the offset of the field.
+     pub fn lane(&mut self) -> Result<om_ir::lane::Lane, OmError> {
+-        let at = self.at();
+-        let rest = &self.bytes[self.pos..];
+-        match om_ir::lane::Lane::decode_prefix(rest, at) {
+-            Ok((lane, used)) => {
+-                self.pos += used;
+-                Ok(lane)
+-            }
+-            Err(e) => Err(refuse("a request lane is not readable", e)),
+-        }
++        Ok(Default::default()) /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     /// Reads the kind tag and version that start a record.
+     pub fn header(&mut self, magic: &[u8], version: u16, kind: &str) -> Result<(), OmError> {
+         let start = self.at();
+         let got = self.take(magic.len(), "kind tag").map_err(|_| {
+             self.refuse_at(
+                 start,

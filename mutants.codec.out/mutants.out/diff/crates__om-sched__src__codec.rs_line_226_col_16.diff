@@ -1,0 +1,21 @@
+--- crates/om-sched/src/codec.rs
++++ replace != with == in Reader<'a>::header
+@@ -218,17 +218,17 @@
+         let start = self.at();
+         let got = self.take(magic.len(), "kind tag").map_err(|_| {
+             self.refuse_at(
+                 start,
+                 "input ends inside the header",
+                 format!("field=kind tag, available={}", self.bytes.len() - self.pos),
+             )
+         })?;
+-        if got != magic {
++        if got == /* ~ changed by cargo-mutants ~ */ magic {
+             return Err(self.refuse_at(
+                 start,
+                 &format!("the input is not a {kind}"),
+                 format!("expected={}", String::from_utf8_lossy(magic)),
+             ));
+         }
+         let at = self.at();
+         let v = self.u16("version")?;

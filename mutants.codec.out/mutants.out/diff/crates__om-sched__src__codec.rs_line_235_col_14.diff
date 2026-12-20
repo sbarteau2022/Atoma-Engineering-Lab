@@ -1,0 +1,21 @@
+--- crates/om-sched/src/codec.rs
++++ replace != with == in Reader<'a>::header
+@@ -227,17 +227,17 @@
+             return Err(self.refuse_at(
+                 start,
+                 &format!("the input is not a {kind}"),
+                 format!("expected={}", String::from_utf8_lossy(magic)),
+             ));
+         }
+         let at = self.at();
+         let v = self.u16("version")?;
+-        if v != version {
++        if v == /* ~ changed by cargo-mutants ~ */ version {
+             return Err(self.refuse_at(
+                 at,
+                 &format!("unknown {kind} version"),
+                 format!("version={v}, supported={version}"),
+             ));
+         }
+         Ok(())
+     }
