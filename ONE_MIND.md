@@ -1163,6 +1163,138 @@ Owner, 2026-12-20 00:00Z: "Then why don't we require a math rust library crate t
 
 **Not done.** No Metal run, no timing. Attention's softmax and score sums, RMSNorm's sum of squares and the gated-delta state update also reduce in float and come after the qmv, in that order.
 
+#### 3.4.5.5 The fixed-point step, end to end (packet T-S1e, designed 2026-12-20, nothing built)
+
+**Owner's decision.** 2026-12-20 22:15Z, on a card: "Carry fixed-point activations through the whole step, so nothing rounds between layers". 22:16Z: "we should be able to do a deep research run and understand where the trade-off is, and I'm sure other people have done this already". The research report is at `/mnt/project-files/reports/Exact versus fixed point inference.md`. This section is the design and the preregistration it asked for, written before any code.
+
+**What the research settles.** Every source below is from that report. Only BitExact, DetLLM and Karim were read beyond their abstracts and tables.
+
+1. *Only integer arithmetic replays across devices, and on Metal it is the only option.* A pinned float order fixes which roundings happen, but not how each device rounds. The Metal Shading Language spec lets float arithmetic flush subnormals and round toward zero, and gives no API to query or control either. So our pinned FTZ contract (§3.4.5.3) rests on behaviour Metal does not promise. Integer adds and multiplies have no such latitude.
+2. *Exact float is slow because it emulates float.* Measured costs:
+
+   | System | Cost against optimised float |
+   |---|---|
+   | BitExact LLM, exact path | 0.41x (1B) and 0.35x (8B) of batch-invariant vLLM |
+   | SamePath XV | 34 to 55 percent |
+   | Certunda | 3.0x to 4.2x slower |
+   | Kulisch accumulation | 15x to 24x slower in decode |
+
+   These systems slice bf16 weights into limbs or certify rounding. Our weights are already 4-bit or 8-bit integers, so integer activations need no slicing. No paper measures that case; it is ours to measure.
+3. *Accuracy at about 1B holds with dynamic scales and wide state.*
+   - DetLLM's all-integer Qwen3-0.6B: WikiText-2 perplexity 20.72 against 20.95 in fp16.
+   - Static per-tensor 8-bit collapses on outlier channels (OPT-175B 35.5 percent against 66.9).
+   - An INT8 attention moved Qwen3-1.7B from 23.0 to 27.8 perplexity.
+   - The gated-delta (GDN) state is the weak point:
+     - 8-bit state dropped GSM8K from 0.600 to 0.345 while perplexity looked lossless.
+     - 0.1 percent noise on the decay gate gave 22 percent state error.
+     - Biased rounding of an 18-bit state drifted from 0.6 to 12.6 percent by position 1.3k; round-half-even held it to 1.8.
+   - No source shows an all-integer GDN update at model scale. This build would be the first, and so would an integer decode on an Apple GPU.
+4. *M1 integer costs.* From Turner's A14/M1 microbenchmarks, unofficial:
+
+   | Instruction | Cycles |
+   |---|---|
+   | IADD32 | 1 |
+   | IMUL32 | 4 |
+   | 32x32 to 64 multiply | 8 |
+   | 64-bit add (emulated) | 4.68 |
+   | 64x64 multiply | 16 |
+
+   So 64-bit work belongs at group boundaries, never inside the multiply-accumulate loop. Decode at one stream is bound by memory, which should hide most of this. Prefill will not hide it: DetLLM's integer prefill ran at 0.13x.
+
+**Format.**
+- *Activations.* An activation vector is block fixed point: int32 mantissas and one power-of-two exponent per vector, per token. The exponent is chosen by the most significant bit of the vector's largest entry, which sits at bit 29. That gives 30 significant bits for the largest entry, against bf16's 8 bits for every entry.
+  - Why not one static Q format: the literature shows a static format collapses on outlier channels. The exponent is a power of two, as Chen (2609.00363) found necessary for identical results across kernels.
+  - Honest wording: within a vector the grid is absolute and fixed; the vector's exponent is data, chosen by an exact integer rule.
+- *Residual stream.* int64 mantissas, one exponent per vector, at least 56 significant bits, so a residual add rarely needs to round.
+- *Recurrent state.* GDN state is int64 with one exponent per head, held at least 2^20 finer than the FPGA tile's 18 bits.
+- *Rounding.* Every rounding is a right shift with ties to even (the `rtfx_rne_shift` rule). Nothing else rounds.
+- *Inputs.* An embedding row (bf16) converts to the format exactly. Weights stay as MLX stores them: integer q, bf16 scale and bias. Every bf16 is an 8-bit signed significand times a power of two, so a weight times an activation is an integer times a power of two.
+
+**The operations of a Qwen3.5 step, each as integer arithmetic.** The executor's step today, `rt_mlx_model_executor.cpp`: embedding; RMSNorm; quantized linear; full-attention layers with RoPE, q/k norm and SDPA; GDN layers with a causal conv1d, SiLU, L2 norm, sigmoid β, the decay `g = exp(-exp(A_log)·softplus(a + dt_bias))`, `gated_delta_update` and a gated RMSNorm; a SwiGLU MLP; the final norm, the LM head and argmax.
+
+- *FX-Q, row-exact quantized product (the owner's step 1).*
+  - Inside each group of 64, int32 activation mantissa times int8 weight is a 38-bit product, so `S_g = Σ q·x` (44 bits) and `X_g = Σ x` (36 bits) are exact int64 sums.
+  - Arm X15x2 splits each 30-bit mantissa into two 15-bit halves, so every multiply-accumulate is int32 (23-bit products, 29-bit sums). The halves are joined once per group.
+  - `scale_g·S_g + bias_g·X_g` is an integer times `2^(e_scale or e_bias)`. Every scale and bias exponent in a row is known at load time, so the row's exponent spread is checked once at load. A matrix whose spread exceeds the 128-bit window is refused by name. The row sum is then one exact 128-bit integer, as two int64 limbs on Metal, which has no int128.
+  - One rounding: the requantisation of the output vector onto its own exponent. That is a second pass over the rows, for the vector-wide maximum bit.
+  - The LM head is not requantised. Greedy argmax runs over the exact 128-bit logits, with ties to the lowest id. The chosen token is therefore an exact function of the final hidden state, with no rounding between the last norm and the token.
+- *FX-N, RMSNorm.*
+  - `Σ x²` over the hidden size is exact in 128 bits.
+  - `1/√(mean + eps)` is defined as the exact floor of `2^k / isqrt(·)`, computed by a fixed-iteration integer Newton step checked by one multiply.
+  - The weight multiply is a 38-bit product, then requantised. L2 norm (GDN q and k) is the same with a different eps.
+- *FX-E, exp, sigmoid, SiLU, softplus.*
+  - Base-2 split: `e^x = 2^(x·log2 e)`. The integer part is a shift; the fraction indexes a table of 2^(i/2^12) at 32 bits, refined by an integer degree-2 polynomial.
+  - The tables are generated once in float64 by a script, committed, and pinned by digest. The digest is the contract, as with `pmath_digests.txt`. No runtime libm.
+  - Sigmoid is one exact integer division, rounded to even. SiLU is x times sigmoid. Softplus is `max(x,0) + log2(1 + 2^-|x|)·ln 2` from a second frozen table.
+  - Error against float64 is stated per table and gated, not assumed.
+- *FX-R, RoPE.*
+  - `inv_freq_i = θ^(-2i/d)` is precomputed in float64 as Q2.62 integers, frozen with the tables.
+  - The angle `pos·inv_freq_i` is an exact integer product, reduced modulo 2π in fixed point.
+  - sin and cos come from `om-fixed`'s CORDIC (`crates/om-fixed/src/cordic.rs`, Q32.31, built and bounded in §3.7), ported into the shared text. No new transcendental code.
+- *FX-A, attention (Softermax form).*
+  - Scores `q·k` are exact int64 sums over the head dimension.
+  - The scale `attn_scale` is a frozen integer.
+  - The running maximum is an integer. Rescaling the running sum is a power-of-two shift plus a table lookup, and the sum of `2^(s - max)·v` is exact.
+  - One integer division per output element.
+  - The KV cache holds the int32 mantissas and the per-vector exponents of K and V. That is twice bf16's bytes, which the page pool must account for (POOL-FLUX, PR 119); a 16-bit KV arm is a later, separate question.
+  - Attention's output gate (`sigmoid(g)·y`) uses FX-E.
+- *FX-G, GDN layer.*
+  - The conv1d over 4 taps is exact integer sums.
+  - β is FX-E.
+  - The decay `g` is FX-E applied twice (`exp(A_log)` is a load-time constant, frozen), at 32 fraction bits: 2^20 times finer than the 0.1 percent noise level that broke the state.
+  - The update `S ← g·S + k ⊗ β(v − Sᵀk)` uses exact int64 products of 32-bit and 32-bit values, rounded to even once per state word per step, onto the head's int64 grid.
+  - The output gated norm is FX-N times SiLU.
+- *FX-M, SwiGLU MLP and residual adds.* FX-Q, FX-E, an exact 38-bit product and one requantisation. A residual add aligns exponents by an exact left shift into the int64 residual, so the add itself does not round.
+- *Where rounding remains, listed.* Each is a ties-to-even shift onto a grid fixed by an exact integer rule, so every device produces the same bits:
+  1. Requantisation after each FX-Q and FX-N output.
+  2. The table lookups and their polynomial.
+  3. Each integer division.
+  4. The GDN state write.
+
+  Nothing rounds in the argmax.
+
+**Shared-text rule.** As for `rt_pmath.h` and `rt_exact_qmv.h`: one macro body (`native/rt/rt_fx.h`) compiled as C++ for the twin and stringified as Metal text. Integers only, including the two-limb 128-bit helpers. No float type appears in any FX function body. A compile-time check that greps the expanded text for `float` and `half` fails the build. The C++ twin is the oracle. The Metal kernels must equal it bit for bit, and a CUDA port later must equal the same twin.
+
+**Wiring.** `RT_MATH_FIXED` = 3 and `--math fixed`, off by default. It replaces the step's float ops one stage at a time. A stage not yet built is refused at `set_math` by name; there is no mixed fallback. Conversion happens only at the boundary: an embedding row in, a token id out. The page pool, receipts and replay record FX bytes; a receipt names the table digests.
+
+**Build order (stages).** Each stage ends with its cloud CPU tests and a §8.8 row.
+
+| Stage | What it adds |
+|---|---|
+| FX-0 | `rt_fx.h`: format, ties-to-even shift, 128-bit helpers, isqrt, tables with their generator and digests, CORDIC port. Twin tests, including a digest across compilers like `test_exact_qmv`'s. |
+| FX-1 | FX-Q and the exact-logit argmax, on MLX CPU and Metal. Replaces E1 under `--math fixed` (E1 stays as `--math exact`). |
+| FX-2 | FX-N and FX-M. |
+| FX-3 | FX-R and FX-A, with the FX KV pages. |
+| FX-4 | FX-G and the FX state. |
+| FX-5 | The whole step under `--math fixed`: lazy, compiled and fused, plus the overlap. |
+| FX-6 | The gates below, on cloud CPU, then the M1 packet. |
+
+**Preregistration PR-FX-1 (before any code or data).** Ground truth is a float64 forward pass of the same checkpoint: dequantised weights and float64 everywhere, cloud CPU. The bf16 library path is the comparison arm.
+
+- *H-FX-1 (bits).*
+  - Each FX op on Metal equals the twin on the executor's shapes.
+  - A whole step and a 256-token decode served on the M1 under `--math fixed` verify bit for bit on the cloud CPU twin.
+  - Lazy, compiled, fused and overlapped arms are bit-equal. Integer sums are associative, so this is predicted with certainty unless a kernel breaks the contract.
+  - Kill: one differing word names the op, and `--math fixed` stays refused on that device until it is fixed.
+- *H-FX-2 (accuracy, nearer the ground than bf16).* Prediction: FX is closer to float64 than the library bf16 path on every measure, because bf16 keeps 8 significant bits at every op and FX keeps 30 or more. The measures are:
+  - WikiText-2 perplexity on a fixed 64k-token slice.
+  - Token agreement with the float64 run on the 313-prompt reply set.
+  - A 64-problem reasoning set scored by exact answer. GSM8K test items 0 to 63, fixed now. The literature shows perplexity alone missed a GDN collapse.
+
+  Kill lines:
+  - FX perplexity more than 1 percent above bf16's.
+  - Reasoning score below bf16's by more than 2 problems.
+- *H-FX-3 (GDN drift).* Relative Frobenius error of every GDN state against float64, by position, to 4,096 tokens. Prediction: it stays below 1e-4 and does not grow monotonically. The research shows rounding bias as the drift's cause, and ties-to-even with 32 or more bits is far past the FPGA tile's 18.
+  - Kill: above 1e-2 at any position, or a fitted slope that predicts 1e-2 before 32k. Either widens the state or adds error feedback (arXiv 2611.38968), and that change goes in here.
+- *H-FX-4 (cost, M1, one stream).* Measured against arm A (overlap, library, the served default):
+  - Decode tok/s prediction: 0.5x to 0.8x of arm A. Decode is memory-bound, the weights stay 4-bit or 8-bit, KV bytes double and the integer ALU tax is 4x to 16x per op.
+  - Prefill prediction: 0.15x to 0.4x.
+  - X15x2 against X30 on FX-Q alone: X15x2 is faster by 10 to 30 percent.
+  - Kill line: decode below 0.35x, BitExact's worst. It goes to the owner with the profile, and the next attack is dispatch (the next item).
+- *H-FX-5 (dispatch is now free to change).* Because H-FX-1 holds for any fusion or split, kernel fusion and command-buffer replay can be tuned without a reproducibility gate. The step-profile packet (CPU encode, GPU, sync; `MLX_MAX_OPS_PER_BUFFER` swept) is run on both `--math library` and `--math fixed`. Prediction: encode time per step is the same within 10 percent, because the op count is the same, so the command-buffer work (§3.4.5.2's next step) applies to both.
+
+**Not decided here.** Temperature sampling: Gumbel-max with a counter-based PRNG, as BitExact does, after greedy. A 16-bit FX KV. Prefill tiling. MoE (refused). The CUDA port, which waits on hardware.
+
 ### 3.4.6 The boundary transducer: text in, typed spans of ids out (built 2026-12-13 for Qwen3.5-0.8B, with tools since 2026-12-17; images and the thinking switch in the template are refused by name)
 
 **Owner's direction (2026-12-13).** "Think about the tokenizer and no JSON in the model boundary. It's gotta be either symplectic or typed (or a combination of) IR. What I came up with before was a boundary semantic transducer." This section is that design. It replaces the plan of P2-23, which wrapped a third-party tokenizer and handed bare ids to the server.
