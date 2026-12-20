@@ -40,6 +40,8 @@ fn planted_gated_offset_is_refused(variable: &str) {
         ms_per_tick: 1,
         pipeline_depth: 1,
         length_history: om_drive::LengthHistory::Withheld,
+        sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+        step_cost: om_drive::StepCost::Reported,
     };
     // As discovered, the engine opens.
     if let Err(e) = Driver::open(drive(), &attached.spec, attached.identity.clone()) {
