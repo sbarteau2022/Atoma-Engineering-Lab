@@ -1898,9 +1898,14 @@ private:
             it = programs_.emplace(key, mx::compile(std::move(traced))).first;
             ++prog_count_;
         }
-        // A second trace of a key means MLX found the inputs unlike the ones it traced with (PR-TS1A-1 gate 1
-        // wants none). MC-T-S1a saw one per run on the M1's paged read; this names the key and both input
-        // signatures so the cause is read, not guessed.
+        // A second trace of a key means MLX's cache missed (PR-TS1A-1 gate 1 wants none); this names the key and
+        // both input signatures, so a cause other than the default stream above is read, not guessed.
+        // MLX's compile cache matches an entry on the calling thread's default stream as well as on the inputs'
+        // shapes and dtypes (compile.cpp, CompileCache::find), and that stream is thread-local and made only when
+        // an op first asks for it. A key traced before any op on this thread had asked was missed by the next
+        // call after one had, and traced again: MC-T-S1a's one retrace a run (key s1c1p1..., identical inputs).
+        // So the stream is made here, before the first lookup, and never changes after.
+        (void)mx::default_stream(mx::default_device());
         std::string sig = prog_signature(args);
         const uint64_t traces_before = prog_traces_.load();
         const auto seen = prog_sigs_.find(key);
