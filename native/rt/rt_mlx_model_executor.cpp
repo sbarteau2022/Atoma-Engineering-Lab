@@ -567,6 +567,7 @@ public:
         }
         w_.reset();
         t_.clear();
+        if (nofuse_set_) mx::set_compile_mode(mx::CompileMode::enabled);
         try {
             mx::clear_cache();
         } catch (...) {
@@ -592,10 +593,25 @@ public:
     }
     // Packet T-S1c, rt_engine_set_math. A program is traced with the ops of the math it ran under, so a change of
     // math drops the programs traced so far.
+    //
+    // On the CPU, pinned math also turns off MLX's kernel fusion (CompileMode::no_fuse). A fused CPU kernel is C++
+    // that MLX writes and builds at run time with the host's own g++ (cached under $TMPDIR/mlx/.../cpu), so its
+    // bits depend on that compiler's contraction and math library: on CI's Ubuntu 26.04 host the compiled step
+    // differed from the lazy step in 3734 state floats with every pinned op in place (H-PM-2 as first built). With
+    // no fusion every node runs a kernel that shipped in the MLX library, the same kernels the lazy step runs. The
+    // mode is read when a function is traced and is process-wide, so the compiled helpers are re-made here and
+    // the programs dropped, both re-traced under the new mode. On the GPU fusion stays: a fused Metal kernel is
+    // built by the device's own compiler, which is part of the device, not of the host.
     void set_math(uint32_t mode) override {
         const bool pinned = mode == RT_MATH_PINNED;
-        if (pinned != pinned_) programs_.clear();
+        if (pinned == pinned_) return;
+        programs_.clear();
         pinned_ = pinned;
+        if (s_ && s_->device == mx::Device(mx::Device::cpu)) {
+            mx::set_compile_mode(pinned ? mx::CompileMode::no_fuse : mx::CompileMode::enabled);
+            nofuse_set_ = pinned;
+            init_compiled();
+        }
     }
     uint64_t pinned_nodes() const override { return pinned_nodes_.load(); }
     StepProgramCounts step_program_counts() const override {
@@ -2340,7 +2356,8 @@ private:
     bool verify_arm_ = false;  // packet U-1: RT_MLX_ARM_VERIFY
     // Packet T-S1a. `program_` is fixed before the first step; the programs are made and run on the engine's worker.
     uint32_t program_ = RT_STEP_PROGRAM_OFF;
-    bool pinned_ = false;  // RT_MATH_PINNED
+    bool pinned_ = false;
+    bool nofuse_set_ = false;  // this executor turned MLX fusion off (pinned math on the CPU)  // RT_MATH_PINNED
     mutable std::atomic<uint64_t> pinned_nodes_{0};
     bool fused_ = false;           // RT_STEP_PROGRAM_FUSED: single-sequence steps read the stacked projections
     uint64_t stacked_groups_ = 0;  // projection groups stacked by stack_projections()
