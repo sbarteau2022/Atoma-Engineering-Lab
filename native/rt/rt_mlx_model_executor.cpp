@@ -2055,16 +2055,26 @@ private:
         const size_t graph_nodes = profile_ ? rt_count_graph_nodes(outs) : 0;
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cnt1);
         const double count_cpu_ms = (cnt1.tv_sec - cnt0.tv_sec) * 1e3 + (cnt1.tv_nsec - cnt0.tv_nsec) / 1e6;
+        // Command-buffer profile (ONE_MIND.md 3.4.5.5 H-FX-5, coordinator's plan 2026-12-20 22:09Z): MLX encodes a GPU
+        // stream's Metal commands on the calling thread inside eval/async_eval (transforms.cpp eval_impl -> gpu::eval),
+        // so the wall time of async_eval is the CPU encode and commit of the step, and the wait after it is GPU time
+        // the host did not hide. encode_ms is this step's own encode when it ran here, the next step's under overlap.
+        clk::time_point t_enc0{}, t_enc1{};
         if (overlap_ && arm_step) {
             if (!hit) mx::async_eval(outs);
             StepGraph next = build_step(embed(mx::reshape(head_out, {1}, *s_)), ctx, 1, true, blocks, nullptr, pages,
                                         snapshots, &g);
+            t_enc0 = clk::now();
             mx::async_eval(next.outs);
+            t_enc1 = clk::now();
             ahead_.emplace(Ahead{s.seq_id, ctx + 1, std::nullopt, {blocks, blocks + (ctx + 1 + P - 1) / P}, s.snapshot_out,
                                  std::move(next)});
             ++counts_.enqueued;
             for (mx::array o : outs) o.wait();
         } else {
+            t_enc0 = clk::now();
+            mx::async_eval(outs);
+            t_enc1 = clk::now();
             mx::eval(outs);
             mx::synchronize(*s_);
         }
@@ -2080,11 +2090,13 @@ private:
             std::fprintf(stderr,
                          "RT_PROFILE seq=%llu ctx=%u L=%u gather_kv_ms=%.3f read_state_ms=%.3f build_ms=%.3f "
                          "eval_ms=%.3f writeback_ms=%.3f sample_ms=%.3f host_bytes_in=%llu host_bytes_out=%llu "
-                         "attn_paged=%u attn_gather=%u host_cpu_ms=%.3f graph_nodes=%zu\n",
+                         "attn_paged=%u attn_gather=%u host_cpu_ms=%.3f graph_nodes=%zu encode_ms=%.3f wait_ms=%.3f "
+                         "overlap=%d\n",
                          (unsigned long long)s.seq_id, ctx, L, g.gather_ms, g.state_ms,
                          ms(t_start, t_built) - g.gather_ms - g.state_ms, ms(t_built, t_evaled), ms(t_evaled, t_written),
                          ms(t_written, t_end), (unsigned long long)bytes_in, (unsigned long long)bytes_out, g.attn_paged,
-                         g.attn_gather, host_cpu_ms, graph_nodes);
+                         g.attn_gather, host_cpu_ms, graph_nodes, ms(t_enc0, t_enc1),
+                         ms(t_enc1, t_evaled), int(overlap_ && arm_step));
         }
     }
 

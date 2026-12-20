@@ -368,6 +368,27 @@ RT_TEST(exact_math_makes_lazy_compiled_and_fused_bit_equal) {
     std::remove(shard.c_str());
 }
 
+// The per-step profile (`--step-profile`, ONE_MIND.md 3.4.5.5 H-FX-5) splits a step's eval into the host's encode
+// (async_eval) and the wait after it. It only times: with it on, the tokens and the state are those of a run without
+// it, with the overlapped step on and off.
+RT_TEST(the_step_profile_changes_no_token_or_state_byte) {
+    const std::string shard = write_checkpoint(13);
+    const std::vector<std::vector<uint64_t>> groups = {{1}, {2}};
+    auto go = [&](uint32_t profile, uint32_t overlap) {
+        Open o(shard);
+        o.st.profile = profile;
+        Driver d(o.model, kPageTokens, o.factory());
+        rt_error err{};
+        if (rt_engine_set_overlap(d.engine(), overlap, &err) != RT_OK) die("rt_engine_set_overlap", err);
+        return run(o, d, groups, 5, 6);
+    };
+    for (uint32_t overlap : {0u, 1u}) {
+        const Outcome plain = go(0, overlap), timed = go(1, overlap);
+        CHECK(plain.emitted == timed.emitted);
+        CHECK(plain.state == timed.state);
+    }
+}
+
 RT_TEST(the_setting_is_refused_where_it_is_not_measured) {
     const std::string shard = write_checkpoint(12);
     rt_error err{};

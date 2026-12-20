@@ -1293,6 +1293,39 @@ Owner, 2026-12-20 00:00Z: "Then why don't we require a math rust library crate t
   - Kill line: decode below 0.35x, BitExact's worst. It goes to the owner with the profile, and the next attack is dispatch (the next item).
 - *H-FX-5 (dispatch is now free to change).* Because H-FX-1 holds for any fusion or split, kernel fusion and command-buffer replay can be tuned without a reproducibility gate. The step-profile packet (CPU encode, GPU, sync; `MLX_MAX_OPS_PER_BUFFER` swept) is run on both `--math library` and `--math fixed`. Prediction: encode time per step is the same within 10 percent, because the op count is the same, so the command-buffer work (§3.4.5.2's next step) applies to both.
 
+**Profile switch (built 2026-12-20, cloud).** `om-server --step-profile` (MLX engine, off by default) turns on the executor's `RT_PROFILE` line, one per sequence step on stderr. The line now splits the eval into `encode_ms` and `wait_ms`:
+- `encode_ms` is the wall time of `mx::async_eval`. MLX encodes a GPU stream's Metal commands on the calling thread (`transforms.cpp` eval_impl → `gpu::eval`), so this is the host's encode and commit.
+- `wait_ms` is the GPU time the host did not hide.
+- Under the overlap, `encode_ms` is the next step's encode.
+- `graph_nodes` counts the ops.
+
+`test_mlx_step_program` checks that with the profile on, the tokens and state bytes are unchanged, with overlap on and off. On the MLX CPU stream the split means something else: CPU work is queued to a thread. So only the M1 reads it.
+
+**Preregistration PR-CB-1 (command buffers, before any M1 profile).** Arms, at one stream on Qwen3.5-0.8B, 8-bit and 4-bit:
+- A: overlap on, library.
+- B: overlap off, library.
+- C: B plus `--step-program compiled`.
+
+Hypotheses:
+- *H-CB-1:* in B, `encode_ms` is 25 to 60 percent of the step's wall time. A wins 10 to 16 percent by hiding encode (§3.4.5.2), and C lost 3 percent while keeping every dispatch.
+- *H-CB-2:* C's `encode_ms` is within 10 percent of B's, because compile fuses elementwise ops only and records no commands.
+- *H-CB-3:* sweeping `MLX_MAX_OPS_PER_BUFFER` over 10, 40 (the default), 120 and 400 on B moves tok/s by under 5 percent, because the cost is encoding, not committing.
+
+Decision rule, fixed now:
+- If H-CB-1 holds, build step replay (a fixed-capacity KV with the token, position and length in GPU buffers, then an indirect command buffer or a recorded encoder) as packet T-S1f.
+- If `encode_ms` is under 15 percent of B's step, replay is not built. The next attack is fewer dispatches (vertical fusion, §3.4.5.2 part 2, now bit-safe under FX).
+
+**M1 packet MC-T-S1e (overnight queue; head named in the message).** Results go to `evidence/m1/ts1e/<head>/` on a `submit/` branch.
+1. `OM_MLX_ROOT=<mlx> native/rt/tests/run_tests.sh test_exact_qmv test_mlx_exact_qmv test_mlx_step_program`. All must pass on Metal, and `test_exact_qmv` must print digest `0b0cef958b9c7fe7`. This tests H-EX-1.
+2. Serve R-033's cases with `--overlap off --step-program compiled --math exact` on both checkpoints, then `verify-run --step-program compiled --math exact` on the M1. Report the replies that differ from `--math pinned`. This tests H-EX-2, M1 half.
+3. Profile, quiet Mac, swap at most 1 GB. Run one 256-token greedy decode per arm with `--step-profile`, stderr kept:
+   - A, B and C;
+   - X = C with `--math exact`;
+   - B under `MLX_MAX_OPS_PER_BUFFER` = 10, 120 and 400.
+
+   Report the median `build_ms`, `encode_ms`, `wait_ms` and `graph_nodes` per arm, and tok/s. This covers PR-CB-1 and H-FX-5's library half.
+4. If 1 holds: R-035 one-stream timing of C against X, three runs each, for H-EX-3.
+
 **Not decided here.** Temperature sampling: Gumbel-max with a counter-based PRNG, as BitExact does, after greedy. A 16-bit FX KV. Prefill tiling. MoE (refused). The CUDA port, which waits on hardware.
 
 ### 3.4.6 The boundary transducer: text in, typed spans of ids out (built 2026-12-13 for Qwen3.5-0.8B, with tools since 2026-12-17; images and the thinking switch in the template are refused by name)
@@ -4394,6 +4427,7 @@ Owner's standing order (2026-12-17): every implementation pushed to main is chec
 | om-engine-sys::torus_kernel | module | T-K1 toroidal Metal kernel, behind the non-default `torus-kernel` feature; no server caller | T-S1 step program puts it on the served step (batch T) |
 | `--step-program` (om-server serve and verify-run, MLX) | flag | Persistent step program, packet T-S1a (§3.4.5.2): `off` (default), `compiled`, or `fused` (compiled with stacked q, k, v; gate, up; and gated-delta input projections); refused with `--overlap on`; same tokens as the built step and bit-equal to itself on MLX's CPU library, state last bits host-dependent against the built step (`test_mlx_step_program`, CI job `native`); verify-run replays in the mode given. M1 gate 1 (2026-12-20): `compiled` kept all 313 replies on both checkpoints but retraced once a run; `fused` changed 82 and 74 replies on Metal and failed; retrace named (MLX's thread-local default stream) and fixed at 9549b0c, confirmed on the M1. Timing at 9549b0c (exploratory): `compiled` 3 percent slower than off without overlap and 10 to 16 percent slower than the served default, so H-TS1A-1 fails and the flag stays off | Program under the overlapped step (step N+1 built from step N's outputs) against route B; ledger rerun at swap under 1 GB |
 | `--math` (om-server serve and verify-run, MLX) | flag | Pinned math, packet T-S1c (§3.4.5.3): `library` (default, MLX's ops), `exact` (pinned plus the exact quantized product of §3.4.5.4 in every quantized product; refused naming the first matrix it cannot take) or `pinned` (silu, swiglu, sigmoid gate and gated-delta gates from `rt_pmath`, one source compiled as C++ and Metal; not fused by `mx::compile`); pinned ops equal the C++ twin and the exactly rounded graph on every bfloat16 input, and lazy equals compiled bit for bit, on MLX's CPU library (`test_mlx_pmath`, `test_mlx_step_program`, CI job `native`) | MC-T-S1b on the M1: Metal digests, Metal ops against the C++ twin, cross-device replay, then cost |
+| `--step-profile` (om-server serve, MLX) | flag | One `RT_PROFILE` line per sequence step on stderr: build, `encode_ms` (the wall time of `mx::async_eval`, where MLX encodes the Metal commands on the host), `wait_ms`, write-back and `graph_nodes` (§3.4.5.5, PR-CB-1). Off by default; changes no token or state byte (test_mlx_step_program, overlap on and off) | MC-T-S1e step 3 on the M1 |
 | om-intel::verify_cost | module | The M1 verify cost table of PR-SPEC-S1 (R-042), read from the pinned evidence files; refuses every cell not sat. Nothing on the served path reads it: the MLX draft arm is refused there (`drive.lane`) | A reader: the MLX verify arm on the served path, then SPEC-S3 or the PR-SPEC-1 gain equation |
 | om-intel::calibration | module | SV-8 cost table (store keyed by model, registry digest and engine version) and the join `in_motion` (registry lossless alternatives, store, controller) with `lossless_receipt`; nothing on the served path writes or reads it. In the wired `kernels` module, `choices` and `digest_of` are also called only from tests (`check wiring` works per module and does not see them). PR 111, R15 `sv8-join-R15.txt` | SV-8: measured kernel times written at start and read by the in-motion controller. Owed before wiring: N4, the digest test checks only the length of the certified-class list (mutant D1 survived) |
 | om-core::metric | module | Bytes read per output token, from receipts (P2-37); tests only | Report it in the run record |

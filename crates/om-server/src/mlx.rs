@@ -401,6 +401,12 @@ pub struct MlxConfig {
     /// CPU and the GPU, compiled or not). Library by default until the M1
     /// measures the pinned kernels (MC-T-S1b).
     pub math: Math,
+    /// One `RT_PROFILE` timing line per sequence step on stderr
+    /// (`--step-profile`): build, encode (Metal commands recorded on the host),
+    /// GPU wait, write-back and the graph's node count. Off by default; it
+    /// changes no token or byte. The M1's per-step profile reads it
+    /// (ONE_MIND.md 3.4.5.5, H-FX-5).
+    pub step_profile: bool,
     /// Prefix reuse (`--prefix`, packet DAG-2b): `Off` (the default) or `Dag`.
     /// The page index is refused: it can hand a block that decode steps wrote
     /// to a prompt that would have prefilled it, and then the bytes differ.
@@ -438,6 +444,7 @@ impl Default for MlxConfig {
             overlap: true,
             step_program: StepProgram::Off,
             math: Math::Library,
+            step_profile: false,
             prefix: PrefixChoice::Off,
             checkpoint_stride: None,
             pipeline_depth: 1,
@@ -1100,6 +1107,7 @@ pub fn start(
         source.overlap = cfg.overlap;
         source.step_program = cfg.step_program;
         source.math = cfg.math;
+        source.settings.profile = cfg.step_profile;
     }
     let planned = plan_sourced(
         &spec.model.facts(),

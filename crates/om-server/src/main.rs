@@ -42,7 +42,7 @@ const USAGE: &str =
                   [--context TOKENS] [--max-running N] [--max-waiting N]
                   [--working-reserve BYTES] [--overlap on|off]
                   [--step-program off|compiled|fused] [--math library|pinned|exact]
-                  [--prefix off|dag [--checkpoint-stride PAGES]]
+                  [--step-profile] [--prefix off|dag [--checkpoint-stride PAGES]]
                   [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx] [--draft lookup|recall [--draft-len N]
@@ -104,6 +104,9 @@ const USAGE: &str =
                   state may not be, so verify-run of such a run needs the same
                   --step-program. Refused with --overlap on. Not yet measured
                   on the M1.
+  --step-profile  with --engine mlx: one RT_PROFILE line per sequence step
+                  on stderr (build, encode, GPU wait, write-back, node count).
+                  Changes no token or byte.
   --pipeline-depth
                   with --engine: steps in flight, 1 or 2 (packet ASYNC-1). At
                   2 the scheduler plans step N+1 while the engine runs step N,
@@ -689,6 +692,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 mlx_config.math =
                     mlx::parse_math(&args.next().ok_or("--math needs library, pinned or exact")?)?;
                 engine_flags.push(("--math", Some(EngineName::Mlx)));
+            }
+            "--step-profile" => {
+                mlx_config.step_profile = true;
+                engine_flags.push(("--step-profile", Some(EngineName::Mlx)));
             }
             "--pipeline-depth" => {
                 let v = args.next().ok_or("--pipeline-depth needs 1 or 2")?;
@@ -2606,6 +2613,7 @@ mod tests {
             "off",
             "--step-program",
             "compiled",
+            "--step-profile",
         ])
         else {
             panic!("the MLX engine is selected");
@@ -2620,6 +2628,7 @@ mod tests {
                 regulator: RegulatorChoice::Off,
                 overlap: false,
                 step_program: StepProgram::Compiled,
+                step_profile: true,
                 ..MlxConfig::default()
             })
         );
