@@ -238,3 +238,54 @@ fn emit(n: usize, edges: &[(u32, u32)]) -> Vec<u8> {
     }
     out.into_bytes()
 }
+
+/// The controls refuse on the measurer's ladder: a largest component under
+/// four nodes has no quadruple and is refused by name, not built.
+#[test]
+fn controls_refuse_a_component_too_small_for_a_quadruple() {
+    let bytes = b"om-edges 1\nnodes 5\n0 1\n1 2\n3 4\n";
+    let err = build_controls(
+        bytes,
+        ACCEPTED_SWAPS_PER_EDGE,
+        ATTEMPT_CAP_PER_EDGE,
+        REALISATIONS,
+    )
+    .err()
+    .expect("refused");
+    assert!(
+        matches!(
+            err,
+            om_bench::controls::ControlFail::Refuse(
+                om_bench::graph::Refuse::ComponentTooSmallForQuadruple(3)
+            )
+        ),
+        "{err}"
+    );
+}
+
+/// Over the 8,192-node ceiling the controls refuse too, as the measurer does.
+#[test]
+fn controls_refuse_a_component_over_the_ceiling() {
+    let n = om_bench::graph::MAX_COMPONENT_NODES + 1;
+    let mut bytes = format!("om-edges 1\nnodes {n}\n").into_bytes();
+    for i in 0..(n - 1) {
+        bytes.extend_from_slice(format!("{i} {}\n", i + 1).as_bytes());
+    }
+    let err = build_controls(
+        &bytes,
+        ACCEPTED_SWAPS_PER_EDGE,
+        ATTEMPT_CAP_PER_EDGE,
+        REALISATIONS,
+    )
+    .err()
+    .expect("refused");
+    assert!(
+        matches!(
+            err,
+            om_bench::controls::ControlFail::Refuse(
+                om_bench::graph::Refuse::ComponentCeilingExceeded(c)
+            ) if c == n
+        ),
+        "{err}"
+    );
+}

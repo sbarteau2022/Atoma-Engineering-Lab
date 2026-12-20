@@ -572,3 +572,85 @@ fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
     out.copy_from_slice(&digest);
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The full-sort selection `flat_graph` used before c6bc45c, kept here as
+    /// the reference the bounded heap must equal.
+    fn flat_graph_full_sort(n: usize, m: usize, seed: u64) -> Vec<(u32, u32)> {
+        if n < 2 || m == 0 {
+            return Vec::new();
+        }
+        let mut rng = SplitMix64::new(seed);
+        let mut x = vec![0u64; n];
+        let mut y = vec![0u64; n];
+        for i in 0..n {
+            x[i] = rng.next_u64() >> 11;
+            y[i] = rng.next_u64() >> 11;
+        }
+        let mut pairs: Vec<(i128, u32, u32)> = Vec::new();
+        for u in 0..n as u32 {
+            for v in (u + 1)..n as u32 {
+                let dx = x[u as usize] as i128 - x[v as usize] as i128;
+                let dy = y[u as usize] as i128 - y[v as usize] as i128;
+                pairs.push((dx * dx + dy * dy, u, v));
+            }
+        }
+        pairs.sort_unstable();
+        let mut edges: Vec<(u32, u32)> =
+            pairs.into_iter().take(m).map(|(_, u, v)| (u, v)).collect();
+        edges.sort_unstable();
+        edges
+    }
+
+    #[test]
+    fn bounded_heap_selects_the_same_edges_as_the_full_sort() {
+        for n in [0usize, 1, 2, 3, 5, 17, 64, 150] {
+            let total = n * n.saturating_sub(1) / 2;
+            for m in [
+                0usize,
+                1,
+                2,
+                n,
+                2 * n,
+                total.saturating_sub(1),
+                total,
+                total + 7,
+            ] {
+                for seed in [0u64, 1, 0x9e37_79b9_7f4a_7c15] {
+                    assert_eq!(
+                        flat_graph(n, m, seed),
+                        flat_graph_full_sort(n, m, seed),
+                        "n {n} m {m} seed {seed}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Equal distances must break on `(u, v)` as the tuple sort did. Four
+    /// points on a unit square give six pairs in two distance classes.
+    #[test]
+    fn flat_pair_order_breaks_distance_ties_on_ids() {
+        let a = FlatPair {
+            dist: 5,
+            u: 0,
+            v: 3,
+        };
+        let b = FlatPair {
+            dist: 5,
+            u: 1,
+            v: 2,
+        };
+        let c = FlatPair {
+            dist: 4,
+            u: 2,
+            v: 3,
+        };
+        let mut v = vec![a, b, c];
+        v.sort_unstable();
+        assert_eq!(v, vec![c, a, b]);
+    }
+}

@@ -658,3 +658,31 @@ fn a_node_draw_is_the_top_bits_drawn_again_when_out_of_range() {
     }
     assert_eq!(SplitMix64::new(1).below(1), 0);
 }
+
+/// Two components of equal size: the one discovered first from node 0 is
+/// kept, the rule the controls' `component_graph` and `component_counts`
+/// follow. `Iterator::max_by_key` would keep the last; the measurer used it
+/// until c6bc45c, which disagreed with the controls on a tie (recorded on
+/// the flat-02 control of code-atoma-vite in evidence/mem3/run-v4).
+#[test]
+fn a_size_tie_keeps_the_component_found_first() {
+    // Nodes 0..3: a 4-cycle (4 edges). Nodes 4..7: a path (3 edges).
+    let first = edge_file(8, &[(0, 1), (1, 2), (2, 3), (0, 3), (4, 5), (5, 6), (6, 7)]);
+    let c = largest_component(&parse_edge_file(&first).unwrap()).unwrap();
+    assert_eq!((c.n, c.edges), (4, 4));
+    // Swap the roles: the path now holds node 0, so it is kept.
+    let second = edge_file(8, &[(0, 1), (1, 2), (2, 3), (4, 5), (5, 6), (6, 7), (4, 7)]);
+    let c = largest_component(&parse_edge_file(&second).unwrap()).unwrap();
+    assert_eq!((c.n, c.edges), (4, 3));
+}
+
+#[test]
+fn a_node_count_past_u32_is_refused_before_allocation() {
+    let bytes = b"om-edges 1\nnodes 4294967296\n0 1\n";
+    assert!(matches!(
+        parse_edge_file(bytes),
+        Err(Refuse::NodeCountTooLarge(4_294_967_296))
+    ));
+    let text = Refuse::NodeCountTooLarge(4_294_967_296).to_string();
+    assert!(text.contains("4294967295"), "{text}");
+}

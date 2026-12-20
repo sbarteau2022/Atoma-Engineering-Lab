@@ -57,6 +57,9 @@ pr-mem-3s NOT-RUN k-mind export is packet P8-04
 pub enum RunFail {
     Io(io::Error),
     Control(ControlFail),
+    /// The output directory holds a file `mem3 run` does not write (only
+    /// `*.edges` and `*.raw`). The run refuses rather than delete it.
+    ForeignFile(std::path::PathBuf),
 }
 
 impl std::fmt::Display for RunFail {
@@ -64,6 +67,11 @@ impl std::fmt::Display for RunFail {
         match self {
             RunFail::Io(e) => write!(f, "mem3 run: {e}"),
             RunFail::Control(e) => write!(f, "mem3 run: {e}"),
+            RunFail::ForeignFile(p) => write!(
+                f,
+                "mem3 run: output directory holds a file mem3 run does not write, refusing to replace it: {}",
+                p.display()
+            ),
         }
     }
 }
@@ -134,19 +142,38 @@ impl std::error::Error for ReadFail {}
 ///
 /// A component the measurer refuses (over 8,192 nodes, malformed, too small
 /// for a quadruple) is written as that refusal. The graph is not shrunk.
+///
+/// The output directory is built in a sibling staging directory and swapped
+/// in whole, so a failed run leaves an earlier output as it was and a
+/// finished run carries no stale files. An output directory holding anything
+/// but `*.edges` and `*.raw` files is refused with [`RunFail::ForeignFile`].
 pub fn run_dir(graphs_dir: &Path, out_dir: &Path) -> Result<(), RunFail> {
-    let parent = out_dir.parent().unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent).map_err(RunFail::Io)?;
+    // The output directory is replaced whole, so stale files from an earlier
+    // run never mix with this one. It may only hold what `mem3 run` writes;
+    // anything else (a receipt, a reader output) is refused by name, never
+    // deleted.
+    if out_dir.exists() {
+        for ent in fs::read_dir(out_dir).map_err(RunFail::Io)? {
+            let path = ent.map_err(RunFail::Io)?.path();
+            let ext = path.extension().and_then(|s| s.to_str());
+            if !path.is_file() || !matches!(ext, Some("edges") | Some("raw")) {
+                return Err(RunFail::ForeignFile(path));
+            }
+        }
+    }
+    let parent = match out_dir.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => Path::new(".").to_path_buf(),
+    };
+    fs::create_dir_all(&parent).map_err(RunFail::Io)?;
+    let base = out_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("out");
     // Stage every output in a sibling directory so a refusal (or any other
     // failure) leaves the requested output directory untouched.
-    let stage_name = format!(
-        ".{}-staging",
-        out_dir
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("out")
-    );
-    let stage = parent.join(stage_name);
+    let stage = parent.join(format!(".{base}-staging"));
+    let previous = parent.join(format!(".{base}-previous"));
     let _ = fs::remove_dir_all(&stage);
     fs::create_dir_all(&stage).map_err(RunFail::Io)?;
 
@@ -169,10 +196,24 @@ pub fn run_dir(graphs_dir: &Path, out_dir: &Path) -> Result<(), RunFail> {
             return Err(e);
         }
     }
-    if out_dir.exists() {
-        fs::remove_dir_all(out_dir).map_err(RunFail::Io)?;
+    // Swap: the old output is set aside, the stage moved in, and the old
+    // output put back if the move fails. It is removed only once the new
+    // output is in place.
+    let had_previous = out_dir.exists();
+    if had_previous {
+        let _ = fs::remove_dir_all(&previous);
+        fs::rename(out_dir, &previous).map_err(RunFail::Io)?;
     }
-    fs::rename(&stage, out_dir).map_err(RunFail::Io)?;
+    if let Err(e) = fs::rename(&stage, out_dir) {
+        if had_previous {
+            let _ = fs::rename(&previous, out_dir);
+        }
+        let _ = fs::remove_dir_all(&stage);
+        return Err(RunFail::Io(e));
+    }
+    if had_previous {
+        fs::remove_dir_all(&previous).map_err(RunFail::Io)?;
+    }
     Ok(())
 }
 

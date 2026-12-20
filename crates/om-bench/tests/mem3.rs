@@ -323,3 +323,53 @@ fn a_component_under_64_is_excluded_and_the_kind_stays_undetermined() {
     ends_with_prediction(&out);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn cycle_graphs(dir: &Path) -> PathBuf {
+    let graphs = dir.join("graphs");
+    std::fs::create_dir_all(&graphs).unwrap();
+    std::fs::write(
+        graphs.join("code-atoma-engineering-lab.edges"),
+        b"om-edges 1\nnodes 6\n0 1\n0 5\n1 2\n2 3\n3 4\n4 5\n",
+    )
+    .unwrap();
+    graphs
+}
+
+/// A file `mem3 run` does not write (a receipt, a reader output) in the
+/// output directory is refused by name and left in place, never deleted.
+#[test]
+fn run_refuses_an_output_directory_holding_a_foreign_file() {
+    let dir = scratch("foreign");
+    let graphs = cycle_graphs(&dir);
+    let raw = dir.join("raw");
+    std::fs::create_dir_all(&raw).unwrap();
+    std::fs::write(raw.join("receipt.txt"), b"keep me").unwrap();
+    let err = run_dir(&graphs, &raw).expect_err("foreign file");
+    assert!(err.to_string().contains("receipt.txt"), "{err}");
+    assert_eq!(std::fs::read(raw.join("receipt.txt")).unwrap(), b"keep me");
+    assert!(!dir.join(".raw-staging").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A second run replaces the output whole: a stale raw file from a graph no
+/// longer present is gone, the new output is byte-identical to the first
+/// run's, and no staging or set-aside directory is left behind.
+#[test]
+fn run_replaces_the_output_whole_and_leaves_no_staging() {
+    let dir = scratch("replace");
+    let graphs = cycle_graphs(&dir);
+    let raw = dir.join("raw");
+    run_dir(&graphs, &raw).expect("first run");
+    let first = std::fs::read(raw.join("code-atoma-engineering-lab.raw")).unwrap();
+    std::fs::write(raw.join("code-gone.raw"), b"stale").unwrap();
+    std::fs::create_dir_all(dir.join(".raw-staging")).unwrap();
+    run_dir(&graphs, &raw).expect("second run");
+    assert!(!raw.join("code-gone.raw").exists());
+    assert_eq!(
+        std::fs::read(raw.join("code-atoma-engineering-lab.raw")).unwrap(),
+        first
+    );
+    assert!(!dir.join(".raw-staging").exists());
+    assert!(!dir.join(".raw-previous").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
