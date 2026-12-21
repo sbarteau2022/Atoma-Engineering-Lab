@@ -10,6 +10,7 @@
 
 mod corpus;
 mod mem2;
+mod mem2c;
 mod mem2x;
 mod reads;
 mod s0;
@@ -41,6 +42,7 @@ fn main() {
         "mem1" => sim::cmd_mem1(rest),
         "mem2" => mem2::cmd_mem2(rest),
         "ktrace" => mem2::cmd_ktrace(rest),
+        "mem2c" => mem2c::cmd_mem2c(rest),
         "mem2x" => mem2x::cmd_mem2x(rest),
         "ktrace2" => mem2x::cmd_ktrace2(rest),
         "sig2" => sig2::cmd_sig2(rest),

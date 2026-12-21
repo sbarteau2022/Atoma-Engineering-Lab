@@ -30,14 +30,14 @@ pub const ITERATIONS: usize = 50;
 pub const SEAM_KINDS: [&str; 4] = ["HARD ", "SOFT ", "USE ", "ABI "];
 
 /// One read, with what its text names.
-struct Ev<'a> {
-    sess: usize,
-    req: usize,
-    file: &'a str,
-    symbol: Option<String>,
-    seams: Vec<String>,
-    cost: u64,
-    text: &'a str,
+pub(crate) struct Ev<'a> {
+    pub(crate) sess: usize,
+    pub(crate) req: usize,
+    pub(crate) file: &'a str,
+    pub(crate) symbol: Option<String>,
+    pub(crate) seams: Vec<String>,
+    pub(crate) cost: u64,
+    pub(crate) text: &'a str,
 }
 
 /// The symbol `P::S` a `symbol` or `seams of` result names, and the files of
@@ -66,7 +66,7 @@ pub fn names(text: &str) -> (Option<String>, Vec<String>) {
     (symbol, seams)
 }
 
-fn events(sessions: &[Session]) -> Vec<Ev<'_>> {
+pub(crate) fn events(sessions: &[Session]) -> Vec<Ev<'_>> {
     let mut out = Vec::new();
     for (k, s) in sessions.iter().enumerate() {
         for (i, r) in s.reqs.iter().enumerate() {
@@ -88,7 +88,7 @@ fn events(sessions: &[Session]) -> Vec<Ev<'_>> {
 }
 
 /// The graph of the events given: node names and undirected edges.
-fn graph<'a>(
+pub(crate) fn graph<'a>(
     evs: impl Iterator<Item = &'a Ev<'a>>,
     sessions: &[Session],
     code: &BTreeSet<(String, String)>,
@@ -167,7 +167,7 @@ fn walk(n: usize, edges: &BTreeSet<(usize, usize)>, query: &BTreeSet<usize>) -> 
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Arm {
+pub(crate) enum Arm {
     Walk,
     Mru,
     Bm25,
@@ -177,20 +177,20 @@ enum Arm {
 }
 
 /// What is known of a candidate: its latest read in an earlier session.
-struct Cand<'a> {
-    at: (usize, usize),
-    cost: u64,
-    text: &'a str,
+pub(crate) struct Cand<'a> {
+    pub(crate) at: (usize, usize),
+    pub(crate) cost: u64,
+    pub(crate) text: &'a str,
 }
 
-struct Lookup<'a> {
-    cands: BTreeMap<&'a str, Cand<'a>>,
-    pos: BTreeSet<&'a str>,
-    total: u64,
+pub(crate) struct Lookup<'a> {
+    pub(crate) cands: BTreeMap<&'a str, Cand<'a>>,
+    pub(crate) pos: BTreeSet<&'a str>,
+    pub(crate) total: u64,
 }
 
 /// The lookup of session `k` at request `i`, if it has a positive.
-fn lookup<'a>(evs: &'a [Ev<'a>], k: usize, i: usize) -> Option<Lookup<'a>> {
+pub(crate) fn lookup<'a>(evs: &'a [Ev<'a>], k: usize, i: usize) -> Option<Lookup<'a>> {
     let own: BTreeSet<&str> = evs
         .iter()
         .filter(|e| e.sess == k && e.req <= i)
@@ -219,7 +219,21 @@ fn lookup<'a>(evs: &'a [Ev<'a>], k: usize, i: usize) -> Option<Lookup<'a>> {
     Some(Lookup { cands, pos, total })
 }
 
-fn rank<'a>(
+/// Higher score first; ties to the later latest read, then the path's bytes.
+/// A candidate with no score has score 0.
+pub(crate) fn sort_by_score<'a>(c: &mut [&'a str], score: &BTreeMap<&'a str, f64>, l: &Lookup<'a>) {
+    c.sort_by(|a, b| {
+        let (x, y) = (
+            score.get(a).copied().unwrap_or(0.0),
+            score.get(b).copied().unwrap_or(0.0),
+        );
+        y.total_cmp(&x)
+            .then_with(|| l.cands[b].at.cmp(&l.cands[a].at))
+            .then_with(|| a.as_bytes().cmp(b.as_bytes()))
+    });
+}
+
+pub(crate) fn rank<'a>(
     arm: Arm,
     l: &Lookup<'a>,
     evs: &'a [Ev<'a>],
@@ -229,12 +243,6 @@ fn rank<'a>(
     i: usize,
 ) -> Vec<&'a str> {
     let mut c: Vec<&str> = l.cands.keys().copied().collect();
-    let base = |a: &&str, b: &&str| {
-        l.cands[b]
-            .at
-            .cmp(&l.cands[a].at)
-            .then_with(|| a.as_bytes().cmp(b.as_bytes()))
-    };
     let score: BTreeMap<&str, f64> = match arm {
         Arm::Mru => BTreeMap::new(),
         Arm::Pop => {
@@ -299,18 +307,12 @@ fn rank<'a>(
             out
         }
     };
-    c.sort_by(|a, b| {
-        let (x, y) = (
-            score.get(a).copied().unwrap_or(0.0),
-            score.get(b).copied().unwrap_or(0.0),
-        );
-        y.total_cmp(&x).then_with(|| base(a, b))
-    });
+    sort_by_score(&mut c, &score, l);
     c
 }
 
 /// Rank order kept while costs fit, skipping what does not fit.
-fn keep<'a>(order: &[&'a str], l: &Lookup<'a>, budget: u64) -> BTreeSet<&'a str> {
+pub(crate) fn keep<'a>(order: &[&'a str], l: &Lookup<'a>, budget: u64) -> BTreeSet<&'a str> {
     let mut used = 0;
     let mut out = BTreeSet::new();
     for f in order {
@@ -323,14 +325,15 @@ fn keep<'a>(order: &[&'a str], l: &Lookup<'a>, budget: u64) -> BTreeSet<&'a str>
     out
 }
 
-/// `om-reuse mem2x --sessions DIR --tokenizer DIR --code-repo REPO --split FILE [--arms]`.
-pub fn cmd_mem2x(args: &[String]) -> Result<(), OmError> {
-    let (sessions, code) = load_all(args)?;
-    let evs = events(&sessions);
+/// Every scored lookup `(k, i, lookup)`, the budget PR-MEM-2's rule gives
+/// them, and the line that states it.
+pub(crate) type Scored<'a> = (Vec<(usize, usize, Lookup<'a>)>, u64, String);
+
+pub(crate) fn scored<'a>(sessions: &[Session], evs: &'a [Ev<'a>]) -> Result<Scored<'a>, OmError> {
     let mut all: Vec<(usize, usize, Lookup<'_>)> = Vec::new();
     for (k, s) in sessions.iter().enumerate() {
         for i in 0..s.reqs.len() {
-            if let Some(l) = lookup(&evs, k, i) {
+            if let Some(l) = lookup(evs, k, i) {
                 all.push((k, i, l));
             }
         }
@@ -355,11 +358,19 @@ pub fn cmd_mem2x(args: &[String]) -> Result<(), OmError> {
         b += 1024;
     }
     let budget = best.0;
-    let mut out = format!(
+    let out = format!(
         "budget {budget} median_candidate_ids {med:.1} median_pressure {:.4} scored_lookups {}\n",
         med / budget as f64,
         all.len()
     );
+    Ok((all, budget, out))
+}
+
+/// `om-reuse mem2x --sessions DIR --tokenizer DIR --code-repo REPO --split FILE [--arms]`.
+pub fn cmd_mem2x(args: &[String]) -> Result<(), OmError> {
+    let (sessions, code) = load_all(args)?;
+    let evs = events(&sessions);
+    let (all, budget, mut out) = scored(&sessions, &evs)?;
     if !args.iter().any(|a| a == "--arms") {
         print!("{out}");
         return Ok(());
