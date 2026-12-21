@@ -1,0 +1,372 @@
+file Cargo.toml
+file README.md
+file crates/om-bench/Cargo.toml
+file crates/om-bench/src/controls.rs
+file crates/om-bench/src/graph.rs
+file crates/om-bench/src/hyperbolicity.rs
+file crates/om-bench/src/lib.rs
+file crates/om-bench/src/main.rs
+file crates/om-bench/src/mem3.rs
+file crates/om-code/Cargo.toml
+file crates/om-code/src/lib.rs
+file crates/om-code/src/link.rs
+file crates/om-code/src/main.rs
+file crates/om-code/src/manifest.rs
+file crates/om-core/Cargo.toml
+file crates/om-core/src/lib.rs
+file crates/om-core/src/metric.rs
+file crates/om-core/src/replay.rs
+file crates/om-core/tests/log.rs
+file crates/om-dag/Cargo.toml
+file crates/om-dag/src/chunk.rs
+file crates/om-dag/src/dag.rs
+file crates/om-dag/src/lib.rs
+file crates/om-dag/src/policy.rs
+file crates/om-discover/src/cfg.rs
+file crates/om-discover/src/describe.rs
+file crates/om-discover/src/family.rs
+file crates/om-discover/src/lib.rs
+file crates/om-discover/src/numerics.rs
+file crates/om-discover/src/weights.rs
+file crates/om-drive/Cargo.toml
+file crates/om-drive/src/driver.rs
+file crates/om-drive/src/front.rs
+file crates/om-drive/src/lib.rs
+file crates/om-drive/src/pipeline.rs
+file crates/om-drive/src/record.rs
+file crates/om-drive/src/run.rs
+file crates/om-drive/src/writer.rs
+file crates/om-engine-sys/Cargo.toml
+file crates/om-engine-sys/build.rs
+file crates/om-engine-sys/src/lib.rs
+file crates/om-engine-sys/src/torus_kernel.rs
+file crates/om-engine-sys/tests/mlx_define.rs
+file crates/om-fixed/Cargo.toml
+file crates/om-fixed/src/cordic.rs
+file crates/om-fixed/src/lib.rs
+file crates/om-freeze/Cargo.toml
+file crates/om-freeze/src/lib.rs
+file crates/om-freeze/src/main.rs
+file crates/om-freeze/src/wiring.rs
+file crates/om-frontier/src/gates.rs
+file crates/om-frontier/src/types.rs
+file crates/om-harness-model/tests/suite/recorder.rs
+file crates/om-harness/src/agent/graph.rs
+file crates/om-harness/src/agent/mod.rs
+file crates/om-harness/src/agent/run.rs
+file crates/om-harness/src/agent/workspace.rs
+file crates/om-harness/src/lib.rs
+file crates/om-harness/src/receipt.rs
+file crates/om-harness/src/replay.rs
+file crates/om-intel/Cargo.toml
+file crates/om-intel/src/lib.rs
+file crates/om-intel/src/verify_cost.rs
+file crates/om-ir/src/code_graph.rs
+file crates/om-ir/src/harness.rs
+file crates/om-ir/src/harness_loop.rs
+file crates/om-ir/src/lib.rs
+file crates/om-ir/src/model.rs
+file crates/om-ir/src/regulator.rs
+file crates/om-ir/src/text.rs
+file crates/om-ir/src/text/chat.rs
+file crates/om-ir/src/text/span.rs
+file crates/om-ir/src/text/template.rs
+file crates/om-memory/Cargo.toml
+file crates/om-memory/src/absent.rs
+file crates/om-memory/src/entry.rs
+file crates/om-memory/src/identity.rs
+file crates/om-memory/src/lib.rs
+file crates/om-memory/src/store.rs
+file crates/om-regulator/Cargo.toml
+file crates/om-regulator/src/benefit.rs
+file crates/om-regulator/src/cordic.rs
+file crates/om-regulator/src/drift.rs
+file crates/om-regulator/src/epistemic.rs
+file crates/om-regulator/src/fixed.rs
+file crates/om-regulator/src/free_energy.rs
+file crates/om-regulator/src/holding.rs
+file crates/om-regulator/src/law.rs
+file crates/om-regulator/src/lib.rs
+file crates/om-regulator/src/observe.rs
+file crates/om-regulator/src/operator.rs
+file crates/om-regulator/src/select.rs
+file crates/om-sched/Cargo.toml
+file crates/om-sched/src/abi.rs
+file crates/om-sched/src/lib.rs
+file crates/om-sched/src/machine.rs
+file crates/om-sched/src/machine/typed.rs
+file crates/om-server/Cargo.toml
+file crates/om-server/src/backend.rs
+file crates/om-server/src/http.rs
+file crates/om-server/src/lib.rs
+file crates/om-server/src/main.rs
+file crates/om-server/src/reference.rs
+file crates/om-server/src/relay.rs
+file crates/om-server/src/reply.rs
+file crates/om-server/src/text.rs
+file crates/om-server/src/tools.rs
+file crates/om-telemetry/src/command.rs
+file crates/om-telemetry/src/index.rs
+file crates/om-telemetry/src/lib.rs
+file crates/om-telemetry/src/project.rs
+file crates/om-telemetry/src/rows.rs
+file crates/om-telemetry/src/schema.rs
+file crates/om-torus/Cargo.toml
+file crates/om-torus/src/hold.rs
+file crates/om-torus/src/kernel.rs
+file crates/om-torus/src/lib.rs
+file crates/om-torus/src/recall.rs
+file crates/om-torus/src/recall_store.rs
+file crates/om-torus/src/scope.rs
+file crates/om-transduce/Cargo.toml
+file crates/om-transduce/src/chat.rs
+file crates/om-transduce/src/lib.rs
+file crates/om-transduce/src/span.rs
+file evidence/m1/spec-s1/summary.txt
+file native/rt/rt_torus_kernel.h
+call s01 1
+call s01 2
+call s01 3
+call s01 4
+call s01 5
+call s01 6
+call s01 8
+call s02 1
+call s02 2
+call s02 3
+call s02 4
+call s02 5
+call s02 6
+call s02 7
+call s02 8
+call s02 10
+call s03 1
+call s03 2
+call s03 3
+call s03 4
+call s03 5
+call s03 6
+call s03 7
+call s03 8
+call s03 10
+call s03 11
+call s03 12
+call s03 13
+call s03 14
+call s04 1
+call s04 2
+call s04 4
+call s04 5
+call s04 6
+call s04 7
+call s04 8
+call s04 9
+call s04 10
+call s05 1
+call s05 2
+call s05 4
+call s05 5
+call s05 6
+call s05 7
+call s05 8
+call s05 9
+call s05 10
+call s06 1
+call s06 2
+call s06 3
+call s06 4
+call s06 5
+call s06 6
+call s06 8
+call s06 9
+call s06 10
+call s07 0
+call s07 1
+call s07 2
+call s07 3
+call s07 7
+call s08 1
+call s08 3
+call s08 5
+call s08 6
+call s08 8
+call s08 9
+call s08 10
+call s08 11
+call s08 12
+call s08 13
+call s08 14
+call s09 1
+call s09 2
+call s09 3
+call s09 4
+call s09 5
+call s09 6
+call s09 7
+call s09 8
+call s09 9
+call s09 10
+call s09 11
+call s09 12
+call s09 13
+call s10 1
+call s10 2
+call s10 3
+call s10 4
+call s10 5
+call s10 6
+call s10 7
+call s10 8
+call s10 9
+call s11 1
+call s11 2
+call s11 3
+call s11 4
+call s11 5
+call s11 6
+call s11 8
+call s11 9
+call s11 10
+call s11 11
+call s11 13
+call s12 1
+call s12 2
+call s12 3
+call s12 4
+call s12 5
+call s12 6
+call s12 7
+call s12 8
+call s12 9
+call s12 13
+call s12 14
+call s12 15
+call s13 1
+call s13 3
+call s13 4
+call s13 10
+call s13 11
+call s13 12
+call s13 13
+call s13 14
+call s13 15
+call s13 17
+call s13 18
+call s13 20
+call s13 22
+call s13 23
+call s14 1
+call s14 2
+call s14 3
+call s14 4
+call s14 5
+call s14 6
+call s14 7
+call s15 1
+call s15 2
+call s15 3
+call s15 4
+call s15 6
+call s15 8
+call s15 9
+call s15 10
+call s15 11
+call s15 14
+call s15 15
+call s16 1
+call s16 2
+call s16 3
+call s16 4
+call s16 5
+call s16 6
+call s16 7
+call s16 8
+call s17 1
+call s17 2
+call s17 4
+call s17 5
+call s17 6
+call s17 7
+call s17 8
+call s17 9
+call s17 10
+call s18 2
+call s18 3
+call s18 4
+call s18 5
+call s18 6
+call s18 7
+call s18 8
+call s18 10
+call s18 11
+call s18 12
+call s18 14
+call s19 1
+call s19 2
+call s19 3
+call s19 4
+call s19 5
+call s19 6
+call s19 7
+call s19 8
+call s19 9
+call s19 10
+call s19 12
+call s19 13
+call s19 14
+call s19 18
+call s19 19
+call s19 20
+call s19 23
+call s19 24
+call s19 25
+call s19 26
+call s19 27
+call s19 28
+call s19 29
+call s20 1
+call s20 2
+call s20 3
+call s20 4
+call s20 5
+call s20 6
+call s20 7
+call s20 8
+call s21 2
+call s21 3
+call s21 4
+call s21 5
+call s21 6
+call s21 7
+call s21 8
+call s21 10
+call s21 11
+call s22 1
+call s22 2
+call s22 3
+call s22 4
+call s22 5
+call s22 6
+call s22 7
+call s22 8
+call s22 11
+call s23 1
+call s23 3
+call s23 4
+call s23 5
+call s23 6
+call s23 7
+call s23 9
+call s23 10
+call s23 11
+call s23 12
+call s24 0
+call s24 1
+call s24 3
+call s24 4
+call s24 5
+call s24 6
+call s24 7
+call s24 8
+call s24 9
+call s24 10

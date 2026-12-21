@@ -2086,6 +2086,7 @@ dependencies = [
 name = "om-reuse"
 version = "0.1.0"
 dependencies = [
+ "om-bench",
  "om-dag",
  "om-discover",
  "om-ir",

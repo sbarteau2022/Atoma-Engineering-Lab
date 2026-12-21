@@ -46,7 +46,6 @@ use crate::stats::{boot_median, Mix};
 use om_dag::{path_of, Dag, Node, PathSpan, Policy};
 use om_ir::text::SpanId;
 use om_ir::OmError;
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const CHUNK: u32 = 64;
@@ -90,7 +89,9 @@ struct Req {
     path: Vec<PathSpan>,
     len: u32,
     reply: u32,
-    tool: bool,
+    /// The reply answered: it called no tool, or only `yield_turn` or
+    /// `finish` (the harness's way to answer a question).
+    answer: bool,
     think_ms: u64,
 }
 
@@ -115,7 +116,10 @@ impl<'a> Work<'a> {
                     path: path_of(&r.spans, &r.ids, b"")?,
                     len: r.ids.len() as u32,
                     reply: r.reply_len,
-                    tool: r.reply_tool,
+                    answer: r
+                        .calls
+                        .iter()
+                        .all(|c| c.name == "yield_turn" || c.name == "finish"),
                     think_ms: r.think_ms,
                 });
             }
@@ -227,7 +231,7 @@ fn peak_demand(w: &Work, ev: &[(u64, Ev, usize, usize)]) -> u64 {
     peak
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
     pub recompute: u64,
     pub reused: u64,
@@ -273,7 +277,7 @@ fn replay(
             Ev::Finish => {
                 dag.unpin(&r.path.iter().map(|q| q.id).collect::<Vec<_>>())?;
                 running_reply -= u64::from(r.reply);
-                s0.finish(s, t, r.tool);
+                s0.finish(s, t, r.answer);
             }
             Ev::Arrive => {
                 let hit = dag.lookup(&r.path)?;
@@ -305,11 +309,14 @@ fn replay(
                     .min(hit.reusable);
                 if count > 0 {
                     dag.record_reuse(&r.path, count)?;
+                    // M6: a hit by another session is a cross hit, and the
+                    // hitter becomes the owner.
                     for q in &r.path[..count] {
                         if let Some(o) = owner.get_mut(&q.id) {
                             if o.0 != s {
                                 o.2 += 1;
                             }
+                            o.0 = s;
                         }
                     }
                 }
@@ -337,36 +344,31 @@ fn replay(
                                 .iter()
                                 .map(|&k| dag.kind_counts(k))
                                 .collect();
-                            // Lowest value first: (rho_s + rho_x) x P(reuse | kind) x C.
+                            // Lowest value density first (M6 R1 evicts the
+                            // lowest density; its blocks were equal, spans are
+                            // not): (rho_s + rho_x) x P(reuse | kind) x
+                            // (32,768 + start), the recompute per id at the
+                            // span's depth.
                             let value = |n: &Node| -> (u128, u128) {
                                 let (o, birth, x) = owner.get(&n.id).copied().unwrap_or((s, t, 0));
                                 let (seen, reused) = kinds[n.kind.index() as usize];
-                                let c =
-                                    u128::from(n.end - n.start) * (32_768 + u128::from(n.start));
+                                let c = 32_768 + u128::from(n.start);
                                 let num = u128::from(reused + 1) * c;
                                 let den = u128::from(seen + 2);
-                                match s0.rate(o, t) {
-                                    None => (u128::MAX, 1),
-                                    Some(rs) => {
-                                        let rx = u128::from(x) * 1_000_000_000
-                                            / u128::from(t.saturating_sub(birth) + 10_000);
-                                        ((rs + rx) * num, den)
-                                    }
-                                }
+                                let rx = u128::from(x) * 1_000_000_000
+                                    / u128::from(t.saturating_sub(birth) + 10_000);
+                                ((s0.rate(o, t) + rx) * num, den)
                             };
                             dag.evict_by(ceiling, |a, b| {
                                 let (va, da) = value(a);
                                 let (vb, db) = value(b);
                                 let l = va.checked_mul(db);
                                 let r = vb.checked_mul(da);
-                                match (l, r) {
-                                    (Some(l), Some(r)) => l.cmp(&r),
-                                    // Only the running case is that large: it is kept.
-                                    (None, Some(_)) => Ordering::Greater,
-                                    (Some(_), None) => Ordering::Less,
-                                    (None, None) => Ordering::Equal,
-                                }
-                                .then(a.last_use.cmp(&b.last_use))
+                                // Bounded far below 2^128 (rates under 10^8,
+                                // counts under 10^4, depth under 10^6).
+                                l.expect("om-reuse: R1 value overflow")
+                                    .cmp(&r.expect("om-reuse: R1 value overflow"))
+                                    .then(a.last_use.cmp(&b.last_use))
                             })?
                         }
                         Arm::S0 => {
@@ -437,6 +439,71 @@ fn gap_bp(x: u64, y: u64) -> i64 {
     ((y as i128 - x as i128) * 10_000 / y as i128) as i64
 }
 
+/// The calibration seeds the author used before the freeze; a decision seed
+/// never equals one (the owner's collision rule, M6 `seeds_from_hash`).
+pub const CALIBRATION_SEEDS: [u64; 10] =
+    [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010];
+
+/// Ten decision seeds from a 40-hex-digit commit hash: seed i is the decimal
+/// value of the i-th group of four hex digits, left to right; one that
+/// equals a calibration seed or an earlier decision seed has 65,536 added
+/// until it does not (PREREG_R2 §4, `m6_r2_sim.rs` `seeds_from_hash`).
+pub fn seeds_from_commit(hash: &str) -> Result<Vec<u64>, OmError> {
+    if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(OmError::Refused(format!(
+            "om-reuse mem1: --seeds-from-commit wants a 40-hex-digit hash, got {hash}"
+        )));
+    }
+    let mut out: Vec<u64> = Vec::new();
+    for i in 0..10 {
+        let mut s = u64::from_str_radix(&hash[i * 4..i * 4 + 4], 16)
+            .map_err(|_| OmError::Refused("om-reuse mem1: hash".into()))?;
+        while CALIBRATION_SEEDS.contains(&s) || out.contains(&s) {
+            s += 65_536;
+        }
+        out.push(s);
+    }
+    Ok(out)
+}
+
+/// The G-MEM-4 verdict: INVALID if any seed's pressure is outside
+/// [1.5, 4.0] (nothing is re-parameterised); else GO iff (a) median gap of
+/// ORACLE vs H0 ≥ 500 bp, (b) R_ORACLE < R_H0 on every seed (integers), and
+/// (c) (max − min) / median ≤ 1.0; else NO-GO.
+pub fn verdict(table: &[(u64, f64, Vec<Outcome>)], ih: usize, io: usize) -> String {
+    if let Some((seed, pr, _)) = table.iter().find(|(_, p, _)| !(1.5..=4.0).contains(p)) {
+        return format!("verdict INVALID: seed {seed} pressure {pr:.3} is outside [1.5, 4.0]");
+    }
+    let g: Vec<f64> = table
+        .iter()
+        .map(|(_, _, v)| {
+            let (h, o) = (v[ih].recompute as f64, v[io].recompute as f64);
+            if h > 0.0 {
+                (h - o) * 10_000.0 / h
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let m = crate::stats::median(&g);
+    let min = g.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = g.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let a = m >= 500.0;
+    let b = table
+        .iter()
+        .all(|(_, _, v)| v[io].recompute < v[ih].recompute);
+    let c = m > 0.0 && (max - min) / m <= 1.0;
+    format!(
+        "verdict {}: median {m:.1} bp (a {a}), every seed above 0 (b {b}), spread {:.3} (c {c})",
+        if a && b && c { "GO" } else { "NO-GO" },
+        if m > 0.0 {
+            (max - min) / m
+        } else {
+            f64::INFINITY
+        }
+    )
+}
+
 /// `om-reuse mem1 --corpus FILE [--split dev|held|all] [--seeds A,B,...]
 /// [--capacity IDS] [--prefill-us N] [--decode-us N] [--mean-gap-ms N]
 /// [--arms H0,S0,R1,ORACLE,INF] [--power]`
@@ -460,20 +527,27 @@ pub fn cmd_mem1(args: &[String]) -> Result<(), OmError> {
         s => return Err(OmError::Refused(format!("om-reuse mem1: --split {s}"))),
     };
     let p = Params {
-        capacity_ids: num(args, "--capacity", 87_381)?,
+        capacity_ids: num(args, "--capacity", 131_072)?,
         prefill_us: num(args, "--prefill-us", 1_040)?,
         decode_us: num(args, "--decode-us", 20_000)?,
-        mean_gap_ms: num(args, "--mean-gap-ms", 30_000)?,
+        mean_gap_ms: num(args, "--mean-gap-ms", 15_000)?,
         slots: num(args, "--slots", 4)? as u32,
     };
-    let seeds: Vec<u64> = opt(args, "--seeds")
-        .unwrap_or("1001,1002,1003,1004,1005,1006,1007,1008,1009,1010")
-        .split(',')
-        .map(|s| {
-            s.parse()
-                .map_err(|_| OmError::Refused(format!("om-reuse mem1: seed {s}")))
-        })
-        .collect::<Result<_, _>>()?;
+    let seeds: Vec<u64> =
+        match (opt(args, "--seeds-from-commit"), opt(args, "--seeds")) {
+            (Some(h), None) => seeds_from_commit(h)?,
+            (None, Some(list)) => list
+                .split(',')
+                .map(|s| {
+                    s.parse()
+                        .map_err(|_| OmError::Refused(format!("om-reuse mem1: seed {s}")))
+                })
+                .collect::<Result<_, _>>()?,
+            _ => return Err(OmError::Refused(
+                "om-reuse mem1: give exactly one of --seeds-from-commit HASH and --seeds A,B,..."
+                    .into(),
+            )),
+        };
     let arms: Vec<Arm> = opt(args, "--arms")
         .unwrap_or("H0,S0,R1,V1,ORACLE,INF")
         .split(',')
@@ -542,6 +616,29 @@ pub fn cmd_mem1(args: &[String]) -> Result<(), OmError> {
         pr.iter().copied().fold(f64::INFINITY, f64::min),
         pr.iter().copied().fold(f64::NEG_INFINITY, f64::max)
     );
+    if let (Some(ih), Some(io)) = (idx(Arm::H0), idx(Arm::Oracle)) {
+        for (k, a) in arms.iter().enumerate() {
+            let caps: Vec<String> = table
+                .iter()
+                .map(|(_, _, v)| {
+                    let den = v[ih].recompute as f64 - v[io].recompute as f64;
+                    let num = v[ih].recompute as f64 - v[k].recompute as f64;
+                    if den > 0.0 {
+                        format!("{:.3}", num / den)
+                    } else {
+                        "undef".into()
+                    }
+                })
+                .collect();
+            println!("capture {} [{}]", a.name(), caps.join(", "));
+        }
+        let over: Vec<String> = table
+            .iter()
+            .map(|(_, _, v)| format!("{}", v[ih].over))
+            .collect();
+        println!("over per seed [{}]", over.join(", "));
+        println!("{}", verdict(&table, ih, io));
+    }
     if args.iter().any(|a| a == "--power") {
         for (name, g) in &rungs {
             let mut line = format!("power {name}:");
@@ -563,4 +660,147 @@ pub fn cmd_mem1(args: &[String]) -> Result<(), OmError> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::corpus::{Call, Request, Session};
+    use om_ir::text::{Span, SpanKind, TokenId};
+
+    /// A synthetic corpus: `n` sessions sharing a 128-id system span, each
+    /// with `k` growing requests (a tool loop, then an answer).
+    fn corpus(n: usize, k: usize) -> Corpus {
+        let mut sessions = Vec::new();
+        for si in 0..n {
+            let mut ids: Vec<TokenId> = (0..128).collect();
+            let mut spans = vec![Span {
+                kind: SpanKind::System,
+                start: 0,
+                end: 128,
+            }];
+            let mut requests = Vec::new();
+            for j in 0..k {
+                let start = ids.len() as u32;
+                let len = 64 + 37 * ((si + j) % 5) as u32;
+                ids.extend((0..len).map(|x| 1000 + (si as u32) * 10_000 + j as u32 * 500 + x));
+                let kind = if j == 0 {
+                    SpanKind::UserTurn
+                } else {
+                    SpanKind::ToolResult
+                };
+                spans.push(Span {
+                    kind,
+                    start,
+                    end: start + len,
+                });
+                let last = j + 1 == k;
+                requests.push(Request {
+                    ids: ids.clone(),
+                    spans: spans.clone(),
+                    reply_len: 20,
+                    reply_tool: true,
+                    think_ms: if last { 0 } else { 500 + 100 * j as u64 },
+                    calls: vec![Call {
+                        name: if last {
+                            "yield_turn".into()
+                        } else {
+                            "file_read".into()
+                        },
+                        args: "{}".into(),
+                    }],
+                });
+            }
+            sessions.push(Session {
+                name: format!("t{si}"),
+                split: Split::Dev,
+                run_head: String::new(),
+                requests,
+            });
+        }
+        Corpus {
+            tokenizer: String::new(),
+            template: String::new(),
+            sessions,
+        }
+    }
+
+    fn params(capacity: u64) -> Params {
+        Params {
+            capacity_ids: capacity,
+            prefill_us: 1_040,
+            decode_us: 20_000,
+            mean_gap_ms: 2_000,
+            slots: 2,
+        }
+    }
+
+    #[test]
+    fn inf_is_the_floor_and_over_is_the_same_for_every_arm() {
+        let c = corpus(6, 5);
+        let w = Work::new(&c, None).unwrap();
+        for seed in [1u64, 2, 3] {
+            let (_, v) = run_seed(&w, &params(1_500), seed, &Arm::ALL).unwrap();
+            let inf = v[Arm::ALL.iter().position(|&a| a == Arm::Inf).unwrap()].recompute;
+            let over: Vec<u64> = v
+                .iter()
+                .zip(Arm::ALL)
+                .filter(|(_, a)| *a != Arm::Inf)
+                .map(|(o, _)| o.over)
+                .collect();
+            for (o, a) in v.iter().zip(Arm::ALL) {
+                assert!(o.recompute >= inf, "{} under INF on seed {seed}", a.name());
+                assert_eq!(o.prompt, v[0].prompt, "every arm sees the same prompts");
+            }
+            assert!(
+                over.windows(2).all(|p| p[0] == p[1]),
+                "over differs: {over:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_large_cache_makes_every_arm_inf() {
+        let c = corpus(4, 4);
+        let w = Work::new(&c, None).unwrap();
+        let (_, v) = run_seed(&w, &params(100_000_000), 7, &Arm::ALL).unwrap();
+        assert!(v.iter().all(|o| o.recompute == v[0].recompute));
+    }
+
+    #[test]
+    fn a_run_is_deterministic() {
+        let c = corpus(5, 4);
+        let w = Work::new(&c, None).unwrap();
+        let a = run_seed(&w, &params(1_200), 11, &Arm::ALL).unwrap();
+        let b = run_seed(&w, &params(1_200), 11, &Arm::ALL).unwrap();
+        assert_eq!(a.1, b.1);
+    }
+
+    #[test]
+    fn fcfs_never_runs_more_than_the_slots() {
+        let c = corpus(6, 3);
+        let w = Work::new(&c, None).unwrap();
+        let ev = schedule(&w, &params(1_000), 5);
+        let mut running = 0i32;
+        for &(_, kind, _, _) in &ev {
+            match kind {
+                Ev::Arrive => running += 1,
+                Ev::Finish => running -= 1,
+                Ev::Ready => {}
+            }
+            assert!((0..=2).contains(&running), "running {running}");
+        }
+    }
+
+    #[test]
+    fn seeds_from_commit_follow_the_owner_rule() {
+        let s = seeds_from_commit("03e903e9ffff0000000000000000000000000000").unwrap();
+        // 0x03e9 = 1001 is a calibration seed: +65,536; its repeat: +65,536 again.
+        assert_eq!(s[0], 1001 + 65_536);
+        assert_eq!(s[1], 1001 + 2 * 65_536);
+        assert_eq!(s[2], 0xffff);
+        assert_eq!(s[3], 0);
+        assert_eq!(s[4], 65_536);
+        assert!(seeds_from_commit("abc").is_err());
+    }
 }

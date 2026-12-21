@@ -51,7 +51,7 @@ impl Split {
             Split::Held => "held",
         }
     }
-    fn parse(s: &str) -> Result<Self, OmError> {
+    pub(crate) fn parse(s: &str) -> Result<Self, OmError> {
         match s {
             "dev" => Ok(Split::Dev),
             "held" => Ok(Split::Held),
@@ -93,7 +93,7 @@ pub struct Corpus {
     pub sessions: Vec<Session>,
 }
 
-fn bad(detail: String) -> OmError {
+pub(crate) fn bad(detail: String) -> OmError {
     OmError::Refused(format!("om-reuse corpus: malformed ({detail})"))
 }
 
@@ -106,7 +106,7 @@ fn sha_hex(bytes: &[u8]) -> String {
         })
 }
 
-fn read(path: &Path) -> Result<Vec<u8>, OmError> {
+pub(crate) fn read(path: &Path) -> Result<Vec<u8>, OmError> {
     std::fs::read(path)
         .map_err(|e| OmError::Refused(format!("om-reuse: cannot read {} ({e})", path.display())))
 }
@@ -132,7 +132,7 @@ impl Edge {
     }
 }
 
-fn json(bytes: &[u8], what: &Path) -> Result<serde_json::Value, OmError> {
+pub(crate) fn json(bytes: &[u8], what: &Path) -> Result<serde_json::Value, OmError> {
     serde_json::from_slice(bytes)
         .map_err(|e| OmError::Refused(format!("om-reuse: {} is not JSON ({e})", what.display())))
 }

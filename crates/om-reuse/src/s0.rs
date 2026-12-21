@@ -4,11 +4,15 @@
 //! (Rust-TS-Tokio `evidence/rt-m6/PREREG_R2.md` §6, arm S0', and
 //! `src/rt/m6_r2_sim.rs`, INHERITED as design, not as code). Their unit was a
 //! 64-token block of one synthetic session; here it is a DAG node (one typed
-//! span) whose owner is the session that inserted it. The rule, its
-//! constants and its priors are theirs, unchanged:
+//! span) whose owner is the session that last used it (M6: the last
+//! hitter). The rule, its constants and its priors are theirs; the one
+//! change of setting is that a request here waits in a queue, so a session
+//! with a request at the server (queued or running) has idle time 0, as
+//! M6's request in flight, and does not die:
 //!
-//! - A session is RUNNING (a request in service), PENDING (its last reply
-//!   called a tool), AWAITING (its last reply was a plain answer) or DEAD.
+//! - A session is PENDING (its last reply called a tool other than
+//!   `yield_turn` or `finish`), AWAITING (its last reply answered: no tool,
+//!   or only `yield_turn` or `finish`, the harness's way to answer) or DEAD.
 //!   PENDING dies after 60 s without a request, AWAITING after 180 s; each
 //!   death is counted as an end, each next request as a continuation.
 //! - Gap histograms in quarter-octave bins of milliseconds: HT (tool reply to
@@ -19,7 +23,9 @@
 //!   (answer). Never under 100 ms.
 //! - P(continue) in ppm: PENDING from counts with prior (99, 1); AWAITING
 //!   from counts per (used tools, min(turns, 8)) with prior (1, 1).
-//! - E_next = tau × 10^6 / max(p, 1000); RUNNING is 0, DEAD is infinite.
+//! - E_next = tau × 10^6 / max(p, 1000); DEAD is infinite. A return after a
+//!   death still adds its gap to the histogram; only its continuation is
+//!   not counted. `turns` counts answers only.
 //! - Cross-session term per node: tau_x = (now − birth + 10 s) / cross_hits,
 //!   infinite with no cross hit.
 //! - Key = min(E_next(owner), tau_x); the largest key is evicted first,
@@ -34,19 +40,21 @@ const PRIOR_THINK_MS: u64 = 20_000;
 const MIN_TAU_MS: u64 = 100;
 pub const INF: u64 = u64::MAX;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
-    Running,
-    Pending,
-    Awaiting,
-    Dead,
-}
-
+/// One session's online state, as M6's (`m6_r2_sim.rs` `step`).
 #[derive(Clone, Debug)]
 struct Sess {
-    phase: Phase,
+    /// A request of it has been served.
+    seen: bool,
+    /// Judged dead by the cut; a return revives it.
+    dead: bool,
+    /// Its last reply called a tool (PENDING), else it answered (AWAITING).
+    pending: bool,
+    /// A request of it is at the server (queued or running).
+    at_server: bool,
     last_done: u64,
+    /// Answers so far.
     turns: u32,
+    /// It has called a tool.
     tools: bool,
 }
 
@@ -115,7 +123,10 @@ impl S0 {
         S0 {
             sess: vec![
                 Sess {
-                    phase: Phase::Dead,
+                    seen: false,
+                    dead: false,
+                    pending: false,
+                    at_server: false,
                     last_done: 0,
                     turns: 0,
                     tools: false,
@@ -129,104 +140,106 @@ impl S0 {
         }
     }
 
-    /// Deaths up to `now`, counted as ends.
+    /// Deaths up to `now`, counted as ends. A session with a request at the
+    /// server is not idle and does not die.
     pub fn expire(&mut self, now: u64) {
         for s in &mut self.sess {
+            if !s.seen || s.dead || s.at_server {
+                continue;
+            }
             let idle = now.saturating_sub(s.last_done);
-            match s.phase {
-                Phase::Pending if idle > CUT_TOOL_MS => {
-                    self.pend.1 += 1;
-                    s.phase = Phase::Dead;
-                }
-                Phase::Awaiting if idle > CUT_THINK_MS => {
-                    self.wait[usize::from(s.tools)][s.turns.min(8) as usize].1 += 1;
-                    s.phase = Phase::Dead;
-                }
-                _ => {}
+            if s.pending && idle > CUT_TOOL_MS {
+                self.pend.1 += 1;
+                s.dead = true;
+            } else if !s.pending && idle > CUT_THINK_MS {
+                self.wait[usize::from(s.tools)][s.turns.min(8) as usize].1 += 1;
+                s.dead = true;
             }
         }
     }
 
-    /// A request of session `i` arrives.
+    /// A request of session `i` arrives at the server. As M6: the gap goes
+    /// into its histogram even after a death; only the continuation count
+    /// is skipped for a dead session.
     pub fn arrive(&mut self, i: usize, now: u64) {
         self.expire(now);
         let s = &mut self.sess[i];
-        let gap = now.saturating_sub(s.last_done);
-        match s.phase {
-            Phase::Pending => {
+        if s.seen {
+            let gap = now.saturating_sub(s.last_done);
+            if s.pending {
                 self.ht.add(gap);
-                self.pend.0 += 1;
-            }
-            Phase::Awaiting => {
+                if !s.dead {
+                    self.pend.0 += 1;
+                }
+            } else {
                 self.hu[usize::from(s.tools)].add(gap);
-                self.wait[usize::from(s.tools)][s.turns.min(8) as usize].0 += 1;
+                if !s.dead {
+                    self.wait[usize::from(s.tools)][s.turns.min(8) as usize].0 += 1;
+                }
             }
-            // A first request, or one after the session was judged dead: a
-            // new session as far as the estimator can know.
-            Phase::Dead | Phase::Running => {}
         }
-        s.phase = Phase::Running;
+        s.dead = false;
+        s.at_server = true;
     }
 
-    /// Session `i`'s request finished; its reply called a tool or not.
-    pub fn finish(&mut self, i: usize, now: u64, tool: bool) {
+    /// Session `i`'s request finished; `answer` is true when its reply
+    /// answered (called no tool, or only `yield_turn` or `finish`).
+    pub fn finish(&mut self, i: usize, now: u64, answer: bool) {
         let s = &mut self.sess[i];
-        s.phase = if tool {
-            Phase::Pending
+        s.seen = true;
+        s.at_server = false;
+        s.pending = !answer;
+        if answer {
+            s.turns += 1;
         } else {
-            Phase::Awaiting
-        };
+            s.tools = true;
+        }
         s.last_done = now;
-        s.turns += 1;
-        s.tools |= tool;
     }
 
-    /// The estimate of session `i` at `now`: `None` while a request of it is
-    /// at the server (running or queued), `Some(None)` once dead, else
-    /// `Some(Some((p_ppm, tau_ms)))`.
-    #[allow(clippy::option_option)]
-    fn est(&self, i: usize, now: u64) -> Option<Option<(u64, u64)>> {
+    /// `(p_ppm, tau_ms)` of session `i` at `now`, or `None` when dead (or
+    /// never seen and not at the server: it owns nothing). While a request
+    /// of it is at the server its idle time is 0, as M6's in-flight request.
+    fn est(&self, i: usize, now: u64) -> Option<(u64, u64)> {
         let s = &self.sess[i];
-        let idle = now.saturating_sub(s.last_done);
-        match s.phase {
-            Phase::Running => None,
-            Phase::Dead => Some(None),
-            Phase::Pending => {
-                let (c, e) = self.pend;
-                Some(Some((
-                    (c + 99) * 1_000_000 / (c + e + 100),
-                    self.ht.mrl(idle, PRIOR_TOOL_MS),
-                )))
-            }
-            Phase::Awaiting => {
-                let t = usize::from(s.tools);
-                let (c, e) = self.wait[t][s.turns.min(8) as usize];
-                Some(Some((
-                    (c + 1) * 1_000_000 / (c + e + 2),
-                    self.hu[t].mrl(idle, PRIOR_THINK_MS),
-                )))
-            }
+        if s.dead || (!s.seen && !s.at_server) {
+            return None;
+        }
+        let idle = if s.at_server {
+            0
+        } else {
+            now.saturating_sub(s.last_done)
+        };
+        if s.pending {
+            let (c, e) = self.pend;
+            Some((
+                (c + 99) * 1_000_000 / (c + e + 100),
+                self.ht.mrl(idle, PRIOR_TOOL_MS),
+            ))
+        } else {
+            let t = usize::from(s.tools);
+            let (c, e) = self.wait[t][s.turns.min(8) as usize];
+            Some((
+                (c + 1) * 1_000_000 / (c + e + 2),
+                self.hu[t].mrl(idle, PRIOR_THINK_MS),
+            ))
         }
     }
 
-    /// E_next of session `i` at `now`: 0 while it has a request at the
-    /// server, [`INF`] once dead.
+    /// E_next of session `i` at `now`; [`INF`] once dead.
     pub fn e_next(&self, i: usize, now: u64) -> u64 {
         match self.est(i, now) {
-            None => 0,
-            Some(None) => INF,
-            Some(Some((p, tau))) => tau.saturating_mul(1_000_000) / p.max(1_000),
+            None => INF,
+            Some((p, tau)) => tau.saturating_mul(1_000_000) / p.max(1_000),
         }
     }
 
     /// The session's return rate in ppm per ms × 1000 (the M6 R1 session
-    /// term `p_ppm × 1000 / tau`): `None` (infinite) while it has a request
-    /// at the server, 0 once dead.
-    pub fn rate(&self, i: usize, now: u64) -> Option<u128> {
+    /// term `p_ppm × 1000 / tau`); 0 once dead.
+    pub fn rate(&self, i: usize, now: u64) -> u128 {
         match self.est(i, now) {
-            None => None,
-            Some(None) => Some(0),
-            Some(Some((p, tau))) => Some(u128::from(p) * 1000 / u128::from(tau.max(MIN_TAU_MS))),
+            None => 0,
+            Some((p, tau)) => u128::from(p) * 1000 / u128::from(tau.max(MIN_TAU_MS)),
         }
     }
 
@@ -256,16 +269,32 @@ mod tests {
     }
 
     #[test]
-    fn running_is_zero_and_dead_is_infinite() {
+    fn in_flight_is_finite_and_dead_is_infinite() {
         let mut s = S0::new(2);
-        assert_eq!(s.e_next(0, 5), INF);
+        assert_eq!(s.e_next(0, 5), INF, "never seen owns nothing");
         s.arrive(0, 10);
-        assert_eq!(s.e_next(0, 10), 0);
-        s.finish(0, 20, true);
+        let e0 = s.e_next(0, 10);
+        assert!(e0 > 0 && e0 < INF, "in flight: idle 0, finite");
+        s.finish(0, 20, false);
         let e = s.e_next(0, 21);
         assert!(e > 0 && e < INF);
         s.expire(20 + CUT_TOOL_MS + 1);
         assert_eq!(s.e_next(0, 20 + CUT_TOOL_MS + 1), INF);
+        // A return after death adds the gap but no continuation.
+        s.arrive(0, 20 + CUT_TOOL_MS + 5);
+        assert_eq!(s.pend, (0, 1));
+        assert_eq!(s.ht.total, 1);
+    }
+
+    #[test]
+    fn answers_count_turns_and_tools_do_not() {
+        let mut s = S0::new(1);
+        s.arrive(0, 0);
+        s.finish(0, 1, false);
+        s.arrive(0, 2);
+        s.finish(0, 3, true);
+        assert_eq!(s.sess[0].turns, 1);
+        assert!(s.sess[0].tools && !s.sess[0].pending);
     }
 
     #[test]

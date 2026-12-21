@@ -9,6 +9,8 @@
 //! Every refusal names its cause and exits 2.
 
 mod corpus;
+mod mem2;
+mod reads;
 mod s0;
 mod sim;
 mod stats;
@@ -35,6 +37,8 @@ fn main() {
     let r = match cmd.as_str() {
         "corpus" => cmd_corpus(rest),
         "mem1" => sim::cmd_mem1(rest),
+        "mem2" => mem2::cmd_mem2(rest),
+        "ktrace" => mem2::cmd_ktrace(rest),
         _ => usage(&format!("unknown subcommand {cmd}")),
     };
     if let Err(e) = r {

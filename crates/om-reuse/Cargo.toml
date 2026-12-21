@@ -20,5 +20,6 @@ om-transduce = { path = "../om-transduce" }
 om-discover = { path = "../om-discover" }
 om-server = { path = "../om-server" }
 om-telemetry = { path = "../om-telemetry" }
+om-bench = { path = "../om-bench" }
 serde_json = "1"
 sha2 = "0.10.9"
