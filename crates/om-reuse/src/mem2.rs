@@ -501,6 +501,11 @@ pub(crate) fn load_split(
             skipped.push(((*name).to_string(), "recorder".to_string()));
             continue;
         }
+        if !Path::new(dir).join(name).join("record").is_dir() {
+            return Err(bad(format!(
+                "session {name} has no record under {dir}: a missing session is not a refusal"
+            )));
+        }
         match load_session(&edge, &Path::new(dir).join(name), name, sp) {
             Ok(s) => sessions.push(s),
             Err(e) if tolerant => {

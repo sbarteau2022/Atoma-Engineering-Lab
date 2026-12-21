@@ -19,6 +19,10 @@ head -1 "$out/sessions.txt" | grep -q "freeze $frozen\$" || { echo "sessions.txt
 if [ -e "$out/excluded.txt" ] || ls "$out"/sessions/*/RUN.txt >/dev/null 2>&1 || ls -d "$out"/failed-* >/dev/null 2>&1; then
   echo "corpus c2 is recorded once: $out already holds a recording" >&2; exit 2
 fi
+# Preflight: the one recording is not spent on a setup fault.
+[ -x "$root/target/release/om-server" ] && [ -x "$root/target/release/om-loop" ] || { echo "build om-server and om-loop (release) first" >&2; exit 2; }
+[ -d "$ws" ] || { echo "workspace $ws is missing" >&2; exit 2; }
+iptables -S OUTPUT | grep -q -- "--uid-owner $(id -u rlrun) -j REJECT" || { echo "rlrun's traffic is not dropped" >&2; exit 2; }
 : > "$out/excluded.txt"
 one() {
   name="$1"; slot="$2"; d="$out/sessions/$name"; port=$((18080 + slot))

@@ -140,8 +140,135 @@ FIXES
 TESTS added (mem2c.rs): constants and seed tags and the generator's pinned draws; the unfit rule and the one-tenth
 boundary; the tie floor on the four-of-96 case; each reading's wiring and gating; joint of one and none; the path arm;
 fusion's constant; the stand-in rule's four cases; no future in `start` and `known`. Not added: a shell test of the
-recorder's refusal (checked by hand below), and a turns.txt round trip through parse_turns (the format is unchanged
+recorder's refusal, and a turns.txt round trip through parse_turns (the format is unchanged
 from the first read, which checked it byte for byte).
 
 NOTES taken as stated in "Not claimed" (libm, one initial point, W and SP seeing new nodes, no power statement,
 no multiplicity correction). A NaN distance still ranks as unaddressed; such a fit would be unsettled, hence unfit.
+
+
+==== Second independent read, of revision 2 at 4df9ade9 (reader's report, verbatim) ====
+
+R15 second read of PR-MEM-2C revision 2 (ONE_MIND.md:2285-2329) at HEAD 4df9ade9. Nothing was edited, committed, generated or recorded. Nothing from memory was used.
+
+**What I ran:** `cargo test -p om-reuse --release` (45 passed, 0 failed); read-only git, grep and file reads; a standalone Python re-computation of SplitMix64 `below(176)` and of (92/96)^96 (not the generator script); `tar -xzO` of c1's `run.txt` files to stdout.
+
+## CLOSED
+
+**Blocker 1 (exclusion not executable): closed, with one residue (New Blocker 1).**
+- `--excluded` is read at mem2c.rs:463-472 and applied at mem2.rs:500-503.
+- A loader-refused session is left out with the loader's words (mem2.rs:504-509), and each is printed as `left_out NAME why` (mem2c.rs:475-477).
+- The void rule is at mem2c.rs:478-485: `skipped*4 > named`, where `named` is every non-comment split line. For the generator's 96 lines it voids at 25, which matches "more than one quarter of the 96". Both recorder-excluded and loader-refused sessions count. The denominator is right.
+- Dropping a session compacts the indices, but every seed comes from a graph digest (mem2c.rs:121, :204-212) and the order stays the split's order, so I found no index leak.
+
+**Blocker 2 (draw with replacement): closed.**
+- mem_corpus_c2_gen.py:92-95 is a partial Fisher-Yates (`j = k + below(n-k)`), uniform and without repeats.
+- It is deterministic from SHA-256("corpus-c2" + hex), first 8 bytes little-endian (:85).
+- `below` is the same rejection rule as stats.rs:21-29. The pinned draws [157, 4, 94, 136] match my own computation, gen.py:25 and :86-88, and the Rust test at mem2c.rs:818-819.
+- The false "nothing else" sentence is gone.
+
+**Blocker 3 (silent re-recording): closed as a guard against accident.**
+- mem_corpus_c2_record.sh:16-18 checks the freeze commit. The awk takes field 3 of `NAME blockhash commit date`, and the grep `freeze $frozen$` matches the header format at gen.py:96.
+- :19-21 refuses where `excluded.txt`, any `RUN.txt` or any `failed-*` exists. A legitimate first run passes, because the generator writes none of those.
+- The stale-RUN.txt path is gone: attempt 1's RUN.txt is moved at :29-30.
+- The text carries "Recorded once" and the archive-before-mem2c rule.
+
+**Fixes.**
+- **Fix 1 (THT guard):** `unfit` at mem2c.rs:359-367, tested at :829-851. Closed except for New Blocker 2.
+- **Fix 2:** closed. The paragraph "What the address arms share" is in the text; SHOWN is at mem2c.rs:431-438; THTP is in the reading at :424.
+- **Fix 3:** closed. `verdict` at mem2c.rs:376-382 puts the floor of six on ABOVE_0 only, so an all-tie gap still reads AT_OR_BELOW_0, as the text says. Tested at :854-872. (92/96)^96 = 1.68%, as stated.
+- **Fix 4:** mostly closed. The primary reading is named and the NEGATIVE line names its gaps (mem2c.rs:450-456). Residue in New Blocker 3 and New Fix 4.
+- **Fix 5:** closed. `--budget-ids` takes only `ruled` (mem2c.rs:486-490). Every disclosed c1 number I checked matches dev-c1.txt:
+  - TH-POP -2,867 [-6,188, -117]; W-POP -2,805; TH-MRU 782 [105, 1,636] with four untied.
+  - s19: TE 64/129 against TH 46/129.
+  - TH and THR tie in six of eight; THR-POP and THR-BM25 are AT_OR_BELOW_0.
+  - Four readings at 8,192 and two at 88,064 (dev-c1-ruled-budget.txt).
+  - 15 of 24 sessions scored; TE fits stop at 4,000 steps, TH at 8,800 to 19,200.
+  - The 16,384 run has no file, so I could not check it.
+- **Fix 6:** closed (mem2c.rs:492-497).
+- **Fix 7:** closed in the text.
+- **Fix 8:** closed. `lookups 0` lines at mem2c.rs:501-505; a log per attempt at record.sh:26; the echo at :39-40; the freeze check at :18.
+
+**Other text-against-code rules checked and matching:** ties (mem2x.rs:224-234), RRF 60 (mem2c.rs:331-341), unaddressed last and no-query gives MRU (:264-290), the one-tenth gate on exactly the three geometric readings (:393-428, :444), nine tenths (:362).
+
+**Leakage:** none found. The spaces use `e.sess < k` (mem2c.rs:197); `known` uses `req <= i` (:239, :244); positives use `req > i` (mem2x.rs:211-214).
+
+## NOT CLOSED
+
+- **Missing tests.** The author's response says the recorder's refusal was "checked by hand below", but nothing follows in evidence/review/mem-2c-R15.txt. The hand check is not recorded.
+- **The turns.txt round trip** through `parse_turns` is still not tested.
+
+## NEW BLOCKERS (must be fixed before freeze)
+
+**1. `excluded.txt` can be changed after outcomes are seen. Text only.**
+- The text commits only "the archive and its MANIFEST.sha256" before mem2c runs (ONE_MIND.md:2292).
+- `excluded.txt` is a separate file. mem2c drops any name in it with the reason "recorder" (mem2.rs:500-502) and no check.
+- A name added after a first look leaves no trace.
+- Fix: state that `excluded.txt`, the `failed-*` directories and the `rec*.log` files are in the same commit, made before any om-reuse tool runs on c2 (see New Fix 1), and that mem2c runs on the archive as committed.
+
+**2. The unfit rule counts size, not kept nodes. Code, one line plus a test.**
+- The text says the rewired component "kept fewer than nine tenths of the real component's nodes" (ONE_MIND.md:2315).
+- The code compares `c.x.len()` with `t.x.len()` (mem2c.rs:362).
+- The rewire touches only the largest component (sig2.rs:97-99). If it fragments, `embed` takes the largest component of the rewired graph (mem2c.rs:102), which can be a different, untouched component of similar size.
+- c1's s04 shows the setup: 22 graph nodes, largest component 9 (dev-c1.txt). THT would then address other nodes with `unfit 0`.
+- TH-THT would measure who has an address, and that bias favours HELPS.
+- Fix: count the THT nodes that are also in TH.
+
+**3. One licence lets a NEGATIVE primary reading yield a build packet that nothing tested. Text only.**
+- ONE_MIND.md:2320 says that with NEGATIVE by TH-THR or TH-THT and TH above the baselines, "the build packet is then for the cheaper thing the control shows".
+- The control's own gaps against the baselines "claim nothing" (:2305). THT is not cheaper, and it is not a buildable thing.
+- "The arm works and the fitted position is not why" can also be false: AT_OR_BELOW_0 has no tie floor, so all ties or two sessions give it.
+- Fix: say that nothing is built from that outcome in this block and that the control arm needs its own block.
+- The case "NEGATIVE by a control only, with TH not above all three baselines" has no statement at all.
+
+## NEW FIXES (should be fixed)
+
+1. **"Before `om-reuse mem2c` first runs" leaves other tools free. Text only.** `mem2x --arms` gives W, MRU, POP and BM25 on c2, and `mem_corpus_record.sh` alone re-records one session (it deletes the old record at its line 22 with no refusal). Say "before any om-reuse tool runs on c2".
+
+2. **Exit 0 does not mean a session finished. Text only.** om-loop exits 0 on a budget stop or a model failure (om-harness-model/src/main.rs:360-363). In c1's archive, 12 of 24 sessions ended `outcome: ContextWindow`, 10 `TurnsDone` and 2 `Finished`. An upstream outage would therefore give truncated sessions that are scored, not excluded and not void. State that such sessions are kept as recorded, and disclose the c1 count, or fix an outcome rule now. The block does not disclose this.
+
+3. **A void corpus has no stated consequence. Text only.** Say that it ends the block and that a new corpus is a new block. A related script fix: the recorder has no preflight. A missing iptables rule or binary fails all 96 twice in minutes and burns the single recording (record.sh:22-34). Check before creating `excluded.txt`.
+
+4. **Licences. Text only.**
+   - "NEGATIVE throughout" (:2324) is undefined, because FAILS is not NEGATIVE and the walk's reading is not about the address. Name the readings that close the arm.
+   - "By TH - W" (:2322) gives a role to a gap the text says claims nothing (:2314).
+   - "R-045's undetermined question is answered" overstates. It is answered at this budget and statistic, not at PR-MEM-2B's.
+
+5. **The tolerant loader treats a missing or unreadable session directory as a loader refusal. Code or text.** See mem2.rs:504-508. Restrict it to content refusals, or say in the text that a session missing from the committed archive is not one.
+
+6. **mem2c on c2 without `--excluded` silently scores twice-failed sessions.** See mem2c.rs:470-472. The text's command has the flag; a line of text making it mandatory for c2 is enough.
+
+## NOTES
+
+- **The freeze commit may already exist.** om-freeze records the commit that last changed the block (om-freeze/src/main.rs:32). If revision 2 were frozen unchanged, that commit is 4df9ade9, and the draw is computable before freezing. The fixes above will make a new commit. The hash stays grindable, but it selects focus files only; "made once" is unenforced.
+- **The status line** inside the block still says "draft, for freezing".
+- **The recorder's refusal is per directory.** A second recording into another OUT passes; this is a limit of trust.
+- **WORKSPACE, COMMIT, MODEL and `MEM_WINDOW` are free arguments** (mem_corpus_record.sh:19). RUN.txt records them; nothing checks them against the pin or 32,768.
+- **Nothing verifies the scripts against the generator's output.** The header is checked, but the split's hashes are not read by the loader (mem2.rs:495-499). It can be checked afterwards by regenerating.
+- **The tie floor counts sessions off 0 of either sign.** The text says so; 5 up and 1 down can pass.
+- **The NEGATIVE side has no floor.** This is disclosed and is conservative for the claim.
+- **Sessions whose component is under the floor** are not unfit. Every address arm is then MRU there, a tie.
+- **`left_out` lines print only after `scored()` succeeds** (mem2c.rs:474-477).
+
+Verdict: FREEZE AFTER FIXES
+
+
+---
+Author's response to the second read (2026-12-21), revision 3, then frozen:
+
+NEW BLOCKERS
+1. Text: archive, MANIFEST, excluded.txt, failed-* attempts and logs go in one commit before any om-reuse tool runs
+   on c2; mem2c runs on the archive as committed, always with --excluded; excluded.txt is never changed after.
+2. Code: the unfit rule counts the THT nodes that are also TH's (tested with a same-size control on other nodes).
+3. Text: only `address_lookup` HELPS licenses a build; a NEGATIVE by a control alone builds nothing here.
+
+NEW FIXES
+1. "before any om-reuse tool runs on c2"; a single session is never recorded again.
+2. A session is kept as recorded; c1's outcome counts (12 context window, 10 every question answered, 2 finish) disclosed.
+3. A void corpus ends the block; the recorder has a preflight (binaries, workspace, the traffic rule) before it
+   creates excluded.txt.
+4. Licences: the closing condition is named by reading; TH - W given no role; R-045 "stays as read".
+5. A session whose record is missing is an error, not a refusal (mem2.rs).
+6. --excluded stated as mandatory for c2.
+Not done: a parse_turns round trip test of the generator's turns.txt (the first read checked the format byte for
+byte; the recorder fails loud on a bad file, which would void by the one-quarter rule).

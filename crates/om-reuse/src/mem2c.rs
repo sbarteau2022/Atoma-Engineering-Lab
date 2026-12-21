@@ -353,13 +353,16 @@ pub fn joint(verdicts: &[&str], yes: &'static str, no: &'static str) -> &'static
 }
 
 /// A session whose fits cannot carry a geometric reading: a fit that did not
-/// settle, or a rewired control whose component kept fewer than nine tenths
-/// of the real component's nodes (PR-SIG-2's rule), so that TH - THT would
-/// measure who has an address and not how the graph is wired.
+/// settle, or a rewired control that addresses fewer than nine tenths of the
+/// nodes TH addresses (PR-SIG-2's rule, counted on TH's own nodes: a rewire
+/// that breaks the component can leave another one largest), so that
+/// TH - THT would measure who has an address and not how the graph is wired.
 pub fn unfit(st: &Start) -> bool {
     let loose = |sp: &Option<Space>| sp.as_ref().is_some_and(|x| !x.settled);
     let thin = match (&st.th, &st.tht) {
-        (Some(t), Some(c)) => c.x.len() * 10 < t.x.len() * 9,
+        (Some(t), Some(c)) => {
+            t.x.keys().filter(|n| c.x.contains_key(*n)).count() * 10 < t.x.len() * 9
+        }
         (Some(_), None) => true,
         (None, _) => false,
     };
@@ -844,6 +847,14 @@ mod tests {
         assert!(!unfit(&st(sp(20, true), sp(20, true), sp(18, true))));
         assert!(unfit(&st(sp(20, true), sp(20, true), sp(17, true))));
         assert!(unfit(&st(sp(20, true), sp(20, true), None)));
+        // As many nodes, but other ones: the control addresses none of TH's.
+        let mut other = sp(20, true).expect("a space");
+        other.x = other
+            .x
+            .into_iter()
+            .map(|(n, r)| (format!("{n}x"), r))
+            .collect();
+        assert!(unfit(&st(sp(20, true), sp(20, true), Some(other))));
         assert!(unfit(&st(sp(20, false), sp(20, true), sp(20, true))));
         assert!(unfit(&st(sp(20, true), sp(20, false), sp(20, true))));
         assert!(unfit(&st(sp(20, true), sp(20, true), sp(20, false))));
