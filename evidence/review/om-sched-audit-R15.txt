@@ -35,4 +35,10 @@ Could not test:
 - A full-crate mutation sweep was not run; only kernel.rs (partial) and feed.rs were swept. The rest of the crate rests on its existing tests and the audits recorded in evidence/review/torus-R15.txt.
 - q()'s NaN handling specifically is pinned only through the overflow path; a direct test of q with NaN requires reaching the private function through a readout with a NaN phase (refused earlier as Input), so that branch is covered by the input-validation tests instead.
 
-No adjustment-log row: no behaviour change, only added tests.
+No adjustment-log row: no behaviour change, only added tests and deterministic map refactor (memoization-free).
+
+Refactor pass (same PR):
+- recall_store: replaced HashMap index/by_last with BTreeMap for a deterministic iteration order; `ScopeCursor::advance` no longer uses `unwrap_or(&[])` (explicit `if let Some`).
+- recall_store::consensus: voters empty now returns Hold explicitly instead of unwrapping.
+- recall_store Freq rule: `unwrap_or(&0)` on a non-empty candidate set replaced with `expect` naming the checked invariant.
+- mind_read/mind_read_scaled: documented why each remaining `unwrap_or` cannot fail (finite scores; non-empty atom sets).
