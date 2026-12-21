@@ -1,0 +1,19 @@
+== 2026-12-21T11:03:06Z BEFORE
+vm.swapusage: total = 8192.00M  used = 7399.69M  free = 792.31M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	29%; discharging; 0:49 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/dev/wt-nightly-1221-a3676bb head a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4
+== cmd: native/rt/tools/run_rows_probe.sh /Users/alexbutkovich/dev/wt-nightly-1221-logs/pr117/rows-probe
+rows_probe: error E_HALF_VARIANT: the body does not declare "thread float x_thread[ROWS][values_per_thread];" exactly once; the half arm cannot be made
+run_rows_probe: error E_PROBE_EXIT: rows_probe exited 8 (named error above)
+== 2026-12-21T11:03:08Z AFTER
+vm.swapusage: total = 8192.00M  used = 7399.69M  free = 792.31M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	29%; discharging; 0:49 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== exit 8

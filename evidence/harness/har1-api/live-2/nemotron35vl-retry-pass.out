@@ -1,0 +1,80 @@
+entries: 1
+multi_turn_long_context_107 start 2026-12-21T07:16:02Z end 2026-12-21T07:17:25Z adapter exit 0
+entries: 1
+multi_turn_long_context_109 start 2026-12-21T07:18:56Z end 2026-12-21T07:21:57Z adapter exit 0
+entries: 1
+multi_turn_long_context_110 start 2026-12-21T07:23:27Z end 2026-12-21T07:26:01Z adapter exit 0
+entries: 1
+multi_turn_long_context_120 start 2026-12-21T07:27:31Z end 2026-12-21T07:28:36Z adapter exit 0
+entries: 1
+multi_turn_long_context_125 start 2026-12-21T07:30:06Z end 2026-12-21T07:34:08Z adapter exit 0
+entries: 1
+multi_turn_long_context_129 start 2026-12-21T07:35:38Z end 2026-12-21T07:37:19Z adapter exit 0
+entries: 1
+multi_turn_long_context_136 start 2026-12-21T07:38:49Z end 2026-12-21T07:41:00Z adapter exit 0
+entries: 1
+multi_turn_long_context_141 start 2026-12-21T07:42:31Z end 2026-12-21T07:45:06Z adapter exit 0
+entries: 1
+multi_turn_long_context_149 start 2026-12-21T07:46:36Z end 2026-12-21T07:48:22Z adapter exit 0
+entries: 1
+multi_turn_long_context_150 start 2026-12-21T07:49:52Z end 2026-12-21T07:50:17Z adapter exit 0
+entries: 1
+multi_turn_long_context_151 start 2026-12-21T07:51:47Z end 2026-12-21T07:52:38Z adapter exit 0
+entries: 1
+multi_turn_long_context_164 start 2026-12-21T07:54:08Z end 2026-12-21T07:55:31Z adapter exit 0
+entries: 1
+multi_turn_long_context_167 start 2026-12-21T07:57:02Z end 2026-12-21T07:58:51Z adapter exit 0
+entries: 1
+multi_turn_long_context_170 start 2026-12-21T08:00:21Z end 2026-12-21T08:02:55Z adapter exit 0
+entries: 1
+multi_turn_long_context_180 start 2026-12-21T08:04:25Z end 2026-12-21T08:07:33Z adapter exit 0
+entries: 1
+multi_turn_long_context_2 start 2026-12-21T08:09:03Z end 2026-12-21T08:14:07Z adapter exit 0
+entries: 1
+multi_turn_long_context_30 start 2026-12-21T08:15:37Z end 2026-12-21T08:17:04Z adapter exit 0
+entries: 1
+multi_turn_long_context_35 start 2026-12-21T08:18:34Z end 2026-12-21T08:21:43Z adapter exit 0
+entries: 1
+multi_turn_long_context_49 start 2026-12-21T08:23:13Z end 2026-12-21T08:25:50Z adapter exit 0
+entries: 1
+multi_turn_long_context_71 start 2026-12-21T08:27:20Z end 2026-12-21T08:29:52Z adapter exit 0
+entries: 1
+multi_turn_long_context_74 start 2026-12-21T08:31:23Z end 2026-12-21T08:32:11Z adapter exit 0
+entries: 1
+multi_turn_long_context_79 start 2026-12-21T08:33:41Z end 2026-12-21T08:35:05Z adapter exit 0
+entries: 1
+multi_turn_long_context_8 start 2026-12-21T08:36:35Z end 2026-12-21T08:37:39Z adapter exit 0
+entries: 1
+multi_turn_long_context_81 start 2026-12-21T08:39:10Z end 2026-12-21T08:41:35Z adapter exit 0
+entries: 1
+multi_turn_long_context_86 start 2026-12-21T08:43:05Z end 2026-12-21T08:45:02Z adapter exit 0
+entries: 1
+multi_turn_miss_param_135 start 2026-12-21T08:46:32Z end 2026-12-21T08:48:37Z adapter exit 0
+entries: 1
+multi_turn_miss_param_139 start 2026-12-21T08:50:07Z end 2026-12-21T08:50:23Z adapter exit 0
+entries: 1
+multi_turn_miss_param_148 start 2026-12-21T08:51:53Z end 2026-12-21T08:53:28Z adapter exit 0
+entries: 1
+multi_turn_miss_param_149 start 2026-12-21T08:54:59Z end 2026-12-21T08:57:12Z adapter exit 0
+entries: 1
+multi_turn_miss_param_166 start 2026-12-21T08:58:42Z end 2026-12-21T09:01:22Z adapter exit 0
+entries: 1
+multi_turn_miss_param_172 start 2026-12-21T09:02:52Z end 2026-12-21T09:04:43Z adapter exit 0
+entries: 1
+multi_turn_miss_param_179 start 2026-12-21T09:06:13Z end 2026-12-21T09:07:29Z adapter exit 0
+entries: 1
+multi_turn_miss_param_28 start 2026-12-21T09:08:59Z end 2026-12-21T09:10:28Z adapter exit 0
+entries: 1
+multi_turn_miss_param_30 start 2026-12-21T09:11:58Z end 2026-12-21T09:13:19Z adapter exit 0
+entries: 1
+multi_turn_miss_param_31 start 2026-12-21T09:14:50Z end 2026-12-21T09:17:55Z adapter exit 0
+entries: 1
+multi_turn_miss_param_46 start 2026-12-21T09:19:25Z end 2026-12-21T09:21:05Z adapter exit 0
+entries: 1
+multi_turn_miss_param_5 start 2026-12-21T09:22:36Z end 2026-12-21T09:25:03Z adapter exit 0
+entries: 1
+multi_turn_miss_param_56 start 2026-12-21T09:26:33Z end 2026-12-21T09:28:57Z adapter exit 0
+entries: 1
+multi_turn_miss_param_66 start 2026-12-21T09:30:28Z end 2026-12-21T09:32:07Z adapter exit 0
+entries: 1
+multi_turn_miss_param_88 start 2026-12-21T09:33:37Z end 2026-12-21T09:36:14Z adapter exit 0

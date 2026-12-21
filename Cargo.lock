@@ -2040,11 +2040,27 @@ dependencies = [
  "om-frontier",
  "om-harness",
  "om-harness-mcp",
+ "om-hosted",
  "om-ir",
  "om-memory",
  "om-server",
  "om-telemetry",
  "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "om-hosted"
+version = "0.1.0"
+dependencies = [
+ "om-harness",
+ "om-harness-mcp",
+ "om-ir",
+ "om-memory",
+ "om-telemetry",
+ "rusqlite",
+ "rustls",
+ "rustls-native-certs",
  "sha2 0.10.9",
 ]
 

@@ -57,6 +57,8 @@ fn line_param(name: &str) -> ParamDecl {
         ty: ParamType::Int { lo: 1, hi: 1 << 20 },
         description: format!("the {name} line").into_bytes(),
         required: false,
+        default: None,
+        format: None,
     }
 }
 
@@ -66,6 +68,8 @@ fn str_param(name: &str, max_bytes: u32) -> ParamDecl {
         ty: ParamType::Str { max_bytes },
         description: format!("the {name}").into_bytes(),
         required: true,
+        default: None,
+        format: None,
     }
 }
 
@@ -100,6 +104,7 @@ pub(super) fn with_work(mut p: LoopPlanParts, graph: Option<GraphPolicy>) -> Loo
 pub(super) const DEPTH_2: GraphPolicy = GraphPolicy {
     depth: 2,
     file_budget_permille: 200,
+    symbol_pins: false,
 };
 
 /// Reset at 500 permille, report 100 permille, files under `graph`.
@@ -212,6 +217,7 @@ pub(super) fn run_ws(
 ) -> LoopRun {
     let mut tools = EnginePort::new(&rig.engine);
     let ports = LoopPorts {
+        library: None,
         code: None,
         verifier: verifier.map(|v| v as &mut dyn VerifierPort),
         memory: memory.map(|m| m as &mut dyn MemoryPort),
@@ -336,6 +342,7 @@ fn h_gr_1_a_plan_without_the_new_policy_keeps_its_bytes() {
         &mut Clock::ticking(5),
         &mut rig.store,
         LoopPorts {
+            library: None,
             code: None,
             verifier: None,
             memory: None,
@@ -861,6 +868,7 @@ fn h_gr_4_the_file_budget_is_kept_and_cut_files_are_named() {
     let plan = graph_plan(GraphPolicy {
         depth: 2,
         file_budget_permille: 1,
+        symbol_pins: false,
     });
     let pa = pinned_of("src/a.rs", A_RS).len();
     let pb = pinned_of("src/b.rs", B_RS).len();
@@ -1095,6 +1103,7 @@ fn h_gr_7_path_refusals_are_receipted() {
         &mut Clock::ticking(5),
         &mut rig.store,
         LoopPorts {
+            library: None,
             code: None,
             verifier: None,
             memory: None,

@@ -693,6 +693,7 @@ pub(crate) fn record_turn(log: &LoopLog, index: usize) -> Result<(), OmError> {
                     Disposition::Recalled { span, .. } => Some(*span),
                     Disposition::Noted { record, .. } => Some(*record),
                     Disposition::Memory { answer, .. } => Some(*answer),
+                    Disposition::LibraryQueried { answer, .. } => Some(*answer),
                     Disposition::Restated { next_step, .. } => Some(*next_step),
                     Disposition::ReportRecalled { text, .. } => Some(*text),
                     _ => None,
@@ -733,6 +734,11 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         // the code graph, a seam walk from the code graph; each is stored by
         // digest, as a recall is.
         Disposition::SymbolRead { .. } | Disposition::SeamWalked { .. } => OutcomeClass::Recalled,
+        // Packet LIB-PORT: a library answer is given by the library port and
+        // stored by digest, as a memory answer is; a library port that
+        // failed is an executor that failed.
+        Disposition::LibraryQueried { .. } => OutcomeClass::Recalled,
+        Disposition::LibraryFailed { .. } => OutcomeClass::ExecutorFailed,
         // Packet HAR-TURN: a yield is answered by the loop from the plan or
         // by the turn port, and its reply is stored by digest, as a recall
         // is; a turn source that failed is an executor that failed.

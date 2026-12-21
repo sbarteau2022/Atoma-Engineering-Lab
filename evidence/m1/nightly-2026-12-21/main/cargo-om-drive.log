@@ -1,0 +1,414 @@
+== 2026-12-21T10:24:32Z BEFORE
+vm.swapusage: total = 8192.00M  used = 7470.62M  free = 721.38M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	52%; discharging; 4:50 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/dev/wt-nightly-1221-99e1ef0 head 99e1ef02fc4723dc03c9c8398cbf0b7f3ce570fd6c7a239eb66bd0f0a85288d3
+== cmd: cargo test --release --offline --features mlx --no-fail-fast -p om-drive -- --test-threads=1
+   Compiling libc v0.2.191
+   Compiling smallvec v1.16.6
+   Compiling serde v1.0.230
+   Compiling om-drive v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-99e1ef0/crates/om-drive)
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling cpufeatures v0.2.17
+   Compiling sha2 v0.10.9
+   Compiling om-transduce v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-99e1ef0/crates/om-transduce)
+   Compiling om-regulator v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-99e1ef0/crates/om-regulator)
+   Compiling om-torus v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-99e1ef0/crates/om-torus)
+   Compiling om-core v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-99e1ef0/crates/om-core)
+   Compiling om-discover v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-99e1ef0/crates/om-discover)
+   Compiling om-dag v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-99e1ef0/crates/om-dag)
+   Compiling om-intel v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-99e1ef0/crates/om-intel)
+   Compiling om-sched v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-99e1ef0/crates/om-sched)
+    Finished `release` profile [optimized] target(s) in 29.92s
+     Running unittests src/lib.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/ff3ebd65def0a6d3/out/om_drive-ff3ebd65def0a6d3)
+
+running 64 tests
+test front::tests::a_dropped_sink_wakes_the_async_client_with_driver_stopped ... ok
+test front::tests::a_full_ingress_is_a_typed_refusal_that_sends_nothing ... ok
+test front::tests::a_panicked_driver_thread_is_a_refusal_that_carries_the_panic ... ok
+test front::tests::a_reply_answers_once_and_an_unanswered_one_is_closed ... ok
+test front::tests::an_async_stream_is_woken_once_per_step_and_then_by_its_end ... ok
+test front::tests::async_submit_and_cancel_refuse_a_full_ingress_and_send_nothing ... ok
+test front::tests::the_latest_waker_is_the_one_woken ... ok
+test lane::open_faults::a_depth_served_on_another_reason_than_the_schedulers_is_refused_by_name ... ok
+test lane::record_faults::a_lane_on_another_executor_than_the_reference_one_is_refused_by_name ... ok
+test lane::record_faults::the_recorder_refuses_an_engine_answer_that_is_not_the_verify_of_the_plans_drafts ... ok
+test lane::tests::a_fixed_length_outside_the_abi_range_is_refused_by_name ... ok
+test lane::tests::a_lane_chain_that_differs_from_the_cores_is_rebuilt_from_the_view ... ok
+test lane::tests::a_proposal_over_a_stale_prefix_is_refused_by_the_regulator_and_the_lane_abstains ... ok
+test lane::tests::a_rebuild_refuses_every_log_the_live_lane_cannot_write_by_name ... ok
+test lane::tests::a_throttled_lane_draft_is_cut_to_the_cap_in_acting_and_recorded_in_shadow ... ok
+test lane::tests::a_view_that_does_not_extend_what_the_lane_holds_is_seen_through_the_chain ... ok
+test lane::tests::an_ask_through_the_policy_compares_and_hashes_a_page_at_any_length ... ok
+test lane::tests::below_one_page_another_salt_is_not_an_extension ... ok
+test lane::tests::lane_r_proposes_the_recalled_continuation_cut_by_length_cap_and_stop_token ... ok
+test lane::tests::lane_r_rules_name_the_store_digest_and_the_rule ... ok
+test lane::tests::lane_r_under_scope_keeps_one_cursor_per_sequence_and_reads_as_a_fresh_store_read ... ok
+test lane::tests::most_recent_beats_earliest_and_short_matches_abstain ... ok
+test lane::tests::the_cells_bucket_as_the_owner_cell_does ... ok
+test lane::tests::the_lane_prefix_is_the_chain_hash_recomputed_from_the_tokens ... ok
+test lane::tests::the_lane_proposes_what_followed_the_most_recent_match_and_stops_before_a_stop_token ... ok
+test lane::tests::the_match_is_the_longest_and_most_recent_on_every_prefix ... ok
+test lane::tests::the_match_is_the_longest_and_most_recent_on_the_periodic_sequences ... ok
+test lane::tests::the_recency_work_of_n_appends_grows_no_faster_than_n_log_n ... ok
+test lane::tests::with_the_cores_chain_the_prefix_and_the_compare_cost_a_page_at_any_length ... ok
+test policy::tests::a_capped_length_is_longer_than_any_count_and_predicts_the_bound ... ok
+test policy::tests::a_length_equal_to_what_the_request_has_generated_is_not_above_it ... ok
+test policy::tests::a_planned_chunk_is_taken_as_named_and_never_put_to_the_regulator ... ok
+test policy::tests::a_scheduler_point_acts_on_the_reference_and_is_refused_on_mlx ... ok
+test policy::tests::acting_on_two_options_is_refused_by_name_and_names_no_action_to_run ... ok
+test policy::tests::an_eviction_option_is_priced_at_expected_recompute_and_expected_surprise ... ok
+test policy::tests::every_error_a_policy_meets_during_an_input_is_kept_in_order ... ok
+test policy::tests::fewer_than_four_longer_lengths_is_the_bound ... ok
+test policy::tests::off_writes_no_forward_class_of_decision ... ok
+test policy::tests::one_option_is_a_count_and_not_a_choice ... ok
+test policy::tests::only_a_stop_or_a_length_end_is_kept ... ok
+test policy::tests::only_lengths_above_what_the_request_has_generated_are_read ... ok
+test policy::tests::over_fcfs_reuse_off_and_shadow_report_fcfs_reuse_and_acting_its_own_name ... ok
+test policy::tests::over_fcfs_reuse_the_regulator_is_offered_both_victims_and_ranks_by_expected_loss ... ok
+test policy::tests::seventeen_options_is_too_many_to_ask_not_no_choice ... ok
+test policy::tests::shadow_keeps_the_default_when_the_regulator_proposes_another ... ok
+test policy::tests::shadow_records_the_regulator_answer_beside_the_default ... ok
+test policy::tests::the_asking_request_is_counted_at_its_prediction_too ... ok
+test policy::tests::the_history_keeps_the_last_sixty_four ... ok
+test policy::tests::the_history_policy_is_named_apart_and_extends_the_acting_rules ... ok
+test policy::tests::the_option_set_digest_does_not_depend_on_order ... ok
+test policy::tests::the_rules_text_states_the_constants_the_code_uses ... ok
+test policy::tests::withheld_counts_every_request_at_its_bound_whatever_finished ... ok
+test record::tests::a_checked_reuse_of_a_true_digest_passes_and_counts_as_reused ... ok
+test record::tests::a_page_outside_the_pool_is_refused_by_name ... ok
+test record::tests::a_poisoned_digest_is_refused_by_name_when_reuse_is_checked ... ok
+test record::tests::a_verify_step_is_banded_by_its_pass_at_the_context_after_every_draft ... ok
+test record::tests::kernels_bound_to_the_mlx_executor_off_the_served_settings_are_refused ... ok
+test record::tests::rows_group_in_plan_order_by_the_cap_and_a_group_of_one_runs_alone ... ok
+test width::tests::a_controller_refusal_is_the_runs_fault ... ok
+test width::tests::candidates_are_powers_of_two_then_max_running ... ok
+test width::tests::only_a_step_planned_under_the_pending_answer_is_its_cost ... ok
+test writer::tests::a_refusal_of_the_last_operation_is_returned_at_the_end ... ok
+test writer::tests::a_refusal_on_the_writers_thread_reaches_the_next_call_and_ends_the_log ... ok
+test writer::tests::the_writers_log_is_the_one_written_in_line ... ok
+
+test result: ok. 64 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.28s
+
+     Running tests/acting.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/eb00968c9ec4c3c1/out/acting-eb00968c9ec4c3c1)
+
+running 5 tests
+test a_draft_or_a_lane_offered_in_acting_is_refused_by_name ... ok
+test a_planted_lossy_option_is_refused_in_acting_before_the_engine_runs_it ... ok
+test a_scheduler_option_outside_the_served_executors_set_is_refused_in_acting_by_name ... ok
+test acting_on_an_engine_the_driver_did_not_build_is_refused_at_open ... ok
+test replies_run_records_and_verify_run_agree_in_off_shadow_and_acting_on_the_s2_shape ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+     Running tests/acting_cost.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/082cbbe229c8968b/out/acting_cost-082cbbe229c8968b)
+
+running 7 tests
+test length_history_changes_nothing_in_a_roomy_pool ... ok
+test length_history_changes_nothing_where_every_reply_runs_to_its_cap ... ok
+test length_history_is_refused_outside_acting ... ok
+test length_history_on_the_development_seeds ... ok
+test length_history_on_the_hold_out_seeds ... ok
+test the_tight_pool_cases_the_rule_was_not_chosen_on ... ok
+test what_acting_changes_against_off_counted_on_the_reference_executor ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.62s
+
+     Running tests/async_depth2.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/4c0817371a74c3a0/out/async_depth2-4c0817371a74c3a0)
+
+running 9 tests
+test a_cancel_between_steps_with_two_in_flight ... ok
+test a_cancel_shutdown_leaves_a_finishing_request_to_its_end ... ok
+test a_depth_outside_one_and_two_is_refused ... ok
+test a_recurrent_model_asked_for_depth_two_is_served_one_and_says_why ... ok
+test a_stop_token_is_seen_one_step_late ... ok
+test depth_two_gives_the_depth_one_run ... ok
+test the_draft_lane_asked_for_depth_two_is_served_one_and_says_why ... ok
+test the_typed_index_asked_for_depth_two_is_served_one_and_says_why ... ok
+test waiting_requests_fall_back_to_depth_one_steps ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+
+     Running tests/batch_solo.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/4f03946e898dbdaa/out/batch_solo-4f03946e898dbdaa)
+
+running 4 tests
+test a_page_leaked_between_rows_of_one_plan_is_caught_and_named_dense ... ok
+test a_page_leaked_between_rows_of_one_plan_is_caught_and_named_gated_delta ... ok
+test dense_decode_rows_in_one_plan_equal_their_solo_runs_at_1_2_and_4 ... ok
+test gated_delta_decode_rows_in_one_plan_equal_their_solo_runs_at_1_2_and_4 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+
+     Running tests/cancel.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/2ff055a0f098e0f3/out/cancel-2ff055a0f098e0f3)
+
+running 5 tests
+test a_deadline_is_a_tick_and_ends_the_request_typed ... ok
+test a_full_queue_is_a_typed_refusal_and_room_returns_when_work_moves ... ok
+test a_queued_request_cancels_without_touching_the_pool ... ok
+test a_running_request_cancels_and_its_pages_return_at_once ... ok
+test cancels_scattered_through_a_workload_never_break_the_accounting ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+     Running tests/dag.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/4674a97e2486d982/out/dag-4674a97e2486d982)
+
+running 6 tests
+test a_changed_document_reuses_its_longest_shared_start ... ok
+test an_untyped_submit_under_the_dag_is_one_span ... ok
+test reuse_after_each_span_kind_gives_the_reply_alone ... ok
+test several_live_sequences_reuse_pages_byte_equal_to_a_fresh_prefill ... ok
+test the_same_ids_under_another_kind_are_not_reused ... ok
+test typed_submits_are_refused_by_name_where_they_mean_nothing ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+
+     Running tests/forward.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/5344b151e73fd762/out/forward-5344b151e73fd762)
+
+running 21 tests
+test a_cause_over_the_limit_is_refused_by_name_and_never_shortened ... ok
+test a_probe_failure_text_over_the_limit_refuses_the_run_instead_of_being_cut ... ok
+test a_shadow_run_stores_the_option_count_and_does_not_pretend_a_choice ... ok
+test acting_on_a_speculation_option_is_refused_where_the_executor_has_no_proof ... ok
+test forward_log_refuses_version_1 ... ok
+test off_records_no_decision_and_says_off ... ok
+test one_option_is_recorded_by_count_and_is_not_a_choice ... ok
+test prefill_steps_are_not_enumerated_as_decode_steps ... ok
+test probe_and_model_facts_failures_go_into_the_record_with_their_cause ... ok
+test seventeen_options_are_classified_and_recorded_as_too_many_to_ask ... ok
+test shipped_registry_blocks_verify_consultation_on_h_kernel_01_and_off_equals_shadow_bit_for_bit ... ok
+test the_option_set_digest_is_independent_of_order ... ok
+test verify_run_refuses_altered_fields_on_refused_records ... ok
+test verify_run_refuses_an_altered_cause ... ok
+test verify_run_refuses_an_altered_class ... ok
+test verify_run_refuses_an_altered_enumerated ... ok
+test verify_run_refuses_an_altered_hole ... ok
+test verify_run_refuses_an_altered_option_count ... ok
+test verify_run_refuses_an_altered_option_digest ... ok
+test verify_run_refuses_an_altered_regulator_answer ... ok
+test verify_run_refuses_an_altered_taken_answer ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
+
+     Running tests/g3_status.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/644a467399a49aca/out/g3_status-644a467399a49aca)
+
+running 2 tests
+test the_g3_row_is_outside_every_preregistration_block ... ok
+test the_g3_row_says_item_d_is_open_blocked_on_h_kernel_01_and_carried_by_s_5 ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/greg5.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/bf904080d069f83f/out/greg5-bf904080d069f83f)
+
+running 2 tests
+test g_reg_5_off_shadow_acting_agree_on_every_request_and_off_equals_shadow ... ok
+test recurrent_model_runs_and_verifies_in_shadow ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+     Running tests/isolation.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/6125d658a9041d4d/out/isolation-6125d658a9041d4d)
+
+running 6 tests
+test a_fault_stops_the_driver_and_every_live_request_gets_exactly_one_typed_outcome ... ok
+test a_request_the_scheduler_refuses_mid_run_ends_alone_and_changes_nothing ... ok
+test a_sequence_status_stays_that_sequences_and_ends_only_it ... ok
+test a_whole_step_the_engine_refuses_ends_that_plans_sequence_alone ... ok
+test in_a_batch_the_failed_plan_ends_exactly_its_sequences_and_nothing_else_fails_without_cause ... ok
+test the_plan_mapping_refuses_what_the_binding_has_no_field_for ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/kernels.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/be0873a4815bfd19/out/kernels-be0873a4815bfd19)
+
+running 4 tests
+test a_run_that_binds_kernels_names_them_in_every_step_and_verifies ... ok
+test a_run_that_binds_no_kernels_writes_version_1_byte_for_byte ... ok
+test a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows ... ok
+test each_step_names_the_kernels_of_its_own_band ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+
+     Running tests/lane.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/4fe47c38815db351/out/lane-4fe47c38815db351)
+
+running 11 tests
+test a_decode_row_sharing_a_pass_with_a_longer_context_is_banded_by_it ... ok
+test a_dense_run_with_the_lane_gives_the_tokens_of_the_run_without ... ok
+test a_dense_verify_pass_equals_its_solo_steps_bit_for_bit ... ok
+test a_gated_delta_run_with_the_lane_gives_the_tokens_of_the_run_without ... ok
+test a_gated_delta_verify_pass_equals_its_solo_steps_bit_for_bit ... ok
+test a_lane_the_configuration_cannot_hold_is_refused_by_name ... ok
+test a_stop_token_the_lane_would_copy_is_cut_from_the_draft_and_the_run_completes ... ok
+test a_verify_step_whose_band_binds_is_recorded_as_the_one_action_its_plan_carries ... ok
+test draft_rows_on_recycled_pages_keep_every_reused_digest_true ... ok
+test the_prefix_digest_is_the_page_chain_hash ... ok
+test the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_replays ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s
+
+     Running tests/lane_faults.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/e450b0a182a35b66/out/lane_faults-e450b0a182a35b66)
+
+running 1 test
+test a_plans_drafts_reach_the_engine_only_as_the_admitted_proposal ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/r22_sched_concurrency_probe.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/70498fc75282489d/out/r22_sched_concurrency_probe-70498fc75282489d)
+
+running 3 tests
+test p1_head_of_line_under_a_small_pool ... ignored
+test p2_steps_against_width ... ignored
+test p3_depth_two_on_dense_and_recurrent ... ignored
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ragged_invariance.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/ca0fc27013a91741/out/ragged_invariance-ca0fc27013a91741)
+
+running 4 tests
+test dense_prefix_reuse_gives_cold_tokens ... ok
+test dense_tokens_and_prompt_kv_do_not_depend_on_pieces_or_neighbours ... ok
+test gated_delta_prefix_reuse_gives_cold_tokens ... ok
+test gated_delta_tokens_and_prompt_kv_do_not_depend_on_pieces_or_neighbours ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests/reasons.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/92b493a312dc0799/out/reasons-92b493a312dc0799)
+
+running 3 tests
+test only_the_most_recent_failures_are_kept_and_the_older_ones_are_counted ... ok
+test the_text_of_every_refused_plan_is_kept_not_only_the_last ... ok
+test work_the_driver_has_no_store_for_is_refused_when_the_driver_opens ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/recorder_cache.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/3c4c1df7c777d57a/out/recorder_cache-3c4c1df7c777d57a)
+
+running 4 tests
+test a_decode_step_digests_at_most_one_new_page_per_sequence ... ok
+test a_step_changes_no_page_outside_the_pages_its_rows_land_in ... ok
+test a_write_behind_the_schedulers_back_is_not_answered_from_the_cache ... ok
+test every_reused_digest_matches_its_page_dense_and_recurrent ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests/records.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/b92661d381a87031/out/records-b92661d381a87031)
+
+running 3 tests
+test a_hold_a_cancel_and_a_finish_are_records_with_their_reasons ... ok
+test a_refused_input_is_a_decision_before_it_is_an_error ... ok
+test every_plan_leaves_its_engine_receipt_and_timings_in_two_chained_logs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests/replay_page.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/c21ce2475972346a/out/replay_page-c21ce2475972346a)
+
+running 1 test
+test one_corrupted_page_is_named_at_the_step_that_reads_it ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/request_lane.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/0159f8ea2ad2a8e4/out/request_lane-0159f8ea2ad2a8e4)
+
+running 2 tests
+test mixed_lanes_are_recorded_and_a_run_replays_to_the_same_decisions ... ok
+test the_core_does_not_act_on_the_lane_yet ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+     Running tests/sc1_reuse.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/72a4880158c1856e/out/sc1_reuse-72a4880158c1856e)
+
+running 4 tests
+test a_run_under_fcfs_reuse_replays_byte_for_byte_in_every_mode ... ok
+test h_sc_1_p1_long_first_at_24_pages_is_measured_and_not_met ... ok
+test h_sc_1b_reuse_eviction_on_a_stand_in_agent_trace ... ok
+test length_history_over_fcfs_reuse_is_refused_by_name ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+     Running tests/sc1b_eviction.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/2c60b66ed4b89fcb/out/sc1b_eviction-2c60b66ed4b89fcb)
+
+running 3 tests
+test h_sc_1b_the_regulator_on_a_trace_whose_leaves_carry_hits ... ok
+test sc_1c_on_p1 ... ok
+test sc_1c_on_the_sc1_stand_in_trace ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.92s
+
+     Running tests/sc2_admission.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/f0902ddd7507ce16/out/sc2_admission-f0902ddd7507ce16)
+
+running 4 tests
+test a_run_under_fcfs_lane_replays_byte_for_byte_in_every_mode ... ok
+test an_interactive_request_behind_background_load_is_not_held_by_it ... ok
+test h_sc_1_p1_long_first_at_24_pages_under_fcfs_lane ... ok
+test h_sc_2_fill_and_squeeze_shorts_skip_the_held_large_request ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+
+     Running tests/sc4_width.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/2d7e22915fdc4576/out/sc4_width-2d7e22915fdc4576)
+
+running 3 tests
+test h_sc_5_runs_under_the_width_policy_replay_byte_for_byte ... ok
+test p1_and_mixed_lanes_under_the_width_policy ... ok
+test with_r035_quoted_costs_the_width_settles_low ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.87s
+
+     Running tests/seam.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/e3e073ce3c4e01e2/out/seam-e3e073ce3c4e01e2)
+
+running 3 tests
+test every_public_item_of_the_seam_is_behind_the_feature_in_the_source ... ok
+test no_other_manifest_in_the_workspace_enables_the_seam ... ok
+test the_feature_exists_and_is_not_a_default ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/smoke.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/eef7e11fd65faec1/out/smoke-eef7e11fd65faec1)
+
+running 3 tests
+test smoke_dense ... ok
+test smoke_hgdn ... ok
+test workload_runs_and_verifies ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+     Running tests/threaded.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/415a52ed646a2d36/out/threaded-415a52ed646a2d36)
+
+running 7 tests
+test a_cancel_by_ticket_gets_the_schedulers_answer_and_its_refusal ... ok
+test a_deadline_is_a_tick_through_the_front_and_ends_the_request_typed ... ok
+test a_dropped_stream_sends_a_cancel_down_the_same_ingress ... ok
+test a_service_dropped_without_shutdown_joins_its_thread_and_frees_its_clients ... ok
+test backpressure_is_typed_at_the_ingress_and_at_the_queue ... ok
+test cancel_shutdown_settles_every_live_stream_and_closes_the_door ... ok
+test four_clients_two_hundred_requests_exactly_one_outcome_each_twenty_times ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.94s
+
+     Running tests/verify.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-drive/ed3757ccdedfe0a1/out/verify-ed3757ccdedfe0a1)
+
+running 7 tests
+test a_denser_sample_of_a_second_run_with_acting_and_recurrent_state ... ok
+test a_fresh_run_verifies_and_says_what_it_checked ... ok
+test a_planted_state_digest_is_refused_by_the_replay_at_every_step ... ok
+test every_seventh_byte_flipped_in_every_file_is_refused_naming_file_and_position ... ok
+test swapping_two_heads_in_the_manifest_is_refused ... ok
+test the_other_manifest_fields_are_checked_against_the_logs ... ok
+test the_tick_length_is_bound_by_the_replay_when_a_deadline_makes_it_matter ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.20s
+
+   Doc-tests om_drive
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== 2026-12-21T10:25:59Z AFTER
+vm.swapusage: total = 8192.00M  used = 7454.62M  free = 737.38M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	51%; discharging; 4:20 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== exit 0

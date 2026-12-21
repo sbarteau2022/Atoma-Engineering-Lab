@@ -49,6 +49,8 @@ pub fn yield_decl() -> ToolDecl {
                 ty: ParamType::Str { max_bytes: 4096 },
                 description: b"the answer to the current user turn".to_vec(),
                 required: false,
+                default: None,
+                format: None,
             }],
         },
         target: ToolTarget::Yield,
@@ -60,6 +62,9 @@ pub fn with_listed(mut p: LoopPlanParts, later: &[&str]) -> LoopPlanParts {
     p.tools.push(yield_decl());
     p.policy.turns = Some(TurnPolicy {
         source: TurnSource::Listed(later.iter().map(|t| t.as_bytes().to_vec()).collect()),
+        text_yields: false,
+        later_tools: Vec::new(),
+        no_finish: false,
     });
     p
 }
@@ -71,6 +76,9 @@ fn with_port(mut p: LoopPlanParts) -> LoopPlanParts {
         source: TurnSource::Port {
             name: b"user".to_vec(),
         },
+        text_yields: false,
+        later_tools: Vec::new(),
+        no_finish: false,
     });
     p
 }
@@ -142,6 +150,7 @@ fn try_run(
 ) -> Result<LoopRun, Box<LoopAbort>> {
     let mut tools = EnginePort::new(&rig.engine);
     let ports = LoopPorts {
+        library: None,
         code: None,
         verifier: verifier.map(|v| v as &mut dyn VerifierPort),
         memory: None,
@@ -287,12 +296,16 @@ fn h_turn_1_the_turn_policy_is_version_8_and_its_rules_fail_loud() {
                     ty: ParamType::Int { lo: 1, hi: 9 },
                     description: b"a".to_vec(),
                     required: true,
+                    default: None,
+                    format: None,
                 },
                 ParamDecl {
                     name: b"message".to_vec(),
                     ty: ParamType::Int { lo: 0, hi: 9 },
                     description: b"m".to_vec(),
                     required: true,
+                    default: None,
+                    format: None,
                 },
             ],
         },
@@ -318,6 +331,9 @@ fn h_turn_1_the_turn_policy_is_version_8_and_its_rules_fail_loud() {
     let mut bad_utf8 = with_listed(parts(), &["x"]);
     bad_utf8.policy.turns = Some(TurnPolicy {
         source: TurnSource::Listed(vec![vec![0xff, 0xfe]]),
+        text_yields: false,
+        later_tools: Vec::new(),
+        no_finish: false,
     });
     refused(bad_utf8, "not UTF-8");
     let many: Vec<String> = (0..MAX_USER_TURNS).map(|i| format!("t{i}")).collect();
@@ -330,6 +346,9 @@ fn h_turn_1_the_turn_policy_is_version_8_and_its_rules_fail_loud() {
         source: TurnSource::Port {
             name: b"no spaces".to_vec(),
         },
+        text_yields: false,
+        later_tools: Vec::new(),
+        no_finish: false,
     });
     refused(bad_port, "a turn port name is not");
     let mut required = with_listed(parts(), &["x"]);
@@ -1242,6 +1261,7 @@ fn run_turns_ws(
 ) -> LoopRun {
     let mut tools = EnginePort::new(&rig.engine);
     let ports = LoopPorts {
+        library: None,
         code: None,
         verifier: None,
         memory: None,

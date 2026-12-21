@@ -1,0 +1,22 @@
+== 2026-12-21T10:56:27Z BEFORE
+vm.swapusage: total = 8192.00M  used = 7455.69M  free = 736.31M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	33%; discharging; 0:50 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/dev/wt-nightly-1221-a3676bb head a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4
+== cmd: /Users/alexbutkovich/dev/targets/nightly-1221-a3676bb/release/om-server verify-run --engine mlx --run-dir /Users/alexbutkovich/dev/targets/nightly-1221-a3676bb-run-8bit-exact --manifest-digest 3b88fd16845e1127f92b5626b8a8c62af6e6cfeff8393dafd2388afbc0cf1ecf --model /Users/alexbutkovich/models/Qwen3.5-0.8B-8bit --step-program compiled --math exact
+om-server: run verified (dir=/Users/alexbutkovich/dev/targets/nightly-1221-a3676bb-run-8bit-exact, manifest=3b88fd16845e1127f92b5626b8a8c62af6e6cfeff8393dafd2388afbc0cf1ecf)
+  inputs=4 plans_rerun=1 plans_failed_as_logged=0 decisions=7 core_entries=1 regulator_receipts=3
+  regulator_mode=Shadow identity=2f4135078786996e04fe4ccbbee736481978eabc00258567ad82aabed4ba0f85
+  pipeline_depth=1 no_step_ahead=recurrent_layers
+  the replay ran every plan again on a fresh MLX engine over /Users/alexbutkovich/models/Qwen3.5-0.8B-8bit
+== 2026-12-21T10:56:31Z AFTER
+vm.swapusage: total = 8192.00M  used = 7455.69M  free = 736.31M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	33%; discharging; 0:50 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== exit 0

@@ -29,6 +29,8 @@ fn request() -> ModelRequest {
                 ty: ParamType::Str { max_bytes: 100 },
                 description: b"what to repeat".to_vec(),
                 required: true,
+                default: None,
+                format: None,
             }],
         }],
         sampling: Sampling {
