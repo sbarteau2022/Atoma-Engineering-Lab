@@ -1,0 +1,26 @@
+Nightly M1 test pass, 2026-12-21 (03:53-05:20 Central), 8 GB M1 Alexs-Air.lan, MLX 0.32.5.
+Untimed only. Logs: evidence/m1/nightly-2026-12-21/ (README.md, summary.txt). No fix was needed on main; no submit/m1-fix branch.
+
+Main at 99e1ef02fc4723dc03c9c8398cbf0b7f3ce570fd6c7a239eb66bd0f0a85288d3 covers every change merged since the last green Q0 (659464b, evidence/review/m1-day-2026-12-19.txt):
+MLX: rows-call launch cap (merge 8124ac3, packet ROWS-CALL-M1 step 1 on main) at 99e1ef02fc4723dc03c9c8398cbf0b7f3ce570fd6c7a239eb66bd0f0a85288d3 PASS  [evidence/m1/nightly-2026-12-21/main/rows.log, evidence/m1/nightly-2026-12-21/main/run_tests.log]
+MLX: PR 138 at 99e1ef02fc4723dc03c9c8398cbf0b7f3ce570fd6c7a239eb66bd0f0a85288d3 PASS  [evidence/m1/nightly-2026-12-21/main/cargo-om-server.log]
+MLX: PR 151 at 99e1ef02fc4723dc03c9c8398cbf0b7f3ce570fd6c7a239eb66bd0f0a85288d3 PASS  [evidence/m1/nightly-2026-12-21/main/cargo-om-drive.log]
+MLX: PR 152 at 99e1ef02fc4723dc03c9c8398cbf0b7f3ce570fd6c7a239eb66bd0f0a85288d3 PASS  [evidence/m1/nightly-2026-12-21/main/cargo-om-server.log, evidence/m1/nightly-2026-12-21/main/cargo-om-drive.log]
+MLX: PR 154 at 99e1ef02fc4723dc03c9c8398cbf0b7f3ce570fd6c7a239eb66bd0f0a85288d3 PASS  [evidence/m1/nightly-2026-12-21/main/run_tests.log]
+MLX: PR 155 at 99e1ef02fc4723dc03c9c8398cbf0b7f3ce570fd6c7a239eb66bd0f0a85288d3 PASS  [evidence/m1/nightly-2026-12-21/main/cargo-om-drive.log]
+MLX: PR 157 at 99e1ef02fc4723dc03c9c8398cbf0b7f3ce570fd6c7a239eb66bd0f0a85288d3 PASS  [evidence/m1/nightly-2026-12-21/main/cargo-om-server.log]
+MLX: PR 158 at 99e1ef02fc4723dc03c9c8398cbf0b7f3ce570fd6c7a239eb66bd0f0a85288d3 PASS  [evidence/m1/nightly-2026-12-21/main/cargo-om-server.log, evidence/m1/nightly-2026-12-21/main/cargo-om-drive.log]
+MLX: main 99e1ef02fc4723dc03c9c8398cbf0b7f3ce570fd6c7a239eb66bd0f0a85288d3 Q0 PASS (run_tests.sh 18 suites; om-engine-sys, om-server, om-drive --features mlx; rows both checkpoints; four R-033 replays, 0 of 413 lines differ)  [evidence/m1/nightly-2026-12-21/main/, evidence/m1/nightly-2026-12-21/main/compare-r033.txt]
+
+PR 117 (open, not merged) at a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4, packet MC-T-S1e untimed items. Failures belong to PR 117; not fixed here:
+MLX: PR 117 at a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4 S1e-8 PASS  [evidence/m1/nightly-2026-12-21/pr117/S1e-8-native.log, evidence/m1/nightly-2026-12-21/pr117/S1e-8-rows.log]
+MLX: PR 117 at a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4 S1e-1 FAIL device_equals_the_twin_bit_for_bit (rt_exact_qmv.h:79 names a variable 'half', a Metal type; Metal compile error verbatim in log)  [evidence/m1/nightly-2026-12-21/pr117/S1e-1.log]
+MLX: PR 117 at a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4 S1e-5 FAIL exp2_is_within_its_bound_of_the_long_double_value (CPU test_fx; long double has 53 mantissa bits here; GPU suites pass, digests match)  [evidence/m1/nightly-2026-12-21/pr117/S1e-5.log]
+MLX: PR 117 at a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4 S1e-6 PASS (gpu)  [evidence/m1/nightly-2026-12-21/pr117/S1e-6.log]
+MLX: PR 117 at a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4 S1e-9 PASS (gpu)  [evidence/m1/nightly-2026-12-21/pr117/S1e-9.log]
+MLX: PR 117 at a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4 S1e-10 FAIL the_head_step_delta_state_and_readout_are_within_their_bounds (CPU test_fx_gdn vs long double; same cause likely, unconfirmed; digest 6014a4c9f40b6bd5 matches, GPU passes)  [evidence/m1/nightly-2026-12-21/pr117/S1e-10.log]
+MLX: PR 117 at a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4 S1e-2 FAIL first --math exact request HTTP 503 engine_fault, 8-bit and 4-bit (pinned served and verified)  [evidence/m1/nightly-2026-12-21/pr117/S1e-2/]
+MLX: PR 117 at a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4 S1e-7 FAIL E_HALF_VARIANT (probe looks for x_thread[ROWS][values_per_thread], kernel now declares x_thread[values_per_thread]; APPLEGPU_DIR unset)  [evidence/m1/nightly-2026-12-21/pr117/S1e-7.log]
+
+NOT RUN: ROWS-CALL-M1 step 3, S1e-3, S1e-4 (timed): swap 5.6-7.4 GB against the 1 GB limit, Mac on battery.
+NOT RUN: PR-PAGED-5 arm W sitting, PR-INF-1-M1b, PR-PUMP-2 (not frozen), regulator-theta-m1 (preconditions P2/P3 unmet).
