@@ -271,6 +271,13 @@ impl PredictionOperator {
     }
 
     /// One completed verify step, state created lazily as in the source.
+    ///
+    /// Invariant (audit 2026-12-21, finding 7): an absent state is read as
+    /// [`SpecState::FRESH`]. That is the source's lazy creation, and it is
+    /// indistinguishable here from an admitted entry that is still fresh.
+    /// [`crate::Regulator`] never relies on it: `admit` reserves the entry
+    /// and every regulator event refuses a stream it has not admitted, so
+    /// only this operator's own law tests reach the lazy path.
     /// Skips (no drafts, invalid counts) leave state unchanged and name the
     /// reason. A state the type refuses is an error, not a skip.
     pub fn observe(

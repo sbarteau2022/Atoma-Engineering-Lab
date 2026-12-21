@@ -290,6 +290,29 @@ fn hold_refusals_fail_closed() {
             o => panic!("{o:?}"),
         }
     }
+    // Audit 2026-12-21 finding 7: a round wider than 255 options or longer
+    // than 255 tokens is refused with its true size, not a size clamped to
+    // 255.
+    match mk().hold_round(vec![h(1, &[1]); 300]) {
+        RoundOutcome::Failed(f) => assert_eq!(
+            f.refusal(),
+            Some(Refusal::RoundOutOfPlan {
+                width: 300,
+                length: 1
+            })
+        ),
+        o => panic!("{o:?}"),
+    }
+    match mk().hold_round(vec![h(1, &vec![7; 400])]) {
+        RoundOutcome::Failed(f) => assert_eq!(
+            f.refusal(),
+            Some(Refusal::RoundOutOfPlan {
+                width: 1,
+                length: 400
+            })
+        ),
+        o => panic!("{o:?}"),
+    }
     // K rounds with nothing at or below the line.
     let mut hd = mk();
     let mut last = None;

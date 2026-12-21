@@ -403,7 +403,7 @@ fn a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows() {
                 ..f.spec.clone()
             };
             let mut cfg = drive_config(&f, shape, Mode::Shadow);
-            cfg.regulator = om_drive::regulator_policy(
+            cfg.regulator = om_drive::lane_regulator_policy(
                 Mode::Shadow,
                 2 * shape.max_running,
                 om_drive::unit_weights().unwrap(),

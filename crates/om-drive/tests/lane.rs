@@ -47,7 +47,7 @@ fn lane_spec(f: &Fixture, length: DraftLength) -> EngineSpec {
 fn lane_config(f: &Fixture, s: Shape, mode: Mode) -> om_drive::DriveConfig {
     let mut c = drive_config(f, s, mode);
     c.regulator =
-        om_drive::regulator_policy(mode, 2 * s.max_running, om_drive::unit_weights().unwrap())
+        om_drive::lane_regulator_policy(mode, 2 * s.max_running, om_drive::unit_weights().unwrap())
             .unwrap();
     c
 }
@@ -240,6 +240,39 @@ fn the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_repl
             live
         );
         om_drive::verify_run(&rec.dir, rec.digest, &spec).unwrap();
+        // The readout: the governor series and the ledger feed are read from
+        // the written log alone, and the same log gives the same feed.
+        let (log, manifest) = om_drive::ledger::read_regulator_log(&rec.dir).unwrap();
+        assert_eq!(manifest, rec.digest);
+        let series = om_drive::ledger::holding_series(&log).unwrap();
+        assert!(series.iter().any(|r| r.drafted > 0), "{series:?}");
+        let params = om_drive::ledger::LedgerParams {
+            rho: 0.1,
+            drive: 0.02,
+            threshold: 5.0,
+            octave: 0.7,
+            amplitude: 1.0,
+        };
+        let fed = om_drive::ledger::feed_log(&log, params).unwrap();
+        assert!(!fed.is_empty());
+        assert_eq!(
+            fed.iter().map(|s| s.receipts.len()).sum::<usize>(),
+            series.len(),
+            "every observation steps its stream's ledger once"
+        );
+        let again = om_drive::ledger::feed_log(&log, params).unwrap();
+        assert_eq!(
+            om_drive::ledger::feed_digest(&again),
+            om_drive::ledger::feed_digest(&fed)
+        );
+        let e =
+            om_drive::ledger::feed_log(&log, om_drive::ledger::LedgerParams { rho: 1.5, ..params })
+                .unwrap_err()
+                .to_string();
+        assert!(
+            e.starts_with("drive.ledger: the ledger refused its parameters"),
+            "{e}"
+        );
         // Replayed without the lane, or with another length, the scheduler's
         // policy is another one: refused, naming both digests.
         let logged = rec.manifest.sched_policy.to_string();
@@ -279,6 +312,57 @@ fn a_lane_the_configuration_cannot_hold_is_refused_by_name() {
     .to_string();
     assert!(e.starts_with("drive.lane:"), "{e}");
     assert!(e.contains("max_entries=3, max_running=3, need=6"), "{e}");
+    // Room for both keys, but a base draft cap of 1: every throttled lane
+    // draft would be cut to one token, so the lane is refused by name.
+    let mut small_base = drive_config(&f, Shape::small(), Mode::Shadow);
+    small_base.regulator =
+        om_drive::regulator_policy(Mode::Shadow, 6, om_drive::unit_weights().unwrap()).unwrap();
+    let e = Driver::open(small_base, &spec, f.identity.clone())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        e.starts_with("drive.lane:") && e.contains("l_base=1, max_drafts=16"),
+        "{e}"
+    );
+    // At and either side of the threshold (night review 2026-12-21): a base
+    // one under the lane's longest draft is refused by name, the base of
+    // exactly MAX_DRAFTS opens.
+    let policy_with_base = |l_base: u8| {
+        use om_ir::regulator::{Bases, Calibration, Policy, PolicyVersion, ThrottleRule, Q32_31};
+        Policy::new(
+            PolicyVersion(1),
+            Bases::new(l_base, 1).unwrap(),
+            Mode::Shadow,
+            ThrottleRule::Proportional,
+            6,
+            Calibration::Uncalibrated {
+                value: Q32_31::HALF,
+            },
+            Calibration::Uncalibrated {
+                value: om_drive::unit_weights().unwrap(),
+            },
+        )
+        .unwrap()
+    };
+    let max = om_ir::regulator::MAX_DRAFTS;
+    let mut under = drive_config(&f, Shape::small(), Mode::Shadow);
+    under.regulator = policy_with_base(max - 1);
+    let e = Driver::open(under, &spec, f.identity.clone())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        e.starts_with("drive.lane:")
+            && e.contains(&format!("l_base={}, max_drafts={max}", max - 1)),
+        "{e}"
+    );
+    let mut at = drive_config(&f, Shape::small(), Mode::Shadow);
+    at.regulator = policy_with_base(max);
+    assert!(
+        Driver::open(at, &spec, f.identity.clone()).is_ok(),
+        "a base of exactly MAX_DRAFTS must open the lane"
+    );
     for n in [0u8, 17] {
         let e = Driver::open(
             lane_config(&f, Shape::small(), Mode::Shadow),

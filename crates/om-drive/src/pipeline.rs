@@ -445,6 +445,14 @@ impl Pipeline {
                     ),
                 ));
             }
+            let l_base = cfg.regulator.bases().l_base();
+            if l_base < MAX_DRAFTS {
+                return Err(refuse(
+                    "drive.lane",
+                    "the lane's draft length is under the regulator's throttle, whose base draft cap is below the lane's longest draft; build the policy with lane_regulator_policy",
+                    format!("l_base={l_base}, max_drafts={MAX_DRAFTS}"),
+                ));
+            }
         }
         let mut engine = engine;
         if served.depth > 1 {

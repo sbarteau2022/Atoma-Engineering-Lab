@@ -652,6 +652,18 @@ impl RegSide {
         }
     }
 
+    /// The throttle of `(seq, key)` as a speculation decision reads it now:
+    /// kappa's caps, the widening and the holding governor.
+    pub fn throttle(
+        &self,
+        seq: SeqId,
+        key: om_ir::regulator::ProposerKey,
+    ) -> Result<om_ir::regulator::ThrottleRecord, OmError> {
+        match self {
+            RegSide::Live { reg, .. } | RegSide::Replay { reg, .. } => reg.throttle(seq, key),
+        }
+    }
+
     /// Whether `(seq, key)` is admitted in the regulator.
     pub fn is_live(&self, seq: SeqId, key: om_ir::regulator::ProposerKey) -> bool {
         match self {
@@ -836,7 +848,7 @@ fn eviction_price(
     Ok((tokens, Q32_31(error)))
 }
 
-fn cost(tokens: u64, micros: u64, pages: u32) -> PlanCost {
+pub(crate) fn cost(tokens: u64, micros: u64, pages: u32) -> PlanCost {
     PlanCost {
         expected_tokens: tokens,
         expected_micros: micros,
@@ -1623,22 +1635,27 @@ mod tests {
 
     #[test]
     fn acting_on_two_options_is_refused_by_name_and_names_no_action_to_run() {
-        for backend in [Backend::Reference, Backend::Mlx] {
-            let err = classify_forward(Mode::Acting, backend, &[draft(0), draft(1)])
-                .unwrap_err()
-                .to_string();
-            assert!(err.contains("acting"), "{err}");
-            // By name: the option, its field, and the open fact.
-            assert!(err.contains("option=1"), "{err}");
-            assert!(err.contains("field=draft"), "{err}");
-            assert!(err.contains("U-1/G-INF-3"), "{err}");
-            assert!(!err.contains("draft_len"), "{err}");
-            // One option is not a choice, so Acting is not asked to execute it.
-            assert!(matches!(
-                classify_forward(Mode::Acting, backend, &[draft(0)]).unwrap(),
-                ForwardClass::NoChoice { count: 1, .. }
-            ));
-        }
+        // On the reference executor a draft is in the lossless set by
+        // construction (audit 2026-12-21 finding 1): two options are a choice.
+        assert!(matches!(
+            classify_forward(Mode::Acting, Backend::Reference, &[draft(0), draft(1)]).unwrap(),
+            ForwardClass::Ask { count: 2, .. }
+        ));
+        let backend = Backend::Mlx;
+        let err = classify_forward(Mode::Acting, backend, &[draft(0), draft(1)])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("acting"), "{err}");
+        // By name: the option, its field, and the open fact.
+        assert!(err.contains("option=1"), "{err}");
+        assert!(err.contains("field=draft"), "{err}");
+        assert!(err.contains("U-1/G-INF-3"), "{err}");
+        assert!(!err.contains("draft_len"), "{err}");
+        // One option is not a choice, so Acting is not asked to execute it.
+        assert!(matches!(
+            classify_forward(Mode::Acting, backend, &[draft(0)]).unwrap(),
+            ForwardClass::NoChoice { count: 1, .. }
+        ));
     }
 
     // The gate of the three scheduler points, at the policy: on the
@@ -1750,11 +1767,16 @@ mod tests {
         };
         assert_eq!(count, 17);
         assert_ne!(digest, Digest32::ZERO);
-        // Acting on 17 options is still refused.
-        let err = classify_forward(Mode::Acting, Backend::Reference, &actions)
+        // Acting on 17 options is refused on MLX; on the reference every
+        // option is lossless and 17 is still too many to ask.
+        let err = classify_forward(Mode::Acting, Backend::Mlx, &actions)
             .unwrap_err()
             .to_string();
         assert!(err.contains("acting"), "{err}");
+        assert!(matches!(
+            classify_forward(Mode::Acting, Backend::Reference, &actions).unwrap(),
+            ForwardClass::TooManyToAsk { count: 17, .. }
+        ));
 
         // Through speculation_choice: recorded as TooManyToAsk with count 17
         // and no regulator consultation.
