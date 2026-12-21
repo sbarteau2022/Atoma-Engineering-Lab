@@ -1,0 +1,7 @@
+track | set | pool | arm | tasks | pass | CP upper 95% | ended by own stop, checker fails | replay pass | audit complete
+PR-HAR-1-API | M | PILOT | OM-A | 61 | 30 | 0.6230 | 31/61 | 61/61 | 61/61 sessions
+limits PR-HAR-1-API OM-A: context window 1048576, output cap 4096
+replies cut at the output cap (finish_reason length) PR-HAR-1-API OM-A: 1 over 61 records
+replies over 512 tokens PR-HAR-1-API OM-A: 34 over 61 records
+FLOORED PR-HAR-1-API set M: no (best arm's CP upper 95% 0.6230; floor 5%; read on PILOT tasks)
+cost per passed task PR-HAR-1-API M PILOT OM-A: 247455.6 tokens (30 passed)
