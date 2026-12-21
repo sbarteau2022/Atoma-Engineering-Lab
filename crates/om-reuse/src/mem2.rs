@@ -13,7 +13,7 @@
 
 use crate::corpus::{bad, Edge, Split};
 use crate::opt;
-use crate::reads::{load_session, Session};
+use crate::reads::{load_session_with, Session, ShellReads};
 use crate::stats::{boot_median, gap_verdict, median, Mix};
 use om_ir::OmError;
 use std::cmp::Ordering;
@@ -78,6 +78,32 @@ fn session_cites(s: &Session, code: &BTreeSet<(String, String)>) -> BTreeSet<(u3
         }
     }
     out
+}
+
+/// Every file of the tree at `commit`: path to blob id.
+pub fn tree_files(repo: &Path, commit: &str) -> Result<BTreeMap<String, String>, OmError> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["ls-tree", "-r", commit])
+        .output()
+        .map_err(|e| OmError::Refused(format!("om-reuse: git ls-tree: {e}")))?;
+    if !out.status.success() {
+        return Err(bad(format!(
+            "git ls-tree {commit}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    // `<mode> blob <id>\t<path>`; a submodule or tree line is not a file.
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let (meta, path) = l.split_once('\t')?;
+            let mut w = meta.split(' ');
+            let (_, kind, id) = (w.next()?, w.next()?, w.next()?);
+            (kind == "blob").then(|| (path.to_string(), id.to_string()))
+        })
+        .collect())
 }
 
 /// K-CODE edges of this repository at `commit`, as path pairs `(a, b)`, a < b
@@ -487,6 +513,26 @@ pub(crate) fn load_split(
     let text = std::fs::read_to_string(split)
         .map_err(|e| OmError::Refused(format!("om-reuse: {split} ({e})")))?;
     let edge = Edge::load(Path::new(tok))?;
+    // The code graph is read at corpus c1's pin unless the corpus names its own.
+    let commit = opt(args, "--code-commit").unwrap_or(C1_COMMIT);
+    // With --shell-root, a shell call is a read of the pinned files its script
+    // names, and a file's cost and text are the pinned file's, read from --pin-tree.
+    let (root, tree) = (opt(args, "--shell-root"), opt(args, "--pin-tree"));
+    if root.is_some() != tree.is_some() {
+        return Err(bad(
+            "--shell-root ROOT and --pin-tree DIR go together".into()
+        ));
+    }
+    let pinned: BTreeMap<String, String> = match root {
+        Some(_) => tree_files(Path::new(repo), commit)?,
+        None => BTreeMap::new(),
+    };
+    let shell = root.zip(tree).map(|(root, tree)| ShellReads {
+        root,
+        files: &pinned,
+        tree: Path::new(tree),
+        cache: std::cell::RefCell::new(BTreeMap::new()),
+    });
     let (mut sessions, mut skipped) = (Vec::new(), Vec::new());
     for l in text
         .lines()
@@ -506,8 +552,10 @@ pub(crate) fn load_split(
                 "session {name} has no record under {dir}: a missing session is not a refusal"
             )));
         }
-        match load_session(&edge, &Path::new(dir).join(name), name, sp) {
+        match load_session_with(&edge, &Path::new(dir).join(name), name, sp, shell.as_ref()) {
             Ok(s) => sessions.push(s),
+            // An export that is not the pin is the run's fault, not the session's.
+            Err(e) if format!("{e:?}").contains(crate::reads::PIN_TREE_FAULT) => return Err(e),
             Err(e) if tolerant => {
                 let why = format!("{e:?}").replace('\n', " ");
                 skipped.push(((*name).to_string(), format!("loader {why}")));
@@ -515,7 +563,7 @@ pub(crate) fn load_split(
             Err(e) => return Err(e),
         }
     }
-    Ok((sessions, code_pairs(Path::new(repo), C1_COMMIT)?, skipped))
+    Ok((sessions, code_pairs(Path::new(repo), commit)?, skipped))
 }
 
 /// `om-reuse mem2 --sessions DIR --tokenizer DIR --code-repo REPO --split FILE (--budget | --arms)`.
@@ -767,6 +815,7 @@ mod tests {
             reqs.push(Req {
                 calls: vec![j as u32],
                 reads: vec![ReadEv {
+                    result: None,
                     call: j as u32,
                     file: f,
                     cost: 10,

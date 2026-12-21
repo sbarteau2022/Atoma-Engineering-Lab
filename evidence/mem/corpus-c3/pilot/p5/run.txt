@@ -1,0 +1,20 @@
+outcome: Finished
+turns: 60
+tool_calls: 49
+tokens_reported: 1735948
+http_exchanges: 60
+log_head: 433598e2a3641b6a916cc1202145e7c098631b9994bf20140fb535fa5e722d76
+plan_digest: c9a76d60feea1bbc46f8ab0e539e267d7bc37a13efe7bc7af9e85aeaadb35393
+lane: class=0 agent=none workflow=13554685881762031561
+replay: the same chain
+wall_millis: 2400000
+model_call_limit_millis: min(300000, time left to the wall), never under 1000
+summary_grace_millis: 30000
+summary_call_limit_millis: min(300000, 30000) = 30000
+longest_run_millis: 2400000 + 1000 + 30000 = 2431000 (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)
+code_graph: sha256=9ba131885f5cb8bfd57b8360994f8a141919c79dfe715d13908ae40fb9df6aff files=784 file_level_only=314
+code_c_family: not read (this build has no c-family feature): 130 C-family files are at file level only
+frontier: this run opens no goal
+summary (FinishClaim): Removed the duplicated `repo_root` helper from `tests/holes.rs` and `tests/freeze.rs` by keeping a single shared definition in the new `crates/om-freeze/tests/common/mod.rs` (with a Provenance line so G-PROV stays green). Each test file now declares `mod common;` and imports `use common::repo_root;`, leaving call sites unchanged. No public crate API or dependency changed. Verified with `cargo test`, `cargo clippy -D warnings`, `cargo fmt`, and `om-freeze check prov syn`, all clean.
+failed_attempts: 0
+faults: 0

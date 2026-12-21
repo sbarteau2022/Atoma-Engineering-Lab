@@ -50,7 +50,7 @@ pub struct Space {
     pub loss: f64,
 }
 
-fn digest(n: usize, edges: &BTreeSet<(usize, usize)>) -> [u8; 32] {
+pub(crate) fn digest(n: usize, edges: &BTreeSet<(usize, usize)>) -> [u8; 32] {
     let mut e = format!("om-edges 1\nnodes {n}\n");
     for (u, v) in edges {
         let _ = writeln!(e, "{u} {v}");
@@ -58,7 +58,7 @@ fn digest(n: usize, edges: &BTreeSet<(usize, usize)>) -> [u8; 32] {
     Sha256::digest(e.as_bytes()).into()
 }
 
-fn tagged_seed(d: &[u8; 32], tag: &[u8]) -> u64 {
+pub(crate) fn tagged_seed(d: &[u8; 32], tag: &[u8]) -> u64 {
     let mut h = Sha256::new();
     h.update(d);
     h.update(tag);
@@ -66,7 +66,7 @@ fn tagged_seed(d: &[u8; 32], tag: &[u8]) -> u64 {
     u64::from_le_bytes([o[0], o[1], o[2], o[3], o[4], o[5], o[6], o[7]])
 }
 
-fn adjacency(n: usize, edges: &BTreeSet<(usize, usize)>) -> Vec<Vec<usize>> {
+pub(crate) fn adjacency(n: usize, edges: &BTreeSet<(usize, usize)>) -> Vec<Vec<usize>> {
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
     for &(u, v) in edges {
         adj[u].push(v);
@@ -76,7 +76,7 @@ fn adjacency(n: usize, edges: &BTreeSet<(usize, usize)>) -> Vec<Vec<usize>> {
 }
 
 /// Distances from the sources, `u32::MAX` where unreachable.
-fn bfs(adj: &[Vec<usize>], from: impl Iterator<Item = usize>) -> Vec<u32> {
+pub(crate) fn bfs(adj: &[Vec<usize>], from: impl Iterator<Item = usize>) -> Vec<u32> {
     let mut d = vec![u32::MAX; adj.len()];
     let mut q = VecDeque::new();
     for s in from {
@@ -99,6 +99,17 @@ fn bfs(adj: &[Vec<usize>], from: impl Iterator<Item = usize>) -> Vec<u32> {
 /// Fit split `a` to the graph distances of the largest component, every pair
 /// in the loss. `None` under the floor.
 pub fn embed(names: &[String], edges: &BTreeSet<(usize, usize)>, a: usize) -> Option<Space> {
+    embed_dim(names, edges, TOTAL_DIM, a)
+}
+
+/// `embed` in a space of `total` dimensions, `a` of them hyperbolic
+/// (PR-MEM-2D's dimension sweep).
+pub fn embed_dim(
+    names: &[String],
+    edges: &BTreeSet<(usize, usize)>,
+    total: usize,
+    a: usize,
+) -> Option<Space> {
     let members: Vec<usize> = largest(names.len(), edges).into_iter().collect();
     let m = members.len();
     if m < FLOOR {
@@ -119,18 +130,13 @@ pub fn embed(names: &[String], edges: &BTreeSet<(usize, usize)>, a: usize) -> Op
         }
     }
     let seed = fit_seed(&digest(names.len(), edges), 1);
-    let (_, init) = draw_split_and_init(seed, p.len(), m, TOTAL_DIM);
+    let (_, init) = draw_split_and_init(seed, p.len(), m, total);
     let held = vec![false; p.len()];
-    let (x, sigma, loss, steps, settled) = fit_until(&p, &held, &init, TOTAL_DIM, a, STOP_CEILING);
+    let (x, sigma, loss, steps, settled) = fit_until(&p, &held, &init, total, a, STOP_CEILING);
     let x = members
         .iter()
         .enumerate()
-        .map(|(l, &g)| {
-            (
-                names[g].clone(),
-                x[l * TOTAL_DIM..(l + 1) * TOTAL_DIM].to_vec(),
-            )
-        })
+        .map(|(l, &g)| (names[g].clone(), x[l * total..(l + 1) * total].to_vec()))
         .collect();
     Some(Space {
         a,
@@ -188,7 +194,7 @@ pub struct Start {
     pub tht: Option<Space>,
 }
 
-fn start(
+pub(crate) fn start(
     evs: &[Ev<'_>],
     sessions: &[Session],
     code: &BTreeSet<(String, String)>,
@@ -221,13 +227,13 @@ fn start(
 }
 
 /// The graph known at the lookup and the nodes session `k` has touched.
-struct Known {
-    names: Vec<String>,
-    adj: Vec<Vec<usize>>,
-    touched: BTreeSet<usize>,
+pub(crate) struct Known {
+    pub(crate) names: Vec<String>,
+    pub(crate) adj: Vec<Vec<usize>>,
+    pub(crate) touched: BTreeSet<usize>,
 }
 
-fn known(
+pub(crate) fn known(
     evs: &[Ev<'_>],
     sessions: &[Session],
     code: &BTreeSet<(String, String)>,
@@ -258,20 +264,27 @@ fn known(
     }
 }
 
+/// The query of a lookup in a space: the rows of what the session has
+/// touched, an unaddressed node standing for its addressed neighbours.
+pub(crate) fn query_rows<'s>(s: &'s Space, kn: &Known) -> Vec<&'s Vec<f64>> {
+    let mut q: Vec<&Vec<f64>> = Vec::new();
+    for &t in &kn.touched {
+        match s.x.get(&kn.names[t]) {
+            Some(row) => q.push(row),
+            None => q.extend(kn.adj[t].iter().filter_map(|&v| s.x.get(&kn.names[v]))),
+        }
+    }
+    q
+}
+
 /// Nearest first by address: a candidate's score is minus its least distance
 /// to the query rows. Unaddressed candidates come last; with no query row the
 /// order is MRU's.
-fn by_address<'a>(space: Option<&Space>, kn: &Known, l: &Lookup<'a>) -> Vec<&'a str> {
+pub(crate) fn by_address<'a>(space: Option<&Space>, kn: &Known, l: &Lookup<'a>) -> Vec<&'a str> {
     let mut c: Vec<&str> = l.cands.keys().copied().collect();
     let mut score = BTreeMap::new();
     if let Some(s) = space {
-        let mut q: Vec<&Vec<f64>> = Vec::new();
-        for &t in &kn.touched {
-            match s.x.get(&kn.names[t]) {
-                Some(row) => q.push(row),
-                None => q.extend(kn.adj[t].iter().filter_map(|&v| s.x.get(&kn.names[v]))),
-            }
-        }
+        let q = query_rows(s, kn);
         if !q.is_empty() {
             for f in &c {
                 let sc = match s.x.get(&format!("file {f}")) {
@@ -290,7 +303,7 @@ fn by_address<'a>(space: Option<&Space>, kn: &Known, l: &Lookup<'a>) -> Vec<&'a 
 }
 
 /// Nearest first by exact graph distance from what the session has touched.
-fn by_path<'a>(kn: &Known, l: &Lookup<'a>) -> Vec<&'a str> {
+pub(crate) fn by_path<'a>(kn: &Known, l: &Lookup<'a>) -> Vec<&'a str> {
     let mut c: Vec<&str> = l.cands.keys().copied().collect();
     let d = bfs(&kn.adj, kn.touched.iter().copied());
     let at: BTreeMap<&str, usize> = kn
@@ -1020,6 +1033,7 @@ mod tests {
                     files.len() - 1
                 });
                 reads.push(ReadEv {
+                    result: None,
                     call: 0,
                     file: ix as u32,
                     cost: 10,

@@ -1,0 +1,19 @@
+outcome: IdleLimit
+turns: 28
+tool_calls: 17
+tokens_reported: 356449
+http_exchanges: 28
+log_head: 52c799d7fa108eb87430a58dfeab395d55aaf2783849211203633ebc5bbff382
+plan_digest: 754c96eee5c435af92e809b8dc84a401cb12cb150531eb1105f21ab45bed0c8f
+lane: class=0 agent=none workflow=12625213622232435829
+replay: the same chain
+wall_millis: 2400000
+model_call_limit_millis: min(300000, time left to the wall), never under 1000
+summary_grace_millis: 30000
+summary_call_limit_millis: min(300000, 30000) = 30000
+longest_run_millis: 2400000 + 1000 + 30000 = 2431000 (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)
+code_graph: sha256=9ba131885f5cb8bfd57b8360994f8a141919c79dfe715d13908ae40fb9df6aff files=784 file_level_only=314
+code_c_family: not read (this build has no c-family feature): 130 C-family files are at file level only
+frontier: this run opens no goal
+failed_attempts: 0
+faults: 0

@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Provenance: written in this repository for PR-MEM-2D's corpus c3, 2026-12-21, after
+# scripts/bench/mem_corpus_c2_record.sh. Records every session under OUT_DIR/sessions with
+# scripts/bench/mem_corpus_c3_session.sh, JOBS at a time, each on its own relay port. A
+# session whose om-loop did not exit 0 is recorded once more (the first attempt is kept as
+# failed-NAME-attempt1); one that fails twice is listed in OUT_DIR/excluded.txt, which
+# `om-reuse mem2d --excluded` reads. The corpus is recorded ONCE: the script refuses to start
+# where a recording exists, and where the freeze commit in sessions.txt is not the one
+# preregistrations.freeze records for PR-MEM-2D.
+#
+# An interrupted recording (the recorder was killed; OUT_DIR survives): run again with
+# C3_RESUME=1. Sessions with a RUN.txt are kept as they are, those in excluded.txt stay out,
+# a session whose first attempt failed gets its second, and a session the interruption cut
+# (no RUN.txt) is recorded from the start: the cut is not an attempt. If OUT_DIR itself is
+# lost before the pack commit, nothing of the corpus exists: it is generated again from the
+# same freeze commit (the same tasks) and recorded afresh, and the loss is written down.
+#
+# A rehearsal of the recorder itself: C3_REHEARSAL=1 records a listing that is NOT the corpus
+# family (pilot tasks), with every other guard and the same code; it refuses a corpus listing.
+#
+# Usage: mem_corpus_c3_record.sh OUT_DIR UPSTREAM_URL MODEL_ID WORKSPACE COMMIT [JOBS]
+set -euo pipefail
+out="$1"; url="$2"; model="$3"; ws="$4"; commit="$5"; jobs="${6:-3}"
+case "$out$ws" in *[[:space:]]*) echo "no spaces in OUT_DIR or WORKSPACE" >&2; exit 2;; esac
+rehearsal="${C3_REHEARSAL:-}"; resume="${C3_RESUME:-}"
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(git -C "$here" rev-parse --show-toplevel)"
+if [ -n "$rehearsal" ]; then
+  head -1 "$out/sessions.txt" | grep -q "^# corpus-c3: family corpus, " && { echo "a rehearsal does not record the corpus family" >&2; exit 2; }
+else
+  frozen="$(awk '$1 == "PR-MEM-2D" { c = $3 } END { print c }' "$root/preregistrations.freeze")"
+  [ -n "$frozen" ] || { echo "PR-MEM-2D is not frozen" >&2; exit 2; }
+  head -1 "$out/sessions.txt" | grep -q "^# corpus-c3: .*freeze $frozen\$" || { echo "sessions.txt was not drawn from the freeze commit $frozen" >&2; exit 2; }
+  head -1 "$out/sessions.txt" | grep -q "^# corpus-c3: family corpus, " || { echo "sessions.txt is not the corpus family" >&2; exit 2; }
+  [ "$(ls "$out/sessions" | grep -cE '^s[0-9]+$')" = 96 ] || { echo "the corpus is 96 sessions" >&2; exit 2; }
+fi
+pin="$(sed -n 's/^PIN = "\([0-9a-f]*\)"$/\1/p' "$here/mem_corpus_c3_gen.py")"
+[ "$commit" = "$pin" ] || { echo "COMMIT is not the generator's pin $pin" >&2; exit 2; }
+# The session limits are the block's: none is taken from the environment here.
+[ -z "${C3_WALL:-}${C3_TOKENS:-}${MEM_WINDOW:-}" ] || { echo "unset C3_WALL, C3_TOKENS and MEM_WINDOW: the corpus is recorded at the block's limits" >&2; exit 2; }
+# One recorder at a time on OUT_DIR: the lock is held by this script and every slot it starts,
+# so a killed recorder whose slots still live (between sessions too) keeps a resume out.
+exec 9> "$out/.lock"; flock -n 9 || { echo "another recorder, or a slot of a killed one, still holds $out" >&2; exit 2; }
+if pgrep -f 'mem_corpus_c3_session\.sh|/opt/c3tool/bin/om-loop' >/dev/null; then echo "a session is still running: wait for it or stop it first" >&2; exit 2; fi
+if [ -z "$rehearsal" ]; then
+  # What records the corpus is what the freeze commit holds.
+  for f in gen.py session.sh record.sh bridge.py setup.sh pack.sh; do
+    git -C "$root" cat-file -e "$frozen:scripts/bench/mem_corpus_c3_$f" 2>/dev/null || { echo "scripts/bench/mem_corpus_c3_$f is not in the freeze commit $frozen" >&2; exit 2; }
+  done
+  git -C "$root" diff --quiet "$frozen" -- scripts/bench/mem_corpus_c3_pack.sh scripts/bench/mem_corpus_c3_gen.py scripts/bench/mem_corpus_c3_session.sh scripts/bench/mem_corpus_c3_record.sh scripts/bench/mem_corpus_c3_bridge.py scripts/bench/mem_corpus_c3_setup.sh crates/om-harness-model crates/om-server || { echo "the c3 scripts or the loop's and relay's sources differ from the freeze commit $frozen" >&2; exit 2; }
+fi
+if [ -n "$resume" ]; then
+  [ -e "$out/excluded.txt" ] && [ ! -e "$out/DONE" ] || { echo "C3_RESUME is for a recording that started and did not finish" >&2; exit 2; }
+  echo "resumed $(date -u +%FT%TZ)" >> "$out/INTERRUPTED.txt"
+elif [ -e "$out/excluded.txt" ] || ls "$out"/sessions/*/RUN.txt >/dev/null 2>&1 || ls -d "$out"/failed-* >/dev/null 2>&1; then
+  echo "corpus c3 is recorded once: $out already holds a recording" >&2; exit 2
+fi
+# Preflight: the one recording is not spent on a setup fault.
+[ -x "$root/target/release/om-server" ] && [ -x "$root/target/release/om-loop" ] || { echo "build om-server and om-loop (release) first" >&2; exit 2; }
+help="$("$root/target/release/om-loop" --help 2>&1 || true)"; case "$help" in *--shell-seconds*) ;; *) false;; esac || { echo "om-loop is older than --shell-seconds" >&2; exit 2; }
+[ -d "$ws" ] || { echo "workspace $ws is missing" >&2; exit 2; }
+case "$ws" in /srv/*/*) echo "WORKSPACE must be /srv/NAME" >&2; exit 2;; /srv/?*) ;; *) echo "WORKSPACE must be /srv/NAME" >&2; exit 2;; esac
+# The workspace is the commit's export: the same paths, each file's blob id the tree's.
+git -C "$root" ls-tree -r "$commit" | awk -F'\t' '{ split($1, a, " "); print a[3] "\t" $2 }' | LC_ALL=C sort -k2 > "$out/.tree.want"
+( cd "$ws" && find . \( -type f -o -type l \) | sed 's|^\./||' | LC_ALL=C sort > "$out/.tree.paths" && git --git-dir="$root/.git" hash-object --no-filters --stdin-paths < "$out/.tree.paths" | paste - "$out/.tree.paths" | LC_ALL=C sort -k2 > "$out/.tree.got" )
+cmp -s "$out/.tree.want" "$out/.tree.got" || { echo "workspace $ws is not an export of $commit" >&2; exit 2; }
+rm -f "$out/.tree.want" "$out/.tree.got" "$out/.tree.paths"
+grep -q 'unshare -m -n -p -i -f --mount-proc' /opt/c3tool/bin/c3ns && grep -q C3_WS /opt/c3tool/bin/c3ns && [ -d /c3w ] && [ -x /opt/c3tool/bin/c3bridge ] && [ -d /c3s ] || { echo "c3ns is older than the session sandbox: run mem_corpus_c3_setup.sh" >&2; exit 2; }
+# The binaries every session runs: copied once (not again on a resume), hashes in each RUN.txt.
+if [ -n "$resume" ]; then
+  sha256sum -c --quiet "$out/BINARIES" || { echo "the installed om-loop or om-server is not the one this recording started with" >&2; exit 2; }
+else
+  install -m 755 "$root/target/release/om-loop" "$root/target/release/om-server" /opt/c3tool/bin/
+  sha256sum /opt/c3tool/bin/om-loop /opt/c3tool/bin/om-server > "$out/BINARIES"
+fi
+for p in 18079 $(seq 18080 $((18079 + jobs))) $(seq 18090 $((18089 + jobs))); do
+  ! python3 -c 'import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1])))' "$p" 2>/dev/null && { echo "port $p is in use" >&2; exit 2; }
+done
+case "$out" in /srv/*|/var/*) ;; *) echo "OUT_DIR must be outside this checkout and /tmp (under /srv or /var)" >&2; exit 2;; esac
+chmod 600 "$out/sessions.txt" "$out/split.txt"
+base="${C3_BASE:-/srv/c3/base}"
+[ "$(git -C "$base/repo" -c safe.directory='*' rev-parse HEAD)" = "$commit" ] || { echo "the base clone is not at $commit" >&2; exit 2; }
+[ -x /opt/c3tool/bin/cargo ] && [ -d "$base/target" ] || { echo "run mem_corpus_c3_setup.sh first" >&2; exit 2; }
+[ -z "$(git -C "$base/repo" -c safe.directory='*' status --porcelain)" ] || { echo "the base clone's tree is not the pin's" >&2; exit 2; }
+# The session's clone holds the pin's history and nothing later (the lab's later commits hold
+# the generator and the freeze, from which every task could be derived).
+[ "$(git -C "$base/repo" -c safe.directory='*' for-each-ref | wc -l)" = 1 ] && [ "$(git -C "$base/repo" -c safe.directory='*' rev-list --all --count)" = "$(git -C "$root" rev-list --count "$commit")" ] && [ -z "$(git -C "$base/repo" -c safe.directory='*' remote)" ] || { echo "the base clone holds more than the pin's history: run mem_corpus_c3_setup.sh" >&2; exit 2; }
+# The sandbox itself, tried once: no route out, the host's loopback unreachable, a local socket
+# works, the base, the other sessions and this checkout are not there, no other process is seen.
+mkdir -p "$out/sessions/preflight/upper" "$out/sessions/preflight/ovwork"; install -d -m 1777 "$out/sessions/preflight/tmp"; chown rlrun:rlrun "$out/sessions/preflight/upper" "$out/sessions/preflight/ovwork"
+C3_WS="$ws" C3_MASK="$(dirname "$base") $out $root" /opt/c3tool/bin/c3ns "$base" "$out/sessions/preflight" python3 -c '
+import os, socket, subprocess, sys
+def can(addr):
+    try: socket.create_connection(addr, 2).close(); return True
+    except OSError: return False
+ls = socket.socket(); ls.bind(("127.0.0.1", 0)); ls.listen(1)
+net = can(ls.getsockname()) and not can(("127.0.0.1", int(sys.argv[1]))) and not can(("1.1.1.1", 443))
+hidden = all(not os.path.exists(d) or os.listdir(d) == [] for d in sys.argv[2:5])
+alone = len([p for p in os.listdir("/proc") if p.isdigit()]) <= 3
+hidden = hidden and all(os.listdir(d) == [] for d in ("/dev/shm", "/var/tmp", "/mnt", "/home", "/root") if os.path.isdir(d))
+hidden = hidden and os.listdir("/srv") == [sys.argv[5].split("/")[2]] and os.path.exists(sys.argv[5] + "/Cargo.toml")
+# Nothing outside the places of the session itself can be written by it.
+w = subprocess.run("find / \\( -path /proc -o -path /sys -o -path /c3 -o -path /c3s -o -path /tmp \\) -prune -o \\( -type d -o -type f -o -type s \\) -writable -print 2>/dev/null", shell=True, capture_output=True, text=True).stdout.split()
+hidden = hidden and set(w) <= {"/dev/shm", "/var/tmp"}
+here = os.path.exists("/c3/repo/Cargo.toml") and os.path.isdir("/c3s/upper") and os.getuid() != 0
+sys.exit(0 if net and hidden and alone and here else 1)' "$(echo "${HTTPS_PROXY:-http://127.0.0.1:1}" | sed 's/.*://; s/[^0-9].*//')" "$(dirname "$base")" "$out" "$root" "$ws" || { echo "the session sandbox is not closed as the block says" >&2; exit 2; }
+rm -rf "$out/sessions/preflight"
+# The upstream answers through the relay: one small call. Before the start, so a dead key or
+# host spends nothing; and after every failed attempt, so an outage is not counted as the
+# session's failure (see `one`).
+case "$url" in *nvidia*) export RL_KEY_PLACEHOLDER='nvapi-placeholder-not-a-key';; *) export RL_KEY_PLACEHOLDER='placeholder-not-a-key';; esac
+probe() {
+  pport="$1"; pd="$(mktemp -d "$out/.probe.XXXXXX")"; code=000
+  /opt/c3tool/bin/om-server relay --listen "127.0.0.1:$pport" --edge-threads 2 --upstream-url "$url" --upstream-model "$model" \
+    --context-window 131072 --run-dir "$pd/rec" --api-key-env RL_KEY_PLACEHOLDER --timeout-seconds 120 2> "$pd/relay.err" & ppid=$!
+  for _ in $(seq 1 100); do grep -q 'listening on ' "$pd/relay.err" && break; sleep 0.1; done
+  code="$(curl -s -m 150 -o "$pd/out.json" -w '%{http_code}' -H 'content-type: application/json' \
+    -d "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the word ok.\"}],\"max_tokens\":64}" \
+    "http://127.0.0.1:$pport/v1/chat/completions" || true)"
+  kill -TERM $ppid 2>/dev/null || true; wait $ppid 2>/dev/null || true
+  rm -rf "$pd"
+  [ "$code" = 200 ]
+}
+probe 18079 || { echo "the upstream did not answer through the relay: nothing was recorded" >&2; exit 2; }
+rm -f "$out/STOP"
+[ -n "$resume" ] || : > "$out/excluded.txt"
+one() {
+  name="$1"; slot="$2"; d="$out/sessions/$name"; port=$((18080 + slot))
+  if grep -q 'om-loop exit 0 ' "$d/RUN.txt" 2>/dev/null; then echo "kept $name"; return 0; fi
+  if grep -qx "$name" "$out/excluded.txt"; then echo "stays excluded $name"; return 0; fi
+  first=1; [ -d "$out/failed-$name-attempt1" ] && first=2
+  for attempt in $(seq $first 2); do
+    [ -e "$out/STOP" ] && return 0
+    "$here/mem_corpus_c3_session.sh" "$d" "$port" "$url" "$model" "$ws" "$commit" > "$out/sessions/$name.rec$attempt.log" 2>&1 || true
+    if grep -q 'om-loop exit 0 ' "$d/RUN.txt" 2>/dev/null; then echo "ok $name attempt $attempt"; return 0; fi
+    # A session script that stopped before it wrote RUN.txt is a fault of this machine or of
+    # the sandbox, not the session's: nothing is counted, every slot stops, resume later.
+    if [ ! -e "$d/RUN.txt" ]; then
+      echo "local fault at $name attempt $attempt $(date -u +%FT%TZ): see sessions/$name.rec$attempt.log" >> "$out/INTERRUPTED.txt"; : > "$out/STOP"
+      echo "FAULT $name"; return 0
+    fi
+    # A failure while the upstream does not answer is an outage, not an attempt: what it left
+    # is set aside, every slot stops, and the recording is resumed (C3_RESUME=1) later.
+    if ! probe $((18090 + slot)); then
+      o="$out/outage-$name-$(date -u +%H%M%S)"; mkdir -p "$o"
+      for x in RUN.txt loop.out relay.err record run diff.patch verify.txt verify.log; do [ -e "$d/$x" ] && mv "$d/$x" "$o/"; done
+      echo "outage at $name attempt $attempt $(date -u +%FT%TZ)" >> "$out/INTERRUPTED.txt"; : > "$out/STOP"
+      echo "OUTAGE $name"; return 0
+    fi
+    if [ "$attempt" = 1 ]; then
+      mkdir -p "$out/failed-$name-attempt1"
+      for x in RUN.txt loop.out relay.err record run diff.patch verify.txt verify.log; do [ -e "$d/$x" ] && mv "$d/$x" "$out/failed-$name-attempt1/"; done
+      sleep 20
+    fi
+  done
+  echo "$name" >> "$out/excluded.txt"; echo "EXCLUDED $name"
+}
+export -f one probe; export out url model ws commit here
+ls "$out/sessions" | grep -E '^s[0-9]+$' | sort | xargs -P "$jobs" -I{} --process-slot-var=SLOT bash -c 'one {} "$SLOT"'
+sort -o "$out/excluded.txt" "$out/excluded.txt"
+if [ -e "$out/STOP" ]; then echo "stopped by an outage or a local fault (INTERRUPTED.txt): run again with C3_RESUME=1 when it is mended" >&2; exit 3; fi
+n=$(ls "$out/sessions" | grep -cE '^s[0-9]+$'); x=$(wc -l < "$out/excluded.txt")
+date -u +%FT%TZ > "$out/DONE"
+echo "sessions $n recorded $((n - x)) excluded $x"

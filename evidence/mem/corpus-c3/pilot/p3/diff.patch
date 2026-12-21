@@ -1,0 +1,282 @@
+diff --git a/crates/om-core/src/log.rs b/crates/om-core/src/log.rs
+index b514d121..a2756fcd 100644
+--- a/crates/om-core/src/log.rs
++++ b/crates/om-core/src/log.rs
+@@ -806,6 +806,23 @@ impl CoreLog {
+     /// documentation holds.
+     pub fn decode_verified(bytes: &[u8], expected_head: Digest32) -> Result<CoreLog, OmError> {
+         let mut at = Cursor { bytes, pos: 0 };
++        let mut log = Self::decode_header(&mut at)?;
++        let mut frame = 0usize;
++        // Whether the steps so far name their kernels: a log never mixes
++        // steps that do with steps that do not (`bind_kernels`).
++        let mut names_kernels: Option<bool> = None;
++        while at.pos < bytes.len() {
++            Self::decode_frame(&mut log, &mut at, frame, &mut names_kernels)?;
++            frame += 1;
++        }
++        Self::check_open_requests(&log, frame)?;
++        Self::check_head(&log, expected_head, frame)?;
++        Ok(log)
++    }
++
++    /// Reads and validates the log header (magic, version, identity record),
++    /// returning the empty log it describes.
++    fn decode_header(at: &mut Cursor<'_>) -> Result<CoreLog, OmError> {
+         let magic = at.take(LOG_MAGIC.len(), "kind tag", None)?;
+         if magic != LOG_MAGIC {
+             return Err(refuse(
+@@ -825,121 +842,124 @@ impl CoreLog {
+         let identity_at = at.pos;
+         let identity_bytes = at.take(len, "identity record", None)?;
+         let identity = Identity::decode(identity_bytes, identity_at)?;
+-        let mut log = CoreLog::new(&identity);
+-        let mut frame = 0usize;
+-        // Whether the steps so far name their kernels: a log never mixes
+-        // steps that do with steps that do not (`bind_kernels`).
+-        let mut names_kernels: Option<bool> = None;
+-        while at.pos < bytes.len() {
+-            let frame_at = at.pos;
+-            let kind = at.u8("frame kind", Some(frame))?;
+-            let body_len = at.length("body length", frame, frame_at)?;
+-            let body_at = at.pos;
+-            let body = at.take(body_len, "body", Some(frame))?;
+-            let stored = at.digest("digest", frame)?;
+-            let measured_len = at.length("measured length", frame, frame_at)?;
+-            let measured_at = at.pos;
+-            let measured = at.take(measured_len, "measured part", Some(frame))?;
+-            let stored_link = at.digest("link", frame)?;
++        Ok(CoreLog::new(&identity))
++    }
+ 
+-            let computed = sha256(body);
+-            if computed != stored {
+-                return Err(refuse(
+-                    "a receipt's digest is not the digest of its bytes",
+-                    format!(
+-                        "frame={frame}, offset={body_at}, stored={stored}, computed={computed}"
+-                    ),
+-                ));
+-            }
+-            let link = log_link(log.head, kind, stored, measured);
+-            if link != stored_link {
+-                return Err(refuse(
+-                    "a frame does not link to the one before it",
+-                    format!(
+-                        "frame={frame}, offset={frame_at}, stored_link={stored_link}, \
+-                         computed_link={link}"
+-                    ),
+-                ));
+-            }
+-            let wrap = |cause: OmError, what: &str| {
+-                refuse(what, format!("frame={frame}, cause=\"{cause}\""))
+-            };
+-            match kind {
+-                KIND_STEP => {
+-                    let det = StepDeterministic::decode(body, body_at)
+-                        .map_err(|e| wrap(e, "a step body is malformed"))?;
+-                    let time = StepMeasured::decode(measured, measured_at)
+-                        .map_err(|e| wrap(e, "a step's measured part is malformed"))?;
+-                    if det.identity != identity.digest() {
+-                        return Err(refuse(
+-                            "a step belongs to another identity",
+-                            format!(
+-                                "frame={frame}, step_identity={}, log_identity={}",
+-                                det.identity,
+-                                identity.digest()
+-                            ),
+-                        ));
+-                    }
+-                    check_measured(&det, &time).map_err(|(what, detail)| {
+-                        refuse(what, format!("frame={frame}, {detail}"))
+-                    })?;
+-                    let names = !det.is_version_1();
+-                    if *names_kernels.get_or_insert(names) != names {
+-                        return Err(refuse(
+-                            "a log mixes steps that name their kernels with steps that do not",
+-                            format!("frame={frame}, step_version={}", det.version()),
+-                        ));
+-                    }
+-                    if log.closed.contains(&det.request_id) {
+-                        return Err(refuse(
+-                            "a step follows the receipt of its request",
+-                            format!("frame={frame}, request_id={}", det.request_id),
+-                        ));
+-                    }
+-                    let state = log
+-                        .open
+-                        .entry(det.request_id)
+-                        .or_insert_with(RequestState::new);
+-                    state.admit(&det, stored).map_err(|f| {
+-                        refuse(
+-                            f.what,
+-                            format!(
+-                                "frame={frame}, request_id={}, step_index={}, {}",
+-                                det.request_id, det.step_index, f.detail
+-                            ),
+-                        )
+-                    })?;
+-                    log.entries.push(Entry::Step(StepReceipt {
+-                        det,
+-                        measured: time,
+-                        digest: stored,
+-                        link,
+-                    }));
++    /// Reads and validates one frame, appending it to `log` on success.
++    fn decode_frame(
++        log: &mut CoreLog,
++        at: &mut Cursor<'_>,
++        frame: usize,
++        names_kernels: &mut Option<bool>,
++    ) -> Result<(), OmError> {
++        let frame_at = at.pos;
++        let kind = at.u8("frame kind", Some(frame))?;
++        let body_len = at.length("body length", frame, frame_at)?;
++        let body_at = at.pos;
++        let body = at.take(body_len, "body", Some(frame))?;
++        let stored = at.digest("digest", frame)?;
++        let measured_len = at.length("measured length", frame, frame_at)?;
++        let measured_at = at.pos;
++        let measured = at.take(measured_len, "measured part", Some(frame))?;
++        let stored_link = at.digest("link", frame)?;
++
++        let computed = sha256(body);
++        if computed != stored {
++            return Err(refuse(
++                "a receipt's digest is not the digest of its bytes",
++                format!("frame={frame}, offset={body_at}, stored={stored}, computed={computed}"),
++            ));
++        }
++        let link = log_link(log.head, kind, stored, measured);
++        if link != stored_link {
++            return Err(refuse(
++                "a frame does not link to the one before it",
++                format!(
++                    "frame={frame}, offset={frame_at}, stored_link={stored_link}, \
++                     computed_link={link}"
++                ),
++            ));
++        }
++        let wrap =
++            |cause: OmError, what: &str| refuse(what, format!("frame={frame}, cause=\"{cause}\""));
++        match kind {
++            KIND_STEP => {
++                let det = StepDeterministic::decode(body, body_at)
++                    .map_err(|e| wrap(e, "a step body is malformed"))?;
++                let time = StepMeasured::decode(measured, measured_at)
++                    .map_err(|e| wrap(e, "a step's measured part is malformed"))?;
++                if det.identity != log.identity().digest() {
++                    return Err(refuse(
++                        "a step belongs to another identity",
++                        format!(
++                            "frame={frame}, step_identity={}, log_identity={}",
++                            det.identity,
++                            log.identity().digest()
++                        ),
++                    ));
+                 }
+-                KIND_REQUEST => {
+-                    let det = RequestDeterministic::decode(body, body_at)
+-                        .map_err(|e| wrap(e, "a request body is malformed"))?;
+-                    let time = RequestMeasured::decode(measured, measured_at)
+-                        .map_err(|e| wrap(e, "a request's measured part is malformed"))?;
+-                    log.admit_request(&det, frame)?;
+-                    log.last_request = stored;
+-                    log.entries.push(Entry::Request(RequestReceipt {
+-                        det,
+-                        measured: time,
+-                        digest: stored,
+-                        link,
+-                    }));
++                check_measured(&det, &time)
++                    .map_err(|(what, detail)| refuse(what, format!("frame={frame}, {detail}")))?;
++                let names = !det.is_version_1();
++                if *names_kernels.get_or_insert(names) != names {
++                    return Err(refuse(
++                        "a log mixes steps that name their kernels with steps that do not",
++                        format!("frame={frame}, step_version={}", det.version()),
++                    ));
+                 }
+-                other => {
++                if log.closed.contains(&det.request_id) {
+                     return Err(refuse(
+-                        "unknown frame kind",
+-                        format!("frame={frame}, offset={frame_at}, kind={other:#04x}"),
+-                    ))
++                        "a step follows the receipt of its request",
++                        format!("frame={frame}, request_id={}", det.request_id),
++                    ));
+                 }
++                let state = log
++                    .open
++                    .entry(det.request_id)
++                    .or_insert_with(RequestState::new);
++                state.admit(&det, stored).map_err(|f| {
++                    refuse(
++                        f.what,
++                        format!(
++                            "frame={frame}, request_id={}, step_index={}, {}",
++                            det.request_id, det.step_index, f.detail
++                        ),
++                    )
++                })?;
++                log.entries.push(Entry::Step(StepReceipt {
++                    det,
++                    measured: time,
++                    digest: stored,
++                    link,
++                }));
++            }
++            KIND_REQUEST => {
++                let det = RequestDeterministic::decode(body, body_at)
++                    .map_err(|e| wrap(e, "a request body is malformed"))?;
++                let time = RequestMeasured::decode(measured, measured_at)
++                    .map_err(|e| wrap(e, "a request's measured part is malformed"))?;
++                log.admit_request(&det, frame)?;
++                log.last_request = stored;
++                log.entries.push(Entry::Request(RequestReceipt {
++                    det,
++                    measured: time,
++                    digest: stored,
++                    link,
++                }));
++            }
++            other => {
++                return Err(refuse(
++                    "unknown frame kind",
++                    format!("frame={frame}, offset={frame_at}, kind={other:#04x}"),
++                ))
+             }
+-            log.head = link;
+-            frame += 1;
+         }
++        log.head = link;
++        Ok(())
++    }
++
++    /// Refuses if a request is still open after all frames have been read.
++    fn check_open_requests(log: &CoreLog, frame: usize) -> Result<(), OmError> {
+         if let Some((id, state)) = log.open.iter().next() {
+             return Err(refuse(
+                 "a request has steps and no request receipt",
+@@ -949,6 +969,11 @@ impl CoreLog {
+                 ),
+             ));
+         }
++        Ok(())
++    }
++
++    /// Refuses if the log's final head does not match the caller's.
++    fn check_head(log: &CoreLog, expected_head: Digest32, frame: usize) -> Result<(), OmError> {
+         if log.head != expected_head {
+             return Err(refuse(
+                 "the log's head is not the head the caller holds",
+@@ -958,7 +983,7 @@ impl CoreLog {
+                 ),
+             ));
+         }
+-        Ok(log)
++        Ok(())
+     }
+ 
+     /// Checks a request receipt read from a file against what its steps

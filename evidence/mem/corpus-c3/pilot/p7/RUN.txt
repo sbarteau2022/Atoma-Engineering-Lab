@@ -1,0 +1,5 @@
+session s001 model=Beam-1.0-501B-A23B window=131072 workspace_commit=9d1768938deefbb88d00df0332076492084451d4e6ba9162348d4275c0f85cb0
+limits token_ceiling=6000000 max_turns=160 max_tool_calls=160 wall_seconds=2400 model_call_seconds=300 shell_seconds=600 max_output_tokens=32768
+focus split om-harness-model render_request crates/om-harness-model/src/wire.rs 186 162
+commit 1d4fddea om-loop sha256 6d73be049164f064
+start 2026-12-21T20:01:36Z end 2026-12-21T20:03:36Z om-loop exit 0 verify exit 0

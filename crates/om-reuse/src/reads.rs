@@ -9,9 +9,20 @@
 //! is not one. Its node is the file path `P`. Request `i` carries `N_i`, the
 //! messages new since request `i - 1`; the history must grow by appending
 //! (checked: a session whose messages are rewritten is refused by name).
+//!
+//! Work sessions (PR-MEM-2D, corpus c3) read and edit mostly through the
+//! shell, which names no file in a typed way. With [`ShellReads`] a `shell`
+//! call that ran (its result starts `exit_code=`) is a read of every file of
+//! the pinned tree that its script names: each maximal run of path characters
+//! in the script, less the clone root, that is a file at the pin. Under
+//! [`ShellReads`] every read, typed or shell, costs the whole pinned file's
+//! ids and carries its text, so a file is the same item however it was
+//! reached and whatever the command printed. A path reached only through `cd`, a
+//! glob or a variable is not seen; that is disclosed where it is used.
 
 use crate::corpus::{bad, json, read, Edge, Split};
 use om_ir::OmError;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -32,6 +43,17 @@ pub struct ReadEv {
     /// SHA-256 of the result text (same text, same item content).
     pub text_sha: [u8; 32],
     pub text: String,
+    /// What the call returned, where `text` is not it: under [`ShellReads`]
+    /// `text` is the pinned file, and the symbol and seams a typed result
+    /// names are still read from the result.
+    pub result: Option<String>,
+}
+
+impl ReadEv {
+    /// The text the call returned.
+    pub fn result(&self) -> &str {
+        self.result.as_deref().unwrap_or(&self.text)
+    }
 }
 
 /// One answered request's new messages.
@@ -54,6 +76,92 @@ pub struct Session {
     pub files: Vec<String>,
     pub calls: Vec<CallNode>,
     pub reqs: Vec<Req>,
+}
+
+/// What makes a shell call a read: the clone's root as the scripts write it,
+/// the files of the pinned tree (path to blob id) and an export of that tree.
+/// With it, every read's cost and text are the whole file's at the pin, so a
+/// file costs the same however it was read.
+pub struct ShellReads<'a> {
+    pub root: &'a str,
+    pub files: &'a BTreeMap<String, String>,
+    pub tree: &'a Path,
+    pub cache: RefCell<BTreeMap<String, PinFile>>,
+}
+
+/// How a refusal starts when the export is not the pin: a fault of the run,
+/// never a reason to leave a session out.
+pub const PIN_TREE_FAULT: &str = "pin-tree";
+
+/// A pinned file: its ids under the session's tokenizer, its text and hash.
+#[derive(Clone)]
+pub struct PinFile {
+    pub cost: u32,
+    pub text_sha: [u8; 32],
+    pub text: String,
+}
+
+impl ShellReads<'_> {
+    /// The bytes of the pinned file at `path`, read from the export and
+    /// checked against the blob id the pin's tree records (the repository's
+    /// object format is SHA-256). `None` for a path outside the pin.
+    fn pin_bytes(&self, path: &str) -> Result<Option<Vec<u8>>, OmError> {
+        let Some(blob) = self.files.get(path) else {
+            return Ok(None);
+        };
+        let p = self.tree.join(path);
+        let bytes = std::fs::read(&p)
+            .map_err(|e| bad(format!("{PIN_TREE_FAULT}: {} ({e})", p.display())))?;
+        let mut framed = format!("blob {}\0", bytes.len()).into_bytes();
+        framed.extend_from_slice(&bytes);
+        let got: String = sha(&framed).iter().map(|b| format!("{b:02x}")).collect();
+        if &got != blob {
+            return Err(bad(format!(
+                "{PIN_TREE_FAULT}: {} is not the pinned file (blob {got}, the pin has {blob})",
+                p.display()
+            )));
+        }
+        Ok(Some(bytes))
+    }
+
+    /// The pinned file at `path` as an item: its ids, hash and text.
+    fn pin_file(&self, edge: &Edge, path: &str) -> Result<Option<PinFile>, OmError> {
+        if let Some(f) = self.cache.borrow().get(path) {
+            return Ok(Some(f.clone()));
+        }
+        let Some(bytes) = self.pin_bytes(path)? else {
+            return Ok(None);
+        };
+        let cost = u32::try_from(edge.program.ingress(&bytes)?.ids.len().max(1))
+            .map_err(|_| bad("cost".into()))?;
+        let f = PinFile {
+            cost,
+            text_sha: sha(&bytes),
+            text: String::from_utf8_lossy(&bytes).into_owned(),
+        };
+        self.cache.borrow_mut().insert(path.to_string(), f.clone());
+        Ok(Some(f))
+    }
+}
+
+/// The files of the pinned tree a script names, in first-named order.
+pub fn shell_paths(script: &str, sh: &ShellReads<'_>) -> Vec<String> {
+    let root = sh.root.trim_end_matches('/');
+    let mut out: Vec<String> = Vec::new();
+    let path_char = |c: char| c.is_ascii_alphanumeric() || "_./-".contains(c);
+    for word in script.split(|c: char| !path_char(c)) {
+        let mut w = word;
+        if let Some(rest) = w.strip_prefix(root) {
+            w = rest.trim_start_matches('/');
+        }
+        while let Some(rest) = w.strip_prefix("./") {
+            w = rest;
+        }
+        if sh.files.contains_key(w) && !out.iter().any(|o| o == w) {
+            out.push(w.to_string());
+        }
+    }
+    out
 }
 
 /// The path a read result names, or `None` if the result is not a read.
@@ -90,8 +198,16 @@ fn content_text(m: &serde_json::Value) -> String {
     }
 }
 
-/// Read one session folder (`record/exchanges/*.request.json`).
-pub fn load_session(edge: &Edge, dir: &Path, name: &str, split: Split) -> Result<Session, OmError> {
+/// Read one session folder (`record/exchanges/*.request.json`), with shell
+/// calls read as [`ShellReads`] says when given.
+#[allow(clippy::too_many_lines)]
+pub fn load_session_with(
+    edge: &Edge,
+    dir: &Path,
+    name: &str,
+    split: Split,
+    shell: Option<&ShellReads<'_>>,
+) -> Result<Session, OmError> {
     let ex = dir.join("record").join("exchanges");
     let mut seqs: Vec<String> = std::fs::read_dir(&ex)
         .map_err(|e| OmError::Refused(format!("om-reuse: {} ({e})", ex.display())))?
@@ -122,7 +238,7 @@ pub fn load_session(edge: &Edge, dir: &Path, name: &str, split: Split) -> Result
     let mut files: Vec<String> = Vec::new();
     let mut file_ix: BTreeMap<String, u32> = BTreeMap::new();
     let mut calls: Vec<CallNode> = Vec::new();
-    let mut call_ix: BTreeMap<String, (u32, String)> = BTreeMap::new();
+    let mut call_ix: BTreeMap<String, (u32, String, String)> = BTreeMap::new();
     let mut reqs = Vec::new();
     let mut prev: Vec<serde_json::Value> = Vec::new();
     for (i, body) in bodies.iter().enumerate() {
@@ -153,38 +269,72 @@ pub fn load_session(edge: &Edge, dir: &Path, name: &str, split: Split) -> Result
                         let tool = c["function"]["name"].as_str().unwrap_or("").to_string();
                         let n = u32::try_from(calls.len()).map_err(|_| bad("calls".into()))?;
                         calls.push(CallNode { file: None });
-                        if call_ix.insert(id.clone(), (n, tool)).is_some() {
+                        let script = match (shell, tool.as_str()) {
+                            (Some(_), "shell") => c["function"]["arguments"]
+                                .as_str()
+                                .and_then(|a| serde_json::from_str::<serde_json::Value>(a).ok())
+                                .and_then(|a| a["script"].as_str().map(str::to_string))
+                                .unwrap_or_default(),
+                            _ => String::new(),
+                        };
+                        if call_ix.insert(id.clone(), (n, tool, script)).is_some() {
                             return Err(bad(format!("{name}: tool call id {id} repeats")));
                         }
                     }
                 }
                 Some("tool") => {
                     let id = m["tool_call_id"].as_str().unwrap_or("");
-                    let (c, tool) = call_ix
+                    let (c, tool, script) = call_ix
                         .get(id)
                         .cloned()
                         .ok_or_else(|| bad(format!("{name}: result for unknown call {id}")))?;
                     req.calls.push(c);
-                    if let Some(path) = read_path(&tool, &text) {
-                        let f = match file_ix.get(&path) {
-                            Some(&f) => f,
-                            None => {
-                                let f =
-                                    u32::try_from(files.len()).map_err(|_| bad("files".into()))?;
-                                files.push(path.clone());
-                                file_ix.insert(path, f);
-                                f
-                            }
-                        };
-                        calls[c as usize].file = Some(f);
-                        let cost = edge.program.ingress(text.as_bytes())?.ids.len();
-                        req.reads.push(ReadEv {
-                            call: c,
-                            file: f,
-                            cost: u32::try_from(cost).map_err(|_| bad("cost".into()))?,
+                    let paths: Vec<String> = match (read_path(&tool, &text), shell) {
+                        (Some(path), _) => vec![path],
+                        (None, Some(sh)) if tool == "shell" && text.starts_with("exit_code=") => {
+                            shell_paths(&script, sh)
+                        }
+                        _ => Vec::new(),
+                    };
+                    if !paths.is_empty() {
+                        let ids = edge.program.ingress(text.as_bytes())?.ids.len();
+                        let cost = u32::try_from((ids / paths.len()).max(1))
+                            .map_err(|_| bad("cost".into()))?;
+                        let result = PinFile {
+                            cost,
                             text_sha: sha(text.as_bytes()),
-                            text,
-                        });
+                            text: text.clone(),
+                        };
+                        for path in paths {
+                            // Under shell reads a file is the pinned file; a path
+                            // outside the pin keeps the result's own cost and text.
+                            let pinned = match shell {
+                                Some(sh) => sh.pin_file(edge, &path)?,
+                                None => None,
+                            };
+                            let returned = pinned.is_some().then(|| text.clone());
+                            let item = pinned.unwrap_or(result.clone());
+                            let f = match file_ix.get(&path) {
+                                Some(&f) => f,
+                                None => {
+                                    let f = u32::try_from(files.len())
+                                        .map_err(|_| bad("files".into()))?;
+                                    files.push(path.clone());
+                                    file_ix.insert(path, f);
+                                    f
+                                }
+                            };
+                            // A call's node names the first file it read.
+                            calls[c as usize].file.get_or_insert(f);
+                            req.reads.push(ReadEv {
+                                call: c,
+                                file: f,
+                                cost: item.cost,
+                                text_sha: item.text_sha,
+                                text: item.text,
+                                result: returned,
+                            });
+                        }
                     }
                 }
                 _ => {}
@@ -205,7 +355,73 @@ pub fn load_session(edge: &Edge, dir: &Path, name: &str, split: Split) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::read_path;
+    use super::{read_path, shell_paths, ShellReads};
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    #[test]
+    fn a_script_names_the_pinned_files_it_spells_and_nothing_else() {
+        let files: BTreeMap<String, String> =
+            ["crates/a/src/lib.rs", "crates/a/tests/t.rs", "Cargo.toml"]
+                .iter()
+                .map(|s| ((*s).to_string(), String::new()))
+                .collect();
+        let sh = ShellReads {
+            root: "/c3/repo",
+            files: &files,
+            tree: Path::new("/nonexistent"),
+            cache: RefCell::new(BTreeMap::new()),
+        };
+        let script = "cd /c3/repo && sed -n '1,9p' crates/a/src/lib.rs; grep -n x /c3/repo/crates/a/tests/t.rs \\
+            ./crates/a/src/lib.rs crates/a/src/new.rs crates/a/src/*.rs; python3 - <<'PY'\np='crates/a/tests/t.rs'\nPY\ncat Cargo.toml.bak";
+        assert_eq!(
+            shell_paths(script, &sh),
+            ["crates/a/src/lib.rs", "crates/a/tests/t.rs"]
+        );
+        // A path under another root, or only a directory, is not a read.
+        assert!(shell_paths("cat /tmp/crates/a/src/lib.rsx; ls crates/a/src/", &sh).is_empty());
+        assert_eq!(shell_paths("cat /c3/repo/Cargo.toml", &sh), ["Cargo.toml"]);
+    }
+
+    #[test]
+    fn a_pinned_file_is_the_exports_only_when_its_blob_id_is_the_pins() {
+        use sha2::{Digest, Sha256};
+        let dir = std::env::temp_dir().join(format!("om-reuse-pin-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::write(dir.join("a/x.rs"), b"fn x() {}\n").unwrap();
+        std::fs::write(dir.join("a/y.rs"), b"changed\n").unwrap();
+        let blob = |bytes: &[u8]| -> String {
+            let mut h = Sha256::new();
+            h.update(format!("blob {}\0", bytes.len()));
+            h.update(bytes);
+            h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+        };
+        let files: BTreeMap<String, String> = [
+            ("a/x.rs", blob(b"fn x() {}\n")),
+            ("a/y.rs", blob(b"as pinned\n")),
+            ("a/gone.rs", blob(b"")),
+        ]
+        .into_iter()
+        .map(|(p, b)| (p.to_string(), b))
+        .collect();
+        let sh = ShellReads {
+            root: "/c3/repo",
+            files: &files,
+            tree: &dir,
+            cache: RefCell::new(BTreeMap::new()),
+        };
+        assert_eq!(sh.pin_bytes("a/x.rs").unwrap().unwrap(), b"fn x() {}\n");
+        assert!(
+            sh.pin_bytes("a/new.rs").unwrap().is_none(),
+            "outside the pin"
+        );
+        for wrong in ["a/y.rs", "a/gone.rs"] {
+            let e = format!("{:?}", sh.pin_bytes(wrong).unwrap_err());
+            assert!(e.contains(super::PIN_TREE_FAULT), "{e}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_read_names_its_file() {

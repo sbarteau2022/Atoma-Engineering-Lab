@@ -71,7 +71,7 @@ pub(crate) fn events(sessions: &[Session]) -> Vec<Ev<'_>> {
     for (k, s) in sessions.iter().enumerate() {
         for (i, r) in s.reqs.iter().enumerate() {
             for x in &r.reads {
-                let (symbol, seams) = names(&x.text);
+                let (symbol, seams) = names(x.result());
                 out.push(Ev {
                     sess: k,
                     req: i,
@@ -509,6 +509,7 @@ mod tests {
                     files.len() - 1
                 });
                 reads.push(ReadEv {
+                    result: None,
                     call: 0,
                     file: ix as u32,
                     cost: 10,
