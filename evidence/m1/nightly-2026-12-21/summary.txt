@@ -1,0 +1,31 @@
+main fetch exit=0
+main build exit=0
+main run_tests exit=0
+main cargo-om-engine-sys exit=0
+main cargo-om-server exit=0
+main cargo-om-drive exit=0
+main rows exit=0
+main mlx_server-replay2 exit=0
+main compare-r033 exit=0
+A-DONE 10:40:17Z
+pr117 fetch exit=0
+pr117 build exit=0
+pr117 S1e-8-native exit=0
+pr117 S1e-8-rows exit=0
+pr117 S1e-1 exit=1
+pr117 S1e-5 exit=1
+pr117 S1e-6 exit=0
+pr117 S1e-9 exit=0
+pr117 S1e-10 exit=1
+pr117 S1e-2-8bit-pinned-verify exit=0
+pr117 S1e-2-8bit-pinned client-vs-R-033=1 server=0 replies compared: 313; differing: 101 [('solo', 6), ('solo', 9), ('solo', 13), ('solo', 15), ('solo', 24), ('solo', 25), ('solo', 26), ('solo', 30), ('solo', 33), ('solo', 36), ('solo', 40), ('solo', 
+pr117 S1e-2-8bit-exact-verify exit=0
+pr117 S1e-2-8bit-exact client-vs-R-033=1 server=0 
+pr117 S1e-2 Traceback (most recent call last):
+pr117 S1e-2-4bit-pinned-verify exit=0
+pr117 S1e-2-4bit-pinned client-vs-R-033=1 server=0 replies compared: 313; differing: 75 [('solo', 2), ('solo', 4), ('solo', 5), ('solo', 7), ('solo', 10), ('solo', 13), ('solo', 14), ('solo', 18), ('solo', 20), ('solo', 23), ('solo', 24), ('solo', 25)
+pr117 S1e-2-4bit-exact-verify exit=0
+pr117 S1e-2-4bit-exact client-vs-R-033=1 server=0 
+pr117 S1e-2 Traceback (most recent call last):
+pr117 S1e-7 exit=8
+B-DONE 11:03:08Z
