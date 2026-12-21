@@ -25,7 +25,7 @@ use om_ir::OmError;
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -205,6 +205,7 @@ impl RestoreStore {
         let tmp = path.with_extension("snap.tmp");
         let write = || -> std::io::Result<()> {
             let mut f = std::fs::File::create(&tmp)?;
+            uncached(&f)?;
             f.write_all(bytes)?;
             f.sync_all()?;
             std::fs::rename(&tmp, &path)
@@ -252,7 +253,14 @@ impl RestoreStore {
             )
         })?;
         let path = self.path_of(hash);
-        let bytes = std::fs::read(&path).map_err(|e| {
+        let read = || -> std::io::Result<Vec<u8>> {
+            let mut f = std::fs::File::open(&path)?;
+            uncached(&f)?;
+            let mut out = Vec::with_capacity(len);
+            f.read_to_end(&mut out)?;
+            Ok(out)
+        };
+        let bytes = read().map_err(|e| {
             refuse(
                 SITE,
                 "cannot read a restore point",
@@ -308,6 +316,29 @@ impl RestoreStore {
         it.collect::<Result<_, _>>()
             .map_err(|e| sql(e, "cannot read the restore index"))
     }
+}
+
+/// Keeps a restore point's bytes out of the file cache, so a restore reads
+/// the SSD and does not hold 20 MB of page cache per point (PR-OFF-1). On
+/// macOS this is `fcntl(F_NOCACHE, 1)`, which needs no privilege; elsewhere
+/// it does nothing and a restore may be served from the page cache.
+#[cfg(target_os = "macos")]
+fn uncached(f: &std::fs::File) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    extern "C" {
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+    const F_NOCACHE: i32 = 48;
+    // SAFETY: `fd` is open for the life of `f`; F_NOCACHE takes one int.
+    if unsafe { fcntl(f.as_raw_fd(), F_NOCACHE, 1i32) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn uncached(_: &std::fs::File) -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]
