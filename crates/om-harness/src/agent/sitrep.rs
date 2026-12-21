@@ -162,6 +162,17 @@
 //!   render lists them, newest first, in the cuttable section
 //!   `text_yields`; the turn policy fact names no yield tool.
 //!
+//! And, for packet HAR-LATE (facts version 7, used only when the plan
+//! offers a tool from a later user turn):
+//!
+//! - later tools: each tool and the user turn it is offered from, as the
+//!   plan states them. Verification checks each call against them: a call
+//!   of such a tool before its turn must be refused `not_yet_offered`
+//!   naming the plan's turn, and that refusal is wrong at or after it. The
+//!   report's fixed part says of each, under the current user turn, whether
+//!   it is offered now or not yet, so a reset's report states the tools as
+//!   offered at that point.
+//!
 //! # What the record cannot tell, and is therefore absent
 //!
 //! None of these is filled with a stand-in:
@@ -310,6 +321,12 @@ pub const SITREP_VERSION_TURNS: u16 = 5;
 /// has none), then the text yields. A run under a yield tool keeps its
 /// version 5 bytes.
 pub const SITREP_VERSION_TEXT_YIELDS: u16 = 6;
+/// The facts encoding version of a run whose plan offers a tool from a
+/// later user turn (packet HAR-LATE): version 6's layout with the text
+/// yields always written (an empty list under a yield tool), then the
+/// later tools (`count:u32 (name:bytes from_turn:u32)*`, the plan's
+/// order). A run with no later tool keeps its version 3 to 6 bytes.
+pub const SITREP_VERSION_LATER_TOOLS: u16 = 7;
 
 /// A user turn that a reply with no tool call yielded (packet HAR-YIELD),
 /// from its `TextYield` entry, checked against the turn's reply.
@@ -353,6 +370,9 @@ pub struct TurnsPolicyFact {
     /// turns come from the port named `port`.
     pub listed: Option<u32>,
     pub port: Option<Vec<u8>>,
+    /// Packet HAR-LATE: the tools the plan offers only from a later user
+    /// turn, with that turn, in the plan's order (by name).
+    pub later_tools: Vec<(Vec<u8>, u32)>,
 }
 
 /// The slice a run is scoped to (packet CTX-3), from its plan.
@@ -1799,6 +1819,11 @@ fn policy_fact(plan: &LoopPlan, at: At) -> Result<PolicyFact, OmError> {
                 TurnSource::Listed(_) => None,
                 TurnSource::Port { name } => Some(name.clone()),
             },
+            later_tools: t
+                .later_tools
+                .iter()
+                .map(|l| (l.name.clone(), l.from_turn))
+                .collect(),
         }),
     };
     Ok(PolicyFact {
@@ -2753,6 +2778,27 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                                 ));
                             }
                         }
+                    }
+                    // Packet HAR-LATE: a tool offered from a later user
+                    // turn is refused before that turn, and only then.
+                    let answering =
+                        (user_turns.len() as u32 - u32::from(turn_due.is_some())).max(1);
+                    let from_turn = plan.offered_from(&native.call.name);
+                    match &record.disposition {
+                        Disposition::Refused(CallRefusal::NotYetOffered { from_turn: said }) => {
+                            if *said != from_turn || from_turn <= answering {
+                                return Err(place(
+                                    "a not-yet-offered refusal of a tool the plan offers at this user turn, or naming another turn than the plan's",
+                                ));
+                            }
+                        }
+                        Disposition::Refused(_) => {}
+                        _ if from_turn > answering => {
+                            return Err(place(
+                                "a call of a tool before the user turn the plan offers it from that the loop did not refuse",
+                            ));
+                        }
+                        _ => {}
                     }
                     // Packet HAR-TURN: a yield, and the refusal of a yield
                     // beside other calls.
@@ -3883,6 +3929,10 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
             e.u64(*entries);
         }
         CallRefusal::YieldBesideOthers => e.u8(0x14),
+        CallRefusal::NotYetOffered { from_turn } => {
+            e.u8(0x16);
+            e.u32(*from_turn);
+        }
         CallRefusal::CodeRefused { fault, graph } => {
             e.u8(0x15);
             match fault {
@@ -4227,8 +4277,15 @@ impl SitrepFacts {
         let mut e = Enc(Vec::new());
         e.0.extend_from_slice(SITREP_MAGIC);
         let turned = self.policy.turns.is_some();
+        let later = self
+            .policy
+            .turns
+            .as_ref()
+            .is_some_and(|t| !t.later_tools.is_empty());
         let text_yields = self.policy.turns.as_ref().is_some_and(|t| t.text_yields);
-        e.u16(if text_yields {
+        e.u16(if later {
+            SITREP_VERSION_LATER_TOOLS
+        } else if text_yields {
             SITREP_VERSION_TEXT_YIELDS
         } else if turned {
             SITREP_VERSION_TURNS
@@ -4568,8 +4625,8 @@ impl SitrepFacts {
                 e.at(&u.at);
             }
         }
-        // Packet HAR-YIELD (version 6 only).
-        if text_yields {
+        // Packet HAR-YIELD (version 6, and 7 as written).
+        if text_yields || later {
             e.count(self.text_yields.len());
             for y in &self.text_yields {
                 e.u32(y.turn);
@@ -4578,6 +4635,14 @@ impl SitrepFacts {
                 e.u64(y.reply_len);
                 e.u8(yield_next_tag(y.next));
                 e.at(&y.at);
+            }
+        }
+        // Packet HAR-LATE (version 7 only).
+        if let (true, Some(t)) = (later, &self.policy.turns) {
+            e.count(t.later_tools.len());
+            for (name, from_turn) in &t.later_tools {
+                e.bytes(name);
+                e.u32(*from_turn);
             }
         }
         e.0
@@ -4924,6 +4989,19 @@ fn current_turn_text(facts: &SitrepFacts, tp: &TurnsPolicyFact) -> String {
     } else {
         text.push_str(&format!("  {}\n", quote(&u.text)));
     }
+    // Packet HAR-LATE: the tools as offered at this point, so a report
+    // after a reset says which tools the next request carries.
+    for (name, from_turn) in &tp.later_tools {
+        let now = if u.index >= *from_turn {
+            "offered now"
+        } else {
+            "not offered yet"
+        };
+        text.push_str(&format!(
+            "  tool {} is offered from user turn {from_turn}: {now}\n",
+            quote(name)
+        ));
+    }
     text
 }
 
@@ -5087,6 +5165,9 @@ fn refusal_name(r: &CallRefusal) -> String {
             }
         ),
         CallRefusal::YieldBesideOthers => "yield_beside_others".to_string(),
+        CallRefusal::NotYetOffered { from_turn } => {
+            format!("not_yet_offered from_user_turn={from_turn}")
+        }
         CallRefusal::CodeRefused { fault, graph } => format!(
             "code_refused {} (code graph sha256={graph})",
             match fault {

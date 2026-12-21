@@ -19,7 +19,8 @@
 //!                [--archive-trigger-permille N --archive-keep-turns N]
 //!                [--verifier engineering_verify]
 //!                [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...
-//!                 [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME]]
+//!                 [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME]
+//!                 [--mcp-tool-from-turn NAME=N...]]
 //!                [--judge NAME...] [--campaign NAME]
 //!                [--hooks] [--build-tool NAME...] [--stall-limit N]
 //!                [--memory DIR [--memory-recall-k N]]
@@ -303,6 +304,46 @@
 //!   executor in the plan and of the turn port's identity, and each is a
 //!   line of `run.txt` (`mcp_arg:` and `mcp_env:`, quoted).
 //!
+//! # A tool offered from a later user turn (packet HAR-LATE)
+//!
+//! - `--mcp-tool-from-turn NAME=N` (repeatable; needs `--mcp-server` and a
+//!   turn source, `--turns FILE` or `--turns-tool`): the server's tool NAME
+//!   is declared and granted as an `--mcp-tool` is, and is offered only from
+//!   user turn N on. NAME is the text before the last `=`, which must not be
+//!   empty, and must be in the server's `tools/list` (checked once the
+//!   server is started, before a plan is written); N is a whole number from
+//!   2 (a tool offered from turn 1 is an `--mcp-tool`) and, under
+//!   `--turns FILE`, at most one more than the turns the file lists (the
+//!   plan check refuses a turn the session can never reach). Refused naming
+//!   the option: no `=`, an empty NAME, an N that is not a number or is
+//!   under 2, NAME given twice, NAME also given as `--mcp-tool` or as the
+//!   `--turns-tool`, no turn source, and beside `--legacy-history` or
+//!   `--pre-live-plan` (each asks for an older plan; a tool from a later
+//!   turn is of version 14, whose history is prefix-stable). Each is
+//!   refused before anything is written.
+//!
+//!   No request before user turn N carries the tool in its `tools`; a call
+//!   of it there is refused (`not_yet_offered`, naming N) with the result
+//!   text `refused: this tool is offered from user turn N, and this is user
+//!   turn M; it is not in this request's tool list and nothing ran
+//!   (tool="NAME")`, and the server is not asked. From the first request
+//!   after user turn N arrives the tool is offered, in the plan's order of
+//!   tools, and runs as any other. The plan is version 14 (version 13's
+//!   layout and the list of later tools, sorted by name, each with its N).
+//!   That request rewrites the rendered prompt from the tool list on, which
+//!   is the one exception to the prefix-stable history below: inside a turn
+//!   and at a turn that adds no tool, each request extends the one before
+//!   it as stated there. `run.txt` has one line per later tool:
+//!   `later_tool: NAME from_user_turn=N tool_list_changed_at_model_turn=T
+//!   (...)`, T the model turn of the first request that offered it, or
+//!   `later_tool: NAME from_user_turn=N never_offered (...)` when the run
+//!   ended before turn N. Telemetry has a `tools_offered` decision
+//!   (`added`, the number of tools) at that model turn, and each refusal as
+//!   a `call_refused` decision `not_yet_offered` with N as its argument. A
+//!   reset's report says under the current user turn, for each later tool,
+//!   whether it is offered now or not yet. Replay rebuilds the same
+//!   requests from the plan and the record and starts no server.
+//!
 //! # A prefix-stable history (packets HAR-ARGS and HAR-NOTICE)
 //!
 //! Not opt-in, unlike the options above: every plan this command builds has
@@ -470,9 +511,9 @@ use om_harness_model::{
 use om_ir::harness::{Capability, CapabilitySet, Digest32};
 use om_ir::harness_loop::{
     ArchivePolicy, AttemptPolicy, CodePolicy, Confinement, EntryKind, Exclusion, FinishVerifier,
-    GraphPolicy, LivePolicy, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, MemoryRef, ParamDecl,
-    ParamType, PhasePolicy, ProcessTool, ResetPolicy, RetryPolicy, RunPolicy, Sampling, SliceRef,
-    TokenCeiling, ToolDecl, ToolOffer, ToolTarget, TurnPolicy, TurnSource, WorkspaceRef,
+    GraphPolicy, LaterTool, LivePolicy, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, MemoryRef,
+    ParamDecl, ParamType, PhasePolicy, ProcessTool, ResetPolicy, RetryPolicy, RunPolicy, Sampling,
+    SliceRef, TokenCeiling, ToolDecl, ToolOffer, ToolTarget, TurnPolicy, TurnSource, WorkspaceRef,
     MIN_MODEL_CALL_MILLIS,
 };
 use om_ir::lane::Lane;
@@ -564,6 +605,31 @@ struct McpArgs {
     env: Vec<(String, String)>,
     /// `--turns-tool`.
     turns_tool: Option<String>,
+    /// `--mcp-tool-from-turn NAME=N` (packet HAR-LATE), sorted by name:
+    /// tools of the server offered from user turn N on.
+    later: Vec<(String, u32)>,
+}
+
+/// `--mcp-tool-from-turn NAME=N`: NAME is the text before the last `=`,
+/// N a whole number from 2.
+fn later_tool_pair(text: &str) -> Result<(String, u32), String> {
+    let Some((name, turn)) = text.rsplit_once('=') else {
+        return Err(format!(
+            "--mcp-tool-from-turn needs NAME=N, got {text:?} (no =)"
+        ));
+    };
+    if name.is_empty() {
+        return Err(format!("--mcp-tool-from-turn {text:?} has an empty NAME"));
+    }
+    let n: u32 = turn.parse().map_err(|_| {
+        format!("--mcp-tool-from-turn {name}: N needs a whole number, got {turn:?}")
+    })?;
+    if n < 2 {
+        return Err(format!(
+            "--mcp-tool-from-turn {name}={n}: N is from 2; a tool offered from user turn 1 is an --mcp-tool"
+        ));
+    }
+    Ok((name.to_string(), n))
 }
 
 /// The child's environment when no `--mcp-env` names `PATH`.
@@ -624,7 +690,7 @@ fn usage(why: &str) -> ExitCode {
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
          [--cancel-file PATH] [--no-executor] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
-         [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME]] \
+         [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
          [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
@@ -645,7 +711,8 @@ fn usage(why: &str) -> ExitCode {
          --text-yields              a reply with no tool call hands the turn back (plan version 12; needs --turns or --turns-tool)\n  \
          --turns-tool NAME          the user turns come from the MCP server's tool NAME, never offered to the model\n  \
          --mcp-arg VALUE            an argument of the MCP server's command line, in order\n  \
-         --mcp-env KEY=VALUE        a variable of the MCP server's environment (otherwise only PATH)"
+         --mcp-env KEY=VALUE        a variable of the MCP server's environment (otherwise only PATH)\n  \
+         --mcp-tool-from-turn NAME=N  the MCP server's tool NAME, offered from user turn N (from 2) on (plan version 14; needs --turns or --turns-tool)"
     );
     ExitCode::from(2)
 }
@@ -677,6 +744,7 @@ fn parse_args() -> Result<Args, String> {
     let mut mcp_args: Vec<String> = Vec::new();
     let mut mcp_env: Vec<(String, String)> = Vec::new();
     let mut turns_tool: Option<String> = None;
+    let mut later: Vec<(String, u32)> = Vec::new();
     let mut text_yields = false;
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
@@ -771,6 +839,13 @@ fn parse_args() -> Result<Args, String> {
                     return Err(format!("--mcp-tool {name} is named twice"));
                 }
                 mcp_tools.push(name);
+            }
+            "--mcp-tool-from-turn" => {
+                let (name, n) = later_tool_pair(&value("--mcp-tool-from-turn")?)?;
+                if later.iter().any(|(k, _)| *k == name) {
+                    return Err(format!("--mcp-tool-from-turn names the tool {name} twice"));
+                }
+                later.push((name, n));
             }
             "--mcp-arg" => mcp_args.push(value("--mcp-arg")?),
             "--mcp-env" => {
@@ -886,6 +961,7 @@ fn parse_args() -> Result<Args, String> {
             (!mcp_args.is_empty(), "--mcp-arg"),
             (!mcp_env.is_empty(), "--mcp-env"),
             (turns_tool.is_some(), "--turns-tool"),
+            (!later.is_empty(), "--mcp-tool-from-turn"),
         ];
         if let Some((_, flag)) = without.iter().find(|(given, _)| *given) {
             return Err(format!(
@@ -906,9 +982,25 @@ fn parse_args() -> Result<Args, String> {
             );
         }
     }
+    for (name, n) in &later {
+        if mcp_tools.contains(name) {
+            return Err(format!(
+                "--mcp-tool-from-turn {name}={n} and --mcp-tool {name}: a tool is offered from user turn 1 or from a later one; give one"
+            ));
+        }
+        if turns_tool.as_ref() == Some(name) {
+            return Err(format!(
+                "--mcp-tool-from-turn {name}={n} names the --turns-tool; the turn tool is never offered to the model"
+            ));
+        }
+    }
+    // Sorted by name: the plan names its later tools in ascending order.
+    later.sort();
     let mcp = match (mcp_server, mcp_sha256) {
         (None, None) if mcp_tools.is_empty() => None,
-        (Some(program), Some(sha256)) if !mcp_tools.is_empty() || turns_tool.is_some() => {
+        (Some(program), Some(sha256))
+            if !mcp_tools.is_empty() || turns_tool.is_some() || !later.is_empty() =>
+        {
             Some(McpArgs {
                 program,
                 sha256,
@@ -916,6 +1008,7 @@ fn parse_args() -> Result<Args, String> {
                 args: mcp_args,
                 env: mcp_env,
                 turns_tool,
+                later,
             })
         }
         (Some(_), Some(_)) => {
@@ -1045,6 +1138,25 @@ fn parse_args() -> Result<Args, String> {
     if text_yields && turn_flag.is_none() {
         return Err(
             "--text-yields needs a turn source (--turns FILE or --turns-tool NAME): a reply with no tool call hands the turn back to it"
+                .to_string(),
+        );
+    }
+    let later_given = mcp.as_ref().is_some_and(|m| !m.later.is_empty());
+    if later_given && turn_flag.is_none() {
+        return Err(
+            "--mcp-tool-from-turn needs a turn source (--turns FILE or --turns-tool NAME): a tool is offered from a later user turn"
+                .to_string(),
+        );
+    }
+    if later_given && legacy_history {
+        return Err(
+            "--mcp-tool-from-turn and --legacy-history: a tool offered from a later user turn is of plan version 14, which keeps the prefix-stable history"
+                .to_string(),
+        );
+    }
+    if later_given && pre_live_plan {
+        return Err(
+            "--mcp-tool-from-turn and --pre-live-plan: a tool offered from a later user turn is of plan version 14, which --pre-live-plan does not build"
                 .to_string(),
         );
     }
@@ -1441,6 +1553,17 @@ fn plan_for(
             target: ToolTarget::SeamWalk,
         });
     }
+    // Packet HAR-LATE: the tools of `--mcp-tool-from-turn`, declared above
+    // with the `--mcp-tool`s, and the user turn each is offered from.
+    let later_tools: Vec<LaterTool> = args.mcp.as_ref().map_or(Vec::new(), |m| {
+        m.later
+            .iter()
+            .map(|(name, from_turn)| LaterTool {
+                name: name.as_bytes().to_vec(),
+                from_turn: *from_turn,
+            })
+            .collect()
+    });
     let turns = turns.map(|source| {
         // Under text yields a reply with no tool call hands the turn back,
         // and no yield tool is offered.
@@ -1448,6 +1571,7 @@ fn plan_for(
             return TurnPolicy {
                 source,
                 text_yields: true,
+                later_tools,
             };
         }
         tools.push(ToolDecl {
@@ -1468,6 +1592,7 @@ fn plan_for(
         TurnPolicy {
             source,
             text_yields: false,
+            later_tools,
         }
     });
     let policy = RunPolicy {
@@ -1564,7 +1689,8 @@ fn mcp_tools(
     let server = McpStdio::start(config).map_err(|e| e.to_string())?;
     let mut decls = Vec::new();
     let mut picked = Vec::new();
-    for name in &mcp.tools {
+    let later = mcp.later.iter().map(|(name, _)| name);
+    for name in mcp.tools.iter().chain(later) {
         let Some(listed) = server.listed_tools().iter().find(|t| &t.name == name) else {
             let listed: Vec<&str> = server
                 .listed_tools()
@@ -1588,6 +1714,9 @@ fn mcp_tools(
         server.protocol_version(),
         mcp.tools
     );
+    for (name, n) in &mcp.later {
+        println!("mcp: tool {name:?} is offered from user turn {n}");
+    }
     let wall = args.wall_seconds * 1000;
     let turn_limits = CallLimits {
         wall_millis: 30_000.min(wall),
@@ -1650,6 +1779,35 @@ fn mcp_lines(args: &Args, turn_port: Option<&McpTurnPort>) -> String {
             limits.wall_millis,
             limits.max_output_bytes
         ));
+    }
+    text
+}
+
+/// Packet HAR-LATE: one `run.txt` line for each tool the plan offers from a
+/// later user turn, saying at which model turn the request's tool list
+/// changed, as the log proves it: the first request after the `UserTurn`
+/// entry of that turn. Empty for a plan with no such tool.
+fn later_lines(plan: &LoopPlan, log: &LoopLog) -> String {
+    let mut text = String::new();
+    let Some(turns) = &plan.parts().policy.turns else {
+        return text;
+    };
+    for later in &turns.later_tools {
+        let name = String::from_utf8_lossy(&later.name);
+        let n = later.from_turn;
+        let received = log.entries().iter().find_map(|e| match &e.body().kind {
+            EntryKind::UserTurn(u) if u.index == n => Some(u.after_turn),
+            _ => None,
+        });
+        match received {
+            Some(after) => text.push_str(&format!(
+                "later_tool: {name} from_user_turn={n} tool_list_changed_at_model_turn={} (the first request of user turn {n}; no request before it offered the tool)\n",
+                after + 1
+            )),
+            None => text.push_str(&format!(
+                "later_tool: {name} from_user_turn={n} never_offered (the run ended before user turn {n})\n"
+            )),
+        }
     }
     text
 }
@@ -1940,6 +2098,7 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
             text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
             text.push_str(&mcp_lines(&args, turn_port.as_ref()));
+            text.push_str(&later_lines(&plan, &abort.log));
             if let Some(code) = &linked {
                 text.push_str(&graph_lines(code));
             }
@@ -1998,6 +2157,7 @@ fn run(args: Args) -> Result<(), String> {
     }
     text.push_str(&format!("{replay_text}\n"));
     text.push_str(&mcp_lines(&args, turn_port.as_ref()));
+    text.push_str(&later_lines(&plan, &run.log));
     text.push_str(&wall_lines(&plan));
     if let Some(code) = &linked {
         text.push_str(&graph_lines(code));

@@ -21,10 +21,10 @@ use om_ir::harness_loop::{
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const TASK: &str = "Say what the pump does.";
-const SECOND: &str = "Now say what the valve does.";
+pub(super) const TASK: &str = "Say what the pump does.";
+pub(super) const SECOND: &str = "Now say what the valve does.";
 
-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+pub(super) fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
     Command::new(recorder_path())
         .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
         .arg(out)
@@ -35,7 +35,7 @@ fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
         .expect("om-loop did not start")
 }
 
-fn ok(result: &Output) {
+pub(super) fn ok(result: &Output) {
     assert!(
         result.status.success(),
         "status={} stdout={} stderr={}",
@@ -45,7 +45,7 @@ fn ok(result: &Output) {
     );
 }
 
-fn refused(result: &Output, code: i32) -> String {
+pub(super) fn refused(result: &Output, code: i32) -> String {
     assert_eq!(
         result.status.code(),
         Some(code),
@@ -66,7 +66,7 @@ fn hex(text: &str) -> Digest32 {
     Digest32(out)
 }
 
-fn task_file(dir: &TempDir) -> PathBuf {
+pub(super) fn task_file(dir: &TempDir) -> PathBuf {
     let task = dir.path().join("task.txt");
     std::fs::write(&task, TASK).unwrap();
     task
@@ -74,7 +74,7 @@ fn task_file(dir: &TempDir) -> PathBuf {
 
 /// The plan and the chain, read back against the head and replayed from
 /// the store alone: no model, no MCP server, no turn port.
-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+pub(super) fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
     let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
     let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
     let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
@@ -84,7 +84,7 @@ fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
     (plan, log)
 }
 
-fn run_txt(out: &Path) -> String {
+pub(super) fn run_txt(out: &Path) -> String {
     std::fs::read_to_string(out.join("run.txt")).unwrap()
 }
 
@@ -115,7 +115,7 @@ fn outcome(log: &LoopLog) -> LoopOutcome {
     }
 }
 
-fn indexed(dir: &TempDir, out: &Path) {
+pub(super) fn indexed(dir: &TempDir, out: &Path) {
     let db = dir.path().join("telemetry.db");
     for flags in [&[][..], &["--verify"][..]] {
         let done = Command::new(recorder_path())
@@ -130,21 +130,21 @@ fn indexed(dir: &TempDir, out: &Path) {
 }
 
 /// The MCP server and its pinned digest.
-fn server() -> (String, String) {
+pub(super) fn server() -> (String, String) {
     let path = mcp_server_path();
     let digest = file_sha256(&path).unwrap().to_string();
     (path.to_str().unwrap().to_string(), digest)
 }
 
 /// A turns script for the test server, and the log it appends to.
-fn turns_script(dir: &TempDir, lines: &[&str]) -> (PathBuf, PathBuf) {
+pub(super) fn turns_script(dir: &TempDir, lines: &[&str]) -> (PathBuf, PathBuf) {
     let script = dir.path().join("turns-script.txt");
     std::fs::write(&script, lines.join("\n") + "\n").unwrap();
     (script, dir.path().join("turns-log.txt"))
 }
 
 /// The options that start the server with the turn tool and `extra`.
-fn turn_tool_flags(server: &(String, String), script: &Path, log: &Path) -> Vec<String> {
+pub(super) fn turn_tool_flags(server: &(String, String), script: &Path, log: &Path) -> Vec<String> {
     vec![
         "--mcp-server".into(),
         server.0.clone(),
@@ -163,7 +163,7 @@ fn turn_tool_flags(server: &(String, String), script: &Path, log: &Path) -> Vec<
     ]
 }
 
-fn strs(v: &[String]) -> Vec<&str> {
+pub(super) fn strs(v: &[String]) -> Vec<&str> {
     v.iter().map(String::as_str).collect()
 }
 

@@ -44,6 +44,8 @@
 //! Intent entry   intent             BeforeCall(call)
 //! Attempt entry  attempt            AfterTool(call)   (packet LOOP-2)
 //! Turn entry     turn_shape         TurnStart
+//!                tools_offered      TurnStart         (packet HAR-LATE: the first request
+//!                                                      to offer a tool from a later user turn)
 //!                notice_lead        TurnStart         (if a lead notice was added)
 //!                model_retry        AfterWait(k)      (each failed attempt k that another followed)
 //!                model_gave_up                        (a last failed attempt with no reply after it)
@@ -281,6 +283,12 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
             None,
         ),
         CallRefusal::YieldBesideOthers => ("yield_beside_others".to_string(), None, None),
+        // Packet HAR-LATE: `arg` is the user turn the tool is offered from.
+        CallRefusal::NotYetOffered { from_turn } => (
+            "not_yet_offered".to_string(),
+            Some(i64::from(*from_turn)),
+            None,
+        ),
         // Packet CODE-4. The code graph the refusal names is the plan's,
         // which the run row holds; the fault's own number or digest is the
         // row's.
@@ -436,7 +444,18 @@ pub fn project_folder(folder: &Path) -> Result<Projection, OmError> {
         })?;
         tool_names.insert(sha256(&tool.offer.name), name);
     }
-    Builder::new(log.head(), &tool_names).build(&log, *window, *model, *plan_digest)
+    let mut builder = Builder::new(log.head(), &tool_names);
+    // Packet HAR-LATE: the tools the plan offers only from a later user
+    // turn, and whether the request after a summary keeps the tool list.
+    if let Some(turns) = &plan.parts().policy.turns {
+        builder.later = turns
+            .later_tools
+            .iter()
+            .map(|l| (l.name.clone(), l.from_turn))
+            .collect();
+    }
+    builder.summary_offers = plan.parts().policy.live.is_some();
+    builder.build(&log, *window, *model, *plan_digest)
 }
 
 struct Builder<'a> {
@@ -450,6 +469,13 @@ struct Builder<'a> {
     served: BTreeMap<(u32, u32), u64>,
     /// Packet CTX-2: the file keys handed in by the resets read so far.
     handed: BTreeSet<Digest32>,
+    /// Packet HAR-LATE: the plan's tools offered from a later user turn,
+    /// with that turn; the user turn whose arrival added tools that no
+    /// request has carried yet; and whether a summary request offers tools
+    /// (a live policy).
+    later: Vec<(Vec<u8>, u32)>,
+    offer_due: Option<(u32, u32)>,
+    summary_offers: bool,
 }
 
 fn point_key(turn: u32, point: InputPoint) -> (u32, u8, u32) {
@@ -479,6 +505,9 @@ impl<'a> Builder<'a> {
             inputs: BTreeMap::new(),
             served: BTreeMap::new(),
             handed: BTreeSet::new(),
+            later: Vec::new(),
+            offer_due: None,
+            summary_offers: false,
         }
     }
 
@@ -720,6 +749,9 @@ impl<'a> Builder<'a> {
                     );
                 }
                 EntryKind::UserTurn(u) => {
+                    if self.later.iter().any(|(_, t)| *t == u.index) {
+                        self.offer_due = Some((u.index, u.after_turn));
+                    }
                     let mut from = vec![("text", u.text)];
                     let choice = match u.from {
                         TurnFrom::Plan if u.index == 1 => "task",
@@ -854,6 +886,34 @@ impl<'a> Builder<'a> {
             (DecisionKind::TurnShape, shape_name(t.shape), None),
             &[("request", t.request)],
         );
+        // Packet HAR-LATE: the first request after a user turn that adds
+        // tools carries them (a summary request carries a tool list only
+        // under a live policy, and the run ends after it).
+        // The `UserTurn` entry is minted before the receipt of the turn
+        // whose yield received it: that turn's request did not offer the
+        // tool; the first one after it does.
+        let due = self.offer_due.filter(|(_, after)| t.turn > *after);
+        if let Some((user_turn, _)) = due {
+            self.offer_due = None;
+            if t.shape == TurnShape::Normal || self.summary_offers {
+                let mut from = vec![("request", t.request)];
+                let mut added = 0i64;
+                for (name, from_turn) in &self.later {
+                    if *from_turn == user_turn {
+                        from.push(("tool", sha256(name)));
+                        added += 1;
+                    }
+                }
+                self.decide(
+                    entry,
+                    ordinal,
+                    Some(t.turn),
+                    start,
+                    (DecisionKind::ToolsOffered, "added", Some(added)),
+                    &from,
+                );
+            }
+        }
         if let Some(role) = t.lead_notice {
             let (name, arg) = notice_name(role);
             self.decide(
@@ -1010,7 +1070,8 @@ impl<'a> Builder<'a> {
                     | CallRefusal::PathRefused(_)
                     | CallRefusal::GraphRefused { .. }
                     | CallRefusal::CodeRefused { .. }
-                    | CallRefusal::YieldBesideOthers => DecisionKind::CallRefused,
+                    | CallRefusal::YieldBesideOthers
+                    | CallRefusal::NotYetOffered { .. } => DecisionKind::CallRefused,
                 };
                 (kind, choice, arg) = (decided, word, n);
             }

@@ -190,6 +190,30 @@
 //!   rewritten. A name the loop shows in its own text (an unknown tool, an
 //!   archive pointer) is quoted and cut at 64 bytes ([`shown::name_text`]).
 //!
+//! # Tools offered from a later user turn (packet HAR-LATE, plan version 14)
+//!
+//! A plan's turn policy may name tools offered only from a later user turn
+//! ([`om_ir::harness_loop::TurnPolicy::later_tools`]). A request's tool
+//! list is [`om_ir::harness_loop::LoopPlan::offers_at`] the user turn being
+//! answered: until the `UserTurn` entry of turn N is minted no request carries the tool, and a
+//! call of it is refused with
+//! [`om_ir::harness_loop::CallRefusal::NotYetOffered`] naming N, its
+//! result a line saying so ([`shown::not_yet_offered_text`]), and nothing
+//! runs. From the first request after that entry the tool is offered.
+//!
+//! The prefix-stable claim, restated precisely: each request's messages are
+//! the previous request's with messages added at the end, as above, and
+//! each request's tool list is the previous request's, except at the first
+//! request of a user turn that adds a tool. There the tool list grows by
+//! the added tools and the messages still extend the previous request's.
+//! A chat template renders the tools ahead of the messages, so that one
+//! request rewrites the rendered prompt from the tool list on, by design,
+//! once per turn that adds tools; `om-server relay-report` marks such a
+//! rewrite `(tool list changed)`. The requests before it are byte for byte
+//! those of the same plan without the later tool. Replay rebuilds every
+//! request from the plan and the record with no port, so it rebuilds the
+//! change at the same request.
+//!
 //! # Stated limits
 //!
 //! - The capability gate re-states the order of checks of [`crate::Engine`]
@@ -1308,8 +1332,10 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         sampling.max_output_tokens = max_output_tokens;
         ModelRequest {
             messages: self.messages.clone(),
+            // Packet HAR-LATE: a tool the plan offers from a later user turn
+            // joins the list at the first request of that turn.
             tools: if offers {
-                parts.tools.iter().map(|t| t.offer.clone()).collect()
+                self.plan.offers_at(self.user_turn)
             } else {
                 Vec::new()
             },
@@ -2108,6 +2134,16 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             };
             return Ok(refused(CallRefusal::UnknownTool, raw, text));
         };
+        // Packet HAR-LATE: a tool the plan offers only from a later user
+        // turn was in no request yet; it is refused by name, not as unknown.
+        let from_turn = plan.offered_from(&call.name);
+        if from_turn > self.user_turn.max(1) {
+            return Ok(refused(
+                CallRefusal::NotYetOffered { from_turn },
+                raw,
+                shown::not_yet_offered_text(&call.name, from_turn, self.user_turn),
+            ));
+        }
         if let Some((reset, _)) = self.readback {
             if !matches!(decl.target, ToolTarget::Restate) {
                 let restate = plan

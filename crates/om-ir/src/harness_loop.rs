@@ -155,6 +155,22 @@
 //!             (lists and maps nest at most 64 deep)
 //! ```
 //!
+//! Tools offered from a later user turn (packet HAR-LATE). A plan of
+//! version 14 ([`LOOP_PLAN_VERSION_LATER_TOOLS`]) is a version 13 plan's
+//! bytes (every parameter as `param13`, then the typed tail, whose turns
+//! option is present) followed by `later`, which names at least one tool.
+//! Until the user turn a later tool names, no request carries it in its
+//! tool list and a call of it is refused with reason `0x16`
+//! (`CallRefusal::NotYetOffered`, the turn as a `u32`, at least 2); from
+//! the first request of that turn on it is offered as any other tool.
+//!
+//! ```text
+//! later     = count:u32 (1 ..= 64) (name:bytes (<= 64) from_turn:u32)*
+//!             (strictly ascending by name; each a declared tool an executor
+//!             answers; from_turn in 2 ..= 1024 and, for listed turns, at most
+//!             the last listed turn; the plan's history is prefix-stable)
+//! ```
+//!
 //! The payloads of the six kinds are stated on [`EntryKind`]. `decode(encode(x))
 //! == x` and `encode(decode(b)) == b` for every accepted `b`.
 //!
@@ -248,6 +264,13 @@ pub const LOOP_PLAN_VERSION_TEXT_YIELDS: u16 = 12;
 /// plan with none keeps its version 1 to 12 bytes, and an older version
 /// that holds a typed parameter is refused at its tag.
 pub const LOOP_PLAN_VERSION_TYPED: u16 = 13;
+/// The loop plan encoding version of a plan whose turn policy offers a
+/// tool only from a later user turn ([`TurnPolicy::later_tools`], packet
+/// HAR-LATE): version 13's layout (every tool's parameters as `param13`,
+/// typed or not, and the typed tail), then the `later` production, which
+/// is not empty. A plan with no later tool keeps its version 1 to 13
+/// bytes.
+pub const LOOP_PLAN_VERSION_LATER_TOOLS: u16 = 14;
 /// Most values of one enum (packet HAR-OFFER).
 pub const MAX_ENUM_VALUES: usize = 256;
 /// Longest string value of an enum, in bytes.
@@ -1336,6 +1359,26 @@ pub struct TurnPolicy {
     /// keeps the yield tool of packet HAR-TURN, and a reply with no call is
     /// idle. Needs a prefix-stable history.
     pub text_yields: bool,
+    /// Packet HAR-LATE. Tools offered only from a later user turn, strictly
+    /// ascending by name, at most [`MAX_TOOLS`]. Non-empty makes the plan
+    /// version 14. Each names a declared tool that an executor answers (a
+    /// [`ToolTarget::Tool`] or [`ToolTarget::Process`]; the loop's own
+    /// tools are offered from turn 1), and a user turn from 2: before the
+    /// first request of that user turn the tool is not in the request's
+    /// tool list and a call of it is refused
+    /// ([`CallRefusal::NotYetOffered`]); from that request on it is
+    /// offered. Under a listed source the turn is one the plan lists. Needs
+    /// a prefix-stable history.
+    pub later_tools: Vec<LaterTool>,
+}
+
+/// A tool offered only from a later user turn (packet HAR-LATE).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaterTool {
+    /// A declared tool's name.
+    pub name: Vec<u8>,
+    /// The user turn from which it is offered: 2 ..= [`MAX_USER_TURNS`].
+    pub from_turn: u32,
 }
 
 /// The live policy of a plan (packet HAR-LIVE). `Some` makes the plan
@@ -1505,13 +1548,44 @@ impl LoopPlan {
             .find(|(_, t)| t.offer.name == name)
     }
 
+    /// The user turn from which the tool `name` is offered (packet
+    /// HAR-LATE): its [`LaterTool::from_turn`], or 1 for every other tool.
+    pub fn offered_from(&self, name: &[u8]) -> u32 {
+        self.parts
+            .policy
+            .turns
+            .as_ref()
+            .and_then(|t| t.later_tools.iter().find(|l| l.name == name))
+            .map_or(1, |l| l.from_turn)
+    }
+
+    /// The tools a request made while the model answers user turn
+    /// `user_turn` offers, in the plan's order: every declared tool whose
+    /// [`LoopPlan::offered_from`] is at most `user_turn` (a plan with no
+    /// turn policy answers turn 1 throughout).
+    pub fn offers_at(&self, user_turn: u32) -> Vec<ToolOffer> {
+        let user_turn = user_turn.max(1);
+        self.parts
+            .tools
+            .iter()
+            .filter(|t| self.offered_from(&t.offer.name) <= user_turn)
+            .map(|t| t.offer.clone())
+            .collect()
+    }
+
     /// The canonical encoding (the `plan` production in the module docs).
     pub fn encode(&self) -> Vec<u8> {
         let p = &self.parts;
         let mut out = Vec::new();
         out.extend_from_slice(LOOP_PLAN_MAGIC);
+        let later = p
+            .policy
+            .turns
+            .as_ref()
+            .is_some_and(|t| !t.later_tools.is_empty());
         let typed = offers_typed(p.tools.iter().map(|t| &t.offer));
         let version = match (&p.archive, &p.verifier) {
+            _ if later => LOOP_PLAN_VERSION_LATER_TOOLS,
             _ if typed => LOOP_PLAN_VERSION_TYPED,
             _ if p.policy.turns.as_ref().is_some_and(|t| t.text_yields) => {
                 LOOP_PLAN_VERSION_TEXT_YIELDS
@@ -1532,8 +1606,11 @@ impl LoopPlan {
         put_bytes(&mut out, &p.system);
         put_bytes(&mut out, &p.task);
         put_u32(&mut out, p.tools.len());
+        // Versions 14 and 15 keep version 13's layout: every parameter is
+        // written as `param13`, typed or not.
+        let param13 = version >= LOOP_PLAN_VERSION_TYPED;
         for tool in &p.tools {
-            put_tool_decl(&mut out, tool, typed);
+            put_tool_decl(&mut out, tool, param13);
         }
         put_sampling(&mut out, &p.sampling);
         put_budget(&mut out, &p.budget);
@@ -1570,6 +1647,11 @@ impl LoopPlan {
         }
         if version == LOOP_PLAN_VERSION_TYPED {
             put_typed_tail(&mut out, p);
+            return out;
+        }
+        if version == LOOP_PLAN_VERSION_LATER_TOOLS {
+            put_typed_tail(&mut out, p);
+            put_later(&mut out, &p.policy);
             return out;
         }
         if version == LOOP_PLAN_VERSION_POLICY
@@ -1688,8 +1770,9 @@ impl LoopPlan {
         let tool_count = r.count("tools", MAX_TOOLS)?;
         let mut tools = Vec::with_capacity(tool_count);
         let typed = version == LOOP_PLAN_VERSION_TYPED;
+        let param13 = version >= LOOP_PLAN_VERSION_TYPED;
         for _ in 0..tool_count {
-            tools.push(read_tool_decl(&mut r, typed)?);
+            tools.push(read_tool_decl(&mut r, param13)?);
         }
         let sampling = read_sampling(&mut r)?;
         let budget = read_budget(&mut r)?;
@@ -1769,6 +1852,29 @@ impl LoopPlan {
         let mut policy = RunPolicy::default();
         let (archive, verifier) = match version {
             LOOP_PLAN_VERSION_TYPED => read_typed_tail(&mut r, &mut policy)?,
+            LOOP_PLAN_VERSION_LATER_TOOLS => {
+                let read = read_typed_tail(&mut r, &mut policy)?;
+                let at = r.at();
+                let later = read_later(&mut r)?;
+                if later.is_empty() {
+                    // One plan, one byte string: a plan with no later tool
+                    // is version 1 to 13.
+                    return Err(r.refuse_at(
+                        at,
+                        "a version 14 plan that offers no tool from a later user turn",
+                        "later_tools=0",
+                    ));
+                }
+                match &mut policy.turns {
+                    Some(turns) => turns.later_tools = later,
+                    None => return Err(r.refuse_at(
+                        at,
+                        "a plan that offers a tool from a later user turn and has no turn policy",
+                        format!("later_tools={}, turns=none", later.len()),
+                    )),
+                }
+                read
+            }
             LOOP_PLAN_VERSION_POLICY
             | LOOP_PLAN_VERSION_RESET
             | LOOP_PLAN_VERSION_WORK
@@ -2195,7 +2301,41 @@ fn read_turns(r: &mut Reader<'_>) -> Result<TurnPolicy, OmError> {
     Ok(TurnPolicy {
         source,
         text_yields: false,
+        later_tools: Vec::new(),
     })
+}
+
+/// The `later` production of a version 14 plan (packet HAR-LATE):
+///
+/// ```text
+/// later = count:u32 (<= 64) (name:bytes (1 ..= 64) from_turn:u32 (2 ..= 1024))*
+///         (strictly ascending by name; each names a declared tool)
+/// ```
+///
+/// The rules on the entries are [`LoopPlan::new`]'s, checked once the plan
+/// is whole.
+fn put_later(out: &mut Vec<u8>, p: &RunPolicy) {
+    let later: &[LaterTool] = match &p.turns {
+        Some(t) => &t.later_tools,
+        None => &[],
+    };
+    put_u32(out, later.len());
+    for l in later {
+        put_bytes(out, &l.name);
+        out.extend_from_slice(&l.from_turn.to_le_bytes());
+    }
+}
+
+fn read_later(r: &mut Reader<'_>) -> Result<Vec<LaterTool>, OmError> {
+    let n = r.count("later tools", MAX_TOOLS)?;
+    let mut later = Vec::with_capacity(n);
+    for _ in 0..n {
+        later.push(LaterTool {
+            name: r.text("later tool name", 0, MAX_NAME_BYTES)?,
+            from_turn: r.u32("later tool turn")?,
+        });
+    }
+    Ok(later)
 }
 
 /// The `code` production of a version 10 plan (packet CODE-4):
@@ -2471,12 +2611,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_LIVE
         && found != LOOP_PLAN_VERSION_TEXT_YIELDS
         && found != LOOP_PLAN_VERSION_TYPED
+        && found != LOOP_PLAN_VERSION_LATER_TOOLS
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS}"
             ),
         ));
     }
@@ -3325,6 +3466,7 @@ fn check_turns(p: &LoopPlanParts, yields: usize) -> Result<(), Broken> {
             ));
         }
     }
+    check_later_tools(p, turns)?;
     match &turns.source {
         TurnSource::Listed(list) => {
             if list.len() >= MAX_USER_TURNS as usize {
@@ -3409,6 +3551,69 @@ fn check_reset(p: &LoopPlanParts, restate: usize, report_recall: usize) -> Resul
             "the readback limit is outside 1 ..= 8",
             format!("readback_limit={}", reset.readback_limit),
         ));
+    }
+    Ok(())
+}
+
+/// The rules of the tools a turn policy offers only from a later user turn
+/// (packet HAR-LATE).
+fn check_later_tools(p: &LoopPlanParts, turns: &TurnPolicy) -> Result<(), Broken> {
+    let later = &turns.later_tools;
+    if !later.is_empty() && !p.policy.prefix_stable {
+        // Packet HAR-LATE: the claim that is restated is the prefix-stable
+        // one; under the history of before there is nothing to restate.
+        return Err(broken(
+            "a tool offered from a later user turn needs a prefix-stable history (a version 14 plan is one)",
+            format!("later_tools={}, prefix_stable=false", later.len()),
+        ));
+    }
+    if later.len() > MAX_TOOLS {
+        return Err(broken(
+            "more tools offered from a later user turn than a plan declares",
+            format!("later_tools={}, max={MAX_TOOLS}", later.len()),
+        ));
+    }
+    for (i, l) in later.iter().enumerate() {
+        if i > 0 && later[i - 1].name >= l.name {
+            return Err(broken(
+                "the tools offered from a later user turn are not strictly ascending by name, or one is named twice",
+                format!("later_tool={i}, name={}", shown(&l.name)),
+            ));
+        }
+        let Some(decl) = p.tools.iter().find(|t| t.offer.name == l.name) else {
+            return Err(broken(
+                "a tool offered from a later user turn is not a tool the plan declares",
+                format!("later_tool={i}, name={}", shown(&l.name)),
+            ));
+        };
+        if !matches!(decl.target, ToolTarget::Tool(_) | ToolTarget::Process(_)) {
+            // The loop's own tools (finish, the yield, the readback, the
+            // reads it answers itself) are the frame every user turn is
+            // answered in; only a tool an executor answers comes later.
+            return Err(broken(
+                "a tool offered from a later user turn is one of the loop's own tools (only a tool an executor answers may come later)",
+                format!("later_tool={i}, name={}", shown(&l.name)),
+            ));
+        }
+        if l.from_turn < 2 || l.from_turn > MAX_USER_TURNS {
+            return Err(broken(
+                "a tool is offered from a user turn outside 2 ..= 1024 (turn 1 is the task, from which every other tool is offered)",
+                format!("later_tool={i}, name={}, from_turn={}", shown(&l.name), l.from_turn),
+            ));
+        }
+        if let TurnSource::Listed(list) = &turns.source {
+            let last = list.len() as u32 + 1;
+            if l.from_turn > last {
+                return Err(broken(
+                    "a tool is offered from a user turn the plan does not list (it would never be offered)",
+                    format!(
+                        "later_tool={i}, name={}, from_turn={}, last_turn={last}",
+                        shown(&l.name),
+                        l.from_turn
+                    ),
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -5307,6 +5512,12 @@ pub enum CallRefusal {
         fault: CodeFault,
         graph: Digest32,
     },
+    /// A call of a tool the plan offers only from user turn `from_turn`
+    /// (packet HAR-LATE), made while the model answered an earlier user
+    /// turn: the tool was in no request yet. Nothing ran.
+    NotYetOffered {
+        from_turn: u32,
+    },
 }
 
 /// Why a file read was refused (packet CTX-2). The first three are found by
@@ -5946,6 +6157,7 @@ pub enum EntryKind {
     ///        | 0x0e readback_due reset:u32 (>= 1) | 0x0f readback_wrong reset:u32 (>= 1) tries:u32 (>= 1)
     ///        | 0x10 readback_not_due | 0x11 no_such_cut
     ///        | 0x14 yield_beside_others
+    ///        | 0x16 not_yet_offered from_turn:u32 (>= 2)
     /// why = 0x01 missing .. 0x06 not_text | 0x07 empty
     /// ended = 0x01 exited code:i32 | 0x02 signaled | 0x03 timed_out | 0x04 output_limit
     ///       | 0x05 tool_returned | 0x06 tool_failed
@@ -6238,6 +6450,10 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
             out.extend_from_slice(&entries.to_le_bytes());
         }
         CallRefusal::YieldBesideOthers => put_u8(out, 0x14),
+        CallRefusal::NotYetOffered { from_turn } => {
+            put_u8(out, 0x16);
+            out.extend_from_slice(&from_turn.to_le_bytes());
+        }
         CallRefusal::CodeRefused { fault, graph } => {
             put_u8(out, 0x15);
             match fault {
@@ -6427,6 +6643,18 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
             CallRefusal::GraphRefused { fault, entries }
         }
         0x14 => CallRefusal::YieldBesideOthers,
+        0x16 => {
+            let fat = r.at();
+            let from_turn = r.u32("offered from turn")?;
+            if from_turn < 2 {
+                return Err(r.refuse_at(
+                    fat,
+                    "a not-yet-offered refusal names a tool offered from user turn 0 or 1",
+                    format!("from_turn={from_turn}"),
+                ));
+            }
+            CallRefusal::NotYetOffered { from_turn }
+        }
         0x15 => {
             let (fat, f) = r.tag("code fault")?;
             let fault = match f {
@@ -8133,7 +8361,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 14;
+        bytes[12] = 16;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -9954,6 +10182,7 @@ mod tests {
         turned.policy.turns = Some(TurnPolicy {
             source: TurnSource::Listed(vec![b"second".to_vec()]),
             text_yields: false,
+            later_tools: Vec::new(),
         });
         let with_turns = check(turned.clone());
         assert_eq!(with_turns.last(), Some(&b'd'));
@@ -11118,6 +11347,7 @@ mod tests {
         p.policy.turns = Some(TurnPolicy {
             source: TurnSource::Listed(vec![b"second".to_vec()]),
             text_yields: true,
+            later_tools: Vec::new(),
         });
         p
     }
@@ -11229,6 +11459,7 @@ mod tests {
                 name: b"next_turn".to_vec(),
             },
             text_yields: true,
+            later_tools: Vec::new(),
         });
         let plan = LoopPlan::new(port).unwrap();
         assert_eq!(LoopPlan::decode(&plan.encode()).unwrap(), plan);
@@ -11289,6 +11520,238 @@ mod tests {
         let last = bytes.len() - 1;
         bytes[last] = 0x04;
         assert!(LoopEntryBody::decode(&bytes, 0).is_err());
+    }
+
+    // ------------------------------------------ later tools (HAR-LATE)
+
+    /// Packet HAR-LATE: the text yield parts with two listed turns after
+    /// the task and the tool `remote` offered from user turn 3.
+    fn later_parts() -> LoopPlanParts {
+        let mut p = text_yield_parts();
+        let turns = p.policy.turns.as_mut().unwrap();
+        turns.source = TurnSource::Listed(vec![b"second".to_vec(), b"third".to_vec()]);
+        turns.later_tools = vec![LaterTool {
+            name: b"remote".to_vec(),
+            from_turn: 3,
+        }];
+        p
+    }
+
+    /// A plan with a later tool is version 14: version 13's bytes (every
+    /// parameter as `param13`, then the typed tail), then the later list.
+    /// It round trips, resists damage, and the same parts without the later
+    /// tool are the plan of before, byte for byte.
+    #[test]
+    fn a_plan_with_a_later_tool_is_version_14_round_trips_and_resists_damage() {
+        let p = later_parts();
+        let plan = LoopPlan::new(p.clone()).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &[14, 0]);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        assert_eq!(back.encode(), bytes);
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        // Without the later tool: version 12, as before.
+        let mut before = p.clone();
+        before.policy.turns.as_mut().unwrap().later_tools.clear();
+        let twelve = LoopPlan::new(before.clone()).unwrap().encode();
+        assert_eq!(&twelve[12..14], &[12, 0]);
+        // Version 14 is the version 13 encoding of the same parts, then the
+        // later list. A format makes the parts version 13 and adds the same
+        // bytes to both, so it is written into both.
+        let mut typed = before.clone();
+        typed.tools[1].offer.params[2].format = Some(b"date-time".to_vec());
+        let thirteen = LoopPlan::new(typed.clone()).unwrap().encode();
+        assert_eq!(&thirteen[12..14], &[13, 0]);
+        let mut typed_later = typed.clone();
+        typed_later.policy.turns.as_mut().unwrap().later_tools =
+            p.policy.turns.as_ref().unwrap().later_tools.clone();
+        let fourteen = LoopPlan::new(typed_later).unwrap().encode();
+        let mut expected = thirteen.clone();
+        expected[12] = 14;
+        expected.extend_from_slice(&1u32.to_le_bytes());
+        expected.extend_from_slice(&6u32.to_le_bytes());
+        expected.extend_from_slice(b"remote");
+        expected.extend_from_slice(&3u32.to_le_bytes());
+        assert_eq!(fourteen, expected);
+        // A port source carries later tools too.
+        let mut port = p.clone();
+        port.policy.turns.as_mut().unwrap().source = TurnSource::Port {
+            name: b"next_turn".to_vec(),
+        };
+        port.policy.turns.as_mut().unwrap().later_tools[0].from_turn = 1024;
+        let plan = LoopPlan::new(port).unwrap();
+        assert_eq!(LoopPlan::decode(&plan.encode()).unwrap(), plan);
+        // The plan says which tools each user turn offers.
+        let plan = LoopPlan::new(p).unwrap();
+        let names = |turn: u32| -> Vec<Vec<u8>> {
+            plan.offers_at(turn).into_iter().map(|o| o.name).collect()
+        };
+        assert_eq!(plan.offered_from(b"remote"), 3);
+        assert_eq!(plan.offered_from(b"run"), 1);
+        assert_eq!(plan.offered_from(b"no such tool"), 1);
+        for turn in [0, 1, 2] {
+            assert!(!names(turn).contains(&b"remote".to_vec()), "{turn}");
+            assert_eq!(names(turn).len(), plan.parts().tools.len() - 1);
+        }
+        for turn in [3, 4] {
+            let all: Vec<Vec<u8>> = plan
+                .parts()
+                .tools
+                .iter()
+                .map(|t| t.offer.name.clone())
+                .collect();
+            assert_eq!(names(turn), all, "{turn}");
+        }
+    }
+
+    /// The version 13 encodings of the typed fixtures as the build before
+    /// packet HAR-LATE wrote them (`om-ir` at `af97019`, printed by a test
+    /// run there on 2026-12-21): a plan with no later tool keeps its bytes.
+    #[test]
+    fn typed_plans_without_a_later_tool_keep_the_bytes_of_the_build_before() {
+        let plans: [(&str, LoopPlanParts, usize, u64); 7] = [
+            ("parts", parts(), 974, 0x974f802692ec650e),
+            ("archive", archive_parts(), 1109, 0x3bcac567ee748038),
+            ("policy", policy_parts(), 1549, 0x4ab645dcf1bd6e63),
+            ("reset", reset_parts(), 1204, 0x100c13d474766c74),
+            ("work", work_parts(), 1479, 0x5079efe313854479),
+            ("code", code_parts(), 1698, 0xa2ea576e3f83d53b),
+            ("text_yield", text_yield_parts(), 989, 0x280d7120d35fd1e7),
+        ];
+        for (name, p, len, pin) in plans {
+            let bytes = LoopPlan::new(with_typed(p)).unwrap().encode();
+            assert_eq!((bytes.len(), fnv(&bytes)), (len, pin), "{name}");
+        }
+    }
+
+    /// Version 14 bytes that break its one form are refused by name.
+    #[test]
+    fn a_version_14_plan_with_no_later_tool_or_no_turns_is_refused() {
+        let bytes = LoopPlan::new(later_parts()).unwrap().encode();
+        let tail = 4 + 4 + 6 + 4;
+        // The later list emptied.
+        let mut empty = bytes[..bytes.len() - tail].to_vec();
+        empty.extend_from_slice(&0u32.to_le_bytes());
+        let e = message(LoopPlan::decode(&empty).unwrap_err());
+        assert!(
+            e.contains("a version 14 plan that offers no tool from a later user turn")
+                && e.contains("later_tools=0"),
+            "{e}"
+        );
+        // A version 14 header on version 13 bytes with no turn policy.
+        let mut p = parts();
+        p.tools[1].offer.params[2].format = Some(b"date-time".to_vec());
+        let thirteen = LoopPlan::new(p).unwrap().encode();
+        let mut no_turns = thirteen.clone();
+        no_turns[12] = 14;
+        no_turns.extend_from_slice(&bytes[bytes.len() - tail..]);
+        let e = message(LoopPlan::decode(&no_turns).unwrap_err());
+        assert!(
+            e.contains("a plan that offers a tool from a later user turn and has no turn policy"),
+            "{e}"
+        );
+        // A count past the bound is refused before anything is read.
+        let mut many = bytes[..bytes.len() - tail].to_vec();
+        many.extend_from_slice(&(MAX_TOOLS as u32 + 1).to_le_bytes());
+        assert!(LoopPlan::decode(&many).is_err());
+    }
+
+    /// Each rule of later tools is checked and named.
+    #[test]
+    fn the_rules_of_later_tools_are_checked_and_named() {
+        type Change = fn(&mut LoopPlanParts);
+        fn later(p: &mut LoopPlanParts) -> &mut Vec<LaterTool> {
+            &mut p.policy.turns.as_mut().unwrap().later_tools
+        }
+        let cases: [(&str, Change); 9] = [
+            ("needs a prefix-stable history", |p| {
+                p.policy.prefix_stable = false;
+                p.policy.turns.as_mut().unwrap().text_yields = false;
+                p.tools.push(ToolDecl {
+                    offer: offer("yield_turn", Vec::new()),
+                    target: ToolTarget::Yield,
+                });
+            }),
+            (
+                "not strictly ascending by name, or one is named twice",
+                |p| {
+                    later(p).push(LaterTool {
+                        name: b"plain".to_vec(),
+                        from_turn: 2,
+                    })
+                },
+            ),
+            (
+                "not strictly ascending by name, or one is named twice",
+                |p| {
+                    later(p).push(LaterTool {
+                        name: b"remote".to_vec(),
+                        from_turn: 2,
+                    })
+                },
+            ),
+            ("is not a tool the plan declares", |p| {
+                later(p)[0].name = b"nothing".to_vec()
+            }),
+            ("is one of the loop's own tools", |p| {
+                later(p)[0].name = b"finish".to_vec()
+            }),
+            ("outside 2 ..= 1024", |p| later(p)[0].from_turn = 1),
+            ("outside 2 ..= 1024", |p| later(p)[0].from_turn = 0),
+            ("a user turn the plan does not list", |p| {
+                later(p)[0].from_turn = 4
+            }),
+            ("", |p| {
+                later(p).push(LaterTool {
+                    name: b"run".to_vec(),
+                    from_turn: 2,
+                })
+            }),
+        ];
+        for (want, change) in cases {
+            let mut p = later_parts();
+            change(&mut p);
+            match LoopPlan::new(p) {
+                Ok(_) => assert!(want.is_empty(), "{want}: accepted"),
+                Err(e) => {
+                    let e = message(e);
+                    assert!(!want.is_empty() && e.contains(want), "{want}: {e}");
+                }
+            }
+        }
+        // Past the bound of the port source.
+        let mut port = later_parts();
+        port.policy.turns.as_mut().unwrap().source = TurnSource::Port {
+            name: b"next_turn".to_vec(),
+        };
+        later(&mut port)[0].from_turn = 1025;
+        let e = message(LoopPlan::new(port).unwrap_err());
+        assert!(e.contains("outside 2 ..= 1024"), "{e}");
+    }
+
+    /// The refusal of a call to a tool not yet offered round trips, and one
+    /// that names turn 0 or 1 is refused.
+    #[test]
+    fn a_not_yet_offered_refusal_round_trips_and_names_a_turn_from_2() {
+        for from_turn in [2, 3, 1024] {
+            let refusal = CallRefusal::NotYetOffered { from_turn };
+            let mut bytes = Vec::new();
+            put_reason(&mut bytes, &refusal);
+            assert_eq!(bytes[0], 0x16);
+            let mut r = Reader::new(&bytes, 0);
+            assert_eq!(read_reason(&mut r).unwrap(), refusal);
+        }
+        for from_turn in [0u32, 1] {
+            let mut bytes = vec![0x16];
+            bytes.extend_from_slice(&from_turn.to_le_bytes());
+            let mut r = Reader::new(&bytes, 0);
+            let e = message(read_reason(&mut r).unwrap_err());
+            assert!(
+                e.contains("names a tool offered from user turn 0 or 1"),
+                "{e}"
+            );
+        }
     }
 
     // ------------------------------------------ typed parameters (HAR-OFFER)

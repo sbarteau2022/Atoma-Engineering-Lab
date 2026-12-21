@@ -22,6 +22,7 @@ mod har_live;
 mod http_client;
 mod hw1_options;
 mod index_command;
+mod later_tools;
 mod loop2_options;
 mod loop_e2e;
 mod real_endpoint;
