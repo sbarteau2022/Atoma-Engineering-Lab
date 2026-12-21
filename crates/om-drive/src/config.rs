@@ -186,10 +186,9 @@ pub enum LengthHistory {
 
 /// A regulator policy of `max_running` entries: policy version 1, base draft
 /// length 1 and 1 lane, proportional throttle, rho one half, and the weights
-/// `weights`. The draft lane does not read the caps these bases give: its
-/// length is the operator's (`DraftLane`) within the core's cap, and the
-/// regulator admits or refuses a proposal by its binding only. A driver with
-/// the draft lane needs two entries per running sequence.
+/// `weights`. A driver with the draft lane takes [`lane_regulator_policy`]
+/// instead: the lane's length is cut by the throttle, which needs a base of
+/// the lane's longest draft.
 ///
 /// Rho and the weights are labelled uncalibrated by the regulator's own type
 /// and are: nothing here measured them.
@@ -200,6 +199,36 @@ pub fn regulator_policy(mode: Mode, max_running: u32, weights: Weights) -> Resul
         mode,
         ThrottleRule::StrainedBand,
         max_running.max(1),
+        Calibration::Uncalibrated {
+            value: Q32_31::HALF,
+        },
+        Calibration::Uncalibrated { value: weights },
+    )
+}
+
+/// [`regulator_policy`] for a driver with the draft lane on: the base draft
+/// cap is [`MAX_DRAFTS`], the lane's longest draft, and the throttle rule is
+/// proportional, so kappa's caps and the
+/// holding governor can cut a lane draft in proportion (audit 2026-12-21,
+/// finding 1). With a base of 1 every throttled draft would be cut to one
+/// token; the driver refuses a lane on a smaller base. `entries` must hold
+/// two keys per running sequence (the pooled key and the lane's).
+pub fn lane_regulator_policy(
+    mode: Mode,
+    entries: u32,
+    weights: Weights,
+) -> Result<Policy, OmError> {
+    Policy::new(
+        PolicyVersion(1),
+        Bases::new(om_ir::regulator::MAX_DRAFTS, 1)?,
+        mode,
+        // Proportional, not the Strained band: on lane-shaped traces the
+        // conviction z stays above the Strained line (-1.5) through 400
+        // steps of sustained, alternating and random rejection, so a band
+        // rule would never cut a lane draft (audit 2026-12-21, ONE_MIND
+        // §3.6.1 row 1).
+        ThrottleRule::Proportional,
+        entries.max(1),
         Calibration::Uncalibrated {
             value: Q32_31::HALF,
         },

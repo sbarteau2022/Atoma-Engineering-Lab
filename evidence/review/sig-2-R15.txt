@@ -1,0 +1,40 @@
+# R15 independent read of the PR-SIG-2 draft at fa1f7c7c, 2026-12-21
+# A subagent with no part in writing the block; its report kept verbatim. Both blockers and the fixes it lists were made before the freeze: the rewire now stays inside the largest component and the five controls were regenerated (183 nodes each); the fit now stops on a stated bound or a ceiling; a refused, small or unsettled control reads UNDETERMINED; `sig2 run` checks digests; source is read only under HYPERBOLIC-FITS.
+
+R15 read of the PR-SIG-2 draft at HEAD fa1f7c7c. No edits, no fit, no `sig2 run` or `sig2 read`.
+
+What I ran:
+- `cargo test -p om-reuse --release`: 24 passed.
+- `cargo test -p om-bench --release --test signature`: 12 passed.
+- `sig2 controls` on a scratch copy: reproduces the committed SHA256SUMS byte for byte (moved 287, 284, 278, 278, 277).
+- **One thing I computed that the block says was not computed:** the components of the control files (structure only, no distortion). It must be disclosed if the block is frozen.
+
+## BLOCKERS
+1. **Component sizes differ and the text has no rule for it.** The real graph's largest component is 183 nodes. All five controls are connected on 191: the rewire pulls in the 8-node side component (session s06 and seven om-bench files, 11 edges). So ρ(real) and ρ(control) are over different node sets. The block should rewire only the edges of the real 183-node component and state a size tolerance beyond which the source is UNDETERMINED. That means regenerating the controls and recommitting their digests before any fit. The "no component computed" sentence needs correcting either way.
+2. **Convergence is dropped.** R-029 found every hyperbolic fit not converged at 4,000 steps while the flat fits had settled. Lesson L25 says a later signature block must state a convergence stop. PR-SIG-2 keeps 4,000 steps and says nothing. `sig2::table` (sig2.rs:147-174) discards the loss columns, so `sig2 read` never prints not-converged counts, though PR-SIG-1's rule (signature.rs:520, 572-578) does. ρ compares a settled denominator with unsettled numerators, and the bias can differ between the real graph and the controls. The block must either adopt L25's stop, or print the counts per graph and say what a not-converged best split does to each reading.
+
+## FIXES
+1. **A refused control does not read UNDETERMINED.** `run` aborts at the first refusal (sig2.rs:276-277) and `read` errors on a missing raw file (sig2.rs:289). The "a control is missing" branch (sig2.rs:224) is reachable only from the unit test.
+2. **`run` checks no digest.** Neither the real file (`32ebca50…`) nor the controls are checked against SHA256SUMS. It should refuse on mismatch, as PR-SIG-1 does.
+3. **The source reading ignores the geometry reading.** If the real graph is FLAT-PREFERRED, ρ is 0 and the source always prints CONSTRUCTION. NO-PREFERENCE can still print CONTENT. The source should be read only under HYPERBOLIC-FITS, or the text should define the other cases.
+4. **"What the sessions actually read" overclaims.** The rewire also scrambles the 73 file–file edges (K-CODE `cites`) and the 58 file–symbol edges (`contains`/`seam`), which are repository structure. CONTENT therefore means "the actual wiring, code structure included". Either reword, or rewire only the session–file and session–symbol classes.
+5. **The screen is half described.** One in six for CONTENT is right under exchangeability. Under the same null, CONSTRUCTION occurs one time in two and UNDETERMINED one in three. So CONSTRUCTION means "not distinguished", not "the shape explains it".
+6. **ρ is a within-graph ratio.** Rewired graphs have shorter distances, so D̄(0) and the mix of short pairs differ by construction. The text should say so, and should say that 8 dimensions and 4,000 steps are the only setting tested.
+7. **Scope additions.** Edge direction is ignored, so the "DAG" is read as an undirected component. A distortion fit is also not the four-point reading of R-045.
+
+## NOTES
+- **Code matches text on the rest:** classes and orientation (sig2.rs:61-69), 10 attempts per edge (78), rejection (91), seeds (46-53), class order, files fitted, ρ (181-190).
+- **The owner's bet and the geometry rule are identical** to `read_fits` (sig2.rs:213-220 against signature.rs:559-570; 201-207 against 551-557).
+- **`fits_of` does not change PR-SIG-1.** `run_bytes` checks the digest and then calls it; same lines out.
+- **The control is valid and does randomise.** Typed degrees and class counts are preserved in all five. Only 25 to 35 of 312 edges survive, and every class moves, including session–symbol (17 edges, 2 to 6 kept).
+- **Unstated but fixed by code:** j runs 1 to 5, i = j draws count as attempts, the flip is drawn before that check, and the initial list order is ascending (u, v).
+- **`--only STEM` is not in the text.** It is deterministic, so harmless.
+- **No outcome is deducible from the disclosed numbers.** One prior is worth stating: the real graph is already more tree-like than its untyped random band.
+- Nothing from memory was used.
+
+## Missing tests (three)
+1. **Golden test on the committed graph:** the rewire reproduces the five digests, preserves typed degrees, and moves every class.
+2. **Reading parity:** `reading`'s geometry and bet lines equal `read_fits` on the same tables for HOLDS, FAILS, NO-PREFERENCE and ties; plus the UNDETERMINED band and ρ(real) equal to the maximum control.
+3. **End to end on a tiny graph:** `fits_of` output parses in `table`, and a refused or missing control prints UNDETERMINED instead of erroring.
+
+Verdict: FREEZE AFTER FIXES

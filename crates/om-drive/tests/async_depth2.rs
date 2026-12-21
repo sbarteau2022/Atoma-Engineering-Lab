@@ -90,7 +90,7 @@ fn drive_on(
         // Two regulator entries per running sequence: the pooled key's and
         // the lane's.
         Config::Lane => {
-            cfg.regulator = om_drive::regulator_policy(
+            cfg.regulator = om_drive::lane_regulator_policy(
                 Mode::Shadow,
                 2 * shape().max_running,
                 om_drive::unit_weights().unwrap(),

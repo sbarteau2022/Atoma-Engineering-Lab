@@ -1,0 +1,53 @@
+# R15 independent read of PR-MEM-2B draft revision 2, 2026-12-21
+# A subagent with no part in writing the block; its report kept verbatim. Both blockers, the fixes and the three tests were made before the freeze (the type-preserving control is deferred to TH's block, as the frozen text says).
+
+R15 read of PR-MEM-2B draft revision 2 at HEAD 5dd198a1. No edits. Ran only `cargo test -p om-reuse --release` (19 passed). No mem2x or mem3 run. `sha256sum -c` on `evidence/mem/mem2b/ktrace2/SHA256SUMS`: both OK; 191 nodes, 312 edges as disclosed. No outcome file exists under `evidence/mem/mem2b/`.
+
+I did read structure off the committed edge file (not components, no four-point value): edges are 164 session–file, 73 file–file, 58 symbol–file, 17 session–symbol; 57 of 150 file nodes have degree 1; each symbol is touched by exactly one session. Disclose this if frozen.
+
+## 1. Code against text
+Agrees: every edge kind and the FILE exclusion (`mem2x.rs:30,108-131`), seam sites as nodes, candidates/positives/latest cost (`190-217`), ties (`229-234`), BM25 and its query (`254-290`; `Req.text` includes tool-result text), restart set and constants (`27-28,243-248`), keep rule, recall, gaps, G-STAT, power. On the corpus every symbol/seams result names `P::S`, and seam sites parse cleanly.
+
+Mismatches, all small:
+- Budget (`333-341`): if the median is under 1,024 it returns 1,024, breaking "at most the median". Cannot bite here, but untested.
+- `power_line` prints `power T-…` for arm W (`mem2.rs:651`).
+- "Name order (the order they were recorded)" is not true: `RUN.txt` shows s01 and s02 both started 02:24:41Z. Sessions ran concurrently; name order is a convention.
+
+## 2. Causality
+Clean by reading. `lookup` takes candidates from sessions < k and own reads with req ≤ i; `rank` builds W's graph from `sess < k || (sess == k && req <= i)`, BM25's query from `reqs[..=i]`, MRU from candidate records only. The future is used only for positives. No test asserts this.
+
+## 3. Fairness and disclosure
+- No fitted parameter; restart, iterations, weights are fixed. The seam rule was chosen after seeing kind counts, and that is disclosed.
+- The disclosed tool-result counts (2,572 / 198 / 58 / 953) are per carried message across request bodies, not per read (246 reads); say so.
+- W's graph gives it file popularity: session hubs push mass to files many earlier sessions read. Neither MRU nor BM25 has that. A W win cannot be told apart from "rank by how many earlier sessions read it".
+
+## 4. Geometry gate
+- Half the outcome is already deducible. `diag.txt` discloses a session–file component of 17 sessions and 82 files, which is a subgraph of K-TRACE-2, so the largest component has at least 99 nodes. The `excluded` line cannot occur, yet the block lists it as live and says components were not computed. The third reader refused a freeze for exactly this.
+- The reading itself (TREE-LIKE / AS-RANDOM / FLATTER) is not deducible from the disclosed numbers.
+- The hub caveat is not adequate. mem3's band is a degree-preserving rewire that ignores node type (`controls.rs`), so it creates session–session edges the construction forbids. A difference from the band can come from the typed, bipartite construction and not from content, in either direction.
+- 57 pendant files are in the graph, though PR-MEM-2 dropped pendants as changing no four-point value.
+- mem3 reads only the largest component; the other sessions are outside the reading.
+
+## 5. Falsifier and scope
+The falsifier is real and symmetric with PR-MEM-2. A majority-tie gives [0, 0], which is recorded as negative, as in R-044; say that plainly. Scope should add that the 24 sessions are lab-scripted question sets (`sessions.txt`), so cross-session overlap follows the script.
+
+## BLOCKERS
+1. **Popularity control.** Add arm POP (count of earlier sessions that read the candidate, ties as MRU) as a third baseline W must beat, or reword the claim to "W beats MRU and BM25" with no relational attribution.
+2. **State the floor result.** Say the largest component is at least 99 nodes from the disclosed diagnostic, that `excluded` cannot occur, and that only that component is read.
+
+## FIXES
+1. Gate: add a type-preserving control (swap only within an edge kind) and open the gate only if TREE-LIKE against both bands, or state that the untyped band cannot separate construction from content and that a closed gate is "not shown", not "not supported". Say why pendants are kept, or report the reading with them pruned.
+2. Replace "the order they were recorded" with "name order, a fixed convention; sessions were recorded concurrently".
+3. Budget edge case and the `T-` label.
+4. Disclose the edge-kind and degree counts above and the per-message nature of the counts.
+
+## Missing tests (three)
+1. No arm sees the future across sessions: changing session k's reads after request i, or any later session, leaves every arm's order at (k, i) unchanged.
+2. `lookup`: candidates, positives, latest cost and text, and the first session unscored.
+3. `graph`: a symbol read gives session–symbol and symbol–file but no session–file edge; FILE sites add nothing; `cites` reaches seam-site files.
+
+## NOTES
+- `mem3 read` prints the named line for an `OTHER` graph.
+- Nothing from memory was used.
+
+Verdict: FREEZE AFTER FIXES

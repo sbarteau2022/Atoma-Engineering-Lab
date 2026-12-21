@@ -154,7 +154,7 @@ pub enum Refusal {
     Forward(ForwardRefusal),
     /// A round held more options than `M'` or a longer run than `H'`, or an
     /// empty option.
-    RoundOutOfPlan { width: u8, length: u8 },
+    RoundOutOfPlan { width: usize, length: usize },
     /// A round repeated the previous round's held set byte for byte.
     RepeatedRound { round: u8 },
     /// No option at or below the line after K rounds (SP phase 4).
@@ -695,13 +695,8 @@ impl Holding {
                 .any(|h| h.tokens.is_empty() || h.tokens.len() > usize::from(l))
         {
             return self.fail(Refusal::RoundOutOfPlan {
-                width: held.len().min(255) as u8,
-                length: held
-                    .iter()
-                    .map(|h| h.tokens.len())
-                    .max()
-                    .unwrap_or(0)
-                    .min(255) as u8,
+                width: held.len(),
+                length: held.iter().map(|h| h.tokens.len()).max().unwrap_or(0),
             });
         }
         let round = self.round() + 1;
@@ -718,10 +713,16 @@ impl Holding {
                 .all(|(_, h)| h.f.saturating_sub(held[i].f) >= self.params.margin.0)
         });
         match pick {
-            Some(i) if clear || round >= self.params.rounds => RoundOutcome::Ready(Ready {
-                chosen: i as u8,
-                hold: self,
-            }),
+            Some(i) if clear || round >= self.params.rounds => {
+                // `i < held.len() <= width <= u8::MAX`, checked above; the
+                // conversion still refuses rather than wrap.
+                let Ok(chosen) = u8::try_from(i) else {
+                    let length = held.iter().map(|h| h.tokens.len()).max().unwrap_or(0);
+                    let width = held.len();
+                    return self.fail(Refusal::RoundOutOfPlan { width, length });
+                };
+                RoundOutcome::Ready(Ready { chosen, hold: self })
+            }
             None if round >= self.params.rounds => {
                 self.fail(Refusal::NoAdmissibleAfterK { rounds: round })
             }

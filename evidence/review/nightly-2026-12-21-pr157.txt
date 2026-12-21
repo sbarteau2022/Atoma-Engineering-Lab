@@ -1,0 +1,46 @@
+Night review 2026-12-21, PR 157 (PR-MEM-1, PR-MEM-2, PR-MEM-2B and PR-SIG-2: build, freeze, run;
+R-043 to R-046), branch claude/project-thread-j39gwa.
+Reviewed head 9c03b1c906. Merged main a7caa3e (PR 155) into the branch, no conflict.
+
+Read: the four PREREG blocks (frozen at b0e5d5b3, 33c9001c, 30e3f404, recorded in
+preregistrations.freeze; each freeze followed an independent read kept in evidence/review/), R-043 to
+R-046, the §8.7 om-reuse tool row. om-reuse is an offline edge tool with a §8.7 tool row (check
+wiring ok). om-dag's evict now calls evict_by with an identity tie-break, which picks the same victim
+as the old min_by (the first minimum in identity order).
+
+Reproduction: the frozen rerun line for R-043 (om-reuse mem1 ... --seeds-from-commit b0e5d5b3...
+--power) was run on the committed corpus (gunzipped to a file). Every line equals
+evidence/mem/mem1/precondition.txt except line 1, which names the corpus path (/dev/fd/63 in the
+committed file, the file path here).
+
+Scoped checks at a4d93a3dea05e08fdfefb79284b9d6e4486c4a7b8f61c5e184ebbd833d4b1c11 (toolchain 1.100.1). Crates changed: om-dag, om-bench, om-reuse; direct user
+of om-dag's API: om-sched.
+  cargo fmt --check and cargo clippy --all-targets -D warnings on the four crates: ok
+  cargo test --release -p om-dag -p om-bench -p om-reuse -p om-sched, as printed after the merge:
+    om-bench lib 3, byte_form_seed_pin 11, controls 8, corpus_code 5, known_graphs 29, mem3 15,
+    signature 13; om-dag lib 1, dag 23; om-reuse 28; om-sched lib 199, abi_hardening 11,
+    abi_header 5; doc tests 0, 0, 2. All passed, 0 failed.
+  om-freeze verify (18 entries ok), check holes|boundary|doc|prov syn|claims|wiring|intake parity: ok
+  check_readme.py OK; fold_log.py --check and --check-pr origin/main ok; gen_index.py --check ok
+Full suite: GitHub CI on the pushed head.
+
+Mutants (one at a time):
+  At the PR head:
+  M1 sig2.rs control size "nodes*10 < real*9" -> "<=": SURVIVED (tested only at 89 of 100).
+  M2 om-bench signature.rs fit_until floor "t >= STEPS" -> "t >= STOP_WINDOW": caught.
+  M3 om-dag dag.rs evict_by without the leaf rule (children == 0): caught.
+  M4 mem2.rs G-STAT reading "lo > 0" -> "lo >= 0": SURVIVED. This reading decided R-044 (CI [0, 0]).
+  M5 mem2x.rs the same: SURVIVED (R-045's lookup lines).
+  Also found: the G-MEM-4 verdict in sim.rs (it decided R-043 GO) had no test at all.
+  Fixes (commit e7089dd):
+  - sig2.rs: the_reading_follows_the_blocks_rules now reads 90 of 100 (the block says "fewer than
+    nine tenths"). M1 re-run: caught.
+  - the inline G-STAT rule moved unchanged into stats::gap_verdict, used by mem2 and mem2x, with
+    the_gap_verdict_is_read_at_each_threshold. "lo >= 0" and "hi <= 0" -> "hi < 0": both caught.
+  - sim.rs: the_verdict_follows_g_mem_4_at_each_threshold. Mutants "m >= 500" -> "> 500",
+    "x > 0" -> ">= 0", "max-min <= m" -> "< m", pressure "1.5..=4.0" -> "1.5..4.0", even-count
+    floor median -> ceiling: all five caught.
+  At the PR head 5 planted, 2 caught; after the fixes all 3 survivors and 6 new mutants caught.
+No recorded evidence, ledger row or frozen block was changed.
+
+CERTIFIED: PR 157 at a4d93a3dea05e08fdfefb79284b9d6e4486c4a7b8f61c5e184ebbd833d4b1c11

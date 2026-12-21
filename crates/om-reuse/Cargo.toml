@@ -1,0 +1,25 @@
+[package]
+name = "om-reuse"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "PR-MEM-1 and PR-MEM-2 tooling (packets DAG-3, DAG-4): the recorded session corpus, the K/V reuse simulator for the ORACLE headroom precondition, and the offline relational-lookup and horizon-eviction arms."
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "om-reuse"
+path = "src/main.rs"
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-dag = { path = "../om-dag" }
+om-transduce = { path = "../om-transduce" }
+om-discover = { path = "../om-discover" }
+om-server = { path = "../om-server" }
+om-telemetry = { path = "../om-telemetry" }
+om-bench = { path = "../om-bench" }
+serde_json = "1"
+sha2 = "0.10.9"

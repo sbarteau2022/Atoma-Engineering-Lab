@@ -10,10 +10,12 @@
 //!    name: a draft or a lane at the speculation point, each scheduler point
 //!    held to the served executor's sets, and an engine the driver did not
 //!    build (whose executor it cannot read).
-//! 3. A lossy option planted in a run (a kernel registry that claims a
-//!    row-invariant verify pass the reference executor does not have, so the
-//!    enumerator offers drafts) is refused in Acting before the engine runs,
-//!    while Shadow over the same plant keeps the default and every reply.
+//! 3. A kernel registry that claims a row-invariant verify pass the
+//!    reference executor does not have, so the enumerator offers drafts: on
+//!    MLX the offer is refused in Acting by name; on the reference executor
+//!    drafts are lossless by its construction (audit 2026-12-21 finding 1),
+//!    so Acting is asked, takes the default, and every reply is Off's, as
+//!    under Shadow.
 //!
 //! Provenance: written in this repository (2026-12-16, packet T-A, branch
 //! `submit/t-a-acting-lossless`).
@@ -301,7 +303,29 @@ fn draft(draft_len: u8, lanes: u8) -> PlanAction {
 
 #[test]
 fn a_draft_or_a_lane_offered_in_acting_is_refused_by_name() {
-    for backend in [Backend::Reference, Backend::Mlx] {
+    // Audit 2026-12-21 finding 1: on the reference executor every draft
+    // length is lossless by construction, so a draft is a choice there; a
+    // lane is refused on both executors.
+    for k in 1..=16u8 {
+        assert!(matches!(
+            classify_forward(
+                Mode::Acting,
+                Backend::Reference,
+                &[draft(0, 0), draft(k, 0)]
+            )
+            .unwrap(),
+            ForwardClass::Ask { count: 2, .. }
+        ));
+    }
+    let err = classify_forward(
+        Mode::Acting,
+        Backend::Reference,
+        &[draft(0, 0), draft(0, 3)],
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("field=width, value=3"), "{err}");
+    for backend in [Backend::Mlx] {
         for k in 1..=16u8 {
             let err = classify_forward(Mode::Acting, backend, &[draft(0, 0), draft(k, 0)])
                 .unwrap_err()
@@ -489,20 +513,12 @@ fn a_planted_lossy_option_is_refused_in_acting_before_the_engine_runs_it() {
         "the planted draft is offered"
     );
 
-    // Acting: the first decode step offers the planted drafts, and the run
-    // is refused by name before the engine is handed that step.
-    let dir = Dir::new("ta-planted-acting");
-    let err = run_with_env(
-        drive_config(&f, Shape::small(), Mode::Acting),
-        &f.spec,
-        f.identity.clone(),
-        workload().into_iter().take(3).collect(),
-        &env,
-        &dir.file("run"),
-    )
-    .err()
-    .unwrap()
-    .to_string();
+    // Acting on MLX: the same offer is refused by name before the
+    // regulator is asked (the served executor's draft set is the default
+    // alone, hole U-1/G-INF-3).
+    let err = classify_forward(Mode::Acting, Backend::Mlx, &[draft(0, 0), draft(2, 0)])
+        .unwrap_err()
+        .to_string();
     assert!(
         err.starts_with(
             "drive.forward: acting on a speculation option outside the lossless set is refused"
@@ -512,10 +528,15 @@ fn a_planted_lossy_option_is_refused_in_acting_before_the_engine_runs_it() {
     assert!(err.contains("option=1"), "{err}");
     assert!(err.contains("field=draft, value=1"), "{err}");
     assert!(err.contains(LosslessHole::VerifyEqualsSolo.code()), "{err}");
-    assert!(
-        !dir.file("run").join(FILE_FORWARD).exists(),
-        "a refused run writes no record"
-    );
+
+    // Acting on the reference executor (audit 2026-12-21 finding 1): the
+    // planted drafts are lossless there by the executor's construction,
+    // whatever the registry claims, so the decision is asked. This driver
+    // builds no plan with drafts for a pooled decode, and a draft chosen
+    // would be refused by name; under the unit weights a draft costs more
+    // than the solo step, so Acting takes the default and every reply is
+    // Off's.
+    let (_d_act, acting) = env_run(&f, Mode::Acting, "ta-planted-acting", &env);
 
     // Shadow over the same plant: the set is enumerated and recorded, the
     // default runs, and every reply is Off's.
@@ -549,4 +570,27 @@ fn a_planted_lossy_option_is_refused_in_acting_before_the_engine_runs_it() {
     assert_eq!(tokens(&off.completions), tokens(&shadow.completions));
     assert_eq!(off.executed_plans, shadow.executed_plans);
     verify_run_with(&shadow.record.dir, shadow.record.digest, &f.spec, &env).unwrap();
+    let acted = ForwardLog::decode_verified(
+        &fs::read(acting.record.dir.join(FILE_FORWARD)).unwrap(),
+        acting.record.manifest.heads.forward,
+    )
+    .unwrap();
+    let offered: Vec<_> = acted
+        .records()
+        .into_iter()
+        .filter(|r| r.enumerated && r.option_count >= 2)
+        .collect();
+    assert!(!offered.is_empty(), "acting reached the planted offer");
+    for r in &offered {
+        assert!(
+            matches!(
+                r.class,
+                ForwardRecordClass::Ask | ForwardRecordClass::TooManyToAsk
+            ),
+            "{r:?}"
+        );
+        assert!(r.taken_answer.is_none_or(|t| t == 0), "{r:?}");
+    }
+    assert_eq!(tokens(&off.completions), tokens(&acting.completions));
+    verify_run_with(&acting.record.dir, acting.record.digest, &f.spec, &env).unwrap();
 }
