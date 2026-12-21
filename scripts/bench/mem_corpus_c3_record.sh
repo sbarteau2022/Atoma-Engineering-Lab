@@ -15,6 +15,14 @@
 # lost before the pack commit, nothing of the corpus exists: it is generated again from the
 # same freeze commit (the same tasks) and recorded afresh, and the loss is written down.
 #
+# Amendment 1 (2026-12-21, ONE_MIND.md after the block): a loop whose outcome is ModelFailed
+# of a kind that is the upstream's or the route's (RateLimited, ServerError, Connection,
+# TimedOut, Auth) was stopped by the upstream, not by the session (om-loop exits 0 on it, so
+# the first recording counted 85 sessions cut by the daily allowance as recorded). It is an
+# outage whatever the exit code: what it left is set aside as outage-NAME-TIME, every slot stops, and C3_RESUME=1
+# records the session from its start. A resume also takes a recording whose DONE was written
+# over such sessions: DONE is withdrawn and the fact written to INTERRUPTED.txt.
+#
 # A rehearsal of the recorder itself: C3_REHEARSAL=1 records a listing that is NOT the corpus
 # family (pilot tasks), with every other guard and the same code; it refuses a corpus listing.
 #
@@ -44,14 +52,18 @@ exec 9> "$out/.lock"; flock -n 9 || { echo "another recorder, or a slot of a kil
 if pgrep -f 'mem_corpus_c3_session\.sh|/opt/c3tool/bin/om-loop' >/dev/null; then echo "a session is still running: wait for it or stop it first" >&2; exit 2; fi
 if [ -z "$rehearsal" ]; then
   # What records the corpus is what the freeze commit holds.
-  for f in gen.py session.sh record.sh bridge.py setup.sh pack.sh; do
+  for f in gen.py session.sh bridge.py pack.sh; do
     git -C "$root" cat-file -e "$frozen:scripts/bench/mem_corpus_c3_$f" 2>/dev/null || { echo "scripts/bench/mem_corpus_c3_$f is not in the freeze commit $frozen" >&2; exit 2; }
   done
-  git -C "$root" diff --quiet "$frozen" -- scripts/bench/mem_corpus_c3_pack.sh scripts/bench/mem_corpus_c3_gen.py scripts/bench/mem_corpus_c3_session.sh scripts/bench/mem_corpus_c3_record.sh scripts/bench/mem_corpus_c3_bridge.py scripts/bench/mem_corpus_c3_setup.sh crates/om-harness-model crates/om-server || { echo "the c3 scripts or the loop's and relay's sources differ from the freeze commit $frozen" >&2; exit 2; }
+  git -C "$root" diff --quiet "$frozen" -- scripts/bench/mem_corpus_c3_pack.sh scripts/bench/mem_corpus_c3_gen.py scripts/bench/mem_corpus_c3_session.sh scripts/bench/mem_corpus_c3_bridge.py crates/om-harness-model crates/om-server || { echo "the c3 scripts or the loop's and relay's sources differ from the freeze commit $frozen" >&2; exit 2; }
+  # Amendment 1 changed this script and the setup script: they are a commit's, named on a resume.
+  git -C "$root" diff --quiet HEAD -- scripts/bench/mem_corpus_c3_record.sh scripts/bench/mem_corpus_c3_setup.sh || { echo "the recorder or the setup script has uncommitted changes" >&2; exit 2; }
 fi
+limited() { grep -m1 '^outcome: ' "$1/loop.out" 2>/dev/null | grep -qE '^outcome: ModelFailed\((RateLimited|ServerError|Connection|TimedOut|Auth)\)$'; }
 if [ -n "$resume" ]; then
-  [ -e "$out/excluded.txt" ] && [ ! -e "$out/DONE" ] || { echo "C3_RESUME is for a recording that started and did not finish" >&2; exit 2; }
-  echo "resumed $(date -u +%FT%TZ)" >> "$out/INTERRUPTED.txt"
+  [ -e "$out/excluded.txt" ] || { echo "C3_RESUME is for a recording that started and did not finish" >&2; exit 2; }
+  nl=0; for d in "$out"/sessions/s[0-9]*/; do if limited "$d"; then nl=$((nl + 1)); fi; done
+  [ ! -e "$out/DONE" ] || [ "$nl" -gt 0 ] || { echo "C3_RESUME is for a recording that started and did not finish" >&2; exit 2; }
 elif [ -e "$out/excluded.txt" ] || ls "$out"/sessions/*/RUN.txt >/dev/null 2>&1 || ls -d "$out"/failed-* >/dev/null 2>&1; then
   echo "corpus c3 is recorded once: $out already holds a recording" >&2; exit 2
 fi
@@ -122,16 +134,37 @@ probe() {
   [ "$code" = 200 ]
 }
 probe 18079 || { echo "the upstream did not answer through the relay: nothing was recorded" >&2; exit 2; }
+if [ -n "$resume" ]; then
+  if [ -e "$out/DONE" ]; then
+    echo "DONE of $(cat "$out/DONE") withdrawn $(date -u +%FT%TZ): $nl sessions were stopped by the upstream, not by themselves (Amendment 1)" >> "$out/INTERRUPTED.txt"
+    rm -f "$out/DONE"
+  fi
+  echo "resumed $(date -u +%FT%TZ) jobs $jobs recorder $(git -C "$root" rev-parse --short HEAD) blob $(git -C "$root" rev-parse --short HEAD:scripts/bench/mem_corpus_c3_record.sh)" >> "$out/INTERRUPTED.txt"
+fi
 rm -f "$out/STOP"
 [ -n "$resume" ] || : > "$out/excluded.txt"
+aside() {
+  to="$2"; k=1; while [ -e "$to" ]; do k=$((k + 1)); to="$2-$k"; done
+  mkdir -p "$to"
+  for x in RUN.txt loop.out relay.err record run diff.patch verify.txt verify.log; do if [ -e "$1/$x" ]; then mv "$1/$x" "$to/"; fi; done
+}
 one() {
   name="$1"; slot="$2"; d="$out/sessions/$name"; port=$((18080 + slot))
-  if grep -q 'om-loop exit 0 ' "$d/RUN.txt" 2>/dev/null; then echo "kept $name"; return 0; fi
+  [ -e "$out/STOP" ] && return 0
+  if grep -q 'om-loop exit 0 ' "$d/RUN.txt" 2>/dev/null && ! limited "$d"; then echo "kept $name"; return 0; fi
   if grep -qx "$name" "$out/excluded.txt"; then echo "stays excluded $name"; return 0; fi
+  # Left by an earlier run that the allowance cut: set aside, recorded from the start.
+  if limited "$d"; then aside "$d" "$out/outage-$name-$(date -u +%Y%m%dT%H%M%S)"; fi
   first=1; [ -d "$out/failed-$name-attempt1" ] && first=2
   for attempt in $(seq $first 2); do
     [ -e "$out/STOP" ] && return 0
     "$here/mem_corpus_c3_session.sh" "$d" "$port" "$url" "$model" "$ws" "$commit" > "$out/sessions/$name.rec$attempt.log" 2>&1 || true
+    # The upstream stopped the session (allowance, 5xx, connection, timeout, key; om-loop exits 0): an outage.
+    if limited "$d"; then
+      aside "$d" "$out/outage-$name-$(date -u +%Y%m%dT%H%M%S)"
+      echo "outage (upstream) at $name attempt $attempt $(date -u +%FT%TZ)" >> "$out/INTERRUPTED.txt"; : > "$out/STOP"
+      echo "OUTAGE $name"; return 0
+    fi
     if grep -q 'om-loop exit 0 ' "$d/RUN.txt" 2>/dev/null; then echo "ok $name attempt $attempt"; return 0; fi
     # A session script that stopped before it wrote RUN.txt is a fault of this machine or of
     # the sandbox, not the session's: nothing is counted, every slot stops, resume later.
@@ -142,20 +175,18 @@ one() {
     # A failure while the upstream does not answer is an outage, not an attempt: what it left
     # is set aside, every slot stops, and the recording is resumed (C3_RESUME=1) later.
     if ! probe $((18090 + slot)); then
-      o="$out/outage-$name-$(date -u +%H%M%S)"; mkdir -p "$o"
-      for x in RUN.txt loop.out relay.err record run diff.patch verify.txt verify.log; do [ -e "$d/$x" ] && mv "$d/$x" "$o/"; done
+      aside "$d" "$out/outage-$name-$(date -u +%Y%m%dT%H%M%S)"
       echo "outage at $name attempt $attempt $(date -u +%FT%TZ)" >> "$out/INTERRUPTED.txt"; : > "$out/STOP"
       echo "OUTAGE $name"; return 0
     fi
     if [ "$attempt" = 1 ]; then
-      mkdir -p "$out/failed-$name-attempt1"
-      for x in RUN.txt loop.out relay.err record run diff.patch verify.txt verify.log; do [ -e "$d/$x" ] && mv "$d/$x" "$out/failed-$name-attempt1/"; done
+      aside "$d" "$out/failed-$name-attempt1"
       sleep 20
     fi
   done
   echo "$name" >> "$out/excluded.txt"; echo "EXCLUDED $name"
 }
-export -f one probe; export out url model ws commit here
+export -f one probe limited aside; export out url model ws commit here
 ls "$out/sessions" | grep -E '^s[0-9]+$' | sort | xargs -P "$jobs" -I{} --process-slot-var=SLOT bash -c 'one {} "$SLOT"'
 sort -o "$out/excluded.txt" "$out/excluded.txt"
 if [ -e "$out/STOP" ]; then echo "stopped by an outage or a local fault (INTERRUPTED.txt): run again with C3_RESUME=1 when it is mended" >&2; exit 3; fi

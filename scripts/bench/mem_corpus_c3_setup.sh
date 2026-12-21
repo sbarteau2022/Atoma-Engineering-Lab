@@ -77,6 +77,10 @@ $G for-each-ref --format='%(refname)' | grep -vx refs/heads/c3-work | while read
 rm -f "$base/repo/.git/FETCH_HEAD" "$base/repo/.git/ORIG_HEAD"
 $G reflog expire --expire=now --all
 $G gc -q --prune=now
+# Amendment 1: no author's address reaches a session's transcript through git log, show or
+# blame (one session of the first recording printed the pin's author line).
+$G log --format='%ae%n%ce' | LC_ALL=C sort -u | awk '{ print "Lab Author <author@lab.invalid> <" $0 ">" }' > /opt/c3tool/c3-mailmap
+$G config mailmap.file /opt/c3tool/c3-mailmap
 [ "$($G for-each-ref | wc -l)" = 1 ] && [ "$($G rev-list --all --count)" = "$(git -C "$root" rev-list --count "$pin")" ] || { echo "the base clone holds more than the pin's history" >&2; exit 2; }
 ( cd "$base/repo" && CARGO_HOME=/opt/c3tool/cargo RUSTUP_HOME=/opt/c3tool/rustup /opt/c3tool/cargo/bin/cargo fetch --locked )
 chmod -R a+rX /opt/c3tool
