@@ -121,6 +121,42 @@ async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record
         }
         let (end, dir, spec) = srv.shutdown().await;
         let rec = end.record.unwrap();
+        // The served run's readout: the governor series and the ledger fed
+        // by the surprise retired, from the written run alone, the same
+        // twice; a ledger with a parameter out of range is refused.
+        let readout = |ledger: &str| {
+            std::process::Command::new(env!("CARGO_BIN_EXE_om-server"))
+                .arg("readout")
+                .arg("--run-dir")
+                .arg(&rec.dir)
+                .args(["--ledger", ledger])
+                .output()
+                .unwrap()
+        };
+        let a = readout("0.1,0.02,5,0.7,1");
+        assert!(a.status.success(), "{}", String::from_utf8_lossy(&a.stderr));
+        let text = String::from_utf8(a.stdout.clone()).unwrap();
+        assert!(
+            text.starts_with(&format!("manifest={}\n", rec.digest)),
+            "{text}"
+        );
+        assert!(text.contains("\nfeed_digest="), "{text}");
+        assert!(
+            text.lines()
+                .filter(|l| l.starts_with("ledger seq="))
+                .count()
+                > 0,
+            "{text}"
+        );
+        assert_eq!(readout("0.1,0.02,5,0.7,1").stdout, a.stdout);
+        let bad = readout("1.5,0.02,5,0.7,1");
+        assert!(!bad.status.success());
+        assert!(
+            String::from_utf8_lossy(&bad.stderr)
+                .contains("drive.ledger: the ledger refused its parameters"),
+            "{}",
+            String::from_utf8_lossy(&bad.stderr)
+        );
         let rd = |f: &str| std::fs::read(rec.dir.join(f)).unwrap();
         let reg = RegulatorLog::decode_verified(
             &rd(om_drive::run::FILE_REGULATOR),
