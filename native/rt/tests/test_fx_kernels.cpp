@@ -1,11 +1,12 @@
 // Provenance: written in Atoma-Engineering-Lab for packet T-S1e, stages FX-1 and FX-2 (ONE_MIND.md 3.4.5.5). No
 // source counterpart. PROPOSED.
 //
-// The FX-1 and FX-2 Metal kernel bodies (rt_fx_kernels.h) run as C++ against the twin, with one host thread per Metal thread,
+// The FX-1, FX-2 and FX-3 Metal kernel bodies (rt_fx_kernels.h, rt_fx_attn_kernels.h) run as C++ against the twin, with one host thread per Metal thread,
 // threadgroup memory shared by the group's threads and real barriers (std::barrier), one threadgroup at a time, in
-// the launch shapes rt_fx_qmv_mlx.h and rt_fx_ops_mlx.h use. It checks what the CPU node cannot: the kernels' indexing, their
+// the launch shapes rt_fx_qmv_mlx.h, rt_fx_ops_mlx.h and rt_fx_attn_mlx.h use. It checks what the CPU node cannot: the kernels' indexing, their
 // threadgroup reductions, the partial last threadgroup, the RTFX_BAD rules and the text joining (the Metal header
 // is checked for a preprocessor line that does not start a line). It does not check the Metal compiler: the M1 does.
+#include "rt_fx_attn_kernels.h"
 #include "rt_fx_kernels.h"
 #include "tests/rt_test.h"
 
@@ -68,23 +69,47 @@ void k_resid(const int64_t* rm, const int* re, const int* dm, const int* de, int
     RTFXK_RESID(RTFX_EMIT_CODE)
 }
 
+// FX-3. The template constants of these bodies are plain arguments here (the bodies size no array by them), so one
+// function serves every shape; on the M1 they are Metal template constants.
+void k_rope(const int* xm, const int* xe, const uint32_t* pos, const uint64_t* ift, int* ym, int* ye, const int D,
+            const int H, const int RH, const bool IL, TG_ARGS) {
+    RTFXK_ROPE(RTFX_EMIT_CODE)
+}
+void k_gate(const int* am, const int* ae, const int* gm, const int* ge, int* om, int* oe, const int N, const int D,
+            TG_ARGS) {
+    RTFXK_GATE(RTFX_EMIT_CODE)
+}
+struct PartK {
+    int D, HQ, HKV, PT, BASE, PW, MAXB, CHUNK, NSPLIT, CH, CL, EC;
+};
+void k_attn_part(const int* qm, const int* qe, const int* pool, const int* pool_shape, const int* bt, const int* lens,
+                 uint64_t* st, const PartK& K, TG_ARGS) {
+    const int D = K.D, HQ = K.HQ, HKV = K.HKV, PT = K.PT, BASE = K.BASE, PW = K.PW, MAXB = K.MAXB, CHUNK = K.CHUNK,
+              NSPLIT = K.NSPLIT, CH = K.CH, CL = K.CL, EC = K.EC;
+    RTFXK_ATTN_PART(RTFX_EMIT_CODE)
+}
+void k_attn_finish(const uint64_t* st, int* ym, int* ye, int* why, const int D, const int NSPLIT, TG_ARGS) {
+    RTFXK_ATTN_FINISH(RTFX_EMIT_CODE)
+}
+
 #undef device
 #undef threadgroup
 #undef TG_ARGS
 
-// Runs gx * gy threadgroups of tg threads, one threadgroup at a time.
+// Runs gx * gy * gz threadgroups of tg threads, one threadgroup at a time.
 template <class F>
-void launch(int tg, int gx, int gy, F f) {
-    for (int y = 0; y < gy; ++y)
-        for (int xg = 0; xg < gx; ++xg) {
-            std::barrier<> bar(tg);
-            g_bar = &bar;
-            std::vector<std::thread> th;
-            th.reserve(static_cast<size_t>(tg));
-            for (int t = 0; t < tg; ++t)
-                th.emplace_back([&, t] { f(uint3{uint(t), 0, 0}, uint3{uint(xg), uint(y), 0}); });
-            for (auto& h : th) h.join();
-        }
+void launch(int tg, int gx, int gy, F f, int gz = 1) {
+    for (int z = 0; z < gz; ++z)
+        for (int y = 0; y < gy; ++y)
+            for (int xg = 0; xg < gx; ++xg) {
+                std::barrier<> bar(tg);
+                g_bar = &bar;
+                std::vector<std::thread> th;
+                th.reserve(static_cast<size_t>(tg));
+                for (int t = 0; t < tg; ++t)
+                    th.emplace_back([&, t] { f(uint3{uint(t), 0, 0}, uint3{uint(xg), uint(y), uint(z)}); });
+                for (auto& h : th) h.join();
+            }
 }
 
 uint16_t bf(double v) {
@@ -304,6 +329,277 @@ bool resid_equal(uint64_t seed) {
     return bad == 0;
 }
 
+// ---- FX-3 ------------------------------------------------------------------------------------------------------
+
+uint32_t f32_bits(float f) {
+    uint32_t u;
+    std::memcpy(&u, &f, 4);
+    return u;
+}
+
+// RoPE on `tokens` tokens of H heads of D: vector 1 is RTFX_BAD, vector 2 all zero; positions include 0 and large
+// ones. The kernel against rt::fx_rope, every vector.
+bool rope_equal(uint64_t seed, int D, int rope_dims, float theta, bool il, int H, int tokens) {
+    std::mt19937_64 rng(seed);
+    rt::FxRope r;
+    CHECK(rt::fx_rope_spec(D, rope_dims, il, f32_bits(theta), r).empty());
+    const int nv = H * tokens;
+    std::vector<int> xm(static_cast<size_t>(nv) * D), xe(static_cast<size_t>(nv));
+    for (auto& x : xm) x = int(draw_mag(rng, 30));
+    for (auto& e : xe) {
+        const int off = int(rng() % 40);
+        e = -29 + off - 20;
+    }
+    if (nv > 1) xe[1] = RTFX_BAD;
+    if (nv > 2) std::fill(xm.begin() + 2 * D, xm.begin() + 3 * D, 0);
+    if (nv > 3) {  // vector 3: its one large element is the last, owned by a thread of the reduction's upper half
+        for (int i = 0; i < D; ++i) xm[size_t(3 * D + i)] = int(draw_mag(rng, 8));
+        xm[size_t(4 * D - 1)] = (1 << 29) + 12345;
+    }
+    std::vector<uint32_t> pos(static_cast<size_t>(tokens));
+    for (size_t i = 0; i < pos.size(); ++i) {
+        const uint32_t raw = uint32_t(rng());
+        pos[i] = i == 0 ? 0u : (i % 2 ? raw % 40000u : raw);
+    }
+    std::vector<uint64_t> ift(r.ift, r.ift + rope_dims / 2);
+    std::vector<int> dym(xm.size(), 7), dye(xe.size(), 7);
+    launch(256, 1, nv, [&](uint3 a, uint3 b) {
+        k_rope(xm.data(), xe.data(), pos.data(), ift.data(), dym.data(), dye.data(), D, H, rope_dims / 2, il, a, b);
+    });
+    std::vector<int> tym(xm.size()), tye(xe.size());
+    for (int v = 0; v < nv; ++v)
+        rt::fx_rope(r, xm.data() + size_t(v) * D, xe[size_t(v)], pos[size_t(v / H)], tym.data() + size_t(v) * D,
+                    &tye[size_t(v)]);
+    const int bad = (dym != tym) + 2 * (dye != tye);
+    std::printf("  rope D=%d rope_dims=%d theta=%g %s H=%d tokens=%d: %s\n", D, rope_dims, double(theta),
+                il ? "interleaved" : "half-split", H, tokens, bad ? "DIFFER" : "equal");
+    if (bad) std::printf("    mask %d (1 ym, 2 ye)\n", bad);
+    if (nv > 1) CHECK(dye[1] == RTFX_BAD);
+    return bad == 0;
+}
+
+// The gate on `rows` rows of HQ heads of D: row 1 has a BAD gate, row 2 a BAD head, row 3 a zero y.
+bool gate_equal(uint64_t seed, int HQ, int D, int rows) {
+    std::mt19937_64 rng(seed);
+    const int n = HQ * D;
+    std::vector<int> am(static_cast<size_t>(rows) * n), ae(static_cast<size_t>(rows) * HQ), gm(am.size()),
+        ge(static_cast<size_t>(rows));
+    for (auto& x : am) x = int(draw_mag(rng, 30));
+    for (auto& x : gm) x = int(draw_mag(rng, 30));
+    for (auto& e : ae) {
+        const int off = int(rng() % 30);
+        e = -29 + off - 15;
+    }
+    for (auto& e : ge) {
+        const int off = int(rng() % 8);
+        e = -29 + off - 2;
+    }
+    if (rows > 1) ge[1] = RTFX_BAD;
+    if (rows > 2) ae[size_t(2) * HQ + size_t(HQ - 1)] = RTFX_BAD;
+    if (rows > 3) std::fill(am.begin() + 3 * n, am.begin() + 4 * n, 0);
+    if (rows > 4) {  // row 4: its one large element is the last
+        for (int i = 0; i < n; ++i) am[size_t(4 * n + i)] = int(draw_mag(rng, 8));
+        am[size_t(5 * n - 1)] = (1 << 29) + 777;
+        ae[size_t(4) * HQ + size_t(HQ - 1)] = ae[size_t(4) * HQ] + 20;
+    }
+    std::vector<int> dom(am.size(), 7), doe(ge.size(), 7);
+    launch(256, 1, rows, [&](uint3 a, uint3 b) {
+        k_gate(am.data(), ae.data(), gm.data(), ge.data(), dom.data(), doe.data(), n, D, a, b);
+    });
+    std::vector<int> tom(am.size()), toe(ge.size());
+    for (int r = 0; r < rows; ++r)
+        rt::fx_attn_gate(am.data() + size_t(r) * n, ae.data() + size_t(r) * HQ, HQ, D, gm.data() + size_t(r) * n,
+                         ge[size_t(r)], tom.data() + size_t(r) * n, &toe[size_t(r)]);
+    const int bad = (dom != tom) + 2 * (doe != toe);
+    std::printf("  gate HQ=%d D=%d rows=%d: %s\n", HQ, D, rows, bad ? "DIFFER" : "equal");
+    if (bad) std::printf("    mask %d (1 om, 2 oe)\n", bad);
+    if (rows > 2) CHECK(doe[1] == RTFX_BAD && doe[2] == RTFX_BAD);
+    if (rows > 3) CHECK(doe[3] == 0);
+    return bad == 0;
+}
+
+// A decode batch in FX KV pages. What each sequence carries (the `kind` of sequence b):
+enum SeqKind { kPlain, kQBad, kKBad, kVBad, kNoKey, kTooLong, kPageOut, kRange, kZeroV, kTopLast, kWide, kEdge };
+
+struct AttnCase {
+    int B = 0, HQ = 0, HKV = 0, D = 0, PT = 0, MAXB = 0, base = 0, pages = 0;
+    std::vector<int> lens, kinds, qm, qe, pool, bt;
+    rt::FxKvLayout L;
+    rt::FxAttnScale sc;
+};
+
+AttnCase attn_case(uint64_t seed, int HQ, int HKV, int D, int PT, int MAXB, const std::vector<int>& lens,
+                   const std::vector<int>& kinds) {
+    std::mt19937_64 rng(seed);
+    AttnCase c;
+    c.B = int(lens.size());
+    c.HQ = HQ;
+    c.HKV = HKV;
+    c.D = D;
+    c.PT = PT;
+    c.MAXB = MAXB;
+    c.lens = lens;
+    c.kinds = kinds;
+    c.base = int(rng() % 5);
+    c.L.page_tokens = uint32_t(PT);
+    c.L.kv_heads = uint32_t(HKV);
+    c.L.head_dim = uint32_t(D);
+    c.L.base = uint64_t(c.base);
+    const int pad = int(rng() % 4);
+    c.L.page_words = c.L.base + c.L.slot_words() + uint64_t(pad);
+    CHECK(rt::fx_attn_scale(f32_bits(1.0f / std::sqrt(float(D))), c.sc).empty());
+    // Pages: every block a sequence uses, in a scattered order, plus two spare pages.
+    int used = 0;
+    for (int b = 0; b < c.B; ++b) used += std::min(MAXB, std::max(0, (lens[size_t(b)] + PT - 1) / PT));
+    c.pages = used + 2;
+    std::vector<int> order(static_cast<size_t>(c.pages));
+    for (int i = 0; i < c.pages; ++i) order[size_t(i)] = i;
+    for (int i = c.pages; i > 1; --i) {
+        const int j = int(rng() % uint64_t(i));
+        std::swap(order[size_t(i - 1)], order[size_t(j)]);
+    }
+    c.pool.assign(size_t(c.pages) * c.L.page_words, int(0x5a5a5a5a));
+    c.bt.assign(size_t(c.B) * MAXB, -77);  // junk past each sequence's blocks: never read
+    c.qm.resize(size_t(c.B) * HQ * D);
+    c.qe.resize(size_t(c.B) * HQ);
+    for (auto& x : c.qm) x = int(draw_mag(rng, 30));
+    for (auto& e : c.qe) {
+        const int off = int(rng() % 4);
+        e = -30 + off;
+    }
+    int next = 0;
+    std::vector<int> row(static_cast<size_t>(D));
+    for (int b = 0; b < c.B; ++b) {
+        const int kind = kinds[size_t(b)], n = lens[size_t(b)];
+        const int blocks = std::min(MAXB, std::max(0, (n + PT - 1) / PT));
+        for (int k = 0; k < blocks; ++k) c.bt[size_t(b) * MAXB + size_t(k)] = order[size_t(next++)];
+        if (kind == kPageOut && blocks > 1) c.bt[size_t(b) * MAXB + size_t(blocks - 1)] = c.pages + 3;
+        if (kind == kQBad) c.qe[size_t(b) * HQ + 1] = RTFX_BAD;
+        const int rows = std::min(n, blocks * PT);
+        for (int t = 0; t < rows; ++t) {
+            const uint32_t page = uint32_t(c.bt[size_t(b) * MAXB + size_t(t / PT)]);
+            if (int(page) >= c.pages) continue;
+            for (int h = 0; h < HKV; ++h)
+                for (int kv = 0; kv < 2; ++kv) {
+                    // kRange: V rows so far below 2^-2^31 that the output's exponent leaves int32.
+                    // kTopLast: V rows whose one large dim is the last (the output's top bit is owned by a thread of
+                    // the upper half of the finish's reduction).
+                    const int vbits = kind == kRange && kv == 1 ? 10 : (kind == kTopLast && kv == 1 ? 8 : 30);
+                    for (auto& x : row) x = int(draw_mag(rng, vbits));
+                    if (kind == kTopLast && kv == 1) row[size_t(D - 1)] = (1 << 29) - 3;
+                    // kEdge: zero K rows (every score 0, every weight equal) and V exponents at bucket edges: the
+                    // largest at the bottom of bucket -3 (N's maximum K), one in bucket -5 (K - 2, kept), one in K - 1,
+                    // one in K - 3 (dropped by the window).
+                    if (kind == kEdge && kv == 0) std::fill(row.begin(), row.end(), 0);
+                    // kWide: K exponents over 10 binades (scores over hundreds of binades) and V exponents over 100,
+                    // so every bucket holds terms and the window drops some.
+                    const bool wide = kind == kWide;
+                    const int off = int(rng() % (kv ? (wide ? 101u : 21u) : (wide ? 10u : 4u)));
+                    int e = kv ? (wide ? -100 + off : -40 + off) : -30 + off;
+                    if (kv == 1 && (kind == kZeroV || rng() % 30 == 0)) std::fill(row.begin(), row.end(), 0);
+                    if (kind == kPageOut && kv == 0 && t == 0 && h == 0) e = RTFX_BAD;  // the page refusal wins
+                    if (kind == kKBad && kv == 0 && t == rows / 2 && h == 0) e = RTFX_BAD;
+                    if (kind == kVBad && kv == 1 && t == rows - 1 && h == HKV - 1) e = RTFX_BAD;
+                    if (kind == kRange && kv == 1) e = -2147483647 + 7;
+                    if (kind == kEdge && kv == 1) {
+                        const int edge[4] = {-96, -130, -97, -192};
+                        e = edge[t % 4];
+                        if (t % 2 == 0)  // the rows of K and K - 1 are small: the K - 2 row carries the head
+                            for (auto& x : row) x = int(draw_mag(rng, 3));
+                    }
+                    rt::fx_kv_write(c.pool.data(), c.L, page, uint32_t(t % PT), uint32_t(kv), uint32_t(h), row.data(),
+                                    e);
+                }
+        }
+    }
+    return c;
+}
+
+// The two kernels at `splits` against the twin (fx_attn_decode_batch at the kernels' chunk, and at one pass), the
+// partial states against fx_attn_part over the same keys, word for word. Returns the why codes seen.
+bool attn_equal(const AttnCase& c, int splits, std::vector<int>* whys) {
+    const int D = c.D, HQ = c.HQ, B = c.B;
+    const long long cap = (long long)c.MAXB * c.PT, chunk = (cap + splits - 1) / splits;
+    PartK K{D,
+            HQ,
+            c.HKV,
+            c.PT,
+            c.base,
+            int(c.L.page_words),
+            c.MAXB,
+            int(chunk),
+            splits,
+            int(c.sc.C >> 26),
+            int(c.sc.C & ((1ull << 26) - 1)),
+            c.sc.eC};
+    const int sw = 9 + 6 * D;
+    std::vector<uint64_t> st(size_t(B) * HQ * splits * sw, 0x1234567u);
+    const int pool_shape[2] = {c.pages, int(c.L.page_words)};
+    launch(
+        256, 1, HQ,
+        [&](uint3 a, uint3 b) {
+            k_attn_part(c.qm.data(), c.qe.data(), c.pool.data(), pool_shape, c.bt.data(), c.lens.data(), st.data(), K,
+                        a, b);
+        },
+        B * splits);
+    std::vector<int> dym(size_t(B) * HQ * D, 7), dye(size_t(B) * HQ, 7), dwhy(size_t(B) * HQ, 7);
+    launch(256, 1, B * HQ, [&](uint3 a, uint3 b) {
+        k_attn_finish(st.data(), dym.data(), dye.data(), dwhy.data(), D, splits, a, b);
+    });
+    std::vector<int> tym(dym.size()), tye(dye.size()), twhy(dwhy.size());
+    rt::fx_attn_decode_batch(B, HQ, c.HKV, D, c.sc, c.qm.data(), c.qe.data(), c.pool.data(), c.pages, c.L, c.bt.data(),
+                             c.MAXB, c.lens.data(), chunk, tym.data(), tye.data(), twhy.data());
+    std::vector<int> oym(dym.size()), oye(dye.size()), owhy(dwhy.size());
+    rt::fx_attn_decode_batch(B, HQ, c.HKV, D, c.sc, c.qm.data(), c.qe.data(), c.pool.data(), c.pages, c.L, c.bt.data(),
+                             c.MAXB, c.lens.data(), 0, oym.data(), oye.data(), owhy.data());
+    int bad = (dym != tym) + 2 * (dye != tye) + 4 * (dwhy != twhy) + 8 * (tym != oym || tye != oye || twhy != owhy);
+    // A plain sequence is fx_attention itself, one pass.
+    for (int b = 0; b < B; ++b) {
+        if (c.kinds[size_t(b)] != kPlain) continue;
+        std::vector<int> ym(size_t(HQ) * D), ye(static_cast<size_t>(HQ));
+        rt::FxKvView v;
+        v.pool = c.pool.data();
+        v.block_table = reinterpret_cast<const uint32_t*>(c.bt.data() + size_t(b) * c.MAXB);
+        v.L = c.L;
+        const std::string why = rt::fx_attention(HQ, c.HKV, D, c.sc, c.qm.data() + size_t(b) * HQ * D,
+                                                 c.qe.data() + size_t(b) * HQ, v, c.lens[size_t(b)], ym.data(),
+                                                 ye.data());
+        if (!why.empty() || !std::equal(ym.begin(), ym.end(), dym.begin() + ptrdiff_t(b) * HQ * D) ||
+            !std::equal(ye.begin(), ye.end(), dye.begin() + ptrdiff_t(b) * HQ))
+            bad |= 16;
+    }
+    // Every partial state of a head with a value is the twin's state over the split's keys.
+    size_t states = 0;
+    for (int b = 0; b < B; ++b)
+        for (int h = 0; h < HQ; ++h) {
+            if (twhy[size_t(b) * HQ + size_t(h)] != 0) continue;
+            rt::FxKvView v;
+            v.pool = c.pool.data();
+            v.block_table = reinterpret_cast<const uint32_t*>(c.bt.data() + size_t(b) * c.MAXB);
+            v.L = c.L;
+            for (int p = 0; p < splits; ++p) {
+                const long long k0 = p * chunk, k1 = std::min<long long>(c.lens[size_t(b)], k0 + chunk);
+                rt::FxSmx part;
+                rt::fx_attn_part(part, D, c.sc, c.qm.data() + (size_t(b) * HQ + size_t(h)) * D,
+                                 c.qe[size_t(b) * HQ + size_t(h)], v, uint32_t(h / (HQ / c.HKV)), k0, std::max(k0, k1));
+                const uint64_t* w = st.data() + ((size_t(b) * HQ + size_t(h)) * splits + size_t(p)) * sw;
+                bool same = !part.bad && w[0] == 0 && int64_t(w[1]) == part.kz && int64_t(w[2]) == part.kn;
+                for (int i = 0; i < 3; ++i) same = same && w[3 + 2 * i] == part.z[i].lo && w[4 + 2 * i] == part.z[i].hi;
+                for (int j = 0; j < D; ++j)
+                    for (int i = 0; i < 3; ++i)
+                        same = same && w[9 + 6 * j + 2 * i] == part.n[size_t(j) * 3 + size_t(i)].lo &&
+                               w[10 + 6 * j + 2 * i] == part.n[size_t(j) * 3 + size_t(i)].hi;
+                if (!same) bad |= 32;
+                ++states;
+            }
+        }
+    std::printf("  attn B=%d HQ=%d HKV=%d D=%d PT=%d MAXB=%d splits=%d (chunk %lld, %zu states): %s\n", B, HQ, c.HKV,
+                D, c.PT, c.MAXB, splits, chunk, states, bad ? "DIFFER" : "equal");
+    if (bad) std::printf("    mask %d (1 ym, 2 ye, 4 why, 8 twin split, 16 fx_attention, 32 partial state)\n", bad);
+    if (whys) *whys = dwhy;
+    return bad == 0;
+}
+
 }  // namespace sim
 
 namespace {
@@ -339,11 +635,64 @@ RT_TEST(fx2_kernel_bodies_equal_the_twin_in_their_launch_shapes) {
     CHECK((sim::resid_equal<3584, 2>(44)));
 }
 
+RT_TEST(fx3_rope_and_gate_bodies_equal_the_twin) {
+    // D = 64 (whole rotary), 256 (Qwen3.5's 64 rotary dims, the rest passed through), 128 interleaved, 512 (two
+    // elements a thread); a BAD and a zero vector; positions 0, small and any uint32.
+    CHECK(sim::rope_equal(51, 64, 64, 10000.0f, false, 4, 3));
+    CHECK(sim::rope_equal(52, 256, 64, 10000000.0f, false, 2, 3));
+    CHECK(sim::rope_equal(53, 128, 128, 1000000.0f, true, 3, 2));
+    CHECK(sim::rope_equal(54, 512, 256, 10000.0f, false, 1, 4));
+    CHECK(sim::gate_equal(61, 8, 64, 4));
+    CHECK(sim::gate_equal(62, 2, 256, 5));
+    CHECK(sim::gate_equal(63, 3, 100, 4));
+    CHECK(sim::gate_equal(64, 1, 512, 5));
+}
+
+RT_TEST(fx3_attention_bodies_equal_the_twin_at_every_split) {
+    using namespace sim;
+    // GQA 8/2 at D = 64, page 16, three sequences (one of one key), split 1..8 including splits past the length.
+    const AttnCase a = attn_case(71, 8, 2, 64, 16, 8, {37, 1, 100, 120, 9}, {kPlain, kPlain, kPlain, kWide, kEdge});
+    for (int sp : {1, 2, 3, 5, 8}) CHECK(attn_equal(a, sp, nullptr));
+    // GQA 4/1 at D = 256, page 32, a split of more than 256 keys (two blocks of a threadgroup), page 1.
+    const AttnCase b = attn_case(72, 4, 1, 256, 32, 10, {300, 77, 50, 290}, {kPlain, kPlain, kTopLast, kWide});
+    for (int sp : {1, 4, 7}) CHECK(attn_equal(b, sp, nullptr));
+    const AttnCase b1 = attn_case(73, 2, 2, 64, 1, 40, {40, 13}, {kPlain, kPlain});
+    for (int sp : {1, 3, 40}) CHECK(attn_equal(b1, sp, nullptr));
+    // D = 512: two dims a thread.
+    const AttnCase d = attn_case(74, 2, 2, 512, 8, 4, {20, 9, 17}, {kPlain, kPlain, kTopLast});
+    for (int sp : {1, 2}) CHECK(attn_equal(d, sp, nullptr));
+}
+
+RT_TEST(fx3_attention_bodies_name_why_as_the_twin_does) {
+    using namespace sim;
+    // One sequence of each kind; the codes must be the twin's (attn_equal), and each kind must give its code.
+    const std::vector<int> kinds = {kPlain, kQBad, kKBad, kVBad, kNoKey, kTooLong, kPageOut, kRange, kZeroV};
+    const AttnCase c = attn_case(81, 4, 2, 64, 8, 6, {30, 25, 33, 17, 0, 49, 40, 12, 20}, kinds);
+    for (int sp : {1, 4}) {
+        std::vector<int> why;
+        CHECK(attn_equal(c, sp, &why));
+        auto at = [&](int b, int h) { return why[size_t(b) * 4 + size_t(h)]; };
+        for (int h = 0; h < 4; ++h) {
+            CHECK(at(0, h) == rt::kFxAttnOk);
+            CHECK(at(1, h) == (h == 1 ? rt::kFxAttnBad : rt::kFxAttnOk));
+            CHECK(at(2, h) == (h < 2 ? rt::kFxAttnBad : rt::kFxAttnOk));  // KV head 0 serves query heads 0, 1
+            CHECK(at(3, h) == (h >= 2 ? rt::kFxAttnBad : rt::kFxAttnOk));
+            CHECK(at(4, h) == rt::kFxAttnNoKey);
+            CHECK(at(5, h) == rt::kFxAttnLength);
+            CHECK(at(6, h) == rt::kFxAttnPage);
+            CHECK(at(7, h) == rt::kFxAttnRange);
+            CHECK(at(8, h) == rt::kFxAttnOk);
+        }
+    }
+}
+
 RT_TEST(the_metal_header_puts_every_preprocessor_line_at_a_line_start) {
     // The two kernel headers as rt_fx_qmv_mlx.h and rt_fx_ops_mlx.h join them.
     const std::string bad_def = "#define RTFX_BAD (-2147483647 - 1)\n";
     for (const std::string& h : {std::string(rtfx_metal_header()) + rtfxq_metal_header() + bad_def,
-                                 std::string(rtfx_metal_header()) + rtfxo_metal_header() + bad_def}) {
+                                 std::string(rtfx_metal_header()) + rtfxo_metal_header() + bad_def,
+                                 std::string(rtfx_metal_header()) + rtfxo_metal_header() + rtfxt_metal_header() +
+                                     rtfxa_metal_header() + bad_def}) {
         size_t bad = 0;
         for (size_t at = h.find("#define"); at != std::string::npos; at = h.find("#define", at + 1))
             bad += at != 0 && h[at - 1] != '\n';
@@ -355,7 +704,8 @@ RT_TEST(the_metal_header_puts_every_preprocessor_line_at_a_line_start) {
 RT_TEST(the_kernel_text_holds_no_float_type) {
     for (const char* t : {RTFXK_FROM_BF16(RTFX_EMIT_TEXT), RTFXK_ROWS(RTFX_EMIT_TEXT), RTFXK_REQUANT(RTFX_EMIT_TEXT),
                           RTFXK_ARGMAX(RTFX_EMIT_TEXT), RTFXK_NORM(RTFX_EMIT_TEXT), RTFXK_SWIGLU(RTFX_EMIT_TEXT),
-                          RTFXK_RESID(RTFX_EMIT_TEXT)}) {
+                          RTFXK_RESID(RTFX_EMIT_TEXT), RTFXK_ROPE(RTFX_EMIT_TEXT), RTFXK_GATE(RTFX_EMIT_TEXT),
+                          RTFXK_ATTN_PART(RTFX_EMIT_TEXT), RTFXK_ATTN_FINISH(RTFX_EMIT_TEXT)}) {
         const std::string s(t);
         for (const char* word : {"float", "half", "bfloat", "double"}) CHECK(s.find(word) == std::string::npos);
     }
