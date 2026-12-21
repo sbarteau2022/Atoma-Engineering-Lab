@@ -15,8 +15,9 @@ use super::code::{CodeSeam, SeamClass, SymbolFact};
 use om_ir::harness::Digest32;
 use om_ir::harness::{Ended, RefusalKind};
 use om_ir::harness_loop::{
-    ArgFault, ArgValue, AttemptFault, GraphFault, MemoryAnswer, MemoryOp, Message, NoteKind,
-    NoticeRole, PathFault, SchemaWhy, ToolOffer, MAX_WORKSPACE_FILE_BYTES,
+    ArgFault, ArgValue, AttemptFault, GraphFault, LibraryAnswer, LibraryFault, MemoryAnswer,
+    MemoryOp, Message, NoteKind, NoticeRole, PathFault, SchemaWhy, ToolOffer,
+    MAX_WORKSPACE_FILE_BYTES,
 };
 use om_ir::harness_loop::{CodeFault, MAX_SYMBOL_READ_BYTES};
 
@@ -553,6 +554,90 @@ pub(crate) fn memory_failed_text(op: MemoryOp) -> &'static str {
     }
 }
 
+/// The library answered (packet LIB-PORT). Built from the typed answer
+/// only; nothing in it is read from a clock. Answers the text and how many
+/// hits it lists.
+///
+/// ```text
+/// library: hits=N (answer sha256=D, bound=B bytes)
+/// [1 source="S" date_read="YYYY-MM-DD" receipt=R]
+/// the hit's text
+/// [2 source="S" date_read="YYYY-MM-DD" receipt=R text_bytes=L cut]
+/// the head of a text that did not fit
+/// [omitted: K of N hits beyond the byte bound]
+/// ```
+///
+/// The text is never longer than `bound` bytes (the plan's
+/// `max_shown_bytes`, at least 256, which the first line and the last
+/// always fit in). Hits are listed whole, in the library's order, while
+/// they fit; the first that does not is listed with the head of its text,
+/// cut at a character boundary, when at least one byte of it fits, and the
+/// rest are counted on the last line. Source and date are shown quoted
+/// ([`quoted`]): they are the library's bytes, not the harness's words.
+pub(crate) fn library_text(
+    answer: &LibraryAnswer,
+    digest: &Digest32,
+    bound: usize,
+) -> (String, u32) {
+    let n = answer.hits.len();
+    let mut out = format!("library: hits={n} (answer sha256={digest}, bound={bound} bytes)");
+    let foot = |left: usize| format!("\n[omitted: {left} of {n} hits beyond the byte bound]");
+    let mut shown = 0usize;
+    for (at, hit) in answer.hits.iter().enumerate() {
+        let label = format!(
+            "\n[{} source={} date_read={} receipt={}",
+            at + 1,
+            quoted(&hit.source),
+            quoted(&hit.date_read),
+            hit.receipt
+        );
+        // The last line is needed unless this hit is the last and fits
+        // whole.
+        let after = if at + 1 == n { 0 } else { foot(n).len() };
+        if out.len() + label.len() + 2 + hit.text.len() + after <= bound {
+            out.push_str(&label);
+            out.push_str("]\n");
+            out.push_str(&String::from_utf8_lossy(&hit.text));
+            shown += 1;
+            continue;
+        }
+        let cut_label = format!("{label} text_bytes={} cut]\n", hit.text.len());
+        let used = out.len() + cut_label.len() + foot(n).len();
+        let cut = cut_at(&hit.text, bound.saturating_sub(used));
+        if cut > 0 {
+            out.push_str(&cut_label);
+            out.push_str(&String::from_utf8_lossy(&hit.text[..cut]));
+            shown += 1;
+        }
+        break;
+    }
+    if shown < n {
+        out.push_str(&foot(n - shown));
+    }
+    (out, shown as u32)
+}
+
+/// The library gave no usable answer (packet LIB-PORT). The port's words
+/// are a fault, not here: the text is fixed for each kind.
+pub(crate) fn library_failed_text(fault: LibraryFault) -> String {
+    let why = match fault {
+        LibraryFault::Unreachable => "it could not be reached",
+        LibraryFault::TlsRefused => "the connection's TLS rule refused it",
+        LibraryFault::Refused => "it answered an error status",
+        LibraryFault::BadReply => "its reply was not one the harness can read",
+        LibraryFault::NotAsked => {
+            return format!(
+                "error: the library was not asked: the query is not one it takes ({}). Nothing was sent.",
+                fault.word()
+            )
+        }
+    };
+    format!(
+        "error: the library gave no answer: {why} ({}). The query was asked once and is not retried by the harness.",
+        fault.word()
+    )
+}
+
 /// A call other than the restate tool while a readback is due (packet
 /// CTX-1b).
 pub(crate) fn readback_due_text(reset: u32, restate_tool: &[u8]) -> String {
@@ -895,6 +980,74 @@ mod tests {
                 .unwrap();
             let kept = clipped.matches('\u{20ac}').count() * 3;
             assert_eq!(kept + dropped, text.len(), "limit {limit}: {clipped}");
+        }
+    }
+    /// Packet LIB-PORT: the library's shown text is held to every byte
+    /// bound a plan may carry. At the bound that is exactly the whole
+    /// text's length every hit is shown whole; one byte under it the text
+    /// still fits and says what it left out; and at no bound is the text
+    /// longer than the bound, the line of what was left out included.
+    #[test]
+    fn the_library_text_fits_every_bound_and_is_whole_at_its_own_length() {
+        use om_ir::harness_loop::{LibraryAnswer, LibraryItem};
+        let hit = |n: u8, text: &str| LibraryItem {
+            source: format!("https://example.org/{n}").into_bytes(),
+            date_read: b"2026-11-02".to_vec(),
+            receipt: Digest32([n; 32]),
+            text: text.as_bytes().to_vec(),
+        };
+        let answer = LibraryAnswer {
+            library: Digest32([7; 32]),
+            raw: Digest32([8; 32]),
+            hits: vec![
+                hit(1, "a short finding"),
+                hit(2, &"the second finding is longer. ".repeat(6)),
+                hit(3, "the third"),
+            ],
+        };
+        let digest = Digest32([9; 32]);
+        // The whole text's length is found at a bound of the same number
+        // of digits, so the header is the same.
+        let (whole, n) = library_text(&answer, &digest, 9999);
+        assert_eq!(n, 3);
+        assert!(
+            !whole.contains("omitted") && !whole.contains(" cut]"),
+            "{whole}"
+        );
+        let full = whole.len() - 1; // "bound=999" is one digit shorter
+        assert!((300..1000).contains(&full), "{full}");
+        let (exact, n) = library_text(&answer, &digest, full);
+        assert_eq!((exact.len(), n), (full, 3), "{exact}");
+        assert!(
+            !exact.contains("omitted") && !exact.contains(" cut]"),
+            "{exact}"
+        );
+        let (under, n) = library_text(&answer, &digest, full - 1);
+        assert!(under.len() < full, "{under}");
+        assert!(n < 3 || under.contains(" cut]"), "{under}");
+        for bound in 256..=full + 2 {
+            let (text, shown) = library_text(&answer, &digest, bound);
+            assert!(
+                text.len() <= bound,
+                "bound {bound}: {} bytes: {text}",
+                text.len()
+            );
+            assert!(shown <= 3, "bound {bound}");
+            let left = 3 - shown;
+            assert_eq!(
+                text.ends_with(&format!(
+                    "\n[omitted: {left} of 3 hits beyond the byte bound]"
+                )),
+                left > 0,
+                "bound {bound}: {text}"
+            );
+            for at in 1..=3u32 {
+                assert_eq!(
+                    text.contains(&format!("\n[{at} source=")),
+                    at <= shown,
+                    "bound {bound}: {text}"
+                );
+            }
         }
     }
 }

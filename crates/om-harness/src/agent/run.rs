@@ -256,8 +256,8 @@ use super::code::{self, CodePort, CodeRefusal};
 use super::graph::{self, GraphSection, LinkKind, Node};
 use super::log::LoopLog;
 use super::ports::{
-    Dispatched, LoopPorts, MemoryPort, ModelPort, RunControl, ToolPort, TurnAnswer, TurnPort,
-    VerifierPort, VerifyAnswer,
+    Dispatched, LibraryError, LibraryPort, LoopPorts, MemoryPort, ModelPort, RunControl, ToolPort,
+    TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
 };
 use super::shown;
 use super::sitrep::{self, SitrepFacts};
@@ -270,13 +270,13 @@ use om_ir::harness::{Budget, Command, Digest32, Dispatch, Ended, GrantUse, Refus
 use om_ir::harness_loop::{
     decode_span, encode_note, encode_span, note_fields, tool_dispatch, ArchivePolicy, ArgValue,
     AttemptBody, AttemptFault, CallArgs, CallRecord, CallRef, CallRefusal, CodeFault, Confinement,
-    Disposition, EntryKind, GateResult, GraphFault, HandedBody, InputPoint, LivePolicy,
-    LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply,
-    ModelRequest, NativeCall, NoteKind, NoticeRole, NoticeWhen, ParamType, PathFault, ReplyRecord,
-    ResetBody, ResetMemory, ResetPolicy, SchemaWhy, SkipCause, SummaryLabel, SummaryRecord,
-    TextYieldBody, TokenCeiling, ToolDecl, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource,
-    UserTurnBody, YieldNext, MAX_SYMBOL_READ_BYTES, MAX_USER_TURN_BYTES, MIN_MODEL_CALL_MILLIS,
-    REPORT_BYTES_PER_TOKEN,
+    Disposition, EntryKind, GateResult, GraphFault, HandedBody, InputPoint, LibraryFault,
+    LivePolicy, LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message, ModelFailureKind,
+    ModelReply, ModelRequest, NativeCall, NoteKind, NoticeRole, NoticeWhen, ParamType, PathFault,
+    ReplyRecord, ResetBody, ResetMemory, ResetPolicy, SchemaWhy, SkipCause, SummaryLabel,
+    SummaryRecord, TextYieldBody, TokenCeiling, ToolDecl, ToolTarget, TurnBody, TurnFrom,
+    TurnShape, TurnSource, UserTurnBody, YieldNext, MAX_SYMBOL_READ_BYTES, MAX_USER_TURN_BYTES,
+    MIN_MODEL_CALL_MILLIS, REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 
@@ -499,6 +499,9 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     restated_turn: Option<u32>,
     /// Packet CTX-2: present only when the plan names a workspace.
     workspace: Option<&'a mut dyn WorkspacePort>,
+    /// Packet LIB-PORT: present only when the plan names a library, with
+    /// the identity the port gave at open (the plan's).
+    library: Option<(&'a mut dyn LibraryPort, Digest32)>,
     /// Packet CODE-4: present only when the plan names a code graph, and
     /// then the graph whose digest the plan names.
     code: Option<&'a dyn CodePort>,
@@ -630,6 +633,7 @@ pub fn run_loop_verified<S: DeliverableStore + ?Sized>(
         workspace: None,
         turns: None,
         code: None,
+        library: None,
     };
     open(plan, model, tools, control, store, ports)?.run()
 }
@@ -664,6 +668,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         workspace,
         turns,
         code,
+        library,
     } = ports;
     let parts = plan.parts();
     let turn_port = match parts.policy.turns.as_ref().map(|t| &t.source) {
@@ -782,6 +787,43 @@ fn open<'a, S: DeliverableStore + ?Sized>(
             Some(port)
         }
     };
+    // Packet LIB-PORT: the plan names the library by identity, so a port
+    // over another endpoint or collection does not open the run; a port
+    // beside a plan that names no library is refused too, since nothing
+    // would ask it.
+    let library = match (&parts.policy.library, library) {
+        (None, None) => None,
+        (None, Some(_)) => {
+            return Err(LoopAbort::unopened(refuse(
+                "a library port was given and the plan names no library",
+                "library=none",
+            )))
+        }
+        (Some(named), None) => {
+            return Err(LoopAbort::unopened(refuse(
+                "the plan names a library and no library port was given",
+                format!(
+                    "library={}, host={}",
+                    named.library,
+                    String::from_utf8_lossy(&named.host)
+                ),
+            )))
+        }
+        (Some(named), Some(port)) => {
+            let found = port.identity();
+            if found != named.library {
+                return Err(LoopAbort::unopened(refuse(
+                    "the library port is not the library the plan names",
+                    format!(
+                        "plan library={}, port library={found}, host={}",
+                        named.library,
+                        String::from_utf8_lossy(&named.host)
+                    ),
+                )));
+            }
+            Some((port, found))
+        }
+    };
     let head = vec![
         Message::System(parts.system.clone()),
         Message::User(parts.task.clone()),
@@ -865,6 +907,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         restated_turn: None,
         workspace,
         code,
+        library,
         reset_graphs: Vec::new(),
         turn_port,
         user_turn,
@@ -3005,6 +3048,115 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         Ok((
                             record(raw, Disposition::MemoryFailed { op, memory }, text),
                             text.to_string(),
+                        ))
+                    }
+                }
+            }
+            ToolTarget::LibraryQuery => {
+                // Packet LIB-PORT. The port is asked once; whatever it
+                // answers, this call is never asked again. The query's
+                // bytes and the typed answer are stored, so replay answers
+                // without a library.
+                let Some(query) = text_arg(values, b"query") else {
+                    return Err(refuse(
+                        "a library query passed the schema check and lacks its string",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                // A query a library cannot take as text is refused here by
+                // its schema, before the port: not UTF-8, or white space
+                // alone.
+                let why = match std::str::from_utf8(query) {
+                    Err(_) => Some(SchemaWhy::NotText),
+                    Ok(text) if text.trim().is_empty() => Some(SchemaWhy::Empty),
+                    Ok(_) => None,
+                };
+                if let Some(why) = why {
+                    return Ok(refused(
+                        CallRefusal::Schema {
+                            field: sha256(b"query"),
+                            why,
+                        },
+                        raw,
+                        shown::schema_text(&call.name, b"query", why),
+                    ));
+                }
+                let Some(policy) = &parts.policy.library else {
+                    return Err(refuse(
+                        "a library tool is declared by a plan that names no library (the plan check rules this out)",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                let query_digest = self.store.put(query)?;
+                let Some((port, library)) = self.library.as_mut() else {
+                    return Err(refuse(
+                        "the plan names a library and no library port was given",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                let library = *library;
+                let answered = port.query(query, policy.max_hits);
+                self.after_tool(index);
+                let checked = answered.and_then(|answer| {
+                    if answer.library != library {
+                        return Err(LibraryError::new(
+                            LibraryFault::BadReply,
+                            format!(
+                                "the answer names another library (asked={library}, answered={})",
+                                answer.library
+                            ),
+                        ));
+                    }
+                    if answer.hits.len() > policy.max_hits as usize {
+                        return Err(LibraryError::new(
+                            LibraryFault::BadReply,
+                            format!(
+                                "the answer holds more hits than were asked for (hits={}, asked={})",
+                                answer.hits.len(),
+                                policy.max_hits
+                            ),
+                        ));
+                    }
+                    let bytes = answer
+                        .encode()
+                        .map_err(|e| LibraryError::new(LibraryFault::BadReply, e.to_string()))?;
+                    Ok((answer, bytes))
+                });
+                match checked {
+                    Ok((answer, bytes)) => {
+                        let digest = self.store.put(&bytes)?;
+                        let (text, listed) =
+                            shown::library_text(&answer, &digest, policy.max_shown_bytes as usize);
+                        Ok((
+                            record(
+                                raw,
+                                Disposition::LibraryQueried {
+                                    library,
+                                    query: query_digest,
+                                    raw: answer.raw,
+                                    answer: digest,
+                                    hits: answer.hits.len() as u32,
+                                    shown: listed,
+                                },
+                                &text,
+                            ),
+                            text,
+                        ))
+                    }
+                    Err(e) => {
+                        self.fault(FaultSite::ToolCall { call: index }, e.to_string());
+                        let text = shown::library_failed_text(e.fault);
+                        Ok((
+                            record(
+                                raw,
+                                Disposition::LibraryFailed {
+                                    library,
+                                    query: query_digest,
+                                    fault: e.fault,
+                                },
+                                &text,
+                            ),
+                            text,
                         ))
                     }
                 }

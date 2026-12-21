@@ -17,10 +17,14 @@
 //!   the key, read from a variable whose name a flag gives, never shown.
 //! - [`http`]: a blocking HTTP/1.1 client, TLS by rustls behind the feature
 //!   `tls` (off by default, as `om-server`'s `upstream-tls`).
+//! - [`http1`]: the one HTTP/1.1 response reader of the harness's edges
+//!   (this crate's client and `om-harness-model`'s model client).
 //! - [`entry`]: what may be written to the library (public-source research
 //!   with source, date read and pull receipt) and how a point read back is
 //!   checked.
 //! - [`library`]: the Qdrant REST client (BM25 on the server).
+//! - [`port`]: the library behind the loop's library port (packet LIB-PORT):
+//!   the model's `library_query` tool, read-only.
 //! - [`pull`]: the read path's record by digest, and the entries the
 //!   short-term memory's commit takes.
 //! - [`queue`]: the write path's chained queue in the run folder.
@@ -42,7 +46,9 @@ pub mod endpoint;
 pub mod entry;
 pub mod export;
 pub mod http;
+pub mod http1;
 pub mod library;
 pub mod otlp;
+pub mod port;
 pub mod pull;
 pub mod queue;

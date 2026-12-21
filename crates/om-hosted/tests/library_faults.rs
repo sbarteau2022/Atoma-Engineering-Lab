@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{answer, capture, scratch};
+use common::{answer, capture, point_json, scratch};
 use om_hosted::endpoint::{Endpoint, Secret};
 use om_hosted::entry::ResearchEntry;
 use om_hosted::http::Client;
@@ -89,15 +89,6 @@ fn a_remote_plain_host_is_refused_before_any_connection() {
         let why = Endpoint::parse(url, "--url").unwrap_err().to_string();
         assert!(why.contains("loopback host only"), "{url}: {why}");
     }
-}
-
-/// One point as the server returns it: the id and the payload of the exact
-/// body this client writes for `e`.
-fn point_json(e: &ResearchEntry, supersedes: &[om_hosted::entry::PointId]) -> String {
-    let body = String::from_utf8(Library::upsert_body(e, supersedes)).unwrap();
-    let at = body.find("\"payload\":").unwrap() + "\"payload\":".len();
-    let payload = &body[at..body.len() - 3];
-    format!("{{\"id\":\"{}\",\"payload\":{payload}}}", e.point().text())
 }
 
 fn requests(got: &std::sync::mpsc::Receiver<Vec<u8>>, n: usize) -> Vec<String> {

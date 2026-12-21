@@ -2,26 +2,33 @@
 //! connection, over TLS for every host that is not loopback.
 //!
 //! Provenance: written in this repository (2026-12-20). No HTTP client crate
-//! is in the workspace's lock file; `om-harness-model::http` is the model
-//! edge's own plain client, which this crate cannot depend on (that crate
-//! depends on this one), so the reader is written again here. Owed: one
-//! reader for both edges. TLS is rustls 0.23 with the aws-lc-rs provider and
-//! the platform's trust roots, the versions `om-server`'s relay already locks.
+//! is in the workspace's lock file. TLS is rustls 0.23 with the aws-lc-rs
+//! provider and the platform's trust roots, the versions `om-server`'s relay
+//! already locks. Until packet LIB-PORT (2026-12-21) this file held a second
+//! response reader of its own, looser than the model edge's; the answer is
+//! now read by [`crate::http1`], the one reader of both edges.
 //!
 //! What it does: writes `METHOD PATH HTTP/1.1` with `Host`, `Content-Type`
 //! (when there is a body), `Content-Length`, `Connection: close` and at most
-//! one key header; reads the status line, the headers and a body framed by
-//! `Content-Length`, by `chunked`, or by the end of the stream; refuses a
-//! body over the caller's bound. No redirect is followed, no proxy is used,
-//! no cookie is kept, nothing is retried here.
+//! one key header; the answer is read by [`crate::http1::read_response`]
+//! (strict status line and headers, a body framed by `Content-Length`, by
+//! `chunked`, or by the end of the stream, refused over the caller's bound).
+//! No redirect is followed, no proxy is used, no cookie is kept, nothing is
+//! retried here.
+//!
+//! The time limit: `timeout` bounds each connection attempt, and then one
+//! wall budget of `timeout` bounds the TLS handshake, the request's write and
+//! the whole answer's read together (before LIB-PORT it bounded each read on
+//! its own, so a server sending a byte at a time could stretch it).
 //!
 //! What an error says: the endpoint's host and port, the step that failed and
 //! the system's words for it. Never a header, a body or a key: every text
-//! passes through [`crate::endpoint::scrub`].
+//! passes through [`crate::endpoint::scrub`]. [`Client::try_call`] also says
+//! which kind of failure it was ([`Fault`]).
 
 use crate::endpoint::{scrub, Endpoint, Secret};
+use crate::http1::{self, Deadline, HttpError};
 use om_ir::OmError;
-use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::time::Duration;
@@ -46,21 +53,60 @@ impl std::fmt::Debug for Client {
     }
 }
 
-/// One answer.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Response {
-    pub status: u16,
-    pub body: Vec<u8>,
+pub use crate::http1::Response;
+
+/// Which kind of failure a call had. The text beside it says the rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// No answer came: the host did not resolve, no connection was made,
+    /// the connection broke or ended early, or the time limit passed.
+    Unreachable,
+    /// The TLS rule refused the connection: a plain endpoint resolved to an
+    /// address that is not loopback, the host is not a server name, or the
+    /// handshake failed (a certificate the trust roots do not cover
+    /// included).
+    Tls,
+    /// An answer came that is not HTTP/1.1 as [`crate::http1`] reads it, or
+    /// is over its bound.
+    BadAnswer,
+    /// The call was not made: its path holds a character this client does
+    /// not send.
+    NotSent,
 }
 
-/// The largest header block read.
-const MAX_HEAD: usize = 64 * 1024;
+/// A call that failed: its kind and its words (scrubbed of the key).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallError {
+    pub fault: Fault,
+    pub text: String,
+}
+
+impl From<CallError> for OmError {
+    fn from(e: CallError) -> OmError {
+        OmError::Refused(e.text)
+    }
+}
 
 fn refuse(endpoint: &Endpoint, what: &str, detail: impl std::fmt::Display) -> OmError {
-    OmError::Refused(format!(
+    OmError::Refused(refuse_text(endpoint, what, detail))
+}
+
+fn refuse_text(endpoint: &Endpoint, what: &str, detail: impl std::fmt::Display) -> String {
+    format!(
         "om-hosted http: {what} (endpoint={}, {detail})",
         endpoint.authority()
-    ))
+    )
+}
+
+/// The kind of a failure of the reader.
+fn fault_of(e: &HttpError) -> Fault {
+    match e {
+        HttpError::Url(_) => Fault::NotSent,
+        HttpError::Connect(_) | HttpError::Io(_) | HttpError::TimedOut | HttpError::Cut(_) => {
+            Fault::Unreachable
+        }
+        HttpError::Protocol(_) | HttpError::TooLarge(_) => Fault::BadAnswer,
+    }
 }
 
 /// A header name: an RFC 9110 token, lower case.
@@ -167,46 +213,75 @@ impl Client {
         body: Option<&[u8]>,
         max_body: usize,
     ) -> Result<Response, OmError> {
+        Ok(self.try_call(method, path, body, max_body)?)
+    }
+
+    /// [`Self::call`], with the kind of a failure beside its words.
+    pub fn try_call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        max_body: usize,
+    ) -> Result<Response, CallError> {
+        let ep = &self.endpoint;
+        let failed = |fault: Fault, text: String| CallError {
+            fault,
+            text: scrub(self.secret(), text),
+        };
         if !path.starts_with('/')
             || !path
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"/._-?=&%".contains(&b))
         {
-            return Err(refuse(
-                &self.endpoint,
-                "a request path holds a character this client does not send",
-                format!("len={}", path.len()),
+            return Err(failed(
+                Fault::NotSent,
+                refuse_text(
+                    ep,
+                    "a request path holds a character this client does not send",
+                    format!("len={}", path.len()),
+                ),
             ));
         }
         let bytes = self.request_bytes(method, path, body);
-        let stream = self.connect()?;
-        let result = match stream {
-            Conn::Plain(mut s) => exchange(&mut s, &bytes, max_body),
-            #[cfg(feature = "tls")]
-            Conn::Tls(mut s) => exchange(&mut *s, &bytes, max_body),
-        };
-        result.map_err(|what| {
-            OmError::Refused(scrub(
-                self.secret(),
-                format!(
-                    "om-hosted http: {what} (endpoint={}, method={method})",
-                    self.endpoint.authority()
-                ),
-            ))
-        })
+        let (mut conn, deadline) = self
+            .connect()
+            .map_err(|(fault, text)| failed(fault, text))?;
+        let wire = conn.wire();
+        http1::write_all(wire, &bytes, &deadline)
+            .and_then(|()| http1::read_response(wire, &deadline, max_body, true))
+            .map_err(|e| {
+                failed(
+                    fault_of(&e),
+                    format!(
+                        "om-hosted http: {e} (endpoint={}, method={method})",
+                        ep.authority()
+                    ),
+                )
+            })
     }
 
-    fn connect(&self) -> Result<Conn, OmError> {
+    /// The connection, any TLS handshake done, and the deadline of the
+    /// exchange on it.
+    fn connect(&self) -> Result<(Conn, Deadline), (Fault, String)> {
         let ep = &self.endpoint;
         let addrs: Vec<_> = (ep.host.as_str(), ep.port)
             .to_socket_addrs()
-            .map_err(|e| refuse(ep, "the host does not resolve", format!("error=\"{e}\"")))?
+            .map_err(|e| {
+                (
+                    Fault::Unreachable,
+                    refuse_text(ep, "the host does not resolve", format!("error=\"{e}\"")),
+                )
+            })?
             .collect();
         if !ep.tls && !addrs.iter().all(|a| a.ip().is_loopback()) {
-            return Err(refuse(
-                ep,
-                "a plain endpoint resolved to an address that is not loopback",
-                "rule=tls",
+            return Err((
+                Fault::Tls,
+                refuse_text(
+                    ep,
+                    "a plain endpoint resolved to an address that is not loopback",
+                    "rule=tls",
+                ),
             ));
         }
         let mut last = None;
@@ -221,33 +296,61 @@ impl Client {
             }
         }
         let Some(tcp) = tcp else {
-            return Err(refuse(
-                ep,
-                "cannot connect",
-                format!(
-                    "error=\"{}\"",
-                    last.map_or("no address".to_string(), |e| e.to_string())
+            return Err((
+                Fault::Unreachable,
+                refuse_text(
+                    ep,
+                    "cannot connect",
+                    format!(
+                        "error=\"{}\"",
+                        last.map_or("no address".to_string(), |e| e.to_string())
+                    ),
                 ),
             ));
         };
-        tcp.set_read_timeout(Some(self.timeout))
-            .and_then(|()| tcp.set_write_timeout(Some(self.timeout)))
-            .map_err(|e| refuse(ep, "cannot set the time limit", format!("error=\"{e}\"")))?;
         let _ = tcp.set_nodelay(true);
+        let deadline = Deadline::after(self.timeout);
         #[cfg(feature = "tls")]
         if let Some(config) = &self.tls {
-            let name = rustls::pki_types::ServerName::try_from(ep.host.clone()).map_err(|e| {
-                refuse(
-                    ep,
-                    "the host is not a TLS server name",
-                    format!("error=\"{e}\""),
-                )
-            })?;
-            let conn = rustls::ClientConnection::new(config.clone(), name)
-                .map_err(|e| refuse(ep, "TLS setup failed", format!("error=\"{e}\"")))?;
-            return Ok(Conn::Tls(Box::new(rustls::StreamOwned::new(conn, tcp))));
+            let tls = |what: &str, e: &dyn std::fmt::Display| {
+                (Fault::Tls, refuse_text(ep, what, format!("error=\"{e}\"")))
+            };
+            let name = rustls::pki_types::ServerName::try_from(ep.host.clone())
+                .map_err(|e| tls("the host is not a TLS server name", &e))?;
+            let mut conn = rustls::ClientConnection::new(config.clone(), name)
+                .map_err(|e| tls("TLS setup failed", &e))?;
+            let mut tcp = tcp;
+            // The handshake is done here, before any byte of the request,
+            // so that a certificate the roots do not cover is a TLS refusal
+            // by kind and not a write that failed.
+            while conn.is_handshaking() {
+                let left = deadline.left().map_err(|e| {
+                    (
+                        Fault::Unreachable,
+                        refuse_text(ep, "the TLS handshake did not finish", e),
+                    )
+                })?;
+                tcp.set_read_timeout(Some(left))
+                    .and_then(|()| tcp.set_write_timeout(Some(left)))
+                    .and_then(|()| conn.complete_io(&mut tcp).map(|_| ()))
+                    .map_err(|e| match e.kind() {
+                        std::io::ErrorKind::InvalidData => tls("the TLS handshake failed", &e),
+                        _ => (
+                            Fault::Unreachable,
+                            refuse_text(
+                                ep,
+                                "the connection broke in the TLS handshake",
+                                format!("error=\"{e}\""),
+                            ),
+                        ),
+                    })?;
+            }
+            return Ok((
+                Conn::Tls(Box::new(rustls::StreamOwned::new(conn, tcp))),
+                deadline,
+            ));
         }
-        Ok(Conn::Plain(tcp))
+        Ok((Conn::Plain(tcp), deadline))
     }
 }
 
@@ -255,6 +358,17 @@ enum Conn {
     Plain(TcpStream),
     #[cfg(feature = "tls")]
     Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+}
+
+impl Conn {
+    /// The connection as the one reader's wire.
+    fn wire(&mut self) -> &mut dyn http1::Wire {
+        match self {
+            Conn::Plain(s) => s,
+            #[cfg(feature = "tls")]
+            Conn::Tls(s) => &mut **s,
+        }
+    }
 }
 
 #[cfg(feature = "tls")]
@@ -321,247 +435,9 @@ fn tls_config(
     Ok(std::sync::Arc::new(config))
 }
 
-/// Writes `request` and reads one answer. The error is a short text without
-/// any byte of the request or the answer.
-fn exchange<S: Read + Write>(
-    s: &mut S,
-    request: &[u8],
-    max_body: usize,
-) -> Result<Response, String> {
-    s.write_all(request)
-        .and_then(|()| s.flush())
-        .map_err(|e| format!("cannot send the request (error=\"{e}\")"))?;
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 8192];
-    let head_end = loop {
-        if let Some(i) = find(&buf, b"\r\n\r\n") {
-            break i;
-        }
-        if buf.len() > MAX_HEAD {
-            return Err(format!(
-                "the answer's header is longer than {MAX_HEAD} bytes"
-            ));
-        }
-        let n = read_some(s, &mut chunk)?;
-        if n == 0 {
-            return Err("the connection closed before the answer's header ended".to_string());
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    };
-    let head = std::str::from_utf8(&buf[..head_end])
-        .map_err(|_| "the answer's header is not UTF-8".to_string())?;
-    let mut lines = head.split("\r\n");
-    let status_line = lines.next().unwrap_or("");
-    let mut parts = status_line.splitn(3, ' ');
-    let version = parts.next().unwrap_or("");
-    if version != "HTTP/1.1" && version != "HTTP/1.0" {
-        return Err("the answer is not HTTP/1.x".to_string());
-    }
-    let status: u16 = parts
-        .next()
-        .and_then(|c| c.parse().ok())
-        .filter(|c| (100..=599).contains(c))
-        .ok_or_else(|| "the answer's status code is not a number".to_string())?;
-    let mut length: Option<usize> = None;
-    let mut chunked = false;
-    for line in lines {
-        let Some((name, value)) = line.split_once(':') else {
-            return Err("an answer header line has no ':'".to_string());
-        };
-        let value = value.trim();
-        if name.eq_ignore_ascii_case("content-length") {
-            let n: usize = value
-                .parse()
-                .map_err(|_| "the answer's Content-Length is not a number".to_string())?;
-            if length.is_some_and(|l| l != n) {
-                return Err("the answer has two different Content-Length headers".to_string());
-            }
-            length = Some(n);
-        } else if name.eq_ignore_ascii_case("transfer-encoding") {
-            if value.eq_ignore_ascii_case("chunked") {
-                chunked = true;
-            } else {
-                return Err("the answer's Transfer-Encoding is not chunked".to_string());
-            }
-        }
-    }
-    let mut rest = buf[head_end + 4..].to_vec();
-    let body = if chunked {
-        read_chunked(s, rest, max_body)?
-    } else if let Some(n) = length {
-        if n > max_body {
-            return Err(format!(
-                "the answer's body is over the bound (bytes={n}, bound={max_body})"
-            ));
-        }
-        while rest.len() < n {
-            let got = read_some(s, &mut chunk)?;
-            if got == 0 {
-                return Err("the connection closed inside the answer's body".to_string());
-            }
-            rest.extend_from_slice(&chunk[..got]);
-        }
-        rest.truncate(n);
-        rest
-    } else {
-        loop {
-            if rest.len() > max_body {
-                return Err(format!(
-                    "the answer's body is over the bound (bound={max_body})"
-                ));
-            }
-            let got = read_some(s, &mut chunk)?;
-            if got == 0 {
-                break rest;
-            }
-            rest.extend_from_slice(&chunk[..got]);
-        }
-    };
-    Ok(Response { status, body })
-}
-
-fn read_some<S: Read>(s: &mut S, chunk: &mut [u8]) -> Result<usize, String> {
-    loop {
-        match s.read(chunk) {
-            Ok(n) => return Ok(n),
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            // A TLS peer that closes without close_notify after the whole
-            // body was framed is handled by the framing; here it ends a read.
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(0),
-            Err(e) => return Err(format!("cannot read the answer (error=\"{e}\")")),
-        }
-    }
-}
-
-fn read_chunked<S: Read>(s: &mut S, mut buf: Vec<u8>, max_body: usize) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    let mut chunk = [0u8; 8192];
-    let mut fill = |buf: &mut Vec<u8>, s: &mut S| -> Result<(), String> {
-        let n = read_some(s, &mut chunk)?;
-        if n == 0 {
-            return Err("the connection closed inside a chunked body".to_string());
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        Ok(())
-    };
-    loop {
-        let line_end = loop {
-            if let Some(i) = find(&buf, b"\r\n") {
-                break i;
-            }
-            fill(&mut buf, s)?;
-        };
-        let size_text = std::str::from_utf8(&buf[..line_end])
-            .map_err(|_| "a chunk size is not UTF-8".to_string())?;
-        let size_text = size_text.split(';').next().unwrap_or("").trim();
-        let size = usize::from_str_radix(size_text, 16)
-            .map_err(|_| "a chunk size is not hexadecimal".to_string())?;
-        buf.drain(..line_end + 2);
-        if size == 0 {
-            return Ok(out);
-        }
-        if out.len() + size > max_body {
-            return Err(format!(
-                "the answer's body is over the bound (bound={max_body})"
-            ));
-        }
-        while buf.len() < size + 2 {
-            fill(&mut buf, s)?;
-        }
-        if &buf[size..size + 2] != b"\r\n" {
-            return Err("a chunk does not end with CRLF".to_string());
-        }
-        out.extend_from_slice(&buf[..size]);
-        buf.drain(..size + 2);
-    }
-}
-
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct ByteWire {
-        input: std::io::Cursor<Vec<u8>>,
-        written: Vec<u8>,
-    }
-    impl Read for ByteWire {
-        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
-            // One byte at a time: every framing path is crossed by a read
-            // boundary.
-            let n = b.len().min(1);
-            self.input.read(&mut b[..n])
-        }
-    }
-    impl Write for ByteWire {
-        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-            self.written.extend_from_slice(b);
-            Ok(b.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    fn run(answer: &[u8], max: usize) -> Result<Response, String> {
-        let mut f = ByteWire {
-            input: std::io::Cursor::new(answer.to_vec()),
-            written: Vec::new(),
-        };
-        exchange(&mut f, b"GET / HTTP/1.1\r\n\r\n", max)
-    }
-
-    #[test]
-    fn the_three_framings_read_the_same_body() {
-        let a = run(
-            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhelloEXTRA",
-            100,
-        )
-        .unwrap();
-        let b = run(
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhe\r\n3;x=y\r\nllo\r\n0\r\n\r\n",
-            100,
-        )
-        .unwrap();
-        let c = run(b"HTTP/1.0 200 OK\r\n\r\nhello", 100).unwrap();
-        for r in [&a, &b, &c] {
-            assert_eq!((r.status, r.body.as_slice()), (200, &b"hello"[..]));
-        }
-    }
-
-    #[test]
-    fn malformed_answers_are_refused() {
-        for (answer, why) in [
-            (&b"SMTP 220\r\n\r\n"[..], "not HTTP"),
-            (b"HTTP/1.1 abc\r\n\r\n", "status code"),
-            (
-                b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nshort",
-                "closed inside",
-            ),
-            (
-                b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab",
-                "two different",
-            ),
-            (
-                b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n",
-                "over the bound",
-            ),
-            (
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n",
-                "not chunked",
-            ),
-            (
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
-                "hexadecimal",
-            ),
-            (b"HTTP/1.1 200 OK\r\nnocolon\r\n\r\n", "no ':'"),
-        ] {
-            let e = run(answer, 100).unwrap_err();
-            assert!(e.contains(why), "{e} / {why}");
-        }
-    }
 
     #[test]
     fn the_key_header_is_written_once_and_last() {

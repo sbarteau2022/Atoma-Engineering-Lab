@@ -135,6 +135,7 @@ fn try_run(
 ) -> Result<LoopRun, Box<LoopAbort>> {
     let mut tools = EnginePort::new(&rig.engine);
     let ports = LoopPorts {
+        library: None,
         code,
         verifier: None,
         memory: None,

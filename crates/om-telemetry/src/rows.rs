@@ -64,6 +64,13 @@ pub enum DecisionKind {
     MemoryAnswered,
     /// The memory port could not answer. `choice` is `commit` or `recall`.
     MemoryFailed,
+    /// The library port answered a query (packet LIB-PORT). `choice` is
+    /// `queried`; `arg` is the hits of the answer.
+    LibraryAnswered,
+    /// The library port gave no usable answer. `choice` is the fault's
+    /// word: `unreachable`, `tls_refused`, `refused`, `bad_reply` or
+    /// `not_asked`.
+    LibraryFailed,
     /// An attempt at the gate was measured (packet LOOP-2, the `Attempt`
     /// entry). `choice` is `passed`, `moved`, `not_moved` or `stalled`;
     /// `arg` is the attempt's number.
@@ -124,7 +131,7 @@ pub enum DecisionKind {
 
 impl DecisionKind {
     /// Every kind, in the order of the table in the module docs.
-    pub const ALL: [DecisionKind; 32] = [
+    pub const ALL: [DecisionKind; 34] = [
         DecisionKind::Open,
         DecisionKind::Archive,
         DecisionKind::Intent,
@@ -143,6 +150,8 @@ impl DecisionKind {
         DecisionKind::NoteKept,
         DecisionKind::MemoryAnswered,
         DecisionKind::MemoryFailed,
+        DecisionKind::LibraryAnswered,
+        DecisionKind::LibraryFailed,
         DecisionKind::Attempt,
         DecisionKind::Reset,
         DecisionKind::ReadbackOk,
@@ -180,6 +189,8 @@ impl DecisionKind {
             DecisionKind::NoteKept => "note_kept",
             DecisionKind::MemoryAnswered => "memory_answered",
             DecisionKind::MemoryFailed => "memory_failed",
+            DecisionKind::LibraryAnswered => "library_answered",
+            DecisionKind::LibraryFailed => "library_failed",
             DecisionKind::Attempt => "attempt",
             DecisionKind::Reset => "reset",
             DecisionKind::ReadbackOk => "readback_ok",

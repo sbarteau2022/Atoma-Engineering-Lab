@@ -81,6 +81,7 @@ fn run_over(
     let mut t = tree(&BASE);
     let coded = p.parts().policy.code.is_some();
     let ports = LoopPorts {
+        library: None,
         code: if coded { Some(&t.code) } else { None },
         verifier: None,
         memory: None,

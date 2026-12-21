@@ -19,18 +19,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-const ALPHA: &str = "MARKER-ALPHA";
-const BRAVO: &str = "MARKER-BRAVO";
+pub(super) const ALPHA: &str = "MARKER-ALPHA";
+pub(super) const BRAVO: &str = "MARKER-BRAVO";
 
 /// The protocol peer with one routed script per marker.
-struct RoutedPeer {
+pub(super) struct RoutedPeer {
     child: Child,
     addr: String,
     _dir: TempDir,
 }
 
 impl RoutedPeer {
-    fn start(routes: &[(&str, Vec<String>)]) -> RoutedPeer {
+    pub(super) fn start(routes: &[(&str, Vec<String>)]) -> RoutedPeer {
         let dir = TempDir::new("dispatch-peer");
         let script = dir.path().join("unrouted.txt");
         std::fs::write(&script, "# every request of a dispatch is routed\n").unwrap();
@@ -63,7 +63,7 @@ impl RoutedPeer {
         }
     }
 
-    fn base(&self) -> String {
+    pub(super) fn base(&self) -> String {
         format!("http://{}", self.addr)
     }
 }
@@ -83,7 +83,7 @@ fn shell(id: &str, script: &str) -> String {
 }
 
 /// A slice's replies: one shell call, then finish.
-fn edits(script: &str) -> Vec<String> {
+pub(super) fn edits(script: &str) -> Vec<String> {
     vec![shell("c1", script), "finish-call".to_string()]
 }
 
@@ -93,7 +93,7 @@ fn write(root: &Path, path: &str, text: &str) {
     std::fs::write(full, text).unwrap();
 }
 
-fn s(p: &Path) -> &str {
+pub(super) fn s(p: &Path) -> &str {
     p.to_str().unwrap()
 }
 
@@ -113,7 +113,7 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// A small repository: a ledger, two packets' sources, a test list no
 /// slice owns, and a file the default exclusions leave out.
-fn repo(dir: &Path) -> PathBuf {
+pub(super) fn repo(dir: &Path) -> PathBuf {
     let root = dir.join("repo");
     write(&root, "ledger.md", "# ledger\n- packet zero\n");
     write(&root, "src/a.rs", "pub fn a() -> u32 {\n    1\n}\n");
@@ -144,7 +144,7 @@ fn manifest_digest(root: &Path, dir: &Path) -> String {
     om_harness::sha256(&std::fs::read(&out).unwrap()).to_string()
 }
 
-const SLICES: &str = "\
+pub(super) const SLICES: &str = "\
 slice packet-a
 interior ledger.md
 interior src/a.rs
@@ -154,7 +154,7 @@ interior src/b.rs
 boundary ledger.md
 ";
 
-fn decomposition(dir: &Path, root: &Path, body: &str) -> PathBuf {
+pub(super) fn decomposition(dir: &Path, root: &Path, body: &str) -> PathBuf {
     let base = manifest_digest(root, dir);
     let path = dir.join("plan.decomp");
     std::fs::write(&path, format!("om-decomposition v1\nbase {base}\n{body}")).unwrap();
@@ -162,8 +162,20 @@ fn decomposition(dir: &Path, root: &Path, body: &str) -> PathBuf {
 }
 
 fn template(dir: &Path, file: &str, endpoint: &str, wall: u64, tasks: &[(&str, &str)]) -> PathBuf {
+    template_with(dir, file, endpoint, wall, tasks, &[])
+}
+
+/// A template whose children also take `more` (packet LIB-PORT).
+pub(super) fn template_with(
+    dir: &Path,
+    file: &str,
+    endpoint: &str,
+    wall: u64,
+    tasks: &[(&str, &str)],
+    more: &[&str],
+) -> PathBuf {
     let mut text = format!("om-loop dispatch template v1\nwall-seconds {wall}\n");
-    for a in [
+    let fixed = [
         "--endpoint",
         endpoint,
         "--model",
@@ -171,7 +183,8 @@ fn template(dir: &Path, file: &str, endpoint: &str, wall: u64, tasks: &[(&str, &
         "--context-window",
         "8192",
         "--tokens-unlimited",
-    ] {
+    ];
+    for a in fixed.iter().chain(more) {
         text.push_str(&format!("arg {a}\n"));
     }
     for (name, task) in tasks {
@@ -182,14 +195,20 @@ fn template(dir: &Path, file: &str, endpoint: &str, wall: u64, tasks: &[(&str, &
     path
 }
 
-const TASK_A: &str = "MARKER-ALPHA: raise a() to ten and add the extra module.";
-const TASK_B: &str = "MARKER-BRAVO: raise b() to twenty.";
-const A_SCRIPT: &str =
+pub(super) const TASK_A: &str = "MARKER-ALPHA: raise a() to ten and add the extra module.";
+pub(super) const TASK_B: &str = "MARKER-BRAVO: raise b() to twenty.";
+pub(super) const A_SCRIPT: &str =
     "printf 'pub fn a() -> u32 {\\n    10\\n}\\n' > src/a.rs && mkdir -p src/a && printf 'pub fn extra() {}\\n' > src/a/extra.rs && printf -- '- packet a\\n' >> ledger.md";
-const B_SCRIPT: &str = "printf 'pub fn b() -> u32 {\\n    20\\n}\\n' > src/b.rs";
+pub(super) const B_SCRIPT: &str = "printf 'pub fn b() -> u32 {\\n    20\\n}\\n' > src/b.rs";
 const B_THIRTY: &str = "printf 'pub fn b() -> u32 {\\n    30\\n}\\n' > src/b.rs";
 
-fn dispatch(root: &Path, decomp: &Path, tpl: &Path, out: &Path, extra: &[&str]) -> Output {
+pub(super) fn dispatch(
+    root: &Path,
+    decomp: &Path,
+    tpl: &Path,
+    out: &Path,
+    extra: &[&str],
+) -> Output {
     let mut args = vec![
         "dispatch",
         "--workspace",
@@ -207,11 +226,11 @@ fn dispatch(root: &Path, decomp: &Path, tpl: &Path, out: &Path, extra: &[&str]) 
     om_loop(&args)
 }
 
-fn code(o: &Output) -> i32 {
+pub(super) fn code(o: &Output) -> i32 {
     o.status.code().unwrap_or(-1)
 }
 
-fn shown(o: &Output) -> String {
+pub(super) fn shown(o: &Output) -> String {
     format!(
         "status={} stdout={} stderr={}",
         o.status,

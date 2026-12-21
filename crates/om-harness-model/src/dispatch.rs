@@ -45,9 +45,15 @@
 //! file), the ones that name a path or a program on the dispatcher's
 //! machine that every child would share (`--memory`, `--cancel-file`,
 //! `--turns`, `--turns-tool`, `--mcp-*`, `--text-yields`), and every
-//! option not in the list. No child is given a library flag: `om-loop
-//! library` is a subcommand, not a run option, so a child cannot reach the
-//! hosted library at all.
+//! option not in the list. A child has the library tool (packet LIB-PORT)
+//! only when the template names the library (`arg --library`, `arg URL`,
+//! `arg --library-collection`, `arg NAME`, and optionally `--library-hits`,
+//! `--library-bytes`, `--library-timeout-ms`, `--key-env`): the dispatcher
+//! adds no library option of its own, so with a template that names none
+//! no child's plan declares the tool and no child can reach the hosted
+//! library. The tool reads; nothing in a run writes to the library, and
+//! `om-loop library` (the write-back) is a subcommand, not a run option.
+//! `--ca` is refused: it is a path on this machine.
 //!
 //! # What a child is
 //!
@@ -291,6 +297,14 @@ pub const VALUE_OPTIONS: &[&str] = &[
     "--graph-file-budget-permille",
     "--code-max-seams",
     "--summary-grace-seconds",
+    // Packet LIB-PORT: a child has the library tool only when the template
+    // names the library. These name a host and a variable, not a path.
+    "--library",
+    "--library-collection",
+    "--library-hits",
+    "--library-bytes",
+    "--library-timeout-ms",
+    "--key-env",
 ];
 
 /// Run options with no value that a dispatched run may take.
@@ -325,6 +339,7 @@ const REFUSED_OPTIONS: &[(&str, &str)] = &[
     ("--mcp-tool", "an MCP server is not built for a dispatch"),
     ("--mcp-arg", "an MCP server is not built for a dispatch"),
     ("--mcp-env", "an MCP server is not built for a dispatch"),
+    ("--ca", "a trust root file is a path on this machine and a child's argument list names none; a dispatched run reaches a library the platform's roots cover, or a loopback one"),
 ];
 
 fn hex(bytes: &[u8]) -> String {

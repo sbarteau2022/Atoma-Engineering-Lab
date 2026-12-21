@@ -295,6 +295,8 @@ pub const DISPOSITIONS: &[&str] = &[
     "noted",
     "memory",
     "memory_failed",
+    "library_queried",
+    "library_failed",
     "restated",
     "report_recalled",
     "file_read",

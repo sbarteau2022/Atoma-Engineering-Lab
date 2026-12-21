@@ -29,6 +29,9 @@
 //!                [--turns FILE] [--text-yields] [--legacy-history]
 //!                [--code [--code-max-seams N]]
 //!                [--summary-grace-seconds N] [--pre-live-plan]
+//!                [--library URL --library-collection NAME [--key-env NAME]
+//!                 [--ca FILE] [--library-hits N] [--library-bytes N]
+//!                 [--library-timeout-ms N]]
 //!                TASKFILE
 //! ```
 //!
@@ -54,6 +57,28 @@
 //! background, is not built. `--no-lane` sends no `lane` member, for an
 //! endpoint that refuses members it does not know (`om-server` reads it,
 //! `om-server relay` drops it, OpenAI's own API refuses it).
+//!
+//! `--library URL --library-collection NAME` (packet LIB-PORT) gives the
+//! model the tool `library_query`, which asks the hosted research library
+//! (`om-hosted`, the same client and the same rules as `om-loop library
+//! query`): `URL` is `https://` (a build with the feature `hosted-tls`), or
+//! plain `http://` to a loopback host only; `--key-env NAME` names the
+//! variable holding the key, whose value is never printed, logged or
+//! recorded; `--ca FILE` adds trust roots. Each of the other library options
+//! is refused without `--library`. The plan is version 16 and carries the
+//! library's identity, its host and the two bounds: `--library-hits` (the
+//! most hits one query asks for, 8 unless given, 1 to 64) and
+//! `--library-bytes` (the longest text one answer is shown as, 8192 unless
+//! given, 256 to 262144). The tool reads only: a run sends the library a
+//! query and the superseding scroll and never a write. A query is asked
+//! once. A library that cannot be reached, refuses the connection's TLS,
+//! answers an error status or answers something unreadable is shown to the
+//! model as a fixed text of its kind and recorded (the receipt, and the
+//! library's words in `run.txt`'s faults), and the run goes on. The query,
+//! the raw reply's digest and the typed answer are in the run's store, so
+//! the replay check answers from the record and never from the network.
+//! Without `--library` no request offers the tool and the plan is the build
+//! before's, byte for byte.
 //!
 //! `--no-executor` gives the engine nothing to run a call with: every `shell`
 //! call is refused at the gate (G-HAR-1). The plan is the same.
@@ -530,7 +555,7 @@
 
 use om_frontier::{entry_reason, EntryReason};
 use om_harness::agent::code::CodePort;
-use om_harness::agent::TurnPort;
+use om_harness::agent::{LibraryPort, TurnPort};
 use om_harness::{
     replay_loop, run_loop, run_loop_ports, run_loop_verified, sha256, CallLimits, DirStore, Engine,
     EnginePort, Executor, LoopFault, LoopLog, LoopPorts, ModelPort, ProcessConfig, ProcessExecutor,
@@ -551,19 +576,21 @@ use om_harness_model::turns_file::parse_turns;
 use om_harness_model::{
     run_lane, DirWorkspace, ExchangeOutcome, HttpConfig, HttpModelPort, ShardMemory, WallClock,
 };
+use om_hosted::port::HostedLibrary;
 use om_ir::harness::{Capability, CapabilitySet, Digest32};
 use om_ir::harness_loop::{
     ArchivePolicy, AttemptPolicy, CodePolicy, Confinement, EntryKind, Exclusion, FinishVerifier,
-    GraphPolicy, LaterTool, LivePolicy, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, MemoryRef,
-    ParamDecl, ParamType, PhasePolicy, PinRule, ProcessTool, ResetPolicy, RetryPolicy, RunPolicy,
-    Sampling, SliceRef, TokenCeiling, ToolDecl, ToolOffer, ToolTarget, TurnPolicy, TurnSource,
-    WholeWhy, WorkspaceRef, MIN_MODEL_CALL_MILLIS,
+    GraphPolicy, LaterTool, LibraryPolicy, LivePolicy, LoopBudget, LoopPlan, LoopPlanParts,
+    LoopTexts, MemoryRef, ParamDecl, ParamType, PhasePolicy, PinRule, ProcessTool, ResetPolicy,
+    RetryPolicy, RunPolicy, Sampling, SliceRef, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
+    TurnPolicy, TurnSource, WholeWhy, WorkspaceRef, MAX_LIBRARY_HITS, MAX_LIBRARY_QUERY_BYTES,
+    MAX_LIBRARY_SHOWN_BYTES, MIN_LIBRARY_SHOWN_BYTES, MIN_MODEL_CALL_MILLIS,
 };
 use om_ir::lane::Lane;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 struct Args {
     endpoint: String,
@@ -611,7 +638,37 @@ struct Args {
     /// plan with the live policy; `None` under `--legacy-history` or
     /// `--pre-live-plan`.
     live_grace_millis: Option<u64>,
+    /// `--library URL` and its options (packet LIB-PORT).
+    library: Option<LibraryArgs>,
 }
+
+/// `--library URL --library-collection NAME` and the options of the hosted
+/// library's endpoint (packet LIB-PORT).
+struct LibraryArgs {
+    url: String,
+    collection: String,
+    /// `--key-env`: the name of the variable holding the key.
+    key_env: Option<String>,
+    /// `--ca`: a PEM file of trust roots besides the platform's.
+    ca: Option<PathBuf>,
+    /// `--library-hits`: the most hits one query asks for.
+    max_hits: u32,
+    /// `--library-bytes`: the longest text one answer is shown as.
+    max_shown_bytes: u32,
+    /// `--library-timeout-ms`.
+    timeout_millis: u64,
+}
+
+/// Hits one library query asks for when `--library-hits` is not given.
+const DEFAULT_LIBRARY_HITS: u32 = 8;
+
+/// The longest text of one library answer when `--library-bytes` is not
+/// given.
+const DEFAULT_LIBRARY_BYTES: u32 = 8192;
+
+/// The time limit of one library call when `--library-timeout-ms` is not
+/// given.
+const DEFAULT_LIBRARY_TIMEOUT_MILLIS: u64 = 30_000;
 
 /// The summary call's limit when `--summary-grace-seconds` is not given.
 const DEFAULT_SUMMARY_GRACE_SECONDS: u64 = 30;
@@ -740,7 +797,9 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
-         [--turns FILE] [--text-yields] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] TASKFILE\n\
+         [--turns FILE] [--text-yields] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] \
+         [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
+         [--library-bytes N] [--library-timeout-ms N]] TASKFILE\n\
          \n\
          The plan is version 11 (the live policy) unless --legacy-history or --pre-live-plan is given. It is the \
          default because a provider that returns reasoning_content refuses every later request that leaves it out, \
@@ -756,7 +815,9 @@ fn usage(why: &str) -> ExitCode {
          --mcp-arg VALUE            an argument of the MCP server's command line, in order\n  \
          --mcp-env KEY=VALUE        a variable of the MCP server's environment (otherwise only PATH)\n  \
          --mcp-tool-from-turn NAME=N  the MCP server's tool NAME, offered from user turn N (from 2) on (plan version 14; needs --turns or --turns-tool)\n  \
-         --symbol-pins              a reset pins the symbols the run read of each file it hands in, not the whole file (plan version 15; needs --code and --graph-depth)"
+         --symbol-pins              a reset pins the symbols the run read of each file it hands in, not the whole file (plan version 15; needs --code and --graph-depth)\n  \
+         --library URL              the tool library_query asks the hosted research library at URL, read-only (plan version 16; https, or http to loopback; needs --library-collection)\n  \
+         --key-env NAME             the variable holding the library's key; its value is never printed or recorded (needs --library)"
     );
     ExitCode::from(2)
 }
@@ -815,6 +876,13 @@ fn parse_args() -> Result<Args, String> {
     let mut code = false;
     let mut code_max_seams: Option<u32> = None;
     let mut symbol_pins = false;
+    let mut library_url: Option<String> = None;
+    let mut library_collection: Option<String> = None;
+    let mut library_key_env: Option<String> = None;
+    let mut library_ca: Option<PathBuf> = None;
+    let mut library_hits: Option<u32> = None;
+    let mut library_bytes: Option<u32> = None;
+    let mut library_timeout: Option<u64> = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -983,6 +1051,23 @@ fn parse_args() -> Result<Args, String> {
                 if turns.replace(PathBuf::from(value("--turns")?)).is_some() {
                     return Err("--turns is given twice".to_string());
                 }
+            }
+            "--library" => {
+                if library_url.replace(value("--library")?).is_some() {
+                    return Err("--library is given twice; a run reads one library".to_string());
+                }
+            }
+            "--library-collection" => library_collection = Some(value("--library-collection")?),
+            "--key-env" => library_key_env = Some(value("--key-env")?),
+            "--ca" => library_ca = Some(PathBuf::from(value("--ca")?)),
+            "--library-hits" => {
+                library_hits = Some(num("--library-hits", value("--library-hits")?)?)
+            }
+            "--library-bytes" => {
+                library_bytes = Some(num("--library-bytes", value("--library-bytes")?)?)
+            }
+            "--library-timeout-ms" => {
+                library_timeout = Some(num("--library-timeout-ms", value("--library-timeout-ms")?)?)
             }
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => {
@@ -1239,6 +1324,19 @@ fn parse_args() -> Result<Args, String> {
             "--campaign names the campaign of the judged receipt; give a --judge".to_string(),
         );
     }
+    let library = library_args(
+        LibraryFlags {
+            url: library_url,
+            collection: library_collection,
+            key_env: library_key_env,
+            ca: library_ca,
+            hits: library_hits,
+            bytes: library_bytes,
+            timeout: library_timeout,
+        },
+        legacy_history,
+        pre_live_plan,
+    )?;
     Ok(Args {
         endpoint: endpoint.ok_or("--endpoint is required")?,
         model: model.ok_or("--model is required")?,
@@ -1277,7 +1375,91 @@ fn parse_args() -> Result<Args, String> {
         legacy_history,
         code,
         live_grace_millis,
+        library,
     })
+}
+
+/// The library options as given, before they are held to each other.
+struct LibraryFlags {
+    url: Option<String>,
+    collection: Option<String>,
+    key_env: Option<String>,
+    ca: Option<PathBuf>,
+    hits: Option<u32>,
+    bytes: Option<u32>,
+    timeout: Option<u64>,
+}
+
+/// Packet LIB-PORT: the library options held to each other. Without
+/// `--library` every other one is refused by name, as an MCP option is
+/// without `--mcp-server`; with it the collection is required and the
+/// bounds are the plan's ranges. The URL's own rule (TLS for every host
+/// that is not loopback) is the endpoint's, checked when the run opens the
+/// library, before anything is written.
+fn library_args(
+    f: LibraryFlags,
+    legacy_history: bool,
+    pre_live_plan: bool,
+) -> Result<Option<LibraryArgs>, String> {
+    let Some(url) = f.url else {
+        let without = [
+            (f.collection.is_some(), "--library-collection"),
+            (f.key_env.is_some(), "--key-env"),
+            (f.ca.is_some(), "--ca"),
+            (f.hits.is_some(), "--library-hits"),
+            (f.bytes.is_some(), "--library-bytes"),
+            (f.timeout.is_some(), "--library-timeout-ms"),
+        ];
+        return match without.iter().find(|(given, _)| *given) {
+            Some((_, flag)) => Err(format!(
+                "{flag} needs --library: it is of the hosted library's endpoint"
+            )),
+            None => Ok(None),
+        };
+    };
+    let Some(collection) = f.collection else {
+        return Err(
+            "--library needs --library-collection, the collection the queries are asked of"
+                .to_string(),
+        );
+    };
+    for (old, flag) in [
+        (legacy_history, "--legacy-history"),
+        (pre_live_plan, "--pre-live-plan"),
+    ] {
+        if old {
+            return Err(format!(
+                "--library and {flag}: the library tool is of plan version 16, which {flag} does not build"
+            ));
+        }
+    }
+    let max_hits = f.hits.unwrap_or(DEFAULT_LIBRARY_HITS);
+    if !(1..=MAX_LIBRARY_HITS).contains(&max_hits) {
+        return Err(format!(
+            "--library-hits is outside 1 to {MAX_LIBRARY_HITS} (given {max_hits})"
+        ));
+    }
+    let max_shown_bytes = f.bytes.unwrap_or(DEFAULT_LIBRARY_BYTES);
+    if !(MIN_LIBRARY_SHOWN_BYTES..=MAX_LIBRARY_SHOWN_BYTES).contains(&max_shown_bytes) {
+        return Err(format!(
+            "--library-bytes is outside {MIN_LIBRARY_SHOWN_BYTES} to {MAX_LIBRARY_SHOWN_BYTES} (given {max_shown_bytes})"
+        ));
+    }
+    let timeout_millis = f.timeout.unwrap_or(DEFAULT_LIBRARY_TIMEOUT_MILLIS);
+    if !(1..=600_000).contains(&timeout_millis) {
+        return Err(format!(
+            "--library-timeout-ms is outside 1 to 600000 (given {timeout_millis})"
+        ));
+    }
+    Ok(Some(LibraryArgs {
+        url,
+        collection,
+        key_env: f.key_env,
+        ca: f.ca,
+        max_hits,
+        max_shown_bytes,
+        timeout_millis,
+    }))
 }
 
 /// Packet HAR-LIVE: the summary grace of the plan's live policy in
@@ -1356,15 +1538,27 @@ fn str_param(name: &[u8], max_bytes: u32, description: &[u8]) -> ParamDecl {
     }
 }
 
+/// What a run resolved against its workspace and its library before the
+/// plan is built: each is in the plan only when the run has it.
+struct PlanScope {
+    slice: Option<SliceRef>,
+    code: Option<CodePolicy>,
+    library: Option<LibraryPolicy>,
+}
+
 fn plan_for(
     args: &Args,
     task: Vec<u8>,
     turns: Option<TurnSource>,
     max_output_tokens: u32,
     mcp: McpTools,
-    slice: Option<SliceRef>,
-    code: Option<CodePolicy>,
+    scope: PlanScope,
 ) -> Result<LoopPlan, String> {
+    let PlanScope {
+        slice,
+        code,
+        library,
+    } = scope;
     let wall = args.wall_seconds * 1000;
     // With a checker the finish wording says what the summary is and that it
     // is checked; without one the bytes are the ones the plan always had.
@@ -1663,7 +1857,20 @@ fn plan_for(
             later_tools,
         }
     });
+    // Packet LIB-PORT: the library tool is declared exactly when the plan
+    // names a library; without `--library` no request offers it.
+    if library.is_some() {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"library_query".to_vec(),
+                description: b"Search the research library by keywords. The result lists the best entries, each with its source, the date it was read and the receipt that admitted it. Read-only: nothing is written to the library.".to_vec(),
+                params: vec![str_param(b"query", MAX_LIBRARY_QUERY_BYTES as u32, b"Keywords to search for.")],
+            },
+            target: ToolTarget::LibraryQuery,
+        });
+    }
     let policy = RunPolicy {
+        library,
         hooks: args.hooks,
         phases,
         attempts: args
@@ -1851,6 +2058,29 @@ fn mcp_lines(args: &Args, turn_port: Option<&McpTurnPort>) -> String {
     text
 }
 
+/// Packet LIB-PORT: the `run.txt` line of the library a run could query:
+/// where it is, what it is by digest, the plan's bounds, the name of the
+/// variable its key came from (never the value) and how many queries
+/// reached it. Empty for a plan with no library, so such a run's `run.txt`
+/// is the build before's.
+fn library_lines(plan: &LoopPlan, port: Option<&HostedLibrary>) -> String {
+    let (Some(policy), Some(port)) = (&plan.parts().policy.library, port) else {
+        return String::new();
+    };
+    let client = port.library().client();
+    format!(
+        "library: host={} tls={} collection={} identity={} max_hits={} max_shown_bytes={} key_env={} queries_asked={}\n",
+        String::from_utf8_lossy(&policy.host),
+        client.endpoint().tls,
+        port.library().collection(),
+        policy.library,
+        policy.max_hits,
+        policy.max_shown_bytes,
+        client.secret().map_or("none", |s| s.env()),
+        port.asked()
+    )
+}
+
 /// Packet HAR-LATE: one `run.txt` line for each tool the plan offers from a
 /// later user turn, saying at which model turn the request's tool list
 /// changed, as the log proves it: the first request after the `UserTurn`
@@ -1974,6 +2204,32 @@ fn run(args: Args) -> Result<(), String> {
     let mut workspace = match &args.workspace {
         None => None,
         Some((dir, _, _)) => Some(DirWorkspace::open(dir).map_err(|e| e.to_string())?),
+    };
+    // Packet LIB-PORT: the library's endpoint is held to its rules (TLS for
+    // every host that is not loopback, the key's variable set, the trust
+    // root file readable) before anything is written. Nothing is sent here.
+    let mut library = match &args.library {
+        None => None,
+        Some(l) => Some(
+            HostedLibrary::open(
+                &l.url,
+                "--library",
+                &l.collection,
+                l.key_env.as_deref(),
+                l.ca.as_deref(),
+                Duration::from_millis(l.timeout_millis),
+            )
+            .map_err(|e| e.to_string())?,
+        ),
+    };
+    let library_policy = match (&library, &args.library) {
+        (Some(port), Some(l)) => Some(LibraryPolicy {
+            library: LibraryPort::identity(port),
+            host: port.library().client().endpoint().authority().into_bytes(),
+            max_hits: l.max_hits,
+            max_shown_bytes: l.max_shown_bytes,
+        }),
+        (None, _) | (Some(_), None) => None,
     };
     // Packet CTX-3: the slice is resolved against the workspace as it is
     // now, whose manifest must be the decomposition's base.
@@ -2105,8 +2361,11 @@ fn run(args: Args) -> Result<(), String> {
         turns,
         max_output_tokens,
         mcp_tools,
-        slice,
-        code_policy,
+        PlanScope {
+            slice,
+            code: code_policy,
+            library: library_policy,
+        },
     )?;
     write(&out.join("plan.bin"), &plan.encode())?;
     // Before the loop opens: it records the port's identity, which names the
@@ -2139,7 +2398,8 @@ fn run(args: Args) -> Result<(), String> {
     let mut tools = EnginePort::new(&engine);
 
     let started = SystemTime::now();
-    let ran = if memory.is_some() || workspace.is_some() || turn_port.is_some() {
+    let ran = if memory.is_some() || workspace.is_some() || turn_port.is_some() || library.is_some()
+    {
         let mut checker = EngineeringVerifier;
         let ports = LoopPorts {
             verifier: if plan.parts().verifier.is_some() {
@@ -2151,6 +2411,7 @@ fn run(args: Args) -> Result<(), String> {
             workspace: workspace.as_mut().map(|w| w as _),
             code: linked.as_ref().map(|c| c as &dyn CodePort),
             turns: turn_port.as_mut().map(|p| p as &mut dyn TurnPort),
+            library: library.as_mut().map(|l| l as &mut dyn LibraryPort),
         };
         run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
     } else if plan.parts().verifier.is_some() {
@@ -2210,6 +2471,7 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
             text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
             text.push_str(&mcp_lines(&args, turn_port.as_ref()));
+            text.push_str(&library_lines(&plan, library.as_ref()));
             text.push_str(&later_lines(&plan, &abort.log));
             if let Some(code) = &linked {
                 text.push_str(&graph_lines(code));
@@ -2269,6 +2531,7 @@ fn run(args: Args) -> Result<(), String> {
     }
     text.push_str(&format!("{replay_text}\n"));
     text.push_str(&mcp_lines(&args, turn_port.as_ref()));
+    text.push_str(&library_lines(&plan, library.as_ref()));
     text.push_str(&later_lines(&plan, &run.log));
     text.push_str(&pin_lines(&run.log));
     text.push_str(&wall_lines(&plan));

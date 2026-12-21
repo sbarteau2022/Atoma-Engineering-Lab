@@ -630,6 +630,8 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
                 | CallOutcome::Noted { .. }
                 | CallOutcome::Memory { .. }
                 | CallOutcome::MemoryFailed { .. }
+                | CallOutcome::LibraryQueried { .. }
+                | CallOutcome::LibraryFailed { .. }
                 | CallOutcome::Restated { .. }
                 | CallOutcome::ReportRecalled { .. }
                 | CallOutcome::FileRead { .. }
