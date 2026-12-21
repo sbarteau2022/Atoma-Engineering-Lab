@@ -51,3 +51,11 @@ nothing under PR-HAR-1. Asked for by the harness thread (2026-12-21 02:34Z) on S
    evidence/harness/har1-api/live-1/<label>/ : the adapter's results tree, one relay
    record per entry, the report and the raw outputs. Harness faults go to the harness
    thread as numbered findings; relay faults to the toroidal recall thread.
+
+4. ADDENDUM (2026-12-21 ~02:52Z, during Beam's pass, BEFORE any call to the second model)
+   Stewart, 02:49Z: "use the nvidia 3.5 vl 120b the other models were not responding."
+   Model b is replaced by nvidia/nemotron-3.5-super-vl-120b-a12b (the only id on the
+   NVIDIA list matching 3.5, VL and 120B), window 262144 (build.nvidia.com hosted page
+   "Context Length: 262K"; the model card says up to 1M, the lower hosted reading is
+   used; om-loop's own window stays the adapter's 16384 either way).
+   H-API-5 now reads for that model: it passes 6 to 40 of 61. Nothing else changes.
