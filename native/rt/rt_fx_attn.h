@@ -46,6 +46,16 @@
 // (head_dim + 1), against 4 page_tokens kv_heads head_dim for bf16: 2 + 2/head_dim times (POOL-FLUX, PR 119).
 // K is stored after RoPE.
 //
+// The shared text (RTFXA_SOURCE) holds every step the twin and the Metal kernels (rt_fx_attn_kernels.h) both take,
+// so neither restates the other: the 192-bit sums and rounding; rtfx_attn_u / rtfx_attn_score / rtfx_attn_w40 (the
+// score and its weight); the bucket steps rtfx_smx_lift (a rise of the maximum), rtfx_smx_add_z (one key into Z),
+// rtfx_smx_bin, rtfx_smx_kmax and rtfx_smx_add_n (one key into one N_j), rtfx_smx_join and rtfx_smx_kjoin (a merge);
+// the finish rtfx_smx_den (Z's divisor), rtfx_smx_quot (one N_j's exact quotient and its exponent) and rtfx_smxq_out
+// (its one rounding); the gate's rtfx_gate_prod / _top / _out; RoPE's rtfx_rope_pair / _mate / _elem (one element's
+// exact product). rtfx_smx_empty() is kFxSmxEmpty. Added 2026-12-21 with the FX-3 kernels; the twin's bits did not
+// move (attn_cases is unchanged). fx_attn_part is one query head's state over a run of keys (a split's state);
+// fx_attn_decode_batch is the decode node's twin over a batch of sequences, with a why code a head (FxAttnWhy).
+//
 // RTFX_BAD (an exponent of INT32_MIN, mantissas zero) marks a vector made from a non-finite input; it propagates:
 // a BAD query head, or a BAD K or V row of a KV head, makes that head's output BAD; a BAD gate or head makes the
 // gated vector BAD.
@@ -169,19 +179,109 @@ RTFX_FN rtfx_u64 rtfx_rne_sticky(rtfx_u128 q, bool sticky, rtfx_i32 s) { \
     bool up = rtfx_lt(tie, rem) || (rtfx_eq(rem, tie) && (sticky || (t.lo & (rtfx_u64)1) != (rtfx_u64)0)); \
     return up ? t.lo + (rtfx_u64)1 : t.lo; \
 } \
+RTFX_FN rtfx_i64 rtfx_max64(rtfx_i64 a, rtfx_i64 b) { return a > b ? a : b; } \
+RTFX_FN rtfx_i64 rtfx_smx_empty() { return -(((rtfx_i64)1) << 62) - (((rtfx_i64)1) << 62); } \
+RTFX_FN rtfx_i64 rtfx_smx_kmax(rtfx_i64 k, rtfx_i64 b) { return (k == rtfx_smx_empty() || b > k) ? b : k; } \
+RTFX_FN rtfx_i64 rtfx_smx_kjoin(rtfx_i64 ka, rtfx_i64 kb) { return kb == rtfx_smx_empty() ? ka : rtfx_smx_kmax(ka, kb); } \
+RTFX_FN rtfx_i64 rtfx_smx_lift(thread_or_host_u128 b, rtfx_i64 kmax, rtfx_i64 k) { \
+    if (kmax == rtfx_smx_empty()) return k; \
+    if (k > kmax) { rtfx_smx_rebase(b, k - kmax > 3 ? 3 : k - kmax); return k; } \
+    return kmax; \
+} \
+RTFX_FN rtfx_i64 rtfx_smx_add_z(thread_or_host_u128 z, rtfx_i64 kz, rtfx_i64 u, rtfx_u64 w) { \
+    rtfx_i64 fu = u >> 32; \
+    rtfx_i64 k = fu >> 5; \
+    rtfx_i64 kk = rtfx_smx_lift(z, kz, rtfx_smx_kmax(kz, k)); \
+    rtfx_smx_put(z, kk - k, rtfx_shl(rtfx_mk(0, w), (rtfx_i32)(fu & 31))); \
+    return kk; \
+} \
+RTFX_FN rtfx_i64 rtfx_smx_bin(rtfx_i64 u, rtfx_i32 ve) { return (u >> 32) + (rtfx_i64)ve; } \
+RTFX_FN void rtfx_smx_add_n(thread_or_host_u128 nj, rtfx_i64 kold, rtfx_i64 knew, rtfx_u64 w, rtfx_i64 b, rtfx_i32 v) { \
+    rtfx_smx_lift(nj, kold, knew); \
+    if (v != 0) rtfx_smx_put(nj, knew - (b >> 5), rtfx_shl(rtfx_mul_i64((rtfx_i64)w, (rtfx_i64)v), (rtfx_i32)(b & 31))); \
+} \
+RTFX_FN rtfx_i64 rtfx_smx_join(thread_or_host_u128 a, rtfx_i64 ka, rtfx_u128 b0, rtfx_u128 b1, rtfx_u128 b2, rtfx_i64 kb) { \
+    if (kb == rtfx_smx_empty()) return ka; \
+    rtfx_u128 t[3]; \
+    t[0] = b0; \
+    t[1] = b1; \
+    t[2] = b2; \
+    if (ka != rtfx_smx_empty() && ka > kb) rtfx_smx_rebase(t, ka - kb > 3 ? 3 : ka - kb); \
+    rtfx_i64 k = rtfx_smx_lift(a, ka, kb); \
+    for (rtfx_i32 i = 0; i < 3; ++i) a[i] = rtfx_add(a[i], t[i]); \
+    return k; \
+} \
+RTFX_FN rtfx_u64 rtfx_smx_den(rtfx_u128 z0, rtfx_u128 z1, rtfx_u128 z2, thread_or_host_i32 out_sb) { \
+    return rtfx_round192(rtfx_smx_sum(z0, z1, z2), 62, out_sb).lo; \
+} \
+struct rtfx_smxq { rtfx_u128 q; rtfx_i64 e; rtfx_i32 f; }; \
+RTFX_FN rtfx_smxq rtfx_smxq_zero() { rtfx_smxq r; r.q = rtfx_mk(0, 0); r.e = 0; r.f = 0; return r; } \
+RTFX_FN rtfx_smxq rtfx_smx_quot(rtfx_u128 n0, rtfx_u128 n1, rtfx_u128 n2, rtfx_u64 B, rtfx_i64 base) { \
+    rtfx_smxq r = rtfx_smxq_zero(); \
+    rtfx_u192 A = rtfx_smx_sum(n0, n1, n2); \
+    if (rtfx_is_neg192(A)) { A = rtfx_neg192(A); r.f = 2; } \
+    if (rtfx_msb192(A) < 0) return r; \
+    rtfx_i32 sa = 0; \
+    rtfx_u128 Ar = rtfx_round192(A, 126, &sa); \
+    rtfx_i32 L = 126 - rtfx_msb128(Ar); \
+    rtfx_u128 num = rtfx_shl(Ar, L); \
+    r.q = rtfx_div128(num, rtfx_mk(0, B)); \
+    if (!rtfx_eq(rtfx_mul128_lo(r.q, rtfx_mk(0, B)), num)) r.f = r.f | 1; \
+    r.f = r.f | 4; \
+    r.e = base + (rtfx_i64)sa - (rtfx_i64)L; \
+    return r; \
+} \
+RTFX_FN rtfx_i64 rtfx_smxq_top(rtfx_smxq r) { return (r.f & 4) != 0 ? (rtfx_i64)rtfx_msb128(r.q) + r.e : rtfx_smx_empty(); } \
+RTFX_FN rtfx_i32 rtfx_smxq_out(rtfx_smxq r, rtfx_i64 g) { \
+    if ((r.f & 4) == 0) return 0; \
+    rtfx_i64 sft = g - r.e; \
+    rtfx_u64 m = rtfx_rne_sticky(r.q, (r.f & 1) != 0, sft > 200 ? 200 : (rtfx_i32)sft); \
+    return (r.f & 2) != 0 ? -(rtfx_i32)m : (rtfx_i32)m; \
+} \
+RTFX_FN rtfx_i64 rtfx_attn_score(device_or_host_ci32 q, rtfx_i32 qe, device_or_host_ci32 k, rtfx_i32 ke, rtfx_i32 D, \
+                                 rtfx_u64 C, rtfx_i32 eC) { \
+    rtfx_u128 dot = rtfx_mk(0, 0); \
+    for (rtfx_i32 i = 0; i < D; ++i) dot = rtfx_add(dot, rtfx_mul_i64((rtfx_i64)q[i], (rtfx_i64)k[i])); \
+    return rtfx_attn_u(dot, C, qe + ke + eC + 32); \
+} \
+RTFX_FN rtfx_u128 rtfx_gate_prod(rtfx_i32 y, rtfx_i32 g, rtfx_i32 ge) { \
+    return rtfx_mul_i64((rtfx_i64)y, (rtfx_i64)rtfx_sigmoid62((rtfx_i64)g, ge)); \
+} \
+RTFX_FN rtfx_i64 rtfx_gate_top(rtfx_u128 p, rtfx_i32 ye) { \
+    rtfx_i32 b = rtfx_msb128(rtfx_abs128(p)); \
+    return b >= 0 ? (rtfx_i64)b + (rtfx_i64)ye - 62 : rtfx_smx_empty(); \
+} \
+RTFX_FN rtfx_i32 rtfx_gate_out(rtfx_u128 p, rtfx_i32 ye, rtfx_i64 grid) { \
+    rtfx_i64 sft = grid - ((rtfx_i64)ye - 62); \
+    return (rtfx_i32)rtfx_round_onto(p, sft > 200 ? 200 : (rtfx_i32)sft); \
+} \
+RTFX_FN rtfx_i32 rtfx_rope_pair(rtfx_i32 i, rtfx_i32 h, bool il) { \
+    if (i >= 2 * h) return -1; \
+    return il ? (i >> 1) : (i < h ? i : i - h); \
+} \
+RTFX_FN rtfx_i32 rtfx_rope_mate(rtfx_i32 i, rtfx_i32 h, bool il) { return il ? (i ^ 1) : (i < h ? i + h : i - h); } \
+RTFX_FN rtfx_u128 rtfx_rope_elem(rtfx_i32 i, rtfx_i32 h, bool il, rtfx_i32 x, rtfx_i32 mate, rtfx_i64 s, rtfx_i64 c) { \
+    if (i >= 2 * h) return rtfx_shl(rtfx_from_i64((rtfx_i64)x), 60); \
+    bool second = il ? ((i & 1) != 0) : (i >= h); \
+    if (second) return rtfx_add(rtfx_mul_i64((rtfx_i64)mate, s), rtfx_mul_i64((rtfx_i64)x, c)); \
+    return rtfx_sub(rtfx_mul_i64((rtfx_i64)x, c), rtfx_mul_i64((rtfx_i64)mate, s)); \
+} \
 )
 // clang-format on
 
 #define thread_or_host_i32 rtfx_i32*
 #define thread_or_host_u128 rtfx_u128*
+#define device_or_host_ci32 const rtfx_i32*
 RTFXA_SOURCE(RTFX_EMIT_CODE)
+#undef device_or_host_ci32
 #undef thread_or_host_u128
 #undef thread_or_host_i32
 
 // The functions as Metal text, after rtfx_metal_header(), rtfxo_metal_header() and rtfxt_metal_header(). The
-// bucket arrays are thread arrays.
+// bucket arrays are thread arrays; the score reads q and the key row from device memory.
 inline const char* rtfxa_metal_header() {
-    static const char* text = "#define thread_or_host_u128 thread rtfx_u128*\n" RTFXA_SOURCE(RTFX_EMIT_TEXT) "\n";
+    static const char* text = "#define thread_or_host_u128 thread rtfx_u128*\n"
+                              "#define device_or_host_ci32 const device rtfx_i32*\n" RTFXA_SOURCE(RTFX_EMIT_TEXT) "\n";
     return text;
 }
 inline const char* rtfxa_source_text() {
@@ -270,14 +370,15 @@ inline void fx_rope(const FxRope& r, const rtfx_i32* xm, rtfx_i32 xe, rtfx_u32 p
         *ye = RTFX_BAD;
         return;
     }
+    std::vector<rtfx_i64> S(static_cast<size_t>(h)), Cs(static_cast<size_t>(h));
+    for (int i = 0; i < h; ++i) rtfx_sincos_pi60(rtfx_rope_z60(pos, r.ift[i]), &S[size_t(i)], &Cs[size_t(i)]);
     std::vector<rtfx_u128> P(static_cast<size_t>(D));
-    for (int i = 0; i < D; ++i) P[static_cast<size_t>(i)] = rtfx_shl(rtfx_from_i64(xm[i]), 60);
-    for (int i = 0; i < h; ++i) {
-        const int a = r.interleaved ? 2 * i : i, b = r.interleaved ? 2 * i + 1 : i + h;
-        rtfx_i64 s = 0, c = 0;
-        rtfx_sincos_pi60(rtfx_rope_z60(pos, r.ift[i]), &s, &c);
-        P[static_cast<size_t>(a)] = rtfx_sub(rtfx_mul_i64(xm[a], c), rtfx_mul_i64(xm[b], s));
-        P[static_cast<size_t>(b)] = rtfx_add(rtfx_mul_i64(xm[a], s), rtfx_mul_i64(xm[b], c));
+    for (int i = 0; i < D; ++i) {
+        const rtfx_i32 p = rtfx_rope_pair(i, h, r.interleaved);
+        P[static_cast<size_t>(i)] =
+            p < 0 ? rtfx_rope_elem(i, h, r.interleaved, xm[i], 0, 0, 0)
+                  : rtfx_rope_elem(i, h, r.interleaved, xm[i], xm[rtfx_rope_mate(i, h, r.interleaved)], S[size_t(p)],
+                                   Cs[size_t(p)]);
     }
     rtfx_i32 msb = -1;
     for (const rtfx_u128& p : P) msb = std::max(msb, rtfx_msb128(rtfx_abs128(p)));
@@ -329,9 +430,7 @@ inline std::string fx_attn_refusal(int q_heads, int kv_heads, int head_dim, long
 // The base-2 score u (Q32.32) of q (qm 2^qe) against one key row (km 2^ke): one rounding.
 inline rtfx_i64 fx_attn_score(const rtfx_i32* qm, rtfx_i32 qe, const rtfx_i32* km, rtfx_i32 ke, int D,
                               const FxAttnScale& sc) {
-    rtfx_u128 dot = rtfx_mk(0, 0);
-    for (int i = 0; i < D; ++i) dot = rtfx_add(dot, rtfx_mul_i64(qm[i], km[i]));
-    return rtfx_attn_u(dot, sc.C, qe + ke + sc.eC + 32);
+    return rtfx_attn_score(qm, qe, km, ke, D, sc.C, sc.eC);
 }
 
 // The Softermax state of one query head: three exact buckets of Z and of each N_j, and their integer maxima.
@@ -351,64 +450,33 @@ inline void fx_smx_init(FxSmx& s, int dim) {
 }
 
 // Moves a state's maximum up to k (k >= its maximum): buckets rename, the ones below k - 2 drop.
-inline void fx_smx_raise(rtfx_u128* b, rtfx_i64& kmax, rtfx_i64 k) {
-    if (kmax == kFxSmxEmpty) {
-        kmax = k;
-        return;
-    }
-    if (k > kmax) {
-        rtfx_smx_rebase(b, k - kmax > 3 ? 3 : k - kmax);
-        kmax = k;
-    }
-}
+inline void fx_smx_raise(rtfx_u128* b, rtfx_i64& kmax, rtfx_i64 k) { kmax = rtfx_smx_lift(b, kmax, k); }
 
 // Adds one key: its score u and its V row (vm[dim] 2^ve).
 inline void fx_smx_add(FxSmx& s, rtfx_i64 u, const rtfx_i32* vm, rtfx_i32 ve) {
     if (ve == RTFX_BAD) s.bad = true;
     if (s.bad) return;
     const rtfx_u64 w = rtfx_attn_w40(u);
-    const rtfx_i64 fu = u >> 32;
-    const rtfx_i64 kz = fu >> 5;
-    if (s.kz == kFxSmxEmpty || kz > s.kz) fx_smx_raise(s.z, s.kz, kz);
-    rtfx_smx_put(s.z, s.kz - kz, rtfx_shl(rtfx_mk(0, w), rtfx_i32(fu & 31)));
+    s.kz = rtfx_smx_add_z(s.z, s.kz, u, w);
     bool any = false;
     for (int j = 0; j < s.dim; ++j) any = any || vm[j] != 0;
     if (!any) return;
-    const rtfx_i64 b = fu + ve, kn = b >> 5;
-    const rtfx_i32 off = rtfx_i32(b & 31);
-    if (s.kn == kFxSmxEmpty || kn > s.kn) {
-        const rtfx_i64 old = s.kn;
-        for (int j = 0; j < s.dim; ++j) {
-            rtfx_i64 k = old;
-            fx_smx_raise(&s.n[size_t(j) * 3], k, kn);
-        }
-        s.kn = kn;
-    }
-    const rtfx_i64 d = s.kn - kn;
-    if (d > 2) return;
-    for (int j = 0; j < s.dim; ++j)
-        if (vm[j] != 0) rtfx_smx_put(&s.n[size_t(j) * 3], d, rtfx_shl(rtfx_mul_i64(rtfx_i64(w), vm[j]), off));
+    const rtfx_i64 b = rtfx_smx_bin(u, ve);
+    const rtfx_i64 kn = rtfx_smx_kmax(s.kn, b >> 5);
+    for (int j = 0; j < s.dim; ++j) rtfx_smx_add_n(&s.n[size_t(j) * 3], s.kn, kn, w, b, vm[j]);
+    s.kn = kn;
 }
 
 // into += from: the same buckets as one state that saw both sets of keys.
 inline void fx_smx_merge(FxSmx& into, const FxSmx& from) {
     into.bad = into.bad || from.bad;
     if (into.bad) return;
-    auto join = [](rtfx_u128* a, rtfx_i64& ka, const rtfx_u128* b, rtfx_i64 kb) {
-        if (kb == kFxSmxEmpty) return;
-        rtfx_u128 t[3] = {b[0], b[1], b[2]};
-        if (ka != kFxSmxEmpty && ka > kb) rtfx_smx_rebase(t, ka - kb > 3 ? 3 : ka - kb);
-        fx_smx_raise(a, ka, kb);
-        for (int i = 0; i < 3; ++i) a[i] = rtfx_add(a[i], t[i]);
-    };
-    rtfx_i64 kz = into.kz;
-    join(into.z, kz, from.z, from.kz);
-    into.kz = kz;
+    into.kz = rtfx_smx_join(into.z, into.kz, from.z[0], from.z[1], from.z[2], from.kz);
     for (int j = 0; j < into.dim; ++j) {
-        rtfx_i64 kn = into.kn;
-        join(&into.n[size_t(j) * 3], kn, &from.n[size_t(j) * 3], from.kn);
-        if (j + 1 == into.dim) into.kn = kn;
+        const rtfx_u128* b = &from.n[size_t(j) * 3];
+        rtfx_smx_join(&into.n[size_t(j) * 3], into.kn, b[0], b[1], b[2], from.kn);
     }
+    into.kn = rtfx_smx_kjoin(into.kn, from.kn);
 }
 
 // The head's output y = N / Z onto ym[dim] 2^ye (top bit at 29, or 30 after a carry), or a refusal. A BAD state
@@ -426,33 +494,17 @@ inline std::string fx_smx_finish(const FxSmx& s, rtfx_i32* ym, rtfx_i32* ye) {
         *ye = 0;
         return "";
     }
-    rtfx_u192 Bw = rtfx_smx_sum(s.z[0], s.z[1], s.z[2]);  // Z's buckets are nonnegative
+    // B' (Z's buckets are nonnegative) is below 2^62 or exactly 2^62 after a carry: one 64-bit divisor.
     rtfx_i32 sb = 0;
-    const rtfx_u128 Bq = rtfx_round192(Bw, 62, &sb);
-    // B' is below 2^62 or exactly 2^62 after a carry: one 64-bit divisor.
-    const rtfx_u64 B = Bq.lo;
-    std::vector<rtfx_u128> Q(static_cast<size_t>(D));
-    std::vector<rtfx_i64> eq(static_cast<size_t>(D));
-    std::vector<char> st(static_cast<size_t>(D)), neg(static_cast<size_t>(D));
+    const rtfx_u64 B = rtfx_smx_den(s.z[0], s.z[1], s.z[2], &sb);
+    // y_j = Q 2^e: N_j's base 2^(32(kn - 2) + sa), Z's 2^(32(kz - 2) + sb), and the L of the shifted numerator
+    // (rtfx_smx_quot adds sa - L to this base).
+    const rtfx_i64 base = 32 * (s.kn - s.kz) - rtfx_i64(sb);
+    std::vector<rtfx_smxq> Q(static_cast<size_t>(D));
     rtfx_i64 top = kFxSmxEmpty;
     for (int j = 0; j < D; ++j) {
-        rtfx_u192 A = rtfx_smx_sum(s.n[size_t(j) * 3], s.n[size_t(j) * 3 + 1], s.n[size_t(j) * 3 + 2]);
-        neg[size_t(j)] = rtfx_is_neg192(A);
-        if (neg[size_t(j)]) A = rtfx_neg192(A);
-        if (rtfx_msb192(A) < 0) {
-            Q[size_t(j)] = rtfx_mk(0, 0);
-            continue;
-        }
-        rtfx_i32 sa = 0;
-        const rtfx_u128 Ar = rtfx_round192(A, 126, &sa);
-        const rtfx_i32 L = 126 - rtfx_msb128(Ar);
-        const rtfx_u128 num = rtfx_shl(Ar, L);
-        const rtfx_u128 q = rtfx_div128(num, rtfx_mk(0, B));
-        Q[size_t(j)] = q;
-        st[size_t(j)] = !rtfx_eq(rtfx_mul128_lo(q, rtfx_mk(0, B)), num);
-        // y_j = Q 2^e: N_j's base 2^(32(kn - 2) + sa), Z's 2^(32(kz - 2) + sb), and the L of the shifted numerator.
-        eq[size_t(j)] = 32 * (s.kn - s.kz) + sa - sb - L;
-        top = std::max(top, rtfx_i64(rtfx_msb128(q)) + eq[size_t(j)]);
+        Q[size_t(j)] = rtfx_smx_quot(s.n[size_t(j) * 3], s.n[size_t(j) * 3 + 1], s.n[size_t(j) * 3 + 2], B, base);
+        top = std::max(top, rtfx_smxq_top(Q[size_t(j)]));
     }
     if (top == kFxSmxEmpty) {
         *ye = 0;
@@ -461,12 +513,7 @@ inline std::string fx_smx_finish(const FxSmx& s, rtfx_i32* ym, rtfx_i32* ye) {
     const rtfx_i64 g = top - 29;
     if (g < INT32_MIN + 1 || g > INT32_MAX)
         return "attention output exponent " + std::to_string(g) + " is outside the int32 exponent range";
-    for (int j = 0; j < D; ++j) {
-        if (rtfx_msb128(Q[size_t(j)]) < 0) continue;
-        const rtfx_i64 sft = g - eq[size_t(j)];
-        const rtfx_u64 m = rtfx_rne_sticky(Q[size_t(j)], st[size_t(j)] != 0, sft > 200 ? 200 : rtfx_i32(sft));
-        ym[j] = neg[size_t(j)] ? -rtfx_i32(m) : rtfx_i32(m);
-    }
+    for (int j = 0; j < D; ++j) ym[j] = rtfx_smxq_out(Q[size_t(j)], g);
     *ye = rtfx_i32(g);
     return "";
 }
@@ -525,6 +572,23 @@ struct FxKvView {
     }
 };
 
+// The Softermax state of one query head (q 2^qe, KV head g) over keys [k0, k1) of the view: a BAD key row stops it
+// BAD (as does a BAD qe, which the caller sets). The split kernel's partial state is this state.
+inline void fx_attn_part(FxSmx& part, int D, const FxAttnScale& sc, const rtfx_i32* q, rtfx_i32 qe,
+                         const FxKvView& kv, uint32_t g, long long k0, long long k1) {
+    fx_smx_init(part, D);
+    if (qe == RTFX_BAD) part.bad = true;
+    for (long long t = k0; t < k1 && !part.bad; ++t) {
+        const rtfx_i32* k = kv.row(0, uint32_t(t), g);
+        const rtfx_i32* v = kv.row(1, uint32_t(t), g);
+        if (k[D] == RTFX_BAD || v[D] == RTFX_BAD) {
+            part.bad = true;
+            break;
+        }
+        fx_smx_add(part, fx_attn_score(q, qe, k, k[D], D, sc), v, v[D]);
+    }
+}
+
 // Attention of one query row: qm [q_heads * head_dim] with per-head exponents qe [q_heads], over keys 0..n_ctx-1 of
 // the view, onto ym [q_heads * head_dim] and ye [q_heads]. chunk = 0 runs one state over every key; chunk > 0 runs
 // one state per run of `chunk` keys and merges them (the result is the same bits; the test checks every chunking).
@@ -546,22 +610,92 @@ inline std::string fx_attention(int q_heads, int kv_heads, int head_dim, const F
         if (qe[h] == RTFX_BAD) all.bad = true;
         for (long long c0 = 0; c0 < n_ctx && !all.bad; c0 += step) {
             FxSmx part;
-            fx_smx_init(part, D);
-            for (long long t = c0; t < std::min(n_ctx, c0 + step); ++t) {
-                const rtfx_i32* k = kv.row(0, uint32_t(t), g);
-                const rtfx_i32* v = kv.row(1, uint32_t(t), g);
-                if (k[D] == RTFX_BAD || v[D] == RTFX_BAD) {
-                    part.bad = true;
-                    break;
-                }
-                fx_smx_add(part, fx_attn_score(q, qe[h], k, k[D], D, sc), v, v[D]);
-            }
+            fx_attn_part(part, D, sc, q, qe[h], kv, g, c0, std::min(n_ctx, c0 + step));
             fx_smx_merge(all, part);
         }
         why = fx_smx_finish(all, ym + size_t(h) * D, ye + h);
         if (!why.empty()) return "head " + std::to_string(h) + ": " + why;
     }
     return "";
+}
+
+// ---- Decode over a batch of sequences (the MLX node's twin) -----------------------------------------------------
+
+// Why a head of fx_attn_decode has no value (its why word; 0: it has one). A larger code wins over a smaller one.
+enum FxAttnWhy : int {
+    kFxAttnOk = 0,
+    kFxAttnBad = 1,       // a non-finite input: the query head, or a K or V row of its KV head (RTFX_BAD)
+    kFxAttnRange = 2,     // the output exponent is outside int32
+    kFxAttnNoKey = 3,     // the sequence has no key (length <= 0)
+    kFxAttnPage = 4,      // the block table names a page outside the pool for a key below the length
+    kFxAttnLength = 5,    // the length is beyond the block table's capacity, or at or above the exact-sum bound 2^24
+};
+
+inline const char* fx_attn_why_text(int code) {
+    switch (code) {
+        case kFxAttnOk: return "";
+        case kFxAttnBad: return "a non-finite input (the query head, or a K or V row of its KV head)";
+        case kFxAttnRange: return "the attention output exponent is outside the int32 exponent range";
+        case kFxAttnNoKey: return "the sequence has no key (length <= 0)";
+        case kFxAttnPage: return "the block table names a page outside the pool";
+        case kFxAttnLength: return "the length is beyond the block table's capacity or the exact-sum bound 2^24";
+        default: return "an unknown why code";
+    }
+}
+
+// One decode step of a batch: B sequences, each one query row qm [B][q_heads][head_dim] (exponents qe [B][q_heads])
+// against its own keys 0..lens[b]-1 in a pool of n_pages pages through block_table [B][max_blocks] (int32 page
+// indices), onto ym [B][q_heads][head_dim], ye [B][q_heads] and why [B][q_heads] (FxAttnWhy; a head with no value
+// has zero mantissas and ye RTFX_BAD). chunk > 0 runs one state per run of `chunk` keys and merges them in order;
+// the bits are the same for every chunk. Per sequence, in order: the length, then every page below it, then BAD.
+// The shape must pass fx_attn_refusal and fx_kv_refusal first (the caller refuses by name).
+inline void fx_attn_decode_batch(int B, int q_heads, int kv_heads, int head_dim, const FxAttnScale& sc,
+                                 const rtfx_i32* qm, const rtfx_i32* qe, const rtfx_i32* pool, long long n_pages,
+                                 const FxKvLayout& L, const rtfx_i32* block_table, int max_blocks,
+                                 const rtfx_i32* lens, long long chunk, rtfx_i32* ym, rtfx_i32* ye, rtfx_i32* why) {
+    const int D = head_dim, per = q_heads / kv_heads;
+    for (int b = 0; b < B; ++b) {
+        const long long n = lens[b];
+        const rtfx_i32* bt = block_table + size_t(b) * size_t(max_blocks);
+        int code = kFxAttnOk;
+        if (n <= 0)
+            code = kFxAttnNoKey;
+        else if (n > (long long)max_blocks * L.page_tokens || n >= kFxAttnMaxCtx)
+            code = kFxAttnLength;
+        else
+            for (long long t = 0; t < n; t += L.page_tokens)
+                if (bt[t / L.page_tokens] < 0 || bt[t / L.page_tokens] >= n_pages) code = kFxAttnPage;
+        FxKvView view;
+        view.pool = pool;
+        view.block_table = reinterpret_cast<const uint32_t*>(bt);  // every page below n is checked nonnegative
+        view.L = L;
+        const long long step = chunk > 0 ? chunk : n;
+        for (int h = 0; h < q_heads; ++h) {
+            const size_t row = size_t(b) * size_t(q_heads) + size_t(h);
+            rtfx_i32* y = ym + row * size_t(D);
+            int c = code;
+            if (c == kFxAttnOk) {
+                FxSmx all;
+                fx_smx_init(all, D);
+                if (qe[row] == RTFX_BAD) all.bad = true;
+                for (long long c0 = 0; c0 < n && !all.bad; c0 += step) {
+                    FxSmx part;
+                    fx_attn_part(part, D, sc, qm + row * size_t(D), qe[row], view, uint32_t(h / per), c0,
+                                 std::min(n, c0 + step));
+                    fx_smx_merge(all, part);
+                }
+                if (all.bad)
+                    c = kFxAttnBad;
+                else if (!fx_smx_finish(all, y, ye + row).empty())
+                    c = kFxAttnRange;  // the state saw a key (n >= 1), so the exponent is the only refusal left
+            }
+            why[row] = c;
+            if (c != kFxAttnOk) {
+                std::fill(y, y + D, 0);
+                ye[row] = RTFX_BAD;
+            }
+        }
+    }
 }
 
 // The output gate: om = y * sigmoid(g) over q_heads * head_dim, y per head (ym 2^ye[h]), g one block vector (gm 2^ge),
@@ -579,19 +713,15 @@ inline void fx_attn_gate(const rtfx_i32* ym, const rtfx_i32* ye, int heads, int 
     std::vector<rtfx_u128> P(n);
     rtfx_i64 top = kFxSmxEmpty;
     for (size_t i = 0; i < n; ++i) {
-        P[i] = rtfx_mul_i64(ym[i], rtfx_i64(rtfx_sigmoid62(gm[i], ge)));
-        const rtfx_i32 b = rtfx_msb128(rtfx_abs128(P[i]));
-        if (b >= 0) top = std::max(top, rtfx_i64(b) + ye[i / size_t(D)] - 62);
+        P[i] = rtfx_gate_prod(ym[i], gm[i], ge);
+        top = std::max(top, rtfx_gate_top(P[i], ye[i / size_t(D)]));
     }
     if (top == kFxSmxEmpty) {
         *oe = 0;
         return;
     }
     const rtfx_i64 grid = top - 29;
-    for (size_t i = 0; i < n; ++i) {
-        const rtfx_i64 sft = grid - (rtfx_i64(ye[i / size_t(D)]) - 62);
-        om[i] = rtfx_i32(rtfx_round_onto(P[i], sft > 200 ? 200 : rtfx_i32(sft)));
-    }
+    for (size_t i = 0; i < n; ++i) om[i] = rtfx_gate_out(P[i], ye[i / size_t(D)], grid);
     *oe = rtfx_i32(grid);
 }
 
