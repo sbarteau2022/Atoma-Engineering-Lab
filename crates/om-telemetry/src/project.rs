@@ -1361,6 +1361,24 @@ impl<'a> Builder<'a> {
 mod tests {
     use super::*;
 
+    /// Packet HAR-WALL-END: each kind of reading has its own key, so two
+    /// readings of one turn with the same argument never share a row slot.
+    #[test]
+    fn every_kind_of_reading_has_its_own_key() {
+        let points = [
+            InputPoint::TurnStart,
+            InputPoint::BeforeCall(1),
+            InputPoint::AfterWait(1),
+            InputPoint::AfterModel(1),
+            InputPoint::AfterTool(1),
+            InputPoint::BeforeWait(1),
+            InputPoint::BeforeEnd(1),
+        ];
+        let keys: std::collections::BTreeSet<_> =
+            points.iter().map(|p| point_key(3, *p).1).collect();
+        assert_eq!(keys.len(), points.len());
+    }
+
     /// Every notice role has its own word, and a numbered role keeps its
     /// number.
     #[test]
