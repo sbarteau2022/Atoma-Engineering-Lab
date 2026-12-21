@@ -71,6 +71,10 @@ pub struct MlxSource {
     pub settings: MlxSettings,
     /// The overlapped step (`Engine::set_overlap`, packet S-7b).
     pub overlap: bool,
+    /// Most bytes of freed buffers MLX keeps for this engine
+    /// (`Engine::set_cache_limit`, packet MEM-1). `None` leaves MLX's
+    /// default, which does not bound a process on a shared-memory machine.
+    pub cache_limit_bytes: Option<u64>,
 }
 
 /// Configuration of a driver.

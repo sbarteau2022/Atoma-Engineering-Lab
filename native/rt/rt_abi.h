@@ -806,6 +806,35 @@ int32_t rt_engine_kernel_answer(const rt_engine* engine, uint8_t out[32], rt_err
  * struct change, so RT_ABI_VERSION stays 3. */
 int32_t rt_engine_rows_get(const rt_engine* engine, uint64_t* passes, uint64_t* rows, rt_error* err);
 
+/* Packet MEM-1, ONE_MIND.md 8.4.22. What MLX's allocator holds. MLX has one
+ * allocator per process, so every field is the PROCESS's, not this engine's:
+ * two engines in one process read the same numbers. `cache_bytes` is memory no
+ * array uses, kept for reuse; the process's GPU footprint is active + cache.
+ * `cache_limit_bytes` is the bound this engine library has set, the sum over
+ * the live engines that stated one; 0 when none has, and then MLX's default
+ * stands (its memory limit, 1.5 times the device's working set), which on a
+ * machine whose memory is the GPU's is no bound at all. RT_UNSUPPORTED for an
+ * executor that does not allocate through MLX. Added without a change to an
+ * existing struct, so RT_ABI_VERSION stays 3. */
+typedef struct rt_memory_stats {
+    uint64_t active_bytes;
+    uint64_t cache_bytes;
+    uint64_t peak_active_bytes; /* since the process started */
+    uint64_t cache_limit_bytes;
+} rt_memory_stats; /* 32 bytes */
+
+int32_t rt_engine_memory_get(const rt_engine* engine, rt_memory_stats* out, rt_error* err);
+
+/* Packet MEM-1. Bounds the freed buffers MLX keeps for reuse on this engine's
+ * behalf. Only before the first rt_submit, RT_BUSY after. bytes must be at
+ * least 1 (RT_INVALID_ARGUMENT): MLX reads 0 as "keep nothing", which is
+ * another design and not one a caller reaches by leaving a field unset. The
+ * bound ends with the engine; when the last engine that stated one is
+ * destroyed, MLX's own limit is restored. It changes which memory is reused,
+ * never a value. RT_UNSUPPORTED for an executor that does not allocate through
+ * MLX. Added without a struct change, so RT_ABI_VERSION stays 3. */
+int32_t rt_engine_set_cache_limit(rt_engine* engine, uint64_t bytes, rt_error* err);
+
 int32_t rt_engine_completion_get(const rt_engine* engine, rt_completion_stats* out, rt_error* err);
 
 /* What the engine is running on. Read once at attach time and stored next to
@@ -939,6 +968,7 @@ RT_STATIC_ASSERT(sizeof(rt_quant_rule) == 16, "rt_quant_rule layout");
 RT_STATIC_ASSERT(sizeof(rt_weights_desc) == 104, "rt_weights_desc layout");
 RT_STATIC_ASSERT(sizeof(rt_mlx_settings) == 32, "rt_mlx_settings layout");
 RT_STATIC_ASSERT(sizeof(rt_overlap_stats) == 32, "rt_overlap_stats layout");
+RT_STATIC_ASSERT(sizeof(rt_memory_stats) == 32, "rt_memory_stats layout");
 RT_STATIC_ASSERT(sizeof(rt_step_detail) == 384, "rt_step_detail layout");
 RT_STATIC_ASSERT(sizeof(rt_engine_timing) == 112, "rt_engine_timing layout");
 RT_STATIC_ASSERT(sizeof(rt_completion_stats) == 64, "rt_completion_stats layout");
