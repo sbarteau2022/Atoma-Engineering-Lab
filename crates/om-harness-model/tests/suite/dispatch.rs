@@ -12,7 +12,7 @@
 
 use super::common::*;
 use om_harness::{replay_loop, DirStore, LoopLog};
-use om_harness_model::dispatch::{digest_from_hex, run_content, verify};
+use om_harness_model::dispatch::{digest_from_hex, parse_record, record_text, run_content, verify};
 use om_ir::harness_loop::{EntryKind, LoopPlan};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -229,6 +229,36 @@ fn head_of(out: &Path) -> String {
 
 fn record(out: &Path) -> String {
     std::fs::read_to_string(out.join("dispatch.record")).unwrap()
+}
+
+/// Rewrites a dispatch record through `edit` and chains it again, with the
+/// head file to match: a record forged whole, which only the checks behind
+/// the chain can refuse.
+fn forge(out: &Path, edit: &dyn Fn(&mut Vec<String>)) {
+    let (mut bodies, _) =
+        parse_record(&std::fs::read(out.join("dispatch.record")).unwrap()).unwrap();
+    edit(&mut bodies);
+    let (text, head) = record_text(&bodies);
+    std::fs::write(out.join("dispatch.record"), text).unwrap();
+    std::fs::write(out.join("dispatch.head"), format!("{head}\n")).unwrap();
+}
+
+/// Sets the `key` line of a body to a digest of zeros.
+fn zero(body: &mut String, key: &str) {
+    let at = body
+        .find(&format!("\n{key} "))
+        .unwrap_or_else(|| panic!("no {key} in {body}"))
+        + 1;
+    let end = at + body[at..].find('\n').unwrap();
+    body.replace_range(at..end, &format!("{key} {}", "0".repeat(64)));
+}
+
+/// The index of the body of slice `name`.
+fn slice_at(bodies: &[String], name: &str) -> usize {
+    bodies
+        .iter()
+        .position(|b| b.contains(&format!("\nname {name}\n")))
+        .unwrap()
 }
 
 fn verify_err(out: &Path) -> String {
@@ -460,6 +490,69 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
         std::fs::write(&f, text.replacen("wall-seconds 120", "wall-seconds 121", 1)).unwrap();
     });
     assert_eq!(e, "plan/template.txt is not the plan's template");
+    // The base copy edited, and separately a file added to it.
+    let e = tampered("base-edit", &|c| {
+        write(c, "base/src/a.rs", "pub fn a() -> u32 { 2 }\n")
+    });
+    assert_eq!(e, "the base copy is not the plan's base");
+    let e = tampered("base-add", &|c| {
+        write(c, "base/src/c.rs", "pub fn c() {}\n")
+    });
+    assert_eq!(e, "the base copy is not the plan's base");
+    let e = tampered("base-manifest", &|c| {
+        let o = om_loop(&[
+            "manifest",
+            "--workspace",
+            s(&c.join("merged")),
+            "--workspace-commit",
+            COMMIT,
+            s(&c.join("plan/base.manifest")),
+        ]);
+        assert!(o.status.success(), "{o:?}");
+    });
+    assert_eq!(e, "plan/base.manifest is not the plan's base");
+    // Records forged whole and chained again.
+    let forged = |tag: &str, edit: &dyn Fn(&mut Vec<String>)| -> String {
+        tampered(tag, &|c| forge(c, edit))
+    };
+    let e = forged("not-plan", &|b| {
+        b[0] = b[0].replacen("kind plan", "kind plot", 1)
+    });
+    assert_eq!(e, "the record's first entry is not the plan");
+    let e = forged("first-with-previous", &|b| {
+        b[0] = b[0].replacen("previous none", &format!("previous {}", "0".repeat(64)), 1)
+    });
+    assert_eq!(e, "attempt 1 names an earlier attempt");
+    let e = forged("not-slice", &|b| {
+        b[1] = b[1].replacen("kind slice", "kind slab", 1)
+    });
+    assert_eq!(e, "an entry between the plan and the merge is not a slice");
+    let e = forged("not-merge", &|b| {
+        let last = b.len() - 1;
+        b[last] = b[last].replacen("kind merge", "kind merger", 1)
+    });
+    assert_eq!(e, "the record's last entry is not the merge");
+    let e = forged("changes", &|b| {
+        let i = slice_at(b, "packet-a");
+        zero(&mut b[i], "changes")
+    });
+    assert_eq!(e, "slice packet-a: the change set is not the recorded one");
+    let e = forged("merged-despite", &|b| {
+        let i = slice_at(b, "packet-b");
+        b[i] = b[i].replacen("status ok", "status failed", 1)
+    });
+    assert_eq!(e, "the merge is recorded although a slice did not succeed");
+    for (key, want) in [
+        ("merged", "the merge made again is not the recorded merge"),
+        ("text", "the merge text made again is not the recorded one"),
+        ("seams", "the seams made again are not the recorded ones"),
+    ] {
+        let e = forged(&format!("merge-{key}"), &|b| {
+            let last = b.len() - 1;
+            zero(&mut b[last], key)
+        });
+        assert_eq!(e, want);
+    }
     let e = tampered("removed", &|c| {
         std::fs::remove_dir_all(c.join("slices/packet-b")).unwrap();
     });
@@ -588,6 +681,68 @@ fn a_failed_slice_is_recorded_and_retried_alone_with_a_changed_approach() {
         "the first attempt was written"
     );
 
+    // A carried slice: each fault of the record forged whole, refused by
+    // name, on copies of the second attempt (their previous.path still
+    // leads to the first).
+    let on_copy = |tag: &str, act: &dyn Fn(&Path)| -> String {
+        let copy = dir.path().join(format!("tamper-{tag}"));
+        copy_dir(&second, &copy);
+        act(&copy);
+        verify_err(&copy)
+    };
+    let carried = |b: &mut Vec<String>| slice_at(b, "packet-a");
+    let e = on_copy("no-previous", &|c| {
+        forge(c, &|b| {
+            b[0] = b[0].replacen(&format!("previous {head1}"), "previous none", 1)
+        })
+    });
+    assert_eq!(e, "slice packet-a: carried with no earlier attempt");
+    let e = on_copy("carried-failed", &|c| {
+        forge(c, &|b| {
+            let i = carried(b);
+            b[i] = b[i].replacen("name packet-a", "name packet-b", 1)
+        })
+    });
+    assert!(
+        e.ends_with("slice packet-b: carried from an attempt where it is failed"),
+        "{e}"
+    );
+    let e = on_copy("carried-none", &|c| {
+        forge(c, &|b| {
+            let i = carried(b);
+            b[i] = b[i].replacen("name packet-a", "name packet-z", 1)
+        })
+    });
+    assert!(
+        e.ends_with("slice packet-z: the earlier attempt holds no such slice"),
+        "{e}"
+    );
+    let e = on_copy("carried-other", &|c| {
+        forge(c, &|b| {
+            let i = carried(b);
+            zero(&mut b[i], "submission")
+        })
+    });
+    assert!(
+        e.ends_with("slice packet-a: the earlier attempt holds another submission"),
+        "{e}"
+    );
+    let e = on_copy("no-previous-path", &|c| {
+        std::fs::remove_file(c.join("previous.path")).unwrap()
+    });
+    assert!(
+        e.contains("names an earlier attempt and has no previous.path"),
+        "{e}"
+    );
+    // A previous.path that leads back to the attempt itself ends, naming it.
+    let e = on_copy("self", &|c| {
+        std::fs::write(c.join("previous.path"), s(c)).unwrap()
+    });
+    assert!(
+        e.contains("is attempt 2, not the attempt 1 before the one that names it"),
+        "{e}"
+    );
+
     // The second attempt fails by name when the first is tampered with.
     let log = first.join("slices/packet-a/run/loop.log");
     let mut bytes = std::fs::read(&log).unwrap();
@@ -619,7 +774,19 @@ fn a_declared_repeat_runs_the_same_approach_and_is_recorded() {
     let dir = TempDir::new("dispatch-repeat");
     let root = repo(dir.path());
     let decomp = decomposition(dir.path(), &root, SLICES);
-    let b = [vec!["http\t400".to_string()], edits(B_SCRIPT)].concat();
+    let dir_path = dir.path().to_path_buf();
+    let moving = format!(
+        "{B_SCRIPT} && printf x >> {}",
+        dir_path
+            .join("attempt-1/slices/packet-a/run/work/src/a.rs")
+            .display()
+    );
+    let b = [
+        vec!["http\t400".to_string()],
+        edits(B_SCRIPT),
+        edits(&moving),
+    ]
+    .concat();
     let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, b)]);
     let tpl = template(
         dir.path(),
@@ -651,6 +818,26 @@ fn a_declared_repeat_runs_the_same_approach_and_is_recorded() {
     assert_eq!(code(&o), 0, "{}", shown(&o));
     assert!(record(&second).contains("repeat declared\n"));
     verify(&second).unwrap();
+
+    // Again, and this time packet-b's shell writes the first attempt's
+    // packet-a tree, which the retry carries: refused at collection.
+    let o = om_loop(&[
+        "dispatch",
+        "--retry-failed",
+        s(&first),
+        "--workspace",
+        s(&root),
+        "--out",
+        s(&dir.path().join("attempt-3")),
+        "--repeat-same-plan",
+    ]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(
+        String::from_utf8_lossy(&o.stderr)
+            .contains("slice packet-a: the submitted tree is not the recorded submission"),
+        "{}",
+        shown(&o)
+    );
 }
 
 /// --stop-on-failure: the first slice fails, the second is never started
@@ -725,6 +912,19 @@ fn stop_on_failure_starts_nothing_after_a_failure() {
     assert_eq!(rec.matches("status ok\n").count(), 2, "{rec}");
     assert!(rec.contains("repeat no\n"), "{rec}");
     assert_eq!(verify(&again).unwrap().merge, "merged");
+
+    // previous.path repointed to another first attempt that itself
+    // verifies (the run without the flag, another head): refused, naming
+    // both heads.
+    let go_on = verify(&out).unwrap().head;
+    let stop_head = verify(&stop).unwrap().head;
+    assert_ne!(go_on, stop_head);
+    std::fs::write(again.join("previous.path"), s(&out)).unwrap();
+    let e = verify_err(&again);
+    assert_eq!(
+        e,
+        format!("previous.path leads to the attempt {go_on}, not the {stop_head} the plan names")
+    );
 }
 
 /// A child that reaches the template's wall is stopped and recorded with

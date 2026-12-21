@@ -1677,13 +1677,20 @@ fn carried_tree(
         if b.get("kind")? != "slice" || b.get("name")?.as_bytes() != name {
             continue;
         }
+        let status = b.get("status")?;
+        if !matches!(status, "ok" | "carried") {
+            return Err(format!(
+                "slice {}: carried from an attempt where it is {status}",
+                String::from_utf8_lossy(name)
+            ));
+        }
         if b.digest("submission")? != submission {
             return Err(format!(
                 "slice {}: the earlier attempt holds another submission",
                 String::from_utf8_lossy(name)
             ));
         }
-        return match b.get("status")? {
+        return match status {
             "ok" => {
                 let tree = dir
                     .join("slices")
@@ -1699,11 +1706,7 @@ fn carried_tree(
                 }
                 Ok((name.to_vec(), m, tree))
             }
-            "carried" => carried_tree(&previous_dir(dir)?, name, submission),
-            other => Err(format!(
-                "slice {}: carried from an attempt where it is {other}",
-                String::from_utf8_lossy(name)
-            )),
+            _ => carried_tree(&previous_dir(dir)?, name, submission),
         };
     }
     Err(format!(
@@ -1735,6 +1738,14 @@ pub struct Verified {
 /// Proves a dispatch directory again (the module docs). Every refusal
 /// names the slice or the file.
 pub fn verify(dir: &Path) -> Result<Verified, String> {
+    verify_attempt(dir, None)
+}
+
+/// `verify` of an attempt that must be numbered `want` when given: an
+/// earlier attempt is the one before, so the walk through `previous.path`
+/// ends, even when a `previous.path` leads back to a later attempt or to
+/// itself.
+fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
     let text = fs::read(dir.join("dispatch.record"))
         .map_err(|e| format!("cannot read dispatch.record: {e}"))?;
     let (bodies, head) = parse_record(&text)?;
@@ -1752,6 +1763,14 @@ pub fn verify(dir: &Path) -> Result<Verified, String> {
     let scope = Scope::from_body(&plan)?;
     let attempt = decimal(plan.get("attempt")?.as_bytes())
         .ok_or_else(|| "the plan's attempt is not a number".to_string())? as u32;
+    if let Some(want) = want {
+        if attempt != want {
+            return Err(format!(
+                "the attempt at {} is attempt {attempt}, not the attempt {want} before the one that names it",
+                dir.display()
+            ));
+        }
+    }
     // The plan files.
     let d_bytes = fs::read(dir.join("plan/decomposition.txt"))
         .map_err(|e| format!("cannot read plan/decomposition.txt: {e}"))?;
@@ -1781,9 +1800,13 @@ pub fn verify(dir: &Path) -> Result<Verified, String> {
         p => {
             let want = digest_from_hex(p)
                 .ok_or_else(|| "the plan's previous is not a digest".to_string())?;
+            let before = attempt
+                .checked_sub(1)
+                .filter(|n| *n >= 1)
+                .ok_or_else(|| "attempt 1 names an earlier attempt".to_string())?;
             let prev = previous_dir(dir)?;
-            let earlier =
-                verify(&prev).map_err(|e| format!("the earlier attempt does not verify: {e}"))?;
+            let earlier = verify_attempt(&prev, Some(before))
+                .map_err(|e| format!("the earlier attempt does not verify: {e}"))?;
             if earlier.head != want {
                 return Err(format!(
                     "previous.path leads to the attempt {}, not the {want} the plan names",
@@ -1827,11 +1850,11 @@ pub fn verify(dir: &Path) -> Result<Verified, String> {
                     .map_err(|e| at(format!("the child's plan does not decode: {e}")))?;
                 let mut store = DirStore::open(run.join("store"))
                     .map_err(|e| at(format!("cannot open the child's store: {e}")))?;
-                let again = replay_loop(&child_plan, &log, &mut store)
+                // `replay_loop` returns only a run whose log equals `log`
+                // (it refuses at the first difference), so its head is
+                // `head` and needs no second comparison.
+                replay_loop(&child_plan, &log, &mut store)
                     .map_err(|e| at(format!("the child's run does not replay: {e}")))?;
-                if again.log.head() != head {
-                    return Err(at("the child's run replays to another head".to_string()));
-                }
                 if run_content(&log) != b.digest("run-content").map_err(at)? {
                     return Err(at(
                         "the child's run is not the recorded run (its content differs)".to_string(),
@@ -2370,6 +2393,23 @@ mod tests {
         ];
         for (bad, words) in faults {
             let e = parse_record(bad.as_bytes()).unwrap_err();
+            assert!(e.contains(words), "{words}: {e}");
+        }
+        // Byte faults the text cases cannot hold.
+        let mut cut = text.clone().into_bytes();
+        cut.extend_from_slice(b"entry 3");
+        let mut bad_line = text.clone().into_bytes();
+        let first_line = bad_line.iter().position(|b| *b == b'\n').unwrap() + 1;
+        bad_line[first_line] = 0xff;
+        let mut bad_body = text.clone().into_bytes();
+        let i = bad_body.windows(4).position(|w| w == b"kind").unwrap();
+        bad_body[i] = 0xff;
+        for (bad, words) in [
+            (cut, "an entry line does not end in a line feed"),
+            (bad_line, "an entry line is not UTF-8"),
+            (bad_body, "entry 1's body is not UTF-8"),
+        ] {
+            let e = parse_record(&bad).unwrap_err();
             assert!(e.contains(words), "{words}: {e}");
         }
     }
