@@ -171,6 +171,9 @@ enum Arm {
     Walk,
     Mru,
     Bm25,
+    /// How many earlier sessions read the candidate: what session hubs
+    /// alone would give the walk.
+    Pop,
 }
 
 /// What is known of a candidate: its latest read in an earlier session.
@@ -234,6 +237,13 @@ fn rank<'a>(
     };
     let score: BTreeMap<&str, f64> = match arm {
         Arm::Mru => BTreeMap::new(),
+        Arm::Pop => {
+            let mut by: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+            for e in evs.iter().filter(|e| e.sess < k) {
+                by.entry(e.file).or_default().insert(e.sess);
+            }
+            c.iter().map(|f| (*f, by[f].len() as f64)).collect()
+        }
         Arm::Walk => {
             let known = evs
                 .iter()
@@ -330,6 +340,11 @@ pub fn cmd_mem2x(args: &[String]) -> Result<(), OmError> {
     }
     let totals: Vec<f64> = all.iter().map(|l| l.2.total as f64).collect();
     let med = median(&totals);
+    if med < 1024.0 {
+        return Err(bad(format!(
+            "median candidate cost {med} is under 1,024 ids: the budget rule has no value"
+        )));
+    }
     let mut best = (1024u64, f64::INFINITY);
     let mut b = 1024u64;
     while (b as f64) <= med {
@@ -349,7 +364,12 @@ pub fn cmd_mem2x(args: &[String]) -> Result<(), OmError> {
         print!("{out}");
         return Ok(());
     }
-    let arms = [(Arm::Walk, "W"), (Arm::Mru, "MRU"), (Arm::Bm25, "BM25")];
+    let arms = [
+        (Arm::Walk, "W"),
+        (Arm::Mru, "MRU"),
+        (Arm::Bm25, "BM25"),
+        (Arm::Pop, "POP"),
+    ];
     let mut held: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
     for (k, s) in sessions.iter().enumerate() {
         let ls: Vec<&(usize, usize, Lookup<'_>)> = all.iter().filter(|l| l.0 == k).collect();
@@ -378,7 +398,7 @@ pub fn cmd_mem2x(args: &[String]) -> Result<(), OmError> {
         }
         let _ = writeln!(out, "{line}");
     }
-    for x in ["MRU", "BM25"] {
+    for x in ["MRU", "BM25", "POP"] {
         let gaps: Vec<f64> = held["W"].iter().zip(&held[x]).map(|(a, b)| a - b).collect();
         let (m, lo, hi) = boot_median(&gaps, RESAMPLES, BOOT_SEED);
         let verdict = if lo > 0.0 {
@@ -394,7 +414,7 @@ pub fn cmd_mem2x(args: &[String]) -> Result<(), OmError> {
             gaps.len()
         );
         if verdict == "CONTAINS_0" {
-            let _ = writeln!(out, "{}", power_line(x, &gaps));
+            let _ = writeln!(out, "{}", power_line("W", x, &gaps));
         }
     }
     print!("{out}");
@@ -468,6 +488,138 @@ mod tests {
         assert!((p.iter().sum::<f64>() - 1.0).abs() < 1e-9);
         assert!(p[1] > p[2] && p[2] > p[3] && p[3] > 0.0);
         assert!(walk(4, &edges, &BTreeSet::new()).iter().all(|&v| v == 0.0));
+    }
+
+    use crate::reads::{CallNode, ReadEv, Req};
+
+    /// Sessions from (file, text) reads per request; files are named as given.
+    fn sess(name: &str, reqs: &[&[(&str, &str)]]) -> Session {
+        let mut files: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for r in reqs {
+            let mut reads = Vec::new();
+            for (f, t) in *r {
+                let ix = files.iter().position(|x| x == f).unwrap_or_else(|| {
+                    files.push((*f).to_string());
+                    files.len() - 1
+                });
+                reads.push(ReadEv {
+                    call: 0,
+                    file: ix as u32,
+                    cost: 10,
+                    text_sha: [0; 32],
+                    text: (*t).to_string(),
+                });
+            }
+            out.push(Req {
+                calls: vec![],
+                reads,
+                calls_known: 0,
+                text: r.iter().map(|x| x.1).collect::<Vec<_>>().join("\n"),
+            });
+        }
+        Session {
+            name: name.to_string(),
+            split: Split::Held,
+            files,
+            calls: vec![CallNode { file: None }],
+            reqs: out,
+        }
+    }
+
+    fn orders(ss: &[Session], k: usize, i: usize) -> Vec<Vec<String>> {
+        let evs = events(ss);
+        let l = lookup(&evs, k, i).expect("scored");
+        let code = BTreeSet::new();
+        [Arm::Walk, Arm::Mru, Arm::Bm25, Arm::Pop]
+            .iter()
+            .map(|&a| {
+                rank(a, &l, &evs, ss, &code, k, i)
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_lookup_takes_earlier_sessions_files_and_later_reads_as_positives() {
+        let ss = [
+            sess(
+                "s1",
+                &[
+                    &[("a", "file a one")],
+                    &[("b", "file b"), ("a", "file a two")],
+                ],
+            ),
+            sess(
+                "s2",
+                &[&[("c", "file c")], &[("a", "file a")], &[("b", "file b")]],
+            ),
+        ];
+        let evs = events(&ss);
+        assert!(
+            lookup(&evs, 0, 0).is_none(),
+            "the first session has no candidates"
+        );
+        let l = lookup(&evs, 1, 0).expect("scored");
+        assert_eq!(l.cands.keys().copied().collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(l.pos, ["a", "b"].into());
+        assert_eq!(l.cands["a"].text, "file a two");
+        assert_eq!(l.cands["a"].at, (0, 1));
+        // Once read by this session a file is no candidate.
+        let l = lookup(&evs, 1, 1).expect("scored");
+        assert_eq!(l.cands.keys().copied().collect::<Vec<_>>(), ["b"]);
+        assert!(lookup(&evs, 1, 2).is_none());
+    }
+
+    #[test]
+    fn no_arm_sees_this_sessions_future_or_a_later_session() {
+        let early = sess(
+            "s1",
+            &[
+                &[("a", "file a alpha")],
+                &[("b", "file b beta"), ("d", "file d")],
+            ],
+        );
+        let now = |later: &str| {
+            sess(
+                "s2",
+                &[
+                    &[("c", "file c alpha")],
+                    &[(later, "file x")],
+                    &[("a", "file a")],
+                ],
+            )
+        };
+        let base = [early.clone(), now("b"), sess("s3", &[&[("a", "file a")]])];
+        let other = [
+            early,
+            now("d"),
+            sess("s3", &[&[("d", "file d")], &[("b", "file b")]]),
+        ];
+        assert_eq!(orders(&base, 1, 0), orders(&other, 1, 0));
+    }
+
+    #[test]
+    fn a_symbol_joins_its_file_and_only_typed_seams_are_edges() {
+        let ss = [sess(
+            "s1",
+            &[&[(
+                "a.rs",
+                "seams of a.rs::S (g): 2 seams\nUSE b.rs:1: imports\nFILE c.rs:0: by name",
+            )]],
+        )];
+        let evs = events(&ss);
+        let code: BTreeSet<(String, String)> = [("a.rs".to_string(), "b.rs".to_string())].into();
+        let (id, edges) = graph(evs.iter(), &ss, &code);
+        let n = |x: &str| id[x];
+        let has = |a: &str, b: &str| edges.contains(&(n(a).min(n(b)), n(a).max(n(b))));
+        assert!(!id.contains_key("file c.rs"));
+        assert!(has("session s1", "symbol a.rs::S") && has("file a.rs", "symbol a.rs::S"));
+        assert!(has("symbol a.rs::S", "file b.rs") && has("file a.rs", "file b.rs"));
+        assert!(!has("session s1", "file a.rs"));
+        assert_eq!(edges.len(), 4);
     }
 
     #[test]

@@ -567,7 +567,7 @@ pub fn cmd_mem2(args: &[String]) -> Result<(), OmError> {
             gaps.len()
         );
         if verdict == "CONTAINS_0" {
-            let _ = writeln!(out, "{}", power_line(x, &gaps));
+            let _ = writeln!(out, "{}", power_line("T", x, &gaps));
         }
     }
     print!("{out}");
@@ -646,9 +646,9 @@ fn diag(sessions: &[Session], cites: &[BTreeSet<(u32, u32)>], prior: &[f64; 5], 
 /// with replacement; outer SplitMix64 seeded 0x5EED_1000 + n, inner bootstrap
 /// of 1,000 seeded by its next draw) whose interval lies above 0. The size is
 /// the least n from which the share stays at least 0.8 for every larger n.
-pub(crate) fn power_line(x: &str, gaps: &[f64]) -> String {
+pub(crate) fn power_line(arm: &str, x: &str, gaps: &[f64]) -> String {
     let mut shares = Vec::new();
-    let mut line = format!("power T-{x}:");
+    let mut line = format!("power {arm}-{x}:");
     for &n in &POWER_N {
         let mut mix = Mix(0x5EED_1000 + n as u64);
         let mut pass = 0u32;
