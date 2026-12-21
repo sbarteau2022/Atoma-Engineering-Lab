@@ -1,0 +1,39 @@
+Night review 2026-12-21, PR 158 (om-regulator audit fixes: regulator controls lane speculation;
+governor and ledger feed wired), branch claude/project-thread-sea30y.
+Reviewed head a5a0a45819, which already contained main 661ec0e (no merge needed).
+
+Read: ONE_MIND §3.6.1 rows 4, 6, 7; §3.7.8 as-built and the new PR-SPEC-1 amendment;
+§8.6 H-REGULATOR-01 / H-LEDGER-01; the §8.8 "Regulator to ledger feed" row (updated in the PR).
+Wiring: the lane throttle is reached from om-server backend.rs (lane_regulator_policy when a draft
+lane is configured); the ledger feed from om-server readout. check wiring ok.
+
+Scoped checks at 2e9b538565e57f58b317ebf1fd87e49efe6eeaaf712d5c77345c5ab2ccb5daac (toolchain 1.100.1), crates changed: om-ir, om-regulator, om-drive, om-server
+  cargo fmt --check (4 crates): ok; cargo clippy --all-targets -D warnings (4 crates): ok
+  cargo test -p om-ir -p om-regulator -p om-drive -p om-server: all ok, 0 failed
+    (largest binaries 245, 66, 64, 33, 31 passed; om-server integration 7 passed in 147 s)
+  om-freeze verify (14 entries ok), check holes|boundary|doc|prov syn|claims|wiring|intake parity: ok
+  check_readme.py OK; fold_log.py --check and --check-pr origin/main ok; gen_index.py --check ok
+Full suite: GitHub CI on the pushed head.
+
+Mutants (one at a time):
+  M1 pipeline.rs:449 l_base < MAX_DRAFTS -> l_base < MAX_DRAFTS - 1: SURVIVED at a5a0a45
+     (the only test used base 1). Fixed: crates/om-drive/tests/lane.rs
+     a_lane_the_configuration_cannot_hold_is_refused_by_name now refuses base 15 by name and opens
+     base 16. Re-run: caught.
+  M2 pipeline.rs:449 < -> <=: caught by the new assertion.
+  M3 lane.rs truncate(cap) -> truncate(cap + 1): caught by
+     a_throttled_lane_draft_is_cut_to_the_cap_in_acting_and_recorded_in_shadow.
+  M4 retired.rs refusal -> unwrap_or(i64::MAX) (the old clamp): caught by
+     a_distance_outside_q32_31_is_refused_by_name_not_clamped.
+  (One planted mutant, diff.min(i64::MAX), was equivalent and is not counted.)
+  4 planted, 3 caught at the PR head, 4 caught after the fix.
+
+HELD, not merged: ONE_MIND §3.7.8 carries "Amendment (2026-12-21 ...) DRAFT: binding once a
+non-author freezes it". I did not freeze it: as written it does not say how the calibration and
+held-out halves are drawn (by stream, by time, by seed), it gives the R-042 range (1 + L rows cost
+1.26 to 1.81 single steps) but not which value fixes a* for a draft of 1 nor the formula from cost to
+a*, and K = 4 has no stated basis. Each is a choice a freeze would fix after the fact. The code is
+certified below; the PR merges once the amendment is completed and frozen by a non-author (or moved
+out of this PR).
+
+CERTIFIED: PR 158 at 2e9b538565e57f58b317ebf1fd87e49efe6eeaaf712d5c77345c5ab2ccb5daac
