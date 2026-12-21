@@ -1,0 +1,89 @@
+# R15 independent read (second reader) of PR-MEM-1 and PR-MEM-2, 2026-12-21
+# A subagent with no part in writing the blocks; its report kept verbatim.
+
+R15 independent read of PR-MEM-1 rev 3 and PR-MEM-2 rev 2 (repo /home/user/atoma-engineering-lab, branch claude/project-thread-j39gwa, HEAD 501240df…).
+
+**What I ran:** only `cargo test -p om-reuse`, and all 13 tests pass. I did not run mem1, mem2 --budget/--arms, ktrace or mem3, and I computed no arm result, budget value, component size or tree-likeness reading. I made no edits, commits or pushes. As a structural check I looked at the corpus `call` names and at the first words of each tool result inside sessions.tgz (extracted to /tmp, then deleted). I took no numbers from it.
+
+## PR-MEM-1 (ONE_MIND.md:2161–2190)
+
+**Status of the earlier reader's fixes**
+- B1 is fixed: answer = no call or only `yield_turn`/`finish` (sim.rs Work::new). The corpus does carry the calls: 44 yield_turn and 2 finish.
+- B2 and B3 are fixed: a session at the server has idle time 0 and a finite E_next (s0.rs:203–227).
+- B4 is disclosed.
+- B5 is fixed: the verdict is printed (sim.rs:473).
+- F1, F2, F3, F6, F8 and F9 are present in the text and the code.
+- F4, F5 and F7 are not named anywhere in the block or the commit message. The Status line claims all nine are made, but I cannot verify these three.
+- S0 against M6 S0' (m6_r2_sim.rs `step`, `sess_est`, `pick`, `new`): the constants, the priors (99,1) and (1,1), the MRL rule, `E_next = tau·1e6/max(p,1000)`, tau_x, the last-hitter owner, cross hits, the gap added after a death, turns counting answers only, and the tie to older last use then identity all match. The declared departures are: idle time 0 while the request is ready or queued, and a session never seen but at the server being finite. R1's rates match M6's code (×1000 and ×1e9).
+
+**BLOCKER**
+- **sim.rs:452 and ONE_MIND.md:2179, the seed rule cannot be applied.** The repo is a SHA-256 git repo (`git rev-parse --show-object-format` returns sha256, and HEAD is 64 hex digits). The block says "40-hex-digit hash", and `seeds_from_commit` refuses any length other than 40. So the frozen command at :2189 fails, and someone would have to choose a truncation after the hash is known. Stage B, "as M6 did", has the same problem.
+  - Fix: state "the first ten 4-digit groups of the 64-digit SHA-256 commit id", and make the code accept 64 digits and use the first 40.
+
+**FIX**
+- **sim.rs:473–495 against :435, two definitions of the gap.** The verdict uses float gaps for (a) and (c), but the printed per-seed gaps are truncated integers from `gap_bp`. M6's `criteria` is all-integer. They can disagree at 500 bp.
+  - Fix: compute the verdict from the `gap_bp` integers with M6's (mx−mn) ≤ median.
+- **ONE_MIND.md:2181.** The power paragraph still says "drawn … from the dev seeds", left over from rev 2. It contradicts the next sentence ("the ten simulated decision-seed gaps").
+  - Fix: replace "dev seeds" with "decision seeds".
+- **ONE_MIND.md:2185 and sim.rs CALIBRATION_SEEDS, undisclosed seeds.** The exploratory runs' seeds are not named. M6's rule excludes every seed used earlier, not only the calibration seeds.
+  - Fix: list the seeds of every exploratory run and add them to the exclusion set (or state that they were exactly 1001–1010).
+- **s0.rs:62, bins.** `bin()` is M6 `bin_of(ms+1)` (boundaries shifted by 1 ms, and a different map below 4 ms), yet the text claims M6's constants.
+  - Fix: port `bin_of` verbatim, or disclose the shift.
+- **Status line.** Name where F4, F5 and F7 are addressed.
+
+**NOTE**
+- sim.rs:311/327: a held path span beyond the chunk cut is touched (insert_prompt bumps last_use) but gets no owner change or cross hit. The same is true for shared-start siblings. This matches om-sched `record_reuse`, but it is not "the session that last used it".
+- The ORACLE treats shared-start suppliers as never used, and Qwen's re-rendering makes them common. This biases G-MEM-4 toward NO-GO. It is disclosed (F2); just confirm the owner accepts it.
+- R1 uses 32,768 + start; for a span, the mean cost per id is 32,768 + start + len/2. It is a small, disclosed approximation.
+- PR-MEM-1-M1 is frozen after stage A's arm gaps are visible. It should take only n from them.
+
+**Verdict: FREEZE AFTER FIXES.** The seed-hash blocker is a few lines of change.
+
+## PR-MEM-2 (ONE_MIND.md:2193 through "Revision 1 (kept…)")
+
+**What I verified**
+- Reads and their paths match the result formats in the corpus. Refused results start "refused:" and are not counted.
+- N_i, lookups, positives, the knapsack keep, recall, exclusion and the held-split G-STAT verdict all match the text.
+- The budget rule is correct: median(total)/B, the nearest of the floor and ceiling multiples. It uses costs only, although which lookups are scored depends on future reads (arm-independent).
+- T is causal: f_a counts only k ≤ i (mem2.rs:189–200). Arcs and cites are filtered to files known by i. Priors come from dev only. The walk equals the maximum over simple paths, since strengths are ≤ 1.
+- The K-TRACE file SHA matches SHA256SUMS (e6117d84…49134e).
+
+**BLOCKER**
+- **mem2.rs:255–262, 286, MRU is denied N_i (a baseline asymmetry).** `known()` uses only `reqs[..i]`, so MRU's recency, the tie order and "latest" cost/text all ignore reads in N_i. Meanwhile T scores the files read in N_i at 1.0 (they are query nodes), and BM25's query contains their full text. A candidate re-read in N_i goes to the top for T and BM25 but not for MRU. This straw baseline favours T on the decisive gap.
+  - Fix: take last read and latest read over N_1..N_i (k ≤ i) for every arm, and say so in the MRU and Arms lines.
+- **mem2.rs:559–590 and ONE_MIND.md:2210, the K-TRACE gate does not measure trace structure.** Once `follows` is dropped, each call node has exactly one edge (call to file), so every call is a pendant vertex. Pendants leave every four-point value unchanged, because each of the three sums gains +1. The graph is therefore this repository's K-CODE import graph restricted to the files that were read, plus leaves.
+  - R-028 already measured that graph's largest component at 16 nodes (under the floor). The 246 call leaves can carry it past the 64-node floor without adding any session relation. The author knew R-028 when choosing the construction.
+  - Fix: apply the floor and the measurement after pruning degree-1 call nodes (or merge each call into its file). Alternatively, add a stated non-chain session relation. Either way, disclose R-028.
+
+**FIX**
+- **mem2.rs:578–584 against the text "union over all 24 sessions of T's graph".** ktrace adds a cites edge between any two files read in any sessions. T's per-session graph only has cites between files known in the same session, and file nodes are merged across sessions by path.
+  - Fix: change the text to say what the code does (cites among all read files; file nodes shared by path; calls that read no file are omitted), or restrict the code. If only the text changes, the committed file stays valid.
+- **mem2.rs:315, the IDF.** The code uses ln(1 + (N−n+0.5)/(n+0.5)), the Lucene/non-negative form, not Robertson–Zaragoza's ln((N−n+0.5)/(n+0.5)). The two differ sharply when there are only a few candidates. mem2.rs:294 also uses distinct query terms (query term frequency ignored).
+  - Fix: write both choices into the BM25 line.
+- **mem2.rs:155 and :189, "lookup" against the text.** The priors and r_a count every request with a non-empty query, including requests with no earlier read. The text says "lookups".
+  - Fix: align the text or the code.
+- **ONE_MIND.md:2210 against om-bench mem3.rs:282/748.** `mem3 read` classes trace-c1 as kind OTHER (Reported) and also prints "K-TRACE not-in-this-run" and "K-CODE/K-MIND undetermined".
+  - Fix: state that the gate is the `graph trace-c1 component_nodes N reading X` line alone, and name the RAW directory.
+- **Stage A2 (ONE_MIND.md:2212).**
+  - It uses seeds 1001–1010. These are PR-MEM-1's calibration seeds, already used, including the deleted-unread arm run, and probably the exploratory V1-vs-H0 runs.
+    - Fix: draw fresh seeds from a freeze hash.
+  - "the VP rule as revision 1" refers to nothing: revision 1 states no VP rule.
+    - Fix: write the decision rule (comparison, threshold, statistic).
+  - The VP neighbour clause is garbled ("or a file that file cites").
+    - Fix: "a span reading the same file, or a span reading a file that n's file cites or is cited by; p_n = 0 for a span that reads no file".
+- **UNDETERMINED path.** "Sized … by PR-MEM-1's power procedure" is defined for seeds, not sessions.
+  - Fix: state the procedure for sessions (resampling of held-session gaps, the n range, 0.8).
+- **Tokenizer.** "the session's tokenizer" is ambiguous; the sessions were recorded under Beam's.
+  - Fix: name `fixtures/qwen35-tokenizer` (the code uses `edge.program.ingress`) and pin it, and also pin the `--code-repo` checkout to 661ec0e.
+- **Tests.** PR-MEM-2 has no tests of causality, ties, keep or lookups.
+  - Fix: add at least one test that changing future requests leaves rank(i) unchanged for T and BM25, and one MRU tie test.
+
+**NOTE**
+- N_i also carries reply i−1's visible content (used in BM25's query); the parenthetical at :2197 omits it.
+- K-CODE draws no cross-crate `use` edges, so cites are sparse in this workspace.
+- The SW re-rotation math is correct. A last-W window that is not page-aligned spans 17 pages, not 16. The 18-page budget arithmetic holds as written.
+- EH0 as a monotone transform of V is fine if ties match Value's.
+
+**Verdict: FREEZE AFTER FIXES.** The lookup stage can freeze once MRU's information is fixed. The K-TRACE gate should not freeze in its current form; it needs the pruned or merged construction plus the disclosure.
+
+**Item for memory (from the repo, not from memory):** atoma-engineering-lab uses SHA-256 git object format (64-hex commit ids). Any "40-hex commit hash" seed rule inherited from the Rust-TS-Tokio M6 work must be adapted.

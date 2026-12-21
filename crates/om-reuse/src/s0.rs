@@ -58,16 +58,15 @@ struct Sess {
     tools: bool,
 }
 
-/// Quarter-octave bin of a gap in ms.
-fn bin(ms: u64) -> usize {
-    let v = ms.saturating_add(1);
-    let e = 63 - v.leading_zeros() as usize;
-    let frac = if e >= 2 {
-        (v >> (e - 2)) & 3
+/// Quarter-octave bin of a gap in ms: M6's `bin_of` verbatim
+/// (`m6_r2_sim.rs`, `BINS` = 128).
+fn bin(g: u64) -> usize {
+    if g < 4 {
+        g as usize
     } else {
-        (v << (2 - e)) & 3
-    } as usize;
-    4 * e + frac
+        let e = 63 - u64::from(g.leading_zeros());
+        ((e * 4 + ((g >> (e - 2)) & 3)) as usize).min(127)
+    }
 }
 
 #[derive(Clone, Debug, Default)]

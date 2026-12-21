@@ -14,7 +14,7 @@
 use crate::corpus::{bad, Edge, Split};
 use crate::opt;
 use crate::reads::{load_session, Session};
-use crate::stats::{boot_median, median};
+use crate::stats::{boot_median, median, Mix};
 use om_ir::OmError;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +34,8 @@ pub const B: f64 = 0.75;
 /// G-STAT: resamples and seed.
 pub const RESAMPLES: usize = 10_000;
 pub const BOOT_SEED: u64 = 20_261_221;
+/// Corpus sizes tried by the power procedure of an UNDETERMINED stage A.
+pub const POWER_N: [usize; 6] = [15, 30, 45, 60, 90, 120];
 
 /// Arc kinds: an edge kind and its direction. `cites` has one kind, since
 /// the K-CODE edge file keeps no direction.
@@ -246,8 +248,11 @@ fn terms(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Per-file facts known at lookup `i` (from `N_1` to `N_{i-1}`).
+/// What every arm knows at lookup `i`: the candidates (files read in `N_1`
+/// to `N_{i-1}`), and for each the last request that read it and its latest
+/// read, both over `N_1` to `N_i` (the request being built is known to all).
 struct Known<'a> {
+    cands: Vec<u32>,
     last: BTreeMap<u32, usize>,
     latest: BTreeMap<u32, &'a crate::reads::ReadEv>,
 }
@@ -255,13 +260,21 @@ struct Known<'a> {
 fn known(s: &Session, i: usize) -> Known<'_> {
     let mut last = BTreeMap::new();
     let mut latest = BTreeMap::new();
-    for (k, r) in s.reqs[..i].iter().enumerate() {
+    let mut cands = BTreeSet::new();
+    for (k, r) in s.reqs[..=i].iter().enumerate() {
         for x in &r.reads {
             last.insert(x.file, k);
             latest.insert(x.file, x);
+            if k < i {
+                cands.insert(x.file);
+            }
         }
     }
-    Known { last, latest }
+    Known {
+        cands: cands.into_iter().collect(),
+        last,
+        latest,
+    }
 }
 
 /// The arm's ranking of the candidates at lookup `i`.
@@ -273,7 +286,7 @@ fn rank(
     i: usize,
     prior: &[f64; 5],
 ) -> Vec<u32> {
-    let cands: Vec<u32> = kn.last.keys().copied().collect();
+    let cands: Vec<u32> = kn.cands.clone();
     let base = |a: &u32, b: &u32| -> Ordering {
         kn.last[b].cmp(&kn.last[a]).then_with(|| {
             s.files[*a as usize]
@@ -366,12 +379,12 @@ fn lookups(s: &Session) -> Vec<(usize, u64, BTreeSet<u32>)> {
     let mut out = Vec::new();
     for i in 1..s.reqs.len() {
         let kn = known(s, i);
-        if kn.last.is_empty() {
+        if kn.cands.is_empty() {
             continue;
         }
         let pos: BTreeSet<u32> = kn
-            .last
-            .keys()
+            .cands
+            .iter()
             .copied()
             .filter(|&f| {
                 s.reqs[i + 1..]
@@ -382,7 +395,7 @@ fn lookups(s: &Session) -> Vec<(usize, u64, BTreeSet<u32>)> {
         if pos.is_empty() {
             continue;
         }
-        let total: u64 = kn.latest.values().map(|x| u64::from(x.cost)).sum();
+        let total: u64 = kn.cands.iter().map(|f| u64::from(kn.latest[f].cost)).sum();
         out.push((i, total, pos));
     }
     out
@@ -549,13 +562,54 @@ pub fn cmd_mem2(args: &[String]) -> Result<(), OmError> {
             "gap T-{x} held n={} median {med:.1}bp ci95 [{lo:.1}, {hi:.1}] {verdict}",
             gaps.len()
         );
+        if verdict == "CONTAINS_0" {
+            let _ = writeln!(out, "{}", power_line(x, &gaps));
+        }
     }
     print!("{out}");
     Ok(())
 }
 
+/// The sessions a next corpus needs when stage A is UNDETERMINED: for each n
+/// of `POWER_N`, the share of 2,000 resamples of n held-session gaps (drawn
+/// with replacement; outer SplitMix64 seeded 0x5EED_1000 + n, inner bootstrap
+/// of 1,000 seeded by its next draw) whose interval lies above 0. The size is
+/// the least n from which the share stays at least 0.8 for every larger n.
+fn power_line(x: &str, gaps: &[f64]) -> String {
+    let mut shares = Vec::new();
+    let mut line = format!("power T-{x}:");
+    for &n in &POWER_N {
+        let mut mix = Mix(0x5EED_1000 + n as u64);
+        let mut pass = 0u32;
+        for _ in 0..2_000 {
+            let s: Vec<f64> = (0..n)
+                .map(|_| gaps[mix.below(gaps.len() as u64) as usize])
+                .collect();
+            let (_, lo, _) = boot_median(&s, 1_000, mix.next());
+            if lo > 0.0 {
+                pass += 1;
+            }
+        }
+        let share = f64::from(pass) / 2_000.0;
+        shares.push(share);
+        let _ = write!(line, " n{n}={share:.2}");
+    }
+    let size = (0..POWER_N.len())
+        .find(|&j| shares[j..].iter().all(|&v| v >= 0.8))
+        .map_or("none_to_120 (underpowered)".to_string(), |j| {
+            format!("{}", POWER_N[j])
+        });
+    let _ = write!(line, " next_corpus_sessions {size}");
+    line
+}
+
 /// `om-reuse ktrace --sessions DIR --tokenizer DIR --code-repo REPO --split FILE --out DIR`:
-/// the K-TRACE graph (T's graph without `follows`, union over sessions).
+/// the K-TRACE graph. Nodes are the files read in any session of the corpus,
+/// shared by path; each call is merged into the file it read (a call joined
+/// only to its file is a pendant vertex, which changes no four-point value
+/// and would only carry a graph past the 64-node floor), and `follows` is
+/// dropped (a chain by construction). Edges are K-CODE's `cites` among those
+/// files.
 pub fn cmd_ktrace(args: &[String]) -> Result<(), OmError> {
     let out = opt(args, "--out").ok_or_else(|| bad("--out DIR".into()))?;
     let (sessions, code) = load_all(args)?;
@@ -563,18 +617,9 @@ pub fn cmd_ktrace(args: &[String]) -> Result<(), OmError> {
         .iter()
         .flat_map(|s| s.files.iter().map(String::as_str))
         .collect();
-    let mut names: Vec<String> = paths.iter().map(|p| format!("file {p}")).collect();
+    let names: Vec<String> = paths.iter().map(|p| format!("file {p}")).collect();
     let file_id: BTreeMap<&str, usize> = paths.iter().enumerate().map(|(i, p)| (*p, i)).collect();
     let mut edges: BTreeSet<(usize, usize)> = BTreeSet::new();
-    for s in &sessions {
-        for (c, call) in s.calls.iter().enumerate() {
-            let Some(f) = call.file else { continue };
-            let id = names.len();
-            names.push(format!("call {} {c}", s.name));
-            let fid = file_id[s.files[f as usize].as_str()];
-            edges.insert((fid.min(id), fid.max(id)));
-        }
-    }
     for (a, b) in &code {
         if let (Some(&x), Some(&y)) = (file_id.get(a.as_str()), file_id.get(b.as_str())) {
             if x != y {
@@ -611,6 +656,86 @@ pub fn cmd_ktrace(args: &[String]) -> Result<(), OmError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::reads::{CallNode, ReadEv, Req};
+
+    /// A session whose request j reads file `reads[j]` (one call each).
+    fn session(reads: &[u32], nfiles: u32) -> Session {
+        let mut reqs = Vec::new();
+        let mut calls = Vec::new();
+        for (j, &f) in reads.iter().enumerate() {
+            calls.push(CallNode { file: Some(f) });
+            let text = format!("file f{f} body{j} shared word{}", f % 2);
+            reqs.push(Req {
+                calls: vec![j as u32],
+                reads: vec![ReadEv {
+                    call: j as u32,
+                    file: f,
+                    cost: 10,
+                    text_sha: [j as u8; 32],
+                    text: text.clone(),
+                }],
+                calls_known: j as u32 + 1,
+                text,
+            });
+        }
+        Session {
+            name: "t".into(),
+            split: Split::Dev,
+            files: (0..nfiles).map(|f| format!("f{f}")).collect(),
+            calls,
+            reqs,
+        }
+    }
+
+    #[test]
+    fn no_arm_sees_the_future() {
+        let full = session(&[0, 1, 2, 0, 3, 1, 2], 4);
+        let cites: BTreeSet<(u32, u32)> = [(0, 2)].into_iter().collect();
+        let prior = [0.3, 0.2, 0.5, 0.4, 0.6];
+        for i in 1..full.reqs.len() {
+            let mut cut = full.clone();
+            cut.reqs.truncate(i + 1);
+            cut.calls.truncate(i + 1);
+            // Change what follows i in another copy: the ranks must not move.
+            let mut other = full.clone();
+            for r in other.reqs[i + 1..].iter_mut() {
+                r.reads[0].file = 3;
+                r.text = "nothing alike".into();
+            }
+            for arm in [Arm::Mru, Arm::Bm25, Arm::T] {
+                let a = rank(arm, &full, &known(&full, i), &cites, i, &prior);
+                let b = rank(arm, &cut, &known(&cut, i), &cites, i, &prior);
+                let c = rank(arm, &other, &known(&other, i), &cites, i, &prior);
+                assert_eq!(a, b, "{} at {i}", arm.name());
+                assert_eq!(a, c, "{} at {i}", arm.name());
+            }
+        }
+    }
+
+    #[test]
+    fn mru_counts_the_request_being_built_and_breaks_ties_by_path() {
+        // f1 read at 0, f0 at 1, f1 again in N_2: at lookup 2, f1 is newest.
+        let s = session(&[1, 0, 1], 2);
+        let r = rank(Arm::Mru, &s, &known(&s, 2), &BTreeSet::new(), 2, &[0.5; 5]);
+        assert_eq!(r, [1, 0]);
+        // Two candidates last read in the same request: path bytes decide.
+        let mut s = session(&[1, 0], 2);
+        let extra = s.reqs[0].reads[0].clone();
+        s.reqs[0].reads.push(ReadEv { file: 0, ..extra });
+        let r = rank(Arm::Mru, &s, &known(&s, 1), &BTreeSet::new(), 1, &[0.5; 5]);
+        assert_eq!(r, [0, 1]);
+    }
+
+    #[test]
+    fn keep_skips_what_does_not_fit_and_goes_on() {
+        let s = session(&[0, 1, 2, 0], 3);
+        let mut kn = known(&s, 3);
+        let mut big = kn.latest[&1].clone();
+        big.cost = 25;
+        kn.latest.insert(1, Box::leak(Box::new(big)));
+        assert_eq!(keep(&[0, 1, 2], &kn, 25), [0, 2]);
+    }
 
     #[test]
     fn terms_are_lowercased_ascii_word_runs() {

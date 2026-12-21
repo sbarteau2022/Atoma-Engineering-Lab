@@ -444,14 +444,15 @@ fn gap_bp(x: u64, y: u64) -> i64 {
 pub const CALIBRATION_SEEDS: [u64; 10] =
     [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010];
 
-/// Ten decision seeds from a 40-hex-digit commit hash: seed i is the decimal
-/// value of the i-th group of four hex digits, left to right; one that
+/// Ten decision seeds from a full commit id (this repository's are 64-hex-digit
+/// SHA-256 ids; a 40-digit SHA-1 id also works): seed i is the decimal value
+/// of the i-th of the first ten groups of four hex digits, left to right; one that
 /// equals a calibration seed or an earlier decision seed has 65,536 added
 /// until it does not (PREREG_R2 §4, `m6_r2_sim.rs` `seeds_from_hash`).
 pub fn seeds_from_commit(hash: &str) -> Result<Vec<u64>, OmError> {
-    if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !matches!(hash.len(), 40 | 64) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(OmError::Refused(format!(
-            "om-reuse mem1: --seeds-from-commit wants a 40-hex-digit hash, got {hash}"
+            "om-reuse mem1: --seeds-from-commit wants a full commit id (40 or 64 hex digits), got {hash}"
         )));
     }
     let mut out: Vec<u64> = Vec::new();
@@ -467,40 +468,35 @@ pub fn seeds_from_commit(hash: &str) -> Result<Vec<u64>, OmError> {
 }
 
 /// The G-MEM-4 verdict: INVALID if any seed's pressure is outside
-/// [1.5, 4.0] (nothing is re-parameterised); else GO iff (a) median gap of
-/// ORACLE vs H0 ≥ 500 bp, (b) R_ORACLE < R_H0 on every seed (integers), and
-/// (c) (max − min) / median ≤ 1.0; else NO-GO.
+/// [1.5, 4.0] (nothing is re-parameterised); else, on the integer gaps of
+/// ORACLE vs H0 in bp (truncated toward zero, as printed), GO iff (a) the
+/// median ≥ 500, (b) every gap > 0, and (c) max − min ≤ median; else NO-GO.
+/// The median of an even count is the floor of the mean of the middle two.
 pub fn verdict(table: &[(u64, f64, Vec<Outcome>)], ih: usize, io: usize) -> String {
     if let Some((seed, pr, _)) = table.iter().find(|(_, p, _)| !(1.5..=4.0).contains(p)) {
         return format!("verdict INVALID: seed {seed} pressure {pr:.3} is outside [1.5, 4.0]");
     }
-    let g: Vec<f64> = table
+    // Integer gaps, as printed and as M6's `criteria`: (a) median ≥ 500,
+    // (b) every gap > 0, (c) max − min ≤ median.
+    let mut g: Vec<i64> = table
         .iter()
-        .map(|(_, _, v)| {
-            let (h, o) = (v[ih].recompute as f64, v[io].recompute as f64);
-            if h > 0.0 {
-                (h - o) * 10_000.0 / h
-            } else {
-                0.0
-            }
-        })
+        .map(|(_, _, v)| gap_bp(v[io].recompute, v[ih].recompute))
         .collect();
-    let m = crate::stats::median(&g);
-    let min = g.iter().copied().fold(f64::INFINITY, f64::min);
-    let max = g.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let a = m >= 500.0;
-    let b = table
-        .iter()
-        .all(|(_, _, v)| v[io].recompute < v[ih].recompute);
-    let c = m > 0.0 && (max - min) / m <= 1.0;
+    g.sort_unstable();
+    let n = g.len();
+    let m = if n % 2 == 1 {
+        g[n / 2]
+    } else {
+        (g[n / 2 - 1] + g[n / 2]).div_euclid(2)
+    };
+    let (min, max) = (g[0], g[n - 1]);
+    let a = m >= 500;
+    let b = g.iter().all(|&x| x > 0);
+    let c = m > 0 && max - min <= m;
     format!(
-        "verdict {}: median {m:.1} bp (a {a}), every seed above 0 (b {b}), spread {:.3} (c {c})",
+        "verdict {}: median {m} bp (a {a}), every seed above 0 (b {b}), max - min {} (c {c})",
         if a && b && c { "GO" } else { "NO-GO" },
-        if m > 0.0 {
-            (max - min) / m
-        } else {
-            f64::INFINITY
-        }
+        max - min
     )
 }
 
@@ -802,5 +798,9 @@ mod tests {
         assert_eq!(s[3], 0);
         assert_eq!(s[4], 65_536);
         assert!(seeds_from_commit("abc").is_err());
+        let long = format!("{}{}", "0001".repeat(10), "f".repeat(24));
+        let v = seeds_from_commit(&long).unwrap();
+        assert_eq!(v[0], 1);
+        assert_eq!(v[1], 1 + 65_536, "a repeat moves up");
     }
 }
