@@ -298,6 +298,18 @@ mod tests {
     }
 
     #[test]
+    fn invariant_site_codes_round_trip() {
+        for code in 1u64..=13 {
+            assert!(
+                InvariantSite::from_code(code).is_some(),
+                "site code {code} must map"
+            );
+        }
+        assert!(InvariantSite::from_code(0).is_none());
+        assert!(InvariantSite::from_code(14).is_none());
+    }
+
+    #[test]
     fn display_has_the_house_shape() {
         let r = Refusal::new(RefusalKind::ExceedsPool, 7, [26, 16, 4]);
         assert_eq!(

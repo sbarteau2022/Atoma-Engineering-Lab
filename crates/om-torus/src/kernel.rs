@@ -842,4 +842,92 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn kernel_floor_accessor_returns_the_floor() {
+        let k = Kernel::new(2, 1e-3, 0.25).unwrap();
+        assert_eq!(k.floor(), 1e-3);
+        assert_eq!(k.degree(), 2);
+        assert_eq!(k.leak(), 0.25);
+    }
+
+    #[test]
+    fn coeffs_match_an_independent_binomial() {
+        fn binom(n: u32, k: u32) -> f64 {
+            let kk = k.min(n - k);
+            let mut num = 1u128;
+            let mut den = 1u128;
+            for i in 1..=kk {
+                num *= u128::from(n - kk + i);
+                den *= u128::from(i);
+            }
+            (num / den) as f64
+        }
+        for n in 1u32..=16 {
+            let scale = (1u64 << n) as f64;
+            let mut want = Vec::with_capacity(n as usize + 1);
+            want.push(binom(2 * n, n) / scale);
+            for m in 1..=n {
+                want.push(2.0 * binom(2 * n, n - m) / scale);
+            }
+            let got = coeffs(n);
+            for (g, w) in got.iter().zip(want.iter()) {
+                assert!((g - w).abs() < 1e-9, "coeffs differ for n={n}");
+            }
+        }
+    }
+
+    #[test]
+    fn running_refuses_every_invalid_input() {
+        let k = Kernel::new(1, 1e-3, 0.5).unwrap();
+        let mut s = k.start();
+        assert_eq!(s.push(k, -1.0, 0.0, 0.0), Err(Refuse::Input));
+        assert_eq!(s.push(k, f64::NAN, 0.0, 0.0), Err(Refuse::Input));
+        assert_eq!(s.push(k, f64::INFINITY, 0.0, 0.0), Err(Refuse::Input));
+        assert_eq!(s.push(k, 0.0, f64::NAN, 0.0), Err(Refuse::Input));
+        assert_eq!(s.push(k, 0.0, f64::INFINITY, 0.0), Err(Refuse::Input));
+        assert_eq!(s.push(k, 0.0, 0.0, f64::NAN), Err(Refuse::Input));
+        assert_eq!(s.push(k, 0.0, 0.0, f64::INFINITY), Err(Refuse::Input));
+        assert!(s.push(k, 0.0, 0.0, 0.0).is_ok());
+        assert_eq!(s.readout(k, 0.0), Err(Refuse::Empty));
+    }
+
+    #[test]
+    fn running_leak_multiplies_not_divides() {
+        let k = Kernel::new(1, 1e-3, 0.5).unwrap();
+        let mut s = k.start();
+        s.push(k, 1.0, 0.0, 2.0).unwrap();
+        s.push(k, 1.0, 0.0, 0.0).unwrap();
+        let out = s.readout(k, 0.0).unwrap();
+        assert!((out - 2.0 / 3.0).abs() < 1e-12, "got {out}");
+    }
+
+    #[test]
+    fn runningq_refuses_every_invalid_input() {
+        let k = Kernel::new(1, 1e-3, 0.5).unwrap();
+        let mut s = k.start_q();
+        assert_eq!(s.push(k, -1.0, 0.0, 0.0), Err(Refuse::Input));
+        assert_eq!(s.push(k, f64::NAN, 0.0, 0.0), Err(Refuse::Input));
+        assert_eq!(s.push(k, f64::INFINITY, 0.0, 0.0), Err(Refuse::Input));
+        assert_eq!(s.push(k, 0.0, f64::NAN, 0.0), Err(Refuse::Input));
+        assert_eq!(s.push(k, 0.0, f64::INFINITY, 0.0), Err(Refuse::Input));
+        assert_eq!(s.push(k, 0.0, 0.0, f64::NAN), Err(Refuse::Input));
+        assert_eq!(s.push(k, 0.0, 0.0, f64::INFINITY), Err(Refuse::Input));
+        assert!(s.push(k, 0.0, 0.0, 0.0).is_ok());
+    }
+
+    #[test]
+    fn runningq_readout_refuses_phase_overflow() {
+        let k = Kernel::new(1, 1e-3, 0.0).unwrap();
+        let mut s = k.start_q();
+        s.push(k, 1.0, 0.0, 0.0).unwrap();
+        assert_eq!(s.readout(k, 4.5e9), Err(Refuse::Overflow));
+    }
+
+    #[test]
+    fn kernel_degree_accessor_and_refusal() {
+        assert_eq!(Kernel::new(0, 1e-3, 0.0), Err(Refuse::Degree));
+        assert_eq!(Kernel::new(33, 1e-3, 0.0), Err(Refuse::Degree));
+        assert!(Kernel::new(32, 1e-3, 0.0).is_ok());
+    }
 }
