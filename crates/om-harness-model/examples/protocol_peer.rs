@@ -25,7 +25,7 @@
 //! the full bytes of the nth request are written to `request-N.bin`.
 //!
 //! Fixtures: `text`, `call`, `calls`, `finish-call`, `length`, `filtered`,
-//! `other-finish`, `slow`, `malformed-json`, `trailing-garbage`,
+//! `other-finish`, `slow`, `slow-http`, `malformed-json`, `trailing-garbage`,
 //! `duplicate-member`, `cut-body`, `http`, `http-400-context`, `http-302`,
 //! `wrong-content-type`, `chunked`, `chunked-bad`, `chunked-cut`,
 //! `close-delimited`, `te-and-cl`, `no-usage`, `two-choices`,
@@ -210,6 +210,24 @@ fn fixture(fields: &[&str]) -> Serve {
             arg(1).parse().unwrap_or(1000),
             json_ok(&ok_text()),
         ),
+        // `slow-http<TAB>MILLIS<TAB>STATUS`: the `http` fixture's response
+        // for STATUS, sent after MILLIS (packet HAR-WALL-END: a failure that
+        // arrives after the run's wall).
+        "slow-http" => {
+            let status = arg(2);
+            let body = format!("{{\"error\":{{\"message\":\"fixture {status}\"}}}}");
+            Serve::After(
+                arg(1).parse().unwrap_or(1000),
+                http(
+                    &format!("{status} Fixture"),
+                    &[
+                        ("Content-Type", "application/json".to_string()),
+                        ("Content-Length", body.len().to_string()),
+                    ],
+                    body.as_bytes(),
+                ),
+            )
+        }
         "malformed-json" => Serve::Bytes(json_ok("{\"choices\":[{\"message\"")),
         "trailing-garbage" => Serve::Bytes(json_ok(&format!("{} x", ok_text()))),
         "duplicate-member" => Serve::Bytes(json_ok("{\"choices\":[],\"choices\":[]}")),

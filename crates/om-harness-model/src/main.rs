@@ -27,7 +27,7 @@
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
 //!                [--turns FILE] [--text-yields] [--legacy-history]
-//!                [--no-builtin-tools]
+//!                [--no-builtin-tools [--pre-wall-read-plan]]
 //!                [--code [--code-max-seams N]]
 //!                [--summary-grace-seconds N] [--pre-live-plan]
 //!                [--library URL --library-collection NAME [--key-env NAME]
@@ -396,7 +396,8 @@
 //!   tool another option adds (`--memory`, `--reset-trigger-permille`,
 //!   `--workspace`, `--graph-depth`, `--code`, `--library`) is still
 //!   offered: the flag removes the built-in pair, nothing else. The plan is
-//!   version 17 (`TurnPolicy::no_finish`).
+//!   version 18 (`TurnPolicy::no_finish` and `LivePolicy::read_before_end`),
+//!   or version 17 under `--pre-wall-read-plan`.
 //!   - **How the run ends.** When the turn source ends (`TurnsDone`), at
 //!     the wall, at a budget (turns, tool calls, tokens), at the context
 //!     stop, at the idle limit or on a cancel. The model cannot end it: a
@@ -427,6 +428,24 @@
 //!     judged receipt of such a run never says `complete`, because the run
 //!     never closes `Finished`.
 //!   - `run.txt` says so on a `builtin_tools:` line.
+//!   - **A model failure at the wall (packet HAR-WALL-END).** Not opt-in
+//!     under this flag: the plan is version 18, and the loop reads the run
+//!     control once more after a failed model attempt that no retry follows
+//!     (the attempts are spent, or the failure is not retryable). A cancel
+//!     read there closes the run `Cancelled`; a spent wall read there
+//!     closes it `TimeBudget` after the summary turn, as when the wall
+//!     falls on an earlier attempt; otherwise the run closes `ModelFailed`
+//!     as before. It is the default because a live run showed one event,
+//!     the wall reached during a model call, closing `TimeBudget` when it
+//!     fell on an earlier attempt and `ModelFailed(TimedOut)` with no
+//!     summary when it fell on the last. `run.txt` says so on a
+//!     `model_end:` line.
+//! - `--pre-wall-read-plan` (needs `--no-builtin-tools`): the plan of
+//!   before that reading (version 17), byte for byte, and the run of
+//!   before: a failed last attempt closes the run `ModelFailed` whatever
+//!   the wall. `run.txt` then holds no `model_end:` line. Without
+//!   `--no-builtin-tools` it is refused: every other plan this command
+//!   builds is already of a version before 18.
 //!
 //!   No request before user turn N carries the tool in its `tools`; a call
 //!   of it there is refused (`not_yet_offered`, naming N) with the result
@@ -693,6 +712,10 @@ struct Args {
     /// `--no-builtin-tools` (packet HAR-SUITE-TOOLS): the plan declares
     /// neither `finish` nor `shell`.
     no_builtin_tools: bool,
+    /// Packet HAR-WALL-END: the plan's live policy reads the run control
+    /// before a model failure closes the run (plan version 18). True under
+    /// `--no-builtin-tools` without `--pre-wall-read-plan`.
+    read_before_end: bool,
     /// `--legacy-history` (packets HAR-ARGS and HAR-NOTICE): the plan of
     /// before, with no prefix-stable policy.
     legacy_history: bool,
@@ -861,7 +884,7 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
-         [--turns FILE] [--text-yields] [--no-builtin-tools] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] \
+         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] \
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] TASKFILE\n\
          \n\
@@ -875,7 +898,8 @@ fn usage(why: &str) -> ExitCode {
          --summary-grace-seconds N  the limit of the summary call after the wall (default 30, 1 to 86400)\n  \
          --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte\n  \
          --text-yields              a reply with no tool call hands the turn back (plan version 12; needs --turns or --turns-tool)\n  \
-         --no-builtin-tools         the plan offers neither finish nor shell, only the tools other options name; the run ends when the turn source does (plan version 17; needs --text-yields and an --mcp-tool)\n  \
+         --no-builtin-tools         the plan offers neither finish nor shell, only the tools other options name; the run ends when the turn source does, and the run control is read before a model failure closes it, so the wall reached on the last model attempt closes the run at the wall with its summary (plan version 18; needs --text-yields and an --mcp-tool)\n  \
+         --pre-wall-read-plan       the --no-builtin-tools plan of before that reading (version 17), byte for byte: a failed last model attempt closes the run model_failed whatever the wall (needs --no-builtin-tools)\n  \
          --turns-tool NAME          the user turns come from the MCP server's tool NAME, never offered to the model\n  \
          --mcp-arg VALUE            an argument of the MCP server's command line, in order\n  \
          --mcp-env KEY=VALUE        a variable of the MCP server's environment (otherwise only PATH)\n  \
@@ -918,6 +942,7 @@ fn parse_args() -> Result<Args, String> {
     let mut later: Vec<(String, u32)> = Vec::new();
     let mut text_yields = false;
     let mut no_builtin_tools = false;
+    let mut pre_wall_read_plan = false;
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
     let mut hooks = false;
@@ -1049,6 +1074,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--text-yields" => text_yields = true,
             "--no-builtin-tools" => no_builtin_tools = true,
+            "--pre-wall-read-plan" => pre_wall_read_plan = true,
             "--judge" => {
                 let judge = Judge::parse(&value("--judge")?)?;
                 if judges.contains(&judge) {
@@ -1357,6 +1383,9 @@ fn parse_args() -> Result<Args, String> {
             "{flag} and --archive-trigger-permille: a session's earlier turns would be archived out of the history; give one (--reset-trigger-permille keeps them)"
         ));
     }
+    // Packet HAR-WALL-END: the reading before a model failure closes the
+    // run is of plan version 18, which only `--no-builtin-tools` builds.
+    let read_before_end = read_before_end(no_builtin_tools, pre_wall_read_plan)?;
     // Packet HAR-SUITE-TOOLS: held to every option that needs `finish` or
     // the shell, here, before anything is written.
     if no_builtin_tools {
@@ -1468,11 +1497,28 @@ fn parse_args() -> Result<Args, String> {
         turns,
         text_yields,
         no_builtin_tools,
+        read_before_end,
         legacy_history,
         code,
         live_grace_millis,
         library,
     })
+}
+
+/// Packet HAR-WALL-END: whether the plan's live policy reads the run
+/// control before a model failure closes the run. It does for every plan
+/// under `--no-builtin-tools` (version 18) unless `--pre-wall-read-plan`
+/// asks for the plan of before (version 17). `--pre-wall-read-plan`
+/// without `--no-builtin-tools` is refused by both names: no other plan
+/// this command builds has the reading, so the flag would ask for nothing.
+fn read_before_end(no_builtin_tools: bool, pre_wall_read_plan: bool) -> Result<bool, String> {
+    if pre_wall_read_plan && !no_builtin_tools {
+        return Err(
+            "--pre-wall-read-plan needs --no-builtin-tools: the reading before a model failure closes the run is of plan version 18, which only --no-builtin-tools builds; every other plan is already of a version before it"
+                .to_string(),
+        );
+    }
+    Ok(no_builtin_tools && !pre_wall_read_plan)
 }
 
 /// What `--no-builtin-tools` is held against (packet HAR-SUITE-TOOLS).
@@ -2060,6 +2106,7 @@ fn plan_for(
             .live_grace_millis
             .map(|summary_grace_millis| LivePolicy {
                 summary_grace_millis,
+                read_before_end: args.read_before_end,
             }),
     };
     // Packet HAR-SUITE-TOOLS: with neither `finish` nor `shell` the system
@@ -2321,6 +2368,18 @@ fn builtin_lines(args: &Args, plan: &LoopPlan, engine: &Engine) -> String {
         },
         declared.join(",")
     )
+}
+
+/// Packet HAR-WALL-END: the `run.txt` line of a run whose plan reads the
+/// run control before a model failure closes the run (plan version 18),
+/// read from the plan. Empty for every other plan, so such a run's
+/// `run.txt` is the build before's.
+fn model_end_lines(plan: &LoopPlan) -> String {
+    if !plan.parts().policy.live.is_some_and(|l| l.read_before_end) {
+        return String::new();
+    }
+    "model_end: the run control is read before a model failure closes the run (plan version 18): a cancel read there closes the run cancelled and a spent wall read there closes it at the wall after the summary turn, as when the wall falls on an earlier attempt; otherwise the run closes model_failed (--pre-wall-read-plan gives the plan of before, version 17)\n"
+        .to_string()
 }
 
 /// Packet HAR-LATE: one `run.txt` line for each tool the plan offers from a
@@ -2735,6 +2794,7 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&library_lines(&plan, library.as_ref()));
             text.push_str(&executor_lines(&args));
             text.push_str(&builtin_lines(&args, &plan, &engine));
+            text.push_str(&model_end_lines(&plan));
             text.push_str(&later_lines(&plan, &abort.log));
             if let Some(code) = &linked {
                 text.push_str(&graph_lines(code));
@@ -2797,6 +2857,7 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&library_lines(&plan, library.as_ref()));
     text.push_str(&executor_lines(&args));
     text.push_str(&builtin_lines(&args, &plan, &engine));
+    text.push_str(&model_end_lines(&plan));
     text.push_str(&later_lines(&plan, &run.log));
     text.push_str(&pin_lines(&run.log));
     text.push_str(&wall_lines(&plan));

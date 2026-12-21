@@ -30,6 +30,7 @@ mod agent_slice;
 mod agent_symbol_pins;
 mod agent_text_yield;
 mod agent_turns;
+mod agent_wall_end;
 mod campaign_judges;
 mod code_kit;
 mod digests;
