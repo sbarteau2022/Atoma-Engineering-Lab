@@ -17,6 +17,8 @@
 #   With no ENTRY, every set-M bucket-0 entry the manifest keeps, in manifest order.
 # Needs: HAR1_SUITE (unpacked wheel), HAR1_SUITE_PYTHON (set-M venv made with --copies),
 #        HAR1_OM_LOOP, HAR1_OM_SERVER (built with feature upstream-tls), all readable by rlrun.
+# HAR1_RUN_ARGS (optional, word-split) is appended to `adapter.py run`, e.g.
+#   "--context-window 1048576 --max-output-tokens 4096" (pass 2).
 set -euo pipefail
 label="$1"; url="$2"; model="$3"; window="$4"; outroot="$5"; shift 5
 root="$(git rev-parse --show-toplevel)"
@@ -70,7 +72,7 @@ for eid in "${entries[@]}"; do
       python3 -I -B "$root/scripts/har1/adapter.py" run \
         --suite "$HAR1_SUITE" --suite-python "$HAR1_SUITE_PYTHON" --manifest "$manifest" \
         --entry "$eid" --arm OM-A --om-loop "$HAR1_OM_LOOP" --endpoint "http://127.0.0.1:$port" \
-        --model "$model" --results "$results" --track PR-HAR-1-API ) > "$rec/adapter.out" 2>&1
+        --model "$model" --results "$results" --track PR-HAR-1-API ${HAR1_RUN_ARGS:-} ) > "$rec/adapter.out" 2>&1
   rc=$?
   set -e
   end=$(date -u +%FT%TZ)
