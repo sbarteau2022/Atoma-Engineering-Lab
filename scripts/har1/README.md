@@ -128,10 +128,10 @@ python3 -I -B $A p7 $SUITE_ARGS --pool all --with-s --jobs 4 --out p7.txt
 python3 -I -B $A pin $SUITE_ARGS --wheel $SUITE/dl/bfcl_eval-2026.3.23-py3-none-any.whl \
     --p7 p7.txt [--bootstrap-seed N] --out MANIFEST
 # One entry, one arm (om-loop built with --mcp-arg, --mcp-env, --turns-tool, --text-yields,
-# --mcp-tool-from-turn).
+# --mcp-tool-from-turn, --no-builtin-tools).
 python3 -I -B $A run $SUITE_ARGS --manifest MANIFEST --entry multi_turn_base_15 --arm OM-A \
     --om-loop PATH/om-loop --endpoint http://127.0.0.1:PORT --model NAME --results results \
-    [--track PR-HAR-1-API] [--api-key-env VAR] [--no-lane]
+    [--track PR-HAR-1-API [--context-window N] [--max-output-tokens N]] [--api-key-env VAR] [--no-lane]
 python3 -I -B $A report --results results
 ```
 
@@ -139,7 +139,27 @@ python3 -I -B $A report --results results
 `om-loop` appends `/v1/chat/completions`); `run` puts the relay in front of
 it and gives `om-loop` the relay's loopback URL.
 
-`run` refuses: an entry not in the manifest or removed by it; an entry whose
+What an arm offers. Every run, set M and set S, every arm, passes `om-loop`
+`--no-builtin-tools` beside `--text-yields`: each request offers the entry's
+functions and nothing of `om-loop`'s own, so no `finish` and no `shell` (no
+shell executor is attached). A call of either name is refused as an unknown
+tool and the session goes on; a session ends when the turn source ends
+(`TurnsDone`), at the wall, at the step limit or at the context stop. The
+record's `om_loop_builtin_tools` row is `om-loop`'s own `builtin_tools:` line
+of `run.txt` (`none`), `absent` when the binary wrote none.
+
+The two track options. `--context-window N` and `--max-output-tokens N` are
+taken only with `--track PR-HAR-1-API` (dated note to the track after its
+first live pass) and are passed to `om-loop` as its own flags of the same
+names; without them the track keeps the fixed 16384 and 512, which every run
+outside the track always has. Both values are rows of the record
+(`context_window`, `max_output_tokens`).
+
+`run` refuses: either track option without `--track PR-HAR-1-API`, a value
+below 1 and an output cap that does not fit in the window; an `--arm-flag`
+that needs `om-loop`'s finish tool or shell (`--stall-limit`, `--verifier`,
+`--executor-label`, `--legacy-history`, `--pre-live-plan`, `--build-tool
+shell`); an entry not in the manifest or removed by it; an entry whose
 function documents the offer cannot take (the manifest's `conversion` line);
 under `--track PR-HAR-1-API`, any entry outside bucket 0 and any
 `--read-pool`; without a track, a DEV or HELD-OUT entry unless
@@ -151,7 +171,9 @@ and never written; the relay forwards headers and never logs them.
 What `run` records (`results/<track>/<arm>/<entry>/record.txt`): pass, end
 reason (arm stop, step limit, wall limit, token limit, context cap), the
 checker's verdict, endpoint tokens (from the endpoint's own `usage`, absent
-when it gives none), wall time, tool calls (counted by the tool server),
+when it gives none), the replies over 512 completion tokens, the replies cut
+at the output cap (`replies_cut_at_output_cap`: forwarded answers whose
+`finish_reason` the relay logged as `length`), wall time, tool calls (counted by the tool server),
 replay (`om-loop`'s own `replay:` line in its `run.txt`), and audit
 completeness: the share of what the relay and the tool server counted that
 the arm's record holds with the same bytes. A model call is held when its
@@ -169,7 +191,13 @@ upper 95% bound, the FLOORED reading (PILOT records only, floor 5%), the
 rate of ending on the arm's own stop while the checker fails, replay and
 audit columns, and cost (tokens, wall, tool calls) only over tasks both arms
 ended the same way; cost per passed task only at 10 passes or more. A
-missing measure prints `absent`.
+missing measure prints `absent`. Per track and arm it prints the limits
+(`limits TRACK ARM: context window N, output cap N`), the replies cut at the
+output cap and the replies over 512 tokens. Records of one track and arm made
+under different limits are not pooled: `report` refuses, naming both values
+and an entry of each; report each results folder on its own. A record written
+before the two options has neither row and is read as the fixed 16384 and
+512, which is what the adapter then passed; its cut count prints `absent`.
 
 ## Tests
 
@@ -198,7 +226,9 @@ OpenAI-compatible endpoint on loopback (a fixture, not a model: for each user
 turn one reply holding that turn's ground-truth calls, then a text reply,
 which hands the turn back under `--text-yields`; the turns come from the
 tool server's turns tool). Each run must pass the checker, end on the turn
-source's end (`TurnsDone`), replay the same chain and be 100% audit-complete;
+source's end (`TurnsDone`), replay the same chain and be 100% audit-complete,
+and every request `om-loop` sent must offer the entry's functions and nothing
+else (no `finish`, no `shell`, not the turns tool);
 the same script with one argument of the first call changed must fail the
 checker (the six set-M changes the suite's backends cannot see,
 `EXPECTED_SILENT` in the oracle test, must pass instead). The fixture's
@@ -214,6 +244,13 @@ drove the 26 bucket-0 `multi_turn_miss_func` entries with the held-out
 functions offered by `--mcp-tool-from-turn`: 26 passed, no request before
 the reveal offered a held-out function, a changed argument failed 22 (the 4
 others are silent by the suite's backends, `EXPECTED_SILENT`).
+
+One multi-turn entry is also run under `--track PR-HAR-1-API` with both
+track options against a script whose first replies call `finish`, call
+`shell` and are cut at the output cap: both calls come back as unknown-tool
+refusals, the cut reply is counted, the session still reaches its last turn
+and passes, every request carries the output cap given and `om-loop` states
+the window given.
 
 The oracle test drives every bucket-0 entry of the three set-M categories
 through `tool_server.py` with its ground-truth calls, turn by turn, and the
@@ -239,10 +276,6 @@ received.
   it edits itself (a fixture, `MANIFEST.later-fixture`). All 200 entries'
   documents convert and are offered (counted on the manifest's `offer`
   line for the category).
-- **OM-A offers `shell` and `finish`** beside the entry's functions, because
-  `om-loop` with no optional flag does (an unconfined shell in the run's
-  `work/` directory). The suite's checker never sees a shell call; a
-  `finish` ends the session, and an entry not at its last turn then fails.
 - **The offer subset.** `offer_table.py` restates the typed offer of
   `om-harness-mcp` (`offer.rs` module doc) and must change with it. Its
   `default` check reproduces `om_ir::tool_args::check_value` against the
@@ -256,16 +289,25 @@ received.
   it to remove much of `multi_turn_long_context`; on the pinned data that
   category's prefix is the same as `multi_turn_base`'s (the long context
   lives in backend state and tool results), so it will not.
-- **`om-loop` stops before the cap.** With `--context-window 16384` it
-  stops when the last reported context plus the next reply's output limit
-  (512) passes 900/1000 of the window (`window_stop_permille: 900` in
-  `om-harness-model`), that is near 14,745 tokens, and the record says
-  `context_cap`. The suite's own runner has no such stop; a long-context
+- **`om-loop` stops before the cap.** With the fixed `--context-window
+  16384` it stops when the last reported context plus the next reply's
+  output limit (512) passes 900/1000 of the window (`window_stop_permille:
+  900` in `om-harness-model`), that is near 14,745 tokens, and the record
+  says `context_cap`. Under the track's two options the same rule holds on
+  the values given. The suite's own runner has no such stop; a long-context
   entry can end there in OM-A where the suite would go on.
-- **OM-B** cannot be built from `om-loop` as written: `--stall-limit` needs
-  `--verifier engineering_verify`, `--memory` needs the build feature
-  `edge`, and the reset trigger has no default. `run --arm OM-B` refuses
+- **OM-B** cannot be built from `om-loop` as written: `--stall-limit` counts
+  attempts at the finish gate, which no run here has (`om-loop` refuses it
+  and `--verifier` beside `--no-builtin-tools`, and `run` refuses them as
+  arm flags), `--memory` needs the build feature `edge`, and the reset
+  trigger has no default. `run --arm OM-B` refuses
   until the flags are named with `--arm-flag`, and records them.
+- **A model that calls `finish` or `shell` anyway** gets the unknown-tool
+  refusal as that call's result and the session goes on; the call counts as
+  one of the turn's replies with calls toward the suite's step limit.
+- **The relay logs `finish_reason` only from a JSON answer** whose first
+  choice carries one of the protocol's words; a streamed answer or another
+  word leaves the exchange without it, and such a cut reply is not counted.
 - **Set S** is scored, as the suite scores it, on the calls of the first
   model reply (taken from the relay's log); the tool server answers each set-S
   call with an empty result because the suite never executes them.

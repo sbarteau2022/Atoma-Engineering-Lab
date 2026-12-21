@@ -127,6 +127,9 @@ class Relay:
                       ("tool_calls", len(calls))]
             if usage is not None:
                 fields += [("prompt_tokens", usage[0]), ("completion_tokens", usage[1])]
+            finish = _finish_reason(data, ctype)
+            if finish is not None:
+                fields.append(("finish_reason", finish))
             payloads = [("request", body), ("response", data)]
             if calls:
                 payloads.append(("calls", json.dumps(calls, sort_keys=True).encode()))
@@ -140,6 +143,23 @@ class Relay:
         h.send_header("Content-Length", str(len(data)))
         h.end_headers()
         h.wfile.write(data)
+
+
+FINISH_REASONS = ("stop", "length", "tool_calls", "content_filter", "function_call")
+
+
+def _finish_reason(data, ctype):
+    """choices[0].finish_reason of a chat-completions answer when it is one
+    of the protocol's own words (FINISH_REASONS), else None: the log line
+    carries the endpoint's word, never free text. "length" is a reply cut at
+    the output cap."""
+    if "json" not in (ctype or ""):
+        return None
+    try:
+        reason = json.loads(data)["choices"][0]["finish_reason"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+    return reason if isinstance(reason, str) and reason in FINISH_REASONS else None
 
 
 def _read_answer(data, ctype):
