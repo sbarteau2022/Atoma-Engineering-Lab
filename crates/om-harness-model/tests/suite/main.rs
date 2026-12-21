@@ -17,6 +17,7 @@ mod code4_symbols;
 mod ctx1b_options;
 mod ctx2_options;
 mod ctx3_slices;
+mod dispatch;
 mod har_args;
 mod har_live;
 mod http_client;

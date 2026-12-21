@@ -405,6 +405,20 @@
 //! endpoint; `library query --memory DIR` commits what it reads into the
 //! shard that `om-loop --memory DIR` recalls from.
 //!
+//! # The dispatcher (packet DISPATCH)
+//!
+//! `om-loop dispatch` starts one `om-loop` run per slice of a decomposition
+//! that passes the dispatch check, each a child process of this program
+//! scoped to its slice (`--slice`) in its own proven copy of the workspace,
+//! at most `--parallel N` at once, each stopped at the template's wall;
+//! then it checks each slice's submission, merges them with the seam check
+//! into OUT/merged (never the base), and writes a chained record that
+//! `om-loop dispatch verify OUT` proves again with no model and no child.
+//! `--retry-failed PREV` runs only the slices that failed, linked to PREV,
+//! and refuses a slice's unchanged approach unless `--repeat-same-plan`.
+//! The run template, the record and the exit codes are stated in
+//! `om_harness_model::dispatch`.
+//!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
 //! (the token itself never appears on a command line or in the output).
 //!
@@ -2104,6 +2118,11 @@ fn main() -> ExitCode {
         Some("export") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return om_hosted::command::export_command(&rest);
+        }
+        // Packet DISPATCH: the dispatcher of a decomposition's slices.
+        Some("dispatch") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_harness_model::dispatch::dispatch_command(&rest);
         }
         Some(_) | None => {}
     }
