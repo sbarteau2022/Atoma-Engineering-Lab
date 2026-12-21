@@ -1,0 +1,3 @@
+rows_probe: error E_HALF_VARIANT: the body does not declare "thread float x_thread[ROWS][values_per_thread];" exactly once; the half arm cannot be made
+run_rows_probe: error E_PROBE_EXIT: rows_probe exited 8 (named error above)
+== exit 8

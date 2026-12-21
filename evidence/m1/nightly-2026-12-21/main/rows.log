@@ -1,0 +1,28 @@
+== 2026-12-21T10:25:59Z BEFORE
+vm.swapusage: total = 8192.00M  used = 7454.62M  free = 737.38M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	51%; discharging; 4:20 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/dev/wt-nightly-1221-99e1ef0 head 99e1ef02fc4723dc03c9c8398cbf0b7f3ce570fd6c7a239eb66bd0f0a85288d3
+== cmd: cargo test --release --offline --features mlx --no-fail-fast -p om-server --test rows -- --nocapture --test-threads=1
+    Finished `release` profile [optimized] target(s) in 0.12s
+     Running tests/rows.rs (/Users/alexbutkovich/dev/targets/nightly-1221-99e1ef0/release/build/om-server/ad291b89e7803be7/out/rows-ad291b89e7803be7)
+
+running 2 tests
+test at_4bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... OM_MLX_MODEL_4BIT: 200 sequence steps in 42 passes equal the same steps alone
+ok
+test at_8bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... OM_MLX_MODEL_8BIT: 200 sequence steps in 42 passes equal the same steps alone
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.12s
+
+== 2026-12-21T10:26:32Z AFTER
+vm.swapusage: total = 8192.00M  used = 7454.62M  free = 737.38M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	51%; discharging; 4:20 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== exit 0

@@ -1,0 +1,197 @@
+== 2026-12-21T10:46:15Z BEFORE
+vm.swapusage: total = 8192.00M  used = 7599.75M  free = 592.25M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	39%; discharging; 1:32 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/dev/wt-nightly-1221-a3676bb head a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4
+== cmd: native/rt/tests/run_tests.sh test_fx_kernels test_mlx_fx_attn test_mlx_fx_qmv
+=== test_fx_kernels
+  K=1024 OUT=96 M=5 BITS=8 (R=16 G=16 RB=4): equal
+  K=1024 OUT=96 M=5 BITS=4 (R=16 G=16 RB=4): equal
+  K=3584 OUT=90 M=3 BITS=4 (R=4 G=56 RB=4): equal
+  K=3584 OUT=90 M=1 BITS=8 (R=4 G=56 RB=4): equal
+  K=2048 OUT=33 M=6 BITS=8 (R=8 G=32 RB=4): equal
+  K=64 OUT=17 M=2 BITS=4 (R=256 G=1 RB=4): equal
+  K=16384 OUT=9 M=2 BITS=8 (R=1 G=256 RB=4): equal
+PASS kernel_bodies_equal_the_twin_in_their_launch_shapes
+  rows K=1024 OUT=20 BITS=8 RB=1 YC=1 (R=16 G=16): M in {1..33, 13 sizes} equal, digest 3fa2476ffdbf85db
+  rows K=1024 OUT=20 BITS=8 RB=2 YC=1 (R=16 G=16): M in {1..33, 13 sizes} equal, digest 3fa2476ffdbf85db
+  rows K=1024 OUT=20 BITS=8 RB=4 YC=1 (R=16 G=16): M in {1..33, 13 sizes} equal, digest 3fa2476ffdbf85db
+  rows K=1024 OUT=20 BITS=8 RB=8 YC=1 (R=16 G=16): M in {1..33, 13 sizes} equal, digest 3fa2476ffdbf85db
+  rows K=1024 OUT=20 BITS=8 RB=3 YC=3 (R=16 G=16): M in {1..33, 13 sizes} equal, digest 3fa2476ffdbf85db
+  rows K=1024 OUT=20 BITS=4 RB=1 YC=1 (R=16 G=16): M in {1..33, 13 sizes} equal, digest f1174c23b28487b7
+  rows K=1024 OUT=20 BITS=4 RB=4 YC=1 (R=16 G=16): M in {1..33, 13 sizes} equal, digest f1174c23b28487b7
+  rows K=1024 OUT=20 BITS=4 RB=8 YC=1 (R=16 G=16): M in {1..33, 13 sizes} equal, digest f1174c23b28487b7
+  rows K=1024 OUT=20 BITS=4 RB=3 YC=3 (R=16 G=16): M in {1..33, 13 sizes} equal, digest f1174c23b28487b7
+  rows K=3584 OUT=10 BITS=8 RB=1 YC=1 (R=4 G=56): M in {1..33, 13 sizes} equal, digest e0e525b3be17e101
+  rows K=3584 OUT=10 BITS=8 RB=4 YC=1 (R=4 G=56): M in {1..33, 13 sizes} equal, digest e0e525b3be17e101
+  rows K=3584 OUT=10 BITS=8 RB=8 YC=1 (R=4 G=56): M in {1..33, 13 sizes} equal, digest e0e525b3be17e101
+  rows K=3584 OUT=10 BITS=8 RB=3 YC=2 (R=4 G=56): M in {1..33, 13 sizes} equal, digest e0e525b3be17e101
+  rows K=3584 OUT=10 BITS=4 RB=1 YC=1 (R=4 G=56): M in {1..33, 13 sizes} equal, digest 02fc5357c207d168
+  rows K=3584 OUT=10 BITS=4 RB=4 YC=1 (R=4 G=56): M in {1..33, 13 sizes} equal, digest 02fc5357c207d168
+  rows K=3584 OUT=10 BITS=4 RB=4 YC=3 (R=4 G=56): M in {1..33, 13 sizes} equal, digest 02fc5357c207d168
+  rows K=64 OUT=300 BITS=4 RB=4 YC=1 (R=256 G=1): M in {1..33, 13 sizes} equal, digest bb2f8d0c07c04482
+  rows K=64 OUT=300 BITS=4 RB=2 YC=2 (R=256 G=1): M in {1..33, 13 sizes} equal, digest bb2f8d0c07c04482
+  rows K=16384 OUT=3 BITS=8 RB=4 YC=1 (R=1 G=256): M in {1..33, 13 sizes} equal, digest d2e5d0bdad66fa82
+  rows K=16384 OUT=3 BITS=8 RB=8 YC=3 (R=1 G=256): M in {1..33, 13 sizes} equal, digest d2e5d0bdad66fa82
+PASS row_kernel_any_m_any_rb_any_split_equals_the_twin_alone
+  launch k=1024 out=1024: G=16 R=16 tg=256 nx=64 YC=1 gy(M=33)=1
+  launch k=1024 out=3584: G=16 R=16 tg=256 nx=224 YC=1 gy(M=33)=1
+  launch k=3584 out=1024: G=56 R=4 tg=224 nx=256 YC=1 gy(M=33)=1
+  launch k=1024 out=248320: G=16 R=16 tg=256 nx=15520 YC=1 gy(M=33)=1
+  refused: rows a block 0 (the row kernel takes 1 to 8, the threadgroup-memory bound)
+  refused: rows a block 9 (the row kernel takes 1 to 8, the threadgroup-memory bound)
+  refused: negative vector count -1
+  refused: vector count 2147483648 over the kernel's 32-bit shape
+  refused: vectors 2097152 times outputs 2048 over the rows' 32-bit offsets
+  refused: vectors 4194304 times width 2048 over the input's 32-bit offsets
+PASS row_kernel_launch_rule_and_refusals
+  private arrays 1 (wq), threadgroup arrays 2, uncounted 0
+PASS row_kernel_private_state_is_exactly_the_counted_words
+  model out=1024 k=1024 bits=8 RB=1: live words 48 at every M, tg bytes 4096, weight words a launch 262144 at every M (constant), barriers M=1..16,32: 6 12 18 24 30 36 42 48 54 60 66 72 78 84 90 96 192
+  model out=1024 k=1024 bits=8 RB=4: live words 48 at every M, tg bytes 16384, weight words a launch 262144 at every M (constant), barriers M=1..16,32: 6 6 6 6 12 12 12 12 18 18 18 18 24 24 24 24 48
+  model out=1024 k=1024 bits=8 RB=8: live words 48 at every M, tg bytes 32768, weight words a launch 262144 at every M (constant), barriers M=1..16,32: 6 6 6 6 6 6 6 6 12 12 12 12 12 12 12 12 24
+  model out=1024 k=1024 bits=4 RB=1: live words 40 at every M, tg bytes 4096, weight words a launch 131072 at every M (constant), barriers M=1..16,32: 6 12 18 24 30 36 42 48 54 60 66 72 78 84 90 96 192
+  model out=1024 k=1024 bits=4 RB=4: live words 40 at every M, tg bytes 16384, weight words a launch 131072 at every M (constant), barriers M=1..16,32: 6 6 6 6 12 12 12 12 18 18 18 18 24 24 24 24 48
+  model out=1024 k=1024 bits=4 RB=8: live words 40 at every M, tg bytes 32768, weight words a launch 131072 at every M (constant), barriers M=1..16,32: 6 6 6 6 6 6 6 6 12 12 12 12 12 12 12 12 24
+  model out=3584 k=1024 bits=8 RB=1: live words 48 at every M, tg bytes 4096, weight words a launch 917504 at every M (constant), barriers M=1..16,32: 6 12 18 24 30 36 42 48 54 60 66 72 78 84 90 96 192
+  model out=3584 k=1024 bits=8 RB=4: live words 48 at every M, tg bytes 16384, weight words a launch 917504 at every M (constant), barriers M=1..16,32: 6 6 6 6 12 12 12 12 18 18 18 18 24 24 24 24 48
+  model out=3584 k=1024 bits=8 RB=8: live words 48 at every M, tg bytes 32768, weight words a launch 917504 at every M (constant), barriers M=1..16,32: 6 6 6 6 6 6 6 6 12 12 12 12 12 12 12 12 24
+  model out=3584 k=1024 bits=4 RB=1: live words 40 at every M, tg bytes 4096, weight words a launch 458752 at every M (constant), barriers M=1..16,32: 6 12 18 24 30 36 42 48 54 60 66 72 78 84 90 96 192
+  model out=3584 k=1024 bits=4 RB=4: live words 40 at every M, tg bytes 16384, weight words a launch 458752 at every M (constant), barriers M=1..16,32: 6 6 6 6 12 12 12 12 18 18 18 18 24 24 24 24 48
+  model out=3584 k=1024 bits=4 RB=8: live words 40 at every M, tg bytes 32768, weight words a launch 458752 at every M (constant), barriers M=1..16,32: 6 6 6 6 6 6 6 6 12 12 12 12 12 12 12 12 24
+  model out=1024 k=3584 bits=8 RB=1: live words 48 at every M, tg bytes 3584, weight words a launch 917504 at every M (constant), barriers M=1..16,32: 8 16 24 32 40 48 56 64 72 80 88 96 104 112 120 128 256
+  model out=1024 k=3584 bits=8 RB=4: live words 48 at every M, tg bytes 14336, weight words a launch 917504 at every M (constant), barriers M=1..16,32: 8 8 8 8 16 16 16 16 24 24 24 24 32 32 32 32 64
+  model out=1024 k=3584 bits=8 RB=8: live words 48 at every M, tg bytes 28672, weight words a launch 917504 at every M (constant), barriers M=1..16,32: 8 8 8 8 8 8 8 8 16 16 16 16 16 16 16 16 32
+  model out=1024 k=3584 bits=4 RB=1: live words 40 at every M, tg bytes 3584, weight words a launch 458752 at every M (constant), barriers M=1..16,32: 8 16 24 32 40 48 56 64 72 80 88 96 104 112 120 128 256
+  model out=1024 k=3584 bits=4 RB=4: live words 40 at every M, tg bytes 14336, weight words a launch 458752 at every M (constant), barriers M=1..16,32: 8 8 8 8 16 16 16 16 24 24 24 24 32 32 32 32 64
+  model out=1024 k=3584 bits=4 RB=8: live words 40 at every M, tg bytes 28672, weight words a launch 458752 at every M (constant), barriers M=1..16,32: 8 8 8 8 8 8 8 8 16 16 16 16 16 16 16 16 32
+PASS row_kernel_cost_shape_model_not_a_measurement
+  norm N=1024 M=5 rms weight: equal
+  norm N=1000 M=5 rms no weight: equal
+  norm N=100 M=5 l2 weight: equal
+  norm N=128 M=3 l2 no weight: equal
+  norm N=3584 M=2 rms weight: equal
+  norm N=777 M=3 rms weight (inf weight): equal
+  swiglu N=1024 M=4: equal
+  swiglu N=1000 M=5: equal
+  swiglu N=100 M=1: equal
+  swiglu N=3584 M=2: equal
+  resid N=1024 M=4: equal
+  resid N=1000 M=5: equal
+  resid N=100 M=1: equal
+  resid N=3584 M=2: equal
+PASS fx2_kernel_bodies_equal_the_twin_in_their_launch_shapes
+  rope D=64 rope_dims=64 theta=10000 half-split H=4 tokens=3: equal
+  rope D=256 rope_dims=64 theta=1e+07 half-split H=2 tokens=3: equal
+  rope D=128 rope_dims=128 theta=1e+06 interleaved H=3 tokens=2: equal
+  rope D=512 rope_dims=256 theta=10000 half-split H=1 tokens=4: equal
+  gate HQ=8 D=64 rows=4: equal
+  gate HQ=2 D=256 rows=5: equal
+  gate HQ=3 D=100 rows=4: equal
+  gate HQ=1 D=512 rows=5: equal
+PASS fx3_rope_and_gate_bodies_equal_the_twin
+  attn B=5 HQ=8 HKV=2 D=64 PT=16 MAXB=8 splits=1 (chunk 128, 40 states): equal
+  attn B=5 HQ=8 HKV=2 D=64 PT=16 MAXB=8 splits=2 (chunk 64, 80 states): equal
+  attn B=5 HQ=8 HKV=2 D=64 PT=16 MAXB=8 splits=3 (chunk 43, 120 states): equal
+  attn B=5 HQ=8 HKV=2 D=64 PT=16 MAXB=8 splits=5 (chunk 26, 200 states): equal
+  attn B=5 HQ=8 HKV=2 D=64 PT=16 MAXB=8 splits=8 (chunk 16, 320 states): equal
+  attn B=4 HQ=4 HKV=1 D=256 PT=32 MAXB=10 splits=1 (chunk 320, 16 states): equal
+  attn B=4 HQ=4 HKV=1 D=256 PT=32 MAXB=10 splits=4 (chunk 80, 64 states): equal
+  attn B=4 HQ=4 HKV=1 D=256 PT=32 MAXB=10 splits=7 (chunk 46, 112 states): equal
+  attn B=2 HQ=2 HKV=2 D=64 PT=1 MAXB=40 splits=1 (chunk 40, 4 states): equal
+  attn B=2 HQ=2 HKV=2 D=64 PT=1 MAXB=40 splits=3 (chunk 14, 12 states): equal
+  attn B=2 HQ=2 HKV=2 D=64 PT=1 MAXB=40 splits=40 (chunk 1, 160 states): equal
+  attn B=3 HQ=2 HKV=2 D=512 PT=8 MAXB=4 splits=1 (chunk 32, 6 states): equal
+  attn B=3 HQ=2 HKV=2 D=512 PT=8 MAXB=4 splits=2 (chunk 16, 12 states): equal
+PASS fx3_attention_bodies_equal_the_twin_at_every_split
+  attn B=9 HQ=4 HKV=2 D=64 PT=8 MAXB=6 splits=1 (chunk 48, 15 states): equal
+  attn B=9 HQ=4 HKV=2 D=64 PT=8 MAXB=6 splits=4 (chunk 12, 60 states): equal
+PASS fx3_attention_bodies_name_why_as_the_twin_does
+  gdn Hk=1 Hv=1 Dk=64 Dv=64 K=4 n=2 warm=3 chunks 4+1+1 bad=0 (0 BAD outputs, 12 conv rows, 12 o rows): equal
+  gdn Hk=1 Hv=2 Dk=64 Dv=128 K=4 n=2 warm=2 chunks 1+3 bad=0 (0 BAD outputs, 8 conv rows, 8 o rows): equal
+  gdn Hk=2 Hv=4 Dk=128 Dv=64 K=4 n=1 warm=2 chunks 2+1 bad=0 (0 BAD outputs, 3 conv rows, 3 o rows): equal
+  gdn Hk=1 Hv=4 Dk=128 Dv=128 K=4 n=1 warm=1 chunks 2 bad=0 (0 BAD outputs, 2 conv rows, 2 o rows): equal
+  gdn Hk=1 Hv=1 Dk=128 Dv=256 K=4 n=1 warm=1 chunks 1+1 bad=0 (0 BAD outputs, 2 conv rows, 2 o rows): equal
+  gdn Hk=2 Hv=2 Dk=64 Dv=64 K=4 n=4 warm=2 chunks 3+1+2 bad=1 (16 BAD outputs, 20 conv rows, 9 o rows): equal
+  gdn Hk=1 Hv=2 Dk=64 Dv=64 K=4 n=2 warm=3 chunks 2+1 bad=2 (6 BAD outputs, 5 conv rows, 0 o rows): equal
+  gdn Hk=1 Hv=2 Dk=16 Dv=24 K=3 n=3 warm=0 chunks 1+1+5 bad=1 (12 BAD outputs, 18 conv rows, 10 o rows): equal
+  gdn Hk=1 Hv=1 Dk=64 Dv=64 K=4 n=1 warm=0 chunks 96 bad=0 (0 BAD outputs, 96 conv rows, 96 o rows): equal
+  gdn Hk=1 Hv=1 Dk=64 Dv=64 K=4 n=1 warm=0 chunks 2 bad=3 (0 BAD outputs, 2 conv rows, 2 o rows): equal
+  gdn Hk=1 Hv=2 Dk=64 Dv=64 K=4 n=2 warm=1 chunks 3 bad=1 (2 BAD outputs, 5 conv rows, 5 o rows): equal
+PASS fx4_kernel_bodies_equal_the_twin_over_decode_and_prefill
+PASS the_metal_header_puts_every_preprocessor_line_at_a_line_start
+PASS the_kernel_text_holds_no_float_type
+12 tests, 0 failures
+=== test_mlx_fx_attn
+  device: gpu (Metal kernels)
+  19 cases, 58624 output elements, all equal
+PASS device_equals_the_twin_bit_for_bit
+  11 split counts against one pass: equal
+PASS the_split_count_changes_no_bit
+PASS a_sequence_has_one_set_of_bits_alone_batched_and_compiled
+  refused: rt fx attn: rope: the spec has no frozen table (build it with fx_rope_spec)
+  refused: rt fx attn: rope: x is not int32 [..., H, D]
+  refused: rt fx attn: rope: x's head_dim 32 is not the spec's 64
+  refused: rt fx attn: rope: the exponents are not int32 [2, 4]
+  refused: rt fx attn: rope: the positions are not uint32 [2] (one a token)
+  refused: rt fx attn: rope: the positions are not uint32 [2] (one a token)
+  refused: rt fx attn: gate: g is not int32 [2, 256]
+  refused: rt fx attn: gate: g is not int32 [2, 256]
+  refused: rt fx attn: gate: y's exponents are not int32 [2, 4]
+  refused: rt fx attn: gate: head_dim 513 is above 512
+  refused: rt fx attn: decode: q is not int32 [B, HQ, D] (one query row a sequence)
+  refused: rt fx attn: decode: q_heads 3 is not a positive multiple of kv_heads 2
+  refused: rt fx attn: decode: head_dim 640 is not in 1..512 (the exact score bound)
+  refused: rt fx attn: decode: fx kv page_words 1039 is below the slot's end 1040
+  refused: rt fx attn: decode: the layout's head_dim 32 is not q's 64
+  refused: rt fx attn: decode: the pool is not int32 [pages, 1040]
+  refused: rt fx attn: decode: the pool is not int32 [pages, 1040]
+  refused: rt fx attn: decode: the block table is not int32 [2, max_blocks > 0]
+  refused: rt fx attn: decode: the block table is not int32 [2, max_blocks > 0]
+  refused: rt fx attn: decode: the lengths are not int32 [2]
+  refused: rt fx attn: decode: the lengths are not int32 [2]
+  refused: rt fx attn: decode: splits 0 is not in 1..4096
+  refused: rt fx attn: decode: splits 5000 is not in 1..4096
+PASS refuses_what_it_cannot_take
+4 tests, 0 failures
+=== test_mlx_fx_qmv
+  device: gpu (Metal kernels)
+PASS device_equals_the_twin_bit_for_bit
+PASS a_vector_has_one_set_of_bits_alone_batched_and_compiled
+  bits=8 out=1024 k=1024: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=8 out=1024 k=3584: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=8 out=3584 k=1024: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=4 out=1024 k=1024: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=4 out=1024 k=3584: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=4 out=3584 k=1024: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+PASS any_m_any_rb_one_call_equals_each_vector_alone
+  refused: rt fx qmv: rows a block 0 (the row kernel takes 1 to 8, the threadgroup-memory bound)
+  refused: rt fx qmv: rows a block 9 (the row kernel takes 1 to 8, the threadgroup-memory bound)
+PASS the_row_kernel_refuses_only_what_it_cannot_represent
+  bits=8: rows vs long double 0 of |terms|; requant worst 0.500 of a grid step
+  bits=4: rows vs long double 0 of |terms|; requant worst 0.500 of a grid step
+PASS the_rows_are_the_product_and_requant_rounds_once
+PASS a_vector_with_an_infinite_input_gives_no_token
+  refused: rt fx: the boundary conversion takes bfloat16 [..., k]
+  refused: rt fx qmv: x is not int32 [..., 1024]
+  refused: rt fx qmv: group size 32 (the fixed-point kernel takes 64)
+  refused: rt fx qmv: emin is not one int32 a row (fx_row_exponents makes it)
+  refused: rt fx: the matrix cannot be taken: row 0 group 5 has an infinite or NaN scale or bias
+PASS refuses_what_it_cannot_take
+7 tests, 0 failures
+
+=== summary: 3 passed, 0 failed
+  PASS test_fx_kernels
+  PASS test_mlx_fx_attn
+  PASS test_mlx_fx_qmv
+== 2026-12-21T10:47:56Z AFTER
+vm.swapusage: total = 8192.00M  used = 7575.75M  free = 616.25M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	38%; discharging; 1:15 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== exit 0

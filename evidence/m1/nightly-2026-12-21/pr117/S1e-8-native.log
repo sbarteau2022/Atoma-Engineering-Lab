@@ -1,0 +1,41 @@
+== 2026-12-21T10:41:26Z BEFORE
+vm.swapusage: total = 8192.00M  used = 7310.62M  free = 881.38M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	41%; discharging; 1:20 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/dev/wt-nightly-1221-a3676bb head a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4
+== cmd: native/rt/tests/run_tests.sh test_qmv_rows test_mlx_model_executor
+=== test_qmv_rows
+8-bit: rows 1 to 16 and 32: 0 outputs differ; 7336 sums of eight depend on the order
+PASS at_8bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone
+4-bit: rows 1 to 16 and 32: 0 outputs differ; 7336 sums of eight depend on the order
+PASS at_4bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone
+RU 8-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_8bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+RU 4-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_4bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+PASS ru_refuses_the_planted_faults_before_launch
+5 tests, 0 failures
+=== test_mlx_model_executor
+PASS settings_default_is_valid
+PASS settings_refusals
+PASS weights_descriptor_refusals
+PASS unimplemented_shapes_are_refused_by_name
+PASS unproven_steps_are_refused_by_name
+PASS the_verify_arm_takes_only_the_gates_drafts
+PASS construction_refusals
+7 tests, 0 failures
+
+=== summary: 2 passed, 0 failed
+  PASS test_qmv_rows
+  PASS test_mlx_model_executor
+== 2026-12-21T10:41:44Z AFTER
+vm.swapusage: total = 8192.00M  used = 7310.62M  free = 881.38M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	41%; discharging; 1:20 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== exit 0
