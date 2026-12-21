@@ -49,6 +49,16 @@ pub struct SchedulerConfig {
     pub max_waiting: u32,
     /// Emit [`IoAction`]s for newly cached blocks and boundary states.
     pub persist: bool,
+    /// Packet GDN-REPLAY stage OFF (ONE_MIND.md §3.4.5.6). Keep evicted
+    /// recurrent checkpoints off the device: an eviction asks the driver to
+    /// copy the slot out ([`IoAction::SpillSnapshot`]), the driver confirms
+    /// with [`crate::InputEvent::Spilled`], and a later prefix hit on a
+    /// spilled checkpoint whose pages are still cached takes a fresh slot
+    /// and asks for the bytes back ([`IoAction::RestoreSnapshot`]) instead
+    /// of computing the prefix again. Needs a recurrent model, the prefix
+    /// cache on and `persist` off. Off is every run before the packet, byte
+    /// for byte.
+    pub spill_snapshots: bool,
     /// Checkpoint stride in pages. Packet SV-2, ONE_MIND.md §8.4.9.
     /// Required when `has_recurrent` is true: `None` is not a default, and
     /// open refuses with "checkpoint stride is absent". A model with no
@@ -179,6 +189,10 @@ pub struct SchedStats {
     pub host_placements_dropped: u64,
     pub cached_snapshots: u64,
     pub evicted_snapshots: u64,
+    /// Stage OFF. Evicted checkpoints the driver confirmed on disk.
+    pub spilled_snapshots: u64,
+    /// Stage OFF. Spilled checkpoints taken back into a slot for a prefix hit.
+    pub restored_snapshots: u64,
     /// Blocks put back into the prefix cache by an `Adopt` input.
     pub adopted_blocks: u64,
     /// Recompute preemptions triggered by lazy page assignment.
@@ -222,6 +236,15 @@ pub enum IoAction {
     },
     /// The recurrent state at the end of block `hash` was cached in `snap`.
     PersistSnapshot { hash: BlockHash, snap: SnapRef },
+    /// Stage OFF (`spill_snapshots`). The checkpoint of block `hash` was
+    /// evicted from `snap`: copy the slot's bytes out now, before any step
+    /// this input planned runs (the slot is free and may be written by it),
+    /// then confirm with [`crate::InputEvent::Spilled`].
+    SpillSnapshot { hash: BlockHash, snap: SnapRef },
+    /// Stage OFF. Write the spilled bytes of block `hash` into `snap` before
+    /// the step this input planned is submitted: a sequence admitted by it
+    /// resumes from that slot.
+    RestoreSnapshot { hash: BlockHash, snap: SnapRef },
 }
 
 /// A cached block as a restart needs it (parents before children).

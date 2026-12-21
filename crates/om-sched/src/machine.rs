@@ -198,6 +198,7 @@ pub(crate) enum InputCode {
     StepFailed = 6,
     Adopt = 7,
     RequestStepAhead = 8,
+    Spilled = 9,
 }
 
 impl Output {
@@ -215,6 +216,7 @@ impl Output {
             Output::Stepped { .. } => 8,
             Output::StepFailed { .. } => 9,
             Output::Adopted { .. } => 10,
+            Output::Spilled => 11,
         }
     }
 }
@@ -282,7 +284,18 @@ struct CachedSnap {
 
 /// A lookup's answer: the hit blocks' hashes, their pages, and the
 /// checkpoint at the hit's end for a recurrent model.
-type Hit = (Vec<BlockHash>, Vec<PageRef>, Option<SnapRef>);
+type Hit = (Vec<BlockHash>, Vec<PageRef>, HitSnap);
+
+/// Where the checkpoint at a hit's end is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HitSnap {
+    /// No checkpoint (no hit, or a model with no recurrent layer).
+    None,
+    /// In a slot of the snapshot pool.
+    Resident(SnapRef),
+    /// Stage OFF: on disk only; an admission restores it into a fresh slot.
+    Spilled,
+}
 
 /// A fault and the text of the error behind it, where an index gave one
 /// (review B1-DAG F4). The log keeps the typed refusal; the text is kept
@@ -354,6 +367,8 @@ pub enum Output {
         page: PageRef,
         snapshot: Option<SnapRef>,
     },
+    /// Stage OFF. A spilled checkpoint was noted as on disk.
+    Spilled,
 }
 
 /// Everything one input did: its sealed receipt, the sealed decisions it
@@ -457,6 +472,12 @@ pub struct SchedulerCore {
     pending: Vec<Decision>,
     io: Vec<IoAction>,
     finished: Vec<Completion>,
+    /// Stage OFF. Evicted checkpoints asked to be spilled by this input and
+    /// not yet confirmed by an `InputEvent::Spilled`.
+    spill_pending: BTreeSet<BlockHash>,
+    /// Stage OFF. Checkpoints the driver confirmed on disk. A lookup counts
+    /// them as hits; an admission on one restores it into a fresh slot.
+    spilled: BTreeSet<BlockHash>,
 }
 
 /// The prefill chunk length the batching rule uses: a page for a recurrent
@@ -557,6 +578,17 @@ fn validate_open(
             RefusalKind::ConfigPool,
             0,
             [pages.len() as u64, snapshots.len() as u64, 0],
+        ));
+    }
+    if cfg.spill_snapshots && (!cfg.has_recurrent || !cfg.prefix_cache || cfg.persist) {
+        return Err(Refusal::new(
+            RefusalKind::ConfigSpill,
+            0,
+            [
+                u64::from(cfg.has_recurrent),
+                u64::from(cfg.prefix_cache),
+                u64::from(cfg.persist),
+            ],
         ));
     }
     if cfg.has_recurrent && snapshots.len() < 2 {
@@ -673,6 +705,8 @@ impl SchedulerCore {
             pending: Vec::new(),
             io: Vec::new(),
             finished: Vec::new(),
+            spill_pending: BTreeSet::new(),
+            spilled: BTreeSet::new(),
         };
         let (np, ns) = (pages.len() as u32, snapshots.len() as u32);
         let applied = core.record_and_run(event, |core, _| {
@@ -977,6 +1011,7 @@ impl SchedulerCore {
                 salt,
                 with_snapshot,
             } => self.handle_adopt(parent, &tokens, &salt, with_snapshot),
+            InputEvent::Spilled { hash } => self.handle_spilled(hash),
         };
         match result {
             Ok(output) => output,
@@ -1237,7 +1272,7 @@ impl SchedulerCore {
     /// Source `lookup`, 760-782.
     fn lookup(&self, req: &Request) -> Result<Hit, Fault> {
         if !self.cfg.prefix_cache {
-            return Ok((Vec::new(), Vec::new(), None));
+            return Ok((Vec::new(), Vec::new(), HitSnap::None));
         }
         if let Some(t) = &self.typed {
             // Packet DAG-2: by span path, at a planned cut, never past the
@@ -1249,7 +1284,7 @@ impl SchedulerCore {
                     &req.prompt,
                     &req.cache_salt,
                     |h, p| self.hash_page.get(h) == Some(p),
-                    |h| !recurrent || self.snap_cache.contains_key(h),
+                    |h| !recurrent || self.has_checkpoint(h),
                 )
                 .map_err(|e| Fault {
                     refusal: inv(InvariantSite::Dag, req.id, 2),
@@ -1280,9 +1315,9 @@ impl SchedulerCore {
             let snap = if recurrent {
                 hit.hashes
                     .last()
-                    .and_then(|h| self.snap_cache.get(h).map(|c| c.snap))
+                    .map_or(HitSnap::None, |h| self.checkpoint(h))
             } else {
-                None
+                HitSnap::None
             };
             return Ok((hit.hashes, pages, snap));
         }
@@ -1292,7 +1327,7 @@ impl SchedulerCore {
         let mut hits = self
             .blocks
             .lookup_prefix(&req.prompt[..max_blocks * pt], &req.cache_salt);
-        let mut snap = None;
+        let mut snap = HitSnap::None;
         if self.cfg.has_recurrent {
             // Packet SV-2, ONE_MIND.md §8.4.9. The recurrent group's hit is
             // its deepest stored checkpoint. The page group's hit is the
@@ -1300,7 +1335,7 @@ impl SchedulerCore {
             // group with no checkpoint contributes 0.
             let mut deepest: Option<u32> = None;
             for (i, (h, _)) in hits.iter().enumerate() {
-                if self.snap_cache.contains_key(h) {
+                if self.has_checkpoint(h) {
                     deepest = Some((i as u32) + 1);
                 }
             }
@@ -1308,11 +1343,26 @@ impl SchedulerCore {
             hits.truncate(hit_pages as usize);
             snap = hits
                 .last()
-                .and_then(|(h, _)| self.snap_cache.get(h).map(|c| c.snap));
+                .map_or(HitSnap::None, |(h, _)| self.checkpoint(h));
         }
         let hashes = hits.iter().map(|(h, _)| *h).collect();
         let pages = hits.iter().map(|(_, p)| *p).collect();
         Ok((hashes, pages, snap))
+    }
+
+    /// Whether block `h` has a checkpoint a hit can resume from: in a slot,
+    /// or (stage OFF) on disk.
+    fn has_checkpoint(&self, h: &BlockHash) -> bool {
+        self.snap_cache.contains_key(h) || self.spilled.contains(h)
+    }
+
+    /// Where block `h`'s checkpoint is; a slot is preferred to the disk.
+    fn checkpoint(&self, h: &BlockHash) -> HitSnap {
+        match self.snap_cache.get(h) {
+            Some(c) => HitSnap::Resident(c.snap),
+            None if self.spilled.contains(h) => HitSnap::Spilled,
+            None => HitSnap::None,
+        }
     }
 
     // -------------------------------------------------------------- pools
@@ -1614,6 +1664,15 @@ impl SchedulerCore {
                 .ok_or_else(|| inv(InvariantSite::CachedSnapshot, 0, 0))?;
             self.free_snaps.insert(skey(c.snap));
             self.stats.evicted_snapshots += 1;
+            if self.cfg.spill_snapshots && !self.spilled.contains(&h) {
+                // Stage OFF. The slot is free from here on, so the driver
+                // copies it out before any step this input planned runs.
+                self.spill_pending.insert(h);
+                self.io.push(IoAction::SpillSnapshot {
+                    hash: h,
+                    snap: c.snap,
+                });
+            }
             evicted.push(h);
         }
         self.pending.push(Decision::SnapshotsEvicted {
@@ -1805,7 +1864,14 @@ impl SchedulerCore {
         };
         let need_pages =
             ((hit_tokens + first_q).div_ceil(pt) as usize).saturating_sub(hit_pages.len());
-        let need_snaps = if self.cfg.has_recurrent { 2 } else { 0 };
+        // Stage OFF: a hit on a spilled checkpoint takes one slot more, the
+        // one its bytes are written back into.
+        let restore = hit_snap == HitSnap::Spilled && !hit_pages.is_empty();
+        let need_snaps = if self.cfg.has_recurrent {
+            2 + usize::from(restore)
+        } else {
+            0
+        };
         for &p in &hit_pages {
             self.blocks.acquire(p);
         }
@@ -1814,7 +1880,7 @@ impl SchedulerCore {
             self.evict_pages(total_need_pages - self.free_pages.len(), class)?;
         }
         if self.free_snaps.len() < need_snaps {
-            let keep = if hit_snap.is_some() {
+            let keep = if matches!(hit_snap, HitSnap::Resident(_)) {
                 hashes.last().copied()
             } else {
                 None
@@ -1870,8 +1936,8 @@ impl SchedulerCore {
                 class,
             });
         }
-        let mut own_snaps = Vec::with_capacity(need_snaps);
-        for _ in 0..need_snaps {
+        let mut own_snaps = Vec::with_capacity(2);
+        for _ in 0..need_snaps - usize::from(restore) {
             own_snaps.push(self.pop_snap()?);
         }
         self.tick += 1;
@@ -1880,6 +1946,37 @@ impl SchedulerCore {
                 m.hits += 1;
                 m.last_access = self.tick;
             }
+        }
+        if restore {
+            // Stage OFF. The checkpoint comes back into a fresh slot, cached
+            // as if this request's prefix had just computed it; the driver
+            // writes its bytes before the step this input plans runs.
+            let h = *hashes
+                .last()
+                .ok_or_else(|| inv(InvariantSite::CachedSnapshot, request, 4))?;
+            let page = *hit_pages
+                .last()
+                .ok_or_else(|| inv(InvariantSite::CachedSnapshot, request, 5))?;
+            let slot = self.pop_snap()?;
+            self.snap_cache.insert(
+                h,
+                CachedSnap {
+                    snap: slot,
+                    users: 0,
+                    last_access: self.tick,
+                    page,
+                },
+            );
+            self.stats.restored_snapshots += 1;
+            self.io.push(IoAction::RestoreSnapshot {
+                hash: h,
+                snap: slot,
+            });
+            self.pending.push(Decision::SnapshotRestored {
+                request,
+                hash: h,
+                snap: slot,
+            });
         }
         let snap = if self.cfg.has_recurrent && !hit_pages.is_empty() {
             let h = hashes
@@ -3310,6 +3407,21 @@ impl SchedulerCore {
         Ok(Output::StepFailed { finished: done })
     }
 
+    // ------------------------------------------------------------ stage OFF
+
+    /// Stage OFF. The driver confirms the evicted checkpoint of block `hash`
+    /// is on disk; from now on a lookup counts it as a hit. Only a spill
+    /// this core asked for and has not yet been told of is accepted.
+    fn handle_spilled(&mut self, hash: BlockHash) -> Result<Output, Refusal> {
+        if !self.spill_pending.remove(&hash) {
+            return Err(Refusal::of(RefusalKind::SpillNotPending));
+        }
+        self.spilled.insert(hash);
+        self.stats.spilled_snapshots += 1;
+        self.pending.push(Decision::SnapshotSpilled { hash });
+        Ok(Output::Spilled)
+    }
+
     // ------------------------------------------------------------- adoption
 
     /// Restart path: puts a restored full block back into the prefix cache.
@@ -3620,6 +3732,15 @@ impl Session {
         }
     }
 
+    /// Stage OFF. Confirms that the evicted checkpoint of `hash` is on disk.
+    pub fn spilled(&mut self, hash: BlockHash) -> Result<(), Refusal> {
+        match self.apply(InputEvent::Spilled { hash }) {
+            Output::Refused(r) => Err(r),
+            Output::Spilled => Ok(()),
+            other => Err(unexpected(InputCode::Spilled, &other)),
+        }
+    }
+
     /// Adopts a restored block. Returns the hash, the page the caller must
     /// fill, and the snapshot slot to fill when one was asked for.
     pub fn adopt_block(
@@ -3662,6 +3783,8 @@ mod log_tests;
 mod reuse_tests;
 #[cfg(test)]
 mod source_tests;
+#[cfg(test)]
+mod spill_tests;
 #[cfg(test)]
 mod support;
 #[cfg(test)]

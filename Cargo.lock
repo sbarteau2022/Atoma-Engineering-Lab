@@ -1978,6 +1978,7 @@ dependencies = [
  "om-regulator",
  "om-sched",
  "om-torus",
+ "rusqlite",
  "sha2 0.10.9",
 ]
 

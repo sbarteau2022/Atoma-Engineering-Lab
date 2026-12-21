@@ -808,6 +808,20 @@ impl Service {
         identity: Identity,
         ingress: usize,
     ) -> Result<Service, OmError> {
+        Service::spawn_with_restore(cfg, spec, identity, ingress, None)
+    }
+
+    /// [`Service::spawn`], with the restore-point store (stage OFF,
+    /// ONE_MIND.md §3.4.5.6) attached right after the driver opens. `Some`
+    /// needs a scheduler that spills checkpoints and refuses otherwise; a
+    /// scheduler that spills with `None` stops at its first spill, by name.
+    pub fn spawn_with_restore(
+        cfg: DriveConfig,
+        spec: EngineSpec,
+        identity: Identity,
+        ingress: usize,
+        restore: Option<std::path::PathBuf>,
+    ) -> Result<Service, OmError> {
         if ingress == 0 {
             return Err(refuse(
                 "drive.service",
@@ -820,7 +834,13 @@ impl Service {
         let join = std::thread::Builder::new()
             .name("om-drive".to_string())
             .spawn(move || {
-                let driver = match Driver::open(cfg, &spec, identity) {
+                let opened = Driver::open(cfg, &spec, identity).and_then(|mut d| {
+                    if let Some(dir) = &restore {
+                        d.attach_restore_points(dir)?;
+                    }
+                    Ok(d)
+                });
+                let driver = match opened {
                     Ok(d) => {
                         let _ = ready_tx.send(Ok(()));
                         d

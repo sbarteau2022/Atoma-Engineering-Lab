@@ -35,6 +35,7 @@ const USAGE: &str =
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
+                  [--restore-points DIR]
                   [--draft lookup|recall [--draft-len N]
                    [--recall-store FILE] [--recall-rule recent|freq|torus|flat|scope]]
                   [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
@@ -43,7 +44,7 @@ const USAGE: &str =
                   [--working-reserve BYTES] [--overlap on|off]
                   [--step-program off|compiled|fused] [--math library|pinned|exact]
                   [--step-profile] [--prefix off|dag [--checkpoint-stride PAGES]]
-                  [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
+                  [--restore-points DIR] [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx] [--draft lookup|recall [--draft-len N]
                   [--recall-store FILE] [--recall-rule R]]
@@ -132,6 +133,14 @@ const USAGE: &str =
                   sequence). --engine mlx needs it with --prefix dag and
                   refuses it otherwise; the reference engine uses it for any
                   reuse.
+  --restore-points DIR
+                  with --engine, on a model with recurrent layers and prefix
+                  reuse on: a recurrent checkpoint evicted from the snapshot
+                  pool is written to DIR (one file each, indexed in
+                  DIR/index.sqlite) instead of dropped, and read back when a
+                  later prompt reuses it. A file whose bytes differ from what
+                  was written stops the run by name. Never inside --run-dir.
+                  Off by default.
   --model DIR     with --engine: the checkpoint folder whose shape, weights
                   digest (every weight file is read once to hash it),
                   vocabulary and chat template the run stands for
@@ -763,6 +772,13 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 mlx_config.checkpoint_stride = Some(n);
                 engine_flags.push(("--checkpoint-stride", None));
             }
+            "--restore-points" => {
+                let v = args.next().ok_or("--restore-points needs a directory")?;
+                let dir = PathBuf::from(v);
+                config.restore_points = Some(dir.clone());
+                mlx_config.restore_points = Some(dir);
+                engine_flags.push(("--restore-points", None));
+            }
             "--draft" => {
                 let v = args.next().ok_or("--draft needs lookup or recall")?;
                 draft.draft(&v)?;
@@ -814,9 +830,22 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                     owner.name()
                 ));
             }
+            let model = model.ok_or(format!("--engine {named} needs --model DIR"))?;
+            let run_dir = run_dir.ok_or(format!("--engine {named} needs --run-dir DIR"))?;
+            // The run record is written once into its own directory; restore
+            // points live beside it, never inside it.
+            if let Some(dir) = &config.restore_points {
+                if dir.starts_with(&run_dir) {
+                    return Err(format!(
+                        "--restore-points {}: inside --run-dir {}; the run record's directory holds only the record",
+                        dir.display(),
+                        run_dir.display()
+                    ));
+                }
+            }
             Some(EngineArgs {
-                model: model.ok_or(format!("--engine {named} needs --model DIR"))?,
-                run_dir: run_dir.ok_or(format!("--engine {named} needs --run-dir DIR"))?,
+                model,
+                run_dir,
                 config: match chosen {
                     EngineName::Reference => EngineConfig::Reference(config),
                     EngineName::Mlx => EngineConfig::Mlx(mlx_config),
@@ -2721,6 +2750,7 @@ mod tests {
                 draft: None,
                 pipeline_depth: 2,
                 sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+                restore_points: None,
             })
         );
         // Acting is not offered, and a reference-only flag alone is refused.
@@ -3117,5 +3147,48 @@ mod tests {
         ] {
             assert_eq!(parse(&args), Err(message.to_string()), "{args:?}");
         }
+    }
+
+    #[test]
+    fn restore_points_reach_both_engines_and_never_sit_inside_the_run_dir() {
+        for engine in ["reference", "mlx"] {
+            let Ok(Command::Serve {
+                engine: Some(args), ..
+            }) = parse(&[
+                "--engine",
+                engine,
+                "--model",
+                "/m",
+                "--run-dir",
+                "/r",
+                "--restore-points",
+                "/points",
+            ])
+            else {
+                panic!("--engine {engine} is selected");
+            };
+            let points = match args.config {
+                EngineConfig::Reference(c) => c.restore_points,
+                EngineConfig::Mlx(c) => c.restore_points,
+            };
+            assert_eq!(points, Some(PathBuf::from("/points")), "{engine}");
+        }
+        assert_eq!(
+            parse(&[
+                "--engine",
+                "reference",
+                "--model",
+                "/m",
+                "--run-dir",
+                "/r",
+                "--restore-points",
+                "/r/points",
+            ]),
+            Err("--restore-points /r/points: inside --run-dir /r; the run record's directory holds only the record".to_string())
+        );
+        assert_eq!(
+            parse(&["--restore-points", "/points"]),
+            Err("--restore-points belongs to --engine; without it no engine is linked (hole H-ENGINE-01)".to_string())
+        );
     }
 }

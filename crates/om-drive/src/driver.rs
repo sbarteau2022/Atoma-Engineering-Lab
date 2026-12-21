@@ -581,6 +581,25 @@ impl Driver {
         &mut self.pipe.engine
     }
 
+    /// Stage OFF (packet GDN-REPLAY, ONE_MIND.md §3.4.5.6). Opens the
+    /// store in `dir` that the scheduler's evicted checkpoints are spilled
+    /// to and restored from: page files and a SQLite index
+    /// ([`crate::restore::RestoreStore`]). A run whose scheduler has
+    /// `spill_snapshots` on must call this before its first step, or the
+    /// first eviction stops the driver by name; any other run is refused.
+    /// A refusal here leaves the driver as it was.
+    pub fn attach_restore_points(&mut self, dir: &std::path::Path) -> Result<(), OmError> {
+        if let Err(e) = self.alive() {
+            return Err(OmError::Refused(e.to_string()));
+        }
+        self.pipe.attach_restore_points(dir)
+    }
+
+    /// Stage OFF. What the restore store has done, when one is attached.
+    pub fn restore_stats(&self) -> Option<crate::restore::RestoreStats> {
+        self.pipe.restore_points().map(|r| r.stats)
+    }
+
     /// Context pages the receipt recorder read and digested, and digests it
     /// reused because the page was not written since (packet B1-REC).
     pub fn page_digest_counts(&self) -> (u64, u64) {

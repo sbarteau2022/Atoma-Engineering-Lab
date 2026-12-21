@@ -1,0 +1,381 @@
+//! Stage OFF (packet GDN-REPLAY, ONE_MIND.md §3.4.5.6): restore points off
+//! the device.
+//!
+//! A recurrent checkpoint the scheduler evicts from the snapshot pool is
+//! written here as a page file, `<dir>/<block hash hex>.snap`, holding the
+//! pool's own bytes of the slot; a later prefix hit on that block reads it
+//! back into a fresh slot instead of computing the prefix again. The files
+//! are the authority. A SQLite file beside them, `<dir>/index.sqlite`, holds
+//! only the index: the block hash, the SHA-256 of the bytes, the path, the
+//! size, when the file was written and when it was last restored, and how
+//! often. It is rebuilt from the files when it is opened, and a row whose
+//! file is gone or whose bytes disagree with it is dropped there.
+//!
+//! A restore checks the bytes against the digest this store took when it
+//! wrote them. A file that no longer holds them is refused by name: the
+//! scheduler has already planned on the restore, so the run stops rather
+//! than resume a sequence from bytes nobody computed.
+//!
+//! Provenance: written in this repository for stage OFF, 2026-12-21. The
+//! SQLite crate is the one `om-telemetry` pins (`rusqlite` =0.44.0,
+//! bundled, packet OBS-1).
+
+use crate::policy::refuse;
+use om_ir::OmError;
+use rusqlite::{params, Connection};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const SITE: &str = "drive.restore";
+
+/// The page files of one run's spilled checkpoints, and their index.
+pub struct RestoreStore {
+    dir: PathBuf,
+    db: Connection,
+    /// Block hash to the SHA-256 of the bytes written for it.
+    digests: BTreeMap<[u8; 32], [u8; 32]>,
+    /// Files written and read, and bytes moved, since open.
+    pub stats: RestoreStats,
+}
+
+/// What a store has done since it was opened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RestoreStats {
+    pub spilled: u64,
+    pub spilled_bytes: u64,
+    pub restored: u64,
+    pub restored_bytes: u64,
+    /// Index rows dropped at open because their file was gone or disagreed.
+    pub dropped_rows: u64,
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn unhex32(s: &str) -> Option<[u8; 32]> {
+    if s.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(out)
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+fn sql(e: rusqlite::Error, what: &str) -> OmError {
+    refuse(SITE, what, e)
+}
+
+impl RestoreStore {
+    /// Opens (creating it) the store in `dir`. Every `*.snap` file there is
+    /// read and digested; the index keeps one row per file, and a row with
+    /// no file, or whose digest the file's bytes do not have, is dropped.
+    pub fn open(dir: &Path) -> Result<RestoreStore, OmError> {
+        std::fs::create_dir_all(dir).map_err(|e| {
+            refuse(
+                SITE,
+                "cannot create the restore directory",
+                format!("{}: {e}", dir.display()),
+            )
+        })?;
+        let db = Connection::open(dir.join("index.sqlite"))
+            .map_err(|e| sql(e, "cannot open the restore index"))?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS restore_points (
+                 block_hash TEXT PRIMARY KEY,
+                 sha256 TEXT NOT NULL,
+                 path TEXT NOT NULL,
+                 bytes INTEGER NOT NULL,
+                 written_ms INTEGER NOT NULL,
+                 restored_ms INTEGER,
+                 restores INTEGER NOT NULL DEFAULT 0
+             );",
+        )
+        .map_err(|e| sql(e, "cannot create the restore index"))?;
+        let mut store = RestoreStore {
+            dir: dir.to_path_buf(),
+            db,
+            digests: BTreeMap::new(),
+            stats: RestoreStats::default(),
+        };
+        store.rebuild()?;
+        Ok(store)
+    }
+
+    /// The directory the page files are in.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn path_of(&self, hash: &[u8; 32]) -> PathBuf {
+        self.dir.join(format!("{}.snap", hex(hash)))
+    }
+
+    /// The index from the files: the files decide, the rows follow.
+    fn rebuild(&mut self) -> Result<(), OmError> {
+        let rows: Vec<(String, String)> = {
+            let mut q = self
+                .db
+                .prepare("SELECT block_hash, sha256 FROM restore_points")
+                .map_err(|e| sql(e, "cannot read the restore index"))?;
+            let it = q
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|e| sql(e, "cannot read the restore index"))?;
+            it.collect::<Result<_, _>>()
+                .map_err(|e| sql(e, "cannot read the restore index"))?
+        };
+        let mut indexed = BTreeMap::new();
+        for (h, d) in rows {
+            indexed.insert(h, d);
+        }
+        let entries = std::fs::read_dir(&self.dir).map_err(|e| {
+            refuse(
+                SITE,
+                "cannot list the restore directory",
+                format!("{}: {e}", self.dir.display()),
+            )
+        })?;
+        for entry in entries {
+            let path = entry
+                .map_err(|e| refuse(SITE, "cannot list the restore directory", e))?
+                .path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let Some(hash) = name.strip_suffix(".snap").and_then(unhex32) else {
+                continue;
+            };
+            let bytes = std::fs::read(&path).map_err(|e| {
+                refuse(
+                    SITE,
+                    "cannot read a restore point",
+                    format!("{}: {e}", path.display()),
+                )
+            })?;
+            let digest: [u8; 32] = Sha256::digest(&bytes).into();
+            let key = hex(&hash);
+            if indexed.remove(&key).is_some_and(|d| d != hex(&digest)) {
+                // The file and its row disagree: the file decides.
+                self.stats.dropped_rows += 1;
+            }
+            self.db
+                .execute(
+                    "INSERT INTO restore_points (block_hash, sha256, path, bytes, written_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(block_hash) DO UPDATE SET sha256 = ?2, path = ?3, bytes = ?4",
+                    params![
+                        key,
+                        hex(&digest),
+                        path.display().to_string(),
+                        bytes.len() as i64,
+                        now_ms()
+                    ],
+                )
+                .map_err(|e| sql(e, "cannot write the restore index"))?;
+            self.digests.insert(hash, digest);
+        }
+        for gone in indexed.keys() {
+            self.db
+                .execute(
+                    "DELETE FROM restore_points WHERE block_hash = ?1",
+                    params![gone],
+                )
+                .map_err(|e| sql(e, "cannot write the restore index"))?;
+            self.stats.dropped_rows += 1;
+        }
+        Ok(())
+    }
+
+    /// Writes the bytes of block `hash`'s checkpoint and indexes them. The
+    /// file is written under a temporary name, synced and then renamed, so
+    /// a crash leaves either the whole file or none.
+    pub fn spill(&mut self, hash: &[u8; 32], bytes: &[u8]) -> Result<(), OmError> {
+        let path = self.path_of(hash);
+        let tmp = path.with_extension("snap.tmp");
+        let write = || -> std::io::Result<()> {
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(bytes)?;
+            f.sync_all()?;
+            std::fs::rename(&tmp, &path)
+        };
+        write().map_err(|e| {
+            refuse(
+                SITE,
+                "cannot write a restore point",
+                format!("{}: {e}", path.display()),
+            )
+        })?;
+        let digest: [u8; 32] = Sha256::digest(bytes).into();
+        self.db
+            .execute(
+                "INSERT INTO restore_points (block_hash, sha256, path, bytes, written_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(block_hash) DO UPDATE SET sha256 = ?2, path = ?3, bytes = ?4,
+                     written_ms = ?5",
+                params![
+                    hex(hash),
+                    hex(&digest),
+                    path.display().to_string(),
+                    bytes.len() as i64,
+                    now_ms()
+                ],
+            )
+            .map_err(|e| sql(e, "cannot write the restore index"))?;
+        self.digests.insert(*hash, digest);
+        self.stats.spilled += 1;
+        self.stats.spilled_bytes += bytes.len() as u64;
+        Ok(())
+    }
+
+    /// The bytes written for block `hash`, checked against their digest.
+    /// Refused by name when the store wrote nothing for `hash`, when the
+    /// file cannot be read, when it is not `len` bytes, or when its bytes
+    /// are not the ones written.
+    pub fn restore(&mut self, hash: &[u8; 32], len: usize) -> Result<Vec<u8>, OmError> {
+        let key = hex(hash);
+        let want = *self.digests.get(hash).ok_or_else(|| {
+            refuse(
+                SITE,
+                "no restore point was written for this block",
+                format!("block={key}"),
+            )
+        })?;
+        let path = self.path_of(hash);
+        let bytes = std::fs::read(&path).map_err(|e| {
+            refuse(
+                SITE,
+                "cannot read a restore point",
+                format!("{}: {e}", path.display()),
+            )
+        })?;
+        if bytes.len() != len {
+            return Err(refuse(
+                SITE,
+                "a restore point is not one snapshot long",
+                format!("block={key}, bytes={}, snapshot_bytes={len}", bytes.len()),
+            ));
+        }
+        let got: [u8; 32] = Sha256::digest(&bytes).into();
+        if got != want {
+            return Err(refuse(
+                SITE,
+                "a restore point's bytes are not the ones written",
+                format!("block={key}, written={}, read={}", hex(&want), hex(&got)),
+            ));
+        }
+        self.db
+            .execute(
+                "UPDATE restore_points SET restored_ms = ?2, restores = restores + 1
+                 WHERE block_hash = ?1",
+                params![key, now_ms()],
+            )
+            .map_err(|e| sql(e, "cannot write the restore index"))?;
+        self.stats.restored += 1;
+        self.stats.restored_bytes += bytes.len() as u64;
+        Ok(bytes)
+    }
+
+    /// The index rows, for a readout: (block hash, sha256, bytes, restores).
+    pub fn rows(&self) -> Result<Vec<(String, String, u64, u64)>, OmError> {
+        let mut q = self
+            .db
+            .prepare(
+                "SELECT block_hash, sha256, bytes, restores FROM restore_points
+                 ORDER BY block_hash",
+            )
+            .map_err(|e| sql(e, "cannot read the restore index"))?;
+        let it = q
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get::<_, i64>(2)? as u64,
+                    r.get::<_, i64>(3)? as u64,
+                ))
+            })
+            .map_err(|e| sql(e, "cannot read the restore index"))?;
+        it.collect::<Result<_, _>>()
+            .map_err(|e| sql(e, "cannot read the restore index"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp() -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let d = std::env::temp_dir().join(format!("om-restore-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn a_spilled_checkpoint_comes_back_byte_for_byte_and_is_indexed() {
+        let dir = tmp();
+        let mut s = RestoreStore::open(&dir).unwrap();
+        let bytes: Vec<u8> = (0..4096u32).map(|i| (i * 7 % 251) as u8).collect();
+        s.spill(&[3; 32], &bytes).unwrap();
+        assert_eq!(s.restore(&[3; 32], bytes.len()).unwrap(), bytes);
+        let rows = s.rows().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, hex(&[3; 32]));
+        assert_eq!(rows[0].1, hex(&Sha256::digest(&bytes)));
+        assert_eq!((rows[0].2, rows[0].3), (4096, 1));
+        assert!(!dir.join(format!("{}.snap.tmp", hex(&[3; 32]))).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_changed_short_or_unknown_restore_point_is_refused_by_name() {
+        let dir = tmp();
+        let mut s = RestoreStore::open(&dir).unwrap();
+        let bytes = vec![9u8; 512];
+        s.spill(&[1; 32], &bytes).unwrap();
+        let e = s.restore(&[2; 32], 512).unwrap_err().to_string();
+        assert!(e.contains("no restore point was written"), "{e}");
+        let e = s.restore(&[1; 32], 1024).unwrap_err().to_string();
+        assert!(e.contains("not one snapshot long"), "{e}");
+        let mut changed = bytes.clone();
+        changed[100] ^= 1;
+        std::fs::write(dir.join(format!("{}.snap", hex(&[1; 32]))), &changed).unwrap();
+        let e = s.restore(&[1; 32], 512).unwrap_err().to_string();
+        assert!(e.contains("not the ones written"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_index_is_rebuilt_from_the_files() {
+        let dir = tmp();
+        {
+            let mut s = RestoreStore::open(&dir).unwrap();
+            s.spill(&[1; 32], &[1u8; 64]).unwrap();
+            s.spill(&[2; 32], &[2u8; 64]).unwrap();
+        }
+        std::fs::remove_file(dir.join(format!("{}.snap", hex(&[2; 32])))).unwrap();
+        std::fs::write(dir.join(format!("{}.snap", hex(&[1; 32]))), [5u8; 64]).unwrap();
+        let mut s = RestoreStore::open(&dir).unwrap();
+        assert_eq!(
+            s.stats.dropped_rows, 2,
+            "one row with no file, one that disagreed"
+        );
+        let rows = s.rows().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].1, hex(&Sha256::digest([5u8; 64])));
+        // The file decides: its present bytes are what a restore gives.
+        assert_eq!(s.restore(&[1; 32], 64).unwrap(), vec![5u8; 64]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

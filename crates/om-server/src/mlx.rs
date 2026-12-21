@@ -80,7 +80,7 @@ use om_ir::model::{Dtype, ModelFacts};
 use om_ir::{HoleId, OmError};
 use om_sched::determinism::Mode as DetMode;
 use om_sched::types::SchedulerConfig;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A checkpoint with a passing PR-MLX-3 row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -429,6 +429,10 @@ pub struct MlxConfig {
     /// The scheduler policy (packet SC-7, `--sched-policy`): the same
     /// `DriveConfig::sched_policy` the reference engine's run gets.
     pub sched_policy: om_drive::SchedPolicy,
+    /// A new or empty directory to spill evicted recurrent checkpoints to
+    /// and restore them from (`--restore-points`, stage OFF, ONE_MIND.md
+    /// §3.4.5.6). Off (`None`) by default.
+    pub restore_points: Option<PathBuf>,
 }
 
 impl Default for MlxConfig {
@@ -449,6 +453,7 @@ impl Default for MlxConfig {
             checkpoint_stride: None,
             pipeline_depth: 1,
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+            restore_points: None,
         }
     }
 }
@@ -1003,6 +1008,7 @@ pub fn plan_sourced(
         prefix_cache,
         max_waiting: cfg.max_waiting,
         persist: false,
+        spill_snapshots: cfg.restore_points.is_some(),
         prefix_index,
         checkpoint_stride: has_recurrent.then_some(reuse_stride.unwrap_or(context_pages)),
     };
@@ -1144,6 +1150,7 @@ pub fn start(
         max_positions: Some(cfg.context_tokens),
         pipeline_depth: cfg.pipeline_depth,
         sched_policy: cfg.sched_policy,
+        restore_points: cfg.restore_points.clone(),
     };
     let kind = EngineKind::Mlx {
         weights_digest: proof.weights_digest.to_string(),
@@ -1886,10 +1893,17 @@ mod tests {
                                     ..MlxConfig::default()
                                 };
                                 let r = plan(&model, &facts, 1 << 30, budget, &cfg);
+                                // Stage OFF added `spill_snapshots`, after the
+                                // pin; with no `--restore-points` it is off,
+                                // and the rest must still be main's.
+                                let r = r.map(|s| {
+                                    assert!(!s.spill_snapshots);
+                                    format!("{s:?}").replace(", spill_snapshots: false", "")
+                                });
                                 got.push(format!(
                                     "{name} {budget:?} {mr:?} {ctx} {prefix:?} {stride:?} => {}",
                                     match r {
-                                        Ok(s) => format!("{s:?}"),
+                                        Ok(s) => s,
                                         Err(e) => format!("ERR {e}"),
                                     }
                                 ));

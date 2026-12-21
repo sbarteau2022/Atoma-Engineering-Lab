@@ -479,6 +479,7 @@ fn the_draft_view_carries_the_chain_of_every_full_page_before_the_query_token() 
             format!("persist, recurrent={recurrent}"),
             SchedulerConfig {
                 persist: true,
+                spill_snapshots: false,
                 ..one_seq(recurrent, true)
             },
         ));

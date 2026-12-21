@@ -24,7 +24,7 @@ use crate::record::{
     alone_band, check_record, ForwardLog, ForwardRecord, PreRead, Recorder, StepKernels,
 };
 use om_core::{CoreLog, Identity};
-use om_engine_sys::engine::{Engine, Pending, PoolConfig, StepReport};
+use om_engine_sys::engine::{Engine, Pending, PoolConfig, SnapshotId, StepReport};
 use om_intel::kernels::{bind, needs, Machine, Need, Registry};
 use om_intel::resolve::Purpose;
 use om_intel::speculation::{speculation_options, Candidate, Pass};
@@ -144,6 +144,9 @@ pub(crate) struct Pipeline {
     /// Failures that fell out of `failures`.
     pub failures_lost: u64,
     dead: Option<String>,
+    /// Stage OFF. Where evicted checkpoints are spilled and restored from,
+    /// once attached ([`Pipeline::attach_restore_points`]).
+    restore: Option<crate::restore::RestoreStore>,
 }
 
 /// Builds the engine a configuration describes and checks it against the
@@ -556,6 +559,7 @@ impl Pipeline {
             failures: VecDeque::new(),
             failures_lost: 0,
             dead: None,
+            restore: None,
         };
         p.keep(&applied)?;
         Ok(p)
@@ -619,13 +623,7 @@ impl Pipeline {
             return Err(fault);
         }
         if !applied.io.is_empty() {
-            // `check_config` refuses `persist`, so the core asks for none. If
-            // it did, work would be dropped without a word: stop instead.
-            return Err(refuse(
-                "drive.apply",
-                "the scheduler asked for persistence work and the driver has no store",
-                format!("actions={}", applied.io.len()),
-            ));
+            self.do_io(&applied.io)?;
         }
         if let Some(f) = self.core.fault() {
             // The index's own text, when it gave one (review B1-DAG F4).
@@ -691,6 +689,85 @@ impl Pipeline {
             self.completions.push(c);
         }
         Ok(applied.output)
+    }
+
+    /// Stage OFF. Opens the store evicted checkpoints are spilled to and
+    /// restored from. Needed before the first step of a run whose scheduler
+    /// has `spill_snapshots` on; refused on any other.
+    pub fn attach_restore_points(&mut self, dir: &std::path::Path) -> Result<(), OmError> {
+        if !self.core.config().spill_snapshots {
+            return Err(refuse(
+                "drive.restore",
+                "restore points are attached to a run whose scheduler does not spill",
+                "spill_snapshots=false",
+            ));
+        }
+        self.restore = Some(crate::restore::RestoreStore::open(dir)?);
+        Ok(())
+    }
+
+    /// Stage OFF. The store, when one is attached.
+    pub fn restore_points(&self) -> Option<&crate::restore::RestoreStore> {
+        self.restore.as_ref()
+    }
+
+    /// The scheduler's persistence work for one input, in the order it was
+    /// asked: before any step that input planned is submitted, because a
+    /// spilled slot is free from that input on and a restored one is a
+    /// planned step's state. A spill the store wrote is confirmed to the
+    /// scheduler (`InputEvent::Spilled`) at once, so the logs hold the
+    /// confirmation right after the input that asked for it. Restart
+    /// persistence (`persist`) is refused at open, so its actions never come.
+    fn do_io(&mut self, io: &[om_sched::types::IoAction]) -> Result<(), OmError> {
+        use om_sched::types::IoAction;
+        let mut confirmed = Vec::new();
+        for a in io {
+            let (hash, snap) = match a {
+                IoAction::SpillSnapshot { hash, snap }
+                | IoAction::RestoreSnapshot { hash, snap } => (
+                    hash,
+                    SnapshotId {
+                        index: snap.index,
+                        generation: snap.generation,
+                    },
+                ),
+                IoAction::PersistBlock { .. } | IoAction::PersistSnapshot { .. } => {
+                    return Err(refuse(
+                        "drive.apply",
+                        "the scheduler asked for restart persistence work and the driver has no store for it",
+                        format!("actions={}", io.len()),
+                    ));
+                }
+            };
+            let Some(store) = self.restore.as_mut() else {
+                return Err(refuse(
+                    "drive.apply",
+                    "the scheduler spills checkpoints and no restore store is attached",
+                    "attach_restore_points was not called",
+                ));
+            };
+            if matches!(a, IoAction::SpillSnapshot { .. }) {
+                let bytes = self.engine.read_snapshot(snap)?;
+                store.spill(hash, &bytes)?;
+                confirmed.push(*hash);
+            } else {
+                let len = self.engine.caps().snapshot_bytes as usize;
+                let bytes = store.restore(hash, len)?;
+                self.engine.write_snapshot(snap, &bytes)?;
+            }
+        }
+        for hash in confirmed {
+            let applied = self.core.apply(InputEvent::Spilled { hash });
+            self.keep(&applied)?;
+            if !matches!(applied.output, Output::Spilled) || !applied.io.is_empty() {
+                return Err(refuse(
+                    "drive.apply",
+                    "the scheduler did not take a spill it asked for",
+                    format!("output={:?}", applied.output),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// A request gave up its pages: it ended, for whatever cause, or it was
