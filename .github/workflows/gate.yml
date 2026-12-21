@@ -172,6 +172,17 @@ jobs:
       - name: Test om-harness-model with the edge feature
         run: cargo test -p om-harness-model --features edge
 
+      # LIB-H and OBS-3: the hosted library client and the OTLP export, with
+      # TLS (rustls, already in the lock through om-server's upstream-tls) and
+      # the memory commit of a pull. The live proof against a real Qdrant and
+      # a real OpenTelemetry Collector is #[ignore]d here (no server binaries
+      # in CI): scripts/hosted/live.sh.
+      - name: Clippy om-hosted with tls and edge, warnings denied
+        run: cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings
+
+      - name: Test om-hosted with tls and edge
+        run: cargo test -p om-hosted --features tls,edge
+
   # The C-family unit facts of om-code (tree-sitter and its C++ grammar, four
   # packages, two of them compiled with a C compiler) sit behind the
   # non-default `c-family` feature (R22 card section 22, H-PARSE-7, packet

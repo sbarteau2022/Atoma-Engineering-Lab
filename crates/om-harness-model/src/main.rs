@@ -399,6 +399,12 @@
 //! builds a workspace's code graph and lists a symbol's seams
 //! (`om_harness_model::code_command`).
 //!
+//! `om-loop library query | submit | send | show` is the hosted research
+//! library and `om-loop export` the OTLP export of an `om-loop index` file
+//! (`om_hosted::command`). Both are off the network unless a flag names an
+//! endpoint; `library query --memory DIR` commits what it reads into the
+//! shard that `om-loop --memory DIR` recalls from.
+//!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
 //! (the token itself never appears on a command line or in the output).
 //!
@@ -2089,6 +2095,15 @@ fn main() -> ExitCode {
         Some("code") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return code_command(&rest);
+        }
+        // The hosted research library and the telemetry export (om-hosted).
+        Some("library") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_hosted::command::library(&rest);
+        }
+        Some("export") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_hosted::command::export_command(&rest);
         }
         Some(_) | None => {}
     }
