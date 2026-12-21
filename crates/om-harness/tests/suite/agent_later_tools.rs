@@ -58,6 +58,7 @@ fn text_yields_from_port(mut p: LoopPlanParts) -> LoopPlanParts {
         },
         text_yields: true,
         later_tools: Vec::new(),
+        no_finish: false,
     });
     p
 }

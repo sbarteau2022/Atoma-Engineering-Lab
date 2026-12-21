@@ -731,7 +731,9 @@ pub struct GateRow {
 /// Every finish attempt of the run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GateTable {
-    /// The name of the plan's `finish` tool.
+    /// The name of the plan's `finish` tool; empty for a plan that declares
+    /// none (packet HAR-SUITE-TOOLS, plan version 17), which no tool's name
+    /// is, so the facts of such a run need no version of their own.
     pub finish_tool: Vec<u8>,
     /// The verifier the plan names, if any.
     pub verifier: Option<Vec<u8>>,
@@ -2007,13 +2009,31 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         ));
     }
     let parts = plan.parts();
-    let finish_name = parts
+    // Packet HAR-SUITE-TOOLS: a plan whose turn policy says so declares no
+    // finish tool. Its gate table names none (the empty name, which no tool
+    // has) and no call is a finish, whatever the model named.
+    let no_finish = parts.policy.turns.as_ref().is_some_and(|t| t.no_finish);
+    let finish_name = match parts
         .tools
         .iter()
         .find(|t| matches!(t.target, ToolTarget::Finish))
-        .map(|t| t.offer.name.clone())
-        .ok_or_else(|| refuse("the plan has no finish tool", "the plan check rules it out"))?;
-    let finish_digest = sha256(&finish_name);
+    {
+        Some(t) if !no_finish => t.offer.name.clone(),
+        None if no_finish => Vec::new(),
+        Some(_) => {
+            return Err(refuse(
+                "the plan declares a finish tool and says it has none",
+                "the plan check rules it out",
+            ))
+        }
+        None => {
+            return Err(refuse(
+                "the plan has no finish tool",
+                "the plan check rules it out",
+            ))
+        }
+    };
+    let finish_digest = (!no_finish).then(|| sha256(&finish_name));
     let recall_name = parts
         .tools
         .iter()
@@ -2692,7 +2712,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::GraphWalked { .. }
                         | Disposition::Yielded { .. } => {}
                     }
-                    if record.name == finish_digest {
+                    if Some(record.name) == finish_digest {
                         let detail = match &record.disposition {
                             Disposition::Finished {
                                 summary,
@@ -6445,15 +6465,24 @@ pub fn render_with(
             }
         }
     }
-    fixed.push_str(&format!(
-        "== gate table: finish tool {}, {} ({} attempts)\n",
-        quote(&facts.gates.finish_tool),
-        match &facts.gates.verifier {
-            Some(v) => format!("verifier {}", quote(v)),
-            None => "no verifier: a finish is a claim, not judged".to_string(),
-        },
-        facts.gates.rows.len()
-    ));
+    if facts.gates.finish_tool.is_empty() {
+        // Packet HAR-SUITE-TOOLS: the plan declares no finish tool, and the
+        // line names none.
+        fixed.push_str(&format!(
+            "== gate table: no gate: the session ends when the user's turns end ({} attempts)\n",
+            facts.gates.rows.len()
+        ));
+    } else {
+        fixed.push_str(&format!(
+            "== gate table: finish tool {}, {} ({} attempts)\n",
+            quote(&facts.gates.finish_tool),
+            match &facts.gates.verifier {
+                Some(v) => format!("verifier {}", quote(v)),
+                None => "no verifier: a finish is a claim, not judged".to_string(),
+            },
+            facts.gates.rows.len()
+        ));
+    }
     for r in &facts.gates.rows {
         fixed.push_str(&gate_line(r));
     }

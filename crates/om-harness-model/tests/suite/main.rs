@@ -27,6 +27,7 @@ mod later_tools;
 mod library_tool;
 mod loop2_options;
 mod loop_e2e;
+mod no_builtin_tools;
 mod real_endpoint;
 mod recorded_runs;
 mod recorder;

@@ -214,6 +214,23 @@
 //! request from the plan and the record with no port, so it rebuilds the
 //! change at the same request.
 //!
+//! # A session with no finish tool (packet HAR-SUITE-TOOLS, plan version 17)
+//!
+//! A plan whose turn policy says so
+//! ([`om_ir::harness_loop::TurnPolicy::no_finish`]) declares no finish
+//! tool, and the loop has no rule of its own for it: every rule above that
+//! names `finish` asks the plan which declared tool is the finish, and with
+//! none declared no call is one. A call the model names `finish` is then a
+//! call of a name the plan does not declare: refused
+//! [`om_ir::harness_loop::CallRefusal::UnknownTool`], its result the line
+//! every unknown name gets, nothing run, and the session goes on. The run
+//! closes `TurnsDone` when the turn source ends, or at a budget, the wall,
+//! the context stop, the idle limit or a cancel, never `Finished`. The
+//! notices are the plan's texts as written; the plan's author gives texts
+//! that name no tool the plan does not offer. The situation report's gate
+//! line says there is no gate ([`sitrep::render`]). Replay reads the same
+//! record with the same plan and needs nothing more.
+//!
 //! # Stated limits
 //!
 //! - The capability gate re-states the order of checks of [`crate::Engine`]

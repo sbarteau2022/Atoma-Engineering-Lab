@@ -27,6 +27,7 @@
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
 //!                [--turns FILE] [--text-yields] [--legacy-history]
+//!                [--no-builtin-tools]
 //!                [--code [--code-max-seams N]]
 //!                [--summary-grace-seconds N] [--pre-live-plan]
 //!                [--library URL --library-collection NAME [--key-env NAME]
@@ -382,6 +383,51 @@
 //!   turn is of version 14, whose history is prefix-stable). Each is
 //!   refused before anything is written.
 //!
+//! # A session with only the task's tools (packet HAR-SUITE-TOOLS)
+//!
+//! Opt-in as well: without it the plan is byte for byte the one the options
+//! above make, and `run.txt` holds no line about it.
+//!
+//! - `--no-builtin-tools` (needs `--text-yields`, and so a turn source, and
+//!   at least one `--mcp-tool`): the plan declares neither of the two tools
+//!   this command otherwise always offers, `finish` and `shell`. With no
+//!   other tool option given, every request's tool list is exactly the
+//!   `--mcp-tool`s (and each `--mcp-tool-from-turn` from its turn on). A
+//!   tool another option adds (`--memory`, `--reset-trigger-permille`,
+//!   `--workspace`, `--graph-depth`, `--code`, `--library`) is still
+//!   offered: the flag removes the built-in pair, nothing else. The plan is
+//!   version 17 (`TurnPolicy::no_finish`).
+//!   - **How the run ends.** When the turn source ends (`TurnsDone`), at
+//!     the wall, at a budget (turns, tool calls, tokens), at the context
+//!     stop, at the idle limit or on a cancel. The model cannot end it: a
+//!     call it names `finish` or `shell` is a call of a name the plan does
+//!     not declare, refused as unknown like any other, and the session goes
+//!     on to its next user turn.
+//!   - **The texts.** The system message and the notices of this plan name
+//!     no tool: the system message drops "working in a scratch directory"
+//!     and "call finish on its own", the time warning says "Answer soon.",
+//!     the idle notice (given only while a readback after a reset is due)
+//!     says a call is due, and the repeat warning stops at "Try something
+//!     different." The time-up and truncated texts are the ones every plan
+//!     has. Every other plan keeps its texts byte for byte.
+//!   - **The executor.** No shell executor is made, so the run binds no
+//!     process executor's identity: the plan's grants name the MCP
+//!     server's tool executor (the server program's digest, its arguments
+//!     and its environment), and that is the one executor a call can reach.
+//!     `DIR/work` is still made and is the MCP server's working directory.
+//!     `--no-executor` still attaches nothing, and every call is refused.
+//!   - **Refused, naming both options, before anything is written:**
+//!     without `--text-yields` (which itself needs `--turns` or
+//!     `--turns-tool`); with no `--mcp-tool` (the first request would offer
+//!     no tool); beside `--verifier` and `--stall-limit` (each judges a
+//!     `finish`); beside `--executor-label` (it names the shell executor);
+//!     beside `--build-tool shell`; beside `--legacy-history` and
+//!     `--pre-live-plan` (each asks for an older plan). `--hooks`,
+//!     `--judge` and the other options need neither tool and are taken; a
+//!     judged receipt of such a run never says `complete`, because the run
+//!     never closes `Finished`.
+//!   - `run.txt` says so on a `builtin_tools:` line.
+//!
 //!   No request before user turn N carries the tool in its `tools`; a call
 //!   of it there is refused (`not_yet_offered`, naming N) with the result
 //!   text `refused: this tool is offered from user turn N, and this is user
@@ -644,6 +690,9 @@ struct Args {
     turns: Option<PathBuf>,
     /// `--text-yields`: a reply with no tool call ends the user's turn.
     text_yields: bool,
+    /// `--no-builtin-tools` (packet HAR-SUITE-TOOLS): the plan declares
+    /// neither `finish` nor `shell`.
+    no_builtin_tools: bool,
     /// `--legacy-history` (packets HAR-ARGS and HAR-NOTICE): the plan of
     /// before, with no prefix-stable policy.
     legacy_history: bool,
@@ -812,7 +861,7 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
-         [--turns FILE] [--text-yields] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] \
+         [--turns FILE] [--text-yields] [--no-builtin-tools] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] \
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] TASKFILE\n\
          \n\
@@ -826,6 +875,7 @@ fn usage(why: &str) -> ExitCode {
          --summary-grace-seconds N  the limit of the summary call after the wall (default 30, 1 to 86400)\n  \
          --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte\n  \
          --text-yields              a reply with no tool call hands the turn back (plan version 12; needs --turns or --turns-tool)\n  \
+         --no-builtin-tools         the plan offers neither finish nor shell, only the tools other options name; the run ends when the turn source does (plan version 17; needs --text-yields and an --mcp-tool)\n  \
          --turns-tool NAME          the user turns come from the MCP server's tool NAME, never offered to the model\n  \
          --mcp-arg VALUE            an argument of the MCP server's command line, in order\n  \
          --mcp-env KEY=VALUE        a variable of the MCP server's environment (otherwise only PATH)\n  \
@@ -867,6 +917,7 @@ fn parse_args() -> Result<Args, String> {
     let mut turns_tool: Option<String> = None;
     let mut later: Vec<(String, u32)> = Vec::new();
     let mut text_yields = false;
+    let mut no_builtin_tools = false;
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
     let mut hooks = false;
@@ -997,6 +1048,7 @@ fn parse_args() -> Result<Args, String> {
                 }
             }
             "--text-yields" => text_yields = true,
+            "--no-builtin-tools" => no_builtin_tools = true,
             "--judge" => {
                 let judge = Judge::parse(&value("--judge")?)?;
                 if judges.contains(&judge) {
@@ -1305,6 +1357,20 @@ fn parse_args() -> Result<Args, String> {
             "{flag} and --archive-trigger-permille: a session's earlier turns would be archived out of the history; give one (--reset-trigger-permille keeps them)"
         ));
     }
+    // Packet HAR-SUITE-TOOLS: held to every option that needs `finish` or
+    // the shell, here, before anything is written.
+    if no_builtin_tools {
+        no_builtin_tools_refusal(&NoBuiltinFlags {
+            text_yields,
+            mcp_tools: mcp.as_ref().map_or(0, |m| m.tools.len()),
+            verifier: verifier.is_some(),
+            stall_limit: stall_limit.is_some(),
+            executor_label: executor_label.is_some(),
+            build_shell: build_tools.iter().any(|n| n == "shell"),
+            legacy_history,
+            pre_live_plan,
+        })?;
+    }
     if text_yields && turn_flag.is_none() {
         return Err(
             "--text-yields needs a turn source (--turns FILE or --turns-tool NAME): a reply with no tool call hands the turn back to it"
@@ -1401,11 +1467,80 @@ fn parse_args() -> Result<Args, String> {
         slice,
         turns,
         text_yields,
+        no_builtin_tools,
         legacy_history,
         code,
         live_grace_millis,
         library,
     })
+}
+
+/// What `--no-builtin-tools` is held against (packet HAR-SUITE-TOOLS).
+struct NoBuiltinFlags {
+    text_yields: bool,
+    /// How many `--mcp-tool`s were given.
+    mcp_tools: usize,
+    verifier: bool,
+    stall_limit: bool,
+    executor_label: bool,
+    /// `--build-tool shell`.
+    build_shell: bool,
+    legacy_history: bool,
+    pre_live_plan: bool,
+}
+
+/// Packet HAR-SUITE-TOOLS: `--no-builtin-tools` beside what it cannot stand
+/// with, each refused by both names. The older plans come first: either
+/// asks for bytes that always hold `finish` and `shell`, whatever else was
+/// given.
+fn no_builtin_tools_refusal(f: &NoBuiltinFlags) -> Result<(), String> {
+    for (old, flag) in [
+        (f.legacy_history, "--legacy-history"),
+        (f.pre_live_plan, "--pre-live-plan"),
+    ] {
+        if old {
+            return Err(format!(
+                "--no-builtin-tools and {flag}: a plan with no finish tool is of plan version 17, which {flag} does not build"
+            ));
+        }
+    }
+    if !f.text_yields {
+        return Err(
+            "--no-builtin-tools needs --text-yields (and so --turns FILE or --turns-tool NAME): with no finish tool the session ends when the turn source does, and a reply with no tool call is what hands a turn back to it"
+                .to_string(),
+        );
+    }
+    if f.stall_limit {
+        return Err(
+            "--no-builtin-tools and --stall-limit: every attempt at the gate is a finish, and the plan would offer none"
+                .to_string(),
+        );
+    }
+    if f.verifier {
+        return Err(
+            "--no-builtin-tools and --verifier: the verifier checks a finish, and the plan would offer none"
+                .to_string(),
+        );
+    }
+    if f.executor_label {
+        return Err(
+            "--no-builtin-tools and --executor-label: the label names the shell executor, and the plan would offer no shell"
+                .to_string(),
+        );
+    }
+    if f.build_shell {
+        return Err(
+            "--no-builtin-tools and --build-tool shell: the plan would offer no shell to gate"
+                .to_string(),
+        );
+    }
+    if f.mcp_tools == 0 {
+        return Err(
+            "--no-builtin-tools needs at least one --mcp-tool: with neither finish nor shell the first request would offer the model no tool"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 /// The library options as given, before they are held to each other.
@@ -1660,7 +1795,13 @@ fn plan_for(
             max_output_bytes: 1 << 20,
         }),
     };
-    let mut tools = vec![finish, shell];
+    // Packet HAR-SUITE-TOOLS: under `--no-builtin-tools` the plan declares
+    // neither; every other plan declares both, first, as it always did.
+    let mut tools = if args.no_builtin_tools {
+        Vec::new()
+    } else {
+        vec![finish, shell]
+    };
     let archive = args.archive.map(|(trigger_permille, keep_recent_turns)| {
         tools.push(ToolDecl {
             offer: ToolOffer {
@@ -1863,6 +2004,7 @@ fn plan_for(
                 source,
                 text_yields: true,
                 later_tools,
+                no_finish: args.no_builtin_tools,
             };
         }
         tools.push(ToolDecl {
@@ -1884,6 +2026,7 @@ fn plan_for(
             source,
             text_yields: false,
             later_tools,
+            no_finish: false,
         }
     });
     // Packet LIB-PORT: the library tool is declared exactly when the plan
@@ -1919,7 +2062,14 @@ fn plan_for(
                 summary_grace_millis,
             }),
     };
-    let mut system = b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec();
+    // Packet HAR-SUITE-TOOLS: with neither `finish` nor `shell` the system
+    // message names neither a scratch directory nor a call that ends the
+    // task. Every other plan keeps its bytes.
+    let mut system = if args.no_builtin_tools {
+        b"You are a careful assistant. Use the tools by making tool calls.".to_vec()
+    } else {
+        b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec()
+    };
     if args.text_yields {
         system.extend_from_slice(b" A reply with no tool call is your answer to the user's current message and hands the turn back; the user's next message, if there is one, follows it.");
     }
@@ -1950,13 +2100,7 @@ fn plan_for(
             first_wait_millis: 2000,
             max_wait_millis: 60_000,
         },
-        texts: LoopTexts {
-            time_warning: b"Notice: little time is left. Finish soon.".to_vec(),
-            time_up: b"The time budget is spent. Reply with a short summary of where you got to. No more tool calls.".to_vec(),
-            idle_continue: b"You made no tool call. Make one, or call finish if you are done.".to_vec(),
-            repeat_warning: b"Notice: you have repeated the same call several times with the same result. Try something different or finish.".to_vec(),
-            truncated: b"Your last reply was cut off by the output limit and no call in it was run. Reply more briefly.".to_vec(),
-        },
+        texts: loop_texts(args.no_builtin_tools),
         notices: Vec::new(),
         result_clip_bytes: 16384,
         capabilities: mcp.capabilities,
@@ -1968,6 +2112,36 @@ fn plan_for(
         policy,
     })
     .map_err(|e| e.to_string())
+}
+
+/// The notices of a plan. Under `--no-builtin-tools` (packet
+/// HAR-SUITE-TOOLS) the three that named `finish` name no tool: the plan
+/// offers none of that name, and a notice must not send the model to a
+/// call that is refused. The idle notice of such a plan is given only
+/// while a readback after a reset is due (a reply with no call otherwise
+/// hands the turn back), so it says a call is due. Every other plan keeps
+/// its five texts byte for byte.
+fn loop_texts(no_builtin_tools: bool) -> LoopTexts {
+    let (time_warning, idle_continue, repeat_warning): (&[u8], &[u8], &[u8]) = if no_builtin_tools {
+        (
+            b"Notice: little time is left. Answer soon.",
+            b"You made no tool call, and a call is due before you can answer. Make it.",
+            b"Notice: you have repeated the same call several times with the same result. Try something different.",
+        )
+    } else {
+        (
+            b"Notice: little time is left. Finish soon.",
+            b"You made no tool call. Make one, or call finish if you are done.",
+            b"Notice: you have repeated the same call several times with the same result. Try something different or finish.",
+        )
+    };
+    LoopTexts {
+        time_warning: time_warning.to_vec(),
+        time_up: b"The time budget is spent. Reply with a short summary of where you got to. No more tool calls.".to_vec(),
+        idle_continue: idle_continue.to_vec(),
+        repeat_warning: repeat_warning.to_vec(),
+        truncated: b"Your last reply was cut off by the output limit and no call in it was run. Reply more briefly.".to_vec(),
+    }
 }
 
 /// Starts the MCP server `--mcp-server` names, checks that it lists every
@@ -2121,6 +2295,32 @@ fn executor_lines(args: &Args) -> String {
             om_harness::PROCESS_EXECUTOR_LABEL_SCHEME
         ),
     }
+}
+
+/// Packet HAR-SUITE-TOOLS: the `run.txt` line of a run under
+/// `--no-builtin-tools`: the rule of its tool list, whether the engine the
+/// run used holds a process executor (read from the engine), and every tool
+/// the plan declares, in the plan's order. Empty without the flag, so such a run's
+/// `run.txt` is the build before's.
+fn builtin_lines(args: &Args, plan: &LoopPlan, engine: &Engine) -> String {
+    if !args.no_builtin_tools {
+        return String::new();
+    }
+    let declared: Vec<String> = plan
+        .parts()
+        .tools
+        .iter()
+        .map(|t| String::from_utf8_lossy(&t.offer.name).into_owned())
+        .collect();
+    format!(
+        "builtin_tools: none (--no-builtin-tools: the plan declares neither finish nor shell; a call of either name is refused as an unknown tool; the run ends when the turn source ends, at the wall, at a budget or at the context stop); process_executor={}; declared={}\n",
+        if engine.has_process_executor() {
+            "attached"
+        } else {
+            "none"
+        },
+        declared.join(",")
+    )
 }
 
 /// Packet HAR-LATE: one `run.txt` line for each tool the plan offers from a
@@ -2422,6 +2622,19 @@ fn run(args: Args) -> Result<(), String> {
 
     let engine = if args.no_executor {
         Engine::without_executor()
+    } else if args.no_builtin_tools {
+        // Packet HAR-SUITE-TOOLS: the plan declares no process tool, so no
+        // shell executor is made and none is attached; the MCP server's
+        // tool executor, which the plan's grants name, is the only one.
+        match mcp_executor {
+            Some(tools) => Engine::without_executor()
+                .attach(tools)
+                .map_err(|e| e.to_string())?,
+            None => return Err(
+                "--no-builtin-tools with no MCP server: the argument check requires an --mcp-tool"
+                    .to_string(),
+            ),
+        }
     } else {
         let config = ProcessConfig {
             working_dir: work.clone(),
@@ -2521,6 +2734,7 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&mcp_lines(&args, turn_port.as_ref()));
             text.push_str(&library_lines(&plan, library.as_ref()));
             text.push_str(&executor_lines(&args));
+            text.push_str(&builtin_lines(&args, &plan, &engine));
             text.push_str(&later_lines(&plan, &abort.log));
             if let Some(code) = &linked {
                 text.push_str(&graph_lines(code));
@@ -2582,6 +2796,7 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&mcp_lines(&args, turn_port.as_ref()));
     text.push_str(&library_lines(&plan, library.as_ref()));
     text.push_str(&executor_lines(&args));
+    text.push_str(&builtin_lines(&args, &plan, &engine));
     text.push_str(&later_lines(&plan, &run.log));
     text.push_str(&pin_lines(&run.log));
     text.push_str(&wall_lines(&plan));
