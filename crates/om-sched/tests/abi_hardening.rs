@@ -1,3 +1,14 @@
+//! Hardening tests for the scheduler's ABI-facing step plan: exact slices
+//! (query tokens, pages, drafts), relay flags, each invalid relay clause
+//! refused alone, embed span overlaps, page and sampling boundaries, and the
+//! fast determinism mode. Added by the
+//! om-sched adversarial audit to kill mutation survivors; see
+//! `evidence/review/om-sched-audit-R15.txt`.
+//!
+//! Provenance: written in this repository (first added in commit 933effe,
+//! 2026-12-20, "audit om-sched: revert om-torus contamination; add abi
+//! hardening tests").
+
 use om_sched::abi::{EmbedRef, PageRef, PlanLimits, Sampling, SeqStep, StepPlan};
 use om_sched::determinism::Mode;
 use std::collections::BTreeMap;
