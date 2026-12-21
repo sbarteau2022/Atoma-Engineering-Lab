@@ -15,18 +15,24 @@
 //!                [--max-turns N] [--max-tool-calls N] [--wall-seconds N]
 //!                [--model-call-seconds N] [--max-output-tokens N]
 //!                [--temperature-milli N] [--seed N] [--cancel-file PATH]
-//!                [--no-executor] [--no-lane]
+//!                [--no-executor] [--executor-label LABEL] [--no-lane]
 //!                [--archive-trigger-permille N --archive-keep-turns N]
 //!                [--verifier engineering_verify]
-//!                [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...]
+//!                [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...
+//!                 [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME]
+//!                 [--mcp-tool-from-turn NAME=N...]]
 //!                [--judge NAME...] [--campaign NAME]
 //!                [--hooks] [--build-tool NAME...] [--stall-limit N]
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
-//!                [--turns FILE] [--legacy-history]
+//!                [--turns FILE] [--text-yields] [--legacy-history]
+//!                [--no-builtin-tools [--pre-wall-read-plan]]
 //!                [--code [--code-max-seams N]]
 //!                [--summary-grace-seconds N] [--pre-live-plan]
+//!                [--library URL --library-collection NAME [--key-env NAME]
+//!                 [--ca FILE] [--library-hits N] [--library-bytes N]
+//!                 [--library-timeout-ms N]]
 //!                TASKFILE
 //! ```
 //!
@@ -53,8 +59,42 @@
 //! endpoint that refuses members it does not know (`om-server` reads it,
 //! `om-server relay` drops it, OpenAI's own API refuses it).
 //!
+//! `--library URL --library-collection NAME` (packet LIB-PORT) gives the
+//! model the tool `library_query`, which asks the hosted research library
+//! (`om-hosted`, the same client and the same rules as `om-loop library
+//! query`): `URL` is `https://` (a build with the feature `hosted-tls`), or
+//! plain `http://` to a loopback host only; `--key-env NAME` names the
+//! variable holding the key, whose value is never printed, logged or
+//! recorded; `--ca FILE` adds trust roots. Each of the other library options
+//! is refused without `--library`. The plan is version 16 and carries the
+//! library's identity, its host and the two bounds: `--library-hits` (the
+//! most hits one query asks for, 8 unless given, 1 to 64) and
+//! `--library-bytes` (the longest text one answer is shown as, 8192 unless
+//! given, 256 to 262144). The tool reads only: a run sends the library a
+//! query and the superseding scroll and never a write. A query is asked
+//! once. A library that cannot be reached, refuses the connection's TLS,
+//! answers an error status or answers something unreadable is shown to the
+//! model as a fixed text of its kind and recorded (the receipt, and the
+//! library's words in `run.txt`'s faults), and the run goes on. The query,
+//! the raw reply's digest and the typed answer are in the run's store, so
+//! the replay check answers from the record and never from the network.
+//! Without `--library` no request offers the tool and the plan is the build
+//! before's, byte for byte.
+//!
 //! `--no-executor` gives the engine nothing to run a call with: every `shell`
 //! call is refused at the gate (G-HAR-1). The plan is the same.
+//!
+//! `--executor-label LABEL` (packet DISPATCH-ID) makes the shell executor's
+//! identity bind LABEL, a stable name the caller holds for the scratch
+//! directory, in place of the directory's absolute path (the executor's
+//! scheme `om-harness-process-executor-v2`, `ProcessExecutor::labelled`).
+//! The script still runs in `DIR/work`. A run's chain then does not depend
+//! on where DIR is, which is what `om-loop dispatch` needs of a child: it
+//! gives each child its slice's path under the dispatch's output directory.
+//! A label that is empty, absolute, holds a `..` component or a NUL is
+//! refused before anything is written, and so is the option beside
+//! `--no-executor`. `run.txt` names the scheme and the label. Without the
+//! option the identity, the chain and `run.txt` are what they always were.
 //!
 //! # Plan options (packet HW-1)
 //!
@@ -78,10 +118,14 @@
 //! - `--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...`: tools of
 //!   an MCP stdio server (`om_harness_mcp::McpStdio`). The program is pinned
 //!   by the SHA-256 of its file, runs in `DIR/work` with only `PATH` in its
-//!   environment, and each named tool must be in its `tools/list`. A tool is
+//!   environment (but see `--mcp-env` below), and each named tool must be in
+//!   its `tools/list`. A tool is
 //!   offered under its listed name, with parameters read from its
 //!   `inputSchema` (`om_harness_mcp::tool_offer`; what that cannot state
-//!   exactly is refused), and granted `--max-tool-calls` calls, 30 seconds
+//!   exactly is refused; a string that states no `maxLength` is bounded at
+//!   16384 bytes and an array that states no `maxItems` at 1024 items; a
+//!   tool with a number, enum, array, object, default or format makes the
+//!   plan version 13, packet HAR-OFFER), and granted `--max-tool-calls` calls, 30 seconds
 //!   (or the wall budget, if less) and 1 MiB of output a call. With
 //!   `--no-executor` the server is still asked for its listing, so the plan
 //!   is the same, and nothing is attached.
@@ -219,6 +263,29 @@
 //!   the pinned files' share of the window, at 4 bytes per token. With the
 //!   report's share it must stay under the trigger. Files past it are cut
 //!   and named.
+//! - `--symbol-pins` (packet CODE-PIN; needs `--code` and `--graph-depth`,
+//!   and so `--workspace` and `--reset-trigger-permille`; not beside
+//!   `--pre-live-plan`): the plan is version 15, and a reset hands in each
+//!   file its walk reached by the symbols the record proves the run read in
+//!   that file version (each span checked against the file's bytes, a
+//!   symbol inside another shown by the outer one), as one message: a
+//!   header naming the path, commit, key and size of the whole file, then
+//!   each symbol's name, byte and line span and digests, then its bytes.
+//!   The whole file is the floor; it is pinned whole, the case named, when
+//!   no symbol of it was read (`no_symbol_read`), when a symbol call of it
+//!   was refused as file level only and none was read (`file_level_only`),
+//!   when a symbol of the path was read in another version than the one
+//!   reached or a stale refusal names that version (`stale`: the bytes are
+//!   not the bytes the graph was built from), and when the symbol message
+//!   would not be smaller (`no_saving`). The file budget is spent on the
+//!   message pinned, in the same order and with the same cut. The reset's
+//!   report puts one line per pinned file first in its work graph section,
+//!   and `run.txt` adds, per handed file, `symbol_pin: reset=R key=K
+//!   rule=symbols(N)|whole_no_symbol_read|whole_file_level_only|whole_stale|whole_no_saving
+//!   pinned_bytes=P whole_bytes=W saved_bytes=S` and per reset
+//!   `symbol_pins: reset=R files=F pinned_bytes=P whole_bytes=W
+//!   saved_bytes=S cut=C`. Refused without `--graph-depth`, without
+//!   `--code`, and beside `--pre-live-plan`.
 //!
 //! # User turns (packet HAR-TURN)
 //!
@@ -236,9 +303,171 @@
 //!   its result; with none left the run closes as `TurnsDone`. `finish`
 //!   still ends the whole run. Refused beside `--archive-trigger-permille`,
 //!   which would archive the session's earlier turns out of the history;
-//!   `--reset-trigger-permille` keeps them in its report. A turn source
-//!   other than a file (a port that asks a person) is not offered by this
-//!   command.
+//!   `--reset-trigger-permille` keeps them in its report. The other turn
+//!   source this command offers is an MCP tool, `--turns-tool` below.
+//!
+//! # Text yields and a turn tool (packet HAR-YIELD)
+//!
+//! Opt-in as well: without these options the plan is byte for byte the one
+//! the options above make, and `run.txt` holds no line about them.
+//!
+//! - `--text-yields` (needs `--turns` or `--turns-tool`): a reply with no
+//!   tool call that the output limit did not cut is the end of the model's
+//!   answer to the user's current message. Its text is handed to the turn
+//!   source (an empty text as the empty string), the chain records it in a
+//!   `TextYield` entry, no idle notice is given and the idle count is not
+//!   raised, and the next user turn follows the assistant message as a user
+//!   message (nothing earlier in the history changes). With no turn left the
+//!   run closes as `TurnsDone`. A cut reply is not a yield (it gets the
+//!   truncated notice as before), nor is a reply with calls, a reply that
+//!   reaches the token ceiling (the run closes `TokenCeiling`), a reply when
+//!   a readback after a reset is due (`--reset-trigger-permille`: it is idle
+//!   and gets the idle notice, as before), or the summary reply after the
+//!   wall (the run closes `TimeBudget`). The plan is version 12: version
+//!   11's policy (or 9's, or 10's, under `--pre-live-plan` and `--code`)
+//!   with an explicit turn end. It offers no `yield_turn`, and its system
+//!   message has one sentence more, which says that a reply with no tool
+//!   call hands the turn back. `finish` still ends the whole run. Refused
+//!   beside `--legacy-history` (version 12 keeps the prefix-stable history).
+//! - `--turns-tool NAME` (needs `--mcp-server`; refused beside `--turns`,
+//!   beside an `--mcp-tool` of the same name and beside
+//!   `--archive-trigger-permille`): the user turns after the task come from
+//!   the server's tool NAME, which must be in its `tools/list` and is never
+//!   offered to the model. NAME is the plan's turn port name, so it must be
+//!   1 to 64 bytes of `[A-Za-z0-9_-]`. When the model yields turn N - 1 (by
+//!   `yield_turn`, or by a text reply under `--text-yields`) the tool is
+//!   called with the arguments `{"index":N,"reply":"<text>"}` (N from 2;
+//!   canonical compact JSON). Its result text must be exactly
+//!   `om-loop turn v1` and a line feed followed by the turn (at least one
+//!   byte, UTF-8, at most 1 MiB), or exactly `om-loop turns end v1` and a
+//!   line feed, which ends the session (`TurnsDone`). A failed call
+//!   (`isError` or a JSON-RPC error), a timeout (30 seconds, or the wall if
+//!   less), an answer over 1 MiB and every other text close the run as
+//!   `TurnSourceFailed`, with the words in `run.txt`'s faults
+//!   (`om_harness_mcp::turns` states the contract exactly). Each `UserTurn`
+//!   entry records the port's identity, which binds the server's identity
+//!   (program SHA-256, arguments, environment, working directory, tool
+//!   list), the tool's name and id and the call limits; `run.txt` states it
+//!   on its `turns_tool` line. Replay answers from the record and starts no
+//!   server. The server is shared with the `--mcp-tool`s: a fault of either
+//!   ends the session for both. With `--no-executor` the turn tool is still
+//!   called.
+//! - `--mcp-arg VALUE` (repeatable; needs `--mcp-server`): one argument of
+//!   the server's command line, in the order given.
+//! - `--mcp-env KEY=VALUE` (repeatable; needs `--mcp-server`): one variable
+//!   of the server's environment, which is otherwise cleared but for
+//!   `PATH=/usr/bin:/bin:/usr/local/bin`; `--mcp-env PATH=...` replaces that.
+//!   KEY is the text before the first `=` (so it holds none; VALUE may), and
+//!   an empty KEY, a missing `=`, a NUL byte and a KEY given twice are
+//!   refused naming `--mcp-env`.
+//!
+//!   Both are part of the server's identity, and so of every grant's
+//!   executor in the plan and of the turn port's identity, and each is a
+//!   line of `run.txt` (`mcp_arg:` and `mcp_env:`, quoted).
+//!
+//! # A tool offered from a later user turn (packet HAR-LATE)
+//!
+//! - `--mcp-tool-from-turn NAME=N` (repeatable; needs `--mcp-server` and a
+//!   turn source, `--turns FILE` or `--turns-tool`): the server's tool NAME
+//!   is declared and granted as an `--mcp-tool` is, and is offered only from
+//!   user turn N on. NAME is the text before the last `=`, which must not be
+//!   empty, and must be in the server's `tools/list` (checked once the
+//!   server is started, before a plan is written); N is a whole number from
+//!   2 (a tool offered from turn 1 is an `--mcp-tool`) and, under
+//!   `--turns FILE`, at most one more than the turns the file lists (the
+//!   plan check refuses a turn the session can never reach). Refused naming
+//!   the option: no `=`, an empty NAME, an N that is not a number or is
+//!   under 2, NAME given twice, NAME also given as `--mcp-tool` or as the
+//!   `--turns-tool`, no turn source, and beside `--legacy-history` or
+//!   `--pre-live-plan` (each asks for an older plan; a tool from a later
+//!   turn is of version 14, whose history is prefix-stable). Each is
+//!   refused before anything is written.
+//!
+//! # A session with only the task's tools (packet HAR-SUITE-TOOLS)
+//!
+//! Opt-in as well: without it the plan is byte for byte the one the options
+//! above make, and `run.txt` holds no line about it.
+//!
+//! - `--no-builtin-tools` (needs `--text-yields`, and so a turn source, and
+//!   at least one `--mcp-tool`): the plan declares neither of the two tools
+//!   this command otherwise always offers, `finish` and `shell`. With no
+//!   other tool option given, every request's tool list is exactly the
+//!   `--mcp-tool`s (and each `--mcp-tool-from-turn` from its turn on). A
+//!   tool another option adds (`--memory`, `--reset-trigger-permille`,
+//!   `--workspace`, `--graph-depth`, `--code`, `--library`) is still
+//!   offered: the flag removes the built-in pair, nothing else. The plan is
+//!   version 18 (`TurnPolicy::no_finish` and `LivePolicy::read_before_end`),
+//!   or version 17 under `--pre-wall-read-plan`.
+//!   - **How the run ends.** When the turn source ends (`TurnsDone`), at
+//!     the wall, at a budget (turns, tool calls, tokens), at the context
+//!     stop, at the idle limit or on a cancel. The model cannot end it: a
+//!     call it names `finish` or `shell` is a call of a name the plan does
+//!     not declare, refused as unknown like any other, and the session goes
+//!     on to its next user turn.
+//!   - **The texts.** The system message and the notices of this plan name
+//!     no tool: the system message drops "working in a scratch directory"
+//!     and "call finish on its own", the time warning says "Answer soon.",
+//!     the idle notice (given only while a readback after a reset is due)
+//!     says a call is due, and the repeat warning stops at "Try something
+//!     different." The time-up and truncated texts are the ones every plan
+//!     has. Every other plan keeps its texts byte for byte.
+//!   - **The executor.** No shell executor is made, so the run binds no
+//!     process executor's identity: the plan's grants name the MCP
+//!     server's tool executor (the server program's digest, its arguments
+//!     and its environment), and that is the one executor a call can reach.
+//!     `DIR/work` is still made and is the MCP server's working directory.
+//!     `--no-executor` still attaches nothing, and every call is refused.
+//!   - **Refused, naming both options, before anything is written:**
+//!     without `--text-yields` (which itself needs `--turns` or
+//!     `--turns-tool`); with no `--mcp-tool` (the first request would offer
+//!     no tool); beside `--verifier` and `--stall-limit` (each judges a
+//!     `finish`); beside `--executor-label` (it names the shell executor);
+//!     beside `--build-tool shell`; beside `--legacy-history` and
+//!     `--pre-live-plan` (each asks for an older plan). `--hooks`,
+//!     `--judge` and the other options need neither tool and are taken; a
+//!     judged receipt of such a run never says `complete`, because the run
+//!     never closes `Finished`.
+//!   - `run.txt` says so on a `builtin_tools:` line.
+//!   - **A model failure at the wall (packet HAR-WALL-END).** Not opt-in
+//!     under this flag: the plan is version 18, and the loop reads the run
+//!     control once more after a failed model attempt that no retry follows
+//!     (the attempts are spent, or the failure is not retryable). A cancel
+//!     read there closes the run `Cancelled`; a spent wall read there
+//!     closes it `TimeBudget` after the summary turn, as when the wall
+//!     falls on an earlier attempt; otherwise the run closes `ModelFailed`
+//!     as before. It is the default because a live run showed one event,
+//!     the wall reached during a model call, closing `TimeBudget` when it
+//!     fell on an earlier attempt and `ModelFailed(TimedOut)` with no
+//!     summary when it fell on the last. `run.txt` says so on a
+//!     `model_end:` line.
+//! - `--pre-wall-read-plan` (needs `--no-builtin-tools`): the plan of
+//!   before that reading (version 17), byte for byte, and the run of
+//!   before: a failed last attempt closes the run `ModelFailed` whatever
+//!   the wall. `run.txt` then holds no `model_end:` line. Without
+//!   `--no-builtin-tools` it is refused: every other plan this command
+//!   builds is already of a version before 18.
+//!
+//!   No request before user turn N carries the tool in its `tools`; a call
+//!   of it there is refused (`not_yet_offered`, naming N) with the result
+//!   text `refused: this tool is offered from user turn N, and this is user
+//!   turn M; it is not in this request's tool list and nothing ran
+//!   (tool="NAME")`, and the server is not asked. From the first request
+//!   after user turn N arrives the tool is offered, in the plan's order of
+//!   tools, and runs as any other. The plan is version 14 (version 13's
+//!   layout and the list of later tools, sorted by name, each with its N).
+//!   That request rewrites the rendered prompt from the tool list on, which
+//!   is the one exception to the prefix-stable history below: inside a turn
+//!   and at a turn that adds no tool, each request extends the one before
+//!   it as stated there. `run.txt` has one line per later tool:
+//!   `later_tool: NAME from_user_turn=N tool_list_changed_at_model_turn=T
+//!   (...)`, T the model turn of the first request that offered it, or
+//!   `later_tool: NAME from_user_turn=N never_offered (...)` when the run
+//!   ended before turn N. Telemetry has a `tools_offered` decision
+//!   (`added`, the number of tools) at that model turn, and each refusal as
+//!   a `call_refused` decision `not_yet_offered` with N as its argument. A
+//!   reset's report says under the current user turn, for each later tool,
+//!   whether it is offered now or not yet. Replay rebuilds the same
+//!   requests from the plan and the record and starts no server.
 //!
 //! # A prefix-stable history (packets HAR-ARGS and HAR-NOTICE)
 //!
@@ -336,6 +565,26 @@
 //! builds a workspace's code graph and lists a symbol's seams
 //! (`om_harness_model::code_command`).
 //!
+//! `om-loop library query | submit | send | show` is the hosted research
+//! library and `om-loop export` the OTLP export of an `om-loop index` file
+//! (`om_hosted::command`). Both are off the network unless a flag names an
+//! endpoint; `library query --memory DIR` commits what it reads into the
+//! shard that `om-loop --memory DIR` recalls from.
+//!
+//! # The dispatcher (packet DISPATCH)
+//!
+//! `om-loop dispatch` starts one `om-loop` run per slice of a decomposition
+//! that passes the dispatch check, each a child process of this program
+//! scoped to its slice (`--slice`) in its own proven copy of the workspace,
+//! at most `--parallel N` at once, each stopped at the template's wall;
+//! then it checks each slice's submission, merges them with the seam check
+//! into OUT/merged (never the base), and writes a chained record that
+//! `om-loop dispatch verify OUT` proves again with no model and no child.
+//! `--retry-failed PREV` runs only the slices that failed, linked to PREV,
+//! and refuses a slice's unchanged approach unless `--repeat-same-plan`.
+//! The run template, the record and the exit codes are stated in
+//! `om_harness_model::dispatch`.
+//!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
 //! (the token itself never appears on a command line or in the output).
 //!
@@ -383,12 +632,16 @@
 
 use om_frontier::{entry_reason, EntryReason};
 use om_harness::agent::code::CodePort;
+use om_harness::agent::{LibraryPort, TurnPort};
 use om_harness::{
-    replay_loop, run_loop, run_loop_ports, run_loop_verified, sha256, DirStore, Engine, EnginePort,
-    Executor, LoopFault, LoopLog, LoopPorts, ModelPort, ProcessConfig, ProcessExecutor,
+    replay_loop, run_loop, run_loop_ports, run_loop_verified, sha256, CallLimits, DirStore, Engine,
+    EnginePort, Executor, LoopFault, LoopLog, LoopPorts, ModelPort, ProcessConfig, ProcessExecutor,
     ToolExecutor,
 };
-use om_harness_mcp::{file_sha256, tool_offer, EngineeringVerifier, McpConfig, McpStdio};
+use om_harness_mcp::{
+    file_sha256, split as mcp_split, tool_offer, EngineeringVerifier, McpConfig, McpShared,
+    McpStdio, McpTurnPort,
+};
 use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
 use om_harness_model::code_command::{code_command, graph_lines, linked_workspace};
 use om_harness_model::http::Url;
@@ -400,19 +653,21 @@ use om_harness_model::turns_file::parse_turns;
 use om_harness_model::{
     run_lane, DirWorkspace, ExchangeOutcome, HttpConfig, HttpModelPort, ShardMemory, WallClock,
 };
+use om_hosted::port::HostedLibrary;
 use om_ir::harness::{Capability, CapabilitySet, Digest32};
 use om_ir::harness_loop::{
     ArchivePolicy, AttemptPolicy, CodePolicy, Confinement, EntryKind, Exclusion, FinishVerifier,
-    GraphPolicy, LivePolicy, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, MemoryRef, ParamDecl,
-    ParamType, PhasePolicy, ProcessTool, ResetPolicy, RetryPolicy, RunPolicy, Sampling, SliceRef,
-    TokenCeiling, ToolDecl, ToolOffer, ToolTarget, TurnPolicy, TurnSource, WorkspaceRef,
-    MIN_MODEL_CALL_MILLIS,
+    GraphPolicy, LaterTool, LibraryPolicy, LivePolicy, LoopBudget, LoopPlan, LoopPlanParts,
+    LoopTexts, MemoryRef, ParamDecl, ParamType, PhasePolicy, PinRule, ProcessTool, ResetPolicy,
+    RetryPolicy, RunPolicy, Sampling, SliceRef, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
+    TurnPolicy, TurnSource, WholeWhy, WorkspaceRef, MAX_LIBRARY_HITS, MAX_LIBRARY_QUERY_BYTES,
+    MAX_LIBRARY_SHOWN_BYTES, MIN_LIBRARY_SHOWN_BYTES, MIN_MODEL_CALL_MILLIS,
 };
 use om_ir::lane::Lane;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 struct Args {
     endpoint: String,
@@ -431,6 +686,9 @@ struct Args {
     seed: Option<u64>,
     cancel_file: Option<PathBuf>,
     no_executor: bool,
+    /// `--executor-label` (packet DISPATCH-ID): what the shell executor's
+    /// identity binds in place of the scratch directory's absolute path.
+    executor_label: Option<String>,
     no_lane: bool,
     archive: Option<(u16, u32)>,
     verifier: Option<Vec<u8>>,
@@ -449,6 +707,15 @@ struct Args {
     slice: Option<(PathBuf, Vec<u8>)>,
     /// `--turns FILE` (packet HAR-TURN).
     turns: Option<PathBuf>,
+    /// `--text-yields`: a reply with no tool call ends the user's turn.
+    text_yields: bool,
+    /// `--no-builtin-tools` (packet HAR-SUITE-TOOLS): the plan declares
+    /// neither `finish` nor `shell`.
+    no_builtin_tools: bool,
+    /// Packet HAR-WALL-END: the plan's live policy reads the run control
+    /// before a model failure closes the run (plan version 18). True under
+    /// `--no-builtin-tools` without `--pre-wall-read-plan`.
+    read_before_end: bool,
     /// `--legacy-history` (packets HAR-ARGS and HAR-NOTICE): the plan of
     /// before, with no prefix-stable policy.
     legacy_history: bool,
@@ -458,7 +725,37 @@ struct Args {
     /// plan with the live policy; `None` under `--legacy-history` or
     /// `--pre-live-plan`.
     live_grace_millis: Option<u64>,
+    /// `--library URL` and its options (packet LIB-PORT).
+    library: Option<LibraryArgs>,
 }
+
+/// `--library URL --library-collection NAME` and the options of the hosted
+/// library's endpoint (packet LIB-PORT).
+struct LibraryArgs {
+    url: String,
+    collection: String,
+    /// `--key-env`: the name of the variable holding the key.
+    key_env: Option<String>,
+    /// `--ca`: a PEM file of trust roots besides the platform's.
+    ca: Option<PathBuf>,
+    /// `--library-hits`: the most hits one query asks for.
+    max_hits: u32,
+    /// `--library-bytes`: the longest text one answer is shown as.
+    max_shown_bytes: u32,
+    /// `--library-timeout-ms`.
+    timeout_millis: u64,
+}
+
+/// Hits one library query asks for when `--library-hits` is not given.
+const DEFAULT_LIBRARY_HITS: u32 = 8;
+
+/// The longest text of one library answer when `--library-bytes` is not
+/// given.
+const DEFAULT_LIBRARY_BYTES: u32 = 8192;
+
+/// The time limit of one library call when `--library-timeout-ms` is not
+/// given.
+const DEFAULT_LIBRARY_TIMEOUT_MILLIS: u64 = 30_000;
 
 /// The summary call's limit when `--summary-grace-seconds` is not given.
 const DEFAULT_SUMMARY_GRACE_SECONDS: u64 = 30;
@@ -483,11 +780,75 @@ const DEFAULT_READBACK_LIMIT: u32 = 3;
 /// `--graph-file-budget-permille` is not given.
 const DEFAULT_GRAPH_FILE_BUDGET_PERMILLE: u16 = 200;
 
-/// `--mcp-server`, its digest and the tools asked of it.
+/// `--mcp-server`, its digest, its arguments and environment, the tools
+/// asked of it and the tool that serves the user turns.
 struct McpArgs {
     program: PathBuf,
     sha256: Digest32,
     tools: Vec<String>,
+    /// `--mcp-arg`, in order.
+    args: Vec<String>,
+    /// `--mcp-env`, in the order given; each key once.
+    env: Vec<(String, String)>,
+    /// `--turns-tool`.
+    turns_tool: Option<String>,
+    /// `--mcp-tool-from-turn NAME=N` (packet HAR-LATE), sorted by name:
+    /// tools of the server offered from user turn N on.
+    later: Vec<(String, u32)>,
+}
+
+/// `--mcp-tool-from-turn NAME=N`: NAME is the text before the last `=`,
+/// N a whole number from 2.
+fn later_tool_pair(text: &str) -> Result<(String, u32), String> {
+    let Some((name, turn)) = text.rsplit_once('=') else {
+        return Err(format!(
+            "--mcp-tool-from-turn needs NAME=N, got {text:?} (no =)"
+        ));
+    };
+    if name.is_empty() {
+        return Err(format!("--mcp-tool-from-turn {text:?} has an empty NAME"));
+    }
+    let n: u32 = turn.parse().map_err(|_| {
+        format!("--mcp-tool-from-turn {name}: N needs a whole number, got {turn:?}")
+    })?;
+    if n < 2 {
+        return Err(format!(
+            "--mcp-tool-from-turn {name}={n}: N is from 2; a tool offered from user turn 1 is an --mcp-tool"
+        ));
+    }
+    Ok((name.to_string(), n))
+}
+
+/// The child's environment when no `--mcp-env` names `PATH`.
+const MCP_DEFAULT_PATH: &str = "/usr/bin:/bin:/usr/local/bin";
+
+/// A turn call's output bound: the server's line bound, 1 MiB.
+const TURN_CALL_MAX_OUTPUT_BYTES: u64 = 1 << 20;
+
+/// `--mcp-env KEY=VALUE`: KEY is the text before the first `=`, so it holds
+/// no `=`; it must not be empty, and neither may hold a NUL byte.
+fn mcp_env_pair(text: &str) -> Result<(String, String), String> {
+    let Some((key, value)) = text.split_once('=') else {
+        return Err(format!("--mcp-env needs KEY=VALUE, got {text:?} (no =)"));
+    };
+    if key.is_empty() {
+        return Err(format!("--mcp-env {text:?} has an empty KEY"));
+    }
+    if key.contains('\0') || value.contains('\0') {
+        return Err(format!(
+            "--mcp-env KEY={key:?}: a NUL byte cannot be passed in an environment"
+        ));
+    }
+    Ok((key.to_string(), value.to_string()))
+}
+
+/// Whether `name` can be a plan's turn port name: 1 to 64 bytes of
+/// `[A-Za-z0-9_-]`.
+fn turn_port_name_ok(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 /// The one checker built (packet PH-2).
@@ -514,15 +875,18 @@ fn usage(why: &str) -> ExitCode {
         "usage: om-loop --endpoint URL --model NAME --out DIR (--token-ceiling N | --tokens-unlimited) \
          [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] \
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
-         [--cancel-file PATH] [--no-executor] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
-         [--verifier engineering_verify] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...] \
+         [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
+         [--verifier engineering_verify] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
+         [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
          [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
-         [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]]] \
-         [--turns FILE] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] TASKFILE\n\
+         [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
+         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] \
+         [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
+         [--library-bytes N] [--library-timeout-ms N]] TASKFILE\n\
          \n\
          The plan is version 11 (the live policy) unless --legacy-history or --pre-live-plan is given. It is the \
          default because a provider that returns reasoning_content refuses every later request that leaves it out, \
@@ -532,7 +896,17 @@ fn usage(why: &str) -> ExitCode {
          the longest run is wall + 1 s + min(model-call limit, summary grace), plus the loop's own work and the \
          ports that take no limit from the wall (verifier, memory, workspace, code).\n  \
          --summary-grace-seconds N  the limit of the summary call after the wall (default 30, 1 to 86400)\n  \
-         --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte"
+         --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte\n  \
+         --text-yields              a reply with no tool call hands the turn back (plan version 12; needs --turns or --turns-tool)\n  \
+         --no-builtin-tools         the plan offers neither finish nor shell, only the tools other options name; the run ends when the turn source does, and the run control is read before a model failure closes it, so the wall reached on the last model attempt closes the run at the wall with its summary (plan version 18; needs --text-yields and an --mcp-tool)\n  \
+         --pre-wall-read-plan       the --no-builtin-tools plan of before that reading (version 17), byte for byte: a failed last model attempt closes the run model_failed whatever the wall (needs --no-builtin-tools)\n  \
+         --turns-tool NAME          the user turns come from the MCP server's tool NAME, never offered to the model\n  \
+         --mcp-arg VALUE            an argument of the MCP server's command line, in order\n  \
+         --mcp-env KEY=VALUE        a variable of the MCP server's environment (otherwise only PATH)\n  \
+         --mcp-tool-from-turn NAME=N  the MCP server's tool NAME, offered from user turn N (from 2) on (plan version 14; needs --turns or --turns-tool)\n  \
+         --symbol-pins              a reset pins the symbols the run read of each file it hands in, not the whole file (plan version 15; needs --code and --graph-depth)\n  \
+         --library URL              the tool library_query asks the hosted research library at URL, read-only (plan version 16; https, or http to loopback; needs --library-collection)\n  \
+         --key-env NAME             the variable holding the library's key; its value is never printed or recorded (needs --library)"
     );
     ExitCode::from(2)
 }
@@ -554,6 +928,7 @@ fn parse_args() -> Result<Args, String> {
     let mut seed = None;
     let mut cancel_file = None;
     let mut no_executor = false;
+    let mut executor_label: Option<String> = None;
     let mut no_lane = false;
     let mut archive_trigger: Option<u16> = None;
     let mut archive_keep: Option<u32> = None;
@@ -561,6 +936,13 @@ fn parse_args() -> Result<Args, String> {
     let mut mcp_server: Option<PathBuf> = None;
     let mut mcp_sha256 = None;
     let mut mcp_tools: Vec<String> = Vec::new();
+    let mut mcp_args: Vec<String> = Vec::new();
+    let mut mcp_env: Vec<(String, String)> = Vec::new();
+    let mut turns_tool: Option<String> = None;
+    let mut later: Vec<(String, u32)> = Vec::new();
+    let mut text_yields = false;
+    let mut no_builtin_tools = false;
+    let mut pre_wall_read_plan = false;
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
     let mut hooks = false;
@@ -585,6 +967,14 @@ fn parse_args() -> Result<Args, String> {
     let mut turns: Option<PathBuf> = None;
     let mut code = false;
     let mut code_max_seams: Option<u32> = None;
+    let mut symbol_pins = false;
+    let mut library_url: Option<String> = None;
+    let mut library_collection: Option<String> = None;
+    let mut library_key_env: Option<String> = None;
+    let mut library_ca: Option<PathBuf> = None;
+    let mut library_hits: Option<u32> = None;
+    let mut library_bytes: Option<u32> = None;
+    let mut library_timeout: Option<u64> = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -621,6 +1011,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--seed" => seed = Some(num("--seed", value("--seed")?)?),
             "--no-executor" => no_executor = true,
+            "--executor-label" => executor_label = Some(value("--executor-label")?),
             "--no-lane" => no_lane = true,
             "--cancel-file" => cancel_file = Some(PathBuf::from(value("--cancel-file")?)),
             "--archive-trigger-permille" => {
@@ -655,6 +1046,35 @@ fn parse_args() -> Result<Args, String> {
                 }
                 mcp_tools.push(name);
             }
+            "--mcp-tool-from-turn" => {
+                let (name, n) = later_tool_pair(&value("--mcp-tool-from-turn")?)?;
+                if later.iter().any(|(k, _)| *k == name) {
+                    return Err(format!("--mcp-tool-from-turn names the tool {name} twice"));
+                }
+                later.push((name, n));
+            }
+            "--mcp-arg" => mcp_args.push(value("--mcp-arg")?),
+            "--mcp-env" => {
+                let (key, val) = mcp_env_pair(&value("--mcp-env")?)?;
+                if mcp_env.iter().any(|(k, _)| *k == key) {
+                    return Err(format!("--mcp-env names the KEY {key:?} twice"));
+                }
+                mcp_env.push((key, val));
+            }
+            "--turns-tool" => {
+                let name = value("--turns-tool")?;
+                if !turn_port_name_ok(&name) {
+                    return Err(format!(
+                        "--turns-tool {name:?} is not 1 to 64 bytes of [A-Za-z0-9_-], the plan's turn port names"
+                    ));
+                }
+                if turns_tool.replace(name).is_some() {
+                    return Err("--turns-tool is given twice".to_string());
+                }
+            }
+            "--text-yields" => text_yields = true,
+            "--no-builtin-tools" => no_builtin_tools = true,
+            "--pre-wall-read-plan" => pre_wall_read_plan = true,
             "--judge" => {
                 let judge = Judge::parse(&value("--judge")?)?;
                 if judges.contains(&judge) {
@@ -718,6 +1138,7 @@ fn parse_args() -> Result<Args, String> {
                 )?)
             }
             "--code" => code = true,
+            "--symbol-pins" => symbol_pins = true,
             "--code-max-seams" => {
                 code_max_seams = Some(num("--code-max-seams", value("--code-max-seams")?)?)
             }
@@ -725,6 +1146,23 @@ fn parse_args() -> Result<Args, String> {
                 if turns.replace(PathBuf::from(value("--turns")?)).is_some() {
                     return Err("--turns is given twice".to_string());
                 }
+            }
+            "--library" => {
+                if library_url.replace(value("--library")?).is_some() {
+                    return Err("--library is given twice; a run reads one library".to_string());
+                }
+            }
+            "--library-collection" => library_collection = Some(value("--library-collection")?),
+            "--key-env" => library_key_env = Some(value("--key-env")?),
+            "--ca" => library_ca = Some(PathBuf::from(value("--ca")?)),
+            "--library-hits" => {
+                library_hits = Some(num("--library-hits", value("--library-hits")?)?)
+            }
+            "--library-bytes" => {
+                library_bytes = Some(num("--library-bytes", value("--library-bytes")?)?)
+            }
+            "--library-timeout-ms" => {
+                library_timeout = Some(num("--library-timeout-ms", value("--library-timeout-ms")?)?)
             }
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => {
@@ -744,14 +1182,64 @@ fn parse_args() -> Result<Args, String> {
             return Err("--archive-keep-turns needs --archive-trigger-permille".to_string())
         }
     };
+    if mcp_server.is_none() {
+        let without = [
+            (!mcp_args.is_empty(), "--mcp-arg"),
+            (!mcp_env.is_empty(), "--mcp-env"),
+            (turns_tool.is_some(), "--turns-tool"),
+            (!later.is_empty(), "--mcp-tool-from-turn"),
+        ];
+        if let Some((_, flag)) = without.iter().find(|(given, _)| *given) {
+            return Err(format!(
+                "{flag} needs --mcp-server: it is of the MCP server's process"
+            ));
+        }
+    }
+    if let Some(name) = &turns_tool {
+        if mcp_tools.contains(name) {
+            return Err(format!(
+                "--turns-tool {name} is also an --mcp-tool; the turn tool is never offered to the model"
+            ));
+        }
+        if turns.is_some() {
+            return Err(
+                "--turns-tool and --turns: the user turns come from one source; give one"
+                    .to_string(),
+            );
+        }
+    }
+    for (name, n) in &later {
+        if mcp_tools.contains(name) {
+            return Err(format!(
+                "--mcp-tool-from-turn {name}={n} and --mcp-tool {name}: a tool is offered from user turn 1 or from a later one; give one"
+            ));
+        }
+        if turns_tool.as_ref() == Some(name) {
+            return Err(format!(
+                "--mcp-tool-from-turn {name}={n} names the --turns-tool; the turn tool is never offered to the model"
+            ));
+        }
+    }
+    // Sorted by name: the plan names its later tools in ascending order.
+    later.sort();
     let mcp = match (mcp_server, mcp_sha256) {
         (None, None) if mcp_tools.is_empty() => None,
-        (Some(program), Some(sha256)) if !mcp_tools.is_empty() => Some(McpArgs {
-            program,
-            sha256,
-            tools: mcp_tools,
-        }),
-        (Some(_), Some(_)) => return Err("--mcp-server needs at least one --mcp-tool".to_string()),
+        (Some(program), Some(sha256))
+            if !mcp_tools.is_empty() || turns_tool.is_some() || !later.is_empty() =>
+        {
+            Some(McpArgs {
+                program,
+                sha256,
+                tools: mcp_tools,
+                args: mcp_args,
+                env: mcp_env,
+                turns_tool,
+                later,
+            })
+        }
+        (Some(_), Some(_)) => {
+            return Err("--mcp-server needs at least one --mcp-tool or a --turns-tool".to_string())
+        }
         (Some(_), None) => {
             return Err(
                 "--mcp-server needs --mcp-server-sha256, the digest of the program file"
@@ -840,6 +1328,7 @@ fn parse_args() -> Result<Args, String> {
             (Some(depth), budget) => Some(GraphPolicy {
                 depth,
                 file_budget_permille: budget.unwrap_or(DEFAULT_GRAPH_FILE_BUDGET_PERMILLE),
+                symbol_pins,
             }),
         };
     // Packet CODE-4: a symbol flag with no workspace, or under the history
@@ -860,12 +1349,85 @@ fn parse_args() -> Result<Args, String> {
         }
         (true, max) => Some(max.unwrap_or(DEFAULT_CODE_MAX_SEAMS)),
     };
+    // Packet CODE-PIN: symbol pins are a rule of the reset's handing under
+    // the code graph, of plan version 15.
+    if symbol_pins {
+        if graph.is_none() {
+            return Err(
+                "--symbol-pins needs --graph-depth: symbols are pinned where a reset hands in the files its walk reached"
+                    .to_string(),
+            );
+        }
+        if code.is_none() {
+            return Err(
+                "--symbol-pins needs --code: without the code graph no symbol was read".to_string(),
+            );
+        }
+        if pre_live_plan {
+            return Err(
+                "--symbol-pins and --pre-live-plan: symbol pins are of plan version 15, which --pre-live-plan does not build"
+                    .to_string(),
+            );
+        }
+    }
     let live_grace_millis = live_grace(legacy_history, pre_live_plan, summary_grace_seconds)?;
     // Sorted: the plan names its build tools in ascending order.
     build_tools.sort();
-    if turns.is_some() && archive.is_some() {
+    let turn_flag = match (&turns, mcp.as_ref().and_then(|m| m.turns_tool.as_ref())) {
+        (Some(_), _) => Some("--turns"),
+        (None, Some(_)) => Some("--turns-tool"),
+        (None, None) => None,
+    };
+    if let (Some(flag), Some(_)) = (turn_flag, archive) {
+        return Err(format!(
+            "{flag} and --archive-trigger-permille: a session's earlier turns would be archived out of the history; give one (--reset-trigger-permille keeps them)"
+        ));
+    }
+    // Packet HAR-WALL-END: the reading before a model failure closes the
+    // run is of plan version 18, which only `--no-builtin-tools` builds.
+    let read_before_end = read_before_end(no_builtin_tools, pre_wall_read_plan)?;
+    // Packet HAR-SUITE-TOOLS: held to every option that needs `finish` or
+    // the shell, here, before anything is written.
+    if no_builtin_tools {
+        no_builtin_tools_refusal(&NoBuiltinFlags {
+            text_yields,
+            mcp_tools: mcp.as_ref().map_or(0, |m| m.tools.len()),
+            verifier: verifier.is_some(),
+            stall_limit: stall_limit.is_some(),
+            executor_label: executor_label.is_some(),
+            build_shell: build_tools.iter().any(|n| n == "shell"),
+            legacy_history,
+            pre_live_plan,
+        })?;
+    }
+    if text_yields && turn_flag.is_none() {
         return Err(
-            "--turns and --archive-trigger-permille: a session's earlier turns would be archived out of the history; give one (--reset-trigger-permille keeps them)"
+            "--text-yields needs a turn source (--turns FILE or --turns-tool NAME): a reply with no tool call hands the turn back to it"
+                .to_string(),
+        );
+    }
+    let later_given = mcp.as_ref().is_some_and(|m| !m.later.is_empty());
+    if later_given && turn_flag.is_none() {
+        return Err(
+            "--mcp-tool-from-turn needs a turn source (--turns FILE or --turns-tool NAME): a tool is offered from a later user turn"
+                .to_string(),
+        );
+    }
+    if later_given && legacy_history {
+        return Err(
+            "--mcp-tool-from-turn and --legacy-history: a tool offered from a later user turn is of plan version 14, which keeps the prefix-stable history"
+                .to_string(),
+        );
+    }
+    if later_given && pre_live_plan {
+        return Err(
+            "--mcp-tool-from-turn and --pre-live-plan: a tool offered from a later user turn is of plan version 14, which --pre-live-plan does not build"
+                .to_string(),
+        );
+    }
+    if text_yields && legacy_history {
+        return Err(
+            "--text-yields and --legacy-history: text yields are of plan version 12, which keeps the prefix-stable history"
                 .to_string(),
         );
     }
@@ -873,6 +1435,30 @@ fn parse_args() -> Result<Args, String> {
         return Err(
             "--campaign names the campaign of the judged receipt; give a --judge".to_string(),
         );
+    }
+    let library = library_args(
+        LibraryFlags {
+            url: library_url,
+            collection: library_collection,
+            key_env: library_key_env,
+            ca: library_ca,
+            hits: library_hits,
+            bytes: library_bytes,
+            timeout: library_timeout,
+        },
+        legacy_history,
+        pre_live_plan,
+    )?;
+    // Packet DISPATCH-ID: the label is held to the executor's rule here,
+    // before anything is written.
+    if let Some(label) = &executor_label {
+        if no_executor {
+            return Err(
+                "--executor-label names the shell executor's directory, and --no-executor gives the run no executor"
+                    .to_string(),
+            );
+        }
+        om_harness::check_label(label.as_bytes()).map_err(|e| format!("--executor-label: {e}"))?;
     }
     Ok(Args {
         endpoint: endpoint.ok_or("--endpoint is required")?,
@@ -893,6 +1479,7 @@ fn parse_args() -> Result<Args, String> {
         seed,
         cancel_file,
         no_executor,
+        executor_label,
         no_lane,
         archive,
         verifier,
@@ -908,10 +1495,181 @@ fn parse_args() -> Result<Args, String> {
         graph,
         slice,
         turns,
+        text_yields,
+        no_builtin_tools,
+        read_before_end,
         legacy_history,
         code,
         live_grace_millis,
+        library,
     })
+}
+
+/// Packet HAR-WALL-END: whether the plan's live policy reads the run
+/// control before a model failure closes the run. It does for every plan
+/// under `--no-builtin-tools` (version 18) unless `--pre-wall-read-plan`
+/// asks for the plan of before (version 17). `--pre-wall-read-plan`
+/// without `--no-builtin-tools` is refused by both names: no other plan
+/// this command builds has the reading, so the flag would ask for nothing.
+fn read_before_end(no_builtin_tools: bool, pre_wall_read_plan: bool) -> Result<bool, String> {
+    if pre_wall_read_plan && !no_builtin_tools {
+        return Err(
+            "--pre-wall-read-plan needs --no-builtin-tools: the reading before a model failure closes the run is of plan version 18, which only --no-builtin-tools builds; every other plan is already of a version before it"
+                .to_string(),
+        );
+    }
+    Ok(no_builtin_tools && !pre_wall_read_plan)
+}
+
+/// What `--no-builtin-tools` is held against (packet HAR-SUITE-TOOLS).
+struct NoBuiltinFlags {
+    text_yields: bool,
+    /// How many `--mcp-tool`s were given.
+    mcp_tools: usize,
+    verifier: bool,
+    stall_limit: bool,
+    executor_label: bool,
+    /// `--build-tool shell`.
+    build_shell: bool,
+    legacy_history: bool,
+    pre_live_plan: bool,
+}
+
+/// Packet HAR-SUITE-TOOLS: `--no-builtin-tools` beside what it cannot stand
+/// with, each refused by both names. The older plans come first: either
+/// asks for bytes that always hold `finish` and `shell`, whatever else was
+/// given.
+fn no_builtin_tools_refusal(f: &NoBuiltinFlags) -> Result<(), String> {
+    for (old, flag) in [
+        (f.legacy_history, "--legacy-history"),
+        (f.pre_live_plan, "--pre-live-plan"),
+    ] {
+        if old {
+            return Err(format!(
+                "--no-builtin-tools and {flag}: a plan with no finish tool is of plan version 17, which {flag} does not build"
+            ));
+        }
+    }
+    if !f.text_yields {
+        return Err(
+            "--no-builtin-tools needs --text-yields (and so --turns FILE or --turns-tool NAME): with no finish tool the session ends when the turn source does, and a reply with no tool call is what hands a turn back to it"
+                .to_string(),
+        );
+    }
+    if f.stall_limit {
+        return Err(
+            "--no-builtin-tools and --stall-limit: every attempt at the gate is a finish, and the plan would offer none"
+                .to_string(),
+        );
+    }
+    if f.verifier {
+        return Err(
+            "--no-builtin-tools and --verifier: the verifier checks a finish, and the plan would offer none"
+                .to_string(),
+        );
+    }
+    if f.executor_label {
+        return Err(
+            "--no-builtin-tools and --executor-label: the label names the shell executor, and the plan would offer no shell"
+                .to_string(),
+        );
+    }
+    if f.build_shell {
+        return Err(
+            "--no-builtin-tools and --build-tool shell: the plan would offer no shell to gate"
+                .to_string(),
+        );
+    }
+    if f.mcp_tools == 0 {
+        return Err(
+            "--no-builtin-tools needs at least one --mcp-tool: with neither finish nor shell the first request would offer the model no tool"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// The library options as given, before they are held to each other.
+struct LibraryFlags {
+    url: Option<String>,
+    collection: Option<String>,
+    key_env: Option<String>,
+    ca: Option<PathBuf>,
+    hits: Option<u32>,
+    bytes: Option<u32>,
+    timeout: Option<u64>,
+}
+
+/// Packet LIB-PORT: the library options held to each other. Without
+/// `--library` every other one is refused by name, as an MCP option is
+/// without `--mcp-server`; with it the collection is required and the
+/// bounds are the plan's ranges. The URL's own rule (TLS for every host
+/// that is not loopback) is the endpoint's, checked when the run opens the
+/// library, before anything is written.
+fn library_args(
+    f: LibraryFlags,
+    legacy_history: bool,
+    pre_live_plan: bool,
+) -> Result<Option<LibraryArgs>, String> {
+    let Some(url) = f.url else {
+        let without = [
+            (f.collection.is_some(), "--library-collection"),
+            (f.key_env.is_some(), "--key-env"),
+            (f.ca.is_some(), "--ca"),
+            (f.hits.is_some(), "--library-hits"),
+            (f.bytes.is_some(), "--library-bytes"),
+            (f.timeout.is_some(), "--library-timeout-ms"),
+        ];
+        return match without.iter().find(|(given, _)| *given) {
+            Some((_, flag)) => Err(format!(
+                "{flag} needs --library: it is of the hosted library's endpoint"
+            )),
+            None => Ok(None),
+        };
+    };
+    let Some(collection) = f.collection else {
+        return Err(
+            "--library needs --library-collection, the collection the queries are asked of"
+                .to_string(),
+        );
+    };
+    for (old, flag) in [
+        (legacy_history, "--legacy-history"),
+        (pre_live_plan, "--pre-live-plan"),
+    ] {
+        if old {
+            return Err(format!(
+                "--library and {flag}: the library tool is of plan version 16, which {flag} does not build"
+            ));
+        }
+    }
+    let max_hits = f.hits.unwrap_or(DEFAULT_LIBRARY_HITS);
+    if !(1..=MAX_LIBRARY_HITS).contains(&max_hits) {
+        return Err(format!(
+            "--library-hits is outside 1 to {MAX_LIBRARY_HITS} (given {max_hits})"
+        ));
+    }
+    let max_shown_bytes = f.bytes.unwrap_or(DEFAULT_LIBRARY_BYTES);
+    if !(MIN_LIBRARY_SHOWN_BYTES..=MAX_LIBRARY_SHOWN_BYTES).contains(&max_shown_bytes) {
+        return Err(format!(
+            "--library-bytes is outside {MIN_LIBRARY_SHOWN_BYTES} to {MAX_LIBRARY_SHOWN_BYTES} (given {max_shown_bytes})"
+        ));
+    }
+    let timeout_millis = f.timeout.unwrap_or(DEFAULT_LIBRARY_TIMEOUT_MILLIS);
+    if !(1..=600_000).contains(&timeout_millis) {
+        return Err(format!(
+            "--library-timeout-ms is outside 1 to 600000 (given {timeout_millis})"
+        ));
+    }
+    Ok(Some(LibraryArgs {
+        url,
+        collection,
+        key_env: f.key_env,
+        ca: f.ca,
+        max_hits,
+        max_shown_bytes,
+        timeout_millis,
+    }))
 }
 
 /// Packet HAR-LIVE: the summary grace of the plan's live policy in
@@ -985,18 +1743,32 @@ fn str_param(name: &[u8], max_bytes: u32, description: &[u8]) -> ParamDecl {
         ty: ParamType::Str { max_bytes },
         description: description.to_vec(),
         required: true,
+        default: None,
+        format: None,
     }
+}
+
+/// What a run resolved against its workspace and its library before the
+/// plan is built: each is in the plan only when the run has it.
+struct PlanScope {
+    slice: Option<SliceRef>,
+    code: Option<CodePolicy>,
+    library: Option<LibraryPolicy>,
 }
 
 fn plan_for(
     args: &Args,
     task: Vec<u8>,
-    turns: Option<Vec<Vec<u8>>>,
+    turns: Option<TurnSource>,
     max_output_tokens: u32,
     mcp: McpTools,
-    slice: Option<SliceRef>,
-    code: Option<CodePolicy>,
+    scope: PlanScope,
 ) -> Result<LoopPlan, String> {
+    let PlanScope {
+        slice,
+        code,
+        library,
+    } = scope;
     let wall = args.wall_seconds * 1000;
     // With a checker the finish wording says what the summary is and that it
     // is checked; without one the bytes are the ones the plan always had.
@@ -1015,6 +1787,8 @@ fn plan_for(
         ty: ParamType::Str { max_bytes: 8192 },
         description: summary_description.to_vec(),
         required: false,
+        default: None,
+        format: None,
     };
     // Under `--stall-limit` every finish is an attempt and says which attempt
     // it answers, what caused that one to fail and what this one changes.
@@ -1028,6 +1802,8 @@ fn plan_for(
                     ty: ParamType::Int { lo: 0, hi: 1_000_000 },
                     description: b"The number of the attempt this one answers, from 1; 0 for the first attempt.".to_vec(),
                     required: true,
+                    default: None,
+                    format: None,
                 },
                 str_param(b"cause", 4096, b"What made the answered attempt fail, and where. Anything for the first attempt."),
                 str_param(b"changes", 4096, b"What this attempt does differently from the one it answers. Anything for the first attempt."),
@@ -1052,6 +1828,8 @@ fn plan_for(
                 ty: ParamType::Str { max_bytes: 16384 },
                 description: b"The shell script to run.".to_vec(),
                 required: true,
+                default: None,
+                format: None,
             }],
         },
         target: ToolTarget::Process(ProcessTool {
@@ -1063,7 +1841,13 @@ fn plan_for(
             max_output_bytes: 1 << 20,
         }),
     };
-    let mut tools = vec![finish, shell];
+    // Packet HAR-SUITE-TOOLS: under `--no-builtin-tools` the plan declares
+    // neither; every other plan declares both, first, as it always did.
+    let mut tools = if args.no_builtin_tools {
+        Vec::new()
+    } else {
+        vec![finish, shell]
+    };
     let archive = args.archive.map(|(trigger_permille, keep_recent_turns)| {
         tools.push(ToolDecl {
             offer: ToolOffer {
@@ -1075,12 +1859,16 @@ fn plan_for(
                         ty: ParamType::Int { lo: 1, hi: 1_000_000 },
                         description: b"The archive number, from 1.".to_vec(),
                         required: true,
+                        default: None,
+                        format: None,
                     },
                     ParamDecl {
                         name: b"message".to_vec(),
                         ty: ParamType::Int { lo: 0, hi: 1_000_000 },
                         description: b"The message in that archive, from 0.".to_vec(),
                         required: true,
+                        default: None,
+                        format: None,
                     },
                 ],
             },
@@ -1184,12 +1972,16 @@ fn plan_for(
                         ty: ParamType::Int { lo: 1, hi: 1 << 20 },
                         description: b"The first line to show, from 1. Leave it out to start at the first line.".to_vec(),
                         required: false,
+                        default: None,
+                        format: None,
                     },
                     ParamDecl {
                         name: b"last".to_vec(),
                         ty: ParamType::Int { lo: 1, hi: 1 << 20 },
                         description: b"The last line to show. Leave it out to end at the last line.".to_vec(),
                         required: false,
+                        default: None,
+                        format: None,
                     },
                     str_param(b"path", 4096, b"The path relative to the workspace root, components separated by /."),
                 ],
@@ -1239,7 +2031,28 @@ fn plan_for(
             target: ToolTarget::SeamWalk,
         });
     }
-    let turns = turns.map(|list| {
+    // Packet HAR-LATE: the tools of `--mcp-tool-from-turn`, declared above
+    // with the `--mcp-tool`s, and the user turn each is offered from.
+    let later_tools: Vec<LaterTool> = args.mcp.as_ref().map_or(Vec::new(), |m| {
+        m.later
+            .iter()
+            .map(|(name, from_turn)| LaterTool {
+                name: name.as_bytes().to_vec(),
+                from_turn: *from_turn,
+            })
+            .collect()
+    });
+    let turns = turns.map(|source| {
+        // Under text yields a reply with no tool call hands the turn back,
+        // and no yield tool is offered.
+        if args.text_yields {
+            return TurnPolicy {
+                source,
+                text_yields: true,
+                later_tools,
+                no_finish: args.no_builtin_tools,
+            };
+        }
         tools.push(ToolDecl {
             offer: ToolOffer {
                 name: b"yield_turn".to_vec(),
@@ -1249,15 +2062,33 @@ fn plan_for(
                     ty: ParamType::Str { max_bytes: 65536 },
                     description: b"Your answer to the user's current message.".to_vec(),
                     required: false,
+                    default: None,
+                    format: None,
                 }],
             },
             target: ToolTarget::Yield,
         });
         TurnPolicy {
-            source: TurnSource::Listed(list),
+            source,
+            text_yields: false,
+            later_tools,
+            no_finish: false,
         }
     });
+    // Packet LIB-PORT: the library tool is declared exactly when the plan
+    // names a library; without `--library` no request offers it.
+    if library.is_some() {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"library_query".to_vec(),
+                description: b"Search the research library by keywords. The result lists the best entries, each with its source, the date it was read and the receipt that admitted it. Read-only: nothing is written to the library.".to_vec(),
+                params: vec![str_param(b"query", MAX_LIBRARY_QUERY_BYTES as u32, b"Keywords to search for.")],
+            },
+            target: ToolTarget::LibraryQuery,
+        });
+    }
     let policy = RunPolicy {
+        library,
         hooks: args.hooks,
         phases,
         attempts: args
@@ -1275,10 +2106,22 @@ fn plan_for(
             .live_grace_millis
             .map(|summary_grace_millis| LivePolicy {
                 summary_grace_millis,
+                read_before_end: args.read_before_end,
             }),
     };
+    // Packet HAR-SUITE-TOOLS: with neither `finish` nor `shell` the system
+    // message names neither a scratch directory nor a call that ends the
+    // task. Every other plan keeps its bytes.
+    let mut system = if args.no_builtin_tools {
+        b"You are a careful assistant. Use the tools by making tool calls.".to_vec()
+    } else {
+        b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec()
+    };
+    if args.text_yields {
+        system.extend_from_slice(b" A reply with no tool call is your answer to the user's current message and hands the turn back; the user's next message, if there is one, follows it.");
+    }
     LoopPlan::new(LoopPlanParts {
-        system: b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec(),
+        system,
         task,
         tools,
         sampling: Sampling {
@@ -1304,13 +2147,7 @@ fn plan_for(
             first_wait_millis: 2000,
             max_wait_millis: 60_000,
         },
-        texts: LoopTexts {
-            time_warning: b"Notice: little time is left. Finish soon.".to_vec(),
-            time_up: b"The time budget is spent. Reply with a short summary of where you got to. No more tool calls.".to_vec(),
-            idle_continue: b"You made no tool call. Make one, or call finish if you are done.".to_vec(),
-            repeat_warning: b"Notice: you have repeated the same call several times with the same result. Try something different or finish.".to_vec(),
-            truncated: b"Your last reply was cut off by the output limit and no call in it was run. Reply more briefly.".to_vec(),
-        },
+        texts: loop_texts(args.no_builtin_tools),
         notices: Vec::new(),
         result_clip_bytes: 16384,
         capabilities: mcp.capabilities,
@@ -1324,13 +2161,43 @@ fn plan_for(
     .map_err(|e| e.to_string())
 }
 
+/// The notices of a plan. Under `--no-builtin-tools` (packet
+/// HAR-SUITE-TOOLS) the three that named `finish` name no tool: the plan
+/// offers none of that name, and a notice must not send the model to a
+/// call that is refused. The idle notice of such a plan is given only
+/// while a readback after a reset is due (a reply with no call otherwise
+/// hands the turn back), so it says a call is due. Every other plan keeps
+/// its five texts byte for byte.
+fn loop_texts(no_builtin_tools: bool) -> LoopTexts {
+    let (time_warning, idle_continue, repeat_warning): (&[u8], &[u8], &[u8]) = if no_builtin_tools {
+        (
+            b"Notice: little time is left. Answer soon.",
+            b"You made no tool call, and a call is due before you can answer. Make it.",
+            b"Notice: you have repeated the same call several times with the same result. Try something different.",
+        )
+    } else {
+        (
+            b"Notice: little time is left. Finish soon.",
+            b"You made no tool call. Make one, or call finish if you are done.",
+            b"Notice: you have repeated the same call several times with the same result. Try something different or finish.",
+        )
+    };
+    LoopTexts {
+        time_warning: time_warning.to_vec(),
+        time_up: b"The time budget is spent. Reply with a short summary of where you got to. No more tool calls.".to_vec(),
+        idle_continue: idle_continue.to_vec(),
+        repeat_warning: repeat_warning.to_vec(),
+        truncated: b"Your last reply was cut off by the output limit and no call in it was run. Reply more briefly.".to_vec(),
+    }
+}
+
 /// Starts the MCP server `--mcp-server` names, checks that it lists every
 /// `--mcp-tool`, and gives their declarations, their grants and the executor.
 fn mcp_tools(
     mcp: &McpArgs,
     work: &Path,
     args: &Args,
-) -> Result<(McpTools, ToolExecutor<McpStdio>), String> {
+) -> Result<(McpTools, ToolExecutor<McpShared>, Option<McpTurnPort>), String> {
     let program = fs::canonicalize(&mcp.program)
         .map_err(|e| format!("cannot find the MCP server {}: {e}", mcp.program.display()))?;
     let found = file_sha256(&program).map_err(|e| e.to_string())?;
@@ -1342,14 +2209,13 @@ fn mcp_tools(
         ));
     }
     let mut config = McpConfig::new(program, mcp.sha256, work.to_path_buf());
-    config.env = vec![(
-        "PATH".to_string(),
-        "/usr/bin:/bin:/usr/local/bin".to_string(),
-    )];
+    config.args = mcp.args.clone();
+    config.env = mcp_child_env(mcp);
     let server = McpStdio::start(config).map_err(|e| e.to_string())?;
     let mut decls = Vec::new();
     let mut picked = Vec::new();
-    for name in &mcp.tools {
+    let later = mcp.later.iter().map(|(name, _)| name);
+    for name in mcp.tools.iter().chain(later) {
         let Some(listed) = server.listed_tools().iter().find(|t| &t.name == name) else {
             let listed: Vec<&str> = server
                 .listed_tools()
@@ -1361,7 +2227,7 @@ fn mcp_tools(
             ));
         };
         decls.push(ToolDecl {
-            offer: tool_offer(listed, 16384).map_err(|e| e.to_string())?,
+            offer: tool_offer(listed, 16384, 1024).map_err(|e| e.to_string())?,
             target: ToolTarget::Tool(listed.id),
         });
         picked.push(listed.id);
@@ -1373,8 +2239,17 @@ fn mcp_tools(
         server.protocol_version(),
         mcp.tools
     );
-    let executor = ToolExecutor::new(server).map_err(|e| e.to_string())?;
+    for (name, n) in &mcp.later {
+        println!("mcp: tool {name:?} is offered from user turn {n}");
+    }
     let wall = args.wall_seconds * 1000;
+    let turn_limits = CallLimits {
+        wall_millis: 30_000.min(wall),
+        max_output_bytes: TURN_CALL_MAX_OUTPUT_BYTES,
+    };
+    let (shared, turn_port) =
+        mcp_split(server, mcp.turns_tool.as_deref(), turn_limits).map_err(|e| e.to_string())?;
+    let executor = ToolExecutor::new(shared).map_err(|e| e.to_string())?;
     let grants = picked
         .into_iter()
         .map(|tool| Capability {
@@ -1392,7 +2267,192 @@ fn mcp_tools(
             capabilities,
         },
         executor,
+        turn_port,
     ))
+}
+
+/// The MCP child's whole environment: `PATH` as before unless an
+/// `--mcp-env` names it, then each `--mcp-env` pair, sorted by key.
+fn mcp_child_env(mcp: &McpArgs) -> Vec<(String, String)> {
+    let mut env = mcp.env.clone();
+    if !env.iter().any(|(k, _)| k == "PATH") {
+        env.push(("PATH".to_string(), MCP_DEFAULT_PATH.to_string()));
+    }
+    env.sort();
+    env
+}
+
+/// The `run.txt` lines of the MCP server's arguments, its environment and
+/// the turn tool, each only when given (a run without them writes none).
+fn mcp_lines(args: &Args, turn_port: Option<&McpTurnPort>) -> String {
+    let mut text = String::new();
+    let Some(mcp) = &args.mcp else {
+        return text;
+    };
+    for arg in &mcp.args {
+        text.push_str(&format!("mcp_arg: {arg:?}\n"));
+    }
+    for (key, value) in &mcp.env {
+        text.push_str(&format!("mcp_env: {key:?}={value:?}\n"));
+    }
+    if let Some(port) = turn_port {
+        let limits = port.limits();
+        text.push_str(&format!(
+            "turns_tool: {} identity={} wall_millis={} max_output_bytes={}\n",
+            port.tool_name(),
+            port.identity(),
+            limits.wall_millis,
+            limits.max_output_bytes
+        ));
+    }
+    text
+}
+
+/// Packet LIB-PORT: the `run.txt` line of the library a run could query:
+/// where it is, what it is by digest, the plan's bounds, the name of the
+/// variable its key came from (never the value) and how many queries
+/// reached it. Empty for a plan with no library, so such a run's `run.txt`
+/// is the build before's.
+fn library_lines(plan: &LoopPlan, port: Option<&HostedLibrary>) -> String {
+    let (Some(policy), Some(port)) = (&plan.parts().policy.library, port) else {
+        return String::new();
+    };
+    let client = port.library().client();
+    format!(
+        "library: host={} tls={} collection={} identity={} max_hits={} max_shown_bytes={} key_env={} queries_asked={}\n",
+        String::from_utf8_lossy(&policy.host),
+        client.endpoint().tls,
+        port.library().collection(),
+        policy.library,
+        policy.max_hits,
+        policy.max_shown_bytes,
+        client.secret().map_or("none", |s| s.env()),
+        port.asked()
+    )
+}
+
+/// Packet DISPATCH-ID: the `run.txt` line of a shell executor whose identity
+/// binds a label. Empty without `--executor-label`, so such a run's
+/// `run.txt` is the build before's.
+fn executor_lines(args: &Args) -> String {
+    match &args.executor_label {
+        None => String::new(),
+        Some(label) => format!(
+            "executor: scheme={} label={label} (the identity binds the label, not the scratch directory's path)\n",
+            om_harness::PROCESS_EXECUTOR_LABEL_SCHEME
+        ),
+    }
+}
+
+/// Packet HAR-SUITE-TOOLS: the `run.txt` line of a run under
+/// `--no-builtin-tools`: the rule of its tool list, whether the engine the
+/// run used holds a process executor (read from the engine), and every tool
+/// the plan declares, in the plan's order. Empty without the flag, so such a run's
+/// `run.txt` is the build before's.
+fn builtin_lines(args: &Args, plan: &LoopPlan, engine: &Engine) -> String {
+    if !args.no_builtin_tools {
+        return String::new();
+    }
+    let declared: Vec<String> = plan
+        .parts()
+        .tools
+        .iter()
+        .map(|t| String::from_utf8_lossy(&t.offer.name).into_owned())
+        .collect();
+    format!(
+        "builtin_tools: none (--no-builtin-tools: the plan declares neither finish nor shell; a call of either name is refused as an unknown tool; the run ends when the turn source ends, at the wall, at a budget or at the context stop); process_executor={}; declared={}\n",
+        if engine.has_process_executor() {
+            "attached"
+        } else {
+            "none"
+        },
+        declared.join(",")
+    )
+}
+
+/// Packet HAR-WALL-END: the `run.txt` line of a run whose plan reads the
+/// run control before a model failure closes the run (plan version 18),
+/// read from the plan. Empty for every other plan, so such a run's
+/// `run.txt` is the build before's.
+fn model_end_lines(plan: &LoopPlan) -> String {
+    if !plan.parts().policy.live.is_some_and(|l| l.read_before_end) {
+        return String::new();
+    }
+    "model_end: the run control is read before a model failure closes the run (plan version 18): a cancel read there closes the run cancelled and a spent wall read there closes it at the wall after the summary turn, as when the wall falls on an earlier attempt; otherwise the run closes model_failed (--pre-wall-read-plan gives the plan of before, version 17)\n"
+        .to_string()
+}
+
+/// Packet HAR-LATE: one `run.txt` line for each tool the plan offers from a
+/// later user turn, saying at which model turn the request's tool list
+/// changed, as the log proves it: the first request after the `UserTurn`
+/// entry of that turn. Empty for a plan with no such tool.
+fn later_lines(plan: &LoopPlan, log: &LoopLog) -> String {
+    let mut text = String::new();
+    let Some(turns) = &plan.parts().policy.turns else {
+        return text;
+    };
+    for later in &turns.later_tools {
+        let name = String::from_utf8_lossy(&later.name);
+        let n = later.from_turn;
+        let received = log.entries().iter().find_map(|e| match &e.body().kind {
+            EntryKind::UserTurn(u) if u.index == n => Some(u.after_turn),
+            _ => None,
+        });
+        match received {
+            Some(after) => text.push_str(&format!(
+                "later_tool: {name} from_user_turn={n} tool_list_changed_at_model_turn={} (the first request of user turn {n}; no request before it offered the tool)\n",
+                after + 1
+            )),
+            None => text.push_str(&format!(
+                "later_tool: {name} from_user_turn={n} never_offered (the run ended before user turn {n})\n"
+            )),
+        }
+    }
+    text
+}
+
+/// Packet CODE-PIN: one `run.txt` line for each file a reset handed in
+/// under a symbol pin rule, saying which rule pinned it and the bytes it
+/// saved against the whole file, then one total line for each such reset,
+/// as the chain's handed entries record them. Empty for a run whose resets
+/// pin whole files.
+fn pin_lines(log: &LoopLog) -> String {
+    let mut text = String::new();
+    for e in log.entries() {
+        let EntryKind::Handed(h) = &e.body().kind else {
+            continue;
+        };
+        let Some(pins) = &h.pins else {
+            continue;
+        };
+        let (mut pinned, mut whole) = (0u64, 0u64);
+        for (key, pin) in h.handed.iter().zip(pins) {
+            let rule = match &pin.rule {
+                PinRule::Symbols(s) => format!("symbols({})", s.len()),
+                PinRule::Whole(WholeWhy::NoSymbolRead) => "whole_no_symbol_read".to_string(),
+                PinRule::Whole(WholeWhy::FileLevelOnly) => "whole_file_level_only".to_string(),
+                PinRule::Whole(WholeWhy::Stale) => "whole_stale".to_string(),
+                PinRule::Whole(WholeWhy::NoSaving) => "whole_no_saving".to_string(),
+            };
+            text.push_str(&format!(
+                "symbol_pin: reset={} key={key} rule={rule} pinned_bytes={} whole_bytes={} saved_bytes={}\n",
+                h.reset,
+                pin.pinned_bytes,
+                pin.whole_bytes,
+                pin.whole_bytes - pin.pinned_bytes
+            ));
+            pinned += pin.pinned_bytes;
+            whole += pin.whole_bytes;
+        }
+        text.push_str(&format!(
+            "symbol_pins: reset={} files={} pinned_bytes={pinned} whole_bytes={whole} saved_bytes={} cut={}\n",
+            h.reset,
+            pins.len(),
+            whole - pinned,
+            h.cut.len()
+        ));
+    }
+    text
 }
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -1446,6 +2506,32 @@ fn run(args: Args) -> Result<(), String> {
         None => None,
         Some((dir, _, _)) => Some(DirWorkspace::open(dir).map_err(|e| e.to_string())?),
     };
+    // Packet LIB-PORT: the library's endpoint is held to its rules (TLS for
+    // every host that is not loopback, the key's variable set, the trust
+    // root file readable) before anything is written. Nothing is sent here.
+    let mut library = match &args.library {
+        None => None,
+        Some(l) => Some(
+            HostedLibrary::open(
+                &l.url,
+                "--library",
+                &l.collection,
+                l.key_env.as_deref(),
+                l.ca.as_deref(),
+                Duration::from_millis(l.timeout_millis),
+            )
+            .map_err(|e| e.to_string())?,
+        ),
+    };
+    let library_policy = match (&library, &args.library) {
+        (Some(port), Some(l)) => Some(LibraryPolicy {
+            library: LibraryPort::identity(port),
+            host: port.library().client().endpoint().authority().into_bytes(),
+            max_hits: l.max_hits,
+            max_shown_bytes: l.max_shown_bytes,
+        }),
+        (None, _) | (Some(_), None) => None,
+    };
     // Packet CTX-3: the slice is resolved against the workspace as it is
     // now, whose manifest must be the decomposition's base.
     // Packet CODE-4: the code graph of the workspace as it stands, built
@@ -1493,7 +2579,7 @@ fn run(args: Args) -> Result<(), String> {
         Some(file) => {
             let bytes = fs::read(file)
                 .map_err(|e| format!("cannot read the turns file {}: {e}", file.display()))?;
-            Some(parse_turns(&bytes)?)
+            Some(TurnSource::Listed(parse_turns(&bytes)?))
         }
     };
     fs::create_dir_all(&args.out)
@@ -1545,17 +2631,29 @@ fn run(args: Args) -> Result<(), String> {
     let max_output_tokens = args
         .max_output_tokens
         .unwrap_or_else(|| default_max_output(port.context_window()));
-    let (mcp_tools, mcp_executor) = match &args.mcp {
+    let (mcp_tools, mcp_executor, mut turn_port) = match &args.mcp {
         None => (
             McpTools {
                 decls: Vec::new(),
                 capabilities: CapabilitySet::empty(),
             },
             None,
+            None,
         ),
         Some(mcp) => {
-            let (tools, executor) = mcp_tools(mcp, &work, &args)?;
-            (tools, Some(executor))
+            let (tools, executor, port) = mcp_tools(mcp, &work, &args)?;
+            (tools, Some(executor), port)
+        }
+    };
+    // `--turns-tool`: the plan names the port by the tool's name.
+    let turns = match (turns, &turn_port) {
+        (Some(listed), None) => Some(listed),
+        (None, Some(port)) => Some(TurnSource::Port {
+            name: port.tool_name().as_bytes().to_vec(),
+        }),
+        (None, None) => None,
+        (Some(_), Some(_)) => {
+            return Err("--turns-tool and --turns: give one turn source".to_string())
         }
     };
     let plan = plan_for(
@@ -1564,8 +2662,11 @@ fn run(args: Args) -> Result<(), String> {
         turns,
         max_output_tokens,
         mcp_tools,
-        slice,
-        code_policy,
+        PlanScope {
+            slice,
+            code: code_policy,
+            library: library_policy,
+        },
     )?;
     write(&out.join("plan.bin"), &plan.encode())?;
     // Before the loop opens: it records the port's identity, which names the
@@ -1580,12 +2681,31 @@ fn run(args: Args) -> Result<(), String> {
 
     let engine = if args.no_executor {
         Engine::without_executor()
+    } else if args.no_builtin_tools {
+        // Packet HAR-SUITE-TOOLS: the plan declares no process tool, so no
+        // shell executor is made and none is attached; the MCP server's
+        // tool executor, which the plan's grants name, is the only one.
+        match mcp_executor {
+            Some(tools) => Engine::without_executor()
+                .attach(tools)
+                .map_err(|e| e.to_string())?,
+            None => return Err(
+                "--no-builtin-tools with no MCP server: the argument check requires an --mcp-tool"
+                    .to_string(),
+            ),
+        }
     } else {
-        let executor = ProcessExecutor::new(ProcessConfig {
+        let config = ProcessConfig {
             working_dir: work.clone(),
             env: vec![(b"PATH".to_vec(), b"/usr/bin:/bin:/usr/local/bin".to_vec())],
             max_output_bytes: 1 << 20,
-        })
+        };
+        // Packet DISPATCH-ID: with a label the identity binds it, not the
+        // path of `work`; the scripts run in `work` either way.
+        let executor = match &args.executor_label {
+            None => ProcessExecutor::new(config),
+            Some(label) => ProcessExecutor::labelled(config, label.as_bytes()),
+        }
         .map_err(|e| e.to_string())?;
         let engine = Engine::with_executor(executor);
         match mcp_executor {
@@ -1598,7 +2718,8 @@ fn run(args: Args) -> Result<(), String> {
     let mut tools = EnginePort::new(&engine);
 
     let started = SystemTime::now();
-    let ran = if memory.is_some() || workspace.is_some() {
+    let ran = if memory.is_some() || workspace.is_some() || turn_port.is_some() || library.is_some()
+    {
         let mut checker = EngineeringVerifier;
         let ports = LoopPorts {
             verifier: if plan.parts().verifier.is_some() {
@@ -1609,7 +2730,8 @@ fn run(args: Args) -> Result<(), String> {
             memory: memory.as_mut().map(|m| m as _),
             workspace: workspace.as_mut().map(|w| w as _),
             code: linked.as_ref().map(|c| c as &dyn CodePort),
-            turns: None,
+            turns: turn_port.as_mut().map(|p| p as &mut dyn TurnPort),
+            library: library.as_mut().map(|l| l as &mut dyn LibraryPort),
         };
         run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
     } else if plan.parts().verifier.is_some() {
@@ -1668,6 +2790,12 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&format!("entries_minted: {}\n", abort.log.len()));
             text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
             text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
+            text.push_str(&mcp_lines(&args, turn_port.as_ref()));
+            text.push_str(&library_lines(&plan, library.as_ref()));
+            text.push_str(&executor_lines(&args));
+            text.push_str(&builtin_lines(&args, &plan, &engine));
+            text.push_str(&model_end_lines(&plan));
+            text.push_str(&later_lines(&plan, &abort.log));
             if let Some(code) = &linked {
                 text.push_str(&graph_lines(code));
             }
@@ -1725,6 +2853,13 @@ fn run(args: Args) -> Result<(), String> {
         text.push_str(&format!("lane: {}\n", lane_text(&lane)));
     }
     text.push_str(&format!("{replay_text}\n"));
+    text.push_str(&mcp_lines(&args, turn_port.as_ref()));
+    text.push_str(&library_lines(&plan, library.as_ref()));
+    text.push_str(&executor_lines(&args));
+    text.push_str(&builtin_lines(&args, &plan, &engine));
+    text.push_str(&model_end_lines(&plan));
+    text.push_str(&later_lines(&plan, &run.log));
+    text.push_str(&pin_lines(&run.log));
     text.push_str(&wall_lines(&plan));
     if let Some(code) = &linked {
         text.push_str(&graph_lines(code));
@@ -1816,6 +2951,20 @@ fn main() -> ExitCode {
         Some("code") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return code_command(&rest);
+        }
+        // The hosted research library and the telemetry export (om-hosted).
+        Some("library") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_hosted::command::library(&rest);
+        }
+        Some("export") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_hosted::command::export_command(&rest);
+        }
+        // Packet DISPATCH: the dispatcher of a decomposition's slices.
+        Some("dispatch") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_harness_model::dispatch::dispatch_command(&rest);
         }
         Some(_) | None => {}
     }

@@ -25,6 +25,8 @@ fn int_param(name: &str, lo: i64, hi: i64) -> ParamDecl {
         ty: ParamType::Int { lo, hi },
         description: format!("the {name}").into_bytes(),
         required: true,
+        default: None,
+        format: None,
     }
 }
 

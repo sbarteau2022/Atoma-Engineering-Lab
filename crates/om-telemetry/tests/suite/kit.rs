@@ -204,6 +204,8 @@ fn str_param(name: &str, required: bool) -> ParamDecl {
         ty: ParamType::Str { max_bytes: 1000 },
         description: format!("the {name}").into_bytes(),
         required,
+        default: None,
+        format: None,
     }
 }
 
@@ -213,6 +215,8 @@ fn int_param(name: &str, hi: i64) -> ParamDecl {
         ty: ParamType::Int { lo: 0, hi },
         description: format!("the {name}").into_bytes(),
         required: true,
+        default: None,
+        format: None,
     }
 }
 

@@ -21,7 +21,9 @@ use super::workspace::WorkspacePort;
 use crate::engine::Engine;
 use crate::executor::{CallLimits, Execution};
 use om_ir::harness::{Budget, Capability, Command, Digest32, RefusalKind, ToolCall};
-use om_ir::harness_loop::{MemoryAnswer, ModelFailureKind, ModelReply, ModelRequest};
+use om_ir::harness_loop::{
+    LibraryAnswer, LibraryFault, MemoryAnswer, ModelFailureKind, ModelReply, ModelRequest,
+};
 use om_ir::OmError;
 
 /// A failed model call: the closed kind the chain records, and the port's
@@ -179,6 +181,64 @@ pub trait MemoryPort {
     fn recall(&mut self, query: &[u8], k: u32) -> Result<MemoryAnswer, OmError>;
 }
 
+/// A library query that gave no usable answer (packet LIB-PORT): the closed
+/// kind the chain records, and the port's words for it, which the loop
+/// keeps in `LoopRun::faults` (the text is not in the chain). The words
+/// must never hold a key: a port that has one scrubs it before it builds
+/// this.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryError {
+    pub fault: LibraryFault,
+    pub detail: String,
+}
+
+impl LibraryError {
+    pub fn new(fault: LibraryFault, detail: impl Into<String>) -> LibraryError {
+        LibraryError {
+            fault,
+            detail: detail.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for LibraryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "library query failed ({}): {}",
+            self.fault.word(),
+            self.detail
+        )
+    }
+}
+
+impl std::error::Error for LibraryError {}
+
+/// The research library a plan names (packet LIB-PORT), offered to the
+/// model as one typed tool, a query.
+///
+/// The trait has no method that writes: nothing in the loop can submit to a
+/// library. The loop asks once for each call the model makes and never asks
+/// the same call again; a failure is the port's `Err`, receipted as
+/// `LibraryFailed` with its words kept as a fault, and the run goes on. The
+/// loop keeps every answer in the run's store by digest
+/// ([`LibraryAnswer::encode`]) and the receipt names that digest, so replay
+/// reads the stored answer and never asks a library.
+///
+/// The two implementations are the hosted client of `om-harness-model`
+/// (Qdrant REST through `om-hosted`) and [`super::library::ShelfLibrary`],
+/// which holds its entries in memory.
+pub trait LibraryPort {
+    /// A digest of what this library is (where it is reached and what it
+    /// holds entries as; never a key). Not zero. It must be the plan's
+    /// [`om_ir::harness_loop::LibraryPolicy::library`].
+    fn identity(&self) -> Digest32;
+
+    /// At most `k` hits for `query`, best first. The answer names this
+    /// port's identity and a digest of the reply as the port received it.
+    fn query(&mut self, query: &[u8], k: u32) -> Result<LibraryAnswer, LibraryError>;
+}
+
 /// What a turn source answers when asked for user turn `index` (packet
 /// HAR-TURN).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,6 +282,9 @@ pub struct LoopPorts<'a> {
     /// The code graph, for a plan whose policy names one (packet CODE-4).
     /// Its digest must be the plan's.
     pub code: Option<&'a dyn super::code::CodePort>,
+    /// The research library, for a plan whose policy names one (packet
+    /// LIB-PORT). Its identity must be the plan's.
+    pub library: Option<&'a mut dyn LibraryPort>,
 }
 
 /// The tools of an [`Engine`]: its process executor and its tool executors.

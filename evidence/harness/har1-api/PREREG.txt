@@ -1,0 +1,61 @@
+PR-HAR-1-API, first live pass: preregistration (2026-12-21, written and pushed BEFORE any model call)
+
+Status: labelled track PR-HAR-1-API (note of 2026-12-20 in ONE_MIND.md). It decides
+nothing under PR-HAR-1. Asked for by the harness thread (2026-12-21 02:34Z) on Stewart's
+"go" of 2026-12-20 22:55Z, which answered "the PR-HAR-1 pilot through the API models".
+
+1. What runs
+   Build: branch submit/har1-pilot at 85bb24f (PR 156; it holds main's relay fixes
+   F-L8/F-L10, 3ada747). Binaries built --release: om-server (feature upstream-tls) and
+   om-loop. Manifest evidence/harness/har1-api/MANIFEST unchanged. Suite bfcl-eval
+   2026.3.23, wheel sha256 3bb6dfa5...3a0a (matches the manifest), unpacked outside the
+   repository, set-M venv made with --copies (Python 3.13.18).
+   Entries: every set-M bucket-0 (PILOT) entry the manifest keeps, 61 =
+   multi_turn_base 21, multi_turn_miss_param 15, multi_turn_long_context 25. Nothing
+   from DEV or HELD-OUT is read. multi_turn_miss_func stays out.
+   Arm: OM-A only (om-loop with no optional policy flag). OM-B is not run.
+   Models, one pass each, in this order:
+     a. Beam-1.0-501B-A23B at https://api.reflection.ai/openai/v1 (window 1048576);
+     b. nvidia/nemotron-3-ultra-550b-a55b at https://integrate.api.nvidia.com/v1
+        (window 1000000), the NVIDIA model that answered in 1.6 to 10 s (relay card 6.7).
+   Options are the adapter's, unchanged: --context-window 16384 (the amendment's cap;
+   om-loop stops at 900/1000 of it), --max-output-tokens 512, temperature 0, wall 60 s
+   per user turn, step limit 20 (manifest p5). The handoff asked for the model's real
+   window; the adapter has no flag for it and its cap is the protocol's, so it is left
+   as written and every context_cap end is reported.
+   Script: scripts/bench/har1_api_pass.sh. Per entry: one om-server relay record
+   (relay --timeout-seconds 1800, above every entry's wall + grace), then
+   `adapter.py run --track PR-HAR-1-API --arm OM-A`. The adapter and all its children
+   run as user rlrun with PATH only; rlrun may reach loopback only, and not the
+   environment proxy's loopback port. om-loop holds no key; the relay holds a
+   placeholder; the environment proxy writes the Authorization header.
+   One run per entry and model. A run that fails for a reason in my setup (not the
+   model, the harness or the relay) is reported, its folder kept, and re-run once.
+
+2. Hypotheses (read from record.txt, adapter.py report, relay-verify, relay-report)
+   H-API-1 (replay and audit) Every run whose om-loop wrote run.txt reads
+           "replay: the same chain" and audit completeness 100%. Kill: any other.
+   H-API-2 (relay record) Every relay record verifies (relay-verify PASS) and the
+           relay-report harness join finds every request of the arm's transcript.
+           Kill: any failure.
+   H-API-3 (Beam score, a guess, decides nothing) Beam passes 6 to 40 of 61.
+           Below 6 means the pass mostly measures the adapter/harness fit, and each
+           failure class is reported as a finding before anything else is run.
+   H-API-4 (context stop) At most 3 of the 25 multi_turn_long_context entries end at
+           context_cap for each model (the ground-truth fixture: 1 of 25).
+   H-API-5 (Nemotron score, a guess) Nemotron passes 6 to 40 of 61.
+   Also reported, no prediction: end reasons, endpoint tokens, wall time, tool calls,
+   shell and finish calls, replies over 512 tokens, relay faults.
+
+3. Where results go
+   evidence/harness/har1-api/live-1/<label>/ : the adapter's results tree, one relay
+   record per entry, the report and the raw outputs. Harness faults go to the harness
+   thread as numbered findings; relay faults to the toroidal recall thread.
+
+4. ADDENDUM (2026-12-21 ~02:52Z, during Beam's pass, BEFORE any call to the second model)
+   Stewart, 02:49Z: "use the nvidia 3.5 vl 120b the other models were not responding."
+   Model b is replaced by nvidia/nemotron-3.5-super-vl-120b-a12b (the only id on the
+   NVIDIA list matching 3.5, VL and 120B), window 262144 (build.nvidia.com hosted page
+   "Context Length: 262K"; the model card says up to 1M, the lower hosted reading is
+   used; om-loop's own window stays the adapter's 16384 either way).
+   H-API-5 now reads for that model: it passes 6 to 40 of 61. Nothing else changes.

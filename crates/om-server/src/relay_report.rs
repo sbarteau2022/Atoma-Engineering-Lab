@@ -30,7 +30,11 @@
 //!   context and goes on otherwise than the generation prompt did (a reply
 //!   with its own reasoning block, or a user turn after a call nobody
 //!   answered) is listed on a line of its own and is not a rewrite
-//!   (`evidence/review/relay-r22.txt` 4.9 a).
+//!   (`evidence/review/relay-r22.txt` 4.9 a). A rewrite whose request's
+//!   `tools` differ from those of the prepared request before it is marked
+//!   `(tool list changed)`: the tools render ahead of the messages, so a
+//!   tool offered from a later user turn (packet HAR-LATE) rewrites the
+//!   prefix by design, and the mark says that is the cause.
 //! - **recall** (`--recall-store`): lane R read against the upstream's reply
 //!   as if this server had been decoding it (the reply as its own model, the
 //!   method of `evidence/review/toroidal-recall-r22.txt` part 4): tokens per
@@ -153,6 +157,14 @@ fn own_body(request: &[u8]) -> Option<Vec<u8>> {
     let mut v: serde_json::Value = serde_json::from_slice(request).ok()?;
     v.as_object_mut()?.remove("model");
     Some(v.to_string().into_bytes())
+}
+
+/// The request's `tools` value, if it is JSON with one. Two requests whose
+/// values differ offer different tools; a rewrite between them has that
+/// cause (packet HAR-LATE: a tool offered from a later user turn).
+fn request_tools(request: &[u8]) -> Option<serde_json::Value> {
+    let v: serde_json::Value = serde_json::from_slice(request).ok()?;
+    v.get("tools").cloned()
 }
 
 /// Lane R against one reply decoded as its own model: `(steps, drafted,
@@ -325,10 +337,17 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
                         whole += u64::from(from.is_some());
                         match from {
                             None => breaks.push(format!(
-                                "{}: {} of {}",
+                                "{}: {} of {}{}",
                                 i + 1,
                                 shared(before),
-                                contexts[before]
+                                contexts[before],
+                                if request_tools(&e.request)
+                                    != request_tools(&v.exchanges[before].request)
+                                {
+                                    " (tool list changed)"
+                                } else {
+                                    ""
+                                }
                             )),
                             Some(j) => {
                                 let all = prompts[j].as_deref().map_or(0, <[u32]>::len);

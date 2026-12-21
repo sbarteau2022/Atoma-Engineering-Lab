@@ -53,7 +53,7 @@ use om_code::port::LinkedCode;
 use om_harness::agent::code::CodePort;
 use om_harness::agent::slice::{
     dispatch_check, dispatch_check_code, merge, merge_code, splice_check_code, submission_check,
-    submission_check_code, CodeSubmission, Decomposition, Manifest, Merged,
+    submission_check_code, ChangeSet, CodeSubmission, Decomposition, Dispatch, Manifest, Merged,
 };
 use om_harness::agent::workspace::{WorkspacePort, READ_LIMIT};
 use om_ir::harness_loop::{Exclusion, SliceRef, MAX_EXCLUSIONS};
@@ -210,6 +210,152 @@ fn merged_tree_code(
     .map_err(|e| e.to_string())
 }
 
+/// The code graph a decomposition's checks read: `None` for version 1;
+/// for version 2 the graph of `dir`, the tree whose manifest `base` is,
+/// refused without one. Built once and handed to [`check_tree`],
+/// [`submit_tree`] and [`merge_trees`] (packet DISPATCH).
+pub fn tree_graph(
+    d: &Decomposition,
+    base: &Manifest,
+    dir: Option<&Path>,
+) -> Result<Option<LinkedCode>, String> {
+    match (d.code, dir) {
+        (None, _) => Ok(None),
+        (Some(_), Some(dir)) => Ok(Some(tree_code(dir, base)?)),
+        (Some(_), None) => Err(
+            "the decomposition names symbols (version 2): give --workspace DIR, the base tree its code graph is built from"
+                .to_string(),
+        ),
+    }
+}
+
+fn needs_graph() -> String {
+    "the decomposition names symbols (version 2) and no code graph of the base tree was built"
+        .to_string()
+}
+
+/// The dispatch check of `d` against `base`, a version 2 decomposition
+/// against `code` ([`tree_graph`]). `om-loop slice check` and `om-loop
+/// dispatch` both answer through this (packet DISPATCH).
+pub fn check_tree(
+    d: &Decomposition,
+    base: &Manifest,
+    code: Option<&LinkedCode>,
+) -> Result<Dispatch, String> {
+    match (d.code, code) {
+        (None, _) => dispatch_check(d, base),
+        (Some(_), Some(code)) => dispatch_check_code(d, base, code),
+        (Some(_), None) => return Err(needs_graph()),
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// The submission check of slice `name`: `submitted` against `base`. A
+/// version 2 decomposition reads `code` (the base tree's graph) and the
+/// graph of `submitted_dir`, the submitted tree. Answers the dispatch and
+/// the slice's change set.
+pub fn submit_tree(
+    d: &Decomposition,
+    base: &Manifest,
+    code: Option<&LinkedCode>,
+    name: &[u8],
+    submitted: &Manifest,
+    submitted_dir: Option<&Path>,
+) -> Result<(Dispatch, ChangeSet), String> {
+    let unknown = || {
+        format!(
+            "{:?} names no slice of the decomposition",
+            String::from_utf8_lossy(name)
+        )
+    };
+    match (d.code, code, submitted_dir) {
+        (Some(_), Some(base_code), Some(sub_dir)) => {
+            let dispatch = dispatch_check_code(d, base, base_code).map_err(|e| e.to_string())?;
+            let resolved = dispatch.slice(name).ok_or_else(unknown)?;
+            let sub_code = tree_code(sub_dir, submitted)?;
+            let set = submission_check_code(base, resolved, submitted, base_code, &sub_code)
+                .map_err(|e| e.to_string())?;
+            Ok((dispatch, set))
+        }
+        (Some(_), None, _) => Err(needs_graph()),
+        (Some(_), Some(_), None) => Err(
+            "a version 2 submission needs --submitted-workspace DIR, the submitted tree"
+                .to_string(),
+        ),
+        (None, _, _) => {
+            let dispatch = dispatch_check(d, base).map_err(|e| e.to_string())?;
+            let spec = d.slice(name).ok_or_else(unknown)?;
+            let set = submission_check(base, spec, submitted).map_err(|e| e.to_string())?;
+            Ok((dispatch, set))
+        }
+    }
+}
+
+/// One submission to [`merge_trees`]: the slice, its manifest, and the
+/// tree it was built from (read only for a version 2 decomposition).
+pub struct TreeSubmission {
+    pub slice: Vec<u8>,
+    pub manifest: Manifest,
+    pub dir: Option<PathBuf>,
+}
+
+/// The merge of `subs` onto `base`. A version 1 decomposition merges the
+/// manifests; a version 2 one merges by symbol with the code graphs of
+/// `base_dir` and of each submission's tree, and every file two slices
+/// changed by symbol is proven in the graph of the merged tree
+/// ([`splice_check_code`]) before the merge is answered.
+pub fn merge_trees(
+    d: &Decomposition,
+    base: &Manifest,
+    base_dir: Option<&Path>,
+    code: Option<&LinkedCode>,
+    subs: &[TreeSubmission],
+) -> Result<Merged, String> {
+    if d.code.is_none() {
+        let submissions: Vec<(Vec<u8>, Manifest)> = subs
+            .iter()
+            .map(|s| (s.slice.clone(), s.manifest.clone()))
+            .collect();
+        return merge(d, base, &submissions).map_err(|e| e.to_string());
+    }
+    let (Some(base_dir), Some(base_code)) = (base_dir, code) else {
+        return Err(needs_graph());
+    };
+    let mut codes: Vec<LinkedCode> = Vec::with_capacity(subs.len());
+    for s in subs {
+        let Some(dir) = &s.dir else {
+            return Err(format!(
+                "a version 2 submission is NAME=MANIFEST@DIR, got no tree for {:?}",
+                String::from_utf8_lossy(&s.slice)
+            ));
+        };
+        codes.push(tree_code(dir, &s.manifest)?);
+    }
+    let submissions: Vec<CodeSubmission<'_>> = subs
+        .iter()
+        .zip(&codes)
+        .map(|(s, code)| CodeSubmission {
+            slice: s.slice.clone(),
+            manifest: &s.manifest,
+            code,
+        })
+        .collect();
+    let mut merged = merge_code(d, base, base_code, &submissions).map_err(|e| e.to_string())?;
+    if !merged.spliced.is_empty() {
+        // The spliced files are new bytes: prove them in the graph of the
+        // merged tree before anything is answered.
+        let mut dirs = vec![(base, DirWorkspace::open(base_dir)?)];
+        for s in subs {
+            let dir = s.dir.as_deref().unwrap_or(base_dir);
+            dirs.push((&s.manifest, DirWorkspace::open(dir)?));
+        }
+        let merged_code = merged_tree_code(&merged, &mut dirs)?;
+        splice_check_code(d, base, base_code, &submissions, &mut merged, &merged_code)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(merged)
+}
+
 fn finish(result: Result<String, String>) -> ExitCode {
     match result {
         Ok(text) => {
@@ -359,38 +505,23 @@ pub fn slice_command(args: &[String]) -> ExitCode {
             let d = decomposition(Path::new(decomp))?;
             let base = manifest(Path::new(base))?;
             options(&d, false, false)?;
-            let dispatch = match &base_dir {
-                None => dispatch_check(&d, &base),
-                Some(dir) => dispatch_check_code(&d, &base, &tree_code(dir, &base)?),
-            };
-            Ok(dispatch.map_err(|e| e.to_string())?.text())
+            let code = tree_graph(&d, &base, base_dir.as_deref())?;
+            Ok(check_tree(&d, &base, code.as_ref())?.text())
         })()),
         (Some("submit"), [decomp, base, name, submitted]) => finish((|| {
             let d = decomposition(Path::new(decomp))?;
             let base = manifest(Path::new(base))?;
             let submitted = manifest(Path::new(submitted))?;
             options(&d, true, false)?;
-            let unknown = || format!("{name:?} names no slice of the decomposition");
-            let (dispatch, set) = match (&base_dir, &submitted_dir) {
-                (Some(base_dir), Some(sub_dir)) => {
-                    let base_code = tree_code(base_dir, &base)?;
-                    let dispatch =
-                        dispatch_check_code(&d, &base, &base_code).map_err(|e| e.to_string())?;
-                    let resolved = dispatch.slice(name.as_bytes()).ok_or_else(unknown)?;
-                    let sub_code = tree_code(sub_dir, &submitted)?;
-                    let set =
-                        submission_check_code(&base, resolved, &submitted, &base_code, &sub_code)
-                            .map_err(|e| e.to_string())?;
-                    (dispatch, set)
-                }
-                (None, _) | (Some(_), None) => {
-                    let dispatch = dispatch_check(&d, &base).map_err(|e| e.to_string())?;
-                    let spec = d.slice(name.as_bytes()).ok_or_else(unknown)?;
-                    let set =
-                        submission_check(&base, spec, &submitted).map_err(|e| e.to_string())?;
-                    (dispatch, set)
-                }
-            };
+            let code = tree_graph(&d, &base, base_dir.as_deref())?;
+            let (dispatch, set) = submit_tree(
+                &d,
+                &base,
+                code.as_ref(),
+                name.as_bytes(),
+                &submitted,
+                submitted_dir.as_deref(),
+            )?;
             Ok(format!(
                 "decomposition sha256={}\nbase sha256={}\nsubmitted sha256={}\n{}",
                 dispatch.decomposition,
@@ -419,58 +550,31 @@ pub fn slice_command(args: &[String]) -> ExitCode {
                     d.digest(),
                     base.digest()
                 );
-                let Some(base_dir) = &base_dir else {
-                    let mut submissions = Vec::with_capacity(named.len());
-                    for (name, path) in &named {
-                        submissions.push((name.as_bytes().to_vec(), manifest(Path::new(path))?));
-                    }
-                    let merged = merge(&d, &base, &submissions).map_err(|e| e.to_string())?;
+                let code = tree_graph(&d, &base, base_dir.as_deref())?;
+                let mut subs = Vec::with_capacity(named.len());
+                for (name, path) in &named {
+                    let (file, dir) = match (&base_dir, path.rsplit_once('@')) {
+                        (None, _) => (path.as_str(), None),
+                        (Some(_), Some((file, dir))) => (file, Some(PathBuf::from(dir))),
+                        (Some(_), None) => {
+                            return Err(format!(
+                                "a version 2 submission is NAME=MANIFEST@DIR, got {name}={path}"
+                            ))
+                        }
+                    };
+                    subs.push(TreeSubmission {
+                        slice: name.as_bytes().to_vec(),
+                        manifest: manifest(Path::new(file))?,
+                        dir,
+                    });
+                }
+                let merged = merge_trees(&d, &base, base_dir.as_deref(), code.as_ref(), &subs)?;
+                if base_dir.is_none() {
                     return Ok(format!(
                         "{head}{}== merged manifest\n{}",
                         merged.text(),
                         merged.manifest.text()
                     ));
-                };
-                let base_code = tree_code(base_dir, &base)?;
-                let mut trees: Vec<(Vec<u8>, Manifest, LinkedCode)> = Vec::new();
-                for (name, path) in &named {
-                    let Some((file, dir)) = path.rsplit_once('@') else {
-                        return Err(format!(
-                            "a version 2 submission is NAME=MANIFEST@DIR, got {name}={path}"
-                        ));
-                    };
-                    let m = manifest(Path::new(file))?;
-                    let code = tree_code(Path::new(dir), &m)?;
-                    trees.push((name.as_bytes().to_vec(), m, code));
-                }
-                let submissions: Vec<CodeSubmission<'_>> = trees
-                    .iter()
-                    .map(|(slice, manifest, code)| CodeSubmission {
-                        slice: slice.clone(),
-                        manifest,
-                        code,
-                    })
-                    .collect();
-                let mut merged =
-                    merge_code(&d, &base, &base_code, &submissions).map_err(|e| e.to_string())?;
-                if !merged.spliced.is_empty() {
-                    // The spliced files are new bytes: prove them in the
-                    // graph of the merged tree before anything is written.
-                    let mut dirs = vec![(&base, DirWorkspace::open(base_dir)?)];
-                    for ((_, m, _), (_, path)) in trees.iter().zip(&named) {
-                        let dir = path.rsplit_once('@').map_or("", |(_, dir)| dir);
-                        dirs.push((m, DirWorkspace::open(Path::new(dir))?));
-                    }
-                    let merged_code = merged_tree_code(&merged, &mut dirs)?;
-                    splice_check_code(
-                        &d,
-                        &base,
-                        &base_code,
-                        &submissions,
-                        &mut merged,
-                        &merged_code,
-                    )
-                    .map_err(|e| e.to_string())?;
                 }
                 if let Some(out) = &seams_out {
                     fs::write(out, merged.seams_text())

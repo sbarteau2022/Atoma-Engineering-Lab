@@ -41,6 +41,7 @@
 pub mod code;
 pub mod graph;
 pub mod judges;
+pub mod library;
 pub mod log;
 pub mod ports;
 pub mod replay;
@@ -50,10 +51,11 @@ pub mod sitrep;
 pub mod slice;
 pub mod workspace;
 
+pub use library::ShelfLibrary;
 pub use log::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION, MAX_ENTRY_BYTES};
 pub use ports::{
-    Dispatched, EnginePort, LoopPorts, MemoryPort, ModelError, ModelPort, Reading, RunControl,
-    ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
+    Dispatched, EnginePort, LibraryError, LibraryPort, LoopPorts, MemoryPort, ModelError,
+    ModelPort, Reading, RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
 };
 pub use replay::replay_loop;
 pub use run::{
