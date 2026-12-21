@@ -18,7 +18,8 @@
 #include <cstdio>
 #include <cstring>
 #include <random>
-#include <regex>
+#include <cctype>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1142,7 +1143,30 @@ RT_TEST(row_kernel_private_state_is_exactly_the_counted_words) {
     // RB, R and G only. Any other array declaration in the body (a per-vector array would bring back H-ROWS-SPILL)
     // fails here, so the count cannot go stale silently.
     const std::string t = RTFXK_ROWS(RTFX_EMIT_TEXT);
-    const std::regex decl(R"(^(threadgroup |const )*(rtfx_\w+|int|uint|bool)\s+\w+\s*\[)");
+    // An array declaration: ("threadgroup " | "const ")* type identifier "[" with type rtfx_* | int | uint | bool.
+    // Matched by hand: libstdc++ 15's std::regex trips -Werror=maybe-uninitialized at -O2.
+    auto is_word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+    auto is_decl = [&](const std::string& st) {
+        size_t p = 0;
+        for (bool more = true; more;) {
+            more = false;
+            for (const char* q : {"threadgroup ", "const "})
+                if (st.compare(p, std::strlen(q), q) == 0) { p += std::strlen(q); more = true; }
+        }
+        size_t b = p;
+        while (p < st.size() && is_word(st[p])) ++p;
+        const std::string type = st.substr(b, p - b);
+        if (!(type.rfind("rtfx_", 0) == 0 && type.size() > 5) && type != "int" && type != "uint" && type != "bool")
+            return false;
+        size_t w = p;
+        while (p < st.size() && std::isspace(static_cast<unsigned char>(st[p]))) ++p;
+        if (p == w) return false;
+        b = p;
+        while (p < st.size() && is_word(st[p])) ++p;
+        if (p == b) return false;
+        while (p < st.size() && std::isspace(static_cast<unsigned char>(st[p]))) ++p;
+        return p < st.size() && st[p] == '[';
+    };
     int priv = 0, tg = 0, other = 0;
     size_t start = 0;
     for (size_t i = 0; i <= t.size(); ++i) {
@@ -1150,7 +1174,7 @@ RT_TEST(row_kernel_private_state_is_exactly_the_counted_words) {
         std::string st = t.substr(start, i - start);
         start = i + 1;
         st.erase(0, std::min(st.size(), st.find_first_not_of(' ')));
-        if (!std::regex_search(st, decl)) continue;
+        if (!is_decl(st)) continue;
         if (st == "rtfx_u32 wq[WPG]")
             ++priv;
         else if (st == "threadgroup rtfx_u64 acc_lo[RB * R * G]" || st == "threadgroup rtfx_u64 acc_hi[RB * R * G]")
