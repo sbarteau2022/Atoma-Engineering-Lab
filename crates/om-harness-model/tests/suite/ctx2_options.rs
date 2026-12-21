@@ -261,6 +261,7 @@ fn the_graph_options_pin_the_reached_files_on_the_wire_and_replay() {
         Some(GraphPolicy {
             depth: 2,
             file_budget_permille: 50,
+            symbol_pins: false,
         })
     );
     // No folder path in the plan or the chain.

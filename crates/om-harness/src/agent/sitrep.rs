@@ -1713,7 +1713,7 @@ fn file_read_path<S: DeliverableStore + ?Sized>(
 }
 
 /// The string argument `name` of a parsed call, or `None`.
-fn text_value<'v>(call: &'v NativeCall, name: &[u8]) -> Option<&'v [u8]> {
+pub(crate) fn text_value<'v>(call: &'v NativeCall, name: &[u8]) -> Option<&'v [u8]> {
     match &call.args {
         CallArgs::Parsed { values, .. } => values.iter().find_map(|(n, v)| match v {
             ArgValue::Str(s) if n.as_slice() == name => Some(s.as_slice()),
@@ -2176,6 +2176,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         || h.cut != want.cut
                         || h.file_bytes != want.file_bytes
                         || h.budget_bytes != want.budget_bytes
+                        || h.pins != want.pins
                     {
                         return Err(refuse(
                             "a handed entry is not the handing its reset's graph and file budget give",

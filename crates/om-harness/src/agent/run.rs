@@ -1274,6 +1274,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 budget_bytes: h.budget_bytes,
                 handed: h.pinned.iter().map(|(k, _)| *k).collect(),
                 cut: h.cut.clone(),
+                pins: h.pins.clone(),
             }));
             for (i, (_, pinned)) in h.pinned.iter().enumerate() {
                 self.messages.push(Message::Notice {
