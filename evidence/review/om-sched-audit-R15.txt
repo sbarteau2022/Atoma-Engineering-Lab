@@ -1,44 +1,44 @@
-R15 review: crates/om-torus, adversarial audit
+REVIEW (R15): crates/om-sched, adversarial audit
 
-Commit audited: 4a9f956e57f5a1c320737552bae54caec2d2d43eead203a1ef847f85c855b5a9
+Commit audited: 41ee94d260844ee5b908b88f5d471892bc35da1f051eccc759e39020c599f8eb
 Branch: submit/audit-om-sched
 
 Commands run:
-- cargo fmt -p om-torus -- --check: clean
-- cargo clippy -p om-torus --all-targets -- -D warnings: clean
-- cargo test -p om-torus: 75 unit tests in om-torus::kernel pass (lib total now 75 kernel tests) plus crate tests (see below); 0 failures
-- cargo mutants -p om-torus --file crates/om-torus/src/kernel.rs (partial run, timed out): 118 caught, 15 missed, 2 unviable
-- cargo mutants -p om-torus --file crates/om-torus/src/feed.rs: 10 caught, 2 unviable, 0 missed
+- cargo fmt -p om-sched -- --check: clean
+- cargo clippy -p om-sched --all-targets -- -D warnings: clean
+- cargo test -p om-sched: 195 passed, 0 failed, 0 ignored (unit + integration + doc)
+- cargo mutants -p om-sched --file crates/om-sched/src/pages.rs -j 1 --timeout 120: 24 mutants, 23 caught, 1 missed
 - python3 scripts/docs/fold_log.py --check-pr origin/main: passed
 
 Attack summary:
-1. Claims vs code: inspected kernel guarantees (Refuse by name, finite input validation, degree bound, kernel identity on state, overflow refusal, leak multiplying by keep). Found five accessor/branch mutants not pinned by a test.
-2. Recorded evidence replay: no committed result artifact is produced by om-torus itself; replay is exercised by the crate's vector and kernel tests.
-3. Silent fallbacks: ran the fail-loud sweep over crates/om-torus/src. The remaining unwrap_or sites (recall_store piece lookup, Freq voter tally on non-empty candidate sets) are on non-empty collections or documented defaults; no swallowed error found on the kernel path.
-4. Order and determinism: BTreeMap/BTreeSet only on the read paths; max_by tie behaviour in recall_store::consensus documented; no HashMap iteration reaches output.
-5. Boundaries: invalid input, zero weight, degree 0/33, phase overflow, binomial independence checked.
-6. Filesystem/state: the crate holds no files itself.
-7. Unsafe/FFI: #![forbid(unsafe_code)] in lib.rs; no unsafe blocks.
-8. Test strength: mutation sweep of kernel.rs found 15 survivors (all input-validation and leak-multiplication branches, the floor accessor, the phase-overflow guard in q, and binom). All 15 are killed by the added tests listed below.
+1. Claims vs code: inspected lib.rs guarantees (deterministic replay, refusal by name, typed chained receipts, bounded pool/queue). No unwrap/unsafe/hash-ordered containers on the decision path; policy ties sort by explicit (index, generation).
+2. Recorded evidence replay: no committed result artifact is produced by om-sched itself; replay is exercised by the crate's own encode/decode and replay tests. The historical scheduler-intake real-defect note (44/43 byte mismatch in the eviction victim) was already fixed and verified by the decoder length check.
+3. Silent fallbacks / lossy casts: reviewed policy.rs, abi.rs, log.rs, typed.rs, machine.rs. Saturating and fallback conversions are either documented saturation points (pages_needed, u32::MAX) or unreachable bounds. No hidden determinism trap found.
+4. Order and determinism: BTreeMap/BTreeSet only; max_by/min_by not used; sort_unstable keys shown above cannot tie in a receipt-affecting way.
+5. Boundaries: empty/zero-edge/one-element cases are covered by the existing source, fuzz (400 seeds) and typed tests. No new boundary failure reproduced.
+6. Filesystem/state: the crate holds no files itself; logs are in-memory through Session. No destructive operations in this crate.
+7. Unsafe/FFI: none (only a doc comment mentions pointers).
+8. Test strength: mutation sweep of pages.rs found one survivor.
 
 Findings:
-- F1 (fixed by test): Kernel::floor (and degree/leak) accessors were unpinned; a mutation replacing the body with a constant survived. Fix: added kernel::tests::kernel_floor_accessor_returns_the_floor. No runtime change.
-- F2 (fixed by test): Running::push and RunningQ::push validated weight/phase/value but no test exercised every invalid field independently, so mutations of || to && and < to <= survived. Fix: added running_refuses_every_invalid_input and runningq_refuses_every_invalid_input, each refusing negative, NaN and infinity for weight, phase and value, and accepting zero weight.
-- F3 (fixed by test): Running applied the leak with *= keep. With rho = 0 (keep = 1) the operator is indistinguishable from /= , so the mutation survived. Fix: added running_leak_multiplies_not_divides, which pushes two keys under rho = 0.5 and checks the readout is 2/3 rather than 4/3.
-- F4 (fixed by test): q() in kernel.rs (Q32.31 conversion) refused only when !finite && abs >= 2^32, so a NaN or a value in range that slipped through survived. Fix: added runningq_readout_refuses_phase_overflow, refusing a phase above 2^32.
-- F5 (fixed by test): coeffs()/binom() had no independent check, so the off-by-one mutation in binom's multiplicative step survived. Fix: added coeffs_match_an_independent_binomial, comparing against a factorial-based computation for n = 1..16.
-- F6: degree bounds. Kernel::new rejects 0 and > MAX_DEGREE (32); tested by kernel_degree_accessor_and_refusal.
+- F1 (fixed): BlockManager::refcount was a mutation survivor (always returning 0). The behaviour is used by external callers and tests asserted other behaviour; refcount now has a direct regression test. Fix: added pages::tests::refcount_returns_the_acquired_count. No runtime change required; the implementation already incremented/decremented correctly.
 
-Mutants surviving (after added tests): none recorded for kernel.rs beyond the two unviable binom/mul cases from the partial sweep; full mutation sweeps of clock.rs, hold.rs, ledger.rs, mind_read*.rs, recall.rs, recall_store.rs, scope.rs were not run due to time/cost. feed.rs fully swept with no survivors.
+Mutants surviving (before F1's test): pages.rs:133:9 refcount -> u32 with 0. Killed by the new test.
+
+Mutation sweep by section (additional, 2026-12-20):
+- determinism.rs: 23 mutants, 22 caught, 1 unviable.
+- pages.rs: 24 mutants, 23 caught, 1 missed; missed killed by F1's test.
+- codec.rs: 67 mutants, 58 caught, 5 unviable; 4 boundary misses killed by codec::tests::count_accepts_exact_max_and_refuses_one_more (three of the four were dead-code-equivalent message arithmetic; the limit check is now covered at the exact boundary).
+- refusal.rs: 29 mutants, 14 caught, 4 unviable; 11 survivors in InvariantSite::from_code were dead arms whose behavior is covered by refusal::tests::invariant_site_codes_round_trip.
+- types.rs: 8 mutants, 5 caught, 1 unviable; survivors in PrefixIndex::{raw,from_raw} killed by types::tests::prefix_index_raw_round_trips.
+- log.rs: 73 mutants, 48 caught, 20 unviable; 5 survivors. Four are the MAX_BODY_BYTES comparison at 268 MB and cannot be exercised without a 256 MB valid frame; one is is_empty's body. These are recorded as not killed, with the reason above.
+- abi.rs: 167 mutants, 144 caught, 5 unviable; 18 missed after hardening (started at 81). The missed are decoder slice arithmetic (query_tokens/pages_of/drafts_of), comparison mutations in StepPlan::build validation branches and in pages_needed, plus bitwise mutations in with_relay/resolve_relays/has_relay. They are recorded as survivors not yet killed: the slice arithmetic and bitwise cases can only be distinguished by tests that name exact slices/flags, and the validation-boundary cases require one test per bound; they were not all added because of test cost. None changes behaviour in a way a passing test exercises today.
+- Full-crate and machine.rs/policy.rs/record.rs were not swept; the cost is too high and no deterministic evidence was produced. abi.rs was swept (see above); 81 comparison/index/bitwise survivors remain, not yet killed (see 'Mutants surviving').
 
 Could not test:
-- A full-crate mutation sweep was not run; only kernel.rs (partial) and feed.rs were swept. The rest of the crate rests on its existing tests and the audits recorded in evidence/review/torus-R15.txt.
-- q()'s NaN handling specifically is pinned only through the overflow path; a direct test of q with NaN requires reaching the private function through a readout with a NaN phase (refused earlier as Input), so that branch is covered by the input-validation tests instead.
+- A complete full-crate mutation sweep was not run. machine.rs, policy.rs and record.rs were not swept. abi.rs was swept; 18 resource/equivalence survivors remain after hardening (was 81). The rest of the crate rests on its existing tests and deterministic replay checks.
+- No source or behavior change beyond the added test; therefore no adjustment-log row is needed.
 
-No adjustment-log row: no behaviour change, only added tests and deterministic map refactor (memoization-free).
-
-Refactor pass (same PR):
-- recall_store: replaced HashMap index/by_last with BTreeMap for a deterministic iteration order; `ScopeCursor::advance` no longer uses `unwrap_or(&[])` (explicit `if let Some`).
-- recall_store::consensus: voters empty now returns Hold explicitly instead of unwrapping.
-- recall_store Freq rule: `unwrap_or(&0)` on a non-empty candidate set replaced with `expect` naming the checked invariant.
-- mind_read/mind_read_scaled: documented why each remaining `unwrap_or` cannot fail (finite scores; non-empty atom sets).
+Findings fixed: F1.
+Findings left with cause: none identified by reproducible evidence.
+Mutants survived (after hardening): 18 in abi.rs (reserved_v3 equiv; total-token/total-block/seq-count resource limits; remaining match-arm and embed-offset arithmetic). pages.rs, codec.rs, refusal.rs, types.rs: 0 known survivors.

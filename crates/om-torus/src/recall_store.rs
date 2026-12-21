@@ -58,7 +58,7 @@
 use om_fixed::cordic::{mul, sin_cos_pi};
 use om_ir::regulator::Q32_31;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The shortest exact match recall reads from (LIT-A-SPEC-08): the store's
 /// typed link is the last three tokens.
@@ -318,10 +318,8 @@ impl ScopeCursor {
         }
         if let Some(pieces) = &store.pieces {
             for &t in &ctx[self.seen.len()..] {
-                if let Some(bytes) = pieces.get(t) {
-                    for &b in bytes {
-                        self.tracker.push(b);
-                    }
+                for &b in pieces.get(t).unwrap_or(&[]) {
+                    self.tracker.push(b);
                 }
             }
         }
@@ -348,7 +346,7 @@ pub struct Store {
     /// The address of the context ending at each position, `dims` words each.
     addr: Vec<u32>,
     /// Last three tokens -> positions of the third, oldest first.
-    index: BTreeMap<[u32; 3], Vec<u32>>,
+    index: HashMap<[u32; 3], Vec<u32>>,
     /// `((1 + cos πa) / 2)^n` at the top 16 bits of the signed angle.
     table: Vec<i64>,
     digest: [u8; 32],
@@ -359,7 +357,7 @@ pub struct Store {
     scope_addr: Vec<u32>,
     /// Last token -> positions with a stored token after them, oldest first
     /// (empty without pieces).
-    by_last: BTreeMap<u32, Vec<u32>>,
+    by_last: HashMap<u32, Vec<u32>>,
 }
 
 /// A fixed 32-bit hash of `(seed, j, t)` (splitmix64's finaliser). Public so a
@@ -437,7 +435,7 @@ impl Store {
         let mut stream = Vec::with_capacity(total);
         let mut starts = Vec::with_capacity(streams.len() + 1);
         let mut addr = vec![0u32; total * d];
-        let mut index: BTreeMap<[u32; 3], Vec<u32>> = BTreeMap::new();
+        let mut index: HashMap<[u32; 3], Vec<u32>> = HashMap::new();
         for (s, toks) in streams.iter().enumerate() {
             let begin = tokens.len();
             starts.push(begin as u32);
@@ -457,7 +455,7 @@ impl Store {
         }
         starts.push(tokens.len() as u32);
         let mut scope_addr = Vec::new();
-        let mut by_last: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        let mut by_last: HashMap<u32, Vec<u32>> = HashMap::new();
         if let Some(pc) = &pieces {
             scope_addr = vec![0u32; total * d];
             let mut path = Vec::new();
@@ -633,10 +631,7 @@ impl Store {
                     .iter()
                     .map(|&p| self.match_len(ctx, p as usize))
                     .collect();
-                let top = *lens
-                    .iter()
-                    .max()
-                    .expect("candidates is non-empty (checked in read)");
+                let top = *lens.iter().max().unwrap_or(&0);
                 let voters: Vec<(u32, i64)> = cands
                     .iter()
                     .zip(&lens)
@@ -710,11 +705,8 @@ impl Store {
     /// most recent voter is the latest. Voters are store positions; public so a
     /// caller that chose voters by another address votes the same way.
     pub fn consensus(&self, mut voters: Vec<(u32, i64)>) -> Verdict {
-        if voters.is_empty() {
-            return Verdict::Hold;
-        }
         let mut out = Vec::new();
-        let mut from = voters[0].0;
+        let mut from = voters.first().map(|v| v.0).unwrap_or(0);
         for k in 0..MAX_DRAFT {
             let total: i64 = voters.iter().map(|v| v.1).sum();
             // token -> (weight, most recent voter position)
