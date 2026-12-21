@@ -1,0 +1,2345 @@
+//! `om-loop dispatch` (packet DISPATCH, R22 card sections 12, 14 and 20):
+//! the dispatcher. Given a workspace, a decomposition that passes the
+//! dispatch check and a run template, it gives each slice its own proven
+//! copy of the workspace, starts one real `om-loop` run per slice as a
+//! child process of this same program, collects each slice's result
+//! through the submission check, merges them with the seam check into a
+//! new directory, and writes a chained record that `om-loop dispatch
+//! verify` proves again with no model and no child started.
+//!
+//! ```text
+//! om-loop dispatch --workspace DIR --workspace-commit HEX [--workspace-exclude PATH]...
+//!                  [--workspace-exclude-name NAME]... [--workspace-no-default-excludes]
+//!                  --decomposition FILE --template FILE --out OUT
+//!                  [--parallel N] [--stop-on-failure]
+//! om-loop dispatch --retry-failed PREV --workspace DIR --out OUT [--template FILE]
+//!                  [--parallel N] [--stop-on-failure] [--repeat-same-plan]
+//! om-loop dispatch verify OUT
+//! ```
+//!
+//! Exit codes: 0, every slice finished and the merge was written; 3, the
+//! record was written and a slice failed or the merge was refused (retry
+//! with `--retry-failed`); 1, refused before a record was written, or
+//! `verify` failed (the message names what); 2, a usage error.
+//!
+//! # The run template
+//!
+//! A text of our own, in the style of the turns file
+//! ([`crate::turns_file`]), no JSON:
+//!
+//! ```text
+//! template = "om-loop dispatch template v1" LF setting* task+
+//! setting  = "wall-seconds " n LF        once: each child's wall, in seconds (1 ..= 86400)
+//!          | "arg " text LF               one argument of every child's command line, in order
+//! task     = "task " name " " len LF bytes LF
+//! ```
+//!
+//! `text` is UTF-8 with no control byte; `name` is a slice name of the
+//! decomposition (1 to 64 bytes of `[A-Za-z0-9_-]`), every slice exactly
+//! once; `len` is a decimal with no leading zero (1 to 1 MiB) and `bytes`
+//! exactly that many bytes of UTF-8, the slice's task. Every refusal names
+//! the byte offset. The arguments are held to a list of the run options a
+//! dispatched run may take (endpoint, model, budgets, sampling and the
+//! plan policies). Refused, each with its reason: the options the
+//! dispatcher sets itself (`--out`, `--workspace*`, `--slice*`, the task
+//! file), the ones that name a path or a program on the dispatcher's
+//! machine that every child would share (`--memory`, `--cancel-file`,
+//! `--turns`, `--turns-tool`, `--mcp-*`, `--text-yields`), and every
+//! option not in the list. No child is given a library flag: `om-loop
+//! library` is a subcommand, not a run option, so a child cannot reach the
+//! hosted library at all.
+//!
+//! # What a child is
+//!
+//! Each child is `current_exe()` started with exactly
+//!
+//! ```text
+//! <template args> --out slices/NAME/run --workspace slices/NAME/run/work
+//! --workspace-commit HEX [exclusion flags] --slice plan/decomposition.txt
+//! --slice-name NAME [--code] slices/NAME/task.txt
+//! ```
+//!
+//! with its working directory the dispatch's OUT, so the argument list
+//! names no absolute path and is the list a person types by hand from OUT
+//! to get the same run. `--code` is added when the decomposition names
+//! symbols (version 2) and the template does not give it; such a child
+//! builds its own graph of its copy, as `--slice` requires. The list is in
+//! the record, one `arg` line each.
+//!
+//! # The slice's copy
+//!
+//! A plain copy, file by file, of the files the base manifest lists, read
+//! through the workspace port (so its symbolic-link and identity rules
+//! hold for every byte copied) and written with the source's permission
+//! bits. Identity is proven, not assumed: the copy's own manifest, built
+//! under the run's exclusions and commit, must have the base's digest, or
+//! the dispatch stops naming both. The copy is the child's `run/work`,
+//! which is also the working directory of the child's `shell` tool, so a
+//! slice's edits land in its own copy and nowhere else the dispatcher
+//! reads.
+//!
+//! Why a copy and not a git worktree or a reflink: the workspace port
+//! needs only a directory of regular files with no symbolic link, and the
+//! manifest is defined by the files the exclusions leave in. A git
+//! worktree would carry every tracked file, excluded ones included (a key
+//! file the default set refuses), plus a `.git` link into the base
+//! repository that a child's unconfined shell could write through; and it
+//! requires the workspace to be a git repository at a commit, which the
+//! port never checks. A reflink is not in the standard library, is
+//! file-system specific, and would save only disk space on trees this
+//! size. The copy carries exactly the manifest.
+//!
+//! A pristine copy of the base is kept at OUT/base (proven the same way);
+//! every slice copy is made from it, the version 2 graph checks read it,
+//! and `verify` reads it, so nothing after the start depends on the live
+//! workspace except the one check that it has not moved: at the merge the
+//! live workspace's manifest is built again and must still be the base,
+//! or the merge is refused and recorded as refused.
+//!
+//! # A slice's result
+//!
+//! A slice succeeds when its child exits 0, its `run.txt` says `outcome:
+//! Finished`, its `loop.log` verifies against its `loop.head`, and the
+//! manifest of its copy passes the submission check of its slice
+//! ([`crate::slice_command::submit_tree`], the same code `om-loop slice
+//! submit` runs). Otherwise it fails, and the record says where (the
+//! site) and why (the cause) in the child's own words: `spawn` (the child
+//! could not start, or its copy could not be made), `child-exit` (a
+//! non-zero exit: the cause is the child's `run.txt` `error:` line or its
+//! last line on standard error), `child-wall` (stopped at the template's
+//! wall), `run-record` (the child's record does not verify),
+//! `run-outcome` (the run closed with another outcome, named as the run
+//! names it: `TimeBudget`, `ModelFailed(..)`, ...), `submission` (the copy
+//! changed a path outside the slice's interior; the cause is the
+//! submission check's refusal), and `stopped` (killed or never started
+//! because another slice failed under `--stop-on-failure`). A failure does
+//! not stop the others unless `--stop-on-failure`.
+//!
+//! The merge is made only when every slice succeeded: a merge that left a
+//! failed slice out would be a tree no decomposition describes. It is
+//! [`crate::slice_command::merge_trees`] (the merge and, for version 2,
+//! the splice proof in the graph of the merged tree), written to
+//! OUT/merged, never to the base, and its manifest must be the merge's.
+//!
+//! # The record
+//!
+//! `dispatch.record` is a chain of entries, `dispatch.head` its head in
+//! hex:
+//!
+//! ```text
+//! record = "om-dispatch record v1" LF entry+
+//! entry  = "entry " n " " prev-hex " " len LF body LF
+//! digest = SHA-256("om-dispatch-entry-v1" 0 n:u32le prev:32 len:u32le body)
+//! ```
+//!
+//! `n` counts from 1, `prev` is the digest of the entry before (32 zero
+//! bytes for the first) and the head is the last entry's digest. Each body
+//! is `key value` lines. Entry 1 is the plan: attempt number, the previous
+//! attempt's head, the decomposition's, base manifest's and template's
+//! digests, commit, exclusion flags, child wall, the program's SHA-256, the
+//! version 2 graph's digest, each slice with its resolved digest, its
+//! task's digest and its approach digest, and whether the caller declared
+//! a repeat. Then one entry per slice in name order: its copy's digest,
+//! its child's arguments, and its status with, when it ran, the exit code,
+//! the run's outcome, its log head and plan digest, and the submission's
+//! manifest digest and change set digest; or its site and cause. The last
+//! is the merge: status, the live base's manifest at merge time, the
+//! merged manifest's digest, the digests of the merge text and of the full
+//! seam list, and the written tree's manifest digest.
+//!
+//! Nothing clock-derived is digested: a timeout is recorded as the
+//! template's wall, a constant of the plan, never as a time measured; the
+//! parallelism and `--stop-on-failure` are not in the plan's bytes either
+//! (they schedule, they do not decide what a slice does), and are written
+//! to the undigested `dispatch.txt`. Each child's own record carries what
+//! the run records carry by their own rules.
+//!
+//! # What `verify` proves
+//!
+//! `om-loop dispatch verify OUT` reads the record and proves its head
+//! again; checks the plan files against the plan's digests and OUT/base
+//! against the base; for every slice that succeeded reads the child's
+//! `loop.log` against its recorded head, decodes its `plan.bin` against
+//! its recorded digest and replays the run from its store (no model),
+//! rebuilds the manifest of its copy and requires the recorded
+//! submission, and runs the submission check again for the recorded
+//! change set; for a carried slice it verifies the earlier attempt
+//! (`previous.path`, undigested, must lead to the attempt whose head the
+//! plan names); and it runs the merge again from the submissions and
+//! requires the recorded merged digest, merge text and seams, and the
+//! manifest of OUT/merged. Every failure names the slice or file. It
+//! starts no child and asks no model.
+//!
+//! # Fail forward (R22 card section 12)
+//!
+//! `--retry-failed PREV` verifies PREV, then starts only the slices that
+//! did not succeed there, in a new OUT whose plan names PREV's head as its
+//! previous attempt; the slices that succeeded are carried by reference
+//! (their submission digest and PREV's head), never copied or run again,
+//! and PREV is never written to. The template may be replaced with
+//! `--template`. A slice that ran and failed in PREV is refused if its
+//! approach digest (SHA-256 of the template's settings and arguments and
+//! the slice's task) is byte for byte the one it failed with, naming the
+//! slice and PREV's head, unless the caller passes `--repeat-same-plan`,
+//! which is then recorded in the plan. A slice PREV never started may run
+//! unchanged.
+//!
+//! # The frontier, read 2026-12-21, and what is taken
+//!
+//! - Claude Code's worktree isolation
+//!   (<https://code.claude.com/docs/en/worktrees>, read 2026-12-21): each
+//!   subagent gets a git worktree of tracked files on its own branch;
+//!   gitignored files are copied only by an opt-in list; a worktree with
+//!   no changes is removed, one with changes kept; it notes that a
+//!   command can still write into the main checkout with `cp` or a shell
+//!   redirect. Taken: one isolated tree per agent, kept after the run.
+//!   Refused: the git worktree itself (see the copy, above) and a merge by
+//!   git branch, because our merge is by slice ownership with the seams
+//!   named, and the record must prove each tree's bytes by digest.
+//! - "Parallel agent conflicts: semantic merges, shared state, and
+//!   isolation" (<https://flaviocopes.com/parallel-agent-conflicts/>, read
+//!   2026-12-21, stored copy of 2026-12-20): a git merge can exit 0 and
+//!   still break the program when one branch changes a signature another
+//!   calls; shared runtime state (ports, databases) collides across
+//!   worktrees; it recommends explicit file ownership, a serialized
+//!   integration gate, and two or three concurrent writers at most.
+//!   Taken: ownership is the decomposition's and is checked twice (at
+//!   dispatch and at submission); the seams that moved are named at merge
+//!   (and computed by the code graph for version 2), which is the
+//!   semantic-merge case that article shows git missing; concurrency is
+//!   bounded and defaults to 1; shared state a child would write
+//!   (`--memory`, a cancel file) is refused in the template. Not taken: a
+//!   test gate after the merge, which is the caller's (this command
+//!   proves the merge as bytes and symbols, not as a build).
+//!
+//! What both leave out and this command keeps: a replayable record of
+//! every sub-run and of the merge, proven again without a model, and a
+//! retry that is refused when it repeats the failed approach.
+//!
+//! Provenance: written in this repository (packet DISPATCH, 2026-12-21).
+//! No code from other repositories.
+
+use crate::slice_command::{
+    canonical_exclusions, check_tree, commit_hex, exclusion_flag, manifest_of, merge_trees,
+    submit_tree, tree_graph, TreeSubmission, WORKSPACE_NAME,
+};
+use crate::workspace::DirWorkspace;
+use om_code::port::LinkedCode;
+use om_harness::agent::code::CodePort;
+use om_harness::agent::slice::{Decomposition, Manifest, Merged};
+use om_harness::agent::workspace::READ_LIMIT;
+use om_harness::{replay_loop, sha256, DirStore, LoopLog, WorkspacePort};
+use om_ir::harness::Digest32;
+use om_ir::harness_loop::{EntryKind, Exclusion, LoopPlan};
+use std::collections::VecDeque;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
+
+/// The first line of a run template.
+pub const TEMPLATE_HEADER: &[u8] = b"om-loop dispatch template v1\n";
+/// The first line of a dispatch record.
+pub const RECORD_HEADER: &str = "om-dispatch record v1";
+/// The domain of an entry's digest.
+const ENTRY_DOMAIN: &[u8] = b"om-dispatch-entry-v1";
+/// The domain of a run content digest.
+const CONTENT_DOMAIN: &[u8] = b"om-dispatch-run-content-v1";
+/// The domain of an approach digest.
+const APPROACH_DOMAIN: &[u8] = b"om-dispatch-approach-v1";
+/// A task's largest length.
+pub const MAX_TASK_BYTES: u64 = 1 << 20;
+/// The largest child wall.
+pub const MAX_WALL_SECONDS: u64 = 86_400;
+/// The longest cause kept in a record.
+const MAX_CAUSE_BYTES: usize = 512;
+/// The most children at once.
+pub const MAX_PARALLEL: usize = 64;
+/// How often running children are looked at.
+const POLL: Duration = Duration::from_millis(10);
+
+/// Run options that take a value and that a dispatched run may take.
+pub const VALUE_OPTIONS: &[&str] = &[
+    "--endpoint",
+    "--model",
+    "--context-window",
+    "--api-key-env",
+    "--token-ceiling",
+    "--max-turns",
+    "--max-tool-calls",
+    "--wall-seconds",
+    "--model-call-seconds",
+    "--max-output-tokens",
+    "--temperature-milli",
+    "--seed",
+    "--archive-trigger-permille",
+    "--archive-keep-turns",
+    "--verifier",
+    "--judge",
+    "--campaign",
+    "--build-tool",
+    "--stall-limit",
+    "--reset-trigger-permille",
+    "--reset-budget-permille",
+    "--readback-limit",
+    "--graph-depth",
+    "--graph-file-budget-permille",
+    "--code-max-seams",
+    "--summary-grace-seconds",
+];
+
+/// Run options with no value that a dispatched run may take.
+pub const FLAG_OPTIONS: &[&str] = &[
+    "--tokens-unlimited",
+    "--no-executor",
+    "--no-lane",
+    "--hooks",
+    "--legacy-history",
+    "--pre-live-plan",
+    "--code",
+];
+
+/// Run options a template may not give, and why.
+const REFUSED_OPTIONS: &[(&str, &str)] = &[
+    ("--out", "the dispatcher gives each child its own output directory"),
+    ("--workspace", "the dispatcher gives each child its own copy"),
+    ("--workspace-commit", "the dispatcher gives the commit of the base"),
+    ("--workspace-exclude", "the exclusions are the dispatch's, given to every child"),
+    ("--workspace-exclude-name", "the exclusions are the dispatch's, given to every child"),
+    ("--workspace-no-default-excludes", "the exclusions are the dispatch's, given to every child"),
+    ("--slice", "the dispatcher scopes each child to its slice"),
+    ("--slice-name", "the dispatcher scopes each child to its slice"),
+    ("--memory", "one memory shard written by every child would make each run depend on the others' order"),
+    ("--memory-recall-k", "the template gives no memory"),
+    ("--cancel-file", "a cancel file would be shared by every child; the dispatcher stops a child at its wall"),
+    ("--turns", "user turns are per task, not per dispatch; not built for a dispatch"),
+    ("--turns-tool", "a turn source is a program every child would share; not built for a dispatch"),
+    ("--text-yields", "needs a turn source, which a dispatch does not give"),
+    ("--mcp-server", "an MCP server is a program on this machine every child would start; not built for a dispatch"),
+    ("--mcp-server-sha256", "an MCP server is not built for a dispatch"),
+    ("--mcp-tool", "an MCP server is not built for a dispatch"),
+    ("--mcp-arg", "an MCP server is not built for a dispatch"),
+    ("--mcp-env", "an MCP server is not built for a dispatch"),
+];
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A digest from 64 lowercase hex digits.
+pub fn digest_from_hex(text: &str) -> Option<Digest32> {
+    let b = text.as_bytes();
+    if b.len() != 64 || !b.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(Digest32(out))
+}
+
+fn valid_name(name: &[u8]) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+}
+
+fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
+    out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+    out.extend_from_slice(b);
+}
+
+// ------------------------------------------------------------------ template
+
+/// A parsed run template.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Template {
+    pub wall_seconds: u64,
+    pub args: Vec<String>,
+    /// By slice name, ascending.
+    pub tasks: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+fn template_fault(what: &str, at: usize) -> String {
+    format!("the run template: {what} (offset={at})")
+}
+
+/// A decimal with no sign and no leading zero.
+fn decimal(field: &[u8]) -> Option<u64> {
+    let ok = !field.is_empty()
+        && field.iter().all(u8::is_ascii_digit)
+        && (field == b"0" || field[0] != b'0')
+        && field.len() <= 19;
+    if !ok {
+        return None;
+    }
+    Some(field.iter().fold(0u64, |v, d| v * 10 + u64::from(d - b'0')))
+}
+
+/// Checks a template's argument list against the options a dispatched run
+/// may take.
+pub fn check_template_args(args: &[String]) -> Result<(), String> {
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if let Some((_, why)) = REFUSED_OPTIONS.iter().find(|(o, _)| *o == a) {
+            return Err(format!("the run template may not give {a}: {why}"));
+        }
+        if VALUE_OPTIONS.contains(&a) {
+            if i + 1 >= args.len() {
+                return Err(format!("the run template gives {a} with no value"));
+            }
+            i += 2;
+        } else if FLAG_OPTIONS.contains(&a) {
+            i += 1;
+        } else if a.starts_with("--") {
+            return Err(format!(
+                "the run template gives {a}, which is not an option a dispatched run may take"
+            ));
+        } else {
+            return Err(format!(
+                "the run template gives the argument {a:?} where an option is expected (the task file is the dispatcher's)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Reads a run template (the module docs).
+pub fn parse_template(bytes: &[u8]) -> Result<Template, String> {
+    if !bytes.starts_with(TEMPLATE_HEADER) {
+        return Err(template_fault(
+            "the file does not begin with the line \"om-loop dispatch template v1\"",
+            0,
+        ));
+    }
+    let mut at = TEMPLATE_HEADER.len();
+    let mut wall: Option<u64> = None;
+    let mut args: Vec<String> = Vec::new();
+    let mut tasks: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    while at < bytes.len() {
+        let Some(len) = bytes[at..].iter().position(|b| *b == b'\n') else {
+            return Err(template_fault("a line does not end in a line feed", at));
+        };
+        let line = &bytes[at..at + len];
+        let next = at + len + 1;
+        if let Some(rest) = line.strip_prefix(b"task ") {
+            let mut parts = rest.splitn(2, |b| *b == b' ');
+            let (Some(name), Some(n)) = (parts.next(), parts.next()) else {
+                return Err(template_fault("a task line is not `task NAME LEN`", at));
+            };
+            if !valid_name(name) {
+                return Err(template_fault(
+                    "a task's name is not 1 to 64 bytes of [A-Za-z0-9_-]",
+                    at,
+                ));
+            }
+            let Some(n) = decimal(n).filter(|n| (1..=MAX_TASK_BYTES).contains(n)) else {
+                return Err(template_fault(
+                    "a task's length is not a decimal from 1 to 1048576 with no leading zero",
+                    at,
+                ));
+            };
+            let end = next + n as usize;
+            if end > bytes.len() {
+                return Err(template_fault("a task is cut short", next));
+            }
+            let text = &bytes[next..end];
+            if std::str::from_utf8(text).is_err() {
+                return Err(template_fault("a task is not UTF-8", next));
+            }
+            if bytes.get(end) != Some(&b'\n') {
+                return Err(template_fault(
+                    "a task's bytes are not followed by a line feed",
+                    end,
+                ));
+            }
+            if tasks.iter().any(|(t, _)| t.as_slice() == name) {
+                return Err(template_fault("a slice is given two tasks", at));
+            }
+            tasks.push((name.to_vec(), text.to_vec()));
+            at = end + 1;
+            continue;
+        }
+        if !tasks.is_empty() {
+            return Err(template_fault("a setting follows a task", at));
+        }
+        let Ok(line) = std::str::from_utf8(line) else {
+            return Err(template_fault("a line is not UTF-8", at));
+        };
+        if let Some(v) = line.strip_prefix("wall-seconds ") {
+            if wall.is_some() {
+                return Err(template_fault("wall-seconds is given twice", at));
+            }
+            wall = Some(
+                decimal(v.as_bytes())
+                    .filter(|w| (1..=MAX_WALL_SECONDS).contains(w))
+                    .ok_or_else(|| {
+                        template_fault(
+                            "wall-seconds is not a decimal from 1 to 86400 with no leading zero",
+                            at,
+                        )
+                    })?,
+            );
+        } else if let Some(v) = line.strip_prefix("arg ") {
+            if v.is_empty() || v.chars().any(char::is_control) {
+                return Err(template_fault(
+                    "an argument is empty or holds a control character",
+                    at,
+                ));
+            }
+            args.push(v.to_string());
+        } else {
+            return Err(template_fault(
+                "a line is not `wall-seconds N`, `arg TEXT` or `task NAME LEN`",
+                at,
+            ));
+        }
+        at = next;
+    }
+    let Some(wall_seconds) = wall else {
+        return Err(template_fault("wall-seconds is not given", at));
+    };
+    if tasks.is_empty() {
+        return Err(template_fault("no task is given", at));
+    }
+    check_template_args(&args)?;
+    tasks.sort();
+    Ok(Template {
+        wall_seconds,
+        args,
+        tasks,
+    })
+}
+
+impl Template {
+    /// The task of slice `name`.
+    pub fn task(&self, name: &[u8]) -> Option<&[u8]> {
+        self.tasks
+            .iter()
+            .find(|(n, _)| n.as_slice() == name)
+            .map(|(_, t)| t.as_slice())
+    }
+
+    /// The approach digest of slice `name`: the settings, the arguments
+    /// and its task. `None` when the template gives it no task.
+    pub fn approach(&self, name: &[u8]) -> Option<Digest32> {
+        let task = self.task(name)?;
+        let mut b = Vec::new();
+        put_bytes(&mut b, APPROACH_DOMAIN);
+        b.extend_from_slice(&self.wall_seconds.to_le_bytes());
+        b.extend_from_slice(&(self.args.len() as u32).to_le_bytes());
+        for a in &self.args {
+            put_bytes(&mut b, a.as_bytes());
+        }
+        put_bytes(&mut b, task);
+        Some(sha256(&b))
+    }
+}
+
+/// Every slice of `d` must have exactly one task and every task a slice.
+fn tasks_cover(d: &Decomposition, t: &Template) -> Result<(), String> {
+    for s in &d.slices {
+        if t.task(&s.name).is_none() {
+            return Err(format!(
+                "the run template gives no task for slice {:?}",
+                String::from_utf8_lossy(&s.name)
+            ));
+        }
+    }
+    for (name, _) in &t.tasks {
+        if d.slice(name).is_none() {
+            return Err(format!(
+                "the run template gives a task for {:?}, which names no slice of the decomposition",
+                String::from_utf8_lossy(name)
+            ));
+        }
+    }
+    Ok(())
+}
+
+// -------------------------------------------------------------------- record
+
+fn entry_digest(n: u32, prev: Digest32, body: &[u8]) -> Digest32 {
+    let mut b = Vec::with_capacity(body.len() + 96);
+    put_bytes(&mut b, ENTRY_DOMAIN);
+    b.extend_from_slice(&n.to_le_bytes());
+    b.extend_from_slice(&prev.0);
+    put_bytes(&mut b, body);
+    sha256(&b)
+}
+
+/// The record's text and its head.
+pub fn record_text(bodies: &[String]) -> (String, Digest32) {
+    let mut text = format!("{RECORD_HEADER}\n");
+    let mut prev = Digest32([0; 32]);
+    for (i, body) in bodies.iter().enumerate() {
+        let n = i as u32 + 1;
+        text.push_str(&format!("entry {n} {prev} {}\n{body}\n", body.len()));
+        prev = entry_digest(n, prev, body.as_bytes());
+    }
+    (text, prev)
+}
+
+/// Reads a record and proves its chain: the bodies and the head.
+pub fn parse_record(text: &[u8]) -> Result<(Vec<String>, Digest32), String> {
+    let fault = |what: &str, at: usize| format!("the record: {what} (offset={at})");
+    let header = format!("{RECORD_HEADER}\n");
+    if !text.starts_with(header.as_bytes()) {
+        return Err(fault("it does not begin with its header line", 0));
+    }
+    let mut at = header.len();
+    let mut prev = Digest32([0; 32]);
+    let mut bodies = Vec::new();
+    while at < text.len() {
+        let n = bodies.len() as u32 + 1;
+        let Some(len) = text[at..].iter().position(|b| *b == b'\n') else {
+            return Err(fault("an entry line does not end in a line feed", at));
+        };
+        let line = std::str::from_utf8(&text[at..at + len])
+            .map_err(|_| fault("an entry line is not UTF-8", at))?;
+        let parts: Vec<&str> = line.split(' ').collect();
+        let ["entry", k, p, l] = parts.as_slice() else {
+            return Err(fault("a line is not `entry N PREV LEN`", at));
+        };
+        if decimal(k.as_bytes()) != Some(u64::from(n)) {
+            return Err(fault(&format!("entry {n} is not numbered {n}"), at));
+        }
+        if digest_from_hex(p) != Some(prev) {
+            return Err(fault(
+                &format!("entry {n} does not name the digest of the entry before it"),
+                at,
+            ));
+        }
+        let Some(l) = decimal(l.as_bytes()) else {
+            return Err(fault(&format!("entry {n}'s length is not a decimal"), at));
+        };
+        let start = at + len + 1;
+        let end = start + l as usize;
+        if end >= text.len() || text[end] != b'\n' {
+            return Err(fault(
+                &format!("entry {n}'s body is cut short or not followed by a line feed"),
+                start,
+            ));
+        }
+        let body = std::str::from_utf8(&text[start..end])
+            .map_err(|_| fault(&format!("entry {n}'s body is not UTF-8"), start))?;
+        prev = entry_digest(n, prev, body.as_bytes());
+        bodies.push(body.to_string());
+        at = end + 1;
+    }
+    if bodies.is_empty() {
+        return Err(fault("it holds no entry", at));
+    }
+    Ok((bodies, prev))
+}
+
+/// The `key value` lines of an entry body.
+struct Body(Vec<(String, String)>);
+
+impl Body {
+    fn parse(text: &str) -> Body {
+        Body(
+            text.lines()
+                .map(|l| match l.split_once(' ') {
+                    Some((k, v)) => (k.to_string(), v.to_string()),
+                    None => (l.to_string(), String::new()),
+                })
+                .collect(),
+        )
+    }
+
+    fn get(&self, key: &str) -> Result<&str, String> {
+        let mut it = self.0.iter().filter(|(k, _)| k == key);
+        match (it.next(), it.next()) {
+            (Some((_, v)), None) => Ok(v),
+            (None, _) => Err(format!("an entry holds no `{key}` line")),
+            (Some(_), Some(_)) => Err(format!("an entry holds two `{key}` lines")),
+        }
+    }
+
+    fn all(&self, key: &str) -> Vec<&str> {
+        self.0
+            .iter()
+            .filter(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+            .collect()
+    }
+
+    fn digest(&self, key: &str) -> Result<Digest32, String> {
+        let v = self.get(key)?;
+        digest_from_hex(v).ok_or_else(|| format!("the `{key}` line is not a digest: {v:?}"))
+    }
+}
+
+/// One line of the cause: no line break, at most 512 bytes.
+fn cause_line(text: &str) -> String {
+    let flat: String = text
+        .trim()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let mut end = flat.len().min(MAX_CAUSE_BYTES);
+    while !flat.is_char_boundary(end) {
+        end -= 1;
+    }
+    flat[..end].to_string()
+}
+
+// ------------------------------------------------------------------ the plan
+
+/// The workspace settings of a dispatch.
+#[derive(Clone, Debug)]
+struct Scope {
+    commit: Vec<u8>,
+    no_defaults: bool,
+    declared: Vec<Exclusion>,
+    exclusions: Vec<Exclusion>,
+}
+
+impl Scope {
+    fn new(commit: Vec<u8>, declared: Vec<Exclusion>, no_defaults: bool) -> Result<Scope, String> {
+        let mut declared = declared;
+        declared.sort();
+        declared.dedup();
+        let exclusions = canonical_exclusions(declared.clone(), no_defaults)?;
+        Ok(Scope {
+            commit,
+            no_defaults,
+            declared,
+            exclusions,
+        })
+    }
+
+    /// The flags each child is given.
+    fn flags(&self) -> Vec<String> {
+        let mut out = vec!["--workspace-commit".to_string(), hex(&self.commit)];
+        if self.no_defaults {
+            out.push("--workspace-no-default-excludes".to_string());
+        }
+        for e in &self.declared {
+            match e {
+                Exclusion::Path(p) => {
+                    out.push("--workspace-exclude".to_string());
+                    out.push(String::from_utf8_lossy(p).into_owned());
+                }
+                Exclusion::Name(n) => {
+                    out.push("--workspace-exclude-name".to_string());
+                    out.push(String::from_utf8_lossy(n).into_owned());
+                }
+                Exclusion::NamePrefix(_) | Exclusion::NameSuffix(_) => {}
+            }
+        }
+        out
+    }
+
+    fn lines(&self) -> String {
+        let mut out = format!(
+            "commit {}\ndefault-excludes {}\n",
+            hex(&self.commit),
+            if self.no_defaults { "no" } else { "yes" }
+        );
+        for e in &self.declared {
+            match e {
+                Exclusion::Path(p) => {
+                    out.push_str(&format!("exclude-path {}\n", String::from_utf8_lossy(p)))
+                }
+                Exclusion::Name(n) => {
+                    out.push_str(&format!("exclude-name {}\n", String::from_utf8_lossy(n)))
+                }
+                Exclusion::NamePrefix(_) | Exclusion::NameSuffix(_) => {}
+            }
+        }
+        out
+    }
+
+    fn from_body(b: &Body) -> Result<Scope, String> {
+        let commit = commit_hex(b.get("commit")?)?;
+        let no_defaults = match b.get("default-excludes")? {
+            "yes" => false,
+            "no" => true,
+            other => return Err(format!("the plan's default-excludes is {other:?}")),
+        };
+        let mut declared = Vec::new();
+        for p in b.all("exclude-path") {
+            declared.push(exclusion_flag("--workspace-exclude", p.to_string())?);
+        }
+        for n in b.all("exclude-name") {
+            declared.push(exclusion_flag("--workspace-exclude-name", n.to_string())?);
+        }
+        Scope::new(commit, declared, no_defaults)
+    }
+
+    fn manifest(&self, dir: &Path) -> Result<Manifest, String> {
+        let mut ws = DirWorkspace::open(dir)?;
+        manifest_of(&mut ws, &self.commit, &self.exclusions)
+    }
+}
+
+/// A slice's fate in one attempt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Fate {
+    /// Ran here and succeeded.
+    Ok {
+        exit: i32,
+        outcome: String,
+        log_head: Digest32,
+        content: Digest32,
+        plan: Digest32,
+        submission: Digest32,
+        changes: Digest32,
+    },
+    /// Succeeded in the attempt whose head is `from` (or one before it).
+    Carried {
+        from: Digest32,
+        submission: Digest32,
+        changes: Digest32,
+    },
+    /// Did not succeed.
+    Failed {
+        status: &'static str,
+        site: &'static str,
+        cause: String,
+        exit: Option<i32>,
+        outcome: Option<String>,
+        log_head: Option<Digest32>,
+        content: Option<Digest32>,
+    },
+}
+
+struct SliceRun {
+    name: Vec<u8>,
+    resolved: Digest32,
+    task: Digest32,
+    approach: Digest32,
+    args: Vec<String>,
+    copy: Option<Digest32>,
+    fate: Option<Fate>,
+}
+
+impl SliceRun {
+    fn name(&self) -> String {
+        String::from_utf8_lossy(&self.name).into_owned()
+    }
+
+    fn body(&self) -> String {
+        let mut out = format!("kind slice\nname {}\n", self.name());
+        if let Some(Fate::Carried {
+            from,
+            submission,
+            changes,
+        }) = &self.fate
+        {
+            out.push_str(&format!(
+                "status carried\nfrom {from}\nsubmission {submission}\nchanges {changes}\n"
+            ));
+            return out;
+        }
+        out.push_str(&format!(
+            "resolved {}\ntask {}\ncopy {}\n",
+            self.resolved,
+            self.task,
+            self.copy.map_or("none".to_string(), |d| d.to_string())
+        ));
+        for a in &self.args {
+            out.push_str(&format!("arg {a}\n"));
+        }
+        match &self.fate {
+            Some(Fate::Ok {
+                exit,
+                outcome,
+                content,
+                plan,
+                submission,
+                changes,
+                ..
+            }) => out.push_str(&format!(
+                "status ok\nexit {exit}\noutcome {outcome}\nrun-content {content}\nplan {plan}\nsubmission {submission}\nchanges {changes}\n"
+            )),
+            Some(Fate::Failed {
+                status,
+                site,
+                cause,
+                exit,
+                outcome,
+                content,
+                ..
+            }) => out.push_str(&format!(
+                "status {status}\nfailed-at {site}\ncause {cause}\nexit {}\noutcome {}\nrun-content {}\n",
+                exit.map_or("none".to_string(), |e| e.to_string()),
+                outcome.as_deref().unwrap_or("none"),
+                content.map_or("none".to_string(), |d| d.to_string())
+            )),
+            Some(Fate::Carried { .. }) | None => {
+                out.push_str("status not-started\nfailed-at stopped\ncause never started\n")
+            }
+        }
+        out
+    }
+}
+
+struct PlanFacts<'a> {
+    attempt: u32,
+    previous: Option<Digest32>,
+    decomposition: Digest32,
+    base: Digest32,
+    scope: &'a Scope,
+    template: Digest32,
+    wall: u64,
+    program: Digest32,
+    code: Option<Digest32>,
+    repeat: bool,
+}
+
+fn plan_body(p: &PlanFacts<'_>, slices: &[SliceRun]) -> String {
+    let mut out = format!(
+        "kind plan\nattempt {}\nprevious {}\ndecomposition {}\nbase {}\nworkspace {}\n{}template {}\nchild-wall-seconds {}\nprogram {}\ncode {}\n",
+        p.attempt,
+        p.previous.map_or("none".to_string(), |d| d.to_string()),
+        p.decomposition,
+        p.base,
+        String::from_utf8_lossy(WORKSPACE_NAME),
+        p.scope.lines(),
+        p.template,
+        p.wall,
+        p.program,
+        p.code.map_or("none".to_string(), |d| d.to_string()),
+    );
+    for s in slices {
+        let how = match s.fate {
+            Some(Fate::Carried { .. }) => "carry",
+            Some(_) | None => "run",
+        };
+        out.push_str(&format!(
+            "slice {} {} {} {} {how}\n",
+            s.name(),
+            s.resolved,
+            s.task,
+            s.approach
+        ));
+    }
+    out.push_str(&format!(
+        "repeat {}\n",
+        if p.repeat { "declared" } else { "no" }
+    ));
+    out
+}
+
+// --------------------------------------------------------------- the copies
+
+/// Copies the files `m` lists from `from` to `to` (which must not hold
+/// anything yet), reading each through the workspace port, and proves the
+/// copy: its manifest under `scope` must be `m`.
+fn copy_tree(from: &Path, m: &Manifest, to: &Path, scope: &Scope) -> Result<Digest32, String> {
+    let mut src = DirWorkspace::open(from)?;
+    for e in &m.entries {
+        let rel = String::from_utf8_lossy(&e.path).into_owned();
+        let bytes = src
+            .read(&e.path, READ_LIMIT)
+            .map_err(|f| format!("cannot copy {rel}: {f:?}"))?;
+        let target = to.join(&rel);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+        fs::write(&target, &bytes)
+            .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+        let mode = fs::symlink_metadata(src.root().join(&rel))
+            .map_err(|e| format!("cannot read the permissions of {rel}: {e}"))?
+            .permissions();
+        fs::set_permissions(&target, mode)
+            .map_err(|e| format!("cannot set the permissions of {}: {e}", target.display()))?;
+    }
+    fs::create_dir_all(to).map_err(|e| format!("cannot create {}: {e}", to.display()))?;
+    let copy = scope.manifest(to)?;
+    if copy.digest() != m.digest() {
+        return Err(format!(
+            "the copy at {} is not the base: its manifest is {}, the base's {}",
+            to.display(),
+            copy.digest(),
+            m.digest()
+        ));
+    }
+    Ok(copy.digest())
+}
+
+/// Writes the merged tree to `to`: each path from the spliced bytes or
+/// from the tree whose manifest holds it under the same key, and proves
+/// it: its manifest must be the merged one.
+fn write_merged(
+    merged: &Merged,
+    trees: &[(&Manifest, PathBuf)],
+    to: &Path,
+    scope: &Scope,
+) -> Result<Digest32, String> {
+    let mut opened: Vec<(&Manifest, DirWorkspace)> = Vec::new();
+    for (m, dir) in trees {
+        opened.push((m, DirWorkspace::open(dir)?));
+    }
+    for e in &merged.manifest.entries {
+        let rel = String::from_utf8_lossy(&e.path).into_owned();
+        let bytes = match merged.spliced.iter().find(|(p, _)| p == &e.path) {
+            Some((_, b)) => b.clone(),
+            None => {
+                let Some((_, ws)) = opened
+                    .iter_mut()
+                    .find(|(m, _)| m.get(&e.path).map(|x| x.key) == Some(e.key))
+                else {
+                    return Err(format!("no tree of the merge holds {rel} as merged"));
+                };
+                ws.read(&e.path, READ_LIMIT)
+                    .map_err(|f| format!("cannot read {rel} for the merged tree: {f:?}"))?
+            }
+        };
+        let target = to.join(&rel);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+        fs::write(&target, &bytes)
+            .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+    }
+    fs::create_dir_all(to).map_err(|e| format!("cannot create {}: {e}", to.display()))?;
+    let written = scope.manifest(to)?;
+    if written.digest() != merged.manifest.digest() {
+        return Err(format!(
+            "the merged tree written is not the merge: its manifest is {}, the merge's {}",
+            written.digest(),
+            merged.manifest.digest()
+        ));
+    }
+    Ok(written.digest())
+}
+
+// ---------------------------------------------------------------- children
+
+/// What a finished child's `run.txt` says.
+fn run_txt_line(dir: &Path, key: &str) -> Option<String> {
+    let text = fs::read_to_string(dir.join("run.txt")).ok()?;
+    text.lines()
+        .find_map(|l| l.strip_prefix(&format!("{key}: ")))
+        .map(str::to_string)
+}
+
+fn last_line(path: &Path) -> String {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|t| {
+            t.lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "the child wrote nothing on standard error".to_string())
+}
+
+/// The run content of a child's log: SHA-256 over its entries, in order,
+/// each encoded with the link to the entry before it zeroed and the
+/// elapsed time of every clock reading (`Input`) zeroed; everything else
+/// as recorded. Two runs that differ only in their clock readings have the
+/// same content and different log heads: the readings are in the run's
+/// record by its own rule (ONE_MIND 3.6, contract C36), and the dispatch
+/// record digests this content so that it holds no clock reading.
+pub fn run_content(log: &LoopLog) -> Digest32 {
+    let mut b = Vec::new();
+    put_bytes(&mut b, CONTENT_DOMAIN);
+    b.extend_from_slice(&(log.entries().len() as u64).to_le_bytes());
+    for e in log.entries() {
+        let mut body = e.body().clone();
+        body.prev = Digest32([0; 32]);
+        if let EntryKind::Input { elapsed_millis, .. } = &mut body.kind {
+            *elapsed_millis = 0;
+        }
+        put_bytes(&mut b, &body.encode());
+    }
+    sha256(&b)
+}
+
+/// The child's log head, read back and verified, and its run content.
+fn child_head(run: &Path) -> Result<(Digest32, Digest32), String> {
+    let text = fs::read_to_string(run.join("loop.head"))
+        .map_err(|e| format!("the child left no loop.head: {e}"))?;
+    let head = digest_from_hex(text.trim())
+        .ok_or_else(|| "the child's loop.head is not a digest".to_string())?;
+    let log = LoopLog::read_verified(&run.join("loop.log"), head)
+        .map_err(|e| format!("the child's loop.log does not verify against its head: {e}"))?;
+    Ok((head, run_content(&log)))
+}
+
+/// Everything a dispatch needs to judge a slice once its child ended.
+struct Judge<'a> {
+    out: &'a Path,
+    d: &'a Decomposition,
+    base: &'a Manifest,
+    code: Option<&'a LinkedCode>,
+    scope: &'a Scope,
+}
+
+impl Judge<'_> {
+    fn judge(&self, name: &[u8], code: Option<i32>) -> Fate {
+        let rel = format!("slices/{}", String::from_utf8_lossy(name));
+        let run = self.out.join(&rel).join("run");
+        let outcome = run_txt_line(&run, "outcome");
+        let fail =
+            |site: &'static str, cause: String, read: Option<(Digest32, Digest32)>| Fate::Failed {
+                status: "failed",
+                site,
+                cause: cause_line(&cause),
+                exit: code,
+                outcome: outcome.clone(),
+                log_head: read.map(|r| r.0),
+                content: read.map(|r| r.1),
+            };
+        let Some(0) = code else {
+            let cause = run_txt_line(&run, "error")
+                .unwrap_or_else(|| last_line(&self.out.join(&rel).join("child.stderr")));
+            return fail("child-exit", cause, None);
+        };
+        let (head, content) = match child_head(&run) {
+            Ok(h) => h,
+            Err(why) => return fail("run-record", why, None),
+        };
+        if run_txt_line(&run, "log_head").as_deref() != Some(head.to_string().as_str()) {
+            return fail(
+                "run-record",
+                "the child's run.txt names another log head than its loop.head".to_string(),
+                Some((head, content)),
+            );
+        }
+        let plan = match fs::read(run.join("plan.bin")) {
+            Ok(b) => sha256(&b),
+            Err(e) => {
+                return fail(
+                    "run-record",
+                    format!("the child left no plan.bin: {e}"),
+                    Some((head, content)),
+                )
+            }
+        };
+        match outcome.as_deref() {
+            Some("Finished") => {}
+            Some(other) => {
+                return fail(
+                    "run-outcome",
+                    format!("the run closed {other}, not Finished"),
+                    Some((head, content)),
+                )
+            }
+            None => {
+                return fail(
+                    "run-record",
+                    "the child's run.txt holds no outcome line".to_string(),
+                    Some((head, content)),
+                )
+            }
+        }
+        let work = run.join("work");
+        let submitted = match self.scope.manifest(&work) {
+            Ok(m) => m,
+            Err(why) => return fail("submission", why, Some((head, content))),
+        };
+        match submit_tree(self.d, self.base, self.code, name, &submitted, Some(&work)) {
+            Ok((_, set)) => Fate::Ok {
+                exit: 0,
+                outcome: "Finished".to_string(),
+                log_head: head,
+                content,
+                plan,
+                submission: submitted.digest(),
+                changes: sha256(set.text().as_bytes()),
+            },
+            Err(why) => fail("submission", why, Some((head, content))),
+        }
+    }
+}
+
+struct Running {
+    index: usize,
+    child: Child,
+    deadline: Instant,
+}
+
+/// Runs the slices of `slices` that have no fate yet, at most `parallel`
+/// at once, each in its own copy of OUT/base.
+fn run_children(
+    judge: &Judge<'_>,
+    slices: &mut [SliceRun],
+    parallel: usize,
+    stop_on_failure: bool,
+    wall: u64,
+) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cannot name this program: {e}"))?;
+    let mut pending: VecDeque<usize> = (0..slices.len())
+        .filter(|i| slices[*i].fate.is_none())
+        .collect();
+    let mut running: Vec<Running> = Vec::new();
+    let mut stop: Option<String> = None;
+    loop {
+        while running.len() < parallel && stop.is_none() {
+            let Some(i) = pending.pop_front() else { break };
+            let s = &mut slices[i];
+            let rel = PathBuf::from("slices").join(s.name());
+            let dir = judge.out.join(&rel);
+            let started = (|| -> Result<Child, String> {
+                let work = dir.join("run").join("work");
+                s.copy = Some(copy_tree(
+                    &judge.out.join("base"),
+                    judge.base,
+                    &work,
+                    judge.scope,
+                )?);
+                let stdout = fs::File::create(dir.join("child.stdout"))
+                    .map_err(|e| format!("cannot create the child's stdout file: {e}"))?;
+                let stderr = fs::File::create(dir.join("child.stderr"))
+                    .map_err(|e| format!("cannot create the child's stderr file: {e}"))?;
+                Command::new(&exe)
+                    .args(&s.args)
+                    .current_dir(judge.out)
+                    .stdin(Stdio::null())
+                    .stdout(stdout)
+                    .stderr(stderr)
+                    .spawn()
+                    .map_err(|e| format!("cannot start the child: {e}"))
+            })();
+            match started {
+                Ok(child) => running.push(Running {
+                    index: i,
+                    child,
+                    deadline: Instant::now() + Duration::from_secs(wall),
+                }),
+                Err(why) => {
+                    s.fate = Some(Fate::Failed {
+                        status: "failed",
+                        site: "spawn",
+                        cause: cause_line(&why),
+                        exit: None,
+                        outcome: None,
+                        log_head: None,
+                        content: None,
+                    });
+                    if stop_on_failure {
+                        stop = Some(s.name());
+                    }
+                }
+            }
+        }
+        if running.is_empty() && (pending.is_empty() || stop.is_some()) {
+            break;
+        }
+        std::thread::sleep(POLL);
+        let mut k = 0;
+        while k < running.len() {
+            let r = &mut running[k];
+            let ended = r
+                .child
+                .try_wait()
+                .map_err(|e| format!("cannot wait for a child: {e}"))?;
+            let fate = match ended {
+                Some(status) => Some(judge.judge(&slices[r.index].name, status.code())),
+                None if Instant::now() >= r.deadline => {
+                    r.child
+                        .kill()
+                        .map_err(|e| format!("cannot stop a child at its wall: {e}"))?;
+                    r.child
+                        .wait()
+                        .map_err(|e| format!("cannot reap a child: {e}"))?;
+                    Some(Fate::Failed {
+                        status: "failed",
+                        site: "child-wall",
+                        cause: format!("stopped at the template's wall of {wall} s"),
+                        exit: None,
+                        outcome: None,
+                        log_head: None,
+                        content: None,
+                    })
+                }
+                None => None,
+            };
+            match fate {
+                Some(f) => {
+                    let failed = matches!(f, Fate::Failed { .. });
+                    let r = running.swap_remove(k);
+                    slices[r.index].fate = Some(f);
+                    if failed && stop_on_failure && stop.is_none() {
+                        stop = Some(slices[r.index].name());
+                    }
+                }
+                None => k += 1,
+            }
+        }
+        if let Some(who) = &stop {
+            for mut r in running.drain(..) {
+                r.child
+                    .kill()
+                    .map_err(|e| format!("cannot stop a child: {e}"))?;
+                r.child
+                    .wait()
+                    .map_err(|e| format!("cannot reap a child: {e}"))?;
+                slices[r.index].fate = Some(Fate::Failed {
+                    status: "stopped",
+                    site: "stopped",
+                    cause: format!("stopped because slice {who} failed (--stop-on-failure)"),
+                    exit: None,
+                    outcome: None,
+                    log_head: None,
+                    content: None,
+                });
+            }
+        }
+    }
+    if let Some(who) = &stop {
+        for i in pending {
+            slices[i].fate = Some(Fate::Failed {
+                status: "not-started",
+                site: "stopped",
+                cause: format!("not started because slice {who} failed (--stop-on-failure)"),
+                exit: None,
+                outcome: None,
+                log_head: None,
+                content: None,
+            });
+        }
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------- the dispatch
+
+/// What a dispatch command is asked.
+struct Request {
+    out: PathBuf,
+    workspace: PathBuf,
+    parallel: usize,
+    stop_on_failure: bool,
+    repeat: bool,
+}
+
+/// What a dispatch starts from: a first attempt's inputs, or a verified
+/// earlier attempt.
+struct Start {
+    attempt: u32,
+    previous: Option<(Digest32, PathBuf)>,
+    decomposition_bytes: Vec<u8>,
+    template_bytes: Vec<u8>,
+    scope: Scope,
+    /// From the earlier attempt: each slice's fate there, and its approach.
+    earlier: Vec<(Vec<u8>, Fate, Digest32)>,
+}
+
+fn empty_out(out: &Path) -> Result<(), String> {
+    if let Ok(mut entries) = fs::read_dir(out) {
+        if entries.next().is_some() {
+            return Err(format!(
+                "{} already holds files; a dispatch writes to a new or empty directory",
+                out.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    fs::write(path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// The dispatch. `Ok(true)` when every slice succeeded and the merge was
+/// written; `Ok(false)` when the record was written with a failure.
+fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
+    let d = Decomposition::parse(&start.decomposition_bytes).map_err(|e| e.to_string())?;
+    let template = parse_template(&start.template_bytes)?;
+    tasks_cover(&d, &template)?;
+    empty_out(&req.out)?;
+    // The live workspace must be the decomposition's base, and the check
+    // must pass, before anything is copied.
+    let base = start.scope.manifest(&req.workspace)?;
+    let code = tree_graph(&d, &base, Some(&req.workspace))?;
+    let checked = check_tree(&d, &base, code.as_ref())?;
+    // Fail forward: a slice that failed may not run again unchanged.
+    let mut slices: Vec<SliceRun> = Vec::new();
+    let mut names: Vec<&Vec<u8>> = d.slices.iter().map(|s| &s.name).collect();
+    names.sort();
+    for name in names {
+        let resolved = checked
+            .slice(name)
+            .ok_or_else(|| "the dispatch check resolved no such slice".to_string())?
+            .digest();
+        let task = template
+            .task(name)
+            .ok_or_else(|| "the template gives no such task".to_string())?;
+        let approach = template
+            .approach(name)
+            .ok_or_else(|| "the template gives no such task".to_string())?;
+        let mut fate = None;
+        if let Some((_, earlier, was)) = start.earlier.iter().find(|(n, _, _)| n == name) {
+            let (prev_head, _) = start
+                .previous
+                .as_ref()
+                .ok_or_else(|| "an earlier fate with no earlier attempt".to_string())?;
+            match earlier {
+                Fate::Ok {
+                    submission,
+                    changes,
+                    ..
+                }
+                | Fate::Carried {
+                    submission,
+                    changes,
+                    ..
+                } => {
+                    fate = Some(Fate::Carried {
+                        from: *prev_head,
+                        submission: *submission,
+                        changes: *changes,
+                    })
+                }
+                Fate::Failed { status, .. } if *status == "not-started" => {}
+                Fate::Failed { .. } if *was == approach && !req.repeat => {
+                    return Err(format!(
+                        "slice {} would be retried with the approach it failed with in the attempt {prev_head} (approach {approach}): change its task or the template's settings, or pass --repeat-same-plan to say you are repeating the same thing",
+                        String::from_utf8_lossy(name)
+                    ));
+                }
+                Fate::Failed { .. } => {}
+            }
+        }
+        let n = String::from_utf8_lossy(name).into_owned();
+        let mut args = template.args.clone();
+        args.extend([
+            "--out".to_string(),
+            format!("slices/{n}/run"),
+            "--workspace".to_string(),
+            format!("slices/{n}/run/work"),
+        ]);
+        args.extend(start.scope.flags());
+        args.extend([
+            "--slice".to_string(),
+            "plan/decomposition.txt".to_string(),
+            "--slice-name".to_string(),
+            n.clone(),
+        ]);
+        if d.code.is_some() && !template.args.iter().any(|a| a == "--code") {
+            args.push("--code".to_string());
+        }
+        args.push(format!("slices/{n}/task.txt"));
+        slices.push(SliceRun {
+            name: name.clone(),
+            resolved,
+            task: sha256(task),
+            approach,
+            args,
+            copy: None,
+            fate,
+        });
+    }
+    if slices.iter().all(|s| s.fate.is_some()) {
+        return Err(
+            "every slice already succeeded in the earlier attempt: nothing to retry".to_string(),
+        );
+    }
+
+    // From here on files are written.
+    fs::create_dir_all(&req.out)
+        .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
+    let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
+    write(
+        &out.join("plan/decomposition.txt"),
+        &start.decomposition_bytes,
+    )?;
+    write(&out.join("plan/base.manifest"), base.text().as_bytes())?;
+    write(&out.join("plan/template.txt"), &start.template_bytes)?;
+    if let Some((_, path)) = &start.previous {
+        write(
+            &out.join("previous.path"),
+            format!("{}\n", path.display()).as_bytes(),
+        )?;
+    }
+    copy_tree(&req.workspace, &base, &out.join("base"), &start.scope)?;
+    for s in &slices {
+        if s.fate.is_none() {
+            let task = template.task(&s.name).unwrap_or_default();
+            write(&out.join("slices").join(s.name()).join("task.txt"), task)?;
+        }
+    }
+    let program = std::env::current_exe()
+        .and_then(fs::read)
+        .map(|b| sha256(&b))
+        .map_err(|e| format!("cannot read this program to take its digest: {e}"))?;
+    let judge = Judge {
+        out: &out,
+        d: &d,
+        base: &base,
+        code: code.as_ref(),
+        scope: &start.scope,
+    };
+    run_children(
+        &judge,
+        &mut slices,
+        req.parallel,
+        req.stop_on_failure,
+        template.wall_seconds,
+    )?;
+
+    // The merge, only when every slice succeeded.
+    let failed: Vec<String> = slices
+        .iter()
+        .filter(|s| matches!(s.fate, Some(Fate::Failed { .. }) | None))
+        .map(SliceRun::name)
+        .collect();
+    let merge_body = if !failed.is_empty() {
+        format!(
+            "kind merge\nstatus not-run\ncause slices failed: {}\n",
+            failed.join(" ")
+        )
+    } else {
+        let live = start.scope.manifest(&req.workspace)?;
+        if live.digest() != base.digest() {
+            format!(
+                "kind merge\nstatus refused\ncause the base workspace changed after the copy: its manifest is {}, the base's {}\nbase-at-merge {}\n",
+                live.digest(),
+                base.digest(),
+                live.digest()
+            )
+        } else {
+            let mut subs = Vec::new();
+            for s in &slices {
+                subs.push(submission_of(
+                    &out,
+                    start.previous.as_ref().map(|p| p.1.as_path()),
+                    s,
+                    &start.scope,
+                )?);
+            }
+            let trees: Vec<TreeSubmission> = subs
+                .iter()
+                .map(|(name, m, dir)| TreeSubmission {
+                    slice: name.clone(),
+                    manifest: m.clone(),
+                    dir: Some(dir.clone()),
+                })
+                .collect();
+            match merge_trees(&d, &base, Some(&out.join("base")), code.as_ref(), &trees) {
+                Ok(merged) => {
+                    let mut sources: Vec<(&Manifest, PathBuf)> = vec![(&base, out.join("base"))];
+                    for (_, m, dir) in &subs {
+                        sources.push((m, dir.clone()));
+                    }
+                    let tree = write_merged(&merged, &sources, &out.join("merged"), &start.scope)?;
+                    let text = merged.text();
+                    let seams = merged.seams_text();
+                    write(
+                        &out.join("merge.txt"),
+                        format!("{text}== merged manifest\n{}", merged.manifest.text()).as_bytes(),
+                    )?;
+                    write(&out.join("seams.txt"), seams.as_bytes())?;
+                    format!(
+                        "kind merge\nstatus merged\nbase-at-merge {}\nmerged {}\ntext {}\nseams {}\ntree {tree}\n",
+                        live.digest(),
+                        merged.manifest.digest(),
+                        sha256(text.as_bytes()),
+                        sha256(seams.as_bytes())
+                    )
+                }
+                Err(why) => format!(
+                    "kind merge\nstatus refused\ncause {}\nbase-at-merge {}\n",
+                    cause_line(&why),
+                    live.digest()
+                ),
+            }
+        }
+    };
+    let facts = PlanFacts {
+        attempt: start.attempt,
+        previous: start.previous.as_ref().map(|p| p.0),
+        decomposition: d.digest(),
+        base: base.digest(),
+        scope: &start.scope,
+        template: sha256(&start.template_bytes),
+        wall: template.wall_seconds,
+        program,
+        code: code.as_ref().map(|c| c.graph_digest()),
+        repeat: req.repeat,
+    };
+    let mut bodies = vec![plan_body(&facts, &slices)];
+    bodies.extend(slices.iter().map(SliceRun::body));
+    bodies.push(merge_body.clone());
+    let (text, head) = record_text(&bodies);
+    write(&out.join("dispatch.record"), text.as_bytes())?;
+    write(&out.join("dispatch.head"), format!("{head}\n").as_bytes())?;
+    let mut summary = format!(
+        "dispatch attempt {} head {head}\nparallel {}\nstop-on-failure {}\n",
+        start.attempt,
+        req.parallel,
+        if req.stop_on_failure { "yes" } else { "no" }
+    );
+    for s in &slices {
+        let line = match &s.fate {
+            Some(Fate::Ok { log_head, .. }) => format!("ok log_head={log_head}"),
+            Some(Fate::Carried { from, .. }) => format!("carried from={from}"),
+            Some(Fate::Failed {
+                status,
+                site,
+                cause,
+                ..
+            }) => format!("{status} at={site} cause={cause}"),
+            None => "not-started".to_string(),
+        };
+        summary.push_str(&format!("slice {}: {line}\n", s.name()));
+    }
+    let merged = merge_body.contains("status merged");
+    summary.push_str(&format!(
+        "merge: {}\n",
+        merge_body
+            .lines()
+            .filter(|l| !l.starts_with("kind "))
+            .collect::<Vec<_>>()
+            .join(" ")
+    ));
+    write(&out.join("dispatch.txt"), summary.as_bytes())?;
+    Ok((merged && failed.is_empty(), summary))
+}
+
+/// A succeeded slice's submitted manifest and tree: its own copy when it
+/// ran here, else the earlier attempt's (followed back through each
+/// attempt's `previous.path`).
+fn submission_of(
+    out: &Path,
+    previous: Option<&Path>,
+    s: &SliceRun,
+    scope: &Scope,
+) -> Result<(Vec<u8>, Manifest, PathBuf), String> {
+    match &s.fate {
+        Some(Fate::Ok { submission, .. }) => {
+            let dir = out.join("slices").join(s.name()).join("run").join("work");
+            let m = scope.manifest(&dir)?;
+            if m.digest() != *submission {
+                return Err(format!(
+                    "slice {}: the submitted tree is not the recorded submission",
+                    s.name()
+                ));
+            }
+            Ok((s.name.clone(), m, dir))
+        }
+        Some(Fate::Carried { submission, .. }) => {
+            let prev = previous
+                .ok_or_else(|| format!("slice {}: carried with no earlier attempt", s.name()))?;
+            carried_tree(prev, &s.name, *submission)
+        }
+        Some(Fate::Failed { .. }) | None => Err(format!("slice {} did not succeed", s.name())),
+    }
+}
+
+/// The tree of slice `name` in the attempt at `dir` (or one before it)
+/// whose submission is `submission`.
+fn carried_tree(
+    dir: &Path,
+    name: &[u8],
+    submission: Digest32,
+) -> Result<(Vec<u8>, Manifest, PathBuf), String> {
+    let (bodies, _) = parse_record(
+        &fs::read(dir.join("dispatch.record"))
+            .map_err(|e| format!("cannot read the earlier attempt's record: {e}"))?,
+    )?;
+    let plan = Body::parse(&bodies[0]);
+    let scope = Scope::from_body(&plan)?;
+    for body in &bodies[1..] {
+        let b = Body::parse(body);
+        if b.get("kind")? != "slice" || b.get("name")?.as_bytes() != name {
+            continue;
+        }
+        if b.digest("submission")? != submission {
+            return Err(format!(
+                "slice {}: the earlier attempt holds another submission",
+                String::from_utf8_lossy(name)
+            ));
+        }
+        return match b.get("status")? {
+            "ok" => {
+                let tree = dir
+                    .join("slices")
+                    .join(String::from_utf8_lossy(name).as_ref())
+                    .join("run")
+                    .join("work");
+                let m = scope.manifest(&tree)?;
+                if m.digest() != submission {
+                    return Err(format!(
+                        "slice {}: the submitted tree is not the recorded submission",
+                        String::from_utf8_lossy(name)
+                    ));
+                }
+                Ok((name.to_vec(), m, tree))
+            }
+            "carried" => carried_tree(&previous_dir(dir)?, name, submission),
+            other => Err(format!(
+                "slice {}: carried from an attempt where it is {other}",
+                String::from_utf8_lossy(name)
+            )),
+        };
+    }
+    Err(format!(
+        "slice {}: the earlier attempt holds no such slice",
+        String::from_utf8_lossy(name)
+    ))
+}
+
+fn previous_dir(dir: &Path) -> Result<PathBuf, String> {
+    let text = fs::read_to_string(dir.join("previous.path")).map_err(|e| {
+        format!(
+            "the attempt at {} names an earlier attempt and has no previous.path: {e}",
+            dir.display()
+        )
+    })?;
+    Ok(PathBuf::from(text.trim_end_matches('\n')))
+}
+
+// ------------------------------------------------------------------- verify
+
+/// What `verify` found.
+pub struct Verified {
+    pub head: Digest32,
+    pub attempt: u32,
+    pub slices: Vec<(String, String)>,
+    pub merge: String,
+}
+
+/// Proves a dispatch directory again (the module docs). Every refusal
+/// names the slice or the file.
+pub fn verify(dir: &Path) -> Result<Verified, String> {
+    let text = fs::read(dir.join("dispatch.record"))
+        .map_err(|e| format!("cannot read dispatch.record: {e}"))?;
+    let (bodies, head) = parse_record(&text)?;
+    let head_text = fs::read_to_string(dir.join("dispatch.head"))
+        .map_err(|e| format!("cannot read dispatch.head: {e}"))?;
+    if digest_from_hex(head_text.trim()) != Some(head) {
+        return Err(format!(
+            "the record's head {head} is not the one dispatch.head holds"
+        ));
+    }
+    let plan = Body::parse(&bodies[0]);
+    if plan.get("kind")? != "plan" {
+        return Err("the record's first entry is not the plan".to_string());
+    }
+    let scope = Scope::from_body(&plan)?;
+    let attempt = decimal(plan.get("attempt")?.as_bytes())
+        .ok_or_else(|| "the plan's attempt is not a number".to_string())? as u32;
+    // The plan files.
+    let d_bytes = fs::read(dir.join("plan/decomposition.txt"))
+        .map_err(|e| format!("cannot read plan/decomposition.txt: {e}"))?;
+    let d = Decomposition::parse(&d_bytes).map_err(|e| e.to_string())?;
+    if d.digest() != plan.digest("decomposition")? {
+        return Err("plan/decomposition.txt is not the plan's decomposition".to_string());
+    }
+    let base = Manifest::parse(
+        &fs::read(dir.join("plan/base.manifest"))
+            .map_err(|e| format!("cannot read plan/base.manifest: {e}"))?,
+    )
+    .map_err(|e| e.to_string())?;
+    if base.digest() != plan.digest("base")? {
+        return Err("plan/base.manifest is not the plan's base".to_string());
+    }
+    let t_bytes = fs::read(dir.join("plan/template.txt"))
+        .map_err(|e| format!("cannot read plan/template.txt: {e}"))?;
+    if sha256(&t_bytes) != plan.digest("template")? {
+        return Err("plan/template.txt is not the plan's template".to_string());
+    }
+    if scope.manifest(&dir.join("base"))?.digest() != base.digest() {
+        return Err("the base copy is not the plan's base".to_string());
+    }
+    let code = tree_graph(&d, &base, Some(&dir.join("base")))?;
+    let previous = match plan.get("previous")? {
+        "none" => None,
+        p => {
+            let want = digest_from_hex(p)
+                .ok_or_else(|| "the plan's previous is not a digest".to_string())?;
+            let prev = previous_dir(dir)?;
+            let earlier =
+                verify(&prev).map_err(|e| format!("the earlier attempt does not verify: {e}"))?;
+            if earlier.head != want {
+                return Err(format!(
+                    "previous.path leads to the attempt {}, not the {want} the plan names",
+                    earlier.head
+                ));
+            }
+            Some(prev)
+        }
+    };
+    let last = bodies.len() - 1;
+    let mut report = Vec::new();
+    let mut subs: Vec<(Vec<u8>, Manifest, PathBuf)> = Vec::new();
+    for body in &bodies[1..last] {
+        let b = Body::parse(body);
+        if b.get("kind")? != "slice" {
+            return Err("an entry between the plan and the merge is not a slice".to_string());
+        }
+        let name = b.get("name")?.to_string();
+        let at = |why: String| format!("slice {name}: {why}");
+        let status = b.get("status")?.to_string();
+        match status.as_str() {
+            "ok" => {
+                let run = dir.join("slices").join(&name).join("run");
+                if !run.is_dir() {
+                    return Err(at("the child's run directory is missing".to_string()));
+                }
+                let held = fs::read_to_string(run.join("loop.head"))
+                    .map_err(|e| at(format!("cannot read loop.head: {e}")))?;
+                let head = digest_from_hex(held.trim())
+                    .ok_or_else(|| at("the child's loop.head is not a digest".to_string()))?;
+                let log = LoopLog::read_verified(&run.join("loop.log"), head)
+                    .map_err(|e| at(format!("the child's record does not verify: {e}")))?;
+                let plan_bytes = fs::read(run.join("plan.bin"))
+                    .map_err(|e| at(format!("cannot read plan.bin: {e}")))?;
+                if sha256(&plan_bytes) != b.digest("plan").map_err(at)? {
+                    return Err(at(
+                        "the child's plan.bin is not the recorded plan".to_string()
+                    ));
+                }
+                let child_plan = LoopPlan::decode(&plan_bytes)
+                    .map_err(|e| at(format!("the child's plan does not decode: {e}")))?;
+                let mut store = DirStore::open(run.join("store"))
+                    .map_err(|e| at(format!("cannot open the child's store: {e}")))?;
+                let again = replay_loop(&child_plan, &log, &mut store)
+                    .map_err(|e| at(format!("the child's run does not replay: {e}")))?;
+                if again.log.head() != head {
+                    return Err(at("the child's run replays to another head".to_string()));
+                }
+                if run_content(&log) != b.digest("run-content").map_err(at)? {
+                    return Err(at(
+                        "the child's run is not the recorded run (its content differs)".to_string(),
+                    ));
+                }
+                let work = run.join("work");
+                let m = scope.manifest(&work).map_err(at)?;
+                if m.digest() != b.digest("submission").map_err(at)? {
+                    return Err(at(
+                        "the submitted tree is not the recorded submission".to_string()
+                    ));
+                }
+                let (_, set) =
+                    submit_tree(&d, &base, code.as_ref(), name.as_bytes(), &m, Some(&work))
+                        .map_err(at)?;
+                if sha256(set.text().as_bytes()) != b.digest("changes").map_err(at)? {
+                    return Err(at("the change set is not the recorded one".to_string()));
+                }
+                subs.push((name.as_bytes().to_vec(), m, work));
+                report.push((name, format!("ok, replayed to {head}")));
+            }
+            "carried" => {
+                let prev = previous
+                    .as_ref()
+                    .ok_or_else(|| at("carried with no earlier attempt".to_string()))?;
+                let submission = b.digest("submission").map_err(at)?;
+                let found = carried_tree(prev, name.as_bytes(), submission).map_err(at)?;
+                subs.push(found);
+                report.push((name, format!("carried, submission {submission}")));
+            }
+            other => {
+                report.push((name, other.to_string()));
+            }
+        }
+    }
+    let merge = Body::parse(&bodies[last]);
+    if merge.get("kind")? != "merge" {
+        return Err("the record's last entry is not the merge".to_string());
+    }
+    let merge_status = merge.get("status")?.to_string();
+    if merge_status == "merged" {
+        if subs.len() + 2 != bodies.len() {
+            return Err("the merge is recorded although a slice did not succeed".to_string());
+        }
+        let trees: Vec<TreeSubmission> = subs
+            .iter()
+            .map(|(n, m, dir)| TreeSubmission {
+                slice: n.clone(),
+                manifest: m.clone(),
+                dir: Some(dir.clone()),
+            })
+            .collect();
+        let merged = merge_trees(&d, &base, Some(&dir.join("base")), code.as_ref(), &trees)?;
+        if merged.manifest.digest() != merge.digest("merged")? {
+            return Err("the merge made again is not the recorded merge".to_string());
+        }
+        if sha256(merged.text().as_bytes()) != merge.digest("text")? {
+            return Err("the merge text made again is not the recorded one".to_string());
+        }
+        if sha256(merged.seams_text().as_bytes()) != merge.digest("seams")? {
+            return Err("the seams made again are not the recorded ones".to_string());
+        }
+        let written = scope.manifest(&dir.join("merged"))?;
+        if written.digest() != merge.digest("tree")? || written.digest() != merged.manifest.digest()
+        {
+            return Err(format!(
+                "the merged tree is not the recorded merge: its manifest is {}",
+                written.digest()
+            ));
+        }
+    }
+    Ok(Verified {
+        head,
+        attempt,
+        slices: report,
+        merge: merge_status,
+    })
+}
+
+// ------------------------------------------------------------------ command
+
+fn usage(why: &str) -> ExitCode {
+    eprintln!("om-loop dispatch: {why}");
+    eprintln!(
+        "usage: om-loop dispatch --workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] \
+         [--workspace-exclude-name NAME...] [--workspace-no-default-excludes] --decomposition FILE \
+         --template FILE --out OUT [--parallel N] [--stop-on-failure]\n       \
+         om-loop dispatch --retry-failed PREV --workspace DIR --out OUT [--template FILE] [--parallel N] \
+         [--stop-on-failure] [--repeat-same-plan]\n       \
+         om-loop dispatch verify OUT"
+    );
+    ExitCode::from(2)
+}
+
+fn read(path: &Path, what: &str) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|e| format!("cannot read the {what} {}: {e}", path.display()))
+}
+
+/// The earlier attempt's facts for `--retry-failed`.
+fn earlier(prev: &Path) -> Result<Start, String> {
+    let verified = verify(prev)
+        .map_err(|e| format!("--retry-failed: {} does not verify: {e}", prev.display()))?;
+    let (bodies, _) = parse_record(&read(&prev.join("dispatch.record"), "record")?)?;
+    let plan = Body::parse(&bodies[0]);
+    let scope = Scope::from_body(&plan)?;
+    let mut approaches: Vec<(String, Digest32)> = Vec::new();
+    for line in plan.all("slice") {
+        let parts: Vec<&str> = line.split(' ').collect();
+        let [name, _, _, approach, _] = parts.as_slice() else {
+            return Err(format!(
+                "the earlier plan's slice line {line:?} is malformed"
+            ));
+        };
+        let a = digest_from_hex(approach)
+            .ok_or_else(|| format!("the earlier plan's slice line {line:?} is malformed"))?;
+        approaches.push((name.to_string(), a));
+    }
+    let mut fates = Vec::new();
+    for body in &bodies[1..bodies.len() - 1] {
+        let b = Body::parse(body);
+        let name = b.get("name")?.to_string();
+        let fate = match b.get("status")? {
+            "ok" => Fate::Ok {
+                exit: 0,
+                outcome: "Finished".to_string(),
+                log_head: b.digest("run-content")?,
+                content: b.digest("run-content")?,
+                plan: b.digest("plan")?,
+                submission: b.digest("submission")?,
+                changes: b.digest("changes")?,
+            },
+            "carried" => Fate::Carried {
+                from: b.digest("from")?,
+                submission: b.digest("submission")?,
+                changes: b.digest("changes")?,
+            },
+            "not-started" => Fate::Failed {
+                status: "not-started",
+                site: "stopped",
+                cause: String::new(),
+                exit: None,
+                outcome: None,
+                log_head: None,
+                content: None,
+            },
+            _ => Fate::Failed {
+                status: "failed",
+                site: "",
+                cause: String::new(),
+                exit: None,
+                outcome: None,
+                log_head: None,
+                content: None,
+            },
+        };
+        let approach = approaches
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, a)| *a)
+            .ok_or_else(|| format!("the earlier plan lists no slice {name}"))?;
+        fates.push((name.into_bytes(), fate, approach));
+    }
+    let prev_canon = fs::canonicalize(prev).map_err(|e| e.to_string())?;
+    Ok(Start {
+        attempt: verified.attempt + 1,
+        previous: Some((verified.head, prev_canon)),
+        decomposition_bytes: read(&prev.join("plan/decomposition.txt"), "decomposition")?,
+        template_bytes: read(&prev.join("plan/template.txt"), "template")?,
+        scope,
+        earlier: fates,
+    })
+}
+
+/// `om-loop dispatch ...` (the arguments after `dispatch`).
+pub fn dispatch_command(args: &[String]) -> ExitCode {
+    if args.first().map(String::as_str) == Some("verify") {
+        let [_, dir] = args else {
+            return usage("verify takes one directory");
+        };
+        return match verify(Path::new(dir)) {
+            Ok(v) => {
+                println!("dispatch verified: head {} attempt {}", v.head, v.attempt);
+                for (name, what) in &v.slices {
+                    println!("slice {name}: {what}");
+                }
+                println!("merge: {}", v.merge);
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("om-loop dispatch verify: {why}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    let mut workspace: Option<PathBuf> = None;
+    let mut commit: Option<Vec<u8>> = None;
+    let mut declared = Vec::new();
+    let mut no_defaults = false;
+    let mut decomposition: Option<PathBuf> = None;
+    let mut template: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut parallel = 1usize;
+    let mut stop_on_failure = false;
+    let mut retry: Option<PathBuf> = None;
+    let mut repeat = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
+        let step: Result<(), String> = match a.as_str() {
+            "--workspace" => value(a).map(|v| workspace = Some(v.into())),
+            "--workspace-commit" => value(a)
+                .and_then(|v| commit_hex(&v))
+                .map(|c| commit = Some(c)),
+            "--workspace-exclude" | "--workspace-exclude-name" => value(a)
+                .and_then(|v| exclusion_flag(a, v))
+                .map(|e| declared.push(e)),
+            "--workspace-no-default-excludes" => {
+                no_defaults = true;
+                Ok(())
+            }
+            "--decomposition" => value(a).map(|v| decomposition = Some(v.into())),
+            "--template" => value(a).map(|v| template = Some(v.into())),
+            "--out" => value(a).map(|v| out = Some(v.into())),
+            "--parallel" => value(a).and_then(|v| match v.parse::<usize>() {
+                Ok(n) if (1..=MAX_PARALLEL).contains(&n) => {
+                    parallel = n;
+                    Ok(())
+                }
+                _ => Err(format!(
+                    "--parallel needs a number from 1 to {MAX_PARALLEL}, got {v:?}"
+                )),
+            }),
+            "--stop-on-failure" => {
+                stop_on_failure = true;
+                Ok(())
+            }
+            "--retry-failed" => value(a).map(|v| retry = Some(v.into())),
+            "--repeat-same-plan" => {
+                repeat = true;
+                Ok(())
+            }
+            other => Err(format!("unknown argument {other:?}")),
+        };
+        if let Err(why) = step {
+            return usage(&why);
+        }
+    }
+    let (Some(workspace), Some(out)) = (workspace, out) else {
+        return usage("--workspace and --out are required");
+    };
+    let start = match &retry {
+        None => {
+            if repeat {
+                return usage("--repeat-same-plan belongs to --retry-failed");
+            }
+            let (Some(commit), Some(decomposition), Some(template)) =
+                (commit, decomposition, template)
+            else {
+                return usage(
+                    "a first attempt needs --workspace-commit, --decomposition and --template",
+                );
+            };
+            (|| {
+                Ok(Start {
+                    attempt: 1,
+                    previous: None,
+                    decomposition_bytes: read(&decomposition, "decomposition")?,
+                    template_bytes: read(&template, "run template")?,
+                    scope: Scope::new(commit, declared, no_defaults)?,
+                    earlier: Vec::new(),
+                })
+            })()
+        }
+        Some(prev) => {
+            if commit.is_some() || decomposition.is_some() || !declared.is_empty() || no_defaults {
+                return usage(
+                    "--retry-failed takes the commit, the exclusions and the decomposition of the earlier attempt; give only --workspace, --out and optionally --template",
+                );
+            }
+            earlier(prev).and_then(|mut s| {
+                if let Some(t) = &template {
+                    s.template_bytes = read(t, "run template")?;
+                }
+                Ok(s)
+            })
+        }
+    };
+    let start: Start = match start {
+        Ok(s) => s,
+        Err(why) => {
+            eprintln!("om-loop dispatch: {why}");
+            return ExitCode::from(1);
+        }
+    };
+    let req = Request {
+        out,
+        workspace,
+        parallel,
+        stop_on_failure,
+        repeat,
+    };
+    match dispatch(&req, start) {
+        Ok((true, summary)) => {
+            print!("{summary}");
+            ExitCode::SUCCESS
+        }
+        Ok((false, summary)) => {
+            print!("{summary}");
+            eprintln!(
+                "om-loop dispatch: the record is written and the dispatch did not merge; see dispatch.txt, retry with --retry-failed"
+            );
+            ExitCode::from(3)
+        }
+        Err(why) => {
+            eprintln!("om-loop dispatch: {why}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tpl(body: &str) -> Vec<u8> {
+        format!("om-loop dispatch template v1\n{body}").into_bytes()
+    }
+
+    #[test]
+    fn a_template_reads_its_settings_args_and_tasks() {
+        let t = parse_template(&tpl(
+            "wall-seconds 30\narg --model\narg m\narg --tokens-unlimited\ntask b 2\nhi\ntask a 3\na\nb\n",
+        ))
+        .unwrap();
+        assert_eq!(t.wall_seconds, 30);
+        assert_eq!(t.args, ["--model", "m", "--tokens-unlimited"]);
+        assert_eq!(
+            t.tasks,
+            [
+                (b"a".to_vec(), b"a\nb".to_vec()),
+                (b"b".to_vec(), b"hi".to_vec())
+            ]
+        );
+        assert_ne!(t.approach(b"a"), t.approach(b"b"));
+        let mut other = t.clone();
+        other.wall_seconds = 31;
+        assert_ne!(t.approach(b"a"), other.approach(b"a"));
+        let mut other = t.clone();
+        other.args.push("--hooks".to_string());
+        assert_ne!(t.approach(b"a"), other.approach(b"a"));
+        assert_eq!(t.approach(b"c"), None);
+    }
+
+    #[test]
+    fn a_template_fault_is_refused_naming_it() {
+        let cases: &[(&str, &str)] = &[
+            ("task a 2\nhi\n", "wall-seconds is not given"),
+            (
+                "wall-seconds 0\ntask a 2\nhi\n",
+                "wall-seconds is not a decimal from 1",
+            ),
+            (
+                "wall-seconds 86401\ntask a 2\nhi\n",
+                "wall-seconds is not a decimal from 1",
+            ),
+            (
+                "wall-seconds 05\ntask a 2\nhi\n",
+                "wall-seconds is not a decimal from 1",
+            ),
+            (
+                "wall-seconds 5\nwall-seconds 5\ntask a 2\nhi\n",
+                "wall-seconds is given twice",
+            ),
+            ("wall-seconds 5\n", "no task is given"),
+            (
+                "wall-seconds 5\ntask a 3\nhi\n",
+                "a task's bytes are not followed by a line feed",
+            ),
+            ("wall-seconds 5\ntask a 9\nhi\n", "a task is cut short"),
+            (
+                "wall-seconds 5\ntask a 2\nhi\ntask a 2\nho\n",
+                "a slice is given two tasks",
+            ),
+            (
+                "wall-seconds 5\ntask a 2\nhi\narg --hooks\n",
+                "a setting follows a task",
+            ),
+            ("wall-seconds 5\ntask a/b 2\nhi\n", "a task's name is not"),
+            ("wall-seconds 5\ntask a 0\n\n", "a task's length is not"),
+            (
+                "wall-seconds 5\narg \ntask a 2\nhi\n",
+                "an argument is empty",
+            ),
+            (
+                "wall-seconds 5\narg a\tb\ntask a 2\nhi\n",
+                "holds a control character",
+            ),
+            (
+                "wall-seconds 5\nflag x\ntask a 2\nhi\n",
+                "a line is not `wall-seconds N`",
+            ),
+            (
+                "wall-seconds 5\ntask a 2\nhi",
+                "a task's bytes are not followed",
+            ),
+            ("wall-seconds 5", "a line does not end in a line feed"),
+            (
+                "wall-seconds 5\narg --out\narg x\ntask a 2\nhi\n",
+                "may not give --out",
+            ),
+            (
+                "wall-seconds 5\narg --memory\narg x\ntask a 2\nhi\n",
+                "may not give --memory",
+            ),
+            (
+                "wall-seconds 5\narg --model\ntask a 2\nhi\n",
+                "gives --model with no value",
+            ),
+            (
+                "wall-seconds 5\narg --frobnicate\ntask a 2\nhi\n",
+                "not an option a dispatched run may take",
+            ),
+            (
+                "wall-seconds 5\narg task.txt\ntask a 2\nhi\n",
+                "where an option is expected",
+            ),
+        ];
+        for (body, words) in cases {
+            let e = parse_template(&tpl(body)).unwrap_err();
+            assert!(e.contains(words), "{body:?}: {e}");
+        }
+        let e = parse_template(b"om-loop dispatch template v2\n").unwrap_err();
+        assert!(e.contains("does not begin with"), "{e}");
+        let mut bad = tpl("wall-seconds 5\ntask a 2\n");
+        bad.extend_from_slice(b"\xff\xfe\n");
+        let e = parse_template(&bad).unwrap_err();
+        assert!(e.contains("a task is not UTF-8"), "{e}");
+    }
+
+    #[test]
+    fn a_template_value_option_takes_the_next_argument_whatever_it_is() {
+        // `--campaign --hooks` gives the campaign the name "--hooks".
+        check_template_args(&["--campaign".to_string(), "--out".to_string()]).unwrap();
+        check_template_args(&["--hooks".to_string(), "--out".to_string(), "x".to_string()])
+            .unwrap_err();
+        for o in VALUE_OPTIONS.iter().chain(FLAG_OPTIONS) {
+            assert!(!REFUSED_OPTIONS.iter().any(|(r, _)| r == o), "{o}");
+        }
+    }
+
+    #[test]
+    fn a_record_reads_back_to_its_head_and_refuses_each_fault() {
+        let bodies = vec!["kind plan\na 1\n".to_string(), "kind merge\n".to_string()];
+        let (text, head) = record_text(&bodies);
+        let (read, again) = parse_record(text.as_bytes()).unwrap();
+        assert_eq!(read, bodies);
+        assert_eq!(again, head);
+        let (_, other) = record_text(&["kind plan\na 2\n".to_string(), "kind merge\n".to_string()]);
+        assert_ne!(other, head);
+        let (_, one) = record_text(&bodies[..1]);
+        assert_ne!(one, head);
+        let faults: &[(String, &str)] = &[
+            (
+                text.replacen("entry 2", "entry 3", 1),
+                "entry 2 is not numbered 2",
+            ),
+            (
+                text.replacen("om-dispatch record v1", "om-dispatch record v2", 1),
+                "header",
+            ),
+            (
+                text.replacen("a 1", "a 2", 1),
+                "entry 2 does not name the digest",
+            ),
+            (
+                text.replacen(" 14\n", " 15\n", 1),
+                "entry 1's body is cut short",
+            ),
+            (text.replacen(" 14\n", " x\n", 1), "length is not a decimal"),
+            (format!("{RECORD_HEADER}\n"), "it holds no entry"),
+            (
+                text.replacen("entry 1 ", "entry  1 ", 1),
+                "is not `entry N PREV LEN`",
+            ),
+            (
+                text.trim_end_matches('\n').to_string(),
+                "cut short or not followed",
+            ),
+        ];
+        for (bad, words) in faults {
+            let e = parse_record(bad.as_bytes()).unwrap_err();
+            assert!(e.contains(words), "{words}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_cause_is_one_line_of_at_most_512_bytes() {
+        assert_eq!(cause_line(" a\nb\tc "), "a b c");
+        let long = "é".repeat(400);
+        let c = cause_line(&long);
+        assert!(c.len() <= MAX_CAUSE_BYTES && c.len() >= MAX_CAUSE_BYTES - 1);
+        assert!(c.chars().all(|x| x == 'é'));
+    }
+
+    #[test]
+    fn the_scope_gives_each_child_the_dispatch_exclusions() {
+        let s = Scope::new(
+            vec![0xab; 20],
+            vec![
+                Exclusion::Name(b"target".to_vec()),
+                Exclusion::Path(b"docs/private".to_vec()),
+            ],
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            s.flags(),
+            [
+                "--workspace-commit",
+                &"ab".repeat(20),
+                "--workspace-no-default-excludes",
+                "--workspace-exclude",
+                "docs/private",
+                "--workspace-exclude-name",
+                "target"
+            ]
+        );
+        let back = Scope::from_body(&Body::parse(&s.lines())).unwrap();
+        assert_eq!(back.exclusions, s.exclusions);
+        assert_eq!(back.flags(), s.flags());
+        let d = Scope::new(vec![0xab; 20], Vec::new(), false).unwrap();
+        assert_eq!(d.exclusions, Exclusion::defaults());
+        assert_eq!(d.flags().len(), 2);
+    }
+}

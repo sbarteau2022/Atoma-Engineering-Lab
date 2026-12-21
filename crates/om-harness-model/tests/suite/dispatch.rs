@@ -1,0 +1,859 @@
+//! `om-loop dispatch` (packet DISPATCH) driven as the program it is, on a
+//! real directory the tests write, against the protocol peer with one
+//! routed script per slice (the peer is a conformance fixture, not a
+//! model: each test chooses every reply, and each slice's replies are
+//! found by a marker word of its task, so the order its connections
+//! arrive in does not matter). Every child is a real `om-loop` run whose
+//! `shell` tool edits its slice's copy.
+//!
+//! Provenance: written in this repository (packet DISPATCH, 2026-12-21).
+//! No code from other repositories; every file below is written by the
+//! test.
+
+use super::common::*;
+use om_harness::{replay_loop, DirStore, LoopLog};
+use om_harness_model::dispatch::{digest_from_hex, run_content, verify};
+use om_ir::harness_loop::{EntryKind, LoopPlan};
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+const ALPHA: &str = "MARKER-ALPHA";
+const BRAVO: &str = "MARKER-BRAVO";
+
+/// The protocol peer with one routed script per marker.
+struct RoutedPeer {
+    child: Child,
+    addr: String,
+    _dir: TempDir,
+}
+
+impl RoutedPeer {
+    fn start(routes: &[(&str, Vec<String>)]) -> RoutedPeer {
+        let dir = TempDir::new("dispatch-peer");
+        let script = dir.path().join("unrouted.txt");
+        std::fs::write(&script, "# every request of a dispatch is routed\n").unwrap();
+        let mut cmd = Command::new(peer_path());
+        cmd.arg("--script").arg(&script);
+        for (i, (marker, lines)) in routes.iter().enumerate() {
+            let file = dir.path().join(format!("route-{i}.txt"));
+            std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+            cmd.arg("--route")
+                .arg(format!("{marker}={}", file.display()));
+        }
+        let mut child = cmd
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("the protocol peer did not start");
+        let mut line = String::new();
+        BufReader::new(child.stdout.as_mut().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let addr = line
+            .trim()
+            .strip_prefix("listening ")
+            .unwrap_or_else(|| panic!("the peer said {line:?}"))
+            .to_string();
+        RoutedPeer {
+            child,
+            addr,
+            _dir: dir,
+        }
+    }
+
+    fn base(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+}
+
+impl Drop for RoutedPeer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn shell(id: &str, script: &str) -> String {
+    format!(
+        "call\t{id}\tshell\t{}",
+        serde_json::json!({ "script": script })
+    )
+}
+
+/// A slice's replies: one shell call, then finish.
+fn edits(script: &str) -> Vec<String> {
+    vec![shell("c1", script), "finish-call".to_string()]
+}
+
+fn write(root: &Path, path: &str, text: &str) {
+    let full = root.join(path);
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    std::fs::write(full, text).unwrap();
+}
+
+fn s(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// A small repository: a ledger, two packets' sources, a test list no
+/// slice owns, and a file the default exclusions leave out.
+fn repo(dir: &Path) -> PathBuf {
+    let root = dir.join("repo");
+    write(&root, "ledger.md", "# ledger\n- packet zero\n");
+    write(&root, "src/a.rs", "pub fn a() -> u32 {\n    1\n}\n");
+    write(&root, "src/b.rs", "pub fn b() -> u32 {\n    2\n}\n");
+    write(&root, "tests/main.rs", "mod a;\nmod b;\n");
+    write(&root, ".git/HEAD", "ref: refs/heads/main\n");
+    root
+}
+
+fn om_loop(args: &[&str]) -> Output {
+    Command::new(recorder_path())
+        .args(args)
+        .output()
+        .expect("om-loop did not start")
+}
+
+fn manifest_digest(root: &Path, dir: &Path) -> String {
+    let out = dir.join("base.manifest");
+    let o = om_loop(&[
+        "manifest",
+        "--workspace",
+        s(root),
+        "--workspace-commit",
+        COMMIT,
+        s(&out),
+    ]);
+    assert!(o.status.success(), "{o:?}");
+    om_harness::sha256(&std::fs::read(&out).unwrap()).to_string()
+}
+
+const SLICES: &str = "\
+slice packet-a
+interior ledger.md
+interior src/a.rs
+new src/a/
+slice packet-b
+interior src/b.rs
+boundary ledger.md
+";
+
+fn decomposition(dir: &Path, root: &Path, body: &str) -> PathBuf {
+    let base = manifest_digest(root, dir);
+    let path = dir.join("plan.decomp");
+    std::fs::write(&path, format!("om-decomposition v1\nbase {base}\n{body}")).unwrap();
+    path
+}
+
+fn template(dir: &Path, file: &str, endpoint: &str, wall: u64, tasks: &[(&str, &str)]) -> PathBuf {
+    let mut text = format!("om-loop dispatch template v1\nwall-seconds {wall}\n");
+    for a in [
+        "--endpoint",
+        endpoint,
+        "--model",
+        "peer-model",
+        "--context-window",
+        "8192",
+        "--tokens-unlimited",
+    ] {
+        text.push_str(&format!("arg {a}\n"));
+    }
+    for (name, task) in tasks {
+        text.push_str(&format!("task {name} {}\n{task}\n", task.len()));
+    }
+    let path = dir.join(file);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+const TASK_A: &str = "MARKER-ALPHA: raise a() to ten and add the extra module.";
+const TASK_B: &str = "MARKER-BRAVO: raise b() to twenty.";
+const A_SCRIPT: &str =
+    "printf 'pub fn a() -> u32 {\\n    10\\n}\\n' > src/a.rs && mkdir -p src/a && printf 'pub fn extra() {}\\n' > src/a/extra.rs && printf -- '- packet a\\n' >> ledger.md";
+const B_SCRIPT: &str = "printf 'pub fn b() -> u32 {\\n    20\\n}\\n' > src/b.rs";
+
+fn dispatch(root: &Path, decomp: &Path, tpl: &Path, out: &Path, extra: &[&str]) -> Output {
+    let mut args = vec![
+        "dispatch",
+        "--workspace",
+        s(root),
+        "--workspace-commit",
+        COMMIT,
+        "--decomposition",
+        s(decomp),
+        "--template",
+        s(tpl),
+        "--out",
+        s(out),
+    ];
+    args.extend_from_slice(extra);
+    om_loop(&args)
+}
+
+fn code(o: &Output) -> i32 {
+    o.status.code().unwrap_or(-1)
+}
+
+fn shown(o: &Output) -> String {
+    format!(
+        "status={} stdout={} stderr={}",
+        o.status,
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
+}
+
+fn head_of(out: &Path) -> String {
+    std::fs::read_to_string(out.join("dispatch.head"))
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+fn record(out: &Path) -> String {
+    std::fs::read_to_string(out.join("dispatch.record")).unwrap()
+}
+
+fn verify_err(out: &Path) -> String {
+    match verify(out) {
+        Ok(v) => panic!("verify passed with head {}", v.head),
+        Err(e) => e,
+    }
+}
+
+/// The headline claim and the verifier: the same dispatch at --parallel 1
+/// and --parallel 2, made at the same path, gives the same record head and
+/// the same merged tree; each child's run replays; verify passes, and fails
+/// by name after a flipped byte in a child record, two slices' outputs
+/// swapped, a child directory removed and a merged file edited. The base
+/// workspace is never written.
+#[test]
+fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
+    let dir = TempDir::new("dispatch-parallel");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    // Each route holds two runs' replies: one for each dispatch.
+    let a = [edits(A_SCRIPT), edits(A_SCRIPT)].concat();
+    let b = [edits(B_SCRIPT), edits(B_SCRIPT)].concat();
+    let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
+    let tpl = template(
+        dir.path(),
+        "run.template",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+    );
+    std::fs::create_dir_all(dir.path().join("x")).unwrap();
+    let base_before = manifest_digest(&root, &dir.path().join("x"));
+    let out = dir.path().join("dispatch");
+
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "1"]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    let head1 = head_of(&out);
+    let merged1 = std::fs::read_to_string(out.join("merge.txt")).unwrap();
+    let p1 = dir.path().join("dispatch-p1");
+    std::fs::rename(&out, &p1).unwrap();
+
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "2"]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    let head2 = head_of(&out);
+    let merged2 = std::fs::read_to_string(out.join("merge.txt")).unwrap();
+    assert_eq!(head1, head2, "the record heads differ at parallel 1 and 2");
+    assert_eq!(merged1, merged2);
+    assert_eq!(record(&p1), record(&out));
+    // What differs between the two dispatches' children is only what the
+    // run records carry by rule: the clock readings of `Input` entries (and
+    // the chain links that follow from them). Every other byte is equal.
+    for name in ["packet-a", "packet-b"] {
+        let read = |d: &Path| {
+            let run = d.join("slices").join(name).join("run");
+            let head = std::fs::read_to_string(run.join("loop.head")).unwrap();
+            LoopLog::read_verified(&run.join("loop.log"), digest_from_hex(head.trim()).unwrap())
+                .unwrap()
+        };
+        let (one, two) = (read(&p1), read(&out));
+        assert_eq!(one.entries().len(), two.entries().len());
+        for (x, y) in one.entries().iter().zip(two.entries()) {
+            let mut x = x.body().clone();
+            let mut y = y.body().clone();
+            for b in [&mut x, &mut y] {
+                b.prev = om_ir::harness::Digest32([0; 32]);
+                if let EntryKind::Input { elapsed_millis, .. } = &mut b.kind {
+                    *elapsed_millis = 0;
+                }
+            }
+            assert_eq!(
+                x, y,
+                "slice {name}: an entry differs beyond its clock reading"
+            );
+        }
+        assert_eq!(run_content(&one), run_content(&two));
+    }
+    let txt = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
+    assert!(txt.contains("parallel 2\n"), "{txt}");
+
+    // The merged tree holds both slices' work; the base is as it was.
+    assert_eq!(
+        std::fs::read_to_string(out.join("merged/src/a.rs")).unwrap(),
+        "pub fn a() -> u32 {\n    10\n}\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(out.join("merged/src/b.rs")).unwrap(),
+        "pub fn b() -> u32 {\n    20\n}\n"
+    );
+    assert!(out.join("merged/src/a/extra.rs").is_file());
+    assert!(!out.join("merged/.git").exists());
+    assert_eq!(manifest_digest(&root, &dir.path().join("x")), base_before);
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/a.rs")).unwrap(),
+        "pub fn a() -> u32 {\n    1\n}\n"
+    );
+    // The moved seam: packet-b reads the ledger packet-a changed.
+    assert!(merged2.contains("ledger.md"), "{merged2}");
+
+    // The record names each child's exact arguments, relative to OUT.
+    let rec = record(&out);
+    assert!(
+        rec.contains("arg --out\narg slices/packet-a/run\n"),
+        "{rec}"
+    );
+    assert!(rec.contains("arg --slice-name\narg packet-b\narg slices/packet-b/task.txt\n"));
+    assert!(!rec.contains(s(dir.path())), "the record names a directory");
+    assert_eq!(rec.matches("status ok\n").count(), 2);
+
+    // Each child's run directory replays.
+    for name in ["packet-a", "packet-b"] {
+        let run = out.join("slices").join(name).join("run");
+        let head = digest_from_hex(
+            std::fs::read_to_string(run.join("loop.head"))
+                .unwrap()
+                .trim(),
+        )
+        .unwrap();
+        let log = LoopLog::read_verified(&run.join("loop.log"), head).unwrap();
+        let plan = LoopPlan::decode(&std::fs::read(run.join("plan.bin")).unwrap()).unwrap();
+        let again =
+            replay_loop(&plan, &log, &mut DirStore::open(run.join("store")).unwrap()).unwrap();
+        assert_eq!(again.log.head(), head);
+        let _ = head;
+    }
+
+    let v = verify(&out).unwrap();
+    assert_eq!(v.head.to_string(), head2);
+    let o = om_loop(&["dispatch", "verify", s(&out)]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+
+    // Each tamper on a fresh copy, refused by name.
+    let tampered = |tag: &str, act: &dyn Fn(&Path)| -> String {
+        let copy = dir.path().join(format!("tamper-{tag}"));
+        copy_dir(&out, &copy);
+        act(&copy);
+        verify_err(&copy)
+    };
+    let e = tampered("flip", &|c| {
+        let log = c.join("slices/packet-a/run/loop.log");
+        let mut bytes = std::fs::read(&log).unwrap();
+        let i = bytes.len() / 2;
+        bytes[i] ^= 0x01;
+        std::fs::write(&log, bytes).unwrap();
+    });
+    assert!(
+        e.starts_with("slice packet-a: the child's record does not verify"),
+        "{e}"
+    );
+    let e = tampered("swap", &|c| {
+        let a = c.join("slices/packet-a/run/work");
+        let b = c.join("slices/packet-b/run/work");
+        let t = c.join("swap-tmp");
+        std::fs::rename(&a, &t).unwrap();
+        std::fs::rename(&b, &a).unwrap();
+        std::fs::rename(&t, &b).unwrap();
+    });
+    assert_eq!(
+        e,
+        "slice packet-a: the submitted tree is not the recorded submission"
+    );
+    let e = tampered("removed", &|c| {
+        std::fs::remove_dir_all(c.join("slices/packet-b")).unwrap();
+    });
+    assert_eq!(e, "slice packet-b: the child's run directory is missing");
+    let e = tampered("edited", &|c| {
+        write(c, "merged/src/b.rs", "pub fn b() -> u32 {\n    21\n}\n");
+    });
+    assert!(
+        e.starts_with("the merged tree is not the recorded merge"),
+        "{e}"
+    );
+    let e = tampered("record", &|c| {
+        let r = c.join("dispatch.record");
+        let text = std::fs::read_to_string(&r).unwrap();
+        std::fs::write(&r, text.replacen("exit 0", "exit 1", 1)).unwrap();
+    });
+    assert!(
+        e.starts_with("the record: entry 3 does not name the digest of the entry before it"),
+        "{e}"
+    );
+    let e = tampered("head", &|c| {
+        std::fs::write(c.join("dispatch.head"), format!("{}\n", "0".repeat(64))).unwrap();
+    });
+    assert!(e.contains("is not the one dispatch.head holds"), "{e}");
+}
+
+/// A child that fails is recorded with where and why, the other finishes,
+/// the merge is not run (exit 3), and verify still passes. The retry
+/// starts only the failed slice in a new attempt linked to the first,
+/// refuses the same approach unless --repeat-same-plan, and never writes
+/// the first attempt.
+#[test]
+fn a_failed_slice_is_recorded_and_retried_alone_with_a_changed_approach() {
+    let dir = TempDir::new("dispatch-retry");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    // packet-b first writes the ledger, which is only its boundary.
+    let bad_b = edits(&format!("{B_SCRIPT} && printf x >> ledger.md"));
+    let b = [bad_b, edits(B_SCRIPT)].concat();
+    let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, b)]);
+    let tasks = [("packet-a", TASK_A), ("packet-b", TASK_B)];
+    let tpl = template(dir.path(), "run.template", &peer.base(), 120, &tasks);
+    let first = dir.path().join("attempt-1");
+    let o = dispatch(&root, &decomp, &tpl, &first, &["--parallel", "2"]);
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+    let rec = record(&first);
+    assert!(rec.contains("status failed\nfailed-at submission\ncause harness.slice: a submission changes paths outside its slice's interior"), "{rec}");
+    assert!(rec.contains("changed ledger.md"), "{rec}");
+    assert_eq!(rec.matches("status ok\n").count(), 1);
+    assert!(rec.contains("kind merge\nstatus not-run\ncause slices failed: packet-b\n"));
+    assert!(!first.join("merged").exists());
+    assert_eq!(verify(&first).unwrap().merge, "not-run");
+    let head1 = head_of(&first);
+    let first_record = record(&first);
+
+    let retry = |out: &Path, extra: &[&str]| {
+        let mut args = vec![
+            "dispatch",
+            "--retry-failed",
+            s(&first),
+            "--workspace",
+            s(&root),
+            "--out",
+            s(out),
+        ];
+        args.extend_from_slice(extra);
+        om_loop(&args)
+    };
+    // The same template: refused, naming the slice and the attempt.
+    let same = dir.path().join("attempt-same");
+    let o = retry(&same, &[]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    let e = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        e.contains(&format!(
+            "slice packet-b would be retried with the approach it failed with in the attempt {head1}"
+        )),
+        "{e}"
+    );
+    assert!(e.contains("--repeat-same-plan"));
+    assert!(!same.exists());
+
+    // A changed task for packet-b: only it runs.
+    let tpl2 = template(
+        dir.path(),
+        "run2.template",
+        &peer.base(),
+        120,
+        &[
+            ("packet-a", TASK_A),
+            (
+                "packet-b",
+                "MARKER-BRAVO: raise b() to twenty; the ledger is not yours.",
+            ),
+        ],
+    );
+    let second = dir.path().join("attempt-2");
+    let o = retry(&second, &["--template", s(&tpl2)]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    let rec2 = record(&second);
+    assert!(
+        rec2.contains(&format!("attempt 2\nprevious {head1}\n")),
+        "{rec2}"
+    );
+    assert!(
+        rec2.contains(&format!("name packet-a\nstatus carried\nfrom {head1}\n")),
+        "{rec2}"
+    );
+    assert!(rec2.contains("repeat no\n"));
+    assert!(!second.join("slices/packet-a").exists());
+    assert!(second.join("slices/packet-b/run/loop.log").is_file());
+    assert_eq!(
+        std::fs::read_to_string(second.join("merged/src/a.rs")).unwrap(),
+        "pub fn a() -> u32 {\n    10\n}\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(second.join("merged/src/b.rs")).unwrap(),
+        "pub fn b() -> u32 {\n    20\n}\n"
+    );
+    let v = verify(&second).unwrap();
+    assert_eq!(v.attempt, 2);
+    assert_eq!(v.merge, "merged");
+    assert_eq!(
+        record(&first),
+        first_record,
+        "the first attempt was written"
+    );
+
+    // The second attempt fails by name when the first is tampered with.
+    let log = first.join("slices/packet-a/run/loop.log");
+    let mut bytes = std::fs::read(&log).unwrap();
+    bytes[10] ^= 0x01;
+    std::fs::write(&log, bytes).unwrap();
+    let e = verify_err(&second);
+    assert!(
+        e.starts_with("the earlier attempt does not verify: slice packet-a: the child's record does not verify"),
+        "{e}"
+    );
+
+    // Nothing left to retry after a merged attempt.
+    let o = om_loop(&[
+        "dispatch",
+        "--retry-failed",
+        s(&second),
+        "--workspace",
+        s(&root),
+        "--out",
+        s(&dir.path().join("attempt-3")),
+    ]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+}
+
+/// --repeat-same-plan lets the same approach run again and says so in the
+/// plan.
+#[test]
+fn a_declared_repeat_runs_the_same_approach_and_is_recorded() {
+    let dir = TempDir::new("dispatch-repeat");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let b = [vec!["http\t400".to_string()], edits(B_SCRIPT)].concat();
+    let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, b)]);
+    let tpl = template(
+        dir.path(),
+        "run.template",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+    );
+    let first = dir.path().join("attempt-1");
+    let o = dispatch(&root, &decomp, &tpl, &first, &[]);
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+    let rec = record(&first);
+    assert!(
+        rec.contains("name packet-b\n")
+            && rec.contains("failed-at run-outcome\ncause the run closed ModelFailed"),
+        "{rec}"
+    );
+    let second = dir.path().join("attempt-2");
+    let o = om_loop(&[
+        "dispatch",
+        "--retry-failed",
+        s(&first),
+        "--workspace",
+        s(&root),
+        "--out",
+        s(&second),
+        "--repeat-same-plan",
+    ]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    assert!(record(&second).contains("repeat declared\n"));
+    verify(&second).unwrap();
+}
+
+/// --stop-on-failure: the first slice fails, the second is never started
+/// and is recorded so; without it the second runs.
+#[test]
+fn stop_on_failure_starts_nothing_after_a_failure() {
+    let dir = TempDir::new("dispatch-stop");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    // packet-a writes the test list no slice owns.
+    let bad_a = edits("printf x >> tests/main.rs");
+    let peer = RoutedPeer::start(&[
+        (ALPHA, [bad_a.clone(), bad_a].concat()),
+        (BRAVO, edits(B_SCRIPT)),
+    ]);
+    let tpl = template(
+        dir.path(),
+        "run.template",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+    );
+    let out = dir.path().join("stop");
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--stop-on-failure"]);
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+    let rec = record(&out);
+    assert!(rec.contains("name packet-a\n"));
+    assert!(rec.contains("failed-at submission"), "{rec}");
+    assert!(
+        rec.contains("status not-started\nfailed-at stopped\ncause not started because slice packet-a failed (--stop-on-failure)\n"),
+        "{rec}"
+    );
+    assert!(!out.join("slices/packet-b/run").exists());
+    verify(&out).unwrap();
+    // Without the flag the other slice runs to its end.
+    let out = dir.path().join("go-on");
+    let o = dispatch(&root, &decomp, &tpl, &out, &[]);
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+    assert_eq!(record(&out).matches("status ok\n").count(), 1);
+}
+
+/// A child that reaches the template's wall is stopped and recorded with
+/// the wall (a plan constant, not a time measured); the other finishes.
+#[test]
+fn a_child_at_its_wall_is_stopped_and_the_other_finishes() {
+    let dir = TempDir::new("dispatch-wall");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let peer = RoutedPeer::start(&[(ALPHA, vec!["hold".to_string()]), (BRAVO, edits(B_SCRIPT))]);
+    let tpl = template(
+        dir.path(),
+        "run.template",
+        &peer.base(),
+        2,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+    );
+    let out = dir.path().join("wall");
+    let o = dispatch(&root, &decomp, &tpl, &out, &[]);
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+    let rec = record(&out);
+    assert!(
+        rec.contains("status failed\nfailed-at child-wall\ncause stopped at the template's wall of 2 s\nexit none\n"),
+        "{rec}"
+    );
+    assert_eq!(rec.matches("status ok\n").count(), 1);
+    verify(&out).unwrap();
+}
+
+/// Refused before anything is copied: a decomposition whose slices share
+/// an interior path, a template that gives a run option the dispatcher
+/// owns, and one that leaves a slice without a task.
+#[test]
+fn a_decomposition_or_template_that_fails_is_refused_before_any_copy() {
+    let dir = TempDir::new("dispatch-refused");
+    let root = repo(dir.path());
+    let overlapping = decomposition(
+        dir.path(),
+        &root,
+        "slice packet-a\ninterior ledger.md\nslice packet-b\ninterior ledger.md\n",
+    );
+    let tasks = [("packet-a", TASK_A), ("packet-b", TASK_B)];
+    let tpl = template(dir.path(), "run.template", "http://127.0.0.1:9", 10, &tasks);
+    let out = dir.path().join("out");
+    let o = dispatch(&root, &overlapping, &tpl, &out, &[]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("ledger.md"),
+        "{}",
+        shown(&o)
+    );
+    assert!(!out.exists());
+
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let mut text = std::fs::read_to_string(&tpl).unwrap();
+    text = text.replacen(
+        "arg --tokens-unlimited\n",
+        "arg --tokens-unlimited\narg --memory\narg /tmp/x\n",
+        1,
+    );
+    let memory = dir.path().join("memory.template");
+    std::fs::write(&memory, text).unwrap();
+    let o = dispatch(&root, &decomp, &memory, &out, &[]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(
+        String::from_utf8_lossy(&o.stderr)
+            .contains("the run template may not give --memory: one memory shard"),
+        "{}",
+        shown(&o)
+    );
+    assert!(!out.exists());
+
+    let one = template(
+        dir.path(),
+        "one.template",
+        "http://127.0.0.1:9",
+        10,
+        &tasks[..1],
+    );
+    let o = dispatch(&root, &decomp, &one, &out, &[]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(
+        String::from_utf8_lossy(&o.stderr)
+            .contains("the run template gives no task for slice \"packet-b\""),
+        "{}",
+        shown(&o)
+    );
+    assert!(!out.exists());
+
+    // A workspace that is not the decomposition's base.
+    write(&root, "src/b.rs", "moved\n");
+    let o = dispatch(&root, &decomp, &tpl, &out, &[]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(
+        String::from_utf8_lossy(&o.stderr)
+            .contains("the base manifest is not the one the decomposition names"),
+        "{}",
+        shown(&o)
+    );
+    assert!(!out.exists());
+}
+
+/// A base workspace that changes after the copy is refused at the merge,
+/// recorded as refused with both manifests, and nothing is merged.
+#[test]
+fn a_base_that_moved_after_the_copy_is_refused_at_the_merge() {
+    let dir = TempDir::new("dispatch-moved");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    // packet-b's shell also writes the base workspace, by its absolute path.
+    let moving = format!(
+        "{B_SCRIPT} && printf x >> {}",
+        root.join("tests/main.rs").display()
+    );
+    let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, edits(&moving))]);
+    let tpl = template(
+        dir.path(),
+        "run.template",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+    );
+    let out = dir.path().join("moved");
+    let o = dispatch(&root, &decomp, &tpl, &out, &[]);
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+    let rec = record(&out);
+    assert_eq!(rec.matches("status ok\n").count(), 2, "{rec}");
+    assert!(
+        rec.contains("kind merge\nstatus refused\ncause the base workspace changed after the copy"),
+        "{rec}"
+    );
+    assert!(!out.join("merged").exists());
+    assert_eq!(verify(&out).unwrap().merge, "refused");
+}
+
+const KIND_RS: &str = "\
+pub enum Kind {
+    A,
+    B,
+}
+
+impl Kind {
+    pub fn tag(&self) -> u8 {
+        match self {
+            Kind::A => 1,
+            Kind::B => 2,
+        }
+    }
+}
+";
+
+/// Version 2: two slices own two symbols of one file. The dispatcher
+/// builds the base graph once for its own checks, adds `--code` to each
+/// child (which `--slice` needs for a version 2 decomposition), and the
+/// merge splices the file and proves it in the graph of the merged tree;
+/// verify proves it all again.
+#[test]
+fn two_slices_owning_symbols_of_one_file_are_dispatched_and_spliced() {
+    let dir = TempDir::new("dispatch-symbols");
+    let root = dir.path().join("repo");
+    write(
+        &root,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"k\"]\nresolver = \"2\"\n",
+    );
+    write(
+        &root,
+        "k/Cargo.toml",
+        "[package]\nname = \"k\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(&root, "k/src/lib.rs", "pub mod kind;\n");
+    write(&root, "k/src/kind.rs", KIND_RS);
+    let base = manifest_digest(&root, dir.path());
+    let printed = om_loop(&[
+        "code",
+        "digest",
+        "--workspace",
+        s(&root),
+        "--workspace-commit",
+        COMMIT,
+    ]);
+    assert!(printed.status.success(), "{}", shown(&printed));
+    let printed = String::from_utf8(printed.stdout).unwrap();
+    let graph = printed
+        .lines()
+        .find_map(|l| l.strip_prefix("code_graph: sha256="))
+        .unwrap()[..64]
+        .to_string();
+    let decomp = dir.path().join("symbols.decomp");
+    std::fs::write(
+        &decomp,
+        format!(
+            "om-decomposition v2\nbase {base}\ncode {graph}\nslice enum\ninterior-symbol k/src/kind.rs::Kind\n\
+             slice meth\ninterior-symbol k/src/kind.rs::<impl Kind>::tag\n"
+        ),
+    )
+    .unwrap();
+    let peer = RoutedPeer::start(&[
+        (
+            ALPHA,
+            edits("sed -i 's/^    B,$/    B,\\n    C,/' k/src/kind.rs"),
+        ),
+        (
+            BRAVO,
+            edits("sed -i 's/Kind::B => 2,/Kind::B => 20,/' k/src/kind.rs"),
+        ),
+    ]);
+    let tpl = template(
+        dir.path(),
+        "run.template",
+        &peer.base(),
+        120,
+        &[
+            ("enum", "MARKER-ALPHA: add the variant C."),
+            ("meth", "MARKER-BRAVO: tag B as 20."),
+        ],
+    );
+    let out = dir.path().join("symbols");
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "2"]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    let rec = record(&out);
+    assert!(rec.contains(&format!("code {graph}\n")), "{rec}");
+    assert!(
+        rec.contains("arg --slice-name\narg enum\narg --code\narg slices/enum/task.txt\n"),
+        "{rec}"
+    );
+    let want = KIND_RS
+        .replace("    B,\n}", "    B,\n    C,\n}")
+        .replace("Kind::B => 2,", "Kind::B => 20,");
+    assert_eq!(
+        std::fs::read_to_string(out.join("merged/k/src/kind.rs")).unwrap(),
+        want
+    );
+    let merge = std::fs::read_to_string(out.join("merge.txt")).unwrap();
+    assert!(merge.contains("spliced"), "{merge}");
+    let v = verify(&out).unwrap();
+    assert_eq!(v.merge, "merged");
+}
