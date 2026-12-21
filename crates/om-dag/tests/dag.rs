@@ -574,3 +574,35 @@ fn a_shared_start_is_matched_against_prefill_written_siblings_only() {
         .unwrap();
     assert_eq!(got, vec![(smaller, 6), (larger, 6), (p0[1], 5)]);
 }
+
+#[test]
+fn an_outside_order_keeps_the_leaf_rule_the_floor_and_the_refusal() {
+    // Two conversations that share the system prompt and the document.
+    let mut a = Dag::new(64).unwrap();
+    let (spans, ids) = conversation([7, 8]);
+    let p1 = a.insert_prompt(&spans, &ids, b"").unwrap();
+    let (_, ids2) = conversation([9, 9]);
+    let p2 = a.insert_prompt(&spans, &ids2, b"").unwrap();
+    assert_eq!(a.held_ids(), 12);
+    let mut b = a.clone();
+    // The newest first: the order is the caller's, the leaf rule the DAG's.
+    let gone = a.evict_by(6, |x, y| y.last_use.cmp(&x.last_use)).unwrap();
+    assert_eq!(
+        gone,
+        vec![p2[2], p1[2], p1[1]],
+        "a parent goes only once a leaf"
+    );
+    assert_eq!(a.held_ids(), 4);
+    // An order that ties everything falls back to the identity, so the
+    // victim never depends on map order.
+    let tie = b.evict_by(10, |_, _| std::cmp::Ordering::Equal).unwrap();
+    assert_eq!(tie, vec![p1[2].min(p2[2])]);
+    // The pinned floor refuses as evict does, and evicts nothing.
+    let kept = if tie[0] == p1[2] { &p2 } else { &p1 };
+    b.pin(kept).unwrap();
+    assert_eq!(b.floor_ids(), 10);
+    let held = b.held_ids();
+    assert!(b.evict_by(9, |_, _| std::cmp::Ordering::Equal).is_err());
+    assert_eq!(b.held_ids(), held);
+    assert_eq!(b.nodes().count(), b.len());
+}

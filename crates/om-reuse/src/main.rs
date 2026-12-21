@@ -1,0 +1,111 @@
+//! `om-reuse`: PR-MEM-1 and PR-MEM-2 tooling (packets DAG-3, DAG-4).
+//!
+//! Provenance: written in this repository (packets DAG-3, DAG-4).
+//!
+//! - `om-reuse corpus --tokenizer DIR --split FILE --out FILE SESSION_DIR...`
+//!   converts recorded sessions into the corpus file ([`corpus`]).
+//! - `om-reuse mem1 ...` runs the PR-MEM-1 simulator ([`sim`]).
+//!
+//! Every refusal names its cause and exits 2.
+
+mod corpus;
+mod s0;
+mod sim;
+mod stats;
+
+use om_ir::OmError;
+use std::path::{Path, PathBuf};
+
+fn die(e: OmError) -> ! {
+    eprintln!("om-reuse: {e}");
+    std::process::exit(2)
+}
+
+fn usage(msg: &str) -> ! {
+    eprintln!("om-reuse: {msg}\nusage: om-reuse corpus --tokenizer DIR --split FILE --out FILE SESSION_DIR...\n       om-reuse mem1 --corpus FILE [options, see sim.rs]");
+    std::process::exit(2)
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(cmd) = args.first() else {
+        usage("no subcommand")
+    };
+    let rest = &args[1..];
+    let r = match cmd.as_str() {
+        "corpus" => cmd_corpus(rest),
+        "mem1" => sim::cmd_mem1(rest),
+        _ => usage(&format!("unknown subcommand {cmd}")),
+    };
+    if let Err(e) = r {
+        die(e)
+    }
+}
+
+pub(crate) fn opt<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
+    args.iter()
+        .position(|a| a == key)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
+}
+
+fn cmd_corpus(args: &[String]) -> Result<(), OmError> {
+    let tok = opt(args, "--tokenizer").unwrap_or_else(|| usage("--tokenizer"));
+    let split = opt(args, "--split").unwrap_or_else(|| usage("--split"));
+    let out = opt(args, "--out").unwrap_or_else(|| usage("--out"));
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i].starts_with("--") {
+            i += 2;
+        } else {
+            dirs.push(PathBuf::from(&args[i]));
+            i += 1;
+        }
+    }
+    let splits = std::fs::read_to_string(split)
+        .map_err(|e| OmError::Refused(format!("om-reuse: {split} ({e})")))?;
+    let edge = corpus::Edge::load(Path::new(tok))?;
+    let mut sessions = Vec::new();
+    for d in &dirs {
+        let name = d
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| OmError::Refused(format!("om-reuse: bad dir {}", d.display())))?;
+        let sp = splits
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .find_map(|l| {
+                let w: Vec<&str> = l.split(' ').collect();
+                (w.first() == Some(&name)).then(|| w.get(1).copied())
+            })
+            .flatten()
+            .ok_or_else(|| OmError::Refused(format!("om-reuse: {name} is not in {split}")))?;
+        let sp = if sp == "dev" {
+            corpus::Split::Dev
+        } else {
+            corpus::Split::Held
+        };
+        let s = corpus::convert_session(&edge, d, name, sp)?;
+        eprintln!(
+            "{name} {} requests={} last_prompt={}",
+            sp.name(),
+            s.requests.len(),
+            s.requests.last().map_or(0, |r| r.ids.len())
+        );
+        sessions.push(s);
+    }
+    let c = corpus::Corpus {
+        tokenizer: edge.tokenizer_sha,
+        template: edge.template_sha,
+        sessions,
+    };
+    let text = c.write();
+    // The file must read back as what was written.
+    if corpus::Corpus::parse(&text)? != c {
+        return Err(OmError::Refused(
+            "om-reuse: corpus does not read back".into(),
+        ));
+    }
+    std::fs::write(out, text).map_err(|e| OmError::Refused(format!("om-reuse: {out} ({e})")))
+}
