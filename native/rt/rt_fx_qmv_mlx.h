@@ -195,9 +195,10 @@ inline FxArr fx_from_bf16(const mlx::core::array& x, const mlx::core::Stream& s)
 }
 
 // The exact rows of x W^T: uint64 [m, out, 2] for x's m vectors (x.m [..., k] int32), emin from fx_row_exponents.
+// Any m in one launch (RTFXK_ROWS streams the vectors through blocks of rb); rb changes the time, never a bit.
 inline mlx::core::array fx_qmv_rows(const FxArr& x, const mlx::core::array& w, const mlx::core::array& scales,
                                     const mlx::core::array& biases, const mlx::core::array& emin, int group, int bits,
-                                    const mlx::core::Stream& s) {
+                                    const mlx::core::Stream& s, int rb = RTFXK_ROWS_RB_DEFAULT) {
     namespace mx = mlx::core;
     if (w.ndim() != 2 || scales.ndim() != 2 || w.dtype() != mx::uint32 || scales.dtype() != mx::bfloat16 ||
         biases.dtype() != mx::bfloat16 || biases.shape() != scales.shape())
@@ -210,7 +211,11 @@ inline mlx::core::array fx_qmv_rows(const FxArr& x, const mlx::core::array& w, c
         throw std::invalid_argument("rt fx qmv: emin is not one int32 a row (fx_row_exponents makes it)");
     if (x.m.dtype() != mx::int32 || x.m.ndim() < 1 || x.m.shape(-1) != k)
         throw std::invalid_argument("rt fx qmv: x is not int32 [..., " + std::to_string(k) + "]");
-    const int m = int(x.m.size() / size_t(k));
+    const long long mll = (long long)(x.m.size() / size_t(k));
+    if (const std::string why = rtfxk_rows_refusal(mll, k, out, rb); !why.empty())
+        throw std::invalid_argument("rt fx qmv: " + why);
+    const int m = int(mll);
+    if (m == 0) return mx::zeros({0, out, 2}, mx::uint64, s);
     mx::array xm = mx::contiguous(mx::reshape(x.m, {m, k}, s), false, s);
     mx::array wc = mx::contiguous(w, false, s);
     mx::array sb = pinned_detail::bits(scales, s);
@@ -219,11 +224,11 @@ inline mlx::core::array fx_qmv_rows(const FxArr& x, const mlx::core::array& w, c
     if (pinned_detail::on_gpu(s)) {
         static const auto kernel = mx::fast::metal_kernel("rt_fx_qmv_rows", {"x", "w", "scales", "biases", "emin"},
                                                           {"rows"}, fx_detail::rows_body(), fx_detail::header());
-        const int g = k / 64, r = std::max(1, 256 / g), vb = std::min(m, 4);
-        const int tg = r * g, nx = (out + r - 1) / r, ny = (m + vb - 1) / vb;
-        return kernel({xm, wc, sb, bb, ec}, {mx::Shape{m, out, 2}}, {mx::uint64}, {tg * nx, ny, 1}, {tg, 1, 1},
-                      {{"BITS", bits}, {"K", k}, {"G", g}, {"R", r}, {"VB", vb}, {"OUT", out}}, std::nullopt, false,
-                      s)[0];
+        const RtfxkRowsLaunch l = rtfxk_rows_launch(k, out, m, rb);
+        return kernel({xm, wc, sb, bb, ec}, {mx::Shape{m, out, 2}}, {mx::uint64}, {l.tg * l.nx, l.gy, 1},
+                      {l.tg, 1, 1},
+                      {{"BITS", bits}, {"K", k}, {"G", l.g}, {"R", l.r}, {"RB", rb}, {"YC", l.yc}, {"OUT", out}},
+                      std::nullopt, false, s)[0];
     }
     return mx::array(mx::Shape{m, out, 2}, mx::uint64,
                      std::make_shared<fx_detail::FxCpu>(s, fx_detail::FxOp::Rows, bits), {xm, wc, sb, bb, ec});

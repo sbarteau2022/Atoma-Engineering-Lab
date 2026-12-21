@@ -13,7 +13,9 @@
 
 #include <mlx/mlx.h>
 
+#include <algorithm>
 #include <cmath>
+#include <string>
 #include <cstdio>
 #include <vector>
 
@@ -165,6 +167,71 @@ RT_TEST(a_vector_has_one_set_of_bits_alone_batched_and_compiled) {
     const mx::array R3 = rt::fx_qmv_rows(f3, a.w, a.scales, a.biases, emin, 64, 4, stream());
     CHECK(host<uint64_t>(R3) == all.rows);
     CHECK(host<uint32_t>(rt::fx_argmax(R3, emin, f3.e, stream())) == all.idx);
+}
+
+// Any M in one call, any RB: the rows of each vector are its rows alone, at the baseline widths and both bit widths,
+// for M = 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 32 and 33 (no constant caps the rows of a call), and the same bits at RB
+// 1, 2, 4 and 8, batched as [1, M, k] and inside mx::compile. On the Linux CPU library this is the twin node (RB is a
+// GPU launch parameter, so its invariance is only exercised on the M1, where this test is the weight-stationary
+// kernel's gate); on the M1 it is the Metal kernel.
+RT_TEST(any_m_any_rb_one_call_equals_each_vector_alone) {
+    const int ms[] = {1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 32, 33};
+    uint64_t seed = 900;
+    for (int bits : {8, 4})
+        for (const Shape& sh : {Shape{1024, 1024}, Shape{1024, 3584}, Shape{3584, 1024}}) {
+            const Mat a = quantized(sh.out, sh.k, bits, ++seed);
+            const mx::array emin = rt::fx_row_exponents(a.scales, a.biases);
+            const mx::array x = activations(33, sh.k, ++seed);
+            const rt::FxArr fx = rt::fx_from_bf16(x, stream());
+            auto rows_of = [&](const rt::FxArr& v, int rb) {
+                return host<uint64_t>(rt::fx_qmv_rows(v, a.w, a.scales, a.biases, emin, 64, bits, stream(), rb));
+            };
+            std::vector<std::vector<uint64_t>> alone;
+            for (int v = 0; v < 33; ++v)
+                alone.push_back(rows_of({mx::slice(fx.m, {v, 0}, {v + 1, sh.k}), mx::slice(fx.e, {v}, {v + 1})}, 1));
+            size_t bad = 0, calls = 0;
+            for (int m : ms)
+                for (int rb : {1, 2, 4, 8}) {
+                    const auto got = rows_of({mx::slice(fx.m, {0, 0}, {m, sh.k}), mx::slice(fx.e, {0}, {m})}, rb);
+                    ++calls;
+                    bad += got.size() != size_t(m) * sh.out * 2;
+                    for (int v = 0; v < m && got.size() == size_t(m) * sh.out * 2; ++v)
+                        bad += !std::equal(alone[size_t(v)].begin(), alone[size_t(v)].end(),
+                                           got.begin() + size_t(v) * sh.out * 2);
+                }
+            const auto want = twin(x, a);
+            bad += rows_of(fx, RTFXK_ROWS_RB_DEFAULT) != want.rows;
+            bad += rows_of({mx::reshape(fx.m, {1, 33, sh.k}), mx::reshape(fx.e, {1, 33})}, 8) != want.rows;
+            auto f = mx::compile([&a, &emin, bits](const std::vector<mx::array>& in) {
+                return std::vector<mx::array>{
+                    rt::fx_qmv_rows(rt::FxArr{in[0], in[1]}, a.w, a.scales, a.biases, emin, 64, bits, stream(), 2)};
+            });
+            bad += host<uint64_t>(f({fx.m, fx.e})[0]) != want.rows;
+            std::printf("  bits=%d out=%d k=%d: %zu calls (13 M x 4 RB) + batched + compiled, %zu differ\n", bits,
+                        sh.out, sh.k, calls, bad);
+            CHECK(bad == 0);
+        }
+}
+
+RT_TEST(the_row_kernel_refuses_only_what_it_cannot_represent) {
+    const Mat a = quantized(64, 1024, 8, 31);
+    const mx::array emin = rt::fx_row_exponents(a.scales, a.biases);
+    const rt::FxArr fx = rt::fx_from_bf16(activations(40, 1024, 32), stream());
+    for (int rb : {0, RTFXK_ROWS_RB_MAX + 1}) {
+        bool refused = false;
+        try {
+            rt::fx_qmv_rows(fx, a.w, a.scales, a.biases, emin, 64, 8, stream(), rb);
+        } catch (const std::invalid_argument& e) {
+            std::printf("  refused: %s\n", e.what());
+            refused = std::string(e.what()).find("rows a block") != std::string::npos;
+        }
+        CHECK(refused);
+    }
+    // 40 vectors (over every old cap) in one call, and an empty batch.
+    CHECK(host<uint64_t>(rt::fx_qmv_rows(fx, a.w, a.scales, a.biases, emin, 64, 8, stream())).size() == 40u * 64 * 2);
+    const rt::FxArr none{mx::zeros({0, 1024}, mx::int32), mx::zeros({0}, mx::int32)};
+    const mx::array r0 = rt::fx_qmv_rows(none, a.w, a.scales, a.biases, emin, 64, 8, stream());
+    CHECK(r0.shape(0) == 0 && r0.shape(1) == 64 && r0.shape(2) == 2);
 }
 
 // The rows are the exact product: the dequantized matrix (from the packed words on the host) times the fixed-point
