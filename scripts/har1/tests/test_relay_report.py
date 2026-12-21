@@ -181,5 +181,36 @@ class ReportTest(unittest.TestCase):
         self.assertIn("FLOORED PR-HAR-1-API set M: absent (no PILOT task recorded)", out)
 
 
+class RunGate(unittest.TestCase):
+    """`run` refuses, before it starts anything, an entry the manifest does
+    not list, one it removes (the category kept out of set M included) and one
+    whose documents cannot be offered."""
+
+    def refusal(self, lines, entry):
+        import argparse
+
+        root = tempfile.mkdtemp(prefix="har1-gate-")
+        path = os.path.join(root, "MANIFEST")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(["p5 step_limit 20"] + lines) + "\n")
+        with self.assertRaises(adapter.AdapterError) as e:
+            adapter.cmd_run(argparse.Namespace(manifest=path, entry=entry))
+        return str(e.exception)
+
+    def test_a_removed_an_unlisted_and_an_unofferable_entry_are_refused(self):
+        task = "task multi_turn_miss_func_1 set {} bucket 0 pool PILOT"
+        removed = "removed multi_turn_miss_func_1 rule miss_func_out_of_set_M (note)"
+        why = self.refusal([task.format("M"), removed], "multi_turn_miss_func_1")
+        self.assertIn("is removed by the manifest", why)
+        self.assertIn("miss_func_out_of_set_M", why)
+        why = self.refusal([task.format("excluded")], "multi_turn_miss_func_1")
+        self.assertIn("is removed by the manifest", why)
+        why = self.refusal([task.format("M")], "multi_turn_base_0")
+        self.assertIn("is not in the manifest", why)
+        why = self.refusal(["task simple_python_109 set S bucket 0 pool PILOT",
+                            "conversion simple_python_109 refused 1 first any"], "simple_python_109")
+        self.assertIn("cannot be offered", why)
+
+
 if __name__ == "__main__":
     unittest.main()
