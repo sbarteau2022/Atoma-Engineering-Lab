@@ -803,4 +803,46 @@ mod tests {
         assert_eq!(v[0], 1);
         assert_eq!(v[1], 1 + 65_536, "a repeat moves up");
     }
+
+    /// G-MEM-4's verdict at and either side of each threshold of the frozen
+    /// rule (night review 2026-12-21): pressure in [1.5, 4.0], (a) median
+    /// at least 500 bp, (b) every gap > 0, (c) max - min <= median, and the floor
+    /// median of an even count. Arm 0 is H0 with 10,000 recomputed ids, arm 1
+    /// is ORACLE, so a gap of `g` bp is ORACLE = 10,000 - g.
+    #[test]
+    fn the_verdict_follows_g_mem_4_at_each_threshold() {
+        let out = |r: u64| Outcome {
+            recompute: r,
+            reused: 0,
+            prompt: 10_000,
+            over: 0,
+            evicted: 0,
+        };
+        let table = |rows: &[(f64, i64)]| -> Vec<(u64, f64, Vec<Outcome>)> {
+            rows.iter()
+                .enumerate()
+                .map(|(i, &(p, g))| (i as u64, p, vec![out(10_000), out((10_000 - g) as u64)]))
+                .collect()
+        };
+        let v = |rows: &[(f64, i64)]| verdict(&table(rows), 0, 1);
+        let go = |rows: &[(f64, i64)]| v(rows).starts_with("verdict GO:");
+        let nogo = |rows: &[(f64, i64)]| v(rows).starts_with("verdict NO-GO:");
+        // Pressure bounds are inclusive.
+        assert!(go(&[(1.5, 600), (4.0, 600), (2.0, 600)]));
+        assert!(v(&[(1.4999, 600), (2.0, 600), (2.0, 600)]).starts_with("verdict INVALID"));
+        assert!(v(&[(2.0, 600), (4.0001, 600), (2.0, 600)]).starts_with("verdict INVALID"));
+        // (a) median 500 passes, 499 fails.
+        assert!(go(&[(2.0, 500), (2.0, 500), (2.0, 500)]));
+        assert!(nogo(&[(2.0, 499), (2.0, 499), (2.0, 499)]));
+        // (b) a gap of 1 passes, a gap of 0 fails.
+        assert!(go(&[(2.0, 1), (2.0, 1000), (2.0, 1000)]));
+        assert!(nogo(&[(2.0, 0), (2.0, 1000), (2.0, 1000)]));
+        // (c) max - min equal to the median passes, one more fails.
+        assert!(go(&[(2.0, 600), (2.0, 600), (2.0, 1200)]));
+        assert!(nogo(&[(2.0, 600), (2.0, 600), (2.0, 1201)]));
+        // Even count: the floor of the mean of the middle two.
+        assert!(go(&[(2.0, 500), (2.0, 501)]));
+        assert!(v(&[(2.0, 499), (2.0, 500)]).contains("median 499 bp"));
+        assert!(nogo(&[(2.0, 499), (2.0, 500)]));
+    }
 }

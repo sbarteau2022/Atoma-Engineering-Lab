@@ -570,6 +570,10 @@ mod tests {
         let mut small = c(0.19);
         small[1].as_mut().expect("some").nodes = 89;
         assert!(reading(&real, &small).contains("control 2 has 89 nodes"));
+        // Exactly nine tenths is not "fewer than nine tenths" (the block's
+        // rule): 90 of 100 nodes is read (night review 2026-12-21).
+        small[1].as_mut().expect("some").nodes = 90;
+        assert!(reading(&real, &small).contains("source CONTENT"));
         let mut loose = real.clone();
         loose.unsettled[4] = 1;
         assert!(reading(&loose, &c(0.19)).contains("the real graph has an unsettled fit"));

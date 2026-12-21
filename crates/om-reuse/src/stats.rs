@@ -57,6 +57,20 @@ pub fn boot_median(v: &[f64], resamples: usize, seed: u64) -> (f64, f64, f64) {
     (median(v), lo, hi)
 }
 
+/// G-STAT's reading of a bootstrap interval (PR-MEM-2 stage A and PR-MEM-2B,
+/// frozen text): the claim needs the interval to lie *above* 0 (`lo > 0`);
+/// the falsifier is an interval at or below 0 (`hi <= 0`); anything else
+/// contains 0.
+pub fn gap_verdict(lo: f64, hi: f64) -> &'static str {
+    if lo > 0.0 {
+        "ABOVE_0"
+    } else if hi <= 0.0 {
+        "AT_OR_BELOW_0"
+    } else {
+        "CONTAINS_0"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,5 +82,18 @@ mod tests {
         assert_eq!((m, lo, hi), (1.0, 1.0, 1.0));
         let (_, lo, hi) = boot_median(&[0.9, 0.8, 0.85, 0.95, 0.7], 1000, 7);
         assert!(lo >= 0.7 && hi <= 0.95 && lo <= hi);
+    }
+
+    /// At and either side of both thresholds (night review 2026-12-21):
+    /// an interval touching 0 from above is not above 0, and [0, 0] is the
+    /// falsifier, as R-044 recorded.
+    #[test]
+    fn the_gap_verdict_is_read_at_each_threshold() {
+        assert_eq!(gap_verdict(0.1, 5.0), "ABOVE_0");
+        assert_eq!(gap_verdict(0.0, 5.0), "CONTAINS_0");
+        assert_eq!(gap_verdict(-0.1, 5.0), "CONTAINS_0");
+        assert_eq!(gap_verdict(0.0, 0.0), "AT_OR_BELOW_0");
+        assert_eq!(gap_verdict(-5.0, 0.0), "AT_OR_BELOW_0");
+        assert_eq!(gap_verdict(-5.0, 0.1), "CONTAINS_0");
     }
 }

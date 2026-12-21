@@ -17,7 +17,7 @@ use crate::corpus::{bad, Split};
 use crate::mem2::{load_all, power_line, terms, B, BOOT_SEED, K1, PRESSURE_CENTRE, RESAMPLES};
 use crate::opt;
 use crate::reads::Session;
-use crate::stats::{boot_median, median};
+use crate::stats::{boot_median, gap_verdict, median};
 use om_ir::OmError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -401,13 +401,7 @@ pub fn cmd_mem2x(args: &[String]) -> Result<(), OmError> {
     for x in ["MRU", "BM25", "POP"] {
         let gaps: Vec<f64> = held["W"].iter().zip(&held[x]).map(|(a, b)| a - b).collect();
         let (m, lo, hi) = boot_median(&gaps, RESAMPLES, BOOT_SEED);
-        let verdict = if lo > 0.0 {
-            "ABOVE_0"
-        } else if hi <= 0.0 {
-            "AT_OR_BELOW_0"
-        } else {
-            "CONTAINS_0"
-        };
+        let verdict = gap_verdict(lo, hi);
         let _ = writeln!(
             out,
             "gap W-{x} held n={} median {m:.1}bp ci95 [{lo:.1}, {hi:.1}] {verdict}",

@@ -14,7 +14,7 @@
 use crate::corpus::{bad, Edge, Split};
 use crate::opt;
 use crate::reads::{load_session, Session};
-use crate::stats::{boot_median, median, Mix};
+use crate::stats::{boot_median, gap_verdict, median, Mix};
 use om_ir::OmError;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -554,13 +554,7 @@ pub fn cmd_mem2(args: &[String]) -> Result<(), OmError> {
         let other = &held[x];
         let gaps: Vec<f64> = t.iter().zip(other).map(|(a, b)| a - b).collect();
         let (med, lo, hi) = boot_median(&gaps, RESAMPLES, BOOT_SEED);
-        let verdict = if lo > 0.0 {
-            "ABOVE_0"
-        } else if hi <= 0.0 {
-            "AT_OR_BELOW_0"
-        } else {
-            "CONTAINS_0"
-        };
+        let verdict = gap_verdict(lo, hi);
         let _ = writeln!(
             out,
             "gap T-{x} held n={} median {med:.1}bp ci95 [{lo:.1}, {hi:.1}] {verdict}",
