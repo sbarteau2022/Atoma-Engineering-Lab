@@ -125,6 +125,36 @@
 //!             prev:digest  seq:u64  kind:u8  payload
 //! ```
 //!
+//! Typed parameters (packet HAR-OFFER). A plan of version 13
+//! ([`LOOP_PLAN_VERSION_TYPED`]) writes every tool's parameters as `param13`
+//! and ends in the typed tail (see `put_typed_tail`); a request that offers
+//! one is version 2 and writes its offers' parameters as `param13`; a reply
+//! whose arguments hold a value 0x06 to 0x08 is version 3, its reasoning an
+//! option at its end. Each is refused without a typed thing in it, and a
+//! type or value tag of these productions under an older version is
+//! refused at its tag. The checks of [`crate::tool_args`] apply to defaults
+//! and arguments.
+//!
+//! ```text
+//! param13   = name:bytes (1 ..= 64)  type13  description:bytes (<= 512, UTF-8)  required:bool
+//!             default:(0x01 none | 0x02 value)  format:(0x01 none | 0x02 bytes (1 ..= 64, [A-Za-z0-9_-]))
+//!             (format on a string or a string enum only; a default holds its own type)
+//! type13    = the three of type
+//!           | 0x04 number min:(0x01 none | 0x02 text) max:(0x01 none | 0x02 text)
+//!             (text: JSON number grammar, <= 64 bytes, exponent <= 6 digits; min <= max)
+//!           | 0x05 string_enum count:u32 (1 ..= 256) value:bytes (<= 1024, UTF-8)*  (distinct, in the order given)
+//!           | 0x06 integer_enum count:u32 (1 ..= 256) value:i64*  (distinct, in the order given)
+//!           | 0x07 array items:type13  items_description:bytes (<= 512, UTF-8)
+//!             min_items:u32  max_items:u32 (1 ..= 4096, min_items <= max_items)
+//!           | 0x08 object count:u32 (<= 32) param13* (strictly ascending by name)
+//!           | 0x09 unchecked_object
+//!             (arrays and objects nest at most 4 deep below a parameter)
+//! value     = the five above
+//!           | 0x06 number text:bytes (1 ..= 1 MiB, JSON number grammar; the edge writes an i64 as 0x02)
+//!           | 0x07 list count:u32 value*  | 0x08 map count:u32 (name:bytes value)* (strictly ascending)
+//!             (lists and maps nest at most 64 deep)
+//! ```
+//!
 //! The payloads of the six kinds are stated on [`EntryKind`]. `decode(encode(x))
 //! == x` and `encode(decode(b)) == b` for every accepted `b`.
 //!

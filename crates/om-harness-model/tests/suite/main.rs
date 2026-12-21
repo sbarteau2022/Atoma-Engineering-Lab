@@ -30,4 +30,5 @@ mod recorder;
 mod relay_e2e;
 mod text_yield;
 mod turn_options;
+mod typed_schema;
 mod wire_form;
