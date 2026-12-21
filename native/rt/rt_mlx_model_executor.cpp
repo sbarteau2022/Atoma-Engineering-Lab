@@ -130,6 +130,56 @@ private:
     std::optional<mx::Stream> s_;
 };
 
+// Packet MEM-1 (ONE_MIND.md 8.4.22). MLX keeps every freed buffer for reuse, up to a limit that is by default its
+// memory limit: 1.5 times the device's working set. So a process grows with every new buffer size it meets, past
+// whatever its memory plan reserved. MLX has one allocator per process and an engine is one of several, so the limit
+// handed to MLX is the sum over the live engines that stated one; the last to go restores what MLX had.
+class CacheBound {
+public:
+    static void state(const void* owner, uint64_t bytes) {
+        Shared& s = shared();
+        std::lock_guard<std::mutex> lk(s.mu);
+        uint64_t others = 0;
+        for (const auto& [who, b] : s.stated)
+            if (who != owner) others = checked_add(others, b, "mlx executor: cache limit over the live engines");
+        const uint64_t sum = checked_add(others, bytes, "mlx executor: cache limit over the live engines");
+        const bool first = s.stated.empty();
+        s.stated[owner] = bytes;
+        const size_t had = mx::set_cache_limit(sum);
+        if (first) s.mlx_default = had;
+        // MLX trims only at its next allocation; what the load left is handed back now.
+        if (mx::get_cache_memory() > sum) mx::clear_cache();
+    }
+    static void drop(const void* owner) noexcept {
+        Shared& s = shared();
+        std::lock_guard<std::mutex> lk(s.mu);
+        if (s.stated.erase(owner) == 0) return;
+        mx::set_cache_limit(s.stated.empty() ? s.mlx_default : total(s));
+    }
+    static uint64_t stated_total() {
+        Shared& s = shared();
+        std::lock_guard<std::mutex> lk(s.mu);
+        return total(s);
+    }
+
+private:
+    struct Shared {
+        std::mutex mu;
+        std::unordered_map<const void*, uint64_t> stated;
+        size_t mlx_default = 0;
+    };
+    // `state` refused a sum that does not fit, so this one does.
+    static uint64_t total(const Shared& s) {
+        uint64_t sum = 0;
+        for (const auto& [who, b] : s.stated) sum += b;
+        return sum;
+    }
+    static Shared& shared() {
+        static Shared* s = new Shared;  // never destroyed, as StreamLease's pool
+        return *s;
+    }
+};
+
 // Profile only: number of unevaluated primitive nodes reachable from `outs`
 // (an upper bound on GPU dispatches for the step; fused/no-op primitives inflate it).
 static size_t rt_count_graph_nodes(const std::vector<mx::array>& outs, std::unordered_map<std::string, size_t>* hist = nullptr) {
@@ -556,11 +606,16 @@ public:
     }
 
     std::optional<std::array<uint8_t, 32>> kernel_answer() const override { return kernel_answer_; }
+    void set_cache_limit(uint64_t bytes) override { CacheBound::state(this, bytes); }
+    MemoryCounts memory_counts() const override {
+        return {mx::get_active_memory(), mx::get_cache_memory(), mx::get_peak_memory(), CacheBound::stated_total()};
+    }
     RowCounts row_counts() const override { return {row_passes_.load(), row_rows_.load()}; }
 
     // Weights are the bulk of memory: hand MLX's buffer cache back on teardown
     // so a following engine (e.g. the G3 fresh-engine run) starts clean.
     ~MlxModelExecutor() override {
+        CacheBound::drop(this);
         try {
             drop_ahead();
         } catch (...) {

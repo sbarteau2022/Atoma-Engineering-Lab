@@ -260,6 +260,16 @@ pub struct rt_overlap_stats {
     pub dropped: u64,
 }
 
+/// `rt_memory_stats`: what MLX's allocator holds, for the whole process.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct rt_memory_stats {
+    pub active_bytes: u64,
+    pub cache_bytes: u64,
+    pub peak_active_bytes: u64,
+    pub cache_limit_bytes: u64,
+}
+
 /// `rt_error`: a status and a NUL-terminated message.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -498,6 +508,7 @@ const _: () = {
     assert!(size_of::<rt_weight_conventions>() == 48);
     assert!(size_of::<rt_mlx_settings>() == 32);
     assert!(size_of::<rt_overlap_stats>() == 32);
+    assert!(size_of::<rt_memory_stats>() == 32);
     assert!(size_of::<rt_error>() == 260);
     assert!(size_of::<rt_pool_desc>() == 24);
     assert!(size_of::<rt_engine_caps>() == 72);
@@ -558,6 +569,7 @@ pub const LAYOUT: &[(&str, usize)] = layout! {
         ignored_prefixes,
     }
     rt_overlap_stats { on, held, enqueued, used, dropped }
+    rt_memory_stats { active_bytes, cache_bytes, peak_active_bytes, cache_limit_bytes }
     rt_error { status, message }
     rt_pool_desc { page_tokens, page_count, host_page_count, snapshot_count, max_in_flight, executor }
     rt_engine_caps {
@@ -646,7 +658,7 @@ mod tests {
         verify_layout().unwrap();
         let (_, header) = crate::ffi::abi_layout();
         assert_eq!(header.len(), LAYOUT.len());
-        assert_eq!(header.len(), 251, "222 fields and 29 struct sizes");
+        assert_eq!(header.len(), 256, "226 fields and 30 struct sizes");
     }
 
     /// Outside audit 2026-12-19 (ONE_MIND.md 8.4.21): `rt_substrate` and
@@ -693,7 +705,7 @@ mod tests {
         assert_eq!(
             compare(&header).unwrap_err().to_string(),
             "abi.layout: the Rust mirror and rt_abi.h list a different number of fields \
-             (rust=251, header=250)"
+             (rust=256, header=255)"
         );
     }
 }

@@ -823,6 +823,9 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                 // and the math from its own --math: the pinned and the
                 // library ops are different computations.
                 math: Math::Library,
+                // No bound is stated yet: that waits on H-MEM-1 (ONE_MIND.md
+                // 8.4.22). MLX's default stands.
+                cache_limit_bytes: None,
             })),
             model: checkpoint.description,
             kv_dtype: facts.kv_dtype.value,

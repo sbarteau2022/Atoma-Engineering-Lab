@@ -83,6 +83,10 @@ pub struct MlxSource {
     /// The math of the executor's transcendental ops (`Engine::set_math`,
     /// packet T-S1c).
     pub math: Math,
+    /// Most bytes of freed buffers MLX keeps for this engine
+    /// (`Engine::set_cache_limit`, packet MEM-1). `None` leaves MLX's
+    /// default, which does not bound a process on a shared-memory machine.
+    pub cache_limit_bytes: Option<u64>,
 }
 
 /// Configuration of a driver.

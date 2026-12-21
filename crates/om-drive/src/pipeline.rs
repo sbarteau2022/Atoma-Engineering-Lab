@@ -176,6 +176,9 @@ pub(crate) fn build_engine(
             engine.set_overlap(source.overlap)?;
             engine.set_step_program(source.step_program)?;
             engine.set_math(source.math)?;
+            if let Some(bytes) = source.cache_limit_bytes {
+                engine.set_cache_limit(bytes)?;
+            }
             engine
         }
     };

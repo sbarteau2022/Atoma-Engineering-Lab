@@ -125,6 +125,11 @@ const uint32_t kLayout[] = {
     O(rt_overlap_stats, used),
     O(rt_overlap_stats, dropped),
     S(rt_overlap_stats),
+    O(rt_memory_stats, active_bytes),
+    O(rt_memory_stats, cache_bytes),
+    O(rt_memory_stats, peak_active_bytes),
+    O(rt_memory_stats, cache_limit_bytes),
+    S(rt_memory_stats),
 
     O(rt_error, status),
     O(rt_error, message),

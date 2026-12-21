@@ -1723,6 +1723,7 @@ mod tests {
                 overlap: false,
                 step_program: Default::default(),
                 math: Default::default(),
+                cache_limit_bytes: None,
             })),
             kernels: Some(one.clone()),
             model: f.spec.model.clone(),
