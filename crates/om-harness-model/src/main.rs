@@ -15,7 +15,7 @@
 //!                [--max-turns N] [--max-tool-calls N] [--wall-seconds N]
 //!                [--model-call-seconds N] [--max-output-tokens N]
 //!                [--temperature-milli N] [--seed N] [--cancel-file PATH]
-//!                [--no-executor] [--no-lane]
+//!                [--no-executor] [--executor-label LABEL] [--no-lane]
 //!                [--archive-trigger-permille N --archive-keep-turns N]
 //!                [--verifier engineering_verify]
 //!                [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...
@@ -82,6 +82,18 @@
 //!
 //! `--no-executor` gives the engine nothing to run a call with: every `shell`
 //! call is refused at the gate (G-HAR-1). The plan is the same.
+//!
+//! `--executor-label LABEL` (packet DISPATCH-ID) makes the shell executor's
+//! identity bind LABEL, a stable name the caller holds for the scratch
+//! directory, in place of the directory's absolute path (the executor's
+//! scheme `om-harness-process-executor-v2`, `ProcessExecutor::labelled`).
+//! The script still runs in `DIR/work`. A run's chain then does not depend
+//! on where DIR is, which is what `om-loop dispatch` needs of a child: it
+//! gives each child its slice's path under the dispatch's output directory.
+//! A label that is empty, absolute, holds a `..` component or a NUL is
+//! refused before anything is written, and so is the option beside
+//! `--no-executor`. `run.txt` names the scheme and the label. Without the
+//! option the identity, the chain and `run.txt` are what they always were.
 //!
 //! # Plan options (packet HW-1)
 //!
@@ -609,6 +621,9 @@ struct Args {
     seed: Option<u64>,
     cancel_file: Option<PathBuf>,
     no_executor: bool,
+    /// `--executor-label` (packet DISPATCH-ID): what the shell executor's
+    /// identity binds in place of the scratch directory's absolute path.
+    executor_label: Option<String>,
     no_lane: bool,
     archive: Option<(u16, u32)>,
     verifier: Option<Vec<u8>>,
@@ -788,7 +803,7 @@ fn usage(why: &str) -> ExitCode {
         "usage: om-loop --endpoint URL --model NAME --out DIR (--token-ceiling N | --tokens-unlimited) \
          [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] \
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
-         [--cancel-file PATH] [--no-executor] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
+         [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
          [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
@@ -839,6 +854,7 @@ fn parse_args() -> Result<Args, String> {
     let mut seed = None;
     let mut cancel_file = None;
     let mut no_executor = false;
+    let mut executor_label: Option<String> = None;
     let mut no_lane = false;
     let mut archive_trigger: Option<u16> = None;
     let mut archive_keep: Option<u32> = None;
@@ -919,6 +935,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--seed" => seed = Some(num("--seed", value("--seed")?)?),
             "--no-executor" => no_executor = true,
+            "--executor-label" => executor_label = Some(value("--executor-label")?),
             "--no-lane" => no_lane = true,
             "--cancel-file" => cancel_file = Some(PathBuf::from(value("--cancel-file")?)),
             "--archive-trigger-permille" => {
@@ -1337,6 +1354,17 @@ fn parse_args() -> Result<Args, String> {
         legacy_history,
         pre_live_plan,
     )?;
+    // Packet DISPATCH-ID: the label is held to the executor's rule here,
+    // before anything is written.
+    if let Some(label) = &executor_label {
+        if no_executor {
+            return Err(
+                "--executor-label names the shell executor's directory, and --no-executor gives the run no executor"
+                    .to_string(),
+            );
+        }
+        om_harness::check_label(label.as_bytes()).map_err(|e| format!("--executor-label: {e}"))?;
+    }
     Ok(Args {
         endpoint: endpoint.ok_or("--endpoint is required")?,
         model: model.ok_or("--model is required")?,
@@ -1356,6 +1384,7 @@ fn parse_args() -> Result<Args, String> {
         seed,
         cancel_file,
         no_executor,
+        executor_label,
         no_lane,
         archive,
         verifier,
@@ -2081,6 +2110,19 @@ fn library_lines(plan: &LoopPlan, port: Option<&HostedLibrary>) -> String {
     )
 }
 
+/// Packet DISPATCH-ID: the `run.txt` line of a shell executor whose identity
+/// binds a label. Empty without `--executor-label`, so such a run's
+/// `run.txt` is the build before's.
+fn executor_lines(args: &Args) -> String {
+    match &args.executor_label {
+        None => String::new(),
+        Some(label) => format!(
+            "executor: scheme={} label={label} (the identity binds the label, not the scratch directory's path)\n",
+            om_harness::PROCESS_EXECUTOR_LABEL_SCHEME
+        ),
+    }
+}
+
 /// Packet HAR-LATE: one `run.txt` line for each tool the plan offers from a
 /// later user turn, saying at which model turn the request's tool list
 /// changed, as the log proves it: the first request after the `UserTurn`
@@ -2381,11 +2423,17 @@ fn run(args: Args) -> Result<(), String> {
     let engine = if args.no_executor {
         Engine::without_executor()
     } else {
-        let executor = ProcessExecutor::new(ProcessConfig {
+        let config = ProcessConfig {
             working_dir: work.clone(),
             env: vec![(b"PATH".to_vec(), b"/usr/bin:/bin:/usr/local/bin".to_vec())],
             max_output_bytes: 1 << 20,
-        })
+        };
+        // Packet DISPATCH-ID: with a label the identity binds it, not the
+        // path of `work`; the scripts run in `work` either way.
+        let executor = match &args.executor_label {
+            None => ProcessExecutor::new(config),
+            Some(label) => ProcessExecutor::labelled(config, label.as_bytes()),
+        }
         .map_err(|e| e.to_string())?;
         let engine = Engine::with_executor(executor);
         match mcp_executor {
@@ -2472,6 +2520,7 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
             text.push_str(&mcp_lines(&args, turn_port.as_ref()));
             text.push_str(&library_lines(&plan, library.as_ref()));
+            text.push_str(&executor_lines(&args));
             text.push_str(&later_lines(&plan, &abort.log));
             if let Some(code) = &linked {
                 text.push_str(&graph_lines(code));
@@ -2532,6 +2581,7 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&format!("{replay_text}\n"));
     text.push_str(&mcp_lines(&args, turn_port.as_ref()));
     text.push_str(&library_lines(&plan, library.as_ref()));
+    text.push_str(&executor_lines(&args));
     text.push_str(&later_lines(&plan, &run.log));
     text.push_str(&pin_lines(&run.log));
     text.push_str(&wall_lines(&plan));

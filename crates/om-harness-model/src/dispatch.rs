@@ -133,10 +133,22 @@
 //! hex:
 //!
 //! ```text
-//! record = "om-dispatch record v1" LF entry+
+//! record = "om-dispatch record v2" LF entry+
 //! entry  = "entry " n " " prev-hex " " len LF body LF
-//! digest = SHA-256("om-dispatch-entry-v1" 0 n:u32le prev:32 len:u32le body)
+//! digest = SHA-256("om-dispatch-entry-v2" 0 n:u32le prev:32 len:u32le body)
 //! ```
+//!
+//! Version 2 (packet DISPATCH-ID) is version 1's layout with a head that
+//! does not depend on where OUT is: each child is started with
+//! `--executor-label slices/NAME/run/work`, so its shell executor's
+//! identity binds the slice's path under OUT (the executor's scheme
+//! `om-harness-process-executor-v2`) and not OUT's absolute path, and
+//! `previous.path` names the earlier attempt relative to the directory
+//! that holds OUT. The same dispatch at two OUT directories gives the same
+//! head, and a tree of attempts that is moved whole still verifies. A
+//! version 1 record is refused by name, never read as version 2: its
+//! header and its entry domain are both other texts, so a version 1 chain
+//! does not verify under a version 2 header either.
 //!
 //! `n` counts from 1, `prev` is the digest of the entry before (32 zero
 //! bytes for the first) and the head is the last entry's digest. Each body
@@ -170,8 +182,10 @@
 //! rebuilds the manifest of its copy and requires the recorded
 //! submission, and runs the submission check again for the recorded
 //! change set; for a carried slice it verifies the earlier attempt
-//! (`previous.path`, undigested, must lead to the attempt whose head the
-//! plan names); and it runs the merge again from the submissions and
+//! (`previous.path`, undigested, a path relative to the directory that
+//! holds OUT, must lead to the attempt whose head the plan names and
+//! whose number is one less, so a path that leads back to the attempt
+//! itself is refused); and it runs the merge again from the submissions and
 //! requires the recorded merged digest, merge text and seams, and the
 //! manifest of OUT/merged. Every failure names the slice or file. It
 //! starts no child and asks no model.
@@ -244,6 +258,7 @@ use om_ir::harness::Digest32;
 use om_ir::harness_loop::{EntryKind, Exclusion, LoopPlan};
 use std::collections::VecDeque;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
@@ -251,9 +266,12 @@ use std::time::{Duration, Instant};
 /// The first line of a run template.
 pub const TEMPLATE_HEADER: &[u8] = b"om-loop dispatch template v1\n";
 /// The first line of a dispatch record.
-pub const RECORD_HEADER: &str = "om-dispatch record v1";
+pub const RECORD_HEADER: &str = "om-dispatch record v2";
+/// The first line of a record of the version before (packet DISPATCH-ID):
+/// refused by name.
+const RECORD_HEADER_V1: &str = "om-dispatch record v1";
 /// The domain of an entry's digest.
-const ENTRY_DOMAIN: &[u8] = b"om-dispatch-entry-v1";
+const ENTRY_DOMAIN: &[u8] = b"om-dispatch-entry-v2";
 /// The domain of a run content digest.
 const CONTENT_DOMAIN: &[u8] = b"om-dispatch-run-content-v1";
 /// The domain of an approach digest.
@@ -321,6 +339,7 @@ pub const FLAG_OPTIONS: &[&str] = &[
 /// Run options a template may not give, and why.
 const REFUSED_OPTIONS: &[(&str, &str)] = &[
     ("--out", "the dispatcher gives each child its own output directory"),
+    ("--executor-label", "the dispatcher gives each child its label, the slice's path under the output directory"),
     ("--workspace", "the dispatcher gives each child its own copy"),
     ("--workspace-commit", "the dispatcher gives the commit of the base"),
     ("--workspace-exclude", "the exclusions are the dispatch's, given to every child"),
@@ -608,6 +627,12 @@ pub fn record_text(bodies: &[String]) -> (String, Digest32) {
 pub fn parse_record(text: &[u8]) -> Result<(Vec<String>, Digest32), String> {
     let fault = |what: &str, at: usize| format!("the record: {what} (offset={at})");
     let header = format!("{RECORD_HEADER}\n");
+    if text.starts_with(format!("{RECORD_HEADER_V1}\n").as_bytes()) {
+        return Err(fault(
+            "it is a version 1 record, whose head binds its output directory's absolute path; this build reads and writes version 2 and converts nothing",
+            0,
+        ));
+    }
     if !text.starts_with(header.as_bytes()) {
         return Err(fault("it does not begin with its header line", 0));
     }
@@ -1455,6 +1480,10 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             format!("slices/{n}/run"),
             "--workspace".to_string(),
             format!("slices/{n}/run/work"),
+            // Packet DISPATCH-ID: the child's shell executor is named by
+            // its scratch directory's path under OUT, not by where OUT is.
+            "--executor-label".to_string(),
+            format!("slices/{n}/run/work"),
         ]);
         args.extend(start.scope.flags());
         args.extend([
@@ -1494,10 +1523,12 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
     write(&out.join("plan/base.manifest"), base.text().as_bytes())?;
     write(&out.join("plan/template.txt"), &start.template_bytes)?;
     if let Some((_, path)) = &start.previous {
-        write(
-            &out.join("previous.path"),
-            format!("{}\n", path.display()).as_bytes(),
-        )?;
+        // Packet DISPATCH-ID: relative to the directory that holds OUT, so
+        // the attempts can be moved together.
+        let rel = relative_from(out.parent().unwrap_or(&out), path);
+        let mut line = rel.as_os_str().as_bytes().to_vec();
+        line.push(b'\n');
+        write(&out.join("previous.path"), &line)?;
     }
     copy_tree(&req.workspace, &base, &out.join("base"), &start.scope)?;
     for s in &slices {
@@ -1730,14 +1761,52 @@ fn carried_tree(
     ))
 }
 
+/// The path of `target` as seen from the directory `from` (both absolute
+/// and resolved): one `..` for each component of `from` past what the two
+/// share, then the rest of `target`; `.` when they are the same directory.
+fn relative_from(from: &Path, target: &Path) -> PathBuf {
+    let a: Vec<_> = from.components().collect();
+    let b: Vec<_> = target.components().collect();
+    let shared = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let mut out = PathBuf::new();
+    for _ in shared..a.len() {
+        out.push("..");
+    }
+    for part in &b[shared..] {
+        out.push(part);
+    }
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    out
+}
+
+/// The earlier attempt of the attempt at `dir`: its `previous.path`, a
+/// path relative to the directory that holds `dir` (record version 2).
 fn previous_dir(dir: &Path) -> Result<PathBuf, String> {
-    let text = fs::read_to_string(dir.join("previous.path")).map_err(|e| {
+    let bytes = fs::read(dir.join("previous.path")).map_err(|e| {
         format!(
             "the attempt at {} names an earlier attempt and has no previous.path: {e}",
             dir.display()
         )
     })?;
-    Ok(PathBuf::from(text.trim_end_matches('\n')))
+    let text = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
+    if text.is_empty() {
+        return Err(format!(
+            "the previous.path of the attempt at {} is empty",
+            dir.display()
+        ));
+    }
+    let rel = Path::new(std::ffi::OsStr::from_bytes(text));
+    if rel.is_absolute() {
+        return Err(format!(
+            "the previous.path of the attempt at {} is absolute; a version 2 attempt names the earlier one relative to the directory that holds it",
+            dir.display()
+        ));
+    }
+    let here =
+        fs::canonicalize(dir).map_err(|e| format!("cannot resolve {}: {e}", dir.display()))?;
+    Ok(here.parent().unwrap_or(&here).join(rel))
 }
 
 // ------------------------------------------------------------------- verify
@@ -2384,8 +2453,12 @@ mod tests {
                 "entry 2 is not numbered 2",
             ),
             (
-                text.replacen("om-dispatch record v1", "om-dispatch record v2", 1),
-                "header",
+                text.replacen("om-dispatch record v2", "om-dispatch record v3", 1),
+                "it does not begin with its header line",
+            ),
+            (
+                text.replacen("om-dispatch record v2", "om-dispatch record v1", 1),
+                "it is a version 1 record",
             ),
             (
                 text.replacen("a 1", "a 2", 1),
@@ -2427,6 +2500,70 @@ mod tests {
             let e = parse_record(&bad).unwrap_err();
             assert!(e.contains(words), "{words}: {e}");
         }
+    }
+
+    /// Packet DISPATCH-ID: a version 1 record, chained as version 1 chained
+    /// it, is refused by name; under a version 2 header its chain does not
+    /// verify, so it is never read as version 2.
+    #[test]
+    fn a_version_1_record_is_refused_by_name_and_never_read_as_version_2() {
+        let bodies = ["kind plan\na 1\n", "kind merge\n"];
+        let v1_digest = |n: u32, prev: Digest32, body: &[u8]| {
+            let mut b = Vec::new();
+            put_bytes(&mut b, b"om-dispatch-entry-v1");
+            b.extend_from_slice(&n.to_le_bytes());
+            b.extend_from_slice(&prev.0);
+            put_bytes(&mut b, body);
+            sha256(&b)
+        };
+        let mut v1 = "om-dispatch record v1\n".to_string();
+        let mut prev = Digest32([0; 32]);
+        for (i, body) in bodies.iter().enumerate() {
+            let n = i as u32 + 1;
+            v1.push_str(&format!("entry {n} {prev} {}\n{body}\n", body.len()));
+            prev = v1_digest(n, prev, body.as_bytes());
+        }
+        let e = parse_record(v1.as_bytes()).unwrap_err();
+        assert_eq!(
+            e,
+            "the record: it is a version 1 record, whose head binds its output directory's absolute path; this build reads and writes version 2 and converts nothing (offset=0)"
+        );
+        let relabelled = v1.replacen("record v1", "record v2", 1);
+        let e = parse_record(relabelled.as_bytes()).unwrap_err();
+        assert!(
+            e.contains("entry 2 does not name the digest of the entry before it"),
+            "{e}"
+        );
+        // The same bodies as version 2 have another head.
+        let owned: Vec<String> = bodies.iter().map(|b| b.to_string()).collect();
+        assert_ne!(record_text(&owned).1, prev);
+        assert_eq!(RECORD_HEADER, "om-dispatch record v2");
+    }
+
+    /// Packet DISPATCH-ID: the earlier attempt is named from the directory
+    /// that holds the later one.
+    #[test]
+    fn an_earlier_attempt_is_named_relative_to_the_directory_that_holds_the_later_one() {
+        let rel = |from: &str, to: &str| relative_from(Path::new(from), Path::new(to));
+        assert_eq!(rel("/a/b", "/a/b/first"), PathBuf::from("first"));
+        assert_eq!(rel("/a/b", "/a/c/first"), PathBuf::from("../c/first"));
+        assert_eq!(rel("/a/b/c", "/x"), PathBuf::from("../../../x"));
+        assert_eq!(rel("/a/b", "/a"), PathBuf::from(".."));
+        assert_eq!(rel("/a/b", "/a/b"), PathBuf::from("."));
+        assert_eq!(rel("/", "/first"), PathBuf::from("first"));
+        // A name that only begins like the shared part is not shared.
+        assert_eq!(rel("/a/bc", "/a/b/first"), PathBuf::from("../b/first"));
+    }
+
+    #[test]
+    fn a_template_may_not_give_the_executor_label() {
+        let e =
+            check_template_args(&["--executor-label".to_string(), "x".to_string()]).unwrap_err();
+        assert!(
+            e.contains("--executor-label")
+                && e.contains("the dispatcher gives each child its label"),
+            "{e}"
+        );
     }
 
     #[test]
