@@ -511,6 +511,7 @@ impl Table {
 
         // Values under one exponent; one more than 64 binades below the
         // largest is floored, as in `sub_num`.
+        // `top` holds at least one atom (top_k >= 1 and checked), so these are Some.
         let high = top.iter().map(|&i| self.values[i].exp).max().unwrap_or(0);
         let low = top.iter().map(|&i| self.values[i].exp).min().unwrap_or(0);
         let unit = low.max(high - 64);
@@ -567,6 +568,7 @@ impl Read {
     /// can differ from it only where `to_f64`'s rounding to 53 bits moves a
     /// ratio across a half unit of the table's width.
     pub fn to_scaled(&self) -> Result<Scaled, Refuse> {
+        // `num` has width d >= 1 (checked at read time), so this is Some.
         let largest = self.num.iter().map(|n| n.unsigned_abs()).max().unwrap_or(0);
         if largest == 0 {
             return Ok(Scaled {

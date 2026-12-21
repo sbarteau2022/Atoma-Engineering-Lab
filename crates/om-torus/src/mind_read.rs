@@ -103,6 +103,7 @@ pub fn read_f64(
     scores.sort_by(|lhs, rhs| {
         rhs.1
             .partial_cmp(&lhs.1)
+            // all scores were checked finite above, so this is Some
             .unwrap_or(core::cmp::Ordering::Equal)
             .then(lhs.0.cmp(&rhs.0))
     });
