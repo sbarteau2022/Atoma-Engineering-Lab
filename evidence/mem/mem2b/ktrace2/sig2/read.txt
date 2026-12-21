@@ -1,0 +1,10 @@
+graph trace2-c1 component_nodes 183 mean_d_held a0,2,4,6,8 [0.088592, 0.086013, 0.069575, 0.069601, 0.075147] best a 4 rho 0.214661 unsettled [0, 0, 0, 0, 0] steps 4000..10400
+graph trace2-c1.typed-01 component_nodes 183 mean_d_held a0,2,4,6,8 [0.134395, 0.134623, 0.133883, 0.134587, 0.134830] best a 4 rho 0.003808 unsettled [0, 0, 0, 0, 0] steps 4000..4000
+graph trace2-c1.typed-02 component_nodes 183 mean_d_held a0,2,4,6,8 [0.121443, 0.121459, 0.120094, 0.120377, 0.121346] best a 4 rho 0.011106 unsettled [0, 0, 0, 0, 0] steps 4000..4000
+graph trace2-c1.typed-03 component_nodes 183 mean_d_held a0,2,4,6,8 [0.128687, 0.127660, 0.125517, 0.126864, 0.127969] best a 4 rho 0.024636 unsettled [0, 0, 0, 0, 0] steps 4000..4000
+graph trace2-c1.typed-04 component_nodes 183 mean_d_held a0,2,4,6,8 [0.125660, 0.125455, 0.124451, 0.124536, 0.125208] best a 4 rho 0.009624 unsettled [0, 0, 0, 0, 0] steps 4000..4000
+graph trace2-c1.typed-05 component_nodes 183 mean_d_held a0,2,4,6,8 [0.130201, 0.128974, 0.127888, 0.128570, 0.129656] best a 4 rho 0.017767 unsettled [0, 0, 0, 0, 0] steps 4000..4000
+geometry HYPERBOLIC-FITS a 4 rho 0.214661 least_margin_over_flat 0.017541 unsettled_flat 0 unsettled_best 0
+owner_bet mixed_curvature HOLDS
+controls rho [0.0038082433089534876, 0.011105942779884772, 0.02463579872155217, 0.009624368114302681, 0.01776682029809625]
+source CONTENT

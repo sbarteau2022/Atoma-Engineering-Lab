@@ -254,3 +254,20 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn count_accepts_exact_max_and_refuses_one_more() {
+        let accepted = [2u8, 0, 0, 0, 0, 0];
+        let mut r = Reader::new(&accepted, 0);
+        assert_eq!(r.count("x", 1, 2).unwrap(), 2);
+        assert_eq!(r.pos, 4);
+
+        let refused = [3u8, 0, 0, 0, 0, 0, 0];
+        let mut r = Reader::new(&refused, 0);
+        assert!(r.count("x", 1, 2).is_err());
+    }
+}

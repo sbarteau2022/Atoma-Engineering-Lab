@@ -227,6 +227,20 @@ mod tests {
     }
 
     #[test]
+    fn refcount_returns_the_acquired_count() {
+        let mut m = BlockManager::new(4);
+        let p = PageRef {
+            index: 0,
+            generation: 1,
+        };
+        m.acquire(p);
+        m.acquire(p);
+        assert_eq!(m.refcount(p), 2, "refcount must reflect acquisitions");
+        m.release(p);
+        assert_eq!(m.refcount(p), 1, "release must decrement the count");
+    }
+
+    #[test]
     fn prefix_hit_is_the_minimum_across_groups_and_a_missing_group_is_zero() {
         assert_eq!(super::prefix_hit_pages(&[]), 0);
         assert_eq!(super::prefix_hit_pages(&[None]), 0);

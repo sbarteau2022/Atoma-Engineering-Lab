@@ -1,0 +1,1 @@
+budget 3072 median_candidate_ids 7483.0 median_pressure 2.4359 scored_lookups 109

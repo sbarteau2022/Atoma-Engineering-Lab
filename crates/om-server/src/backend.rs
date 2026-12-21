@@ -183,7 +183,14 @@ impl Backend {
             None => sched.max_running,
         };
         let drive = DriveConfig {
-            regulator: regulator_policy(regulator.mode(), entries, unit_weights()?)?,
+            // With the lane on, its length is under the throttle, whose
+            // base must be the lane's longest draft.
+            regulator: match spec.draft {
+                Some(_) => {
+                    om_drive::lane_regulator_policy(regulator.mode(), entries, unit_weights()?)?
+                }
+                None => regulator_policy(regulator.mode(), entries, unit_weights()?)?,
+            },
             sched,
             ms_per_tick: 1,
             pipeline_depth,

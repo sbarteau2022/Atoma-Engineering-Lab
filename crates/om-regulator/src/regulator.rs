@@ -37,6 +37,7 @@
 use crate::benefit::{self, score, BenefitRefusal, DraftScores, Scored};
 use crate::drift::{compose, DriftEstimator, Throttle, Widening};
 use crate::free_energy::{argmin, argmin_g, terms_of};
+use crate::holding::{Governor, HoldingRefusal, SERVED_THRESHOLD};
 use crate::law::Status;
 use crate::observe::{observe_spec, SpecObservation};
 use crate::operator::{caps_for, not_admitted, reading_of, PredictionOperator};
@@ -51,9 +52,10 @@ use om_ir::regulator::{
     ObserveBody, OpDef, OptionTerms, OutcomeBody, OutcomeSurprise, PlanAction, Policy, Predictor,
     PredictorScore, ProposeBody, ProposerKey, Reading, ReceiptBody, ReleaseBody, ScoredBody, SeqId,
     SkipBody, SkipReason, SpecState, Subject, Surprise, ThrottleRecord, ThrottleRule, Verdict,
-    MAX_OPTIONS, MAX_PREDICTORS,
+    MAX_DRAFTS, MAX_OPTIONS, MAX_PREDICTORS, Q32_31,
 };
 use om_ir::{HoleId, OmError};
+use std::collections::BTreeMap;
 
 fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("{site}: {what} ({detail})"))
@@ -197,6 +199,13 @@ pub struct Regulator {
     /// Packet SC-1c. The accumulated surprise of each candidate predictor,
     /// by tag order (Laplace, cells), over every scored outcome.
     predictors: [Accumulated; MAX_PREDICTORS],
+    /// Packet J-8 wiring (audit of 2026-12-21, finding 2). One holding
+    /// governor per admitted (sequence, key), stepped by every Observe of
+    /// that stream with the cap [`MAX_DRAFTS`] and read by the throttle. A
+    /// pure function of the stream's Observe events, so replay rebuilds it.
+    governors: BTreeMap<(SeqId, ProposerKey), Governor>,
+    /// The governors' strain threshold: [`SERVED_THRESHOLD`] (unmeasured).
+    holding_threshold: Option<Q32_31>,
 }
 
 /// Packet SC-1c. The surprise one predictor has accumulated: the outcomes
@@ -227,7 +236,28 @@ impl Regulator {
             head: Digest32::ZERO,
             next_seq: 0,
             predictors: [Accumulated::default(); MAX_PREDICTORS],
+            governors: BTreeMap::new(),
+            holding_threshold: SERVED_THRESHOLD,
         }
+    }
+
+    /// Packet J-8. The holding governor of a live (sequence, key): its two
+    /// valves' tension, drift and loss, the share and the acceptance
+    /// estimate. The readout PR-HOLD-θ measures the threshold from.
+    pub fn holding(&self, seq: SeqId, key: ProposerKey) -> Option<&Governor> {
+        self.governors.get(&(seq, key))
+    }
+
+    /// The throttle of a live (sequence, key) as a speculation decision
+    /// would read it now: the kappa caps of the policy's rule, the widening
+    /// and the holding governor. Read-only. The served draft lane asks it
+    /// before it plans a draft (audit finding 1).
+    pub fn throttle(&self, seq: SeqId, key: ProposerKey) -> Result<ThrottleRecord, OmError> {
+        let state = *self
+            .op
+            .state_of(seq, key)
+            .ok_or_else(|| not_admitted("regulator.throttle", seq, key))?;
+        self.throttle_record(seq, key, state)
     }
 
     /// Packet SC-1c. What `predictor` has accumulated.
@@ -395,6 +425,14 @@ impl Regulator {
         }
         for &key in keys {
             self.op.reserve(seq, key);
+            let gov = Governor::new(self.holding_threshold).map_err(|r| {
+                refuse(
+                    "regulator.admit",
+                    "the holding threshold is out of range",
+                    r,
+                )
+            })?;
+            self.governors.insert((seq, key), gov);
         }
         Ok(self.seal_event(EventBody::Admit(AdmitBody { seq, keys: list })))
     }
@@ -421,6 +459,19 @@ impl Regulator {
             )
         })?;
         let surprise = surprise_of(&st, &obs, u32::from(drafted), u32::from(accepted))?;
+        // The governor steps on the same counts; checked before any state
+        // changes so a refusal leaves the regulator as it was.
+        let mut gov = *self
+            .governors
+            .get(&(seq, key))
+            .ok_or_else(|| not_admitted("regulator.observe", seq, key))?;
+        gov.step(drafted, accepted, MAX_DRAFTS).map_err(|r| {
+            refuse(
+                "regulator.observe",
+                "the holding governor refused counts the source type already checked",
+                format!("seq={}, refusal={r}", seq.0),
+            )
+        })?;
         let body = ObserveBody {
             seq,
             key,
@@ -434,6 +485,7 @@ impl Regulator {
             surprise,
         };
         self.op.replace(seq, key, obs.state)?;
+        self.governors.insert((seq, key), gov);
         Ok(self.seal_event(EventBody::Observe(body)))
     }
 
@@ -523,6 +575,9 @@ impl Regulator {
     pub fn release(&mut self, seq: SeqId) -> Result<Receipt, OmError> {
         self.ensure_seq()?;
         let (keys, n) = self.op.release_keys(seq)?;
+        for key in &keys[..n] {
+            self.governors.remove(&(seq, *key));
+        }
         let list = KeyList::new(&keys[..n])?;
         Ok(self.seal_event(EventBody::Release(ReleaseBody { seq, keys: list })))
     }
@@ -588,7 +643,7 @@ impl Regulator {
                 .op
                 .state_of(seq, key)
                 .ok_or_else(|| not_admitted("regulator.decide", seq, key))?;
-            throttle = Some(self.throttle_record(state));
+            throttle = Some(self.throttle_record(seq, key, state)?);
         }
 
         let filler = OptionTerms {
@@ -660,6 +715,25 @@ impl Regulator {
         };
         let verdict = Verdict::new(decision, mode, chosen, proposed, terms)?;
         let body = DecideBody::new(subject, *decision, verdict, throttle)?;
+        // A speculation step that drafts nothing is still a decode step of
+        // the stream: its holding governor leaks by one step (u = 0, v = 0),
+        // so a governor that answered Stop can recover. Without it a stopped
+        // stream would never draft again and never be observed again.
+        if let (Subject::Stream { seq, key }, Some(_)) = (subject, &throttle) {
+            if let PlanAction::Speculate { draft_len: 0, .. } = options[chosen].action() {
+                let gov = self
+                    .governors
+                    .get_mut(&(seq, key))
+                    .ok_or_else(|| not_admitted("regulator.decide", seq, key))?;
+                gov.step(0, 0, MAX_DRAFTS).map_err(|r| {
+                    refuse(
+                        "regulator.decide",
+                        "the holding governor refused an empty step",
+                        r,
+                    )
+                })?;
+            }
+        }
         let receipt = self.seal_event(EventBody::Decide(body));
         Ok(Decided {
             verdict,
@@ -699,7 +773,10 @@ impl Regulator {
             .ok_or_else(|| BenefitRefusal::Refused(not_admitted("regulator.benefit", seq, key)))?;
         let mu = state.mu().ok_or(BenefitRefusal::NoAcceptanceEstimate)?;
         let acceptance = crate::cordic::from_f64(mu);
-        let caps = self.throttle_record(state).caps_used;
+        let caps = self
+            .throttle_record(seq, key, state)
+            .map_err(BenefitRefusal::Refused)?
+            .caps_used;
         let options = decision.options();
         let filler = Scored {
             action: PlanAction::Speculate {
@@ -734,8 +811,21 @@ impl Regulator {
 
     /// What kappa does to the caps of one stream. Kappa only subtracts
     /// ([`Throttle`]); the widening is zero while no drift estimator exists
-    /// (`H-REGULATOR-01`, [`DriftEstimator`]).
-    fn throttle_record(&self, state: SpecState) -> ThrottleRecord {
+    /// (`H-REGULATOR-01`, [`DriftEstimator`]). Any answer of the estimator
+    /// other than that hole is a refusal naming the answer, never a panic and
+    /// never read as "no widening".
+    ///
+    /// The holding governor of the stream (packet J-8) then may only
+    /// shorten the draft cap ([`crate::holding::Throttle::apply`] never
+    /// lengthens). While its threshold is unmeasured it answers
+    /// `ThresholdNotMeasured` and keeps the cap; any other refusal is an
+    /// error, never read as "keep".
+    fn throttle_record(
+        &self,
+        seq: SeqId,
+        key: ProposerKey,
+        state: SpecState,
+    ) -> Result<ThrottleRecord, OmError> {
         let bases = self.policy.bases();
         let reading = reading_of(bases, &state);
         let base = Caps {
@@ -743,9 +833,21 @@ impl Regulator {
             lanes: bases.lanes_base(),
         };
         let (pl, pn) = caps_for(bases, reading.kappa_q);
+        // `caps_for` never exceeds its base (the fraction is at most one
+        // half over one half), and the bases are `u8`; the conversion still
+        // refuses rather than wrap.
+        let narrow = |v: u32, field: &str| {
+            u8::try_from(v).map_err(|_| {
+                refuse(
+                    "regulator.throttle_record",
+                    "a proportional cap exceeds its u8 base",
+                    format!("field={field}, cap={v}"),
+                )
+            })
+        };
         let proportional = Caps {
-            draft: pl as u8,
-            lanes: pn as u8,
+            draft: narrow(pl, "draft")?,
+            lanes: narrow(pn, "lanes")?,
         };
         let band = if reading.status == Status::Strained {
             proportional
@@ -761,18 +863,35 @@ impl Regulator {
         // widening stays zero (H-REGULATOR-01, packet J-10c).
         // Only the named hole maps to zero: any other answer is a defect in
         // this call and must not be read as "no widening".
-        let widening = match DriftEstimator.estimate(None, None) {
-            Err(OmError::Hole {
-                id: HoleId::Regulator01,
-                ..
-            }) => Widening::NONE,
-            other => panic!(
-                "regulator.throttle_record: the drift estimator answered {other:?} without θ; \
-                 only H-REGULATOR-01 is expected until θ is measured"
-            ),
-        };
-        let used = compose(base, Throttle::from_caps(base, in_force), widening);
-        ThrottleRecord {
+        let widening =
+            match DriftEstimator.estimate(None, None) {
+                Err(OmError::Hole {
+                    id: HoleId::Regulator01,
+                    ..
+                }) => Widening::NONE,
+                other => return Err(refuse(
+                    "regulator.throttle_record",
+                    "the drift estimator answered something other than H-REGULATOR-01 without θ",
+                    format!("answer={other:?}"),
+                )),
+            };
+        let mut used = compose(base, Throttle::from_caps(base, in_force), widening);
+        let gov = self
+            .governors
+            .get(&(seq, key))
+            .ok_or_else(|| not_admitted("regulator.throttle_record", seq, key))?;
+        match gov.throttle() {
+            Ok(t) => used.draft = t.apply(used.draft),
+            Err(HoldingRefusal::ThresholdNotMeasured) => {}
+            Err(other) => {
+                return Err(refuse(
+                    "regulator.throttle_record",
+                    "the holding governor refused its own state",
+                    other,
+                ))
+            }
+        }
+        Ok(ThrottleRecord {
             state,
             reading,
             rule,
@@ -780,7 +899,7 @@ impl Regulator {
             caps_proportional: proportional,
             caps_used: used,
             widening: widening.caps(),
-        }
+        })
     }
 
     /// Runs a recorded event again. [`replay`] uses it.
@@ -870,4 +989,149 @@ pub fn replay(log: &RegulatorLog) -> Result<Regulator, OmError> {
         }
     }
     Ok(regulator)
+}
+
+#[cfg(test)]
+mod holding_wiring {
+    //! The holding governor inside the regulator (audit 2026-12-21, finding
+    //! 2): stepped by Observe, read by the throttle, rebuilt by replay. The
+    //! threshold is unmeasured on the served path; these tests set one on a
+    //! private field to show what the throttle does once PR-HOLD-θ measures
+    //! it.
+    use super::*;
+    use om_ir::regulator::{Bases, PolicyVersion, Weights};
+
+    fn policy(mode: Mode) -> Policy {
+        Policy::new(
+            PolicyVersion(1),
+            Bases::new(MAX_DRAFTS, 1).unwrap(),
+            mode,
+            ThrottleRule::StrainedBand,
+            8,
+            Calibration::Uncalibrated {
+                value: Q32_31::HALF,
+            },
+            Calibration::Uncalibrated {
+                value: Weights::new(Q32_31::ONE, Q32_31::ONE, Q32_31::ZERO, Q32_31::ONE).unwrap(),
+            },
+        )
+        .unwrap()
+    }
+
+    const K: ProposerKey = ProposerKey([7; 32]);
+
+    /// Alternating all-accepted and all-rejected drafts of 16: the share
+    /// swings by one every step, the largest drift there is.
+    fn swing(reg: &mut Regulator, steps: u32) {
+        for i in 0..steps {
+            let accepted = if i % 2 == 0 { 16 } else { 0 };
+            reg.observe_engine(SeqId(1), K, 16, accepted, Digest32([i as u8 + 1; 32]))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn the_served_threshold_is_unmeasured_and_keeps_every_cap() {
+        let mut reg = Regulator::new(policy(Mode::Shadow));
+        reg.admit(SeqId(1), &[K]).unwrap();
+        swing(&mut reg, 40);
+        let gov = reg.holding(SeqId(1), K).unwrap();
+        assert_eq!(gov.steps(), 40, "every observation steps the governor");
+        assert!(gov.fast().loss().0 > 0, "the readout moves");
+        assert_eq!(
+            gov.throttle(),
+            Err(HoldingRefusal::ThresholdNotMeasured),
+            "H-REGULATOR-01 stays open on the served path"
+        );
+        let t = reg.throttle(SeqId(1), K).unwrap();
+        let mut keep = reg.clone();
+        keep.holding_threshold = None;
+        assert_eq!(t, keep.throttle(SeqId(1), K).unwrap());
+    }
+
+    #[test]
+    fn a_measured_threshold_only_shortens_and_a_strained_fast_valve_stops() {
+        let mut reg = Regulator::new(policy(Mode::Shadow));
+        // A small strain line: any sustained swing crosses it.
+        reg.holding_threshold = Some(Q32_31(Q32_31::ONE.0 / 64));
+        reg.admit(SeqId(1), &[K]).unwrap();
+        let before = reg.throttle(SeqId(1), K).unwrap().caps_used.draft;
+        swing(&mut reg, 40);
+        let gov = *reg.holding(SeqId(1), K).unwrap();
+        assert_eq!(
+            gov.throttle(),
+            Ok(crate::holding::Throttle::Stop),
+            "{gov:?}"
+        );
+        let after = reg.throttle(SeqId(1), K).unwrap().caps_used.draft;
+        assert_eq!(after, 0, "the fast valve strained stops drafting");
+        assert!(before > 0);
+    }
+
+    #[test]
+    fn a_stopped_stream_leaks_on_each_empty_speculation_step_and_recovers() {
+        use om_ir::regulator::{DecisionPoint, PlanCost, PlanOption};
+        let mut reg = Regulator::new(policy(Mode::Acting));
+        reg.holding_threshold = Some(Q32_31(Q32_31::ONE.0 / 64));
+        reg.admit(SeqId(1), &[K]).unwrap();
+        swing(&mut reg, 40);
+        assert_eq!(reg.throttle(SeqId(1), K).unwrap().caps_used.draft, 0);
+        let cost = |t| PlanCost {
+            expected_tokens: t,
+            expected_micros: 0,
+            pages: 0,
+            predicted_error: Q32_31::ZERO,
+            info_gain: None,
+        };
+        let opts = [
+            PlanOption::new(
+                PlanAction::Speculate {
+                    draft_len: 4,
+                    lanes: 0,
+                },
+                cost(5),
+            )
+            .unwrap(),
+            PlanOption::new(
+                PlanAction::Speculate {
+                    draft_len: 0,
+                    lanes: 0,
+                },
+                cost(1),
+            )
+            .unwrap(),
+        ];
+        let d = Decision::new(DecisionPoint::Speculation, &opts, 0).unwrap();
+        let subject = Subject::Stream {
+            seq: SeqId(1),
+            key: K,
+        };
+        let mut steps = 0;
+        while reg.throttle(SeqId(1), K).unwrap().caps_used.draft == 0 {
+            let v = reg.decide(subject, &d).unwrap().verdict;
+            assert_eq!(v.chosen(), 1, "acting takes the only admissible option");
+            steps += 1;
+            assert!(steps < 200, "the stopped stream never recovered");
+        }
+        assert_eq!(reg.holding(SeqId(1), K).unwrap().steps(), 40 + steps);
+    }
+
+    #[test]
+    fn release_drops_the_governor_and_replay_rebuilds_it() {
+        let mut reg = Regulator::new(policy(Mode::Shadow));
+        let mut log = crate::receipt::RegulatorLog::new(*reg.policy());
+        log.append(reg.admit(SeqId(1), &[K]).unwrap()).unwrap();
+        for i in 0..9u32 {
+            let r = reg
+                .observe_engine(SeqId(1), K, 4, i % 5, Digest32([i as u8 + 1; 32]))
+                .unwrap();
+            log.append(r).unwrap();
+        }
+        let replayed = replay(&log).unwrap();
+        assert_eq!(replayed.holding(SeqId(1), K), reg.holding(SeqId(1), K));
+        assert_eq!(replayed, reg);
+        reg.release(SeqId(1)).unwrap();
+        assert!(reg.holding(SeqId(1), K).is_none());
+        assert!(reg.governors.is_empty());
+    }
 }

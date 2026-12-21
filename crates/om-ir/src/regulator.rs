@@ -2449,6 +2449,28 @@ pub const LOSSLESS_BATCH: &[u32] = &[1];
 /// Depth is encoded as the layers cut from the full stack; 0 is full depth.
 pub const LOSSLESS_DEPTH_CUT: &[u32] = &[0];
 
+/// The draft, length and verify-band sets on the reference executor (audit
+/// 2026-12-21, finding 1; ONE_MIND.md §3.6 S-7 table, reference column).
+/// PROVED by construction: `native/rt/rt_reference_executor.cpp` (head
+/// comment, lines 27 to 37) runs a step of one query token after context with
+/// `D` drafts as `1 + D` rows of one pass in which row `j` is the row a solo
+/// step of the query and drafts `1..j` would compute (q, k and v are functions
+/// of token, position, layer, head and dim; each sequence reads only its own
+/// pages and state), accepts draft `j + 1` iff it equals `y_j`, and restores
+/// the K/V bytes and the recurrent state of every rejected row before it
+/// returns. Every other shape with drafts is refused per sequence. Shown, not
+/// only argued: `crates/om-drive/tests/lane.rs` (runs with the lane give every
+/// request the tokens of the run without it, dense and gated-delta, drafts
+/// accepted and rejected; one verify pass equals its solo steps in tokens,
+/// kept page bytes and handed-on state, rejected rows restored bit for bit).
+pub const REFERENCE_LOSSLESS_DRAFT: &[u32] = &[0, 1];
+pub const REFERENCE_LOSSLESS_LENGTH: &[u32] =
+    &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+pub const REFERENCE_LOSSLESS_VERIFY_ROWS: &[u32] =
+    &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+/// The executor file the reference sets are proved from.
+pub const REFERENCE_EXECUTOR: &str = "native/rt/rt_reference_executor.cpp";
+
 /// The fields of a [`ForwardPolicy`], in encoding order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ForwardField {
@@ -2504,6 +2526,36 @@ impl ForwardField {
             ForwardField::VerifyRows => LOSSLESS_VERIFY_ROWS,
             ForwardField::Batch => LOSSLESS_BATCH,
             ForwardField::Depth => LOSSLESS_DEPTH_CUT,
+        }
+    }
+
+    /// The field's lossless set on `backend`. The served sets of
+    /// [`ForwardField::lossless`] hold on every executor; on the reference
+    /// executor draft, length and verify band are wider by construction
+    /// ([`REFERENCE_LOSSLESS_DRAFT`]). Width, batch and depth are the same on
+    /// both: a lane's rows are defined nowhere (the owner ruled on 2026-12-17
+    /// that the checkpoint's MTP head is not a drafter lane, ONE_MIND.md
+    /// §8.4.14), batch-equals-solo is a fact of a model executor, and the
+    /// lossy class stays closed (Q12).
+    pub const fn lossless_on(self, backend: Backend) -> &'static [u32] {
+        match (backend, self) {
+            (Backend::Reference, ForwardField::Draft) => REFERENCE_LOSSLESS_DRAFT,
+            (Backend::Reference, ForwardField::Length) => REFERENCE_LOSSLESS_LENGTH,
+            (Backend::Reference, ForwardField::VerifyRows) => REFERENCE_LOSSLESS_VERIFY_ROWS,
+            _ => self.lossless(),
+        }
+    }
+
+    /// How [`ForwardField::lossless_on`] is known.
+    pub const fn basis_on(self, backend: Backend) -> LosslessBasis {
+        match (backend, self) {
+            (
+                Backend::Reference,
+                ForwardField::Draft | ForwardField::Length | ForwardField::VerifyRows,
+            ) => LosslessBasis::Construction {
+                executor: REFERENCE_EXECUTOR,
+            },
+            _ => self.basis(),
         }
     }
 
@@ -2668,7 +2720,45 @@ impl ForwardPolicy {
 
     /// Checks each field's domain, then its lossless set, then the
     /// consistency rules, in field order; the first broken rule is returned.
+    /// The sets are the served ones ([`ForwardField::lossless`]), which hold
+    /// on every executor; [`ForwardPolicy::new_on`] reads one executor's.
     pub fn new(
+        draft: bool,
+        width: u8,
+        length: u8,
+        verify_rows: u8,
+        batch: u16,
+        depth_cut: u16,
+    ) -> Result<ForwardPolicy, ForwardRefusal> {
+        Self::checked(None, draft, width, length, verify_rows, batch, depth_cut)
+    }
+
+    /// [`ForwardPolicy::new`] against `backend`'s sets
+    /// ([`ForwardField::lossless_on`]). Only acting on one run's executor
+    /// reads it; a record decoded from bytes is checked against the served
+    /// sets, whatever executor wrote it.
+    pub fn new_on(
+        backend: Backend,
+        draft: bool,
+        width: u8,
+        length: u8,
+        verify_rows: u8,
+        batch: u16,
+        depth_cut: u16,
+    ) -> Result<ForwardPolicy, ForwardRefusal> {
+        Self::checked(
+            Some(backend),
+            draft,
+            width,
+            length,
+            verify_rows,
+            batch,
+            depth_cut,
+        )
+    }
+
+    fn checked(
+        backend: Option<Backend>,
         draft: bool,
         width: u8,
         length: u8,
@@ -2692,7 +2782,11 @@ impl ForwardPolicy {
             if value < floor || value > field.max() {
                 return Err(ForwardRefusal::OutOfDomain { field, value });
             }
-            if !field.lossless().contains(&value) {
+            let set = match backend {
+                Some(b) => field.lossless_on(b),
+                None => field.lossless(),
+            };
+            if !set.contains(&value) {
                 return Err(ForwardRefusal::NotLossless {
                     field,
                     value,
@@ -2829,6 +2923,23 @@ impl ForwardPolicy {
     /// read at `π₀`'s value, as `om_regulator::hold::ServedGate` reads them.
     pub fn speculation(draft_len: u8, lanes: u8) -> Result<ForwardPolicy, ForwardRefusal> {
         ForwardPolicy::new(
+            draft_len > 0,
+            lanes,
+            draft_len,
+            draft_len.saturating_add(1),
+            1,
+            0,
+        )
+    }
+
+    /// [`ForwardPolicy::speculation`] against `backend`'s sets.
+    pub fn speculation_on(
+        backend: Backend,
+        draft_len: u8,
+        lanes: u8,
+    ) -> Result<ForwardPolicy, ForwardRefusal> {
+        ForwardPolicy::new_on(
+            backend,
             draft_len > 0,
             lanes,
             draft_len,
@@ -3033,7 +3144,7 @@ pub fn acting_lossless(
     for (option, action) in actions.iter().enumerate() {
         let field = match *action {
             PlanAction::Speculate { draft_len, lanes } => {
-                ForwardPolicy::speculation(draft_len, lanes)
+                ForwardPolicy::speculation_on(backend, draft_len, lanes)
                     .map_err(|refusal| ActingRefusal::Forward { option, refusal })?;
                 continue;
             }
@@ -4445,8 +4556,68 @@ mod tests {
 
     #[test]
     fn acting_on_a_speculation_option_reads_the_forward_sets_on_every_backend() {
+        // Reference: every draft length 0..=16 on no lane, by construction
+        // (audit 2026-12-21 finding 1), the default included.
+        for d in 0..=MAX_DRAFTS {
+            assert_eq!(
+                acting_lossless(Backend::Reference, &[draft(0, 0), draft(d, 0)], 0),
+                Ok(())
+            );
+            assert_eq!(
+                acting_lossless(Backend::Reference, &[draft(d, 0), draft(0, 0)], 0),
+                Ok(())
+            );
+        }
+        assert!(matches!(
+            acting_lossless(Backend::Reference, &[draft(0, 0), draft(17, 0)], 0),
+            Err(ActingRefusal::Forward {
+                option: 1,
+                refusal: ForwardRefusal::OutOfDomain { .. }
+            })
+        ));
+        for f in [
+            ForwardField::Draft,
+            ForwardField::Length,
+            ForwardField::VerifyRows,
+        ] {
+            assert_eq!(
+                f.basis_on(Backend::Reference),
+                LosslessBasis::Construction {
+                    executor: REFERENCE_EXECUTOR
+                }
+            );
+            assert_eq!(f.lossless_on(Backend::Mlx), f.lossless());
+            assert_eq!(f.basis_on(Backend::Mlx), f.basis());
+        }
+        for f in [
+            ForwardField::Width,
+            ForwardField::Batch,
+            ForwardField::Depth,
+        ] {
+            assert_eq!(f.lossless_on(Backend::Reference), f.lossless());
+        }
+        // A record built without an executor stays at the served sets.
+        assert!(ForwardPolicy::speculation(3, 0).is_err());
+        assert!(ForwardPolicy::speculation_on(Backend::Reference, 3, 0).is_ok());
         for backend in [Backend::Reference, Backend::Mlx] {
             assert_eq!(acting_lossless(backend, &[draft(0, 0)], 0), Ok(()));
+            if backend == Backend::Reference {
+                // A lane is refused on both executors (below); a draft only
+                // on MLX.
+                let e = acting_lossless(backend, &[draft(0, 0), draft(0, 2)], 0).unwrap_err();
+                assert!(matches!(
+                    e,
+                    ActingRefusal::Forward {
+                        option: 1,
+                        refusal: ForwardRefusal::NotLossless {
+                            field: ForwardField::Width,
+                            hole: LosslessHole::LaneRowsUndefined,
+                            ..
+                        }
+                    }
+                ));
+                continue;
+            }
             // A draft: field draft is the first one outside its set.
             let e = acting_lossless(backend, &[draft(0, 0), draft(3, 0)], 0).unwrap_err();
             assert_eq!(

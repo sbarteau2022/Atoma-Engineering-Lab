@@ -109,6 +109,15 @@ pub const BARTLETT_FACTOR: i128 = 3;
 /// session"; one token is the least shortening that is not keep.
 pub const SHORTEN_BY: u8 = 1;
 
+/// The strain threshold the regulator's per-stream governors run on.
+/// `None`: its value is measured by PR-SPEC-1 / PR-HOLD-θ (ONE_MIND §3.7.8,
+/// `H-REGULATOR-01`), not chosen, so the governors answer
+/// [`HoldingRefusal::ThresholdNotMeasured`] and the throttle they feed keeps
+/// every cap. Their losses are still stepped on every observation, so a
+/// recorded run carries the readout the measurement needs. Once measured, the
+/// value moves into the regulator's policy (a new policy version), never here.
+pub const SERVED_THRESHOLD: Option<Q32_31> = None;
+
 /// How many consecutive non-null windows [`RhoPersistence`] requires before
 /// a rho hat is surfaced. Elle `holding.ts` `CALIBRATION_PERSISTENCE`.
 pub const CALIBRATION_PERSISTENCE: u8 = 3;

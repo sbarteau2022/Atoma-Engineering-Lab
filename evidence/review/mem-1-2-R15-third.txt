@@ -1,0 +1,62 @@
+# R15 independent read (third reader, confirmation) of PR-MEM-1 and PR-MEM-2 revision 3, 2026-12-21
+# A subagent with no part in writing the blocks; its report kept verbatim. Its three text changes and two recommendations were made before the freeze.
+
+Independent read of HEAD 48b5c9c2 (PR-MEM-1 and PR-MEM-2 revision 3). I made no edits. I ran only `cargo test -p om-reuse --release`: 16 passed.
+
+**No outcome files exist.** There is no `evidence/mem/mem1/`. `evidence/mem/mem2/` holds only `ktrace/`. `sha256sum -c SHA256SUMS` returns OK for both files (edges `1bb0f1cb…a6f05a`).
+
+## Second report, PR-MEM-1
+- **Seed blocker: FIXED.** `sim.rs:453` accepts 40 or 64 digits and takes the first ten 4-hex groups. On a collision it adds 65,536 while the seed is in CALIBRATION_SEEDS or already drawn, which is the M6 `seeds_from_hash` loop. The text matches ("adapted to this repository's 64-hex-digit…"), and the test covers a 64-digit id.
+- **Integer verdict: FIXED.** `sim.rs:481–498` uses the `gap_bp` integers. It applies (c) as `m>0 && max−min ≤ m`, which is M6 `criteria`. The median is the floor of the mean of the middle two, as the text says. M6 truncates instead, but the two differ only when the median is negative, and that is NO-GO either way.
+- **"dev seeds" changed to "decision seeds": FIXED** in the power paragraph.
+- **Pre-freeze seeds: FIXED.** The text states that every earlier seed was one of 1001–1010.
+- **Bins: FIXED.** `s0.rs:63` matches `m6_r2_sim.rs:158` `bin_of` exactly, and the callers pass ms with no +1.
+- **Status line naming F4, F5 and F7: FIXED.** They are cited inline as "reader F4", "F5" and "F7".
+- **Note not taken up:** the text does not say that PR-MEM-1-M1 takes only n from stage A.
+
+## Second report, PR-MEM-2
+- **MRU knows N_i: FIXED.** `known()` iterates `reqs[..=i]`, the Lookups line says so, and there is a test, `mru_counts_the_request_being_built…`.
+- **K-TRACE construction: FIXED as the reader proposed.** Files only, calls merged into their files, `follows` dropped, R-028 disclosed. `cmd_ktrace` matches. **But see new problem 1 below.**
+- **cites text: FIXED.** It now says files are shared by path and cites run among all read files.
+- **IDF form and distinct query terms: FIXED.** The text and `mem2.rs:294,315` agree.
+- **Counting of r_a and the priors: FIXED.** The text ("every such request, scored as a lookup or not") matches `walk` and `priors`, including k ≤ i.
+- **mem3 gate line: PARTLY.** The line is named, but it is the wrong line for the likely case (new problem 1).
+- **Stage A2 seeds: FIXED.** If both blocks freeze in one commit, each A2 seed collides once and gets +65,536. That is still deterministic.
+- **Stage A2 VP rule: FIXED.**
+- **VP neighbour clause: FIXED.**
+- **Power procedure for an UNDETERMINED stage A: FIXED.** `POWER_N` is [15, 30, 45, 60, 90, 120], seeds are `0x5EED1000+n`, 2,000 outer and 1,000 inner resamples, and the 0.8 rule applies to every larger n (`power_line`). One gap remains (new problem 2).
+- **Tokenizer and repository pins: FIXED in effect.**
+  - Tokenizer: "the same files corpus c1 was converted with" ties it to the corpus header's sha `87a7830d…`. `mem2` does not check that sha (nice to have).
+  - Repository: `C1_COMMIT` is 661ec0e.
+- **Tests: FIXED.** `no_arm_sees_the_future` covers T, MRU and BM25, and there is a tie test.
+
+## Narrow agreement checks
+The text and code agree on:
+- the seed rule;
+- the integer verdict;
+- MRU's knowledge of N_i;
+- K-TRACE as files only;
+- BM25's IDF form and distinct query terms;
+- r_a and the priors;
+- POWER_N, its seeds and the 0.8 rule;
+- A2's seeds and VP rule.
+
+One small mismatch: BM25's query is `req.text`, which is message `content` only. It leaves out tool-call arguments, but the text says N_i carries "its visible text and tool calls".
+
+## New problems
+1. **The K-TRACE gate's outcome is already fixed, and the block calls it "likely".**
+   - The disclosed graph has 61 edges. A connected component needs at least c−1 edges, so the largest possible component has 62 nodes, below the 64-node floor (`MIN_ADMITTED_NODES`).
+   - The reading is therefore certainly under the floor, and the geometric arms are certainly not run.
+   - Under the floor, `mem3.rs:458` prints `graph trace-c1 excluded component_nodes N`, not the `… reading X` line that the block names as the gate.
+   - Presenting a result that is already known as a pending measurement is the kind of pre-freeze knowledge a prereg must state plainly.
+2. **Free choice in sizing the next corpus.** If both T−MRU and T−BM25 are UNDETERMINED, `mem2` prints two sizes, and the text does not say which one sizes the next corpus.
+3. **Minor: A2 has no INVALID rule.** Its fresh seeds have no pressure rule, though PR-MEM-1 makes such a seed INVALID.
+
+Nothing else would let the author choose a result after seeing data. The budget comes from costs alone, the priors come from dev sessions only, and the walk is causal.
+
+Verdict: DO NOT FREEZE. What must change, all of it text only:
+1. In the K-TRACE paragraph:
+   - State that with 126 nodes and 61 edges no component can reach 64 nodes, so the gate is closed by construction before any measurement and TH, EH1 and R1H are recorded as not run for that reason.
+   - Name the under-floor line `graph trace-c1 excluded component_nodes N` as the gate's outcome. (If the owner wants a live test instead, a stated non-chain session relation has to be added, which reopens the construction.)
+2. State that the next corpus is sized by the larger of the two printed sizes, and that if either is "none to 120" the question is recorded as underpowered.
+3. Recommended: in A2, apply PR-MEM-1's INVALID pressure rule to its seeds. In the Reads or BM25 line, say that the query is the visible message text only, without tool-call arguments.
