@@ -896,6 +896,7 @@ pub(crate) fn cost(tokens: u64, micros: u64, pages: u32) -> PlanCost {
         pages,
         predicted_error: Q32_31::ZERO,
         info_gain: None,
+        expected_accepted: None,
     }
 }
 
@@ -1484,6 +1485,7 @@ impl RegulatedPolicy {
                         pages: victims.len() as u32,
                         predicted_error: error,
                         info_gain: None,
+                        expected_accepted: None,
                     },
                 ));
             }

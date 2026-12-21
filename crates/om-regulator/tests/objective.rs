@@ -8,7 +8,7 @@ mod common;
 use common::{key, policy_with};
 use om_ir::regulator::{
     Calibration, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, Subject,
-    ThrottleRule, Weights, Q32_31, RECEIPT_VERSION, RECEIPT_VERSION_V3,
+    ThrottleRule, Weights, Q32_31, RECEIPT_VERSION, RECEIPT_VERSION_V3, RECEIPT_VERSION_V4,
 };
 use om_regulator::holding::Governor;
 use om_regulator::{replay, Regulator, RegulatorLog};
@@ -30,6 +30,7 @@ fn rows(action: PlanAction, n: u64, info: Option<Q32_31>) -> PlanOption {
             pages: 0,
             predicted_error: Q32_31::ZERO,
             info_gain: info,
+            expected_accepted: None,
         },
     )
     .unwrap()
@@ -257,4 +258,127 @@ fn a_verdict_whose_terms_are_not_of_the_decisions_version_is_refused() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("not of the decision's version"), "{err}");
+}
+
+/// Packet J-10f. An option that carries the posterior `E[N]` is scored with
+/// it, not with the plug-in from the level; the receipt is version 4 and
+/// replays; a version-3 decision (no option carries it) keeps its bytes;
+/// a count outside 0 to the draft length and one on a version-1 decision are
+/// refused by name.
+#[test]
+fn the_posterior_expected_count_is_scored_recorded_and_replayed() {
+    use om_ir::regulator::SeqId;
+    let policy = policy_with(
+        Mode::Shadow,
+        ThrottleRule::StrainedBand,
+        weights(),
+        16,
+        4,
+        100,
+    );
+    let mut reg = Regulator::new(policy);
+    let admit = reg.admit(SeqId(1), &[key(1)]).unwrap();
+    let subject = Subject::Stream {
+        seq: SeqId(1),
+        key: key(1),
+    };
+    let spec = |draft_len: u8, expected: Option<Q32_31>| {
+        PlanOption::new(
+            PlanAction::Speculate {
+                draft_len,
+                lanes: 0,
+            },
+            PlanCost {
+                expected_tokens: 1 + u64::from(draft_len),
+                expected_micros: 0,
+                pages: 0,
+                predicted_error: Q32_31::ZERO,
+                info_gain: Some(Q32_31::ZERO),
+                expected_accepted: expected,
+            },
+        )
+    };
+    let five_halves = Q32_31(5 * (Q32_31::ONE.0 / 2));
+    let level = Q32_31::HALF;
+    let d = Decision::objective(
+        DecisionPoint::Speculation,
+        &[
+            spec(4, Some(five_halves)).unwrap(),
+            spec(0, Some(Q32_31::ZERO)).unwrap(),
+        ],
+        0,
+        beta(),
+        Some(level),
+    )
+    .unwrap();
+    let got = reg.decide(subject, &d).unwrap();
+    let t = got.verdict.terms();
+    let one = i128::from(Q32_31::ONE.0);
+    assert_eq!(t[0].terms.denom, one * (one + i128::from(five_halves.0)));
+    let plug = om_regulator::benefit::expected_accepted(level, 4).unwrap();
+    assert_ne!(five_halves, plug, "the test would not tell the two apart");
+    assert_eq!(t[1].terms.denom, one * one);
+    let bytes = got.receipt.as_ref().unwrap().body().encode();
+    assert_eq!(
+        u16::from_le_bytes([bytes[20], bytes[21]]),
+        RECEIPT_VERSION_V4
+    );
+    let mut log = RegulatorLog::new(policy);
+    log.append(admit).unwrap();
+    log.append(got.receipt.unwrap()).unwrap();
+    replay(&log).unwrap();
+    let decoded = RegulatorLog::decode_verified(&log.encode(), log.head()).unwrap();
+    assert_eq!(decoded.receipts().len(), 2);
+
+    // Without the count the same decision is version 3 and uses the plug-in.
+    let d3 = Decision::objective(
+        DecisionPoint::Speculation,
+        &[spec(4, None).unwrap(), spec(0, None).unwrap()],
+        0,
+        beta(),
+        Some(level),
+    )
+    .unwrap();
+    let got3 = reg.decide(subject, &d3).unwrap();
+    let bytes3 = got3.receipt.as_ref().unwrap().body().encode();
+    assert_eq!(
+        u16::from_le_bytes([bytes3[20], bytes3[21]]),
+        RECEIPT_VERSION_V3
+    );
+    assert_eq!(
+        got3.verdict.terms()[0].terms.denom,
+        one * (one + i128::from(plug.0))
+    );
+
+    let err = spec(4, Some(Q32_31(4 * Q32_31::ONE.0 + 1)))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("outside 0 to the draft length"), "{err}");
+    let err = spec(4, Some(Q32_31(-1))).unwrap_err().to_string();
+    assert!(err.contains("outside 0 to the draft length"), "{err}");
+    let v1 = Decision::new(
+        DecisionPoint::Speculation,
+        &[PlanOption::new(
+            PlanAction::Speculate {
+                draft_len: 4,
+                lanes: 0,
+            },
+            PlanCost {
+                expected_tokens: 5,
+                expected_micros: 0,
+                pages: 0,
+                predicted_error: Q32_31::ZERO,
+                info_gain: None,
+                expected_accepted: Some(Q32_31::ONE),
+            },
+        )
+        .unwrap()],
+        0,
+    )
+    .unwrap();
+    let err = reg.decide(subject, &v1).unwrap_err().to_string();
+    assert!(
+        err.contains("expected accepted count it cannot record"),
+        "{err}"
+    );
 }

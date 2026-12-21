@@ -68,6 +68,7 @@ fn plan(action: PlanAction, tokens: u64, error: i64) -> PlanOption {
             pages: 1,
             predicted_error: Q32_31(error),
             info_gain: None,
+            expected_accepted: None,
         },
     )
     .unwrap()

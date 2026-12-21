@@ -1052,13 +1052,14 @@ impl DraftingPolicy {
         let cap = reg.throttle(seq, key)?.caps_used.draft;
         let context = view.tokens.len() as u32;
         let option =
-            |draft_len: u8, info_gain: Option<Q32_31>| {
+            |draft_len: u8, info_gain: Option<Q32_31>, expected: Option<Q32_31>| {
                 // A draft of D is 1 + D rows of the sequence (speculation.rs).
                 let rows = 1u32 + u32::from(draft_len);
                 let pages = pages_needed(context, rows, view.page_tokens)
                     .saturating_sub(pages_needed(context, 1, view.page_tokens));
                 let mut c = cost(u64::from(rows), know.micros(u64::from(rows)), pages);
                 c.info_gain = info_gain;
+                c.expected_accepted = expected;
                 (
                     PlanAction::Speculate {
                         draft_len,
@@ -1090,7 +1091,16 @@ impl DraftingPolicy {
                         format!("seq={}, len={len}, refusal={r}", view.seq_id),
                     )
                 })?;
-                options.push(option(len, Some(gain)));
+                // J-10f: the posterior E[N], not the plug-in sum of the
+                // mean's powers (Jensen: the plug-in is low).
+                let expected = belief.expected_accepted(len).map_err(|r| {
+                    refuse(
+                        "drive.lane",
+                        "the acceptance belief refused the expected accepted count",
+                        format!("seq={}, len={len}, refusal={r}", view.seq_id),
+                    )
+                })?;
+                options.push(option(len, Some(gain), Some(expected)));
             }
             let actions: Vec<PlanAction> = options.iter().map(|(a, _)| *a).collect();
             acting_gate(reg.mode(), *backend, DecisionPoint::Speculation, &actions)?;
@@ -1106,7 +1116,7 @@ impl DraftingPolicy {
                 return Ok(Vec::new());
             }
         } else if cap < n {
-            let options = [option(n, None), option(cap, None)];
+            let options = [option(n, None, None), option(cap, None, None)];
             acting_gate(
                 reg.mode(),
                 *backend,
@@ -1722,6 +1732,20 @@ mod tests {
                 "I of a draft of {len} is the belief's"
             );
         }
+        for (o, &len) in d.options().iter().zip(&lens) {
+            assert_eq!(
+                o.cost().expected_accepted,
+                Some(belief.expected_accepted(len).unwrap()),
+                "E[N] of a draft of {len} is the belief's posterior"
+            );
+        }
+        assert_eq!(d.options()[1].cost().expected_accepted, Some(Q32_31::ZERO));
+        let bytes = log.receipts().last().unwrap().body().encode();
+        assert_eq!(
+            u16::from_le_bytes([bytes[20], bytes[21]]),
+            om_ir::regulator::RECEIPT_VERSION_V4,
+            "a decision that carries E[N] is a version-4 receipt"
+        );
         assert_eq!(d.options()[1].cost().info_gain, Some(Q32_31::ZERO));
         assert!(d.options()[0].cost().info_gain.unwrap().0 > 0);
         assert_eq!(body.verdict().chosen(), 0, "Shadow plans the default");

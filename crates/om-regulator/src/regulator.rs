@@ -1110,6 +1110,7 @@ mod holding_wiring {
             pages: 0,
             predicted_error: Q32_31::ZERO,
             info_gain: None,
+            expected_accepted: None,
         };
         let opts = [
             PlanOption::new(
