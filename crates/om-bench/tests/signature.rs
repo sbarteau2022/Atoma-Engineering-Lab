@@ -292,3 +292,25 @@ fn parse_refuses_another_graphs_raw_lines() {
     assert!(f[0].converged());
     assert!(!converged(1.0, 0.95));
 }
+
+#[test]
+fn fit_until_stops_on_its_bound_or_its_ceiling_and_replays() {
+    use om_bench::graph::{largest_component, parse_edge_file};
+    use om_bench::signature::{draw_split_and_init, fit_until, Pairs, STEPS, STOP_WINDOW};
+    // A path of 12 nodes.
+    let mut e = String::from("om-edges 1\nnodes 12\n");
+    for i in 0..11 {
+        e.push_str(&format!("{i} {}\n", i + 1));
+    }
+    let comp = largest_component(&parse_edge_file(e.as_bytes()).expect("parses")).expect("comp");
+    let pairs = Pairs::of(&comp);
+    let (held, init) = draw_split_and_init(7, pairs.len(), comp.n, 8);
+    let a = fit_until(&pairs, &held, &init, 8, 8, 20_000);
+    assert!(a.4, "a small path settles under the ceiling");
+    assert!(a.3 >= STEPS && a.3.is_multiple_of(STOP_WINDOW) && a.3 <= 20_000);
+    let b = fit_until(&pairs, &held, &init, 8, 8, 20_000);
+    assert_eq!((a.0, a.1.to_bits(), a.3), (b.0, b.1.to_bits(), b.3));
+    // A ceiling under the floor ends the fit there, not converged.
+    let c = fit_until(&pairs, &held, &init, 8, 8, 800);
+    assert_eq!((c.3, c.4), (800, false));
+}

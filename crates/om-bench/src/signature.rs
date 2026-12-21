@@ -368,6 +368,101 @@ pub fn fits_of(bytes: &[u8]) -> Result<String, SigFail> {
     Ok(out)
 }
 
+/// PR-SIG-2's stop (lesson L25): the window, the bound and the ceiling.
+pub const STOP_WINDOW: usize = 400;
+pub const STOP_CEILING: usize = 20_000;
+/// A loss that moves by no more than this over a window has also settled
+/// (a relative bound alone never closes on a loss that tends to 0).
+pub const STOP_ABS: f64 = 1e-6;
+
+/// Fit split `a` until the training loss moves by at most `CONVERGED_REL`
+/// (relative) or `STOP_ABS` (absolute) over a window of `STOP_WINDOW` steps, checked every window from step
+/// `STEPS` on, or until `ceiling` steps. Returns the coordinates, sigma, the
+/// last loss, the steps taken and whether the stop was met. The Adam update
+/// is [`fit`]'s.
+pub fn fit_until(
+    pairs: &Pairs,
+    held: &[bool],
+    init: &[f64],
+    dim: usize,
+    a: usize,
+    ceiling: usize,
+) -> (Vec<f64>, f64, f64, usize, bool) {
+    assert!(a <= dim, "split a = {a} above dimension {dim}");
+    assert_eq!(held.len(), pairs.len(), "held-out mask is not one per pair");
+    let mut x = init.to_vec();
+    let mut sigma = 0.0f64;
+    let mut grad = vec![0.0; x.len()];
+    let mut m = vec![0.0; x.len()];
+    let mut v = vec![0.0; x.len()];
+    let (mut ms, mut vs) = (0.0f64, 0.0f64);
+    let (mut b1t, mut b2t) = (1.0f64, 1.0f64);
+    let mut at_window = f64::NAN;
+    let mut t = 0;
+    loop {
+        let (loss, gsig) = loss_and_grad(&x, sigma, a, dim, pairs, held, false, &mut grad);
+        if t % STOP_WINDOW == 0 {
+            if t >= STEPS && (converged(at_window, loss) || (at_window - loss).abs() <= STOP_ABS) {
+                return (x, sigma, loss, t, true);
+            }
+            if t >= ceiling {
+                return (x, sigma, loss, t, false);
+            }
+            at_window = loss;
+        }
+        b1t *= BETA1;
+        b2t *= BETA2;
+        for k in 0..x.len() {
+            m[k] = BETA1 * m[k] + (1.0 - BETA1) * grad[k];
+            v[k] = BETA2 * v[k] + (1.0 - BETA2) * grad[k] * grad[k];
+            let mh = m[k] / (1.0 - b1t);
+            let vh = v[k] / (1.0 - b2t);
+            x[k] -= RATE * mh / (vh.sqrt() + ADAM_EPS);
+        }
+        if a > 0 {
+            ms = BETA1 * ms + (1.0 - BETA1) * gsig;
+            vs = BETA2 * vs + (1.0 - BETA2) * gsig * gsig;
+            sigma -= RATE * (ms / (1.0 - b1t)) / ((vs / (1.0 - b2t)).sqrt() + ADAM_EPS);
+        }
+        t += 1;
+    }
+}
+
+/// PR-SIG-2's raw lines for any edge file: PR-SIG-1's spaces, seeds, held-out
+/// pairs and initial points, each fit run by [`fit_until`].
+pub fn fits_until_of(bytes: &[u8], ceiling: usize) -> Result<String, SigFail> {
+    let sha_hex = sha256_hex(bytes);
+    let graph = parse_edge_file(bytes).map_err(SigFail::Graph)?;
+    let comp = largest_component(&graph).map_err(SigFail::Graph)?;
+    let digest: [u8; 32] = Sha256::digest(bytes).into();
+    let pairs = Pairs::of(&comp);
+    let mut out = String::new();
+    let _ = writeln!(out, "om-bench sig raw 2");
+    let _ = writeln!(out, "edge_file_sha256 {sha_hex}");
+    let _ = writeln!(out, "component_nodes {}", comp.n);
+    let _ = writeln!(out, "pairs {}", pairs.len());
+    let _ = writeln!(
+        out,
+        "dim {TOTAL_DIM} window {STOP_WINDOW} bound {CONVERGED_REL} abs {STOP_ABS} floor {STEPS} ceiling {ceiling} rate {RATE}"
+    );
+    for r in 1..=SEEDS {
+        let (held, init) =
+            draw_split_and_init(fit_seed(&digest, r), pairs.len(), comp.n, TOTAL_DIM);
+        let held_n = held.iter().filter(|h| **h).count();
+        for a in SPLITS {
+            let (x, sigma, loss, steps, ok) =
+                fit_until(&pairs, &held, &init, TOTAL_DIM, a, ceiling);
+            let d = mean_distortion(&x, sigma, a, TOTAL_DIM, &pairs, &held, true);
+            let _ = writeln!(
+                out,
+                "fit a {a} r {r} held_out_pairs {held_n} steps {steps} converged {} loss {loss} sigma {sigma} d_held {d}",
+                u8::from(ok)
+            );
+        }
+    }
+    Ok(out)
+}
+
 /// `sig run`: read the edge file, fit, write `raw.txt` into `out_dir`.
 pub fn run_file(edges: &Path, out_dir: &Path) -> Result<(), SigFail> {
     let bytes = fs::read(edges).map_err(SigFail::Io)?;
