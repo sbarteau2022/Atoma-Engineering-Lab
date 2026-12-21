@@ -196,7 +196,11 @@ fn an_older_store_is_refused_naming_both_versions() {
         .unwrap_err()
         .to_string();
     assert!(
-        why.contains("found_version=6") && why.contains("supported_version=7"),
+        why.contains("found_version=6")
+            && why.contains(&format!(
+                "supported_version={}",
+                om_telemetry::SCHEMA_VERSION
+            )),
         "{why}"
     );
     let _ = std::fs::remove_dir_all(&dir);
