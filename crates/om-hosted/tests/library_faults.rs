@@ -90,3 +90,129 @@ fn a_remote_plain_host_is_refused_before_any_connection() {
         assert!(why.contains("loopback host only"), "{url}: {why}");
     }
 }
+
+/// One point as the server returns it: the id and the payload of the exact
+/// body this client writes for `e`.
+fn point_json(e: &ResearchEntry, supersedes: &[om_hosted::entry::PointId]) -> String {
+    let body = String::from_utf8(Library::upsert_body(e, supersedes)).unwrap();
+    let at = body.find("\"payload\":").unwrap() + "\"payload\":".len();
+    let payload = &body[at..body.len() - 3];
+    format!("{{\"id\":\"{}\",\"payload\":{payload}}}", e.point().text())
+}
+
+fn requests(got: &std::sync::mpsc::Receiver<Vec<u8>>, n: usize) -> Vec<String> {
+    (0..n)
+        .map(|_| String::from_utf8(got.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap())
+        .collect()
+}
+
+// The three rules below are proven on a real Qdrant in `tests/live.rs`; these
+// hold them in the default suite, where no server binary is present.
+
+#[test]
+fn an_entry_the_library_holds_is_not_sent_again() {
+    let dir = scratch("present");
+    let mut q = Queue::open(&dir).unwrap();
+    let e = ResearchEntry::new(
+        "https://a.example/p",
+        "2026-12-20",
+        Digest32([5; 32]),
+        "held",
+        &[],
+    )
+    .unwrap();
+    q.enqueue(Role::Orchestrator, e.clone()).unwrap();
+    let (port, got) = capture(vec![
+        answer(200, "{\"result\":{},\"status\":\"ok\"}"),
+        answer(
+            200,
+            &format!("{{\"result\":[{}],\"status\":\"ok\"}}", point_json(&e, &[])),
+        ),
+    ]);
+    let r = q
+        .send(&library(port, "OM_HOSTED_TEST_KEY_PRESENT"))
+        .unwrap();
+    assert_eq!(
+        (r.sent.len(), r.present, r.failed.len()),
+        (0, vec![e.point()], 0)
+    );
+    let reqs = requests(&got, 2);
+    assert!(
+        reqs.iter().all(|r| !r.starts_with("PUT ")),
+        "nothing is written"
+    );
+    assert!(matches!(
+        q.records().last().unwrap().kind,
+        Kind::Present { .. }
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_changed_source_is_written_superseding_the_older_point() {
+    let dir = scratch("supersede");
+    let mut q = Queue::open(&dir).unwrap();
+    let src = "https://a.example/p";
+    let old =
+        ResearchEntry::new(src, "2026-12-19", Digest32([6; 32]), "first reading", &[]).unwrap();
+    let new =
+        ResearchEntry::new(src, "2026-12-20", Digest32([7; 32]), "second reading", &[]).unwrap();
+    q.enqueue(Role::Orchestrator, new.clone()).unwrap();
+    let (port, got) = capture(vec![
+        answer(200, "{\"result\":{},\"status\":\"ok\"}"),
+        answer(200, "{\"result\":[],\"status\":\"ok\"}"),
+        answer(
+            200,
+            &format!(
+                "{{\"result\":{{\"points\":[{}],\"next_page_offset\":null}},\"status\":\"ok\"}}",
+                point_json(&old, &[])
+            ),
+        ),
+        answer(
+            200,
+            "{\"result\":{\"status\":\"completed\"},\"status\":\"ok\"}",
+        ),
+    ]);
+    let r = q
+        .send(&library(port, "OM_HOSTED_TEST_KEY_SUPERSEDE"))
+        .unwrap();
+    assert_eq!(r.sent, vec![(new.point(), vec![old.point()])]);
+    let put = requests(&got, 4).pop().unwrap();
+    assert!(put.starts_with("PUT "), "{put}");
+    assert!(
+        put.contains(&format!("\"supersedes\":[\"{}\"]", old.point().text())),
+        "{put}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_superseded_point_is_taken_out_of_the_answer() {
+    let src = "https://a.example/p";
+    let old =
+        ResearchEntry::new(src, "2026-12-19", Digest32([6; 32]), "first reading", &[]).unwrap();
+    let new =
+        ResearchEntry::new(src, "2026-12-20", Digest32([7; 32]), "second reading", &[]).unwrap();
+    let newer = point_json(&new, &[old.point()]);
+    let (port, _got) = capture(vec![
+        answer(
+            200,
+            &format!(
+                "{{\"result\":{{\"points\":[{},{newer}]}},\"status\":\"ok\"}}",
+                point_json(&old, &[])
+            ),
+        ),
+        answer(
+            200,
+            &format!("{{\"result\":{{\"points\":[{newer}],\"next_page_offset\":null}},\"status\":\"ok\"}}"),
+        ),
+    ]);
+    let ans = library(port, "OM_HOSTED_TEST_KEY_GONE")
+        .query("reading", 4)
+        .unwrap();
+    assert_eq!(
+        ans.hits.iter().map(|h| h.point).collect::<Vec<_>>(),
+        vec![new.point()]
+    );
+    assert_eq!(ans.superseded, vec![old.point()]);
+}

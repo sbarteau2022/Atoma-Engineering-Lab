@@ -589,4 +589,25 @@ mod tests {
         )
         .is_err());
     }
+
+    /// The connect-time rule holds on its own: an endpoint that reached the
+    /// client without `Endpoint::parse` (a name that resolved to loopback at
+    /// parse time and to another address at connect) is refused before any
+    /// byte is sent. 192.0.2.1 is TEST-NET-1 (RFC 5737), never routed.
+    #[test]
+    fn a_plain_endpoint_off_loopback_is_refused_at_connect() {
+        let ep = Endpoint {
+            tls: false,
+            host: "192.0.2.1".into(),
+            port: 9,
+            prefix: String::new(),
+        };
+        let c = Client::new(ep, None, Duration::from_millis(200), None).unwrap();
+        let why = c.call("GET", "/x", None, 1024).unwrap_err().to_string();
+        assert!(
+            why.contains("resolved to an address that is not loopback"),
+            "{why}"
+        );
+        assert!(why.contains("rule=tls"), "{why}");
+    }
 }
