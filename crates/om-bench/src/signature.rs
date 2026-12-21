@@ -331,6 +331,14 @@ pub fn run_bytes(bytes: &[u8]) -> Result<String, SigFail> {
     if sha_hex != SIG_EDGE_SHA256 {
         return Err(SigFail::WrongGraph { found: sha_hex });
     }
+    fits_of(bytes)
+}
+
+/// The same fits and raw lines for any edge file, with no digest check: the
+/// caller's own frozen block names its graphs (PR-SIG-2 in `om-reuse`).
+/// PR-SIG-1's `sig run` and `sig read` still refuse every graph but theirs.
+pub fn fits_of(bytes: &[u8]) -> Result<String, SigFail> {
+    let sha_hex = sha256_hex(bytes);
     let graph = parse_edge_file(bytes).map_err(SigFail::Graph)?;
     let comp = largest_component(&graph).map_err(SigFail::Graph)?;
     let digest: [u8; 32] = Sha256::digest(bytes).into();

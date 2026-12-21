@@ -13,6 +13,7 @@ mod mem2;
 mod mem2x;
 mod reads;
 mod s0;
+mod sig2;
 mod sim;
 mod stats;
 
@@ -42,6 +43,7 @@ fn main() {
         "ktrace" => mem2::cmd_ktrace(rest),
         "mem2x" => mem2x::cmd_mem2x(rest),
         "ktrace2" => mem2x::cmd_ktrace2(rest),
+        "sig2" => sig2::cmd_sig2(rest),
         _ => usage(&format!("unknown subcommand {cmd}")),
     };
     if let Err(e) = r {
