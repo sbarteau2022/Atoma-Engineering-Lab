@@ -1,0 +1,6 @@
+diff_files 0 insertions_deletions 
+PASS cargo check -p om-torus --all-targets
+PASS cargo test -p om-torus
+PASS cargo clippy -p om-torus --all-targets -- -D warnings
+PASS cargo fmt -p om-torus -- --check
+fn_lines_after 128

@@ -1,0 +1,6 @@
+diff_files 0 insertions_deletions 
+PASS cargo check -p om-frontier --all-targets
+PASS cargo test -p om-frontier
+PASS cargo clippy -p om-frontier --all-targets -- -D warnings
+PASS cargo fmt -p om-frontier -- --check
+fn_lines_after 127

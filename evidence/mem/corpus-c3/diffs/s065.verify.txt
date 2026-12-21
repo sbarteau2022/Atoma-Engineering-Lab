@@ -1,0 +1,6 @@
+diff_files 0 insertions_deletions 
+PASS cargo check -p om-engine-sys --all-targets
+PASS cargo test -p om-engine-sys
+PASS cargo clippy -p om-engine-sys --all-targets -- -D warnings
+PASS cargo fmt -p om-engine-sys -- --check
+fn_lines_after 136

@@ -1,0 +1,176 @@
+diff --git a/crates/om-harness/tests/suite/agent_graph.rs b/crates/om-harness/tests/suite/agent_graph.rs
+index 420ae60..fc08f81 100644
+--- a/crates/om-harness/tests/suite/agent_graph.rs
++++ b/crates/om-harness/tests/suite/agent_graph.rs
+@@ -18,8 +18,8 @@ use super::agent_policy::{
+     Notebook, Scripted,
+ };
+ use super::agent_reset::{
+-    big, dispositions, get, kinds_of, rechain, replays, resets_of, restate, shown_in, turns_of,
+-    with_reset, GOAL,
++    big, dispositions, get, kinds_of, rechain, resets_of, restate, shown_in, turns_of, with_reset,
++    GOAL,
+ };
+ use om_harness::agent::graph::{self, LinkKind, Node, WorkGraph};
+ use om_harness::agent::sitrep::{facts, graph_from_folder};
+diff --git a/crates/om-harness/tests/suite/agent_held.rs b/crates/om-harness/tests/suite/agent_held.rs
+index b9831f1..2cf2fa4 100644
+--- a/crates/om-harness/tests/suite/agent_held.rs
++++ b/crates/om-harness/tests/suite/agent_held.rs
+@@ -14,9 +14,9 @@ use super::agent_kit::*;
+ use super::common::sha;
+ use om_harness::{replay_loop, LoopRun};
+ use om_ir::harness_loop::{
+-    ArgFault, CallArgs, CallRef, CallRefusal, Disposition, EntryKind, LoopOutcome, LoopPlan,
+-    LoopPlanParts, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoticeRole,
+-    StopReason, TurnBody, MAX_CALL_ID_BYTES,
++    ArgFault, CallArgs, CallRef, CallRefusal, Disposition, EntryKind, LoopOutcome, LoopPlanParts,
++    Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoticeRole, StopReason,
++    TurnBody, MAX_CALL_ID_BYTES,
+ };
+ 
+ pub fn stable_parts() -> LoopPlanParts {
+@@ -36,13 +36,6 @@ pub fn turns(run: &LoopRun) -> Vec<TurnBody> {
+         .collect()
+ }
+ 
+-pub fn replays(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun) {
+-    let again = replay_loop(plan, &run.log, &mut rig.store)
+-        .unwrap_or_else(|e| panic!("the run does not replay: {e}"));
+-    assert_eq!(again.log.encode(), run.log.encode());
+-    assert_eq!(again.log.head(), run.log.head());
+-}
+-
+ /// A call with these raw argument bytes, which the edge could not read.
+ fn raw_call(id: &str, name: &str, raw: &[u8], fault: ArgFault) -> NativeCall {
+     NativeCall {
+diff --git a/crates/om-harness/tests/suite/agent_kit.rs b/crates/om-harness/tests/suite/agent_kit.rs
+index 571e944..8bae96e 100644
+--- a/crates/om-harness/tests/suite/agent_kit.rs
++++ b/crates/om-harness/tests/suite/agent_kit.rs
+@@ -20,8 +20,8 @@
+ 
+ use super::common::{executor, store, TempDir};
+ use om_harness::{
+-    run_loop, DirStore, Dispatched, Engine, EnginePort, Execution, LoopRun, ModelError, ModelPort,
+-    Reading, RunControl, ToolPort,
++    replay_loop, run_loop, DirStore, Dispatched, Engine, EnginePort, Execution, LoopRun,
++    ModelError, ModelPort, Reading, RunControl, ToolPort,
+ };
+ use om_harness::{CallLimits, Executor};
+ use om_ir::harness::{
+@@ -423,6 +423,13 @@ impl Rig {
+     }
+ }
+ 
++pub fn replays(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun) {
++    let again = replay_loop(plan, &run.log, &mut rig.store)
++        .unwrap_or_else(|e| panic!("the run does not replay: {e}"));
++    assert_eq!(again.log.encode(), run.log.encode());
++    assert_eq!(again.log.head(), run.log.head());
++}
++
+ // ------------------------------------------------------------- hand-built tools
+ 
+ /// A hand-built protocol case for the tool port: resolution and results are
+diff --git a/crates/om-harness/tests/suite/agent_live.rs b/crates/om-harness/tests/suite/agent_live.rs
+index 9d97e78..449b270 100644
+--- a/crates/om-harness/tests/suite/agent_live.rs
++++ b/crates/om-harness/tests/suite/agent_live.rs
+@@ -7,7 +7,7 @@
+ //! every replay a real replay.
+ 
+ use super::agent_code::with_code;
+-use super::agent_held::{replays, stable_parts, turns};
++use super::agent_held::{stable_parts, turns};
+ use super::agent_kit::*;
+ use super::agent_reset::{big, get, resets_of, restate, with_reset, GOAL};
+ use super::code_kit::tree;
+diff --git a/crates/om-harness/tests/suite/agent_notice.rs b/crates/om-harness/tests/suite/agent_notice.rs
+index 726d5b3..cd5d149 100644
+--- a/crates/om-harness/tests/suite/agent_notice.rs
++++ b/crates/om-harness/tests/suite/agent_notice.rs
+@@ -10,7 +10,7 @@
+ //! found by RELAY-1 result 3).
+ 
+ use super::agent_held::{
+-    expected_held, pairs_hold, replays, result_text, same_decisions, stable_parts, turns,
++    expected_held, pairs_hold, result_text, same_decisions, stable_parts, turns,
+ };
+ use super::agent_kit::*;
+ use super::agent_turns::{with_listed, yielding};
+diff --git a/crates/om-harness/tests/suite/agent_policy.rs b/crates/om-harness/tests/suite/agent_policy.rs
+index 952a195..87a5e7b 100644
+--- a/crates/om-harness/tests/suite/agent_policy.rs
++++ b/crates/om-harness/tests/suite/agent_policy.rs
+@@ -12,8 +12,8 @@
+ 
+ use super::agent_kit::*;
+ use om_harness::{
+-    replay_loop, run_loop, run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun,
+-    MemoryPort, ModelError, ModelPort, VerifierPort, VerifyAnswer,
++    run_loop, run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun, MemoryPort,
++    ModelError, ModelPort, VerifierPort, VerifyAnswer,
+ };
+ use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+@@ -377,13 +377,6 @@ fn run_with(
+         .unwrap_or_else(|e| panic!("the run aborted: {e}"))
+ }
+ 
+-fn replays(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun) {
+-    let again = replay_loop(plan, &run.log, &mut rig.store)
+-        .unwrap_or_else(|e| panic!("the run does not replay: {e}"));
+-    assert_eq!(again.log.encode(), run.log.encode());
+-    assert_eq!(again.log.head(), run.log.head());
+-}
+-
+ // ------------------------------------------------------------- H-LOOP-5
+ 
+ /// Hooks: a reading after every model attempt (a failed one included) and
+diff --git a/crates/om-harness/tests/suite/agent_reset.rs b/crates/om-harness/tests/suite/agent_reset.rs
+index d886702..1c11416 100644
+--- a/crates/om-harness/tests/suite/agent_reset.rs
++++ b/crates/om-harness/tests/suite/agent_reset.rs
+@@ -134,13 +134,6 @@ pub(super) fn run_with(
+     .unwrap_or_else(|e| panic!("the run aborted: {e}"))
+ }
+ 
+-pub(super) fn replays(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun) {
+-    let again = replay_loop(plan, &run.log, &mut rig.store)
+-        .unwrap_or_else(|e| panic!("the run does not replay: {e}"));
+-    assert_eq!(again.log.encode(), run.log.encode());
+-    assert_eq!(again.log.head(), run.log.head());
+-}
+-
+ pub(super) fn get(rig: &Rig, digest: &Digest32) -> Vec<u8> {
+     rig.store
+         .get(digest)
+diff --git a/crates/om-harness/tests/suite/agent_slice.rs b/crates/om-harness/tests/suite/agent_slice.rs
+index da7a538..bae6666 100644
+--- a/crates/om-harness/tests/suite/agent_slice.rs
++++ b/crates/om-harness/tests/suite/agent_slice.rs
+@@ -14,7 +14,7 @@ use super::agent_graph::{
+     full_run, handed_of, key_of, read, run_ws, walk, with_work, Files, A_RS, B_RS, COMMIT, DEPTH_2,
+ };
+ use super::agent_kit::*;
+-use super::agent_reset::{big, kinds_of, rechain, replays, restate, shown_in, with_reset, GOAL};
++use super::agent_reset::{big, kinds_of, rechain, restate, shown_in, with_reset, GOAL};
+ use om_harness::agent::graph::{self, Node};
+ use om_harness::agent::sitrep::{facts, render, SliceFact};
+ use om_harness::agent::slice::{
+diff --git a/crates/om-harness/tests/suite/agent_turns.rs b/crates/om-harness/tests/suite/agent_turns.rs
+index f34f093..26e25a1 100644
+--- a/crates/om-harness/tests/suite/agent_turns.rs
++++ b/crates/om-harness/tests/suite/agent_turns.rs
+@@ -16,8 +16,8 @@ use super::agent_policy::{
+     attempt, hypothesis, research, with_attempts, with_hooks, with_phases, Scripted,
+ };
+ use super::agent_reset::{
+-    big, dispositions, get, kinds_of, rechain, replays, resets_of, restate, shown_in, turns_of,
+-    with_reset, GOAL,
++    big, dispositions, get, kinds_of, rechain, resets_of, restate, shown_in, turns_of, with_reset,
++    GOAL,
+ };
+ use super::agent_slice::{sliced_plan, sliced_workspace};
+ use om_harness::agent::graph::{self, LinkKind, Node};

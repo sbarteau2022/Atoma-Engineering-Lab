@@ -1,0 +1,6 @@
+diff_files 0 insertions_deletions 
+PASS cargo check -p om-drive --all-targets
+PASS cargo test -p om-drive
+PASS cargo clippy -p om-drive --all-targets -- -D warnings
+PASS cargo fmt -p om-drive -- --check
+definitions_after 3 of 3 files

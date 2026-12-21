@@ -1,0 +1,6 @@
+diff_files 0 insertions_deletions 
+PASS cargo check -p om-freeze --all-targets
+PASS cargo test -p om-freeze
+PASS cargo clippy -p om-freeze --all-targets -- -D warnings
+PASS cargo fmt -p om-freeze -- --check
+fn_lines_after 174
