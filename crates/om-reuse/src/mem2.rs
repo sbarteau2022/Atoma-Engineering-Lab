@@ -241,7 +241,7 @@ fn walk(
     best
 }
 
-fn terms(text: &str) -> Vec<String> {
+pub(crate) fn terms(text: &str) -> Vec<String> {
     text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .filter(|t| !t.is_empty())
         .map(|t| t.to_ascii_lowercase())
@@ -462,7 +462,7 @@ fn run_session(
 
 type Loaded = (Vec<Session>, BTreeSet<(String, String)>);
 
-fn load_all(args: &[String]) -> Result<Loaded, OmError> {
+pub(crate) fn load_all(args: &[String]) -> Result<Loaded, OmError> {
     let dir = opt(args, "--sessions").ok_or_else(|| bad("--sessions DIR".into()))?;
     let tok = opt(args, "--tokenizer").ok_or_else(|| bad("--tokenizer DIR".into()))?;
     let repo = opt(args, "--code-repo").ok_or_else(|| bad("--code-repo REPO".into()))?;
@@ -646,7 +646,7 @@ fn diag(sessions: &[Session], cites: &[BTreeSet<(u32, u32)>], prior: &[f64; 5], 
 /// with replacement; outer SplitMix64 seeded 0x5EED_1000 + n, inner bootstrap
 /// of 1,000 seeded by its next draw) whose interval lies above 0. The size is
 /// the least n from which the share stays at least 0.8 for every larger n.
-fn power_line(x: &str, gaps: &[f64]) -> String {
+pub(crate) fn power_line(x: &str, gaps: &[f64]) -> String {
     let mut shares = Vec::new();
     let mut line = format!("power T-{x}:");
     for &n in &POWER_N {
