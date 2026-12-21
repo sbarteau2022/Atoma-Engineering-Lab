@@ -1,0 +1,104 @@
+# R15 independent read (first reader) of PR-MEM-1 and PR-MEM-2, 2026-12-21
+# A subagent with no part in writing the blocks; its report kept verbatim.
+
+## R15 independent read of PR-MEM-1 draft revision 2 (atoma-engineering-lab @ 43b4e782, ONE_MIND.md:2161-2190)
+
+**What I did.** I read the block, §3.2, G-STAT (:1950), G-MEM-4 (:1985), om-reuse (main, corpus, sim, s0, stats), om-dag dag.rs and policy.rs, om-sched `TypedIndex::lookup` (machine/typed.rs:178-263), and the owner's PREREG_R2.md, HEADROOM_R2.md, HEADROOM.md and src/rt/m6_r2_sim.rs (in /home/user/Rust-TS-Tokio-Inference-Engine).
+
+- `cargo test -p om-reuse -p om-dag` passes: om-dag 23 tests; om-reuse 4 tests, none of them on sim.rs.
+- MANIFEST.sha256 verifies.
+- I did **not** run `mem1` or compute any arm result. `evidence/mem/mem1/` does not exist.
+- **Disclosure:** I read three structural fields of corpus.txt.gz with awk: reply_tool flags, call names, and `keep` (the prefix shared with the previous prompt) together with the user-span counts. These are corpus properties, not outcomes, but the caller should know I looked.
+- I did not check the byte-for-byte corpus rebuild, because the tokenizer is on another branch (`fixtures/qwen35-tokenizer`).
+
+### BLOCKER
+
+**B1. S0's phase model does not apply to this corpus.** Every one of the 349 replies has `reply_tool=1`, because the answer itself is a `yield_turn` tool call (corpus.rs:249, `reply_tool: !calls.is_empty()`). Calls in the corpus: file_read 246, yield_turn 44, shell 34, seam_walk 18, symbol_read 7, finish 2.
+- As a result, S0 never enters AWAITING. The HU histograms, the 180 s cut, the (tools, turns) counts and the 20 s prior are never used. Every session is PENDING with a 60 s cut.
+- The block (:2173) describes "AWAITING after an answer".
+- Fix: either classify a reply that calls only `yield_turn` or `finish` as an answer, or state that S0 reduces to one phase on c1.
+
+**B2. S0 is not the owner's S0', though s0.rs:3-27 says "the rule, its constants and its priors are theirs, unchanged". Four deviations, none disclosed in the block:**
+- (a) `turns` goes up on every finish (s0.rs:180). M6 counts only assistant turns (m6_r2_sim.rs:818-822).
+- (b) Owner is the first inserter (sim.rs:320, `or_insert`). In M6 the owner is the last hitter, and a cross hit is counted against the current owner (m6_r2_sim.rs:740-746).
+- (c) A session judged dead adds no gap to the histograms when it returns (s0.rs:164-166). M6 still adds the gap and only skips the continuation count (m6_r2_sim.rs:713-731).
+- (d) "RUNNING is 0" (s0.rs:192, :216) does not exist in M6. There, a request in flight has idle time 0 and a finite E_next (m6_r2_sim.rs:823). R1 makes it absolute too: its rate is "infinite" (sim.rs:348-349).
+
+Fix: align each one or list each as a stated deviation, and correct the s0.rs doc.
+
+**B3. Session-level protection keeps stale branches (bias against S0 and R1).** A session counts as "at the server" from Ready to Finish. Here its gaps are only tool latencies (and yield to the next question is near 0), so almost every live session has E_next = 0 / rate = ∞ almost all the time.
+- Because of (d), every node such a session owns is protected, including the branches the template made obsolete at user turns.
+- M6 had no stale branches: one chain per session.
+- So S0 and R1 largely collapse to LRU tie-breaks plus protection of dead branches. That biases the reported S0/R1 gaps and the power analysis that sizes stage B.
+- Fix: protect only nodes on the session's latest path, or disclose and justify.
+
+**B4. The decision seeds are author-chosen and were already used.** Seeds 1001-1010 (:2179) are the code default (sim.rs:470).
+- They were used for the exploratory arm runs (:2185) and to calibrate the 15 s gap (:2167). Capacity 131,072 was also picked after headroom was seen at both 87,381 and 131,072.
+- The block adopts "the owner's own headroom rule of M6 round 2", but that rule also requires separate calibration seeds and 10 fresh seeds derived from the prereg commit hash, with a collision rule (PREREG_R2 §4; `seeds_from_hash`, m6_r2_sim.rs:909).
+- Fix: decide G-MEM-4 on seeds taken from the freeze commit hash. Keep 1001-1010 as calibration only and add them to the collision list.
+
+**B5. Nothing computes the verdict.**
+- `cmd_mem1` prints the per-seed rows, gaps and pressure. It does not apply the pressure gate, (a)/(b)/(c), GO/NO-GO, or the ORACLE capture the block says is reported (sim.rs:499-544).
+- Fix: add a verdict line, as M6 does with `criteria` (m6_r2_sim.rs:902), and print capture per arm.
+
+### FIX
+
+**F1. The simulator does not do "what the served lookup takes".** For a recurrent model, `TypedIndex::lookup` reuses only up to a cut that has a recurrent-state checkpoint (typed.rs:252-262). Checkpoints are taken every `checkpoint_stride` pages plus one at the prompt end, from a bounded snapshot pool with its own LRU (machine.rs:3137-3190). The simulator reuses at any multiple of 64 (sim.rs:295-296) and charges no snapshot memory, although Qwen3.5 has 18 gated-delta layers. Model it or disclose it at :2169 and :2187.
+
+**F2. ORACLE is not an upper bound, so (b) can fail for an artefact.**
+- Its next-use list counts only exact span ids on the path (sim.rs:255-265).
+- A node that supplied a partial shared start (sim.rs:285-293) counts as never used and goes first.
+- Next use counts even when chunk rounding means the node is not actually reused.
+- Sizes are ignored.
+- Fix: count shared-start sources as uses, or state that ORACLE can lose to H0 and what (b) then means.
+
+**F3. R1 orders by total value, not value per id.** C = ids × (32,768 + start) (sim.rs:344-346), so long nodes are kept and short ones go first. M6 R1 evicts the lowest value *density* over equal-size blocks (PREREG_R2 §6; m6_r2_sim.rs:434-443). "Per id instead of per block" (:2174) does not say this. Choose one and state it.
+
+**F4. Power-analysis constants are missing from the block.** The inner bootstrap uses 1,000 resamples and resample seeds 0x5EED0000+n and `mix.next()` (sim.rs:549-555). Also:
+- define "smallest n" when the share is not monotone in n;
+- note that n of 11-15 resamples only 10 values, all simulated.
+
+**F5. The template claim at :2165 is false as written.** "No prefix past about 1,270 ids survives a user turn" holds only at the first user turn: 14 transitions with keep 1,263-1,277. At the second and later user turns (18 transitions) the prompt keeps 4,613-24,885 ids. Correct the claim; it "shapes everything below".
+
+**F6. The held split has no stated role.**
+- split.txt fixes dev/held, yet stage A uses all 24 sessions (:2167).
+- The exploratory runs used dev sessions only.
+- Stage B reuses "the same corpus".
+- State what the held split is for, or that no session is held out.
+
+**F7. `over` has no limit.** Capacity 131,072 = 4 × 32,768 is exactly the largest floor of 4 running prompts, and the ceiling is capacity minus running replies (sim.rs:324-330). `over` events are likely, and in each one every arm evicts down to the floor, which flattens the differences between arms.
+- State a maximum `over` share for validity, or why it does not matter.
+- Also, "nothing below them is evicted" (:2169) is inaccurate: everything unpinned is evicted.
+
+**F8. A pressure-gate failure is filed as "no headroom".** In M6 a failed gate means INVALID, and nothing is re-parameterised. Say so at :2179.
+
+**F9. No simulator tests.** Add unit tests on a synthetic corpus: INF ≤ every arm, `over` equal across arms, FCFS order, determinism. M6 has `r2_inf_is_floor...` and accounting-identity tests. The author's one INF check ran on the frozen config, which is the wrong place.
+
+### NOTE
+
+- **N1. Pressure deviates from M6 §2 in two small ways, undisclosed.** A session stays live for 120 s after its last request (sim.rs:207-208); M6 ends it at completion. Replies count only while running (sim.rs:221-223); M6 counts prompt plus decode for every live session.
+- **N2. The 1,040 µs prefill rate is not ours.** R-009 is the mlx-lm baseline at 4,028-token prompts, not our engine (R-035 is far slower) and not 32k contexts. Say so. The decode cost is 20,000 µs against 49.9 tok/s ≈ 20,040.
+- **N3. Integer truncation can fail (b).** `gap_bp` truncates toward zero (sim.rs:433-438), so a gap under 1 bp reads 0 and fails "above 0". State it.
+- **N4. CLI defaults differ from the frozen run.** Capacity defaults to 87,381 and the gap to 30,000 (sim.rs:463-466). The rerun line overrides both, but it should pin `--arms` and `--split all`, redirect into precondition.txt, and name the commit it runs at.
+- **N5. Untested claims.** The other figures in the block that I checked match the code and corpus: 349 requests, the 4-slot FCFS schedule (sim.rs:145-178), the event order Finish < Ready < Arrive, gaps uniform over 0..=30,000, the chunk rule (sim.rs:295-296), the ceiling, `over` the same for all arms, and INF as a true floor. The 12/12 session endings and the byte-for-byte rebuild remain untested by me.
+- **N6.** sim.rs:1-7: the module doc sentences are interleaved.
+- **N7. R1 overflow handling is sound.** A running node's value (u128::MAX, 1) overflows when cross-multiplied and is treated as kept; the other products stay far below 2^128.
+
+### Free choices still open
+
+- seeds (B4);
+- capacity (picked after seeing headroom);
+- the S0 phase mapping (B1);
+- node vs session protection (B3);
+- value vs density (F3);
+- what an ORACLE use counts (F2);
+- an `over` limit (F7);
+- power resamples and seeds, and the meaning of "smallest n" (F4);
+- the role of the held split (F6);
+- who computes the verdict (B5).
+
+### Verdict: FREEZE AFTER FIXES
+
+B1 to B5 must be fixed before the freeze. Each is a text change or a small code change, and none needs data.
+
+Nothing here is new for memory. All facts come from the repo files cited above.

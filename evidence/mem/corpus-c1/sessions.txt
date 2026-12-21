@@ -1,0 +1,162 @@
+## s01
+In crates/om-dag, explain how a prompt's reusable prefix is found and where reuse stops. Cite the functions you read.
+---
+Now explain how eviction chooses a victim under the Value policy, with the exact comparison it makes.
+---
+Go back to the reuse rule: what happens to a node first written by decode when a later request prefills it? Check the code again before you answer.
+---
+Summarise the three answers as a list of the invariants the crate enforces, each with the function that enforces it.
+## s02
+Read crates/om-transduce and explain how a chat request becomes ids and typed spans.
+---
+Which span kinds exist and where is the closed list defined?
+---
+How is a span identity computed? Quote the inputs in order.
+---
+Is the identity of a span the same when the same text follows a different system prompt? Check the code you read earlier and answer yes or no with the reason.
+## s03
+Find where om-server parses the --prefix option and list the values it accepts.
+---
+Trace what happens on the chat route when --prefix dag is set, from the request body to the scheduler submit.
+---
+Which refusals can a typed submit get from the scheduler? Give their numbers and meanings.
+## s04
+Explain the purpose of crates/om-freeze. What does `check wiring` verify?
+---
+Read the wiring check's rule for modules and explain what counts as a caller.
+---
+What are the known limits of the wiring scan? Look at the code again.
+---
+Propose one test that would catch a module that is called only from a test. Say which file it belongs in.
+## s05
+In crates/om-sched, find how a prefill chunk is planned and cut.
+---
+How does the scheduler decide a step budget, and what refusal is raised when it is too small for the DAG index?
+---
+Where are recurrent checkpoints stored, and when is one written?
+---
+Re-read the chunk planning code and confirm whether a chunk can ever be trimmed by the budget under the DAG index.
+## s06
+Read crates/om-bench and describe what the mem3 measurement computes.
+---
+How are the control graphs built? Describe each control.
+---
+How is the random generator seeded? Quote the function.
+## s07
+Describe the harness work graph in crates/om-harness/src/agent/graph.rs: its nodes and its proven links.
+---
+How does the walk order nodes and links?
+---
+Which links are claimed and never walked, and why?
+---
+Look again at the file node and say what its key is made of.
+## s08
+Explain how om-loop decides the model call limit and the wall budget. Cite the code.
+---
+What happens when the wall is reached in the middle of a tool chain?
+---
+How is a repeat notice formed, and how often is it given?
+## s09
+In crates/om-regulator, list the modules and what each one decides.
+---
+Which of them are reachable from the served path today? Check om-server for callers.
+---
+Pick the selection module and explain its rule for choosing among options.
+---
+Re-read the module list and say which ones have no caller outside tests.
+## s10
+How does om-server's relay record an exchange? List the files written per exchange.
+---
+How does replay answer a recorded fault?
+---
+What is chained in relay.log, and how is the chain verified?
+## s11
+Explain om-telemetry's index command: which tables does it write?
+---
+Where do latency_millis values for model calls come from?
+---
+Which fields are optional and why?
+## s12
+Read crates/om-memory and explain what is stored for a commit and how recall ranks entries.
+---
+Is recall exact or approximate? Point to the code.
+---
+How does the run stay replayable when the memory folder is deleted?
+---
+Compare this with the om-dag store: what do the two have in common?
+## s13
+Find the definition of the Policy enum used for eviction in om-dag and every place it is passed in.
+---
+Where does om-sched choose which policy to use? Is it configurable?
+---
+Read the policy order function again and describe the tie-breaks.
+## s14
+Explain how om-intel's verify cost table is built and read.
+---
+Which file holds the measured numbers it starts from?
+---
+How would a missing cell be handled?
+## s15
+In crates/om-fixed, what number formats are defined and how is overflow handled?
+---
+Find the Q32.31 multiply and explain its rounding.
+---
+Is there a test that checks the rounding at the boundary? Where?
+---
+Re-read the multiply and say whether it is symmetric under negation.
+## s16
+What does crates/om-code index, and how does it link symbols?
+---
+How is a symbol's span recorded?
+---
+What does seam_walk return for a function, and what classes of sites exist?
+## s17
+Describe om-drive's pipeline: what runs on which thread?
+---
+How does a driver handle a failed step for one sequence?
+---
+Read the depth-2 capture guard and say which configurations it refuses.
+## s18
+Explain om-torus's recall module: what is the state and how is it read?
+---
+What is the score function and where is it computed?
+---
+How is the state updated per token? Check the code again.
+## s19
+Read om-core's metric module. What does it measure and who calls it?
+---
+Read om-core's reference module and explain its role.
+---
+Which of the two is on the served path?
+## s20
+In crates/om-ir, find the SpanKind list and the text types used across the workspace.
+---
+How is check_tiling defined and what does it refuse?
+---
+Where is TokenId defined and what is its width?
+---
+Re-read check_tiling and give one input it refuses and one it accepts.
+## s21
+Explain how om-discover finds a model's constants, and what is refused when a value is missing.
+---
+What whitelist remains and why?
+---
+List the model families it recognises.
+## s22
+Read om-harness's receipt module and explain what a receipt binds.
+---
+How is a run's log chained?
+---
+How does replay detect a changed byte? Look at the replay code.
+## s23
+In crates/om-server, how is a reply's tool call parsed from the model output?
+---
+What happens to a call whose arguments are not a JSON object?
+---
+How are offered tools rendered into the prompt? Re-read the template code.
+## s24
+Describe om-engine-sys: what native code does it build and under which features?
+---
+Where is the torus kernel declared, and is it called from Rust?
+---
+Which build flags select the MLX executor?

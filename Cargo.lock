@@ -2083,6 +2083,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-reuse"
+version = "0.1.0"
+dependencies = [
+ "om-bench",
+ "om-dag",
+ "om-discover",
+ "om-ir",
+ "om-server",
+ "om-telemetry",
+ "om-transduce",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "om-sched"
 version = "0.1.0"
 dependencies = [

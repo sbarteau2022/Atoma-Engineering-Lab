@@ -1,0 +1,10 @@
+graph trace2-c1 component_nodes 183 reading TREE-LIKE
+K-CODE undetermined present 0 of 10
+K-MIND undetermined
+K-TRACE not-in-this-run
+prediction mixed_curvature
+statement hyperbolic-with-euclidean-inner beats hyperbolic-alone
+owner 2026-12-15
+status NOT-MEASURED
+reason this run measures graph hyperbolicity; it trains nothing and measures no quality
+pr-mem-3s NOT-RUN k-mind export is packet P8-04

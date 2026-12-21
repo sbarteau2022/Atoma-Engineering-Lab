@@ -10,6 +10,7 @@ use om_ir::text::{check_tiling, Span, SpanId, SpanKind, TokenId};
 use om_ir::OmError;
 use om_transduce::{span_identities, span_identity};
 use sha2::{Digest, Sha256};
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 pub const KINDS: usize = SpanKind::ALL.len();
@@ -576,9 +577,20 @@ impl Dag {
         Ok(())
     }
 
+    /// Every node, in identity order: what an eviction order outside this
+    /// crate reads (packet DAG-3, `om-reuse`).
+    pub fn nodes(&self) -> impl Iterator<Item = &Node> {
+        self.nodes.values()
+    }
+
+    /// The logical clock: the time of the last insert or reuse.
+    pub fn clock(&self) -> u64 {
+        self.clock
+    }
+
     /// The fewest ids eviction can leave: every pinned node and its
     /// ancestors, which keep a child that cannot go.
-    fn floor_ids(&self) -> u64 {
+    pub fn floor_ids(&self) -> u64 {
         let mut kept: BTreeMap<SpanId, u32> = BTreeMap::new();
         for n in self.nodes.values().filter(|n| n.pins > 0) {
             let mut at = Some(n.id);
@@ -599,6 +611,21 @@ impl Dag {
     /// evicting nothing, when the pinned nodes and their ancestors alone hold
     /// more than `ceiling_ids`.
     pub fn evict(&mut self, policy: Policy, ceiling_ids: u64) -> Result<Vec<SpanId>, OmError> {
+        let (seen, reused) = (self.seen, self.reused);
+        self.evict_by(ceiling_ids, |a, b| policy.order(a, b, &seen, &reused))
+    }
+
+    /// [`Dag::evict`] under any order of leaves (lower goes first), for
+    /// orders that read state the DAG does not keep: the session-aware arm
+    /// and the clairvoyant headroom arm of PR-MEM-1 (packet DAG-3,
+    /// `om-reuse`). Same leaf rule, same floor, same refusal. The order must
+    /// be total; ties a caller leaves are broken by identity here, so the
+    /// victim never depends on map order.
+    pub fn evict_by(
+        &mut self,
+        ceiling_ids: u64,
+        mut order: impl FnMut(&Node, &Node) -> Ordering,
+    ) -> Result<Vec<SpanId>, OmError> {
         let floor = self.floor_ids();
         if floor > ceiling_ids {
             return Err(refused(
@@ -617,7 +644,7 @@ impl Dag {
                 .nodes
                 .values()
                 .filter(|n| n.children == 0 && n.pins == 0)
-                .min_by(|a, b| policy.order(a, b, &self.seen, &self.reused))
+                .min_by(|a, b| order(a, b).then(a.id.cmp(&b.id)))
                 .map(|n| n.id)
                 .expect("held above the floor leaves an unpinned leaf");
             let n = self.nodes.remove(&victim).expect("chosen from the map");
