@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <random>
+#include <regex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -43,7 +44,7 @@ template <int K>
 void k_from_bf16(const uint16_t* x, int* m, int* e, TG_ARGS) {
     RTFXK_FROM_BF16(RTFX_EMIT_CODE)
 }
-template <int K, int BITS, int G, int R, int VB, int OUT>
+template <int K, int BITS, int G, int R, int RB, int YC, int OUT>
 void k_rows(const int* x, const uint32_t* w, const uint16_t* scales, const uint16_t* biases, const int* emin,
             uint64_t* rows, const int* x_shape, TG_ARGS) {
     RTFXK_ROWS(RTFX_EMIT_CODE)
@@ -121,7 +122,10 @@ uint16_t bf(double v) {
 
 template <int K, int OUT, int M, int BITS>
 bool case_equal(uint64_t seed) {
-    constexpr int G = K / 64, R = (256 / G) > 1 ? 256 / G : 1, VB = M < 4 ? M : 4;
+    constexpr int G = K / 64, R = (256 / G) > 1 ? 256 / G : 1, RB = RTFXK_ROWS_RB_DEFAULT;
+    const RtfxkRowsLaunch l = rtfxk_rows_launch(K, OUT, M, RB);
+    constexpr int YC = 1;
+    CHECK(l.g == G && l.r == R);
     std::mt19937_64 rng(seed);
     std::normal_distribution<double> nd(0, 1);
     std::vector<uint16_t> xb(static_cast<size_t>(M) * K);
@@ -148,8 +152,9 @@ bool case_equal(uint64_t seed) {
     std::vector<uint32_t> didx(M);
     const int xs[1] = {M};
     launch(256, 1, M, [&](uint3 a, uint3 b) { k_from_bf16<K>(xb.data(), dm.data(), de.data(), a, b); });
-    launch(R * G, (OUT + R - 1) / R, (M + VB - 1) / VB, [&](uint3 a, uint3 b) {
-        k_rows<K, BITS, G, R, VB, OUT>(dm.data(), w.data(), sc.data(), bi.data(), emin.data(), dR.data(), xs, a, b);
+    launch(R * G, (OUT + R - 1) / R, std::min((M + RB - 1) / RB, YC), [&](uint3 a, uint3 b) {
+        k_rows<K, BITS, G, R, RB, YC, OUT>(dm.data(), w.data(), sc.data(), bi.data(), emin.data(), dR.data(), xs, a,
+                                           b);
     });
     launch(256, 1, M,
            [&](uint3 a, uint3 b) { k_requant<OUT>(dR.data(), emin.data(), de.data(), dym.data(), dye.data(), a, b); });
@@ -181,10 +186,72 @@ bool case_equal(uint64_t seed) {
         }
     const int bad = (dm != tm) + 2 * (de != te) + 4 * (dR != tR) + 8 * (dym != tym) + 16 * (dye != tye) +
                     32 * (didx != tidx);
-    std::printf("  K=%d OUT=%d M=%d BITS=%d (R=%d G=%d VB=%d): %s\n", K, OUT, M, BITS, R, G, VB,
+    std::printf("  K=%d OUT=%d M=%d BITS=%d (R=%d G=%d RB=%d): %s\n", K, OUT, M, BITS, R, G, RB,
                 bad ? "DIFFER" : "equal");
     if (bad) std::printf("    mask %d (1 m, 2 e, 4 rows, 8 ym, 16 ye, 32 idx)\n", bad);
     return bad == 0;
+}
+
+uint64_t fnv_rows(uint64_t h, const std::vector<uint64_t>& v) {
+    for (uint64_t x : v)
+        for (int i = 0; i < 8; ++i) h = (h ^ ((x >> (8 * i)) & 0xffu)) * 0x100000001b3ULL;
+    return h;
+}
+
+// RTFXK_ROWS alone, weight-stationary: one instance <K, BITS, G, R, RB, YC, OUT> (M is not a template constant) runs
+// the first M of a fixed batch of 33 vectors for every M in the list, and each vector's row must be the twin's row
+// for that vector computed alone (fx_qmv_rows_cpu with m = 1). The rows buffer is exactly M * OUT * 2 words, so a
+// write past M is an ASan failure; it starts as a sentinel, so a row never written differs. Vector 2 is all zero,
+// vector 5 sits at |m| = 2^30 in every input, vector 6 is the most negative; row 7 is all zero. Returns the digest of
+// the 33-vector rows (the same for every RB and YC when all is well), or 0 on a difference.
+template <int K, int OUT, int BITS, int RB, int YC>
+uint64_t rows_sweep(uint64_t seed) {
+    constexpr int G = K / 64, R = (256 / G) > 1 ? 256 / G : 1, NMAX = 33;
+    std::mt19937_64 rng(seed);
+    std::normal_distribution<double> nd(0, 1);
+    std::vector<int> x(static_cast<size_t>(NMAX) * K);
+    for (auto& v : x) {
+        const int64_t mag = int64_t(rng() % (uint64_t(1) << 30));
+        const int64_t sign = (rng() & 1) != 0 ? -1 : 1;
+        v = int(rng() % 13 == 0 ? 0 : sign * (mag >> (rng() % 20)));
+    }
+    std::fill(x.begin() + 2 * K, x.begin() + 3 * K, 0);
+    std::fill(x.begin() + 5 * K, x.begin() + 6 * K, 1 << 30);
+    std::fill(x.begin() + 6 * K, x.begin() + 7 * K, -(1 << 30));
+    std::vector<uint32_t> w(static_cast<size_t>(OUT) * K * BITS / 32);
+    for (auto& v : w) v = uint32_t(rng());
+    std::vector<uint16_t> sc(static_cast<size_t>(OUT) * G), bi(static_cast<size_t>(OUT) * G);
+    for (size_t i = 0; i < sc.size(); ++i) {
+        sc[i] = bf(std::fabs(nd(rng)) * 0.003 + 1e-5);
+        bi[i] = bf(nd(rng) * 0.05);
+    }
+    if (OUT > 7)
+        for (int g = 0; g < G; ++g) sc[static_cast<size_t>(7) * G + g] = bi[static_cast<size_t>(7) * G + g] = 0;
+    std::vector<int> emin;
+    CHECK(rt::fx_row_exponents(sc.data(), bi.data(), OUT, G, emin).empty());
+    std::vector<uint64_t> alone(static_cast<size_t>(NMAX) * OUT * 2);
+    for (int v = 0; v < NMAX; ++v)
+        rt::fx_qmv_rows_cpu(x.data() + static_cast<size_t>(v) * K, w.data(), sc.data(), bi.data(), emin.data(),
+                            alone.data() + static_cast<size_t>(v) * OUT * 2, 1, K, OUT, BITS);
+    int bad_m = 0;
+    uint64_t digest = 0;
+    for (int M : {1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 32, 33}) {
+        std::vector<uint64_t> dR(static_cast<size_t>(M) * OUT * 2, 0xa5a5a5a5a5a5a5a5ULL);
+        const int xs[1] = {M};
+        const int nb = (M + RB - 1) / RB, gy = nb < YC ? nb : YC;
+        launch(R * G, (OUT + R - 1) / R, gy, [&](uint3 a, uint3 b) {
+            k_rows<K, BITS, G, R, RB, YC, OUT>(x.data(), w.data(), sc.data(), bi.data(), emin.data(), dR.data(), xs, a,
+                                               b);
+        });
+        if (!std::equal(dR.begin(), dR.end(), alone.begin())) {
+            ++bad_m;
+            std::printf("    M=%d differs from the twin's rows alone\n", M);
+        }
+        if (M == NMAX) digest = fnv_rows(0xcbf29ce484222325ULL, dR);
+    }
+    std::printf("  rows K=%d OUT=%d BITS=%d RB=%d YC=%d (R=%d G=%d): M in {1..33, 13 sizes} %s, digest %016llx\n", K,
+                OUT, BITS, RB, YC, R, G, bad_m ? "DIFFER" : "equal", (unsigned long long)digest);
+    return bad_m ? 0 : digest;
 }
 
 // FX-2. Each case draws one draw a statement (the order of an expression's draws is unspecified).
@@ -605,8 +672,8 @@ bool attn_equal(const AttnCase& c, int splits, std::vector<int>* whys) {
 namespace {
 
 RT_TEST(kernel_bodies_equal_the_twin_in_their_launch_shapes) {
-    // Every launch shape class: R > 1 and R = 1 (256 groups), VB 1..4 with a partial last vector block, a partial
-    // last row block, a non-finite vector, an all-zero row, both bit widths.
+    // Every launch shape class: R > 1 and R = 1 (256 groups), RB 4 with a partial last block of vectors, a partial
+    // last threadgroup of output rows, a non-finite vector, an all-zero row, both bit widths.
     CHECK((sim::case_equal<1024, 96, 5, 8>(1)));
     CHECK((sim::case_equal<1024, 96, 5, 4>(2)));
     CHECK((sim::case_equal<3584, 90, 3, 4>(3)));
@@ -614,6 +681,131 @@ RT_TEST(kernel_bodies_equal_the_twin_in_their_launch_shapes) {
     CHECK((sim::case_equal<2048, 33, 6, 8>(5)));
     CHECK((sim::case_equal<64, 17, 2, 4>(6)));
     CHECK((sim::case_equal<16384, 9, 2, 8>(7)));
+}
+
+RT_TEST(row_kernel_any_m_any_rb_any_split_equals_the_twin_alone) {
+    // The baseline widths (Qwen3.5-0.8B: hidden 1024, FFN 3584) at both bit widths, RB 1, 2, 3, 4 and 8 (RB 3 leaves
+    // a partial last block at most M, RB 8 is the threadgroup-memory bound), YC 1 (the served shapes) and YC 2 and 3
+    // (the narrow-matrix split, with a threadgroup that takes several blocks and, at small M, more YC than blocks).
+    // Every digest of one (K, BITS) is the same: the bits of a vector do not depend on M, RB or the split.
+    uint64_t d;
+    d = sim::rows_sweep<1024, 20, 8, 1, 1>(101);
+    CHECK(d != 0);
+    CHECK((d == sim::rows_sweep<1024, 20, 8, 2, 1>(101)));
+    CHECK((d == sim::rows_sweep<1024, 20, 8, 4, 1>(101)));
+    CHECK((d == sim::rows_sweep<1024, 20, 8, 8, 1>(101)));
+    CHECK((d == sim::rows_sweep<1024, 20, 8, 3, 3>(101)));
+    d = sim::rows_sweep<1024, 20, 4, 1, 1>(102);
+    CHECK(d != 0);
+    CHECK((d == sim::rows_sweep<1024, 20, 4, 4, 1>(102)));
+    CHECK((d == sim::rows_sweep<1024, 20, 4, 8, 1>(102)));
+    CHECK((d == sim::rows_sweep<1024, 20, 4, 3, 3>(102)));
+    d = sim::rows_sweep<3584, 10, 8, 1, 1>(103);
+    CHECK(d != 0);
+    CHECK((d == sim::rows_sweep<3584, 10, 8, 4, 1>(103)));
+    CHECK((d == sim::rows_sweep<3584, 10, 8, 8, 1>(103)));
+    CHECK((d == sim::rows_sweep<3584, 10, 8, 3, 2>(103)));
+    d = sim::rows_sweep<3584, 10, 4, 1, 1>(104);
+    CHECK(d != 0);
+    CHECK((d == sim::rows_sweep<3584, 10, 4, 4, 1>(104)));
+    CHECK((d == sim::rows_sweep<3584, 10, 4, 4, 3>(104)));
+    // The edges of G: one group a row (G = 1, R = 256) and 256 groups (R = 1).
+    d = sim::rows_sweep<64, 300, 4, 4, 1>(105);
+    CHECK(d != 0);
+    CHECK((d == sim::rows_sweep<64, 300, 4, 2, 2>(105)));
+    d = sim::rows_sweep<16384, 3, 8, 4, 1>(106);
+    CHECK(d != 0);
+    CHECK((d == sim::rows_sweep<16384, 3, 8, 8, 3>(106)));
+}
+
+RT_TEST(row_kernel_launch_rule_and_refusals) {
+    // The served shapes fill the GPU from x alone: YC = 1, each weight word read once a launch.
+    for (const auto& [k, out] : {std::pair{1024, 1024}, {1024, 3584}, {3584, 1024}, {1024, 248320}}) {
+        const RtfxkRowsLaunch l = rtfxk_rows_launch(k, out, 33, RTFXK_ROWS_RB_DEFAULT);
+        std::printf("  launch k=%d out=%d: G=%d R=%d tg=%d nx=%d YC=%d gy(M=33)=%d\n", k, out, l.g, l.r, l.tg, l.nx,
+                    l.yc, l.gy);
+        CHECK(l.yc == 1 && l.gy == 1 && l.tg <= 256);
+    }
+    // A narrow matrix splits along y, never more threadgroups than blocks.
+    const RtfxkRowsLaunch n = rtfxk_rows_launch(1024, 128, 33, 4);
+    CHECK(n.nx == 8 && n.yc == 4 && n.gy == 4);
+    CHECK(rtfxk_rows_launch(1024, 128, 5, 4).gy == 2);
+    CHECK(rtfxk_rows_launch(1024, 128, 1, 4).gy == 1);
+    // No constant caps M; what does not fit the kernel's 32-bit offsets or its threadgroup memory is refused by name.
+    CHECK(rtfxk_rows_refusal(0, 1024, 1024, 4).empty());
+    CHECK(rtfxk_rows_refusal(100000, 1024, 1024, 4).empty());
+    CHECK(rtfxk_rows_refusal(1 << 20, 3584, 1024, 1).empty());
+    for (const std::string& why :
+         {rtfxk_rows_refusal(1, 1024, 1024, 0), rtfxk_rows_refusal(1, 1024, 1024, RTFXK_ROWS_RB_MAX + 1),
+          rtfxk_rows_refusal(-1, 1024, 1024, 4), rtfxk_rows_refusal(1ll << 31, 64, 1, 4),
+          rtfxk_rows_refusal(1ll << 21, 1024, 1ll << 11, 4), rtfxk_rows_refusal(1ll << 22, 1ll << 11, 1, 4)}) {
+        std::printf("  refused: %s\n", why.c_str());
+        CHECK(!why.empty());
+    }
+}
+
+RT_TEST(row_kernel_private_state_is_exactly_the_counted_words) {
+    // The register budget in rt_fx_kernels.h counts one private array, wq[WPG]; the threadgroup arrays are sized by
+    // RB, R and G only. Any other array declaration in the body (a per-vector array would bring back H-ROWS-SPILL)
+    // fails here, so the count cannot go stale silently.
+    const std::string t = RTFXK_ROWS(RTFX_EMIT_TEXT);
+    const std::regex decl(R"(^(threadgroup |const )*(rtfx_\w+|int|uint|bool)\s+\w+\s*\[)");
+    int priv = 0, tg = 0, other = 0;
+    size_t start = 0;
+    for (size_t i = 0; i <= t.size(); ++i) {
+        if (i < t.size() && t[i] != ';' && t[i] != '{' && t[i] != '}') continue;
+        std::string st = t.substr(start, i - start);
+        start = i + 1;
+        st.erase(0, std::min(st.size(), st.find_first_not_of(' ')));
+        if (!std::regex_search(st, decl)) continue;
+        if (st == "rtfx_u32 wq[WPG]")
+            ++priv;
+        else if (st == "threadgroup rtfx_u64 acc_lo[RB * R * G]" || st == "threadgroup rtfx_u64 acc_hi[RB * R * G]")
+            ++tg;
+        else {
+            ++other;
+            std::printf("  uncounted array: %s\n", st.c_str());
+        }
+    }
+    std::printf("  private arrays %d (wq), threadgroup arrays %d, uncounted %d\n", priv, tg, other);
+    CHECK(priv == 1 && tg == 2 && other == 0);
+    CHECK(t.find("x_thread") == std::string::npos && t.find("VB") == std::string::npos);
+}
+
+RT_TEST(row_kernel_cost_shape_model_not_a_measurement) {
+    // A MODEL from the kernel's structure, not a timing (no GPU here). Per thread: the hand-counted live words
+    // (rt_fx_kernels.h), a function of BITS alone. Per threadgroup: 16 * RB bytes a thread of threadgroup memory. Per
+    // launch: weight words read (gy times the matrix: once when YC = 1), input words read (each x threadgroup reads
+    // its gy share of all M vectors), and barriers on the longest threadgroup (2 + ceil(log2 G) a block). What should
+    // grow with M grows in steps of RB rows (barriers) or linearly (inputs, the ALU); nothing a thread holds does.
+    struct Sh {
+        int out, k;
+    };
+    for (const Sh& sh : {Sh{1024, 1024}, Sh{3584, 1024}, Sh{1024, 3584}})
+        for (int bits : {8, 4})
+            for (int rb : {1, 4, 8}) {
+                const int live = rtfxk_rows_live_words(bits);
+                std::string bars;
+                long long w1 = -1;
+                bool w_const = true;
+                for (int m : {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 32}) {
+                    const RtfxkRowsLaunch l = rtfxk_rows_launch(sh.k, sh.out, m, rb);
+                    int lg = 0;
+                    while ((1 << lg) < l.g) ++lg;
+                    const int nb = (m + rb - 1) / rb, per_tg = (nb + l.gy - 1) / l.gy;
+                    bars += " " + std::to_string(per_tg * (2 + lg));
+                    const long long wwords = (long long)l.gy * sh.out * sh.k * bits / 32;
+                    if (w1 < 0) w1 = wwords;
+                    w_const = w_const && wwords == w1;
+                    CHECK(rtfxk_rows_live_words(bits) == live);
+                }
+                std::printf("  model out=%d k=%d bits=%d RB=%d: live words %d at every M, tg bytes %d, weight words a "
+                            "launch %lld at every M (%s), barriers M=1..16,32:%s\n",
+                            sh.out, sh.k, bits, rb, live,
+                            rtfxk_rows_tg_bytes(rb, rtfxk_rows_launch(sh.k, sh.out, 1, rb).tg), w1,
+                            w_const ? "constant" : "VARIES", bars.c_str());
+                CHECK(w_const);
+            }
 }
 
 RT_TEST(fx2_kernel_bodies_equal_the_twin_in_their_launch_shapes) {
