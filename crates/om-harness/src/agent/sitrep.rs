@@ -1925,7 +1925,8 @@ fn latencies(readings: &[(u32, InputPoint, u64, At)]) -> (Vec<LatencyFact>, Vec<
             InputPoint::TurnStart
             | InputPoint::AfterWait(_)
             | InputPoint::BeforeCall(_)
-            | InputPoint::BeforeWait(_) => continue,
+            | InputPoint::BeforeWait(_)
+            | InputPoint::BeforeEnd(_) => continue,
         };
         if let Some((begin, from)) = reading(readings, *turn, start) {
             if let Some(millis) = end.checked_sub(begin) {
@@ -2271,12 +2272,21 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             format!("entry={}, turn={turn}", at.seq),
                         ));
                     }
+                    InputPoint::BeforeEnd(_)
+                        if !plan.parts().policy.live.is_some_and(|l| l.read_before_end) =>
+                    {
+                        return Err(refuse(
+                            "a reading before a model failure closes the run under a plan whose live policy does not ask for it",
+                            format!("entry={}, turn={turn}", at.seq),
+                        ));
+                    }
                     InputPoint::AfterModel(_)
                     | InputPoint::AfterTool(_)
                     | InputPoint::TurnStart
                     | InputPoint::AfterWait(_)
                     | InputPoint::BeforeCall(_)
-                    | InputPoint::BeforeWait(_) => {}
+                    | InputPoint::BeforeWait(_)
+                    | InputPoint::BeforeEnd(_) => {}
                 }
                 last_reading = Some((*elapsed_millis, at));
                 readings.push((*turn, *point, *elapsed_millis, at));

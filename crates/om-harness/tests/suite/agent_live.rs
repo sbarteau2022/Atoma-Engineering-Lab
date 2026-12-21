@@ -163,6 +163,7 @@ fn live_parts() -> LoopPlanParts {
     let mut p = stable_parts();
     p.policy.live = Some(LivePolicy {
         summary_grace_millis: GRACE,
+        read_before_end: false,
     });
     p
 }
@@ -298,6 +299,7 @@ fn a_live_policy_makes_the_plan_version_11() {
         let before = plan(p.clone()).encode();
         p.policy.live = Some(LivePolicy {
             summary_grace_millis: GRACE,
+            read_before_end: false,
         });
         let pl = plan(p.clone());
         let bytes = pl.encode();
@@ -311,6 +313,7 @@ fn a_live_policy_makes_the_plan_version_11() {
     let mut p = parts();
     p.policy.live = Some(LivePolicy {
         summary_grace_millis: GRACE,
+        read_before_end: false,
     });
     let why = LoopPlan::new(p).unwrap_err().to_string();
     assert!(why.contains("prefix"), "{why}");
@@ -663,6 +666,7 @@ fn f_l3_a_spent_wall_stops_the_retries_and_the_summary_call_gets_the_grace() {
         let mut p = live_parts();
         p.policy.live = Some(LivePolicy {
             summary_grace_millis: grace,
+            read_before_end: false,
         });
         let pl = plan(p);
         let (_, mut model, mut clock) = cases().remove(3);
@@ -701,6 +705,7 @@ fn f_l3_a_grace_outside_its_range_is_refused() {
         let mut p = live_parts();
         p.policy.live = Some(LivePolicy {
             summary_grace_millis: grace,
+            read_before_end: false,
         });
         let why = LoopPlan::new(p).unwrap_err().to_string();
         assert!(
@@ -714,6 +719,7 @@ fn f_l3_a_grace_outside_its_range_is_refused() {
         let mut p = live_parts();
         p.policy.live = Some(LivePolicy {
             summary_grace_millis: grace,
+            read_before_end: false,
         });
         assert!(LoopPlan::new(p).is_ok(), "{grace}");
     }

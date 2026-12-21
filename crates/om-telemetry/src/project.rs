@@ -487,6 +487,7 @@ fn point_key(turn: u32, point: InputPoint) -> (u32, u8, u32) {
         InputPoint::AfterModel(a) => (turn, 4, a),
         InputPoint::AfterTool(i) => (turn, 5, i),
         InputPoint::BeforeWait(a) => (turn, 6, a),
+        InputPoint::BeforeEnd(a) => (turn, 7, a),
     }
 }
 
@@ -595,6 +596,7 @@ impl<'a> Builder<'a> {
                     InputPoint::AfterModel(a) => ("after_model", Some(*a)),
                     InputPoint::AfterTool(i) => ("after_tool", Some(*i)),
                     InputPoint::BeforeWait(a) => ("before_wait", Some(*a)),
+                    InputPoint::BeforeEnd(a) => ("before_end", Some(*a)),
                 };
                 self.inputs.insert(
                     point_key(*turn, *point),

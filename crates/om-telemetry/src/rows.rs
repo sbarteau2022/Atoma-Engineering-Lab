@@ -247,8 +247,10 @@ pub struct InputRow {
     pub entry_seq: u64,
     pub receipt: Digest32,
     pub turn: u32,
-    /// `turn_start`, `before_call`, `after_wait`, `after_model`, `after_tool`
-    /// or `before_wait` (packet HAR-LIVE, the failed attempt as its argument).
+    /// `turn_start`, `before_call`, `after_wait`, `after_model`, `after_tool`,
+    /// `before_wait` (packet HAR-LIVE, the failed attempt as its argument)
+    /// or `before_end` (packet HAR-WALL-END, the last failed attempt as its
+    /// argument).
     pub point: String,
     /// The call index of `before_call`, the attempt of `after_wait`.
     pub point_arg: Option<u32>,

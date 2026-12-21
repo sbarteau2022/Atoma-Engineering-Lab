@@ -1441,6 +1441,14 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     /// ([`InputPoint::BeforeWait`]), so the wait before the retry is no
     /// longer than the time that reading leaves, and a cancel or a spent
     /// wall read there ends the call without waiting.
+    ///
+    /// With a live policy that reads before the end (packet HAR-WALL-END,
+    /// plan version 18): after a failed try of a call bound by the run that
+    /// no retry follows, the run control is read once more
+    /// ([`InputPoint::BeforeEnd`]); a cancel or a spent wall read there
+    /// ends the call interrupted, as it does when read before a retry
+    /// wait, so one event (the wall reached during a model call) closes the
+    /// run under one outcome whichever try it falls on.
     fn call_model(
         &mut self,
         request: &ModelRequest,
@@ -1486,6 +1494,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             let tried = failures.len() as u32;
             self.fault(FaultSite::ModelCall { attempt: tried }, why);
             if !kind.retryable() || tried >= attempts.min(policy.max_attempts) {
+                if bound_by_run && self.live().is_some_and(|l| l.read_before_end) {
+                    self.read(InputPoint::BeforeEnd(tried));
+                    if self.cancelled || self.out_of_time {
+                        return Ok(CallEnd::Interrupted);
+                    }
+                }
                 return Ok(CallEnd::Gave(kind));
             }
             let shift = (tried - 1).min(62);

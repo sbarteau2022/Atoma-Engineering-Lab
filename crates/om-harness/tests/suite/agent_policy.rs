@@ -636,6 +636,7 @@ fn the_same_approach_is_still_refused_under_a_live_policy() {
     p.policy.prefix_stable = true;
     p.policy.live = Some(om_ir::harness_loop::LivePolicy {
         summary_grace_millis: 2_000,
+        read_before_end: false,
     });
     same_approach("live-same", p);
 }

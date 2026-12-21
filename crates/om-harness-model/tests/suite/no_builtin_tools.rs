@@ -8,6 +8,12 @@
 //! wrote, byte for byte. The protocol peer is a conformance fixture, not a
 //! model: the test chooses the replies.
 //!
+//! Packet HAR-WALL-END: the plan of the option is version 18 (the run
+//! control is read before a model failure closes the run) and `run.txt`
+//! says so; `--pre-wall-read-plan` gives the version 17 plan of before;
+//! a failure that arrives after the wall closes the run at the wall with
+//! its summary under the one and `ModelFailed` under the other.
+//!
 //! Provenance: written in this repository (2026-12-21). No code from other
 //! repositories.
 
@@ -19,7 +25,8 @@ use super::text_yield::{
 use om_harness_model::turns_file::write_turns;
 use om_ir::harness::RefusalKind;
 use om_ir::harness_loop::{
-    CallRefusal, Disposition, EntryKind, LoopOutcome, LoopPlan, ToolTarget, TurnSource,
+    CallRefusal, Disposition, EntryKind, InputPoint, LoopOutcome, LoopPlan, ModelFailureKind,
+    ToolTarget, TurnSource,
 };
 use std::path::{Path, PathBuf};
 
@@ -77,7 +84,7 @@ fn mcp_flags(server: &(String, String)) -> Vec<String> {
 /// cwd`: every request offers exactly `echo` and `cwd`; a `finish` call and
 /// a `shell` call are refused as unknown, nothing of them runs, and the
 /// session reaches its second user turn and closes `TurnsDone`. The plan is
-/// version 17 and declares neither tool; no text the model is sent names
+/// version 18 and declares neither tool; no text the model is sent names
 /// `finish`, `shell` or a scratch directory; the run replays from the
 /// store alone; `run.txt` states the rule; the MCP server still runs in
 /// `DIR/work`.
@@ -120,6 +127,12 @@ fn only_the_mcp_tools_are_offered_and_a_finish_call_is_refused_as_unknown() {
         "{text}"
     );
     assert!(!text.contains("executor:"), "{text}");
+    // Packet HAR-WALL-END: the rule of a model failure, on its own line
+    // after the tool list's.
+    assert!(
+        text.contains("declared=echo,cwd\nmodel_end: the run control is read before a model failure closes the run (plan version 18): a cancel read there closes the run cancelled and a spent wall read there closes it at the wall after the summary turn, as when the wall falls on an earlier attempt; otherwise the run closes model_failed (--pre-wall-read-plan gives the plan of before, version 17)\n"),
+        "{text}"
+    );
     // Every request, the first included, offers exactly the two MCP tools.
     for n in 1..=6 {
         assert_eq!(offered(&peer, n), vec!["echo", "cwd"], "request {n}");
@@ -156,7 +169,8 @@ fn only_the_mcp_tools_are_offered_and_a_finish_call_is_refused_as_unknown() {
     );
 
     let (plan, log) = read_run(&out);
-    assert_eq!(&plan.encode()[12..14], &[17, 0]);
+    assert_eq!(&plan.encode()[12..14], &[18, 0]);
+    assert!(plan.parts().policy.live.unwrap().read_before_end);
     assert!(plan.tool(b"finish").is_none() && plan.tool(b"shell").is_none());
     let names: Vec<&[u8]> = plan
         .parts()
@@ -293,7 +307,7 @@ fn a_turn_tool_and_a_later_tool_stand_beside_the_option() {
     assert_eq!(offered(&peer, 2), vec!["echo", "args"]);
     assert_eq!(offered(&peer, 3), vec!["echo", "args"]);
     let (plan, _) = read_run(&out);
-    assert_eq!(&plan.encode()[12..14], &[17, 0]);
+    assert_eq!(&plan.encode()[12..14], &[18, 0]);
     let policy = plan.parts().policy.turns.as_ref().unwrap();
     assert!(matches!(policy.source, TurnSource::Port { .. }));
     assert_eq!(policy.later_tools.len(), 1);
@@ -460,6 +474,207 @@ fn the_option_refuses_beside_what_needs_finish_or_the_shell() {
     assert_eq!(
         offered(&peer, 1),
         vec!["echo", "note_research", "state_hypothesis"]
+    );
+}
+
+/// `--turns FILE --text-yields --no-builtin-tools --mcp-tool echo` and
+/// `rest`, over the real MCP test server.
+fn session_flags(dir: &TempDir, rest: &[&str]) -> Vec<String> {
+    let turns = turns_file(dir);
+    let mut flags = mcp_flags(&server());
+    flags.extend(
+        [
+            "--turns",
+            turns.to_str().unwrap(),
+            "--text-yields",
+            "--no-builtin-tools",
+            "--mcp-tool",
+            "echo",
+        ]
+        .map(String::from),
+    );
+    flags.extend(rest.iter().map(|x| x.to_string()));
+    flags
+}
+
+/// Packet HAR-WALL-END: `--pre-wall-read-plan` beside `--no-builtin-tools`
+/// writes the version 17 plan of before: the default command line's plan
+/// (version 18) is that plan's bytes with the version 18 and one byte
+/// more, the model end, and nothing else differs; the version 17 plan's
+/// live policy does not read before the end, and its `run.txt` holds the
+/// `builtin_tools:` line and no `model_end:` line, as the build before
+/// wrote it. (That a version 17 plan's bytes are the bytes of the build
+/// before is pinned in `om-ir` and `om-harness`, on fixtures whose bytes do
+/// not hold this build's MCP server digest.)
+#[test]
+fn the_pre_wall_read_plan_is_the_version_17_plan_of_before() {
+    let dir = TempDir::new("no-builtin-pre-wall");
+    let task = task_file(&dir);
+    let mut plans = Vec::new();
+    for (name, rest) in [("now", &[][..]), ("before", &["--pre-wall-read-plan"][..])] {
+        let peer = Peer::start(&["text\tfirst answer", "text\tsecond answer"]);
+        // The same folder both times: the plan's grant binds the MCP
+        // server's working directory, which is in it.
+        let out = dir.path().join("run");
+        if out.exists() {
+            std::fs::remove_dir_all(&out).unwrap();
+        }
+        ok(&om_loop(
+            &peer,
+            &out,
+            &task,
+            &strs(&session_flags(&dir, rest)),
+        ));
+        let text = run_txt(&out);
+        assert!(text.contains("outcome: TurnsDone\n"), "{name}: {text}");
+        assert!(text.contains("replay: the same chain\n"), "{name}: {text}");
+        assert!(
+            text.contains("builtin_tools: none (--no-builtin-tools:"),
+            "{name}: {text}"
+        );
+        assert_eq!(text.contains("model_end:"), name == "now", "{name}: {text}");
+        let (plan, _) = read_run(&out);
+        assert_eq!(
+            plan.parts().policy.live.unwrap().read_before_end,
+            name == "now",
+            "{name}"
+        );
+        plans.push(std::fs::read(out.join("plan.bin")).unwrap());
+    }
+    let (now, before) = (&plans[0], &plans[1]);
+    assert_eq!(&now[12..14], &[18, 0]);
+    assert_eq!(&before[12..14], &[17, 0]);
+    let mut expected = before.clone();
+    expected[12] = 18;
+    expected.push(0x02);
+    assert!(
+        now == &expected,
+        "the two plans differ in more than the version and the model end"
+    );
+}
+
+/// Packet HAR-WALL-END: `--pre-wall-read-plan` without `--no-builtin-tools`
+/// asks for nothing (every other plan is of a version before 18) and is
+/// refused with exit code 2 naming both options, before anything is
+/// written, whatever else is given.
+#[test]
+fn the_pre_wall_read_plan_without_the_option_is_refused_by_name() {
+    let peer = Peer::start(&["finish-call"]);
+    let dir = TempDir::new("no-builtin-pre-wall-refuse");
+    let task = task_file(&dir);
+    let turns = turns_file(&dir);
+    let t = turns.to_str().unwrap();
+    let cases: [&[&str]; 4] = [
+        &["--pre-wall-read-plan"],
+        &["--pre-wall-read-plan", "--pre-live-plan"],
+        &["--pre-wall-read-plan", "--legacy-history"],
+        &["--turns", t, "--text-yields", "--pre-wall-read-plan"],
+    ];
+    for (n, flags) in cases.into_iter().enumerate() {
+        let out = dir.path().join(format!("run-{n}"));
+        let e = refused(&om_loop(&peer, &out, &task, flags), 2);
+        assert!(
+            e.contains("--pre-wall-read-plan needs --no-builtin-tools: the reading before a model failure closes the run is of plan version 18, which only --no-builtin-tools builds"),
+            "{flags:?}: {e}"
+        );
+        assert!(!out.exists(), "{flags:?}: something was written");
+    }
+    // The usage text printed with a refusal names the flag and both
+    // versions.
+    let out = dir.path().join("run-usage");
+    let help = refused(&om_loop(&peer, &out, &task, &["--pre-wall-read-plan"]), 2);
+    for line in [
+        "[--no-builtin-tools [--pre-wall-read-plan]]",
+        "the run control is read before a model failure closes it, so the wall reached on the last model attempt closes the run at the wall with its summary (plan version 18; needs --text-yields and an --mcp-tool)",
+        "--pre-wall-read-plan       the --no-builtin-tools plan of before that reading (version 17), byte for byte: a failed last model attempt closes the run model_failed whatever the wall (needs --no-builtin-tools)",
+    ] {
+        assert!(help.contains(line), "{line}: {help}");
+    }
+}
+
+/// Packet HAR-WALL-END through the command, on a real clock (finding
+/// F-H5): a wall of 4 seconds. The first reply arrives after 3.4 s and
+/// hands the turn back; the second request, made with less than a second
+/// left, gets the floor of 1 second, and its answer, an HTTP 400 (not
+/// retryable, so the first attempt is the last), arrives after 0.7 s:
+/// after the wall. Under the default plan (version 18) the reading before
+/// the end sees the wall spent: the run closes `TimeBudget`, the summary
+/// request is made, the 400 is the turn's one failure, and the run
+/// replays. Under `--pre-wall-read-plan` the same replies close the run
+/// `ModelFailed(BadRequest)` with no summary request, as before.
+#[test]
+fn a_failure_that_arrives_after_the_wall_closes_the_run_at_the_wall() {
+    let script = ["slow\t3400", "slow-http\t700\t400", "text\twhere I got to"];
+    let wall = ["--wall-seconds", "4", "--model-call-seconds", "20"];
+    let inputs = |out: &Path| -> Vec<InputPoint> {
+        let (_, log) = read_run(out);
+        log.entries()
+            .iter()
+            .filter_map(|e| match &e.body().kind {
+                EntryKind::Input { point, .. } => Some(*point),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let dir = TempDir::new("no-builtin-wall-end");
+    let task = task_file(&dir);
+    let peer = Peer::start(&script);
+    let out = dir.path().join("run");
+    ok(&om_loop(
+        &peer,
+        &out,
+        &task,
+        &strs(&session_flags(&dir, &wall)),
+    ));
+    let text = run_txt(&out);
+    assert!(text.contains("outcome: TimeBudget\n"), "{text}");
+    assert!(text.contains("replay: the same chain\n"), "{text}");
+    assert!(text.contains("failed_attempts: 1\n"), "{text}");
+    assert!(text.contains("where I got to"), "{text}");
+    assert_eq!(
+        inputs(&out),
+        vec![
+            InputPoint::TurnStart,
+            InputPoint::TurnStart,
+            InputPoint::BeforeEnd(1),
+            InputPoint::TurnStart,
+        ]
+    );
+    let (_, log) = read_run(&out);
+    assert_eq!(log.closed(), Some(LoopOutcome::TimeBudget));
+    let failures: Vec<Vec<ModelFailureKind>> = log
+        .entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Turn(t) => Some(t.failures.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        failures,
+        vec![vec![], vec![ModelFailureKind::BadRequest], vec![]]
+    );
+    // The summary request was made: three requests reached the peer.
+    assert!(!peer.request_body(3).is_empty());
+
+    let dir = TempDir::new("no-builtin-wall-end-before");
+    let task = task_file(&dir);
+    let peer = Peer::start(&script);
+    let out = dir.path().join("run");
+    let mut flags = session_flags(&dir, &wall);
+    flags.push("--pre-wall-read-plan".into());
+    let result = om_loop(&peer, &out, &task, &strs(&flags));
+    let text = run_txt(&out);
+    assert!(
+        text.contains("outcome: ModelFailed(BadRequest)\n"),
+        "status={} {text}",
+        result.status
+    );
+    assert!(text.contains("replay: the same chain\n"), "{text}");
+    assert_eq!(
+        inputs(&out),
+        vec![InputPoint::TurnStart, InputPoint::TurnStart]
     );
 }
 

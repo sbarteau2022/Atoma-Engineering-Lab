@@ -2218,3 +2218,168 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
     and om-ir tests pass. Not re-run live.
     Also corrected: a comment said the code policy holds a symbol-pin
     switch. It does not; symbol pins are not built.
+
+30. HAR-WALL-END (THE WALL READ BEFORE A MODEL FAILURE CLOSES A RUN): BUILDER'S CARD
+
+  2026-12-21. Built on c6a974b, branch submit/har-wall-end. Source of
+  the fault: finding F-H5 of the second live pass of PR-HAR-1-API.
+  This is the builder's own card, not an audit and not the independent
+  review; no line of certification is written here.
+
+  The fault
+    Under the live policy a model call bound by the run is limited by
+    the time left to the wall. After a failed attempt the loop read
+    the run control only before a retry wait. An attempt that no retry
+    follows (the last allowed one, or a failure that is not retryable)
+    closed the run ModelFailed with nothing read. So one event, the
+    wall reached during a model call, closed 7 live runs TimeBudget
+    (it fell on an earlier attempt) and 1 live run
+    ModelFailed(TimedOut) with no summary turn (attempt 6 of 6 after
+    five 429s, 120.7 s of a 120 s wall).
+
+  What was built
+    One new plan version, 18. LivePolicy gains read_before_end. A
+    version 18 plan is the version 17 layout (session end included)
+    and one byte more, the model end 0x02; it has a live policy and no
+    finish tool. The flag on a plan with a finish tool is refused when
+    the plan is made, by name, because such a plan would be no
+    version's bytes.
+    Under it the loop reads the run control once more after a failed
+    attempt of a call bound by the run that no retry follows. The
+    reading is a new input point, BeforeEnd(attempt), entry tag 0x07,
+    recorded before it is acted on and replayed like every other
+    reading. A cancel or a spent wall read there ends the call
+    interrupted: the turn is minted with its failures and no reply,
+    and the next step closes the run Cancelled or makes the summary
+    turn and closes TimeBudget, exactly as after a reading before a
+    retry wait. With time left the run closes ModelFailed as before.
+    The summary call is not bound by the run and has no such reading.
+    The reader of a record (sitrep facts) refuses a BeforeEnd reading
+    under a plan whose live policy does not ask for it.
+    om-loop: every plan under --no-builtin-tools is version 18 (those
+    are the runs the measurement track makes; the flag already refuses
+    --pre-live-plan and --legacy-history, so the live policy is always
+    there). run.txt says so on a model_end: line. --pre-wall-read-plan
+    gives the version 17 plan byte for byte and no model_end: line; it
+    is refused by name, before anything is written, without
+    --no-builtin-tools. Plans with a finish tool (versions 11 to 16)
+    are not changed and keep the old rule.
+    Nothing clock-derived enters a text the model is shown: the change
+    adds a reading and a branch, no message.
+
+  Files
+    crates/om-ir/src/harness_loop.rs (version 18, the model end, the
+    flag and its rule, InputPoint::BeforeEnd and its tag, tests),
+    crates/om-harness/src/agent/run.rs (the reading in call_model),
+    crates/om-harness/src/agent/sitrep.rs (the reader's refusal),
+    crates/om-telemetry/src/project.rs and rows.rs (the point
+    before_end, key 7), crates/om-harness-model/src/main.rs (the
+    default, --pre-wall-read-plan, run.txt, usage text),
+    crates/om-harness-model/examples/protocol_peer.rs (fixture
+    slow-http: an HTTP status sent after a delay),
+    crates/om-harness/tests/suite/agent_wall_end.rs (new),
+    crates/om-harness-model/tests/suite/no_builtin_tools.rs,
+    agent_live.rs and agent_policy.rs (the new field, false),
+    ONE_MIND.md (two rows of the built table),
+    adjustment-log/2026-12-21-har-wall-end.row.
+
+  Tests added
+    om-ir (harness_loop::tests):
+      a_plan_that_reads_before_the_end_is_version_18_round_trips_and_resists_damage
+        (version 18 = version 17 bytes, version byte and 0x02; alone
+        and beside a later tool, a library, symbol pins; the version
+        17 plan's length and FNV pinned against the build at c6a974b)
+      version_18_bytes_that_break_its_one_form_are_refused_by_name
+      the_reading_before_the_end_is_input_point_7_and_names_an_attempt
+      and BeforeEnd joins the entry round-trip and damage lists.
+    om-harness (suite, agent_wall_end, test clock, hand-built script):
+      the_wall_on_the_last_attempt_closes_the_run_at_the_wall_with_its_summary
+        (429, 429, timeout on attempt 3 of 3 at the wall: TimeBudget,
+        summary made with the grace, three failures on the turn,
+        replay gives the same chain, facts verify)
+      the_same_script_under_a_version_17_plan_is_the_run_of_before_to_the_byte
+        (ModelFailed(TimedOut); plan SHA-256 and chain head equal the
+        ones the build at c6a974b gave, taken by running that build)
+      spent_attempts_with_time_left_still_close_the_run_model_failed
+      a_failure_that_is_not_retryable_is_read_before_it_closes_the_run
+        (wall exactly reached: TimeBudget; cancel: Cancelled, on a
+        first and on a last attempt; time left: ModelFailed)
+      the_summary_call_has_no_reading_before_its_end
+      the_reading_before_the_end_follows_the_hook_reading_of_the_attempt
+      a_reading_before_the_end_under_a_plan_that_does_not_ask_for_it_is_refused
+    om-harness-model (suite, no_builtin_tools, the command as a
+    program, the protocol peer, the real MCP test server):
+      the two existing sessions now assert version 18 and the
+      model_end: line;
+      the_pre_wall_read_plan_is_the_version_17_plan_of_before
+      the_pre_wall_read_plan_without_the_option_is_refused_by_name
+        (also the usage text)
+      a_failure_that_arrives_after_the_wall_closes_the_run_at_the_wall
+        (real clock, wall 4 s: an HTTP 400 that arrives after the wall
+        closes TimeBudget with the summary request under version 18
+        and ModelFailed(BadRequest) under --pre-wall-read-plan).
+
+  Mutants (mine, one line each, run one at a time against the tests
+  of the crate each is in; 26 made, 26 killed, 0 survived)
+    run.rs, the new block (tests of agent_wall_end):
+      R1  the reading removed                       killed
+      R2  the condition inverted                    killed
+      R3  any live plan reads (version gate off)    killed (version 17
+          pin, reader's refusal)
+      R4  the summary call read too                 killed
+      R5  cancel OR wall made AND                   killed
+      R6  a cancel not acted on                     killed
+      R7  a spent wall not acted on                 killed
+      R8  the attempt recorded off by one           killed
+      R9  interrupted replaced by gave              killed
+      R10 the reading recorded as BeforeWait        killed
+    sitrep.rs:
+      S1  the refusal only without a live policy    killed
+    harness_loop.rs (om-ir tests):
+      I1  version 18 never chosen                   killed
+      I2  the model end byte not written            killed
+      I3  the decoder does not set the flag         killed
+      I4  the model end tag not checked             killed
+      I5  the flag beside a finish tool accepted    killed
+      I6  BeforeEnd written with tag 0x06           killed
+      I7  BeforeEnd of attempt 0 accepted           killed
+      I8  version 18 absent from the header list    killed
+      I9  the model end read for version 17 too     killed
+    main.rs (tests of no_builtin_tools):
+      C1  the opt-out ignored                       killed
+      C2  the opt-out alone not refused             killed
+      C3  the flag not carried into the plan        killed
+      C4  the run.txt line never written            killed
+      C5  the run.txt line always written           killed
+      C6  the default inverted                      killed
+
+  Run by me on the final tree
+    cargo test --locked -p om-ir -p om-harness -p om-harness-model
+    (all pass), cargo fmt --check and cargo clippy -D warnings on
+    those crates, cargo check --locked --workspace --all-targets,
+    the om-freeze checks holes, boundary, doc, prov syn, wiring and
+    claims, check_readme, gen_index --check, fold_log --check.
+    The whole-workspace test suite was not run (owner's rule).
+    Cargo.lock did not change.
+
+  Not built, not tested
+    - Nothing here was run against a provider. F-H5 is reproduced by a
+      script and the test clock, and by one real-clock run through the
+      command against the protocol peer.
+    - The live case itself (attempt 6 of 6 after five 429s) is not run
+      through the command on a real clock: om-loop's retry waits would
+      take about a minute. The loop-level test has it with 3 attempts.
+    - The real-clock test depends on timing (the second request must
+      start in the wall's last 600 ms and its answer arrive within the
+      1 s floor); on a slow machine it can fail without a fault.
+    - Plans with a finish tool (every om-loop run without
+      --no-builtin-tools) keep the old rule: the wall on the last
+      attempt still closes them ModelFailed. Version 18 needs a plan
+      with no finish tool.
+    - om-telemetry: the new point is projected as before_end (key 7)
+      and compiles; no telemetry test was added or run for it, and
+      the telemetry schema version was not changed.
+    - scripts/har1 was not touched; the adapter passes
+      --no-builtin-tools and so gets version 18. Its reports will show
+      TimeBudget where pass 2 showed ModelFailed(TimedOut) for this
+      event; a comparison across the two builds must say so.

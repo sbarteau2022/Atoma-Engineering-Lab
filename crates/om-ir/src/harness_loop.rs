@@ -201,6 +201,21 @@
 //!               reply; no finish verifier, and so no attempt policy)
 //! ```
 //!
+//! The wall read before a model failure closes the run (packet
+//! HAR-WALL-END). A plan of version 18 ([`LOOP_PLAN_VERSION_WALL_END`]) is
+//! a version 17 plan's layout followed by the model end. It has a live
+//! policy and no finish tool, and under it the loop reads the run control
+//! once more ([`InputPoint::BeforeEnd`]) after the model attempt that would
+//! close the run `ModelFailed`: a cancel or a spent wall read there ends
+//! the turn as any other interrupted turn, and the run closes `Cancelled`
+//! or `TimeBudget`.
+//!
+//! ```text
+//! tail18      = tail17  model_end
+//! model_end   = 0x02 (the run control is read before a model failure
+//!               closes the run; the live policy is present)
+//! ```
+//!
 //! The payloads of the six kinds are stated on [`EntryKind`]. `decode(encode(x))
 //! == x` and `encode(decode(b)) == b` for every accepted `b`.
 //!
@@ -324,6 +339,17 @@ pub const LOOP_PLAN_VERSION_LIBRARY: u16 = 16;
 /// reply; no plan of an earlier version is without a finish tool, and a
 /// plan with one keeps its version 1 to 16 bytes.
 pub const LOOP_PLAN_VERSION_NO_FINISH: u16 = 17;
+/// The loop plan encoding version of a plan whose live policy reads the
+/// run control before a model failure closes the run
+/// ([`LivePolicy::read_before_end`], packet HAR-WALL-END): version 17's
+/// layout (the session end included), then the model end `0x02`. Every
+/// version 18 plan has a live policy and declares no finish tool; no plan
+/// of an earlier version has the reading, and a plan without it keeps its
+/// version 1 to 17 bytes.
+pub const LOOP_PLAN_VERSION_WALL_END: u16 = 18;
+/// The one model end byte a version 18 plan carries: the run control is
+/// read before a model failure closes the run.
+const MODEL_END_READS_CONTROL: u8 = 0x02;
 /// The one session end byte a version 17 plan carries: the plan declares
 /// no finish tool, and the run closes when the turn source ends.
 const SESSION_END_AT_SOURCE: u8 = 0x02;
@@ -1530,11 +1556,24 @@ pub struct LaterTool {
 ///   than the time left;
 /// - writes the repeat notice itself, as a statement of fact with no
 ///   instruction, once for each distinct call (name and arguments).
+///
+/// With `read_before_end` (packet HAR-WALL-END, plan version 18) the loop
+/// also reads the run control ([`InputPoint::BeforeEnd`]) after a failed
+/// model attempt of a call bound by the run that no retry follows (the
+/// attempts are spent, or the failure is not retryable): a cancel or a
+/// spent wall read there ends the turn interrupted, so the run closes
+/// `Cancelled` or `TimeBudget` (with its summary turn) as it does when the
+/// wall falls on an earlier attempt; otherwise the run closes
+/// `ModelFailed` as before. The summary call is not bound by the run and
+/// has no such reading.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LivePolicy {
     /// How long the summary call after the wall may take, in milliseconds:
     /// [`MIN_MODEL_CALL_MILLIS`] to the largest wall budget.
     pub summary_grace_millis: u64,
+    /// Packet HAR-WALL-END. `true` makes the plan version 18; needs a plan
+    /// with no finish tool ([`TurnPolicy::no_finish`]).
+    pub read_before_end: bool,
 }
 
 /// What a plan asks of the loop beyond the rules every plan has (packet
@@ -1720,7 +1759,9 @@ impl LoopPlan {
         let pins = p.policy.graph.is_some_and(|g| g.symbol_pins);
         let typed = offers_typed(p.tools.iter().map(|t| &t.offer));
         let no_finish = p.policy.turns.as_ref().is_some_and(|t| t.no_finish);
+        let wall_end = p.policy.live.is_some_and(|l| l.read_before_end);
         let version = match (&p.archive, &p.verifier) {
+            _ if wall_end => LOOP_PLAN_VERSION_WALL_END,
             _ if no_finish => LOOP_PLAN_VERSION_NO_FINISH,
             _ if p.policy.library.is_some() => LOOP_PLAN_VERSION_LIBRARY,
             _ if pins => LOOP_PLAN_VERSION_SYMBOL_PINS,
@@ -1788,9 +1829,10 @@ impl LoopPlan {
             put_typed_tail(&mut out, p);
             return out;
         }
-        if version == LOOP_PLAN_VERSION_NO_FINISH {
+        if version == LOOP_PLAN_VERSION_NO_FINISH || version == LOOP_PLAN_VERSION_WALL_END {
             // Packet HAR-SUITE-TOOLS: version 16's layout with the library
-            // as an option, then the session end.
+            // as an option, then the session end. Packet HAR-WALL-END:
+            // version 18 is that layout, then the model end.
             put_typed_tail(&mut out, p);
             put_later(&mut out, &p.policy);
             put_u8(
@@ -1809,6 +1851,9 @@ impl LoopPlan {
                 }
             }
             put_u8(&mut out, SESSION_END_AT_SOURCE);
+            if version == LOOP_PLAN_VERSION_WALL_END {
+                put_u8(&mut out, MODEL_END_READS_CONTROL);
+            }
             return out;
         }
         if version == LOOP_PLAN_VERSION_LATER_TOOLS
@@ -2033,10 +2078,11 @@ impl LoopPlan {
         let mut policy = RunPolicy::default();
         let (archive, verifier) = match version {
             LOOP_PLAN_VERSION_TYPED => read_typed_tail(&mut r, &mut policy)?,
-            LOOP_PLAN_VERSION_NO_FINISH => {
+            LOOP_PLAN_VERSION_NO_FINISH | LOOP_PLAN_VERSION_WALL_END => {
                 // Packet HAR-SUITE-TOOLS: version 16's layout with the
                 // library as an option, then the session end. The version
-                // is the missing finish tool.
+                // is the missing finish tool. Packet HAR-WALL-END: version
+                // 18 is that layout, then the model end.
                 let read = read_typed_tail(&mut r, &mut policy)?;
                 let at = r.at();
                 let later = read_later(&mut r)?;
@@ -2060,7 +2106,7 @@ impl LoopPlan {
                         None => {
                             return Err(r.refuse_at(
                                 at,
-                                "a version 17 plan whose resets pin symbols and that has no graph policy",
+                                &format!("a version {version} plan whose resets pin symbols and that has no graph policy"),
                                 "graph=none",
                             ))
                         }
@@ -2082,9 +2128,25 @@ impl LoopPlan {
                     None => {
                         return Err(r.refuse_at(
                             at,
-                            "a version 17 plan with no turn policy (the turn source's end closes its run)",
+                            &format!("a version {version} plan with no turn policy (the turn source's end closes its run)"),
                             "turns=none",
                         ))
+                    }
+                }
+                if version == LOOP_PLAN_VERSION_WALL_END {
+                    let (at, tag) = r.tag("model end")?;
+                    if tag != MODEL_END_READS_CONTROL {
+                        return Err(r.unknown_tag("model end", at, tag));
+                    }
+                    match &mut policy.live {
+                        Some(live) => live.read_before_end = true,
+                        None => {
+                            return Err(r.refuse_at(
+                                at,
+                                "a version 18 plan with no live policy (its model end is a reading of the live policy)",
+                                "live=none",
+                            ))
+                        }
                     }
                 }
                 read
@@ -2214,6 +2276,7 @@ impl LoopPlan {
                         }
                         policy.live = Some(LivePolicy {
                             summary_grace_millis: r.u64("summary grace milliseconds")?,
+                            read_before_end: false,
                         });
                     }
                     if version == LOOP_PLAN_VERSION_TEXT_YIELDS {
@@ -2233,6 +2296,7 @@ impl LoopPlan {
                             0x02 => {
                                 policy.live = Some(LivePolicy {
                                     summary_grace_millis: r.u64("summary grace milliseconds")?,
+                                    read_before_end: false,
                                 })
                             }
                             other => return Err(r.unknown_tag("plan live", at, other)),
@@ -2787,6 +2851,7 @@ fn read_typed_tail(
         0x02 => {
             policy.live = Some(LivePolicy {
                 summary_grace_millis: r.u64("summary grace milliseconds")?,
+                read_before_end: false,
             })
         }
         other => return Err(r.unknown_tag("plan live", at, other)),
@@ -2916,12 +2981,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_SYMBOL_PINS
         && found != LOOP_PLAN_VERSION_LIBRARY
         && found != LOOP_PLAN_VERSION_NO_FINISH
+        && found != LOOP_PLAN_VERSION_WALL_END
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END}"
             ),
         ));
     }
@@ -3977,6 +4043,12 @@ fn check_live(policy: &RunPolicy) -> Result<(), Broken> {
         return Err(broken(
             "the summary grace of a live policy is outside 1_000 ..= 86_400_000 milliseconds",
             format!("summary_grace_millis={}", live.summary_grace_millis),
+        ));
+    }
+    if live.read_before_end && !policy.turns.as_ref().is_some_and(|t| t.no_finish) {
+        return Err(broken(
+            "a live policy that reads the run control before a model failure closes the run (read_before_end) needs a plan with no finish tool (a version 18 plan is one)",
+            "read_before_end=true, no_finish=false",
         ));
     }
     Ok(())
@@ -6432,6 +6504,13 @@ pub enum InputPoint {
     /// (packet HAR-LIVE): the wait is no longer than the time this reading
     /// leaves to the wall.
     BeforeWait(u32),
+    /// After model attempt `attempt` of the turn failed with no retry to
+    /// follow (the attempts are spent, or the failure is not retryable) and
+    /// before the run closes on it (from 1). Read only under a plan whose
+    /// live policy asks for it ([`LivePolicy::read_before_end`], packet
+    /// HAR-WALL-END, plan version 18): a cancel or a spent wall read here
+    /// ends the turn interrupted and no `ModelFailed` close follows.
+    BeforeEnd(u32),
 }
 
 /// What the gate measured for one attempt (packet LOOP-2): the verifier's
@@ -6620,6 +6699,7 @@ pub enum EntryKind {
     /// 0x02 turn:u32 (>= 1) point elapsed_millis:u64 cancelled:bool
     /// point = 0x01 turn_start | 0x02 before_call index:u32 | 0x03 after_wait attempt:u32
     ///       | 0x04 after_model attempt:u32 (>= 1) | 0x05 after_tool index:u32
+    ///       | 0x06 before_wait attempt:u32 (>= 1) | 0x07 before_end attempt:u32 (>= 1)
     /// ```
     Input {
         turn: u32,
@@ -7790,6 +7870,10 @@ impl LoopEntryBody {
                         put_u8(&mut out, 0x06);
                         out.extend_from_slice(&a.to_le_bytes());
                     }
+                    InputPoint::BeforeEnd(a) => {
+                        put_u8(&mut out, 0x07);
+                        out.extend_from_slice(&a.to_le_bytes());
+                    }
                 }
                 out.extend_from_slice(&elapsed_millis.to_le_bytes());
                 put_bool(&mut out, *cancelled);
@@ -8045,6 +8129,11 @@ impl LoopEntryBody {
                         &mut r,
                         "failed attempt",
                         "a reading before a retry wait names attempt 0",
+                    )?),
+                    0x07 => InputPoint::BeforeEnd(nonzero_u32(
+                        &mut r,
+                        "last attempt",
+                        "a reading before a model failure closes the run names attempt 0",
                     )?),
                     other => return Err(r.unknown_tag("input point", pat, other)),
                 };
@@ -9224,7 +9313,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 18;
+        bytes[12] = 19;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -10669,6 +10758,7 @@ mod tests {
             InputPoint::AfterModel(1),
             InputPoint::AfterTool(0),
             InputPoint::BeforeWait(1),
+            InputPoint::BeforeEnd(4),
         ] {
             out.push(entry(EntryKind::Input {
                 turn: 1,
@@ -12162,6 +12252,7 @@ mod tests {
     fn a_plan_with_a_live_policy_is_version_11_round_trips_and_resists_damage() {
         let live = Some(LivePolicy {
             summary_grace_millis: 30_000,
+            read_before_end: false,
         });
         let mut alone = parts();
         alone.policy.prefix_stable = true;
@@ -12224,6 +12315,7 @@ mod tests {
             let mut p = alone.clone();
             p.policy.live = Some(LivePolicy {
                 summary_grace_millis: grace,
+                read_before_end: false,
             });
             let built = LoopPlan::new(p);
             assert_eq!(built.is_ok(), ok, "grace={grace}");
@@ -12312,6 +12404,7 @@ mod tests {
         let mut live = yielding.clone();
         live.policy.live = Some(LivePolicy {
             summary_grace_millis: 30_000,
+            read_before_end: false,
         });
         let live_bytes = LoopPlan::new(live.clone()).unwrap().encode();
         assert_eq!(&live_bytes[12..14], &[12, 0]);
@@ -13763,10 +13856,233 @@ mod tests {
         );
         // A version this build does not know is refused naming 17 among
         // the ones it does.
-        let mut eighteen = bytes.clone();
-        eighteen[12] = 18;
-        let e = message(LoopPlan::decode(&eighteen).unwrap_err());
-        assert!(e.contains("version=18") && e.contains(",16,17"), "{e}");
+        let mut nineteen = bytes.clone();
+        nineteen[12] = 19;
+        let e = message(LoopPlan::decode(&nineteen).unwrap_err());
+        assert!(e.contains("version=19") && e.contains(",16,17"), "{e}");
+    }
+
+    /// A plan with no finish tool and a live policy: version 17, or version
+    /// 18 when the live policy reads before the end.
+    fn wall_end_parts(read_before_end: bool) -> LoopPlanParts {
+        let mut p = without_finish(text_yield_parts());
+        p.policy.live = Some(LivePolicy {
+            summary_grace_millis: 30_000,
+            read_before_end,
+        });
+        p
+    }
+
+    /// Packet HAR-WALL-END: a plan whose live policy reads the run control
+    /// before a model failure closes the run is version 18: the version 17
+    /// encoding of the same parts without the reading, with the version 18
+    /// and one byte more, the model end. It round trips and resists
+    /// damage, alone and beside a later tool, a library and symbol pins.
+    /// The version 17 plan keeps the bytes the build before this packet
+    /// wrote (`om-ir` at `c6a974b`, printed by a test run there on
+    /// 2026-12-21).
+    #[test]
+    fn a_plan_that_reads_before_the_end_is_version_18_round_trips_and_resists_damage() {
+        let before = LoopPlan::new(wall_end_parts(false)).unwrap();
+        let seventeen = before.encode();
+        assert_eq!(&seventeen[12..14], &[17, 0]);
+        assert_eq!(
+            (seventeen.len(), fnv(&seventeen)),
+            (PLAN_17_LEN, PLAN_17_FNV),
+            "the version 17 plan's bytes moved"
+        );
+        let plan = LoopPlan::new(wall_end_parts(true)).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &[18, 0]);
+        let mut expected = seventeen.clone();
+        expected[12] = 18;
+        expected.push(0x02);
+        assert_eq!(bytes, expected);
+        assert_ne!(plan, before);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        assert_eq!(
+            back.parts().policy.live,
+            Some(LivePolicy {
+                summary_grace_millis: 30_000,
+                read_before_end: true,
+            })
+        );
+        assert!(back.parts().policy.turns.as_ref().unwrap().no_finish);
+        assert_eq!(back.encode(), bytes);
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        // The version 17 bytes read back without the reading.
+        let back = LoopPlan::decode(&seventeen).unwrap();
+        assert_eq!(back, before);
+        assert!(!back.parts().policy.live.unwrap().read_before_end);
+
+        // Beside a later tool, a library and symbol pins: each is the
+        // version 17 encoding with the version and the model end.
+        let mut later = wall_end_parts(true);
+        later.policy.turns.as_mut().unwrap().later_tools = vec![LaterTool {
+            name: b"remote".to_vec(),
+            from_turn: 2,
+        }];
+        let mut pinned = pin_parts();
+        pinned.policy.turns = text_yield_parts().policy.turns;
+        let mut pinned = without_finish(pinned);
+        pinned.policy.live = wall_end_parts(true).policy.live;
+        for (name, p) in [
+            ("later", later),
+            ("library", with_library(wall_end_parts(true))),
+            ("pins", pinned),
+        ] {
+            let plan = LoopPlan::new(p.clone()).unwrap();
+            let bytes = plan.encode();
+            assert_eq!(&bytes[12..14], &[18, 0], "{name}");
+            let mut older = p;
+            older.policy.live.as_mut().unwrap().read_before_end = false;
+            let mut expected = LoopPlan::new(older).unwrap().encode();
+            assert_eq!(&expected[12..14], &[17, 0], "{name}");
+            expected[12] = 18;
+            expected.push(0x02);
+            assert_eq!(bytes, expected, "{name}");
+            let back = LoopPlan::decode(&bytes).unwrap();
+            assert_eq!(back, plan, "{name}");
+            assert_eq!(back.encode(), bytes, "{name}");
+            hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        }
+    }
+
+    /// The length and FNV-1a of the version 17 plan of
+    /// [`wall_end_parts`]`(false)` as `om-ir` at `c6a974b` encoded it.
+    const PLAN_17_LEN: usize = 688;
+    const PLAN_17_FNV: u64 = 0x0b3a_f264_baf9_8fcc;
+
+    /// Packet HAR-WALL-END: the version 18 forms that are not one plan's
+    /// bytes are refused by name, and so is the reading on a plan that
+    /// declares a finish tool.
+    #[test]
+    fn version_18_bytes_that_break_its_one_form_are_refused_by_name() {
+        let bytes = LoopPlan::new(wall_end_parts(true)).unwrap().encode();
+        let n = bytes.len();
+        // The model end byte is closed.
+        for other in [0x00, 0x01, 0x03] {
+            let mut bad = bytes.clone();
+            bad[n - 1] = other;
+            let e = message(LoopPlan::decode(&bad).unwrap_err());
+            assert!(e.contains("model end"), "{other}: {e}");
+        }
+        // It is not optional: the version 17 bytes under the version 18
+        // end before it.
+        let e = message(LoopPlan::decode(&bytes[..n - 1]).unwrap_err());
+        assert!(e.contains("model end"), "{e}");
+        // And nothing follows it.
+        let mut longer = bytes.clone();
+        longer.push(0x02);
+        assert!(LoopPlan::decode(&longer).is_err());
+        // The session end before it is still closed, and its refusals name
+        // the version read.
+        let mut bad = bytes.clone();
+        bad[n - 2] = 0x01;
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(e.contains("session end"), "{e}");
+        let mut bad = bytes.clone();
+        bad[n - 4] = 0x02;
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(
+            e.contains("a version 18 plan whose resets pin symbols and that has no graph policy"),
+            "{e}"
+        );
+        // A version 18 plan with no live policy: the model end is a
+        // reading of the live policy.
+        let no_live = LoopPlan::new(without_finish(text_yield_parts()))
+            .unwrap()
+            .encode();
+        assert_eq!(&no_live[12..14], &[17, 0]);
+        let mut bad = no_live.clone();
+        bad[12] = 18;
+        bad.push(0x02);
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(
+            e.contains("a version 18 plan with no live policy") && e.contains("live=none"),
+            "{e}"
+        );
+        // A version 18 tail on a plan with no turn policy.
+        let mut typed = parts();
+        typed.tools[1].offer.params[2].format = Some(b"date-time".to_vec());
+        let mut no_turns = LoopPlan::new(typed).unwrap().encode();
+        no_turns[12] = 18;
+        no_turns.extend_from_slice(&[0, 0, 0, 0, 0x01, 0x01, 0x02, 0x02]);
+        let e = message(LoopPlan::decode(&no_turns).unwrap_err());
+        assert!(
+            e.contains("a version 18 plan with no turn policy") && e.contains("turns=none"),
+            "{e}"
+        );
+        // The reading on a plan that declares a finish tool is refused
+        // when the plan is made: the plan would be no version's bytes.
+        for mut p in [text_yield_parts(), stable_live_parts()] {
+            p.policy.live = Some(LivePolicy {
+                summary_grace_millis: 30_000,
+                read_before_end: true,
+            });
+            let e = message(LoopPlan::new(p).unwrap_err());
+            assert!(
+                e.contains("(read_before_end) needs a plan with no finish tool")
+                    && e.contains("read_before_end=true, no_finish=false"),
+                "{e}"
+            );
+        }
+        // A version this build does not know is refused naming 18 among
+        // the ones it does.
+        let mut nineteen = bytes.clone();
+        nineteen[12] = 19;
+        let e = message(LoopPlan::decode(&nineteen).unwrap_err());
+        assert!(e.contains("version=19") && e.contains(",16,17,18"), "{e}");
+    }
+
+    /// A prefix-stable plan with a finish tool and no turn policy.
+    fn stable_live_parts() -> LoopPlanParts {
+        let mut p = parts();
+        p.policy.prefix_stable = true;
+        p
+    }
+
+    /// Packet HAR-WALL-END: the reading before the end is an input point
+    /// of its own, tag `0x07` with the failed attempt (from 1) after it.
+    #[test]
+    fn the_reading_before_the_end_is_input_point_7_and_names_an_attempt() {
+        let at = |point| {
+            entry(EntryKind::Input {
+                turn: 2,
+                point,
+                elapsed_millis: 60_700,
+                cancelled: false,
+            })
+            .encode()
+        };
+        let bytes = at(InputPoint::BeforeEnd(3));
+        let wait = at(InputPoint::BeforeWait(3));
+        // The two encodings differ in the one point tag.
+        let differing: Vec<usize> = (0..bytes.len()).filter(|&i| bytes[i] != wait[i]).collect();
+        assert_eq!(differing.len(), 1);
+        assert_eq!((wait[differing[0]], bytes[differing[0]]), (0x06, 0x07));
+        let back = LoopEntryBody::decode(&bytes, 0).unwrap();
+        assert_eq!(
+            back.kind,
+            EntryKind::Input {
+                turn: 2,
+                point: InputPoint::BeforeEnd(3),
+                elapsed_millis: 60_700,
+                cancelled: false,
+            }
+        );
+        assert_eq!(back.encode(), bytes);
+        let e = message(LoopEntryBody::decode(&at(InputPoint::BeforeEnd(0)), 0).unwrap_err());
+        assert!(
+            e.contains("a reading before a model failure closes the run names attempt 0"),
+            "{e}"
+        );
+        // The next tag is still unknown.
+        let mut bad = bytes.clone();
+        bad[differing[0]] = 0x08;
+        let e = message(LoopEntryBody::decode(&bad, 0).unwrap_err());
+        assert!(e.contains("input point"), "{e}");
     }
 
     /// Packet HAR-SUITE-TOOLS: each rule of a plan with no finish tool is
@@ -13847,6 +14163,7 @@ mod tests {
         port.policy.hooks = true;
         port.policy.live = Some(LivePolicy {
             summary_grace_millis: 30_000,
+            read_before_end: false,
         });
         let plan = LoopPlan::new(port).unwrap();
         assert_eq!(&plan.encode()[12..14], &[17, 0]);
