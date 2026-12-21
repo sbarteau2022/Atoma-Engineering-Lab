@@ -463,6 +463,23 @@ fn run_session(
 type Loaded = (Vec<Session>, BTreeSet<(String, String)>);
 
 pub(crate) fn load_all(args: &[String]) -> Result<Loaded, OmError> {
+    let (sessions, code, _) = load_split(args, &BTreeSet::new(), false)?;
+    Ok((sessions, code))
+}
+
+/// Sessions the split names that were left out, each with why.
+pub(crate) type Skipped = Vec<(String, String)>;
+/// The sessions loaded, the code pairs, and the sessions left out.
+pub(crate) type LoadedSplit = (Vec<Session>, BTreeSet<(String, String)>, Skipped);
+
+/// The split's sessions without the `excluded` names. With `tolerant`, a
+/// session the loader refuses is left out and listed with the refusal
+/// instead of ending the run (PR-MEM-2C's exclusion rule).
+pub(crate) fn load_split(
+    args: &[String],
+    excluded: &BTreeSet<String>,
+    tolerant: bool,
+) -> Result<LoadedSplit, OmError> {
     let dir = opt(args, "--sessions").ok_or_else(|| bad("--sessions DIR".into()))?;
     let tok = opt(args, "--tokenizer").ok_or_else(|| bad("--tokenizer DIR".into()))?;
     let repo = opt(args, "--code-repo").ok_or_else(|| bad("--code-repo REPO".into()))?;
@@ -470,7 +487,7 @@ pub(crate) fn load_all(args: &[String]) -> Result<Loaded, OmError> {
     let text = std::fs::read_to_string(split)
         .map_err(|e| OmError::Refused(format!("om-reuse: {split} ({e})")))?;
     let edge = Edge::load(Path::new(tok))?;
-    let mut sessions = Vec::new();
+    let (mut sessions, mut skipped) = (Vec::new(), Vec::new());
     for l in text
         .lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
@@ -480,9 +497,20 @@ pub(crate) fn load_all(args: &[String]) -> Result<Loaded, OmError> {
             return Err(bad(format!("split line {l}")));
         };
         let sp = Split::parse(sp)?;
-        sessions.push(load_session(&edge, &Path::new(dir).join(name), name, sp)?);
+        if excluded.contains(*name) {
+            skipped.push(((*name).to_string(), "recorder".to_string()));
+            continue;
+        }
+        match load_session(&edge, &Path::new(dir).join(name), name, sp) {
+            Ok(s) => sessions.push(s),
+            Err(e) if tolerant => {
+                let why = format!("{e:?}").replace('\n', " ");
+                skipped.push(((*name).to_string(), format!("loader {why}")));
+            }
+            Err(e) => return Err(e),
+        }
     }
-    Ok((sessions, code_pairs(Path::new(repo), C1_COMMIT)?))
+    Ok((sessions, code_pairs(Path::new(repo), C1_COMMIT)?, skipped))
 }
 
 /// `om-reuse mem2 --sessions DIR --tokenizer DIR --code-repo REPO --split FILE (--budget | --arms)`.

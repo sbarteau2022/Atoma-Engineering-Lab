@@ -3,7 +3,8 @@
 
 Writes the session scripts of corpus c2: SESSIONS sessions, each four questions about one
 focus file of the lab repository at the pinned commit. The focus files are drawn, not
-chosen: uniformly with replacement from the pool (every crates/*/src/**.rs file of at
+chosen: SESSIONS distinct files, uniformly without replacement (the first SESSIONS places of
+a Fisher-Yates shuffle) from the pool (every crates/*/src/**.rs file of at
 least MIN_LINES lines at the pin, in path order) by SplitMix64 seeded with the first eight
 bytes, little-endian, of SHA-256("corpus-c2" + the commit that froze PR-MEM-2C, as the
 64 hex characters preregistrations.freeze records). So no session exists before the freeze.
@@ -20,6 +21,8 @@ PIN = "661ec0e5256f9608c8232c2abe4bac063cc8f9f7235c34ec6a0bbfee1f87ac96"
 SESSIONS = 96
 MIN_LINES = 200
 MASK = (1 << 64) - 1
+# Mix(20261221).below(176) four times, pinned in om-reuse (mem2c.rs tests) as well.
+PINNED = [157, 4, 94, 136]
 PREFACE = (
     "The repository to work on is the workspace: read it with file_read, symbol_read and "
     "seam_walk, using paths relative to its root (for example crates/om-dag/src/lib.rs). "
@@ -80,12 +83,21 @@ def main():
         sys.exit("FREEZE_COMMIT_HEX must be 64 lower-case hex characters")
     files = pool(repo)
     seed = int.from_bytes(hashlib.sha256(b"corpus-c2" + freeze.encode()).digest()[:8], "little")
+    check = Mix(20261221)
+    if [check.below(176) for _ in range(4)] != PINNED:
+        sys.exit("Mix does not match om-reuse's stats::Mix (pinned draws differ)")
     mix = Mix(seed)
+    if len(files) < SESSIONS:
+        sys.exit(f"pool {len(files)} is under {SESSIONS} sessions")
+    order = list(range(len(files)))
+    for k in range(SESSIONS):
+        j = k + mix.below(len(order) - k)
+        order[k], order[j] = order[j], order[k]
     listing = [f"# corpus c2: pool {len(files)} files, seed {seed}, freeze {freeze}\n"]
     split = ["# corpus c2 has no dev sessions: nothing is fitted on it (PR-MEM-2C); c1 was the dev corpus\n"]
     for k in range(1, SESSIONS + 1):
         name = f"s{k:03d}"
-        focus = files[mix.below(len(files))]
+        focus = files[order[k - 1]]
         turns = [t.format(f=focus) for t in TURNS]
         d = os.path.join(out, "sessions", name)
         os.makedirs(d, exist_ok=True)

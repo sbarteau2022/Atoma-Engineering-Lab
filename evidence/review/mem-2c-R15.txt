@@ -1,0 +1,147 @@
+PR-MEM-2C, independent R15 read of the draft at 11fbc576 (reader's report, verbatim)
+
+R15 read of PR-MEM-2C (ONE_MIND.md 2285-2321) at HEAD 11fbc576. Nothing edited, committed or generated. Ran only `cargo test -p om-reuse --release` (35 passed, 0 failed) and read-only git.
+
+## What holds
+
+- **Arms, query rule, statistic, readings:** I found no mismatch between text and code.
+  - TH, TE, THR, THT (mem2c.rs:101-221), SP (:293), THP and THRP (:325, 1/(60+rank)).
+  - W, MRU, BM25, POP by PR-MEM-2B's code (mem2x.rs:236).
+  - Proxy rule and unaddressed-last (:264-290); budget default 8,192 with `ruled` (:354-358).
+  - Mean bootstrap with 10,000 resamples and seed 20261221 (stats.rs:62, mem2.rs:35-36); thresholds lo > 0 and hi <= 0 (stats.rs:82).
+  - The five, one, three and two conjunctions (:493-530); the one-tenth rule on exactly the three geometric readings (:481, :491).
+  - The fit stop matches PR-SIG-2 (signature.rs:383-417: from 4,000, window 400, 1% or 1e-6, ceiling 20,000).
+- **Leakage:** none found.
+  - A read is a tool result carried in N_i (reads.rs:160-186), so "known at i" holds only results already in the prompt.
+  - The spaces are fitted on `e.sess < k` only (mem2c.rs:197).
+  - Touched files are never candidates (mem2x.rs:194-200).
+  - Nothing is fitted or chosen on c2 outcomes.
+- **Generator:** the draw is a function of the freeze hex and the pin. I computed the pool at the pin: 176 files, as the text says. The turns grammar matches turns_file.rs and ends byte-for-byte as c1's turns.txt does.
+- **Disclosed numbers** match dev-c1.txt.
+
+## BLOCKERS
+
+1. **The exclusion rule is not executable.**
+   - The generator writes all 96 names as `held` (mem_corpus_c2_gen.py:99), and `load_all` loads every split line (mem2.rs:474-484). Nothing reads `excluded.txt`.
+   - A twice-failed session keeps attempt 2's `record/` and `run/` in place (mem_corpus_c2_record.sh:15-24). So it is either scored silently as a partial session, or the loader refuses the whole run and someone edits split.txt by hand after the data exists.
+   - The text has no rule for a session the loader refuses, for example rewritten history at reads.rs:131-135, which is possible at a 32,768 window.
+   - It has no ceiling on exclusions beyond which the corpus is void.
+   - Needed: a mechanism (for example `--excluded FILE`, each skipped name printed), a stated rule for loader-refused sessions, and a stated maximum.
+
+2. **Drawing with replacement makes about a quarter of the sessions reruns, and the text says otherwise.**
+   - I computed this; the block does not. For 96 draws from 176, the expected number of sessions repeating an earlier focus is 21.8, and P(no repeat) is about 7e-15.
+   - A repeat session's focus is addressed and sits next to exactly the files its twin read. TH, SP and W get replay; THR and THT do not; POP does not specifically.
+   - `address_lookup HELPS` could therefore rest on replayed scripts.
+   - The "Not claimed" sentence "what sessions share follows the code and the model's choices and nothing else" is false under this draw.
+   - Decide before freezing. Either draw without replacement (one line in the generator), or keep it, state the expected 22, correct that sentence, and print every gap again over first-occurrence sessions with its role fixed now.
+
+3. **The corpus can be re-recorded silently.**
+   - The recorder truncates `excluded.txt` on every start (mem_corpus_c2_record.sh:12), and each session's prior record is deleted (mem_corpus_record.sh:22).
+   - A stale RUN.txt can pass the grep at :17 if the inner script exits early (mem_corpus_record.sh:21, :26).
+   - Replies are not deterministic, so a second run is a different corpus with no trace.
+   - Needed: refuse to start if any `sessions/*/RUN.txt` or a non-empty `excluded.txt` exists. Add to the text that c2 is recorded once and that its archive and MANIFEST are committed before `mem2c` first runs on it.
+
+## FIXES
+
+1. **THT has no component guard (mem2c.rs:212-213).** A rewire can fragment the component. Dropped nodes become unaddressed and rank last, so TH − THT could come from the unaddressed-last rule, not from the wiring. On c1 the THT and TH node counts were equal in all 15 fits, but nothing enforces that. Use PR-SIG-2's nine-tenths rule and count a failing session toward UNDETERMINED.
+
+2. **Attribution of HELPS and of `address_adds_to_popularity` HOLDS.** Every asymmetry I found is shared by the controls, so the conjunctions are conservative, not wrong. But the conjunction does not show that the address is what beats the baselines.
+   - TH can beat MRU, POP and BM25 through non-address parts: the proxy rule makes a K-CODE neighbour a query point at distance 0, and question 3 of the template asks for exactly that neighbour. Unaddressed-last is another such part.
+   - THP equals RRF(MRU, POP) at every session's first lookup, where there is no query.
+   - THR and THRP share all of this.
+   - Print THR − POP, THR − MRU, THR − BM25 and THRP − POP, claiming nothing. Say that HELPS is about the arm, and that the address's own share is TH − THR and TH − THT.
+   - Reading 3 has no typed-rewire control (no THTP). Add it or say so.
+   - None of these asymmetries is disclosed in the text.
+
+3. **The bootstrap of the mean is weak under ties.** I computed: with the rest tied at 0, four untied sessions of one sign among 96 put the interval off 0 ((92/96)^96 = 1.7%, under 2.5%), where a sign test gives 1/16. On c1, 6 of 8 held sessions tied on TH − THR and all 8 on TH − TE. State this, or add a floor on untied sessions below which a gap is CONTAINS_0. Sessions with 2 positives move by ±10,000 bp with equal weight; state it.
+
+4. **"What a reading licenses" is not honest for every outcome.**
+   - NEGATIVE can be triggered by THR or THT alone while TH beats all three baselines. The sentence "a count of earlier readers, recency or text finds what the address finds" would then be false. Record NEGATIVE with the gap that triggered it.
+   - Mixed and UNDETERMINED outcomes, `walk_over_baselines` HOLDS, and HELPS with `hyperbolic_over_flat` UNDETERMINED are not covered.
+   - Name `address_lookup` as the primary reading.
+
+5. **Disclosure.**
+   - "On c1 every reading is NEGATIVE or FAILS" is true only at 8,192. At the ruled budget three readings are UNDETERMINED.
+   - State whether any other budget, split, constant or since-dropped arm was run on c1.
+   - `--budget-ids N` accepts any number (mem2c.rs:356). Remove it or state that only 8,192 and `ruled` are readings.
+   - Add what dev-c1.txt shows: dev s19 has TE 64/129 over TH 46/129, and THR equals TH in 5 of 8 held sessions.
+
+6. **Budget.** A candidate costing over 8,192 ids can be kept by no arm. Print the count of such positives, or an oracle ceiling. "A quarter of the window" was set after seeing c1; that is disclosed and fixed.
+
+7. **Unjustified constants and limits.** Floor 8 and the one-tenth rule are fixed but unjustified; give a reason for each. Add to "Not claimed": one initial point per graph, one rewire draw per session, and that every TE fit on c1 stopped at the first allowed check (4,000 steps) against 8,800 to 19,200 for TH.
+
+8. **Small code and script items.**
+   - mem2c drops sessions with no scored lookup without a line (mem2c.rs:360-362); mem2x prints one.
+   - Attempt 1's rec.log is overwritten (mem_corpus_c2_record.sh:16), against "both attempts are kept".
+   - The last echo counts excluded sessions as recorded (:29).
+   - The generator accepts any 64-hex string. State that the header of sessions.txt must equal the commit in preregistrations.freeze, or check it.
+
+## NOTES
+
+- The freeze commit's hash can be ground by whoever commits it. It selects only focus files, not outcomes; make the commit once.
+- W and SP see session k's new nodes and TH's space does not. This is disclosed in the last "Not claimed" sentence, and TH − W and TH − SP decide nothing.
+- A NaN distance is silently ranked as unaddressed (mem2c.rs:278-282); the fit would be counted unsettled.
+- Fits use libm, so ranks may differ across platforms.
+- There is no power statement for 96 sessions. On c1 only 15 of 24 sessions had a scored lookup.
+- NEGATIVE takes one of five gaps with no multiplicity correction.
+- RRF 60, dimension 8 and split 4 are fixed and sourced.
+- Not verified: the byte-identity of `mem2x --arms` after the refactor (not run, per instructions); whether om-loop exits 0 on its ceilings; the archive and MANIFEST step, which is unscripted.
+
+## Missing tests
+
+- **Unsettled rule:** inline at mem2c.rs:481. Extract it and test 0/n, 1/10 (not over), 2/10, 9/96 (not over), 10/96 (over).
+- **Reading wiring:** inline at :493-530. Extract and test that each reading uses exactly its pairs, that `walk_over_baselines` is not gated, and that the other three are.
+- **`joint`:** single-element and empty slices (empty returns `yes`).
+- **`by_path`:** no test at all. Needs distance order, unreachable last, ties to MRU, several sources.
+- **`fuse`:** a case where the constant 60 changes the order, for example ranks (1, 10) against (3, 4); and fusing with an MRU order.
+- **Proxy rule:**
+  - a candidate that is the addressed neighbour of an unaddressed touched node ranks first;
+  - an addressed touched node does not add its neighbours;
+  - an unaddressed touched node with no addressed neighbour gives MRU;
+  - two unaddressed candidates order by MRU.
+- **No future:** `start(k)` is unchanged when sessions k and later change; `known(k, i)` ignores requests after i.
+- **Constants:** A_HYP 4, BUDGET_IDS 8,192, FLOOR 8, RRF_K 60, UNSETTLED_TENTHS 1, and the two seed tags.
+- **THT guard:** once added.
+- **`boot_mean` with `gap_verdict`:** the four-untied-of-96 case, pinned.
+- **Generator:** its SplitMix64 `below` against Rust's `Mix::below`; a turns.txt from a dummy hex through `parse_turns`.
+- **Recorder:** refuses a second run.
+
+Nothing from memory was used.
+
+Verdict: FREEZE AFTER FIXES
+
+
+---
+Author's response (2026-12-21), revision 2 of the block and code:
+
+BLOCKERS
+1. `om-reuse mem2c --excluded FILE` reads the recorder's list; a session the loader refuses is left out by the tool
+   with the loader's words; every one is printed (`left_out NAME why`); over one quarter left out voids the corpus
+   (the tool stops). Text: "Left out, by rule and by the tool, never by hand".
+2. The draw is now without replacement (96 distinct of 176, Fisher-Yates); the false sentence is gone.
+3. The recorder refuses a second recording and a sessions.txt not drawn from the freeze commit; text: recorded once,
+   archive and MANIFEST committed before mem2c first runs on c2.
+
+FIXES
+1. Unfit rule: a rewired component under nine tenths of the real one (or under the floor) makes the session unfit,
+   counted with unsettled fits toward UNDETERMINED (`unfit`, tested).
+2. New paragraph "What the address arms share that is not the address"; THR-MRU, THR-POP, THR-BM25, THRP-POP printed,
+   claiming nothing; THTP added and required by `address_adds_to_popularity`.
+3. Tie floor: ABOVE_0 needs at least six sessions off 0 (claim side only; an all-tie gap still reads AT_OR_BELOW_0,
+   stated). Equal session weights stated.
+4. Licenses rewritten per outcome; a NEGATIVE line names its deciding gap; `address_lookup` named primary.
+5. Disclosure: the three budgets run on c1 (88,064, 16,384, 8,192), readings per budget, s19 and the THR ties;
+   `--budget-ids` takes only `ruled`.
+6. `positives N cost_over_budget M` printed.
+7. Floor 8 reasoned (the dimension); one tenth stated as a convention; the three items added to "Not claimed".
+8. Sessions with no scored lookup printed; a log per attempt; the last echo fixed; the freeze commit checked by the
+   recorder.
+
+TESTS added (mem2c.rs): constants and seed tags and the generator's pinned draws; the unfit rule and the one-tenth
+boundary; the tie floor on the four-of-96 case; each reading's wiring and gating; joint of one and none; the path arm;
+fusion's constant; the stand-in rule's four cases; no future in `start` and `known`. Not added: a shell test of the
+recorder's refusal (checked by hand below), and a turns.txt round trip through parse_turns (the format is unchanged
+from the first read, which checked it byte for byte).
+
+NOTES taken as stated in "Not claimed" (libm, one initial point, W and SP seeing new nodes, no power statement,
+no multiplicity correction). A NaN distance still ranks as unaddressed; such a fit would be unsettled, hence unfit.

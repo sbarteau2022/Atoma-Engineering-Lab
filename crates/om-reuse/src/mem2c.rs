@@ -14,7 +14,7 @@
 //! neighbours in the graph known at the lookup.
 
 use crate::corpus::{bad, Split};
-use crate::mem2::{load_all, BOOT_SEED, RESAMPLES};
+use crate::mem2::{load_split, BOOT_SEED, RESAMPLES};
 use crate::mem2x::{events, graph, keep, rank, scored, sort_by_score, Arm, Ev, Lookup};
 use crate::opt;
 use crate::reads::Session;
@@ -315,11 +315,17 @@ fn by_path<'a>(kn: &Known, l: &Lookup<'a>) -> Vec<&'a str> {
     c
 }
 
-pub const ARMS: [&str; 11] = [
-    "TH", "TE", "THR", "THT", "SP", "W", "MRU", "BM25", "POP", "THP", "THRP",
+pub const ARMS: [&str; 12] = [
+    "TH", "TE", "THR", "THT", "SP", "W", "MRU", "BM25", "POP", "THP", "THRP", "THTP",
 ];
 /// Reciprocal rank fusion's constant (Cormack, Clarke and Buettcher 2009).
 pub const RRF_K: f64 = 60.0;
+/// A gap is `ABOVE_0` only with at least this many sessions off 0: six
+/// sessions of one sign is the fewest a two-sided sign test puts under 5%.
+pub const MIN_UNTIED: usize = 6;
+/// More than this share of the split's sessions left out voids the corpus
+/// (one quarter).
+pub const MAX_LEFT_OUT_QUARTERS: usize = 1;
 
 /// Reciprocal rank fusion of two orders of the same candidates.
 fn fuse<'a>(x: &[&'a str], y: &[&'a str], l: &Lookup<'a>) -> Vec<&'a str> {
@@ -346,20 +352,157 @@ pub fn joint(verdicts: &[&str], yes: &'static str, no: &'static str) -> &'static
     }
 }
 
-/// `om-reuse mem2c --sessions DIR --tokenizer DIR --code-repo REPO --split FILE`.
+/// A session whose fits cannot carry a geometric reading: a fit that did not
+/// settle, or a rewired control whose component kept fewer than nine tenths
+/// of the real component's nodes (PR-SIG-2's rule), so that TH - THT would
+/// measure who has an address and not how the graph is wired.
+pub fn unfit(st: &Start) -> bool {
+    let loose = |sp: &Option<Space>| sp.as_ref().is_some_and(|x| !x.settled);
+    let thin = match (&st.th, &st.tht) {
+        (Some(t), Some(c)) => c.x.len() * 10 < t.x.len() * 9,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    loose(&st.th) || loose(&st.te) || loose(&st.tht) || thin
+}
+
+/// More than one tenth of the scored sessions unfit.
+pub fn over_tenth(unfit: usize, scored: usize) -> bool {
+    unfit * 10 > scored * UNSETTLED_TENTHS
+}
+
+/// G-STAT's verdict with the tie floor: an interval above 0 that rests on
+/// fewer than `MIN_UNTIED` sessions off 0 only contains 0.
+pub fn verdict(gaps: &[f64], lo: f64, hi: f64) -> &'static str {
+    let untied = gaps.iter().filter(|g| **g != 0.0).count();
+    match gap_verdict(lo, hi) {
+        "ABOVE_0" if untied < MIN_UNTIED => "CONTAINS_0",
+        v => v,
+    }
+}
+
+/// A reading: its name, whether it is geometric (gated by the unfit rule),
+/// the gaps it joins, and its two words.
+pub type Reading = (
+    &'static str,
+    bool,
+    &'static [(&'static str, &'static str)],
+    &'static str,
+    &'static str,
+);
+pub const READINGS: [Reading; 4] = [
+    (
+        "address_lookup",
+        true,
+        &[
+            ("TH", "MRU"),
+            ("TH", "POP"),
+            ("TH", "BM25"),
+            ("TH", "THR"),
+            ("TH", "THT"),
+        ],
+        "HELPS",
+        "NEGATIVE",
+    ),
+    (
+        "hyperbolic_over_flat",
+        true,
+        &[("TH", "TE")],
+        "HOLDS",
+        "FAILS",
+    ),
+    (
+        "walk_over_baselines",
+        false,
+        &[("W", "MRU"), ("W", "BM25"), ("W", "POP")],
+        "HOLDS",
+        "NEGATIVE",
+    ),
+    (
+        "address_adds_to_popularity",
+        true,
+        &[("THP", "POP"), ("THP", "THRP"), ("THP", "THTP")],
+        "HOLDS",
+        "NEGATIVE",
+    ),
+];
+/// Gaps printed and claimed by nothing: what the controls do against the
+/// baselines, and the address against the walk and the exact path.
+pub const SHOWN: [(&str, &str); 6] = [
+    ("TH", "W"),
+    ("TH", "SP"),
+    ("THR", "MRU"),
+    ("THR", "POP"),
+    ("THR", "BM25"),
+    ("THRP", "POP"),
+];
+
+/// One reading's line: its word and, where a gap at or below 0 decided it,
+/// that gap.
+pub fn read_line(r: &Reading, v: &BTreeMap<(&str, &str), &str>, too_many: bool) -> String {
+    let (name, geometric, pairs, yes, no) = *r;
+    if geometric && too_many {
+        return format!("reading {name} UNDETERMINED (unfit sessions)");
+    }
+    let vs: Vec<&str> = pairs.iter().map(|p| v[p]).collect();
+    let word = joint(&vs, yes, no);
+    let mut line = format!("reading {name} {word}");
+    if word == no {
+        for (p, x) in pairs.iter().zip(&vs) {
+            if *x == "AT_OR_BELOW_0" {
+                let _ = write!(line, " by {}-{}", p.0, p.1);
+            }
+        }
+    }
+    line
+}
+
+/// `om-reuse mem2c --sessions DIR --tokenizer DIR --code-repo REPO --split FILE
+/// [--excluded FILE] [--budget-ids ruled]`.
 pub fn cmd_mem2c(args: &[String]) -> Result<(), OmError> {
-    let (sessions, code) = load_all(args)?;
+    let excluded: BTreeSet<String> = match opt(args, "--excluded") {
+        Some(f) => std::fs::read_to_string(f)
+            .map_err(|e| OmError::Refused(format!("om-reuse: {f} ({e})")))?
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect(),
+        None => BTreeSet::new(),
+    };
+    let (sessions, code, skipped) = load_split(args, &excluded, opt(args, "--excluded").is_some())?;
     let evs = events(&sessions);
     let (all, ruled, mut out) = scored(&sessions, &evs)?;
+    for (name, why) in &skipped {
+        let _ = writeln!(out, "left_out {name} {why}");
+    }
+    let named = sessions.len() + skipped.len();
+    let _ = writeln!(out, "left_out_total {} of {named}", skipped.len());
+    if skipped.len() * 4 > named * MAX_LEFT_OUT_QUARTERS {
+        print!("{out}");
+        return Err(bad(
+            "over one quarter of the split's sessions are left out: the corpus is void".into(),
+        ));
+    }
     let budget = match opt(args, "--budget-ids") {
         Some("ruled") => ruled,
-        Some(b) => b.parse().map_err(|_| bad(format!("--budget-ids {b}")))?,
+        Some(b) => return Err(bad(format!("--budget-ids {b}: only `ruled` is a reading"))),
         None => BUDGET_IDS,
     };
     let _ = writeln!(out, "budget_used {budget}");
+    let (mut pos_all, mut pos_over) = (0usize, 0usize);
+    for (_, _, l) in &all {
+        pos_all += l.pos.len();
+        pos_over += l.pos.iter().filter(|f| l.cands[*f].cost > budget).count();
+    }
+    let _ = writeln!(out, "positives {pos_all} cost_over_budget {pos_over}");
     let ks: Vec<usize> = (0..sessions.len())
         .filter(|k| all.iter().any(|l| l.0 == *k))
         .collect();
+    for (k, s) in sessions.iter().enumerate() {
+        if !ks.contains(&k) {
+            let _ = writeln!(out, "session {} {} lookups 0", s.name, s.split.name());
+        }
+    }
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let mut starts: BTreeMap<usize, Start> = BTreeMap::new();
     for chunk in ks.chunks(threads) {
@@ -378,7 +521,7 @@ pub fn cmd_mem2c(args: &[String]) -> Result<(), OmError> {
         starts.extend(done);
     }
     let mut held: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
-    let (mut scored_held, mut unsettled) = (0usize, 0usize);
+    let (mut scored_held, mut unfit_n) = (0usize, 0usize);
     for &k in &ks {
         let s = &sessions[k];
         let st = &starts[&k];
@@ -394,26 +537,28 @@ pub fn cmd_mem2c(args: &[String]) -> Result<(), OmError> {
         };
         let _ = writeln!(
             out,
-            "fit session {} graph_nodes {}{}{}{}",
+            "fit session {} graph_nodes {}{}{}{} unfit {}",
             s.name,
             st.nodes,
             fit("TH", &st.th),
             fit("TE", &st.te),
-            fit("THT", &st.tht)
+            fit("THT", &st.tht),
+            u8::from(unfit(st))
         );
         let ls: Vec<&(usize, usize, Lookup<'_>)> = all.iter().filter(|l| l.0 == k).collect();
         let pn: usize = ls.iter().map(|l| l.2.pos.len()).sum();
-        let mut hits = [0usize; 11];
+        let mut hits = [0usize; 12];
         for (_, i, l) in &ls {
             let kn = known(&evs, &sessions, &code, k, *i);
             let th = by_address(st.th.as_ref(), &kn, l);
             let thr = by_address(st.thr.as_ref(), &kn, l);
+            let tht = by_address(st.tht.as_ref(), &kn, l);
             let pop = rank(Arm::Pop, l, &evs, &sessions, &code, k, *i);
             let orders = [
                 th.clone(),
                 by_address(st.te.as_ref(), &kn, l),
                 thr.clone(),
-                by_address(st.tht.as_ref(), &kn, l),
+                tht.clone(),
                 by_path(&kn, l),
                 rank(Arm::Walk, l, &evs, &sessions, &code, k, *i),
                 rank(Arm::Mru, l, &evs, &sessions, &code, k, *i),
@@ -421,6 +566,7 @@ pub fn cmd_mem2c(args: &[String]) -> Result<(), OmError> {
                 pop.clone(),
                 fuse(&th, &pop, l),
                 fuse(&thr, &pop, l),
+                fuse(&tht, &pop, l),
             ];
             for (h, o) in hits.iter_mut().zip(&orders) {
                 *h += keep(o, l, budget).intersection(&l.pos).count();
@@ -437,36 +583,19 @@ pub fn cmd_mem2c(args: &[String]) -> Result<(), OmError> {
         let _ = writeln!(out, "{line}");
         if s.split == Split::Held {
             scored_held += 1;
-            let bad_fit = |sp: &Option<Space>| sp.as_ref().is_some_and(|x| !x.settled);
-            if bad_fit(&st.th) || bad_fit(&st.te) || bad_fit(&st.tht) {
-                unsettled += 1;
-            }
+            unfit_n += usize::from(unfit(st));
         }
     }
     if scored_held == 0 {
         return Err(bad("no held session has a scored lookup".into()));
     }
     let mut v: BTreeMap<(&str, &str), &str> = BTreeMap::new();
-    let pairs = [
-        ("TH", "MRU"),
-        ("TH", "POP"),
-        ("TH", "BM25"),
-        ("TH", "THR"),
-        ("TH", "THT"),
-        ("TH", "TE"),
-        ("TH", "W"),
-        ("TH", "SP"),
-        ("W", "MRU"),
-        ("W", "BM25"),
-        ("W", "POP"),
-        ("THP", "POP"),
-        ("THP", "THRP"),
-    ];
-    for (a, b) in pairs {
+    let claimed = READINGS.iter().flat_map(|r| r.2.iter().copied());
+    for (a, b) in claimed.chain(SHOWN) {
         let gaps: Vec<f64> = held[a].iter().zip(&held[b]).map(|(x, y)| x - y).collect();
         let (mean, lo, hi) = boot_mean(&gaps, RESAMPLES, BOOT_SEED);
-        let verdict = gap_verdict(lo, hi);
-        v.insert((a, b), verdict);
+        let word = verdict(&gaps, lo, hi);
+        v.insert((a, b), word);
         let (med, mlo, mhi) = boot_median(&gaps, RESAMPLES, BOOT_SEED);
         let (up, down) = (
             gaps.iter().filter(|g| **g > 0.0).count(),
@@ -474,60 +603,23 @@ pub fn cmd_mem2c(args: &[String]) -> Result<(), OmError> {
         );
         let _ = writeln!(
             out,
-            "gap {a}-{b} held n={} mean {mean:.1}bp ci95 [{lo:.1}, {hi:.1}] {verdict} above {up} below {down} median {med:.1}bp [{mlo:.1}, {mhi:.1}]",
+            "gap {a}-{b} held n={} mean {mean:.1}bp ci95 [{lo:.1}, {hi:.1}] {word} above {up} below {down} median {med:.1}bp [{mlo:.1}, {mhi:.1}]",
             gaps.len()
         );
     }
-    let too_many = unsettled * 10 > scored_held * UNSETTLED_TENTHS;
+    let too_many = over_tenth(unfit_n, scored_held);
     let _ = writeln!(
         out,
-        "unsettled_sessions {unsettled} of {scored_held}{}",
+        "unfit_sessions {unfit_n} of {scored_held}{}",
         if too_many {
             " (over one tenth: geometric readings UNDETERMINED)"
         } else {
             ""
         }
     );
-    let geo = |r: &'static str| if too_many { "UNDETERMINED" } else { r };
-    let g = |a, b| v[&(a, b)];
-    let _ = writeln!(
-        out,
-        "reading address_lookup {}",
-        geo(joint(
-            &[
-                g("TH", "MRU"),
-                g("TH", "POP"),
-                g("TH", "BM25"),
-                g("TH", "THR"),
-                g("TH", "THT")
-            ],
-            "HELPS",
-            "NEGATIVE"
-        ))
-    );
-    let _ = writeln!(
-        out,
-        "reading hyperbolic_over_flat {}",
-        geo(joint(&[g("TH", "TE")], "HOLDS", "FAILS"))
-    );
-    let _ = writeln!(
-        out,
-        "reading walk_over_baselines {}",
-        joint(
-            &[g("W", "MRU"), g("W", "BM25"), g("W", "POP")],
-            "HOLDS",
-            "NEGATIVE"
-        )
-    );
-    let _ = writeln!(
-        out,
-        "reading address_adds_to_popularity {}",
-        geo(joint(
-            &[g("THP", "POP"), g("THP", "THRP")],
-            "HOLDS",
-            "NEGATIVE"
-        ))
-    );
+    for r in &READINGS {
+        let _ = writeln!(out, "{}", read_line(r, &v, too_many));
+    }
     print!("{out}");
     Ok(())
 }
@@ -676,5 +768,299 @@ mod tests {
             ["far", "none", "near"]
         );
         assert_eq!(by_address(None, &empty, &l), ["far", "none", "near"]);
+    }
+
+    use crate::mem2x::Cand;
+    use crate::reads::{CallNode, ReadEv, Req};
+
+    fn cand(at: (usize, usize)) -> Cand<'static> {
+        Cand {
+            at,
+            cost: 1,
+            text: "",
+        }
+    }
+
+    fn look(c: &[(&'static str, usize)]) -> Lookup<'static> {
+        Lookup {
+            cands: c.iter().map(|(f, at)| (*f, cand((0, *at)))).collect(),
+            pos: BTreeSet::new(),
+            total: c.len() as u64,
+        }
+    }
+
+    fn space(rows: &[(&str, f64)]) -> Space {
+        Space {
+            a: A_HYP,
+            sigma: 0.0,
+            x: rows
+                .iter()
+                .map(|(n, e)| ((*n).to_string(), row(0.0, *e)))
+                .collect(),
+            steps: 0,
+            settled: true,
+            loss: 0.0,
+        }
+    }
+
+    #[test]
+    fn the_constants_are_the_blocks() {
+        assert_eq!((A_HYP, TOTAL_DIM, BUDGET_IDS, FLOOR), (4, 8, 8192, 8));
+        assert_eq!((RRF_K, UNSETTLED_TENTHS, MIN_UNTIED), (60.0, 1, 6));
+        assert_eq!(MAX_LEFT_OUT_QUARTERS, 1);
+        assert_eq!((RESAMPLES, BOOT_SEED), (10_000, 20_261_221));
+        let d = [7u8; 32];
+        assert_ne!(
+            tagged_seed(&d, b"random-direction"),
+            tagged_seed(&d, b"typed-rewire-lookup")
+        );
+        // The generator script pins the same four draws.
+        let mut m = Mix(20_261_221);
+        assert_eq!([(); 4].map(|()| m.below(176)), [157, 4, 94, 136]);
+    }
+
+    #[test]
+    fn over_one_tenth_unfit_is_strictly_over() {
+        assert!(!over_tenth(0, 10) && !over_tenth(1, 10) && over_tenth(2, 10));
+        assert!(!over_tenth(9, 96) && over_tenth(10, 96));
+    }
+
+    #[test]
+    fn a_thin_or_missing_rewired_control_or_a_loose_fit_is_unfit() {
+        let sp = |n: usize, settled: bool| {
+            let rows: Vec<(String, f64)> = (0..n).map(|i| (format!("file f{i}"), 0.0)).collect();
+            let rows: Vec<(&str, f64)> = rows.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+            let mut s = space(&rows);
+            s.settled = settled;
+            Some(s)
+        };
+        let st = |th, te, tht| Start {
+            nodes: 20,
+            th,
+            te,
+            thr: None,
+            tht,
+        };
+        assert!(!unfit(&st(sp(20, true), sp(20, true), sp(18, true))));
+        assert!(unfit(&st(sp(20, true), sp(20, true), sp(17, true))));
+        assert!(unfit(&st(sp(20, true), sp(20, true), None)));
+        assert!(unfit(&st(sp(20, false), sp(20, true), sp(20, true))));
+        assert!(unfit(&st(sp(20, true), sp(20, false), sp(20, true))));
+        assert!(unfit(&st(sp(20, true), sp(20, true), sp(20, false))));
+        assert!(!unfit(&st(None, None, None)));
+    }
+
+    #[test]
+    fn an_interval_above_0_on_under_six_untied_sessions_only_contains_0() {
+        let gaps = |up: usize| {
+            let mut g = vec![0.0; 96];
+            for x in g.iter_mut().take(up) {
+                *x = 10_000.0;
+            }
+            g
+        };
+        // Four sessions of one sign among 96 ties: the mean's interval leaves 0.
+        let (_, lo, hi) = boot_mean(&gaps(4), RESAMPLES, BOOT_SEED);
+        assert_eq!(gap_verdict(lo, hi), "ABOVE_0");
+        assert_eq!(verdict(&gaps(4), lo, hi), "CONTAINS_0");
+        assert_eq!(verdict(&gaps(5), 1.0, 2.0), "CONTAINS_0");
+        assert_eq!(verdict(&gaps(6), 1.0, 2.0), "ABOVE_0");
+        // The floor is on the claim's side only.
+        assert_eq!(verdict(&gaps(0), 0.0, 0.0), "AT_OR_BELOW_0");
+        assert_eq!(verdict(&gaps(1), -2.0, -1.0), "AT_OR_BELOW_0");
+        assert_eq!(verdict(&gaps(9), -1.0, 1.0), "CONTAINS_0");
+    }
+
+    #[test]
+    fn each_reading_joins_exactly_its_gaps_and_names_what_decided_a_no() {
+        let all: Vec<(&str, &str)> = READINGS.iter().flat_map(|r| r.2.iter().copied()).collect();
+        assert_eq!(all.len(), 12);
+        assert!(SHOWN.iter().all(|p| !all.contains(p)));
+        let geo: Vec<bool> = READINGS.iter().map(|r| r.1).collect();
+        assert_eq!(geo, [true, true, false, true]);
+        let up: BTreeMap<(&str, &str), &str> = all.iter().map(|p| (*p, "ABOVE_0")).collect();
+        let lines = |v: &BTreeMap<(&str, &str), &str>, many: bool| -> Vec<String> {
+            READINGS.iter().map(|r| read_line(r, v, many)).collect()
+        };
+        assert_eq!(
+            lines(&up, false),
+            [
+                "reading address_lookup HELPS",
+                "reading hyperbolic_over_flat HOLDS",
+                "reading walk_over_baselines HOLDS",
+                "reading address_adds_to_popularity HOLDS"
+            ]
+        );
+        // The unfit rule gates the three geometric readings and not the walk's.
+        let gated = lines(&up, true);
+        assert!(gated[0].ends_with("UNDETERMINED (unfit sessions)"));
+        assert!(gated[1].ends_with("UNDETERMINED (unfit sessions)"));
+        assert_eq!(gated[2], "reading walk_over_baselines HOLDS");
+        assert!(gated[3].ends_with("UNDETERMINED (unfit sessions)"));
+        // Each gap moves its own reading and no other.
+        for (n, r) in READINGS.iter().enumerate() {
+            for p in r.2 {
+                let mut v = up.clone();
+                v.insert(*p, "AT_OR_BELOW_0");
+                let got = lines(&v, false);
+                for (m, line) in got.iter().enumerate() {
+                    if m == n {
+                        assert_eq!(*line, format!("reading {} {} by {}-{}", r.0, r.4, p.0, p.1));
+                    } else {
+                        assert_eq!(*line, lines(&up, false)[m]);
+                    }
+                }
+                v.insert(*p, "CONTAINS_0");
+                assert_eq!(lines(&v, false)[n], format!("reading {} UNDETERMINED", r.0));
+            }
+        }
+    }
+
+    #[test]
+    fn a_joint_of_one_gap_is_that_gap_and_of_none_is_yes() {
+        assert_eq!(joint(&["ABOVE_0"], "Y", "N"), "Y");
+        assert_eq!(joint(&["AT_OR_BELOW_0"], "Y", "N"), "N");
+        assert_eq!(joint(&["CONTAINS_0"], "Y", "N"), "UNDETERMINED");
+        assert_eq!(joint(&[], "Y", "N"), "Y");
+    }
+
+    #[test]
+    fn the_path_arm_orders_by_hops_from_any_touched_node_and_the_unreachable_last() {
+        // q0 - a - b, q1 - c, d alone. Later read: d, then c, b, a.
+        let names: Vec<String> = ["file q0", "file a", "file b", "file q1", "file c", "file d"]
+            .map(String::from)
+            .to_vec();
+        let edges = [(0, 1), (1, 2), (3, 4)].into_iter().collect();
+        let l = look(&[("a", 1), ("b", 2), ("c", 3), ("d", 4)]);
+        let kn = |t: &[usize]| Known {
+            names: names.clone(),
+            adj: adjacency(6, &edges),
+            touched: t.iter().copied().collect(),
+        };
+        assert_eq!(by_path(&kn(&[0]), &l), ["a", "b", "d", "c"]);
+        // Two sources: a and c are both one hop away; the tie goes to the later read.
+        assert_eq!(by_path(&kn(&[0, 3]), &l), ["c", "a", "b", "d"]);
+        assert_eq!(by_path(&kn(&[]), &l), ["d", "c", "b", "a"]);
+    }
+
+    #[test]
+    fn fusion_uses_the_constant_60_and_fuses_with_an_mru_order() {
+        // x is 1st and 10th, y is 3rd and 4th: with the constant 60 y wins
+        // (1/63 + 1/64 > 1/61 + 1/70); with a constant near 0 x would.
+        let names = ["x", "y", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"];
+        let c: Vec<(&'static str, usize)> =
+            names.iter().enumerate().map(|(i, n)| (*n, i)).collect();
+        let l = look(&c);
+        let o1 = ["x", "p1", "y", "p2", "p3", "p4", "p5", "p6", "p7", "p8"];
+        let o2 = ["p1", "p2", "p3", "y", "p4", "p5", "p6", "p7", "p8", "x"];
+        let f = fuse(&o1, &o2, &l);
+        let at = |n: &str| f.iter().position(|v| *v == n).expect("present");
+        assert!(at("y") < at("x"));
+        // Fusing an order with itself keeps it.
+        assert_eq!(fuse(&o1, &o1, &l), o1);
+    }
+
+    #[test]
+    fn an_unaddressed_touched_node_stands_for_its_addressed_neighbours_only() {
+        let sp = space(&[
+            ("file q", 0.0),
+            ("file n", 5.0),
+            ("file near", 5.1),
+            ("file far", 0.2),
+        ]);
+        // 0 = file q (addressed), 1 = symbol u (not), 2 = file n (addressed, u's neighbour),
+        // 3 = symbol lone (not addressed, no addressed neighbour).
+        let names: Vec<String> = ["file q", "symbol u", "file n", "symbol lone"]
+            .map(String::from)
+            .to_vec();
+        let adj = vec![vec![2], vec![2], vec![0, 1], vec![]];
+        let l = look(&[("near", 1), ("far", 2), ("n", 3), ("none", 4), ("zero", 5)]);
+        let kn = |t: &[usize]| Known {
+            names: names.clone(),
+            adj: adj.clone(),
+            touched: t.iter().copied().collect(),
+        };
+        // Touching u: the query is n, so the candidate n is first, then near;
+        // the two unaddressed candidates keep MRU order at the end.
+        assert_eq!(
+            by_address(Some(&sp), &kn(&[1]), &l),
+            ["n", "near", "far", "zero", "none"]
+        );
+        // Touching q, itself addressed: its neighbour n is not added to the query.
+        assert_eq!(
+            by_address(Some(&sp), &kn(&[0]), &l),
+            ["far", "n", "near", "zero", "none"]
+        );
+        // Touching only a node with no address and no addressed neighbour: MRU.
+        assert_eq!(
+            by_address(Some(&sp), &kn(&[3]), &l),
+            ["zero", "none", "n", "far", "near"]
+        );
+    }
+
+    fn sess(name: &str, reqs: &[&[&str]]) -> Session {
+        let mut files: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for r in reqs {
+            let mut reads = Vec::new();
+            for f in *r {
+                let ix = files.iter().position(|x| x == f).unwrap_or_else(|| {
+                    files.push((*f).to_string());
+                    files.len() - 1
+                });
+                reads.push(ReadEv {
+                    call: 0,
+                    file: ix as u32,
+                    cost: 10,
+                    text_sha: [0; 32],
+                    text: String::new(),
+                });
+            }
+            out.push(Req {
+                calls: vec![],
+                reads,
+                calls_known: 0,
+                text: String::new(),
+            });
+        }
+        Session {
+            name: name.to_string(),
+            split: Split::Held,
+            files,
+            calls: vec![CallNode { file: None }],
+            reqs: out,
+        }
+    }
+
+    #[test]
+    fn a_sessions_spaces_and_known_graph_hold_nothing_from_its_future() {
+        let s0 = sess("s0", &[&["a", "b", "c", "d", "e"]]);
+        let s1 = sess("s1", &[&["e", "f", "g", "h", "i"]]);
+        let code = BTreeSet::new();
+        let fit = |last: Session| {
+            let ss = vec![s0.clone(), s1.clone(), last];
+            let evs = events(&ss);
+            let st = start(&evs, &ss, &code, 2);
+            let kn = known(&evs, &ss, &code, 2, 0);
+            (
+                st.nodes,
+                st.th.map(|s| s.x),
+                st.tht.map(|s| s.x),
+                kn.names,
+                kn.touched,
+            )
+        };
+        let x = fit(sess("s2", &[&["a"], &["z1", "z2"]]));
+        let y = fit(sess("s2", &[&["a"], &["b", "f", "y9"]]));
+        assert!(
+            x.1.is_some(),
+            "two sessions and nine files are over the floor"
+        );
+        assert_eq!(x, y, "what follows request 0 of session 2 changes nothing");
+        assert!(!x.3.iter().any(|n| n.contains("z1")));
+        // The spaces are the earlier sessions' alone: session 2's own request 0 is not in them.
+        let z = fit(sess("s2", &[&["q7"], &[]]));
+        assert_eq!((x.0, &x.1, &x.2), (z.0, &z.1, &z.2));
+        assert!(z.3.iter().any(|n| n == "file q7"));
     }
 }
