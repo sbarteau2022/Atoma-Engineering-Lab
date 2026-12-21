@@ -488,6 +488,57 @@ mod tests {
         assert!(read_number(b"1e99999999999999999999").is_none());
     }
 
+    /// A map nested `depth` deep, the outermost counted as 1.
+    fn nest(depth: usize) -> ArgValue {
+        let mut value = ArgValue::Int(1);
+        for _ in 0..depth {
+            value = ArgValue::Map(vec![(b"k".to_vec(), value)]);
+        }
+        value
+    }
+
+    #[test]
+    fn an_unchecked_object_is_bound_at_its_depth_and_its_count_exactly() {
+        let ty = ParamType::UncheckedObject;
+        assert_eq!(check_value(&ty, &nest(MAX_UNCHECKED_DEPTH), b"x"), Ok(()));
+        assert_eq!(
+            check_value(&ty, &nest(MAX_UNCHECKED_DEPTH + 1), b"x"),
+            Err((b"x".to_vec(), SchemaWhy::TooDeep))
+        );
+        // A list counts as deep as a map: an empty list inside eight maps
+        // is one level too deep, and inside seven it is not.
+        let list = |maps: usize| {
+            let mut value = ArgValue::List(Vec::new());
+            for _ in 0..maps {
+                value = ArgValue::Map(vec![(b"k".to_vec(), value)]);
+            }
+            value
+        };
+        assert_eq!(
+            check_value(&ty, &list(MAX_UNCHECKED_DEPTH - 1), b"x"),
+            Ok(())
+        );
+        assert_eq!(
+            check_value(&ty, &list(MAX_UNCHECKED_DEPTH), b"x"),
+            Err((b"x".to_vec(), SchemaWhy::TooDeep))
+        );
+        // The object and its items: exactly the bound, then one more.
+        let items = |n: usize| {
+            ArgValue::Map(vec![(
+                b"l".to_vec(),
+                ArgValue::List(vec![ArgValue::Null; n]),
+            )])
+        };
+        assert_eq!(
+            check_value(&ty, &items(MAX_UNCHECKED_VALUES - 2), b"x"),
+            Ok(())
+        );
+        assert_eq!(
+            check_value(&ty, &items(MAX_UNCHECKED_VALUES - 1), b"x"),
+            Err((b"x".to_vec(), SchemaWhy::TooMany))
+        );
+    }
+
     #[test]
     fn an_i64_reads_as_its_decimal() {
         assert_eq!(of_int(i64::MIN), num("-9223372036854775808"));

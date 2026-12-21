@@ -11430,6 +11430,15 @@ mod tests {
     }
 
     #[test]
+    fn a_format_alone_makes_a_plan_version_13_and_is_kept() {
+        let mut p = parts();
+        p.tools[1].offer.params[2].format = Some(b"date-time".to_vec());
+        let bytes = LoopPlan::new(p.clone()).unwrap().encode();
+        assert_eq!(&bytes[12..14], &[13, 0]);
+        assert_eq!(LoopPlan::decode(&bytes).unwrap().parts(), &p);
+    }
+
+    #[test]
     fn a_typed_plan_that_is_cut_or_flipped_is_refused_or_has_one_form() {
         let bytes = LoopPlan::new(with_typed(parts())).unwrap().encode();
         hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
@@ -11443,15 +11452,17 @@ mod tests {
         let old = LoopPlan::new(p.clone()).unwrap().encode();
         let at = old.windows(7).position(|w| w == b"summary").unwrap() + 7;
         assert_eq!(old[at], 0x01);
-        let mut bad = old.clone();
-        bad[at] = 0x04;
-        let e = message(LoopPlan::decode(&bad).unwrap_err());
-        assert!(
-            e.contains(
-                "a parameter type of plan version 13 in a plan or request of an older version"
-            ) && e.contains(&format!("offset={at}")),
-            "{e}"
-        );
+        for tag in 0x04..=0x09 {
+            let mut bad = old.clone();
+            bad[at] = tag;
+            let e = message(LoopPlan::decode(&bad).unwrap_err());
+            assert!(
+                e.contains(
+                    "a parameter type of plan version 13 in a plan or request of an older version"
+                ) && e.contains(&format!("offset={at}")),
+                "{tag}: {e}"
+            );
+        }
         // Version 13 bytes whose only typed thing, a default, is taken out.
         p.tools[0].offer.params[0].default = Some(ArgValue::Str(Vec::new()));
         let typed = LoopPlan::new(p).unwrap().encode();
