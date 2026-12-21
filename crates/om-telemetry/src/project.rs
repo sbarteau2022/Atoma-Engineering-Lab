@@ -52,6 +52,7 @@
 //!                call_refused | call_gated | call_ran | call_executor_failed
 //!                finish_accepted | finish_refused | recall_served
 //!                note_kept | memory_answered | memory_failed
+//!                library_answered | library_failed  (packet LIB-PORT)
 //!                readback_ok | readback_refused  (packet CTX-1b)
 //!                file_read | graph_walked  (packet CTX-2)
 //!                yielded  (packet HAR-TURN)
@@ -1174,6 +1175,41 @@ impl<'a> Builder<'a> {
                 row.executor = Some(*memory);
                 from.push(("memory", *memory));
                 (kind, choice, arg) = (DecisionKind::MemoryFailed, op_name(*op).to_string(), None);
+            }
+            Disposition::LibraryQueried {
+                library,
+                query,
+                raw,
+                answer,
+                hits,
+                shown: _,
+            } => {
+                row.disposition = "library_queried".to_string();
+                row.detail = Some("queried".to_string());
+                row.detail_arg = Some(i64::from(*hits));
+                row.executor = Some(*library);
+                row.result = Some(*answer);
+                from.push(("library", *library));
+                from.push(("query", *query));
+                from.push(("raw", *raw));
+                from.push(("answer", *answer));
+                (kind, choice, arg) = (
+                    DecisionKind::LibraryAnswered,
+                    "queried".to_string(),
+                    Some(i64::from(*hits)),
+                );
+            }
+            Disposition::LibraryFailed {
+                library,
+                query,
+                fault,
+            } => {
+                row.disposition = "library_failed".to_string();
+                row.detail = Some(fault.word().to_string());
+                row.executor = Some(*library);
+                from.push(("library", *library));
+                from.push(("query", *query));
+                (kind, choice, arg) = (DecisionKind::LibraryFailed, fault.word().to_string(), None);
             }
             Disposition::Restated { reset, next_step } => {
                 row.disposition = "restated".to_string();

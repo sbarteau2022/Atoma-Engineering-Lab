@@ -171,6 +171,21 @@
 //!             the last listed turn; the plan's history is prefix-stable)
 //! ```
 //!
+//! The research library as a tool (packet LIB-PORT). A plan of version 16
+//! ([`LOOP_PLAN_VERSION_LIBRARY`]) is a version 15 plan's layout (every
+//! parameter as `param13`, the typed tail, the `later` list as written)
+//! with the pin rule written either way, followed by `library`.
+//!
+//! ```text
+//! pin_rule  = 0x01 whole files | 0x02 symbols where the record proves them
+//! library   = library:digest (not zero)  host:bytes (1 ..= 300, [A-Za-z0-9.:\[\]-])
+//!             max_hits:u32 (1 ..= 64)  max_shown_bytes:u32 (256 ..= 262144)
+//! library_answer = "om-loop-library" (15 bytes) version:u16 (=1)
+//!             library:digest  raw:digest  hit_count:u32 (<= 64)
+//!             (source:bytes (1 ..= 2048, UTF-8)  date_read:bytes (10, UTF-8)
+//!              receipt:digest  text:bytes (1 ..= 16384, UTF-8))*
+//! ```
+//!
 //! The payloads of the six kinds are stated on [`EntryKind`]. `decode(encode(x))
 //! == x` and `encode(decode(b)) == b` for every accepted `b`.
 //!
@@ -277,6 +292,33 @@ pub const LOOP_PLAN_VERSION_LATER_TOOLS: u16 = 14;
 /// rule `0x02` (symbols where the record proves them). A plan without
 /// symbol pins keeps its version 1 to 14 bytes.
 pub const LOOP_PLAN_VERSION_SYMBOL_PINS: u16 = 15;
+/// The loop plan encoding version of a plan that names a hosted research
+/// library ([`RunPolicy::library`], packet LIB-PORT): version 15's layout
+/// (every parameter as `param13`, the typed tail, the `later` production
+/// as written, empty allowed), then the pin rule as a byte either way
+/// (`0x01` whole files, `0x02` symbols), then the `library` production. A
+/// plan without a library policy keeps its version 1 to 15 bytes.
+pub const LOOP_PLAN_VERSION_LIBRARY: u16 = 16;
+/// The pin rule byte of a version 16 plan whose resets pin whole files.
+const PIN_RULE_WHOLE: u8 = 0x01;
+/// Most hits one library query asks for and one answer holds (packet
+/// LIB-PORT).
+pub const MAX_LIBRARY_HITS: u32 = 64;
+/// The least and the most bytes of result text a library policy may bound
+/// one query's answer to.
+pub const MIN_LIBRARY_SHOWN_BYTES: u32 = 256;
+pub const MAX_LIBRARY_SHOWN_BYTES: u32 = 256 * 1024;
+/// Longest library query, in bytes.
+pub const MAX_LIBRARY_QUERY_BYTES: usize = 4096;
+/// Longest `host:port` a library policy names, in bytes.
+pub const MAX_LIBRARY_HOST_BYTES: usize = 300;
+/// Longest source of a library hit, in bytes.
+pub const MAX_LIBRARY_SOURCE_BYTES: usize = 2048;
+/// Longest text of a library hit, in bytes.
+pub const MAX_LIBRARY_TEXT_BYTES: usize = 16 * 1024;
+/// The bytes of a library hit's date read (`YYYY-MM-DD` as the library
+/// holds it).
+pub const LIBRARY_DATE_BYTES: usize = 10;
 /// The pin rule byte of a version 15 plan: a reset pins the symbols the
 /// record proves were read, with the whole file as the floor.
 const PIN_RULE_SYMBOLS: u8 = 0x02;
@@ -774,6 +816,16 @@ pub enum ToolTarget {
     /// scoped as a symbol read is. A plan with a code policy declares
     /// exactly one; a plan without one declares none.
     SeamWalk,
+    /// A query of the hosted research library the plan names (packet
+    /// LIB-PORT), answered by the loop through the library port: read
+    /// only, there is no tool that writes to the library. It takes exactly
+    /// one required string, `query`, of at most [`MAX_LIBRARY_QUERY_BYTES`]
+    /// bytes. The answer shown is bounded by the
+    /// policy ([`LibraryPolicy::max_hits`], [`LibraryPolicy::max_shown_bytes`])
+    /// and the typed answer is kept in the store, so replay never asks the
+    /// library. A plan with a library policy declares exactly one; a plan
+    /// without one declares none.
+    LibraryQuery,
 }
 
 /// A tool as the plan declares it: the offer and what a call does.
@@ -1351,6 +1403,27 @@ pub struct CodePolicy {
     pub max_seams: u32,
 }
 
+/// The hosted research library of a plan (packet LIB-PORT). `Some` makes
+/// the plan version 16. The loop asks a library port and only ever reads:
+/// the one tool is a query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryPolicy {
+    /// The identity the run's library port must report (the endpoint's
+    /// scheme, host, port and prefix, the collection and the payload
+    /// schema; never a key). Not zero. A port that reports another is
+    /// refused before the run opens.
+    pub library: Digest32,
+    /// The endpoint's `host:port` as text, so the plan (and with it the
+    /// run's `Open` entry) names where the run reads from: 1 to
+    /// [`MAX_LIBRARY_HOST_BYTES`] bytes of `[A-Za-z0-9.:\[\]-]`.
+    pub host: Vec<u8>,
+    /// Most hits one query asks for: 1 ..= [`MAX_LIBRARY_HITS`].
+    pub max_hits: u32,
+    /// Most bytes of result text one query shows the model:
+    /// [`MIN_LIBRARY_SHOWN_BYTES`] ..= [`MAX_LIBRARY_SHOWN_BYTES`].
+    pub max_shown_bytes: u32,
+}
+
 /// Where the user turns after the first come from (packet HAR-TURN). Turn
 /// 1 is always the plan's task.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1472,6 +1545,8 @@ pub struct RunPolicy {
     /// Packet HAR-LIVE. `Some` makes the plan version 11; needs
     /// `prefix_stable`.
     pub live: Option<LivePolicy>,
+    /// Packet LIB-PORT. `Some` makes the plan version 16.
+    pub library: Option<LibraryPolicy>,
 }
 
 impl RunPolicy {
@@ -1489,6 +1564,7 @@ impl RunPolicy {
             && !self.prefix_stable
             && self.code.is_none()
             && self.live.is_none()
+            && self.library.is_none()
     }
 
     /// True when the plan needs version 7 (packet CTX-3): its workspace
@@ -1605,6 +1681,7 @@ impl LoopPlan {
         let pins = p.policy.graph.is_some_and(|g| g.symbol_pins);
         let typed = offers_typed(p.tools.iter().map(|t| &t.offer));
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.library.is_some() => LOOP_PLAN_VERSION_LIBRARY,
             _ if pins => LOOP_PLAN_VERSION_SYMBOL_PINS,
             _ if later => LOOP_PLAN_VERSION_LATER_TOOLS,
             _ if typed => LOOP_PLAN_VERSION_TYPED,
@@ -1670,11 +1747,27 @@ impl LoopPlan {
             put_typed_tail(&mut out, p);
             return out;
         }
-        if version == LOOP_PLAN_VERSION_LATER_TOOLS || version == LOOP_PLAN_VERSION_SYMBOL_PINS {
+        if version == LOOP_PLAN_VERSION_LATER_TOOLS
+            || version == LOOP_PLAN_VERSION_SYMBOL_PINS
+            || version == LOOP_PLAN_VERSION_LIBRARY
+        {
             put_typed_tail(&mut out, p);
             put_later(&mut out, &p.policy);
             if version == LOOP_PLAN_VERSION_SYMBOL_PINS {
                 put_u8(&mut out, PIN_RULE_SYMBOLS);
+            }
+            if let (LOOP_PLAN_VERSION_LIBRARY, Some(library)) = (version, &p.policy.library) {
+                // Packet LIB-PORT: the pin rule either way, then the
+                // library.
+                put_u8(
+                    &mut out,
+                    if pins {
+                        PIN_RULE_SYMBOLS
+                    } else {
+                        PIN_RULE_WHOLE
+                    },
+                );
+                put_library(&mut out, library);
             }
             return out;
         }
@@ -1876,7 +1969,9 @@ impl LoopPlan {
         let mut policy = RunPolicy::default();
         let (archive, verifier) = match version {
             LOOP_PLAN_VERSION_TYPED => read_typed_tail(&mut r, &mut policy)?,
-            LOOP_PLAN_VERSION_LATER_TOOLS | LOOP_PLAN_VERSION_SYMBOL_PINS => {
+            LOOP_PLAN_VERSION_LATER_TOOLS
+            | LOOP_PLAN_VERSION_SYMBOL_PINS
+            | LOOP_PLAN_VERSION_LIBRARY => {
                 let read = read_typed_tail(&mut r, &mut policy)?;
                 let at = r.at();
                 let later = read_later(&mut r)?;
@@ -1916,6 +2011,26 @@ impl LoopPlan {
                             ))
                         }
                     }
+                }
+                if version == LOOP_PLAN_VERSION_LIBRARY {
+                    // Packet LIB-PORT: the pin rule either way, then the
+                    // library. The version is the library policy.
+                    let (at, tag) = r.tag("pin rule")?;
+                    match tag {
+                        PIN_RULE_WHOLE => {}
+                        PIN_RULE_SYMBOLS => match &mut policy.graph {
+                            Some(g) => g.symbol_pins = true,
+                            None => {
+                                return Err(r.refuse_at(
+                                    at,
+                                    "a version 16 plan whose resets pin symbols and that has no graph policy",
+                                    "graph=none",
+                                ))
+                            }
+                        },
+                        other => return Err(r.unknown_tag("pin rule", at, other)),
+                    }
+                    policy.library = Some(read_library(&mut r)?);
                 }
                 read
             }
@@ -2383,6 +2498,25 @@ fn read_later(r: &mut Reader<'_>) -> Result<Vec<LaterTool>, OmError> {
     Ok(later)
 }
 
+/// The `library` production of a version 16 plan (packet LIB-PORT):
+/// `library:digest host:bytes max_hits:u32 max_shown_bytes:u32`. The rules
+/// on the fields are [`LoopPlan::new`]'s, checked once the plan is whole.
+fn put_library(out: &mut Vec<u8>, l: &LibraryPolicy) {
+    put_digest(out, &l.library);
+    put_bytes(out, &l.host);
+    out.extend_from_slice(&l.max_hits.to_le_bytes());
+    out.extend_from_slice(&l.max_shown_bytes.to_le_bytes());
+}
+
+fn read_library(r: &mut Reader<'_>) -> Result<LibraryPolicy, OmError> {
+    Ok(LibraryPolicy {
+        library: r.digest("library identity")?,
+        host: r.text("library host", 0, MAX_LIBRARY_HOST_BYTES)?,
+        max_hits: r.u32("library max hits")?,
+        max_shown_bytes: r.u32("library max shown bytes")?,
+    })
+}
+
 /// The `code` production of a version 10 plan (packet CODE-4):
 /// `graph:digest c_family:bool max_seams:u32`, then, when
 /// the plan names a slice, its interior and its boundary symbol rules, each
@@ -2626,6 +2760,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         prefix_stable: false,
         code: None,
         live: None,
+        library: None,
     })
 }
 
@@ -2658,12 +2793,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_TYPED
         && found != LOOP_PLAN_VERSION_LATER_TOOLS
         && found != LOOP_PLAN_VERSION_SYMBOL_PINS
+        && found != LOOP_PLAN_VERSION_LIBRARY
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY}"
             ),
         ));
     }
@@ -3097,6 +3233,16 @@ fn check_tool(index: usize, tool: &ToolDecl, attempts: bool) -> Result<(), Broke
                 ));
             }
         }
+        ToolTarget::LibraryQuery => {
+            if !exactly_strings(&tool.offer.params, &[b"query"])
+                || !strings_within(&tool.offer.params, MAX_LIBRARY_QUERY_BYTES)
+            {
+                return Err(broken(
+                    "the library query tool takes exactly one required string of at most 4096 bytes, query",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
         ToolTarget::ReportRecall => {
             if !exactly_strings(&tool.offer.params, &[b"cut"]) {
                 return Err(broken(
@@ -3242,6 +3388,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
     let (mut file_read, mut graph_walk) = (0usize, 0usize);
     let mut yields = 0usize;
     let (mut symbol_read, mut seam_walk) = (0usize, 0usize);
+    let mut library_query = 0usize;
     for (at, tool) in p.tools.iter().enumerate() {
         check_tool(at, tool, p.policy.attempts.is_some())?;
         match tool.target {
@@ -3256,6 +3403,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
             ToolTarget::Yield => yields += 1,
             ToolTarget::SymbolRead => symbol_read += 1,
             ToolTarget::SeamWalk => seam_walk += 1,
+            ToolTarget::LibraryQuery => library_query += 1,
             _ => {}
         }
         if p.tools[..at]
@@ -3318,6 +3466,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
     check_work(p, file_read, graph_walk)?;
     check_turns(p, yields)?;
     check_code(p, symbol_read, seam_walk)?;
+    check_library(&p.policy, library_query)?;
     check_live(&p.policy)?;
     if let Some(v) = &p.verifier {
         if !valid_name(&v.name) {
@@ -3683,6 +3832,54 @@ fn check_live(policy: &RunPolicy) -> Result<(), Broken> {
         return Err(broken(
             "the summary grace of a live policy is outside 1_000 ..= 86_400_000 milliseconds",
             format!("summary_grace_millis={}", live.summary_grace_millis),
+        ));
+    }
+    Ok(())
+}
+
+/// The rules of a library policy (packet LIB-PORT).
+fn check_library(policy: &RunPolicy, library_query: usize) -> Result<(), Broken> {
+    let want = usize::from(policy.library.is_some());
+    if library_query != want {
+        return Err(broken(
+            "a plan with a library policy declares exactly one library query tool, and a plan without one declares none",
+            format!(
+                "library_query_tools={library_query}, library={}",
+                policy.library.is_some()
+            ),
+        ));
+    }
+    let Some(l) = &policy.library else {
+        return Ok(());
+    };
+    if l.library == Digest32::ZERO {
+        return Err(broken(
+            "a library policy names an all-zero library identity",
+            "library=0000000000000000",
+        ));
+    }
+    if l.host.is_empty()
+        || l.host.len() > MAX_LIBRARY_HOST_BYTES
+        || !l
+            .host
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || b".:[]-".contains(b))
+    {
+        return Err(broken(
+            "a library policy's host is not 1 to 300 bytes of [A-Za-z0-9.:[]-]",
+            format!("len={}", l.host.len()),
+        ));
+    }
+    if l.max_hits == 0 || l.max_hits > MAX_LIBRARY_HITS {
+        return Err(broken(
+            "a library policy's hit bound is outside 1 ..= 64",
+            format!("max_hits={}", l.max_hits),
+        ));
+    }
+    if l.max_shown_bytes < MIN_LIBRARY_SHOWN_BYTES || l.max_shown_bytes > MAX_LIBRARY_SHOWN_BYTES {
+        return Err(broken(
+            "a library policy's shown text bound is outside 256 ..= 262144 bytes",
+            format!("max_shown_bytes={}", l.max_shown_bytes),
         ));
     }
     Ok(())
@@ -4293,6 +4490,7 @@ fn put_tool_decl(out: &mut Vec<u8>, tool: &ToolDecl, typed: bool) {
         ToolTarget::Yield => put_u8(out, 0x0d),
         ToolTarget::SymbolRead => put_u8(out, 0x0e),
         ToolTarget::SeamWalk => put_u8(out, 0x0f),
+        ToolTarget::LibraryQuery => put_u8(out, 0x10),
     }
 }
 
@@ -4504,6 +4702,7 @@ fn read_tool_decl(r: &mut Reader<'_>, typed: bool) -> Result<ToolDecl, OmError> 
         0x0d => ToolTarget::Yield,
         0x0e => ToolTarget::SymbolRead,
         0x0f => ToolTarget::SeamWalk,
+        0x10 => ToolTarget::LibraryQuery,
         other => return Err(r.unknown_tag("tool target", at, other)),
     };
     Ok(ToolDecl { offer, target })
@@ -5834,6 +6033,64 @@ pub enum Disposition {
         seams: u32,
         listed: u32,
     },
+    /// The library port answered a query (packet LIB-PORT). `library` is
+    /// the port's identity (the plan's); `query` SHA-256 of the query text,
+    /// whose bytes are in the store under it; `raw` the digest the port
+    /// gave for the reply as it received it; `answer` the digest of the
+    /// [`LibraryAnswer::encode`] bytes in the store, which replay reads
+    /// instead of the library. The library gave `hits` hits and the text
+    /// shown lists `shown` of them (`shown <= hits`).
+    LibraryQueried {
+        library: Digest32,
+        query: Digest32,
+        raw: Digest32,
+        answer: Digest32,
+        hits: u32,
+        shown: u32,
+    },
+    /// The library port was asked and gave no usable answer (packet
+    /// LIB-PORT): `query` as above, `fault` the closed kind. Its words are
+    /// in the run's faults, beside the chain. The call is not asked again
+    /// by the loop.
+    LibraryFailed {
+        library: Digest32,
+        query: Digest32,
+        fault: LibraryFault,
+    },
+}
+
+/// Why a library query gave no usable answer (packet LIB-PORT).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LibraryFault {
+    /// No answer came: the host did not resolve, the connection was not
+    /// made or broke, or the time limit passed.
+    Unreachable,
+    /// The transport's rule refused the call: TLS could not be set up or
+    /// the peer was not trusted, or a plain endpoint was not loopback.
+    TlsRefused,
+    /// The library answered an error status (a wrong key, no such
+    /// collection, a server error).
+    Refused,
+    /// An answer came and is not one the loop can use: not the protocol,
+    /// not the schema, a point that fails its checks, more hits than
+    /// asked, or another library's identity.
+    BadReply,
+    /// The library was not asked: the query or its hit bound is not one
+    /// this library takes, and nothing was sent.
+    NotAsked,
+}
+
+impl LibraryFault {
+    /// The word of this fault in shown text and in a run's record.
+    pub fn word(self) -> &'static str {
+        match self {
+            LibraryFault::Unreachable => "unreachable",
+            LibraryFault::TlsRefused => "tls_refused",
+            LibraryFault::Refused => "refused",
+            LibraryFault::BadReply => "bad_reply",
+            LibraryFault::NotAsked => "not_asked",
+        }
+    }
 }
 
 /// What the turn source answered a yield with (packet HAR-TURN).
@@ -6264,6 +6521,11 @@ pub enum EntryKind {
     ///             | 0x0d report_recalled facts:digest (not zero) text:digest
     ///             | 0x10 yielded user_turn:u32 (>= 1) reply:digest
     ///               next:(0x01 delivered | 0x02 ended | 0x03 source_failed)
+    ///             | 0x13 library_queried library:digest (not zero) query:digest (not zero)
+    ///               raw:digest answer:digest hits:u32 (<= 64) shown:u32 (<= hits)
+    ///             | 0x14 library_failed library:digest (not zero) query:digest (not zero)
+    ///               fault:(0x01 unreachable | 0x02 tls_refused | 0x03 refused | 0x04 bad_reply |
+    ///                      0x05 not_asked)
     /// reason = 0x01 unknown_tool | 0x02 args_malformed fault:u8 | 0x03 schema field:digest why:u8
     ///        | 0x04 finish_beside_others | 0x05 reply_truncated | 0x06 call_budget
     ///        | 0x07 tool_budget | 0x08 denied argument:u32 | 0x09 skipped cause:u8
@@ -7000,6 +7262,41 @@ fn put_disposition(out: &mut Vec<u8>, d: &Disposition) {
             out.extend_from_slice(&seams.to_le_bytes());
             out.extend_from_slice(&listed.to_le_bytes());
         }
+        Disposition::LibraryQueried {
+            library,
+            query,
+            raw,
+            answer,
+            hits,
+            shown,
+        } => {
+            put_u8(out, 0x13);
+            put_digest(out, library);
+            put_digest(out, query);
+            put_digest(out, raw);
+            put_digest(out, answer);
+            out.extend_from_slice(&hits.to_le_bytes());
+            out.extend_from_slice(&shown.to_le_bytes());
+        }
+        Disposition::LibraryFailed {
+            library,
+            query,
+            fault,
+        } => {
+            put_u8(out, 0x14);
+            put_digest(out, library);
+            put_digest(out, query);
+            put_u8(
+                out,
+                match fault {
+                    LibraryFault::Unreachable => 0x01,
+                    LibraryFault::TlsRefused => 0x02,
+                    LibraryFault::Refused => 0x03,
+                    LibraryFault::BadReply => 0x04,
+                    LibraryFault::NotAsked => 0x05,
+                },
+            );
+        }
     }
 }
 
@@ -7230,6 +7527,51 @@ fn read_disposition(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
                 answer,
                 seams,
                 listed,
+            }
+        }
+        0x13 => {
+            let library =
+                read_nonzero_digest(r, "library identity", "a library query names no library")?;
+            let query = read_nonzero_digest(r, "library query", "a library query names no query")?;
+            let raw = r.digest("library raw reply")?;
+            let answer = r.digest("library answer")?;
+            let cat = r.at();
+            let hits = r.u32("library hits")?;
+            let shown = r.u32("library hits shown")?;
+            if hits > MAX_LIBRARY_HITS || shown > hits {
+                return Err(r.refuse_at(
+                    cat,
+                    "a library query shows more hits than the library gave, or holds more than a query may ask",
+                    format!("hits={hits}, shown={shown}, max={MAX_LIBRARY_HITS}"),
+                ));
+            }
+            Disposition::LibraryQueried {
+                library,
+                query,
+                raw,
+                answer,
+                hits,
+                shown,
+            }
+        }
+        0x14 => {
+            let library =
+                read_nonzero_digest(r, "library identity", "a library failure names no library")?;
+            let query =
+                read_nonzero_digest(r, "library query", "a library failure names no query")?;
+            let (fat, f) = r.tag("library fault")?;
+            let fault = match f {
+                0x01 => LibraryFault::Unreachable,
+                0x02 => LibraryFault::TlsRefused,
+                0x03 => LibraryFault::Refused,
+                0x04 => LibraryFault::BadReply,
+                0x05 => LibraryFault::NotAsked,
+                other => return Err(r.unknown_tag("library fault", fat, other)),
+            };
+            Disposition::LibraryFailed {
+                library,
+                query,
+                fault,
             }
         }
         other => return Err(r.unknown_tag("disposition", at, other)),
@@ -8417,6 +8759,123 @@ impl MemoryAnswer {
     }
 }
 
+/// First bytes of a library answer encoding (packet LIB-PORT).
+pub const LIBRARY_ANSWER_MAGIC: &[u8; 15] = b"om-loop-library";
+/// The library answer encoding version this build writes and reads.
+pub const LIBRARY_ANSWER_VERSION: u16 = 1;
+
+/// One hit of a library answer, as the library returned it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryItem {
+    /// Where the finding was read (a public source).
+    pub source: Vec<u8>,
+    /// The date it was read, as the library holds it.
+    pub date_read: Vec<u8>,
+    /// The digest of the receipt that admitted it to the library.
+    pub receipt: Digest32,
+    /// The finding.
+    pub text: Vec<u8>,
+}
+
+/// What the library port answered a query with (packet LIB-PORT). The loop
+/// keeps its encoding in the run's store by digest and replay reads it
+/// from there, never from the library.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryAnswer {
+    /// The identity of the library that answered.
+    pub library: Digest32,
+    /// The port's digest of the reply as it received it (for the hosted
+    /// library: of the bodies of the HTTP answers, in order).
+    pub raw: Digest32,
+    /// The hits, best first, at most [`MAX_LIBRARY_HITS`].
+    pub hits: Vec<LibraryItem>,
+}
+
+impl LibraryAnswer {
+    /// The canonical encoding (the `library_answer` production in the
+    /// module docs). Refuses what [`LibraryAnswer::decode`] would refuse.
+    pub fn encode(&self) -> Result<Vec<u8>, OmError> {
+        if self.hits.len() > MAX_LIBRARY_HITS as usize {
+            return Err(site_refuse(
+                "a library answer holds more hits than a query may ask",
+                format!("hits={}, max={MAX_LIBRARY_HITS}", self.hits.len()),
+            ));
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(LIBRARY_ANSWER_MAGIC);
+        out.extend_from_slice(&LIBRARY_ANSWER_VERSION.to_le_bytes());
+        put_digest(&mut out, &self.library);
+        put_digest(&mut out, &self.raw);
+        put_u32(&mut out, self.hits.len());
+        for (at, hit) in self.hits.iter().enumerate() {
+            let fields: [(&str, &[u8], usize, usize); 3] = [
+                ("source", &hit.source, 1, MAX_LIBRARY_SOURCE_BYTES),
+                (
+                    "date_read",
+                    &hit.date_read,
+                    LIBRARY_DATE_BYTES,
+                    LIBRARY_DATE_BYTES,
+                ),
+                ("text", &hit.text, 1, MAX_LIBRARY_TEXT_BYTES),
+            ];
+            for (name, bytes, min, max) in fields {
+                if bytes.len() < min || bytes.len() > max || !is_utf8(bytes) {
+                    return Err(site_refuse(
+                        "a library hit's field is outside its length range or not UTF-8",
+                        format!(
+                            "hit={at}, field={name}, len={}, min={min}, max={max}",
+                            bytes.len()
+                        ),
+                    ));
+                }
+            }
+            put_bytes(&mut out, &hit.source);
+            put_bytes(&mut out, &hit.date_read);
+            put_digest(&mut out, &hit.receipt);
+            put_bytes(&mut out, &hit.text);
+        }
+        Ok(out)
+    }
+
+    /// Reads an answer back. `decode(encode(x)) == x`.
+    pub fn decode(bytes: &[u8]) -> Result<LibraryAnswer, OmError> {
+        let mut r = Reader::for_site(bytes, 0, "harness.loop.decode");
+        r.header(
+            LIBRARY_ANSWER_MAGIC,
+            LIBRARY_ANSWER_VERSION,
+            "library answer",
+        )?;
+        let library = r.digest("library identity")?;
+        let raw = r.digest("library raw reply")?;
+        let n = r.count("library hits", MAX_LIBRARY_HITS as usize)?;
+        let mut hits = Vec::with_capacity(n);
+        for _ in 0..n {
+            let at = r.at();
+            let source = r.text("library hit source", 1, MAX_LIBRARY_SOURCE_BYTES)?;
+            need_utf8(&r, at, "library hit source", &source)?;
+            let at = r.at();
+            let date_read = r.text(
+                "library hit date read",
+                LIBRARY_DATE_BYTES,
+                LIBRARY_DATE_BYTES,
+            )?;
+            need_utf8(&r, at, "library hit date read", &date_read)?;
+            let receipt = r.digest("library hit receipt")?;
+            let at = r.at();
+            let text = r.text("library hit text", 1, MAX_LIBRARY_TEXT_BYTES)?;
+            need_utf8(&r, at, "library hit text", &text)?;
+            hits.push(LibraryItem {
+                source,
+                date_read,
+                receipt,
+                text,
+            });
+        }
+        r.finish("library answer")?;
+        Ok(LibraryAnswer { library, raw, hits })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -8620,7 +9079,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 16;
+        bytes[12] = 17;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -10434,6 +10893,7 @@ mod tests {
             prefix_stable: false,
             code: None,
             live: None,
+            library: None,
         };
         p
     }
@@ -12699,5 +13159,432 @@ mod tests {
         many[count_at..count_at + 4].copy_from_slice(&(MAX_SLICE_SYMBOLS as u32 + 1).to_le_bytes());
         let e = message(LoopEntryBody::decode(&many, 0).unwrap_err());
         assert!(e.contains("more than a pin may hold"), "{e}");
+    }
+
+    // ------------------------------------------ the library (LIB-PORT)
+
+    fn library_policy() -> LibraryPolicy {
+        LibraryPolicy {
+            library: d(0x51),
+            host: b"127.0.0.1:6333".to_vec(),
+            max_hits: 8,
+            max_shown_bytes: 4096,
+        }
+    }
+
+    /// `p` with a library policy and its one tool.
+    fn with_library(mut p: LoopPlanParts) -> LoopPlanParts {
+        p.tools.push(ToolDecl {
+            offer: offer("library_query", vec![short("query", 4096)]),
+            target: ToolTarget::LibraryQuery,
+        });
+        p.policy.library = Some(library_policy());
+        p
+    }
+
+    /// Packet LIB-PORT: a plan with a library policy is version 16 (the
+    /// version 15 layout, the pin rule either way, then the library). It
+    /// round trips and resists damage beside every other policy, and the
+    /// library's host and bounds are part of the plan's bytes.
+    #[test]
+    fn a_plan_with_a_library_is_version_16_round_trips_and_resists_damage() {
+        for (name, base, pins) in [
+            ("parts", parts(), false),
+            ("policy", policy_parts(), false),
+            ("code", code_parts(), false),
+            ("pins", pin_parts(), true),
+            ("later", later_parts(), false),
+        ] {
+            let p = with_library(base);
+            let plan = LoopPlan::new(p.clone()).unwrap();
+            let bytes = plan.encode();
+            assert_eq!(&bytes[12..14], &[16, 0], "{name}");
+            let back = LoopPlan::decode(&bytes).unwrap();
+            assert_eq!(back, plan, "{name}");
+            assert_eq!(back.parts().policy.library, Some(library_policy()));
+            assert_eq!(
+                back.parts().policy.graph.is_some_and(|g| g.symbol_pins),
+                pins,
+                "{name}"
+            );
+            assert_eq!(back.encode(), bytes, "{name}");
+            // The tail is the pin rule byte and the library production.
+            let tail = 32 + 4 + 14 + 4 + 4;
+            assert_eq!(
+                bytes[bytes.len() - tail - 1],
+                if pins { 0x02 } else { 0x01 },
+                "{name}"
+            );
+            let mut expect = Vec::new();
+            expect.extend_from_slice(&d(0x51).0);
+            expect.extend_from_slice(&14u32.to_le_bytes());
+            expect.extend_from_slice(b"127.0.0.1:6333");
+            expect.extend_from_slice(&8u32.to_le_bytes());
+            expect.extend_from_slice(&4096u32.to_le_bytes());
+            assert_eq!(&bytes[bytes.len() - tail..], &expect[..], "{name}");
+        }
+        let bytes = LoopPlan::new(with_library(parts())).unwrap().encode();
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        let pinned = LoopPlan::new(with_library(pin_parts())).unwrap().encode();
+        hostile(&pinned, LoopPlan::decode, LoopPlan::encode);
+        // Another host, another hit bound or another byte bound is another
+        // plan.
+        let mut other = with_library(parts());
+        other.policy.library.as_mut().unwrap().host = b"127.0.0.1:6334".to_vec();
+        assert_ne!(LoopPlan::new(other).unwrap().encode(), bytes);
+        let mut other = with_library(parts());
+        other.policy.library.as_mut().unwrap().max_hits = 9;
+        assert_ne!(LoopPlan::new(other).unwrap().encode(), bytes);
+        let mut other = with_library(parts());
+        other.policy.library.as_mut().unwrap().max_shown_bytes = 4097;
+        assert_ne!(LoopPlan::new(other).unwrap().encode(), bytes);
+    }
+
+    /// The version 14 and 15 encodings of this module's fixtures as the
+    /// build before packet LIB-PORT wrote them (`om-ir` at `85bb24f`,
+    /// printed by a test run there on 2026-12-21): a plan with no library
+    /// keeps its bytes. The versions 1 to 13 are held by the two pin tests
+    /// above, which this packet leaves as they were.
+    #[test]
+    fn plans_without_a_library_keep_the_bytes_of_the_build_before() {
+        let mut typed_pins = pin_parts();
+        typed_pins.tools[1].offer.params[2].format = Some(b"date-time".to_vec());
+        let plans: [(&str, LoopPlanParts, u8, usize, u64); 3] = [
+            ("later", later_parts(), 14, 759, 0x4528feb95083f808),
+            ("pins", pin_parts(), 15, 1446, 0x27dde3809274b8ce),
+            ("typed_pins", typed_pins, 15, 1459, 0x275fdfb8dce9aa76),
+        ];
+        for (name, p, version, len, pin) in plans {
+            let bytes = LoopPlan::new(p).unwrap().encode();
+            assert_eq!(
+                (bytes[12], bytes.len(), fnv(&bytes)),
+                (version, len, pin),
+                "{name}"
+            );
+        }
+    }
+
+    /// The version 16 forms that are not one plan's bytes, and the rules of
+    /// a library policy, are refused by name.
+    #[test]
+    fn the_rules_of_a_library_policy_are_checked_and_named() {
+        let bytes = LoopPlan::new(with_library(parts())).unwrap().encode();
+        let tail = 32 + 4 + 14 + 4 + 4;
+        // An unknown pin rule byte.
+        let mut bad = bytes.clone();
+        let at = bad.len() - tail - 1;
+        bad[at] = 0x03;
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(e.contains("pin rule"), "{e}");
+        // Symbol pins in the bytes with no graph policy.
+        bad[at] = 0x02;
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(
+            e.contains("a version 16 plan whose resets pin symbols and that has no graph policy"),
+            "{e}"
+        );
+        // A version 16 header on a plan with no library is cut short; a
+        // version 15 header on a library plan leaves bytes over.
+        let mut lied = LoopPlan::new(pin_parts()).unwrap().encode();
+        lied[12] = 16;
+        assert!(LoopPlan::decode(&lied).is_err());
+        let mut lied = LoopPlan::new(with_library(pin_parts())).unwrap().encode();
+        lied[12] = 15;
+        assert!(LoopPlan::decode(&lied).is_err());
+        // The tool without the policy, the policy without the tool, and
+        // two tools.
+        let mut p = with_library(parts());
+        p.policy.library = None;
+        let e = message(LoopPlan::new(p).unwrap_err());
+        assert!(
+            e.contains("declares exactly one library query tool")
+                && e.contains("library_query_tools=1, library=false"),
+            "{e}"
+        );
+        let mut p = with_library(parts());
+        p.tools.pop();
+        let e = message(LoopPlan::new(p).unwrap_err());
+        assert!(e.contains("library_query_tools=0, library=true"), "{e}");
+        let mut p = with_library(parts());
+        p.tools.push(ToolDecl {
+            offer: offer("library_again", vec![short("query", 4096)]),
+            target: ToolTarget::LibraryQuery,
+        });
+        let e = message(LoopPlan::new(p).unwrap_err());
+        assert!(e.contains("library_query_tools=2, library=true"), "{e}");
+        // The tool's one parameter.
+        for params in [
+            vec![short("text", 4096)],
+            vec![short("query", 4097)],
+            vec![param("query", ParamType::Str { max_bytes: 64 }, false)],
+            vec![short("k", 8), short("query", 64)],
+            vec![],
+        ] {
+            let mut p = with_library(parts());
+            p.tools.last_mut().unwrap().offer.params = params;
+            let e = message(LoopPlan::new(p).unwrap_err());
+            assert!(
+                e.contains("the library query tool takes exactly one required string"),
+                "{e}"
+            );
+        }
+        // The policy's fields, each at its edges.
+        type Change = fn(&mut LibraryPolicy);
+        let bad: [(&str, Change); 9] = [
+            ("all-zero library identity", |l| l.library = Digest32::ZERO),
+            ("host is not 1 to 300 bytes", |l| l.host.clear()),
+            ("host is not 1 to 300 bytes", |l| l.host = vec![b'a'; 301]),
+            ("host is not 1 to 300 bytes", |l| {
+                l.host = b"host name".to_vec()
+            }),
+            ("host is not 1 to 300 bytes", |l| {
+                l.host = b"h/path".to_vec()
+            }),
+            ("hit bound is outside 1 ..= 64", |l| l.max_hits = 0),
+            ("hit bound is outside 1 ..= 64", |l| l.max_hits = 65),
+            ("shown text bound is outside", |l| l.max_shown_bytes = 255),
+            ("shown text bound is outside", |l| {
+                l.max_shown_bytes = 262_145
+            }),
+        ];
+        for (want, change) in bad {
+            let mut p = with_library(parts());
+            change(p.policy.library.as_mut().unwrap());
+            let e = message(LoopPlan::new(p).unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        let good: [Change; 6] = [
+            |l| l.host = vec![b'a'; 300],
+            |l| l.host = b"[::1]:6333".to_vec(),
+            |l| l.max_hits = 1,
+            |l| l.max_hits = 64,
+            |l| l.max_shown_bytes = 256,
+            |l| l.max_shown_bytes = 262_144,
+        ];
+        for change in good {
+            let mut p = with_library(parts());
+            change(p.policy.library.as_mut().unwrap());
+            let plan = LoopPlan::new(p).unwrap();
+            assert_eq!(LoopPlan::decode(&plan.encode()).unwrap(), plan);
+        }
+        // The library tool is one of the loop's own: it cannot come later.
+        let mut p = with_library(later_parts());
+        let turns = p.policy.turns.as_mut().unwrap();
+        turns.later_tools = vec![LaterTool {
+            name: b"library_query".to_vec(),
+            from_turn: 2,
+        }];
+        let e = message(LoopPlan::new(p).unwrap_err());
+        assert!(e.contains("one of the loop's own tools"), "{e}");
+    }
+
+    fn library_answer() -> LibraryAnswer {
+        LibraryAnswer {
+            library: d(0x51),
+            raw: d(0x52),
+            hits: vec![
+                LibraryItem {
+                    source: b"https://a.example/p".to_vec(),
+                    date_read: b"2026-12-20".to_vec(),
+                    receipt: d(0x53),
+                    text: b"a finding".to_vec(),
+                },
+                LibraryItem {
+                    source: b"https://b.example/q".to_vec(),
+                    date_read: b"2026-12-19".to_vec(),
+                    receipt: d(0x54),
+                    text: "eine Erkenntnis \u{2713}".as_bytes().to_vec(),
+                },
+            ],
+        }
+    }
+
+    /// A library answer round trips, resists damage, and refuses every
+    /// field outside its range at encode as at decode.
+    #[test]
+    fn a_library_answer_round_trips_and_its_fields_are_bounded() {
+        let a = library_answer();
+        let bytes = a.encode().unwrap();
+        assert_eq!(&bytes[..15], b"om-loop-library");
+        assert_eq!(LibraryAnswer::decode(&bytes).unwrap(), a);
+        hostile(&bytes, LibraryAnswer::decode, |a| a.encode().unwrap());
+        let empty = LibraryAnswer {
+            library: d(1),
+            raw: d(2),
+            hits: Vec::new(),
+        };
+        assert_eq!(
+            LibraryAnswer::decode(&empty.encode().unwrap()).unwrap(),
+            empty
+        );
+        type Change = fn(&mut LibraryAnswer);
+        let bad: [(&str, Change); 8] = [
+            ("field=source, len=0", |a| a.hits[0].source.clear()),
+            ("field=source, len=2049", |a| {
+                a.hits[0].source = vec![b's'; 2049]
+            }),
+            ("field=source", |a| a.hits[0].source = vec![0xff]),
+            ("field=date_read, len=9", |a| {
+                a.hits[1].date_read = b"2026-12-2".to_vec()
+            }),
+            ("field=date_read, len=11", |a| {
+                a.hits[1].date_read = b"2026-12-200".to_vec()
+            }),
+            ("field=text, len=0", |a| a.hits[0].text.clear()),
+            ("field=text, len=16385", |a| {
+                a.hits[0].text = vec![b't'; 16385]
+            }),
+            ("more hits than a query may ask", |a| {
+                let h = a.hits[0].clone();
+                a.hits = vec![h; 65];
+            }),
+        ];
+        for (want, change) in bad {
+            let mut a = library_answer();
+            change(&mut a);
+            let e = message(a.encode().unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        // The edges are accepted.
+        let mut a = library_answer();
+        a.hits[0].source = vec![b's'; 2048];
+        a.hits[0].text = vec![b't'; 16384];
+        let h = a.hits[0].clone();
+        a.hits = vec![h; 64];
+        assert_eq!(LibraryAnswer::decode(&a.encode().unwrap()).unwrap(), a);
+        // Decode holds the same bounds: a count over the most, and a date
+        // of another length.
+        let mut many = library_answer().encode().unwrap();
+        let count_at = 15 + 2 + 32 + 32;
+        many[count_at..count_at + 4].copy_from_slice(&65u32.to_le_bytes());
+        assert!(LibraryAnswer::decode(&many).is_err());
+        let mut version = library_answer().encode().unwrap();
+        version[15] = 2;
+        let e = message(LibraryAnswer::decode(&version).unwrap_err());
+        assert!(e.contains("unknown library answer encoding version"), "{e}");
+    }
+
+    /// The two library dispositions round trip in a turn entry with their
+    /// tags, and each rule on them is refused by name.
+    #[test]
+    fn library_dispositions_round_trip_and_break_no_rule_unnamed() {
+        let queried = Disposition::LibraryQueried {
+            library: d(1),
+            query: d(2),
+            raw: d(3),
+            answer: d(4),
+            hits: 5,
+            shown: 3,
+        };
+        let mut out = Vec::new();
+        put_disposition(&mut out, &queried);
+        assert_eq!(out[0], 0x13);
+        assert_eq!(out.len(), 1 + 4 * 32 + 8);
+        let mut r = Reader::new(&out, 0);
+        assert_eq!(read_disposition(&mut r).unwrap(), queried);
+        for (fault, tag) in [
+            (LibraryFault::Unreachable, 0x01u8),
+            (LibraryFault::TlsRefused, 0x02),
+            (LibraryFault::Refused, 0x03),
+            (LibraryFault::BadReply, 0x04),
+            (LibraryFault::NotAsked, 0x05),
+        ] {
+            let failed = Disposition::LibraryFailed {
+                library: d(1),
+                query: d(2),
+                fault,
+            };
+            let mut out = Vec::new();
+            put_disposition(&mut out, &failed);
+            assert_eq!((out[0], *out.last().unwrap()), (0x14, tag), "{fault:?}");
+            let mut r = Reader::new(&out, 0);
+            assert_eq!(read_disposition(&mut r).unwrap(), failed);
+        }
+        assert_eq!(
+            [
+                LibraryFault::Unreachable.word(),
+                LibraryFault::TlsRefused.word(),
+                LibraryFault::Refused.word(),
+                LibraryFault::BadReply.word()
+            ],
+            ["unreachable", "tls_refused", "refused", "bad_reply"]
+        );
+        let q = |hits, shown| Disposition::LibraryQueried {
+            library: d(1),
+            query: d(2),
+            raw: d(3),
+            answer: d(4),
+            hits,
+            shown,
+        };
+        // The edges that are allowed.
+        for ok in [q(64, 64), q(0, 0), q(64, 0)] {
+            let mut out = Vec::new();
+            put_disposition(&mut out, &ok);
+            let mut r = Reader::new(&out, 0);
+            assert_eq!(read_disposition(&mut r).unwrap(), ok);
+        }
+        let bad = [
+            (q(3, 4), "shows more hits than the library gave"),
+            (q(65, 1), "shows more hits than the library gave"),
+            (
+                Disposition::LibraryQueried {
+                    library: Digest32::ZERO,
+                    query: d(2),
+                    raw: d(3),
+                    answer: d(4),
+                    hits: 1,
+                    shown: 1,
+                },
+                "a library query names no library",
+            ),
+            (
+                Disposition::LibraryQueried {
+                    library: d(1),
+                    query: Digest32::ZERO,
+                    raw: d(3),
+                    answer: d(4),
+                    hits: 1,
+                    shown: 1,
+                },
+                "a library query names no query",
+            ),
+            (
+                Disposition::LibraryFailed {
+                    library: Digest32::ZERO,
+                    query: d(2),
+                    fault: LibraryFault::BadReply,
+                },
+                "a library failure names no library",
+            ),
+            (
+                Disposition::LibraryFailed {
+                    library: d(1),
+                    query: Digest32::ZERO,
+                    fault: LibraryFault::BadReply,
+                },
+                "a library failure names no query",
+            ),
+        ];
+        for (disposition, want) in bad {
+            let mut out = Vec::new();
+            put_disposition(&mut out, &disposition);
+            let mut r = Reader::new(&out, 0);
+            let e = message(read_disposition(&mut r).unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        let mut out = Vec::new();
+        put_disposition(
+            &mut out,
+            &Disposition::LibraryFailed {
+                library: d(1),
+                query: d(2),
+                fault: LibraryFault::BadReply,
+            },
+        );
+        *out.last_mut().unwrap() = 0x06;
+        let mut r = Reader::new(&out, 0);
+        let e = message(read_disposition(&mut r).unwrap_err());
+        assert!(e.contains("library fault"), "{e}");
     }
 }

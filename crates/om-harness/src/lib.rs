@@ -125,8 +125,8 @@ pub use agent::{file_key, ListFault, Listing, WorkspaceFault, WorkspacePort};
 pub use digest::{empty_output_digest, judge_digest, plan_digest, sha256, JUDGE_DIGEST_SCHEME};
 pub use engine::{Engine, Escalation, NotCarried, PacketReport, RunReport};
 pub use executor::{
-    CallLimits, Execution, Executor, ExecutorKind, ProcessConfig, ProcessExecutor,
-    MAX_OUTPUT_LIMIT, PROCESS_EXECUTOR_SCHEME,
+    check_label, CallLimits, Execution, Executor, ExecutorKind, ProcessConfig, ProcessExecutor,
+    MAX_OUTPUT_LIMIT, PROCESS_EXECUTOR_LABEL_SCHEME, PROCESS_EXECUTOR_SCHEME,
 };
 pub use judge::{evaluate, outcome_of};
 pub use receipt::{

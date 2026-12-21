@@ -18,6 +18,17 @@
 //! an older file's content is to delete it and index the run folders again.
 //! A file that has tables but no version is refused too.
 //!
+//! # Version 9
+//!
+//! Version 9 (packet LIB-PORT) adds the decision kinds `library_answered`
+//! (a call of the library query tool the library port answered; `choice`
+//! `queried`, `arg` the hits of the answer, inputs the library, the query,
+//! the raw reply and the answer) and `library_failed` (the port gave no
+//! usable answer; `choice` `unreachable`, `tls_refused`, `refused`,
+//! `bad_reply` or `not_asked`, inputs the library and the query), and the disposition
+//! words `library_queried` and `library_failed`. No column is added or
+//! changed. A version 8 file is refused like any other version.
+//!
 //! # Version 8
 //!
 //! Version 8 (packet HAR-LATE) adds the decision kind `tools_offered` (at
@@ -120,7 +131,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
 /// The schema version this build writes and reads.
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 9;
 
 /// `application_id` of a telemetry file: "OMT1" as a big-endian integer.
 pub const APPLICATION_ID: i32 = 0x4F4D_5431;

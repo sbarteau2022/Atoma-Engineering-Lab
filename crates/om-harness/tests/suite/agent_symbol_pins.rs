@@ -119,6 +119,7 @@ fn run(
 ) -> LoopRun {
     let mut tools = EnginePort::new(&rig.engine);
     let ports = LoopPorts {
+        library: None,
         code: Some(&t.code as &dyn CodePort),
         verifier: None,
         memory: None,

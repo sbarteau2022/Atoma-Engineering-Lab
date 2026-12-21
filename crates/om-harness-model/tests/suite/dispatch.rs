@@ -19,18 +19,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-const ALPHA: &str = "MARKER-ALPHA";
-const BRAVO: &str = "MARKER-BRAVO";
+pub(super) const ALPHA: &str = "MARKER-ALPHA";
+pub(super) const BRAVO: &str = "MARKER-BRAVO";
 
 /// The protocol peer with one routed script per marker.
-struct RoutedPeer {
+pub(super) struct RoutedPeer {
     child: Child,
     addr: String,
     _dir: TempDir,
 }
 
 impl RoutedPeer {
-    fn start(routes: &[(&str, Vec<String>)]) -> RoutedPeer {
+    pub(super) fn start(routes: &[(&str, Vec<String>)]) -> RoutedPeer {
         let dir = TempDir::new("dispatch-peer");
         let script = dir.path().join("unrouted.txt");
         std::fs::write(&script, "# every request of a dispatch is routed\n").unwrap();
@@ -63,7 +63,7 @@ impl RoutedPeer {
         }
     }
 
-    fn base(&self) -> String {
+    pub(super) fn base(&self) -> String {
         format!("http://{}", self.addr)
     }
 }
@@ -83,7 +83,7 @@ fn shell(id: &str, script: &str) -> String {
 }
 
 /// A slice's replies: one shell call, then finish.
-fn edits(script: &str) -> Vec<String> {
+pub(super) fn edits(script: &str) -> Vec<String> {
     vec![shell("c1", script), "finish-call".to_string()]
 }
 
@@ -93,7 +93,7 @@ fn write(root: &Path, path: &str, text: &str) {
     std::fs::write(full, text).unwrap();
 }
 
-fn s(p: &Path) -> &str {
+pub(super) fn s(p: &Path) -> &str {
     p.to_str().unwrap()
 }
 
@@ -113,7 +113,7 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// A small repository: a ledger, two packets' sources, a test list no
 /// slice owns, and a file the default exclusions leave out.
-fn repo(dir: &Path) -> PathBuf {
+pub(super) fn repo(dir: &Path) -> PathBuf {
     let root = dir.join("repo");
     write(&root, "ledger.md", "# ledger\n- packet zero\n");
     write(&root, "src/a.rs", "pub fn a() -> u32 {\n    1\n}\n");
@@ -144,7 +144,7 @@ fn manifest_digest(root: &Path, dir: &Path) -> String {
     om_harness::sha256(&std::fs::read(&out).unwrap()).to_string()
 }
 
-const SLICES: &str = "\
+pub(super) const SLICES: &str = "\
 slice packet-a
 interior ledger.md
 interior src/a.rs
@@ -154,7 +154,7 @@ interior src/b.rs
 boundary ledger.md
 ";
 
-fn decomposition(dir: &Path, root: &Path, body: &str) -> PathBuf {
+pub(super) fn decomposition(dir: &Path, root: &Path, body: &str) -> PathBuf {
     let base = manifest_digest(root, dir);
     let path = dir.join("plan.decomp");
     std::fs::write(&path, format!("om-decomposition v1\nbase {base}\n{body}")).unwrap();
@@ -162,8 +162,20 @@ fn decomposition(dir: &Path, root: &Path, body: &str) -> PathBuf {
 }
 
 fn template(dir: &Path, file: &str, endpoint: &str, wall: u64, tasks: &[(&str, &str)]) -> PathBuf {
+    template_with(dir, file, endpoint, wall, tasks, &[])
+}
+
+/// A template whose children also take `more` (packet LIB-PORT).
+pub(super) fn template_with(
+    dir: &Path,
+    file: &str,
+    endpoint: &str,
+    wall: u64,
+    tasks: &[(&str, &str)],
+    more: &[&str],
+) -> PathBuf {
     let mut text = format!("om-loop dispatch template v1\nwall-seconds {wall}\n");
-    for a in [
+    let fixed = [
         "--endpoint",
         endpoint,
         "--model",
@@ -171,7 +183,8 @@ fn template(dir: &Path, file: &str, endpoint: &str, wall: u64, tasks: &[(&str, &
         "--context-window",
         "8192",
         "--tokens-unlimited",
-    ] {
+    ];
+    for a in fixed.iter().chain(more) {
         text.push_str(&format!("arg {a}\n"));
     }
     for (name, task) in tasks {
@@ -182,14 +195,20 @@ fn template(dir: &Path, file: &str, endpoint: &str, wall: u64, tasks: &[(&str, &
     path
 }
 
-const TASK_A: &str = "MARKER-ALPHA: raise a() to ten and add the extra module.";
-const TASK_B: &str = "MARKER-BRAVO: raise b() to twenty.";
-const A_SCRIPT: &str =
+pub(super) const TASK_A: &str = "MARKER-ALPHA: raise a() to ten and add the extra module.";
+pub(super) const TASK_B: &str = "MARKER-BRAVO: raise b() to twenty.";
+pub(super) const A_SCRIPT: &str =
     "printf 'pub fn a() -> u32 {\\n    10\\n}\\n' > src/a.rs && mkdir -p src/a && printf 'pub fn extra() {}\\n' > src/a/extra.rs && printf -- '- packet a\\n' >> ledger.md";
-const B_SCRIPT: &str = "printf 'pub fn b() -> u32 {\\n    20\\n}\\n' > src/b.rs";
+pub(super) const B_SCRIPT: &str = "printf 'pub fn b() -> u32 {\\n    20\\n}\\n' > src/b.rs";
 const B_THIRTY: &str = "printf 'pub fn b() -> u32 {\\n    30\\n}\\n' > src/b.rs";
 
-fn dispatch(root: &Path, decomp: &Path, tpl: &Path, out: &Path, extra: &[&str]) -> Output {
+pub(super) fn dispatch(
+    root: &Path,
+    decomp: &Path,
+    tpl: &Path,
+    out: &Path,
+    extra: &[&str],
+) -> Output {
     let mut args = vec![
         "dispatch",
         "--workspace",
@@ -207,17 +226,30 @@ fn dispatch(root: &Path, decomp: &Path, tpl: &Path, out: &Path, extra: &[&str]) 
     om_loop(&args)
 }
 
-fn code(o: &Output) -> i32 {
+pub(super) fn code(o: &Output) -> i32 {
     o.status.code().unwrap_or(-1)
 }
 
-fn shown(o: &Output) -> String {
+pub(super) fn shown(o: &Output) -> String {
     format!(
         "status={} stdout={} stderr={}",
         o.status,
         String::from_utf8_lossy(&o.stdout),
         String::from_utf8_lossy(&o.stderr)
     )
+}
+
+/// `om-loop dispatch --retry-failed PREV --workspace ROOT --out OUT`.
+fn retry_from(prev: &Path, root: &Path, out: &Path) -> Output {
+    om_loop(&[
+        "dispatch",
+        "--retry-failed",
+        s(prev),
+        "--workspace",
+        s(root),
+        "--out",
+        s(out),
+    ])
 }
 
 fn head_of(out: &Path) -> String {
@@ -388,6 +420,17 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
         "{rec}"
     );
     assert!(rec.contains("arg --slice-name\narg packet-b\narg slices/packet-b/task.txt\n"));
+    // Packet DISPATCH-ID: each child's shell executor is named by its
+    // scratch directory's path under OUT.
+    for name in ["packet-a", "packet-b"] {
+        assert!(
+            rec.contains(&format!(
+                "arg --workspace\narg slices/{name}/run/work\narg --executor-label\narg slices/{name}/run/work\n"
+            )),
+            "{rec}"
+        );
+    }
+    assert!(rec.starts_with("om-dispatch record v2\n"), "{rec}");
     assert!(!rec.contains(s(dir.path())), "the record names a directory");
     assert_eq!(rec.matches("status ok\n").count(), 2);
 
@@ -736,12 +779,107 @@ fn a_failed_slice_is_recorded_and_retried_alone_with_a_changed_approach() {
     );
     // A previous.path that leads back to the attempt itself ends, naming it.
     let e = on_copy("self", &|c| {
-        std::fs::write(c.join("previous.path"), s(c)).unwrap()
+        std::fs::write(c.join("previous.path"), "tamper-self\n").unwrap()
     });
     assert!(
         e.contains("is attempt 2, not the attempt 1 before the one that names it"),
         "{e}"
     );
+    // Packet DISPATCH-ID: previous.path is relative to the directory that
+    // holds the attempt. An absolute one (what version 1 wrote) and an
+    // empty one are refused by name; one that leads nowhere fails naming
+    // the earlier attempt.
+    assert_eq!(
+        std::fs::read_to_string(second.join("previous.path")).unwrap(),
+        "attempt-1\n"
+    );
+    let e = on_copy("absolute", &|c| {
+        std::fs::write(c.join("previous.path"), format!("{}\n", s(&first))).unwrap()
+    });
+    assert!(
+        e.contains("is absolute; a version 2 attempt names the earlier one relative to the directory that holds it"),
+        "{e}"
+    );
+    for (tag, text) in [("empty", ""), ("empty-line", "\n")] {
+        let e = on_copy(tag, &|c| {
+            std::fs::write(c.join("previous.path"), text).unwrap()
+        });
+        assert!(e.starts_with("the previous.path of the attempt at "), "{e}");
+        assert!(e.ends_with(" is empty"), "{e}");
+    }
+    let e = on_copy("nowhere", &|c| {
+        std::fs::write(c.join("previous.path"), "no-such-attempt\n").unwrap()
+    });
+    assert!(
+        e.starts_with("the earlier attempt does not verify: cannot read dispatch.record"),
+        "{e}"
+    );
+    // A later attempt held in another directory names the earlier one
+    // through `..`.
+    {
+        let far = dir.path().join("far/deeper/attempt-2");
+        copy_dir(&second, &far);
+        assert!(verify_err(&far).starts_with("the earlier attempt does not verify"));
+        std::fs::write(far.join("previous.path"), "../../attempt-1\n").unwrap();
+        assert_eq!(verify(&far).unwrap().head.to_string(), head_of(&second));
+    }
+    // A record of version 1 is refused by name by `verify`, by the command
+    // and as the earlier attempt of a retry, and nothing is written.
+    {
+        let old = dir.path().join("old-format");
+        copy_dir(&second, &old);
+        let text = record(&old).replacen("om-dispatch record v2\n", "om-dispatch record v1\n", 1);
+        std::fs::write(old.join("dispatch.record"), text).unwrap();
+        let named = "the record: it is a version 1 record, whose head binds its output directory's absolute path; this build reads and writes version 2 and converts nothing (offset=0)";
+        assert_eq!(verify_err(&old), named);
+        let o = om_loop(&["dispatch", "verify", s(&old)]);
+        assert_eq!(code(&o), 1, "{}", shown(&o));
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains(named),
+            "{}",
+            shown(&o)
+        );
+        let after_old = dir.path().join("after-old");
+        let o = retry_from(&old, &root, &after_old);
+        assert_eq!(code(&o), 1, "{}", shown(&o));
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains(named),
+            "{}",
+            shown(&o)
+        );
+        assert!(!after_old.exists());
+    }
+    // The two attempts moved together still verify, to the same heads; the
+    // later one moved alone no longer finds the earlier.
+    {
+        let head2 = head_of(&second);
+        let tree = dir.path().join("tree");
+        std::fs::create_dir_all(&tree).unwrap();
+        copy_dir(&first, &tree.join("attempt-1"));
+        copy_dir(&second, &tree.join("attempt-2"));
+        let moved = dir.path().join("moved-tree");
+        std::fs::rename(&tree, &moved).unwrap();
+        let v = verify(&moved.join("attempt-2")).unwrap();
+        assert_eq!((v.head.to_string(), v.attempt), (head2.clone(), 2));
+        assert_eq!(
+            verify(&moved.join("attempt-1")).unwrap().head.to_string(),
+            head1
+        );
+        let o = om_loop(&["dispatch", "verify", s(&moved.join("attempt-2"))]);
+        assert_eq!(code(&o), 0, "{}", shown(&o));
+        // Through a relative path of the caller, too.
+        let o = Command::new(recorder_path())
+            .args(["dispatch", "verify", "attempt-2"])
+            .current_dir(&moved)
+            .output()
+            .unwrap();
+        assert_eq!(code(&o), 0, "{}", shown(&o));
+        let alone = dir.path().join("alone/attempt-2");
+        std::fs::create_dir_all(alone.parent().unwrap()).unwrap();
+        std::fs::rename(moved.join("attempt-2"), &alone).unwrap();
+        assert!(verify_err(&alone)
+            .starts_with("the earlier attempt does not verify: cannot read dispatch.record"),);
+    }
 
     // The second attempt fails by name when the first is tampered with.
     let log = first.join("slices/packet-a/run/loop.log");
@@ -919,7 +1057,11 @@ fn stop_on_failure_starts_nothing_after_a_failure() {
     let go_on = verify(&out).unwrap().head;
     let stop_head = verify(&stop).unwrap().head;
     assert_ne!(go_on, stop_head);
-    std::fs::write(again.join("previous.path"), s(&out)).unwrap();
+    std::fs::write(
+        again.join("previous.path"),
+        out.file_name().unwrap().as_encoded_bytes(),
+    )
+    .unwrap();
     let e = verify_err(&again);
     assert_eq!(
         e,
@@ -1218,4 +1360,216 @@ fn two_children_run_at_once_under_parallel_two() {
         "packet-a did not see packet-b run while it waited"
     );
     verify(&out).unwrap();
+}
+
+/// Packet DISPATCH-ID, the headline: the same dispatch made at two output
+/// directories (other names, other parents, other depths), one at
+/// --parallel 1 and one at --parallel 2, gives the same record head, the
+/// same record bytes and the same child plans, because each child's shell
+/// executor is named by its slice's path under OUT and not by where OUT
+/// is. Both verify, and the first still verifies to the same head after
+/// its parent directory is renamed.
+#[test]
+fn the_same_dispatch_at_two_out_directories_gives_the_same_head() {
+    let dir = TempDir::new("dispatch-two-places");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let a = [edits(A_SCRIPT), edits(A_SCRIPT)].concat();
+    let b = [edits(B_SCRIPT), edits(B_SCRIPT)].concat();
+    let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
+    let tpl = template(
+        dir.path(),
+        "run.template",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+    );
+    let one = dir.path().join("here/one");
+    let two = dir
+        .path()
+        .join("elsewhere/much/deeper/two-with-another-name");
+    for out in [&one, &two] {
+        std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+    }
+    let o = dispatch(&root, &decomp, &tpl, &one, &["--parallel", "1"]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    let o = dispatch(&root, &decomp, &tpl, &two, &["--parallel", "2"]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+
+    assert_eq!(head_of(&one), head_of(&two), "the heads differ by place");
+    assert_eq!(record(&one), record(&two));
+    let rec = record(&one);
+    assert!(!rec.contains(s(dir.path())), "the record names a directory");
+    for name in ["packet-a", "packet-b"] {
+        let run = |out: &Path| out.join("slices").join(name).join("run");
+        assert_eq!(
+            std::fs::read(run(&one).join("plan.bin")).unwrap(),
+            std::fs::read(run(&two).join("plan.bin")).unwrap(),
+            "{name}"
+        );
+        // What the record digests of each run is equal: every entry with
+        // its clock reading and chain link zeroed.
+        let content = |out: &Path| {
+            let head = std::fs::read_to_string(run(out).join("loop.head")).unwrap();
+            let log = LoopLog::read_verified(
+                &run(out).join("loop.log"),
+                digest_from_hex(head.trim()).unwrap(),
+            )
+            .unwrap();
+            run_content(&log)
+        };
+        assert_eq!(content(&one), content(&two), "{name}");
+        assert!(
+            rec.contains(&format!("run-content {}\n", content(&one))),
+            "{name}"
+        );
+        let text = std::fs::read_to_string(run(&one).join("run.txt")).unwrap();
+        assert!(
+            text.contains(&format!(
+                "executor: scheme=om-harness-process-executor-v2 label=slices/{name}/run/work "
+            )),
+            "{text}"
+        );
+        // The script ran in the real directory under OUT.
+        assert!(run(&two).join("work/src").is_dir());
+    }
+    let head = head_of(&one);
+    assert_eq!(verify(&one).unwrap().head.to_string(), head);
+    assert_eq!(verify(&two).unwrap().head.to_string(), head);
+    // A moved tree: the parent is renamed, and the dispatch verifies to
+    // the same head, through the library and through the command.
+    let moved = dir.path().join("moved");
+    std::fs::rename(dir.path().join("here"), &moved).unwrap();
+    assert_eq!(verify(&moved.join("one")).unwrap().head.to_string(), head);
+    let o = om_loop(&["dispatch", "verify", s(&moved.join("one"))]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+}
+
+/// The label is what makes a run's content free of its place, and the
+/// option is held to its rules: two `om-loop` runs of the same shell call
+/// in two directories have another content without `--executor-label` and
+/// the same with one label; another label is another content; `run.txt`
+/// names the scheme and the label only when one is given; a label that is
+/// empty, absolute, holds `..` or sits beside `--no-executor` is refused
+/// before anything is written.
+#[test]
+fn an_executor_label_makes_a_run_s_content_free_of_its_directory() {
+    let dir = TempDir::new("executor-label");
+    let task = dir.path().join("task.txt");
+    std::fs::write(&task, "Write the marker.").unwrap();
+    let call = shell("c1", "printf x > marker && echo done");
+    let go = |peer: &Peer, out: &Path, extra: &[&str]| -> Output {
+        let mut cmd = Command::new(recorder_path());
+        cmd.args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+            .arg(out)
+            .args(["--context-window", "8192", "--tokens-unlimited"])
+            .args(extra)
+            .arg(&task);
+        cmd.output().unwrap()
+    };
+    let content = |out: &Path| {
+        let head = std::fs::read_to_string(out.join("loop.head")).unwrap();
+        let log =
+            LoopLog::read_verified(&out.join("loop.log"), digest_from_hex(head.trim()).unwrap())
+                .unwrap();
+        run_content(&log)
+    };
+    let run_txt = |out: &Path| std::fs::read_to_string(out.join("run.txt")).unwrap();
+    // One peer serves the five runs, so they name one model: what differs
+    // between two of them is the directory and the label alone.
+    let script: Vec<&str> = (0..5)
+        .flat_map(|_| [call.as_str(), "finish-call"])
+        .collect();
+    let peer = Peer::start(&script);
+    let ran = |name: &str, extra: &[&str]| {
+        let out = dir.path().join(name);
+        let o = go(&peer, &out, extra);
+        assert_eq!(code(&o), 0, "{}", shown(&o));
+        assert!(
+            out.join("work/marker").is_file(),
+            "the script ran elsewhere"
+        );
+        out
+    };
+    let plain_a = ran("plain-a", &[]);
+    let plain_b = ran("plain-b", &[]);
+    let label_a = ran("label-a", &["--executor-label", "a/stable/name"]);
+    let label_b = ran("deeper/label-b", &["--executor-label", "a/stable/name"]);
+    let label_c = ran("label-c", &["--executor-label", "another/name"]);
+    // Without the label the identity binds the directory, as it always did.
+    assert_ne!(content(&plain_a), content(&plain_b));
+    assert_eq!(content(&label_a), content(&label_b));
+    assert_ne!(content(&label_a), content(&label_c));
+    assert_ne!(content(&label_a), content(&plain_a));
+    assert!(
+        !run_txt(&plain_a).contains("executor:"),
+        "{}",
+        run_txt(&plain_a)
+    );
+    assert!(
+        run_txt(&label_a).contains(
+            "executor: scheme=om-harness-process-executor-v2 label=a/stable/name (the identity binds the label, not the scratch directory's path)\n"
+        ),
+        "{}",
+        run_txt(&label_a)
+    );
+    assert!(run_txt(&label_a).contains("replay: the same chain"));
+
+    let cases: [(&[&str], i32, &str); 5] = [
+        (&["--executor-label", ""], 2, "--executor-label: "),
+        (&["--executor-label", "/abs/work"], 2, "why=it is absolute"),
+        (&["--executor-label", "a/../b"], 2, "why=it holds a `..` component"),
+        (
+            &["--executor-label", "x", "--no-executor"],
+            2,
+            "--executor-label names the shell executor's directory, and --no-executor gives the run no executor",
+        ),
+        (&["--executor-label"], 2, "--executor-label"),
+    ];
+    for (n, (extra, want, words)) in cases.iter().enumerate() {
+        let out = dir.path().join(format!("refused-{n}"));
+        let peer = Peer::start(&["finish-call"]);
+        let o = go(&peer, &out, extra);
+        assert_eq!(code(&o), *want, "case {n}: {}", shown(&o));
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert!(e.contains(words), "case {n}: {e}");
+        assert!(!out.exists(), "case {n} wrote {}", out.display());
+        assert!(!peer.dir.path().join("requests/request-1.bin").exists());
+    }
+    let o = go(
+        &Peer::start(&["finish-call"]),
+        &dir.path().join("refused-empty"),
+        &["--executor-label", ""],
+    );
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("why=it is empty"),
+        "{}",
+        shown(&o)
+    );
+}
+
+/// A template may not give the child its executor label: the dispatcher
+/// does.
+#[test]
+fn a_template_that_gives_the_executor_label_is_refused_before_any_copy() {
+    let dir = TempDir::new("dispatch-label-template");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let tpl = template_with(
+        dir.path(),
+        "label.template",
+        "http://127.0.0.1:9",
+        120,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+        &["--executor-label", "mine"],
+    );
+    let out = dir.path().join("out");
+    let o = dispatch(&root, &decomp, &tpl, &out, &[]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    let e = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        e.contains("--executor-label") && e.contains("the dispatcher gives each child its label"),
+        "{e}"
+    );
+    assert!(!out.exists());
 }

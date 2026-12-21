@@ -1,5 +1,7 @@
 //! Shared helpers of the om-hosted tests: scratch folders, the recorded runs,
-//! and a loopback byte-capture fixture.
+//! and a loopback byte-capture fixture. The tests of `om-loop --library` in
+//! `om-harness-model` include this file by path (packet LIB-PORT), so the
+//! library's REST surface has one fixture in the repository.
 //!
 //! The capture fixture is not a server of either protocol and is never
 //! presented as one: it reads one request's bytes, answers with bytes the
@@ -8,6 +10,8 @@
 //! real OpenTelemetry Collector is `tests/live.rs`.
 //!
 //! Provenance: written in this repository (2026-12-20) for the om-hosted tests.
+//! `point_json` came here from `tests/library_faults.rs`
+//! on 2026-12-21.
 
 #![allow(dead_code)]
 
@@ -121,4 +125,29 @@ pub fn answer(status: u16, body: &str) -> Vec<u8> {
         body.len()
     )
     .into_bytes()
+}
+
+/// One point as the server returns it: the id and the payload of the exact
+/// body the client writes for `e`.
+pub fn point_json(
+    e: &om_hosted::entry::ResearchEntry,
+    supersedes: &[om_hosted::entry::PointId],
+) -> String {
+    let body = String::from_utf8(om_hosted::library::Library::upsert_body(e, supersedes)).unwrap();
+    let at = body.find("\"payload\":").unwrap() + "\"payload\":".len();
+    let payload = &body[at..body.len() - 3];
+    format!("{{\"id\":\"{}\",\"payload\":{payload}}}", e.point().text())
+}
+
+/// The two answer bodies of one query whose points are `points` and which
+/// nothing supersedes: the query's, then the superseding scroll's one
+/// page.
+pub fn query_bodies(points: &[String]) -> (String, String) {
+    (
+        format!(
+            "{{\"result\":{{\"points\":[{}]}},\"status\":\"ok\"}}",
+            points.join(",")
+        ),
+        "{\"result\":{\"points\":[],\"next_page_offset\":null},\"status\":\"ok\"}".to_string(),
+    )
 }

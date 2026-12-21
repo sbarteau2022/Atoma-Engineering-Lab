@@ -287,10 +287,10 @@ use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind, ToolId};
 use om_ir::harness_loop::{
     decode_note, decode_span, encode_note, note_fields, ArgFault, ArgValue, AttemptFault, CallArgs,
     CallRecord, CallRefusal, CodeFault, Disposition, EntryKind, GateResult, GraphFault, InputPoint,
-    LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply,
-    ModelRequest, NativeCall, NoteKind, ParamType, PathFault, ResetMemory, SchemaWhy, SkipCause,
-    SummaryLabel, TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext,
-    MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
+    LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message,
+    ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, ParamType, PathFault,
+    ResetMemory, SchemaWhy, SkipCause, SummaryLabel, TokenCeiling, ToolTarget, TurnBody, TurnFrom,
+    TurnShape, TurnSource, YieldNext, MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 use std::fs;
@@ -575,6 +575,23 @@ pub enum CallOutcome {
         reply: Digest32,
         next: YieldNext,
     },
+    /// The library answered a query (packet LIB-PORT): the library, the
+    /// query's digest (its bytes are in the store and are the reply's),
+    /// the answer in the store, and the counts.
+    LibraryQueried {
+        library: Digest32,
+        query: Digest32,
+        raw: Digest32,
+        answer: Digest32,
+        hits: u32,
+        shown: u32,
+    },
+    /// The library gave no usable answer (packet LIB-PORT).
+    LibraryFailed {
+        library: Digest32,
+        query: Digest32,
+        fault: LibraryFault,
+    },
 }
 
 /// The three ways a call is reported.
@@ -605,6 +622,7 @@ impl CallOutcome {
             },
             CallOutcome::ExecutorFailed
             | CallOutcome::MemoryFailed { .. }
+            | CallOutcome::LibraryFailed { .. }
             | CallOutcome::Yielded {
                 next: YieldNext::SourceFailed,
                 ..
@@ -622,6 +640,7 @@ impl CallOutcome {
             | CallOutcome::GraphWalked { .. }
             | CallOutcome::SymbolRead { .. }
             | CallOutcome::SeamWalked { .. }
+            | CallOutcome::LibraryQueried { .. }
             | CallOutcome::Yielded {
                 next: YieldNext::Delivered | YieldNext::Ended,
                 ..
@@ -1336,6 +1355,30 @@ fn outcome_of(d: &Disposition, path: Vec<u8>, name: Vec<u8>) -> CallOutcome {
             seams: *seams,
             listed: *listed,
         },
+        Disposition::LibraryQueried {
+            library,
+            query,
+            raw,
+            answer,
+            hits,
+            shown,
+        } => CallOutcome::LibraryQueried {
+            library: *library,
+            query: *query,
+            raw: *raw,
+            answer: *answer,
+            hits: *hits,
+            shown: *shown,
+        },
+        Disposition::LibraryFailed {
+            library,
+            query,
+            fault,
+        } => CallOutcome::LibraryFailed {
+            library: *library,
+            query: *query,
+            fault: *fault,
+        },
     }
 }
 
@@ -1556,6 +1599,8 @@ fn code_call_names<S: DeliverableStore + ?Sized>(
         | Disposition::Noted { .. }
         | Disposition::Memory { .. }
         | Disposition::MemoryFailed { .. }
+        | Disposition::LibraryQueried { .. }
+        | Disposition::LibraryFailed { .. }
         | Disposition::Restated { .. }
         | Disposition::ReportRecalled { .. }
         | Disposition::FileRead { .. }
@@ -1703,6 +1748,8 @@ fn file_read_path<S: DeliverableStore + ?Sized>(
         | Disposition::Noted { .. }
         | Disposition::Memory { .. }
         | Disposition::MemoryFailed { .. }
+        | Disposition::LibraryQueried { .. }
+        | Disposition::LibraryFailed { .. }
         | Disposition::Restated { .. }
         | Disposition::ReportRecalled { .. }
         | Disposition::GraphWalked { .. }
@@ -2635,6 +2682,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Noted { .. }
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
+                        | Disposition::LibraryQueried { .. }
+                        | Disposition::LibraryFailed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -2668,6 +2717,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             | Disposition::Noted { .. }
                             | Disposition::Memory { .. }
                             | Disposition::MemoryFailed { .. }
+                            | Disposition::LibraryQueried { .. }
+                            | Disposition::LibraryFailed { .. }
                             | Disposition::Restated { .. }
                             | Disposition::ReportRecalled { .. }
                             | Disposition::FileRead { .. }
@@ -2699,6 +2750,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         Disposition::Noted { .. }
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
+                        | Disposition::LibraryQueried { .. }
+                        | Disposition::LibraryFailed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -2883,6 +2936,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Noted { .. }
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
+                        | Disposition::LibraryQueried { .. }
+                        | Disposition::LibraryFailed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -2959,6 +3014,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::SymbolRead { .. }
                         | Disposition::SeamWalked { .. }
                         | Disposition::GraphWalked { .. }
+                        | Disposition::LibraryQueried { .. }
+                        | Disposition::LibraryFailed { .. }
                         | Disposition::Yielded { .. } => None,
                     };
                     if let Some((op, m, answer)) = memory_call {
@@ -3025,6 +3082,86 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             at,
                         });
                     }
+                    // Packet LIB-PORT: a library call. Nothing of it is
+                    // taken on trust: the tool, the library, the query and
+                    // the answer are each checked against the plan and the
+                    // store, and the count shown is rebuilt.
+                    let library_call = match &record.disposition {
+                        Disposition::LibraryQueried {
+                            library,
+                            query,
+                            raw,
+                            answer,
+                            hits,
+                            shown,
+                        } => Some((*library, *query, Some((*answer, *raw, *hits, *shown)))),
+                        Disposition::LibraryFailed { library, query, .. } => {
+                            Some((*library, *query, None))
+                        }
+                        Disposition::Refused(_)
+                        | Disposition::Gated { .. }
+                        | Disposition::Ran { .. }
+                        | Disposition::ExecutorFailed { .. }
+                        | Disposition::Finished { .. }
+                        | Disposition::FinishRefused { .. }
+                        | Disposition::Recalled { .. }
+                        | Disposition::Noted { .. }
+                        | Disposition::Memory { .. }
+                        | Disposition::MemoryFailed { .. }
+                        | Disposition::Restated { .. }
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::FileRead { .. }
+                        | Disposition::SymbolRead { .. }
+                        | Disposition::SeamWalked { .. }
+                        | Disposition::GraphWalked { .. }
+                        | Disposition::Yielded { .. } => None,
+                    };
+                    if let Some((library, query, answer)) = library_call {
+                        let Some(lp) = &plan.parts().policy.library else {
+                            return Err(place("a library call under a plan that names no library"));
+                        };
+                        let is_tool = plan.parts().tools.iter().any(|t| {
+                            matches!(t.target, ToolTarget::LibraryQuery)
+                                && t.offer.name == native.call.name
+                        });
+                        if !is_tool {
+                            return Err(place(
+                                "a library call's tool is not the plan's library tool",
+                            ));
+                        }
+                        if library != lp.library {
+                            return Err(place(
+                                "a library call names another library than the plan's",
+                            ));
+                        }
+                        let asked = load(store, &query, "library query", &at)?;
+                        if text_value(native, b"query") != Some(asked.as_slice()) {
+                            return Err(place(
+                                "a library call's stored query is not the reply's query argument",
+                            ));
+                        }
+                        if let Some((digest, raw, hits, shown)) = answer {
+                            let bytes = load(store, &digest, "library answer", &at)?;
+                            let decoded = LibraryAnswer::decode(&bytes)?;
+                            if decoded.encode()? != bytes {
+                                return Err(place(
+                                    "a library answer in the store is not in its one encoding",
+                                ));
+                            }
+                            let (_, again) =
+                                shown::library_text(&decoded, &digest, lp.max_shown_bytes as usize);
+                            if decoded.library != lp.library
+                                || decoded.raw != raw
+                                || decoded.hits.len() > lp.max_hits as usize
+                                || decoded.hits.len() != hits as usize
+                                || again != shown
+                            {
+                                return Err(place(
+                                    "a library answer does not fit its call (another library or raw reply, more hits than the plan's bound, or other counts than the record's)",
+                                ));
+                            }
+                        }
+                    }
                     // The attempt at the gate.
                     let measured = match &record.disposition {
                         Disposition::Finished { pass: Some(p), .. } => Some(GateResult::Passed(*p)),
@@ -3040,6 +3177,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Noted { .. }
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
+                        | Disposition::LibraryQueried { .. }
+                        | Disposition::LibraryFailed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -3122,6 +3261,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Noted { .. }
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
+                        | Disposition::LibraryQueried { .. }
+                        | Disposition::LibraryFailed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -3575,6 +3716,8 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
         | Disposition::Noted { .. }
         | Disposition::Memory { .. }
         | Disposition::MemoryFailed { .. }
+        | Disposition::LibraryQueried { .. }
+        | Disposition::LibraryFailed { .. }
         | Disposition::FileRead { .. }
         | Disposition::SymbolRead { .. }
         | Disposition::SeamWalked { .. }
@@ -3622,6 +3765,8 @@ fn check_graph_call<S: DeliverableStore + ?Sized>(
         | Disposition::Noted { .. }
         | Disposition::Memory { .. }
         | Disposition::MemoryFailed { .. }
+        | Disposition::LibraryQueried { .. }
+        | Disposition::LibraryFailed { .. }
         | Disposition::Restated { .. }
         | Disposition::ReportRecalled { .. }
         | Disposition::FileRead { .. }
@@ -3687,6 +3832,8 @@ fn check_graph_call<S: DeliverableStore + ?Sized>(
             | Disposition::Noted { .. }
             | Disposition::Memory { .. }
             | Disposition::MemoryFailed { .. }
+            | Disposition::LibraryQueried { .. }
+            | Disposition::LibraryFailed { .. }
             | Disposition::Restated { .. }
             | Disposition::ReportRecalled { .. }
             | Disposition::FileRead { .. }
@@ -4168,6 +4315,40 @@ fn put_call_outcome(e: &mut Enc, o: &CallOutcome) {
             e.u32(*user_turn);
             e.digest(reply);
             e.u8(yield_next_tag(*next));
+        }
+        // Packet LIB-PORT: tags 0x12 and 0x13, which only a run under a
+        // library policy writes.
+        CallOutcome::LibraryQueried {
+            library,
+            query,
+            raw,
+            answer,
+            hits,
+            shown,
+        } => {
+            e.u8(0x12);
+            e.digest(library);
+            e.digest(query);
+            e.digest(raw);
+            e.digest(answer);
+            e.u32(*hits);
+            e.u32(*shown);
+        }
+        CallOutcome::LibraryFailed {
+            library,
+            query,
+            fault,
+        } => {
+            e.u8(0x13);
+            e.digest(library);
+            e.digest(query);
+            e.u8(match fault {
+                LibraryFault::Unreachable => 0x01,
+                LibraryFault::TlsRefused => 0x02,
+                LibraryFault::Refused => 0x03,
+                LibraryFault::BadReply => 0x04,
+                LibraryFault::NotAsked => 0x05,
+            });
         }
     }
 }
@@ -5352,6 +5533,24 @@ fn call_line(c: &CallFact) -> String {
                 YieldNext::Ended => "no user turn was left",
                 YieldNext::SourceFailed => "the turn source failed",
             }
+        ),
+        CallOutcome::LibraryQueried {
+            library,
+            query,
+            raw,
+            answer,
+            hits,
+            shown,
+        } => format!(
+            "library queried; {shown} of {hits} hits shown; library sha256={library}; query sha256={query}; raw reply sha256={raw}; answer sha256={answer}"
+        ),
+        CallOutcome::LibraryFailed {
+            library,
+            query,
+            fault,
+        } => format!(
+            "the library gave no answer ({}); library sha256={library}; query sha256={query}",
+            fault.word()
         ),
     };
     format!(
