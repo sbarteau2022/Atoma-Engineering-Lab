@@ -269,7 +269,10 @@ fn with_relay_refuses_each_invalid_clause_alone() {
             embed_spans: vec![EmbedSpan {
                 query_offset: 0,
                 rows: 1,
-                embed: om_sched::abi::EmbedRef { index: 1, generation: 1 },
+                embed: om_sched::abi::EmbedRef {
+                    index: 1,
+                    generation: 1,
+                },
                 embed_row: 0,
                 reserved: 0,
             }],
@@ -342,7 +345,10 @@ fn embed_span_overlaps_are_refused() {
         let sp = |off, rows| EmbedSpan {
             query_offset: off,
             rows,
-            embed: EmbedRef { index: 1, generation: 1 },
+            embed: EmbedRef {
+                index: 1,
+                generation: 1,
+            },
             embed_row: 0,
             reserved: 0,
         };
@@ -380,7 +386,10 @@ fn embed_span_overlaps_are_refused() {
         let sp = om_sched::abi::EmbedSpan {
             query_offset: 0,
             rows: 0,
-            embed: om_sched::abi::EmbedRef { index: 1, generation: 1 },
+            embed: om_sched::abi::EmbedRef {
+                index: 1,
+                generation: 1,
+            },
             embed_row: 0,
             reserved: 0,
         };
@@ -688,7 +697,6 @@ fn seeded_sampling_and_snapshot_validation() {
         assert!(StepPlan::build(8, Mode::Deterministic, seqs, &lim).is_err());
     }
 }
-
 
 #[test]
 fn more_validation_boundaries() {
