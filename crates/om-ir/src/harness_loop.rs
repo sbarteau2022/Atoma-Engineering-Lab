@@ -186,6 +186,21 @@
 //!              receipt:digest  text:bytes (1 ..= 16384, UTF-8))*
 //! ```
 //!
+//! A session with no finish tool (packet HAR-SUITE-TOOLS). A plan of version
+//! 17 ([`LOOP_PLAN_VERSION_NO_FINISH`]) is a version 16 plan's layout with
+//! the library as an option, followed by the session end. It declares no
+//! finish tool: the run closes when the turn source ends (`TurnsDone`), at
+//! a budget, at the wall or at the context stop, and a call of any name the
+//! plan does not declare, `finish` included, is refused as an unknown tool.
+//!
+//! ```text
+//! tail17      = typed_tail  later  pin_rule
+//!               library:(0x01 none | 0x02 library)  session_end
+//! session_end = 0x02 (no finish tool; the turn source's end closes the run)
+//!               (the turn policy is present and its turns end with a text
+//!               reply; no finish verifier, and so no attempt policy)
+//! ```
+//!
 //! The payloads of the six kinds are stated on [`EntryKind`]. `decode(encode(x))
 //! == x` and `encode(decode(b)) == b` for every accepted `b`.
 //!
@@ -299,7 +314,21 @@ pub const LOOP_PLAN_VERSION_SYMBOL_PINS: u16 = 15;
 /// (`0x01` whole files, `0x02` symbols), then the `library` production. A
 /// plan without a library policy keeps its version 1 to 15 bytes.
 pub const LOOP_PLAN_VERSION_LIBRARY: u16 = 16;
-/// The pin rule byte of a version 16 plan whose resets pin whole files.
+/// The loop plan encoding version of a plan that declares no finish tool
+/// ([`TurnPolicy::no_finish`], packet HAR-SUITE-TOOLS): version 16's
+/// layout (every parameter as `param13`, the typed tail, the `later`
+/// production as written, the pin rule as a byte either way), then the
+/// library as an option (`0x01` none, `0x02` the `library` production),
+/// then the session end `0x02` (the turn source's end closes the run).
+/// Every version 17 plan has a turn policy whose turns end with a text
+/// reply; no plan of an earlier version is without a finish tool, and a
+/// plan with one keeps its version 1 to 16 bytes.
+pub const LOOP_PLAN_VERSION_NO_FINISH: u16 = 17;
+/// The one session end byte a version 17 plan carries: the plan declares
+/// no finish tool, and the run closes when the turn source ends.
+const SESSION_END_AT_SOURCE: u8 = 0x02;
+/// The pin rule byte of a version 16 or 17 plan whose resets pin whole
+/// files.
 const PIN_RULE_WHOLE: u8 = 0x01;
 /// Most hits one library query asks for and one answer holds (packet
 /// LIB-PORT).
@@ -1462,6 +1491,16 @@ pub struct TurnPolicy {
     /// offered. Under a listed source the turn is one the plan lists. Needs
     /// a prefix-stable history.
     pub later_tools: Vec<LaterTool>,
+    /// Packet HAR-SUITE-TOOLS. `true` makes the plan version 17: the plan
+    /// declares no finish tool, so the model cannot end the session. The
+    /// run closes when the turn source ends ([`LoopOutcome::TurnsDone`]),
+    /// at a budget, at the wall or at the context stop, and a call named
+    /// `finish` is refused as any name the plan does not declare
+    /// ([`CallRefusal::UnknownTool`]). Needs `text_yields` (a turn ends one
+    /// way, a session ends one way), and a plan with no finish verifier
+    /// (and so no attempt policy, which needs one): it judges a finish. `false` keeps
+    /// the one finish tool of every plan of version 1 to 16.
+    pub no_finish: bool,
 }
 
 /// A tool offered only from a later user turn (packet HAR-LATE).
@@ -1680,7 +1719,9 @@ impl LoopPlan {
             .is_some_and(|t| !t.later_tools.is_empty());
         let pins = p.policy.graph.is_some_and(|g| g.symbol_pins);
         let typed = offers_typed(p.tools.iter().map(|t| &t.offer));
+        let no_finish = p.policy.turns.as_ref().is_some_and(|t| t.no_finish);
         let version = match (&p.archive, &p.verifier) {
+            _ if no_finish => LOOP_PLAN_VERSION_NO_FINISH,
             _ if p.policy.library.is_some() => LOOP_PLAN_VERSION_LIBRARY,
             _ if pins => LOOP_PLAN_VERSION_SYMBOL_PINS,
             _ if later => LOOP_PLAN_VERSION_LATER_TOOLS,
@@ -1745,6 +1786,29 @@ impl LoopPlan {
         }
         if version == LOOP_PLAN_VERSION_TYPED {
             put_typed_tail(&mut out, p);
+            return out;
+        }
+        if version == LOOP_PLAN_VERSION_NO_FINISH {
+            // Packet HAR-SUITE-TOOLS: version 16's layout with the library
+            // as an option, then the session end.
+            put_typed_tail(&mut out, p);
+            put_later(&mut out, &p.policy);
+            put_u8(
+                &mut out,
+                if pins {
+                    PIN_RULE_SYMBOLS
+                } else {
+                    PIN_RULE_WHOLE
+                },
+            );
+            match &p.policy.library {
+                None => put_u8(&mut out, 0x01),
+                Some(library) => {
+                    put_u8(&mut out, 0x02);
+                    put_library(&mut out, library);
+                }
+            }
+            put_u8(&mut out, SESSION_END_AT_SOURCE);
             return out;
         }
         if version == LOOP_PLAN_VERSION_LATER_TOOLS
@@ -1969,6 +2033,62 @@ impl LoopPlan {
         let mut policy = RunPolicy::default();
         let (archive, verifier) = match version {
             LOOP_PLAN_VERSION_TYPED => read_typed_tail(&mut r, &mut policy)?,
+            LOOP_PLAN_VERSION_NO_FINISH => {
+                // Packet HAR-SUITE-TOOLS: version 16's layout with the
+                // library as an option, then the session end. The version
+                // is the missing finish tool.
+                let read = read_typed_tail(&mut r, &mut policy)?;
+                let at = r.at();
+                let later = read_later(&mut r)?;
+                if !later.is_empty() {
+                    match &mut policy.turns {
+                        Some(turns) => turns.later_tools = later,
+                        None => {
+                            return Err(r.refuse_at(
+                                at,
+                                "a plan that offers a tool from a later user turn and has no turn policy",
+                                format!("later_tools={}, turns=none", later.len()),
+                            ))
+                        }
+                    }
+                }
+                let (at, tag) = r.tag("pin rule")?;
+                match tag {
+                    PIN_RULE_WHOLE => {}
+                    PIN_RULE_SYMBOLS => match &mut policy.graph {
+                        Some(g) => g.symbol_pins = true,
+                        None => {
+                            return Err(r.refuse_at(
+                                at,
+                                "a version 17 plan whose resets pin symbols and that has no graph policy",
+                                "graph=none",
+                            ))
+                        }
+                    },
+                    other => return Err(r.unknown_tag("pin rule", at, other)),
+                }
+                let (at, tag) = r.tag("plan library")?;
+                match tag {
+                    0x01 => {}
+                    0x02 => policy.library = Some(read_library(&mut r)?),
+                    other => return Err(r.unknown_tag("plan library", at, other)),
+                }
+                let (at, tag) = r.tag("session end")?;
+                if tag != SESSION_END_AT_SOURCE {
+                    return Err(r.unknown_tag("session end", at, tag));
+                }
+                match &mut policy.turns {
+                    Some(turns) => turns.no_finish = true,
+                    None => {
+                        return Err(r.refuse_at(
+                            at,
+                            "a version 17 plan with no turn policy (the turn source's end closes its run)",
+                            "turns=none",
+                        ))
+                    }
+                }
+                read
+            }
             LOOP_PLAN_VERSION_LATER_TOOLS
             | LOOP_PLAN_VERSION_SYMBOL_PINS
             | LOOP_PLAN_VERSION_LIBRARY => {
@@ -2462,6 +2582,7 @@ fn read_turns(r: &mut Reader<'_>) -> Result<TurnPolicy, OmError> {
         source,
         text_yields: false,
         later_tools: Vec::new(),
+        no_finish: false,
     })
 }
 
@@ -2794,12 +2915,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_LATER_TOOLS
         && found != LOOP_PLAN_VERSION_SYMBOL_PINS
         && found != LOOP_PLAN_VERSION_LIBRARY
+        && found != LOOP_PLAN_VERSION_NO_FINISH
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH}"
             ),
         ));
     }
@@ -3422,10 +3544,13 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
             recall += 1;
         }
     }
-    if finish != 1 {
+    // Packet HAR-SUITE-TOOLS: a plan whose turn policy says so declares no
+    // finish tool; every other plan declares exactly one.
+    let no_finish = p.policy.turns.as_ref().is_some_and(|t| t.no_finish);
+    if finish != usize::from(!no_finish) {
         return Err(broken(
-            "a plan needs exactly one finish tool",
-            format!("finish_tools={finish}"),
+            "a plan needs exactly one finish tool, and a plan whose turn policy ends the session at the turn source (no_finish) declares none",
+            format!("finish_tools={finish}, no_finish={no_finish}"),
         ));
     }
     let wanted = usize::from(p.archive.is_some());
@@ -3632,6 +3757,26 @@ fn check_turns(p: &LoopPlanParts, yields: usize) -> Result<(), Broken> {
             "a plan whose turns end with a text reply (text yields) needs a prefix-stable history",
             "text_yields=true, prefix_stable=false",
         ));
+    }
+    if turns.no_finish {
+        // Packet HAR-SUITE-TOOLS: with no finish tool the turn source's end
+        // is the one way the session ends, so a turn ends one way too (a
+        // text reply), and nothing that judges a finish has a finish to
+        // judge (a finish verifier, and with it an attempt policy).
+        if !turns.text_yields {
+            return Err(broken(
+                "a plan with no finish tool (no_finish) needs turns that end with a text reply (text yields)",
+                "no_finish=true, text_yields=false",
+            ));
+        }
+        if p.verifier.is_some() {
+            return Err(broken(
+                "a plan with no finish tool (no_finish) cannot name a finish verifier (it judges a finish)",
+                "no_finish=true, verifier=some",
+            ));
+        }
+        // An attempt policy needs a finish verifier (`check_policy`,
+        // above), so the rule just applied rules it out too.
     }
     if p.task.is_empty() {
         return Err(broken(
@@ -9079,7 +9224,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 17;
+        bytes[12] = 18;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -10950,6 +11095,7 @@ mod tests {
             source: TurnSource::Listed(vec![b"second".to_vec()]),
             text_yields: false,
             later_tools: Vec::new(),
+            no_finish: false,
         });
         let with_turns = check(turned.clone());
         assert_eq!(with_turns.last(), Some(&b'd'));
@@ -12116,6 +12262,7 @@ mod tests {
             source: TurnSource::Listed(vec![b"second".to_vec()]),
             text_yields: true,
             later_tools: Vec::new(),
+            no_finish: false,
         });
         p
     }
@@ -12228,6 +12375,7 @@ mod tests {
             },
             text_yields: true,
             later_tools: Vec::new(),
+            no_finish: false,
         });
         let plan = LoopPlan::new(port).unwrap();
         assert_eq!(LoopPlan::decode(&plan.encode()).unwrap(), plan);
@@ -13376,6 +13524,333 @@ mod tests {
         }];
         let e = message(LoopPlan::new(p).unwrap_err());
         assert!(e.contains("one of the loop's own tools"), "{e}");
+    }
+
+    /// Packet HAR-SUITE-TOOLS: `p`, which has a text-yield turn policy,
+    /// with its finish tool taken out and the turn policy saying so.
+    fn without_finish(mut p: LoopPlanParts) -> LoopPlanParts {
+        p.tools.retain(|t| !matches!(t.target, ToolTarget::Finish));
+        p.policy.turns.as_mut().unwrap().no_finish = true;
+        p
+    }
+
+    /// The version 16 encodings of this module's fixtures as the build
+    /// before packet HAR-SUITE-TOOLS wrote them (`om-ir` at `d84bbc5`,
+    /// printed by a test run there on 2026-12-21): a plan with a finish
+    /// tool keeps its bytes. Versions 1 to 15 are held by the pin tests
+    /// above, which this packet leaves as they were.
+    #[test]
+    fn plans_with_a_finish_tool_keep_the_bytes_of_the_build_before() {
+        let plans: [(&str, LoopPlanParts, usize, u64); 6] = [
+            ("parts", parts(), 844, 0x621aca7e2421adb7),
+            ("policy", policy_parts(), 1419, 0x9447da44eccf9ac8),
+            ("code", code_parts(), 1568, 0x90dce5892390639e),
+            ("pins", pin_parts(), 1568, 0xeb5684aeb53bc6f3),
+            ("later", later_parts(), 882, 0xd52fa7b79d969c5d),
+            ("text_yield", text_yield_parts(), 859, 0x0e7a72d50a92426c),
+        ];
+        for (name, p, len, pin) in plans {
+            let bytes = LoopPlan::new(with_library(p)).unwrap().encode();
+            assert_eq!(
+                (bytes[12], bytes.len(), fnv(&bytes)),
+                (16, len, pin),
+                "{name}"
+            );
+        }
+    }
+
+    /// Packet HAR-SUITE-TOOLS: a plan with no finish tool is version 17:
+    /// the version 16 layout with the library as an option, then the
+    /// session end. It round trips and resists damage beside a later tool,
+    /// a library and symbol pins, and it is the same parts' older encoding
+    /// with those bytes in place of the finish tool's.
+    #[test]
+    fn a_plan_with_no_finish_tool_is_version_17_round_trips_and_resists_damage() {
+        let p = without_finish(text_yield_parts());
+        let plan = LoopPlan::new(p.clone()).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &[17, 0]);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        let turns = back.parts().policy.turns.as_ref().unwrap();
+        assert!(turns.no_finish && turns.text_yields);
+        assert!(back.tool(b"finish").is_none());
+        assert_eq!(back.encode(), bytes);
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        // No request offers a finish: the offers are the declared tools.
+        let names: Vec<Vec<u8>> = plan.offers_at(1).into_iter().map(|o| o.name).collect();
+        assert_eq!(
+            names,
+            vec![b"remote".to_vec(), b"run".to_vec(), b"plain".to_vec()]
+        );
+        // The tail: an empty later list, the whole-file pin rule, no
+        // library, the session end.
+        assert!(
+            bytes.ends_with(&[0, 0, 0, 0, 0x01, 0x01, 0x02]),
+            "{bytes:?}"
+        );
+        // The bytes are the version 14 encoding of the same tools and
+        // policy with a later tool (the typed layout, then the later
+        // list), then the three bytes; the turn policy's flag is nowhere
+        // else in them.
+        let mut later = p.clone();
+        later.policy.turns.as_mut().unwrap().later_tools = vec![LaterTool {
+            name: b"remote".to_vec(),
+            from_turn: 2,
+        }];
+        let seventeen = LoopPlan::new(later.clone()).unwrap().encode();
+        assert_eq!(&seventeen[12..14], &[17, 0]);
+        let mut with_finish = later.clone();
+        with_finish.policy.turns.as_mut().unwrap().no_finish = false;
+        with_finish.tools.insert(0, parts().tools[0].clone());
+        let fourteen = LoopPlan::new(with_finish).unwrap().encode();
+        assert_eq!(&fourteen[12..14], &[14, 0]);
+        // The finish declaration: name, description, one parameter, target.
+        let mut finish_decl = Vec::new();
+        put_tool_decl(&mut finish_decl, &parts().tools[0], true);
+        let at = 14 + 4 + 6 + 4 + 4 + 4;
+        assert_eq!(&fourteen[at..at + finish_decl.len()], &finish_decl[..]);
+        let mut expected = fourteen[..at].to_vec();
+        expected.extend_from_slice(&fourteen[at + finish_decl.len()..]);
+        expected[12] = 17;
+        expected[at - 4..at].copy_from_slice(&3u32.to_le_bytes());
+        expected.extend_from_slice(&[0x01, 0x01, 0x02]);
+        assert_eq!(seventeen, expected);
+        let back = LoopPlan::decode(&seventeen).unwrap();
+        assert_eq!(
+            back.parts()
+                .policy
+                .turns
+                .as_ref()
+                .unwrap()
+                .later_tools
+                .len(),
+            1
+        );
+        assert_eq!(back.encode(), seventeen);
+        hostile(&seventeen, LoopPlan::decode, LoopPlan::encode);
+
+        // Beside a library: the library behind its tag, then the end.
+        let lib = with_library(p.clone());
+        let lib_plan = LoopPlan::new(lib).unwrap();
+        let lib_bytes = lib_plan.encode();
+        assert_eq!(&lib_bytes[12..14], &[17, 0]);
+        let tail = 32 + 4 + 14 + 4 + 4;
+        assert_eq!(lib_bytes[lib_bytes.len() - 1], 0x02);
+        assert_eq!(
+            &lib_bytes[lib_bytes.len() - tail - 3..lib_bytes.len() - tail - 1],
+            &[0x01, 0x02]
+        );
+        let back = LoopPlan::decode(&lib_bytes).unwrap();
+        assert_eq!(back, lib_plan);
+        assert_eq!(back.parts().policy.library, Some(library_policy()));
+        assert_eq!(back.encode(), lib_bytes);
+        hostile(&lib_bytes, LoopPlan::decode, LoopPlan::encode);
+
+        // Beside symbol pins: the pin rule byte says so and is read back.
+        let mut pinned = pin_parts();
+        pinned.policy.turns = text_yield_parts().policy.turns;
+        let pinned = without_finish(pinned);
+        let pin_plan = LoopPlan::new(pinned).unwrap();
+        let pin_bytes = pin_plan.encode();
+        assert_eq!(&pin_bytes[12..14], &[17, 0]);
+        assert!(pin_bytes.ends_with(&[0x02, 0x01, 0x02]));
+        let back = LoopPlan::decode(&pin_bytes).unwrap();
+        assert_eq!(back, pin_plan);
+        assert!(back.parts().policy.graph.unwrap().symbol_pins);
+        assert_eq!(back.encode(), pin_bytes);
+        // The same plan with whole-file pins is another plan, read back so.
+        let mut whole = pin_parts();
+        whole.policy.graph.as_mut().unwrap().symbol_pins = false;
+        whole.policy.turns = text_yield_parts().policy.turns;
+        let whole_plan = LoopPlan::new(without_finish(whole)).unwrap();
+        let whole_bytes = whole_plan.encode();
+        assert!(whole_bytes.ends_with(&[0x01, 0x01, 0x02]));
+        let back = LoopPlan::decode(&whole_bytes).unwrap();
+        assert!(!back.parts().policy.graph.unwrap().symbol_pins);
+        assert_eq!(back, whole_plan);
+    }
+
+    /// Packet HAR-SUITE-TOOLS: the version 17 forms that are not one
+    /// plan's bytes are refused by name.
+    #[test]
+    fn version_17_bytes_that_break_its_one_form_are_refused_by_name() {
+        let bytes = LoopPlan::new(without_finish(text_yield_parts()))
+            .unwrap()
+            .encode();
+        let n = bytes.len();
+        // The session end byte is closed.
+        for other in [0x00, 0x01, 0x03] {
+            let mut bad = bytes.clone();
+            bad[n - 1] = other;
+            let e = message(LoopPlan::decode(&bad).unwrap_err());
+            assert!(e.contains("session end"), "{other}: {e}");
+        }
+        // So is the library tag.
+        let mut bad = bytes.clone();
+        bad[n - 2] = 0x03;
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(e.contains("plan library"), "{e}");
+        // And the pin rule.
+        let mut bad = bytes.clone();
+        bad[n - 3] = 0x03;
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(e.contains("pin rule"), "{e}");
+        // Symbol pins with no graph policy.
+        let mut bad = bytes.clone();
+        bad[n - 3] = 0x02;
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(
+            e.contains("a version 17 plan whose resets pin symbols and that has no graph policy"),
+            "{e}"
+        );
+        // A version 17 tail on a plan that declares a finish tool: the
+        // version says there is none.
+        let mut typed = text_yield_parts();
+        typed.tools[1].offer.params[2].format = Some(b"date-time".to_vec());
+        let thirteen = LoopPlan::new(typed).unwrap().encode();
+        assert_eq!(&thirteen[12..14], &[13, 0]);
+        let mut with_finish = thirteen.clone();
+        with_finish[12] = 17;
+        with_finish.extend_from_slice(&[0, 0, 0, 0, 0x01, 0x01, 0x02]);
+        let e = message(LoopPlan::decode(&with_finish).unwrap_err());
+        assert!(
+            e.contains("a plan needs exactly one finish tool")
+                && e.contains("finish_tools=1, no_finish=true"),
+            "{e}"
+        );
+        // A version 17 tail on a plan with no turn policy.
+        let mut typed = parts();
+        typed.tools[1].offer.params[2].format = Some(b"date-time".to_vec());
+        let thirteen = LoopPlan::new(typed).unwrap().encode();
+        let mut no_turns = thirteen.clone();
+        no_turns[12] = 17;
+        no_turns.extend_from_slice(&[0, 0, 0, 0, 0x01, 0x01, 0x02]);
+        let e = message(LoopPlan::decode(&no_turns).unwrap_err());
+        assert!(
+            e.contains("a version 17 plan with no turn policy") && e.contains("turns=none"),
+            "{e}"
+        );
+        // A later tool on a plan with no turn policy is named first.
+        let mut later_no_turns = thirteen.clone();
+        later_no_turns[12] = 17;
+        later_no_turns.extend_from_slice(&1u32.to_le_bytes());
+        later_no_turns.extend_from_slice(&6u32.to_le_bytes());
+        later_no_turns.extend_from_slice(b"remote");
+        later_no_turns.extend_from_slice(&2u32.to_le_bytes());
+        later_no_turns.extend_from_slice(&[0x01, 0x01, 0x02]);
+        let e = message(LoopPlan::decode(&later_no_turns).unwrap_err());
+        assert!(
+            e.contains("a plan that offers a tool from a later user turn and has no turn policy")
+                && e.contains("later_tools=1, turns=none"),
+            "{e}"
+        );
+        // An older version's bytes with the finish tool cut out are not a
+        // plan: version 12 always declares one.
+        let twelve = LoopPlan::new(text_yield_parts()).unwrap().encode();
+        let mut finish_decl = Vec::new();
+        put_tool_decl(&mut finish_decl, &parts().tools[0], false);
+        let at = 14 + 4 + 6 + 4 + 4 + 4;
+        assert_eq!(&twelve[at..at + finish_decl.len()], &finish_decl[..]);
+        let mut cut = twelve[..at].to_vec();
+        cut[at - 4..at].copy_from_slice(&3u32.to_le_bytes());
+        cut.extend_from_slice(&twelve[at + finish_decl.len()..]);
+        let e = message(LoopPlan::decode(&cut).unwrap_err());
+        assert!(
+            e.contains("a plan needs exactly one finish tool")
+                && e.contains("finish_tools=0, no_finish=false"),
+            "{e}"
+        );
+        // A version this build does not know is refused naming 17 among
+        // the ones it does.
+        let mut eighteen = bytes.clone();
+        eighteen[12] = 18;
+        let e = message(LoopPlan::decode(&eighteen).unwrap_err());
+        assert!(e.contains("version=18") && e.contains(",16,17"), "{e}");
+    }
+
+    /// Packet HAR-SUITE-TOOLS: each rule of a plan with no finish tool is
+    /// checked and named.
+    #[test]
+    fn the_rules_of_a_plan_with_no_finish_tool_are_checked_and_named() {
+        // The flag with a finish tool still declared, and no flag with
+        // none declared.
+        let mut still = text_yield_parts();
+        still.policy.turns.as_mut().unwrap().no_finish = true;
+        let e = message(LoopPlan::new(still).unwrap_err());
+        assert!(e.contains("finish_tools=1, no_finish=true"), "{e}");
+        let mut none = text_yield_parts();
+        none.tools.remove(0);
+        let e = message(LoopPlan::new(none).unwrap_err());
+        assert!(e.contains("finish_tools=0, no_finish=false"), "{e}");
+        // Two finish tools are refused under either.
+        let mut two = text_yield_parts();
+        let mut second = parts().tools[0].clone();
+        second.offer.name = b"done".to_vec();
+        two.tools.push(second);
+        let e = message(LoopPlan::new(two.clone()).unwrap_err());
+        assert!(e.contains("finish_tools=2, no_finish=false"), "{e}");
+        two.policy.turns.as_mut().unwrap().no_finish = true;
+        let e = message(LoopPlan::new(two).unwrap_err());
+        assert!(e.contains("finish_tools=2, no_finish=true"), "{e}");
+        // A plan with no turn policy and no finish tool.
+        let mut bare = parts();
+        bare.tools.remove(0);
+        let e = message(LoopPlan::new(bare).unwrap_err());
+        assert!(e.contains("finish_tools=0, no_finish=false"), "{e}");
+        // Turns that end with a yield tool: the flag needs text yields.
+        let mut yielding = text_yield_parts();
+        yielding.tools.remove(0);
+        yielding.tools.push(ToolDecl {
+            offer: offer("yield_turn", Vec::new()),
+            target: ToolTarget::Yield,
+        });
+        let turns = yielding.policy.turns.as_mut().unwrap();
+        turns.text_yields = false;
+        turns.no_finish = true;
+        let e = message(LoopPlan::new(yielding).unwrap_err());
+        assert!(
+            e.contains("needs turns that end with a text reply")
+                && e.contains("no_finish=true, text_yields=false"),
+            "{e}"
+        );
+        // A finish verifier has nothing to judge.
+        let mut verified = without_finish(text_yield_parts());
+        verified.verifier = Some(FinishVerifier {
+            name: b"engineering_verify".to_vec(),
+        });
+        let e = message(LoopPlan::new(verified).unwrap_err());
+        assert!(
+            e.contains("cannot name a finish verifier")
+                && e.contains("no_finish=true, verifier=some"),
+            "{e}"
+        );
+        // An attempt policy needs a verifier, so it is refused with or
+        // without one.
+        let mut attempts = without_finish(text_yield_parts());
+        attempts.policy.attempts = Some(AttemptPolicy { stall_limit: 3 });
+        let e = message(LoopPlan::new(attempts.clone()).unwrap_err());
+        assert!(
+            e.contains("an attempt policy needs a finish verifier"),
+            "{e}"
+        );
+        attempts.verifier = Some(FinishVerifier {
+            name: b"engineering_verify".to_vec(),
+        });
+        let e = message(LoopPlan::new(attempts).unwrap_err());
+        assert!(e.contains("cannot name a finish verifier"), "{e}");
+        // A port source, hooks and a live policy stand beside it.
+        let mut port = without_finish(text_yield_parts());
+        port.policy.turns.as_mut().unwrap().source = TurnSource::Port {
+            name: b"next_turn".to_vec(),
+        };
+        port.policy.hooks = true;
+        port.policy.live = Some(LivePolicy {
+            summary_grace_millis: 30_000,
+        });
+        let plan = LoopPlan::new(port).unwrap();
+        assert_eq!(&plan.encode()[12..14], &[17, 0]);
+        assert_eq!(LoopPlan::decode(&plan.encode()).unwrap(), plan);
     }
 
     fn library_answer() -> LibraryAnswer {

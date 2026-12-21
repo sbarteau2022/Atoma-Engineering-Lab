@@ -37,6 +37,7 @@ fn with_text_yields(mut p: LoopPlanParts, source: TurnSource) -> LoopPlanParts {
         source,
         text_yields: true,
         later_tools: Vec::new(),
+        no_finish: false,
     });
     p
 }

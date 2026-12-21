@@ -21,6 +21,7 @@ mod agent_later_tools;
 mod agent_library;
 mod agent_live;
 mod agent_loop;
+mod agent_no_finish;
 mod agent_notice;
 mod agent_policy;
 mod agent_replay;

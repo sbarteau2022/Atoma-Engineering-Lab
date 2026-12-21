@@ -5,7 +5,8 @@ server, and the suite's checker scores what was logged.
 
 Provenance: written in this repository (2026-12-20) for the shared PR-HAR-1
 adapter. Needs the pinned suite (tests/suite_paths.py) and an om-loop
-binary built with --mcp-arg, --turns-tool and --text-yields; no network.
+binary built with --mcp-arg, --turns-tool, --text-yields and
+--no-builtin-tools; no network.
 
 Usage: HAR1_SUITE=... HAR1_SUITE_PYTHON=... HAR1_SUITE_PYTHON_S=... \\
        HAR1_OM_LOOP=PATH/om-loop python3 -I -B scripts/har1/tests/test_e2e_run.py
@@ -24,6 +25,9 @@ removed, no conversion refusal: the function documents convert and om-loop's
 offer takes them). HAR1_E2E_ONLY (comma-separated entry ids) narrows the
 list; HAR1_E2E_JOBS sets the parallel runs (default 4).
 
+- Every run: each request om-loop sent offers the entry's functions and
+  nothing of om-loop's own (no `finish`, no `shell`), and the record carries
+  that and the run's limits.
 - RIGHT: each run passes the checker, ends by the turn source's end
   (TurnsDone) or, where the fixture's counts pass om-loop's stop at 900/1000
   of --context-window, ends at the context cap and fails (shown by the
@@ -68,8 +72,8 @@ class Scripted:
     """A loopback endpoint answering /v1/chat/completions from a fixed list
     of replies, one per request, in order."""
 
-    def __init__(self, turns):
-        self.replies = []
+    def __init__(self, turns, first=()):
+        self.replies = list(first)
         for t, calls in enumerate(turns, start=1):
             if calls:
                 self.replies.append({"tool_calls": [
@@ -104,7 +108,8 @@ class Scripted:
                 if "tool_calls" in r:
                     msg["tool_calls"] = r["tool_calls"]
                 doc = {"id": f"x{me.served}", "object": "chat.completion", "choices": [
-                    {"index": 0, "message": msg, "finish_reason": "tool_calls" if "tool_calls" in r else "stop"}]}
+                    {"index": 0, "message": msg,
+                     "finish_reason": r.get("finish_reason") or ("tool_calls" if "tool_calls" in r else "stop")}]}
                 prompt = -(-len(body) // 4)
                 reply = -(-len(json.dumps(msg)) // 4)
                 doc["usage"] = {"prompt_tokens": prompt, "completion_tokens": reply, "total_tokens": prompt + reply}
@@ -139,19 +144,24 @@ def read_record(path):
     return out
 
 
-def run_one(manifest, results, eid, turns, arm_label):
-    ep = Scripted(turns)
+def run_one(manifest, results, eid, turns, arm_label, options=(), first=()):
+    """One `adapter.py run`. `options` are further `run` options (a track
+    and its two options); `first` are scripted replies served before the
+    turns' own."""
+    ep = Scripted(turns, first)
+    track = options[options.index("--track") + 1] if "--track" in options else "PR-HAR-1"
     try:
         p = subprocess.run([sys.executable, "-I", "-B", ADAPTER, "run", *suite_argv(), "--manifest", manifest,
                             "--entry", eid, "--arm", "OM-A", "--om-loop", OM_LOOP, "--endpoint", ep.base(),
-                            "--model", "scripted", "--no-lane", "--results", os.path.join(results, arm_label)],
+                            "--model", "scripted", "--no-lane", "--results", os.path.join(results, arm_label),
+                            *options],
                            capture_output=True)
     finally:
         ep.stop()
     if p.returncode != 0:
         raise AssertionError(f"{eid} ({arm_label}): adapter run exited {p.returncode}: "
                              f"{p.stderr.decode(errors='replace')[-1500:]}")
-    run_dir = os.path.join(results, arm_label, "PR-HAR-1", "OM-A", eid)
+    run_dir = os.path.join(results, arm_label, track, "OM-A", eid)
     rec = read_record(os.path.join(run_dir, "record.txt"))
     return rec, run_dir, ep.served, ep.extra
 
@@ -299,6 +309,7 @@ class EndToEnd(unittest.TestCase):
             used = int(last["prompt_tokens"]) + int(last["completion_tokens"]) + adapter.MAX_NEW_TOKENS
             self.assertGreater(used * 1000, adapter.CONTEXT_CAP * 900, (eid, used))
             self.assertEqual(rec["pass"], "0", eid)
+        self.only_the_entry_functions_are_offered(eid, rec, run_dir)
         self.assertEqual(rec["replay"], "pass", (eid, rec))
         k, _, n = rec["audit"].partition("/")
         self.assertEqual(k, n, (eid, rec["audit"], rec["audit_misses"]))
@@ -308,6 +319,92 @@ class EndToEnd(unittest.TestCase):
         # What the relay counted equals what the endpoint served.
         ex = [e for e in adapter_log.read(os.path.join(run_dir, "endpoint.log")) if e["kind"] == "exchange"]
         self.assertEqual(len(ex), served, eid)
+
+    def test_a_scripted_finish_and_shell_are_refused_and_the_track_options_reach_om_loop(self):
+        """One multi-turn entry under --track PR-HAR-1-API with both track
+        options: the endpoint's first two replies call `finish` and `shell`,
+        which om-loop refuses as unknown tools (the tool server never sees
+        them), its third is cut at the output cap (`finish_reason` length:
+        counted in the record, and no turn is handed over on it), the
+        session goes on to its last turn and passes the checker; every
+        request carries the output cap given, and the record the two
+        values."""
+        ids = [e for e in self.ids if adapter.category_of(e) in adapter.MULTI
+               and self.right[e][1][0]["end"] == "arm_stop_turns_done"]
+        if not ids:
+            self.assertTrue(ONLY, "no multi-turn entry ran to its turns' end")
+            return
+        eid = ids[0]
+        gt = self.right[eid][0]
+        first = [{"tool_calls": [{"id": "call_f", "type": "function",
+                                  "function": {"name": "finish", "arguments": "{\"summary\":\"done\"}"}}]},
+                 {"tool_calls": [{"id": "call_s", "type": "function",
+                                  "function": {"name": "shell", "arguments": "{\"script\":\"true\"}"}}]},
+                 {"content": "half a", "finish_reason": "length"}]
+        window, cap = 4 * adapter.CONTEXT_CAP, 2 * adapter.MAX_NEW_TOKENS
+        rec, run_dir, served, extra = run_one(
+            self.manifest, os.path.join(self.root, "track"), eid, gt, "right",
+            options=("--track", adapter.TRACK_API, "--context-window", str(window),
+                     "--max-output-tokens", str(cap)), first=first)
+        self.assertEqual((rec["track"], rec["context_window"], rec["max_output_tokens"]),
+                         (adapter.TRACK_API, str(window), str(cap)), rec)
+        self.assertEqual((rec["end"], rec["pass"], rec["replay"]), ("arm_stop_turns_done", "1", "pass"), rec)
+        self.assertEqual((rec["om_loop_builtin_tools"], rec["replies_cut_at_output_cap"]), ("none", "1"), rec)
+        self.assertEqual(extra, 0, eid)
+        self.assertEqual(served, len(self.replies_of(gt)) + 3, eid)
+        transcript = os.path.join(run_dir, "arm", "transcript")
+        reqs = sorted(f for f in os.listdir(transcript) if f.endswith("-request.json"))
+        bodies = []
+        for f in reqs:
+            with open(os.path.join(transcript, f), encoding="utf-8") as fh:
+                bodies.append(json.load(fh))
+        self.assertEqual({b["max_tokens"] for b in bodies}, {cap}, eid)
+        with open(os.path.join(run_dir, "om-loop.stdout"), encoding="utf-8") as fh:
+            self.assertIn(f"endpoint: context window {window} stated by the operator\n", fh.read(), eid)
+        for b in bodies:
+            self.assertFalse({t["function"]["name"] for t in b["tools"]} & {"finish", "shell"}, eid)
+        # The two calls came back as unknown-tool refusals, and the tool
+        # server executed the ground-truth calls alone.
+        results = {m["tool_call_id"]: m["content"] for m in bodies[2]["messages"] if m.get("role") == "tool"}
+        self.assertIn('tool="finish"', results["call_f"])
+        self.assertIn('tool="shell"', results["call_s"])
+        calls = [(e["tool"], e["args"].decode()) for e in adapter_log.read(os.path.join(run_dir, "adapter.log"))
+                 if e["kind"] == "call"]
+        self.assertEqual(calls, [(n, a) for t in gt for n, a in t], eid)
+        # `report` prints the limits of the track's records.
+        p = subprocess.run([sys.executable, "-I", "-B", ADAPTER, "report", "--results",
+                            os.path.join(self.root, "track")], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"limits {adapter.TRACK_API} OM-A: context window {window}, output cap {cap}", p.stdout)
+        self.assertIn(f"replies cut at the output cap (finish_reason length) {adapter.TRACK_API} OM-A: "
+                      "1 over 1 records", p.stdout)
+
+    declared = {}
+
+    def only_the_entry_functions_are_offered(self, eid, rec, run_dir):
+        """Every request om-loop sent offers the entry's functions and
+        nothing else: no `finish`, no `shell`, not the turn tool (the first
+        request offers every function the suite does not hold back). The
+        record says so from om-loop's own run.txt, and carries the limits
+        the run was given (the fixed ones: no track option here)."""
+        if eid not in self.declared:
+            r = SUITE.bridge("tool-names", eid)
+            self.declared[eid] = (set(r["names"]), {n for ns in r["held_out"].values() for n in ns})
+        names, held = self.declared[eid]
+        self.assertEqual(rec["om_loop_builtin_tools"], "none", (eid, rec))
+        self.assertEqual((rec["context_window"], rec["max_output_tokens"]),
+                         (str(adapter.CONTEXT_CAP), str(adapter.MAX_NEW_TOKENS)), eid)
+        self.assertEqual(rec["replies_cut_at_output_cap"], "0", eid)
+        transcript = os.path.join(run_dir, "arm", "transcript")
+        reqs = sorted(f for f in os.listdir(transcript) if f.endswith("-request.json"))
+        self.assertTrue(reqs, eid)
+        for i, f in enumerate(reqs):
+            with open(os.path.join(transcript, f), encoding="utf-8") as fh:
+                offered = {t["function"]["name"] for t in json.load(fh).get("tools", [])}
+            self.assertFalse(offered & {"finish", "shell", adapter.TURNS_TOOL}, (eid, f, offered))
+            self.assertLessEqual(offered, names, (eid, f, offered - names))
+            if i == 0:
+                self.assertEqual(offered, names - held, (eid, f))
 
     def test_right_script_passes_with_replay_and_audit(self):
         for eid, (gt, (rec, run_dir, served, extra)) in self.right.items():

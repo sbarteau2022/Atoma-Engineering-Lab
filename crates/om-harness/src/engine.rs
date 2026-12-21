@@ -231,6 +231,13 @@ impl Engine {
         Ok(self)
     }
 
+    /// Whether an executor of process commands is attached (packet
+    /// HAR-SUITE-TOOLS: a command that declares no process tool reports
+    /// this from the engine it built, not from its own arguments).
+    pub fn has_process_executor(&self) -> bool {
+        self.process_executor().is_some()
+    }
+
     pub(crate) fn process_executor(&self) -> Option<&dyn Executor> {
         self.executors
             .iter()

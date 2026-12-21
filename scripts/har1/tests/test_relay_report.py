@@ -12,6 +12,15 @@ Usage: python3 -I -B scripts/har1/tests/test_relay_report.py
   URL's own path in front), logs each exchange with the endpoint's own token
   counts, never writes a header, and refuses the request that comes after
   step_limit + 1 replies with calls in one turn (the suite's force-quit).
+- The relay logs the endpoint's finish_reason when it is one of the
+  protocol's words ("length" is a reply cut at the output cap), never free
+  text.
+- Run options: --context-window and --max-output-tokens are refused by name
+  without --track PR-HAR-1-API, and an --arm-flag that needs om-loop's
+  finish tool or shell is refused, each before anything is started.
+- Report limits: the limits of each track and arm are printed with the
+  count of replies cut at the output cap; records of one track and arm
+  under different limits are refused, naming both values.
 - Report: record files written by this test (inputs of the test, not
   results) give a known table: the floor is read on PILOT records only, the
   pools are not mixed, cost is compared only over tasks both arms ended the
@@ -43,8 +52,9 @@ SECRET = "Bearer not-a-key-test-value"
 
 
 class Upstream:
-    def __init__(self):
+    def __init__(self, answer=None):
         self.seen = []
+        self.answer = ANSWER if answer is None else answer
         up = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -56,7 +66,7 @@ class Upstream:
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0)
                 up.seen.append((self.path, self.rfile.read(n), self.headers.get("Authorization")))
-                data = json.dumps(ANSWER).encode()
+                data = json.dumps(up.answer).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
@@ -109,6 +119,37 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(json.loads(ev[0]["calls"]), [["ls", "{\"a\":true}"]])
         with open(log, "rb") as f:
             self.assertNotIn(b"not-a-key-test-value", f.read())
+
+
+    def exchange_of(self, answer):
+        up = Upstream(answer)
+        d = tempfile.mkdtemp(prefix="har1-relay-")
+        log = os.path.join(d, "endpoint.log")
+        relay = proxy.Relay(up.url(), log, None, 3).start()
+        try:
+            self.assertEqual(post(relay.url, b"{}")[0], 200)
+        finally:
+            relay.stop()
+            up.stop()
+        (ev,) = adapter_log.read(log)
+        return ev
+
+    def test_the_finish_reason_is_logged_when_it_is_a_protocol_word(self):
+        cut = {"choices": [{"message": {"role": "assistant", "content": "half a"}, "finish_reason": "length"}],
+               "usage": {"prompt_tokens": 7, "completion_tokens": 512}}
+        self.assertEqual(self.exchange_of(cut)["finish_reason"], "length")
+        called = dict(ANSWER, choices=[dict(ANSWER["choices"][0], finish_reason="tool_calls")])
+        self.assertEqual(self.exchange_of(called)["finish_reason"], "tool_calls")
+        # No word, a word outside the protocol's, and a non-string are not logged.
+        self.assertNotIn("finish_reason", self.exchange_of(ANSWER))
+        for odd in ("anything else\nkind: forged", 7, None):
+            answer = {"choices": [{"message": {"role": "assistant", "content": "x"}, "finish_reason": odd}]}
+            self.assertNotIn("finish_reason", self.exchange_of(answer), odd)
+        self.assertIsNone(proxy._finish_reason(b'{"choices":[{"finish_reason":"length"}]}', "text/plain"))
+        self.assertIsNone(proxy._finish_reason(b"not json", "application/json"))
+        self.assertIsNone(proxy._finish_reason(b'{"choices":[]}', "application/json"))
+        self.assertEqual(proxy._finish_reason(b'{"choices":[{"finish_reason":"length"}]}', "application/json"),
+                         "length")
 
 
 def write_record(root, **kv):
@@ -179,6 +220,165 @@ class ReportTest(unittest.TestCase):
         write_record(root, entry="d1", pool="DEV", read_pool_flag="DEV")
         out = report(root)
         self.assertIn("FLOORED PR-HAR-1-API set M: absent (no PILOT task recorded)", out)
+
+
+class ReportLimits(unittest.TestCase):
+    """The limits a track's runs were given, the replies cut at the output
+    cap, and the refusal to pool records made under different limits."""
+
+    NEW = {"context_window": 262144, "max_output_tokens": 8192, "replies_over_512_tokens": 2}
+
+    def refused(self, root):
+        import argparse
+
+        with self.assertRaises(adapter.AdapterError) as e:
+            adapter.cmd_report(argparse.Namespace(results=root))
+        return str(e.exception)
+
+    def test_the_limits_and_the_cut_replies_are_printed_per_arm(self):
+        root = tempfile.mkdtemp(prefix="har1-limits-")
+        for i, cut in enumerate((0, 3, 1)):
+            write_record(root, entry=f"e{i}", arm="OM-A", replies_cut_at_output_cap=cut, **self.NEW)
+        # Another arm of the same track may have other limits: it is another population.
+        write_record(root, entry="e0", arm="OM-B", replies_cut_at_output_cap=5, replies_over_512_tokens=0,
+                     context_window=16384, max_output_tokens=512)
+        out = report(root)
+        self.assertIn("limits PR-HAR-1-API OM-A: context window 262144, output cap 8192", out)
+        self.assertIn("replies cut at the output cap (finish_reason length) PR-HAR-1-API OM-A: 4 over 3 records", out)
+        self.assertIn("replies over 512 tokens PR-HAR-1-API OM-A: 6 over 3 records", out)
+        self.assertIn("limits PR-HAR-1-API OM-B: context window 16384, output cap 512", out)
+        self.assertIn("replies cut at the output cap (finish_reason length) PR-HAR-1-API OM-B: 5 over 1 records", out)
+
+    def test_a_record_from_before_the_options_has_the_fixed_limits_and_no_cut_count(self):
+        root = tempfile.mkdtemp(prefix="har1-limits-")
+        write_record(root, entry="e0", replies_over_512_tokens=1)
+        write_record(root, entry="e2", replies_over_512_tokens=0)
+        write_record(root, entry="e1", replies_over_512_tokens=1, replies_cut_at_output_cap=2,
+                     context_window=adapter.CONTEXT_CAP, max_output_tokens=adapter.MAX_NEW_TOKENS)
+        out = report(root)
+        self.assertIn("limits PR-HAR-1-API OM-A: context window 16384, output cap 512", out)
+        self.assertIn("replies cut at the output cap (finish_reason length) PR-HAR-1-API OM-A: "
+                      "absent for 2 of 3 records", out)
+        self.assertIn("replies over 512 tokens PR-HAR-1-API OM-A: 2 over 3 records", out)
+
+    def test_records_of_one_track_and_arm_under_different_limits_are_not_pooled(self):
+        root = tempfile.mkdtemp(prefix="har1-limits-")
+        write_record(root, entry="e0", replies_cut_at_output_cap=0, **self.NEW)
+        write_record(root, entry="e1", replies_cut_at_output_cap=0, **dict(self.NEW, context_window=131072))
+        why = self.refused(root)
+        self.assertIn("track PR-HAR-1-API arm OM-A", why)
+        self.assertIn("different context window values", why)
+        self.assertIn("262144 (e0) and 131072 (e1)", why)
+        root = tempfile.mkdtemp(prefix="har1-limits-")
+        write_record(root, entry="e0", replies_cut_at_output_cap=0, **self.NEW)
+        write_record(root, entry="e1", set="S", replies_cut_at_output_cap=0,
+                     **dict(self.NEW, max_output_tokens=4096))
+        why = self.refused(root)
+        self.assertIn("different output cap values", why)
+        self.assertIn("8192 (e0) and 4096 (e1)", why)
+        # A record from before the options beside one under new limits: the fixed 16384 is named.
+        root = tempfile.mkdtemp(prefix="har1-limits-")
+        write_record(root, entry="e0")
+        write_record(root, entry="e1", replies_cut_at_output_cap=0, **self.NEW)
+        self.assertIn("16384 (e0) and 262144 (e1)", self.refused(root))
+        # The command exits 1 with the words on stderr.
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(adapter.main(["report", "--results", root]), 1)
+        self.assertIn("are not pooled", err.getvalue())
+
+
+class RunOptions(unittest.TestCase):
+    """`run` refuses, before it starts anything, a track option outside the
+    track, limits that cannot hold, and an arm flag that needs a tool no
+    run offers."""
+
+    def gate(self, **kv):
+        import argparse
+
+        root = tempfile.mkdtemp(prefix="har1-options-")
+        path = os.path.join(root, "MANIFEST")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("p5 step_limit 20\ntask multi_turn_base_0 set M bucket 0 pool PILOT\n")
+        ns = dict(manifest=path, entry="multi_turn_base_0", track=None, read_pool=None, context_window=None,
+                  max_output_tokens=None, arm="no-such-arm", arm_flag=[])
+        ns.update(kv)
+        with self.assertRaises(adapter.AdapterError) as e:
+            adapter.cmd_run(argparse.Namespace(**ns))
+        self.assertEqual(os.listdir(root), ["MANIFEST"])
+        return str(e.exception)
+
+    def test_the_two_options_belong_to_the_track_alone(self):
+        why = self.gate(context_window=262144)
+        self.assertIn("--context-window is an option of --track PR-HAR-1-API alone", why)
+        self.assertIn("16384", why)
+        why = self.gate(max_output_tokens=8192)
+        self.assertIn("--max-output-tokens is an option of --track PR-HAR-1-API alone", why)
+        self.assertIn("512", why)
+        # With the track both are taken: the next check (the arm) is what refuses.
+        for kv in ({}, {"context_window": 262144}, {"max_output_tokens": 8192},
+                   {"context_window": 262144, "max_output_tokens": 8192}):
+            self.assertIn("arm 'no-such-arm'", self.gate(track="PR-HAR-1-API", **kv), kv)
+        self.assertIn("arm 'no-such-arm'", self.gate())
+
+    def test_the_replies_cut_at_the_output_cap_are_the_forwarded_length_answers(self):
+        up = Upstream({"choices": [{"message": {"role": "assistant", "content": "half a"},
+                                    "finish_reason": "length"}]})
+        d = tempfile.mkdtemp(prefix="har1-cut-")
+        log = os.path.join(d, "endpoint.log")
+        relay = proxy.Relay(up.url(), log, None, 3).start()
+        try:
+            for _ in range(2):
+                post(relay.url, b"{}")
+            up.answer = dict(ANSWER, choices=[dict(ANSWER["choices"][0], finish_reason="tool_calls")])
+            post(relay.url, b"{}")
+            up.answer = ANSWER  # no finish_reason at all
+            post(relay.url, b"{}")
+        finally:
+            relay.stop()
+            up.stop()
+        ex = adapter_log.read(log)
+        self.assertEqual(len(ex), 4)
+        self.assertEqual(adapter.cut_replies(ex), 2)
+        # An exchange the relay answered itself (not forwarded) is no reply of the endpoint.
+        self.assertEqual(adapter.cut_replies([dict(ex[0], forwarded="0")] + ex[1:]), 1)
+        self.assertEqual(adapter.cut_replies([]), 0)
+
+    def test_the_values_a_run_gets(self):
+        import argparse
+
+        def limits(track, window, cap):
+            return adapter.run_limits(argparse.Namespace(track=track, context_window=window, max_output_tokens=cap))
+
+        self.assertEqual(limits(None, None, None), (16384, 512))
+        self.assertEqual(limits("PR-HAR-1-API", None, None), (16384, 512))
+        self.assertEqual(limits("PR-HAR-1-API", 262144, None), (262144, 512))
+        self.assertEqual(limits("PR-HAR-1-API", None, 8192), (16384, 8192))
+        self.assertEqual(limits("PR-HAR-1-API", 262144, 8192), (262144, 8192))
+
+    def test_limits_that_cannot_hold_are_refused(self):
+        self.assertIn("--context-window 0: a positive", self.gate(track="PR-HAR-1-API", context_window=0))
+        self.assertIn("--max-output-tokens -1: a positive", self.gate(track="PR-HAR-1-API", max_output_tokens=-1))
+        why = self.gate(track="PR-HAR-1-API", max_output_tokens=16384)
+        self.assertIn("the output cap 16384 (--max-output-tokens) does not fit in the context window 16384", why)
+        why = self.gate(track="PR-HAR-1-API", context_window=512)
+        self.assertIn("the output cap 512 (--max-output-tokens) does not fit in the context window 512", why)
+        self.assertIn("arm 'no-such-arm'", self.gate(track="PR-HAR-1-API", context_window=513))
+
+    def test_an_arm_flag_that_needs_finish_or_the_shell_is_refused(self):
+        for flags, named in ((["--stall-limit", "3"], "--stall-limit"),
+                             (["--hooks", "--verifier", "engineering_verify"], "--verifier"),
+                             (["--executor-label=slice-a"], "--executor-label"),
+                             (["--legacy-history"], "--legacy-history"),
+                             (["--pre-live-plan"], "--pre-live-plan"),
+                             (["--build-tool", "echo", "--build-tool", "shell"], "--build-tool shell")):
+            why = self.gate(arm="OM-B", arm_flag=flags)
+            self.assertIn(f"--arm-flag {named}: it needs om-loop's finish tool or its shell", why, flags)
+            self.assertIn("--no-builtin-tools", why)
+        # Flags that need neither pass the check.
+        self.assertIsNone(adapter.arm_flags_offer_only_task_tools(
+            ["--hooks", "--build-tool", "echo", "--reset-trigger-permille", "700", "shell"]))
+        self.assertIsNone(adapter.arm_flags_offer_only_task_tools([]))
 
 
 class RunGate(unittest.TestCase):

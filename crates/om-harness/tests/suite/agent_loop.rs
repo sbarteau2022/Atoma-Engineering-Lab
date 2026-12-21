@@ -1296,6 +1296,24 @@ impl om_harness::ToolTransport for OffersOther {
     }
 }
 
+/// Packet HAR-SUITE-TOOLS: an engine says whether it holds an executor of
+/// process commands, which a tool executor is not.
+#[test]
+fn an_engine_says_whether_it_holds_a_process_executor() {
+    assert!(!Engine::without_executor().has_process_executor());
+    let tools_only = Engine::without_executor()
+        .attach(om_harness::ToolExecutor::new(OffersOther).unwrap())
+        .unwrap();
+    assert!(!tools_only.has_process_executor());
+    let rig = Rig::new("process-executor-held");
+    assert!(rig.engine.has_process_executor());
+    let both = rig
+        .engine
+        .attach(om_harness::ToolExecutor::new(OffersOther).unwrap())
+        .unwrap();
+    assert!(both.has_process_executor());
+}
+
 #[test]
 fn an_attached_executor_that_does_not_offer_the_tool_is_refused_at_the_gate() {
     // The executor is attached and offers a different tool; the case is the

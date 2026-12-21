@@ -11,7 +11,8 @@ suite's interpreter and gives every command.
     python3 -I -B scripts/har1/adapter.py p7     --suite DIR --suite-python PY --out P7 [--pool PILOT|all] [--jobs N]
     python3 -I -B scripts/har1/adapter.py run    --suite DIR --suite-python PY --manifest MANIFEST --entry ID
                                                  --arm OM-A|OM-B --om-loop PATH --endpoint URL --model NAME
-                                                 --results DIR [--track PR-HAR-1-API] [--read-pool DEV|HELD-OUT] ...
+                                                 --results DIR [--read-pool DEV|HELD-OUT] ...
+                                                 [--track PR-HAR-1-API [--context-window N] [--max-output-tokens N]]
     python3 -I -B scripts/har1/adapter.py report --results DIR
 
 The driver itself is standard library only and runs under any Python 3.10+;
@@ -52,6 +53,9 @@ TURNS_TOOL = "adapter_next_turn"
 CONTEXT_CAP = 16384
 MAX_NEW_TOKENS = 512
 WALL_PER_TURN = 60
+# om-loop flags that need its `finish` tool or its shell, which no run of
+# this adapter offers (--no-builtin-tools); om-loop refuses each beside it.
+NEEDS_BUILTIN = ("--stall-limit", "--verifier", "--executor-label", "--legacy-history", "--pre-live-plan")
 ADAPTER_FILES = ("adapter.py", "adapter_log.py", "convert.py", "mcp_client.py", "mcp_json.py",
                  "offer_table.py", "proxy.py", "split.py", "suite_bridge.py", "suite_env.py", "tool_server.py")
 
@@ -515,16 +519,19 @@ def cmd_run(a):
     elif t["pool"] != "PILOT" and a.read_pool != t["pool"]:
         raise AdapterError(f"entry {eid!r} is {t['pool']}; reading it needs --read-pool {t['pool']}, "
                            "and the report prints that it was read")
+    context_window, max_output_tokens = run_limits(a)
     if a.arm not in ("OM-A", "OM-B"):
         raise AdapterError(f"arm {a.arm!r}: this adapter attaches OM-A and OM-B (om-loop) only")
     if a.arm == "OM-B" and not a.arm_flag:
         raise AdapterError(
             "OM-B is the run policy on (--hooks, --stall-limit, --memory, the reset flags at their defaults), "
-            "and om-loop as built cannot take it as written: --stall-limit needs --verifier engineering_verify, "
-            "--memory needs the build feature `edge`, and --reset-trigger-permille has no default. Name the "
-            "flags with --arm-flag (each is recorded)")
+            "and om-loop as built cannot take it as written: --stall-limit counts attempts at the finish gate, "
+            "which no run here has (every run offers the entry's functions alone, --no-builtin-tools, and "
+            "om-loop refuses --stall-limit and --verifier beside it), --memory needs the build feature `edge`, "
+            "and --reset-trigger-permille has no default. Name the flags with --arm-flag (each is recorded)")
     if a.arm == "OM-A" and a.arm_flag:
         raise AdapterError("OM-A is om-loop with no optional policy flag; --arm-flag is for OM-B")
+    arm_flags_offer_only_task_tools(a.arm_flag)
     suite = Suite(a.suite, a.suite_python, a.suite_python_s)
     for rel, digest in man["file"].items():
         if sha_file(os.path.join(suite.dir, rel)) != digest:
@@ -550,15 +557,17 @@ def cmd_run(a):
     relay = proxy.Relay(a.endpoint, proxy_log, server_log if t["set"] == "M" else None, step_limit).start()
     interp_sha = sha_file(suite.python)
     cmd = [os.path.abspath(a.om_loop), "--endpoint", relay.url, "--model", a.model, "--out", arm_out,
-           "--tokens-unlimited", "--context-window", str(CONTEXT_CAP),
-           "--max-output-tokens", str(MAX_NEW_TOKENS), "--temperature-milli", "0",
+           "--tokens-unlimited", "--context-window", str(context_window),
+           "--max-output-tokens", str(max_output_tokens), "--temperature-milli", "0",
            "--wall-seconds", str(wall), "--max-turns", str(n_turns * (step_limit + 2)),
            "--max-tool-calls", str(a.max_tool_calls),
            "--mcp-server", suite.python, "--mcp-server-sha256", interp_sha]
     for arg in suite.server_argv(eid, server_log, scratch)[1:]:
         cmd += ["--mcp-arg", arg]
     cmd += mcp_tool_args(tools, held_out)
-    cmd += ["--turns-tool", TURNS_TOOL, "--text-yields"]
+    # Every run, set M and set S, every arm: the requests offer the entry's
+    # functions and nothing of om-loop's own (no `finish`, no `shell`).
+    cmd += ["--turns-tool", TURNS_TOOL, "--text-yields", "--no-builtin-tools"]
     if a.api_key_env:
         cmd += ["--api-key-env", a.api_key_env]
     if a.no_lane:
@@ -624,6 +633,8 @@ def cmd_run(a):
     tokens = (sum(int(e["prompt_tokens"]) + int(e["completion_tokens"]) for e in exchanges
                   if e["forwarded"] == "1") if have_usage else None)
     over_512 = sum(1 for e in exchanges if int(e.get("completion_tokens", 0)) > MAX_NEW_TOKENS)
+    cut = cut_replies(exchanges)
+    builtin = runtxt.get("builtin_tools")
     server_events = adapter_log.read(server_log) if os.path.isfile(server_log) else []
     tool_calls = sum(1 for e in server_events if e["kind"] == "call")
     replay = runtxt.get("replay")
@@ -654,6 +665,10 @@ def cmd_run(a):
         ("model_calls", len(exchanges)),
         ("tokens_endpoint", tokens if tokens is not None else "absent"),
         ("replies_over_512_tokens", over_512),
+        ("context_window", context_window),
+        ("max_output_tokens", max_output_tokens),
+        ("replies_cut_at_output_cap", cut),
+        ("om_loop_builtin_tools", "absent" if builtin is None else builtin.split(" (", 1)[0]),
         ("tool_calls", tool_calls),
         ("step_limit", step_limit),
         ("step_limit_hit", int(relay.step_limit_hit)),
@@ -665,6 +680,46 @@ def cmd_run(a):
     _record_write(os.path.join(run_dir, "record.txt"), rows)
     print(f"run: {eid} {a.arm} pass={int(passed)} end={end} -> {run_dir}/record.txt")
     return 0
+
+
+def cut_replies(exchanges):
+    """How many of the relay's exchanges are answers the endpoint cut at the
+    output cap: forwarded, with the finish_reason `length`."""
+    return sum(1 for e in exchanges if e["forwarded"] == "1" and e.get("finish_reason") == "length")
+
+
+def run_limits(a):
+    """(context window, output cap) of a run. --context-window and
+    --max-output-tokens are options of track PR-HAR-1-API alone (its dated
+    note after the first live pass); every other run keeps the fixed
+    CONTEXT_CAP and MAX_NEW_TOKENS, and the track does too without them."""
+    for flag, value in (("--context-window", a.context_window), ("--max-output-tokens", a.max_output_tokens)):
+        if value is None:
+            continue
+        if a.track != TRACK_API:
+            raise AdapterError(f"{flag} is an option of --track {TRACK_API} alone; a run without that track "
+                               f"keeps the context window {CONTEXT_CAP} and the output cap {MAX_NEW_TOKENS}")
+        if value < 1:
+            raise AdapterError(f"{flag} {value}: a positive whole number of tokens is needed")
+    window = CONTEXT_CAP if a.context_window is None else a.context_window
+    cap = MAX_NEW_TOKENS if a.max_output_tokens is None else a.max_output_tokens
+    if cap >= window:
+        raise AdapterError(f"the output cap {cap} (--max-output-tokens) does not fit in the context window "
+                           f"{window} (--context-window)")
+    return window, cap
+
+
+def arm_flags_offer_only_task_tools(flags):
+    """Refuses an --arm-flag that needs om-loop's `finish` tool or its
+    shell: every run passes --no-builtin-tools, and om-loop refuses these
+    beside it. Checked here so that nothing is written first."""
+    for i, flag in enumerate(flags):
+        name = flag.split("=", 1)[0]
+        if name in NEEDS_BUILTIN or (name == "--build-tool" and flags[i + 1:i + 2] == ["shell"]):
+            what = "--build-tool shell" if name == "--build-tool" else name
+            raise AdapterError(f"--arm-flag {what}: it needs om-loop's finish tool or its shell, and every run of "
+                               "this adapter offers the entry's functions alone (--no-builtin-tools); om-loop "
+                               "refuses the two together")
 
 
 def _turn_one(suite, eid):
@@ -739,10 +794,33 @@ def read_records(results):
     return recs
 
 
+def limits_of(r):
+    """(context window, output cap) a record was made under. A record
+    written before the two track options has neither row; the adapter then
+    passed the fixed CONTEXT_CAP and MAX_NEW_TOKENS to every run."""
+    return (int(r.get("context_window", CONTEXT_CAP)), int(r.get("max_output_tokens", MAX_NEW_TOKENS)))
+
+
+def refuse_mixed_limits(recs):
+    """Records of one track and arm made under different limits are not
+    one population: refuse to pool them, naming both values."""
+    seen = {}
+    for r in sorted(recs, key=lambda r: (r["track"], r["arm"], r["entry"])):
+        key = (r["track"], r["arm"])
+        first = seen.setdefault(key, r)
+        (w0, c0), (w1, c1) = limits_of(first), limits_of(r)
+        for what, x, y in (("context window", w0, w1), ("output cap", c0, c1)):
+            if x != y:
+                raise AdapterError(f"track {r['track']} arm {r['arm']}: records under different {what} values "
+                                   f"are not pooled: {x} ({first['entry']}) and {y} ({r['entry']}); report each "
+                                   "results folder on its own")
+
+
 def cmd_report(a):
     recs = read_records(a.results)
     if not recs:
         raise AdapterError(f"no result records under {a.results!r}")
+    refuse_mixed_limits(recs)
     out = []
     reads = sorted({(r["entry"], r["read_pool_flag"]) for r in recs if r["read_pool_flag"] != "none"})
     for e, p in reads:
@@ -767,6 +845,17 @@ def cmd_report(a):
         audit_txt = (f"{sum(1 for x in aud if x.split('/')[0] == x.split('/')[1])}/{len(aud)} sessions"
                      if aud else "absent")
         out.append(f"{track} | {s} | {pool} | {arm} | {n} | {k} | {up:.4f} | {own}/{n} | {replay} | {audit_txt}")
+    for track, arm in sorted({(t, a_) for t, _, _, a_ in groups}):
+        rs = [r for r in recs if (r["track"], r["arm"]) == (track, arm)]
+        window, cap = limits_of(rs[0])
+        out.append(f"limits {track} {arm}: context window {window}, output cap {cap}")
+        for label, col in (("replies cut at the output cap (finish_reason length)", "replies_cut_at_output_cap"),
+                           ("replies over 512 tokens", "replies_over_512_tokens")):
+            have = [r[col] for r in rs if col in r]
+            if len(have) != len(rs):
+                out.append(f"{label} {track} {arm}: absent for {len(rs) - len(have)} of {len(rs)} records")
+            else:
+                out.append(f"{label} {track} {arm}: {sum(int(v) for v in have)} over {len(rs)} records")
     for track, s in sorted({(t, s) for t, s, _, _ in groups} - set(best)):
         out.append(f"FLOORED {track} set {s}: absent (no PILOT task recorded)")
     for (track, s), up in sorted(best.items()):
@@ -839,6 +928,10 @@ def main(argv=None):
     sp.add_argument("--no-lane", action="store_true")
     sp.add_argument("--results", required=True)
     sp.add_argument("--track")
+    sp.add_argument("--context-window", type=int,
+                    help=f"om-loop's context window, with --track {TRACK_API} only (default {CONTEXT_CAP})")
+    sp.add_argument("--max-output-tokens", type=int,
+                    help=f"om-loop's output cap, with --track {TRACK_API} only (default {MAX_NEW_TOKENS})")
     sp.add_argument("--read-pool", choices=("DEV", "HELD-OUT"))
     sp.add_argument("--max-tool-calls", type=int, default=1000)
     sp.add_argument("--grace", type=int, default=30, help="seconds past om-loop's own bound before the adapter kills it")
