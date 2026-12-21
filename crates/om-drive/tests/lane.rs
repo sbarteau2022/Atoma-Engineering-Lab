@@ -325,6 +325,44 @@ fn a_lane_the_configuration_cannot_hold_is_refused_by_name() {
         e.starts_with("drive.lane:") && e.contains("l_base=1, max_drafts=16"),
         "{e}"
     );
+    // At and either side of the threshold (night review 2026-12-21): a base
+    // one under the lane's longest draft is refused by name, the base of
+    // exactly MAX_DRAFTS opens.
+    let policy_with_base = |l_base: u8| {
+        use om_ir::regulator::{Bases, Calibration, Policy, PolicyVersion, ThrottleRule, Q32_31};
+        Policy::new(
+            PolicyVersion(1),
+            Bases::new(l_base, 1).unwrap(),
+            Mode::Shadow,
+            ThrottleRule::Proportional,
+            6,
+            Calibration::Uncalibrated {
+                value: Q32_31::HALF,
+            },
+            Calibration::Uncalibrated {
+                value: om_drive::unit_weights().unwrap(),
+            },
+        )
+        .unwrap()
+    };
+    let max = om_ir::regulator::MAX_DRAFTS;
+    let mut under = drive_config(&f, Shape::small(), Mode::Shadow);
+    under.regulator = policy_with_base(max - 1);
+    let e = Driver::open(under, &spec, f.identity.clone())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        e.starts_with("drive.lane:")
+            && e.contains(&format!("l_base={}, max_drafts={max}", max - 1)),
+        "{e}"
+    );
+    let mut at = drive_config(&f, Shape::small(), Mode::Shadow);
+    at.regulator = policy_with_base(max);
+    assert!(
+        Driver::open(at, &spec, f.identity.clone()).is_ok(),
+        "a base of exactly MAX_DRAFTS must open the lane"
+    );
     for n in [0u8, 17] {
         let e = Driver::open(
             lane_config(&f, Shape::small(), Mode::Shadow),
