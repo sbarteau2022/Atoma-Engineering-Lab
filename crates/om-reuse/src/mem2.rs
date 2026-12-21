@@ -514,6 +514,10 @@ pub fn cmd_mem2(args: &[String]) -> Result<(), OmError> {
             KINDS[k], reached[k], followed[k], prior[k]
         );
     }
+    if args.iter().any(|a| a == "--diag") {
+        print!("{}", diag(&sessions, &cites, &prior, b));
+        return Ok(());
+    }
     let arms = [Arm::T, Arm::Mru, Arm::Bm25];
     // recall per (split, arm) per session, in basis points.
     let mut held: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
@@ -568,6 +572,73 @@ pub fn cmd_mem2(args: &[String]) -> Result<(), OmError> {
     }
     print!("{out}");
     Ok(())
+}
+
+/// Post-hoc diagnostic, run after the frozen result and deciding nothing:
+/// how often the budget binds, how often T's order and kept set differ from
+/// MRU's, and how the files of the corpus join across sessions.
+fn diag(sessions: &[Session], cites: &[BTreeSet<(u32, u32)>], prior: &[f64; 5], b: u64) -> String {
+    let mut out = String::from("diag post-hoc, decides nothing\n");
+    let (mut n, mut binds, mut same_order, mut same_kept, mut all_pos_fit) = (0, 0, 0, 0, 0);
+    for (s, c) in sessions.iter().zip(cites) {
+        for (i, total, pos) in lookups(s) {
+            let kn = known(s, i);
+            let t = rank(Arm::T, s, &kn, c, i, prior);
+            let m = rank(Arm::Mru, s, &kn, c, i, prior);
+            let (kt, km) = (keep(&t, &kn, b), keep(&m, &kn, b));
+            let (st, sm): (BTreeSet<u32>, BTreeSet<u32>) =
+                (kt.into_iter().collect(), km.into_iter().collect());
+            n += 1;
+            binds += usize::from(total > b);
+            same_order += usize::from(t == m);
+            same_kept += usize::from(st == sm);
+            let pc: u64 = pos.iter().map(|f| u64::from(kn.latest[f].cost)).sum();
+            all_pos_fit += usize::from(pc <= b);
+        }
+    }
+    let _ = writeln!(
+        out,
+        "lookups {n} budget_binds {binds} same_order_T_MRU {same_order} same_kept_T_MRU {same_kept} positives_alone_fit {all_pos_fit}"
+    );
+    // Files by how many sessions read them, and the session-file graph.
+    let mut by: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+    for (k, s) in sessions.iter().enumerate() {
+        for f in &s.files {
+            by.entry(f.as_str()).or_default().insert(k);
+        }
+    }
+    let shared = by.values().filter(|v| v.len() > 1).count();
+    // Union-find over sessions joined by a shared file.
+    let mut par: Vec<usize> = (0..sessions.len()).collect();
+    fn root(p: &mut [usize], mut x: usize) -> usize {
+        while p[x] != x {
+            p[x] = p[p[x]];
+            x = p[x];
+        }
+        x
+    }
+    for v in by.values() {
+        let first = *v.iter().next().unwrap_or(&0);
+        for &k in v {
+            let (a, c) = (root(&mut par, first), root(&mut par, k));
+            par[a] = c;
+        }
+    }
+    let mut comp: BTreeMap<usize, (usize, BTreeSet<&str>)> = BTreeMap::new();
+    for (k, s) in sessions.iter().enumerate() {
+        let r = root(&mut par, k);
+        let e = comp.entry(r).or_default();
+        e.0 += 1;
+        e.1.extend(s.files.iter().map(String::as_str));
+    }
+    let mut sizes: Vec<(usize, usize)> = comp.values().map(|(a, f)| (*a, f.len())).collect();
+    sizes.sort_by(|a, b| b.cmp(a));
+    let _ = writeln!(
+        out,
+        "files {} read_by_more_than_one_session {shared} session_file_components (sessions, files) {sizes:?}",
+        by.len()
+    );
+    out
 }
 
 /// The sessions a next corpus needs when stage A is UNDETERMINED: for each n
