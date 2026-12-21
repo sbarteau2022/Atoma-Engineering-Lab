@@ -248,6 +248,14 @@ fn verify_err(out: &Path) -> String {
 fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
     let dir = TempDir::new("dispatch-parallel");
     let root = repo(dir.path());
+    // Permission bits the merged tree keeps: one file a slice rewrites, one
+    // no slice touches.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |m| std::fs::Permissions::from_mode(m);
+        std::fs::set_permissions(root.join("src/b.rs"), mode(0o755)).unwrap();
+        std::fs::set_permissions(root.join("tests/main.rs"), mode(0o600)).unwrap();
+    }
     let decomp = decomposition(dir.path(), &root, SLICES);
     // Each route holds three runs' replies: one for each dispatch (the
     // third gives packet-b another edit, for the content tamper below).
@@ -320,6 +328,20 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
         "pub fn b() -> u32 {\n    20\n}\n"
     );
     assert!(out.join("merged/src/a/extra.rs").is_file());
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &str| std::fs::metadata(out.join(p)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode("merged/src/b.rs"),
+            0o755,
+            "a slice's file lost its mode"
+        );
+        assert_eq!(
+            mode("merged/tests/main.rs"),
+            0o600,
+            "a base file lost its mode"
+        );
+    }
     assert!(!out.join("merged/.git").exists());
     assert_eq!(manifest_digest(&root, &dir.path().join("x")), base_before);
     assert_eq!(
@@ -426,6 +448,18 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
         e,
         "slice packet-b: the child's run is not the recorded run (its content differs)"
     );
+    let e = tampered("decomposition", &|c| {
+        let f = c.join("plan/decomposition.txt");
+        let text = std::fs::read_to_string(&f).unwrap();
+        std::fs::write(&f, format!("{text}new src/b/\n")).unwrap();
+    });
+    assert_eq!(e, "plan/decomposition.txt is not the plan's decomposition");
+    let e = tampered("template", &|c| {
+        let f = c.join("plan/template.txt");
+        let text = std::fs::read_to_string(&f).unwrap();
+        std::fs::write(&f, text.replacen("wall-seconds 120", "wall-seconds 121", 1)).unwrap();
+    });
+    assert_eq!(e, "plan/template.txt is not the plan's template");
     let e = tampered("removed", &|c| {
         std::fs::remove_dir_all(c.join("slices/packet-b")).unwrap();
     });
