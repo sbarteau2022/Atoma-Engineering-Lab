@@ -97,7 +97,18 @@ fn weights(level: Level, drafted: u32) -> Result<([Q32_31; 17], Q32_31), Why> {
     for k in 0..=drafted {
         let q = div(from_f64(f64::from(k)), width);
         let diff = q.0.abs_diff(mu.0);
-        let exponent = div(Q32_31(i64::try_from(diff).unwrap_or(i64::MAX)), scale);
+        let diff = i64::try_from(diff).map_err(|_| {
+            Why::Bad(refuse(
+                "the distance between k/D and the level does not fit in Q32.31",
+                format!(
+                    "mu_bits={:#018x}, drafted={drafted}, k={k}, q_raw={}, mu_raw={}",
+                    level.mu.to_bits(),
+                    q.0,
+                    mu.0
+                ),
+            ))
+        })?;
+        let exponent = div(Q32_31(diff), scale);
         if !exp_neg_defined(exponent) {
             return Err(Why::Range(refuse(
                 "the exponent is outside exp_neg's range",

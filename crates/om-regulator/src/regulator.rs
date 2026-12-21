@@ -588,7 +588,7 @@ impl Regulator {
                 .op
                 .state_of(seq, key)
                 .ok_or_else(|| not_admitted("regulator.decide", seq, key))?;
-            throttle = Some(self.throttle_record(state));
+            throttle = Some(self.throttle_record(state)?);
         }
 
         let filler = OptionTerms {
@@ -699,7 +699,10 @@ impl Regulator {
             .ok_or_else(|| BenefitRefusal::Refused(not_admitted("regulator.benefit", seq, key)))?;
         let mu = state.mu().ok_or(BenefitRefusal::NoAcceptanceEstimate)?;
         let acceptance = crate::cordic::from_f64(mu);
-        let caps = self.throttle_record(state).caps_used;
+        let caps = self
+            .throttle_record(state)
+            .map_err(BenefitRefusal::Refused)?
+            .caps_used;
         let options = decision.options();
         let filler = Scored {
             action: PlanAction::Speculate {
@@ -734,8 +737,10 @@ impl Regulator {
 
     /// What kappa does to the caps of one stream. Kappa only subtracts
     /// ([`Throttle`]); the widening is zero while no drift estimator exists
-    /// (`H-REGULATOR-01`, [`DriftEstimator`]).
-    fn throttle_record(&self, state: SpecState) -> ThrottleRecord {
+    /// (`H-REGULATOR-01`, [`DriftEstimator`]). Any answer of the estimator
+    /// other than that hole is a refusal naming the answer, never a panic and
+    /// never read as "no widening".
+    fn throttle_record(&self, state: SpecState) -> Result<ThrottleRecord, OmError> {
         let bases = self.policy.bases();
         let reading = reading_of(bases, &state);
         let base = Caps {
@@ -743,9 +748,21 @@ impl Regulator {
             lanes: bases.lanes_base(),
         };
         let (pl, pn) = caps_for(bases, reading.kappa_q);
+        // `caps_for` never exceeds its base (the fraction is at most one
+        // half over one half), and the bases are `u8`; the conversion still
+        // refuses rather than wrap.
+        let narrow = |v: u32, field: &str| {
+            u8::try_from(v).map_err(|_| {
+                refuse(
+                    "regulator.throttle_record",
+                    "a proportional cap exceeds its u8 base",
+                    format!("field={field}, cap={v}"),
+                )
+            })
+        };
         let proportional = Caps {
-            draft: pl as u8,
-            lanes: pn as u8,
+            draft: narrow(pl, "draft")?,
+            lanes: narrow(pn, "lanes")?,
         };
         let band = if reading.status == Status::Strained {
             proportional
@@ -761,18 +778,20 @@ impl Regulator {
         // widening stays zero (H-REGULATOR-01, packet J-10c).
         // Only the named hole maps to zero: any other answer is a defect in
         // this call and must not be read as "no widening".
-        let widening = match DriftEstimator.estimate(None, None) {
-            Err(OmError::Hole {
-                id: HoleId::Regulator01,
-                ..
-            }) => Widening::NONE,
-            other => panic!(
-                "regulator.throttle_record: the drift estimator answered {other:?} without θ; \
-                 only H-REGULATOR-01 is expected until θ is measured"
-            ),
-        };
+        let widening =
+            match DriftEstimator.estimate(None, None) {
+                Err(OmError::Hole {
+                    id: HoleId::Regulator01,
+                    ..
+                }) => Widening::NONE,
+                other => return Err(refuse(
+                    "regulator.throttle_record",
+                    "the drift estimator answered something other than H-REGULATOR-01 without θ",
+                    format!("answer={other:?}"),
+                )),
+            };
         let used = compose(base, Throttle::from_caps(base, in_force), widening);
-        ThrottleRecord {
+        Ok(ThrottleRecord {
             state,
             reading,
             rule,
@@ -780,7 +799,7 @@ impl Regulator {
             caps_proportional: proportional,
             caps_used: used,
             widening: widening.caps(),
-        }
+        })
     }
 
     /// Runs a recorded event again. [`replay`] uses it.

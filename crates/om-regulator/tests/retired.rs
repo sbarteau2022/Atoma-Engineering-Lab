@@ -300,3 +300,21 @@ fn two_hundred_identical_outcomes_advance_every_step_and_hold_the_balance() {
     assert!(held > 0, "the range never ended");
     assert_eq!(feed.steps(), 200);
 }
+
+/// Audit 2026-12-21 finding 7: a level so far below zero that `|k/D - mu|`
+/// does not fit in Q32.31 is refused by name. It used to be clamped to
+/// `i64::MAX` and surface as an exponent-range refusal that named the wrong
+/// cause.
+#[test]
+fn a_distance_outside_q32_31_is_refused_by_name_not_clamped() {
+    let level = om_regulator::retired::Level {
+        mu: -1.0e30,
+        scale: 0.5,
+    };
+    let err = om_regulator::retired::distribution(level, 4).unwrap_err();
+    let text = err.to_string();
+    assert!(
+        text.contains("does not fit in Q32.31"),
+        "unexpected refusal: {text}"
+    );
+}
