@@ -234,3 +234,17 @@ pub struct CachedBlock {
     /// The engine page holding the block now (differs across a restart).
     pub page: PageRef,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefix_index_raw_round_trips() {
+        for v in [PrefixIndex::Pages, PrefixIndex::Dag] {
+            assert_eq!(PrefixIndex::from_raw(v.raw()), Some(v));
+        }
+        assert_eq!(PrefixIndex::from_raw(0), None);
+        assert_eq!(PrefixIndex::from_raw(3), None);
+    }
+}
