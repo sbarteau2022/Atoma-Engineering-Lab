@@ -12,10 +12,10 @@
 //! Graphs are rebuilt by walking [`Graph::neighbours`]. Edge-file bytes are
 //! emitted and parsed back with [`parse_edge_file`]. `Graph` fields stay private.
 
-use crate::graph::{parse_edge_file, Graph, Refuse};
+use crate::graph::{parse_edge_file, Graph, Refuse, MAX_COMPONENT_NODES};
 use crate::hyperbolicity::{control_seed, SplitMix64};
 use crate::sha256_hex;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, BinaryHeap, VecDeque};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -105,6 +105,18 @@ pub fn build_controls(
 ) -> Result<BuiltControls, ControlFail> {
     let graph = parse_edge_file(edge_bytes).map_err(ControlFail::Refuse)?;
     let comp = component_graph(&graph);
+    // Keep the controls on the same refusal ladder as the measurer: the
+    // largest component is the thing whose size is bounded and measured.
+    if comp.n > MAX_COMPONENT_NODES {
+        return Err(ControlFail::Refuse(Refuse::ComponentCeilingExceeded(
+            comp.n,
+        )));
+    }
+    if comp.n < 4 {
+        return Err(ControlFail::Refuse(Refuse::ComponentTooSmallForQuadruple(
+            comp.n,
+        )));
+    }
     let digest = sha256_bytes(edge_bytes);
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut random = Vec::new();
@@ -277,8 +289,8 @@ struct Comp {
 /// Largest connected component, by walking [`Graph::neighbours`].
 ///
 /// Tie on size: the component discovered first when nodes are scanned from 0,
-/// which is the one [`crate::graph::largest_component`] keeps (`max_by_key`
-/// replaces only on a strict greater). Members are renumbered `0..n` in order
+/// the same rule [`crate::graph::largest_component`] now follows (first
+/// strictly larger candidate). Members are renumbered `0..n` in order
 /// of their original id, lowest id first, so the spanning-tree root is local 0.
 fn component_graph(g: &Graph) -> Comp {
     let n_total = g.nodes();
@@ -392,6 +404,9 @@ fn matched_random(
 /// Squared distance is compared as an integer on those 53-bit coordinates, so
 /// the choice does not depend on floating rounding. The returned edges are the
 /// graph before the largest component is taken.
+///
+/// The pair list is never materialised in full: only the `m` best pairs are
+/// kept in a heap, so the memory is `O(m)` instead of `O(n²)`.
 fn flat_graph(n: usize, m: usize, seed: u64) -> Vec<(u32, u32)> {
     if n < 2 || m == 0 {
         return Vec::new();
@@ -403,23 +418,64 @@ fn flat_graph(n: usize, m: usize, seed: u64) -> Vec<(u32, u32)> {
         x[i] = rng.next_u64() >> 11;
         y[i] = rng.next_u64() >> 11;
     }
-    let mut pairs: Vec<(i128, u32, u32)> = Vec::new();
+    // `m` is at most the number of possible pairs; the heap holds only the best.
+    let total_pairs = (n as u64) * ((n as u64) - 1) / 2;
+    let keep = (m as u64).min(total_pairs) as usize;
+    if keep == 0 {
+        return Vec::new();
+    }
+    let mut heap: BinaryHeap<FlatPair> = BinaryHeap::with_capacity(keep);
     for u in 0..n as u32 {
         for v in (u + 1)..n as u32 {
             let dx = x[u as usize] as i128 - x[v as usize] as i128;
             let dy = y[u as usize] as i128 - y[v as usize] as i128;
-            pairs.push((dx * dx + dy * dy, u, v));
+            let item = FlatPair {
+                dist: dx * dx + dy * dy,
+                u,
+                v,
+            };
+            if heap.len() < keep {
+                heap.push(item);
+            } else if let Some(best_worst) = heap.peek() {
+                // BinaryHeap is a max-heap under FlatPair's ordering, so the
+                // root is the largest (worst) of the kept pairs. Replace it
+                // only when the new pair is strictly smaller.
+                if item.cmp(best_worst) == std::cmp::Ordering::Less {
+                    heap.pop();
+                    heap.push(item);
+                }
+            }
         }
     }
-    pairs.sort_unstable();
-    let take = m.min(pairs.len());
-    let mut edges: Vec<(u32, u32)> = pairs
-        .into_iter()
-        .take(take)
-        .map(|(_, u, v)| (u, v))
-        .collect();
+    let mut items: Vec<FlatPair> = heap.into_vec();
+    items.sort_unstable();
+    let mut edges: Vec<(u32, u32)> = items.into_iter().map(|p| (p.u, p.v)).collect();
     edges.sort_unstable();
     edges
+}
+
+/// One candidate pair in [`flat_graph`], ordered so that a *larger* tuple is
+/// the worse candidate (max-heap root = worst of the kept set).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FlatPair {
+    dist: i128,
+    u: u32,
+    v: u32,
+}
+
+impl Ord for FlatPair {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.dist
+            .cmp(&other.dist)
+            .then(self.u.cmp(&other.u))
+            .then(self.v.cmp(&other.v))
+    }
+}
+
+impl PartialOrd for FlatPair {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 /// Largest-component size of an edge list on nodes `0..n`, same tie-break as
@@ -515,4 +571,86 @@ fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
     let mut out = [0u8; 32];
     out.copy_from_slice(&digest);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The full-sort selection `flat_graph` used before c6bc45c, kept here as
+    /// the reference the bounded heap must equal.
+    fn flat_graph_full_sort(n: usize, m: usize, seed: u64) -> Vec<(u32, u32)> {
+        if n < 2 || m == 0 {
+            return Vec::new();
+        }
+        let mut rng = SplitMix64::new(seed);
+        let mut x = vec![0u64; n];
+        let mut y = vec![0u64; n];
+        for i in 0..n {
+            x[i] = rng.next_u64() >> 11;
+            y[i] = rng.next_u64() >> 11;
+        }
+        let mut pairs: Vec<(i128, u32, u32)> = Vec::new();
+        for u in 0..n as u32 {
+            for v in (u + 1)..n as u32 {
+                let dx = x[u as usize] as i128 - x[v as usize] as i128;
+                let dy = y[u as usize] as i128 - y[v as usize] as i128;
+                pairs.push((dx * dx + dy * dy, u, v));
+            }
+        }
+        pairs.sort_unstable();
+        let mut edges: Vec<(u32, u32)> =
+            pairs.into_iter().take(m).map(|(_, u, v)| (u, v)).collect();
+        edges.sort_unstable();
+        edges
+    }
+
+    #[test]
+    fn bounded_heap_selects_the_same_edges_as_the_full_sort() {
+        for n in [0usize, 1, 2, 3, 5, 17, 64, 150] {
+            let total = n * n.saturating_sub(1) / 2;
+            for m in [
+                0usize,
+                1,
+                2,
+                n,
+                2 * n,
+                total.saturating_sub(1),
+                total,
+                total + 7,
+            ] {
+                for seed in [0u64, 1, 0x9e37_79b9_7f4a_7c15] {
+                    assert_eq!(
+                        flat_graph(n, m, seed),
+                        flat_graph_full_sort(n, m, seed),
+                        "n {n} m {m} seed {seed}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Equal distances must break on `(u, v)` as the tuple sort did. Four
+    /// points on a unit square give six pairs in two distance classes.
+    #[test]
+    fn flat_pair_order_breaks_distance_ties_on_ids() {
+        let a = FlatPair {
+            dist: 5,
+            u: 0,
+            v: 3,
+        };
+        let b = FlatPair {
+            dist: 5,
+            u: 1,
+            v: 2,
+        };
+        let c = FlatPair {
+            dist: 4,
+            u: 2,
+            v: 3,
+        };
+        let mut v = vec![a, b, c];
+        v.sort_unstable();
+        assert_eq!(v, vec![c, a, b]);
+    }
 }

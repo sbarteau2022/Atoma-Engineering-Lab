@@ -1,0 +1,92 @@
+Nightly review 2026-12-20 (02:17 Central run), PR 152 (submit/night-fixes-2026-12-20)
+
+Scope
+- Open PRs into main: PR 117 only (head aa34156, up to date with main). Not
+  merged: its body owes MC-1-M1 and MC-T-S1a on the M1 before CERTIFIED and
+  no M1 result exists at its head; comment left on the PR.
+- Merged by day without a night review (2026-12-19 14:17Z to 22:49Z): PRs
+  143, 145, 147, 148, 149, 150, 151, and the harness stack 131, 138, 139,
+  140, 141, 144.
+- Reviewed tonight with mutants: PR 151 (scheduler concurrency, code),
+  PR 150 (relay, code), PR 145 (om-intel verify_cost). PRs 143, 147, 148,
+  149: evidence, records and short script edits; read, no code claim to
+  mutate. CARRIED to the next night, not reviewed: the harness stack (131,
+  138-141, 144; about 300k added lines).
+
+Base: main 2a75612e2a0b85dcb95fbbd64656d36c38b5618ed7c892f033198c0d7d1675c6
+(this branch starts there; nothing to merge in).
+
+Gate at main 2a75612 (cloud, cargo +1.100.1, before the fixes): fold_log
+tests and check, fmt, clippy -D warnings, workspace tests (2609 passed,
+0 failed, 29 ignored), om-freeze verify and check holes, boundary, doc,
+prov syn, claims, wiring, intake parity, SPEC-S1 reader tests and mutants,
+check_readme, scripts/repro/all.sh: all OK.
+
+Mutants (planted in a scratch worktree at main, reverted after each run)
+PR 151
+  W1 width.rs: record any observation, not only the pending answer's   CAUGHT
+  W2 width.rs: pending answer never cleared after its cost              CAUGHT
+  W3 width.rs: a controller refusal not stored as the run's fault       SURVIVED -> F1, CAUGHT after fix
+  W4 width.rs: a second refusal replaces the first (no chain)           CAUGHT after fix (new test)
+  S1 om-sched policy.rs: barrier at overtaken > 8 (not >= 8)            CAUGHT
+  S2 policy.rs: admission preemption allows times_preempted <= 8        CAUGHT
+  S3 policy.rs: recompute held at pages_free <= prompt_pages            SURVIVED -> F2, CAUGHT after fix
+  S4 policy.rs: recompute rule applied with nothing running             CAUGHT after fix (new test)
+  S5 policy.rs: fcfs-reuse preempt tie goes to the earliest             CAUGHT
+  L1 om-ir lane.rs: class rank 8 accepted                               CAUGHT
+  L2 lane.rs: bytes after the lane accepted                             CAUGHT
+  L3 lane.rs: agent id 0 under the some tag accepted                    CAUGHT
+  G1 om-regulator regulator.rs: predictor tie goes to Cells             CAUGHT
+  G2 regulator.rs: predictor with the larger surprise selected          CAUGHT
+PR 150
+  R1 relay.rs: a recorded client_gone answered at once on replay        CAUGHT
+  R2 relay_report.rs: context held whole only if shared > context       SURVIVED, equivalent (see N1)
+PR 145
+  V1 verify_cost.rs: SHA-256 pin check bypassed                         SURVIVED -> F3, CAUGHT after fix
+  V2 verify_cost.rs: one-decimal number accepted as hundredths          CAUGHT
+  V3 verify_cost.rs: parse() ignores check_pins' answer                 SURVIVED, equivalent (see N2)
+
+Findings and fixes (commits on this branch)
+F1 crates/om-drive/src/width.rs WidthPolicy::width (Err arm): a refusal of
+   SV-8's controller is stored as the run's fault (the pipeline stops the
+   driver) and the width answered is max_running; nothing tested it, so
+   swallowing the refusal passed. Fix: test
+   a_controller_refusal_is_the_runs_fault (a cost above MAX_COST, which the
+   core's u64 cost can carry, and a second refusal chained "; then:").
+   Commit 1d9993b.
+F2 crates/om-sched/src/policy.rs FcfsLane::admission: "a request put back
+   by a preemption is admitted only iff pages_free ... covers the pages of
+   its whole prompt" had no test at the line. Fix: test
+   lane_admits_a_recompute_iff_its_whole_prompt_fits (5, 6, 7 free pages
+   against 6; the default rule with nothing running or never preempted).
+   Commit c05c139.
+F3 crates/om-intel/src/verify_cost.rs parse(): the pin check of the three
+   R-042 files could be removed with every test green. Fix: the loop is
+   check_pins(&[(path, text, pin)]) and test
+   a_file_that_is_not_the_pinned_one_is_refused plants a changed 8bit
+   record. Commit 1d9993b.
+N1 relay_report.rs `shared(j) >= contexts[j]`: equality means a later
+   request holds an earlier context and its first token after it differs
+   from the generation prompt's first token. On the chat route every
+   message and the generation prompt open with the same message-start
+   token (test tokenizer 259; Qwen <|im_start|>), so the case does not
+   arise there; no test can reach it without another template. Left as is.
+N2 parse() ignoring check_pins: with the committed files the pins hold,
+   so dropping the answer changes no output; F3's test covers the check.
+No other findings. Read, not mutated: the width replay byte for byte
+(sc4_width.rs h_sc_5_runs_under_the_width_policy_replay_byte_for_byte),
+--sched-policy reaching both engines and refusing other names and
+--step-cost table (om-server main.rs
+the_sched_policy_is_named_and_reaches_either_engine). G-WIRE and the §8.8 inventory pass at main
+(check wiring, check claims). No PREREG block, threshold, ledger row or
+recorded evidence was edited.
+
+Gate at this branch's head c05c139 (cloud, cargo +1.100.1, as gate.yml):
+fold_log tests and check OK; fmt OK; clippy -D warnings OK; workspace
+tests 2612 passed, 0 failed, 29 ignored (main + the 3 new tests);
+om-freeze verify, check holes, boundary, doc, prov syn, claims, wiring,
+intake parity OK; SPEC-S1 reader tests and mutants OK; check_readme OK;
+scripts/repro/all.sh OK. Each surviving mutant above re-run against the
+fixes: caught (W3, W4, S3, S4, V1).
+
+CERTIFIED: PR 152 at c05c1397465aaef4604ebf3817527384b464b6b663615bbcd3b39da26e51154e

@@ -101,6 +101,8 @@ pub enum Refuse {
     ComponentCeilingExceeded(usize),
     /// The largest component has fewer than four nodes; no quadruple exists.
     ComponentTooSmallForQuadruple(usize),
+    /// The declared node count is larger than a node id can name.
+    NodeCountTooLarge(usize),
 }
 
 impl fmt::Display for Refuse {
@@ -159,6 +161,13 @@ impl fmt::Display for Refuse {
             Refuse::ComponentTooSmallForQuadruple(n) => {
                 write!(f, "component too small for a quadruple: {n} nodes")
             }
+            Refuse::NodeCountTooLarge(n) => {
+                write!(
+                    f,
+                    "declared node count {n} exceeds the addressable limit {limit}",
+                    limit = u32::MAX
+                )
+            }
         }
     }
 }
@@ -196,6 +205,9 @@ pub fn parse_edge_file(bytes: &[u8]) -> Result<Graph, Refuse> {
 
     let second = lines.next().ok_or(Refuse::MissingNodeCount)?;
     let nodes = parse_node_count(second).ok_or(Refuse::MissingNodeCount)?;
+    if nodes > u32::MAX as usize {
+        return Err(Refuse::NodeCountTooLarge(nodes));
+    }
     if nodes == 0 {
         return Err(Refuse::ZeroNodes);
     }
@@ -277,9 +289,20 @@ pub fn largest_component(g: &Graph) -> Result<Component, Refuse> {
         comps.push(members);
     }
 
+    // Tie on size: the component discovered first when nodes are scanned from 0.
+    // `Iterator::max_by_key` returns the *last* maximum, so walk the
+    // candidates and keep the first strictly larger one by hand.
     let largest = comps
         .into_iter()
-        .max_by_key(|m| m.len())
+        .reduce(
+            |best, next| {
+                if next.len() > best.len() {
+                    next
+                } else {
+                    best
+                }
+            },
+        )
         .ok_or(Refuse::ZeroNodes)?;
 
     let n = largest.len();
