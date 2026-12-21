@@ -1,0 +1,88 @@
+== 2026-12-21T10:40:46Z BEFORE
+vm.swapusage: total = 8192.00M  used = 7318.62M  free = 873.38M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	42%; discharging; 1:13 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/dev/wt-nightly-1221-a3676bb head a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4
+== cmd: cargo build --release --offline -p om-server --features mlx
+   Compiling libc v0.2.191
+   Compiling version_check v0.9.5
+   Compiling typenum v1.20.1
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling om-ir v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-a3676bb/crates/om-ir)
+   Compiling cfg-if v1.0.5
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling smallvec v1.16.6
+   Compiling generic-array v0.14.7
+   Compiling cc v1.14.0
+   Compiling itoa v1.0.19
+   Compiling bytes v1.12.2
+   Compiling unicode-general-category v1.1.0
+   Compiling pin-project-lite v0.2.19
+   Compiling futures-core v0.3.34
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling cpufeatures v0.2.17
+   Compiling digest v0.10.7
+   Compiling errno v0.3.15
+   Compiling syn v3.0.10
+   Compiling signal-hook-registry v1.4.9
+   Compiling socket2 v0.6.7
+   Compiling mio v1.2.6
+   Compiling sha2 v0.10.9
+   Compiling http v1.6.0
+   Compiling om-engine-sys v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-a3676bb/crates/om-engine-sys)
+   Compiling serde_core v1.0.230
+   Compiling httparse v1.10.1
+   Compiling tracing-core v0.1.37
+   Compiling zmij v1.0.23
+   Compiling hashbrown v0.17.2
+   Compiling equivalent v1.0.3
+   Compiling futures-sink v0.3.34
+   Compiling http-body v1.1.0
+   Compiling om-transduce v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-a3676bb/crates/om-transduce)
+   Compiling om-fixed v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-a3676bb/crates/om-fixed)
+   Compiling indexmap v2.15.0
+   Compiling tracing v0.1.44
+   Compiling serde v1.0.230
+   Compiling try-lock v0.2.5
+   Compiling slab v0.4.12
+   Compiling om-core v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-a3676bb/crates/om-core)
+   Compiling fnv v1.0.7
+   Compiling serde_json v1.0.157
+   Compiling atomic-waker v1.1.2
+   Compiling want v0.3.2
+   Compiling om-dag v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-a3676bb/crates/om-dag)
+   Compiling om-regulator v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-a3676bb/crates/om-regulator)
+   Compiling tokio-macros v2.7.2
+   Compiling serde_derive v1.0.230
+   Compiling tokio v1.54.2
+   Compiling futures-channel v0.3.34
+   Compiling httpdate v1.0.3
+   Compiling om-drive v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-a3676bb/crates/om-drive)
+   Compiling memchr v2.8.4
+   Compiling om-intel v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-a3676bb/crates/om-intel)
+   Compiling om-sched v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-a3676bb/crates/om-sched)
+   Compiling om-torus v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-a3676bb/crates/om-torus)
+   Compiling om-server v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-a3676bb/crates/om-server)
+   Compiling tokio-util v0.7.20
+   Compiling h2 v0.4.21
+   Compiling http-body-util v0.1.5
+   Compiling hyper v1.13.1
+   Compiling hyper-util v0.1.22
+   Compiling om-discover v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-a3676bb/crates/om-discover)
+    Finished `release` profile [optimized] target(s) in 39.94s
+== 2026-12-21T10:41:26Z AFTER
+vm.swapusage: total = 8192.00M  used = 7310.62M  free = 881.38M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	41%; discharging; 1:20 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== exit 0
