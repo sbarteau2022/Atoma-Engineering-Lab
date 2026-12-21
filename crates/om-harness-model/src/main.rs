@@ -83,7 +83,10 @@
 //!   its `tools/list`. A tool is
 //!   offered under its listed name, with parameters read from its
 //!   `inputSchema` (`om_harness_mcp::tool_offer`; what that cannot state
-//!   exactly is refused), and granted `--max-tool-calls` calls, 30 seconds
+//!   exactly is refused; a string that states no `maxLength` is bounded at
+//!   16384 bytes and an array that states no `maxItems` at 1024 items; a
+//!   tool with a number, enum, array, object, default or format makes the
+//!   plan version 13, packet HAR-OFFER), and granted `--max-tool-calls` calls, 30 seconds
 //!   (or the wall budget, if less) and 1 MiB of output a call. With
 //!   `--no-executor` the server is still asked for its listing, so the plan
 //!   is the same, and nothing is attached.
@@ -1168,6 +1171,8 @@ fn str_param(name: &[u8], max_bytes: u32, description: &[u8]) -> ParamDecl {
         ty: ParamType::Str { max_bytes },
         description: description.to_vec(),
         required: true,
+        default: None,
+        format: None,
     }
 }
 
@@ -1198,6 +1203,8 @@ fn plan_for(
         ty: ParamType::Str { max_bytes: 8192 },
         description: summary_description.to_vec(),
         required: false,
+        default: None,
+        format: None,
     };
     // Under `--stall-limit` every finish is an attempt and says which attempt
     // it answers, what caused that one to fail and what this one changes.
@@ -1211,6 +1218,8 @@ fn plan_for(
                     ty: ParamType::Int { lo: 0, hi: 1_000_000 },
                     description: b"The number of the attempt this one answers, from 1; 0 for the first attempt.".to_vec(),
                     required: true,
+                    default: None,
+                    format: None,
                 },
                 str_param(b"cause", 4096, b"What made the answered attempt fail, and where. Anything for the first attempt."),
                 str_param(b"changes", 4096, b"What this attempt does differently from the one it answers. Anything for the first attempt."),
@@ -1235,6 +1244,8 @@ fn plan_for(
                 ty: ParamType::Str { max_bytes: 16384 },
                 description: b"The shell script to run.".to_vec(),
                 required: true,
+                default: None,
+                format: None,
             }],
         },
         target: ToolTarget::Process(ProcessTool {
@@ -1258,12 +1269,16 @@ fn plan_for(
                         ty: ParamType::Int { lo: 1, hi: 1_000_000 },
                         description: b"The archive number, from 1.".to_vec(),
                         required: true,
+                        default: None,
+                        format: None,
                     },
                     ParamDecl {
                         name: b"message".to_vec(),
                         ty: ParamType::Int { lo: 0, hi: 1_000_000 },
                         description: b"The message in that archive, from 0.".to_vec(),
                         required: true,
+                        default: None,
+                        format: None,
                     },
                 ],
             },
@@ -1367,12 +1382,16 @@ fn plan_for(
                         ty: ParamType::Int { lo: 1, hi: 1 << 20 },
                         description: b"The first line to show, from 1. Leave it out to start at the first line.".to_vec(),
                         required: false,
+                        default: None,
+                        format: None,
                     },
                     ParamDecl {
                         name: b"last".to_vec(),
                         ty: ParamType::Int { lo: 1, hi: 1 << 20 },
                         description: b"The last line to show. Leave it out to end at the last line.".to_vec(),
                         required: false,
+                        default: None,
+                        format: None,
                     },
                     str_param(b"path", 4096, b"The path relative to the workspace root, components separated by /."),
                 ],
@@ -1440,6 +1459,8 @@ fn plan_for(
                     ty: ParamType::Str { max_bytes: 65536 },
                     description: b"Your answer to the user's current message.".to_vec(),
                     required: false,
+                    default: None,
+                    format: None,
                 }],
             },
             target: ToolTarget::Yield,
@@ -1555,7 +1576,7 @@ fn mcp_tools(
             ));
         };
         decls.push(ToolDecl {
-            offer: tool_offer(listed, 16384).map_err(|e| e.to_string())?,
+            offer: tool_offer(listed, 16384, 1024).map_err(|e| e.to_string())?,
             target: ToolTarget::Tool(listed.id),
         });
         picked.push(listed.id);

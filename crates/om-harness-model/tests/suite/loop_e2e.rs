@@ -42,6 +42,8 @@ fn param(name: &str, ty: ParamType, required: bool) -> ParamDecl {
         ty,
         description: format!("the {name}").into_bytes(),
         required,
+        default: None,
+        format: None,
     }
 }
 

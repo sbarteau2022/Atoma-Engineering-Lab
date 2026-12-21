@@ -125,6 +125,36 @@
 //!             prev:digest  seq:u64  kind:u8  payload
 //! ```
 //!
+//! Typed parameters (packet HAR-OFFER). A plan of version 13
+//! ([`LOOP_PLAN_VERSION_TYPED`]) writes every tool's parameters as `param13`
+//! and ends in the typed tail (see `put_typed_tail`); a request that offers
+//! one is version 2 and writes its offers' parameters as `param13`; a reply
+//! whose arguments hold a value 0x06 to 0x08 is version 3, its reasoning an
+//! option at its end. Each is refused without a typed thing in it, and a
+//! type or value tag of these productions under an older version is
+//! refused at its tag. The checks of [`crate::tool_args`] apply to defaults
+//! and arguments.
+//!
+//! ```text
+//! param13   = name:bytes (1 ..= 64)  type13  description:bytes (<= 512, UTF-8)  required:bool
+//!             default:(0x01 none | 0x02 value)  format:(0x01 none | 0x02 bytes (1 ..= 64, [A-Za-z0-9_-]))
+//!             (format on a string or a string enum only; a default holds its own type)
+//! type13    = the three of type
+//!           | 0x04 number min:(0x01 none | 0x02 text) max:(0x01 none | 0x02 text)
+//!             (text: JSON number grammar, <= 64 bytes, exponent <= 6 digits; min <= max)
+//!           | 0x05 string_enum count:u32 (1 ..= 256) value:bytes (<= 1024, UTF-8)*  (distinct, in the order given)
+//!           | 0x06 integer_enum count:u32 (1 ..= 256) value:i64*  (distinct, in the order given)
+//!           | 0x07 array items:type13  items_description:bytes (<= 512, UTF-8)
+//!             min_items:u32  max_items:u32 (1 ..= 4096, min_items <= max_items)
+//!           | 0x08 object count:u32 (<= 32) param13* (strictly ascending by name)
+//!           | 0x09 unchecked_object
+//!             (arrays and objects nest at most 4 deep below a parameter)
+//! value     = the five above
+//!           | 0x06 number text:bytes (1 ..= 1 MiB, JSON number grammar; the edge writes an i64 as 0x02)
+//!           | 0x07 list count:u32 value*  | 0x08 map count:u32 (name:bytes value)* (strictly ascending)
+//!             (lists and maps nest at most 64 deep)
+//! ```
+//!
 //! The payloads of the six kinds are stated on [`EntryKind`]. `decode(encode(x))
 //! == x` and `encode(decode(b)) == b` for every accepted `b`.
 //!
@@ -207,6 +237,30 @@ pub const LOOP_PLAN_VERSION_LIVE: u16 = 11;
 /// version has text yields, and a plan without them keeps its version 1 to
 /// 11 bytes.
 pub const LOOP_PLAN_VERSION_TEXT_YIELDS: u16 = 12;
+/// The loop plan encoding version of a plan that declares a typed parameter
+/// ([`ParamDecl::is_typed`], packet HAR-OFFER): a number, an enum, an array,
+/// an object, a default or a format. Its tools are read with the typed
+/// parameter production (`param13` in the module docs), and its tail
+/// states every policy field as an option: the archive and the verifier,
+/// the policy, the version 6 and 7 tails as written, the turns, the
+/// prefix-stable flag, the code and live policies and the text-yield flag.
+/// A version 13 plan with no typed parameter is not one plan's bytes; a
+/// plan with none keeps its version 1 to 12 bytes, and an older version
+/// that holds a typed parameter is refused at its tag.
+pub const LOOP_PLAN_VERSION_TYPED: u16 = 13;
+/// Most values of one enum (packet HAR-OFFER).
+pub const MAX_ENUM_VALUES: usize = 256;
+/// Longest string value of an enum, in bytes.
+pub const MAX_ENUM_VALUE_BYTES: usize = 1024;
+/// Largest item bound of an array parameter.
+pub const MAX_ARRAY_ITEMS: u32 = 4096;
+/// Most arrays and objects on the way from a parameter to a value it
+/// declares (packet HAR-OFFER): `points` of type array of object of number
+/// nests 2. An unchecked object counts as one.
+pub const MAX_PARAM_NESTING: usize = 4;
+/// Deepest nesting of a list or map argument value a reply or a default may
+/// carry: the edge's JSON reader's own bound (`om_harness_mcp::json`).
+pub const MAX_VALUE_DEPTH: usize = 64;
 /// The one turn end byte a version 12 plan carries: a reply with no tool
 /// call, not cut by the output limit, yields the user turn.
 const TURN_END_TEXT_REPLY: u8 = 0x02;
@@ -258,6 +312,10 @@ pub const SPAN_VERSION: u16 = 1;
 pub const REQUEST_MAGIC: &[u8; 15] = b"om-loop-request";
 /// The request encoding version this build writes and reads.
 pub const REQUEST_VERSION: u16 = 1;
+/// The request encoding version of a request that offers a typed parameter
+/// (packet HAR-OFFER): version 1 with every offer's parameters written as
+/// `param13`. A request with none keeps its version 1 bytes.
+pub const REQUEST_VERSION_TYPED: u16 = 2;
 /// First bytes of a model reply encoding.
 pub const REPLY_MAGIC: &[u8; 13] = b"om-loop-reply";
 /// The reply encoding version of a reply with no reasoning text.
@@ -266,6 +324,12 @@ pub const REPLY_VERSION: u16 = 1;
 /// (packet HAR-LIVE): version 1 with `reasoning:bytes` appended. A reply
 /// without one keeps its version 1 bytes.
 pub const REPLY_VERSION_REASONING: u16 = 2;
+/// The reply encoding version of a reply whose arguments hold a number that
+/// is not an `i64`, a list or a map as a value (packet HAR-OFFER, values
+/// 0x06 to 0x08), with the reasoning text as an option at its end (`0x01`
+/// none, `0x02` the text). A reply with none keeps its version 1 or 2
+/// bytes.
+pub const REPLY_VERSION_VALUES: u16 = 3;
 /// First bytes of a loop entry encoding.
 pub const ENTRY_MAGIC: &[u8; 13] = b"om-loop-entry";
 /// The entry encoding version this build writes and reads.
@@ -450,10 +514,15 @@ fn need_utf8(r: &Reader<'_>, at: usize, field: &str, bytes: &[u8]) -> Result<(),
 
 // ----------------------------------------------------- tools and parameters
 
-/// The type of one tool parameter. A closed, flat set: an edge that meets a
-/// schema it cannot state in these terms refuses the tool by name instead of
+/// The type of one tool parameter. A closed set: an edge that meets a schema
+/// it cannot state in these terms refuses the tool by name instead of
 /// widening what the loop accepts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// `Str`, `Int` and `Bool` are the types of every plan of version 1 to 12.
+/// The rest (packet HAR-OFFER) make a plan version 13
+/// ([`LOOP_PLAN_VERSION_TYPED`]); [`crate::tool_args::check_value`] is the
+/// one check of a value against any of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParamType {
     /// A string of at most `max_bytes` bytes.
     Str {
@@ -465,6 +534,58 @@ pub enum ParamType {
         hi: i64,
     },
     Bool,
+    /// A JSON number, integer or not, held as the decimal text the model
+    /// wrote (never a float: see [`crate::tool_args`]), with optional
+    /// inclusive bounds compared exactly as decimals. Each bound is a JSON
+    /// number text of at most [`crate::tool_args::MAX_NUMBER_BYTES`] bytes.
+    Number {
+        min: Option<Vec<u8>>,
+        max: Option<Vec<u8>>,
+    },
+    /// A string that is one of `values` (1 ..= [`MAX_ENUM_VALUES`] distinct
+    /// UTF-8 texts of at most [`MAX_ENUM_VALUE_BYTES`] bytes, in the order
+    /// the schema listed them).
+    StrEnum {
+        values: Vec<Vec<u8>>,
+    },
+    /// An integer that is one of `values` (1 ..= [`MAX_ENUM_VALUES`]
+    /// distinct, in the order the schema listed them).
+    IntEnum {
+        values: Vec<i64>,
+    },
+    /// A list of `min_items ..= max_items` items (`max_items` in
+    /// 1 ..= [`MAX_ARRAY_ITEMS`]), each of type `items`;
+    /// `items_description` is what the schema said of an item.
+    Array {
+        items: Box<ParamType>,
+        items_description: Vec<u8>,
+        min_items: u32,
+        max_items: u32,
+    },
+    /// An object with exactly these named, typed members (strictly ascending
+    /// by name, each required or not, at most [`MAX_PARAMS`]); a member it
+    /// does not name is refused.
+    Object {
+        props: Vec<ParamDecl>,
+    },
+    /// An object whose members are NOT checked: any strict JSON object (the
+    /// edge's reader refuses repeated names and malformed text) nested at
+    /// most [`crate::tool_args::MAX_UNCHECKED_DEPTH`] deep and holding at
+    /// most [`crate::tool_args::MAX_UNCHECKED_VALUES`] values, its strings
+    /// UTF-8 and its numbers within the number bound. That is all the loop
+    /// checks of it; the tool server is the one that reads its members.
+    UncheckedObject,
+}
+
+impl ParamType {
+    /// True for the three types every plan version has: a string, an
+    /// integer, a boolean.
+    pub fn is_scalar(&self) -> bool {
+        matches!(
+            self,
+            ParamType::Str { .. } | ParamType::Int { .. } | ParamType::Bool
+        )
+    }
 }
 
 /// One declared parameter of a tool.
@@ -474,6 +595,24 @@ pub struct ParamDecl {
     pub ty: ParamType,
     pub description: Vec<u8>,
     pub required: bool,
+    /// The value the tool server takes when the parameter is absent (packet
+    /// HAR-OFFER): an annotation shown to the model, never applied by the
+    /// loop. It is checked against `ty` when the plan is made, so it is a
+    /// value of the parameter's own type. `Some` makes the plan version 13.
+    pub default: Option<ArgValue>,
+    /// The JSON Schema `format` the server stated for a string (packet
+    /// HAR-OFFER): 1 to 64 bytes of `[A-Za-z0-9_-]`, shown to the model and
+    /// NOT checked by the loop. Only on `Str` and `StrEnum`. `Some` makes the
+    /// plan version 13.
+    pub format: Option<Vec<u8>>,
+}
+
+impl ParamDecl {
+    /// True when this declaration needs plan version 13: a type other than
+    /// the three scalars, a default or a format.
+    pub fn is_typed(&self) -> bool {
+        !self.ty.is_scalar() || self.default.is_some() || self.format.is_some()
+    }
 }
 
 /// What the model is told about a tool: its name, what it does and its
@@ -1371,7 +1510,9 @@ impl LoopPlan {
         let p = &self.parts;
         let mut out = Vec::new();
         out.extend_from_slice(LOOP_PLAN_MAGIC);
+        let typed = offers_typed(p.tools.iter().map(|t| &t.offer));
         let version = match (&p.archive, &p.verifier) {
+            _ if typed => LOOP_PLAN_VERSION_TYPED,
             _ if p.policy.turns.as_ref().is_some_and(|t| t.text_yields) => {
                 LOOP_PLAN_VERSION_TEXT_YIELDS
             }
@@ -1392,7 +1533,7 @@ impl LoopPlan {
         put_bytes(&mut out, &p.task);
         put_u32(&mut out, p.tools.len());
         for tool in &p.tools {
-            put_tool_decl(&mut out, tool);
+            put_tool_decl(&mut out, tool, typed);
         }
         put_sampling(&mut out, &p.sampling);
         put_budget(&mut out, &p.budget);
@@ -1426,6 +1567,10 @@ impl LoopPlan {
         put_u32(&mut out, p.capabilities.grants().len());
         for grant in p.capabilities.grants() {
             out.extend_from_slice(&grant.encode());
+        }
+        if version == LOOP_PLAN_VERSION_TYPED {
+            put_typed_tail(&mut out, p);
+            return out;
         }
         if version == LOOP_PLAN_VERSION_POLICY
             || version == LOOP_PLAN_VERSION_RESET
@@ -1542,8 +1687,9 @@ impl LoopPlan {
         let task = r.text("task", 0, MAX_PLAN_TEXT_BYTES)?;
         let tool_count = r.count("tools", MAX_TOOLS)?;
         let mut tools = Vec::with_capacity(tool_count);
+        let typed = version == LOOP_PLAN_VERSION_TYPED;
         for _ in 0..tool_count {
-            tools.push(read_tool_decl(&mut r)?);
+            tools.push(read_tool_decl(&mut r, typed)?);
         }
         let sampling = read_sampling(&mut r)?;
         let budget = read_budget(&mut r)?;
@@ -1622,6 +1768,7 @@ impl LoopPlan {
         })?;
         let mut policy = RunPolicy::default();
         let (archive, verifier) = match version {
+            LOOP_PLAN_VERSION_TYPED => read_typed_tail(&mut r, &mut policy)?,
             LOOP_PLAN_VERSION_POLICY
             | LOOP_PLAN_VERSION_RESET
             | LOOP_PLAN_VERSION_WORK
@@ -1793,6 +1940,15 @@ impl LoopPlan {
         // broken is named at the start of the plan body.
         check_parts(&parts)
             .map_err(|(what, detail)| r.refuse_at(LOOP_PLAN_MAGIC.len() + 2, &what, detail))?;
+        if typed && !offers_typed(parts.tools.iter().map(|t| &t.offer)) {
+            // One plan, one byte string: a plan with no typed parameter is
+            // version 1 to 12.
+            return Err(r.refuse_at(
+                LOOP_PLAN_MAGIC.len(),
+                "a version 13 plan that declares no typed parameter",
+                "typed=0",
+            ));
+        }
         r.finish("loop plan")?;
         Ok(LoopPlan { parts })
     }
@@ -2098,6 +2254,119 @@ fn read_code(r: &mut Reader<'_>, policy: &mut RunPolicy) -> Result<(), OmError> 
     Ok(())
 }
 
+/// The tail of a version 13 plan (packet HAR-OFFER), after the
+/// capabilities: every field of every earlier tail, each as written or as
+/// an option, so any policy can stand beside a typed parameter.
+///
+/// ```text
+/// typed_tail = archive:(0x01 none | 0x02 archive)  verifier:(0x01 none | 0x02 name:bytes)
+///              policy  work  scope  turns:(0x01 none | 0x02 turns)
+///              prefix_stable:bool  code:(0x01 none | 0x02 code)
+///              live:(0x01 none | 0x02 summary_grace_millis:u64)  text_yields:bool
+/// ```
+fn put_typed_tail(out: &mut Vec<u8>, p: &LoopPlanParts) {
+    match &p.archive {
+        None => put_u8(out, 0x01),
+        Some(a) => {
+            put_u8(out, 0x02);
+            put_archive(out, a);
+        }
+    }
+    match &p.verifier {
+        None => put_u8(out, 0x01),
+        Some(v) => {
+            put_u8(out, 0x02);
+            put_bytes(out, &v.name);
+        }
+    }
+    put_policy(out, &p.policy);
+    put_work(out, &p.policy);
+    put_scope(out, &p.policy);
+    match &p.policy.turns {
+        None => put_u8(out, 0x01),
+        Some(turns) => {
+            put_u8(out, 0x02);
+            put_turns(out, turns);
+        }
+    }
+    put_bool(out, p.policy.prefix_stable);
+    match &p.policy.code {
+        None => put_u8(out, 0x01),
+        Some(_) => {
+            put_u8(out, 0x02);
+            put_code(out, &p.policy);
+        }
+    }
+    match &p.policy.live {
+        None => put_u8(out, 0x01),
+        Some(live) => {
+            put_u8(out, 0x02);
+            out.extend_from_slice(&live.summary_grace_millis.to_le_bytes());
+        }
+    }
+    put_bool(out, p.policy.turns.as_ref().is_some_and(|t| t.text_yields));
+}
+
+fn read_typed_tail(
+    r: &mut Reader<'_>,
+    policy: &mut RunPolicy,
+) -> Result<(Option<ArchivePolicy>, Option<FinishVerifier>), OmError> {
+    let (at, tag) = r.tag("typed plan archive")?;
+    let archive = match tag {
+        0x01 => None,
+        0x02 => Some(read_archive(r)?),
+        other => return Err(r.unknown_tag("typed plan archive", at, other)),
+    };
+    let (at, tag) = r.tag("typed plan verifier")?;
+    let verifier = match tag {
+        0x01 => None,
+        0x02 => Some(FinishVerifier {
+            name: r.text("verifier name", 1, MAX_NAME_BYTES)?,
+        }),
+        other => return Err(r.unknown_tag("typed plan verifier", at, other)),
+    };
+    *policy = read_policy(r)?;
+    read_work(r, policy)?;
+    read_scope(r, policy)?;
+    let (at, tag) = r.tag("plan turns")?;
+    policy.turns = match tag {
+        0x01 => None,
+        0x02 => Some(read_turns(r)?),
+        other => return Err(r.unknown_tag("plan turns", at, other)),
+    };
+    policy.prefix_stable = r.bool_("prefix stable")?;
+    let (at, tag) = r.tag("plan code")?;
+    match tag {
+        0x01 => {}
+        0x02 => read_code(r, policy)?,
+        other => return Err(r.unknown_tag("plan code", at, other)),
+    }
+    let (at, tag) = r.tag("plan live")?;
+    match tag {
+        0x01 => {}
+        0x02 => {
+            policy.live = Some(LivePolicy {
+                summary_grace_millis: r.u64("summary grace milliseconds")?,
+            })
+        }
+        other => return Err(r.unknown_tag("plan live", at, other)),
+    }
+    let at = r.at();
+    if r.bool_("text yields")? {
+        match &mut policy.turns {
+            Some(turns) => turns.text_yields = true,
+            None => {
+                return Err(r.refuse_at(
+                    at,
+                    "a plan with text yields and no turn policy",
+                    "turns=none",
+                ))
+            }
+        }
+    }
+    Ok((archive, verifier))
+}
+
 fn put_policy(out: &mut Vec<u8>, p: &RunPolicy) {
     put_bool(out, p.hooks);
     match &p.phases {
@@ -2201,12 +2470,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_CODE
         && found != LOOP_PLAN_VERSION_LIVE
         && found != LOOP_PLAN_VERSION_TEXT_YIELDS
+        && found != LOOP_PLAN_VERSION_TYPED
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED}"
             ),
         ));
     }
@@ -2220,10 +2490,35 @@ fn broken(what: &str, detail: impl fmt::Display) -> Broken {
 }
 
 fn check_params(tool: usize, params: &[ParamDecl]) -> Result<(), Broken> {
+    check_decls(tool, params, b"", 0)
+}
+
+/// The path of a declaration under `prefix`: `a`, `a.b`, `a[].b`.
+fn decl_path(prefix: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut path = prefix.to_vec();
+    if !path.is_empty() {
+        path.push(b'.');
+    }
+    path.extend_from_slice(name);
+    path
+}
+
+/// The rules of one list of parameters, or of one object's members, at
+/// `nesting` arrays and objects below the tool.
+fn check_decls(
+    tool: usize,
+    params: &[ParamDecl],
+    prefix: &[u8],
+    nesting: usize,
+) -> Result<(), Broken> {
     if params.len() > MAX_PARAMS {
         return Err(broken(
             "more parameters than the limit",
-            format!("tool={tool}, count={}, max={MAX_PARAMS}", params.len()),
+            format!(
+                "tool={tool}, path={}, count={}, max={MAX_PARAMS}",
+                shown(prefix),
+                params.len()
+            ),
         ));
     }
     let mut previous: Option<&[u8]> = None;
@@ -2252,23 +2547,202 @@ fn check_params(tool: usize, params: &[ParamDecl]) -> Result<(), Broken> {
                 ),
             ));
         }
-        match p.ty {
-            ParamType::Str { max_bytes } if max_bytes == 0 || max_bytes > (1 << 20) => {
+        let path = decl_path(prefix, &p.name);
+        check_type(tool, &p.ty, &path, nesting)?;
+        if let Some(format) = &p.format {
+            if !matches!(p.ty, ParamType::Str { .. } | ParamType::StrEnum { .. }) {
                 return Err(broken(
-                    "a string parameter's byte limit is outside 1 ..= 1048576",
-                    format!("tool={tool}, param={at}, max_bytes={max_bytes}"),
+                    "a parameter that is not a string states a format",
+                    format!("tool={tool}, path={}", shown(&path)),
                 ));
             }
-            ParamType::Int { lo, hi } if lo > hi => {
+            if !valid_name(format) {
                 return Err(broken(
-                    "an integer parameter's lower bound is above its upper bound",
-                    format!("tool={tool}, param={at}, lo={lo}, hi={hi}"),
+                    "a format is not 1 to 64 bytes of [A-Za-z0-9_-]",
+                    format!(
+                        "tool={tool}, path={}, format={}",
+                        shown(&path),
+                        shown(format)
+                    ),
                 ));
             }
-            _ => {}
+        }
+        if let Some(default) = &p.default {
+            check_value_shape(default, 0).map_err(|why| {
+                broken(
+                    "a parameter's default is not a value a plan can hold",
+                    format!("tool={tool}, path={}, why={why}", shown(&path)),
+                )
+            })?;
+            if let Err((at_path, why)) = crate::tool_args::check_value(&p.ty, default, &path) {
+                return Err(broken(
+                    "a parameter's default is not a value of its type",
+                    format!("tool={tool}, path={}, why={why:?}", shown(&at_path)),
+                ));
+            }
         }
     }
     Ok(())
+}
+
+/// The rules of one type at `path`, `nesting` arrays and objects below the
+/// tool.
+fn check_type(tool: usize, ty: &ParamType, path: &[u8], nesting: usize) -> Result<(), Broken> {
+    match ty {
+        ParamType::Str { max_bytes } if *max_bytes == 0 || *max_bytes > (1 << 20) => {
+            return Err(broken(
+                "a string parameter's byte limit is outside 1 ..= 1048576",
+                format!("tool={tool}, path={}, max_bytes={max_bytes}", shown(path)),
+            ));
+        }
+        ParamType::Int { lo, hi } if lo > hi => {
+            return Err(broken(
+                "an integer parameter's lower bound is above its upper bound",
+                format!("tool={tool}, path={}, lo={lo}, hi={hi}", shown(path)),
+            ));
+        }
+        ParamType::Str { .. } | ParamType::Int { .. } | ParamType::Bool => {}
+        ParamType::Number { min, max } => {
+            let read = |bound: &Option<Vec<u8>>| {
+                match bound {
+                None => Ok(None),
+                Some(text) => crate::tool_args::read_number(text).map(Some).ok_or_else(|| {
+                    broken(
+                        "a number bound is not a JSON number of at most 64 bytes with an exponent of at most six digits",
+                        format!("tool={tool}, path={}, bound={}", shown(path), shown(text)),
+                    )
+                }),
+            }
+            };
+            if let (Some(lo), Some(hi)) = (read(min)?, read(max)?) {
+                if crate::tool_args::compare(&lo, &hi) == std::cmp::Ordering::Greater {
+                    return Err(broken(
+                        "a number parameter's minimum is above its maximum",
+                        format!("tool={tool}, path={}", shown(path)),
+                    ));
+                }
+            }
+        }
+        ParamType::StrEnum { values } => {
+            if values.is_empty() || values.len() > MAX_ENUM_VALUES {
+                return Err(broken(
+                    "an enum's value count is outside 1 ..= 256",
+                    format!("tool={tool}, path={}, count={}", shown(path), values.len()),
+                ));
+            }
+            for (i, v) in values.iter().enumerate() {
+                if v.len() > MAX_ENUM_VALUE_BYTES || !is_utf8(v) {
+                    return Err(broken(
+                        "an enum value is longer than 1024 bytes or not UTF-8",
+                        format!("tool={tool}, path={}, value={i}", shown(path)),
+                    ));
+                }
+                if values[..i].contains(v) {
+                    return Err(broken(
+                        "an enum lists one value twice",
+                        format!("tool={tool}, path={}, value={}", shown(path), shown(v)),
+                    ));
+                }
+            }
+        }
+        ParamType::IntEnum { values } => {
+            if values.is_empty() || values.len() > MAX_ENUM_VALUES {
+                return Err(broken(
+                    "an enum's value count is outside 1 ..= 256",
+                    format!("tool={tool}, path={}, count={}", shown(path), values.len()),
+                ));
+            }
+            for (i, v) in values.iter().enumerate() {
+                if values[..i].contains(v) {
+                    return Err(broken(
+                        "an enum lists one value twice",
+                        format!("tool={tool}, path={}, value={v}", shown(path)),
+                    ));
+                }
+            }
+        }
+        ParamType::Array {
+            items,
+            items_description,
+            min_items,
+            max_items,
+        } => {
+            nested(tool, path, nesting)?;
+            if *max_items == 0 || *max_items > MAX_ARRAY_ITEMS || min_items > max_items {
+                return Err(broken(
+                    "an array's item bounds are not 0 <= min <= max, 1 <= max <= 4096",
+                    format!(
+                        "tool={tool}, path={}, min_items={min_items}, max_items={max_items}",
+                        shown(path)
+                    ),
+                ));
+            }
+            if items_description.len() > MAX_PARAM_DESCRIPTION_BYTES || !is_utf8(items_description)
+            {
+                return Err(broken(
+                    "an array's item description is too long or not UTF-8",
+                    format!("tool={tool}, path={}", shown(path)),
+                ));
+            }
+            let mut inner = path.to_vec();
+            inner.extend_from_slice(b"[]");
+            check_type(tool, items, &inner, nesting + 1)?;
+        }
+        ParamType::Object { props } => {
+            nested(tool, path, nesting)?;
+            check_decls(tool, props, path, nesting + 1)?;
+        }
+        ParamType::UncheckedObject => nested(tool, path, nesting)?,
+    }
+    Ok(())
+}
+
+fn nested(tool: usize, path: &[u8], nesting: usize) -> Result<(), Broken> {
+    if nesting >= MAX_PARAM_NESTING {
+        return Err(broken(
+            "parameters nest arrays and objects deeper than 4",
+            format!("tool={tool}, path={}", shown(path)),
+        ));
+    }
+    Ok(())
+}
+
+/// The rules every argument value or default holds, whatever its type:
+/// nesting at most [`MAX_VALUE_DEPTH`], map members strictly ascending,
+/// a number text in JSON number grammar, no string, name or number longer
+/// than [`MAX_CALL_ARGUMENT_BYTES`], no kind-only value inside a list or a
+/// map.
+fn check_value_shape(value: &ArgValue, depth: usize) -> Result<(), &'static str> {
+    if depth > MAX_VALUE_DEPTH {
+        return Err("nested deeper than 64");
+    }
+    match value {
+        ArgValue::Str(s) | ArgValue::Num(s) if s.len() > MAX_CALL_ARGUMENT_BYTES => {
+            Err("a string or number text longer than 1 MiB")
+        }
+        ArgValue::Num(text) if !crate::tool_args::is_number_grammar(text) => {
+            Err("a number text that is not JSON number grammar")
+        }
+        ArgValue::Other(_) if depth > 0 => Err("a kind-only value inside a list or a map"),
+        ArgValue::List(items) => items
+            .iter()
+            .try_for_each(|item| check_value_shape(item, depth + 1)),
+        ArgValue::Map(members) => {
+            for pair in members.windows(2) {
+                if pair[1].0 <= pair[0].0 {
+                    return Err("map members not strictly ascending by name");
+                }
+            }
+            for (name, item) in members {
+                if name.len() > MAX_CALL_ARGUMENT_BYTES {
+                    return Err("a member name longer than 1 MiB");
+                }
+                check_value_shape(item, depth + 1)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The rules of the module documentation, in encoding order.
@@ -2487,6 +2961,20 @@ fn check_tool(index: usize, tool: &ToolDecl, attempts: bool) -> Result<(), Broke
                 return Err(broken(
                     "a process tool has an optional parameter (its arguments are positional, so every parameter is required)",
                     format!("tool={index}, param={at}, name={}", shown(&optional.name)),
+                ));
+            }
+            if let Some((at, typed)) = tool
+                .offer
+                .params
+                .iter()
+                .enumerate()
+                .find(|(_, param)| param.is_typed())
+            {
+                // Packet HAR-OFFER: an argument vector holds text; a list,
+                // an object or a number text has no one form there.
+                return Err(broken(
+                    "a process tool has a parameter that is not a plain string, integer or boolean (its arguments are an argument vector)",
+                    format!("tool={index}, param={at}, name={}", shown(&typed.name)),
                 ));
             }
             if p.program.first() != Some(&b'/') || p.program.len() > MAX_PROCESS_FIELD_BYTES {
@@ -3287,9 +3775,127 @@ fn check_policy(
     Ok(())
 }
 
-fn put_param(out: &mut Vec<u8>, p: &ParamDecl) {
-    put_bytes(out, &p.name);
-    match p.ty {
+/// The `value` production: an argument value of a reply, or a default.
+fn put_value(out: &mut Vec<u8>, value: &ArgValue) {
+    match value {
+        ArgValue::Str(s) => {
+            put_u8(out, 0x01);
+            put_bytes(out, s);
+        }
+        ArgValue::Int(n) => {
+            put_u8(out, 0x02);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        ArgValue::Bool(b) => {
+            put_u8(out, 0x03);
+            put_bool(out, *b);
+        }
+        ArgValue::Null => put_u8(out, 0x04),
+        ArgValue::Other(k) => {
+            put_u8(out, 0x05);
+            put_u8(
+                out,
+                match k {
+                    OtherKind::Number => 0x01,
+                    OtherKind::Array => 0x02,
+                    OtherKind::Object => 0x03,
+                },
+            );
+        }
+        ArgValue::Num(text) => {
+            put_u8(out, 0x06);
+            put_bytes(out, text);
+        }
+        ArgValue::List(items) => {
+            put_u8(out, 0x07);
+            put_u32(out, items.len());
+            for item in items {
+                put_value(out, item);
+            }
+        }
+        ArgValue::Map(members) => {
+            put_u8(out, 0x08);
+            put_u32(out, members.len());
+            for (name, item) in members {
+                put_bytes(out, name);
+                put_value(out, item);
+            }
+        }
+    }
+}
+
+/// Reads a `value`. The structured values (0x06 to 0x08) only when
+/// `structured`; nesting at most [`MAX_VALUE_DEPTH`].
+fn read_value(r: &mut Reader<'_>, structured: bool, depth: usize) -> Result<ArgValue, OmError> {
+    let (at, tag) = r.tag("argument value")?;
+    if tag >= 0x06 && !structured {
+        return Err(r.unknown_tag("argument value", at, tag));
+    }
+    if depth > MAX_VALUE_DEPTH {
+        return Err(r.refuse_at(
+            at,
+            "an argument value nests deeper than the limit",
+            format!("depth={depth}, max={MAX_VALUE_DEPTH}"),
+        ));
+    }
+    Ok(match tag {
+        0x01 => ArgValue::Str(r.text("argument string", 0, MAX_CALL_ARGUMENT_BYTES)?),
+        0x02 => ArgValue::Int(r.i64_("argument integer")?),
+        0x03 => ArgValue::Bool(r.bool_("argument boolean")?),
+        0x04 => ArgValue::Null,
+        0x05 => {
+            let (kat, kind) = r.tag("other kind")?;
+            ArgValue::Other(match kind {
+                0x01 => OtherKind::Number,
+                0x02 => OtherKind::Array,
+                0x03 => OtherKind::Object,
+                other => return Err(r.unknown_tag("other kind", kat, other)),
+            })
+        }
+        0x06 => {
+            let nat = r.at();
+            let text = r.text("argument number", 1, MAX_CALL_ARGUMENT_BYTES)?;
+            if !crate::tool_args::is_number_grammar(&text) {
+                return Err(r.refuse_at(
+                    nat,
+                    "an argument number is not JSON number grammar",
+                    format!("text={}", shown(&text)),
+                ));
+            }
+            ArgValue::Num(text)
+        }
+        0x07 => {
+            let n = r.count("list items", MAX_CALL_ARGUMENT_BYTES)?;
+            let mut items = Vec::with_capacity(n.min(1024));
+            for _ in 0..n {
+                items.push(read_value(r, structured, depth + 1)?);
+            }
+            ArgValue::List(items)
+        }
+        0x08 => {
+            let n = r.count("map members", MAX_CALL_ARGUMENT_BYTES)?;
+            let mut members: Vec<(Vec<u8>, ArgValue)> = Vec::with_capacity(n.min(1024));
+            for _ in 0..n {
+                let kat = r.at();
+                let name = r.text("map member name", 0, MAX_CALL_ARGUMENT_BYTES)?;
+                if members.last().is_some_and(|(prev, _)| name <= *prev) {
+                    return Err(r.refuse_at(
+                        kat,
+                        "map members are not strictly ascending by name",
+                        format!("name={}", shown(&name)),
+                    ));
+                }
+                let value = read_value(r, structured, depth + 1)?;
+                members.push((name, value));
+            }
+            ArgValue::Map(members)
+        }
+        other => return Err(r.unknown_tag("argument value", at, other)),
+    })
+}
+
+fn put_type(out: &mut Vec<u8>, ty: &ParamType) {
+    match ty {
         ParamType::Str { max_bytes } => {
             put_u8(out, 0x01);
             out.extend_from_slice(&max_bytes.to_le_bytes());
@@ -3300,22 +3906,96 @@ fn put_param(out: &mut Vec<u8>, p: &ParamDecl) {
             out.extend_from_slice(&hi.to_le_bytes());
         }
         ParamType::Bool => put_u8(out, 0x03),
+        ParamType::Number { min, max } => {
+            put_u8(out, 0x04);
+            for bound in [min, max] {
+                match bound {
+                    None => put_u8(out, 0x01),
+                    Some(text) => {
+                        put_u8(out, 0x02);
+                        put_bytes(out, text);
+                    }
+                }
+            }
+        }
+        ParamType::StrEnum { values } => {
+            put_u8(out, 0x05);
+            put_u32(out, values.len());
+            for v in values {
+                put_bytes(out, v);
+            }
+        }
+        ParamType::IntEnum { values } => {
+            put_u8(out, 0x06);
+            put_u32(out, values.len());
+            for v in values {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        ParamType::Array {
+            items,
+            items_description,
+            min_items,
+            max_items,
+        } => {
+            put_u8(out, 0x07);
+            put_type(out, items);
+            put_bytes(out, items_description);
+            out.extend_from_slice(&min_items.to_le_bytes());
+            out.extend_from_slice(&max_items.to_le_bytes());
+        }
+        ParamType::Object { props } => {
+            put_u8(out, 0x08);
+            put_u32(out, props.len());
+            for p in props {
+                put_param(out, p, true);
+            }
+        }
+        ParamType::UncheckedObject => put_u8(out, 0x09),
     }
-    put_bytes(out, &p.description);
-    put_bool(out, p.required);
 }
 
-fn put_offer(out: &mut Vec<u8>, offer: &ToolOffer) {
+/// The `param` production, or `param13` when `typed` (a version 13 plan, a
+/// version 2 request).
+fn put_param(out: &mut Vec<u8>, p: &ParamDecl, typed: bool) {
+    put_bytes(out, &p.name);
+    put_type(out, &p.ty);
+    put_bytes(out, &p.description);
+    put_bool(out, p.required);
+    if typed {
+        match &p.default {
+            None => put_u8(out, 0x01),
+            Some(value) => {
+                put_u8(out, 0x02);
+                put_value(out, value);
+            }
+        }
+        match &p.format {
+            None => put_u8(out, 0x01),
+            Some(format) => {
+                put_u8(out, 0x02);
+                put_bytes(out, format);
+            }
+        }
+    }
+}
+
+fn put_offer(out: &mut Vec<u8>, offer: &ToolOffer, typed: bool) {
     put_bytes(out, &offer.name);
     put_bytes(out, &offer.description);
     put_u32(out, offer.params.len());
     for p in &offer.params {
-        put_param(out, p);
+        put_param(out, p, typed);
     }
 }
 
-fn put_tool_decl(out: &mut Vec<u8>, tool: &ToolDecl) {
-    put_offer(out, &tool.offer);
+/// True when any of `offers` declares a typed parameter.
+fn offers_typed<'a>(mut offers: impl Iterator<Item = &'a ToolOffer>) -> bool {
+    offers.any(|o| o.params.iter().any(ParamDecl::is_typed))
+}
+
+fn put_tool_decl(out: &mut Vec<u8>, tool: &ToolDecl, typed: bool) {
+    put_offer(out, &tool.offer, typed);
     match &tool.target {
         ToolTarget::Finish => put_u8(out, 0x01),
         ToolTarget::Tool(id) => {
@@ -3390,10 +4070,23 @@ fn put_budget(out: &mut Vec<u8>, b: &LoopBudget) {
     out.extend_from_slice(&b.window_stop_permille.to_le_bytes());
 }
 
-fn read_param(r: &mut Reader<'_>) -> Result<ParamDecl, OmError> {
-    let name = r.text("parameter name", 0, MAX_NAME_BYTES)?;
+fn read_type(r: &mut Reader<'_>, typed: bool, nesting: usize) -> Result<ParamType, OmError> {
     let (at, tag) = r.tag("parameter type")?;
-    let ty = match tag {
+    if (0x04..=0x09).contains(&tag) && !typed {
+        return Err(r.refuse_at(
+            at,
+            "a parameter type of plan version 13 in a plan or request of an older version",
+            format!("tag={tag:#04x}"),
+        ));
+    }
+    if (0x07..=0x09).contains(&tag) && nesting >= MAX_PARAM_NESTING {
+        return Err(r.refuse_at(
+            at,
+            "parameters nest arrays and objects deeper than 4",
+            format!("nesting={nesting}"),
+        ));
+    }
+    Ok(match tag {
         0x01 => ParamType::Str {
             max_bytes: r.u32("string limit")?,
         },
@@ -3403,21 +4096,93 @@ fn read_param(r: &mut Reader<'_>) -> Result<ParamDecl, OmError> {
             ParamType::Int { lo, hi }
         }
         0x03 => ParamType::Bool,
+        0x04 => {
+            let mut bounds = [None, None];
+            for (bound, field) in bounds.iter_mut().zip(["number minimum", "number maximum"]) {
+                let (bat, btag) = r.tag(field)?;
+                *bound = match btag {
+                    0x01 => None,
+                    0x02 => Some(r.text("number bound", 1, crate::tool_args::MAX_NUMBER_BYTES)?),
+                    other => return Err(r.unknown_tag(field, bat, other)),
+                };
+            }
+            let [min, max] = bounds;
+            ParamType::Number { min, max }
+        }
+        0x05 => {
+            let n = r.count("enum values", MAX_ENUM_VALUES)?;
+            let mut values = Vec::with_capacity(n);
+            for _ in 0..n {
+                values.push(r.text("enum value", 0, MAX_ENUM_VALUE_BYTES)?);
+            }
+            ParamType::StrEnum { values }
+        }
+        0x06 => {
+            let n = r.count("enum values", MAX_ENUM_VALUES)?;
+            let mut values = Vec::with_capacity(n);
+            for _ in 0..n {
+                values.push(r.i64_("enum integer")?);
+            }
+            ParamType::IntEnum { values }
+        }
+        0x07 => {
+            let items = Box::new(read_type(r, typed, nesting + 1)?);
+            let dat = r.at();
+            let items_description = r.text("item description", 0, MAX_PARAM_DESCRIPTION_BYTES)?;
+            need_utf8(r, dat, "item description", &items_description)?;
+            ParamType::Array {
+                items,
+                items_description,
+                min_items: r.u32("array min items")?,
+                max_items: r.u32("array max items")?,
+            }
+        }
+        0x08 => {
+            let n = r.count("object members", MAX_PARAMS)?;
+            let mut props = Vec::with_capacity(n);
+            for _ in 0..n {
+                props.push(read_param(r, true, nesting + 1)?);
+            }
+            ParamType::Object { props }
+        }
+        0x09 => ParamType::UncheckedObject,
         other => return Err(r.unknown_tag("parameter type", at, other)),
-    };
+    })
+}
+
+fn read_param(r: &mut Reader<'_>, typed: bool, nesting: usize) -> Result<ParamDecl, OmError> {
+    let name = r.text("parameter name", 0, MAX_NAME_BYTES)?;
+    let ty = read_type(r, typed, nesting)?;
     let at = r.at();
     let description = r.text("parameter description", 0, MAX_PARAM_DESCRIPTION_BYTES)?;
     need_utf8(r, at, "parameter description", &description)?;
     let required = r.bool_("required")?;
+    let (mut default, mut format) = (None, None);
+    if typed {
+        let (at, tag) = r.tag("parameter default")?;
+        default = match tag {
+            0x01 => None,
+            0x02 => Some(read_value(r, true, 0)?),
+            other => return Err(r.unknown_tag("parameter default", at, other)),
+        };
+        let (at, tag) = r.tag("parameter format")?;
+        format = match tag {
+            0x01 => None,
+            0x02 => Some(r.text("parameter format", 0, MAX_NAME_BYTES)?),
+            other => return Err(r.unknown_tag("parameter format", at, other)),
+        };
+    }
     Ok(ParamDecl {
         name,
         ty,
         description,
         required,
+        default,
+        format,
     })
 }
 
-fn read_offer(r: &mut Reader<'_>) -> Result<ToolOffer, OmError> {
+fn read_offer(r: &mut Reader<'_>, typed: bool) -> Result<ToolOffer, OmError> {
     let name = r.text("tool name", 0, MAX_NAME_BYTES)?;
     let at = r.at();
     let description = r.text("tool description", 0, MAX_TOOL_DESCRIPTION_BYTES)?;
@@ -3425,7 +4190,7 @@ fn read_offer(r: &mut Reader<'_>) -> Result<ToolOffer, OmError> {
     let count = r.count("parameters", MAX_PARAMS)?;
     let mut params = Vec::with_capacity(count);
     for _ in 0..count {
-        params.push(read_param(r)?);
+        params.push(read_param(r, typed, 0)?);
     }
     Ok(ToolOffer {
         name,
@@ -3434,8 +4199,8 @@ fn read_offer(r: &mut Reader<'_>) -> Result<ToolOffer, OmError> {
     })
 }
 
-fn read_tool_decl(r: &mut Reader<'_>) -> Result<ToolDecl, OmError> {
-    let offer = read_offer(r)?;
+fn read_tool_decl(r: &mut Reader<'_>, typed: bool) -> Result<ToolDecl, OmError> {
+    let offer = read_offer(r, typed)?;
     let (at, tag) = r.tag("tool target")?;
     let target = match tag {
         0x01 => ToolTarget::Finish,
@@ -3778,11 +4543,17 @@ impl ModelRequest {
         check_request(self).map_err(|(what, detail)| site_refuse(&what, detail))?;
         let mut out = Vec::new();
         out.extend_from_slice(REQUEST_MAGIC);
-        out.extend_from_slice(&REQUEST_VERSION.to_le_bytes());
+        let typed = offers_typed(self.tools.iter());
+        let version = if typed {
+            REQUEST_VERSION_TYPED
+        } else {
+            REQUEST_VERSION
+        };
+        out.extend_from_slice(&version.to_le_bytes());
         put_sampling(&mut out, &self.sampling);
         put_u32(&mut out, self.tools.len());
         for offer in &self.tools {
-            put_offer(&mut out, offer);
+            put_offer(&mut out, offer, typed);
         }
         put_u32(&mut out, self.messages.len());
         for m in &self.messages {
@@ -3795,12 +4566,36 @@ impl ModelRequest {
     /// malformed.
     pub fn decode(bytes: &[u8]) -> Result<ModelRequest, OmError> {
         let mut r = Reader::for_site(bytes, 0, "harness.loop.decode");
-        r.header(REQUEST_MAGIC, REQUEST_VERSION, "model request")?;
+        let at = r.at();
+        if r.take(REQUEST_MAGIC.len(), "kind tag")? != REQUEST_MAGIC {
+            return Err(r.refuse_at(
+                at,
+                "the input is not a model request encoding",
+                format!("expected={}", String::from_utf8_lossy(REQUEST_MAGIC)),
+            ));
+        }
+        let vat = r.at();
+        let version = r.u16("version")?;
+        if version != REQUEST_VERSION && version != REQUEST_VERSION_TYPED {
+            return Err(r.refuse_at(
+                vat,
+                "unknown model request encoding version",
+                format!("version={version}, supported={REQUEST_VERSION},{REQUEST_VERSION_TYPED}"),
+            ));
+        }
+        let typed = version == REQUEST_VERSION_TYPED;
         let sampling = read_sampling(&mut r)?;
         let tool_count = r.count("tools", MAX_TOOLS)?;
         let mut tools = Vec::with_capacity(tool_count);
         for _ in 0..tool_count {
-            tools.push(read_offer(&mut r)?);
+            tools.push(read_offer(&mut r, typed)?);
+        }
+        if typed && !offers_typed(tools.iter()) {
+            return Err(r.refuse_at(
+                vat,
+                "a version 2 request that offers no typed parameter",
+                "typed=0",
+            ));
         }
         let n = r.count("messages", MAX_MESSAGES)?;
         let mut messages = Vec::with_capacity(n.min(1024));
@@ -3993,7 +4788,30 @@ pub enum ArgValue {
     Int(i64),
     Bool(bool),
     Null,
+    /// What an edge that reads values only as scalars carries for a number
+    /// that is not an `i64`, a list or an object: the kind, not the value.
     Other(OtherKind),
+    /// Packet HAR-OFFER: a JSON number that is not an integer of `i64`, as
+    /// the exact text the model wrote (JSON number grammar; `1.0`, `1e5`
+    /// and `-0.5` stay as written, because rewriting a number would be
+    /// rewriting a value). The same text is in the forwarded arguments.
+    Num(Vec<u8>),
+    /// Packet HAR-OFFER: a JSON array, its items in order.
+    List(Vec<ArgValue>),
+    /// Packet HAR-OFFER: a JSON object, its members strictly ascending by
+    /// the bytes of their names.
+    Map(Vec<(Vec<u8>, ArgValue)>),
+}
+
+impl ArgValue {
+    /// True for the values of reply version 3: a number text, a list, a
+    /// map.
+    pub fn is_structured(&self) -> bool {
+        matches!(
+            self,
+            ArgValue::Num(_) | ArgValue::List(_) | ArgValue::Map(_)
+        )
+    }
 }
 
 /// A call's arguments as the edge decoded them (C24 b).
@@ -4085,6 +4903,12 @@ fn check_reply(p: &ModelReply) -> Result<(), Broken> {
                         format!("call={at}, name_len={}", name.len()),
                     ));
                 }
+                check_value_shape(value, 0).map_err(|why| {
+                    broken(
+                        "an argument value is not one a reply can hold",
+                        format!("call={at}, name={}, why={why}", shown(name)),
+                    )
+                })?;
             }
             for pair in values.windows(2) {
                 if pair[1].0 <= pair[0].0 {
@@ -4115,9 +4939,14 @@ impl ModelReply {
         check_reply(self).map_err(|(what, detail)| site_refuse(&what, detail))?;
         let mut out = Vec::new();
         out.extend_from_slice(REPLY_MAGIC);
-        let version = match self.reasoning {
-            None => REPLY_VERSION,
-            Some(_) => REPLY_VERSION_REASONING,
+        let structured = self.calls.iter().any(|c| match &c.args {
+            CallArgs::Parsed { values, .. } => values.iter().any(|(_, v)| v.is_structured()),
+            CallArgs::Malformed(_) => false,
+        });
+        let version = match (structured, &self.reasoning) {
+            (true, _) => REPLY_VERSION_VALUES,
+            (false, None) => REPLY_VERSION,
+            (false, Some(_)) => REPLY_VERSION_REASONING,
         };
         out.extend_from_slice(&version.to_le_bytes());
         put_bytes(&mut out, &self.text);
@@ -4130,32 +4959,7 @@ impl ModelReply {
                     put_u32(&mut out, values.len());
                     for (name, value) in values {
                         put_bytes(&mut out, name);
-                        match value {
-                            ArgValue::Str(s) => {
-                                put_u8(&mut out, 0x01);
-                                put_bytes(&mut out, s);
-                            }
-                            ArgValue::Int(n) => {
-                                put_u8(&mut out, 0x02);
-                                out.extend_from_slice(&n.to_le_bytes());
-                            }
-                            ArgValue::Bool(b) => {
-                                put_u8(&mut out, 0x03);
-                                put_bool(&mut out, *b);
-                            }
-                            ArgValue::Null => put_u8(&mut out, 0x04),
-                            ArgValue::Other(k) => {
-                                put_u8(&mut out, 0x05);
-                                put_u8(
-                                    &mut out,
-                                    match k {
-                                        OtherKind::Number => 0x01,
-                                        OtherKind::Array => 0x02,
-                                        OtherKind::Object => 0x03,
-                                    },
-                                );
-                            }
-                        }
+                        put_value(&mut out, value);
                     }
                     put_bytes(&mut out, forward);
                 }
@@ -4177,8 +4981,14 @@ impl ModelReply {
         out.extend_from_slice(&self.usage.prompt_tokens.to_le_bytes());
         out.extend_from_slice(&self.usage.completion_tokens.to_le_bytes());
         put_bytes(&mut out, &self.raw);
-        if let Some(reasoning) = &self.reasoning {
-            put_bytes(&mut out, reasoning);
+        match (version, &self.reasoning) {
+            (REPLY_VERSION_VALUES, None) => put_u8(&mut out, 0x01),
+            (REPLY_VERSION_VALUES, Some(reasoning)) => {
+                put_u8(&mut out, 0x02);
+                put_bytes(&mut out, reasoning);
+            }
+            (_, Some(reasoning)) => put_bytes(&mut out, reasoning),
+            (_, None) => {}
         }
         Ok(out)
     }
@@ -4196,13 +5006,20 @@ impl ModelReply {
         }
         let at = r.at();
         let version = r.u16("version")?;
-        if version != REPLY_VERSION && version != REPLY_VERSION_REASONING {
+        if version != REPLY_VERSION
+            && version != REPLY_VERSION_REASONING
+            && version != REPLY_VERSION_VALUES
+        {
             return Err(r.refuse_at(
                 at,
                 "unknown model reply encoding version",
-                format!("version={version}, supported={REPLY_VERSION},{REPLY_VERSION_REASONING}"),
+                format!(
+                    "version={version}, supported={REPLY_VERSION},{REPLY_VERSION_REASONING},{REPLY_VERSION_VALUES}"
+                ),
             ));
         }
+        let version_at = at;
+        let structured = version == REPLY_VERSION_VALUES;
         let text = r.text("reply text", 0, MAX_MESSAGE_BYTES)?;
         let n = r.count("calls", MAX_REPLY_CALLS)?;
         let mut calls = Vec::with_capacity(n);
@@ -4215,27 +5032,7 @@ impl ModelReply {
                     let mut values = Vec::with_capacity(k);
                     for _ in 0..k {
                         let name = r.text("argument name", 0, MAX_CALL_ID_BYTES)?;
-                        let (vat, vtag) = r.tag("argument value")?;
-                        let value = match vtag {
-                            0x01 => ArgValue::Str(r.text(
-                                "argument string",
-                                0,
-                                MAX_CALL_ARGUMENT_BYTES,
-                            )?),
-                            0x02 => ArgValue::Int(r.i64_("argument integer")?),
-                            0x03 => ArgValue::Bool(r.bool_("argument boolean")?),
-                            0x04 => ArgValue::Null,
-                            0x05 => {
-                                let (kat, kind) = r.tag("other kind")?;
-                                ArgValue::Other(match kind {
-                                    0x01 => OtherKind::Number,
-                                    0x02 => OtherKind::Array,
-                                    0x03 => OtherKind::Object,
-                                    other => return Err(r.unknown_tag("other kind", kat, other)),
-                                })
-                            }
-                            other => return Err(r.unknown_tag("argument value", vat, other)),
-                        };
+                        let value = read_value(&mut r, structured, 0)?;
                         values.push((name, value));
                     }
                     let forward = r.text("forward bytes", 0, MAX_CALL_ARGUMENT_BYTES)?;
@@ -4269,12 +5066,32 @@ impl ModelReply {
             completion_tokens: r.u32("completion tokens")?,
         };
         let raw = r.text("raw reply", 0, MAX_RAW_REPLY_BYTES)?;
-        let reasoning = if version == REPLY_VERSION_REASONING {
-            Some(r.text("reply reasoning", 0, MAX_REASONING_BYTES)?)
-        } else {
-            None
+        let reasoning = match version {
+            REPLY_VERSION_REASONING => Some(r.text("reply reasoning", 0, MAX_REASONING_BYTES)?),
+            REPLY_VERSION_VALUES => {
+                let (at, tag) = r.tag("reply reasoning")?;
+                match tag {
+                    0x01 => None,
+                    0x02 => Some(r.text("reply reasoning", 0, MAX_REASONING_BYTES)?),
+                    other => return Err(r.unknown_tag("reply reasoning", at, other)),
+                }
+            }
+            _ => None,
         };
         r.finish("model reply")?;
+        if structured
+            && !calls.iter().any(|c| match &c.args {
+                CallArgs::Parsed { values, .. } => values.iter().any(|(_, v)| v.is_structured()),
+                CallArgs::Malformed(_) => false,
+            })
+        {
+            // One reply, one byte string.
+            return Err(r.refuse_at(
+                version_at,
+                "a version 3 reply that holds no number text, list or map",
+                "structured=0",
+            ));
+        }
         let reply = ModelReply {
             text,
             calls,
@@ -4388,6 +5205,20 @@ pub enum SchemaWhy {
     /// summary or query, or an attempt's cause or change) that must say
     /// something is empty (packet LOOP-2).
     Empty,
+    /// Packet HAR-OFFER: a string or integer that is not one of its enum's
+    /// values.
+    NotListed,
+    /// Packet HAR-OFFER: a list with fewer items than its least.
+    TooFew,
+    /// Packet HAR-OFFER: a list with more items than its most, or an
+    /// unchecked object holding more values than the bound.
+    TooMany,
+    /// Packet HAR-OFFER: an unchecked object nested deeper than the bound.
+    TooDeep,
+    /// Packet HAR-OFFER: a number text that is not JSON number grammar,
+    /// is longer than the number bound, or has an exponent of more than six
+    /// digits.
+    NumberForm,
 }
 
 /// Why a call was refused before any executor was asked.
@@ -5328,6 +6159,11 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
                     SchemaWhy::TooLong => 0x05,
                     SchemaWhy::NotText => 0x06,
                     SchemaWhy::Empty => 0x07,
+                    SchemaWhy::NotListed => 0x08,
+                    SchemaWhy::TooFew => 0x09,
+                    SchemaWhy::TooMany => 0x0a,
+                    SchemaWhy::TooDeep => 0x0b,
+                    SchemaWhy::NumberForm => 0x0c,
                 },
             );
         }
@@ -5508,6 +6344,11 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
                     0x05 => SchemaWhy::TooLong,
                     0x06 => SchemaWhy::NotText,
                     0x07 => SchemaWhy::Empty,
+                    0x08 => SchemaWhy::NotListed,
+                    0x09 => SchemaWhy::TooFew,
+                    0x0a => SchemaWhy::TooMany,
+                    0x0b => SchemaWhy::TooDeep,
+                    0x0c => SchemaWhy::NumberForm,
                     other => return Err(r.unknown_tag("schema reason", wat, other)),
                 },
             }
@@ -7110,6 +7951,8 @@ mod tests {
             ty,
             description: b"a parameter".to_vec(),
             required,
+            default: None,
+            format: None,
         }
     }
 
@@ -7290,7 +8133,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 13;
+        bytes[12] = 14;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -8061,10 +8904,10 @@ mod tests {
         bytes.push(b'r');
         assert!(ModelReply::decode(&bytes).is_err());
         // An unknown version names both it reads.
-        let mut v3 = plain.clone();
-        v3[13] = 3;
-        let e = message(ModelReply::decode(&v3).unwrap_err());
-        assert!(e.contains("version=3, supported=1,2"), "{e}");
+        let mut v4 = plain.clone();
+        v4[13] = 4;
+        let e = message(ModelReply::decode(&v4).unwrap_err());
+        assert!(e.contains("version=4, supported=1,2,3"), "{e}");
     }
 
     /// Packet HAR-LIVE: an assistant message with a reasoning text is tag
@@ -10446,5 +11289,482 @@ mod tests {
         let last = bytes.len() - 1;
         bytes[last] = 0x04;
         assert!(LoopEntryBody::decode(&bytes, 0).is_err());
+    }
+
+    // ------------------------------------------ typed parameters (HAR-OFFER)
+
+    /// FNV-1a 64 of `bytes`: a pin of bytes written before packet HAR-OFFER,
+    /// not a digest anything trusts.
+    fn fnv(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |x, b| {
+            (x ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+    }
+
+    /// The encodings of this module's fixtures as the build before packet
+    /// HAR-OFFER wrote them (`om-ir` at `377eb51`, printed by a test run
+    /// there on 2026-12-20): a plan, request or reply with no typed
+    /// parameter and no structured value keeps its bytes.
+    #[test]
+    fn records_without_typed_parameters_keep_the_bytes_of_the_build_before() {
+        let plans: [(&str, LoopPlanParts, usize, u64); 7] = [
+            ("parts", parts(), 690, 0x97120788a9dac321),
+            ("archive", archive_parts(), 821, 0x4d089970bf9018b3),
+            ("policy", policy_parts(), 1249, 0x53faecfd3d33a348),
+            ("reset", reset_parts(), 916, 0x33b92959bc743001),
+            ("work", work_parts(), 1184, 0x79fca6e291252055),
+            ("code", code_parts(), 1401, 0x1d99f47bf4488cfb),
+            ("text_yield", text_yield_parts(), 723, 0xd8c6d3df8452325b),
+        ];
+        for (name, p, len, pin) in plans {
+            let bytes = LoopPlan::new(p).unwrap().encode();
+            assert_eq!((bytes.len(), fnv(&bytes)), (len, pin), "{name}");
+        }
+        let bytes = request().encode().unwrap();
+        assert_eq!((bytes.len(), fnv(&bytes)), (258, 0xda2f056ebf04b1d6));
+        let bytes = reply().encode().unwrap();
+        assert_eq!((bytes.len(), fnv(&bytes)), (220, 0xdb8a8c8a00eecbe8));
+    }
+
+    fn typed_param(name: &str, ty: ParamType) -> ParamDecl {
+        param(name, ty, false)
+    }
+
+    /// Every typed parameter type once, with a default and a format.
+    fn typed_params() -> Vec<ParamDecl> {
+        let point = ParamType::Object {
+            props: vec![
+                param(
+                    "x",
+                    ParamType::Number {
+                        min: Some(b"-1e3".to_vec()),
+                        max: Some(b"1000.0".to_vec()),
+                    },
+                    true,
+                ),
+                ParamDecl {
+                    default: Some(ArgValue::Num(b"0.5".to_vec())),
+                    ..param(
+                        "y",
+                        ParamType::Number {
+                            min: None,
+                            max: None,
+                        },
+                        false,
+                    )
+                },
+            ],
+        };
+        vec![
+            ParamDecl {
+                default: Some(ArgValue::Str(b"km".to_vec())),
+                ..typed_param(
+                    "a_unit",
+                    ParamType::StrEnum {
+                        values: vec![b"km".to_vec(), b"mi".to_vec()],
+                    },
+                )
+            },
+            typed_param(
+                "b_level",
+                ParamType::IntEnum {
+                    values: vec![3, -1],
+                },
+            ),
+            ParamDecl {
+                format: Some(b"date-time".to_vec()),
+                ..typed_param("c_when", ParamType::Str { max_bytes: 40 })
+            },
+            typed_param("d_meta", ParamType::UncheckedObject),
+            ParamDecl {
+                default: Some(ArgValue::List(vec![])),
+                ..typed_param(
+                    "e_points",
+                    ParamType::Array {
+                        items: Box::new(point),
+                        items_description: b"a point".to_vec(),
+                        min_items: 0,
+                        max_items: 8,
+                    },
+                )
+            },
+            typed_param(
+                "f_ratio",
+                ParamType::Number {
+                    min: Some(b"0".to_vec()),
+                    max: None,
+                },
+            ),
+        ]
+    }
+
+    fn with_typed(mut p: LoopPlanParts) -> LoopPlanParts {
+        p.tools[1].offer.params = typed_params();
+        p
+    }
+
+    #[test]
+    fn a_typed_plan_is_version_13_round_trips_and_has_one_form() {
+        for (name, p) in [
+            ("parts", parts()),
+            ("archive", archive_parts()),
+            ("policy", policy_parts()),
+            ("reset", reset_parts()),
+            ("work", work_parts()),
+            ("code", code_parts()),
+            ("text_yield", text_yield_parts()),
+        ] {
+            let plan = LoopPlan::new(with_typed(p)).unwrap();
+            let bytes = plan.encode();
+            assert_eq!(&bytes[12..14], &[13, 0], "{name}");
+            let back = LoopPlan::decode(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(back, plan, "{name}");
+            assert_eq!(back.encode(), bytes, "{name}");
+        }
+        let mut verified = with_typed(archive_parts());
+        verified.verifier = Some(FinishVerifier {
+            name: b"engineering".to_vec(),
+        });
+        let plan = LoopPlan::new(verified).unwrap();
+        assert_eq!(LoopPlan::decode(&plan.encode()).unwrap(), plan);
+    }
+
+    #[test]
+    fn a_format_alone_makes_a_plan_version_13_and_is_kept() {
+        let mut p = parts();
+        p.tools[1].offer.params[2].format = Some(b"date-time".to_vec());
+        let bytes = LoopPlan::new(p.clone()).unwrap().encode();
+        assert_eq!(&bytes[12..14], &[13, 0]);
+        assert_eq!(LoopPlan::decode(&bytes).unwrap().parts(), &p);
+    }
+
+    #[test]
+    fn a_typed_plan_that_is_cut_or_flipped_is_refused_or_has_one_form() {
+        let bytes = LoopPlan::new(with_typed(parts())).unwrap().encode();
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+    }
+
+    #[test]
+    fn a_typed_type_under_an_older_version_and_version_13_without_one_are_refused() {
+        // An older plan whose string tag is turned into a number tag.
+        let mut p = parts();
+        p.tools[0].offer.params[0].description = b"MARK".to_vec();
+        let old = LoopPlan::new(p.clone()).unwrap().encode();
+        let at = old.windows(7).position(|w| w == b"summary").unwrap() + 7;
+        assert_eq!(old[at], 0x01);
+        for tag in 0x04..=0x09 {
+            let mut bad = old.clone();
+            bad[at] = tag;
+            let e = message(LoopPlan::decode(&bad).unwrap_err());
+            assert!(
+                e.contains(
+                    "a parameter type of plan version 13 in a plan or request of an older version"
+                ) && e.contains(&format!("offset={at}")),
+                "{tag}: {e}"
+            );
+        }
+        // Version 13 bytes whose only typed thing, a default, is taken out.
+        p.tools[0].offer.params[0].default = Some(ArgValue::Str(Vec::new()));
+        let typed = LoopPlan::new(p).unwrap().encode();
+        assert_eq!(&typed[12..14], &[13, 0]);
+        let mark = b"MARK\x00\x02\x01\x00\x00\x00\x00\x01".as_slice();
+        let at = typed.windows(mark.len()).position(|w| w == mark).unwrap();
+        let mut stripped = typed[..at].to_vec();
+        stripped.extend_from_slice(b"MARK\x00\x01\x01");
+        stripped.extend_from_slice(&typed[at + mark.len()..]);
+        let e = message(LoopPlan::decode(&stripped).unwrap_err());
+        assert!(
+            e.contains("a version 13 plan that declares no typed parameter"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn the_rules_of_typed_parameters_are_checked_and_named() {
+        type Change = fn(&mut Vec<ParamDecl>);
+        let cases: [(&str, Change); 22] = [
+            ("number bound is not a JSON number", |ps| {
+                ps[5].ty = ParamType::Number {
+                    min: Some(b"1.".to_vec()),
+                    max: None,
+                }
+            }),
+            ("number bound is not a JSON number", |ps| {
+                ps[5].ty = ParamType::Number {
+                    min: None,
+                    max: Some(b"1e1000000".to_vec()),
+                }
+            }),
+            ("minimum is above its maximum", |ps| {
+                ps[5].ty = ParamType::Number {
+                    min: Some(b"2".to_vec()),
+                    max: Some(b"1.99".to_vec()),
+                }
+            }),
+            ("value count is outside 1 ..= 256", |ps| {
+                ps[1].ty = ParamType::IntEnum { values: vec![] }
+            }),
+            ("value count is outside 1 ..= 256", |ps| {
+                ps[0].ty = ParamType::StrEnum {
+                    values: (0..257).map(|i| i.to_string().into_bytes()).collect(),
+                };
+                ps[0].default = None;
+            }),
+            ("lists one value twice", |ps| {
+                ps[1].ty = ParamType::IntEnum { values: vec![1, 1] }
+            }),
+            ("lists one value twice", |ps| {
+                ps[0].ty = ParamType::StrEnum {
+                    values: vec![b"km".to_vec(), b"km".to_vec()],
+                }
+            }),
+            ("enum value is longer than 1024 bytes or not UTF-8", |ps| {
+                ps[0].ty = ParamType::StrEnum {
+                    values: vec![b"km".to_vec(), vec![0xff]],
+                }
+            }),
+            ("enum value is longer than 1024 bytes or not UTF-8", |ps| {
+                ps[0].ty = ParamType::StrEnum {
+                    values: vec![b"km".to_vec(), vec![b'a'; 1025]],
+                }
+            }),
+            ("item bounds", |ps| {
+                if let ParamType::Array { max_items, .. } = &mut ps[4].ty {
+                    *max_items = 0;
+                }
+            }),
+            ("item bounds", |ps| {
+                if let ParamType::Array { max_items, .. } = &mut ps[4].ty {
+                    *max_items = MAX_ARRAY_ITEMS + 1;
+                }
+            }),
+            ("item bounds", |ps| {
+                if let ParamType::Array { min_items, .. } = &mut ps[4].ty {
+                    *min_items = 9;
+                }
+            }),
+            ("item description is too long or not UTF-8", |ps| {
+                if let ParamType::Array {
+                    items_description, ..
+                } = &mut ps[4].ty
+                {
+                    *items_description = vec![0xc3];
+                }
+            }),
+            ("nest arrays and objects deeper than 4", |ps| {
+                let mut ty = ParamType::UncheckedObject;
+                for _ in 0..4 {
+                    ty = ParamType::Array {
+                        items: Box::new(ty),
+                        items_description: Vec::new(),
+                        min_items: 0,
+                        max_items: 1,
+                    };
+                }
+                ps[3].ty = ty;
+            }),
+            ("strictly ascending by name", |ps| {
+                if let ParamType::Array { items, .. } = &mut ps[4].ty {
+                    if let ParamType::Object { props } = items.as_mut() {
+                        props.swap(0, 1);
+                    }
+                }
+            }),
+            ("path=\"e_points[].x\", lo=2, hi=1", |ps| {
+                if let ParamType::Array { items, .. } = &mut ps[4].ty {
+                    if let ParamType::Object { props } = items.as_mut() {
+                        props[0].ty = ParamType::Int { lo: 2, hi: 1 };
+                    }
+                }
+            }),
+            ("a parameter that is not a string states a format", |ps| {
+                ps[1].format = Some(b"int32".to_vec())
+            }),
+            ("a format is not 1 to 64 bytes", |ps| {
+                ps[2].format = Some(b"date time".to_vec())
+            }),
+            ("default is not a value of its type", |ps| {
+                ps[0].default = Some(ArgValue::Str(b"m".to_vec()))
+            }),
+            ("default is not a value of its type", |ps| {
+                ps[2].default = Some(ArgValue::Null)
+            }),
+            ("default is not a value a plan can hold", |ps| {
+                ps[3].default = Some(ArgValue::Map(vec![
+                    (b"b".to_vec(), ArgValue::Null),
+                    (b"a".to_vec(), ArgValue::Null),
+                ]))
+            }),
+            ("default is not a value a plan can hold", |ps| {
+                ps[5].default = Some(ArgValue::Num(b"01".to_vec()))
+            }),
+        ];
+        for (want, change) in cases {
+            let mut p = with_typed(parts());
+            change(&mut p.tools[1].offer.params);
+            let e = message(LoopPlan::new(p).unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        let mut p = parts();
+        p.tools[2].offer.params = vec![param(
+            "n",
+            ParamType::Number {
+                min: None,
+                max: None,
+            },
+            true,
+        )];
+        let e = message(LoopPlan::new(p).unwrap_err());
+        assert!(
+            e.contains("a process tool has a parameter that is not a plain string"),
+            "{e}"
+        );
+        let mut p = parts();
+        p.tools[2].offer.params = vec![ParamDecl {
+            default: Some(ArgValue::Str(b"x".to_vec())),
+            ..param("s", ParamType::Str { max_bytes: 4 }, true)
+        }];
+        assert!(LoopPlan::new(p).is_err());
+    }
+
+    fn typed_request() -> ModelRequest {
+        let mut r = request();
+        r.tools = with_typed(parts())
+            .tools
+            .into_iter()
+            .map(|t| t.offer)
+            .collect();
+        r
+    }
+
+    #[test]
+    fn a_typed_request_is_version_2_and_has_one_form() {
+        let r = typed_request();
+        let bytes = r.encode().unwrap();
+        assert_eq!(&bytes[15..17], &[2, 0]);
+        assert_eq!(ModelRequest::decode(&bytes).unwrap(), r);
+        hostile(&bytes, ModelRequest::decode, |r| r.encode().unwrap());
+        let mut v3 = bytes.clone();
+        v3[15] = 3;
+        let e = message(ModelRequest::decode(&v3).unwrap_err());
+        assert!(e.contains("version=3, supported=1,2"), "{e}");
+        let plain = request().encode().unwrap();
+        let mut v2 = plain.clone();
+        v2[15] = 2;
+        // The version 1 offers do not read as version 2 offers (each
+        // parameter lacks its two option tags), or read as none typed.
+        assert!(ModelRequest::decode(&v2).is_err());
+    }
+
+    fn typed_reply(reasoning: Option<Vec<u8>>) -> ModelReply {
+        let mut r = reply();
+        let CallArgs::Parsed { values, .. } = &mut r.calls[0].args else {
+            unreachable!("the fixture's first call is parsed")
+        };
+        values.push((
+            b"zzzzz".to_vec(),
+            ArgValue::List(vec![
+                ArgValue::Num(b"-1.5e3".to_vec()),
+                ArgValue::Map(vec![
+                    (b"a".to_vec(), ArgValue::List(vec![])),
+                    (b"b".to_vec(), ArgValue::Str(b"s".to_vec())),
+                ]),
+            ]),
+        ));
+        r.reasoning = reasoning;
+        r
+    }
+
+    #[test]
+    fn a_reply_with_structured_values_is_version_3_with_its_reasoning_as_an_option() {
+        for reasoning in [None, Some(b"thought".to_vec()), Some(Vec::new())] {
+            let r = typed_reply(reasoning);
+            let bytes = r.encode().unwrap();
+            assert_eq!(&bytes[13..15], &[3, 0]);
+            assert_eq!(ModelReply::decode(&bytes).unwrap(), r);
+        }
+        let bytes = typed_reply(Some(b"r".to_vec())).encode().unwrap();
+        hostile(&bytes, ModelReply::decode, |r| r.encode().unwrap());
+        // A version 1 reply cannot hold a structured tag.
+        let plain = reply().encode().unwrap();
+        let at = plain.windows(4).position(|w| w == b"zzzz").unwrap() + 4;
+        assert_eq!(plain[at], 0x05);
+        let mut bad = plain.clone();
+        bad[at] = 0x06;
+        let e = message(ModelReply::decode(&bad).unwrap_err());
+        assert!(
+            e.contains("argument value") && e.contains(&format!("offset={at}")),
+            "{e}"
+        );
+        // Version 3 with no structured value is not one reply's bytes.
+        let mut v3 = plain.clone();
+        v3[13] = 3;
+        v3.push(0x01);
+        let e = message(ModelReply::decode(&v3).unwrap_err());
+        assert!(
+            e.contains("a version 3 reply that holds no number text"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn structured_values_hold_their_shape_rules() {
+        let with = |value: ArgValue| {
+            let mut r = reply();
+            let CallArgs::Parsed { values, .. } = &mut r.calls[0].args else {
+                unreachable!("the fixture's first call is parsed")
+            };
+            values.push((b"zzzzz".to_vec(), value));
+            r
+        };
+        for (value, want) in [
+            (ArgValue::Num(b"1.".to_vec()), "not JSON number grammar"),
+            (ArgValue::Num(b"NaN".to_vec()), "not JSON number grammar"),
+            (
+                ArgValue::Map(vec![
+                    (b"b".to_vec(), ArgValue::Null),
+                    (b"a".to_vec(), ArgValue::Null),
+                ]),
+                "not strictly ascending",
+            ),
+            (
+                ArgValue::Map(vec![
+                    (b"a".to_vec(), ArgValue::Null),
+                    (b"a".to_vec(), ArgValue::Null),
+                ]),
+                "not strictly ascending",
+            ),
+            (
+                ArgValue::List(vec![ArgValue::Other(OtherKind::Array)]),
+                "kind-only value",
+            ),
+        ] {
+            let e = message(with(value).encode().unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        let mut deep = ArgValue::Null;
+        for _ in 0..MAX_VALUE_DEPTH {
+            deep = ArgValue::List(vec![deep]);
+        }
+        let r = with(deep.clone());
+        assert_eq!(ModelReply::decode(&r.encode().unwrap()).unwrap(), r);
+        let e = message(with(ArgValue::List(vec![deep])).encode().unwrap_err());
+        assert!(e.contains("nested deeper than 64"), "{e}");
+    }
+
+    #[test]
+    fn new_schema_reasons_round_trip_in_an_entry_and_keep_their_tags() {
+        for (why, tag) in [
+            (SchemaWhy::NotListed, 0x08u8),
+            (SchemaWhy::TooFew, 0x09),
+            (SchemaWhy::TooMany, 0x0a),
+            (SchemaWhy::TooDeep, 0x0b),
+            (SchemaWhy::NumberForm, 0x0c),
+        ] {
+            let refusal = CallRefusal::Schema { field: d(9), why };
+            let mut out = Vec::new();
+            put_reason(&mut out, &refusal);
+            assert_eq!(*out.last().unwrap(), tag, "{why:?}");
+        }
     }
 }

@@ -33,6 +33,8 @@ fn text_param(name: &str, max_bytes: u32) -> ParamDecl {
         ty: ParamType::Str { max_bytes },
         description: format!("the {name}").into_bytes(),
         required: true,
+        default: None,
+        format: None,
     }
 }
 

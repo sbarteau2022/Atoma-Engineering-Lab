@@ -342,6 +342,8 @@ fn with_archive(mut p: LoopPlanParts) -> LoopPlanParts {
         ty: ParamType::Int { lo: 0, hi },
         description: format!("the {name}").into_bytes(),
         required: true,
+        default: None,
+        format: None,
     };
     p.tools.push(ToolDecl {
         offer: ToolOffer {
@@ -1241,6 +1243,8 @@ fn a_tool_server_call_gives_its_forward_bytes_as_its_command() {
                 ty: ParamType::Str { max_bytes: 100 },
                 description: b"the query".to_vec(),
                 required: true,
+                default: None,
+                format: None,
             }],
         },
         target: ToolTarget::Tool(remote),

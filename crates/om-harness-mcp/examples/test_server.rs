@@ -31,6 +31,13 @@
 //! answers `isError: true`. `--turns-log PATH` appends the arguments of each
 //! `next_turn` call, as received, one call per line.
 //!
+//! With `--typed-tools` it also lists `measure` (packet HAR-OFFER), a tool
+//! whose schema has a bounded `number` with a `default`, an `array` of
+//! numbers and an `object` of two integers (see [`MEASURE_SCHEMA`]). It
+//! answers with the `arguments` value's bytes exactly as received and the
+//! scale it would use: the argument's text, or the default it applies
+//! itself when the argument is absent.
+//!
 //! Options: `--mode-file PATH` reads the mode from a file instead; `--tee PATH` appends every byte written to stdout to PATH, so a
 //! test can learn the exact offsets of what the client read; `--pidfile PATH`
 //! writes the process id at startup; `--server-version V` sets the version in
@@ -68,6 +75,9 @@ static NEXT_SCRIPT_LINE: AtomicUsize = AtomicUsize::new(0);
 
 /// The `next_turn` tool's input schema.
 const TURN_TOOL_SCHEMA: &str = r#"{"type":"object","properties":{"index":{"type":"integer"},"reply":{"type":"string"}},"required":["index","reply"]}"#;
+
+/// The `measure` tool's input schema (`--typed-tools`).
+const MEASURE_SCHEMA: &str = r#"{"type":"object","properties":{"scale":{"type":"number","minimum":0,"maximum":10,"default":1.5,"description":"a factor"},"points":{"type":"array","items":{"type":"number"},"minItems":1,"maxItems":8,"description":"values to scale"},"box":{"type":"object","properties":{"w":{"type":"integer","minimum":0},"h":{"type":"integer","minimum":0}},"required":["w","h"],"description":"a box"}},"required":["points","box"]}"#;
 
 struct Out {
     tee: Option<File>,
@@ -140,9 +150,11 @@ struct Settings {
     /// `--turns-script`: the script's lines; `None` without it.
     turns: Option<Vec<String>>,
     turns_log: Option<PathBuf>,
+    /// `--typed-tools`: `measure` is listed.
+    typed: bool,
 }
 
-fn tools_for(mode: &str, turns: bool) -> Vec<String> {
+fn tools_for(mode: &str, turns: bool, typed: bool) -> Vec<String> {
     let mut tools: Vec<String> = TOOLS
         .iter()
         .map(|(name, schema)| {
@@ -163,6 +175,9 @@ fn tools_for(mode: &str, turns: bool) -> Vec<String> {
     }
     if turns {
         tools.push(tool_json("next_turn", TURN_TOOL_SCHEMA));
+    }
+    if typed {
+        tools.push(tool_json("measure", MEASURE_SCHEMA));
     }
     tools
 }
@@ -233,7 +248,7 @@ fn handle_list(out: &mut Out, id: i64, params: Option<&Node>, input: &[u8], s: &
         .and_then(|m| m.value.as_str())
         .map(str::to_string);
     let _ = input;
-    let tools = tools_for(&s.mode, s.turns.is_some());
+    let tools = tools_for(&s.mode, s.turns.is_some(), s.typed);
     if s.mode == "page-cycle" {
         let page = if cursor.is_none() {
             tools.join(",")
@@ -293,6 +308,18 @@ fn honest_result(name: &str, arguments: Option<&Node>, input: &[u8]) -> Result<S
                 .unwrap_or(0);
             std::thread::sleep(Duration::from_millis(ms.max(0) as u64));
             Ok(text_result("slept"))
+        }
+        "measure" => {
+            let raw = arguments.map_or(&b""[..], |a| a.bytes(input));
+            let scale = arguments
+                .and_then(|a| a.get("scale"))
+                .map_or("1.5 (the default)".to_string(), |m| {
+                    String::from_utf8_lossy(m.value.bytes(input)).into_owned()
+                });
+            Ok(text_result(&format!(
+                "measure got {}; scale {scale}",
+                String::from_utf8_lossy(raw)
+            )))
         }
         "fail" => Ok(
             "{\"content\":[{\"type\":\"text\",\"text\":\"failed on purpose\"}],\"isError\":true}"
@@ -495,6 +522,7 @@ fn main() {
     let mut oversize = 200_000usize;
     let mut turns = None;
     let mut turns_log = None;
+    let mut typed = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -540,6 +568,7 @@ fn main() {
                     args.next().expect("--turns-log needs a path"),
                 ))
             }
+            "--typed-tools" => typed = true,
             // Arguments the `args` tool reports; ignored here.
             _ => {}
         }
@@ -550,6 +579,7 @@ fn main() {
         oversize,
         turns,
         turns_log,
+        typed,
     };
     let mut out = Out { tee };
     let stdin = std::io::stdin();

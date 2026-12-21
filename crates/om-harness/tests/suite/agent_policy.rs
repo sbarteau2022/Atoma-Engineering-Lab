@@ -34,6 +34,8 @@ fn text_param(name: &str, required: bool) -> ParamDecl {
         ty: ParamType::Str { max_bytes: 1000 },
         description: format!("the {name}").into_bytes(),
         required,
+        default: None,
+        format: None,
     }
 }
 
@@ -87,6 +89,8 @@ pub(super) fn with_attempts(mut p: LoopPlanParts, stall_limit: u32) -> LoopPlanP
                 ty: ParamType::Int { lo: 0, hi: 1000 },
                 description: b"the attempt this one answers".to_vec(),
                 required: true,
+                default: None,
+                format: None,
             },
             text_param("cause", true),
             text_param("changes", true),

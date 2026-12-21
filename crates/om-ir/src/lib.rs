@@ -24,6 +24,7 @@ pub mod proposal;
 pub mod regulator;
 pub mod substrate;
 pub mod text;
+pub mod tool_args;
 pub mod trace;
 
 pub use error::{HoleId, OmError};
