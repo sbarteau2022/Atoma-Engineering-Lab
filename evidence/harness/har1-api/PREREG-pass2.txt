@@ -34,3 +34,13 @@ Labelled track; decides nothing under PR-HAR-1. Asked for by the harness thread
    replies), tokens, wall, tool calls, refused unknown-tool calls.
 
 3. Results: evidence/harness/har1-api/live-2/.
+
+4. ADDENDUM (2026-12-21 05:44Z, during the Nemotron pass, BEFORE any re-run)
+   From multi_turn_long_context_8 on, the NVIDIA endpoint answers 429 Too Many
+   Requests (8 of 11 exchanges there; 7 of 16 in multi_turn_long_context_30); one run
+   ended ModelFailed(RateLimited). That is the provider's throttle, not the model,
+   harness or relay. Rule, fixed now: after the pass, every Nemotron entry whose relay
+   record holds any 429 is re-run once (fresh folders under nemotron35vl-retry/), with
+   a 90 s pause before each entry. Both runs are reported. The score is stated three
+   ways: first runs only; first runs with each throttled entry replaced by its re-run;
+   and the count of entries throttled in both. No other entry is re-run.
