@@ -206,6 +206,10 @@ pub fn native(id: &str, name: &str, members: &[(&str, ArgValue)]) -> NativeCall 
             ArgValue::Bool(b) => forward.push_str(&b.to_string()),
             ArgValue::Null => forward.push_str("null"),
             ArgValue::Other(_) => forward.push_str("1.5"),
+            ArgValue::Num(text) => forward.push_str(&String::from_utf8_lossy(text)),
+            ArgValue::List(_) | ArgValue::Map(_) => {
+                panic!("native() writes scalar members only; a list or map member needs its own forward bytes")
+            }
         }
     }
     forward.push('}');
@@ -263,6 +267,8 @@ fn param(name: &str, ty: ParamType, required: bool) -> ParamDecl {
         ty,
         description: format!("the {name}").into_bytes(),
         required,
+        default: None,
+        format: None,
     }
 }
 

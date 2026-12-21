@@ -1701,7 +1701,10 @@ fn text_value<'v>(call: &'v NativeCall, name: &[u8]) -> Option<&'v [u8]> {
             | ArgValue::Int(_)
             | ArgValue::Bool(_)
             | ArgValue::Null
-            | ArgValue::Other(_) => None,
+            | ArgValue::Other(_)
+            | ArgValue::Num(_)
+            | ArgValue::List(_)
+            | ArgValue::Map(_) => None,
         }),
         CallArgs::Malformed(_) => None,
     }
@@ -1716,7 +1719,10 @@ fn int_value(call: &NativeCall, name: &[u8]) -> Option<i64> {
             | ArgValue::Str(_)
             | ArgValue::Bool(_)
             | ArgValue::Null
-            | ArgValue::Other(_) => None,
+            | ArgValue::Other(_)
+            | ArgValue::Num(_)
+            | ArgValue::List(_)
+            | ArgValue::Map(_) => None,
         }),
         CallArgs::Malformed(_) => None,
     }
@@ -3807,6 +3813,11 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
                 SchemaWhy::TooLong => 0x05,
                 SchemaWhy::NotText => 0x06,
                 SchemaWhy::Empty => 0x07,
+                SchemaWhy::NotListed => 0x08,
+                SchemaWhy::TooFew => 0x09,
+                SchemaWhy::TooMany => 0x0a,
+                SchemaWhy::TooDeep => 0x0b,
+                SchemaWhy::NumberForm => 0x0c,
             });
         }
         CallRefusal::FinishBesideOthers => e.u8(0x04),
@@ -5023,6 +5034,11 @@ fn refusal_name(r: &CallRefusal) -> String {
                 SchemaWhy::TooLong => "too_long",
                 SchemaWhy::NotText => "not_text",
                 SchemaWhy::Empty => "empty",
+                SchemaWhy::NotListed => "not_listed",
+                SchemaWhy::TooFew => "too_few",
+                SchemaWhy::TooMany => "too_many",
+                SchemaWhy::TooDeep => "too_deep",
+                SchemaWhy::NumberForm => "number_form",
             }
         ),
         CallRefusal::FinishBesideOthers => "finish_beside_others".to_string(),

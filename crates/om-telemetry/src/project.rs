@@ -211,6 +211,11 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
                 SchemaWhy::TooLong => "schema_too_long",
                 SchemaWhy::NotText => "schema_not_text",
                 SchemaWhy::Empty => "schema_empty",
+                SchemaWhy::NotListed => "schema_not_listed",
+                SchemaWhy::TooFew => "schema_too_few",
+                SchemaWhy::TooMany => "schema_too_many",
+                SchemaWhy::TooDeep => "schema_too_deep",
+                SchemaWhy::NumberForm => "schema_number_form",
             }
             .to_string(),
             None,

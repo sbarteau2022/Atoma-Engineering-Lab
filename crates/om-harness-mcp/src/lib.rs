@@ -163,7 +163,7 @@ pub use engineering::{
     engineering_verify, verify_manifest_json, EngineeringVerifier, INPUT_SCHEMA, TOOL_DESCRIPTION,
     TOOL_NAME,
 };
-pub use offer::tool_offer;
+pub use offer::{arg_value, tool_offer};
 pub use stdio::{
     file_sha256, mcp_tool_id, ListedTool, McpConfig, McpStdio, CLIENT_NAME, IDENTITY_SCHEME,
     PROTOCOL_ACCEPTED, PROTOCOL_REQUESTED, TOOLS_LIST_SCHEME,

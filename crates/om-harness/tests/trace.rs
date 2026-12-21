@@ -173,6 +173,8 @@ fn param(name: &str, max_bytes: u32) -> ParamDecl {
         ty: ParamType::Str { max_bytes },
         description: b"d".to_vec(),
         required: name != "summary",
+        default: None,
+        format: None,
     }
 }
 

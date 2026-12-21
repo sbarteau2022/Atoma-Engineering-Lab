@@ -39,6 +39,8 @@ fn archived() -> LoopPlanParts {
         ty: ParamType::Int { lo: min, hi: max },
         description: format!("the {name}").into_bytes(),
         required: true,
+        default: None,
+        format: None,
     };
     p.tools.push(ToolDecl {
         offer: ToolOffer {
@@ -88,6 +90,8 @@ fn symbol_tool(name: &str, target: ToolTarget) -> ToolDecl {
         ty: ParamType::Str { max_bytes: 4096 },
         description: format!("the {n}").into_bytes(),
         required: true,
+        default: None,
+        format: None,
     };
     ToolDecl {
         offer: ToolOffer {

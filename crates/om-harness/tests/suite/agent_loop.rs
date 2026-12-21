@@ -1206,6 +1206,8 @@ fn remote_parts(mut p: om_ir::harness_loop::LoopPlanParts) -> om_ir::harness_loo
                 ty: om_ir::harness_loop::ParamType::Str { max_bytes: 100 },
                 description: b"the query".to_vec(),
                 required: true,
+                default: None,
+                format: None,
             }],
         },
         target: om_ir::harness_loop::ToolTarget::Tool(remote_id()),

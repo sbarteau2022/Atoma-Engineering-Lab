@@ -57,6 +57,8 @@ fn line_param(name: &str) -> ParamDecl {
         ty: ParamType::Int { lo: 1, hi: 1 << 20 },
         description: format!("the {name} line").into_bytes(),
         required: false,
+        default: None,
+        format: None,
     }
 }
 
@@ -66,6 +68,8 @@ fn str_param(name: &str, max_bytes: u32) -> ParamDecl {
         ty: ParamType::Str { max_bytes },
         description: format!("the {name}").into_bytes(),
         required: true,
+        default: None,
+        format: None,
     }
 }
 

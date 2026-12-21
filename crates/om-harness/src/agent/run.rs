@@ -2486,7 +2486,10 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         | ArgValue::Str(_)
                         | ArgValue::Bool(_)
                         | ArgValue::Null
-                        | ArgValue::Other(_) => None,
+                        | ArgValue::Other(_)
+                        | ArgValue::Num(_)
+                        | ArgValue::List(_)
+                        | ArgValue::Map(_) => None,
                     })
                 };
                 if let Err(fault) = workspace::scope_check(path, &parts.policy) {
@@ -3678,6 +3681,8 @@ mod tests {
                         ty: ParamType::Str { max_bytes: 100 },
                         description: b"what was done".to_vec(),
                         required: false,
+                        default: None,
+                        format: None,
                     }],
                 },
                 target: ToolTarget::Finish,

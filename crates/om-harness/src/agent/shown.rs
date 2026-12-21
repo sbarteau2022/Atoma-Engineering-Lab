@@ -16,7 +16,7 @@ use om_ir::harness::Digest32;
 use om_ir::harness::{Ended, RefusalKind};
 use om_ir::harness_loop::{
     ArgFault, ArgValue, AttemptFault, GraphFault, MemoryAnswer, MemoryOp, Message, NoteKind,
-    NoticeRole, ParamType, PathFault, SchemaWhy, ToolOffer, MAX_WORKSPACE_FILE_BYTES,
+    NoticeRole, PathFault, SchemaWhy, ToolOffer, MAX_WORKSPACE_FILE_BYTES,
 };
 use om_ir::harness_loop::{CodeFault, MAX_SYMBOL_READ_BYTES};
 
@@ -26,39 +26,15 @@ fn lossy(bytes: &[u8]) -> String {
 
 /// The first way the arguments break the declared schema, or `Ok`. Supplied
 /// arguments are checked first, in name order, then required parameters in
-/// declaration order. The refusal names the field (C24 b).
+/// declaration order. The refusal names the field, or for a value inside a
+/// list or an object its path (`points[2].x`, packet HAR-OFFER) (C24 b). The
+/// check is [`om_ir::tool_args::check_arguments`], the one a plan's defaults
+/// pass too.
 pub(crate) fn check_schema(
     offer: &ToolOffer,
     values: &[(Vec<u8>, ArgValue)],
 ) -> Result<(), (Vec<u8>, SchemaWhy)> {
-    for (name, value) in values {
-        let Some(param) = offer.params.iter().find(|p| p.name == *name) else {
-            return Err((name.clone(), SchemaWhy::Unknown));
-        };
-        match (&param.ty, value) {
-            (ParamType::Str { max_bytes }, ArgValue::Str(s)) => {
-                if s.len() > *max_bytes as usize {
-                    return Err((name.clone(), SchemaWhy::TooLong));
-                }
-                if std::str::from_utf8(s).is_err() {
-                    return Err((name.clone(), SchemaWhy::NotText));
-                }
-            }
-            (ParamType::Int { lo, hi }, ArgValue::Int(n)) => {
-                if n < lo || n > hi {
-                    return Err((name.clone(), SchemaWhy::OutOfRange));
-                }
-            }
-            (ParamType::Bool, ArgValue::Bool(_)) => {}
-            _ => return Err((name.clone(), SchemaWhy::WrongType)),
-        }
-    }
-    for param in &offer.params {
-        if param.required && !values.iter().any(|(n, _)| *n == param.name) {
-            return Err((param.name.clone(), SchemaWhy::Missing));
-        }
-    }
-    Ok(())
+    om_ir::tool_args::check_arguments(&offer.params, values)
 }
 
 fn why_text(why: SchemaWhy) -> &'static str {
@@ -70,6 +46,13 @@ fn why_text(why: SchemaWhy) -> &'static str {
         SchemaWhy::TooLong => "longer than its limit",
         SchemaWhy::NotText => "not valid UTF-8",
         SchemaWhy::Empty => "empty, and this record must say something",
+        SchemaWhy::NotListed => "not one of its listed values",
+        SchemaWhy::TooFew => "a list with fewer items than its least",
+        SchemaWhy::TooMany => "a list or object with more items than its most",
+        SchemaWhy::TooDeep => "an object nested deeper than its limit",
+        SchemaWhy::NumberForm => {
+            "a number longer than 64 bytes or with an exponent of more than six digits"
+        }
     }
 }
 

@@ -490,7 +490,11 @@ impl ModelPort for HttpModelPort {
                 ),
             ));
         }
-        if self.reasoning {
+        if wire::offers_typed(request) {
+            // Packet HAR-OFFER: a request that offers a typed parameter
+            // reads every argument as a value.
+            wire::parse_reply_typed(&response.body, self.reasoning)
+        } else if self.reasoning {
             wire::parse_reply_reasoned(&response.body)
         } else {
             wire::parse_reply(&response.body)
