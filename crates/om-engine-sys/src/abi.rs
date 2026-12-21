@@ -612,7 +612,7 @@ mod tests {
         verify_layout().unwrap();
         let (_, header) = crate::ffi::abi_layout();
         assert_eq!(header.len(), LAYOUT.len());
-        assert_eq!(header.len(), 243, "215 fields and 28 struct sizes");
+        assert_eq!(header.len(), 248, "219 fields and 29 struct sizes");
     }
 
     /// Outside audit 2026-12-19 (ONE_MIND.md 8.4.21): `rt_substrate` and
@@ -659,7 +659,7 @@ mod tests {
         assert_eq!(
             compare(&header).unwrap_err().to_string(),
             "abi.layout: the Rust mirror and rt_abi.h list a different number of fields \
-             (rust=243, header=242)"
+             (rust=248, header=247)"
         );
     }
 }

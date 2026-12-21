@@ -6,8 +6,9 @@
 //! folders of R-030. With a variable unset its test prints `not run` and
 //! checks nothing.
 //!
-//! The same plans run on an engine with MLX's default and then on one with the
-//! bound `om_server::mlx::start` states. After every step MLX's allocator is
+//! The same plans run on an engine with MLX's default and then on engines with
+//! a stated bound (1 GiB, 256 MiB, 64 MiB). `om_server::mlx::start` states none
+//! yet: that waits on H-MEM-1. After every step MLX's allocator is
 //! read (`Engine::memory`). MLX has one allocator per process, so the tests of
 //! this file hold one lock and no engine outlives its run.
 //!
@@ -82,6 +83,8 @@ fn run(dir: &Path, limit: Option<u64>) -> Ran {
         ms_per_tick: 1,
         pipeline_depth: 1,
         length_history: om_drive::LengthHistory::Withheld,
+        sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+        step_cost: om_drive::StepCost::Reported,
     };
     let mut driver = Driver::open(drive, &attached.spec, attached.identity.clone()).unwrap();
     let per = CONTEXT.div_ceil(page);
