@@ -155,6 +155,22 @@
 //!             (lists and maps nest at most 64 deep)
 //! ```
 //!
+//! Tools offered from a later user turn (packet HAR-LATE). A plan of
+//! version 14 ([`LOOP_PLAN_VERSION_LATER_TOOLS`]) is a version 13 plan's
+//! bytes (every parameter as `param13`, then the typed tail, whose turns
+//! option is present) followed by `later`, which names at least one tool.
+//! Until the user turn a later tool names, no request carries it in its
+//! tool list and a call of it is refused with reason `0x16`
+//! (`CallRefusal::NotYetOffered`, the turn as a `u32`, at least 2); from
+//! the first request of that turn on it is offered as any other tool.
+//!
+//! ```text
+//! later     = count:u32 (1 ..= 64) (name:bytes (<= 64) from_turn:u32)*
+//!             (strictly ascending by name; each a declared tool an executor
+//!             answers; from_turn in 2 ..= 1024 and, for listed turns, at most
+//!             the last listed turn; the plan's history is prefix-stable)
+//! ```
+//!
 //! The payloads of the six kinds are stated on [`EntryKind`]. `decode(encode(x))
 //! == x` and `encode(decode(b)) == b` for every accepted `b`.
 //!
@@ -248,6 +264,22 @@ pub const LOOP_PLAN_VERSION_TEXT_YIELDS: u16 = 12;
 /// plan with none keeps its version 1 to 12 bytes, and an older version
 /// that holds a typed parameter is refused at its tag.
 pub const LOOP_PLAN_VERSION_TYPED: u16 = 13;
+/// The loop plan encoding version of a plan whose turn policy offers a
+/// tool only from a later user turn ([`TurnPolicy::later_tools`], packet
+/// HAR-LATE): version 13's layout (every tool's parameters as `param13`,
+/// typed or not, and the typed tail), then the `later` production, which
+/// is not empty. A plan with no later tool keeps its version 1 to 13
+/// bytes.
+pub const LOOP_PLAN_VERSION_LATER_TOOLS: u16 = 14;
+/// The loop plan encoding version of a plan whose resets pin symbols
+/// ([`GraphPolicy::symbol_pins`], packet CODE-PIN): version 14's layout
+/// with the `later` production as written (empty allowed), then the pin
+/// rule `0x02` (symbols where the record proves them). A plan without
+/// symbol pins keeps its version 1 to 14 bytes.
+pub const LOOP_PLAN_VERSION_SYMBOL_PINS: u16 = 15;
+/// The pin rule byte of a version 15 plan: a reset pins the symbols the
+/// record proves were read, with the whole file as the floor.
+const PIN_RULE_SYMBOLS: u8 = 0x02;
 /// Most values of one enum (packet HAR-OFFER).
 pub const MAX_ENUM_VALUES: usize = 256;
 /// Longest string value of an enum, in bytes.
@@ -1290,6 +1322,16 @@ pub struct GraphPolicy {
     /// turned into bytes by [`REPORT_BYTES_PER_TOKEN`]. At least 1, and the
     /// report's budget and this one together stay under the reset trigger.
     pub file_budget_permille: u16,
+    /// Packet CODE-PIN. `true` makes the plan version 15: a reset pins, for
+    /// a file the walk reached, the symbols the record proves the run read
+    /// (successful symbol reads of that file version), each with its span
+    /// and digests, instead of the whole file. A file with no such symbol,
+    /// a file the code graph holds at file level only, a stale symbol read
+    /// (another version of the file than the one reached), and a file whose
+    /// symbol pin is not smaller than its whole pin are pinned whole, and
+    /// the `Handed` entry says which rule pinned each file and why. Needs a
+    /// code policy. `false` pins every file whole, as before.
+    pub symbol_pins: bool,
 }
 
 /// The parsed code graph of a plan's workspace (packet CODE-4, R22 card
@@ -1336,6 +1378,26 @@ pub struct TurnPolicy {
     /// keeps the yield tool of packet HAR-TURN, and a reply with no call is
     /// idle. Needs a prefix-stable history.
     pub text_yields: bool,
+    /// Packet HAR-LATE. Tools offered only from a later user turn, strictly
+    /// ascending by name, at most [`MAX_TOOLS`]. Non-empty makes the plan
+    /// version 14. Each names a declared tool that an executor answers (a
+    /// [`ToolTarget::Tool`] or [`ToolTarget::Process`]; the loop's own
+    /// tools are offered from turn 1), and a user turn from 2: before the
+    /// first request of that user turn the tool is not in the request's
+    /// tool list and a call of it is refused
+    /// ([`CallRefusal::NotYetOffered`]); from that request on it is
+    /// offered. Under a listed source the turn is one the plan lists. Needs
+    /// a prefix-stable history.
+    pub later_tools: Vec<LaterTool>,
+}
+
+/// A tool offered only from a later user turn (packet HAR-LATE).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaterTool {
+    /// A declared tool's name.
+    pub name: Vec<u8>,
+    /// The user turn from which it is offered: 2 ..= [`MAX_USER_TURNS`].
+    pub from_turn: u32,
 }
 
 /// The live policy of a plan (packet HAR-LIVE). `Some` makes the plan
@@ -1505,13 +1567,46 @@ impl LoopPlan {
             .find(|(_, t)| t.offer.name == name)
     }
 
+    /// The user turn from which the tool `name` is offered (packet
+    /// HAR-LATE): its [`LaterTool::from_turn`], or 1 for every other tool.
+    pub fn offered_from(&self, name: &[u8]) -> u32 {
+        self.parts
+            .policy
+            .turns
+            .as_ref()
+            .and_then(|t| t.later_tools.iter().find(|l| l.name == name))
+            .map_or(1, |l| l.from_turn)
+    }
+
+    /// The tools a request made while the model answers user turn
+    /// `user_turn` offers, in the plan's order: every declared tool whose
+    /// [`LoopPlan::offered_from`] is at most `user_turn` (a plan with no
+    /// turn policy answers turn 1 throughout).
+    pub fn offers_at(&self, user_turn: u32) -> Vec<ToolOffer> {
+        let user_turn = user_turn.max(1);
+        self.parts
+            .tools
+            .iter()
+            .filter(|t| self.offered_from(&t.offer.name) <= user_turn)
+            .map(|t| t.offer.clone())
+            .collect()
+    }
+
     /// The canonical encoding (the `plan` production in the module docs).
     pub fn encode(&self) -> Vec<u8> {
         let p = &self.parts;
         let mut out = Vec::new();
         out.extend_from_slice(LOOP_PLAN_MAGIC);
+        let later = p
+            .policy
+            .turns
+            .as_ref()
+            .is_some_and(|t| !t.later_tools.is_empty());
+        let pins = p.policy.graph.is_some_and(|g| g.symbol_pins);
         let typed = offers_typed(p.tools.iter().map(|t| &t.offer));
         let version = match (&p.archive, &p.verifier) {
+            _ if pins => LOOP_PLAN_VERSION_SYMBOL_PINS,
+            _ if later => LOOP_PLAN_VERSION_LATER_TOOLS,
             _ if typed => LOOP_PLAN_VERSION_TYPED,
             _ if p.policy.turns.as_ref().is_some_and(|t| t.text_yields) => {
                 LOOP_PLAN_VERSION_TEXT_YIELDS
@@ -1532,8 +1627,11 @@ impl LoopPlan {
         put_bytes(&mut out, &p.system);
         put_bytes(&mut out, &p.task);
         put_u32(&mut out, p.tools.len());
+        // Versions 14 and 15 keep version 13's layout: every parameter is
+        // written as `param13`, typed or not.
+        let param13 = version >= LOOP_PLAN_VERSION_TYPED;
         for tool in &p.tools {
-            put_tool_decl(&mut out, tool, typed);
+            put_tool_decl(&mut out, tool, param13);
         }
         put_sampling(&mut out, &p.sampling);
         put_budget(&mut out, &p.budget);
@@ -1570,6 +1668,14 @@ impl LoopPlan {
         }
         if version == LOOP_PLAN_VERSION_TYPED {
             put_typed_tail(&mut out, p);
+            return out;
+        }
+        if version == LOOP_PLAN_VERSION_LATER_TOOLS || version == LOOP_PLAN_VERSION_SYMBOL_PINS {
+            put_typed_tail(&mut out, p);
+            put_later(&mut out, &p.policy);
+            if version == LOOP_PLAN_VERSION_SYMBOL_PINS {
+                put_u8(&mut out, PIN_RULE_SYMBOLS);
+            }
             return out;
         }
         if version == LOOP_PLAN_VERSION_POLICY
@@ -1688,8 +1794,9 @@ impl LoopPlan {
         let tool_count = r.count("tools", MAX_TOOLS)?;
         let mut tools = Vec::with_capacity(tool_count);
         let typed = version == LOOP_PLAN_VERSION_TYPED;
+        let param13 = version >= LOOP_PLAN_VERSION_TYPED;
         for _ in 0..tool_count {
-            tools.push(read_tool_decl(&mut r, typed)?);
+            tools.push(read_tool_decl(&mut r, param13)?);
         }
         let sampling = read_sampling(&mut r)?;
         let budget = read_budget(&mut r)?;
@@ -1769,6 +1876,49 @@ impl LoopPlan {
         let mut policy = RunPolicy::default();
         let (archive, verifier) = match version {
             LOOP_PLAN_VERSION_TYPED => read_typed_tail(&mut r, &mut policy)?,
+            LOOP_PLAN_VERSION_LATER_TOOLS | LOOP_PLAN_VERSION_SYMBOL_PINS => {
+                let read = read_typed_tail(&mut r, &mut policy)?;
+                let at = r.at();
+                let later = read_later(&mut r)?;
+                if version == LOOP_PLAN_VERSION_LATER_TOOLS && later.is_empty() {
+                    // One plan, one byte string: a plan with no later tool
+                    // is version 1 to 13.
+                    return Err(r.refuse_at(
+                        at,
+                        "a version 14 plan that offers no tool from a later user turn",
+                        "later_tools=0",
+                    ));
+                }
+                if !later.is_empty() {
+                    match &mut policy.turns {
+                        Some(turns) => turns.later_tools = later,
+                        None => {
+                            return Err(r.refuse_at(
+                                at,
+                                "a plan that offers a tool from a later user turn and has no turn policy",
+                                format!("later_tools={}, turns=none", later.len()),
+                            ))
+                        }
+                    }
+                }
+                if version == LOOP_PLAN_VERSION_SYMBOL_PINS {
+                    let (at, tag) = r.tag("pin rule")?;
+                    if tag != PIN_RULE_SYMBOLS {
+                        return Err(r.unknown_tag("pin rule", at, tag));
+                    }
+                    match &mut policy.graph {
+                        Some(g) => g.symbol_pins = true,
+                        None => {
+                            return Err(r.refuse_at(
+                                at,
+                                "a version 15 plan with no graph policy (its resets pin symbols)",
+                                "graph=none",
+                            ))
+                        }
+                    }
+                }
+                read
+            }
             LOOP_PLAN_VERSION_POLICY
             | LOOP_PLAN_VERSION_RESET
             | LOOP_PLAN_VERSION_WORK
@@ -2038,6 +2188,7 @@ fn read_work(r: &mut Reader<'_>, policy: &mut RunPolicy) -> Result<(), OmError> 
         0x02 => Some(GraphPolicy {
             depth: r.u32("graph depth")?,
             file_budget_permille: r.u16("graph file budget")?,
+            symbol_pins: false,
         }),
         other => return Err(r.unknown_tag("work plan graph", at, other)),
     };
@@ -2195,7 +2346,41 @@ fn read_turns(r: &mut Reader<'_>) -> Result<TurnPolicy, OmError> {
     Ok(TurnPolicy {
         source,
         text_yields: false,
+        later_tools: Vec::new(),
     })
+}
+
+/// The `later` production of a version 14 or 15 plan (packet HAR-LATE):
+///
+/// ```text
+/// later = count:u32 (<= 64) (name:bytes (1 ..= 64) from_turn:u32 (2 ..= 1024))*
+///         (strictly ascending by name; each names a declared tool)
+/// ```
+///
+/// The rules on the entries are [`LoopPlan::new`]'s, checked once the plan
+/// is whole.
+fn put_later(out: &mut Vec<u8>, p: &RunPolicy) {
+    let later: &[LaterTool] = match &p.turns {
+        Some(t) => &t.later_tools,
+        None => &[],
+    };
+    put_u32(out, later.len());
+    for l in later {
+        put_bytes(out, &l.name);
+        out.extend_from_slice(&l.from_turn.to_le_bytes());
+    }
+}
+
+fn read_later(r: &mut Reader<'_>) -> Result<Vec<LaterTool>, OmError> {
+    let n = r.count("later tools", MAX_TOOLS)?;
+    let mut later = Vec::with_capacity(n);
+    for _ in 0..n {
+        later.push(LaterTool {
+            name: r.text("later tool name", 0, MAX_NAME_BYTES)?,
+            from_turn: r.u32("later tool turn")?,
+        });
+    }
+    Ok(later)
 }
 
 /// The `code` production of a version 10 plan (packet CODE-4):
@@ -2471,12 +2656,14 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_LIVE
         && found != LOOP_PLAN_VERSION_TEXT_YIELDS
         && found != LOOP_PLAN_VERSION_TYPED
+        && found != LOOP_PLAN_VERSION_LATER_TOOLS
+        && found != LOOP_PLAN_VERSION_SYMBOL_PINS
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS}"
             ),
         ));
     }
@@ -3325,6 +3512,7 @@ fn check_turns(p: &LoopPlanParts, yields: usize) -> Result<(), Broken> {
             ));
         }
     }
+    check_later_tools(p, turns)?;
     match &turns.source {
         TurnSource::Listed(list) => {
             if list.len() >= MAX_USER_TURNS as usize {
@@ -3413,6 +3601,69 @@ fn check_reset(p: &LoopPlanParts, restate: usize, report_recall: usize) -> Resul
     Ok(())
 }
 
+/// The rules of the tools a turn policy offers only from a later user turn
+/// (packet HAR-LATE).
+fn check_later_tools(p: &LoopPlanParts, turns: &TurnPolicy) -> Result<(), Broken> {
+    let later = &turns.later_tools;
+    if !later.is_empty() && !p.policy.prefix_stable {
+        // Packet HAR-LATE: the claim that is restated is the prefix-stable
+        // one; under the history of before there is nothing to restate.
+        return Err(broken(
+            "a tool offered from a later user turn needs a prefix-stable history (a version 14 plan is one)",
+            format!("later_tools={}, prefix_stable=false", later.len()),
+        ));
+    }
+    if later.len() > MAX_TOOLS {
+        return Err(broken(
+            "more tools offered from a later user turn than a plan declares",
+            format!("later_tools={}, max={MAX_TOOLS}", later.len()),
+        ));
+    }
+    for (i, l) in later.iter().enumerate() {
+        if i > 0 && later[i - 1].name >= l.name {
+            return Err(broken(
+                "the tools offered from a later user turn are not strictly ascending by name, or one is named twice",
+                format!("later_tool={i}, name={}", shown(&l.name)),
+            ));
+        }
+        let Some(decl) = p.tools.iter().find(|t| t.offer.name == l.name) else {
+            return Err(broken(
+                "a tool offered from a later user turn is not a tool the plan declares",
+                format!("later_tool={i}, name={}", shown(&l.name)),
+            ));
+        };
+        if !matches!(decl.target, ToolTarget::Tool(_) | ToolTarget::Process(_)) {
+            // The loop's own tools (finish, the yield, the readback, the
+            // reads it answers itself) are the frame every user turn is
+            // answered in; only a tool an executor answers comes later.
+            return Err(broken(
+                "a tool offered from a later user turn is one of the loop's own tools (only a tool an executor answers may come later)",
+                format!("later_tool={i}, name={}", shown(&l.name)),
+            ));
+        }
+        if l.from_turn < 2 || l.from_turn > MAX_USER_TURNS {
+            return Err(broken(
+                "a tool is offered from a user turn outside 2 ..= 1024 (turn 1 is the task, from which every other tool is offered)",
+                format!("later_tool={i}, name={}, from_turn={}", shown(&l.name), l.from_turn),
+            ));
+        }
+        if let TurnSource::Listed(list) = &turns.source {
+            let last = list.len() as u32 + 1;
+            if l.from_turn > last {
+                return Err(broken(
+                    "a tool is offered from a user turn the plan does not list (it would never be offered)",
+                    format!(
+                        "later_tool={i}, name={}, from_turn={}, last_turn={last}",
+                        shown(&l.name),
+                        l.from_turn
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The rules of a code policy and of a slice's symbol rules (packet
 /// CODE-4).
 /// The rules of a live policy (packet HAR-LIVE).
@@ -3447,6 +3698,13 @@ fn check_code(p: &LoopPlanParts, symbol_read: usize, seam_walk: usize) -> Result
                 "symbol_read_tools={symbol_read}, seam_walk_tools={seam_walk}, code={}",
                 policy.code.is_some()
             ),
+        ));
+    }
+    if policy.graph.is_some_and(|g| g.symbol_pins) && policy.code.is_none() {
+        // Packet CODE-PIN: a symbol pin is a span of the code graph's.
+        return Err(broken(
+            "symbol pins need a code policy: without a code graph no symbol was read",
+            "symbol_pins=true, code=none",
         ));
     }
     let symbols = policy
@@ -5307,6 +5565,12 @@ pub enum CallRefusal {
         fault: CodeFault,
         graph: Digest32,
     },
+    /// A call of a tool the plan offers only from user turn `from_turn`
+    /// (packet HAR-LATE), made while the model answered an earlier user
+    /// turn: the tool was in no request yet. Nothing ran.
+    NotYetOffered {
+        from_turn: u32,
+    },
 }
 
 /// Why a file read was refused (packet CTX-2). The first three are found by
@@ -5867,6 +6131,69 @@ pub struct HandedBody {
     /// commit), and of the files reached and not pinned, in the same order.
     pub handed: Vec<Digest32>,
     pub cut: Vec<Digest32>,
+    /// Packet CODE-PIN, only under a plan whose resets pin symbols
+    /// ([`GraphPolicy::symbol_pins`]): how each handed file was pinned, one
+    /// for each key of `handed`, in its order. `None` keeps the entry's
+    /// bytes of before (tag 0x0a); `Some` is tag 0x0d.
+    pub pins: Option<Vec<FilePin>>,
+}
+
+/// How one handed file was pinned (packet CODE-PIN).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilePin {
+    /// The bytes of the message the whole-file rule pins for this file
+    /// version, and of the message pinned. Equal for a whole pin; for a
+    /// symbol pin `pinned_bytes < whole_bytes`, and the difference is the
+    /// bytes the symbol rule saved.
+    pub whole_bytes: u64,
+    pub pinned_bytes: u64,
+    pub rule: PinRule,
+}
+
+/// Which rule pinned a file (packet CODE-PIN).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PinRule {
+    /// The symbols the record proves the run read in this file version,
+    /// each once, outermost only (a symbol inside another pinned one is
+    /// shown by it), ascending by span. Not empty.
+    Symbols(Vec<SymbolPin>),
+    /// The whole file, for the reason named.
+    Whole(WholeWhy),
+}
+
+/// One symbol a reset pinned (packet CODE-PIN): the span and digests a
+/// successful symbol read recorded ([`Disposition::SymbolRead`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SymbolPin {
+    /// SHA-256 of the in-file name, whose bytes are in the store.
+    pub name: Digest32,
+    /// `start < end`, within the file.
+    pub start: u32,
+    pub end: u32,
+    /// SHA-256 of the symbol's bytes, in the store.
+    pub content: Digest32,
+    pub surface: Digest32,
+    pub body: Digest32,
+}
+
+/// Why a file under a symbol pin rule was pinned whole (packet CODE-PIN).
+/// The whole file is the floor: each of these keeps what the whole-file
+/// rule kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WholeWhy {
+    /// The record holds no successful symbol read of this path: no symbol
+    /// set is proven.
+    NoSymbolRead,
+    /// The record holds no successful symbol read of this path and a symbol
+    /// read of it the code graph refused as file level only (a C-family
+    /// file in a build without the feature, a file the parser refused or no
+    /// module reaches).
+    FileLevelOnly,
+    /// A symbol of this path was read in another version of the file than
+    /// the one the walk reached: the spans are not proven of these bytes.
+    Stale,
+    /// The symbol pin would not be smaller than the whole pin.
+    NoSaving,
 }
 
 /// The kinds of entry of the chain.
@@ -5946,6 +6273,7 @@ pub enum EntryKind {
     ///        | 0x0e readback_due reset:u32 (>= 1) | 0x0f readback_wrong reset:u32 (>= 1) tries:u32 (>= 1)
     ///        | 0x10 readback_not_due | 0x11 no_such_cut
     ///        | 0x14 yield_beside_others
+    ///        | 0x16 not_yet_offered from_turn:u32 (>= 2)
     /// why = 0x01 missing .. 0x06 not_text | 0x07 empty
     /// ended = 0x01 exited code:i32 | 0x02 signaled | 0x03 timed_out | 0x04 output_limit
     ///       | 0x05 tool_returned | 0x06 tool_failed
@@ -6020,6 +6348,8 @@ pub enum EntryKind {
     ///      budget_bytes:u64 (>= 1)
     ///      handed_count:u32 handed_key:digest* cut_count:u32 cut_key:digest*
     ///      (handed + cut <= MAX_HANDED_FILES, no key twice)
+    /// 0x0d the fields of 0x0a, then pin* (one for each handed key, packet
+    ///      CODE-PIN, only under a plan whose resets pin symbols)
     /// ```
     Handed(HandedBody),
     /// A user turn the session received (packet HAR-TURN). Turn 1 (the
@@ -6238,6 +6568,10 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
             out.extend_from_slice(&entries.to_le_bytes());
         }
         CallRefusal::YieldBesideOthers => put_u8(out, 0x14),
+        CallRefusal::NotYetOffered { from_turn } => {
+            put_u8(out, 0x16);
+            out.extend_from_slice(&from_turn.to_le_bytes());
+        }
         CallRefusal::CodeRefused { fault, graph } => {
             put_u8(out, 0x15);
             match fault {
@@ -6427,6 +6761,18 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
             CallRefusal::GraphRefused { fault, entries }
         }
         0x14 => CallRefusal::YieldBesideOthers,
+        0x16 => {
+            let fat = r.at();
+            let from_turn = r.u32("offered from turn")?;
+            if from_turn < 2 {
+                return Err(r.refuse_at(
+                    fat,
+                    "a not-yet-offered refusal names a tool offered from user turn 0 or 1",
+                    format!("from_turn={from_turn}"),
+                ));
+            }
+            CallRefusal::NotYetOffered { from_turn }
+        }
         0x15 => {
             let (fat, f) = r.tag("code fault")?;
             let fault = match f {
@@ -7125,7 +7471,7 @@ impl LoopEntryBody {
                 }
             }
             EntryKind::Handed(h) => {
-                put_u8(&mut out, 0x0a);
+                put_u8(&mut out, if h.pins.is_some() { 0x0d } else { 0x0a });
                 out.extend_from_slice(&h.reset.to_le_bytes());
                 put_digest(&mut out, &h.graph);
                 out.extend_from_slice(&h.entries.to_le_bytes());
@@ -7137,6 +7483,9 @@ impl LoopEntryBody {
                     for k in keys {
                         put_digest(&mut out, k);
                     }
+                }
+                if let Some(pins) = &h.pins {
+                    put_pins(&mut out, pins);
                 }
             }
             EntryKind::TextYield(y) => {
@@ -7404,7 +7753,8 @@ impl LoopEntryBody {
                 }
             }
             0x09 => EntryKind::Reset(read_reset_body(&mut r)?),
-            0x0a => EntryKind::Handed(read_handed_body(&mut r)?),
+            0x0a => EntryKind::Handed(read_handed_body(&mut r, false)?),
+            0x0d => EntryKind::Handed(read_handed_body(&mut r, true)?),
             0x0b => EntryKind::UserTurn(read_user_turn(&mut r)?),
             0x0c => EntryKind::TextYield(read_text_yield(&mut r)?),
             other => return Err(r.unknown_tag("entry kind", kat, other)),
@@ -7505,7 +7855,138 @@ fn read_user_turn(r: &mut Reader<'_>) -> Result<UserTurnBody, OmError> {
     })
 }
 
-fn read_handed_body(r: &mut Reader<'_>) -> Result<HandedBody, OmError> {
+/// The pins of a `Handed` entry of tag 0x0d (packet CODE-PIN), one for
+/// each handed key, in its order:
+///
+/// ```text
+/// pin  = whole_bytes:u64 pinned_bytes:u64
+///        rule:(0x01 symbols count:u32 (>= 1)
+///                   (name:digest start:u32 end:u32 content:digest surface:digest body:digest)*
+///                   (start < end, strictly ascending, not overlapping; pinned < whole)
+///             | 0x02 whole why:(0x01 no_symbol_read | 0x02 file_level_only | 0x03 stale
+///                               | 0x04 no_saving) (pinned = whole))
+/// ```
+///
+/// The pinned bytes of all pins add up to the entry's `file_bytes`.
+fn put_pins(out: &mut Vec<u8>, pins: &[FilePin]) {
+    for pin in pins {
+        out.extend_from_slice(&pin.whole_bytes.to_le_bytes());
+        out.extend_from_slice(&pin.pinned_bytes.to_le_bytes());
+        match &pin.rule {
+            PinRule::Symbols(symbols) => {
+                put_u8(out, 0x01);
+                put_u32(out, symbols.len());
+                for s in symbols {
+                    put_digest(out, &s.name);
+                    out.extend_from_slice(&s.start.to_le_bytes());
+                    out.extend_from_slice(&s.end.to_le_bytes());
+                    put_digest(out, &s.content);
+                    put_digest(out, &s.surface);
+                    put_digest(out, &s.body);
+                }
+            }
+            PinRule::Whole(why) => {
+                put_u8(out, 0x02);
+                put_u8(
+                    out,
+                    match why {
+                        WholeWhy::NoSymbolRead => 0x01,
+                        WholeWhy::FileLevelOnly => 0x02,
+                        WholeWhy::Stale => 0x03,
+                        WholeWhy::NoSaving => 0x04,
+                    },
+                );
+            }
+        }
+    }
+}
+
+fn read_pins(r: &mut Reader<'_>, handed: usize, file_bytes: u64) -> Result<Vec<FilePin>, OmError> {
+    let mut pins = Vec::with_capacity(handed);
+    let mut total: u64 = 0;
+    for i in 0..handed {
+        let at = r.at();
+        let whole_bytes = r.u64("whole pin bytes")?;
+        let pinned_bytes = r.u64("pinned bytes")?;
+        let (tat, tag) = r.tag("pin rule")?;
+        let rule = match tag {
+            0x01 => {
+                let cat = r.at();
+                let n = r.u32("pinned symbols")? as usize;
+                if n == 0 || n > MAX_SLICE_SYMBOLS {
+                    return Err(r.refuse_at(
+                        cat,
+                        "a symbol pin names no symbol, or more than a pin may hold",
+                        format!("pin={i}, symbols={n}, max={MAX_SLICE_SYMBOLS}"),
+                    ));
+                }
+                let mut symbols: Vec<SymbolPin> = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let sat = r.at();
+                    let pin = SymbolPin {
+                        name: r.digest("pinned symbol name")?,
+                        start: r.u32("pinned symbol start")?,
+                        end: r.u32("pinned symbol end")?,
+                        content: r.digest("pinned symbol content")?,
+                        surface: r.digest("pinned symbol surface")?,
+                        body: r.digest("pinned symbol body")?,
+                    };
+                    if pin.start >= pin.end || symbols.last().is_some_and(|p| p.end > pin.start) {
+                        return Err(r.refuse_at(
+                            sat,
+                            "a pinned symbol's span is empty, or not after the one before it",
+                            format!("pin={i}, start={}, end={}", pin.start, pin.end),
+                        ));
+                    }
+                    symbols.push(pin);
+                }
+                if pinned_bytes >= whole_bytes {
+                    return Err(r.refuse_at(
+                        at,
+                        "a symbol pin that is not smaller than the whole pin (the rule pins it whole)",
+                        format!("pin={i}, pinned_bytes={pinned_bytes}, whole_bytes={whole_bytes}"),
+                    ));
+                }
+                PinRule::Symbols(symbols)
+            }
+            0x02 => {
+                let (wat, w) = r.tag("whole pin reason")?;
+                let why = match w {
+                    0x01 => WholeWhy::NoSymbolRead,
+                    0x02 => WholeWhy::FileLevelOnly,
+                    0x03 => WholeWhy::Stale,
+                    0x04 => WholeWhy::NoSaving,
+                    other => return Err(r.unknown_tag("whole pin reason", wat, other)),
+                };
+                if pinned_bytes != whole_bytes {
+                    return Err(r.refuse_at(
+                        at,
+                        "a whole pin whose pinned bytes are not its whole bytes",
+                        format!("pin={i}, pinned_bytes={pinned_bytes}, whole_bytes={whole_bytes}"),
+                    ));
+                }
+                PinRule::Whole(why)
+            }
+            other => return Err(r.unknown_tag("pin rule", tat, other)),
+        };
+        total = total.saturating_add(pinned_bytes);
+        pins.push(FilePin {
+            whole_bytes,
+            pinned_bytes,
+            rule,
+        });
+    }
+    if total != file_bytes {
+        return Err(r.refuse_at(
+            r.at(),
+            "a handed entry's pinned bytes do not add up to its file bytes",
+            format!("pinned_total={total}, file_bytes={file_bytes}"),
+        ));
+    }
+    Ok(pins)
+}
+
+fn read_handed_body(r: &mut Reader<'_>, pinned: bool) -> Result<HandedBody, OmError> {
     let reset = nonzero_u32(r, "reset number", "a handed entry names reset 0")?;
     let graph = read_nonzero_digest(r, "graph", "a handed entry names no graph")?;
     let eat = r.at();
@@ -7554,6 +8035,11 @@ fn read_handed_body(r: &mut Reader<'_>) -> Result<HandedBody, OmError> {
         }
     }
     let [handed, cut] = lists;
+    let pins = if pinned {
+        Some(read_pins(r, handed.len(), file_bytes)?)
+    } else {
+        None
+    };
     Ok(HandedBody {
         reset,
         graph,
@@ -7563,6 +8049,7 @@ fn read_handed_body(r: &mut Reader<'_>) -> Result<HandedBody, OmError> {
         budget_bytes,
         handed,
         cut,
+        pins,
     })
 }
 
@@ -8133,7 +8620,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 14;
+        bytes[12] = 16;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -9488,6 +9975,46 @@ mod tests {
             budget_bytes: 4000,
             handed: vec![d(26), d(27)],
             cut: vec![d(28)],
+            pins: None,
+        }
+    }
+
+    /// Packet CODE-PIN: the handed body with a pin for each of its two
+    /// keys: the first by two symbols (200 of its 1000 whole bytes), the
+    /// second whole because no symbol of it was read (100 bytes); 300 in all,
+    /// the body's file bytes.
+    fn pinned_body() -> HandedBody {
+        HandedBody {
+            pins: Some(vec![
+                FilePin {
+                    whole_bytes: 1000,
+                    pinned_bytes: 200,
+                    rule: PinRule::Symbols(vec![
+                        SymbolPin {
+                            name: d(30),
+                            start: 10,
+                            end: 60,
+                            content: d(31),
+                            surface: d(32),
+                            body: d(33),
+                        },
+                        SymbolPin {
+                            name: d(34),
+                            start: 60,
+                            end: 90,
+                            content: d(35),
+                            surface: d(36),
+                            body: d(37),
+                        },
+                    ]),
+                },
+                FilePin {
+                    whole_bytes: 100,
+                    pinned_bytes: 100,
+                    rule: PinRule::Whole(WholeWhy::NoSymbolRead),
+                },
+            ]),
+            ..handed_body()
         }
     }
 
@@ -9577,6 +10104,14 @@ mod tests {
             handed: Vec::new(),
             cut: Vec::new(),
             file_bytes: 0,
+            ..handed_body()
+        })));
+        out.push(entry(EntryKind::Handed(pinned_body())));
+        out.push(entry(EntryKind::Handed(HandedBody {
+            handed: Vec::new(),
+            cut: Vec::new(),
+            file_bytes: 0,
+            pins: Some(Vec::new()),
             ..handed_body()
         })));
         out.push(entry(EntryKind::Served {
@@ -9954,6 +10489,7 @@ mod tests {
         turned.policy.turns = Some(TurnPolicy {
             source: TurnSource::Listed(vec![b"second".to_vec()]),
             text_yields: false,
+            later_tools: Vec::new(),
         });
         let with_turns = check(turned.clone());
         assert_eq!(with_turns.last(), Some(&b'd'));
@@ -10148,6 +10684,7 @@ mod tests {
         p.policy.graph = Some(GraphPolicy {
             depth: 2,
             file_budget_permille: 200,
+            symbol_pins: false,
         });
         p
     }
@@ -11118,6 +11655,7 @@ mod tests {
         p.policy.turns = Some(TurnPolicy {
             source: TurnSource::Listed(vec![b"second".to_vec()]),
             text_yields: true,
+            later_tools: Vec::new(),
         });
         p
     }
@@ -11229,6 +11767,7 @@ mod tests {
                 name: b"next_turn".to_vec(),
             },
             text_yields: true,
+            later_tools: Vec::new(),
         });
         let plan = LoopPlan::new(port).unwrap();
         assert_eq!(LoopPlan::decode(&plan.encode()).unwrap(), plan);
@@ -11289,6 +11828,238 @@ mod tests {
         let last = bytes.len() - 1;
         bytes[last] = 0x04;
         assert!(LoopEntryBody::decode(&bytes, 0).is_err());
+    }
+
+    // ------------------------------------------ later tools (HAR-LATE)
+
+    /// Packet HAR-LATE: the text yield parts with two listed turns after
+    /// the task and the tool `remote` offered from user turn 3.
+    fn later_parts() -> LoopPlanParts {
+        let mut p = text_yield_parts();
+        let turns = p.policy.turns.as_mut().unwrap();
+        turns.source = TurnSource::Listed(vec![b"second".to_vec(), b"third".to_vec()]);
+        turns.later_tools = vec![LaterTool {
+            name: b"remote".to_vec(),
+            from_turn: 3,
+        }];
+        p
+    }
+
+    /// A plan with a later tool is version 14: version 13's bytes (every
+    /// parameter as `param13`, then the typed tail), then the later list.
+    /// It round trips, resists damage, and the same parts without the later
+    /// tool are the plan of before, byte for byte.
+    #[test]
+    fn a_plan_with_a_later_tool_is_version_14_round_trips_and_resists_damage() {
+        let p = later_parts();
+        let plan = LoopPlan::new(p.clone()).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &[14, 0]);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        assert_eq!(back.encode(), bytes);
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        // Without the later tool: version 12, as before.
+        let mut before = p.clone();
+        before.policy.turns.as_mut().unwrap().later_tools.clear();
+        let twelve = LoopPlan::new(before.clone()).unwrap().encode();
+        assert_eq!(&twelve[12..14], &[12, 0]);
+        // Version 14 is the version 13 encoding of the same parts, then the
+        // later list. A format makes the parts version 13 and adds the same
+        // bytes to both, so it is written into both.
+        let mut typed = before.clone();
+        typed.tools[1].offer.params[2].format = Some(b"date-time".to_vec());
+        let thirteen = LoopPlan::new(typed.clone()).unwrap().encode();
+        assert_eq!(&thirteen[12..14], &[13, 0]);
+        let mut typed_later = typed.clone();
+        typed_later.policy.turns.as_mut().unwrap().later_tools =
+            p.policy.turns.as_ref().unwrap().later_tools.clone();
+        let fourteen = LoopPlan::new(typed_later).unwrap().encode();
+        let mut expected = thirteen.clone();
+        expected[12] = 14;
+        expected.extend_from_slice(&1u32.to_le_bytes());
+        expected.extend_from_slice(&6u32.to_le_bytes());
+        expected.extend_from_slice(b"remote");
+        expected.extend_from_slice(&3u32.to_le_bytes());
+        assert_eq!(fourteen, expected);
+        // A port source carries later tools too.
+        let mut port = p.clone();
+        port.policy.turns.as_mut().unwrap().source = TurnSource::Port {
+            name: b"next_turn".to_vec(),
+        };
+        port.policy.turns.as_mut().unwrap().later_tools[0].from_turn = 1024;
+        let plan = LoopPlan::new(port).unwrap();
+        assert_eq!(LoopPlan::decode(&plan.encode()).unwrap(), plan);
+        // The plan says which tools each user turn offers.
+        let plan = LoopPlan::new(p).unwrap();
+        let names = |turn: u32| -> Vec<Vec<u8>> {
+            plan.offers_at(turn).into_iter().map(|o| o.name).collect()
+        };
+        assert_eq!(plan.offered_from(b"remote"), 3);
+        assert_eq!(plan.offered_from(b"run"), 1);
+        assert_eq!(plan.offered_from(b"no such tool"), 1);
+        for turn in [0, 1, 2] {
+            assert!(!names(turn).contains(&b"remote".to_vec()), "{turn}");
+            assert_eq!(names(turn).len(), plan.parts().tools.len() - 1);
+        }
+        for turn in [3, 4] {
+            let all: Vec<Vec<u8>> = plan
+                .parts()
+                .tools
+                .iter()
+                .map(|t| t.offer.name.clone())
+                .collect();
+            assert_eq!(names(turn), all, "{turn}");
+        }
+    }
+
+    /// The version 13 encodings of the typed fixtures as the build before
+    /// packet HAR-LATE wrote them (`om-ir` at `af97019`, printed by a test
+    /// run there on 2026-12-21): a plan with no later tool keeps its bytes.
+    #[test]
+    fn typed_plans_without_a_later_tool_keep_the_bytes_of_the_build_before() {
+        let plans: [(&str, LoopPlanParts, usize, u64); 7] = [
+            ("parts", parts(), 974, 0x974f802692ec650e),
+            ("archive", archive_parts(), 1109, 0x3bcac567ee748038),
+            ("policy", policy_parts(), 1549, 0x4ab645dcf1bd6e63),
+            ("reset", reset_parts(), 1204, 0x100c13d474766c74),
+            ("work", work_parts(), 1479, 0x5079efe313854479),
+            ("code", code_parts(), 1698, 0xa2ea576e3f83d53b),
+            ("text_yield", text_yield_parts(), 989, 0x280d7120d35fd1e7),
+        ];
+        for (name, p, len, pin) in plans {
+            let bytes = LoopPlan::new(with_typed(p)).unwrap().encode();
+            assert_eq!((bytes.len(), fnv(&bytes)), (len, pin), "{name}");
+        }
+    }
+
+    /// Version 14 bytes that break its one form are refused by name.
+    #[test]
+    fn a_version_14_plan_with_no_later_tool_or_no_turns_is_refused() {
+        let bytes = LoopPlan::new(later_parts()).unwrap().encode();
+        let tail = 4 + 4 + 6 + 4;
+        // The later list emptied.
+        let mut empty = bytes[..bytes.len() - tail].to_vec();
+        empty.extend_from_slice(&0u32.to_le_bytes());
+        let e = message(LoopPlan::decode(&empty).unwrap_err());
+        assert!(
+            e.contains("a version 14 plan that offers no tool from a later user turn")
+                && e.contains("later_tools=0"),
+            "{e}"
+        );
+        // A version 14 header on version 13 bytes with no turn policy.
+        let mut p = parts();
+        p.tools[1].offer.params[2].format = Some(b"date-time".to_vec());
+        let thirteen = LoopPlan::new(p).unwrap().encode();
+        let mut no_turns = thirteen.clone();
+        no_turns[12] = 14;
+        no_turns.extend_from_slice(&bytes[bytes.len() - tail..]);
+        let e = message(LoopPlan::decode(&no_turns).unwrap_err());
+        assert!(
+            e.contains("a plan that offers a tool from a later user turn and has no turn policy"),
+            "{e}"
+        );
+        // A count past the bound is refused before anything is read.
+        let mut many = bytes[..bytes.len() - tail].to_vec();
+        many.extend_from_slice(&(MAX_TOOLS as u32 + 1).to_le_bytes());
+        assert!(LoopPlan::decode(&many).is_err());
+    }
+
+    /// Each rule of later tools is checked and named.
+    #[test]
+    fn the_rules_of_later_tools_are_checked_and_named() {
+        type Change = fn(&mut LoopPlanParts);
+        fn later(p: &mut LoopPlanParts) -> &mut Vec<LaterTool> {
+            &mut p.policy.turns.as_mut().unwrap().later_tools
+        }
+        let cases: [(&str, Change); 9] = [
+            ("needs a prefix-stable history", |p| {
+                p.policy.prefix_stable = false;
+                p.policy.turns.as_mut().unwrap().text_yields = false;
+                p.tools.push(ToolDecl {
+                    offer: offer("yield_turn", Vec::new()),
+                    target: ToolTarget::Yield,
+                });
+            }),
+            (
+                "not strictly ascending by name, or one is named twice",
+                |p| {
+                    later(p).push(LaterTool {
+                        name: b"plain".to_vec(),
+                        from_turn: 2,
+                    })
+                },
+            ),
+            (
+                "not strictly ascending by name, or one is named twice",
+                |p| {
+                    later(p).push(LaterTool {
+                        name: b"remote".to_vec(),
+                        from_turn: 2,
+                    })
+                },
+            ),
+            ("is not a tool the plan declares", |p| {
+                later(p)[0].name = b"nothing".to_vec()
+            }),
+            ("is one of the loop's own tools", |p| {
+                later(p)[0].name = b"finish".to_vec()
+            }),
+            ("outside 2 ..= 1024", |p| later(p)[0].from_turn = 1),
+            ("outside 2 ..= 1024", |p| later(p)[0].from_turn = 0),
+            ("a user turn the plan does not list", |p| {
+                later(p)[0].from_turn = 4
+            }),
+            ("", |p| {
+                later(p).push(LaterTool {
+                    name: b"run".to_vec(),
+                    from_turn: 2,
+                })
+            }),
+        ];
+        for (want, change) in cases {
+            let mut p = later_parts();
+            change(&mut p);
+            match LoopPlan::new(p) {
+                Ok(_) => assert!(want.is_empty(), "{want}: accepted"),
+                Err(e) => {
+                    let e = message(e);
+                    assert!(!want.is_empty() && e.contains(want), "{want}: {e}");
+                }
+            }
+        }
+        // Past the bound of the port source.
+        let mut port = later_parts();
+        port.policy.turns.as_mut().unwrap().source = TurnSource::Port {
+            name: b"next_turn".to_vec(),
+        };
+        later(&mut port)[0].from_turn = 1025;
+        let e = message(LoopPlan::new(port).unwrap_err());
+        assert!(e.contains("outside 2 ..= 1024"), "{e}");
+    }
+
+    /// The refusal of a call to a tool not yet offered round trips, and one
+    /// that names turn 0 or 1 is refused.
+    #[test]
+    fn a_not_yet_offered_refusal_round_trips_and_names_a_turn_from_2() {
+        for from_turn in [2, 3, 1024] {
+            let refusal = CallRefusal::NotYetOffered { from_turn };
+            let mut bytes = Vec::new();
+            put_reason(&mut bytes, &refusal);
+            assert_eq!(bytes[0], 0x16);
+            let mut r = Reader::new(&bytes, 0);
+            assert_eq!(read_reason(&mut r).unwrap(), refusal);
+        }
+        for from_turn in [0u32, 1] {
+            let mut bytes = vec![0x16];
+            bytes.extend_from_slice(&from_turn.to_le_bytes());
+            let mut r = Reader::new(&bytes, 0);
+            let e = message(read_reason(&mut r).unwrap_err());
+            assert!(
+                e.contains("names a tool offered from user turn 0 or 1"),
+                "{e}"
+            );
+        }
     }
 
     // ------------------------------------------ typed parameters (HAR-OFFER)
@@ -11766,5 +12537,167 @@ mod tests {
             put_reason(&mut out, &refusal);
             assert_eq!(*out.last().unwrap(), tag, "{why:?}");
         }
+    }
+
+    // ------------------------------------------ symbol pins (CODE-PIN)
+
+    /// Packet CODE-PIN: the code parts whose resets pin symbols.
+    fn pin_parts() -> LoopPlanParts {
+        let mut p = code_parts();
+        p.policy.graph.as_mut().unwrap().symbol_pins = true;
+        p
+    }
+
+    /// A plan whose resets pin symbols is version 15: the version 14 layout
+    /// with the later list as written (empty here), then the pin rule byte.
+    /// It round trips and resists damage; the same parts with the switch
+    /// off are the version 10 plan of before, byte for byte, and a later
+    /// tool beside it is carried in the same list.
+    #[test]
+    fn a_plan_whose_resets_pin_symbols_is_version_15_and_round_trips() {
+        let p = pin_parts();
+        let plan = LoopPlan::new(p.clone()).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &[15, 0]);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        assert!(back.parts().policy.graph.unwrap().symbol_pins);
+        assert_eq!(back.encode(), bytes);
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        // Switched off: version 10, the bytes of before.
+        let ten = LoopPlan::new(code_parts()).unwrap().encode();
+        assert_eq!(&ten[12..14], &[10, 0]);
+        // Version 15 is the version 13 encoding of the same parts (every
+        // parameter as `param13` and the typed tail), an empty later list
+        // and the rule byte.
+        let mut typed = code_parts();
+        typed.tools[1].offer.params[2].format = Some(b"date-time".to_vec());
+        let thirteen = LoopPlan::new(typed.clone()).unwrap().encode();
+        assert_eq!(&thirteen[12..14], &[13, 0]);
+        let mut typed_pins = typed.clone();
+        typed_pins.policy.graph.as_mut().unwrap().symbol_pins = true;
+        let fifteen = LoopPlan::new(typed_pins).unwrap().encode();
+        let mut expected = thirteen.clone();
+        expected[12] = 15;
+        expected.extend_from_slice(&0u32.to_le_bytes());
+        expected.push(PIN_RULE_SYMBOLS);
+        assert_eq!(fifteen, expected);
+        // An unknown rule byte is refused by name.
+        let mut bad = bytes.clone();
+        *bad.last_mut().unwrap() = 0x03;
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(e.contains("pin rule"), "{e}");
+    }
+
+    /// The version 15 forms that cannot be a plan whose resets pin symbols
+    /// are refused by name: no graph policy in the bytes, and symbol pins
+    /// without a code policy.
+    #[test]
+    fn a_version_15_plan_without_a_graph_or_a_code_policy_is_refused() {
+        // A version 15 header on version 13 bytes with no graph policy.
+        let mut p = parts();
+        p.tools[1].offer.params[2].format = Some(b"date-time".to_vec());
+        let mut no_graph = LoopPlan::new(p).unwrap().encode();
+        no_graph[12] = 15;
+        no_graph.extend_from_slice(&0u32.to_le_bytes());
+        no_graph.push(PIN_RULE_SYMBOLS);
+        let e = message(LoopPlan::decode(&no_graph).unwrap_err());
+        assert!(e.contains("a version 15 plan with no graph policy"), "{e}");
+        // A graph without the code graph: nothing was read as a symbol.
+        let mut q = work_parts();
+        q.policy.graph.as_mut().unwrap().symbol_pins = true;
+        let e = message(LoopPlan::new(q).unwrap_err());
+        assert!(
+            e.contains("symbol pins need a code policy") && e.contains("code=none"),
+            "{e}"
+        );
+    }
+
+    /// A pinned handed entry is tag 0x0d, the fields of 0x0a then one pin
+    /// for each handed key; an entry without pins keeps tag 0x0a and its
+    /// bytes. Every rule of a pin is refused by name.
+    #[test]
+    fn a_pinned_handed_entry_round_trips_and_breaks_no_rule_unnamed() {
+        let plain = entry(EntryKind::Handed(handed_body())).encode();
+        let pinned = entry(EntryKind::Handed(pinned_body())).encode();
+        let kind_at = 13 + 2 + 32 + 8;
+        assert_eq!((plain[kind_at], pinned[kind_at]), (0x0a, 0x0d));
+        // The fields of 0x0a, then the pins.
+        assert_eq!(pinned[..kind_at], plain[..kind_at]);
+        assert_eq!(pinned[kind_at + 1..plain.len()], plain[kind_at + 1..]);
+        let back = LoopEntryBody::decode(&pinned, 0).unwrap();
+        assert_eq!(back, entry(EntryKind::Handed(pinned_body())));
+        type Change = fn(&mut HandedBody);
+        fn first(b: &mut HandedBody) -> &mut FilePin {
+            &mut b.pins.as_mut().unwrap()[0]
+        }
+        fn symbols(b: &mut HandedBody) -> &mut Vec<SymbolPin> {
+            match &mut first(b).rule {
+                PinRule::Symbols(s) => s,
+                PinRule::Whole(_) => unreachable!(),
+            }
+        }
+        let cases: [(&str, Change); 9] = [
+            ("a symbol pin names no symbol", |b| symbols(b).clear()),
+            ("a pinned symbol's span is empty", |b| {
+                symbols(b)[0].end = symbols(b)[0].start
+            }),
+            ("not after the one before it", |b| symbols(b)[1].start = 59),
+            ("not after the one before it", |b| symbols(b).reverse()),
+            ("a symbol pin that is not smaller than the whole pin", |b| {
+                first(b).whole_bytes = 200
+            }),
+            (
+                "a whole pin whose pinned bytes are not its whole bytes",
+                |b| b.pins.as_mut().unwrap()[1].whole_bytes = 101,
+            ),
+            ("do not add up to its file bytes", |b| b.file_bytes = 299),
+            // One pin for each handed key: one fewer ends the entry early.
+            ("field=whole pin bytes", |b| {
+                b.pins.as_mut().unwrap().pop();
+            }),
+            // One more is bytes after the entry.
+            ("bytes follow the end of the loop entry", |b| {
+                b.pins.as_mut().unwrap().push(FilePin {
+                    whole_bytes: 5,
+                    pinned_bytes: 5,
+                    rule: PinRule::Whole(WholeWhy::Stale),
+                })
+            }),
+        ];
+        for (want, change) in cases {
+            let mut body = pinned_body();
+            change(&mut body);
+            let bytes = entry(EntryKind::Handed(body)).encode();
+            match LoopEntryBody::decode(&bytes, 0) {
+                Err(e) => {
+                    let e = message(e);
+                    assert!(e.contains(want), "{want}: {e}");
+                }
+                Ok(v) => panic!("{want}: decoded {v:?}"),
+            }
+        }
+        // Each reason of a whole pin keeps its byte.
+        for (why, tag) in [
+            (WholeWhy::NoSymbolRead, 1u8),
+            (WholeWhy::FileLevelOnly, 2),
+            (WholeWhy::Stale, 3),
+            (WholeWhy::NoSaving, 4),
+        ] {
+            let mut body = pinned_body();
+            body.pins.as_mut().unwrap()[1].rule = PinRule::Whole(why);
+            let bytes = entry(EntryKind::Handed(body.clone())).encode();
+            assert_eq!(*bytes.last().unwrap(), tag, "{why:?}");
+            assert_eq!(
+                LoopEntryBody::decode(&bytes, 0).unwrap(),
+                entry(EntryKind::Handed(body))
+            );
+        }
+        // More symbols than a pin may hold is refused before they are read.
+        let mut many = pinned.clone();
+        let count_at = plain.len() + 8 + 8 + 1;
+        many[count_at..count_at + 4].copy_from_slice(&(MAX_SLICE_SYMBOLS as u32 + 1).to_le_bytes());
+        let e = message(LoopEntryBody::decode(&many, 0).unwrap_err());
+        assert!(e.contains("more than a pin may hold"), "{e}");
     }
 }

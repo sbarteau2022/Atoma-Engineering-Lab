@@ -112,13 +112,19 @@ pub enum DecisionKind {
     /// the `TextYield` entry). `choice` and `arg` as for [`Self::Yielded`];
     /// there is no call, so no `tool_call` row.
     TextYielded,
+    /// The request of this model turn is the first to offer a tool the
+    /// plan offers only from a later user turn (packet HAR-LATE): the tool
+    /// list changed here, and with it the prompt's prefix. `choice` is
+    /// `added`; `arg` is the number of tools added; inputs are the request
+    /// and the SHA-256 of each added tool's name.
+    ToolsOffered,
     /// The run closed. `choice` is the outcome.
     Close,
 }
 
 impl DecisionKind {
     /// Every kind, in the order of the table in the module docs.
-    pub const ALL: [DecisionKind; 31] = [
+    pub const ALL: [DecisionKind; 32] = [
         DecisionKind::Open,
         DecisionKind::Archive,
         DecisionKind::Intent,
@@ -149,6 +155,7 @@ impl DecisionKind {
         DecisionKind::UserTurn,
         DecisionKind::Yielded,
         DecisionKind::TextYielded,
+        DecisionKind::ToolsOffered,
         DecisionKind::Close,
     ];
 
@@ -185,6 +192,7 @@ impl DecisionKind {
             DecisionKind::UserTurn => "user_turn",
             DecisionKind::Yielded => "yielded",
             DecisionKind::TextYielded => "text_yielded",
+            DecisionKind::ToolsOffered => "tools_offered",
             DecisionKind::Close => "close",
         }
     }

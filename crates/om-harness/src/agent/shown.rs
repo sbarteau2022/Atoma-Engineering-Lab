@@ -217,6 +217,17 @@ pub(crate) fn unknown_tool_name_text(name: &[u8]) -> String {
     )
 }
 
+/// Packet HAR-LATE: a call of a tool the plan offers only from a later
+/// user turn, made while the model answered user turn `current` (0 is
+/// none yet).
+pub(crate) fn not_yet_offered_text(name: &[u8], from_turn: u32, current: u32) -> String {
+    format!(
+        "refused: this tool is offered from user turn {from_turn}, and this is user turn {}; it is not in this request's tool list and nothing ran (tool={})",
+        current.max(1),
+        name_text(name)
+    )
+}
+
 pub(crate) fn unknown_tool_text(name: &[u8]) -> String {
     format!(
         "refused: no tool of this name is offered in this run (tool={})",

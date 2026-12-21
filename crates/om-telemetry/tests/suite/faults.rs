@@ -157,9 +157,10 @@ fn a_folder_that_was_never_indexed_is_lost() {
 fn an_older_schema_version_is_refused_naming_both_versions() {
     // Packet LOOP-2 moved the schema to version 2, packet CTX-1b to
     // version 3, packet CTX-2 to version 4, packet HAR-TURN to version 5
-    // packet CODE-4 to version 6 and packet HAR-YIELD to version 7:
-    // versions 1 to 6 are now the older ones, and 8 the next newer.
-    for found in [0i64, 1, 2, 3, 4, 5, 6, 8, 99] {
+    // packet CODE-4 to version 6, packet HAR-YIELD to version 7 and packet
+    // HAR-LATE to version 8: versions 1 to 7 are now the older ones, and 9
+    // the next newer.
+    for found in [0i64, 1, 2, 3, 4, 5, 6, 7, 9, 99] {
         let root = TempDir::new("version");
         let (db, folders) = indexed(&root);
         sql(&db, &format!("PRAGMA user_version = {found}"));

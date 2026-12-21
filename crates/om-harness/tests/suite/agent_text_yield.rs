@@ -36,6 +36,7 @@ fn with_text_yields(mut p: LoopPlanParts, source: TurnSource) -> LoopPlanParts {
     p.policy.turns = Some(TurnPolicy {
         source,
         text_yields: true,
+        later_tools: Vec::new(),
     });
     p
 }

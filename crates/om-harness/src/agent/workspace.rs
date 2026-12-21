@@ -204,6 +204,68 @@ pub fn pinned_text(path: &str, commit: &[u8], key: &Digest32, text: &str) -> Vec
     out
 }
 
+/// One symbol of a file pinned by its symbols (packet CODE-PIN): its
+/// in-file name, its byte span in the file and the code graph's digests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PinnedSymbol<'a> {
+    pub name: &'a str,
+    pub start: u32,
+    pub end: u32,
+    pub surface: Digest32,
+    pub body: Digest32,
+}
+
+/// The text of a file handed in at a reset by its symbols (packet
+/// CODE-PIN): one header line naming the path, the commit, the key, the
+/// size of the whole file and how many symbols follow; then each symbol, a
+/// line naming it, its span (bytes and lines) and digests, then its bytes,
+/// ended by a newline if they do not end in one. Like [`pinned_text`] it
+/// names no reset. `symbols` are ascending and do not overlap; `None` if a
+/// span is empty, out of the text, not on character boundaries or not after
+/// the one before it.
+pub fn symbol_pinned_text(
+    path: &str,
+    commit: &[u8],
+    key: &Digest32,
+    text: &str,
+    symbols: &[PinnedSymbol<'_>],
+) -> Option<Vec<u8>> {
+    let commit_hex: String = commit.iter().map(|b| format!("{b:02x}")).collect();
+    let mut out = format!(
+        "== file {path} at commit {commit_hex} (key sha256={key}, {} bytes, {} lines), {} symbols as read in this run; the rest of the file is not shown\n",
+        text.len(),
+        line_count(text),
+        symbols.len()
+    )
+    .into_bytes();
+    let mut after = 0usize;
+    for s in symbols {
+        let (start, end) = (s.start as usize, s.end as usize);
+        if start >= end || start < after {
+            return None;
+        }
+        let cut = text.get(start..end)?;
+        let first = text.get(..start)?.matches('\n').count() + 1;
+        let last = first + cut.strip_suffix('\n').unwrap_or(cut).matches('\n').count();
+        out.extend_from_slice(
+            format!(
+                "-- symbol {} at bytes {start}..{end}, lines {first}..{last} (sha256={}, surface sha256={}, body sha256={})\n",
+                s.name,
+                sha256(cut.as_bytes()),
+                s.surface,
+                s.body
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(cut.as_bytes());
+        if !cut.ends_with('\n') {
+            out.push(b'\n');
+        }
+        after = end;
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,5 +340,55 @@ mod tests {
         // fixed 20 or 32 bytes, which is what makes the split unique.
         assert_eq!(file_key(b"a\0c", b"", b"x"), file_key(b"a", b"c\0", b"x"));
         assert_eq!(check_path(b"a\0c"), Err(PathFault::NotCanonical));
+    }
+
+    /// Packet CODE-PIN: the symbol message's exact form (lines counted from
+    /// 1, a newline added after a span without one), and `None` for each
+    /// span that is not a text span after the one before it.
+    #[test]
+    fn a_symbol_pin_text_has_one_form_and_refuses_a_bad_span() {
+        let text = "ab\ncd\né\nlast";
+        let one = |start, end| PinnedSymbol {
+            name: "x",
+            start,
+            end,
+            surface: d(1),
+            body: d(2),
+        };
+        let key = d(3);
+        let got =
+            symbol_pinned_text("p.rs", &[0xab; 2], &key, text, &[one(3, 6), one(9, 13)]).unwrap();
+        let want = format!(
+            "== file p.rs at commit abab (key sha256={key}, {} bytes, 4 lines), 2 symbols as read in this run; the rest of the file is not shown\n\
+             -- symbol x at bytes 3..6, lines 2..2 (sha256={}, surface sha256={}, body sha256={})\ncd\n\
+             -- symbol x at bytes 9..13, lines 4..4 (sha256={}, surface sha256={}, body sha256={})\nlast\n",
+            text.len(),
+            sha256(b"cd\n"),
+            d(1),
+            d(2),
+            sha256(b"last"),
+            d(1),
+            d(2)
+        );
+        assert_eq!(String::from_utf8(got).unwrap(), want);
+        // A span over two lines.
+        let two = symbol_pinned_text("p.rs", &[], &key, text, &[one(0, 5)]).unwrap();
+        assert!(
+            String::from_utf8(two).unwrap().contains(" lines 1..2 "),
+            "a span of two lines"
+        );
+        for (what, spans) in [
+            ("empty", vec![one(3, 3)]),
+            ("past the end", vec![one(9, 14)]),
+            ("inside a character", vec![one(7, 8)]),
+            ("before the one before it", vec![one(3, 6), one(0, 2)]),
+            ("overlapping the one before it", vec![one(0, 5), one(3, 6)]),
+        ] {
+            assert_eq!(
+                symbol_pinned_text("p.rs", &[], &key, text, &spans),
+                None,
+                "{what}"
+            );
+        }
     }
 }
