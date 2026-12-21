@@ -51,6 +51,17 @@
 //                                     A = MA 2^eA is the load-time constant of rtfx_exp_fx. g is computed at 32
 //                                     fraction bits of t (ONE_MIND.md FX-G), so |g / g_exact - 1| is below
 //                                     (|ln g| + A + 1) 2^-33, the rounding of A included (asserted in test_fx_gdn).
+//  The per-element steps of the twin below, shared so that the Metal bodies (rt_fx_gdn_kernels.h) call them rather
+//  than restate them (added for FX-4's kernels; the twin's bits and gdn_cases digest are unchanged):
+//  rtfx_gdn_tap(w, xm)                the exact conv tap product bf16 w times int32 xm (exponent bf16_exp(w) + xe).
+//  rtfx_acc_sticky(sum, v, ev, W, s)  adds v 2^ev onto the grid 2^W: exactly when ev >= W, else floored with *s = 1
+//                                     when bits were dropped (the conv sum of step 1).
+//  rtfx_gdn_c62(sum, sticky, W, e)    the conv sum (grid W, sticky) rounded to even to 62 bits: C 2^(*e).
+//  rtfx_gdn_d(r, rke, v, ve, G, ge, y) d = v - G r of step 5 (r = sum S k exact at 2^rke): r to 61 bits, then
+//                                     rtfx_add2_round onto *y = T - 59 (0, and *y = 0, when both are zero).
+//  rtfx_gdn_word_top(s, G, e1, k, d, e2), rtfx_gdn_word(s, G, e1, k, d, e2, y)
+//                                     a state word's top bit over its two terms, and the word G s + k d rounded once
+//                                     onto 2^y (step 5).
 //
 // The twin (namespace rt, host only), per token and sequence, fx_gdn_step:
 //  1. conv: per channel the K products bf16 w[c][j] * qkv_j[c] (8 x 30 bits) at exponents ew + e_row, summed
@@ -210,6 +221,48 @@ RTFX_FN rtfx_u64 rtfx_gdn_decay(rtfx_i64 am, rtfx_i32 ae, rtfx_i64 ds, rtfx_i32 
     } \
     return rtfx_exp2(-(rtfx_i64)q, out_e); \
 } \
+RTFX_FN rtfx_u128 rtfx_gdn_tap(rtfx_u16 w, rtfx_i32 xm) { return rtfx_from_i64(rtfx_bf16_sig(w) * (rtfx_i64)xm); } \
+RTFX_FN rtfx_u128 rtfx_acc_sticky(rtfx_u128 sum, rtfx_u128 v, rtfx_i32 ev, rtfx_i32 W, thread_or_host_i32 sticky) { \
+    if (v.hi == (rtfx_u64)0 && v.lo == (rtfx_u64)0) return sum; \
+    if (ev >= W) return rtfx_add(sum, rtfx_shl(v, ev - W)); \
+    rtfx_i32 k = W - ev; \
+    rtfx_u128 f = k >= 128 ? (rtfx_is_neg(v) ? rtfx_from_i64(-1) : rtfx_mk(0, 0)) : rtfx_sar(v, k); \
+    if (k >= 128 || !rtfx_eq(rtfx_shl(f, k), v)) *sticky = 1; \
+    return rtfx_add(sum, f); \
+} \
+RTFX_FN rtfx_i64 rtfx_gdn_c62(rtfx_u128 sum, rtfx_i32 sticky, rtfx_i32 W, thread_or_host_i32 out_e) { \
+    rtfx_i32 sh = rtfx_msb128(rtfx_abs128(sum)) - 61; \
+    *out_e = W; \
+    if (sh <= 0) return (rtfx_i64)sum.lo; \
+    rtfx_u128 s2 = rtfx_shl(sum, 1); \
+    if (sticky != 0) s2.lo |= (rtfx_u64)1; \
+    *out_e = W + sh; \
+    return (rtfx_i64)rtfx_rne_sar128(s2, sh + 1).lo; \
+} \
+RTFX_FN rtfx_i64 rtfx_gdn_d(rtfx_u128 r, rtfx_i32 rke, rtfx_i64 v, rtfx_i32 ve, rtfx_u64 G, rtfx_i32 ge, \
+                            thread_or_host_i32 out_y) { \
+    rtfx_i32 sh = rtfx_msb128(rtfx_abs128(r)) - 60; \
+    if (sh < 0) sh = 0; \
+    rtfx_i64 r1 = (rtfx_i64)rtfx_rne_sar128(r, sh).lo; \
+    rtfx_i32 eg = rke + sh + ge; \
+    rtfx_u128 gr = rtfx_neg(rtfx_mul_i64(r1, (rtfx_i64)G)); \
+    rtfx_u128 vv = rtfx_from_i64(v); \
+    rtfx_i32 ta = rtfx_top128(vv, ve); \
+    rtfx_i32 tb = rtfx_top128(gr, eg); \
+    rtfx_i32 T = ta > tb ? ta : tb; \
+    *out_y = 0; \
+    if (T == -1000000) return 0; \
+    *out_y = T - 59; \
+    return (rtfx_i64)rtfx_add2_round(vv, ve, gr, eg, T - 59).lo; \
+} \
+RTFX_FN rtfx_i32 rtfx_gdn_word_top(rtfx_i64 s, rtfx_u64 G, rtfx_i32 e1, rtfx_i32 kj, rtfx_i64 di, rtfx_i32 e2) { \
+    rtfx_i32 ta = rtfx_top128(rtfx_mul_i64(s, (rtfx_i64)G), e1); \
+    rtfx_i32 tb = rtfx_top128(rtfx_from_i64((rtfx_i64)kj * di), e2); \
+    return ta > tb ? ta : tb; \
+} \
+RTFX_FN rtfx_i64 rtfx_gdn_word(rtfx_i64 s, rtfx_u64 G, rtfx_i32 e1, rtfx_i32 kj, rtfx_i64 di, rtfx_i32 e2, rtfx_i32 y) { \
+    return (rtfx_i64)rtfx_add2_round(rtfx_mul_i64(s, (rtfx_i64)G), e1, rtfx_from_i64((rtfx_i64)kj * di), e2, y).lo; \
+} \
 )
 // clang-format on
 
@@ -269,7 +322,6 @@ struct FxGdnState {
 namespace fxg {
 inline bool bf16_finite(rtfx_u16 b) { return ((b >> 7) & 0xffu) != 0xffu; }
 inline bool f32_finite(rtfx_u32 b) { return ((b >> 23) & 0xffu) != 0xffu; }
-inline rtfx_i32 top_i64(rtfx_i64 v, rtfx_i32 e) { return v == 0 ? kFxgNone : rtfx_msb_abs64(v) + e; }
 // Rounds the signed 128-bit values p[i] 2^pe[i] onto one grid whose top bit across them is at `top` (29 for an
 // int32 block, 61 for an int64 block): one rounding per element, ties to even. All zero: zeros at exponent 0.
 inline rtfx_i32 round_block(const rtfx_u128* p, const rtfx_i32* pe, int n, rtfx_i32 top, rtfx_i64* out) {
@@ -358,7 +410,7 @@ inline void fx_gdn_conv(const FxGdnLayer& L, const FxGdnState& st, const rtfx_i3
             const rtfx_i32 xm = j < K - 1 ? st.conv_m[size_t(j) * size_t(cd) + size_t(c)] : qkv_m[c];
             const rtfx_i32 xe = j < K - 1 ? st.conv_e[size_t(j)] : qkv_e;
             const rtfx_u16 w = L.conv_w[size_t(c) * size_t(K) + size_t(j)];
-            term[size_t(j)] = rtfx_from_i64(rtfx_bf16_sig(w) * rtfx_i64(xm));
+            term[size_t(j)] = rtfx_gdn_tap(w, xm);
             te[size_t(j)] = rtfx_bf16_exp(w) + xe;
             T = std::max(T, rtfx_top128(term[size_t(j)], te[size_t(j)]));
         }
@@ -369,33 +421,12 @@ inline void fx_gdn_conv(const FxGdnLayer& L, const FxGdnState& st, const rtfx_i3
         }
         const rtfx_i32 W = T - 118;  // K <= 64 terms below 2^119 each: the sum and its doubling fit 127 bits
         rtfx_u128 sum = rtfx_mk(0, 0);
-        bool sticky = false;
-        for (int j = 0; j < K; ++j) {
-            const rtfx_u128 t = term[size_t(j)];
-            if (t.hi == 0 && t.lo == 0) continue;
-            if (te[size_t(j)] >= W) {
-                sum = rtfx_add(sum, rtfx_shl(t, te[size_t(j)] - W));
-            } else {
-                const rtfx_i32 sh = W - te[size_t(j)];
-                const rtfx_u128 f = sh >= 128 ? (rtfx_is_neg(t) ? rtfx_from_i64(-1) : rtfx_mk(0, 0)) : rtfx_sar(t, sh);
-                if (sh >= 128 || !rtfx_eq(rtfx_shl(f, sh), t)) sticky = true;
-                sum = rtfx_add(sum, f);
-            }
-        }
+        rtfx_i32 sticky = 0;
+        for (int j = 0; j < K; ++j) sum = rtfx_acc_sticky(sum, term[size_t(j)], te[size_t(j)], W, &sticky);
         // C = the sum to 62 bits: with the sticky bit below the grid when a term was truncated and the sum is
         // rounded; a sum that needs no rounding is the floored sum (the truncated part is below K 2^(T - 118)).
-        const rtfx_u128 mag = rtfx_abs128(sum);
-        const rtfx_i32 sh = rtfx_msb128(mag) - 61;
-        rtfx_i64 C = 0;
         rtfx_i32 Ce = W;
-        if (sh > 0) {
-            rtfx_u128 s2 = rtfx_shl(sum, 1);
-            if (sticky) s2.lo |= 1u;
-            C = rtfx_i64(rtfx_rne_sar128(s2, sh + 1).lo);
-            Ce = W + sh;
-        } else {
-            C = rtfx_i64(sum.lo);
-        }
+        const rtfx_i64 C = rtfx_gdn_c62(sum, sticky, W, &Ce);
         P[size_t(c)] = rtfx_mul_i64(C, rtfx_i64(rtfx_sigmoid62(C, Ce)));
         Pe[size_t(c)] = Ce - 62;
     }
@@ -441,18 +472,8 @@ inline void fx_gdn_head(int Dk, int Dv, rtfx_i64* S, rtfx_i32* Se, const rtfx_i3
     for (int i = 0; i < Dv; ++i) {
         rtfx_u128 r = rtfx_mk(0, 0);
         for (int j = 0; j < Dk; ++j) r = rtfx_add(r, rtfx_mul_i64(S[size_t(i) * size_t(Dk) + size_t(j)], k[j]));
-        const rtfx_i32 sh = std::max(0, rtfx_msb128(rtfx_abs128(r)) - 60);
-        const rtfx_i64 r1 = rtfx_i64(rtfx_rne_sar128(r, sh).lo);
-        const rtfx_i32 r1e = eS + ke + sh;
-        const rtfx_u128 gr = rtfx_neg(rtfx_mul_i64(r1, rtfx_i64(G)));
-        const rtfx_u128 vv = rtfx_from_i64(v[i]);
-        const rtfx_i32 T = std::max(rtfx_top128(vv, ve), rtfx_top128(gr, r1e + ge));
-        rtfx_i64 d = 0;
         rtfx_i32 y = 0;
-        if (T != kFxgNone) {
-            y = T - 59;
-            d = rtfx_i64(rtfx_add2_round(vv, ve, gr, r1e + ge, y).lo);
-        }
+        const rtfx_i64 d = rtfx_gdn_d(r, eS + ke, v[i], ve, G, ge, &y);
         dp[size_t(i)] = rtfx_mul_i64(d, rtfx_i64(beta));
         dpe[size_t(i)] = y - 62;
     }
@@ -463,15 +484,10 @@ inline void fx_gdn_head(int Dk, int Dv, rtfx_i64* S, rtfx_i32* Se, const rtfx_i3
     // The state words: the head's grid from the top of either term over every word, then one rounding each.
     const rtfx_i32 e1 = eS + ge, e2 = ke + de;
     const size_t nw = size_t(Dv) * size_t(Dk);
-    std::vector<rtfx_u128> gs(nw);
     rtfx_i32 T = kFxgNone;
     for (int i = 0; i < Dv; ++i)
-        for (int j = 0; j < Dk; ++j) {
-            const size_t w = size_t(i) * size_t(Dk) + size_t(j);
-            gs[w] = rtfx_mul_i64(S[w], rtfx_i64(G));
-            T = std::max(T, rtfx_top128(gs[w], e1));
-            T = std::max(T, fxg::top_i64(rtfx_i64(k[j]) * dl[size_t(i)], e2));
-        }
+        for (int j = 0; j < Dk; ++j)
+            T = std::max(T, rtfx_gdn_word_top(S[size_t(i) * size_t(Dk) + size_t(j)], G, e1, k[j], dl[size_t(i)], e2));
     if (T == kFxgNone) {
         std::fill(S, S + nw, 0);
         *Se = 0;
@@ -480,7 +496,7 @@ inline void fx_gdn_head(int Dk, int Dv, rtfx_i64* S, rtfx_i32* Se, const rtfx_i3
         for (int i = 0; i < Dv; ++i)
             for (int j = 0; j < Dk; ++j) {
                 const size_t w = size_t(i) * size_t(Dk) + size_t(j);
-                S[w] = rtfx_i64(rtfx_add2_round(gs[w], e1, rtfx_from_i64(rtfx_i64(k[j]) * dl[size_t(i)]), e2, y).lo);
+                S[w] = rtfx_gdn_word(S[w], G, e1, k[j], dl[size_t(i)], e2, y);
             }
         *Se = y;
     }
