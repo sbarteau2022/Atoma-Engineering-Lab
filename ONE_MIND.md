@@ -1428,6 +1428,20 @@ What the M1 owes: compile the three kernels and run `test_mlx_fx_ops` on the GPU
 
 **FX-4 MLX and Metal built (2026-12-21, cloud CPU; Metal not yet compiled).** The conv tap, sticky accumulation, 62-bit conv rounding, delta, state-word top and state-word rounding moved into the shared text `RTFXG_SOURCE`; the twin calls the same functions and `gdn_cases` is unchanged. `native/rt/rt_fx_gdn_kernels.h` holds four Metal bodies: `RTFXK_GDN_CONV` (conv1d + SiLU over the history and the call's rows), `RTFXK_GDN_HEAD` (the delta-rule step per value head: the state is copied into the output buffer once and updated in place for every token of the call, one ties-to-even rounding per word onto the head grid found by a threadgroup integer max; a prefill chunk is stepped in token order inside one launch and equals the same number of decode steps bit for bit), `RTFXK_GDN_OUT` (gated output) and `RTFXK_GDN_HIST` (the conv history handed back). `native/rt/rt_fx_gdn_mlx.h` gives `fx_gdn`: on a GPU stream conv, FX-2's `fx_norm` as the q/k L2 norm, head, `fx_norm` as the gated RMSNorm, out and hist as `metal_kernel` nodes; on a CPU stream a primitive running the twin; named refusals (layer not loaded, head dim above `kFxGdnMaxHeadDim`, dtype/shape, n or LT zero). In the simulator the four bodies equal the twin bit for bit over Hk/Hv ratios, Dk/Dv 64/128/256, K 4 and 3, decode, prefill, mixed chunks, BAD inputs and states, a sticky-bit tie and a 96-token prefill (y, state, history, conv blocks and readout compared). On MLX CPU `fx_gdn` equals the twin and is batch-, order- and compile-invariant, and resumes from a read-back state. MLX 0.32.5's `metal_kernel` allows no input/output aliasing, so across calls the new state is a new array (the allocator reuses the freed buffer). What the M1 owes: MC-T-S1e step 8.
 
+**Kernel sweep, late 2026 (2026-12-21; FRONTIER A-KERN.6, `evidence/intake/kernel-sweep-2026-12/`).** On the owner's ask ("let's see if there are implementations that we don't need to reengineer"), five passes read preprints from mid-November to 2026-12-21 and the code beside them. Nothing released replaces the M1 row kernels or the FX family, so the FX design stands. What changes:
+- *FX-3:* launch attention per KV head instead of per query head. Exact sums keep the bits and digests unchanged.
+- *FX-4 and float verify:* GDN verify replays accepted tokens instead of copying state per draft (llama.cpp #31669).
+- *H-FX-2 / H-FX-3:* add an exhaustive 32-bit check of each scalar op, the bar "0 changed answers against fp32", and a per-head census of stalled decay updates.
+- *Float mode:* port mlx-lm's packed serial GDN kernel (#1559) so float GDN bits stop depending on chunking.
+- *MLX bump gate:* before moving off 0.32.5,
+  - set the gated-delta chunk through `mx::config::update`, because #5126 removes the cache `fix_gated_delta_chunk()` relies on;
+  - refuse by name the GDN shapes MLX's fused kernel does not take;
+  - re-run the float bit twins (#5100 rewrites affine qmv; #4973 routes M1 SDPA by row count from 9 rows).
+
+  The executor already refuses a loaded MLX that differs from the built one, so none of these bites before a bump.
+- *PR-CB-1:* add an `MLX_MAX_MB_PER_BUFFER` arm beside the ops arm, and run lithos-metal's dispatch probe on the M1 so `encode_ms` reads against raw Metal.
+- *Expectations:* published Apple measurements put dispatch removal at 0 to 8% at batch 1, so replay (T-S1f) stays gated on the measured encode share.
+
 Two traps, recorded:
 1. `rtfx_rne_sar128` returned 1 for a positive value shifted by 129 or more. The shift domain is now any s ≥ 0, and past the width the result is 0. FX-1's requantisation could reach the bad case for a row more than about 98 binades below the vector's top. The FX-0 and FX-1 digests are unchanged.
 2. One draw per statement: two RNG draws in one expression gave a different digest under one build.
