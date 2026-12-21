@@ -22,11 +22,23 @@ arrives in a turn that already had step_limit + 1 replies with calls, it is
 not forwarded; it is answered 503 with a body naming the limit, and the
 session is marked as ended on the step limit (`step_limit_hit`).
 
+An arm that stops waiting (its own wall or call limit) closes its connection
+while the endpoint is still answering. The answer then reaches this relay and
+no one else. Each forwarded exchange therefore says whether its answer was
+handed to the arm (`delivered` 1 or 0): 0 when the arm's side of the
+connection was already closed when the answer arrived. Such an answer is
+logged (the endpoint spent its tokens), is not written back, and does not
+count as a reply of the turn for the step limit, since the arm never saw it.
+The check sees a closed connection, not a client that stopped reading and
+kept the socket open.
+
 Standard library only.
 """
 import http.client
 import http.server
 import json
+import select
+import socket
 import threading
 import urllib.parse
 
@@ -119,12 +131,13 @@ class Relay:
         finally:
             conn.close()
         usage, calls = _read_answer(data, ctype)
+        delivered = not _client_gone(h.connection)
         with self.lock:
-            if calls:
+            if calls and delivered:
                 self.steps[turn] = self.steps.get(turn, 0) + 1
             self.exchanges += 1
             fields = [("turn", turn), ("method", h.command), ("status", status), ("forwarded", 1),
-                      ("tool_calls", len(calls))]
+                      ("delivered", int(delivered)), ("tool_calls", len(calls))]
             if usage is not None:
                 fields += [("prompt_tokens", usage[0]), ("completion_tokens", usage[1])]
             finish = _finish_reason(data, ctype)
@@ -134,7 +147,10 @@ class Relay:
             if calls:
                 payloads.append(("calls", json.dumps(calls, sort_keys=True).encode()))
             self.log.event("exchange", fields, payloads)
-        self._answer(h, status, ctype, data)
+        if delivered:
+            self._answer(h, status, ctype, data)
+        else:
+            h.close_connection = True
 
     @staticmethod
     def _answer(h, status, ctype, data):
@@ -143,6 +159,20 @@ class Relay:
         h.send_header("Content-Length", str(len(data)))
         h.end_headers()
         h.wfile.write(data)
+
+
+def _client_gone(conn):
+    """True when the client's side of `conn` is closed: the socket is
+    readable and a read gives end of stream (or a reset). A client that is
+    waiting for its answer has sent nothing more, so its socket is not
+    readable; one that sent a further request has bytes there, not the end."""
+    try:
+        readable, _, _ = select.select([conn], [], [], 0)
+        if not readable:
+            return False
+        return conn.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
 
 
 FINISH_REASONS = ("stop", "length", "tool_calls", "content_filter", "function_call")

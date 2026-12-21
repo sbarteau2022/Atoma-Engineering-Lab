@@ -178,7 +178,10 @@ replay (`om-loop`'s own `replay:` line in its `run.txt`), and audit
 completeness: the share of what the relay and the tool server counted that
 the arm's record holds with the same bytes. A model call is held when its
 request and response bodies are files of `om-loop`'s transcript (lines of
-`transcript.sha256`); a tool result's exact bytes when they are a blob of
+`transcript.sha256`), or, when the relay logged the answer as not handed to
+the arm (`delivered` 0: the arm had stopped waiting and closed its
+connection before the endpoint answered), when its request body is; the count
+of such answers is `replies_not_delivered`. A tool result's exact bytes are held when they are a blob of
 `store/`; a tool call's canonical arguments when they are a blob or their
 SHA-256 is bound in the verified chain `loop.log` (`om-loop` keeps the
 model's argument text in the reply's blob and binds the digest of the

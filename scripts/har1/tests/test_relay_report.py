@@ -15,6 +15,10 @@ Usage: python3 -I -B scripts/har1/tests/test_relay_report.py
 - The relay logs the endpoint's finish_reason when it is one of the
   protocol's words ("length" is a reply cut at the output cap), never free
   text.
+- An answer that arrives after the client closed its connection is logged
+  `delivered` 0, is not a reply of the turn for the step limit, and the
+  audit then asks for the request alone; a delivered answer the record does
+  not hold is still a miss.
 - Run options: --context-window and --max-output-tokens are refused by name
   without --track PR-HAR-1-API, and an --arm-flag that needs om-loop's
   finish tool or shell is refused, each before anything is started.
@@ -27,15 +31,18 @@ Usage: python3 -I -B scripts/har1/tests/test_relay_report.py
   same way, a missing measure prints "absent".
 """
 import contextlib
+import hashlib
 import http.client
 import http.server
 import io
 import json
 import os
 import pathlib
+import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
@@ -55,6 +62,8 @@ class Upstream:
     def __init__(self, answer=None):
         self.seen = []
         self.answer = ANSWER if answer is None else answer
+        self.hold = None  # an Event: the answer waits for it
+        self.arrived = threading.Event()
         up = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -66,6 +75,9 @@ class Upstream:
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0)
                 up.seen.append((self.path, self.rfile.read(n), self.headers.get("Authorization")))
+                up.arrived.set()
+                if up.hold is not None:
+                    up.hold.wait(10)
                 data = json.dumps(up.answer).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -121,6 +133,40 @@ class RelayTest(unittest.TestCase):
             self.assertNotIn(b"not-a-key-test-value", f.read())
 
 
+    def test_an_answer_the_client_did_not_wait_for_is_logged_as_not_delivered(self):
+        up = Upstream()
+        up.hold = threading.Event()
+        d = tempfile.mkdtemp(prefix="har1-relay-")
+        log = os.path.join(d, "endpoint.log")
+        limit = 0  # one reply with calls is allowed in the turn, the next request is refused
+        relay = proxy.Relay(up.url(), log, None, limit).start()
+        try:
+            host, port = relay.url.split("//")[1].split(":")
+            body = b'{"n":0}'
+            s = socket.create_connection((host, int(port)), timeout=10)
+            s.sendall(b"POST /chat/completions HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                      b"Content-Length: %d\r\n\r\n" % len(body) + body)
+            self.assertTrue(up.arrived.wait(10))
+            s.close()  # the client stops waiting while the endpoint is still answering
+            up.hold.set()
+            up.hold = None
+            for _ in range(1000):  # until the relay has logged that exchange
+                if relay.exchanges:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(relay.exchanges, 1)
+            # The answer nobody received is no reply of the turn: this one is still forwarded.
+            first = post(relay.url, b'{"n":1}')[0]
+            second = post(relay.url, b'{"n":2}')[0]
+        finally:
+            relay.stop()
+            up.stop()
+        self.assertEqual((first, second), (200, 503))
+        ev = adapter_log.read(log)
+        self.assertEqual([(e["forwarded"], e.get("delivered")) for e in ev],
+                         [("1", "0"), ("1", "1"), ("0", None)])
+        self.assertEqual(ev[0]["prompt_tokens"], "7")  # the endpoint's spend is still logged
+
     def exchange_of(self, answer):
         up = Upstream(answer)
         d = tempfile.mkdtemp(prefix="har1-relay-")
@@ -150,6 +196,37 @@ class RelayTest(unittest.TestCase):
         self.assertIsNone(proxy._finish_reason(b'{"choices":[]}', "application/json"))
         self.assertEqual(proxy._finish_reason(b'{"choices":[{"finish_reason":"length"}]}', "application/json"),
                          "length")
+
+
+class AuditOfModelCalls(unittest.TestCase):
+    """audit() on a record written by this test: which model calls count as
+    held when an answer was, or was not, handed to the arm."""
+
+    def audit_of(self, exchanges, held):
+        d = tempfile.mkdtemp(prefix="har1-audit-")
+        arm = os.path.join(d, "arm")
+        os.makedirs(os.path.join(arm, "store"))
+        with open(os.path.join(arm, "loop.log"), "wb") as f:
+            f.write(b"chain")
+        with open(os.path.join(arm, "transcript.sha256"), "w") as f:
+            for body in held:
+                f.write(f"{hashlib.sha256(body).hexdigest()}  x\n")
+        w = adapter_log.Writer(os.path.join(d, "endpoint.log"))
+        for request, response, fields in exchanges:
+            w.event("exchange", [("turn", 1), ("status", 200), ("forwarded", 1)] + fields,
+                    [("request", request), ("response", response)])
+        adapter_log.Writer(os.path.join(d, "server.log"))
+        return adapter.audit(d, arm, os.path.join(d, "server.log"), os.path.join(d, "endpoint.log"))
+
+    def test_an_answer_not_delivered_asks_for_the_request_alone(self):
+        got = self.audit_of([
+            (b"q1", b"a1", [("delivered", 1)]),   # held
+            (b"q2", b"a2", [("delivered", 0)]),   # the arm left: the request is enough
+            (b"q3", b"a3", [("delivered", 1)]),   # delivered and not held: a miss
+            (b"q4", b"a4", [("delivered", 0)]),   # not even the request: a miss
+            (b"q5", b"a5", []),                   # a log from before the field: read as delivered
+        ], held=[b"q1", b"a1", b"q2", b"q3", b"q5"])
+        self.assertEqual(got, (2, 5, ["model_call_3", "model_call_4", "model_call_5"]))
 
 
 def write_record(root, **kv):

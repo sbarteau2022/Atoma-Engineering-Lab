@@ -432,7 +432,11 @@ def audit(run_dir, arm_out, server_log, proxy_log):
 
     What counts as held, read from om-loop's record as built:
     - a model call: its request and response bodies are both files of the
-      transcript (their SHA-256 are lines of transcript.sha256);
+      transcript (their SHA-256 are lines of transcript.sha256). An answer
+      the relay could not hand to the arm (`delivered` 0: the arm had closed
+      its connection, having stopped waiting) never reached the arm, so that
+      call is held when its request is; a log line with no `delivered` field
+      (written before the field existed) is read as delivered;
     - a tool result: the exact result bytes the server wrote are a blob of
       the store;
     - a tool call: the canonical argument bytes the server received are a
@@ -470,7 +474,9 @@ def audit(run_dir, arm_out, server_log, proxy_log):
 
     for e in adapter_log.read(proxy_log):
         if e["kind"] == "exchange" and e["forwarded"] == "1":
-            count(e["request_sha256"] in held and e["response_sha256"] in held, f"model_call_{e['seq']}")
+            got = e.get("delivered", "1") == "1"
+            count(e["request_sha256"] in held and (e["response_sha256"] in held or not got),
+                  f"model_call_{e['seq']}")
     for e in adapter_log.read(server_log):
         if e["kind"] == "call":
             count(kept(e["args_sha256"]), f"tool_call_{e['seq']}")
@@ -634,6 +640,7 @@ def cmd_run(a):
                   if e["forwarded"] == "1") if have_usage else None)
     over_512 = sum(1 for e in exchanges if int(e.get("completion_tokens", 0)) > MAX_NEW_TOKENS)
     cut = cut_replies(exchanges)
+    undelivered = sum(1 for e in exchanges if e["forwarded"] == "1" and e.get("delivered", "1") == "0")
     builtin = runtxt.get("builtin_tools")
     server_events = adapter_log.read(server_log) if os.path.isfile(server_log) else []
     tool_calls = sum(1 for e in server_events if e["kind"] == "call")
@@ -668,6 +675,7 @@ def cmd_run(a):
         ("context_window", context_window),
         ("max_output_tokens", max_output_tokens),
         ("replies_cut_at_output_cap", cut),
+        ("replies_not_delivered", undelivered),
         ("om_loop_builtin_tools", "absent" if builtin is None else builtin.split(" (", 1)[0]),
         ("tool_calls", tool_calls),
         ("step_limit", step_limit),
