@@ -169,10 +169,56 @@ P3, depth 2 asked, four requests (prompt 10, 20 new), max_running 4:
     - Scepsy, arXiv 2604.15186v3. Cluster allocation across several LLMs; out of scope on one
       device, recorded so it is not re-read.
 
+    CORRECTIONS 2026-12-19 (packet SC-6, which re-read all six and entered them in FRONTIER.md
+    A-SCHED.12 as LIT-A-SCHED-53..58; the papers win where they differ from the text above):
+    - [C1] The [V] marks above do not mean verbatim: both passes read the pages through a fetch
+      tool that returns a model's extraction. The figures above match the extraction except
+      where C2 to C5 say otherwise.
+    - [C2] HiveMind: the paper does not state its hardware, so "on our chip family" says more
+      than it does (it ran an MLX server, chip unnamed). Its own ablation (11-agent replay)
+      finds transparent RETRY is the primitive that matters: admission alone 81.8% failure,
+      without retry 63.6%, without admission 0%. So it is not evidence that an admission gate
+      fixes agent fan-out. The 72-100% vs 0-18% is on a mock API.
+    - [C3] Readiness vs release: the figures stand. Add: each point is one paired run with one
+      arrival seed; Qwen3-8B (1 A100), Qwen3-32B (2) and Llama-3.3-70B (4) on vLLM 0.20.2; the
+      budget is committed work in token-equivalents, adapted from queue timings in seconds.
+    - [C4] Astraea: 25.5% is against vLLM-FCFS at one point (GPT-J, 30% memory, QPS 5; 19.1%
+      against InferCept); within a queue it orders by HRRN on wall-clock waiting time, so it
+      too reads the clock.
+    - [C5] ConServe: the 51.08% is against AMPD, a per-turn predictor the authors reimplemented
+      with simulated KV transfer and a simulated 10% misprediction rate, on one 4x A40 machine
+      serving Qwen3-0.6B. Its inputs (token counts, KV occupancy) are not clock reads.
+    - [C6] CPU-centric: 1.7x is the abstract's figure; the body gives 1.65x (web agent, Grace +
+      H200). Its caps (COMB, MAS) are static and tuned offline, so they read no clock either.
+    - [C7] Bearing on 3.4 (3.4 not edited here): C5 and C6 are not clock-driven, but neither
+      adapts concurrency at run time; the clock statement in 3.4 holds for the ADAPTIVE
+      controllers read (HiveMind, the release gate, Astraea, Nightjar). See also 3.3 [C8].
+
 3.3 Not read in this pass and NOT cited as evidence: the goodput-driven choice of speculation
     length under batching (the line of work that turns drafts down as batch size grows). It is
     the nearest neighbour of design D2 below and must be read into FRONTIER before PR-SCHED-3
     freezes.
+
+    READ 2026-12-19 (packet SC-6; FRONTIER.md A-SCHED.12, LIT-A-SCHED-59 and -60): TurboSpec
+    (arXiv 2406.14066v3, the SmartSpec paper) picks the proposal length per step by estimated
+    goodput, expected accepted tokens (moving-average acceptance) over a step time from a
+    cost model fitted offline, and drafts fall to zero as the batch grows (1.2-3.2x lower
+    latency at low load, parity with no speculation at high load, A100s). CORE-DRAFT (arXiv
+    2612.06332) makes the same ratio per request inside the batch, with a step cost fitted on
+    the serving path (+12.2% to +44.6% over a fixed 16-token draft at batch 32, one A100).
+    Nightjar (arXiv 2512.22420) was also read; it learns the length per batch size by a
+    bandit on measured per-token latency, so it does not replay.
+    What it means for D2: the rule D2 proposes is this published goodput rule, and it replays
+    here only because its two inputs can both come from receipts (acceptance counted over
+    logged steps, step cost from the receipt-fed cost table), which is the part that is ours.
+    And the published direction (fewer drafts as width grows) assumes width is nearly free;
+    with E(4) = 1.00 on the M1 the same rule should pick drafts at 2 to 4 streams, and should
+    flip only after PR-BATCH-1 makes width cheap, so H-SC-4 tests the rule, not a new one.
+    - [C8] Correction to 3.4's second sentence ("None chooses between running more streams and
+      drafting for fewer from measured cost"): TurboSpec does, in effect, choose jointly the
+      batch (a prefix of the FCFS queue) and the proposal length from a fitted cost model.
+      What none of the papers read does is feed that choice only from logged inputs so that
+      it replays; that, not the joint choice, is the candidate contribution for D2.
 
 3.4 Where the frontier stops (the push). Every concurrency controller read (vLLM's static
     max_num_seqs, HiveMind's AIMD, the release gate's adaptive budget, VelServe's budget, MARS's
@@ -314,10 +360,150 @@ SC-1 (cloud) D3: shrink-before-evict, anti-thrash, and the reuse estimator as th
      policy digest changes, old logs still replay under the old policy. Lane-aware terms wait
      for SC-3 and are zero until then.
 SC-2 (cloud) D4 bounded skip-ahead with class quota; Fill-and-Squeeze test (H-SC-2).
+     BUILT 2026-12-19 (submit/sc2) as policy `fcfs-lane` v1: the quota is an overtake bound
+     (8, JustFit LIT-A-SCHED-44), not a share of slots or pages; it also carries the
+     re-admission guard (D3's "re-admitted victim protected", applied to the grower) and
+     class-first victims. H-SC-2 met; H-SC-1 met on steps and worst victim, not on
+     preemptions (7) in Off; met in Acting (53, 1), as fcfs-reuse+regulated is.
+     SC-2b PREREGISTERED 2026-12-19 before any run (fcfs-lane v2: class take order inside a
+     step, admission preempting a running background for a waiting interactive by expected
+     loss with an overtake-style starvation bound, P1 diagnosis): mixed lanes, interactive
+     first token <= 3 steps after arrival (predicted 1, the load-absent value), every
+     background request finishes with its solo-equal tokens, the interactive never a victim.
+     P1 Off: the take order and admission preemption change nothing there (every P1 request
+     is interactive), predicted 56 steps, 7 preemptions, worst 2, 166 tokens; whether the 7
+     fall depends on the diagnosis, and no number is predicted for that before it.
+     SC-2b MEASURED: mixed lanes, interactive first token 1 step after arrival (met, as
+     predicted), all background finished. P1 Off 49 steps, 5 preemptions, worst 2, 64 tokens
+     (H-SC-1 still not met on preemptions). Diagnosis found two rule causes, both fixed in
+     v2: a cheap grower preempting the costly long request because the cheap candidate was
+     protected, and victims re-admitted on a first-chunk fit preempted again at once. The
+     whole-recompute rule was read off P1's trace, so P1 does not test it independently.
+     The 5 left come from first-chunk admission not reserving for the growth of what runs.
 SC-3 (cloud) D5 `Lane` in om-ir + Request + input receipt + server route field + harness side;
      codec version bump with refusal of the old version by name.
 SC-4 (cloud, then M1) D1 width decision with the SV-8 controller reused; reference-engine
      replay test (H-SC-5); M1 sitting under PR-SCHED-3 arm C.
+     GROUNDING 2026-12-19 (before code). om-regulator::selection v3 is called today only by
+     om-intel's calibration store (om-intel/src/calibration.rs builds a Controller from it);
+     no served path runs it. Its candidates must be kernel variants and its site a kernel
+     (operation, band): widths are neither, so a width vocabulary is a small generalisation
+     in om-regulator (a header field that changes no kernel ledger byte). Step micros already
+     reach the scheduler's input log: StepResult carries the executor's encode_ns (wall time
+     of the step, om-drive map.rs from the engine report), fed back as logged on replay, so
+     an E(n) built from it is a function of logged inputs. The default policy reads none.
+     Width and SC-2b: width caps both the running set (admission stops at width, not
+     max_running) and the rows of a step (min(max_seqs_per_step, width)). So under a width
+     below max_running (i) the take order decides which running sequences get the rows:
+     interactive first; (ii) "full" for admission preemption means running >= width, so an
+     interactive arrival preempts a running background one for a slot sooner; (iii) a
+     lowered width preempts nobody: sequences above it wait their turn until it drains; (iv)
+     a plan ahead (depth 2) is not built while width < running. The width controller does
+     not see classes; class order stays the take order's job.
+     SC-4 PREREGISTERED 2026-12-19 before any run. Width policy `fcfs-lane+width` over
+     fcfs-lane v2; candidates the powers of two up to max_running and max_running; SV-8's
+     tuning as in its own tests (hysteresis 5 %, cool-down 16, stale after 64, window 8,
+     exploration none, rng seed 1); cost = encode_ns / rows of the step, ns per row.
+     (a) H-SC-5: runs under the width policy verify byte for byte through verify_run in
+     Off, Shadow and Acting, with the executor's own encode_ns and with a fed table.
+     (b) Fed table from R-035 (QUOTED from the ledger, not re-measured: 23.70, 24.21, 23.95
+     tok/s at 1, 2, 4 streams, so 42,194,093, 41,305,246, 41,753,653 ns per row): predicted
+     the controller measures each width once and keeps width 1 (no width leads by more than
+     5 %; ties go to the lower id), settled within 3 windows (24 asks), never leaving it.
+     This simulates H-SC-3's rule on the reference engine; it is not the M1 result.
+     (c) P1 and mixed lanes under the width policy with the R-035 table, against fcfs-lane
+     v2 (49 / 5 / 2 / 64; mixed TTFT 1): predicted more steps on both (width 1 serialises),
+     fewer or equal preemptions on P1, mixed-lane interactive TTFT still <= 3 (it preempts
+     background for the one slot and is taken first).
+     SC-4 MEASURED 2026-12-19, reference engine (om-drive/tests/sc4_width.rs; no constant
+     moved after a run). (a) H-SC-5 MET: verify_run passes in Off, Shadow and Acting with
+     the executor's encode_ns and with the fed table (six runs). With the table Off and
+     Shadow write the same decisions; with encode_ns they do not, because encode_ns is wall
+     time and two live runs are fed different inputs (each replays from its own log). Not
+     predicted; it means Off/Shadow identity under this policy holds per input log, not
+     per trace. (b) AS PREDICTED: answers 1, 2, 4 (one step each), then 1 from the fourth
+     ask to the last of 93; width 2's 2.1 % per-row lead is under the 5 % hysteresis.
+     Priced by the quoted table: 4.089 s over 93 steps against fcfs-lane's 3.966 s over 26
+     (one 3-row step unpriced, not interpolated), inside the quoted 3.5 % spread. A
+     simulation of the rule on quoted numbers, not the M1 result. (c) P1: 86 steps (more,
+     as predicted), 2 preemptions (<= 5, as predicted), worst 1, 33 computed tokens
+     discarded; width settled at 1 from ask 9. Mixed: interactive TTFT 1 (<= 3, as
+     predicted), 86 steps (more, as predicted), 6 preemptions against fcfs-lane's 2 (not
+     predicted either way, not diagnosed, owed). Every request's tokens equal fcfs-lane's.
+     Steps are not time on these traces; 3-row steps are unpriced, so no time is compared
+     on P1 or mixed. Hand mutants (3): admission ignoring width and step rows ignoring width
+     each SURVIVED the first tests (each guard masks the other) and were killed after
+     width_one_serialises_and_is_recorded asserted one running at a time and
+     a_lowered_width_caps_the_rows_and_preempts_nobody was added; recording an observation
+     under any pending answer SURVIVED the drive tests (at depth 1 every observation is the
+     pending answer's) and was killed by a unit test of the pairing. M1 packet:
+     packets/sc4-width-m1-2026-12-19.txt.
+     RULING 2026-12-19 (orchestrator, on audit): the Off/Shadow divergence under reported
+     costs is a property, not a defect. Decisions are functions of the logged inputs;
+     wall time is one of them; each run replays from its own log.
+SC-7 (cloud, wiring; G-WIRE) BUILT 2026-12-19: om-server --sched-policy fcfs-lazy-lru
+     (default) | fcfs-reuse | fcfs-lane | fcfs-lane+width and --step-cost reported (a table
+     refused by name), threaded through BackendConfig to DriveConfig for the reference and
+     the MLX engines alike (both start through Backend::start). The server offers no acting,
+     so the regulated variants are not served. verify-run reads the policy from the digest.
+     Diagnosis of SC-4's mixed-lane 6 preemptions: all at step 6, all for the interactive
+     request, background 6, 5, 4, 3, 2, 1 in turn. With the width at 1 and 6 running, the
+     request was still "full" after each admission preemption and was offered another
+     victim until none ran: a core rule at fault (a lowered width was to preempt nobody).
+     Fixed: the victim's slot is the request's, whatever the width. That alone measured
+     TTFT 11: under a row cap of 1 the fixed decode-before-prefill pass gave the row to
+     background decodes, contradicting the SC-4 grounding (ii) that the take order decides
+     the rows. Fixed: under a width below what runs, the rows go to the first sequences of
+     the take order, decode before prefill among them. MEASURED (no constant moved, same
+     trace): mixed 79 steps, TTFT 1, 1 preemption; P1 unchanged 86 / 2 / 1 / 33; every
+     other pinned head unchanged (width = max_running there). Both rules were written after
+     reading the trace, so the mixed trace does not test them independently.
+SC-8 (cloud) SC-7's core rules unit-tested; SV-8's owed N1 to N3 (evidence/review/sv8-join-R15.txt §4)
+     now that the controller is served through fcfs-lane+width.
+     PREREGISTERED 2026-12-19 before any code. N1: om-regulator selection version 4: the dwell
+     never exceeds max(stale_after, cool-down). Derivation, not a fit: stale_after is the
+     controller's own stated horizon past which a measurement is no evidence for a switch;
+     the dwell is evidence of the same kind (past choices were left early) used to hold the
+     present one, so it gets the same horizon; the cool-down stays its floor (§3.4.5). The
+     worst-case response to a real slowdown is then that ceiling plus 2 x window (test
+     tuning: 64 + 16 = 80 steps, against the review's S7 32,767). Version 4 because the rule
+     changes: kernel ledger header and receipt bytes change in the version field only; no
+     ledger is persisted anywhere, and om-intel's calibration tests pin no ledger bytes
+     (predicted green). fcfs-lane+width version 2 (its rules text names selection version
+     4): its digest changes. Predicted with no other change: P1 86 / 2 / 1 / 33, mixed 79 /
+     1 / 1, R-035 settling at width 1 from ask 3. The width controller does not leave width 1
+     after its fourth ask on those traces, so its dwell stays at the cool-down, under the
+     ceiling. SV-8's own tests restated: under alternation at periods 32 and 64 the dwell
+     stops at 64, and the switch count rises from 17 / 9 / 9 / 9 to at most 81 per 5,000
+     steps (each switch at least a cool-down apart until the ceiling, then 64 apart). N2
+     (incumbent lock): stated in the module text as the mirror of the candidate bullet,
+     with a test that shows it (A at 800 / 2,000 with half-period 6 against B at 1,000 is
+     kept for 5,000 steps); not changed, held to PR-SV8-1's kill criterion on real timings.
+     N3 (price of the stated limit): re-measured under version 4 on the review's S2 rows
+     800/1250 and 800/2000 at half-periods 8 and 16; no number predicted beyond the switch
+     bound.
+     MEASURED 2026-12-19 (no constant moved). Every "no change" prediction held: P1 86 / 2 /
+     1 / 33, mixed 79 / 1 / 1, R-035 settling (3, 1) (om-drive sc4_width, 3 tests);
+     om-intel calibration 7 and kernel_network 29 green; selection's ledger bytes differ
+     in the version field only (SELECTION_VERSION is the only change to what put() writes).
+     N1: a pumped dwell stops at 64 = stale_after and a real slowdown after it (dear cost
+     to 4,000) is left in 64 steps, under the stated worst case of 80. Alternation at
+     periods 32 and 64: 52 / 57 / 52 / 56 switches per 5,000 steps (v3 17 / 9 / 9 / 9),
+     inside the preregistered 81; edge rows 36 and 28 (v3 9 and 11). N2: A at 800 / 2,000,
+     half 6, seeded 900 against B at 1,000, is kept for all 5,000 steps at exploration 50
+     and 100 (0 switches), as predicted. N3, excess over the better fixed arm, per mille,
+     exploration 50 / 100, v4 (v3 = the same run with the ceiling removed):
+       800/1250 half 8:   +7 /   0   (v3 +23 /  +9)
+       800/1250 half 16:  -6 / -14   (v3 -15 / -21)
+       800/2000 half 8: +126 / +116  (v3 +228 / +176)
+       800/2000 half 16: +114 / +112 (v3 +87 / +86)
+     So the ceiling is cheaper at half 8 (by 9 to 102 per mille) and dearer at half 16 (by
+     7 to 27 per mille): not a gain on every row. Either way the
+     800/2000 rows stay 11 to 13 % above always-B, outside PR-SV8-1's 0.965 in this
+     simulation: the limit N2 states is real and not fixed here; PR-SV8-1 on M1 timings
+     decides it. SC-7's rules: two om-sched unit tests (admission_tests) kill M1 (slot
+     hand-over removed) and M2 (rows_for disabled) with no end-to-end pin, 193 passed / 1
+     failed each.
 SC-5 (M1) D2 width-against-drafts; needs SC-4 and the lane's acceptance row.
 SC-6 (doc) FRONTIER LIT-A-SCHED-53..58 entries (3.2) plus the speculation-under-batching read
      (3.3); PR-SCHED-3 reviewed under R15 and frozen.

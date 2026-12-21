@@ -79,8 +79,10 @@ pub struct ToolCall {
 pub struct ChatMessage {
     pub role: Role,
     pub content: Content,
-    /// The `reasoning_content` field, when the message has one. Carried so
-    /// that the renderer refuses it by name.
+    /// The `reasoning_content` field, when the message has one (null and
+    /// absent are both `None`). On an assistant message the renderer takes
+    /// it as the turn's reasoning, as the chat template does; on any other
+    /// message it is an invalid request.
     pub reasoning_content: Option<String>,
     pub tool_calls: Vec<ToolCall>,
 }

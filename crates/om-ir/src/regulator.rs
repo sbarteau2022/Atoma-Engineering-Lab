@@ -45,7 +45,7 @@
 //!            kind:u8  conv_def:u8  obs_def:u8  op_def:u8  kappa_def:u8
 //!            policy:digest  prev:digest  seq:u64  payload
 //! kind     = 0x01 admit | 0x02 observe | 0x03 skip | 0x04 release | 0x05 decide
-//!          | 0x06 propose
+//!          | 0x06 propose | 0x07 outcome | 0x08 scored
 //! admit    = seq:u64  count:u8 (1..=8)  key:digest*          (strictly ascending)
 //! observe  = seq:u64  key:digest  source  state  q:u64  mu_prev:opt<u64>
 //!            e:opt<u64>  law:opt<w:u64 dir:u8 z_prev:u64>  reading  surprise
@@ -65,6 +65,25 @@
 //!            (packet B1-LANE: the proposal's header, the state it was used
 //!            in, and the admission rule's verdict; added under version 2,
 //!            which a reader before it refuses as an unknown kind)
+//! scored   = point:u8 (0x03 page residency)  block:digest
+//!            hits_bucket:u8 (0..=64)  age_bucket:u8 (0..=64)
+//!            happened:u8 (0x01 not asked again | 0x02 asked again)
+//!            count:u8 (1..=2)  (predictor:u8 (0x01 laplace | 0x02 cells;
+//!            strictly ascending)  predicted:i64 (Q32.31, 0..=1)  nats)*
+//!            nats = 0x01 why:u8 (0x03 out of range) | 0x02 raw:i64
+//!            (packet SC-1c: one settled eviction scored under every
+//!            candidate predictor; read under versions 2 and 3 and refused
+//!            in a version-1 body, as kind 7)
+//! outcome  = point:u8 (0x03 page residency)  block:digest
+//!            hits_bucket:u8 (0..=64)  age_bucket:u8 (0..=64)
+//!            predicted:i64 (Q32.31, 0..=1)
+//!            happened:u8 (0x01 not asked again | 0x02 asked again)
+//!            nats: 0x01 why:u8 (0x03 out of range) | 0x02 raw:i64 (Q32.31)
+//!            (packet SC-1b: the settled outcome of one eviction, its
+//!            predicted probability of being asked again and the surprise of
+//!            what happened, -ln p; added under versions 2 and 3 as kind 6
+//!            was, refused in a version-1 body, and a reader before it
+//!            refuses it as an unknown kind)
 //! decide   = mode:u8 (shadow|acting)  point:u8  subject  count:u8 (1..=16)
 //!            (action cost)*  default:u8  returned:u8  proposed:opt<u8>
 //!            (admissible:u8 surprise:i64 tokens:i64 micros:i64 pages:i64 total:i64)*
@@ -82,6 +101,10 @@
 //! subject  = 0x01 engine | 0x02 seq:u64 key:digest
 //! action   = 0x01 requests:u16 | 0x02 tokens:u32 | 0x03 keep:u32 spill:u32
 //!          | 0x04 draft_len:u8 lanes:u8
+//!          | 0x05 rule:u8 (0x01 default order | 0x02 reuse order
+//!                       | 0x03 laplace order, packet SC-1c) count:u32
+//!            (packet SC-1b, as kind 6: read in versions 2 and 3, refused in
+//!            a version-1 body; a reader before it refuses the tag by name)
 //! cost     = tokens:u64  micros:u64  pages:u32  predicted_error:i64
 //!            (version 3 only) info_gain: 0x01 absent | 0x02 raw:i64
 //! caps     = draft:u8 lanes:u8
@@ -294,6 +317,45 @@ tagged! {
     /// The version of the free-energy weights' meaning.
     WeightsVersion { V1 = 1 }
 }
+tagged! {
+    /// Packet SC-1b. Which rule ranks the eviction candidates of a
+    /// page-residency option ([`PlanAction::Evict`]). The rule is named in
+    /// the receipt so two options that evict the same number of pages in
+    /// different orders are two actions.
+    VictimRule {
+        /// The scheduler's default order, least recently used first
+        /// (`fcfs-lazy-lru`).
+        DefaultOrder = 1,
+        /// The calibrated-cells order, lowest learned probability of being
+        /// asked again first (`fcfs-reuse` version 2's order).
+        ReuseOrder = 2,
+        /// Packet SC-1c. Laplace's rule order, lowest
+        /// `(hits + 1) / (hits + age + 2)` first (`fcfs-reuse` versions 1
+        /// and 3).
+        LaplaceOrder = 3,
+    }
+}
+tagged! {
+    /// Packet SC-1c. A candidate predictor of whether an evicted block is
+    /// asked again inside its window. The tag order is the tie order: a
+    /// tie in accumulated surprise goes to the lower tag.
+    Predictor {
+        /// Laplace's rule, `(hits + 1) / (hits + age + 2)`.
+        Laplace = 1,
+        /// The calibrated cells, `(r + 1) / (e + 2)`.
+        Cells = 2,
+    }
+}
+tagged! {
+    /// Packet SC-1b. What happened to an evicted block before its window
+    /// closed.
+    Happened {
+        /// The window closed and the block was not asked again.
+        NotAskedAgain = 1,
+        /// The block was asked again inside the window.
+        AskedAgain = 2,
+    }
+}
 
 /// The kind of one event, and of one receipt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -304,6 +366,11 @@ pub enum EventKind {
     Release,
     Decide,
     Propose,
+    /// Packet SC-1b. The settled outcome of one eviction.
+    Outcome,
+    /// Packet SC-1c. One settled eviction scored under every candidate
+    /// predictor.
+    Scored,
 }
 
 impl EventKind {
@@ -315,6 +382,8 @@ impl EventKind {
             EventKind::Release => 4,
             EventKind::Decide => 5,
             EventKind::Propose => 6,
+            EventKind::Outcome => 7,
+            EventKind::Scored => 8,
         }
     }
 }
@@ -921,6 +990,9 @@ pub enum PlanAction {
     Pages { keep: u32, spill: u32 },
     /// Speculate this many draft tokens on this many lanes. Both at most 16.
     Speculate { draft_len: u8, lanes: u8 },
+    /// Packet SC-1b. Evict this many pages, the first `count` of the
+    /// candidates in the order `rule` names. A page-residency action.
+    Evict { rule: VictimRule, count: u32 },
 }
 
 impl PlanAction {
@@ -928,7 +1000,7 @@ impl PlanAction {
         match self {
             PlanAction::Admit { .. } => DecisionPoint::Admission,
             PlanAction::StepBudget { .. } => DecisionPoint::StepBudget,
-            PlanAction::Pages { .. } => DecisionPoint::PageResidency,
+            PlanAction::Pages { .. } | PlanAction::Evict { .. } => DecisionPoint::PageResidency,
             PlanAction::Speculate { .. } => DecisionPoint::Speculation,
         }
     }
@@ -1448,6 +1520,208 @@ pub enum Surprise {
     Ratio { before: Q32_31, after: Q32_31 },
 }
 
+/// Packet SC-1b. The surprise an eviction outcome retired, `-ln p` of what
+/// happened, in Q32.31 nats, or why there is none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutcomeSurprise {
+    /// The probability of what happened is zero in Q32.31: `-ln 0` is not a
+    /// number. Recorded by name; nothing is clamped.
+    OutOfRange,
+    /// `-ln p`, not negative.
+    Nats(Q32_31),
+}
+
+/// Packet SC-1b. The settled outcome of one eviction: the block, the
+/// calibration cell its prediction was read from, the probability it was
+/// predicted to be asked again (Q32.31, `0..=1`), what happened, and the
+/// surprise. Built only by [`OutcomeBody::new`] and decoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutcomeBody {
+    point: DecisionPoint,
+    block: Digest32,
+    hits_bucket: u8,
+    age_bucket: u8,
+    predicted: Q32_31,
+    happened: Happened,
+    surprise: OutcomeSurprise,
+}
+
+/// Largest log2 bucket of a 64-bit count: its bit length.
+pub const MAX_BUCKET: u8 = 64;
+
+impl OutcomeBody {
+    /// Refuses a point other than page residency, a bucket above 64, a
+    /// predicted probability outside `0..=1`, and a surprise that is
+    /// negative. The surprise is the caller's, computed with the regulator's
+    /// arithmetic; a replay computes it again and compares receipts.
+    pub fn new(
+        point: DecisionPoint,
+        block: Digest32,
+        hits_bucket: u8,
+        age_bucket: u8,
+        predicted: Q32_31,
+        happened: Happened,
+        surprise: OutcomeSurprise,
+    ) -> Result<OutcomeBody, OmError> {
+        if point != DecisionPoint::PageResidency {
+            return Err(refuse(
+                "regulator.outcome",
+                "only an eviction outcome is recorded",
+                format!("point={point:?}"),
+            ));
+        }
+        if hits_bucket > MAX_BUCKET || age_bucket > MAX_BUCKET {
+            return Err(refuse(
+                "regulator.outcome",
+                "a bucket is above 64",
+                format!("hits_bucket={hits_bucket}, age_bucket={age_bucket}"),
+            ));
+        }
+        if predicted.0 < 0 || predicted.0 > Q32_31::ONE.0 {
+            return Err(refuse(
+                "regulator.outcome",
+                "the predicted probability is outside 0..=1",
+                format!("predicted_raw={}", predicted.0),
+            ));
+        }
+        if let OutcomeSurprise::Nats(n) = surprise {
+            if n.0 < 0 {
+                return Err(refuse(
+                    "regulator.outcome",
+                    "the surprise is negative",
+                    format!("nats_raw={}", n.0),
+                ));
+            }
+        }
+        Ok(OutcomeBody {
+            point,
+            block,
+            hits_bucket,
+            age_bucket,
+            predicted,
+            happened,
+            surprise,
+        })
+    }
+    pub fn point(&self) -> DecisionPoint {
+        self.point
+    }
+    pub fn block(&self) -> Digest32 {
+        self.block
+    }
+    pub fn buckets(&self) -> (u8, u8) {
+        (self.hits_bucket, self.age_bucket)
+    }
+    pub fn predicted(&self) -> Q32_31 {
+        self.predicted
+    }
+    pub fn happened(&self) -> Happened {
+        self.happened
+    }
+    pub fn surprise(&self) -> OutcomeSurprise {
+        self.surprise
+    }
+}
+
+/// Packet SC-1c. Most candidate predictors one scored outcome carries.
+pub const MAX_PREDICTORS: usize = 2;
+
+/// Packet SC-1c. One predictor's line of a scored outcome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PredictorScore {
+    pub predictor: Predictor,
+    /// Probability, Q32.31, that the block would be asked again.
+    pub predicted: Q32_31,
+    /// `-ln p` of what happened under this predictor.
+    pub surprise: OutcomeSurprise,
+}
+
+/// Packet SC-1c. One settled eviction scored under every candidate
+/// predictor. Built only by [`ScoredBody::new`] and decoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScoredBody {
+    point: DecisionPoint,
+    block: Digest32,
+    hits_bucket: u8,
+    age_bucket: u8,
+    happened: Happened,
+    len: u8,
+    scores: [PredictorScore; MAX_PREDICTORS],
+}
+
+impl ScoredBody {
+    /// Refuses what [`OutcomeBody::new`] refuses, no predictor or more
+    /// than [`MAX_PREDICTORS`], and predictors that are not strictly
+    /// ascending by tag.
+    pub fn new(
+        point: DecisionPoint,
+        block: Digest32,
+        buckets: (u8, u8),
+        happened: Happened,
+        scores: &[PredictorScore],
+    ) -> Result<ScoredBody, OmError> {
+        if scores.is_empty() || scores.len() > MAX_PREDICTORS {
+            return Err(refuse(
+                "regulator.scored",
+                "a scored outcome needs 1 to 2 predictors",
+                format!("count={}", scores.len()),
+            ));
+        }
+        for (i, sc) in scores.iter().enumerate() {
+            // The checks of one outcome, per predictor.
+            OutcomeBody::new(
+                point,
+                block,
+                buckets.0,
+                buckets.1,
+                sc.predicted,
+                happened,
+                sc.surprise,
+            )
+            .map_err(|e| {
+                refuse(
+                    "regulator.scored",
+                    "a predictor's line breaks a rule",
+                    format!("predictor={:?}, cause=\"{e}\"", sc.predictor),
+                )
+            })?;
+            if i > 0 && scores[i - 1].predictor >= sc.predictor {
+                return Err(refuse(
+                    "regulator.scored",
+                    "the predictors are not strictly ascending",
+                    format!("at={i}"),
+                ));
+            }
+        }
+        let mut arr = [scores[0]; MAX_PREDICTORS];
+        arr[..scores.len()].copy_from_slice(scores);
+        Ok(ScoredBody {
+            point,
+            block,
+            hits_bucket: buckets.0,
+            age_bucket: buckets.1,
+            happened,
+            len: scores.len() as u8,
+            scores: arr,
+        })
+    }
+    pub fn point(&self) -> DecisionPoint {
+        self.point
+    }
+    pub fn block(&self) -> Digest32 {
+        self.block
+    }
+    pub fn buckets(&self) -> (u8, u8) {
+        (self.hits_bucket, self.age_bucket)
+    }
+    pub fn happened(&self) -> Happened {
+        self.happened
+    }
+    pub fn scores(&self) -> &[PredictorScore] {
+        &self.scores[..self.len as usize]
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SkipBody {
     pub seq: SeqId,
@@ -1577,6 +1851,10 @@ pub enum EventBody {
     Release(ReleaseBody),
     Decide(DecideBody),
     Propose(ProposeBody),
+    /// Packet SC-1b.
+    Outcome(OutcomeBody),
+    /// Packet SC-1c.
+    Scored(ScoredBody),
 }
 
 impl EventBody {
@@ -1588,6 +1866,8 @@ impl EventBody {
             EventBody::Release(_) => EventKind::Release,
             EventBody::Decide(_) => EventKind::Decide,
             EventBody::Propose(_) => EventKind::Propose,
+            EventBody::Outcome(_) => EventKind::Outcome,
+            EventBody::Scored(_) => EventKind::Scored,
         }
     }
 }
@@ -1630,6 +1910,19 @@ fn put_reading<S: ByteSink + ?Sized>(s: &mut S, r: &Reading) {
 fn put_caps<S: ByteSink + ?Sized>(s: &mut S, c: &Caps) {
     p8(s, c.draft);
     p8(s, c.lanes);
+}
+
+fn put_outcome_surprise<S: ByteSink + ?Sized>(s: &mut S, x: OutcomeSurprise) {
+    match x {
+        OutcomeSurprise::OutOfRange => {
+            p8(s, 0x01);
+            p8(s, 0x03);
+        }
+        OutcomeSurprise::Nats(n) => {
+            p8(s, 0x02);
+            pi64(s, n.0);
+        }
+    }
 }
 
 fn put_keys<S: ByteSink + ?Sized>(s: &mut S, k: &KeyList) {
@@ -1750,6 +2043,37 @@ impl ReceiptBody {
                 p64(s, b.at.step);
                 p8(s, b.verdict.tag());
             }
+            EventBody::Scored(b) => {
+                p8(s, b.point.tag());
+                pdig(s, &b.block);
+                p8(s, b.hits_bucket);
+                p8(s, b.age_bucket);
+                p8(s, b.happened.tag());
+                p8(s, b.len);
+                for sc in b.scores() {
+                    p8(s, sc.predictor.tag());
+                    pi64(s, sc.predicted.0);
+                    put_outcome_surprise(s, sc.surprise);
+                }
+            }
+            EventBody::Outcome(b) => {
+                p8(s, b.point.tag());
+                pdig(s, &b.block);
+                p8(s, b.hits_bucket);
+                p8(s, b.age_bucket);
+                pi64(s, b.predicted.0);
+                p8(s, b.happened.tag());
+                match b.surprise {
+                    OutcomeSurprise::OutOfRange => {
+                        p8(s, 0x01);
+                        p8(s, 0x03);
+                    }
+                    OutcomeSurprise::Nats(n) => {
+                        p8(s, 0x02);
+                        pi64(s, n.0);
+                    }
+                }
+            }
             EventBody::Decide(b) => {
                 p8(s, b.verdict.mode().tag());
                 p8(s, b.decision.point().tag());
@@ -1781,6 +2105,11 @@ impl ReceiptBody {
                             p8(s, 0x04);
                             p8(s, draft_len);
                             p8(s, lanes);
+                        }
+                        PlanAction::Evict { rule, count } => {
+                            p8(s, 0x05);
+                            p8(s, rule.tag());
+                            p32(s, count);
                         }
                     }
                     p64(s, o.cost.expected_tokens);
@@ -2013,6 +2342,71 @@ impl ReceiptBody {
                     verdict,
                 })
             }
+            8 if version != RECEIPT_VERSION_V1 => {
+                let at = r.at();
+                let point = r.tagged::<DecisionPoint>("scored point")?;
+                let block = r.digest("scored block")?;
+                let hits_bucket = r.u8("hits bucket")?;
+                let age_bucket = r.u8("age bucket")?;
+                let happened = r.tagged::<Happened>("what happened")?;
+                let nat = r.at();
+                let n = r.u8("predictor count")? as usize;
+                if n == 0 || n > MAX_PREDICTORS {
+                    return Err(r.refuse_at(
+                        nat,
+                        "a scored outcome needs 1 to 2 predictors",
+                        format!("count={n}"),
+                    ));
+                }
+                let mut scores = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let predictor = r.tagged::<Predictor>("predictor")?;
+                    let predicted = Q32_31(r.i64("predicted probability")?);
+                    let surprise = r.outcome_surprise()?;
+                    scores.push(PredictorScore {
+                        predictor,
+                        predicted,
+                        surprise,
+                    });
+                }
+                EventBody::Scored(
+                    ScoredBody::new(point, block, (hits_bucket, age_bucket), happened, &scores)
+                        .map_err(|e| r.wrap(at, e))?,
+                )
+            }
+            7 if version != RECEIPT_VERSION_V1 => {
+                let at = r.at();
+                let point = r.tagged::<DecisionPoint>("outcome point")?;
+                let block = r.digest("outcome block")?;
+                let hits_bucket = r.u8("hits bucket")?;
+                let age_bucket = r.u8("age bucket")?;
+                let predicted = Q32_31(r.i64("predicted probability")?);
+                let happened = r.tagged::<Happened>("what happened")?;
+                let sat = r.at();
+                let surprise = match r.u8("outcome surprise tag")? {
+                    0x01 => {
+                        let wat = r.at();
+                        match r.u8("why no surprise")? {
+                            0x03 => OutcomeSurprise::OutOfRange,
+                            tag => return Err(r.unknown_tag("why no surprise", wat, tag)),
+                        }
+                    }
+                    0x02 => OutcomeSurprise::Nats(Q32_31(r.i64("surprise")?)),
+                    tag => return Err(r.unknown_tag("outcome surprise tag", sat, tag)),
+                };
+                EventBody::Outcome(
+                    OutcomeBody::new(
+                        point,
+                        block,
+                        hits_bucket,
+                        age_bucket,
+                        predicted,
+                        happened,
+                        surprise,
+                    )
+                    .map_err(|e| r.wrap(at, e))?,
+                )
+            }
             tag => return Err(r.unknown_tag("event kind", kind_at, tag)),
         };
         r.finish("receipt")?;
@@ -2054,6 +2448,28 @@ pub const LOSSLESS_VERIFY_ROWS: &[u32] = &[1];
 pub const LOSSLESS_BATCH: &[u32] = &[1];
 /// Depth is encoded as the layers cut from the full stack; 0 is full depth.
 pub const LOSSLESS_DEPTH_CUT: &[u32] = &[0];
+
+/// The draft, length and verify-band sets on the reference executor (audit
+/// 2026-12-21, finding 1; ONE_MIND.md §3.6 S-7 table, reference column).
+/// PROVED by construction: `native/rt/rt_reference_executor.cpp` (head
+/// comment, lines 27 to 37) runs a step of one query token after context with
+/// `D` drafts as `1 + D` rows of one pass in which row `j` is the row a solo
+/// step of the query and drafts `1..j` would compute (q, k and v are functions
+/// of token, position, layer, head and dim; each sequence reads only its own
+/// pages and state), accepts draft `j + 1` iff it equals `y_j`, and restores
+/// the K/V bytes and the recurrent state of every rejected row before it
+/// returns. Every other shape with drafts is refused per sequence. Shown, not
+/// only argued: `crates/om-drive/tests/lane.rs` (runs with the lane give every
+/// request the tokens of the run without it, dense and gated-delta, drafts
+/// accepted and rejected; one verify pass equals its solo steps in tokens,
+/// kept page bytes and handed-on state, rejected rows restored bit for bit).
+pub const REFERENCE_LOSSLESS_DRAFT: &[u32] = &[0, 1];
+pub const REFERENCE_LOSSLESS_LENGTH: &[u32] =
+    &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+pub const REFERENCE_LOSSLESS_VERIFY_ROWS: &[u32] =
+    &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+/// The executor file the reference sets are proved from.
+pub const REFERENCE_EXECUTOR: &str = "native/rt/rt_reference_executor.cpp";
 
 /// The fields of a [`ForwardPolicy`], in encoding order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -2110,6 +2526,36 @@ impl ForwardField {
             ForwardField::VerifyRows => LOSSLESS_VERIFY_ROWS,
             ForwardField::Batch => LOSSLESS_BATCH,
             ForwardField::Depth => LOSSLESS_DEPTH_CUT,
+        }
+    }
+
+    /// The field's lossless set on `backend`. The served sets of
+    /// [`ForwardField::lossless`] hold on every executor; on the reference
+    /// executor draft, length and verify band are wider by construction
+    /// ([`REFERENCE_LOSSLESS_DRAFT`]). Width, batch and depth are the same on
+    /// both: a lane's rows are defined nowhere (the owner ruled on 2026-12-17
+    /// that the checkpoint's MTP head is not a drafter lane, ONE_MIND.md
+    /// §8.4.14), batch-equals-solo is a fact of a model executor, and the
+    /// lossy class stays closed (Q12).
+    pub const fn lossless_on(self, backend: Backend) -> &'static [u32] {
+        match (backend, self) {
+            (Backend::Reference, ForwardField::Draft) => REFERENCE_LOSSLESS_DRAFT,
+            (Backend::Reference, ForwardField::Length) => REFERENCE_LOSSLESS_LENGTH,
+            (Backend::Reference, ForwardField::VerifyRows) => REFERENCE_LOSSLESS_VERIFY_ROWS,
+            _ => self.lossless(),
+        }
+    }
+
+    /// How [`ForwardField::lossless_on`] is known.
+    pub const fn basis_on(self, backend: Backend) -> LosslessBasis {
+        match (backend, self) {
+            (
+                Backend::Reference,
+                ForwardField::Draft | ForwardField::Length | ForwardField::VerifyRows,
+            ) => LosslessBasis::Construction {
+                executor: REFERENCE_EXECUTOR,
+            },
+            _ => self.basis(),
         }
     }
 
@@ -2274,7 +2720,45 @@ impl ForwardPolicy {
 
     /// Checks each field's domain, then its lossless set, then the
     /// consistency rules, in field order; the first broken rule is returned.
+    /// The sets are the served ones ([`ForwardField::lossless`]), which hold
+    /// on every executor; [`ForwardPolicy::new_on`] reads one executor's.
     pub fn new(
+        draft: bool,
+        width: u8,
+        length: u8,
+        verify_rows: u8,
+        batch: u16,
+        depth_cut: u16,
+    ) -> Result<ForwardPolicy, ForwardRefusal> {
+        Self::checked(None, draft, width, length, verify_rows, batch, depth_cut)
+    }
+
+    /// [`ForwardPolicy::new`] against `backend`'s sets
+    /// ([`ForwardField::lossless_on`]). Only acting on one run's executor
+    /// reads it; a record decoded from bytes is checked against the served
+    /// sets, whatever executor wrote it.
+    pub fn new_on(
+        backend: Backend,
+        draft: bool,
+        width: u8,
+        length: u8,
+        verify_rows: u8,
+        batch: u16,
+        depth_cut: u16,
+    ) -> Result<ForwardPolicy, ForwardRefusal> {
+        Self::checked(
+            Some(backend),
+            draft,
+            width,
+            length,
+            verify_rows,
+            batch,
+            depth_cut,
+        )
+    }
+
+    fn checked(
+        backend: Option<Backend>,
         draft: bool,
         width: u8,
         length: u8,
@@ -2298,7 +2782,11 @@ impl ForwardPolicy {
             if value < floor || value > field.max() {
                 return Err(ForwardRefusal::OutOfDomain { field, value });
             }
-            if !field.lossless().contains(&value) {
+            let set = match backend {
+                Some(b) => field.lossless_on(b),
+                None => field.lossless(),
+            };
+            if !set.contains(&value) {
                 return Err(ForwardRefusal::NotLossless {
                     field,
                     value,
@@ -2435,6 +2923,23 @@ impl ForwardPolicy {
     /// read at `π₀`'s value, as `om_regulator::hold::ServedGate` reads them.
     pub fn speculation(draft_len: u8, lanes: u8) -> Result<ForwardPolicy, ForwardRefusal> {
         ForwardPolicy::new(
+            draft_len > 0,
+            lanes,
+            draft_len,
+            draft_len.saturating_add(1),
+            1,
+            0,
+        )
+    }
+
+    /// [`ForwardPolicy::speculation`] against `backend`'s sets.
+    pub fn speculation_on(
+        backend: Backend,
+        draft_len: u8,
+        lanes: u8,
+    ) -> Result<ForwardPolicy, ForwardRefusal> {
+        ForwardPolicy::new_on(
+            backend,
             draft_len > 0,
             lanes,
             draft_len,
@@ -2639,13 +3144,13 @@ pub fn acting_lossless(
     for (option, action) in actions.iter().enumerate() {
         let field = match *action {
             PlanAction::Speculate { draft_len, lanes } => {
-                ForwardPolicy::speculation(draft_len, lanes)
+                ForwardPolicy::speculation_on(backend, draft_len, lanes)
                     .map_err(|refusal| ActingRefusal::Forward { option, refusal })?;
                 continue;
             }
             PlanAction::Admit { .. } => ScheduleField::Admission,
             PlanAction::StepBudget { .. } => ScheduleField::StepBudget,
-            PlanAction::Pages { .. } => ScheduleField::PageResidency,
+            PlanAction::Pages { .. } | PlanAction::Evict { .. } => ScheduleField::PageResidency,
         };
         if option == default {
             continue;
@@ -2903,6 +3408,22 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Packet SC-1c. The `nats` production of a scored outcome.
+    fn outcome_surprise(&mut self) -> Result<OutcomeSurprise, OmError> {
+        let sat = self.at();
+        match self.u8("outcome surprise tag")? {
+            0x01 => {
+                let wat = self.at();
+                match self.u8("why no surprise")? {
+                    0x03 => Ok(OutcomeSurprise::OutOfRange),
+                    tag => Err(self.unknown_tag("why no surprise", wat, tag)),
+                }
+            }
+            0x02 => Ok(OutcomeSurprise::Nats(Q32_31(self.i64("surprise")?))),
+            tag => Err(self.unknown_tag("outcome surprise tag", sat, tag)),
+        }
+    }
+
     fn decide(&mut self, version: u16) -> Result<DecideBody, OmError> {
         let mode_at = self.at();
         let mode = self.tagged::<Mode>("mode")?;
@@ -2945,6 +3466,10 @@ impl<'a> Reader<'a> {
                 0x04 => PlanAction::Speculate {
                     draft_len: self.u8("draft_len")?,
                     lanes: self.u8("lanes")?,
+                },
+                0x05 if version != RECEIPT_VERSION_V1 => PlanAction::Evict {
+                    rule: self.tagged::<VictimRule>("victim rule")?,
+                    count: self.u32("count")?,
                 },
                 tag => return Err(self.unknown_tag("action", at, tag)),
             };
@@ -3080,7 +3605,10 @@ from_tag!(
     SkipReason,
     VerifierVerdict,
     DecisionPoint,
-    WeightsVersion
+    WeightsVersion,
+    VictimRule,
+    Happened,
+    Predictor
 );
 
 #[cfg(test)]
@@ -4028,8 +4556,68 @@ mod tests {
 
     #[test]
     fn acting_on_a_speculation_option_reads_the_forward_sets_on_every_backend() {
+        // Reference: every draft length 0..=16 on no lane, by construction
+        // (audit 2026-12-21 finding 1), the default included.
+        for d in 0..=MAX_DRAFTS {
+            assert_eq!(
+                acting_lossless(Backend::Reference, &[draft(0, 0), draft(d, 0)], 0),
+                Ok(())
+            );
+            assert_eq!(
+                acting_lossless(Backend::Reference, &[draft(d, 0), draft(0, 0)], 0),
+                Ok(())
+            );
+        }
+        assert!(matches!(
+            acting_lossless(Backend::Reference, &[draft(0, 0), draft(17, 0)], 0),
+            Err(ActingRefusal::Forward {
+                option: 1,
+                refusal: ForwardRefusal::OutOfDomain { .. }
+            })
+        ));
+        for f in [
+            ForwardField::Draft,
+            ForwardField::Length,
+            ForwardField::VerifyRows,
+        ] {
+            assert_eq!(
+                f.basis_on(Backend::Reference),
+                LosslessBasis::Construction {
+                    executor: REFERENCE_EXECUTOR
+                }
+            );
+            assert_eq!(f.lossless_on(Backend::Mlx), f.lossless());
+            assert_eq!(f.basis_on(Backend::Mlx), f.basis());
+        }
+        for f in [
+            ForwardField::Width,
+            ForwardField::Batch,
+            ForwardField::Depth,
+        ] {
+            assert_eq!(f.lossless_on(Backend::Reference), f.lossless());
+        }
+        // A record built without an executor stays at the served sets.
+        assert!(ForwardPolicy::speculation(3, 0).is_err());
+        assert!(ForwardPolicy::speculation_on(Backend::Reference, 3, 0).is_ok());
         for backend in [Backend::Reference, Backend::Mlx] {
             assert_eq!(acting_lossless(backend, &[draft(0, 0)], 0), Ok(()));
+            if backend == Backend::Reference {
+                // A lane is refused on both executors (below); a draft only
+                // on MLX.
+                let e = acting_lossless(backend, &[draft(0, 0), draft(0, 2)], 0).unwrap_err();
+                assert!(matches!(
+                    e,
+                    ActingRefusal::Forward {
+                        option: 1,
+                        refusal: ForwardRefusal::NotLossless {
+                            field: ForwardField::Width,
+                            hole: LosslessHole::LaneRowsUndefined,
+                            ..
+                        }
+                    }
+                ));
+                continue;
+            }
             // A draft: field draft is the first one outside its set.
             let e = acting_lossless(backend, &[draft(0, 0), draft(3, 0)], 0).unwrap_err();
             assert_eq!(

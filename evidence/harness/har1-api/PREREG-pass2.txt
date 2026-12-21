@@ -1,0 +1,46 @@
+PR-HAR-1-API, pass 2: preregistration (2026-12-21 ~05:05Z, written and pushed BEFORE any model call)
+
+Labelled track; decides nothing under PR-HAR-1. Asked for by the harness thread
+(04:57Z) under Stewart's "go" of 2026-12-20 22:55Z. Rulings it follows: ONE_MIND.md,
+"Note of 2026-12-21 to the labelled track PR-HAR-1-API".
+
+1. What changes from pass 1 (three rules at once; no difference between the passes is
+   attributed to any one of them)
+   a. Build: submit/har1-pilot d1cd442. om-loop and om-server (upstream-tls) rebuilt
+      --release there. Manifest evidence/harness/har1-api/MANIFEST as pinned at d1cd442
+      (task lines identical to live-1/MANIFEST.pass1).
+   b. Every run offers the entry's functions only (adapter passes --no-builtin-tools):
+      no finish, no shell (pass 1 F-H2).
+   c. --max-output-tokens 4096 (pass 1: 512; F-H3).
+   d. --context-window = the hosted window recorded in PREREG.txt: Beam 1048576,
+      nvidia/nemotron-3.5-super-vl-120b-a12b 262144 (pass 1: 16384; F-H1).
+   Same as pass 1: the 61 set-M bucket-0 entries, arm OM-A only, Beam first then the
+   Nemotron model, wall 60 s per user turn, step limit 20, temperature 0, one relay
+   record per entry (--timeout-seconds 1800), the adapter and its children as rlrun
+   (loopback only, not the environment proxy's port), no key held by om-loop.
+   Runner: scripts/bench/har1_api_pass.sh with
+   HAR1_RUN_ARGS="--context-window W --max-output-tokens 4096".
+   A run that fails for a reason in my setup is reported, kept, and re-run once.
+
+2. Hypotheses
+   H2-1 Every run: replay pass and audit complete. Kill: any other.
+   H2-2 Every relay record verifies; the harness join finds every request; no relay
+        fault other than client_gone at a wall. Kill: any other.
+   H2-3 No run ends at context_cap. Kill: any.
+   H2-4 No run ends Finished, and IdleLimit ends at most 1 run per model. Kill: more.
+   H2-5 Replies cut at the 4096 cap (completion_tokens >= 4096): at most 5 per model.
+   H2-6 (guesses) Beam passes 15 to 45 of 61; Nemotron passes 18 to 45 of 61.
+   Also reported, no prediction: end reasons (wall_limit expected to appear with longer
+   replies), tokens, wall, tool calls, refused unknown-tool calls.
+
+3. Results: evidence/harness/har1-api/live-2/.
+
+4. ADDENDUM (2026-12-21 05:44Z, during the Nemotron pass, BEFORE any re-run)
+   From multi_turn_long_context_8 on, the NVIDIA endpoint answers 429 Too Many
+   Requests (8 of 11 exchanges there; 7 of 16 in multi_turn_long_context_30); one run
+   ended ModelFailed(RateLimited). That is the provider's throttle, not the model,
+   harness or relay. Rule, fixed now: after the pass, every Nemotron entry whose relay
+   record holds any 429 is re-run once (fresh folders under nemotron35vl-retry/), with
+   a 90 s pause before each entry. Both runs are reported. The score is stated three
+   ways: first runs only; first runs with each throttled entry replaced by its re-run;
+   and the count of entries throttled in both. No other entry is re-run.

@@ -1,0 +1,4 @@
+track | set | pool | arm | tasks | pass | CP upper 95% | ended by own stop, checker fails | replay pass | audit complete
+PR-HAR-1-API | M | PILOT | OM-A | 61 | 22 | 0.4937 | 28/61 | 61/61 | 61/61 sessions
+FLOORED PR-HAR-1-API set M: no (best arm's CP upper 95% 0.4937; floor 5%; read on PILOT tasks)
+cost per passed task PR-HAR-1-API M PILOT OM-A: 245882.2 tokens (22 passed)

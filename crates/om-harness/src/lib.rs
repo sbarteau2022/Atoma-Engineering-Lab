@@ -116,15 +116,17 @@ pub(crate) mod sealed {
 }
 
 pub use agent::{
-    replay_loop, run_loop, run_loop_verified, Dispatched, EnginePort, FaultSite, LoopAbort,
-    LoopFault, LoopLog, LoopReceipt, LoopRun, ModelError, ModelPort, Reading, RunControl, ToolPort,
-    VerifierPort, VerifyAnswer, LOOP_LOG_MAGIC, LOOP_LOG_VERSION,
+    approach_digest, replay_loop, run_loop, run_loop_ports, run_loop_verified, Dispatched,
+    EnginePort, FaultSite, LoopAbort, LoopFault, LoopLog, LoopPorts, LoopReceipt, LoopRun,
+    MemoryPort, ModelError, ModelPort, Reading, RunControl, ToolPort, VerifierPort, VerifyAnswer,
+    LOOP_LOG_MAGIC, LOOP_LOG_VERSION,
 };
+pub use agent::{file_key, ListFault, Listing, WorkspaceFault, WorkspacePort};
 pub use digest::{empty_output_digest, judge_digest, plan_digest, sha256, JUDGE_DIGEST_SCHEME};
 pub use engine::{Engine, Escalation, NotCarried, PacketReport, RunReport};
 pub use executor::{
-    CallLimits, Execution, Executor, ExecutorKind, ProcessConfig, ProcessExecutor,
-    MAX_OUTPUT_LIMIT, PROCESS_EXECUTOR_SCHEME,
+    check_label, CallLimits, Execution, Executor, ExecutorKind, ProcessConfig, ProcessExecutor,
+    MAX_OUTPUT_LIMIT, PROCESS_EXECUTOR_LABEL_SCHEME, PROCESS_EXECUTOR_SCHEME,
 };
 pub use judge::{evaluate, outcome_of};
 pub use receipt::{

@@ -1,0 +1,27 @@
+Night review 2026-12-21, PR 155 (audit: om-sched (R15)), branch submit/audit-om-sched
+Reviewed head 6e606eece2 (already contained main 661ec0e; no merge needed).
+
+What the PR does: adds tests only (om-sched unit tests in codec/pages/refusal/types,
+tests/abi_hardening.rs, om-torus kernel tests) and evidence/review/om-sched-audit-R15.txt.
+No runtime code changes; nothing to wire (G-WIRE unaffected); no §8.8 row change owed.
+
+Finding 1 (CI red): crates/om-sched/tests/abi_hardening.rs:1 had no head comment and no
+Provenance line; om-freeze check prov syn failed the CI gate. Fixed: head comment stating
+what the file tests and its provenance (first added in 933effe, 2026-12-20).
+
+Scoped checks at efda6df7534829069cf597f516b4c97155efb3778e197b208cef7ff38a67aab9 (toolchain 1.100.1):
+  cargo fmt -p om-sched -p om-torus --check: ok
+  cargo clippy -p om-sched -p om-torus --all-targets -D warnings: ok
+  cargo test -p om-sched -p om-torus: all ok (om-sched lib 199 passed; om-torus lib 75 passed;
+    integration binaries 28 passed/1 ignored, 15, 14, 11, 5, 4, 3, 3, 2, 2, 2 passed)
+  om-freeze verify (14 entries ok), check holes|boundary|doc|prov syn|claims|wiring|intake parity: ok
+  scripts/docs/check_readme.py: README OK; fold_log.py --check and --check-pr origin/main: ok
+Full suite: GitHub CI on the pushed head.
+
+Mutants (one at a time, each against the test meant to catch it):
+  M1 pages.rs refcount -> refcount.min(1): caught by refcount_returns_the_acquired_count
+  M2 refusal.rs drop the 13 => Dag arm: caught by invariant_site_codes_round_trip
+  M3 om-torus kernel.rs keep = 1/(1+leak) instead of 1-leak: caught by running_leak_multiplies_not_divides
+  3 planted, 3 caught.
+
+CERTIFIED: PR 155 at efda6df7534829069cf597f516b4c97155efb3778e197b208cef7ff38a67aab9

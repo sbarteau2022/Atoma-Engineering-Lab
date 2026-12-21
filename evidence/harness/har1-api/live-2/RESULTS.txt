@@ -1,0 +1,79 @@
+PR-HAR-1-API, pass 2: results (2026-12-21 05:10Z to 09:36Z)
+
+Preregistered in ../PREREG-pass2.txt (2daf710; addendum 4 at 473255b, before any
+re-run), pushed before any model call. Labelled track; it decides nothing under
+PR-HAR-1. Arm OM-A only; set M, PILOT bucket 0, 61 entries; no DEV or HELD-OUT entry
+was read. Build: submit/har1-pilot d1cd442 (om-server with upstream-tls, om-loop,
+--release). Three rules changed at once from pass 1 (functions only, output cap 4096,
+hosted context window), so no difference between the passes is attributed to any one.
+
+Files here
+  <run>-report.txt   adapter.py report
+  <run>-entries.txt  one line per entry from its record.txt
+  <run>-pass.out     the runner's log (start, end, exit per entry)
+  <run>-join.txt     relay-report harness join per entry
+  <run>-faults.txt   relay-report faults line per record
+  nemotron35vl-retry-list.txt  the 40 entries whose first relay record held a 429
+  <run>-raw.tar.xz   results tree and every relay record (ARCHIVES.sha256)
+  runs: beam, nemotron35vl (first runs), nemotron35vl-retry (addendum 4 re-runs)
+
+1. Scores (adapter.py report)
+   run                         pass    CP upper 95%  replay  audit complete
+   Beam-1.0-501B-A23B          30/61   0.6230        61/61   61/61
+   Nemotron 3.5 SVL, first     33/61   0.6694        61/61   60/61
+   Nemotron, retry (40 only)   20/40   0.6620        40/40   38/40
+   Nemotron three ways (addendum 4):
+     first runs only                                33/61
+     first runs, throttled entries replaced by re-run 34/61
+     entries throttled (any 429) in both runs       39 of 40
+   On the 40 re-run entries: 17 passed both times, 18 failed both, 3 fail->pass,
+   2 pass->fail (first 19 passes, re-run 20). The re-run did not escape the throttle.
+   By category, passes: Beam base 9/21, miss_param 5/15, long_context 16/25;
+     Nemotron first base 14/21, miss_param 6/15, long_context 13/25;
+     Nemotron replaced base 14/21, miss_param 6/15, long_context 14/25.
+   Pass 1 for reference (different rules): Beam 17/61, Nemotron 22/61.
+   FLOORED: no.
+   Endpoint tokens: Beam 7,423,668 (all 61 runs; 247,456 per passed task). Nemotron
+   tokens are absent where a run held a 429 reply (no usage): known for 20 first runs
+   (1,736,051) and 1 re-run. Tool calls: Beam 716, Nemotron 553 first, 351 re-run.
+   Wall per entry: Beam median 14.4 s (max 49.6); Nemotron first median 100.7 s
+   (max 270.1), re-run median 111.6 s (max 301.9).
+   Replies over 512 tokens: Beam 34 runs, Nemotron 22 first, 21 re-run.
+
+2. Replies cut at the 4096 cap; end reasons; context_cap
+   Cut at the cap: Beam 1, Nemotron first 0, re-run 1.
+   end                          Beam  Nemotron first  Nemotron re-run
+   turns done                    61        49              32
+   ModelFailed(RateLimited)       0         7               5
+   wall_limit                     0         4               3
+   ModelFailed(TimedOut)          0         1               0
+   context_cap                    0         0               0
+   Finished, IdleLimit, step      0         0               0
+   No run offered built-in tools (om_loop_builtin_tools none in all 162 runs).
+
+3. Hypotheses
+   H2-1 KILLED. Replay passes in 162 of 162 runs, but audit is incomplete in 3: Nemotron
+        multi_turn_miss_param_46 (first; 58/59, miss model_call_26),
+        multi_turn_long_context_35 and multi_turn_miss_param_31 (re-run; 70/71 and
+        67/68). All three ended wall_limit and miss the last model call. See F-H4.
+   H2-2 HOLDS. 162 of 162 relay records verify; the harness join finds every request
+        (Beam 832/832, Nemotron first 1369/1369, re-run 894/894). Faults other than
+        none: client_gone in 4 records (first: long_context_30, _35 at wall_limit;
+        long_context_74 at ModelFailed(TimedOut), wall 120.7 s of 120 s, so the wall
+        bound the call; re-run: long_context_2 at wall_limit). No other relay fault.
+   H2-3 HOLDS. No run ended at context_cap.
+   H2-4 HOLDS. No Finished end, no IdleLimit end.
+   H2-5 HOLDS. At most 1 reply cut at the cap per run set.
+   H2-6 HOLDS. Beam 30 (band 15 to 45); Nemotron 33 first, 34 replaced (band 18 to 45).
+
+4. Findings
+   F-H4 (harness) A wall_limit end loses the in-flight model call from om-loop's
+        transcript: 3 of the 7 wall_limit runs have the relay's last exchange with no
+        matching transcript step, so the audit is incomplete. The one wall-bound
+        ModelFailed(TimedOut) end (long_context_74) kept every call (33/33).
+   F-H5 (harness) The same event, the wall reached during a model call, ends a run
+        under two labels: wall_limit (7 runs) or ModelFailed(TimedOut) (1 run).
+   F-P1 (provider) NVIDIA's endpoint throttled 40 of 61 Nemotron entries (429) and 39
+        of the 40 again on re-run with 90 s pauses; 12 runs ended RateLimited. The
+        Nemotron score is a lower bound under that throttle.
+   Relay: no finding. client_gone appears only where the harness wall ended a call.

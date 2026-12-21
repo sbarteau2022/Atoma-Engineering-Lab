@@ -27,8 +27,19 @@
 //!
 //! SHA-256 over the scheme text `om-harness-model-http-v1`, the base URL, the
 //! model name, whether a bearer token is sent (not the token), the context
-//! window and where it came from. Two ports with the same identity send the
-//! same requests to the same place.
+//! window and where it came from, and, when the port has a lane (packet
+//! SC-3), the text `lane` and the lane's canonical bytes (`om_ir::lane`).
+//! Two ports with the same identity send the same requests to the same place.
+//! A port with no lane has the identity it had before lanes existed.
+//!
+//! # The lane
+//!
+//! [`HttpConfig::lane`] or [`HttpModelPort::set_lane`] gives every request
+//! the port sends a `lane` member: the priority class and the agent and
+//! workflow ids `om-server` records with the submit. The port sends none when
+//! it has none, and the server then takes the request as interactive. An
+//! endpoint other than `om-server` may refuse a member it does not know
+//! (OpenAI's does); `om-server relay` checks it and drops it.
 
 use crate::http::{self, HttpError, Url};
 use crate::wire;
@@ -36,10 +47,16 @@ use om_harness::{sha256, ModelError, ModelPort};
 use om_harness_mcp::json;
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{ModelFailureKind, ModelReply, ModelRequest};
+use om_ir::lane::Lane;
 use std::time::Duration;
 
 /// Hashed first in a port's identity.
 pub const HTTP_MODEL_SCHEME: &str = "om-harness-model-http-v1";
+
+/// The response header om-server sets on every answer (`with_request_id`,
+/// crates/om-server/src/http.rs): a decimal `u64`. A value that does not read
+/// as one is treated as absent; the exchange still keeps the bytes.
+pub const REQUEST_ID_HEADER: &str = "x-om-request-id";
 
 /// The most bytes of reply body the port reads.
 pub const MAX_REPLY_BODY: usize = 48 << 20;
@@ -66,6 +83,14 @@ pub struct HttpConfig {
     pub context_window: Option<u32>,
     /// Wall budget of the `/v1/models` probe.
     pub probe_millis: u64,
+    /// Packet SC-3. The lane every request is sent in; `None` sends no
+    /// `lane` member.
+    pub lane: Option<Lane>,
+    /// Read a reply's `reasoning_content` as its reasoning text (packet
+    /// HAR-LIVE): true exactly for a plan with a live policy, which sends
+    /// the text back. False reads the reply as every plan of version 1 to
+    /// 10 does, the member ignored.
+    pub reasoning: bool,
 }
 
 impl HttpConfig {
@@ -76,6 +101,8 @@ impl HttpConfig {
             bearer: None,
             context_window: None,
             probe_millis: 10_000,
+            lane: None,
+            reasoning: false,
         }
     }
 }
@@ -106,8 +133,53 @@ pub struct HttpModelPort {
     bearer: Option<String>,
     window: Option<u32>,
     window_source: Option<WindowSource>,
+    /// The identity's bytes without the lane, so that a lane set after
+    /// [`HttpModelPort::connect`] is hashed in the same way.
+    identity_base: Vec<u8>,
+    lane: Option<Lane>,
     identity: Digest32,
     exchanges: Vec<Exchange>,
+    /// The `x-om-request-id` of the last response, when it carried one that
+    /// reads as a decimal `u64`.
+    served: Option<u64>,
+    /// [`HttpConfig::reasoning`].
+    reasoning: bool,
+}
+
+/// The lane of a harness run's own calls (packet SC-3): interactive, no
+/// agent id, and the run's workflow id, the first eight bytes of the plan
+/// digest read little-endian. The loop is the root agent and nothing else
+/// calls the model: fan-out to sub-agents is not built, so no call is sent
+/// as background and no agent id is given. Two runs of the same plan share a
+/// workflow id; a per-run instance id is not built either. A digest whose
+/// first eight bytes are zero has no id to give, and is refused by name.
+pub fn run_lane(plan_digest: &Digest32) -> Result<Lane, ModelError> {
+    let mut head = [0u8; 8];
+    head.copy_from_slice(&plan_digest.0[..8]);
+    let workflow = std::num::NonZeroU64::new(u64::from_le_bytes(head)).ok_or_else(|| {
+        ModelError::new(
+            ModelFailureKind::Unrenderable,
+            format!("the plan digest's first eight bytes are zero, so the run has no workflow id (plan={plan_digest})"),
+        )
+    })?;
+    Ok(Lane {
+        class: om_ir::lane::LaneClass::INTERACTIVE,
+        agent: None,
+        workflow: Some(workflow),
+    })
+}
+
+/// The identity of a port: its base bytes, then the lane when it has one.
+fn identity_of(base: &[u8], lane: Option<&Lane>) -> Digest32 {
+    match lane {
+        None => sha256(base),
+        Some(lane) => {
+            let mut bytes = base.to_vec();
+            bytes.extend_from_slice(b"\0lane\0");
+            lane.encode_into(&mut bytes);
+            sha256(&bytes)
+        }
+    }
 }
 
 fn map_http(e: HttpError) -> ModelError {
@@ -312,14 +384,31 @@ impl HttpModelPort {
             bearer: config.bearer,
             window,
             window_source,
-            identity: sha256(&bytes),
+            identity: identity_of(&bytes, config.lane.as_ref()),
+            identity_base: bytes,
+            lane: config.lane,
             exchanges: Vec::new(),
+            served: None,
+            reasoning: config.reasoning,
         };
         Ok((port, note))
     }
 
     pub fn window_source(&self) -> Option<WindowSource> {
         self.window_source
+    }
+
+    /// Sends every later request in `lane`, and changes the identity to say
+    /// so. Set it before the loop opens: the loop records the identity once,
+    /// when it opens.
+    pub fn set_lane(&mut self, lane: Lane) {
+        self.identity = identity_of(&self.identity_base, Some(&lane));
+        self.lane = Some(lane);
+    }
+
+    /// The lane requests are sent in, if any.
+    pub fn lane(&self) -> Option<Lane> {
+        self.lane
     }
 
     /// The exchanges made since the last call, oldest first.
@@ -344,12 +433,17 @@ impl ModelPort for HttpModelPort {
         self.window
     }
 
+    fn served_id(&self) -> Option<u64> {
+        self.served
+    }
+
     fn complete(
         &mut self,
         request: &ModelRequest,
         wall_millis: u64,
     ) -> Result<ModelReply, ModelError> {
-        let body = wire::render_request(&self.model, request)?;
+        self.served = None;
+        let body = wire::render_request(&self.model, request, self.lane.as_ref())?;
         let headers = bearer_headers(&self.bearer);
         let answer = http::post(
             &self.chat,
@@ -369,6 +463,9 @@ impl ModelPort for HttpModelPort {
             }
         };
         let content_type = response.header("content-type").map(str::to_string);
+        self.served = response
+            .header(REQUEST_ID_HEADER)
+            .and_then(|v| v.trim().parse::<u64>().ok());
         self.exchanges.push(Exchange {
             request: body,
             outcome: ExchangeOutcome::Response {
@@ -393,6 +490,14 @@ impl ModelPort for HttpModelPort {
                 ),
             ));
         }
-        wire::parse_reply(&response.body)
+        if wire::offers_typed(request) {
+            // Packet HAR-OFFER: a request that offers a typed parameter
+            // reads every argument as a value.
+            wire::parse_reply_typed(&response.body, self.reasoning)
+        } else if self.reasoning {
+            wire::parse_reply_reasoned(&response.body)
+        } else {
+            wire::parse_reply(&response.body)
+        }
     }
 }

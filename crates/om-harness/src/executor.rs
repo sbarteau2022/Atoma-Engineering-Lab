@@ -28,6 +28,21 @@
 //! signal handling) takes a new scheme text, so two identities are equal only
 //! if the same behaviour was configured.
 //!
+//! # Identity, scheme `om-harness-process-executor-v2` (a stable label)
+//!
+//! The first scheme binds the working directory's absolute path, so the same
+//! work under two directories has two identities and two chains. A caller
+//! that holds a stable name for the directory (a dispatched slice's path
+//! under its dispatch's output directory) asks for the second scheme with
+//! [`ProcessExecutor::labelled`]: SHA-256 over the second scheme's text, one
+//! 0x00 byte, the label as `u32 length + bytes`, then the environment and
+//! the output limit as in the first. The process still runs in the real,
+//! absolute working directory; the label is only what the identity binds in
+//! its place. A label is not empty, not absolute, holds no `..` component
+//! and no NUL ([`check_label`]). The schemes' texts differ, so no labelled
+//! identity equals an unlabelled one, and every caller of
+//! [`ProcessExecutor::new`] keeps the identity it always had.
+//!
 //! # What the wall budget does and does not bound
 //!
 //! The call returns when the process has exited and closed its stdout, or when
@@ -52,6 +67,11 @@ use std::time::{Duration, Instant};
 
 /// Hashed first in a process executor's identity; it names the scheme.
 pub const PROCESS_EXECUTOR_SCHEME: &str = "om-harness-process-executor-v1";
+
+/// Hashed first in the identity of a process executor made with
+/// [`ProcessExecutor::labelled`]: the scheme that binds a caller's stable
+/// label in place of the working directory's absolute path.
+pub const PROCESS_EXECUTOR_LABEL_SCHEME: &str = "om-harness-process-executor-v2";
 
 /// The most output bytes a process executor may be configured to keep.
 pub const MAX_OUTPUT_LIMIT: u64 = 1 << 30;
@@ -196,6 +216,42 @@ impl ProcessExecutor {
         let identity = identity_of(&config);
         Ok(ProcessExecutor { config, identity })
     }
+
+    /// [`ProcessExecutor::new`] under the label scheme
+    /// ([`PROCESS_EXECUTOR_LABEL_SCHEME`]): the identity binds `label`, a
+    /// stable name the caller holds for the working directory, and not the
+    /// directory's absolute path. The commands run in `config.working_dir`
+    /// as they do for `new`. Refuses what `new` refuses, and a label
+    /// [`check_label`] refuses.
+    pub fn labelled(config: ProcessConfig, label: &[u8]) -> Result<ProcessExecutor, OmError> {
+        check_label(label)?;
+        let mut executor = ProcessExecutor::new(config)?;
+        executor.identity = labelled_identity_of(&executor.config, label);
+        Ok(executor)
+    }
+}
+
+/// Holds a label of the label scheme to its rule: not empty, not absolute,
+/// no `..` component and no NUL. The components are what `/` separates.
+pub fn check_label(label: &[u8]) -> Result<(), OmError> {
+    let bad = if label.is_empty() {
+        Some("it is empty")
+    } else if label.contains(&0) {
+        Some("it holds NUL")
+    } else if label[0] == b'/' {
+        Some("it is absolute")
+    } else if label.split(|b| *b == b'/').any(|part| part == b"..") {
+        Some("it holds a `..` component")
+    } else {
+        None
+    };
+    match bad {
+        Some(why) => Err(refuse(
+            "the executor label is not usable",
+            format!("label={}, why={why}", shown(label)),
+        )),
+        None => Ok(()),
+    }
 }
 
 fn put_field(hasher: &mut Sha256, bytes: &[u8]) {
@@ -204,10 +260,25 @@ fn put_field(hasher: &mut Sha256, bytes: &[u8]) {
 }
 
 fn identity_of(config: &ProcessConfig) -> Digest32 {
+    identity_under(
+        PROCESS_EXECUTOR_SCHEME,
+        config.working_dir.as_os_str().as_bytes(),
+        config,
+    )
+}
+
+fn labelled_identity_of(config: &ProcessConfig, label: &[u8]) -> Digest32 {
+    identity_under(PROCESS_EXECUTOR_LABEL_SCHEME, label, config)
+}
+
+/// The identity under `scheme`, whose first field after the scheme text is
+/// `place`: the working directory's path for the first scheme, the label
+/// for the second.
+fn identity_under(scheme: &str, place: &[u8], config: &ProcessConfig) -> Digest32 {
     let mut hasher = Sha256::new();
-    hasher.update(PROCESS_EXECUTOR_SCHEME.as_bytes());
+    hasher.update(scheme.as_bytes());
     hasher.update([0u8]);
-    put_field(&mut hasher, config.working_dir.as_os_str().as_bytes());
+    put_field(&mut hasher, place);
     hasher.update((config.env.len() as u32).to_le_bytes());
     for (key, value) in &config.env {
         put_field(&mut hasher, key);

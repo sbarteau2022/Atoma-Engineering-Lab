@@ -1,0 +1,31 @@
+budget 88064 median_candidate_ids 216639.0 median_pressure 2.4600 scored_lookups 111
+session s01 held excluded no_scored_lookup
+session s02 held excluded no_scored_lookup
+session s03 held excluded no_scored_lookup
+session s04 dev lookups 2 W=2/2 (10000bp) MRU=2/2 (10000bp) BM25=2/2 (10000bp) POP=2/2 (10000bp)
+session s05 dev excluded no_scored_lookup
+session s06 held excluded no_scored_lookup
+session s07 held excluded no_scored_lookup
+session s08 held lookups 2 W=2/2 (10000bp) MRU=2/2 (10000bp) BM25=2/2 (10000bp) POP=2/2 (10000bp)
+session s09 held excluded no_scored_lookup
+session s10 dev lookups 4 W=4/6 (6667bp) MRU=4/6 (6667bp) BM25=4/6 (6667bp) POP=4/6 (6667bp)
+session s11 dev excluded no_scored_lookup
+session s12 dev lookups 16 W=3/45 (667bp) MRU=0/45 (0bp) BM25=25/45 (5556bp) POP=0/45 (0bp)
+session s13 held lookups 19 W=78/95 (8211bp) MRU=77/95 (8105bp) BM25=70/95 (7368bp) POP=77/95 (8105bp)
+session s14 held lookups 2 W=2/2 (10000bp) MRU=2/2 (10000bp) BM25=2/2 (10000bp) POP=2/2 (10000bp)
+session s15 dev excluded no_scored_lookup
+session s16 held lookups 2 W=2/2 (10000bp) MRU=2/2 (10000bp) BM25=2/2 (10000bp) POP=2/2 (10000bp)
+session s17 dev lookups 5 W=8/10 (8000bp) MRU=7/10 (7000bp) BM25=7/10 (7000bp) POP=7/10 (7000bp)
+session s18 held lookups 3 W=3/3 (10000bp) MRU=3/3 (10000bp) BM25=0/3 (0bp) POP=3/3 (10000bp)
+session s19 dev lookups 29 W=126/129 (9767bp) MRU=126/129 (9767bp) BM25=103/129 (7984bp) POP=126/129 (9767bp)
+session s20 held lookups 8 W=6/20 (3000bp) MRU=0/20 (0bp) BM25=14/20 (7000bp) POP=0/20 (0bp)
+session s21 held lookups 5 W=5/5 (10000bp) MRU=5/5 (10000bp) BM25=0/5 (0bp) POP=5/5 (10000bp)
+session s22 dev lookups 3 W=3/5 (6000bp) MRU=2/5 (4000bp) BM25=3/5 (6000bp) POP=2/5 (4000bp)
+session s23 held lookups 4 W=4/6 (6667bp) MRU=4/6 (6667bp) BM25=4/6 (6667bp) POP=4/6 (6667bp)
+session s24 dev lookups 7 W=7/7 (10000bp) MRU=7/7 (10000bp) BM25=0/7 (0bp) POP=0/7 (0bp)
+gap W-MRU held n=8 median 0.0bp ci95 [0.0, 105.3] CONTAINS_0
+power W-MRU: n15=0.00 n30=0.00 n45=0.00 n60=0.00 n90=0.00 n120=0.00 next_corpus_sessions none_to_120 (underpowered)
+gap W-BM25 held n=8 median 0.0bp ci95 [0.0, 10000.0] CONTAINS_0
+power W-BM25: n15=0.01 n30=0.00 n45=0.00 n60=0.00 n90=0.00 n120=0.00 next_corpus_sessions none_to_120 (underpowered)
+gap W-POP held n=8 median 0.0bp ci95 [0.0, 105.3] CONTAINS_0
+power W-POP: n15=0.00 n30=0.00 n45=0.00 n60=0.00 n90=0.00 n120=0.00 next_corpus_sessions none_to_120 (underpowered)

@@ -19,6 +19,11 @@ members = [
     "crates/om-bench",
     "crates/om-frontier",
     "crates/om-dag",
+    "crates/om-reuse",
+    "crates/om-memory",
+    "crates/om-telemetry",
+    "crates/om-code",
+    "crates/om-hosted",
 ]
 resolver = "2"
 

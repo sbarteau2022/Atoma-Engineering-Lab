@@ -72,6 +72,8 @@ fn tool(name: &str, param: &str, required: bool, target: ToolTarget) -> ToolDecl
                 ty: ParamType::Str { max_bytes: 2000 },
                 description: format!("the {param}").into_bytes(),
                 required,
+                default: None,
+                format: None,
             }],
         },
         target,
@@ -133,6 +135,7 @@ fn plan(task: &str) -> LoopPlan {
         capabilities: CapabilitySet::empty(),
         archive: None,
         verifier: None,
+        policy: Default::default(),
     })
     .unwrap()
 }

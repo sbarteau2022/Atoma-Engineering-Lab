@@ -29,6 +29,8 @@ fn request() -> ModelRequest {
                 ty: ParamType::Str { max_bytes: 100 },
                 description: b"what to repeat".to_vec(),
                 required: true,
+                default: None,
+                format: None,
             }],
         }],
         sampling: Sampling {
@@ -384,6 +386,70 @@ fn the_identity_depends_on_what_changes_the_requests_and_not_on_the_token() {
     assert_ne!(base.0, [0u8; 32]);
 }
 
+// Packet SC-3. A lane is in the identity (it changes the requests sent), set
+// at connect or after it to the same effect; a port with none keeps the
+// identity ports had before lanes, which is SHA-256 of the base bytes.
+#[test]
+fn a_lane_is_in_the_identity_and_in_every_request_body() {
+    use om_ir::lane::{Lane, LaneClass};
+    use std::num::NonZeroU64;
+    let lane = Lane {
+        class: LaneClass::BACKGROUND,
+        agent: NonZeroU64::new(4),
+        workflow: NonZeroU64::new(u64::MAX),
+    };
+    let connect = |l: Option<Lane>| {
+        let mut c = HttpConfig::new("http://127.0.0.1:9", "m");
+        c.context_window = Some(100);
+        c.lane = l;
+        HttpModelPort::connect(c).unwrap().0
+    };
+    let none = connect(None);
+    assert_eq!(none.lane(), None);
+    let at_connect = connect(Some(lane));
+    let mut after = connect(None);
+    after.set_lane(lane);
+    assert_eq!(at_connect.identity(), after.identity());
+    assert_ne!(at_connect.identity(), none.identity());
+    assert_ne!(
+        connect(Some(Lane::interactive())).identity(),
+        at_connect.identity()
+    );
+    assert_eq!(after.lane(), Some(lane));
+
+    // What the endpoint receives carries the lane, as the wire module says.
+    let peer = Peer::start(&["text\tx"]);
+    let mut config = HttpConfig::new(&peer.base(), "peer-model");
+    config.context_window = Some(100);
+    config.lane = Some(lane);
+    let (mut port, _) = HttpModelPort::connect(config).unwrap();
+    port.complete(&request(), 5000).unwrap();
+    let sent: serde_json::Value = serde_json::from_slice(&peer.request_body(1)).unwrap();
+    assert_eq!(
+        sent["lane"],
+        serde_json::json!({"class": 1, "agent": 4, "workflow": u64::MAX})
+    );
+}
+
+// Packet SC-3. The harness run's own lane: interactive, no agent (fan-out is
+// not built), the workflow id from the plan digest, and a digest that cannot
+// give an id refused by name.
+#[test]
+fn a_run_is_interactive_with_its_workflow_from_the_plan_digest() {
+    use om_ir::harness::Digest32;
+    let mut d = [0u8; 32];
+    d[0] = 0x2a;
+    d[8] = 0xff;
+    let lane = om_harness_model::run_lane(&Digest32(d)).unwrap();
+    assert_eq!(lane.class, om_ir::lane::LaneClass::INTERACTIVE);
+    assert_eq!(lane.agent, None);
+    assert_eq!(lane.workflow.map(|w| w.get()), Some(0x2a));
+    let mut zero = [0u8; 32];
+    zero[8] = 1;
+    let e = om_harness_model::run_lane(&Digest32(zero)).unwrap_err();
+    assert!(e.to_string().contains("no workflow id"), "{e}");
+}
+
 #[test]
 fn a_configuration_that_cannot_be_used_is_refused_at_connect() {
     for bad in [
@@ -399,4 +465,39 @@ fn a_configuration_that_cannot_be_used_is_refused_at_connect() {
     let mut c = HttpConfig::new("http://127.0.0.1:9", "m");
     c.context_window = Some(0);
     assert!(HttpModelPort::connect(c).is_err());
+}
+
+/// LOOP-2 part A: the port reads om-server's `x-om-request-id` from each
+/// answer and forgets it at the next call; a value that is not a decimal
+/// `u64` is absent, and the kept exchange is the same bytes either way.
+#[test]
+fn the_port_reads_the_request_id_of_each_answer_and_forgets_it_at_the_next_call() {
+    let peer = Peer::start(&[
+        "served\t42\ttext\tone",
+        "text\ttwo",
+        "served\tnot-a-number\ttext\tthree",
+        "served\t7\thttp\t503",
+        "reset",
+    ]);
+    let mut port = port_for(&peer);
+    assert_eq!(port.served_id(), None);
+    port.complete(&request(), 5000).unwrap();
+    assert_eq!(port.served_id(), Some(42));
+    port.complete(&request(), 5000).unwrap();
+    assert_eq!(port.served_id(), None, "a plain answer carries no id");
+    port.complete(&request(), 5000).unwrap();
+    assert_eq!(port.served_id(), None, "an unreadable id is absent");
+    assert!(port.complete(&request(), 5000).is_err());
+    assert_eq!(
+        port.served_id(),
+        Some(7),
+        "a refused answer still names its request"
+    );
+    assert!(port.complete(&request(), 5000).is_err());
+    assert_eq!(
+        port.served_id(),
+        None,
+        "no answer, no id: the last one is not kept"
+    );
+    assert_eq!(port.take_exchanges().len(), 5);
 }

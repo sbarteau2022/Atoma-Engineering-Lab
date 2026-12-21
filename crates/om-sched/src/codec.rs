@@ -199,6 +199,20 @@ impl<'a> Reader<'a> {
         Ok(v)
     }
 
+    /// A request's lane ([`om_ir::lane`]), refused under this reader's
+    /// `sched.decode:` shape with the offset of the field.
+    pub fn lane(&mut self) -> Result<om_ir::lane::Lane, OmError> {
+        let at = self.at();
+        let rest = &self.bytes[self.pos..];
+        match om_ir::lane::Lane::decode_prefix(rest, at) {
+            Ok((lane, used)) => {
+                self.pos += used;
+                Ok(lane)
+            }
+            Err(e) => Err(refuse("a request lane is not readable", e)),
+        }
+    }
+
     /// Reads the kind tag and version that start a record.
     pub fn header(&mut self, magic: &[u8], version: u16, kind: &str) -> Result<(), OmError> {
         let start = self.at();
@@ -238,5 +252,22 @@ impl<'a> Reader<'a> {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn count_accepts_exact_max_and_refuses_one_more() {
+        let accepted = [2u8, 0, 0, 0, 0, 0];
+        let mut r = Reader::new(&accepted, 0);
+        assert_eq!(r.count("x", 1, 2).unwrap(), 2);
+        assert_eq!(r.pos, 4);
+
+        let refused = [3u8, 0, 0, 0, 0, 0, 0];
+        let mut r = Reader::new(&refused, 0);
+        assert!(r.count("x", 1, 2).is_err());
     }
 }

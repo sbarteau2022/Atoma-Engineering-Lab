@@ -130,8 +130,16 @@ fn one_option_is_recorded_by_count_and_is_not_a_choice() {
 }
 
 #[test]
-fn acting_on_a_speculation_option_is_refused() {
-    let err = classify_forward(Mode::Acting, Backend::Reference, &[draft(0), draft(3)])
+fn acting_on_a_speculation_option_is_refused_where_the_executor_has_no_proof() {
+    // The reference executor verifies drafts row by row and rolls back
+    // bitwise, so a draft length up to 16 is lossless there by construction
+    // and Acting may ask. MLX has no such proof: the same choice is refused.
+    let class = classify_forward(Mode::Acting, Backend::Reference, &[draft(0), draft(3)]).unwrap();
+    assert!(
+        matches!(class, ForwardClass::Ask { count: 2, .. }),
+        "reference acting on lossless drafts must ask: {class:?}"
+    );
+    let err = classify_forward(Mode::Acting, Backend::Mlx, &[draft(0), draft(3)])
         .unwrap_err()
         .to_string();
     assert!(err.contains("acting"), "{err}");
@@ -236,8 +244,14 @@ fn seventeen_options_are_classified_and_recorded_as_too_many_to_ask() {
     assert_eq!(count, 17);
     assert_ne!(digest, Digest32::ZERO);
 
-    // Acting on 17 options is still refused.
-    let err = classify_forward(Mode::Acting, Backend::Reference, &actions)
+    // Acting on 17 options: lossless on the reference executor but too many
+    // to ask; refused on MLX, which has no proof for any non-default draft.
+    let class = classify_forward(Mode::Acting, Backend::Reference, &actions).unwrap();
+    assert!(
+        matches!(class, ForwardClass::TooManyToAsk { count: 17, .. }),
+        "{class:?}"
+    );
+    let err = classify_forward(Mode::Acting, Backend::Mlx, &actions)
         .unwrap_err()
         .to_string();
     assert!(err.contains("acting"), "{err}");
@@ -376,6 +390,8 @@ fn probe_and_model_facts_failures_go_into_the_record_with_their_cause() {
             ms_per_tick: 10,
             pipeline_depth: 1,
             length_history: om_drive::LengthHistory::Withheld,
+            sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+            step_cost: om_drive::StepCost::Reported,
         },
         &spec_no_dtype,
         id_no_dtype,

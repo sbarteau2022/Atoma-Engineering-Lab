@@ -104,6 +104,76 @@ pub struct DriveConfig {
     /// packet, byte for byte. `InRun` is another policy, with a name and
     /// digest of its own, and is refused outside `Acting`.
     pub length_history: LengthHistory,
+    /// Packet SC-1 (`evidence/review/sched-concurrency-r22.txt` D3). The
+    /// scheduler policy the regulator is attached to. `FcfsLazyLru` is the
+    /// policy of every run before the packet, byte for byte. `FcfsReuse`
+    /// is another policy, with a name and digest of its own.
+    pub sched_policy: SchedPolicy,
+    /// Packet SC-4. What a step's logged cost is. `Reported` is every run
+    /// before the packet, byte for byte.
+    pub step_cost: StepCost,
+}
+
+/// Packet SC-1. Which scheduler policy a run uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchedPolicy {
+    /// `fcfs-lazy-lru`: LRU eviction, the most recently admitted sequence
+    /// preempted ([`om_sched::FcfsLazyLru`]).
+    FcfsLazyLru,
+    /// `fcfs-reuse`: the lowest predicted reuse evicted, the lowest
+    /// expected loss preempted with anti-thrash protection, a shrink before
+    /// a preemption ([`om_sched::policy::FcfsReuse`]).
+    FcfsReuse,
+    /// Packet SC-2 (`evidence/review/sched-concurrency-r22.txt` D4).
+    /// `fcfs-lane`: `fcfs-reuse` with bounded skip-ahead admission, class
+    /// order with an overtake bound, a re-admission guard and class-first
+    /// victims ([`om_sched::policy::FcfsLane`]).
+    FcfsLane,
+    /// Packet SC-4 (`evidence/review/sched-concurrency-r22.txt` D1).
+    /// `fcfs-lane+width`: `fcfs-lane` (plain, or regulated in Acting) with
+    /// the width chosen by SV-8's controller (`crate::width::WidthPolicy`).
+    FcfsLaneWidth,
+}
+
+impl SchedPolicy {
+    /// Every policy, in the order a flag lists them.
+    pub const ALL: [SchedPolicy; 4] = [
+        SchedPolicy::FcfsLazyLru,
+        SchedPolicy::FcfsReuse,
+        SchedPolicy::FcfsLane,
+        SchedPolicy::FcfsLaneWidth,
+    ];
+
+    /// The policy's name as its digest states it (packet SC-7: the server's
+    /// `--sched-policy` value). Under an acting regulator the digest names
+    /// the regulated variant; the server offers no acting.
+    pub fn name(self) -> &'static str {
+        match self {
+            SchedPolicy::FcfsLazyLru => om_sched::policy::DEFAULT_POLICY_NAME,
+            SchedPolicy::FcfsReuse => om_sched::policy::REUSE_POLICY_NAME,
+            SchedPolicy::FcfsLane => om_sched::policy::LANE_POLICY_NAME,
+            SchedPolicy::FcfsLaneWidth => crate::width::WIDTH_POLICY_NAME,
+        }
+    }
+
+    /// The policy [`SchedPolicy::name`] names, `None` for any other text.
+    pub fn from_name(name: &str) -> Option<SchedPolicy> {
+        SchedPolicy::ALL.into_iter().find(|p| p.name() == name)
+    }
+}
+
+/// Packet SC-4. What a step's cost, as the scheduler's input log records it
+/// (`StepResult::encode_ns`), is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepCost {
+    /// The executor's own `encode_ns`, as reported. Every run before the
+    /// packet.
+    Reported,
+    /// A stated table instead: a step of `n` rows is logged as costing
+    /// `table[n - 1]` nanoseconds (0, no measurement, past the table's
+    /// end). A simulation input, for the reference engine; the log records
+    /// the value fed, so a replay reads it as it reads a measured one.
+    Table(Vec<u64>),
 }
 
 /// Whether the acting regulator may read the reply lengths the run has
@@ -120,10 +190,9 @@ pub enum LengthHistory {
 
 /// A regulator policy of `max_running` entries: policy version 1, base draft
 /// length 1 and 1 lane, proportional throttle, rho one half, and the weights
-/// `weights`. The draft lane does not read the caps these bases give: its
-/// length is the operator's (`DraftLane`) within the core's cap, and the
-/// regulator admits or refuses a proposal by its binding only. A driver with
-/// the draft lane needs two entries per running sequence.
+/// `weights`. A driver with the draft lane takes [`lane_regulator_policy`]
+/// instead: the lane's length is cut by the throttle, which needs a base of
+/// the lane's longest draft.
 ///
 /// Rho and the weights are labelled uncalibrated by the regulator's own type
 /// and are: nothing here measured them.
@@ -134,6 +203,36 @@ pub fn regulator_policy(mode: Mode, max_running: u32, weights: Weights) -> Resul
         mode,
         ThrottleRule::StrainedBand,
         max_running.max(1),
+        Calibration::Uncalibrated {
+            value: Q32_31::HALF,
+        },
+        Calibration::Uncalibrated { value: weights },
+    )
+}
+
+/// [`regulator_policy`] for a driver with the draft lane on: the base draft
+/// cap is [`MAX_DRAFTS`], the lane's longest draft, and the throttle rule is
+/// proportional, so kappa's caps and the
+/// holding governor can cut a lane draft in proportion (audit 2026-12-21,
+/// finding 1). With a base of 1 every throttled draft would be cut to one
+/// token; the driver refuses a lane on a smaller base. `entries` must hold
+/// two keys per running sequence (the pooled key and the lane's).
+pub fn lane_regulator_policy(
+    mode: Mode,
+    entries: u32,
+    weights: Weights,
+) -> Result<Policy, OmError> {
+    Policy::new(
+        PolicyVersion(1),
+        Bases::new(om_ir::regulator::MAX_DRAFTS, 1)?,
+        mode,
+        // Proportional, not the Strained band: on lane-shaped traces the
+        // conviction z stays above the Strained line (-1.5) through 400
+        // steps of sustained, alternating and random rejection, so a band
+        // rule would never cut a lane draft (audit 2026-12-21, ONE_MIND
+        // §3.6.1 row 1).
+        ThrottleRule::Proportional,
+        entries.max(1),
         Calibration::Uncalibrated {
             value: Q32_31::HALF,
         },

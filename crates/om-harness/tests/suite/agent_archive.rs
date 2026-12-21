@@ -25,6 +25,8 @@ fn int_param(name: &str, lo: i64, hi: i64) -> ParamDecl {
         ty: ParamType::Int { lo, hi },
         description: format!("the {name}").into_bytes(),
         required: true,
+        default: None,
+        format: None,
     }
 }
 
@@ -174,6 +176,40 @@ fn past_the_trigger_the_loop_archives_instead_of_stopping_and_recall_is_exact() 
         "exit_code=0\nalpha\n"
     );
     assert!(dispositions(&run).contains(&Disposition::Recalled { span, message: 1 }));
+}
+
+/// Packet HAR-NOTICE: under a prefix-stable plan the archive pointer is
+/// still a message of its own in the pinned head (an archive step replaces
+/// archived messages, so the request after it rewrites the history in any
+/// case), and the names it lists are quoted and bounded. The run replays.
+#[test]
+fn under_a_prefix_stable_plan_the_pointer_stays_in_the_head_and_quotes_its_names() {
+    let mut rig = Rig::new("archive-stable");
+    let mut p = archive_parts(600, 2);
+    p.policy.prefix_stable = true;
+    let plan = plan(p);
+    let mut m = model(vec![
+        calling_with(vec![echo("e1", "alpha")], usage(100, 5)),
+        calling_with(vec![echo("e2", "beta")], usage(150, 5)),
+        calling_with(vec![echo("e3", "gamma")], usage(200, 5)),
+        calling_with(vec![echo("e4", "delta")], usage(500, 5)),
+        calling_with(vec![finish("f", "done")], usage(320, 5)),
+    ]);
+    let run = rig.run(&plan, &mut m, &mut Clock::ticking(10));
+    assert_eq!(run.outcome, LoopOutcome::Finished);
+    assert_eq!(archives(&run).len(), 1);
+    match &m.requests[4].messages[2] {
+        Message::Notice {
+            role: NoticeRole::Archived(1),
+            text,
+        } => {
+            let t = String::from_utf8(text.clone()).unwrap();
+            assert!(t.contains("tools_called=[\"echo\"]"), "{t}");
+        }
+        other => panic!("not the pointer: {other:?}"),
+    }
+    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    assert_eq!(again.log.head(), run.log.head());
 }
 
 #[test]

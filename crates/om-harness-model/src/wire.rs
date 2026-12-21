@@ -14,14 +14,35 @@
 //!
 //! One JSON object: `model`, `messages`, `tools` (omitted when none are
 //! offered), `temperature`, `top_p`, `max_tokens`, `seed` (when the plan sets
-//! one) and `"stream": false`. A system message is `role: system`; the task,
+//! one), `lane` (when the port has one, packet SC-3: `{"class": rank}` and
+//! `agent` and `workflow` when named, the member `om-server` schedules by) and
+//! `"stream": false`. A system message is `role: system`; the task,
 //! and every loop-owned notice, `role: user`; an assistant message carries its
 //! text as `content` and its calls as `tool_calls` with the argument text
-//! exactly as the endpoint produced it; a tool result is `role: tool` with
-//! `tool_call_id` and `content`. A parameter is described as JSON Schema with
+//! exactly as the endpoint produced it, and, when the message holds a
+//! reasoning text (packet HAR-LIVE: only under a plan with a live policy, and
+//! only for a reply that came with one), that text as `reasoning_content`
+//! right after `content`, the same string the endpoint sent; a tool result
+//! is `role: tool` with `tool_call_id` and `content`. A parameter is described as JSON Schema with
 //! `type`, `maxLength` / `minimum` / `maximum` and `description`, `required`
 //! listed and `additionalProperties: false`. A message that is not UTF-8 is
 //! not written: the call fails as `Unrenderable`, never repaired.
+//!
+//! The typed parameters of packet HAR-OFFER are written as the schema the
+//! loop checks: a number as `"type":"number"` with `minimum` / `maximum`
+//! as their decimal texts when set; an enum as its type and `enum` in the
+//! declared order; an array as `"type":"array"`, `items` (the item's type,
+//! and its description when it has one), `minItems` and `maxItems`; a typed
+//! object as `"type":"object"` with its `properties`, `required` and
+//! `additionalProperties: false`; an unchecked object as `"type":"object"`
+//! alone. A member's `format` and `default` (as JSON: strings escaped,
+//! numbers as their texts, members in canonical order) come after its type
+//! fields and before its description. The three scalar types are written
+//! byte for byte as before. That JSON Schema reads this schema as the loop
+//! checks it is tested on a table of values; where the loop is stricter
+//! (`maxLength` in bytes, `integer` refusing `1.0`, an unchecked object's
+//! depth and size bounds) the module docs of `om_harness_mcp::offer` say
+//! so.
 //!
 //! # The reply
 //!
@@ -34,15 +55,27 @@
 //! `usage.completion_tokens` integers that fit `u32`. A reply with no `usage`
 //! is refused (C59: the loop never estimates a token count), and so is a
 //! `finish_reason` of `tool_calls` with no call in the message. Members the
-//! reader does not know (`reasoning_content`, `system_fingerprint`, ...) are
-//! ignored.
+//! reader does not know (`system_fingerprint`, ...) are ignored.
+//!
+//! `message.reasoning_content` has two readers. [`parse_reply`] ignores it,
+//! as every plan of version 1 to 10 has it. [`parse_reply_reasoned`] (packet
+//! HAR-LIVE, a plan with a live policy) reads it: absent or null is no
+//! reasoning; a string, the empty one included, is the reply's reasoning
+//! text, kept as the string's own bytes; any other kind, or a string longer
+//! than `MAX_REASONING_BYTES`, is `Malformed`, naming the kind or the
+//! length. Some providers refuse a later request whose assistant message
+//! does not carry the text back, so the loop sends it back.
 //!
 //! A call's `arguments` text is parsed as one strict JSON object by the same
 //! reader. If it is not, the call is kept with its fault (`NotJson`,
 //! `NotObject`, `DuplicateName`) and the raw text, and the loop refuses it by
 //! name. Integers that fit `i64` are integers; every other number, array and
-//! object is carried as a kind only. The canonical compact JSON of the object
-//! is what a tool server is later sent.
+//! object is carried as a kind only, except in a reply to a request that
+//! offers a typed parameter ([`parse_reply_typed`], packet HAR-OFFER), where
+//! every value is read as itself: a number that is not an `i64` as its text
+//! exactly as written, a list, an object with its members sorted. The
+//! canonical compact JSON of the object is what a tool server is later sent,
+//! the same bytes either way.
 //!
 //! # Status codes
 //!
@@ -64,11 +97,13 @@
 //!   this crate. The one real endpoint it has met is `om-server`.
 
 use om_harness::ModelError;
+use om_harness_mcp::arg_value;
 use om_harness_mcp::json::{self, Node, Value};
 use om_ir::harness_loop::{
     ArgFault, ArgValue, CallArgs, CallRef, Message, ModelFailureKind, ModelReply, ModelRequest,
-    NativeCall, OtherKind, ParamType, StopReason, ToolOffer, Usage,
+    NativeCall, OtherKind, ParamDecl, ParamType, StopReason, ToolOffer, Usage, MAX_REASONING_BYTES,
 };
+use om_ir::lane::Lane;
 
 /// What the strict reader says of a repeated member name.
 pub const DUPLICATE_MEMBER: &str = "a member name appears twice";
@@ -125,8 +160,21 @@ pub fn milli(n: u16) -> String {
 }
 
 fn put_param_schema(out: &mut Vec<u8>, offer: &ToolOffer, at: usize) -> Result<(), ModelError> {
+    put_object_schema(out, &offer.params, at)
+}
+
+/// `{"type":"object","properties":{...},"required":[...],"additionalProperties":false}`
+/// for `params`: the document of a tool, or a typed object member.
+fn put_object_schema(out: &mut Vec<u8>, params: &[ParamDecl], at: usize) -> Result<(), ModelError> {
     out.extend_from_slice(b"{\"type\":\"object\",\"properties\":{");
-    for (i, p) in offer.params.iter().enumerate() {
+    put_members(out, params, at)?;
+    out.extend_from_slice(b"}");
+    Ok(())
+}
+
+/// The fields after `{"type":"object","properties":{` of an object schema.
+fn put_members(out: &mut Vec<u8>, params: &[ParamDecl], at: usize) -> Result<(), ModelError> {
+    for (i, p) in params.iter().enumerate() {
         if i > 0 {
             out.push(b',');
         }
@@ -138,14 +186,20 @@ fn put_param_schema(out: &mut Vec<u8>, offer: &ToolOffer, at: usize) -> Result<(
         )?;
         put_key(out, name);
         out.push(b'{');
-        match p.ty {
-            ParamType::Str { max_bytes } => out.extend_from_slice(
-                format!("\"type\":\"string\",\"maxLength\":{max_bytes},").as_bytes(),
-            ),
-            ParamType::Int { lo, hi } => out.extend_from_slice(
-                format!("\"type\":\"integer\",\"minimum\":{lo},\"maximum\":{hi},").as_bytes(),
-            ),
-            ParamType::Bool => out.extend_from_slice(b"\"type\":\"boolean\","),
+        put_type_fields(out, &p.ty, at)?;
+        out.push(b',');
+        if let Some(format) = &p.format {
+            put_key(out, "format");
+            put_str(
+                out,
+                utf8(format, "a parameter format", format!("tool={at}"))?,
+            );
+            out.push(b',');
+        }
+        if let Some(default) = &p.default {
+            put_key(out, "default");
+            put_value_json(out, default, at)?;
+            out.push(b',');
         }
         put_key(out, "description");
         put_str(out, description);
@@ -153,7 +207,7 @@ fn put_param_schema(out: &mut Vec<u8>, offer: &ToolOffer, at: usize) -> Result<(
     }
     out.extend_from_slice(b"},\"required\":[");
     let mut first = true;
-    for p in offer.params.iter().filter(|p| p.required) {
+    for p in params.iter().filter(|p| p.required) {
         if !first {
             out.push(b',');
         }
@@ -163,12 +217,134 @@ fn put_param_schema(out: &mut Vec<u8>, offer: &ToolOffer, at: usize) -> Result<(
             utf8(&p.name, "a parameter name", format!("tool={at}"))?,
         );
     }
-    out.extend_from_slice(b"],\"additionalProperties\":false}");
+    out.extend_from_slice(b"],\"additionalProperties\":false");
     Ok(())
 }
 
-/// The request body for `model` and `request`.
-pub fn render_request(model: &str, request: &ModelRequest) -> Result<Vec<u8>, ModelError> {
+/// The JSON Schema fields that state `ty`, with no trailing comma. The
+/// three scalars are written as every plan of version 1 to 12 has them.
+fn put_type_fields(out: &mut Vec<u8>, ty: &ParamType, at: usize) -> Result<(), ModelError> {
+    match ty {
+        ParamType::Str { max_bytes } => out
+            .extend_from_slice(format!("\"type\":\"string\",\"maxLength\":{max_bytes}").as_bytes()),
+        ParamType::Int { lo, hi } => out.extend_from_slice(
+            format!("\"type\":\"integer\",\"minimum\":{lo},\"maximum\":{hi}").as_bytes(),
+        ),
+        ParamType::Bool => out.extend_from_slice(b"\"type\":\"boolean\""),
+        ParamType::Number { min, max } => {
+            out.extend_from_slice(b"\"type\":\"number\"");
+            for (key, bound) in [("minimum", min), ("maximum", max)] {
+                if let Some(text) = bound {
+                    out.push(b',');
+                    put_key(out, key);
+                    // A JSON number text, checked when the plan was made.
+                    out.extend_from_slice(text);
+                }
+            }
+        }
+        ParamType::StrEnum { values } => {
+            out.extend_from_slice(b"\"type\":\"string\",\"enum\":[");
+            for (i, v) in values.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                put_str(out, utf8(v, "an enum value", format!("tool={at}"))?);
+            }
+            out.push(b']');
+        }
+        ParamType::IntEnum { values } => {
+            out.extend_from_slice(b"\"type\":\"integer\",\"enum\":[");
+            for (i, v) in values.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                out.extend_from_slice(v.to_string().as_bytes());
+            }
+            out.push(b']');
+        }
+        ParamType::Array {
+            items,
+            items_description,
+            min_items,
+            max_items,
+        } => {
+            out.extend_from_slice(b"\"type\":\"array\",\"items\":{");
+            put_type_fields(out, items, at)?;
+            if !items_description.is_empty() {
+                out.push(b',');
+                put_key(out, "description");
+                put_str(
+                    out,
+                    utf8(
+                        items_description,
+                        "an item description",
+                        format!("tool={at}"),
+                    )?,
+                );
+            }
+            out.extend_from_slice(
+                format!("}},\"minItems\":{min_items},\"maxItems\":{max_items}").as_bytes(),
+            );
+        }
+        ParamType::Object { props } => {
+            out.extend_from_slice(b"\"type\":\"object\",\"properties\":{");
+            put_members(out, props, at)?;
+        }
+        ParamType::UncheckedObject => out.extend_from_slice(b"\"type\":\"object\""),
+    }
+    Ok(())
+}
+
+/// A default as JSON: a string escaped by the writer, numbers as their
+/// text, lists and maps in their (canonical) order.
+fn put_value_json(out: &mut Vec<u8>, value: &ArgValue, at: usize) -> Result<(), ModelError> {
+    match value {
+        ArgValue::Str(s) => put_str(out, utf8(s, "a default string", format!("tool={at}"))?),
+        ArgValue::Int(n) => out.extend_from_slice(n.to_string().as_bytes()),
+        ArgValue::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
+        ArgValue::Null => out.extend_from_slice(b"null"),
+        ArgValue::Num(text) => out.extend_from_slice(text),
+        ArgValue::List(items) => {
+            out.push(b'[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                put_value_json(out, item, at)?;
+            }
+            out.push(b']');
+        }
+        ArgValue::Map(members) => {
+            out.push(b'{');
+            for (i, (name, item)) in members.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                put_key(
+                    out,
+                    utf8(name, "a default member name", format!("tool={at}"))?,
+                );
+                put_value_json(out, item, at)?;
+            }
+            out.push(b'}');
+        }
+        ArgValue::Other(kind) => {
+            return Err(unrenderable(
+                "a default holds a value known only by its kind",
+                format!("tool={at}, kind={kind:?}"),
+            ))
+        }
+    }
+    Ok(())
+}
+
+/// The request body for `model` and `request`, with the `lane` member when
+/// `lane` is given.
+pub fn render_request(
+    model: &str,
+    request: &ModelRequest,
+    lane: Option<&Lane>,
+) -> Result<Vec<u8>, ModelError> {
     let mut out = Vec::with_capacity(1024);
     out.push(b'{');
     put_key(&mut out, "model");
@@ -200,13 +376,29 @@ pub fn render_request(model: &str, request: &ModelRequest) -> Result<Vec<u8>, Mo
                 put_key(&mut out, "content");
                 put_str(&mut out, utf8(text, "a notice", format!("message={i}"))?);
             }
-            Message::Assistant { text, calls } => {
+            Message::Assistant {
+                text,
+                calls,
+                reasoning,
+            } => {
                 put_role(&mut out, "assistant");
                 put_key(&mut out, "content");
                 put_str(
                     &mut out,
                     utf8(text, "an assistant message", format!("message={i}"))?,
                 );
+                if let Some(reasoning) = reasoning {
+                    out.push(b',');
+                    put_key(&mut out, "reasoning_content");
+                    put_str(
+                        &mut out,
+                        utf8(
+                            reasoning,
+                            "an assistant message's reasoning",
+                            format!("message={i}"),
+                        )?,
+                    );
+                }
                 if !calls.is_empty() {
                     out.push(b',');
                     put_key(&mut out, "tool_calls");
@@ -297,6 +489,16 @@ pub fn render_request(model: &str, request: &ModelRequest) -> Result<Vec<u8>, Mo
     if let Some(seed) = s.seed {
         out.extend_from_slice(format!(",\"seed\":{seed}").as_bytes());
     }
+    if let Some(lane) = lane {
+        out.extend_from_slice(format!(",\"lane\":{{\"class\":{}", lane.class.rank()).as_bytes());
+        if let Some(agent) = lane.agent {
+            out.extend_from_slice(format!(",\"agent\":{agent}").as_bytes());
+        }
+        if let Some(workflow) = lane.workflow {
+            out.extend_from_slice(format!(",\"workflow\":{workflow}").as_bytes());
+        }
+        out.push(b'}');
+    }
     out.extend_from_slice(b",\"stream\":false}");
     Ok(out)
 }
@@ -310,8 +512,30 @@ fn field<'a>(node: &'a Node, key: &str, at: &str) -> Result<&'a Node, ModelError
     })
 }
 
+/// True when `request` offers a tool with a typed parameter (packet
+/// HAR-OFFER): its reply is read with [`parse_arguments_typed`].
+pub fn offers_typed(request: &ModelRequest) -> bool {
+    request
+        .tools
+        .iter()
+        .any(|t| t.params.iter().any(ParamDecl::is_typed))
+}
+
+/// Reads the arguments text of one call as a request that offers a typed
+/// parameter needs it (packet HAR-OFFER): every value as a value
+/// ([`om_harness_mcp::arg_value`]), a number that is not an `i64` as its
+/// text, a list and an object as themselves. The forward bytes are the same
+/// canonical form [`parse_arguments`] makes.
+pub fn parse_arguments_typed(text: &[u8]) -> CallArgs {
+    read_arguments(text, true)
+}
+
 /// Reads the arguments text of one call (see the module docs).
 pub fn parse_arguments(text: &[u8]) -> CallArgs {
+    read_arguments(text, false)
+}
+
+fn read_arguments(text: &[u8], typed: bool) -> CallArgs {
     let node = match json::parse(text) {
         Ok(node) => node,
         Err(e) if e.what == DUPLICATE_MEMBER => {
@@ -325,6 +549,9 @@ pub fn parse_arguments(text: &[u8]) -> CallArgs {
     let mut values: Vec<(Vec<u8>, ArgValue)> = members
         .iter()
         .map(|m| {
+            if typed {
+                return (m.key.as_bytes().to_vec(), arg_value(&m.value, text));
+            }
             let value = match &m.value.value {
                 Value::Str(s) => ArgValue::Str(s.as_bytes().to_vec()),
                 Value::Number { int: Some(n) } => ArgValue::Int(*n),
@@ -343,7 +570,7 @@ pub fn parse_arguments(text: &[u8]) -> CallArgs {
     CallArgs::Parsed { values, forward }
 }
 
-fn read_call(node: &Node, at: &str) -> Result<NativeCall, ModelError> {
+fn read_call(node: &Node, at: &str, typed: bool) -> Result<NativeCall, ModelError> {
     if !node.is_object() {
         return Err(malformed(
             "a tool call is not an object",
@@ -392,7 +619,7 @@ fn read_call(node: &Node, at: &str) -> Result<NativeCall, ModelError> {
             name: name.as_bytes().to_vec(),
             raw_arguments: arguments.as_bytes().to_vec(),
         },
-        args: parse_arguments(arguments.as_bytes()),
+        args: read_arguments(arguments.as_bytes(), typed),
     })
 }
 
@@ -415,8 +642,55 @@ fn count(node: &Node, key: &str, at: &str) -> Result<u32, ModelError> {
         })
 }
 
-/// Reads a `2xx` body as one reply.
+/// Reads a `2xx` body as one reply. `message.reasoning_content` is ignored.
 pub fn parse_reply(body: &[u8]) -> Result<ModelReply, ModelError> {
+    read_reply(body, false, false)
+}
+
+/// Reads a `2xx` body as one reply, and `message.reasoning_content` as its
+/// reasoning text (packet HAR-LIVE; the module docs state the rule).
+pub fn parse_reply_reasoned(body: &[u8]) -> Result<ModelReply, ModelError> {
+    read_reply(body, true, false)
+}
+
+/// Reads a `2xx` body as one reply to a request that offers a typed
+/// parameter (packet HAR-OFFER): each call's arguments read by
+/// [`parse_arguments_typed`]; `reasoned` as for [`parse_reply_reasoned`].
+pub fn parse_reply_typed(body: &[u8], reasoned: bool) -> Result<ModelReply, ModelError> {
+    read_reply(body, reasoned, true)
+}
+
+/// The reasoning text of a reply's message, read strictly.
+fn read_reasoning(message: &Node) -> Result<Option<Vec<u8>>, ModelError> {
+    let Some(member) = message.get("reasoning_content") else {
+        return Ok(None);
+    };
+    let node = &member.value;
+    if matches!(node.value, Value::Null) {
+        return Ok(None);
+    }
+    let Some(text) = node.as_str() else {
+        return Err(malformed(
+            "message reasoning_content is neither a string nor null",
+            format!(
+                "at=choices[0].message.reasoning_content, kind={}",
+                node.kind()
+            ),
+        ));
+    };
+    if text.len() > MAX_REASONING_BYTES {
+        return Err(malformed(
+            "message reasoning_content is longer than the limit",
+            format!(
+                "at=choices[0].message.reasoning_content, len={}, max={MAX_REASONING_BYTES}",
+                text.len()
+            ),
+        ));
+    }
+    Ok(Some(text.as_bytes().to_vec()))
+}
+
+fn read_reply(body: &[u8], reasoned: bool, typed: bool) -> Result<ModelReply, ModelError> {
     let root = json::parse(body).map_err(|e| {
         malformed(
             "the reply is not strict JSON",
@@ -469,6 +743,11 @@ pub fn parse_reply(body: &[u8]) -> Result<ModelReply, ModelError> {
             }
         },
     };
+    let reasoning = if reasoned {
+        read_reasoning(message)?
+    } else {
+        None
+    };
     let mut calls = Vec::new();
     if let Some(member) = message.get("tool_calls") {
         match &member.value.value {
@@ -478,6 +757,7 @@ pub fn parse_reply(body: &[u8]) -> Result<ModelReply, ModelError> {
                     calls.push(read_call(
                         item,
                         &format!("choices[0].message.tool_calls[{i}]"),
+                        typed,
                     )?);
                 }
             }
@@ -532,6 +812,7 @@ pub fn parse_reply(body: &[u8]) -> Result<ModelReply, ModelError> {
         truncated: stop == StopReason::Length,
         usage,
         raw: body.to_vec(),
+        reasoning,
     })
 }
 

@@ -1011,6 +1011,146 @@ conflicts     none found
 read_by       Claude (cloud session), claude-opus-5-5, 2026-12-12; abstract only
 ```
 
+### A-SCHED.12 Addendum (2026-12-19): concurrency as a decision, and speculation length under batching
+
+**Search record.** Pass run 2026-12-19 by Claude (cloud session, claude-opus-5-5), packet SC-6 of the scheduler-concurrency R22 (`evidence/review/sched-concurrency-r22.txt` §3.2, §3.3, §7). Entries 53 to 58 are the six papers that report's §3.2 listed, re-read here and entered; 59 and 60 are the read its §3.3 owed: how speculation length is chosen once several sequences share a step. Query terms for 59 and 60: speculative decoding draft length batch size continuous batching goodput adaptive. Every page was read through a fetch tool that returns a model's extraction of the page, not the page verbatim, so every figure below is the authors' figure as extracted; each entry's `read_by` line says which parts of the paper the extraction covered. A figure the extraction gave from the abstract but could not find in the body text, or that was cut off, is marked **†**. Nothing here was reproduced by us. Read and not entered: Nightjar (arXiv 2512.22420, v1 html evaluation and v5 abstract and sections 1 to 6.4; v5's html was cut off in 6.4): a bandit per batch size over the draft length, speculation off at high load, draft weights moved to host memory under pressure; it reads measured per-token latency online, so its choice does not replay, and against standard speculation its own Table 2 shows about 2% to 10% throughput where the abstract says up to 14.8%† (v1) or 14.76%† (v5). It is already named in LIT-A-SPEC-61.
+
+```text
+id            LIT-A-SCHED-53
+aspect        A-SCHED, C-HAR
+title         HiveMind: OS-Inspired Scheduling for Concurrent LLM Agent Workloads
+authors       Justice Owusu Agyemang, Jerry John Kponyo, Obed Kwasi Somuah, Elliot Amponsah, Godfred Manu Addo Boakye, Kwame Opuni-Boachie Obour Agyekum
+venue         arXiv:2604.17111v1 (cs.DC, cs.AI)
+date          2026-04-18, v1 (only version)
+links         https://arxiv.org/abs/2604.17111 ; code said to be MIT-licensed, no repository link on the page
+evidence      preprint
+claims        A transparent HTTP proxy in front of a model API for parallel coding agents, with five primitives: admission control, rate-limit tracking, AIMD backpressure with a circuit breaker, per-agent token budgets (warning at 85% of the agent's ceiling, checkpoint and stop at 100%), and a priority queue (level, then estimated token cost, then FIFO, over a dependency DAG). AIMD reads mean latency over a sliding window against a target (default 2000 ms; alpha 0.5, beta 0.5) and errors (429, 502, reset); the breaker's cooldown is 10 s of wall clock. Main evaluation on a mock API (configurable limits, injected 502s): failure 72% to 100% direct against 0% to 18% through the proxy, 5 to 50 agents, seven scenarios. Ablation on an 11-agent replay: without retry 63.6% failure, admission alone 81.8%, without backpressure 9.1%, without admission or without rate limiting 0%: transparent retry is the primitive that matters. Real servers, Qwen3.5-4B (Ollama GGUF Q4_K_M; an MLX server, 4-bit), 10 agents x 3 turns: 0% failure both direct and proxied (30.5 s vs 28.5 s Ollama, 3.9 s vs 3.6 s MLX); the paper says local servers queue internally, so the stampede does not occur. Hardware not stated. Proxy overhead under 3 ms a request.
+value_to_us   The nearest published "concurrency set by a controller" for agent fan-out, and its own ablation says the admission gate alone did not stop failures; retry did. Its controller reads the wall clock (latency window, cooldown), so no run under it replays. Against a local server that queues, it found nothing to fix.
+disposition   baseline (named comparator for a wall-clock concurrency controller in PR-SCHED-3); idea only for per-agent token budgets (harness side)
+repro         not reproduced by us
+conflicts     none found
+read_by       Claude (cloud session), claude-opus-5-5, 2026-12-19; abstract page and html full text (sections 1 to 8, figures as captions only)
+```
+
+```text
+id            LIT-A-SCHED-54
+aspect        A-SCHED, C-HAR
+title         Decoupling Readiness from Release for Tail-Aware Scheduling of Agentic LLM Workflows
+authors       Bochao Feng, Jianjiang Li, Haojie Wang, Lin Qiao, Yinghui Li, Yukun Yan, Jidong Zhai
+venue         arXiv:2609.10964v1
+date          2026-09-10, v1 (only version)
+links         https://arxiv.org/abs/2609.10964
+evidence      preprint
+claims        A release gate in the workflow runtime, before the engine: a ready LLM turn is not dispatched at once; ready turns are ranked by a mean-CVaR tail-risk objective using an online estimate of each turn's work, and released only while committed work (token-equivalent units, start 120,000, bounds 30,000 to 300,000) stays under a budget adapted from queue pressure (queue mean against 1 s, queue P95 against 5 s, waiting requests against 2). vLLM 0.20.2's own scheduling is not modified. Qwen3-8B on 1 A100-80GB, Qwen3-32B on 2, Llama-3.3-70B on 4; mini-swe-agent traces on SWE-bench and SWE-Gym, 100 workflows each (1,597 and 1,624 turns); Poisson arrivals, five rates. Up to 3.50x on P95 workflow flow time (SWE-bench, Llama-3.3-70B, 0.9 workflows/s: 1,986.3 s to 568.0 s, 71.4% lower); best-gain range 2.06x to 3.50x; 0.99x to 1.00x at the six lowest-load points. Ablation (70B, 0.9/s): tail-aware ordering against FIFO under the same budget 59.51% and 63.51% lower P95; budget adaptation against a fixed 120k budget 10.68% and 11.62%; the authors: ordering is the primary gain. Each point is one paired run with one arrival seed.
+value_to_us   Says where a release gate belongs: in the orchestrator, with the engine keeping its queue. That is D5's split (the core exposes committed work; the harness decides when a sub-agent's next turn goes). Its budget reads queue timings, so it does not replay as written; committed work itself is an estimate, not a clock.
+disposition   idea only (harness orchestrator; the committed-work figure is the core's side)
+repro         not reproduced by us
+conflicts     LIT-A-SCHED-23 (ordering alone worth 2% to 13% inside the engine; here ordering at workflow level is most of a 3.5x tail gain; different place and metric)
+read_by       Claude (cloud session), claude-opus-5-5, 2026-12-19; abstract page and html full text (introduction to conclusion, no appendix visible)
+```
+
+```text
+id            LIT-A-SCHED-55
+aspect        A-SCHED
+title         Astraea: A State-Aware Scheduling Engine for LLM-Powered Agents
+authors       Hongqiu Ni, Jiabao Zhang, Guopeng Li, Zilong Wang, Ruiqi Wu, Chi Zhang, Haisheng Tan
+venue         arXiv:2512.14142v1
+date          2025-12-16, v1 (only version)
+links         https://arxiv.org/abs/2512.14142
+evidence      preprint
+claims        Schedules the whole agent request, a chain of segments (prefill, decode, API call). Multi-level feedback queues (six, token-cost thresholds 128 to 640): new requests enter the top; a segment over its queue's token threshold demotes its parent; a segment that reaches an API call before spending its quota promotes it; aging by response ratio (threshold 5); HRRN inside a queue. KV during an API wait: preserve below a memory high-watermark (value not stated), above it the least estimated waste of preserve, discard or swap (cost formulas from InferCept). Output length from a segment-level oracle (dataset ground truth); API duration as the category mean; prefill time from an offline profile. HRRN and aging use accumulated wall-clock waiting. GPT-J 6B on one A100-80GB, Vicuna-13B on two; InferCept's six-task dataset with long-API requests oversampled. Average JCT 25.5% below vLLM-FCFS and 19.1% below InferCept at GPT-J, 30% memory, QPS 5; Vicuna-13B at 90% memory 16.0% and 13.4%. Scheduler overhead 0.132 ms a decision. vLLM version not stated.
+value_to_us   Token-cost thresholds instead of time slices (chosen because time slices vary with batch composition) is the replayable half; promotion on yielding to a tool is a usable priority signal for D3/D5. The oracle for output length is not available to us and is gameable (LIT-A-SCHED-26).
+disposition   idea only (segment promotion on tool yield; least-waste preserve/discard by cost)
+repro         not reproduced by us
+conflicts     none found
+read_by       Claude (cloud session), claude-opus-5-5, 2026-12-19; abstract page and html full text (sections 1 to 7, appendices A to C; plotted values not read)
+```
+
+```text
+id            LIT-A-SCHED-56
+aspect        A-SCHED
+title         Observation, Not Prediction: Conversation-Level Disaggregated Scheduling for Agentic Serving (ConServe)
+authors       Jianru Ding, Ryien Hosseini, Pouya Mahdi Gholami, Mingyuan Xiang, Henry Hoffmann
+venue         arXiv:2606.01839v1 (cs.DC, cs.AR, cs.LG)
+date          2026-06-01, v1 (only version)
+links         https://arxiv.org/abs/2606.01839
+evidence      preprint
+claims        The conversation, not the turn, is the scheduling unit: first-turn prefill always goes to a prefiller, the KV is moved once, and the conversation is bound for life to the decoder with the lowest KV occupancy (no migration; saturation routes the next conversation elsewhere). Inputs are the first turn's token count (through an offline-profiled prefill curve) and KV occupancy; no length predictor, no wall-clock input. One 4x A40 machine (1 prefiller, 3 decoders, three power-capped to 300 W to simulate heterogeneity); served model Qwen3-0.6B; vLLM with LMCache; swe-agent traces on SWE-bench_bm25_13K. p95 time to first effective token 51.08% lower and geometric mean 19.17% lower than AMPD, a per-turn prediction baseline reimplemented with simulated KV transfer and a simulated 10% misprediction rate; energy efficiency +7.51%, +22.75% more from the power-capped tiers.
+value_to_us   Multi-device, so the placement does not transfer. What transfers: decide once per conversation from observed counts (tokens, occupancy) rather than per turn from a prediction; such inputs are loggable, so the decision replays. The 51.08% depends on the simulated baseline's error rate.
+disposition   idea only (per-conversation decisions on logged counts; D5)
+repro         not reproduced by us
+conflicts     none found
+read_by       Claude (cloud session), claude-opus-5-5, 2026-12-19; abstract page and html full text (figures as captions only)
+```
+
+```text
+id            LIT-A-SCHED-57
+aspect        A-SCHED, C-HAR
+title         Towards Understanding, Analyzing, and Optimizing Agentic AI Execution: A CPU-Centric Perspective
+authors       Ritik Raj, Souvik Kundu, Ishita Vohra, Hong Wang, Tushar Krishna
+venue         arXiv:2511.00739v3
+date          first submitted 2025-11-01; v3 2026-04-16 (v1, v2 dates not shown)
+links         https://arxiv.org/abs/2511.00739
+evidence      preprint
+claims        Characterizes five agents (Toolformer, SWE-Agent, Haystack RAG with CPU exact search over a 115 GB C4 corpus, ChemCrow, a LangChain web agent) on a 64-core Granite Rapids + RTX Pro 6000 Blackwell and a 72-core Grace + H200 (vLLM 0.14.0). CPU tool work takes up to 88% of end-to-end latency in some agents (retrieval 81% to 89%, conformer generation 85% to 88%); in Toolformer inference dominates (about 88% and 77%). CPU parallelism saturates early (several agents plateau at batch 128). COMB: split a batch into micro-batches capped near 1 to 2x the CPU core count (64 on both main systems, 32 on a 16-core ablation) and run one micro-batch's GPU stage while the next one's CPU stage runs; standalone P50 up to 1.7x lower (abstract; 1.65x in the body for the web agent), with P90 worse in some cases (0.72x and 0.69x for SWE-Agent micro-batching alone). Open loop (Grace system, web agent, 13 req/s, cap 64 against 256): service latency 2.9x (P50) and 3.9x (P90) better, total 1.6x and 1.8x. MAS: separate admission caps for CPU-heavy and GPU-heavy requests with a shared reserve, minority-type latency up to 2.37x (P50) and 2.49x (P90) better. Caps are static, tuned offline per platform; request type is assumed known.
+value_to_us   On an 8-core M1 the tools and the model share one SoC, so tool concurrency is part of the scheduling problem; the useful shapes are a concurrency cap tied to core count and per-type caps with a reserve (D4's class quota). Its caps read no live signal, so they replay; they are also hand-tuned.
+disposition   idea only (per-class caps with a shared reserve; tool CPU work counted in the harness's admission)
+repro         not reproduced by us
+conflicts     none found
+read_by       Claude (cloud session), claude-opus-5-5, 2026-12-19; abstract page and html sections 1 to 7 and appendix A to A.5 (cut off there); appendices B and C (the MAS algorithm) not read
+```
+
+```text
+id            LIT-A-SCHED-58
+aspect        A-SCHED
+title         Scepsy: Serving Agentic Workflows Using Aggregate LLM Pipelines
+authors       Otto White, Marcel Wagenländer, Britannio Jarrett, Xijin Zhou, Yanda Tao, Pedro Silvestre, Guo Li, Huanzhou Zhu, Lluís Vilanova, Peter Pietzuch
+venue         arXiv:2604.15186v3
+date          first submitted 2026-04-16; v3 2026-09-29
+links         https://arxiv.org/abs/2604.15186
+evidence      preprint
+claims        Allocates GPUs across the several LLMs of an agent workflow: per-LLM time shares are stable even when total latency is not, so profiles at several parallelism degrees plus those shares give a predictor (the Aggregate LLM Pipeline), searched over fractional GPU shares, tensor parallelism and replicas, then placed by a topology-aware heuristic. 16 RTX A6000 on 4 nodes. Up to 2.5x throughput before saturation and 1.0x to 3.3x lower latency against a Kubernetes autoscaler; against Agentix up to 2.0x throughput; against Aegaeon 7.5x to 8.7x (beam search) and 2.6x (RAG). Search under 35 s for 16 GPUs and up to 5 LLMs. No single-device results.
+value_to_us   None on one device with one model. Recorded so it is not re-read.
+disposition   reject (out of scope: cluster allocation across several models)
+repro         not reproduced by us
+conflicts     none found
+read_by       Claude (cloud session), claude-opus-5-5, 2026-12-19; abstract page and html full text (no appendix seen)
+```
+
+```text
+id            LIT-A-SCHED-59
+aspect        A-SCHED, A-SPEC
+title         TurboSpec: Closed-loop Speculation Control System for Optimizing LLM Serving Goodput (earlier title and the html text: "Optimizing Speculative Decoding for Serving Large Language Models Using Goodput", system name SmartSpec)
+authors       Xiaoxuan Liu, Jongseok Park, Langxiang Hu, Woosuk Kwon, Zhuohan Li, Chen Zhang, Kuntai Du, Xiangxi Mo, Kaichao You, Alvin Cheung, Zhijie Deng, Ion Stoica, Hao Zhang
+venue         arXiv:2406.14066v3
+date          first submitted 2024-06-20; v3 2025-07-27
+links         https://arxiv.org/abs/2406.14066
+evidence      preprint (implemented in vLLM)
+claims        Goodput = generated tokens (accepted plus the bonus token) / execution time. Before each step the scheduler estimates it for each candidate proposal length k: expected tokens per request (1 - a^(k+1)) / (1 - a), with a a moving average of recent acceptance, over a batch time T_draft + T_target from a fitted cost model (T_fwd = alpha N_context + gamma N_batched + delta, coefficients fitted offline per model and hardware); it tries prefixes of the FCFS queue and keeps the best batch. Small batches get more than 4 proposed tokens; large batches fewer, and at large batch sizes not speculating gives the higher goodput; draft prefill is switched off when no tokens are proposed more than 0.7 of the time. Average request latency 1.2x to 3.2x lower than no speculation at low request rates; at high rates it behaves like no speculation (no loss, no gain), where fixed k = 1, 3, 5 slow down sharply. A100-80G (1, 4, 8 GPUs for 7B, 33B, 70B); Vicuna-7B/33B, Llama-2-70B, Mistral-7B, Mixtral-8x7B; small draft models or prompt lookup; chat, text-to-SQL, summarization, context QA. Stated limits: one global acceptance rate (not per request), a gap to an oracle predictor, most runs on a simulator.
+value_to_us   The exact form of D2's choice: per step, expected tokens per unit of step cost at each width and draft length, with the cost from a fitted model and only acceptance updated online. Because the cost is a fitted model and acceptance is a count over past steps, the same rule can be fed from step receipts and replay. Its finding that drafts should fall to zero as the batch grows is a datacenter result where width is cheap; on the M1 R-035's E(4) = 1.00 says width is not cheap, which is why D2 predicts the opposite today.
+disposition   adopt (the goodput rule as D2's decision function, fed from receipts); challenger arm reference for H-SC-4
+repro         code in vLLM; not reproduced by us
+conflicts     none found
+read_by       Claude (cloud session), claude-opus-5-5, 2026-12-19; abstract page (v3) and html full text of v3 including the appendix; figure values not read
+```
+
+```text
+id            LIT-A-SCHED-60
+aspect        A-SCHED, A-SPEC
+title         CORE-DRAFT: Cost-Reward Modeling for Draft Length Routing in Batched Speculative Decoding
+authors       Zezhen Ding, Zean Han, Ruihan Lin, Jiheng Zhang (HKUST)
+venue         arXiv:2612.06332 (version not seen)
+date          unknown (id implies Dec 2026; no date on the page read)
+links         https://arxiv.org/pdf/2612.06332
+evidence      preprint
+claims        At large batch sizes batching already supplies parallelism, so longer drafts mostly add shared verify work: draft length is a batch-level cost-reward choice. Per verify iteration it picks a draft length for every running request jointly, maximizing expected output tokens / predicted iteration latency (a fractional program, Dinkelbach's method). Latency: ridge regression fitted offline on traces of the same serving path (total KV length, verify slots, their product, a quadratic verify term), MAE 0.256 to 1.099 ms. Reward: a per-position logistic survival model over 96 draft-confidence features, trained on traces (accepted-prefix correlation 0.805 to 0.883). One A100-SXM4-40GB, vLLM 0.20.1; Llama3.1-8B, Qwen3-4B, Qwen3-8B, Qwen3-Coder-30B-A3B-AWQ4 with DFlash-family drafters; eight datasets. Batch 32, normalized throughput (no drafting = 1.00) against a fixed 16-token draft: 1.22 to 1.67, 1.47 to 1.76, 1.01 to 1.45, 2.72 to 3.00 (+12.2% to +44.6%); beats the best fixed length at every batch size in its sweep (5.1% to 29.9% GSM8K, 10.5% to 15.8% Alpaca, Coder model). Some table cells were garbled in the extraction†.
+value_to_us   The newest form of the same rule as LIT-A-SCHED-59, made per request inside the batch and with a measured (fitted) step cost. For D2 it says the choice is not "width or drafts" but a draft length per running sequence at the current width, from one cost table. Its reward needs draft probabilities; our weightless lanes have point-mass drafts, so the reward term would be the lane's counted acceptance instead.
+disposition   challenger arm reference (per-sequence draft length inside D2); reward model rejected (needs draft-model probabilities and trained weights)
+repro         not reproduced by us
+conflicts     LIT-A-SCHED-59 (one length for the batch there; one per request here)
+read_by       Claude (cloud session), claude-opus-5-5, 2026-12-19; pdf full text including limitations and appendices, as extracted
+```
+
 ---
 
 ## A-ATTN — Attention kernels for prefill and decode

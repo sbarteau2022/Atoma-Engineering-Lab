@@ -97,6 +97,10 @@
 //! - **Deadline and bound.** Each call has a deadline and an output bound
 //!   from the capability; at the deadline the child is killed and the call is
 //!   a timeout; the bound is enforced while reading.
+//! - **Offered as declared.** [`offer::tool_offer`] turns a listed tool into
+//!   the offer the agent loop shows a model, from the subset of JSON Schema
+//!   the loop's typed parameters state exactly; anything else is refused by
+//!   name.
 //! - **Request construction.** Requests are written by [`json::write_string`]
 //!   and typed builders in [`rpc`]; tool arguments must already be one
 //!   canonical compact JSON object ([`rpc::check_arguments`]), so the bytes
@@ -137,20 +141,31 @@
 //! - **stderr** is captured (first 4 KiB) for refusal text and is never
 //!   judged.
 //! - Unix only, like `om-harness`.
+//!
+//! # A turn source on the same server
+//!
+//! [`turns::split`] shares one server between the tool executor and a turn
+//! port ([`turns::McpTurnPort`], an `om_harness::agent::TurnPort`) served by
+//! one listed tool that is never offered to the model. The module states the
+//! contract of that tool's answers and the port's identity.
 
 #[cfg(not(unix))]
 compile_error!("om-harness-mcp spawns child processes by raw path and builds only on unix");
 
 pub mod engineering;
 pub mod json;
+pub mod offer;
 pub mod rpc;
 pub mod stdio;
+pub mod turns;
 
 pub use engineering::{
     engineering_verify, verify_manifest_json, EngineeringVerifier, INPUT_SCHEMA, TOOL_DESCRIPTION,
     TOOL_NAME,
 };
+pub use offer::{arg_value, tool_offer};
 pub use stdio::{
     file_sha256, mcp_tool_id, ListedTool, McpConfig, McpStdio, CLIENT_NAME, IDENTITY_SCHEME,
     PROTOCOL_ACCEPTED, PROTOCOL_REQUESTED, TOOLS_LIST_SCHEME,
 };
+pub use turns::{split, McpShared, McpTurnPort, TURNS_END, TURN_HEADER, TURN_PORT_SCHEME};

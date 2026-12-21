@@ -24,15 +24,31 @@
 //! spent every connection gets a 503 whose body names that. With `--log-dir`
 //! the full bytes of the nth request are written to `request-N.bin`.
 //!
-//! Fixtures: `text`, `call`, `finish-call`, `length`, `filtered`,
-//! `other-finish`, `slow`, `malformed-json`, `trailing-garbage`,
+//! Fixtures: `text`, `call`, `calls`, `finish-call`, `length`, `filtered`,
+//! `other-finish`, `slow`, `slow-http`, `malformed-json`, `trailing-garbage`,
 //! `duplicate-member`, `cut-body`, `http`, `http-400-context`, `http-302`,
 //! `wrong-content-type`, `chunked`, `chunked-bad`, `chunked-cut`,
 //! `close-delimited`, `te-and-cl`, `no-usage`, `two-choices`,
 //! `no-finish-reason`, `tool-calls-empty`, `args-object`, `call-no-id`,
 //! `content-null`, `content-absent`, `unknown-members`, `models`,
 //! `models-none`, `huge-header`, `status-garbage`, `content-encoding`,
-//! `reset`, `stall`, `hold`. See `fixture` below for each.
+//! `reset`, `stall`, `hold`, `served`, `reasoned-call`, `reasoned-text`,
+//! `reasoning-not-text`, `needs`. See `fixture` below for each.
+//!
+//! `--route MARKER=FILE` (repeatable, packet DISPATCH) gives a second
+//! script, kept by itself: a connection whose request holds the bytes
+//! MARKER is served the next line of FILE instead of the next line of
+//! `--script`, and each route counts its own lines. It is how one peer
+//! serves several runs at once (the dispatcher's children) with each run's
+//! replies fixed whatever order their connections arrive in. The marker is
+//! the test's (a word of each run's task), and the first route whose
+//! marker the request holds is the one used.
+//!
+//! One line reads the request (packet HAR-LIVE): `needs<TAB>BYTES<TAB>
+//! FIXTURE...` serves the inner fixture when the request holds `BYTES`
+//! exactly, and otherwise a 400 whose body names what is missing. It is the
+//! check an endpoint makes when it requires a member to be sent back; the
+//! bytes are the test's, and the peer decides nothing else.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -96,6 +112,18 @@ fn completion(
     )
 }
 
+/// `completion` with a `reasoning_content` member after `refusal`.
+fn with_reasoning(completion: &str, reasoning: &str) -> String {
+    completion.replacen(
+        "\"refusal\":null",
+        &format!(
+            "\"refusal\":null,\"reasoning_content\":\"{}\"",
+            escape(reasoning)
+        ),
+        1,
+    )
+}
+
 fn http(status: &str, headers: &[(&str, String)], body: &[u8]) -> Vec<u8> {
     let mut out = format!("HTTP/1.1 {status}\r\n");
     for (n, v) in headers {
@@ -147,6 +175,24 @@ fn fixture(fields: &[&str]) -> Serve {
             "tool_calls",
             Some((20, 9)),
         ))),
+        // Several calls in one reply: `calls`, then id, name and arguments
+        // for each (packet HAR-ARGS).
+        "calls" => {
+            let calls: Vec<Call<'_>> = fields[1..]
+                .chunks(3)
+                .map(|c| Call {
+                    id: c[0],
+                    name: c.get(1).copied().unwrap_or(""),
+                    arguments: c.get(2).copied().unwrap_or(""),
+                })
+                .collect();
+            Serve::Bytes(json_ok(&completion(
+                Some(""),
+                &calls,
+                "tool_calls",
+                Some((20, 9)),
+            )))
+        }
         "finish-call" => Serve::Bytes(json_ok(&completion(
             None,
             &[Call {
@@ -164,6 +210,24 @@ fn fixture(fields: &[&str]) -> Serve {
             arg(1).parse().unwrap_or(1000),
             json_ok(&ok_text()),
         ),
+        // `slow-http<TAB>MILLIS<TAB>STATUS`: the `http` fixture's response
+        // for STATUS, sent after MILLIS (packet HAR-WALL-END: a failure that
+        // arrives after the run's wall).
+        "slow-http" => {
+            let status = arg(2);
+            let body = format!("{{\"error\":{{\"message\":\"fixture {status}\"}}}}");
+            Serve::After(
+                arg(1).parse().unwrap_or(1000),
+                http(
+                    &format!("{status} Fixture"),
+                    &[
+                        ("Content-Type", "application/json".to_string()),
+                        ("Content-Length", body.len().to_string()),
+                    ],
+                    body.as_bytes(),
+                ),
+            )
+        }
         "malformed-json" => Serve::Bytes(json_ok("{\"choices\":[{\"message\"")),
         "trailing-garbage" => Serve::Bytes(json_ok(&format!("{} x", ok_text()))),
         "duplicate-member" => Serve::Bytes(json_ok("{\"choices\":[],\"choices\":[]}")),
@@ -324,9 +388,65 @@ fn fixture(fields: &[&str]) -> Serve {
                 body.as_bytes(),
             ))
         }
+        // Packet HAR-LIVE: a reply with a `reasoning_content` member beside
+        // its content, the way an endpoint that returns its reasoning does.
+        // `reasoned-call<TAB>REASONING<TAB>ID<TAB>NAME<TAB>ARGUMENTS` and
+        // `reasoned-text<TAB>REASONING<TAB>TEXT`.
+        "reasoned-call" => Serve::Bytes(json_ok(&with_reasoning(
+            &completion(
+                Some(""),
+                &[Call {
+                    id: arg(2),
+                    name: arg(3),
+                    arguments: arg(4),
+                }],
+                "tool_calls",
+                Some((20, 9)),
+            ),
+            arg(1),
+        ))),
+        "reasoned-text" => Serve::Bytes(json_ok(&with_reasoning(
+            &completion(Some(arg(2)), &[], "stop", Some((11, 7))),
+            arg(1),
+        ))),
+        // The `finish-call` reply with a `reasoning_content` that is not a
+        // string.
+        "reasoning-not-text" => Serve::Bytes(json_ok(
+            &completion(
+                None,
+                &[Call {
+                    id: "call_fin",
+                    name: "finish",
+                    arguments: "{\"summary\":\"fixture done\"}",
+                }],
+                "tool_calls",
+                Some((12, 6)),
+            )
+            .replacen("\"refusal\":null", "\"refusal\":null,\"reasoning_content\":7", 1),
+        )),
         "reset" => Serve::Reset,
         "stall" => Serve::Stall(arg(1).parse().unwrap_or(5000)),
         "hold" => Serve::Hold,
+        // `served<TAB>VALUE<TAB>FIXTURE...`: the inner fixture's answer with
+        // an `x-om-request-id: VALUE` header after the status line, the way
+        // om-server marks every answer.
+        "served" if fields.len() > 2 => match fixture(&fields[2..]) {
+            Serve::Bytes(bytes) => {
+                let line_end = bytes
+                    .windows(2)
+                    .position(|w| w == b"\r\n")
+                    .map_or(bytes.len(), |i| i + 2);
+                let mut out = bytes[..line_end].to_vec();
+                out.extend_from_slice(format!("x-om-request-id: {}\r\n", arg(1)).as_bytes());
+                out.extend_from_slice(&bytes[line_end..]);
+                Serve::Bytes(out)
+            }
+            _ => Serve::Bytes(http(
+                "500 Fixture Error",
+                &[("Content-Length", "0".to_string())],
+                b"",
+            )),
+        },
         other => {
             let body = format!("unknown fixture {other}");
             Serve::Bytes(http(
@@ -373,6 +493,7 @@ fn main() {
     let mut script = None;
     let mut log_dir = None;
     let mut port = 0u16;
+    let mut routes: Vec<(String, String)> = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut value = |name: &str| {
@@ -382,6 +503,13 @@ fn main() {
         match a.as_str() {
             "--script" => script = Some(value("--script")),
             "--log-dir" => log_dir = Some(value("--log-dir")),
+            "--route" => {
+                let v = value("--route");
+                let (marker, file) = v
+                    .split_once('=')
+                    .unwrap_or_else(|| panic!("om-protocol-peer: --route needs MARKER=FILE"));
+                routes.push((marker.to_string(), file.to_string()));
+            }
             "--port" => {
                 port = value("--port")
                     .parse()
@@ -393,11 +521,23 @@ fn main() {
     let script = script.expect("om-protocol-peer: --script FILE is required");
     let text = std::fs::read_to_string(&script)
         .unwrap_or_else(|e| panic!("om-protocol-peer: cannot read {script}: {e}"));
-    let lines: Vec<String> = text
-        .lines()
-        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
-        .map(str::to_string)
+    let script_lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+            .map(str::to_string)
+            .collect()
+    };
+    let lines = script_lines(&text);
+    // Each route: its marker, its lines and how many it has served.
+    let mut routed: Vec<(Vec<u8>, Vec<String>, usize)> = routes
+        .iter()
+        .map(|(marker, file)| {
+            let text = std::fs::read_to_string(file)
+                .unwrap_or_else(|e| panic!("om-protocol-peer: cannot read {file}: {e}"));
+            (marker.as_bytes().to_vec(), script_lines(&text), 0)
+        })
         .collect();
+    let mut unrouted = 0usize;
 
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("om-protocol-peer: bind");
     let addr = listener.local_addr().expect("local addr");
@@ -411,10 +551,43 @@ fn main() {
             std::fs::write(format!("{dir}/request-{}.bin", n + 1), &request)
                 .expect("om-protocol-peer: write request log");
         }
-        let serve = match lines.get(n) {
+        let line = match routed
+            .iter_mut()
+            .find(|(m, _, _)| request.windows(m.len()).any(|w| w == m.as_slice()))
+        {
+            Some((_, route, served)) => {
+                *served += 1;
+                route.get(*served - 1)
+            }
+            None => {
+                unrouted += 1;
+                lines.get(unrouted - 1)
+            }
+        };
+        let serve = match line {
             Some(line) => {
                 let fields: Vec<&str> = line.split('\t').collect();
-                fixture(&fields)
+                if fields[0] == "needs" && fields.len() > 2 {
+                    let wanted = fields[1].as_bytes();
+                    if request.windows(wanted.len()).any(|w| w == wanted) {
+                        fixture(&fields[2..])
+                    } else {
+                        let body = format!(
+                            "{{\"error\":{{\"message\":\"the request does not hold the bytes this line needs: {}\",\"type\":\"invalid_request_error\"}}}}",
+                            escape(fields[1])
+                        );
+                        Serve::Bytes(http(
+                            "400 Bad Request",
+                            &[
+                                ("Content-Type", "application/json".to_string()),
+                                ("Content-Length", body.len().to_string()),
+                            ],
+                            body.as_bytes(),
+                        ))
+                    }
+                } else {
+                    fixture(&fields)
+                }
             }
             None => {
                 let body = "the protocol peer's script is spent";

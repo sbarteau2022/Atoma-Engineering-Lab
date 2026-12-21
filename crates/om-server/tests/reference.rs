@@ -604,10 +604,14 @@ async fn disconnect_cancels_running_and_waiting_requests(v: Version) {
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!waiting.is_finished(), "R2 is waiting behind R1");
-    // Both clients go away.
-    drop(running);
+    // Both clients go away, the waiting one first: R1's cancel frees the
+    // slot R2 waits for, so if R1 left first R2 could take one step before
+    // its own cancel arrived and the core log would close two requests (seen
+    // once under a loaded full-workspace run, 2026-12-19).
     waiting.abort();
     let _ = waiting.await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(running);
     tokio::time::sleep(Duration::from_millis(300)).await;
     // Both cancels were taken by the driver: the expected path counts no fault.
     let info = send(v, get(srv.addr, "/v1/engine")).await.json();
@@ -1086,6 +1090,7 @@ fn far_more_live_requests_than_blocking_threads_each_get_the_oracle_and_one_end(
                         max_new_tokens: *max_new,
                         stop_tokens: Vec::new(),
                         spans: None,
+                        lane: om_ir::lane::Lane::interactive(),
                     },
                     1,
                 )
@@ -1210,6 +1215,7 @@ fn pump_live_load_measure() {
                         max_new_tokens: max_new,
                         stop_tokens: Vec::new(),
                         spans: None,
+                        lane: om_ir::lane::Lane::interactive(),
                     },
                     256,
                 )

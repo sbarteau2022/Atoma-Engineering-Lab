@@ -739,6 +739,114 @@ fn stopping_the_relay_records_and_answers_what_was_still_waiting() {
     assert!(v.exchanges[0].upstream_ms.is_some());
 }
 
+/// Card 4.9 b, H-RF7 (finding F-L10 of the re-run): a recorded `client_gone`
+/// has no answer to replay, because the live client was given none. A replay
+/// that answered it handed the harness a 504 the recorded run never had, and
+/// the harness retried. So the replay holds that exchange: a client that
+/// waits gets nothing, a client that leaves is recorded as `client_gone`
+/// again, and a stop with it held is the `shutdown` it would be live.
+#[test]
+fn a_replay_holds_an_exchange_the_live_client_abandoned() {
+    let ask = r#"{"messages":[{"role":"user","content":"nobody answers this"}]}"#;
+    let send = |addr: SocketAddr| {
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        write!(
+            client,
+            "POST /v1/chat/completions HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{ask}",
+            ask.len()
+        )
+        .unwrap();
+        client
+    };
+    let limit = Duration::from_secs(5);
+    let gone = |run: &Dir, n: usize| {
+        std::fs::read_to_string(run.file("relay.log"))
+            .unwrap()
+            .matches("\toutcome=fault:client_gone\t")
+            .count()
+            == n
+    };
+
+    // Live: the upstream is silent and the client leaves.
+    let closed = Arc::new(Mutex::new(None));
+    let upstream = Upstream::start(vec![Reply::Hold(closed.clone())]);
+    let run = Dir::new("relay-replay-gone-src");
+    let (srv, addr) = live(&upstream, &run.0, &["--timeout-seconds", "30"]);
+    let client = send(addr);
+    wait_until("the upstream has the request", limit, || {
+        upstream.requests().len() == 1
+    });
+    drop(client);
+    wait_until(
+        "the live exchange is recorded as client_gone",
+        limit,
+        || gone(&run, 1),
+    );
+    assert_eq!(srv.terminate().0, 0);
+    assert_eq!(
+        outcomes(&relay::verify(&run.0).unwrap()),
+        ["fault:client_gone"]
+    );
+
+    let again = Dir::new("relay-replay-gone-dst");
+    let mut srv = Server::start(&[
+        "relay",
+        "--listen",
+        "127.0.0.1:0",
+        "--edge-threads",
+        "2",
+        "--replay",
+        run.0.to_str().unwrap(),
+        "--upstream-model",
+        "up-model",
+        "--context-window",
+        "4096",
+        "--run-dir",
+        again.0.to_str().unwrap(),
+    ]);
+    let addr = listen_addr(&srv.wait_for("listening on"));
+
+    // A client that waits a second is given nothing, and nothing is recorded
+    // while it waits.
+    let mut client = send(addr);
+    client
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
+    let mut byte = [0u8; 1];
+    let read = client.read(&mut byte);
+    assert!(
+        matches!(&read, Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)),
+        "the replay answered an exchange nobody was answered in: {read:?} {byte:?}"
+    );
+    assert!(!std::fs::read_to_string(again.file("relay.log"))
+        .unwrap()
+        .contains("seq=1"));
+    // It leaves: recorded as the live one was.
+    drop(client);
+    wait_until(
+        "the replayed exchange is recorded as client_gone",
+        limit,
+        || gone(&again, 1),
+    );
+
+    // The same request again is held again (the last outcome stands), and a
+    // stop with it held answers and records what a live stop does.
+    let waiting = std::thread::spawn(move || http(addr, "POST", "/v1/chat/completions", ask));
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!waiting.is_finished(), "the second request was answered");
+    let (code, lines) = srv.terminate();
+    assert_eq!(code, 0, "{lines:?}");
+    let (status, _, answer) = waiting.join().unwrap();
+    assert_eq!(status, "HTTP/1.1 503 Service Unavailable");
+    assert!(answer.contains(r#""code":"upstream_shutdown""#), "{answer}");
+    assert_eq!(
+        outcomes(&relay::verify(&again.0).unwrap()),
+        ["fault:client_gone", "fault:shutdown"]
+    );
+    // Nothing was called by the replay.
+    assert_eq!(upstream.requests().len(), 1);
+}
+
 #[test]
 fn nothing_listening_upstream_is_a_recorded_connect_fault() {
     // An address nothing listens on: bound, read, let go.
@@ -1014,8 +1122,9 @@ fn the_report_reads_the_record_through_this_servers_own_edge_and_lane_r() {
         "  prepared: 2 of 3; refused by reason: \"transduce.chat: the chat template build does not implement a tool list\" 1\n",
         "  prompt tokens, prepared requests in order: 8 18\n",
         "  prompt tokens: min 8 / median 8 / p90 8 / max 18 (n=2)\n",
-        "  requests after the first that hold an earlier request's whole prompt as their prefix: 1 of 1\n",
-        "  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): none\n",
+        "  requests after the first that hold an earlier request's whole context as their prefix: 1 of 1\n",
+        "  requests that rewrite earlier context (exchange: tokens kept of the context of the prepared request before it): none\n",
+        "  requests that keep an earlier context whole and do not go on with its generation prompt (exchange: tokens kept of the generation prompt): none\n",
         "  prefix an earlier request already held: 8 of 18 prompt tokens after the first request (0.4444)\n",
         "  replies walked: 2; replies whose text the tokenizer refused: 0\n",
         // Reply 1 is [256]: the store drafts [257 256 258 ;] after "<x>a:",
@@ -1051,10 +1160,11 @@ fn the_report_reads_the_record_through_this_servers_own_edge_and_lane_r() {
 /// prefix cache and where, or the count alone sends a reader to a debugger.
 #[test]
 fn the_report_names_the_request_that_rewrites_earlier_context() {
-    // Prompt 1 is "<x>u:abc;<x>a:" = [259 u : 257 ; 259 a :], 8 ids. Prompt 2
-    // is "<x>u:ab;<x>a:" = [259 u : 256 ; 259 a :], 8 ids, and shares only
-    // [259 u :] with prompt 1. Prompt 3 extends prompt 2 by its reply and a
-    // second user turn, so it is not named.
+    // Prompt 1 is "<x>u:abc;<x>a:" = [259 u : 257 ; 259 a :], 8 ids, of which
+    // the last 3 are the generation prompt and the first 5 the context.
+    // Prompt 2 is "<x>u:ab;<x>a:" = [259 u : 256 ; 259 a :], 8 ids, and shares
+    // only [259 u :] with prompt 1: 3 of its 5 context ids. Prompt 3 extends
+    // prompt 2 by its reply and a second user turn, so it is not named.
     let ask_1 = r#"{"messages":[{"role":"user","content":"abc"}],"temperature":0,"max_tokens":4}"#;
     let ask_2 = r#"{"messages":[{"role":"user","content":"ab"}],"temperature":0,"max_tokens":4}"#;
     let ask_3 = r#"{"messages":[{"role":"user","content":"ab"},{"role":"assistant","content":"ab"},{"role":"user","content":"aa"}],"temperature":0,"max_tokens":4}"#;
@@ -1087,10 +1197,109 @@ fn the_report_names_the_request_that_rewrites_earlier_context() {
     for line in [
         "  prepared: 3 of 3; refused by reason: none\n",
         "  prompt tokens, prepared requests in order: 8 8 18\n",
-        "  requests after the first that hold an earlier request's whole prompt as their prefix: 1 of 2\n",
-        "  requests that rewrite earlier context (exchange: tokens kept of the prepared prompt before it): 2: 3 of 8\n",
+        "  requests after the first that hold an earlier request's whole context as their prefix: 1 of 2\n",
+        "  requests that rewrite earlier context (exchange: tokens kept of the context of the prepared request before it): 2: 3 of 5\n",
+        "  requests that keep an earlier context whole and do not go on with its generation prompt (exchange: tokens kept of the generation prompt): none\n",
         // 3 held by request 2, 8 by request 3, of 8 + 18.
         "  prefix an earlier request already held: 11 of 26 prompt tokens after the first request (0.4231)\n",
+    ] {
+        assert!(text.contains(line), "no line {line:?} in:\n{text}");
+    }
+}
+
+/// Packet HAR-LATE: a rewrite whose request offers other tools than the
+/// request before it is marked with that cause. The test template renders
+/// no tool list, so the two requests differ in `tools` by an empty list
+/// against none: what the mark compares is the request's `tools` value.
+#[test]
+fn a_rewrite_whose_tool_list_changed_is_marked() {
+    let ask_1 = r#"{"messages":[{"role":"user","content":"abc"}],"temperature":0,"max_tokens":4}"#;
+    let ask_2 = r#"{"messages":[{"role":"user","content":"ab"}],"tools":[],"temperature":0,"max_tokens":4}"#;
+    let ask_3 =
+        r#"{"messages":[{"role":"user","content":"a"}],"tools":[],"temperature":0,"max_tokens":4}"#;
+    let upstream = Upstream::start(vec![
+        Reply::Json(200, completion("ab", 8, 1)),
+        Reply::Json(200, completion("ab", 8, 1)),
+        Reply::Json(200, completion("ab", 8, 1)),
+    ]);
+    let run = Dir::new("relay-report-tools");
+    let (srv, addr) = live(&upstream, &run.0, &[]);
+    for ask in [ask_1, ask_2, ask_3] {
+        let (status, _, _) = http(addr, "POST", "/v1/chat/completions", ask);
+        assert_eq!(status, "HTTP/1.1 200 OK");
+    }
+    assert_eq!(srv.terminate().0, 0);
+    let edge = text_edge();
+    let limits = om_server::ServerConfig::default();
+    let text = report(
+        &run.0,
+        &Inputs {
+            text: Some(&edge),
+            recall: None,
+            harness_run: None,
+            max_prompt_tokens: limits.max_prompt_tokens,
+            max_new_tokens: limits.max_new_tokens,
+        },
+    )
+    .unwrap();
+    println!("{text}");
+    // Request 2 rewrites request 1's context and offers another tool list;
+    // request 3 rewrites request 2's with the same list, and is not marked.
+    let line = "  requests that rewrite earlier context (exchange: tokens kept of the context of the prepared request before it): 2: 3 of 5 (tool list changed), 3: 3 of 5\n";
+    assert!(text.contains(line), "no line {line:?} in:\n{text}");
+}
+
+/// Card 4.9 a (finding F-L8 of the re-run): the generation prompt is the
+/// server opening the reply, not context the client sent. A later request
+/// that keeps every earlier message and puts something else where the
+/// generation prompt stood (the reply's own reasoning block, or the next user
+/// turn after a call nobody answered) rewrites nothing, and is listed apart
+/// from the requests that do.
+#[test]
+fn a_request_that_leaves_only_the_generation_prompt_is_not_a_rewrite() {
+    // Prompt 1 is "<x>u:abc;<x>a:" = [259 u : 257 ; 259 a :]: context 5 ids,
+    // generation prompt [259 a :]. Request 2 follows with no reply between
+    // (the call was abandoned): "<x>u:abc;<x>u:aa;<x>a:" keeps the 5 context
+    // ids and [259] of the generation prompt, then goes on with a user turn.
+    // Request 3 changes the first message: 3 of request 2's 10 context ids.
+    let ask_1 = r#"{"messages":[{"role":"user","content":"abc"}],"temperature":0,"max_tokens":4}"#;
+    let ask_2 = r#"{"messages":[{"role":"user","content":"abc"},{"role":"user","content":"aa"}],"temperature":0,"max_tokens":4}"#;
+    let ask_3 = r#"{"messages":[{"role":"user","content":"ab"},{"role":"user","content":"aa"}],"temperature":0,"max_tokens":4}"#;
+    let upstream = Upstream::start(vec![
+        Reply::Json(200, completion("ab", 8, 1)),
+        Reply::Json(200, completion("ab", 13, 1)),
+        Reply::Json(200, completion("ab", 13, 1)),
+    ]);
+    let run = Dir::new("relay-report-generation-prompt");
+    let (srv, addr) = live(&upstream, &run.0, &[]);
+    for ask in [ask_1, ask_2, ask_3] {
+        let (status, _, _) = http(addr, "POST", "/v1/chat/completions", ask);
+        assert_eq!(status, "HTTP/1.1 200 OK");
+    }
+    assert_eq!(srv.terminate().0, 0);
+    let edge = text_edge();
+    let limits = om_server::ServerConfig::default();
+    let text = report(
+        &run.0,
+        &Inputs {
+            text: Some(&edge),
+            recall: None,
+            harness_run: None,
+            max_prompt_tokens: limits.max_prompt_tokens,
+            max_new_tokens: limits.max_new_tokens,
+        },
+    )
+    .unwrap();
+    println!("{text}");
+    for line in [
+        "  prepared: 3 of 3; refused by reason: none\n",
+        "  prompt tokens, prepared requests in order: 8 13 13\n",
+        "  requests after the first that hold an earlier request's whole context as their prefix: 1 of 2\n",
+        "  requests that rewrite earlier context (exchange: tokens kept of the context of the prepared request before it): 3: 3 of 10\n",
+        "  requests that keep an earlier context whole and do not go on with its generation prompt (exchange: tokens kept of the generation prompt): 2: 1 of 3\n",
+        // A cache holds the generation prompt's tokens too: 6 of request 1's
+        // 8 by request 2, 3 by request 3, of 13 + 13.
+        "  prefix an earlier request already held: 9 of 26 prompt tokens after the first request (0.3462)\n",
     ] {
         assert!(text.contains(line), "no line {line:?} in:\n{text}");
     }

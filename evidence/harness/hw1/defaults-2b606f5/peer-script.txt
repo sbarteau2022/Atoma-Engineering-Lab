@@ -1,0 +1,2 @@
+call	c1	shell	{"script":"echo hw1 > made.txt; echo done"}
+finish-call

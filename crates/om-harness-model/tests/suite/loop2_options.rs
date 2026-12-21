@@ -1,0 +1,401 @@
+//! The run policy options of `om-loop` (packet LOOP-2): `--hooks`,
+//! `--build-tool`, `--stall-limit` and `--memory`, each driven through the
+//! command as the program it is, against the protocol peer (a conformance
+//! fixture, not a model: each test chooses the replies), the real process
+//! executor and the real checker. With the build feature `edge`, the memory
+//! is the real `om-memory` shard; without it, the run is refused at start.
+//!
+//! Provenance: written in this repository (packet LOOP-2, 2026-12-18).
+
+use super::common::*;
+use om_harness::{replay_loop, DirStore, LoopLog};
+use om_ir::harness::Digest32;
+use om_ir::harness_loop::{
+    CallRefusal, Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, LoopPlan, NoteKind,
+    TurnBody,
+};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+    Command::new(recorder_path())
+        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+        .arg(out)
+        .args(["--context-window", "8192", "--tokens-unlimited"])
+        .args(extra)
+        .arg(task)
+        .output()
+        .expect("om-loop did not start")
+}
+
+fn ok(result: &Output) {
+    assert!(
+        result.status.success(),
+        "status={} stdout={} stderr={}",
+        result.status,
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+fn task_file(dir: &TempDir) -> PathBuf {
+    let path = dir.path().join("task.txt");
+    std::fs::write(&path, "Look at the pump and say what is wrong.").unwrap();
+    path
+}
+
+fn hex(text: &str) -> Digest32 {
+    let text = text.trim();
+    assert_eq!(text.len(), 64, "{text}");
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+    }
+    Digest32(out)
+}
+
+/// The plan, the verified log, and the head replay reaches from the store
+/// the run left (nothing else: no endpoint, no executor, no memory).
+fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
+    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+    assert_eq!(again.log.head(), head, "replay gave another chain");
+    (plan, log)
+}
+
+fn turns(log: &LoopLog) -> Vec<TurnBody> {
+    log.entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Turn(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn run_txt(out: &Path) -> String {
+    std::fs::read_to_string(out.join("run.txt")).unwrap()
+}
+
+fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
+    format!("call\t{id}\t{tool}\t{args}")
+}
+
+#[test]
+fn the_hooks_option_records_the_readings_and_the_servers_request_id() {
+    let peer = Peer::start(&[
+        &format!(
+            "served\t77\t{}",
+            json_call("c1", "shell", serde_json::json!({"script": "echo hi"}))
+        ),
+        "served\t78\tfinish-call",
+    ]);
+    let dir = TempDir::new("loop2-hooks");
+    let out = dir.path().join("run");
+    ok(&om_loop(&peer, &out, &task_file(&dir), &["--hooks"]));
+    assert!(run_txt(&out).contains("replay: the same chain"));
+    let (plan, log) = read_run(&out);
+    assert!(plan.parts().policy.hooks);
+    let mut served = Vec::new();
+    let (mut after_model, mut after_tool) = (0, 0);
+    for e in log.entries() {
+        match &e.body().kind {
+            EntryKind::Served {
+                turn,
+                attempt,
+                request_id,
+            } => served.push((*turn, *attempt, *request_id)),
+            EntryKind::Input { point, .. } => match point {
+                InputPoint::AfterModel(_) => after_model += 1,
+                InputPoint::AfterTool(_) => after_tool += 1,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    assert_eq!(served, vec![(1, 1, 77), (2, 1, 78)]);
+    assert_eq!((after_model, after_tool), (2, 1));
+    // The transcript keeps the exchange as it always did: the header is not
+    // written into it.
+    let meta = std::fs::read_to_string(out.join("transcript/001-response.meta")).unwrap();
+    assert!(!meta.contains("77"), "{meta}");
+
+    // `om-loop index` projects the id and the latencies the readings give.
+    let p = om_telemetry::project_folder(&out).unwrap();
+    let ids: Vec<_> = p.model_calls.iter().map(|m| m.request_id).collect();
+    assert_eq!(ids, vec![Some(77), Some(78)]);
+    assert!(p.model_calls.iter().all(|m| m.latency_millis.is_some()));
+    let latency: Vec<_> = p
+        .tool_calls
+        .iter()
+        .map(|t| (t.tool_name.as_deref(), t.latency_millis.is_some()))
+        .collect();
+    // A finish without a verifier runs nothing, so no reading follows it.
+    assert_eq!(
+        latency,
+        vec![(Some("shell"), true), (Some("finish"), false)]
+    );
+    indexed(&dir, &out);
+}
+
+/// `om-loop index` takes the run and `--verify` proves the file holds it.
+fn indexed(dir: &TempDir, out: &Path) {
+    let db = dir.path().join("telemetry.db");
+    for flags in [&[][..], &["--verify"][..]] {
+        let done = Command::new(recorder_path())
+            .arg("index")
+            .args(flags)
+            .arg(&db)
+            .arg(out)
+            .output()
+            .unwrap();
+        ok(&done);
+    }
+}
+
+#[test]
+fn the_build_tool_option_refuses_the_build_until_research_and_a_hypothesis_are_held() {
+    let peer = Peer::start(&[
+        &json_call("c1", "shell", serde_json::json!({"script": "echo early"})),
+        &json_call(
+            "c2",
+            "note_research",
+            serde_json::json!({"finding": "the valve is loose", "question": "why does it leak", "source": "the pump manual"}),
+        ),
+        &json_call(
+            "c3",
+            "state_hypothesis",
+            serde_json::json!({"claim": "tightening the valve stops the leak", "refuted_if": "it still leaks", "test": "run the pump"}),
+        ),
+        &json_call("c4", "shell", serde_json::json!({"script": "echo built"})),
+        "finish-call",
+    ]);
+    let dir = TempDir::new("loop2-phases");
+    let out = dir.path().join("run");
+    ok(&om_loop(
+        &peer,
+        &out,
+        &task_file(&dir),
+        &["--build-tool", "shell"],
+    ));
+    let text = run_txt(&out);
+    assert!(text.contains("outcome: Finished"), "{text}");
+    let (plan, log) = read_run(&out);
+    assert_eq!(
+        plan.parts().policy.phases.as_ref().unwrap().build_tools,
+        vec![b"shell".to_vec()]
+    );
+    let t = turns(&log);
+    assert_eq!(
+        t[0].calls[0].disposition,
+        Disposition::Refused(CallRefusal::PhaseMissing {
+            research: true,
+            hypothesis: true
+        })
+    );
+    assert!(matches!(
+        t[1].calls[0].disposition,
+        Disposition::Noted {
+            kind: NoteKind::Research,
+            ..
+        }
+    ));
+    assert!(matches!(
+        t[2].calls[0].disposition,
+        Disposition::Noted {
+            kind: NoteKind::Hypothesis,
+            ..
+        }
+    ));
+    assert!(matches!(t[3].calls[0].disposition, Disposition::Ran { .. }));
+    // The model is told what is missing.
+    let second = String::from_utf8(peer.request_body(2)).unwrap();
+    assert!(second.contains("research"), "{second}");
+}
+
+#[test]
+fn a_build_tool_the_plan_does_not_declare_is_refused_and_so_is_a_stall_limit_without_a_gate() {
+    let peer = Peer::start(&["finish-call"]);
+    let dir = TempDir::new("loop2-refusals");
+    let result = om_loop(
+        &peer,
+        &dir.path().join("a"),
+        &task_file(&dir),
+        &["--build-tool", "compile"],
+    );
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("a build tool names no declared tool"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let result = om_loop(
+        &peer,
+        &dir.path().join("b"),
+        &task_file(&dir),
+        &["--stall-limit", "2"],
+    );
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("--stall-limit needs --verifier"));
+    let result = om_loop(
+        &peer,
+        &dir.path().join("c"),
+        &task_file(&dir),
+        &["--memory-recall-k", "3"],
+    );
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("--memory-recall-k needs --memory"));
+}
+
+#[test]
+fn the_stall_limit_option_records_each_attempt_and_closes_a_stalled_run() {
+    // The same manifest twice: the checker's findings do not move, no memory
+    // entry is new, so the second attempt is stalled and the limit of one
+    // closes the run. A shell call between them makes the approach differ.
+    let attempt = |answers: u32| {
+        json_call(
+            &format!("f{answers}"),
+            "finish",
+            serde_json::json!({"answers": answers, "cause": "the check", "changes": format!("try {answers}"), "summary": "{}"}),
+        )
+    };
+    let peer = Peer::start(&[
+        &attempt(0),
+        &json_call("c1", "shell", serde_json::json!({"script": "echo look"})),
+        &attempt(1),
+    ]);
+    let dir = TempDir::new("loop2-attempts");
+    let out = dir.path().join("run");
+    ok(&om_loop(
+        &peer,
+        &out,
+        &task_file(&dir),
+        &["--verifier", "engineering_verify", "--stall-limit", "1"],
+    ));
+    let text = run_txt(&out);
+    assert!(text.contains("outcome: Stalled"), "{text}");
+    assert!(text.contains("replay: the same chain"), "{text}");
+    let (_, log) = read_run(&out);
+    let attempts: Vec<_> = log
+        .entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Attempt(a) => Some(*a),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!((attempts[0].number, attempts[0].answers), (1, 0));
+    assert!(attempts[0].moved && !attempts[0].stalled);
+    assert_eq!((attempts[1].number, attempts[1].answers), (2, 1));
+    assert!(!attempts[1].moved && attempts[1].stalled);
+    assert_eq!(attempts[1].stalled_total, 1);
+    assert!(matches!(attempts[1].result, GateResult::Failed { .. }));
+    assert_ne!(attempts[0].approach, attempts[1].approach);
+    match log.entries().last().unwrap().body().kind {
+        EntryKind::Close { outcome, .. } => assert_eq!(outcome, LoopOutcome::Stalled),
+        ref other => panic!("{other:?}"),
+    }
+    let p = om_telemetry::project_folder(&out).unwrap();
+    let choices: Vec<_> = p
+        .decisions
+        .iter()
+        .filter(|d| d.kind == om_telemetry::DecisionKind::Attempt)
+        .map(|d| d.choice.as_str())
+        .collect();
+    assert_eq!(choices, vec!["moved", "stalled"]);
+    assert_eq!(p.runs[0].outcome.as_deref(), Some("stalled"));
+    indexed(&dir, &out);
+}
+
+#[cfg(not(feature = "edge"))]
+#[test]
+fn without_the_edge_feature_a_memory_run_is_refused_at_start_naming_the_feature() {
+    let peer = Peer::start(&["finish-call"]);
+    let dir = TempDir::new("loop2-no-edge");
+    let out = dir.path().join("run");
+    let shard = dir.path().join("shard");
+    let result = om_loop(
+        &peer,
+        &out,
+        &task_file(&dir),
+        &["--memory", shard.to_str().unwrap()],
+    );
+    assert_eq!(result.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("--features edge"), "{stderr}");
+    assert!(!out.exists() && !shard.exists(), "nothing is written");
+}
+
+/// H-LOOP-6 against the real shard: the answers are kept by digest and the
+/// run replays to the same head with the shard deleted.
+#[cfg(feature = "edge")]
+#[test]
+fn with_the_edge_feature_the_run_commits_and_recalls_and_replays_with_the_shard_deleted() {
+    use om_harness::DeliverableStore;
+    use om_ir::harness_loop::{MemoryAnswer, MemoryOp};
+    let peer = Peer::start(&[
+        &json_call(
+            "m1",
+            "memory_commit",
+            serde_json::json!({"summary": "the pump leaks because the inlet valve is loose"}),
+        ),
+        &json_call(
+            "m2",
+            "memory_recall",
+            serde_json::json!({"query": "inlet valve"}),
+        ),
+        "finish-call",
+    ]);
+    let dir = TempDir::new("loop2-edge");
+    let out = dir.path().join("run");
+    let shard = dir.path().join("shard");
+    ok(&om_loop(
+        &peer,
+        &out,
+        &task_file(&dir),
+        &[
+            "--memory",
+            shard.to_str().unwrap(),
+            "--memory-recall-k",
+            "3",
+        ],
+    ));
+    let text = run_txt(&out);
+    assert!(text.contains("outcome: Finished"), "{text}");
+    std::fs::remove_dir_all(&shard).unwrap();
+    let (plan, log) = read_run(&out);
+    assert_eq!(plan.parts().policy.memory.as_ref().unwrap().recall_limit, 3);
+    let store = DirStore::open(out.join("store")).unwrap();
+    let t = turns(&log);
+    let answer = |i: usize| match t[i].calls[0].disposition {
+        Disposition::Memory { op, answer, .. } => (
+            op,
+            MemoryAnswer::decode(&store.get(&answer).unwrap().unwrap()).unwrap(),
+        ),
+        ref other => panic!("{other:?}"),
+    };
+    match answer(0) {
+        (
+            MemoryOp::Commit,
+            MemoryAnswer::Committed {
+                already_present, ..
+            },
+        ) => {
+            assert!(!already_present)
+        }
+        other => panic!("{other:?}"),
+    }
+    match answer(1) {
+        (MemoryOp::Recall, MemoryAnswer::Recalled { hits, .. }) => {
+            assert_eq!(hits.len(), 1);
+            assert_eq!(
+                hits[0].text,
+                b"the pump leaks because the inlet valve is loose"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}

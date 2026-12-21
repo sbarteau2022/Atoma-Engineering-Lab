@@ -65,6 +65,9 @@
 //!
 //! - Sampling is greedy and a request has no deadline: the edge has no field
 //!   for either, and none is invented. The scheduler's tick is never advanced.
+//! - A request's lane (packet SC-3) is submitted and recorded as the body
+//!   gave it, interactive when it gave none; the scheduler does not act on
+//!   it yet (packets SC-1 and SC-2 will).
 //! - The regulator is `Shadow` or `Off`. `Acting` cannot be chosen here.
 //! - Request ids in the run record are the driver's tickets (1, 2, ...), not
 //!   the edge's `x-om-request-id`, which also counts requests refused before
@@ -133,6 +136,10 @@ pub struct BackendConfig {
     /// Steps in flight, 1 or 2 (packet ASYNC-1, ONE_MIND.md §3.4.1.1). The
     /// driver refuses any other number.
     pub pipeline_depth: u32,
+    /// The scheduler policy (packet SC-7, `--sched-policy`). The step cost
+    /// is always the executor's own (`StepCost::Reported`): a stated table
+    /// is a simulation input and is not served.
+    pub sched_policy: om_drive::SchedPolicy,
 }
 
 /// A running backend: the driver thread and the bridge that feeds
@@ -165,6 +172,7 @@ impl Backend {
             regulator,
             max_positions,
             pipeline_depth,
+            sched_policy,
         } = cfg;
         prepare_run_dir(run_dir)?;
         let faults = Arc::new(Faults::default());
@@ -175,11 +183,20 @@ impl Backend {
             None => sched.max_running,
         };
         let drive = DriveConfig {
-            regulator: regulator_policy(regulator.mode(), entries, unit_weights()?)?,
+            // With the lane on, its length is under the throttle, whose
+            // base must be the lane's longest draft.
+            regulator: match spec.draft {
+                Some(_) => {
+                    om_drive::lane_regulator_policy(regulator.mode(), entries, unit_weights()?)?
+                }
+                None => regulator_policy(regulator.mode(), entries, unit_weights()?)?,
+            },
             sched,
             ms_per_tick: 1,
             pipeline_depth,
             length_history: om_drive::LengthHistory::Withheld,
+            sched_policy,
+            step_cost: om_drive::StepCost::Reported,
         };
         // Packet F3-CAPTURE: the depth the driver serves, and why it is not
         // the one asked.
@@ -200,6 +217,7 @@ impl Backend {
             pipeline_depth: served.depth,
             pipeline_depth_asked: served.asked,
             no_step_ahead: served.no_ahead.map(|n| n.name()),
+            sched_policy: sched_policy.name(),
             ingress,
             faults: Arc::clone(&faults),
         };
@@ -428,6 +446,7 @@ async fn submit_one(b: &Bridge, sub: Submission) {
         cache_salt: b.salt.clone(),
         deadline: None,
         spans: if b.typed { request.spans } else { None },
+        lane: request.lane,
     };
     // Awaited to its answer: the bridge takes the next submission only after
     // this one is applied, so the driver's input log is the edge's order.

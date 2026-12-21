@@ -1,0 +1,56 @@
+--- replay1 8bit
+8bit: 413 lines compared with R-033, 0 differ, 0 extra
+first concurrent pass: 100 of 100 replies equal the same prompt alone
+second concurrent pass: 100 of 100 replies equal the same prompt alone
+R-030 case new-a: first 13 of 32 tokens equal; position 13 is not decided by the float32 pass, whose near-ties are 24,16,21,23,20,22,19; ours 16
+R-030 case new-b: first 0 of 32 tokens equal; position 0 is not decided by the float32 pass, whose near-ties are 6000,2880; ours 6000
+R-030 case new-c: first 4 of 32 tokens equal; position 4 is not decided by the float32 pass, whose near-ties are 9705,5728,716,5576; ours 9705
+R-030 case held-b: first 18 of 32 tokens equal; position 18 is not decided by the float32 pass, whose near-ties are 2002,12609; ours 12609
+R-030 case held-d: first 19 of 32 tokens equal; position 19 is not decided by the float32 pass, whose near-ties are 8320,735,554; ours 8320
+R-030 cases with the same 32 greedy tokens: 8 of 13
+1024-token prompt: first token after 2298 ms
+stream 0: gap before: median 40.5 ms, longest 144.1 ms; during the prefill: 16 tokens, median 140.8 ms, longest 144.4 ms
+stream 1: gap before: median 40.3 ms, longest 41.8 ms; during the prefill: 16 tokens, median 140.8 ms, longest 144.4 ms
+stream 2: gap before: median 40.6 ms, longest 144.1 ms; during the prefill: 17 tokens, median 140.8 ms, longest 144.5 ms
+verdict: PASS
+verify-run: verified;  inputs=10877 plans_rerun=5272 plans_failed_as_logged=0 decisions=12706 core_entries=9919 regulator_receipts=10444
+--- replay1 4bit
+4bit: 413 lines compared with R-033, 0 differ, 0 extra
+first concurrent pass: 100 of 100 replies equal the same prompt alone
+second concurrent pass: 100 of 100 replies equal the same prompt alone
+R-030 case new-c: first 15 of 32 tokens equal; position 15 is not decided by the float32 pass, whose near-ties are 9705,2923,18834,716; ours 9705
+R-030 cases with the same 32 greedy tokens: 12 of 13
+1024-token prompt: first token after 2004 ms
+stream 0: gap before: median 36.4 ms, longest 38.2 ms; during the prefill: 17 tokens, median 122.4 ms, longest 126.2 ms
+stream 1: gap before: median 36.3 ms, longest 38.1 ms; during the prefill: 17 tokens, median 122.4 ms, longest 126.2 ms
+stream 2: gap before: median 36.5 ms, longest 219.1 ms; during the prefill: 17 tokens, median 122.4 ms, longest 126.2 ms
+verdict: PASS
+verify-run: verified;  inputs=10877 plans_rerun=5272 plans_failed_as_logged=0 decisions=12706 core_entries=9919 regulator_receipts=10444
+--- replay2 8bit
+8bit: 413 lines compared with R-033, 0 differ, 0 extra
+first concurrent pass: 100 of 100 replies equal the same prompt alone
+second concurrent pass: 100 of 100 replies equal the same prompt alone
+R-030 case new-a: first 13 of 32 tokens equal; position 13 is not decided by the float32 pass, whose near-ties are 24,16,21,23,20,22,19; ours 16
+R-030 case new-b: first 0 of 32 tokens equal; position 0 is not decided by the float32 pass, whose near-ties are 6000,2880; ours 6000
+R-030 case new-c: first 4 of 32 tokens equal; position 4 is not decided by the float32 pass, whose near-ties are 9705,5728,716,5576; ours 9705
+R-030 case held-b: first 18 of 32 tokens equal; position 18 is not decided by the float32 pass, whose near-ties are 2002,12609; ours 12609
+R-030 case held-d: first 19 of 32 tokens equal; position 19 is not decided by the float32 pass, whose near-ties are 8320,735,554; ours 8320
+R-030 cases with the same 32 greedy tokens: 8 of 13
+1024-token prompt: first token after 1969 ms
+stream 0: gap before: median 43.4 ms, longest 71.4 ms; during the prefill: 16 tokens, median 121.7 ms, longest 126.3 ms
+stream 1: gap before: median 43.4 ms, longest 71.4 ms; during the prefill: 17 tokens, median 121.7 ms, longest 128.6 ms
+stream 2: gap before: median 43.6 ms, longest 192.6 ms; during the prefill: 17 tokens, median 121.7 ms, longest 128.6 ms
+verdict: PASS
+verify-run: verified;  inputs=10877 plans_rerun=5272 plans_failed_as_logged=0 decisions=12706 core_entries=9919 regulator_receipts=10444
+--- replay2 4bit
+4bit: 413 lines compared with R-033, 0 differ, 0 extra
+first concurrent pass: 100 of 100 replies equal the same prompt alone
+second concurrent pass: 100 of 100 replies equal the same prompt alone
+R-030 case new-c: first 15 of 32 tokens equal; position 15 is not decided by the float32 pass, whose near-ties are 9705,2923,18834,716; ours 9705
+R-030 cases with the same 32 greedy tokens: 12 of 13
+1024-token prompt: first token after 1852 ms
+stream 0: gap before: median 38.9 ms, longest 58.6 ms; during the prefill: 16 tokens, median 112.9 ms, longest 122.3 ms
+stream 1: gap before: median 38.9 ms, longest 58.6 ms; during the prefill: 16 tokens, median 112.9 ms, longest 122.3 ms
+stream 2: gap before: median 38.9 ms, longest 172.7 ms; during the prefill: 17 tokens, median 112.9 ms, longest 122.3 ms
+verdict: PASS
+verify-run: verified;  inputs=10879 plans_rerun=5273 plans_failed_as_logged=0 decisions=12708 core_entries=9919 regulator_receipts=10444

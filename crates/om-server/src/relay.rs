@@ -13,7 +13,8 @@
 //!
 //! - **Record** ([`Record`]): `exchanges/NNNNNN.request.json` (the client's
 //!   bytes), `NNNNNN.forwarded.json` (what was sent upstream: the same object
-//!   with `model` set to the upstream's id) and `NNNNNN.response.body`;
+//!   with `model` set to the upstream's id and a `lane` member, this server's
+//!   own, checked and removed) and `NNNNNN.response.body`;
 //!   `relay.log`, one tab-separated line per exchange, each ending in the
 //!   chain digest `SHA-256("om-relay-v1" ‖ previous digest ‖ line)`;
 //!   `relay.head`, the last digest in hex. Durations are not in the chain
@@ -23,7 +24,10 @@
 //!   recorded outcome is replayed, faults included: the k-th request with the
 //!   same bytes gets the k-th outcome recorded for them, and past the end the
 //!   last one stands. A request the record does not hold is a `replay_miss`,
-//!   never a call.
+//!   never a call. One recorded outcome has no answer to give: `client_gone`
+//!   means the live client left with nothing, so the replay gives nothing
+//!   either and holds the exchange until this client leaves (recorded again
+//!   as `client_gone`) or the relay is stopped.
 //! - **When an exchange ends**: on the upstream's answer, on the relay's time
 //!   limit, when the client leaves (`client_gone`) or when the relay is told
 //!   to stop (`shutdown`). In the last two the upstream connection is closed
@@ -214,8 +218,10 @@ fn known_fault(word: &str) -> Option<&'static str> {
 }
 
 /// The status the edge answers for a fault, by its word, so a replayed fault
-/// is answered as the live one was. `client_gone` is never answered live
-/// (nobody is there); replayed, it is the wait that ended with no answer.
+/// is answered as the live one was. `client_gone` is answered neither live
+/// nor replayed: nobody is there when it is recorded (a replay holds such an
+/// exchange until its own client has left). Its status is what the edge
+/// writes to a connection that is already closed.
 fn fault_status(word: &str) -> StatusCode {
     match word {
         "timeout" | "client_gone" => StatusCode::GATEWAY_TIMEOUT,
@@ -771,6 +777,16 @@ impl Relay {
                     .into(),
             ));
         }
+        // Packet SC-3: the lane is this server's scheduling member, read by
+        // the engine routes' rules and not forwarded. The relay schedules
+        // nothing, and an upstream that refuses unknown members would refuse
+        // the call; dropping it also keeps the forwarded bytes, which a
+        // replay is keyed by, those of a body without one.
+        if let Some(lane) = obj.remove("lane") {
+            let wire: Option<crate::text::WireLane> = serde_json::from_value(lane)
+                .map_err(|e| Unforwardable(format!("lane: not a valid lane object: {e}")))?;
+            crate::text::lane_of(wire).map_err(|e| Unforwardable(e.to_string()))?;
+        }
         obj.insert("model".into(), self.cfg.model.clone().into());
         Ok(v.to_string().into_bytes())
     }
@@ -783,7 +799,10 @@ impl Relay {
     /// ends on the first of: the upstream's answer, the time limit, the
     /// client leaving, [`Relay::stop`]. On the last two the upstream call is
     /// dropped (its connection closes) and the exchange is recorded as that
-    /// fault, so it is in the record however the wait ended.
+    /// fault, so it is in the record however the wait ended. A replayed
+    /// exchange is answered at once from the record, except a recorded
+    /// `client_gone`, which is held until the client leaves or the relay
+    /// stops.
     pub async fn exchange(
         &self,
         request: Bytes,
@@ -793,7 +812,23 @@ impl Relay {
         let _counted = InFlight::begin(&self.in_flight);
         let started = Instant::now();
         let (outcome, timing) = match &self.cfg.mode {
-            Mode::Replay { .. } => (self.replayed(&forwarded), None),
+            Mode::Replay { .. } => {
+                let got = match self.replayed(&forwarded) {
+                    // The live client was given nothing: it had left. An
+                    // answer here would be one the recorded run never had
+                    // (a harness retries on it), so the exchange is held
+                    // until this client leaves too, or the relay stops.
+                    Err(Fault::Replayed(word)) if word == Fault::ClientGone.word() => {
+                        let mut stopping = self.stopping.subscribe();
+                        tokio::select! {
+                            () = client_gone => Err(Fault::Replayed(word)),
+                            _ = stopping.wait_for(|s| *s) => Err(Fault::Shutdown),
+                        }
+                    }
+                    other => other,
+                };
+                (got, None)
+            }
             Mode::Live {
                 url,
                 bearer,
@@ -1130,6 +1165,50 @@ mod tests {
         );
         assert!(!dst.exists());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Packet SC-3: a body's `lane` is checked by the engine routes' rules and
+    /// not forwarded, so the upstream never sees this server's member and the
+    /// forwarded bytes are those of the same body without it.
+    #[test]
+    fn a_lane_is_checked_and_not_forwarded() {
+        let dir = std::env::temp_dir().join(format!("om-relay-lane-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let relay = Relay::open(RelayConfig {
+            mode: Mode::Live {
+                url: UpstreamUrl::parse("http://127.0.0.1:9/v1").unwrap(),
+                bearer: None,
+                timeout: Duration::from_secs(1),
+            },
+            model: "m".into(),
+            context_window: 8,
+            run_dir: dir.clone(),
+        })
+        .unwrap();
+        let plain = br#"{"messages":[],"max_tokens":3}"#;
+        let want = relay.forwardable(plain).unwrap();
+        assert!(!String::from_utf8_lossy(&want).contains("lane"));
+        let laned = br#"{"messages":[],"max_tokens":3,"lane":{"class":1,"agent":2,"workflow":3}}"#;
+        assert_eq!(relay.forwardable(laned).unwrap(), want);
+        assert_eq!(
+            relay
+                .forwardable(br#"{"messages":[],"max_tokens":3,"lane":null}"#)
+                .unwrap(),
+            want
+        );
+        for (body, why) in [
+            (&br#"{"max_tokens":3,"lane":{"class":8}}"#[..], "class=8"),
+            (br#"{"max_tokens":3,"lane":{"agent":0}}"#, "agent 0"),
+            (
+                br#"{"max_tokens":3,"lane":{"rank":1}}"#,
+                "not a valid lane object",
+            ),
+        ] {
+            let Unforwardable(e) = relay.forwardable(body).unwrap_err();
+            assert!(e.contains(why), "{e}");
+        }
+        drop(relay);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Review N-135-1: only an address written as IPv4 loopback is this

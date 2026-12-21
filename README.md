@@ -8,7 +8,7 @@ One home for the unified Atoma system: an agentic harness with replay as a first
 
 ## Where things stand
 
-<!-- readme-facts: ledger=42 prereg=14 crates=19 -->
+<!-- readme-facts: ledger=46 prereg=18 crates=24 -->
 
 Plan v0.6.10 (draft, awaiting owner review). Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit). No claim about performance against other servers is in our favour yet.
 
@@ -18,8 +18,10 @@ Plan v0.6.10 (draft, awaiting owner review). Measured on one machine, the owner'
 | Serving real tokens | Greedy replies equal the same prompt served alone, 400 of 400, with arrivals mid-generation. | R-033, R-034 |
 | Live requests at the edge | No thread per live request: 10 to 11 process threads from 64 to 4,096 live requests, where the old pump held one each (about 140 at 252). The 256 cap is gone. Cloud CPU, reference engine; not a speed claim, not yet run on the M1. | R-041 |
 | Speed against mlx-lm and oMLX | **Lost** 72 of 72 verdicts. No cross-request batching yet, 64-token prefill pieces. | R-035 |
-| Batched verify and rollback | Exact at 2, 4, 8 and 16 rows. A lookup draft lane exists behind `--draft lookup`, off by default and on the reference engine only; the MLX arm still refuses drafts. Not timed. | R-036, b1-lane-R15 |
+| Batched verify and rollback | Exact at 2, 4, 8 and 16 rows. A lookup draft lane exists behind `--draft lookup`, off by default and on the reference engine only; the MLX arm still refuses drafts. Timed on the M1 under PR-SPEC-S1: one verify pass costs 1.26 to 1.28 single steps at 2 rows and 1.79 to 1.81 at 4 (8-bit), but 13.9 to 14.2 at 8 rows; H1 missed, H2 and H4 hold; the cause at 8 and 16 rows is unmeasured. | R-036, R-042, b1-lane-R15 |
 | Typed context DAG reuse | Exact on served path (48 reuses, 444 pages byte-equal). Nothing about speed. | R-037 |
+| What to keep in the K/V cache | Simulated on 24 recorded agent sessions (frozen PR-MEM-1): the owner's value-density rule recomputes 18% fewer prompt ids than LRU (median of 10 seeds), against a 28.5% ceiling. Not yet run on the engine. | R-043 |
+| Relational lookup over the DAG | Open. Inside single sessions the walk reduces to most-recent-first (R-044). Across sessions (frozen PR-MEM-2B) the joined graph of sessions, files and symbols reads tree-like, and a half-hyperbolic, half-flat space fits it 21.5% better than a flat one while type-preserving rewired copies gain at most 2.5% (frozen PR-SIG-2). That is a fit, not retrieval: the walk is never below recency and above it in 2 of 8 held sessions, too few to decide, and the hyperbolic lookup arm is not yet run. | R-044, R-045, R-046 |
 | Paged decode read | **Closed** on the M1 under PR-PAGED-3. Cause found: the pages are free; reading the new token apart from the cache costs 28 to 51 percent. A write-first read (PR-PAGED-5) is frozen and built (PR 98); its M1 sitting is owed. | R-038, R-039, R-040 |
 | Memory geometry | Hyperbolicity gates run. On the one code graph tested, all-hyperbolic beat flat and mixed curvature, so the mixed-curvature bet failed (fits not fully converged). | R-024, R-028, R-029 |
 | Harness | Fail-closed engine, MCP and model edges, chained receipts and replay. The agent loop has run on `om-server` with a real model; three recorded runs replay from their files. | harness-R15, a-1-harness-server-R15 |
@@ -69,7 +71,7 @@ Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokeniz
 
 | Path | Holds |
 |---|---|
-| `crates/` | 19 Rust crates (`om-*`): edge, scheduler, intel, harness, regulator, DAG, transducer, gates |
+| `crates/` | 24 Rust crates (`om-*`): edge, scheduler, intel, harness, code facts, telemetry, hosted library and export, short-term memory, regulator, DAG, transducer, gates |
 | `native/rt/` | C++ engine core, C ABI, CPU oracle, MLX executor behind a feature |
 | `sandbox/` | Unchanged source copies at pinned commits, never built into the workspace |
 | `evidence/` | Receipts per ledger row; `review/` holds one independent review per subject |

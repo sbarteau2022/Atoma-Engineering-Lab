@@ -24,8 +24,9 @@
 //! - [`abi`]: the step plan and step result, field for field the ABI v3 of
 //!   `native/rt/rt_abi.h`, and the plan builder and validator.
 //! - [`machine`]: [`machine::SchedulerCore`] and [`machine::Session`].
-//! - [`policy`]: the decision points as a trait, and the source's rules as
-//!   the one implementation, [`policy::FcfsLazyLru`].
+//! - [`policy`]: the decision points as a trait, the source's rules as the
+//!   default implementation, [`policy::FcfsLazyLru`], and the reuse policy
+//!   of packet SC-1, [`policy::FcfsReuse`].
 //! - [`record`], [`log`], [`replay`]: the records, the chained logs, replay.
 //! - [`refusal`]: every way the core says no, as data.
 //! - [`determinism`], [`pages`]: the source's seed derivation and block hash.
@@ -33,8 +34,24 @@
 //!
 //! # Stated limits
 //!
-//! - **One policy.** The decision points are a trait; the only implementation
-//!   is the source's rules (`fcfs-lazy-lru`, version 1). The B4 and M6 flags
+//! - **Two policies.** The decision points are a trait; the default is the
+//!   source's rules (`fcfs-lazy-lru`, version 1, digest unchanged), and
+//!   packet SC-1 adds `fcfs-reuse` (version 1: the lowest predicted reuse
+//!   evicted, the lowest expected loss preempted with anti-thrash
+//!   protection, a shrink before a preemption). Measured on the reference
+//!   engine, P1 of the R22 report: 59 steps and 8 preemptions against the
+//!   default's 74 and 24; H-SC-1 (at most 56 and 4) is not met
+//!   (`om-drive/tests/sc1_reuse.rs`). Packet SC-2 adds `fcfs-lane`
+//!   (bounded skip-ahead admission with class order and an overtake bound,
+//!   a re-admission guard, class-first victims): P1 in 56 steps and 7
+//!   preemptions, none preempted more than twice, so H-SC-1 is met on steps
+//!   and on the worst victim and not on preemptions
+//!   (`om-drive/tests/sc2_admission.rs`). Packet SC-2b (`fcfs-lane`
+//!   version 2: class take order, admission preemption of background for
+//!   interactive, the own-class victim cost check, whole-recompute
+//!   re-admission): P1 in 49 steps and 5 preemptions, worst victim 2, still
+//!   not met on preemptions; the mixed-lane interactive request's first
+//!   token in 1 step, its stated bound of 3 met. The B4 and M6 flags
 //!   of the source (calibrated budget, superpage, SRPT, prefix-hit order,
 //!   weighted budget, session hazard, spill) are off by default there, have
 //!   no caller, and rest on simulated evidence; they are not here.
@@ -72,7 +89,7 @@ pub mod types;
 pub use abi::{StepPlan, StepResult};
 pub use log::{DecisionLog, DecisionReceipt, InputLog, InputReceipt};
 pub use machine::{never_ahead, Applied, NoAhead, Output, SchedulerCore, Session};
-pub use policy::{FcfsLazyLru, Policy};
+pub use policy::{FcfsLane, FcfsLazyLru, FcfsReuse, Policy};
 pub use record::{Decision, InputEvent};
 pub use refusal::{Refusal, RefusalKind};
 pub use replay::{replay, verify, Replayed};

@@ -372,6 +372,9 @@ pub struct MlxConfig {
     /// nothing has measured ([`check_overlap`]). A configuration that can
     /// never plan a step ahead is served 1 whatever is asked (F3-CAPTURE).
     pub pipeline_depth: u32,
+    /// The scheduler policy (packet SC-7, `--sched-policy`): the same
+    /// `DriveConfig::sched_policy` the reference engine's run gets.
+    pub sched_policy: om_drive::SchedPolicy,
 }
 
 impl Default for MlxConfig {
@@ -388,6 +391,7 @@ impl Default for MlxConfig {
             prefix: PrefixChoice::Off,
             checkpoint_stride: None,
             pipeline_depth: 1,
+            sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         }
     }
 }
@@ -1001,6 +1005,7 @@ pub fn start(
         regulator: cfg.regulator,
         max_positions: Some(cfg.context_tokens),
         pipeline_depth: cfg.pipeline_depth,
+        sched_policy: cfg.sched_policy,
     };
     let kind = EngineKind::Mlx {
         weights_digest: proof.weights_digest.to_string(),

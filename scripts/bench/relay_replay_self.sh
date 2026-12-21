@@ -5,8 +5,12 @@
 # --replay`, its recorded request bytes are sent again in recorded order with
 # no harness, and every answer is compared with what the record holds: for an
 # answer the status and the body bytes, for a fault the status and error code
-# the live edge gives that fault. The replay's own record must then carry the
-# same outcome column. Nothing is called: a replay links no upstream.
+# the live edge gives that fault. A recorded client_gone is the one outcome
+# with no answer (the live client left with nothing; card 4.9 b): the replay
+# holds it, so this script waits 2 s for an answer, counts the exchange as
+# recorded when none came, and leaves, which the replay records as client_gone.
+# The replay's own record must then carry the same outcome column. Nothing is
+# called: a replay links no upstream.
 #
 # The status of each fault word is restated here on purpose, so this check
 # does not read it from the code it checks.
@@ -44,7 +48,7 @@ PY
 
 fault_status() {
   case "$1" in
-    timeout|client_gone) echo 504 ;;
+    timeout) echo 504 ;;
     shutdown) echo 503 ;;
     replay_miss) echo 404 ;;
     *) echo 502 ;;
@@ -75,6 +79,23 @@ for rec in "$@"; do
   while IFS= read -r outcome; do
     total=$((total + 1))
     seq6="$(printf '%06d' "$total")"
+    if [ "$outcome" = outcome=fault:client_gone ]; then
+      # No answer is the recorded outcome: curl's exit 28 is its own limit.
+      rc=0
+      curl -s -o "$work/body" --max-time 2 -X POST \
+        -H 'content-type: application/json' \
+        --data-binary "@$rec/exchanges/$seq6.request.json" "http://$addr/v1/chat/completions" || rc=$?
+      if [ "$rc" = 28 ]; then
+        same=$((same + 1))
+        # The replay writes the exchange when it sees this client gone.
+        for _ in $(seq 1 50); do
+          [ "$(grep -c 'outcome=' "$out/relay.log" || true)" -ge "$total" ] && break; sleep 0.1
+        done
+      else
+        echo "  $rec exchange $total: recorded fault client_gone (no answer), replay answered (curl exit $rc)"
+      fi
+      continue
+    fi
     code="$(curl -s -o "$work/body" -w '%{http_code}' -X POST \
       -H 'content-type: application/json' \
       --data-binary "@$rec/exchanges/$seq6.request.json" "http://$addr/v1/chat/completions")"

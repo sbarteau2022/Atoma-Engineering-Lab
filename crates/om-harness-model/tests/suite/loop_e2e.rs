@@ -42,6 +42,8 @@ fn param(name: &str, ty: ParamType, required: bool) -> ParamDecl {
         ty,
         description: format!("the {name}").into_bytes(),
         required,
+        default: None,
+        format: None,
     }
 }
 
@@ -206,6 +208,7 @@ impl World {
             capabilities,
             archive: None,
             verifier: None,
+            policy: Default::default(),
         })
         .unwrap();
         let store = DirStore::open(dir.path().join("store")).unwrap();

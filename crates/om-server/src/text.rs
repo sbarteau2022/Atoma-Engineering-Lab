@@ -42,9 +42,30 @@
 //!   component of `--tokenizer-dir`), or the request is invalid (400).
 //!
 //! `max_tokens` has no default: a request without it is invalid.
+//!
+//! # The lane (packet SC-3)
+//!
+//! Every generation body (`/v1/generate` and both text routes) may carry a
+//! `lane` object, which is not an OpenAI member:
+//!
+//! ```text
+//! "lane": {"class": 1, "agent": 7, "workflow": 42}
+//! ```
+//!
+//! `class` is a priority rank from 0 to 7, lower more urgent: 0 is
+//! interactive (a person waits on the reply), 1 background (a sub-agent);
+//! 2 to 7 are accepted and unnamed. A class above 7 is refused by name (400).
+//! `agent` and `workflow` are unsigned 64-bit ids; an absent or `null` member
+//! means none, and 0 is refused, because it is not an id. Every member is
+//! optional, and a body with no `lane` (or `"lane": null`) is interactive
+//! with no agent and no workflow: an ordinary client is a person waiting.
+//! Other members inside `lane` are refused. The lane is recorded with the
+//! submit in the scheduler's input log; nothing schedules by it yet. A relay
+//! (`om-server relay`) reads it by the same rules and does not forward it.
 
 use std::path::Path;
 
+use om_ir::lane::{Lane, LaneClass};
 use om_ir::text::{ChatMessage, ChatRequest, Content, ContentPart, Role, Template, TokenId};
 use om_ir::OmError;
 use om_transduce::{compile, TransducerProgram};
@@ -138,10 +159,11 @@ impl TextEdge {
         max_prompt_tokens: usize,
         max_new_tokens: u32,
     ) -> Result<Prepared, OmError> {
-        let (ids, spans, max_tokens, stream, model, tools) = match route {
+        let (ids, spans, max_tokens, stream, model, tools, lane) = match route {
             TextRoute::Completions => {
                 let b: CompletionBody = parse(body)?;
                 self.check_options(b.model.as_deref(), b.temperature, b.top_p, b.n)?;
+                let lane = lane_of(b.lane)?;
                 let run = self.program.render_plain(b.prompt.as_bytes(), b"")?;
                 (
                     run.ids,
@@ -150,14 +172,24 @@ impl TextEdge {
                     b.stream,
                     b.model,
                     Vec::new(),
+                    lane,
                 )
             }
             TextRoute::ChatCompletions => {
-                let b: ChatBody = parse(body)?;
+                let mut b: ChatBody = parse(body)?;
                 self.check_options(b.model.as_deref(), b.temperature, b.top_p, b.n)?;
+                let lane = lane_of(b.lane.take())?;
                 let (request, tools) = b.to_request()?;
                 let run = self.program.render_chat(&self.template, &request, b"")?;
-                (run.ids, run.spans, b.max_tokens, b.stream, b.model, tools)
+                (
+                    run.ids,
+                    run.spans,
+                    b.max_tokens,
+                    b.stream,
+                    b.model,
+                    tools,
+                    lane,
+                )
             }
         };
         if stream && !tools.is_empty() {
@@ -187,6 +219,7 @@ impl TextEdge {
                 max_new_tokens: max_tokens,
                 stop_tokens: self.stop_tokens.clone(),
                 spans: Some(spans),
+                lane,
             },
             stream,
             model,
@@ -243,6 +276,66 @@ impl TextEdge {
     }
 }
 
+/// Wire form of the `lane` member (see the module docs). Wider integers than
+/// the type's are read so that an out-of-range value is refused by this
+/// module's words, not serde's.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WireLane {
+    #[serde(default)]
+    class: Option<u64>,
+    #[serde(default)]
+    agent: Option<u64>,
+    #[serde(default)]
+    workflow: Option<u64>,
+}
+
+/// The lane a body asked for, or the refusal that names what is wrong. No
+/// lane is interactive, with no agent and no workflow.
+pub(crate) fn lane_of(wire: Option<WireLane>) -> Result<Lane, OmError> {
+    let Some(w) = wire else {
+        return Ok(Lane::interactive());
+    };
+    let class = match w.class {
+        None => LaneClass::INTERACTIVE,
+        Some(c) => match u8::try_from(c) {
+            Ok(rank) => LaneClass::from_rank(rank)?,
+            Err(_) => {
+                return Err(OmError::Invalid(format!(
+                    "lane: the class rank is above the most a lane may have (class={c}, max={})",
+                    LaneClass::MAX.rank()
+                )))
+            }
+        },
+    };
+    let id = |field: &str, v: Option<u64>| match v {
+        None => Ok(None),
+        Some(0) => Err(OmError::Invalid(format!(
+            "lane: {field} 0 is not an id; leave the member out (or null) for none"
+        ))),
+        Some(n) => Ok(std::num::NonZeroU64::new(n)),
+    };
+    Ok(Lane {
+        class,
+        agent: id("agent", w.agent)?,
+        workflow: id("workflow", w.workflow)?,
+    })
+}
+
+/// The chat history of a `POST /v1/chat/completions` body as the text edge
+/// reads it before any template is applied: every message, the offered
+/// tools, each earlier call's arguments (which must be a JSON object) and
+/// each tool result's place among the calls before it, refused as
+/// [`TextEdge::prepare`] refuses them. Needs no tokenizer and no template,
+/// so it is the check a client's request bytes can be held to (packet
+/// HAR-ARGS: the harness's requests are tested against it). What the template
+/// then refuses and the options (`temperature`, `n`, `model`) are
+/// [`TextEdge::prepare`]'s and are not checked here.
+pub fn chat_history(body: &[u8]) -> Result<ChatRequest, OmError> {
+    let b: ChatBody = parse(body)?;
+    Ok(b.to_request()?.0)
+}
+
 fn parse<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, OmError> {
     serde_json::from_slice(body)
         .map_err(|e| OmError::Invalid(format!("body is not a valid text request: {e}")))
@@ -270,6 +363,9 @@ struct CompletionBody {
     seed: Option<u64>,
     #[serde(default)]
     n: Option<u32>,
+    /// Packet SC-3 (see the module docs).
+    #[serde(default)]
+    lane: Option<WireLane>,
 }
 
 /// Wire form of `POST /v1/chat/completions`.
@@ -296,6 +392,9 @@ struct ChatBody {
     tools: Vec<Json>,
     #[serde(default)]
     enable_thinking: Option<bool>,
+    /// Packet SC-3 (see the module docs).
+    #[serde(default)]
+    lane: Option<WireLane>,
 }
 
 #[derive(Deserialize)]

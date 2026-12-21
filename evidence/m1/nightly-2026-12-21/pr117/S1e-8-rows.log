@@ -1,0 +1,34 @@
+== 2026-12-21T10:41:45Z BEFORE
+vm.swapusage: total = 8192.00M  used = 7310.62M  free = 881.38M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	41%; discharging; 1:20 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/dev/wt-nightly-1221-a3676bb head a3676bb0b107fc25f63c3da7b87f1440766aa3a35faa9b5c43237c776200b0d4
+== cmd: cargo test --release --offline --features mlx --no-fail-fast -p om-server --test rows -- --nocapture --test-threads=1
+   Compiling futures-task v0.3.34
+   Compiling tower-service v0.3.3
+   Compiling sync_wrapper v1.0.3
+   Compiling futures-util v0.3.34
+   Compiling hyper-util v0.1.22
+   Compiling om-server v0.1.0 (/Users/alexbutkovich/dev/wt-nightly-1221-a3676bb/crates/om-server)
+    Finished `release` profile [optimized] target(s) in 7.84s
+     Running tests/rows.rs (/Users/alexbutkovich/dev/targets/nightly-1221-a3676bb/release/build/om-server/ad291b89e7803be7/out/rows-ad291b89e7803be7)
+
+running 2 tests
+test at_4bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... OM_MLX_MODEL_4BIT: 200 sequence steps in 42 passes equal the same steps alone
+ok
+test at_8bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... OM_MLX_MODEL_8BIT: 200 sequence steps in 42 passes equal the same steps alone
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.59s
+
+== 2026-12-21T10:42:34Z AFTER
+vm.swapusage: total = 8192.00M  used = 7631.75M  free = 560.25M  (encrypted)
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=24445027)	41%; discharging; 1:26 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== exit 0

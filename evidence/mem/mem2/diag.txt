@@ -1,0 +1,3 @@
+diag post-hoc, decides nothing
+lookups 109 budget_binds 93 same_order_T_MRU 96 same_kept_T_MRU 108 positives_alone_fit 66
+files 126 read_by_more_than_one_session 22 session_file_components (sessions, files) [(17, 82), (3, 17), (1, 13), (1, 7), (1, 5), (1, 2)]

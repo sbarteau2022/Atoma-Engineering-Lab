@@ -40,6 +40,12 @@ fn kinds(run: &LoopRun) -> Vec<&'static str> {
             EntryKind::Intent { .. } => "intent",
             EntryKind::Turn(_) => "turn",
             EntryKind::Archive { .. } => "archive",
+            EntryKind::Attempt(_) => "attempt",
+            EntryKind::Served { .. } => "served",
+            EntryKind::Reset(_) => "reset",
+            EntryKind::Handed(_) => "handed",
+            EntryKind::UserTurn(_) => "user_turn",
+            EntryKind::TextYield(_) => "text_yield",
             EntryKind::Close { .. } => "close",
         })
         .collect()
@@ -1200,6 +1206,8 @@ fn remote_parts(mut p: om_ir::harness_loop::LoopPlanParts) -> om_ir::harness_loo
                 ty: om_ir::harness_loop::ParamType::Str { max_bytes: 100 },
                 description: b"the query".to_vec(),
                 required: true,
+                default: None,
+                format: None,
             }],
         },
         target: om_ir::harness_loop::ToolTarget::Tool(remote_id()),
@@ -1286,6 +1294,24 @@ impl om_harness::ToolTransport for OffersOther {
             "this transport is asked nothing in these cases".to_string(),
         ))
     }
+}
+
+/// Packet HAR-SUITE-TOOLS: an engine says whether it holds an executor of
+/// process commands, which a tool executor is not.
+#[test]
+fn an_engine_says_whether_it_holds_a_process_executor() {
+    assert!(!Engine::without_executor().has_process_executor());
+    let tools_only = Engine::without_executor()
+        .attach(om_harness::ToolExecutor::new(OffersOther).unwrap())
+        .unwrap();
+    assert!(!tools_only.has_process_executor());
+    let rig = Rig::new("process-executor-held");
+    assert!(rig.engine.has_process_executor());
+    let both = rig
+        .engine
+        .attach(om_harness::ToolExecutor::new(OffersOther).unwrap())
+        .unwrap();
+    assert!(both.has_process_executor());
 }
 
 #[test]

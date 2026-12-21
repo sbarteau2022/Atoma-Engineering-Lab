@@ -11,6 +11,13 @@
 //! only. It does exactly what talking to an OpenAI-compatible server on the
 //! same machine or the same network needs, and refuses the rest by name.
 //!
+//! The response reader (status line, headers, the three framings, the
+//! deadline) is `om_hosted::http1`, the one reader of both edges since
+//! packet LIB-PORT (2026-12-21); it was written here and moved there
+//! unchanged in what it accepts. This module keeps the URL, the connection
+//! and the request's bytes, and gives the reader's types under their old
+//! names.
+//!
 //! # What it does
 //!
 //! - `POST` with a body and `GET`, `Host`, `Content-Length` and
@@ -39,13 +46,12 @@
 //! the operating system's, through `ToSocketAddrs`; each address is tried in
 //! order within the deadline.
 
+use om_hosted::http1::{read_response, write_all, Deadline};
+pub use om_hosted::http1::{HttpError, Response, MAX_HEADER_BYTES};
 use std::fmt;
-use std::io::{ErrorKind, Read, Write};
+use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::time::{Duration, Instant};
-
-/// The most bytes of status line and headers a response may have.
-pub const MAX_HEADER_BYTES: usize = 64 * 1024;
+use std::time::Duration;
 
 /// A parsed `http://host[:port]/path` URL.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,82 +142,6 @@ impl fmt::Display for Url {
     }
 }
 
-/// Why an exchange failed. Each is a typed fact about the connection, not a
-/// string to be matched.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HttpError {
-    /// The URL is not one this client can use.
-    Url(String),
-    /// The connection could not be made.
-    Connect(String),
-    /// The connection broke while writing or reading.
-    Io(String),
-    /// The wall budget passed.
-    TimedOut,
-    /// The other side ended the connection before the message was whole.
-    Cut(String),
-    /// The other side did not speak HTTP/1.1 as this client reads it.
-    Protocol(String),
-    /// The header section or the body is over its bound.
-    TooLarge(String),
-}
-
-impl fmt::Display for HttpError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            HttpError::Url(m) => write!(f, "http url: {m}"),
-            HttpError::Connect(m) => write!(f, "http connect: {m}"),
-            HttpError::Io(m) => write!(f, "http io: {m}"),
-            HttpError::TimedOut => write!(f, "http: the wall budget passed"),
-            HttpError::Cut(m) => write!(f, "http cut: {m}"),
-            HttpError::Protocol(m) => write!(f, "http protocol: {m}"),
-            HttpError::TooLarge(m) => write!(f, "http too large: {m}"),
-        }
-    }
-}
-
-impl std::error::Error for HttpError {}
-
-/// What came back.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Response {
-    pub status: u16,
-    /// Header names lower-cased, values trimmed, in the order received.
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
-}
-
-impl Response {
-    /// The value of the header called `name` (lower case), if there is
-    /// exactly one; the first if several.
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| v.as_str())
-    }
-}
-
-/// One call's clock.
-struct Deadline(Instant);
-
-impl Deadline {
-    fn left(&self) -> Result<Duration, HttpError> {
-        let now = Instant::now();
-        if now >= self.0 {
-            return Err(HttpError::TimedOut);
-        }
-        Ok((self.0 - now).max(Duration::from_millis(1)))
-    }
-}
-
-fn io_error(e: std::io::Error, doing: &str) -> HttpError {
-    match e.kind() {
-        ErrorKind::WouldBlock | ErrorKind::TimedOut => HttpError::TimedOut,
-        _ => HttpError::Io(format!("{doing}: {e}")),
-    }
-}
-
 fn connect(url: &Url, deadline: &Deadline) -> Result<TcpStream, HttpError> {
     let addrs: Vec<SocketAddr> = (url.host.as_str(), url.port)
         .to_socket_addrs()
@@ -237,334 +167,6 @@ fn connect(url: &Url, deadline: &Deadline) -> Result<TcpStream, HttpError> {
     Err(HttpError::Connect(last))
 }
 
-fn write_all(stream: &mut TcpStream, bytes: &[u8], deadline: &Deadline) -> Result<(), HttpError> {
-    stream
-        .set_write_timeout(Some(deadline.left()?))
-        .map_err(|e| io_error(e, "set write timeout"))?;
-    stream
-        .write_all(bytes)
-        .and_then(|()| stream.flush())
-        .map_err(|e| io_error(e, "write the request"))
-}
-
-/// A buffered reader that re-applies the deadline before every socket read.
-struct Reader<'a> {
-    stream: &'a mut TcpStream,
-    deadline: &'a Deadline,
-    buf: Vec<u8>,
-    at: usize,
-    eof: bool,
-}
-
-impl Reader<'_> {
-    fn fill(&mut self) -> Result<bool, HttpError> {
-        if self.eof {
-            return Ok(false);
-        }
-        if self.at > 0 && self.at == self.buf.len() {
-            self.buf.clear();
-            self.at = 0;
-        }
-        self.stream
-            .set_read_timeout(Some(self.deadline.left()?))
-            .map_err(|e| io_error(e, "set read timeout"))?;
-        let mut chunk = [0u8; 8192];
-        match self.stream.read(&mut chunk) {
-            Ok(0) => {
-                self.eof = true;
-                Ok(false)
-            }
-            Ok(n) => {
-                self.buf.extend_from_slice(&chunk[..n]);
-                Ok(true)
-            }
-            Err(e) if e.kind() == ErrorKind::Interrupted => Ok(true),
-            Err(e) => Err(io_error(e, "read the response")),
-        }
-    }
-
-    fn available(&self) -> &[u8] {
-        &self.buf[self.at..]
-    }
-
-    /// A line up to `\r\n` (the terminator not included), at most `max`
-    /// bytes. `Ok(None)` is the end of the connection with nothing read.
-    fn line(&mut self, max: usize) -> Result<Option<Vec<u8>>, HttpError> {
-        loop {
-            if let Some(pos) = self.available().windows(2).position(|w| w == b"\r\n") {
-                let line = self.available()[..pos].to_vec();
-                self.at += pos + 2;
-                return Ok(Some(line));
-            }
-            if self.available().len() > max {
-                return Err(HttpError::TooLarge(format!(
-                    "a line is longer than {max} bytes"
-                )));
-            }
-            if !self.fill()? {
-                return if self.available().is_empty() {
-                    Ok(None)
-                } else {
-                    Err(HttpError::Cut(
-                        "the connection ended inside a line".to_string(),
-                    ))
-                };
-            }
-        }
-    }
-
-    /// Exactly `n` bytes, appended to `out`.
-    fn take(&mut self, n: usize, out: &mut Vec<u8>, what: &str) -> Result<(), HttpError> {
-        let mut need = n;
-        while need > 0 {
-            if self.available().is_empty() && !self.fill()? {
-                return Err(HttpError::Cut(format!(
-                    "the connection ended {need} bytes short of {what}"
-                )));
-            }
-            let take = need.min(self.available().len());
-            out.extend_from_slice(&self.available()[..take]);
-            self.at += take;
-            need -= take;
-        }
-        Ok(())
-    }
-
-    /// Everything until the end of the connection, at most `max` bytes.
-    fn rest(&mut self, max: usize, out: &mut Vec<u8>) -> Result<(), HttpError> {
-        loop {
-            out.extend_from_slice(self.available());
-            self.at = self.buf.len();
-            if out.len() > max {
-                return Err(HttpError::TooLarge(format!(
-                    "the body is longer than {max} bytes"
-                )));
-            }
-            if !self.fill()? {
-                return Ok(());
-            }
-        }
-    }
-}
-
-fn parse_status(line: &[u8]) -> Result<u16, HttpError> {
-    let proto = |why: String| HttpError::Protocol(why);
-    let text =
-        std::str::from_utf8(line).map_err(|_| proto("the status line is not UTF-8".to_string()))?;
-    let mut parts = text.splitn(3, ' ');
-    let version = parts.next().unwrap_or("");
-    if version != "HTTP/1.1" && version != "HTTP/1.0" {
-        return Err(proto(format!(
-            "the status line has no HTTP version ({text:?})"
-        )));
-    }
-    let code = parts.next().unwrap_or("");
-    if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(proto(format!(
-            "the status code is not three digits ({text:?})"
-        )));
-    }
-    let status: u16 = code.parse().unwrap_or(0);
-    if !(100..=599).contains(&status) {
-        return Err(proto(format!(
-            "the status code is outside 100 ..= 599 ({text:?})"
-        )));
-    }
-    Ok(status)
-}
-
-fn parse_header(line: &[u8]) -> Result<(String, String), HttpError> {
-    let proto = HttpError::Protocol;
-    if line.first().is_some_and(|b| *b == b' ' || *b == b'\t') {
-        return Err(proto("a folded header line".to_string()));
-    }
-    let text =
-        std::str::from_utf8(line).map_err(|_| proto("a header line is not UTF-8".to_string()))?;
-    let Some((name, value)) = text.split_once(':') else {
-        return Err(proto(format!("a header line has no colon ({text:?})")));
-    };
-    if name.is_empty()
-        || !name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
-    {
-        return Err(proto(format!("a header name is not a token ({name:?})")));
-    }
-    Ok((name.to_ascii_lowercase(), value.trim().to_string()))
-}
-
-fn chunked_body(r: &mut Reader<'_>, max: usize) -> Result<Vec<u8>, HttpError> {
-    let mut body = Vec::new();
-    loop {
-        let Some(line) = r.line(1024)? else {
-            return Err(HttpError::Cut(
-                "the connection ended before the last chunk".to_string(),
-            ));
-        };
-        let text = std::str::from_utf8(&line)
-            .map_err(|_| HttpError::Protocol("a chunk size line is not UTF-8".to_string()))?;
-        let size_text = text.split(';').next().unwrap_or("").trim();
-        if size_text.is_empty()
-            || size_text.len() > 8
-            || !size_text.bytes().all(|b| b.is_ascii_hexdigit())
-        {
-            return Err(HttpError::Protocol(format!(
-                "a chunk size is not 1 to 8 hex digits ({text:?})"
-            )));
-        }
-        let size = usize::from_str_radix(size_text, 16)
-            .map_err(|_| HttpError::Protocol(format!("a chunk size does not parse ({text:?})")))?;
-        if size == 0 {
-            // Trailers: header lines until an empty one.
-            loop {
-                match r.line(MAX_HEADER_BYTES)? {
-                    Some(l) if l.is_empty() => return Ok(body),
-                    Some(_) => {}
-                    None => {
-                        return Err(HttpError::Cut(
-                            "the connection ended inside the trailers".to_string(),
-                        ))
-                    }
-                }
-            }
-        }
-        if body.len() + size > max {
-            return Err(HttpError::TooLarge(format!(
-                "the body is longer than {max} bytes"
-            )));
-        }
-        r.take(size, &mut body, "a chunk")?;
-        match r.line(8)? {
-            Some(l) if l.is_empty() => {}
-            Some(_) => {
-                return Err(HttpError::Protocol(
-                    "a chunk is not followed by CRLF".to_string(),
-                ))
-            }
-            None => {
-                return Err(HttpError::Cut(
-                    "the connection ended after a chunk".to_string(),
-                ))
-            }
-        }
-    }
-}
-
-fn read_response(
-    stream: &mut TcpStream,
-    deadline: &Deadline,
-    max_body: usize,
-    has_body: bool,
-) -> Result<Response, HttpError> {
-    let mut r = Reader {
-        stream,
-        deadline,
-        buf: Vec::new(),
-        at: 0,
-        eof: false,
-    };
-    let Some(status_line) = r.line(MAX_HEADER_BYTES)? else {
-        return Err(HttpError::Cut(
-            "the connection ended before a status line".to_string(),
-        ));
-    };
-    let status = parse_status(&status_line)?;
-    if status < 200 {
-        return Err(HttpError::Protocol(format!(
-            "an interim response was sent (status={status})"
-        )));
-    }
-    let mut headers = Vec::new();
-    let mut header_bytes = status_line.len();
-    loop {
-        let Some(line) = r.line(MAX_HEADER_BYTES)? else {
-            return Err(HttpError::Cut(
-                "the connection ended inside the headers".to_string(),
-            ));
-        };
-        if line.is_empty() {
-            break;
-        }
-        header_bytes += line.len() + 2;
-        if header_bytes > MAX_HEADER_BYTES {
-            return Err(HttpError::TooLarge(format!(
-                "the headers are longer than {MAX_HEADER_BYTES} bytes"
-            )));
-        }
-        headers.push(parse_header(&line)?);
-    }
-
-    let mut response = Response {
-        status,
-        headers,
-        body: Vec::new(),
-    };
-    if let Some(enc) = response.header("content-encoding") {
-        if !enc.eq_ignore_ascii_case("identity") {
-            return Err(HttpError::Protocol(format!(
-                "the body has a content-encoding this client does not read ({enc:?})"
-            )));
-        }
-    }
-    let transfer: Vec<&str> = response
-        .headers
-        .iter()
-        .filter(|(n, _)| n == "transfer-encoding")
-        .map(|(_, v)| v.as_str())
-        .collect();
-    let lengths: Vec<&str> = response
-        .headers
-        .iter()
-        .filter(|(n, _)| n == "content-length")
-        .map(|(_, v)| v.as_str())
-        .collect();
-    if !transfer.is_empty() && !lengths.is_empty() {
-        return Err(HttpError::Protocol(
-            "both transfer-encoding and content-length are present".to_string(),
-        ));
-    }
-    if !has_body || status == 204 || status == 304 {
-        return Ok(response);
-    }
-    if !transfer.is_empty() {
-        if transfer.len() != 1 || !transfer[0].eq_ignore_ascii_case("chunked") {
-            return Err(HttpError::Protocol(format!(
-                "a transfer-encoding other than chunked ({transfer:?})"
-            )));
-        }
-        response.body = chunked_body(&mut r, max_body)?;
-        return Ok(response);
-    }
-    if let Some(first) = lengths.first() {
-        if lengths.iter().any(|l| l != first) {
-            return Err(HttpError::Protocol(
-                "content-length is given twice with different values".to_string(),
-            ));
-        }
-        if first.is_empty() || !first.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(HttpError::Protocol(format!(
-                "content-length is not a number ({first:?})"
-            )));
-        }
-        let n: usize = first
-            .parse()
-            .map_err(|_| HttpError::TooLarge(format!("content-length does not fit ({first:?})")))?;
-        if n > max_body {
-            return Err(HttpError::TooLarge(format!(
-                "content-length {n} is over the bound {max_body}"
-            )));
-        }
-        let mut body = Vec::with_capacity(n.min(1 << 20));
-        r.take(n, &mut body, "the body")?;
-        response.body = body;
-        return Ok(response);
-    }
-    let mut body = Vec::new();
-    r.rest(max_body, &mut body)?;
-    response.body = body;
-    Ok(response)
-}
-
 fn exchange(
     method: &str,
     url: &Url,
@@ -573,7 +175,7 @@ fn exchange(
     wall: Duration,
     max_body: usize,
 ) -> Result<Response, HttpError> {
-    let deadline = Deadline(Instant::now() + wall);
+    let deadline = Deadline::after(wall);
     let mut stream = connect(url, &deadline)?;
     let mut head = format!(
         "{method} {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAccept: application/json\r\n",
@@ -658,30 +260,6 @@ mod tests {
             "http://[::1]x/",
         ] {
             assert!(Url::parse(bad).is_err(), "{bad} was accepted");
-        }
-    }
-
-    #[test]
-    fn status_lines_and_headers_are_strict() {
-        assert_eq!(parse_status(b"HTTP/1.1 200 OK").unwrap(), 200);
-        assert_eq!(parse_status(b"HTTP/1.0 404").unwrap(), 404);
-        for bad in [
-            &b"HTTP/2 200 OK"[..],
-            b"200 OK",
-            b"HTTP/1.1 20 OK",
-            b"HTTP/1.1 2000 OK",
-            b"HTTP/1.1 abc OK",
-            b"HTTP/1.1 099 x",
-            b"HTTP/1.1 600 x",
-        ] {
-            assert!(parse_status(bad).is_err(), "{bad:?}");
-        }
-        assert_eq!(
-            parse_header(b"Content-Type:  text/plain ").unwrap(),
-            ("content-type".to_string(), "text/plain".to_string())
-        );
-        for bad in [&b"NoColon"[..], b" folded: x", b"bad name: x", b": x"] {
-            assert!(parse_header(bad).is_err(), "{bad:?}");
         }
     }
 }

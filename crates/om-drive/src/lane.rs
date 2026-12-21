@@ -57,13 +57,17 @@
 //! builds the automaton over everything the sequence holds, once. All of it
 //! is per sequence on the CPU, outside the engine's step.
 
-use crate::policy::{refuse, RegulatedPolicy, Shared};
+use crate::policy::{acting_gate, cost, refuse, RegulatedPolicy, Shared};
 use om_ir::harness::Digest32;
 use om_ir::proposal::{Proposal, ProposalBinding, ProposalFields, ProposalKind, ProposalVerdict};
-use om_ir::regulator::{EventBody, ObservationSource, ProposerKey, SeqId, MAX_DRAFTS};
+use om_ir::regulator::{
+    DecisionPoint, EventBody, ObservationSource, PlanAction, ProposerKey, SeqId, Subject,
+    MAX_DRAFTS,
+};
 use om_ir::OmError;
 use om_regulator::proposal::{lane_key, proposal_digest};
 use om_regulator::RegulatorLog;
+use om_sched::abi::pages_needed;
 use om_sched::log::InputLog;
 use om_sched::pages::{BlockHash, BlockManager};
 use om_sched::policy::{
@@ -943,7 +947,13 @@ impl DraftingPolicy {
 
     fn ask(&self, view: &DraftView<'_>) -> Result<Vec<u32>, OmError> {
         let mut sh = self.shared.borrow_mut();
-        let Shared { reg, lane, .. } = &mut *sh;
+        let Shared {
+            reg,
+            lane,
+            know,
+            backend,
+            ..
+        } = &mut *sh;
         let lane = lane.as_mut().ok_or_else(|| {
             refuse(
                 "drive.lane",
@@ -982,7 +992,65 @@ impl DraftingPolicy {
         if verdict != Some(ProposalVerdict::Admitted) {
             return Ok(Vec::new());
         }
-        let tokens = proposal.tokens().to_vec();
+        let mut tokens = proposal.tokens().to_vec();
+        // Audit 2026-12-21, finding 1: the length is under the regulator's
+        // throttle (kappa's caps and the holding governor). When the cap in
+        // force is below the proposal, the regulator decides between the
+        // proposal (the default) and the proposal cut to the cap. Shadow
+        // records it and plans the proposal; Acting plans the cut. A cut
+        // draft is lossless on the only executor the lane runs on: the
+        // reference verifies 1 + D rows and rolls back bitwise, so the
+        // tokens are the same for every D (`REFERENCE_LOSSLESS_DRAFT`);
+        // `acting_gate` holds Acting to that set all the same.
+        let n = u8::try_from(tokens.len())
+            .ok()
+            .filter(|n| *n <= MAX_DRAFTS)
+            .ok_or_else(|| {
+                refuse(
+                    "drive.lane",
+                    "an admitted proposal is longer than the draft limit",
+                    format!(
+                        "seq={}, len={}, max={MAX_DRAFTS}",
+                        view.seq_id,
+                        tokens.len()
+                    ),
+                )
+            })?;
+        let cap = reg.throttle(seq, key)?.caps_used.draft;
+        if cap < n {
+            let context = view.tokens.len() as u32;
+            let option = |draft_len: u8| {
+                // A draft of D is 1 + D rows of the sequence (speculation.rs).
+                let rows = 1u32 + u32::from(draft_len);
+                let pages = pages_needed(context, rows, view.page_tokens)
+                    .saturating_sub(pages_needed(context, 1, view.page_tokens));
+                (
+                    PlanAction::Speculate {
+                        draft_len,
+                        lanes: 0,
+                    },
+                    cost(u64::from(rows), know.micros(u64::from(rows)), pages),
+                )
+            };
+            let options = [option(n), option(cap)];
+            acting_gate(
+                reg.mode(),
+                *backend,
+                DecisionPoint::Speculation,
+                &[options[0].0, options[1].0],
+            )?;
+            let verdict = reg.decide(
+                Subject::Stream { seq, key },
+                DecisionPoint::Speculation,
+                &options,
+            )?;
+            if verdict.chosen() == 1 {
+                tokens.truncate(usize::from(cap));
+            }
+            if tokens.is_empty() {
+                return Ok(Vec::new());
+            }
+        }
         lane.planned = Some(Planned {
             seq: view.seq_id,
             tokens: tokens.clone(),
@@ -1002,6 +1070,20 @@ impl Policy for DraftingPolicy {
     fn admission(&self, view: &AdmissionView) -> Admission {
         self.inner.admission(view)
     }
+    fn admission_order(&self, view: &om_sched::policy::WaitingView<'_>) -> Option<Vec<usize>> {
+        self.inner.admission_order(view)
+    }
+
+    fn take_order(&self, view: &om_sched::policy::TakeOrderView<'_>) -> Option<Vec<usize>> {
+        self.inner.take_order(view)
+    }
+
+    fn admission_preempt(
+        &self,
+        view: &om_sched::policy::AdmissionPreemptView<'_>,
+    ) -> Option<usize> {
+        self.inner.admission_preempt(view)
+    }
     fn evict(&self, view: &EvictionView<'_>) -> Vec<Victim> {
         self.inner.evict(view)
     }
@@ -1010,6 +1092,12 @@ impl Policy for DraftingPolicy {
     }
     fn preempt(&self, view: &PreemptView<'_>) -> Option<usize> {
         self.inner.preempt(view)
+    }
+    fn shrink(&self, view: &om_sched::policy::ShrinkView) -> Option<u32> {
+        self.inner.shrink(view)
+    }
+    fn settled(&self, outcome: &om_sched::policy::Settled) {
+        self.inner.settled(outcome)
     }
     fn draft_rules(&self) -> Option<String> {
         Some(self.rules.clone())
@@ -1404,7 +1492,12 @@ mod tests {
     /// The lane on the live path: a regulator with the lane key admitted
     /// for sequence 1, and the drafting policy over it.
     fn live_lane() -> (DraftingPolicy, Rc<RefCell<Shared>>) {
-        let policy = regulator_policy(Mode::Shadow, 2, unit_weights().unwrap()).unwrap();
+        live_lane_in(Mode::Shadow)
+    }
+
+    fn live_lane_in(mode: Mode) -> (DraftingPolicy, Rc<RefCell<Shared>>) {
+        let policy =
+            crate::config::lane_regulator_policy(mode, 2, unit_weights().unwrap()).unwrap();
         let lane = DraftLane {
             length: DraftLength::MatchLength,
             source: DraftSource::Session,
@@ -1425,7 +1518,7 @@ mod tests {
             .reg
             .event(|r| r.admit(SeqId(1), &[lane_key(LOOKUP_LANE)]))
             .unwrap();
-        let regulated = RegulatedPolicy::new(Rc::clone(&shared), Mode::Shadow);
+        let regulated = RegulatedPolicy::over(Rc::clone(&shared), mode, crate::policy::Inner::Lru);
         (
             DraftingPolicy::new(regulated, Rc::clone(&shared), lane),
             shared,
@@ -1471,6 +1564,126 @@ mod tests {
             ProposalVerdict::Refused(om_ir::proposal::ProposalRefusal::Prefix)
         );
         assert!(shared.borrow().fault.is_none());
+    }
+
+    /// Audit 2026-12-21, finding 1: the lane's length is under the
+    /// regulator's throttle. A strained lane key (every draft rejected) has
+    /// a kappa cap below the proposal; Shadow records the cut and plans the
+    /// proposal, Acting plans the cut. On a healthy key nothing is asked.
+    #[test]
+    fn a_throttled_lane_draft_is_cut_to_the_cap_in_acting_and_recorded_in_shadow() {
+        use om_ir::regulator::{DecisionPoint, PlanAction, Subject};
+        // A twelve-token block twice and its first three again: the lane
+        // proposes the long continuation of the earlier occurrence.
+        let block: Vec<u32> = (1..=12).collect();
+        let t: Vec<u32> = [&block[..], &block[..], &block[..3]].concat();
+        let chain = core_chain(&t, 4, b"s");
+        let v = view(&t, &chain, &[], 16);
+        let key = lane_key(LOOKUP_LANE);
+        for mode in [Mode::Shadow, Mode::Acting] {
+            let (policy, shared) = live_lane_in(mode);
+            // Healthy: the proposal is planned whole and no decision is asked.
+            let whole = policy.draft(&v);
+            assert_eq!(last_verdict(&shared), ProposalVerdict::Admitted);
+            let n = whole.len();
+            assert!(n >= 8, "{mode:?}: {whole:?}");
+            // Lower the lane key's conviction: sixteen-token drafts all
+            // accepted, then none (kappa is conviction about acceptance, so
+            // the change, not the level, lowers it), until the cap in force
+            // is below the proposal.
+            let cap_now = |sh: &Rc<RefCell<Shared>>| {
+                sh.borrow()
+                    .reg
+                    .throttle(SeqId(1), key)
+                    .unwrap()
+                    .caps_used
+                    .draft
+            };
+            let mut i = 0u32;
+            while usize::from(cap_now(&shared)) >= n {
+                i += 1;
+                assert!(i < 1000, "{mode:?}: the cap never fell below {n}");
+                let accepted = if i <= 300 { 16 } else { 0 };
+                shared
+                    .borrow_mut()
+                    .reg
+                    .event(|r| {
+                        r.observe_engine(
+                            SeqId(1),
+                            key,
+                            16,
+                            accepted,
+                            Digest32([(i % 251) as u8 + 1; 32]),
+                        )
+                    })
+                    .unwrap();
+            }
+            let cap = cap_now(&shared);
+            let planned = policy.draft(&v);
+            let sh = shared.borrow();
+            assert!(sh.fault.is_none(), "{:?}", sh.fault);
+            let crate::policy::RegSide::Live { reg, log } = &sh.reg else {
+                panic!("a live regulator");
+            };
+            let EventBody::Decide(body) = &log.receipts().last().unwrap().body().event else {
+                panic!("{mode:?}: a cut is decided and receipted");
+            };
+            assert_eq!(body.subject(), Subject::Stream { seq: SeqId(1), key });
+            assert_eq!(body.decision().point(), DecisionPoint::Speculation);
+            let lens: Vec<PlanAction> = body
+                .decision()
+                .options()
+                .iter()
+                .map(|o| o.action())
+                .collect();
+            assert_eq!(
+                lens,
+                vec![
+                    PlanAction::Speculate {
+                        draft_len: n as u8,
+                        lanes: 0
+                    },
+                    PlanAction::Speculate {
+                        draft_len: cap,
+                        lanes: 0
+                    },
+                ]
+            );
+            assert_eq!(body.verdict().proposed(), Some(1), "{mode:?}");
+            match mode {
+                Mode::Shadow => assert_eq!(planned, whole),
+                _ => assert_eq!(planned, whole[..usize::from(cap)].to_vec()),
+            }
+            // The same log read afterwards: the governor series ends where
+            // the live one is, and the surprise retired feeds the stream's
+            // ledger one step per observation, with ratios.
+            let series = crate::ledger::holding_series(log).unwrap();
+            assert_eq!(series.len(), i as usize);
+            let last = series.last().unwrap();
+            let live = reg.holding(SeqId(1), key).unwrap();
+            assert_eq!(
+                (last.slow_loss, last.fast_loss),
+                (live.slow().loss(), live.fast().loss()),
+                "{mode:?}"
+            );
+            let fed = crate::ledger::feed_log(
+                log,
+                crate::ledger::LedgerParams {
+                    rho: 0.1,
+                    drive: 0.02,
+                    threshold: 5.0,
+                    octave: 0.7,
+                    amplitude: 1.0,
+                },
+            )
+            .unwrap();
+            let stream = fed
+                .iter()
+                .find(|s| s.seq == SeqId(1) && s.key == key)
+                .unwrap();
+            assert_eq!(stream.receipts.len(), i as usize);
+            assert!(stream.ratio_steps() > 0, "{mode:?}: no ratio was fed");
+        }
     }
 
     /// LANE-LINEAR: a stale entry the core's chain does reach is not
@@ -1947,7 +2160,7 @@ mod record_faults {
 
     #[test]
     fn a_lane_on_another_executor_than_the_reference_one_is_refused_by_name() {
-        use crate::config::{regulator_policy, unit_weights, DriveConfig};
+        use crate::config::{lane_regulator_policy, unit_weights, DriveConfig};
         use crate::pipeline::{build_engine, Pipeline};
         use crate::policy::RegSide;
         use om_ir::regulator::Mode;
@@ -1955,10 +2168,12 @@ mod record_faults {
         let f = Fixture::new(false);
         let cfg = DriveConfig {
             sched: super::common::sched_config(&f, super::common::Shape::small()),
-            regulator: regulator_policy(Mode::Shadow, 6, unit_weights().unwrap()).unwrap(),
+            regulator: lane_regulator_policy(Mode::Shadow, 6, unit_weights().unwrap()).unwrap(),
             ms_per_tick: 1,
             pipeline_depth: 1,
             length_history: crate::LengthHistory::Withheld,
+            sched_policy: crate::SchedPolicy::FcfsLazyLru,
+            step_cost: crate::StepCost::Reported,
         };
         let spec = crate::EngineSpec {
             model: f.spec.model.clone(),
@@ -2130,7 +2345,7 @@ mod record_faults {
 #[cfg(test)]
 mod open_faults {
     use super::common::{sched_config, Fixture, Shape};
-    use crate::config::{regulator_policy, unit_weights, DriveConfig};
+    use crate::config::{lane_regulator_policy, unit_weights, DriveConfig};
     use crate::pipeline::{build_engine, served_depth, ForwardEnv, Pipeline, ServedDepth};
     use crate::policy::RegSide;
     use om_ir::model::Dtype;
@@ -2145,10 +2360,12 @@ mod open_faults {
             sched: sched_config(&f, Shape::small()),
             // Two regulator entries per running sequence: the pooled key's and
             // the lane's.
-            regulator: regulator_policy(Mode::Shadow, 6, unit_weights().unwrap()).unwrap(),
+            regulator: lane_regulator_policy(Mode::Shadow, 6, unit_weights().unwrap()).unwrap(),
             ms_per_tick: 1,
             pipeline_depth: 2,
             length_history: crate::LengthHistory::Withheld,
+            sched_policy: crate::SchedPolicy::FcfsLazyLru,
+            step_cost: crate::StepCost::Reported,
         };
         let lane = super::DraftLane {
             length: super::DraftLength::MatchLength,

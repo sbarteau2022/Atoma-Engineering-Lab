@@ -36,12 +36,12 @@ const USAGE: &str =
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
                   [--draft lookup|recall [--draft-len N]
                    [--recall-store FILE] [--recall-rule recent|freq|torus|flat|scope]]
-                  [--pipeline-depth 1|2]]
+                  [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
                   [--working-reserve BYTES] [--overlap on|off]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
-                  [--pipeline-depth 1|2]]
+                  [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx] [--draft lookup|recall [--draft-len N]
                   [--recall-store FILE] [--recall-rule R]]
@@ -54,6 +54,7 @@ const USAGE: &str =
                  [--recall-store FILE [--recall-rule R]] [--harness-run DIR]
        om-server recall-store --out FILE [--tokenizer-dir DIR] IDS_FILE...
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
+       om-server readout --run-dir DIR [--ledger RHO,DRIVE,THRESHOLD,OCTAVE,AMPLITUDE]
        om-server ids --tokenizer-dir DIR --text FILE --max-bytes N --count N --out FILE
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
                        [--device-budget BYTES] [--working-reserve BYTES]
@@ -124,6 +125,18 @@ const USAGE: &str =
                   printed.
   --regulator     with --engine: shadow (default) or off. The server
                   does not offer acting.
+  --sched-policy  with --engine: the scheduler policy (packet SC-7).
+                  fcfs-lazy-lru (default; every run before the flag),
+                  fcfs-reuse (reuse-ranked eviction, loss-ranked
+                  preemption), fcfs-lane (fcfs-reuse with bounded
+                  skip-ahead by lane class, class take order and admission
+                  preemption) or fcfs-lane+width (fcfs-lane with the width
+                  chosen by SV-8's controller from the logged step costs).
+                  The run record names it by digest; verify-run finds it
+                  there. Any other value is refused.
+  --step-cost     with --engine: reported, the only value served: each
+                  step's cost is the executor's own encode_ns, the input
+                  fcfs-lane+width reads. A stated table is refused.
   --draft lookup  with --engine reference: OFF BY DEFAULT. Turn on draft lane
                   S (packet B1-LANE): a suffix automaton over the tokens of
                   the one greedy decode sequence of a step drafts what
@@ -167,6 +180,13 @@ const USAGE: &str =
                   (default evidence/d2-attention/<os>-<arch>/d2-verify.txt).
                   --replay PATH also writes the replay lines, to find where
                   two machines part.
+  readout         read a run directory's regulator log (verified against its
+                  manifest) and print each stream's holding governor after
+                  every observation, one TSV row each. --ledger
+                  RHO,DRIVE,THRESHOLD,OCTAVE,AMPLITUDE also feeds each
+                  stream's amplitude ledger with the surprise its
+                  observations retired and prints the ledgers and their
+                  digest. The ledger has no defaults.
   relay           serve an API model through this server's HTTP edge (packet
                   RELAY-1). NO ENGINE RUNS IN THIS PROCESS: POST
                   /v1/chat/completions is forwarded to URL/chat/completions
@@ -190,8 +210,11 @@ const USAGE: &str =
                   calls nothing. Every recorded outcome is answered again,
                   faults included (with the status the live server gave),
                   in the order recorded for the same bytes; past the end the
-                  last one stands. A request the record does not hold is a
-                  404 replay_miss.
+                  last one stands. A recorded client_gone has no answer to
+                  give (the live client left with nothing), so that exchange
+                  is held until this client leaves too or the server is
+                  stopped. A request the record does not hold is a 404
+                  replay_miss.
   relay-verify    check a relay record: every file against its digest in
                   relay.log, the chain, and relay.head. Prints the head.
   relay-report    what a relay record says about this server and the harness
@@ -303,6 +326,13 @@ enum Command {
         /// The store file and the rule lane R is read with.
         recall: Option<(PathBuf, om_torus::recall_store::Rule)>,
         harness_run: Option<PathBuf>,
+    },
+    /// `readout`: what a run's regulator log determines without recording
+    /// it: each stream's holding governor after every observation and, with
+    /// `--ledger`, each stream's amplitude ledger fed by the surprise retired.
+    Readout {
+        run_dir: PathBuf,
+        ledger: Option<om_drive::ledger::LedgerParams>,
     },
     /// `d2 verify`: the four D-2 modules against the check script's vectors.
     D2Verify {
@@ -503,6 +533,10 @@ fn parse_count(flag: &str, v: &str) -> Result<u32, String> {
     }
 }
 
+/// What `--sched-policy` accepts (packet SC-7).
+const SCHED_POLICY_NEEDS: &str =
+    "need fcfs-lazy-lru (the default), fcfs-reuse, fcfs-lane or fcfs-lane+width";
+
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
     let mut listen: SocketAddr = "127.0.0.1:4800".parse().expect("default address parses");
     let mut edge_threads = EdgeThreads::Auto;
@@ -536,6 +570,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     if args.peek().map(String::as_str) == Some("recall-store") {
         args.next();
         return parse_recall_store(args);
+    }
+    if args.peek().map(String::as_str) == Some("readout") {
+        args.next();
+        return parse_readout(args);
     }
     if args.peek().map(String::as_str) == Some("relay") {
         args.next();
@@ -651,6 +689,26 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 config.pipeline_depth = n;
                 mlx_config.pipeline_depth = n;
                 engine_flags.push(("--pipeline-depth", None));
+            }
+            "--sched-policy" => {
+                let v = args.next().ok_or(SCHED_POLICY_NEEDS)?;
+                let p = om_drive::SchedPolicy::from_name(&v)
+                    .ok_or_else(|| format!("--sched-policy {v}: {SCHED_POLICY_NEEDS}"))?;
+                config.sched_policy = p;
+                mlx_config.sched_policy = p;
+                engine_flags.push(("--sched-policy", None));
+            }
+            "--step-cost" => {
+                let v = args.next().ok_or("--step-cost needs reported")?;
+                match v.as_str() {
+                    "reported" => {}
+                    "table" => return Err(
+                        "--step-cost table: a stated cost table is a simulation input (om-drive StepCost::Table), not served; need reported"
+                            .into(),
+                    ),
+                    _ => return Err(format!("--step-cost {v}: need reported")),
+                }
+                engine_flags.push(("--step-cost", None));
             }
             "--prefix" => {
                 let v = args.next().ok_or("--prefix needs off, pages or dag")?;
@@ -1166,6 +1224,100 @@ fn relay_report(
 }
 
 /// The arguments after `d2`.
+fn parse_readout(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut run_dir = None;
+    let mut ledger = None;
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--run-dir" => {
+                let v = args.next().ok_or("--run-dir needs a directory")?;
+                run_dir = Some(PathBuf::from(v));
+            }
+            "--ledger" => {
+                let v = args
+                    .next()
+                    .ok_or("--ledger needs RHO,DRIVE,THRESHOLD,OCTAVE,AMPLITUDE")?;
+                let xs = v
+                    .split(',')
+                    .map(|x| x.parse::<f64>())
+                    .collect::<Result<Vec<f64>, _>>()
+                    .map_err(|e| format!("--ledger {v}: {e}"))?;
+                let [rho, drive, threshold, octave, amplitude] = xs[..] else {
+                    return Err(format!(
+                        "--ledger {v}: need five numbers RHO,DRIVE,THRESHOLD,OCTAVE,AMPLITUDE; the ledger has no defaults"
+                    ));
+                };
+                ledger = Some(om_drive::ledger::LedgerParams {
+                    rho,
+                    drive,
+                    threshold,
+                    octave,
+                    amplitude,
+                });
+            }
+            other => return Err(format!("readout: unknown argument {other}")),
+        }
+    }
+    Ok(Command::Readout {
+        run_dir: run_dir.ok_or("readout needs --run-dir DIR")?,
+        ledger,
+    })
+}
+
+/// The text `om-server readout` prints: the manifest digest, one TSV row
+/// per stream and observation of the holding governor (Q32.31 raw
+/// integers, `-` for a null), and with a ledger one line per stream and the
+/// digest of every feed receipt.
+fn readout(
+    run_dir: &std::path::Path,
+    ledger: Option<om_drive::ledger::LedgerParams>,
+) -> Result<String, String> {
+    use om_drive::ledger::{feed_digest, feed_log, holding_series, read_regulator_log};
+    use std::fmt::Write as _;
+    let (log, manifest) = read_regulator_log(run_dir).map_err(|e| e.to_string())?;
+    let rows = holding_series(&log).map_err(|e| e.to_string())?;
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let opt = |q: Option<om_ir::regulator::Q32_31>| q.map_or("-".to_string(), |q| q.0.to_string());
+    let mut out = String::new();
+    let _ = writeln!(out, "manifest={manifest}");
+    let _ = writeln!(
+        out,
+        "receipt\tseq\tkey\tdrafted\taccepted\tslow_loss\tfast_loss\tshare\tacceptance"
+    );
+    for r in &rows {
+        let _ = writeln!(
+            out,
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            r.receipt,
+            r.seq.0,
+            hex(&r.key.0),
+            r.drafted,
+            r.accepted,
+            r.slow_loss.0,
+            r.fast_loss.0,
+            opt(r.share),
+            opt(r.acceptance)
+        );
+    }
+    if let Some(params) = ledger {
+        let streams = feed_log(&log, params).map_err(|e| e.to_string())?;
+        for s in &streams {
+            let _ = writeln!(
+                out,
+                "ledger seq={} key={} steps={} ratio_steps={} raw={} crossings={}",
+                s.seq.0,
+                hex(&s.key.0),
+                s.feed.steps(),
+                s.ratio_steps(),
+                s.feed.ledger().raw().0,
+                s.feed.ledger().crossings()
+            );
+        }
+        let _ = writeln!(out, "feed_digest={}", feed_digest(&streams));
+    }
+    Ok(out)
+}
+
 fn parse_d2(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     let sub = args.next().ok_or("d2 needs verify")?;
     if sub != "verify" {
@@ -1388,6 +1540,18 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::Readout { run_dir, ledger } = &command {
+        return match readout(run_dir, *ledger) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("om-server: readout {}: {e}", run_dir.display());
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Command::RelayVerify { run_dir } = &command {
         return match relay_verify(run_dir) {
             Ok(text) => {
@@ -1460,6 +1624,7 @@ fn main() -> ExitCode {
         | Command::VerifyRun { .. }
         | Command::D2Verify { .. }
         | Command::RecallStore { .. }
+        | Command::Readout { .. }
         | Command::RelayVerify { .. }
         | Command::RelayReport { .. }
         | Command::Ids { .. } => {
@@ -1750,6 +1915,12 @@ fn start_lines(bound: SocketAddr, label: &str, i: &om_server::BackendInfo) -> Ve
             ));
         }
     }
+    if i.sched_policy != om_drive::SchedPolicy::FcfsLazyLru.name() {
+        lines.push(format!(
+            "om-server: scheduler policy {} (--sched-policy)",
+            i.sched_policy
+        ));
+    }
     if let om_server::EngineKind::Mlx { facts, .. } = &i.kind {
         for f in facts {
             lines.push(format!(
@@ -1932,6 +2103,38 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Command, String> {
         parse_args(args.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn readout_parses_and_a_ledger_needs_all_five_numbers() {
+        assert_eq!(
+            parse(&["readout", "--run-dir", "/r"]),
+            Ok(Command::Readout {
+                run_dir: "/r".into(),
+                ledger: None
+            })
+        );
+        assert_eq!(
+            parse(&["readout", "--run-dir", "/r", "--ledger", "0.1,0.02,5,0.7,1"]),
+            Ok(Command::Readout {
+                run_dir: "/r".into(),
+                ledger: Some(om_drive::ledger::LedgerParams {
+                    rho: 0.1,
+                    drive: 0.02,
+                    threshold: 5.0,
+                    octave: 0.7,
+                    amplitude: 1.0
+                })
+            })
+        );
+        let e = parse(&["readout", "--run-dir", "/r", "--ledger", "0.1,0.02,5"]).unwrap_err();
+        assert!(
+            e.contains("need five numbers") && e.contains("no defaults"),
+            "{e}"
+        );
+        let e = parse(&["readout", "--run-dir", "/r", "--ledger", "0.1,x,5,0.7,1"]).unwrap_err();
+        assert!(e.starts_with("--ledger 0.1,x,5,0.7,1:"), "{e}");
+        assert!(parse(&["readout"]).unwrap_err().contains("--run-dir"));
     }
 
     #[test]
@@ -2224,6 +2427,7 @@ mod tests {
             pipeline_depth: served,
             pipeline_depth_asked: asked,
             no_step_ahead: why,
+            sched_policy: "fcfs-lazy-lru",
             ingress: 64,
             faults: Arc::default(),
         };
@@ -2248,6 +2452,75 @@ mod tests {
             assert_eq!(lines.len(), 1, "{lines:#?}");
             assert!(lines[0].contains(&format!("pipeline_depth={served})")));
         }
+    }
+
+    #[test]
+    fn the_sched_policy_is_named_and_reaches_either_engine() {
+        // Packet SC-7: the default is the policy every run before the flag
+        // took; each name reaches the engine's config; any other is refused.
+        assert_eq!(
+            ReferenceConfig::default().sched_policy,
+            om_drive::SchedPolicy::FcfsLazyLru
+        );
+        assert_eq!(
+            MlxConfig::default().sched_policy,
+            om_drive::SchedPolicy::FcfsLazyLru
+        );
+        for engine in ["reference", "mlx"] {
+            for p in om_drive::SchedPolicy::ALL {
+                let Ok(Command::Serve {
+                    engine: Some(args), ..
+                }) = parse(&[
+                    "--engine",
+                    engine,
+                    "--model",
+                    "/m",
+                    "--run-dir",
+                    "/r",
+                    "--sched-policy",
+                    p.name(),
+                    "--step-cost",
+                    "reported",
+                ])
+                else {
+                    panic!("--engine {engine} --sched-policy {} is selected", p.name());
+                };
+                let got = match args.config {
+                    EngineConfig::Reference(c) => c.sched_policy,
+                    EngineConfig::Mlx(c) => c.sched_policy,
+                };
+                assert_eq!(got, p);
+            }
+        }
+        let with = |flag: &str, v: &str| {
+            parse(&[
+                "--engine",
+                "reference",
+                "--model",
+                "/m",
+                "--run-dir",
+                "/r",
+                flag,
+                v,
+            ])
+        };
+        assert_eq!(
+            with("--sched-policy", "fcfs-lane+regulated"),
+            Err(format!(
+                "--sched-policy fcfs-lane+regulated: {SCHED_POLICY_NEEDS}"
+            ))
+        );
+        assert!(with("--step-cost", "table")
+            .unwrap_err()
+            .starts_with("--step-cost table: a stated cost table is a simulation input"));
+        assert_eq!(
+            with("--step-cost", "wall"),
+            Err("--step-cost wall: need reported".into())
+        );
+        assert_eq!(
+            parse(&["--sched-policy", "fcfs-lane"]),
+            Err("--sched-policy belongs to --engine; without it no engine is linked (hole H-ENGINE-01)".into())
+        );
     }
 
     #[test]
@@ -2362,6 +2635,7 @@ mod tests {
                 prefix: PrefixChoice::Pages,
                 draft: None,
                 pipeline_depth: 2,
+                sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
             })
         );
         // Acting is not offered, and a reference-only flag alone is refused.

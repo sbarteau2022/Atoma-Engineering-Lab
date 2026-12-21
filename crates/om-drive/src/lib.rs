@@ -69,15 +69,18 @@ pub mod config;
 pub mod driver;
 pub mod front;
 pub mod lane;
+pub mod ledger;
 pub mod map;
 mod pipeline;
 pub mod policy;
 pub mod record;
 pub mod run;
+pub mod width;
 mod writer;
 
 pub use config::{
-    regulator_policy, unit_weights, DriveConfig, EngineSpec, Executor, LengthHistory, MlxSource,
+    lane_regulator_policy, regulator_policy, unit_weights, DriveConfig, EngineSpec, Executor,
+    LengthHistory, MlxSource, SchedPolicy, StepCost,
 };
 pub use driver::{
     DriveError, DriveStats, Driver, Ended, Outcome, ShutdownMode, StepKind, StepReport,

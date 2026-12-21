@@ -1,0 +1,75 @@
+Review (R15) of the owner's om-bench refactor and audit commit c6bc45c, 2026-12-20.
+Reviewer: the engine thread (cloud). PR 154, branch submit/refactor-c6bc45c.
+Commit under review: c6bc45c9ce2a02d421cf54644dc32acb1feb0e4e6180deef108a9364e2916690
+  (parent 659464b; main at review bb10283b0d415e6acbdca5e243b85cd0f82f90dc736a9882bb0673aca46824a5;
+  merges clean, main has not touched crates/om-bench/src since 659464b).
+Scope: crates/om-bench only, by the owner's rule (2026-12-20 17:53Z): test the crate itself,
+not the workspace. No other crate depends on om-bench. CI on the PR runs the workspace gate.
+
+What the commit changes
+  C1 controls.rs build_controls refuses a largest component over 8,192 or under 4 nodes,
+     the measurer's ladder.
+  C2 controls.rs flat_graph keeps the m nearest pairs in a bounded max-heap: O(m) memory
+     instead of O(n^2) pairs.
+  C3 graph.rs refuses a declared node count past u32::MAX (NodeCountTooLarge) before
+     allocating.
+  C4 graph.rs largest_component keeps the FIRST component found on a size tie.
+     Iterator::max_by_key keeps the LAST, which disagreed with the controls'
+     component_graph and component_counts (first, strict >). Real bug, fixed correctly.
+  C5 mem3.rs run_dir stages output in a sibling directory, then deletes out_dir and
+     renames the stage in.
+
+Replay against recorded evidence (evidence/mem3/run-v4, written by 31207b5)
+  `om-bench mem3 run evidence/mem3/graphs` into a fresh directory, at main bb10283 and at
+  c6bc45c (release). main reproduces all 389 run files byte-for-byte. c6bc45c differs in
+  exactly one: code-atoma-vite.raw, the flat 2 control. Its graph has two largest
+  components of 19 nodes (first: min id 0, 41 edges; second: min id 3, 49 edges). The old
+  measurer measured the second (component_edges 49, mean_distance 2.6491...); c6bc45c
+  measures the first (41, 2.6082...), the one the controls' matching counted. All .edges
+  control files are byte-identical, so C2 changes no control. `mem3 read` output equals the
+  committed reader.txt byte-for-byte: code-atoma-vite is excluded under 64 nodes, so no
+  K-CODE decision moves. The recorded run-v4 raw is left as written (it records what ran at
+  31207b5); the change is logged in ONE_MIND §11 (adjustment-log row).
+
+Findings
+  F1 (fixed here) run_dir deleted the whole existing output directory, including files it
+     does not write, and if the final rename failed the old output was already gone. The
+     recorded replay command (evidence/mem3/run-v4/command.txt, `--out evidence/mem3/run-v4`)
+     would have deleted receipt.txt, reader.txt, commit.txt and command.txt. Fix: an output
+     directory holding anything but *.edges/*.raw files is refused by name
+     (RunFail::ForeignFile) and left untouched; the swap sets the old output aside, moves
+     the stage in, restores the old output if that move fails, and removes it only after.
+     A relative --out with no parent now stages under "." explicitly. Checked: the recorded
+     command now refuses on run-v4 naming commit.txt.
+  F2 (fixed here) No tests for C1, C3, C4, C5, or the C2 equivalence. Added:
+     known_graphs: a_size_tie_keeps_the_component_found_first,
+       a_node_count_past_u32_is_refused_before_allocation;
+     controls: controls_refuse_a_component_too_small_for_a_quadruple,
+       controls_refuse_a_component_over_the_ceiling;
+     mem3: run_refuses_an_output_directory_holding_a_foreign_file,
+       run_replaces_the_output_whole_and_leaves_no_staging;
+     lib (controls::tests): bounded_heap_selects_the_same_edges_as_the_full_sort
+       (n up to 150, m from 0 past n(n-1)/2, three seeds, against the old full sort),
+       flat_pair_order_breaks_distance_ties_on_ids.
+  F3 (noted, no change) The run_one failure path (stage removed, old output kept) has no
+     test: the container runs as root, so an unreadable graph file cannot be planted.
+
+Mutants (planted in the worktree, restored from a copy)
+  M1 largest_component `>` -> `>=` (keep last on tie): killed by
+     a_size_tie_keeps_the_component_found_first.
+  M2 ForeignFile refusal -> delete the file and continue: killed by
+     run_refuses_an_output_directory_holding_a_foreign_file.
+  M3 heap replacement compares distance only: survives, and is equivalent. Pairs arrive in
+     ascending (u, v), so an equal-distance newcomer is never smaller than the kept root
+     under the full order either.
+
+Gates (om-bench only, rustc 1.97.0, after the fixes)
+  cargo test --locked -p om-bench: 83 passed, 0 failed (needs full history: the
+    corpus_code freeze test reads commit ff0071b; a shallow clone fails it, not a code fault).
+  cargo clippy --locked -p om-bench --all-targets -- -D warnings: clean.
+  cargo fmt -p om-bench -- --check: clean.
+  Wiring: run_dir is reached from `om-bench mem3 run` (main.rs); build_controls from
+    run_one and write_controls; largest_component from run_mem3_measure. All on the
+    served bench path.
+
+Verdict: CERTIFIED with F1 and F2 fixed in the follow-up commit on this branch.

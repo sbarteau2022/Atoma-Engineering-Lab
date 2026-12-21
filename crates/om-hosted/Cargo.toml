@@ -1,0 +1,40 @@
+[package]
+name = "om-hosted"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The hosted edge of the harness: everything that leaves the machine. The hosted research library's client (Qdrant REST: query, and the orchestrator's queued, chained write-back) and the telemetry export (OTLP/HTTP JSON from the SQLite store of record, under an allow-list). Off unless a command names an endpoint; TLS for every host that is not loopback."
+
+[lints]
+workspace = true
+
+[features]
+# Off by default, as `om-server`'s `upstream-tls` (R22 card, ruling R-2: the
+# default build stays at its weight). Without it an `https://` endpoint is
+# refused at parse, naming the feature; a loopback `http://` endpoint works.
+tls = ["dep:rustls", "dep:rustls-native-certs"]
+# Forwarded to `om-memory`: the read path commits what it pulled into the
+# short-term memory, which needs the engine.
+edge = ["om-memory/edge"]
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-harness = { path = "../om-harness" }
+# The strict JSON reader and writer of the harness's edge crates, reused so the
+# workspace has one JSON implementation at its edges (ONE_MIND.md §3.2).
+om-harness-mcp = { path = "../om-harness-mcp" }
+# The export reads the store of record through its typed reader.
+om-telemetry = { path = "../om-telemetry" }
+# The read path hands what it pulled to the short-term memory's commit.
+om-memory = { path = "../om-memory" }
+sha2 = "0.10.9"
+# TLS: the versions `om-server`'s relay already locks (rustls 0.23 with the
+# aws-lc-rs provider, the platform's trust roots), blocking API.
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "tls12", "std"], optional = true }
+rustls-native-certs = { version = "0.8", optional = true }
+
+[dev-dependencies]
+# Only to plant faults in a telemetry file in tests (the version om-telemetry
+# locks).
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
