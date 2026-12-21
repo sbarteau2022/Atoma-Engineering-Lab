@@ -8,7 +8,7 @@ One home for the unified Atoma system: an agentic harness with replay as a first
 
 ## Where things stand
 
-<!-- readme-facts: ledger=45 prereg=18 crates=23 -->
+<!-- readme-facts: ledger=46 prereg=18 crates=23 -->
 
 Plan v0.6.10 (draft, awaiting owner review). Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit). No claim about performance against other servers is in our favour yet.
 
@@ -21,7 +21,7 @@ Plan v0.6.10 (draft, awaiting owner review). Measured on one machine, the owner'
 | Batched verify and rollback | Exact at 2, 4, 8 and 16 rows. A lookup draft lane exists behind `--draft lookup`, off by default and on the reference engine only; the MLX arm still refuses drafts. Timed on the M1 under PR-SPEC-S1: one verify pass costs 1.26 to 1.28 single steps at 2 rows and 1.79 to 1.81 at 4 (8-bit), but 13.9 to 14.2 at 8 rows; H1 missed, H2 and H4 hold; the cause at 8 and 16 rows is unmeasured. | R-036, R-042, b1-lane-R15 |
 | Typed context DAG reuse | Exact on served path (48 reuses, 444 pages byte-equal). Nothing about speed. | R-037 |
 | What to keep in the K/V cache | Simulated on 24 recorded agent sessions (frozen PR-MEM-1): the owner's value-density rule recomputes 18% fewer prompt ids than LRU (median of 10 seeds), against a 28.5% ceiling. Not yet run on the engine. | R-043 |
-| Relational lookup over the DAG | Open. Inside single sessions the walk reduces to most-recent-first (R-044). Across sessions (frozen PR-MEM-2B) the joined graph of sessions, files and symbols reads tree-like against matched random graphs, which licenses a hyperbolic arm but does not show it helps; the walk is never below recency and above it in 2 of 8 held sessions, too few to decide. | R-044, R-045 |
+| Relational lookup over the DAG | Open. Inside single sessions the walk reduces to most-recent-first (R-044). Across sessions (frozen PR-MEM-2B) the joined graph of sessions, files and symbols reads tree-like, and a half-hyperbolic, half-flat space fits it 21.5% better than a flat one while type-preserving rewired copies gain at most 2.5% (frozen PR-SIG-2). That is a fit, not retrieval: the walk is never below recency and above it in 2 of 8 held sessions, too few to decide, and the hyperbolic lookup arm is not yet run. | R-044, R-045, R-046 |
 | Paged decode read | **Closed** on the M1 under PR-PAGED-3. Cause found: the pages are free; reading the new token apart from the cache costs 28 to 51 percent. A write-first read (PR-PAGED-5) is frozen and built (PR 98); its M1 sitting is owed. | R-038, R-039, R-040 |
 | Memory geometry | Hyperbolicity gates run. On the one code graph tested, all-hyperbolic beat flat and mixed curvature, so the mixed-curvature bet failed (fits not fully converged). | R-024, R-028, R-029 |
 | Harness | Fail-closed engine, MCP and model edges, chained receipts and replay. The agent loop has run on `om-server` with a real model; three recorded runs replay from their files. | harness-R15, a-1-harness-server-R15 |
