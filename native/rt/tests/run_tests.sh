@@ -18,7 +18,7 @@ OUT_DIR=${OUT_DIR:-${TMPDIR:-/tmp}/rt-tests}
 mkdir -p "$OUT_DIR"
 FLAGS=(-std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -pthread -DRT_TESTING -Inative/rt -Inative/rt/tests)
 
-ALL_TESTS=(test_plan_validator test_pools test_sha256 test_content_tag test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_completion test_fault test_substrate test_qmv_rows_check test_sampling test_pmath test_exact_qmv test_fx test_fx_qmv test_fx_kernels test_fx_ops test_fx_attn)
+ALL_TESTS=(test_plan_validator test_pools test_sha256 test_content_tag test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_completion test_fault test_substrate test_qmv_rows_check test_sampling test_pmath test_exact_qmv test_fx test_fx_qmv test_fx_kernels test_fx_ops test_fx_attn test_fx_gdn)
 
 MLX_TESTS=(test_paged_decode test_qmv_rows test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops)
 MLX_NOTE=""
@@ -53,7 +53,7 @@ is_mlx_test() {
 sources_for() {
     case "$1" in
         test_paged_decode) echo "rt_paged_sdpa.cpp" ;;
-        test_qmv_rows | test_qmv_rows_check | test_sampling | test_pmath | test_exact_qmv | test_fx | test_fx_qmv | test_fx_kernels | test_fx_ops | test_fx_attn | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops) echo "" ;;
+        test_qmv_rows | test_qmv_rows_check | test_sampling | test_pmath | test_exact_qmv | test_fx | test_fx_qmv | test_fx_kernels | test_fx_ops | test_fx_attn | test_fx_gdn | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops) echo "" ;;
         test_mlx_model_executor)
             echo "rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_mlx_step_program)
@@ -99,6 +99,9 @@ for t in "${TESTS[@]}"; do
     fi
     args=()
     flags=("${FLAGS[@]}")
+    # test_fx_gdn's H-FX-3 run steps a 2-head, 128 x 128 state 4,096 times beside a long double recurrence: built
+    # optimized (sanitizers kept), it takes about a minute and a half; at -O0 under ASan it would take several.
+    if [ "$t" = test_fx_gdn ]; then flags+=(-O2); fi
     if is_mlx_test "$t"; then
         if [ -z "${OM_MLX_ROOT:-}" ]; then
             echo "needs OM_MLX_ROOT (unset)"

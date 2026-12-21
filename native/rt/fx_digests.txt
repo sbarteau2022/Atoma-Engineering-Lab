@@ -3,11 +3,13 @@
 # writes the table and the same digest). cases: test_fx's fixed cases of every function. qmv_cases: test_fx_qmv's
 # (FX-1). ops_cases: test_fx_ops's (FX-2: norm, sigmoid, SwiGLU, residual add). rope_ift: over the frozen RoPE
 # inverse-frequency tables (theta, rope_dims, values; gen_fx_tables.py writes it). attn_cases: test_fx_attn's (FX-3:
-# CORDIC, RoPE, attention, gate). A change of any is a change of the contract and is recorded in ONE_MIND.md before
-# it lands.
+# CORDIC, RoPE, attention, gate). gdn_cases: test_fx_gdn's (FX-4: the two-term rounding, log2(1 + p), exp, the
+# decay and two whole GDN layers over 48 tokens of two sequences).
+# A change of any is a change of the contract and is recorded in ONE_MIND.md before it lands.
 exp2_tab 41e514ce82667e12
 cases 47a3fa4732b984dc
 qmv_cases 7cc0e2244f51ac66
 ops_cases 1115d253a30a20bf
 rope_ift 5f8215abe28062f2
 attn_cases 1454e632378352f7
+gdn_cases 6014a4c9f40b6bd5
