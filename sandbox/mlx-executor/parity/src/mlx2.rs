@@ -59,6 +59,26 @@ const _: () = assert!(super::FED == FED);
 extern "C" {
     /// `native/gpu_architecture.cpp`: MLX's GPU architecture string.
     fn om_parity_gpu_architecture(out: *mut c_char, cap: u64) -> i64;
+    /// `native/gpu_architecture.cpp`: MLX's peak memory and its reset.
+    fn om_parity_peak_memory() -> u64;
+    fn om_parity_reset_peak_memory();
+}
+
+/// MLX's peak memory in bytes since the last reset, in this process (the
+/// engine shares the library). Refuses when MLX threw.
+pub(crate) fn peak_memory() -> u64 {
+    // SAFETY: a call with no arguments that catches every exception.
+    let n = unsafe { om_parity_peak_memory() };
+    if n == u64::MAX {
+        stop("MLX's peak memory call threw");
+    }
+    n
+}
+
+/// Resets MLX's peak memory to the memory in use now.
+pub(crate) fn reset_peak_memory() {
+    // SAFETY: a call with no arguments that catches every exception.
+    unsafe { om_parity_reset_peak_memory() }
 }
 
 /// The string the executor's paged-kernel selection reads, asked of MLX in

@@ -48,6 +48,11 @@ struct StepProgramCounts {
     uint64_t stacked = 0;  // projection groups read as one stacked matmul (RT_STEP_PROGRAM_FUSED)
 };
 
+// Packet GDN-REPLAY (rt_engine_gdn_verify_get): verify passes committed by replay, and the row updates they ran.
+struct GdnVerifyCounts {
+    uint64_t replays = 0, replayed_rows = 0;
+};
+
 class Executor {
 public:
     virtual ~Executor() = default;
@@ -84,6 +89,12 @@ public:
         if (mode != RT_MATH_LIBRARY) fail(RT_UNSUPPORTED, "this executor has no pinned math");
     }
     virtual uint64_t pinned_nodes() const { return 0; }
+    // Packet GDN-REPLAY, rt_engine_set_gdn_verify. An executor with no verify pass takes only KEEP (it has nothing
+    // to replay, so the setting changes nothing there).
+    virtual void set_gdn_verify(uint32_t mode) {
+        if (mode != RT_GDN_VERIFY_KEEP) fail(RT_UNSUPPORTED, "this executor has no verify pass to replay");
+    }
+    virtual GdnVerifyCounts gdn_verify_counts() const { return {}; }
 };
 
 // Deterministic CPU toy model for tests (RT_EXECUTOR_REFERENCE). Contract:

@@ -30,3 +30,19 @@ extern "C" int64_t om_parity_gpu_architecture(char* out, uint64_t cap) noexcept 
         return -1;
     }
 }
+
+// PR-GDN-REPLAY-1 (packet GDN-REPLAY): MLX's peak memory in this process, the engine's included (one libmlx), and
+// its reset. Measured around one verify pass; the record states the bytes, nothing is estimated.
+extern "C" uint64_t om_parity_peak_memory() noexcept {
+    try {
+        return static_cast<uint64_t>(mlx::core::get_peak_memory());
+    } catch (...) {
+        return UINT64_MAX;
+    }
+}
+extern "C" void om_parity_reset_peak_memory() noexcept {
+    try {
+        mlx::core::reset_peak_memory();
+    } catch (...) {
+    }
+}

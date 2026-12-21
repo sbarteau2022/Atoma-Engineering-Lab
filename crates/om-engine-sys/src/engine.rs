@@ -338,6 +338,28 @@ pub enum Math {
     Exact,
 }
 
+/// How a verify pass keeps the gated-delta state of its rows (packet
+/// GDN-REPLAY, ONE_MIND 3.4.5.6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GdnVerify {
+    /// The state after every row is kept; the accepted row's is committed (U-1).
+    #[default]
+    Keep,
+    /// No row's state is kept: the accepted rows are replayed from the state
+    /// before the pass at commit (llama.cpp d35dc4d, #31669).
+    Replay,
+}
+
+/// The verify mode and what replay has run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GdnVerifyStats {
+    pub mode: GdnVerify,
+    /// Verify passes committed by replay.
+    pub replays: u64,
+    /// Row updates those replays ran (accepted + 1 a pass).
+    pub replayed_rows: u64,
+}
+
 /// The math setting and the pinned ops the executor has put in its graphs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MathStats {
@@ -919,6 +941,18 @@ mod sys {
             pinned_nodes: *mut u64,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_engine_set_gdn_verify(
+            engine: *mut RtEngine,
+            mode: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_gdn_verify_get(
+            engine: *const RtEngine,
+            mode: *mut u32,
+            replays: *mut u64,
+            replayed_rows: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_engine_kernel_answer(
             engine: *const RtEngine,
             out: *mut u8,
@@ -1295,6 +1329,17 @@ mod sys {
         // SAFETY: `h` is live; the two outputs and `err` are exclusive
         // references, each written once by the callee.
         unsafe { rt_engine_math_get(h.0.as_ptr(), &mut out.0, &mut out.1, err) }
+    }
+
+    pub fn set_gdn_verify(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_gdn_verify(h.0.as_ptr(), mode, err) }
+    }
+
+    pub fn gdn_verify_get(h: &Handle, out: &mut (u32, u64, u64), err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; the three outputs and `err` are exclusive
+        // references, each written once by the callee.
+        unsafe { rt_engine_gdn_verify_get(h.0.as_ptr(), &mut out.0, &mut out.1, &mut out.2, err) }
     }
 
     pub fn kernel_answer(h: &Handle, out: &mut [u8; 32], err: &mut abi::rt_error) -> i32 {
@@ -1682,6 +1727,47 @@ impl Engine {
         Ok(MathStats {
             mode,
             pinned_nodes: raw.1,
+        })
+    }
+
+    /// How a verify pass keeps the gated-delta state of its rows
+    /// (`rt_engine_set_gdn_verify`, packet GDN-REPLAY): `Keep` keeps every
+    /// row's state, `Replay` keeps the inputs and replays the accepted rows at
+    /// commit. Both commit the same bits. `BUSY` while a step is in flight,
+    /// `UNSUPPORTED` for `Replay` on an executor with no verify pass.
+    pub fn set_gdn_verify(&mut self, mode: GdnVerify) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let raw = match mode {
+            GdnVerify::Keep => abi::RT_GDN_VERIFY_KEEP,
+            GdnVerify::Replay => abi::RT_GDN_VERIFY_REPLAY,
+        };
+        let status = sys::set_gdn_verify(&mut self.handle, raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_gdn_verify", status, &err));
+        }
+        Ok(())
+    }
+
+    /// The verify mode and the replays run (`rt_engine_gdn_verify_get`).
+    pub fn gdn_verify_stats(&self) -> Result<GdnVerifyStats, OmError> {
+        let (mut raw, mut err) = ((0u32, 0u64, 0u64), blank_error());
+        let status = sys::gdn_verify_get(&self.handle, &mut raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("gdn_verify_stats", status, &err));
+        }
+        let mode = match raw.0 {
+            abi::RT_GDN_VERIFY_KEEP => GdnVerify::Keep,
+            abi::RT_GDN_VERIFY_REPLAY => GdnVerify::Replay,
+            other => {
+                return Err(OmError::Refused(format!(
+                    "engine.gdn_verify_stats: the engine reports a verify mode this crate does not know (mode={other})"
+                )))
+            }
+        };
+        Ok(GdnVerifyStats {
+            mode,
+            replays: raw.1,
+            replayed_rows: raw.2,
         })
     }
 

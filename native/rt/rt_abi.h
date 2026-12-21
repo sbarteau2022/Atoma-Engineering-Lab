@@ -913,6 +913,24 @@ int32_t rt_engine_set_math(rt_engine* engine, uint32_t mode, rt_error* err);
  * (a compiled step's ops count once, when traced). */
 int32_t rt_engine_math_get(const rt_engine* engine, uint32_t* mode, uint64_t* pinned_nodes, rt_error* err);
 
+/* Packet GDN-REPLAY (ONE_MIND.md 3.4.5.6): how a verify pass (draft_count > 0)
+ * keeps the gated-delta state of its rows. RT_GDN_VERIFY_KEEP keeps the state
+ * after every row and commits the accepted row's (U-1). RT_GDN_VERIFY_REPLAY
+ * keeps no row's state: it keeps the state before the pass and each row's
+ * update inputs, and at commit runs the same single-step updates over the
+ * accepted rows only (the replay of llama.cpp d35dc4d, #31669). Both commit
+ * the same bits; REPLAY holds one state a layer during the pass instead of
+ * one a row, and runs accepted + 1 more updates. Settable whenever no step is
+ * in flight (RT_BUSY otherwise); RT_UNSUPPORTED from an executor with no
+ * verify pass. Added without a struct change, so RT_ABI_VERSION stays 3. */
+#define RT_GDN_VERIFY_KEEP 0u
+#define RT_GDN_VERIFY_REPLAY 1u
+int32_t rt_engine_set_gdn_verify(rt_engine* engine, uint32_t mode, rt_error* err);
+/* `replays` counts the verify passes committed by replay, `replayed_rows` the
+ * row updates those replays ran (accepted + 1 a pass). */
+int32_t rt_engine_gdn_verify_get(const rt_engine* engine, uint32_t* mode, uint64_t* replays, uint64_t* replayed_rows,
+                                 rt_error* err);
+
 int32_t rt_engine_completion_get(const rt_engine* engine, rt_completion_stats* out, rt_error* err);
 
 /* What the engine is running on. Read once at attach time and stored next to

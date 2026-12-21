@@ -300,6 +300,60 @@ RT_TEST(device_equals_the_twin_over_decode_prefill_and_chunks) {
                 cases, outs, bads);
 }
 
+// Packet GDN-REPLAY (ONE_MIND 3.4.5.6): a verify pass of M tokens in one call keeps no state but the last; the
+// accepted rows' state is a second call over tokens 0..a from the state before the pass. For every a, that replay's
+// state equals the state the one-token chain has after token a, and the pass's y equal the chain's: the call steps
+// its tokens in order, so a prefix of a pass is the pass of that prefix.
+RT_TEST(a_replay_of_the_accepted_rows_gives_the_state_the_chain_had_there) {
+    size_t replays = 0;
+    uint64_t seed = 900;
+    for (const Dims& d : kDims) {
+        Draw r{std::mt19937_64(seed++)};
+        const rt::FxGdnLayer L = make_layer(r, d);
+        const rt::FxGdnMlxLayer g = rt::fx_gdn_mlx_layer(L);
+        const int n = 2, warm = 2;
+        for (int M : {2, 4, 8, 16}) {
+            Toks t = make_toks(r, L, n, warm + M);
+            std::vector<rt::FxGdnState> tw(static_cast<size_t>(n));
+            for (auto& s : tw) rt::fx_gdn_state_init(L, s);
+            twin_run(L, t, tw, 0, warm);
+            const rt::FxGdnMlxState st0 = rt::fx_gdn_mlx_state(L, ptrs(tw));
+            const std::vector<rt::FxGdnState> before = tw;
+            std::vector<std::vector<rt::FxGdnState>> chain;  // chain[a]: the twin's states after token a
+            TwinRun want;
+            for (int a = 0; a < M; ++a) {
+                const TwinRun one = twin_run(L, t, tw, warm + a, 1);
+                want.y.insert(want.y.end(), one.y.begin(), one.y.end());
+                want.ye.insert(want.ye.end(), one.ye.begin(), one.ye.end());
+                chain.push_back(tw);
+            }
+            const NodeRun pass = node_run(g, t, st0, warm, {M});
+            // want is token-major over sequences; the node run is sequence-major. Compare per sequence and token.
+            const size_t vd = size_t(L.Hv) * size_t(L.Dv);
+            bool y_same = true;
+            for (int q = 0; q < n; ++q)
+                for (int a = 0; a < M; ++a) {
+                    const size_t w = (size_t(a) * size_t(n) + size_t(q)), gpos = size_t(q) * size_t(M) + size_t(a);
+                    y_same = y_same && want.ye[w] == pass.ye[gpos] &&
+                             std::equal(want.y.begin() + std::ptrdiff_t(w * vd), want.y.begin() + std::ptrdiff_t((w + 1) * vd),
+                                        pass.y.begin() + std::ptrdiff_t(gpos * vd));
+                }
+            CHECK(y_same);
+            for (int a = 0; a < M; ++a) {
+                const NodeRun rep = node_run(g, t, st0, warm, {a + 1});
+                const bool same = state_equal(L, rep.st, chain[size_t(a)]);
+                if (!same)
+                    std::printf("  Hk %d Hv %d Dk %d Dv %d K %d M %d accepted %d: replay state DIFFERS\n", d.Hk, d.Hv,
+                                d.Dk, d.Dv, d.K, M, a);
+                CHECK(same);
+                ++replays;
+            }
+            CHECK(state_equal(L, st0, before));  // the pass and the replays left the state before the pass alone
+        }
+    }
+    std::printf("  %zu replays (layer case, width, accepted row), every state equal to the chain's\n", replays);
+}
+
 RT_TEST(a_sequence_has_one_set_of_bits_alone_batched_reordered_and_compiled) {
     Draw r{std::mt19937_64(801)};
     const Dims d{2, 4, 64, 64, 4};

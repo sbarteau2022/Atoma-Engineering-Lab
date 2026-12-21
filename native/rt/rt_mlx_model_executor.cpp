@@ -630,6 +630,9 @@ public:
         }
     }
     uint64_t pinned_nodes() const override { return pinned_nodes_.load(); }
+    // Packet GDN-REPLAY, rt_engine_set_gdn_verify: how a verify pass keeps the gated-delta state of its rows.
+    void set_gdn_verify(uint32_t mode) override { gdn_verify_ = mode; }
+    GdnVerifyCounts gdn_verify_counts() const override { return {replays_.load(), replayed_rows_.load()}; }
     StepProgramCounts step_program_counts() const override {
         return {prog_count_.load(), prog_steps_.load(), prog_traces_.load(), stacked_groups_};
     }
@@ -1338,6 +1341,14 @@ private:
         return linear(o, *lw.out_proj);
     }
 
+    // One row's gated-delta update inputs, and a verify pass's rows of one layer as RT_GDN_VERIFY_REPLAY keeps them.
+    struct GdIn { mx::array q, k, v, g, beta; };
+    struct GdRows {
+        uint32_t layer = 0;
+        mx::array state0 = mx::array(0.0f);  // [1, Hv, Dv, Dk] before row 0
+        std::vector<GdIn> rows;               // row r's update inputs
+        std::vector<mx::array> convs;         // the conv window after row r
+    };
     // gated_delta for one token of each of N sequences. x [N, 1, H], conv [N, K-1, cd]; state[r] is sequence r's own
     // [1, Hv, Dv, Dk]. The recurrence runs once per sequence, so no state is copied to sit beside another.
     mx::array gated_delta_rows(const mx::array& x, uint32_t li, mx::array& conv, std::vector<mx::array>& state) const {
@@ -1364,10 +1375,32 @@ private:
             return states.back();
         });
     }
+    // gated_delta_verify for RT_GDN_VERIFY_REPLAY (packet GDN-REPLAY, ONE_MIND 3.4.5.6): the same rows, the same
+    // single-step updates in the same order, but no row's state is kept. rp gets what a replay of rows 0..a needs:
+    // the state before row 0 and, per row, the inputs of its update and the conv window after it. The update reads
+    // nothing else, so rp's replay of rows 0..a gives the bits row a's state had in this pass.
+    mx::array gated_delta_verify_replay(const mx::array& x, uint32_t li, const mx::array& conv, const mx::array& state,
+                                        GdRows& rp) const {
+        const int M = x.shape(0), K = int(cfg_.gd_conv_kernel);
+        auto qkv = linear_rows(x, *w_->layers[li].in_proj_qkv);
+        const int cd = qkv.shape(2);
+        auto line = mx::concatenate({conv, mx::reshape(qkv, {1, M, cd}, *s_)}, 1, *s_);
+        std::vector<mx::array> windows;
+        for (int r = 0; r < M; ++r) {
+            windows.push_back(mx::slice(line, {0, r, 0}, {1, r + K, cd}, *s_));
+            rp.convs.push_back(mx::slice(line, {0, r + 1, 0}, {1, r + K, cd}, *s_));
+        }
+        rp.layer = li;
+        rp.state0 = state;
+        mx::array running = state;  // only the latest row's state is referenced
+        return gated_delta_windows(x, li, mx::concatenate(windows, 0, *s_), [&](int) -> mx::array& { return running; },
+                                   &rp);
+    }
     // The rest of both: conv_in [N, K, cd] is each row's convolution window, state_of(r) the state row r starts from
-    // and leaves its own in. Rows run in order.
+    // and leaves its own in. Rows run in order. rp, when given, is handed each row's update inputs.
     template <class StateOf>
-    mx::array gated_delta_windows(const mx::array& x, uint32_t li, const mx::array& conv_in, StateOf&& state_of) const {
+    mx::array gated_delta_windows(const mx::array& x, uint32_t li, const mx::array& conv_in, StateOf&& state_of,
+                                  GdRows* rp = nullptr) const {
         const LayerWeights& lw = w_->layers[li];
         const int N = x.shape(0), Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads),
                   Dk = int(cfg_.gd_key_dim), Dv = int(cfg_.gd_value_dim);
@@ -1386,8 +1419,9 @@ private:
         std::vector<mx::array> y;
         for (int r = 0; r < N; ++r) {
             mx::array& state = state_of(r);
-            auto res = mx::fast::gated_delta_update(row_of(q, r), row_of(k, r), row_of(v, r), row_of(gb[0], r),
-                                                    row_of(gb[1], r), state, std::nullopt, *s_);
+            GdIn gi{row_of(q, r), row_of(k, r), row_of(v, r), row_of(gb[0], r), row_of(gb[1], r)};
+            auto res = mx::fast::gated_delta_update(gi.q, gi.k, gi.v, gi.g, gi.beta, state, std::nullopt, *s_);
+            if (rp) rp->rows.push_back(std::move(gi));
             y.push_back(res[0]);
             state = res[1];
         }
@@ -1414,6 +1448,7 @@ private:
         std::vector<KvOut> kv_out;
         std::vector<StOut> st_out;
         std::vector<std::vector<StOut>> st_rows;  // a verify pass: [r] is what st_out would be after row r
+        std::vector<GdRows> gd_rows;  // a verify pass under RT_GDN_VERIFY_REPLAY: no row's state, its inputs instead
         std::vector<mx::array> outs;
         // Set when outs[0] is the token picked on the GPU: one bool a row, true where every logit of the row is
         // finite. An argmax over a row holding NaN or Inf is a token like any other, so the host could not tell; this
@@ -1427,6 +1462,12 @@ private:
             for (auto& o : st_out) { outs.push_back(o.conv); outs.push_back(o.state); }
             for (auto& row : st_rows)
                 for (auto& o : row) { outs.push_back(o.conv); outs.push_back(o.state); }
+            for (auto& l : gd_rows) {
+                outs.push_back(l.state0);
+                for (auto& gi : l.rows)
+                    for (const mx::array* a : {&gi.q, &gi.k, &gi.v, &gi.g, &gi.beta}) outs.push_back(*a);
+                for (auto& c : l.convs) outs.push_back(c);
+            }
             if (finite) outs.push_back(*finite);
         }
     };
@@ -1719,7 +1760,8 @@ private:
         for (size_t b = 0; b < idx.size(); ++b) idx[b] = in.blocks[b].index;
         const mx::array table(idx.data(), mx::Shape{int(idx.size())}, mx::uint32);
         StepGraph so;
-        if (snapshot_floats_ > 0) so.st_rows.resize(size_t(M));
+        const bool replay = gdn_verify_ == RT_GDN_VERIFY_REPLAY;
+        if (snapshot_floats_ > 0 && !replay) so.st_rows.resize(size_t(M));
         mx::array x = mx::reshape(embed(in.tokens), {M, 1, hidden_}, *s_);
         for (uint32_t li = 0; li < layers_.size(); ++li) {
             const rt_layer_desc& Ld = layers_[li];
@@ -1774,9 +1816,15 @@ private:
                 r = linear_rows(r, *lw.o_proj);
             } else {
                 auto [state, conv] = read_state(li, in.has_snap_in ? &in.plan->snapshot_in : nullptr, snapshots);
-                std::vector<mx::array> convs, states;
-                r = gated_delta_verify(h, li, conv, state, convs, states);
-                for (int i = 0; i < M; ++i) so.st_rows[size_t(i)].push_back({li, convs[size_t(i)], states[size_t(i)]});
+                if (replay) {
+                    so.gd_rows.emplace_back();
+                    r = gated_delta_verify_replay(h, li, conv, state, so.gd_rows.back());
+                } else {
+                    std::vector<mx::array> convs, states;
+                    r = gated_delta_verify(h, li, conv, state, convs, states);
+                    for (int i = 0; i < M; ++i)
+                        so.st_rows[size_t(i)].push_back({li, convs[size_t(i)], states[size_t(i)]});
+                }
             }
             x = mx::add(x, r, *s_);
             auto m = rms(x, lw.post_attn_norm);
@@ -2131,6 +2179,28 @@ private:
                               .kv("vocab", uint64_t(vocab_)));
     }
 
+    // RT_GDN_VERIFY_REPLAY: each layer's state after row `last`, from the state before the pass by the same single-step
+    // updates the pass ran, on the inputs it kept (packet GDN-REPLAY). Lazy: commit() evaluates them with the conv
+    // windows. Bit-equal to the state the pass computed at row `last`: same kernel, same inputs, same order.
+    std::vector<StOut> replay_rows(const std::vector<GdRows>& gd, uint32_t last) const {
+        std::vector<StOut> out;
+        out.reserve(gd.size());
+        for (const GdRows& l : gd) {
+            if (size_t(last) >= l.rows.size() || l.convs.size() != l.rows.size())
+                fail(RT_INTERNAL, Diag("mlx executor: a replay names a row the verify pass did not keep")
+                                      .kv("layer", l.layer).kv("row", last).kv("rows", uint64_t(l.rows.size())));
+            mx::array st = l.state0;
+            for (uint32_t r = 0; r <= last; ++r) {
+                const GdIn& gi = l.rows[r];
+                st = mx::fast::gated_delta_update(gi.q, gi.k, gi.v, gi.g, gi.beta, st, std::nullopt, *s_)[1];
+            }
+            out.push_back({l.layer, l.convs[last], st});
+        }
+        replayed_rows_ += uint64_t(last) + 1;
+        ++replays_;
+        return out;
+    }
+
     // Takes the token from an evaluated step and writes its K/V rows and recurrent state to the sequence's own page
     // and snapshot.
     void commit(const OwnedPlan& plan, const StepIn& in, const StepGraph& g, PagePool& pages, SnapshotStore& snapshots,
@@ -2192,7 +2262,11 @@ private:
         so.accepted_drafts = accepted;
         const uint32_t commit_len = Q_len + accepted;
         // After a rejection the state is the last accepted row's own: nothing of a rejected row is in it.
-        const std::vector<StOut>& st_out = D_draft > 0 && !g.st_rows.empty() ? g.st_rows[accepted] : g.st_out;
+        std::vector<StOut> replayed;
+        if (D_draft > 0 && !g.gd_rows.empty()) replayed = replay_rows(g.gd_rows, accepted);
+        const std::vector<StOut>& st_out = !replayed.empty()                        ? replayed
+                                           : D_draft > 0 && !g.st_rows.empty() ? g.st_rows[accepted]
+                                                                                : g.st_out;
 
         // S1, S13: committed K/V rows go straight into the persistent PagePool rows on the host (the pool array is
         // never taken, re-formed or re-evaluated). Addressing is per page: one block-table entry, slot = t % P; no
@@ -2454,6 +2528,8 @@ private:
     }
     mutable std::atomic<uint64_t> prog_count_{0}, prog_steps_{0}, prog_traces_{0};
     mutable std::atomic<uint64_t> row_passes_{0}, row_rows_{0};
+    std::atomic<uint32_t> gdn_verify_{RT_GDN_VERIFY_KEEP};  // rt_engine_set_gdn_verify (packet GDN-REPLAY)
+    mutable std::atomic<uint64_t> replays_{0}, replayed_rows_{0};
     std::vector<std::string> ignored_;
     mutable std::unordered_set<std::string> read_;  // tensors the forward's checks named; cleared after construction
     // GPU family string the paged kernel's selection reads (it mirrors MLX's own routing).

@@ -97,6 +97,10 @@ pub const RT_MATH_PINNED: u32 = 1;
 /// Pinned math plus the exact quantized matrix-vector product (packet T-S1d).
 pub const RT_MATH_EXACT: u32 = 2;
 
+/// `rt_engine_set_gdn_verify` modes (packet GDN-REPLAY).
+pub const RT_GDN_VERIFY_KEEP: u32 = 0;
+pub const RT_GDN_VERIFY_REPLAY: u32 = 1;
+
 pub const RT_MLX_ATTN_GATHER_SDPA: u32 = 1;
 pub const RT_MLX_ATTN_PAGED_DECODE: u32 = 2;
 pub const RT_MLX_MOE_DECODE_FAST: u32 = 1;

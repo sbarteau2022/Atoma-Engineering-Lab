@@ -274,6 +274,7 @@ struct rt_engine {
     bool overlap = false;  // rt_engine_set_overlap
     uint32_t step_program = RT_STEP_PROGRAM_OFF;  // rt_engine_set_step_program
     uint32_t math = RT_MATH_LIBRARY;              // rt_engine_set_math
+    uint32_t gdn_verify = RT_GDN_VERIFY_KEEP;     // rt_engine_set_gdn_verify (packet GDN-REPLAY)
     bool capture = false;  // rt_engine_set_capture (packet ASYNC-1)
     // Collected tickets' captures, kept until rt_capture_release.
     std::unordered_map<uint64_t, std::vector<Captured>> captures;
@@ -1236,6 +1237,42 @@ int32_t rt_engine_math_get(const rt_engine* engine, uint32_t* mode, uint64_t* pi
         std::lock_guard<std::mutex> lk(engine->mu);
         *mode = engine->math;
         *pinned_nodes = engine->executor->pinned_nodes();
+    });
+}
+
+int32_t rt_engine_set_gdn_verify(rt_engine* engine, uint32_t mode, rt_error* err) {
+    static const char kSite[] = "rt_engine_set_gdn_verify";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (mode != RT_GDN_VERIFY_KEEP && mode != RT_GDN_VERIFY_REPLAY)
+            rt::fail(RT_INVALID_ARGUMENT,
+                     Diag("mode: need RT_GDN_VERIFY_KEEP or RT_GDN_VERIFY_REPLAY").kv("got", mode));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", mode));
+        // The worker reads the mode when it builds a verify pass: a change while a step is in flight could land
+        // between that pass's build and its commit.
+        if (engine->in_flight != 0)
+            rt::fail(RT_BUSY, Diag("a step is in flight; the verify mode changes between steps")
+                                  .kv("in_flight", engine->in_flight)
+                                  .kv("asked", mode));
+        engine->executor->set_gdn_verify(mode);
+        engine->gdn_verify = mode;
+    });
+}
+
+int32_t rt_engine_gdn_verify_get(const rt_engine* engine, uint32_t* mode, uint64_t* replays, uint64_t* replayed_rows,
+                                 rt_error* err) {
+    static const char kSite[] = "rt_engine_gdn_verify_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!mode) return null_arg(err, kSite, "mode");
+    if (!replays) return null_arg(err, kSite, "replays");
+    if (!replayed_rows) return null_arg(err, kSite, "replayed_rows");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        const rt::GdnVerifyCounts c = engine->executor->gdn_verify_counts();
+        *mode = engine->gdn_verify;
+        *replays = c.replays;
+        *replayed_rows = c.replayed_rows;
     });
 }
 
