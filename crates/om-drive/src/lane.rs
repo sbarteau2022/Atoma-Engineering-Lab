@@ -61,8 +61,8 @@ use crate::policy::{acting_gate, cost, refuse, RegulatedPolicy, Shared};
 use om_ir::harness::Digest32;
 use om_ir::proposal::{Proposal, ProposalBinding, ProposalFields, ProposalKind, ProposalVerdict};
 use om_ir::regulator::{
-    DecisionPoint, EventBody, ObservationSource, PlanAction, ProposerKey, SeqId, Subject,
-    MAX_DRAFTS,
+    Calibration, DecisionPoint, EventBody, ObservationSource, PlanAction, ProposerKey, SeqId,
+    Subject, MAX_DRAFTS, Q32_31,
 };
 use om_ir::OmError;
 use om_regulator::proposal::{lane_key, proposal_digest};
@@ -147,11 +147,29 @@ pub enum DraftLength {
 pub struct DraftLane {
     pub length: DraftLength,
     pub source: DraftSource,
+    /// Packet J-10e. `β` of the expected free energy, nats per unit of
+    /// weighted cost, as the operator stated it (`--efe-beta`). `Some`: every
+    /// admitted proposal is a version-2 speculation decision over the
+    /// proposal, the proposal cut to the throttle's cap (when lower) and no
+    /// draft, scored by `g = (β·c̄ − I) / (1 + E[N])` with `I` and the level
+    /// from the stream's acceptance belief. It is uncalibrated until
+    /// PR-REG-ACT-1 fixes it, so Shadow records and Acting refuses by name.
+    /// `None`: the lane as before, byte for byte.
+    pub efe_beta: Option<Q32_31>,
 }
 
 impl DraftLane {
-    /// Refuses a fixed length outside `1..=16`.
+    /// Refuses a fixed length outside `1..=16` and a negative `β`.
     pub fn check(&self) -> Result<(), OmError> {
+        if let Some(beta) = self.efe_beta {
+            if beta.0 < 0 {
+                return Err(refuse(
+                    "drive.lane",
+                    "the expected free energy's beta is negative",
+                    format!("beta_raw={}", beta.0),
+                ));
+            }
+        }
         if let DraftLength::Fixed(n) = self.length {
             if n == 0 || n > MAX_DRAFTS {
                 return Err(refuse(
@@ -165,7 +183,22 @@ impl DraftLane {
     }
 
     /// The draft rule in words, hashed into the scheduler policy's digest.
+    /// With `β` stated, the clause that names it is appended, so a run with
+    /// and a run without it have different policy digests.
     pub fn rules(&self) -> String {
+        let base = self.base_rules();
+        match self.efe_beta {
+            None => base,
+            Some(beta) => format!(
+                "{base}; the length is a version-2 speculation decision (expected free energy, \
+                 beta raw {} uncalibrated) over the proposal, the proposal cut to the throttle's cap \
+                 and no draft, with I and E[N] from the stream's Beta acceptance belief",
+                beta.0
+            ),
+        }
+    }
+
+    fn base_rules(&self) -> String {
         if let DraftSource::Recall(r) = &self.source {
             let p = r.store.params();
             let length = match self.length {
@@ -1017,22 +1050,63 @@ impl DraftingPolicy {
                 )
             })?;
         let cap = reg.throttle(seq, key)?.caps_used.draft;
-        if cap < n {
-            let context = view.tokens.len() as u32;
-            let option = |draft_len: u8| {
+        let context = view.tokens.len() as u32;
+        let option =
+            |draft_len: u8, info_gain: Option<Q32_31>| {
                 // A draft of D is 1 + D rows of the sequence (speculation.rs).
                 let rows = 1u32 + u32::from(draft_len);
                 let pages = pages_needed(context, rows, view.page_tokens)
                     .saturating_sub(pages_needed(context, 1, view.page_tokens));
+                let mut c = cost(u64::from(rows), know.micros(u64::from(rows)), pages);
+                c.info_gain = info_gain;
                 (
                     PlanAction::Speculate {
                         draft_len,
                         lanes: 0,
                     },
-                    cost(u64::from(rows), know.micros(u64::from(rows)), pages),
+                    c,
                 )
             };
-            let options = [option(n), option(cap)];
+        if let Some(beta) = lane.config.efe_beta {
+            // Packet J-10e: the expected free energy decides the length.
+            // Options: the proposal (default), the cut to the cap when it
+            // is lower, and no draft. I and the level are the belief's.
+            let belief = reg
+                .belief(seq, key)
+                .ok_or_else(|| not_admitted_lane(seq, key))?;
+            let mut lengths = vec![n];
+            if cap < n {
+                lengths.push(cap);
+            }
+            if !lengths.contains(&0) {
+                lengths.push(0);
+            }
+            let mut options = Vec::with_capacity(lengths.len());
+            for &len in &lengths {
+                let gain = belief.information_gain(len).map_err(|r| {
+                    refuse(
+                        "drive.lane",
+                        "the acceptance belief refused the information gain",
+                        format!("seq={}, len={len}, refusal={r}", view.seq_id),
+                    )
+                })?;
+                options.push(option(len, Some(gain)));
+            }
+            let actions: Vec<PlanAction> = options.iter().map(|(a, _)| *a).collect();
+            acting_gate(reg.mode(), *backend, DecisionPoint::Speculation, &actions)?;
+            let verdict = reg.decide_objective(
+                Subject::Stream { seq, key },
+                DecisionPoint::Speculation,
+                &options,
+                Calibration::Uncalibrated { value: beta },
+                Some(belief.mean()),
+            )?;
+            tokens.truncate(usize::from(lengths[verdict.chosen()]));
+            if tokens.is_empty() {
+                return Ok(Vec::new());
+            }
+        } else if cap < n {
+            let options = [option(n, None), option(cap, None)];
             acting_gate(
                 reg.mode(),
                 *backend,
@@ -1058,6 +1132,16 @@ impl DraftingPolicy {
         });
         Ok(tokens)
     }
+}
+
+/// The lane key of a live sequence has no belief: the regulator's admit and
+/// the lane disagree, which is a defect, not an abstention.
+fn not_admitted_lane(seq: SeqId, key: ProposerKey) -> OmError {
+    refuse(
+        "drive.lane",
+        "a live lane key has no acceptance belief",
+        format!("seq={}, key={key:?}", seq.0),
+    )
 }
 
 impl Policy for DraftingPolicy {
@@ -1236,6 +1320,7 @@ mod tests {
             let e = DraftLane {
                 length: DraftLength::Fixed(n),
                 source: DraftSource::Session,
+                efe_beta: None,
             }
             .check()
             .unwrap_err()
@@ -1282,6 +1367,7 @@ mod tests {
             DraftLane {
                 length,
                 source: DraftSource::Session,
+                efe_beta: None,
             },
             digest(1),
             digest(2),
@@ -1306,6 +1392,7 @@ mod tests {
             DraftLane {
                 length,
                 source: DraftSource::Recall(RecallLane { store, rule }),
+                efe_beta: None,
             },
             digest(1),
             digest(2),
@@ -1377,6 +1464,7 @@ mod tests {
                     store: Arc::clone(&store),
                     rule: Rule::Scope,
                 }),
+                efe_beta: None,
             },
             digest(1),
             digest(2),
@@ -1421,6 +1509,7 @@ mod tests {
                 store: Arc::clone(store),
                 rule,
             }),
+            efe_beta: None,
         };
         let r = lane(&a, Rule::Torus).rules();
         assert!(
@@ -1470,6 +1559,7 @@ mod tests {
             DraftLane {
                 length: m,
                 source: DraftSource::Session,
+                efe_beta: None,
             },
             digest(1),
             digest(2),
@@ -1496,11 +1586,19 @@ mod tests {
     }
 
     fn live_lane_in(mode: Mode) -> (DraftingPolicy, Rc<RefCell<Shared>>) {
+        live_lane_with(mode, None)
+    }
+
+    fn live_lane_with(
+        mode: Mode,
+        efe_beta: Option<Q32_31>,
+    ) -> (DraftingPolicy, Rc<RefCell<Shared>>) {
         let policy =
             crate::config::lane_regulator_policy(mode, 2, unit_weights().unwrap()).unwrap();
         let lane = DraftLane {
             length: DraftLength::MatchLength,
             source: DraftSource::Session,
+            efe_beta,
         };
         let shared = Rc::new(RefCell::new(Shared {
             reg: crate::policy::RegSide::live(policy),
@@ -1564,6 +1662,83 @@ mod tests {
             ProposalVerdict::Refused(om_ir::proposal::ProposalRefusal::Prefix)
         );
         assert!(shared.borrow().fault.is_none());
+    }
+
+    /// Packet J-10e. With `β` stated, every admitted proposal is a version-2
+    /// speculation decision over the proposal and no draft, scored by the
+    /// expected free energy with `I` and the level from the stream's Beta
+    /// belief. Shadow records it and plans the proposal; the log replays to
+    /// the same belief; Acting refuses the uncalibrated `β` by name.
+    #[test]
+    fn with_beta_the_draft_length_is_an_expected_free_energy_decision() {
+        use om_ir::regulator::{DecisionPoint, PlanAction};
+        let block: Vec<u32> = (1..=12).collect();
+        let t: Vec<u32> = [&block[..], &block[..], &block[..3]].concat();
+        let chain = core_chain(&t, 4, b"s");
+        let v = view(&t, &chain, &[], 16);
+        let key = lane_key(LOOKUP_LANE);
+        let (policy, shared) = live_lane_with(Mode::Shadow, Some(Q32_31::ONE));
+        // Observed steps move the belief off its prior: 3 of 8 accepted.
+        for i in 0..5u8 {
+            shared
+                .borrow_mut()
+                .reg
+                .event(|r| r.observe_engine(SeqId(1), key, 8, 3, Digest32([i + 1; 32])))
+                .unwrap();
+        }
+        let planned = policy.draft(&v);
+        let sh = shared.borrow();
+        assert!(sh.fault.is_none(), "{:?}", sh.fault);
+        let crate::policy::RegSide::Live { reg, log } = &sh.reg else {
+            panic!("a live regulator");
+        };
+        let belief = *reg.belief(SeqId(1), key).unwrap();
+        assert_eq!(belief.steps(), 5);
+        let EventBody::Decide(body) = &log.receipts().last().unwrap().body().event else {
+            panic!("the length is decided and receipted");
+        };
+        let d = body.decision();
+        assert_eq!(d.point(), DecisionPoint::Speculation);
+        assert!(d.beta().is_some(), "a version-2 decision");
+        assert_eq!(d.acceptance(), Some(belief.mean()));
+        let n = planned.len() as u8;
+        assert!(n >= 8, "Shadow plans the whole proposal: {planned:?}");
+        let lens: Vec<u8> = d
+            .options()
+            .iter()
+            .map(|o| match o.action() {
+                PlanAction::Speculate {
+                    draft_len,
+                    lanes: 0,
+                } => draft_len,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(lens, vec![n, 0]);
+        for (o, &len) in d.options().iter().zip(&lens) {
+            assert_eq!(
+                o.cost().info_gain,
+                Some(belief.information_gain(len).unwrap()),
+                "I of a draft of {len} is the belief's"
+            );
+        }
+        assert_eq!(d.options()[1].cost().info_gain, Some(Q32_31::ZERO));
+        assert!(d.options()[0].cost().info_gain.unwrap().0 > 0);
+        assert_eq!(body.verdict().chosen(), 0, "Shadow plans the default");
+        assert!(body.verdict().proposed().is_some());
+        // The log replays to the same regulator, beliefs included.
+        let replayed = om_regulator::replay(log).unwrap();
+        assert_eq!(replayed.belief(SeqId(1), key), Some(&belief));
+        drop(sh);
+
+        let (policy, shared) = live_lane_with(Mode::Acting, Some(Q32_31::ONE));
+        let planned = policy.draft(&v);
+        assert!(planned.is_empty(), "Acting plans nothing it may not decide");
+        let fault = format!("{:?}", shared.borrow().fault);
+        assert!(
+            fault.contains("acting refuses an uncalibrated weight or beta"),
+            "{fault}"
+        );
     }
 
     /// Audit 2026-12-21, finding 1: the lane's length is under the
@@ -2185,6 +2360,7 @@ mod record_faults {
         let lane = super::DraftLane {
             length: super::DraftLength::MatchLength,
             source: crate::DraftSource::Session,
+            efe_beta: None,
         };
         let open = |backend| {
             let engine = build_engine(&cfg, &spec, &f.identity).unwrap();
@@ -2370,6 +2546,7 @@ mod open_faults {
         let lane = super::DraftLane {
             length: super::DraftLength::MatchLength,
             source: super::DraftSource::Session,
+            efe_beta: None,
         };
         let spec = crate::EngineSpec {
             model: f.spec.model.clone(),

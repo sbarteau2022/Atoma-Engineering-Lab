@@ -71,6 +71,33 @@ pub fn terms_of(w: &Weights, cost: &PlanCost) -> Result<FreeEnergyTerms, OmError
     })
 }
 
+/// `|x|·|y|` as a 256-bit magnitude `(hi, lo)`, exact.
+fn mul_u256(x: u128, y: u128) -> (u128, u128) {
+    let mask = u128::from(u64::MAX);
+    let (x0, x1) = (x & mask, x >> 64);
+    let (y0, y1) = (y & mask, y >> 64);
+    let p00 = x0 * y0;
+    let p01 = x0 * y1;
+    let p10 = x1 * y0;
+    let p11 = x1 * y1;
+    let mid = (p00 >> 64) + (p01 & mask) + (p10 & mask);
+    let lo = (p00 & mask) | (mid << 64);
+    let hi = p11 + (p01 >> 64) + (p10 >> 64) + (mid >> 64);
+    (hi, lo)
+}
+
+/// `a·b < c·d` exactly, for `b > 0` and `d > 0`. No rounding, no overflow.
+fn wide_lt(a: i128, b: i128, c: i128, d: i128) -> bool {
+    let left = mul_u256(a.unsigned_abs(), b.unsigned_abs());
+    let right = mul_u256(c.unsigned_abs(), d.unsigned_abs());
+    match (a < 0, c < 0) {
+        (true, false) => left != (0, 0) || right != (0, 0),
+        (false, true) => false,
+        (false, false) => left < right,
+        (true, true) => left > right,
+    }
+}
+
 /// The admissible option with the least F. Ties break to the lowest index.
 /// `None` when no option is admissible.
 ///
@@ -94,21 +121,21 @@ pub fn argmin_g(terms: &[OptionTerms]) -> Result<Option<usize>, OmError> {
         let replace = match best {
             None => true,
             Some(b) => {
-                let left = t
-                    .terms
-                    .numer
-                    .checked_mul(terms[b].terms.denom)
-                    .ok_or_else(|| {
-                        OmError::Refused(format!("regulator.free_energy: g overflows (option={i})"))
-                    })?;
-                let right = terms[b]
-                    .terms
-                    .numer
-                    .checked_mul(t.terms.denom)
-                    .ok_or_else(|| {
-                        OmError::Refused(format!("regulator.free_energy: g overflows (option={i})"))
-                    })?;
-                left < right
+                if t.terms.denom <= 0 || terms[b].terms.denom <= 0 {
+                    return Err(OmError::Refused(format!(
+                        "regulator.free_energy: g has a denominator that is not positive (option={i})"
+                    )));
+                }
+                // g_i < g_b  ⇔  numer_i · denom_b < numer_b · denom_i, both
+                // denominators positive. The products are formed exactly in
+                // 256 bits: β·c̄ is already at 2^62 and the denominators at
+                // 2^62, so an i128 product overflows on any real cost.
+                wide_lt(
+                    t.terms.numer,
+                    terms[b].terms.denom,
+                    terms[b].terms.numer,
+                    t.terms.denom,
+                )
             }
         };
         if replace {
@@ -169,4 +196,27 @@ pub fn argmin_bounded(
     // reached; it stays the typed empty-set refusal rather than a panic.
     select::least_by_key(candidates, |i| ok(i) && terms[i].terms.total == least_f)?
         .ok_or_else(|| select::empty(request, candidates, throttled))
+}
+
+#[cfg(test)]
+mod wide_tests {
+    use super::wide_lt;
+
+    #[test]
+    fn the_wide_compare_is_exact_where_i128_overflows() {
+        let big = 1i128 << 110;
+        // big·(2^62 + 1) < (big + 1)·2^62 is false: left exceeds right by big − 2^62.
+        assert!(!wide_lt(big, (1 << 62) + 1, big + 1, 1 << 62));
+        assert!(wide_lt(big + 1, 1 << 62, big, (1 << 62) + 1));
+        assert!(wide_lt(-big, 1 << 62, big, 1 << 62));
+        assert!(!wide_lt(big, 1 << 62, -big, 1 << 62));
+        assert!(wide_lt(-big, 1 << 62, -(big - 1), 1 << 62));
+        assert!(!wide_lt(0, 5, 0, 7));
+        assert!(wide_lt(-1, 5, 0, 7));
+        assert!(!wide_lt(0, 5, -1, 7));
+        // Against i128 where it fits.
+        for (a, b, c, d) in [(3i128, 7i128, 5i128, 4i128), (-3, 7, -5, 4), (9, 2, -9, 2)] {
+            assert_eq!(wide_lt(a, b, c, d), a * b < c * d);
+        }
+    }
 }
