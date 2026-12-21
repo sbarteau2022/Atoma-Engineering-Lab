@@ -545,4 +545,22 @@ mod tests {
         assert_eq!(of_int(0), num("0"));
         assert_eq!(of_int(-0), num("-0.0"));
     }
+
+    #[test]
+    fn a_whole_number_argument_meets_both_bounds_of_a_number() {
+        let ty = ParamType::Number {
+            min: Some(b"-1.5".to_vec()),
+            max: Some(b"2.5".to_vec()),
+        };
+        assert_eq!(check_value(&ty, &ArgValue::Int(2), b"x"), Ok(()));
+        assert_eq!(check_value(&ty, &ArgValue::Int(-1), b"x"), Ok(()));
+        assert_eq!(
+            check_value(&ty, &ArgValue::Int(3), b"x"),
+            Err((b"x".to_vec(), SchemaWhy::OutOfRange))
+        );
+        assert_eq!(
+            check_value(&ty, &ArgValue::Int(-2), b"x"),
+            Err((b"x".to_vec(), SchemaWhy::OutOfRange))
+        );
+    }
 }
