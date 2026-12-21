@@ -187,6 +187,7 @@ const TASK_B: &str = "MARKER-BRAVO: raise b() to twenty.";
 const A_SCRIPT: &str =
     "printf 'pub fn a() -> u32 {\\n    10\\n}\\n' > src/a.rs && mkdir -p src/a && printf 'pub fn extra() {}\\n' > src/a/extra.rs && printf -- '- packet a\\n' >> ledger.md";
 const B_SCRIPT: &str = "printf 'pub fn b() -> u32 {\\n    20\\n}\\n' > src/b.rs";
+const B_THIRTY: &str = "printf 'pub fn b() -> u32 {\\n    30\\n}\\n' > src/b.rs";
 
 fn dispatch(root: &Path, decomp: &Path, tpl: &Path, out: &Path, extra: &[&str]) -> Output {
     let mut args = vec![
@@ -248,9 +249,10 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
     let dir = TempDir::new("dispatch-parallel");
     let root = repo(dir.path());
     let decomp = decomposition(dir.path(), &root, SLICES);
-    // Each route holds two runs' replies: one for each dispatch.
-    let a = [edits(A_SCRIPT), edits(A_SCRIPT)].concat();
-    let b = [edits(B_SCRIPT), edits(B_SCRIPT)].concat();
+    // Each route holds three runs' replies: one for each dispatch (the
+    // third gives packet-b another edit, for the content tamper below).
+    let a = [edits(A_SCRIPT), edits(A_SCRIPT), edits(A_SCRIPT)].concat();
+    let b = [edits(B_SCRIPT), edits(B_SCRIPT), edits(B_THIRTY)].concat();
     let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
     let tpl = template(
         dir.path(),
@@ -354,6 +356,17 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
         let _ = head;
     }
 
+    // A third dispatch at the same path whose packet-b writes another
+    // value: its packet-b run has the same plan and a different content.
+    let p2 = dir.path().join("dispatch-p2");
+    std::fs::rename(&out, &p2).unwrap();
+    let o = dispatch(&root, &decomp, &tpl, &out, &[]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    assert_ne!(head_of(&out), head2);
+    let p3 = dir.path().join("dispatch-p3");
+    std::fs::rename(&out, &p3).unwrap();
+    std::fs::rename(&p2, &out).unwrap();
+
     let v = verify(&out).unwrap();
     assert_eq!(v.head.to_string(), head2);
     let o = om_loop(&["dispatch", "verify", s(&out)]);
@@ -388,6 +401,30 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
     assert_eq!(
         e,
         "slice packet-a: the submitted tree is not the recorded submission"
+    );
+    let e = tampered("plan", &|c| {
+        std::fs::copy(
+            c.join("slices/packet-b/run/plan.bin"),
+            c.join("slices/packet-a/run/plan.bin"),
+        )
+        .unwrap();
+    });
+    assert_eq!(
+        e,
+        "slice packet-a: the child's plan.bin is not the recorded plan"
+    );
+    let e = tampered("content", &|c| {
+        let run = c.join("slices/packet-b/run");
+        let other = p3.join("slices/packet-b/run");
+        for f in ["loop.log", "loop.head"] {
+            std::fs::copy(other.join(f), run.join(f)).unwrap();
+        }
+        std::fs::remove_dir_all(run.join("store")).unwrap();
+        copy_dir(&other.join("store"), &run.join("store"));
+    });
+    assert_eq!(
+        e,
+        "slice packet-b: the child's run is not the recorded run (its content differs)"
     );
     let e = tampered("removed", &|c| {
         std::fs::remove_dir_all(c.join("slices/packet-b")).unwrap();
@@ -592,8 +629,8 @@ fn stop_on_failure_starts_nothing_after_a_failure() {
     // packet-a writes the test list no slice owns.
     let bad_a = edits("printf x >> tests/main.rs");
     let peer = RoutedPeer::start(&[
-        (ALPHA, [bad_a.clone(), bad_a].concat()),
-        (BRAVO, edits(B_SCRIPT)),
+        (ALPHA, [bad_a.clone(), bad_a, edits(A_SCRIPT)].concat()),
+        (BRAVO, [edits(B_SCRIPT), edits(B_SCRIPT)].concat()),
     ]);
     let tpl = template(
         dir.path(),
@@ -602,7 +639,8 @@ fn stop_on_failure_starts_nothing_after_a_failure() {
         120,
         &[("packet-a", TASK_A), ("packet-b", TASK_B)],
     );
-    let out = dir.path().join("stop");
+    let stop = dir.path().join("stop");
+    let out = stop.clone();
     let o = dispatch(&root, &decomp, &tpl, &out, &["--stop-on-failure"]);
     assert_eq!(code(&o), 3, "{}", shown(&o));
     let rec = record(&out);
@@ -619,6 +657,40 @@ fn stop_on_failure_starts_nothing_after_a_failure() {
     let o = dispatch(&root, &decomp, &tpl, &out, &[]);
     assert_eq!(code(&o), 3, "{}", shown(&o));
     assert_eq!(record(&out).matches("status ok\n").count(), 1);
+
+    // A retry of the stopped attempt: packet-a's task changed; packet-b,
+    // never started, runs with its unchanged task (it has no approach that
+    // failed), and both merge.
+    let tpl2 = template(
+        dir.path(),
+        "run2.template",
+        &peer.base(),
+        120,
+        &[
+            (
+                "packet-a",
+                "MARKER-ALPHA: raise a() to ten; the tests are not yours.",
+            ),
+            ("packet-b", TASK_B),
+        ],
+    );
+    let again = dir.path().join("stop-retry");
+    let o = om_loop(&[
+        "dispatch",
+        "--retry-failed",
+        s(&stop),
+        "--workspace",
+        s(&root),
+        "--template",
+        s(&tpl2),
+        "--out",
+        s(&again),
+    ]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    let rec = record(&again);
+    assert_eq!(rec.matches("status ok\n").count(), 2, "{rec}");
+    assert!(rec.contains("repeat no\n"), "{rec}");
+    assert_eq!(verify(&again).unwrap().merge, "merged");
 }
 
 /// A child that reaches the template's wall is stopped and recorded with
@@ -703,6 +775,28 @@ fn a_decomposition_or_template_that_fails_is_refused_before_any_copy() {
     assert!(
         String::from_utf8_lossy(&o.stderr)
             .contains("the run template gives no task for slice \"packet-b\""),
+        "{}",
+        shown(&o)
+    );
+    assert!(!out.exists());
+
+    let extra = template(
+        dir.path(),
+        "extra.template",
+        "http://127.0.0.1:9",
+        10,
+        &[
+            ("packet-a", TASK_A),
+            ("packet-b", TASK_B),
+            ("packet-c", "c"),
+        ],
+    );
+    let o = dispatch(&root, &decomp, &extra, &out, &[]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains(
+            "the run template gives a task for \"packet-c\", which names no slice of the decomposition"
+        ),
         "{}",
         shown(&o)
     );
@@ -856,4 +950,38 @@ fn two_slices_owning_symbols_of_one_file_are_dispatched_and_spliced() {
     assert!(merge.contains("spliced"), "{merge}");
     let v = verify(&out).unwrap();
     assert_eq!(v.merge, "merged");
+}
+
+/// --parallel 2 runs two children at once: packet-a's shell waits for a
+/// file packet-b's shell writes, so packet-a makes its edit only if
+/// packet-b runs while it waits. Run one at a time, packet-a would give up
+/// and submit nothing.
+#[test]
+fn two_children_run_at_once_under_parallel_two() {
+    let dir = TempDir::new("dispatch-together");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let flag = dir.path().join("bravo-ran");
+    let wait_a = format!(
+        "for i in $(seq 100); do [ -f {f} ] && break; sleep 0.1; done; [ -f {f} ] && {A_SCRIPT}",
+        f = flag.display()
+    );
+    let touch_b = format!("touch {} && {B_SCRIPT}", flag.display());
+    let peer = RoutedPeer::start(&[(ALPHA, edits(&wait_a)), (BRAVO, edits(&touch_b))]);
+    let tpl = template(
+        dir.path(),
+        "run.template",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+    );
+    let out = dir.path().join("together");
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "2"]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    assert_eq!(
+        std::fs::read_to_string(out.join("merged/src/a.rs")).unwrap(),
+        "pub fn a() -> u32 {\n    10\n}\n",
+        "packet-a did not see packet-b run while it waited"
+    );
+    verify(&out).unwrap();
 }

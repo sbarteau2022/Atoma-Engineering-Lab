@@ -170,6 +170,11 @@
 //! manifest of OUT/merged. Every failure names the slice or file. It
 //! starts no child and asks no model.
 //!
+//! The merged tree is written with each file's permission bits taken from
+//! the tree its bytes came from (for a spliced file, the first tree that
+//! holds the path: the base). A manifest digests content and paths, not
+//! modes, so `verify` does not prove the permission bits.
+//!
 //! # Fail forward (R22 card section 12)
 //!
 //! `--retry-failed PREV` verifies PREV, then starts only the slices that
@@ -981,17 +986,29 @@ fn write_merged(
     }
     for e in &merged.manifest.entries {
         let rel = String::from_utf8_lossy(&e.path).into_owned();
-        let bytes = match merged.spliced.iter().find(|(p, _)| p == &e.path) {
-            Some((_, b)) => b.clone(),
+        // The file whose permission bits the merged file keeps: the tree
+        // its bytes come from, or for a spliced file the first tree that
+        // holds the path at all (the base comes first).
+        let (bytes, from) = match merged.spliced.iter().find(|(p, _)| p == &e.path) {
+            Some((_, b)) => {
+                let from = trees
+                    .iter()
+                    .find(|(m, _)| m.get(&e.path).is_some())
+                    .map(|(_, dir)| dir.join(&rel));
+                (b.clone(), from)
+            }
             None => {
-                let Some((_, ws)) = opened
-                    .iter_mut()
-                    .find(|(m, _)| m.get(&e.path).map(|x| x.key) == Some(e.key))
+                let Some(i) = opened
+                    .iter()
+                    .position(|(m, _)| m.get(&e.path).map(|x| x.key) == Some(e.key))
                 else {
                     return Err(format!("no tree of the merge holds {rel} as merged"));
                 };
-                ws.read(&e.path, READ_LIMIT)
-                    .map_err(|f| format!("cannot read {rel} for the merged tree: {f:?}"))?
+                let bytes = opened[i]
+                    .1
+                    .read(&e.path, READ_LIMIT)
+                    .map_err(|f| format!("cannot read {rel} for the merged tree: {f:?}"))?;
+                (bytes, Some(trees[i].1.join(&rel)))
             }
         };
         let target = to.join(&rel);
@@ -1001,6 +1018,13 @@ fn write_merged(
         }
         fs::write(&target, &bytes)
             .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+        if let Some(from) = from {
+            let mode = fs::metadata(&from)
+                .map_err(|e| format!("cannot read the permissions of {rel}: {e}"))?
+                .permissions();
+            fs::set_permissions(&target, mode)
+                .map_err(|e| format!("cannot set the permissions of {}: {e}", target.display()))?;
+        }
     }
     fs::create_dir_all(to).map_err(|e| format!("cannot create {}: {e}", to.display()))?;
     let written = scope.manifest(to)?;
@@ -2131,6 +2155,53 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fresh directory of this test's own, removed first if a crashed
+    /// earlier run left it.
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("om-dispatch-unit-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_copy_is_proven_against_the_manifest_it_was_asked_for() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("copy");
+        let base = root.join("base");
+        fs::create_dir_all(base.join("src")).unwrap();
+        fs::write(base.join("src/a.rs"), b"fn a() {}\n").unwrap();
+        fs::write(base.join("run.py"), b"print(1)\n").unwrap();
+        fs::set_permissions(base.join("run.py"), fs::Permissions::from_mode(0o755)).unwrap();
+        let scope = Scope::new(vec![7u8; 20], Vec::new(), false).unwrap();
+        let m = scope.manifest(&base).unwrap();
+
+        let to = root.join("copy");
+        let digest = copy_tree(&base, &m, &to, &scope).unwrap();
+        assert_eq!(digest, m.digest());
+        assert_eq!(fs::read(to.join("src/a.rs")).unwrap(), b"fn a() {}\n");
+        let mode = fs::metadata(to.join("run.py"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o755, "the copy keeps the permission bits");
+
+        // A tree whose files are the manifest's paths with other content:
+        // every read succeeds, and the copy's own manifest refuses it.
+        let other = root.join("other");
+        fs::create_dir_all(other.join("src")).unwrap();
+        fs::write(other.join("src/a.rs"), b"fn b() {}\n").unwrap();
+        fs::write(other.join("run.py"), b"print(1)\n").unwrap();
+        let err = copy_tree(&other, &m, &root.join("copy2"), &scope).unwrap_err();
+        assert!(err.contains("is not the base"), "{err}");
+        // A path the manifest lists and the tree lacks.
+        fs::remove_file(other.join("src/a.rs")).unwrap();
+        let err = copy_tree(&other, &m, &root.join("copy3"), &scope).unwrap_err();
+        assert!(err.contains("cannot copy src/a.rs"), "{err}");
+        let _ = fs::remove_dir_all(&root);
+    }
 
     fn tpl(body: &str) -> Vec<u8> {
         format!("om-loop dispatch template v1\n{body}").into_bytes()
