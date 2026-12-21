@@ -45,6 +45,16 @@ jobs:
       - name: fold_log.py tests
         run: python3 -I -B scripts/docs/tests/test_fold_log.py
 
+      # PR-HAR-1 adapter: the tests that need no suite download and no network
+      # (split vectors, the offer table, canonical JSON, the adapter log, the
+      # Clopper-Pearson bound, the relay on loopback, the report). The
+      # suite-backed proofs are run by hand (scripts/har1/README.md).
+      - name: PR-HAR-1 adapter tests (no suite)
+        run: |
+          python3 -I -B scripts/har1/tests/test_split.py
+          python3 -I -B scripts/har1/tests/test_offer_table.py
+          python3 -I -B scripts/har1/tests/test_relay_report.py
+
       # §11 rows of a pull request arrive as files under adjustment-log/, never as
       # lines in ONE_MIND.md (two pull requests appending to one table always
       # conflicted). The rows are folded here, in the runner only, so every check
