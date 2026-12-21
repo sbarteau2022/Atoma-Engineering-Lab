@@ -28,15 +28,17 @@ for r in range(rounds + 1):
             mid = (m - 1) // 2
             for a in ["full", "0"] + ([str(mid)] if mid else []):
                 keep_ns = 40_000_000 * m + p * 1000 + r * 13
+                if fault == "void" and (p, m, a) != (128, 2, "full") and r % 2:
+                    keep_ns *= 2
                 base = 500_000_000 + p * 4096
                 for mode in ("keep", "replay"):
                     if fault == "missing" and (p, m, a, mode, r) == (512, 8, "0", "replay", 0):
                         continue
                     ns = keep_ns if mode == "keep" else keep_ns * ratio // 100
                     peak = base + m * S if mode == "keep" else base + m * S - (m - 1) * S * save // 100 - (1 if m == 2 else 0)
-                    snap = "0123456789abcdef"
+                    snap = "0123456789abcdef" * 4
                     if fault == "differ" and (p, m, a, mode, r) == (1024, 16, "full", "replay", 0):
-                        snap = "fedcba9876543210"
+                        snap = "fedcba9876543210" * 4
                     out.append(f"pass {p} {r} {m} {a} {mode} {t(ns)} next {t(30_000_000)} peak {t(peak)} snap {snap}")
                     n += 1
                     if fault == "repeat" and n == 5:
@@ -56,26 +58,32 @@ want() { # name, exit status, text the output must hold, command...
 }
 make "$W/dry.txt" 8bit 0 100 100 none
 want "dry record whole" 0 "dry record whole" "${READ[@]}" "$W/dry.txt"
-make "$W/a8.txt" 8bit 3 103 90 none; make "$W/a4.txt" 4bit 3 102 80 none
+make "$W/a8.txt" 8bit 20 103 90 none; make "$W/a4.txt" 4bit 20 102 80 none
 want "all lines hold" 0 "DECISION: replay becomes the MLX default" "${READ[@]}" "$W/a8.txt" "$W/a4.txt"
 want "H-GR-0 line" 0 "H-GR-0 HOLDS" "${READ[@]}" "$W/a8.txt"
-make "$W/slow.txt" 8bit 3 120 90 none
-want "upper bound missed" 0 "H-GR-1 upper bound MISSED" "${READ[@]}" "$W/slow.txt"
+make "$W/slow.txt" 8bit 20 120 90 none
+want "upper bound missed" 0 "H-GR-1 upper bound (M <= 8) MISSED" "${READ[@]}" "$W/slow.txt"
 want "slow decision" 0 "DECISION: keep stays the default" "${READ[@]}" "$W/slow.txt"
-make "$W/fast.txt" 8bit 3 90 90 none
+make "$W/fast.txt" 8bit 20 90 90 none
 want "lower bound missed" 0 "H-GR-1 LOWER BOUND MISSED" "${READ[@]}" "$W/fast.txt"
-make "$W/nosave.txt" 8bit 3 101 20 none
+make "$W/nosave.txt" 8bit 20 101 20 none
 want "saving missed" 0 "H-GR-2 MISSED" "${READ[@]}" "$W/nosave.txt"
-make "$W/differ.txt" 8bit 2 101 90 differ
+make "$W/differ.txt" 8bit 20 101 90 differ
 want "different commits refused" 1 "H-GR-0 fails" "${READ[@]}" "$W/differ.txt"
-make "$W/missing.txt" 8bit 2 101 90 missing
+make "$W/missing.txt" 8bit 20 101 90 missing
 want "missing mode refused" 1 "lacks a mode" "${READ[@]}" "$W/missing.txt"
-make "$W/repeat.txt" 8bit 2 101 90 repeat
+make "$W/repeat.txt" 8bit 20 101 90 repeat
 want "repeated pass refused" 1 "a repeated pass" "${READ[@]}" "$W/repeat.txt"
-make "$W/end.txt" 8bit 2 101 90 endcount
+make "$W/end.txt" 8bit 20 101 90 endcount
 want "end count refused" 1 "the end line counts" "${READ[@]}" "$W/end.txt"
-make "$W/nohead.txt" 8bit 2 101 90 nohead
+make "$W/nohead.txt" 8bit 20 101 90 nohead
 want "head without gdn_verify refused" 1 "gdn_verify both" "${READ[@]}" "$W/nohead.txt"
+make "$W/short.txt" 8bit 3 101 90 none
+want "rounds other than 20 refused" 1 "does not fit a run record" "${READ[@]}" "$W/short.txt"
+make "$W/void.txt" 8bit 20 101 90 void
+want "too few timed cells" 0 "DECISION: INCONCLUSIVE" "${READ[@]}" "$W/void.txt"
+want "fast decision" 0 "until the byte model" "${READ[@]}" "$W/fast.txt"
+want "saving decision" 0 "the saving model is wrong" "${READ[@]}" "$W/nosave.txt"
 want "same checkpoint twice refused" 1 "read twice" "${READ[@]}" "$W/a8.txt" "$W/a8.txt"
 sed 's/^PR-GDN-REPLAY-1 run/PR-SPEC-S1 run/' "$W/a8.txt" > "$W/spec.txt"
 want "a PR-SPEC-S1 record refused" 1 "not a PR-GDN-REPLAY-1 record" "${READ[@]}" "$W/spec.txt"

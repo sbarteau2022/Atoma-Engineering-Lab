@@ -45,11 +45,12 @@
 //! the gated-delta state of every row kept (`keep`, U-1) and once replayed
 //! at commit (`replay`), in an order that alternates by round. Each pass line
 //! then carries the mode, the MLX peak memory of the pass (bytes, the peak
-//! reset before it) and the first 16 hex of the SHA-256 of the committed
+//! reset before it) and the whole SHA-256 (64 hex) of the committed
 //! snapshot; a cell whose two modes commit different snapshot bytes stops
-//! the process. Pass lines read
+//! the process. Both modes' ids and accepted length are checked against
+//! the single steps above, so the record need not carry them. Pass lines read
 //!
-//!   pass <P> <round> <M> <full|k> <keep|replay> <ns> next <ns> peak <bytes> snap <hex16>
+//!   pass <P> <round> <M> <full|k> <keep|replay> <ns> next <ns> peak <bytes> snap <hex64>
 //!
 //! Exit status: 0 when the record is written, 2 on any refusal.
 
@@ -263,7 +264,7 @@ impl Bench {
                 .engine
                 .read_snapshot(seq.snaps[seq.flip])
                 .unwrap_or_else(|e| stop(&e.to_string()));
-            hex(&Sha256::digest(&bytes))[..16].to_string()
+            hex(&Sha256::digest(&bytes))
         });
         let next = want + 1;
         let t0 = now_ns();

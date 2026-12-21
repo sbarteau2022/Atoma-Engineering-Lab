@@ -18,6 +18,8 @@ MODES = ("keep", "replay")
 VOID_SPREAD = 1.25
 STATE_BYTES = 18 * 1048576  # one gated-delta state of Qwen3.5-0.8B (18 layers), ONE_MIND 3.4.5.6
 R_LOW, R_HIGH = 0.98, 1.05  # H-GR-1
+ROUNDS = 20  # timed rounds of a run record, fixed by the block
+MIN_TIMED = 22  # non-VOID cells a checkpoint needs for the time lines (2/3 of 33), else INCONCLUSIVE
 
 
 def arms(m):
@@ -64,7 +66,7 @@ def read(path):
 
         if w[0] == "pass":
             if len(w) != 13 or w[7] != "next" or w[9] != "peak" or w[11] != "snap":
-                fail(f"{where}: a pass line is not `pass P round M arm mode ns next ns peak bytes snap hex16`")
+                fail(f"{where}: a pass line is not `pass P round M arm mode ns next ns peak bytes snap hex64`")
             try:
                 p, rnd, m = int(w[1]), int(w[2]), int(w[3])
             except ValueError:
@@ -73,8 +75,8 @@ def read(path):
             if p not in CONTEXTS or m not in WIDTHS or arm not in arms(m) or mode not in MODES:
                 fail(f"{where}: an unexpected cell ({p} {m} {arm} {mode})")
             snap = w[12]
-            if len(snap) != 16 or any(c not in "0123456789abcdef" for c in snap):
-                fail(f"{where}: the snapshot digest is not 16 lowercase hex")
+            if len(snap) != 64 or any(c not in "0123456789abcdef" for c in snap):
+                fail(f"{where}: the snapshot digest is not a whole SHA-256 (64 lowercase hex)")
             key = (p, m, arm, mode, rnd)
             if key in passes:
                 fail(f"{where}: a repeated pass {key}")
@@ -99,7 +101,7 @@ def read(path):
         rounds = int(head["rounds"])
     except (KeyError, ValueError):
         fail(f"{path}: no rounds line")
-    if dry and rounds != 0 or not dry and rounds < 1:
+    if dry and rounds != 0 or not dry and rounds != ROUNDS:
         fail(f"{path}: rounds {rounds} does not fit a {'dry' if dry else 'run'} record")
     cells = [(p, m, a) for p in CONTEXTS for m in WIDTHS for a in arms(m)]
     for p, m, a in cells:
@@ -119,7 +121,7 @@ def main(paths):
     if not paths:
         fail("usage: gdn_replay_read.py <record> [<record> ...]")
     labels = set()
-    out, h1_bad, h1_low, h2_bad, voids = [], [], [], [], 0
+    out, h1_bad, h1_low, h2_bad, voids, thin = [], [], [], [], 0, []
     any_run = False
     for path in paths:
         head, dry, rounds, passes, cells = read(path)
@@ -131,6 +133,7 @@ def main(paths):
             print(f"{label}: dry record whole: {len(cells)} cells x 2 modes, every commit equal (H-GR-0 on the dry round)")
             continue
         any_run = True
+        timed = 0
         out.append(f"{label}: P M arm | keep ms (q1-q3) | replay ms (q1-q3) | r | keep peak MB | replay peak MB | saving MB")
         for p, m, a in cells:
             t = {mode: [passes[(p, m, a, mode, r)][0] for r in range(1, rounds + 1)] for mode in MODES}
@@ -146,6 +149,7 @@ def main(paths):
             if void:
                 voids += 1
             else:
+                timed += 1
                 if r < R_LOW:
                     h1_low.append(f"{label} P={p} M={m} {a} r={r:.3f}")
                 if m <= 8 and r > R_HIGH:
@@ -155,22 +159,32 @@ def main(paths):
                 f"{label}: {p} {m} {a} | {ms(qt['keep'])} | {ms(qt['replay'])} | {r:.3f}{' VOID' if void else ''} | "
                 f"{peak['keep'] / 1e6:.1f} | {peak['replay'] / 1e6:.1f} | {s / 1e6:.1f}"
             )
+        if timed < MIN_TIMED:
+            thin.append(f"{label} {timed}/{len(cells)} timed")
     if not any_run:
         return
     print("\n".join(out))
     print("H-GR-0 HOLDS: every pass of every cell and round committed the same bytes in both modes")
     print(f"VOID cells (time lines): {voids}")
-    if h1_low:
-        print("H-GR-1 LOWER BOUND MISSED (replay faster; the byte model is wrong there): " + "; ".join(h1_low))
-    print("H-GR-1 upper bound " + ("HOLDS" if not h1_bad else "MISSED: " + "; ".join(h1_bad)))
+    if thin:
+        print(f"H-GR-1 INCONCLUSIVE: fewer than {MIN_TIMED} non-VOID cells: " + "; ".join(thin))
+    else:
+        if h1_low:
+            print("H-GR-1 LOWER BOUND MISSED (replay faster; the byte model is wrong there): " + "; ".join(h1_low))
+        print("H-GR-1 upper bound (M <= 8) " + ("HOLDS" if not h1_bad else "MISSED: " + "; ".join(h1_bad)))
     print("H-GR-2 " + ("HOLDS" if not h2_bad else "MISSED: " + "; ".join(h2_bad)))
-    if not h1_bad and not h1_low and not h2_bad:
-        print("DECISION: replay becomes the MLX default for verify passes; GR-2 is written up under its own block")
-    elif not h2_bad and h1_bad:
+    if thin:
+        print("DECISION: INCONCLUSIVE; keep stays the default and the sitting is repeated under the block's conditions")
+    elif h1_low:
+        print("DECISION: keep stays the default; replay is not made the default until the byte model of 3.4.5.6 is "
+              "corrected for the cells named; GR-2 is written up")
+    elif h2_bad:
+        print("DECISION: keep stays the default and replay stays a test setting; the saving model is wrong for the "
+              "cells named and is corrected before GR-2 is written up")
+    elif h1_bad:
         print("DECISION: keep stays the default; replay is the setting for memory-bound runs; GR-2 is written up")
     else:
-        print("DECISION: named in ONE_MIND by the reader of this output (a line the block did not foresee missed)")
-
+        print("DECISION: replay becomes the MLX default for verify passes; GR-2 is written up under its own block")
 
 if __name__ == "__main__":
     main(sys.argv[1:])
