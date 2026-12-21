@@ -2383,3 +2383,46 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
       --no-builtin-tools and so gets version 18. Its reports will show
       TimeBudget where pass 2 showed ModelFailed(TimedOut) for this
       event; a comparison across the two builds must say so.
+
+  Orchestrator's audit of section 30 (2026-12-21; not a certification)
+    Read: the change to call_model, the record reader's refusal, the plan
+    encoding and the two telemetry lines. Three mutants of mine, one at a
+    time: the reading's attempt made a constant (killed, agent_wall_end),
+    the reader's refusal inverted (killed, agent_wall_end), the telemetry
+    key of before_end made equal to before_wait's (SURVIVED: no telemetry
+    test read it). Added om-telemetry test
+    every_kind_of_reading_has_its_own_key; the mutant is then killed. No
+    reader lists the point names, so the telemetry schema version stays.
+    The real-clock test: the om-harness-model suite passed 4 of 4 runs on
+    four cores and 3 of 3 pinned to one core (89 to 93 s each).
+    Still true: nothing here was run against a provider; a run that offers
+    a finish tool keeps the old rule.
+
+31. PR-HAR-1-API pass 2 and finding F-H4 (orchestrator, 2026-12-21)
+  Pass 2 (live-runs thread; evidence/harness/har1-api/live-2/RESULTS.txt):
+    30 of 61 and 33 of 61 (34 with the throttled entries re-run). H2-1
+    killed: 3 audits incomplete, each one model call short.
+  Traced in the raw archives (first run multi_turn_miss_param_46; re-runs
+    multi_turn_long_context_35, multi_turn_miss_param_31). In each, om-loop
+    stopped waiting at the wall; its transcript holds that call's request
+    and a response.meta "no response: http: the wall budget passed"; the
+    endpoint's answer (status 200) then reached the adapter's relay
+    (scripts/har1/proxy.py), which logged it as forwarded and counted it
+    against the arm. Nothing was lost from om-loop's record: the rig
+    counted bytes the arm never received. In miss_param_31 and
+    long_context_35 that answer held a tool call, which the relay also
+    counted toward the suite's step limit.
+  Fix (c6a974b): the relay logs `delivered` 1 or 0 per forwarded answer
+    (0 when the client's side of the connection is closed when the answer
+    arrives), does not write or count an answer nobody received, and the
+    audit asks for the request alone when `delivered` is 0. Record line
+    replies_not_delivered. A log without the field reads as delivered, so
+    the pass 2 records are unchanged. Tests: one relay test (a client that
+    leaves while the endpoint holds its answer), one audit test (five
+    cases). Five mutants of mine, one at a time: 5 killed (one only after
+    the test waited for the relay to log the exchange before going on).
+  Not proven: the check sees a closed connection, not a client that keeps
+    its socket open and stops reading; om-loop closing its socket at its
+    limit is read from the three live runs' order of events, not from a
+    test that drives om-loop itself; the adapter's end-to-end suite test
+    (about 10 minutes, needs the suite) was not run again.
