@@ -119,8 +119,7 @@ async fn a_served_run_under_each_policy_answers_and_its_record_verifies() {
         let (end, dir, spec) = srv.shutdown().await;
         let rec = end.record.unwrap();
         assert_eq!(rec.manifest.sched_policy, digest_of(p), "{}", p.name());
-        om_drive::verify_run(&dir.0, rec.digest, &spec)
-            .unwrap_or_else(|e| panic!("{}: {e}", p.name()));
+        verify(&dir.0, rec.digest, &spec).unwrap_or_else(|e| panic!("{}: {e}", p.name()));
     }
 }
 
@@ -185,7 +184,7 @@ async fn a_served_run_starts_from_the_widths_an_earlier_one_measured() {
     );
     assert_ne!(std::fs::read(&file).unwrap(), left, "nothing was merged");
     std::fs::remove_file(&file).unwrap();
-    om_drive::verify_run(&second.0, rec.digest, &spec).unwrap();
+    verify(&second.0, rec.digest, &spec).unwrap();
 }
 
 /// A merge weighs the run against the stored history, keeps the widths the

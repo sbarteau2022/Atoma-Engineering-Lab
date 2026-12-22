@@ -161,7 +161,7 @@ fn acting_on_a_speculation_option_is_refused_where_the_executor_has_no_proof() {
         "forward-acting",
         workload().into_iter().take(2).collect(),
     );
-    let v = verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
+    let v = verify_run(&run.record.dir, run.record.digest, &f.spec, None).unwrap();
     assert_eq!(v.plans_rerun as u64, run.steps);
     let log = log_of(&run);
     assert_eq!(log.mode(), Mode::Acting);
@@ -183,7 +183,7 @@ fn off_records_no_decision_and_says_off() {
     assert_eq!(log.mode(), Mode::Off);
     assert!(log.is_empty(), "off wrote {} decisions", log.len());
     assert_eq!(run.record.manifest.counts.forward_records, 0);
-    verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
+    verify_run(&run.record.dir, run.record.digest, &f.spec, None).unwrap();
 }
 
 #[test]
@@ -231,7 +231,7 @@ fn a_shadow_run_stores_the_option_count_and_does_not_pretend_a_choice() {
         }
     }
     assert!(prefill_seen > 0 && decode_seen > 0);
-    verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
+    verify_run(&run.record.dir, run.record.digest, &f.spec, None).unwrap();
 }
 
 #[test]
@@ -393,6 +393,7 @@ fn probe_and_model_facts_failures_go_into_the_record_with_their_cause() {
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
             step_cost: om_drive::StepCost::Reported,
             width_seeds: None,
+            activation: None,
         },
         &spec_no_dtype,
         id_no_dtype,
@@ -645,7 +646,7 @@ fn shipped_registry_blocks_verify_consultation_on_h_kernel_01_and_off_equals_sha
         .iter()
         .any(|r| r.class == ForwardRecordClass::Refused && r.hole == Some(HoleId::Kernel01)));
 
-    verify_run(&off.record.dir, off.record.digest, &f.spec).unwrap();
+    verify_run(&off.record.dir, off.record.digest, &f.spec, None).unwrap();
     verify_run_with(&off.record.dir, off.record.digest, &f.spec, &env).unwrap();
     let verified =
         verify_run_with(&shadow.record.dir, shadow.record.digest, &f.spec, &env).unwrap();
@@ -682,7 +683,7 @@ fn forged_dir(
     fs::write(work.join(FILE_MANIFEST), manifest.encode()).unwrap();
     let res = match env {
         Some(e) => verify_run_with(&work, manifest.digest(), &f.spec, e),
-        None => verify_run(&work, manifest.digest(), &f.spec),
+        None => verify_run(&work, manifest.digest(), &f.spec, None),
     };
     res.unwrap_err().to_string()
 }

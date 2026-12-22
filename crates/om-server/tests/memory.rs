@@ -90,6 +90,7 @@ fn run(dir: &Path, limit: Option<u64>) -> Ran {
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         step_cost: om_drive::StepCost::Reported,
         width_seeds: None,
+        activation: None,
     };
     let mut driver = Driver::open(drive, &attached.spec, attached.identity.clone()).unwrap();
     let per = CONTEXT.div_ceil(page);

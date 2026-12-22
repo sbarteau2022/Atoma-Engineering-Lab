@@ -1871,13 +1871,21 @@ fn verify(
     model: &std::path::Path,
     draft: Option<DraftLane>,
 ) -> ExitCode {
-    let spec = match engine {
-        EngineName::Reference => {
-            reference::engine_spec(model).map(|spec| om_drive::EngineSpec { draft, ..spec })
-        }
-        EngineName::Mlx => mlx::attach_checkpoint(model).map(|a| a.spec),
+    // With the spec, what the engine is attached as now: the run's activation
+    // must say the same.
+    let attached = match engine {
+        EngineName::Reference => reference::engine_spec(model).and_then(|spec| {
+            Ok((
+                om_drive::EngineSpec { draft, ..spec },
+                reference::attached_entries()?,
+            ))
+        }),
+        EngineName::Mlx => mlx::attach_checkpoint(model).and_then(|a| {
+            let entries = mlx::attached_entries(&a)?;
+            Ok((a.spec, entries))
+        }),
     };
-    let spec = match spec {
+    let (spec, attached) = match attached {
         Ok(s) => s,
         Err(e) => {
             eprintln!(
@@ -1887,7 +1895,7 @@ fn verify(
             return ExitCode::FAILURE;
         }
     };
-    match om_drive::verify_run(run_dir, Digest32(digest), &spec) {
+    match om_drive::verify_run(run_dir, Digest32(digest), &spec, Some(&attached)) {
         Ok(v) => {
             println!(
                 "om-server: run verified (dir={}, manifest={})",
@@ -1907,6 +1915,9 @@ fn verify(
                 "  regulator_mode={:?} identity={}",
                 v.manifest.regulator_mode, v.manifest.identity
             );
+            if let Some(a) = v.manifest.activation {
+                println!("  activation={a}");
+            }
             println!(
                 "  pipeline_depth={} no_step_ahead={}",
                 v.served.depth,
@@ -1974,7 +1985,7 @@ fn start_lines(bound: SocketAddr, label: &str, i: &om_server::BackendInfo) -> Ve
     let mut lines = vec![format!(
         "om-server: listening on {bound} (HTTP/1.1 and h2c); engine: {label}; \
          driven through om-drive (regulator={}, pages={}, page_tokens={}, max_running={}, \
-         token_budget={}, max_waiting={}, ingress={}, pipeline_depth={}); run record -> {} at shutdown",
+         token_budget={}, max_waiting={}, ingress={}, pipeline_depth={}); run record -> {} at shutdown; activation={}",
         i.regulator,
         i.pages,
         i.page_tokens,
@@ -1983,7 +1994,8 @@ fn start_lines(bound: SocketAddr, label: &str, i: &om_server::BackendInfo) -> Ve
         i.max_waiting,
         i.ingress,
         i.pipeline_depth,
-        i.run_dir
+        i.run_dir,
+        i.activation
     )];
     if let Some(why) = i.no_step_ahead {
         if i.pipeline_depth_asked != i.pipeline_depth {
@@ -2537,6 +2549,7 @@ mod tests {
             kind: om_server::EngineKind::Reference,
             regulator: "shadow",
             identity: String::new(),
+            activation: "a1".to_string(),
             run_dir: "/r".to_string(),
             pages: 256,
             page_tokens: 16,
@@ -2558,7 +2571,8 @@ mod tests {
         assert!(
             lines[0]
                 .starts_with("om-server: listening on 127.0.0.1:9 (HTTP/1.1 and h2c); engine: L;")
-                && lines[0].contains("pipeline_depth=1)"),
+                && lines[0].contains("pipeline_depth=1)")
+                && lines[0].ends_with("; activation=a1"),
             "{}",
             lines[0]
         );

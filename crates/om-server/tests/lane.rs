@@ -210,9 +210,9 @@ async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record
             draft: Some(lane),
             ..spec.clone()
         };
-        let v = om_drive::verify_run(&dir.0, rec.digest, &served).unwrap();
+        let v = verify(&dir.0, rec.digest, &served).unwrap();
         assert!(v.plans_rerun > 0);
-        assert!(om_drive::verify_run(&dir.0, rec.digest, &spec).is_err());
+        assert!(verify(&dir.0, rec.digest, &spec).is_err());
     }
 }
 

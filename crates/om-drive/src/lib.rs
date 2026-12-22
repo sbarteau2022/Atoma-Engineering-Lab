@@ -30,6 +30,7 @@
 //!
 //! # Map
 //!
+//! - [`activation`]: [`activation::Activation`], what a served run ran under.
 //! - [`config`]: [`config::DriveConfig`], [`config::EngineSpec`].
 //! - [`driver`]: [`driver::Driver`], the synchronous loop.
 //! - [`front`]: [`front::Service`], the thread front: std threads and bounded
@@ -65,6 +66,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod activation;
 pub mod config;
 pub mod driver;
 pub mod front;
@@ -78,6 +80,7 @@ pub mod run;
 pub mod width;
 mod writer;
 
+pub use activation::{Activation, ActivationEntry};
 pub use config::{
     lane_regulator_policy, regulator_policy, unit_weights, DriveConfig, EngineSpec, Executor,
     LengthHistory, MlxSource, SchedPolicy, StepCost,

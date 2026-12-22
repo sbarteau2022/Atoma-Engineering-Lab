@@ -549,7 +549,7 @@ fn a_run_under_fcfs_lane_replays_byte_for_byte_in_every_mode() {
         )
         .unwrap();
         assert!(!m.ahead.is_empty(), "{mode:?}: nothing was admitted ahead");
-        om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec)
+        om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec, None)
             .unwrap_or_else(|e| panic!("{mode:?}: {e}"));
         let lane_digest = om_sched::policy::policy_digest(&om_sched::FcfsLane);
         if mode == Mode::Acting {

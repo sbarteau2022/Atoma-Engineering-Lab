@@ -80,11 +80,15 @@ use crate::engine::{
 };
 use crate::width_store::WidthFile;
 use om_core::Identity;
+use om_drive::activation::{logged_entries, prefix_name};
 use om_drive::{
-    regulator_policy, unit_weights, DriveConfig, DriveError, EngineSpec, Outcome, Service,
-    ServiceHandle, ShutdownEnd, ShutdownMode, SubmitError, SubmitSpec, TokenStream,
+    regulator_policy, unit_weights, Activation, ActivationEntry, DraftSource, DriveConfig,
+    DriveError, EngineSpec, Outcome, Service, ServiceHandle, ShutdownEnd, ShutdownMode,
+    SubmitError, SubmitSpec, TokenStream,
 };
+use om_intel::EngineDigest;
 use om_ir::regulator::Mode;
+use om_ir::substrate::Substrate;
 use om_ir::OmError;
 use om_sched::types::{FinishReason as SchedFinish, PrefixIndex, RequestSampling, SchedulerConfig};
 use om_sched::RefusalKind;
@@ -144,6 +148,47 @@ pub struct BackendConfig {
     /// The file of measured width costs (packet INT-4, `--width-costs`).
     /// `None` reads and writes nothing.
     pub width_costs: Option<PathBuf>,
+    /// What the engine was attached as, for the run's activation: the part
+    /// `verify-run` computes again.
+    pub attached: Vec<ActivationEntry>,
+    /// What the engine's flags chose. [`Backend::start`] adds what the
+    /// backend itself chooses: the entries a log also states
+    /// ([`om_drive::activation::logged_entries`]), the depth served, the
+    /// draft lane and the position bound.
+    pub planned: Vec<ActivationEntry>,
+}
+
+/// The entries of the attached part that every engine has: which engine, the
+/// machine it runs on (every field of the hardware record but the CPU's
+/// display name) and the build of the native engine.
+pub(crate) fn engine_entries(engine: &str) -> Result<Vec<ActivationEntry>, OmError> {
+    // A new field of the record stops this compiling until it is placed.
+    let Substrate {
+        os,
+        arch,
+        logical_cores,
+        perf_cores,
+        memory_bytes,
+        page_bytes,
+        backends,
+        cpu_name: _,
+    } = om_engine_sys::describe()?;
+    let machine = format!(
+        "os={} arch={} logical_cores={logical_cores} perf_cores={} memory_bytes={memory_bytes} \
+         page_bytes={page_bytes} backends={backends}",
+        os.name(),
+        arch.name(),
+        perf_cores.map_or("not-reported".to_string(), |n| n.to_string()),
+    );
+    Ok(vec![
+        ActivationEntry::new("engine", engine, "--engine"),
+        ActivationEntry::new("machine", machine, "probed: the hardware record"),
+        ActivationEntry::new(
+            "engine_build",
+            EngineDigest::of(om_engine_sys::ENGINE_BUILD)?.to_string(),
+            "built: the compiled native sources and switches",
+        ),
+    ])
 }
 
 /// A running backend: the driver thread and the bridge that feeds
@@ -185,6 +230,8 @@ impl Backend {
             pipeline_depth,
             sched_policy,
             width_costs,
+            attached,
+            mut planned,
         } = cfg;
         // Read and refused, if it must be, before anything is started.
         let width_file = match width_costs {
@@ -215,7 +262,7 @@ impl Backend {
             Some(_) => sched.max_running.saturating_mul(2),
             None => sched.max_running,
         };
-        let drive = DriveConfig {
+        let mut drive = DriveConfig {
             // With the lane on, its length is under the throttle, whose
             // base must be the lane's longest draft.
             regulator: match spec.draft {
@@ -231,15 +278,65 @@ impl Backend {
             sched_policy,
             step_cost: om_drive::StepCost::Reported,
             width_seeds,
+            // Set below: it states the depth served, which is read from this.
+            activation: None,
         };
         // Packet F3-CAPTURE: the depth the driver serves, and why it is not
         // the one asked.
         let served = om_drive::served_depth(&drive, spec.draft.is_some())?;
+        let logged = logged_entries(
+            &drive.sched,
+            regulator.mode(),
+            sched_policy,
+            drive.width_seeds.as_ref(),
+        );
+        for (name, value) in logged {
+            // The engine's own plan states some of these already, with the
+            // rule that chose them.
+            let stated = attached.iter().chain(&planned).any(|e| e.name == name);
+            let Some(value) = value.filter(|_| !stated) else {
+                continue;
+            };
+            let source = match name {
+                "regulator" => "--regulator",
+                "sched_policy" => "--sched-policy",
+                "width_seeds" => "--width-costs: the file as read at start",
+                _ => "the scheduler configuration",
+            };
+            planned.push(ActivationEntry::new(name, value, source));
+        }
+        planned.push(ActivationEntry::new(
+            "pipeline_depth",
+            served.depth.to_string(),
+            format!("--pipeline-depth {}, as the driver serves it", served.asked),
+        ));
+        if let Some(lane) = &spec.draft {
+            let source = match lane.source {
+                DraftSource::Session => "lookup",
+                DraftSource::Recall(_) => "recall",
+            };
+            planned.push(ActivationEntry::new(
+                "draft",
+                format!("{source} {:?}", lane.length),
+                "--draft",
+            ));
+        }
+        if let Some(n) = max_positions {
+            planned.push(ActivationEntry::new(
+                "max_positions",
+                n.to_string(),
+                "--context",
+            ));
+        }
+        let stated = Activation::new(attached, planned)?;
+        let activation = stated.digest().to_string();
+        drive.activation = Some(stated);
         let sched = &drive.sched;
         let info = BackendInfo {
             kind,
             regulator: regulator.name(),
             identity: identity.digest().to_string(),
+            activation,
             run_dir: run_dir.display().to_string(),
             pages: sched.page_count,
             page_tokens: sched.page_tokens,
@@ -404,15 +501,6 @@ impl PrefixChoice {
             PrefixChoice::Pages => (true, PrefixIndex::Pages),
             PrefixChoice::Dag => (true, PrefixIndex::Dag),
         }
-    }
-}
-
-/// What `GET /v1/engine` calls the scheduler's prefix reuse.
-fn prefix_name(s: &SchedulerConfig) -> &'static str {
-    match (s.prefix_cache, s.prefix_index) {
-        (false, _) => "off",
-        (true, PrefixIndex::Pages) => "pages",
-        (true, PrefixIndex::Dag) => "dag",
     }
 }
 

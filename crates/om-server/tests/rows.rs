@@ -187,6 +187,7 @@ fn batch_equals_solo(variable: &str) {
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
             step_cost: om_drive::StepCost::Reported,
             width_seeds: None,
+            activation: None,
         };
         let mut run = Run {
             driver: Driver::open(cfg, &attached.spec, attached.identity.clone()).unwrap(),

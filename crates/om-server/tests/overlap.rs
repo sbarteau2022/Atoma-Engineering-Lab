@@ -159,6 +159,7 @@ fn run(
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         step_cost: om_drive::StepCost::Reported,
         width_seeds: None,
+        activation: None,
     };
     let mut d = Driver::open(cfg, &spec, identity.clone()).unwrap();
     let mut first = request(FIRST, passage(0, 70));
@@ -321,6 +322,7 @@ fn the_overlap_and_the_content_check_refuse_each_other_and_a_late_change() {
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         step_cost: om_drive::StepCost::Reported,
         width_seeds: None,
+        activation: None,
     };
     let mut d = Driver::open(cfg, spec, attached.identity.clone()).unwrap();
     let e = d.engine_mut();

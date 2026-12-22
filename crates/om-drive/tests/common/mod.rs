@@ -391,6 +391,7 @@ pub fn drive_config(f: &Fixture, s: Shape, mode: Mode) -> DriveConfig {
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         step_cost: om_drive::StepCost::Reported,
         width_seeds: None,
+        activation: None,
     }
 }
 

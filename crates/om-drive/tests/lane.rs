@@ -240,7 +240,7 @@ fn the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_repl
             LaneTables::rebuild(&logs.regulator, &logs.inputs).unwrap(),
             live
         );
-        om_drive::verify_run(&rec.dir, rec.digest, &spec).unwrap();
+        om_drive::verify_run(&rec.dir, rec.digest, &spec, None).unwrap();
         // The readout: the governor series and the ledger feed are read from
         // the written log alone, and the same log gives the same feed.
         let (log, manifest) = om_drive::ledger::read_regulator_log(&rec.dir).unwrap();
@@ -284,7 +284,7 @@ fn the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_repl
                 "replay_draft=Fixed(4)",
             ),
         ] {
-            let e = om_drive::verify_run(&rec.dir, rec.digest, &other)
+            let e = om_drive::verify_run(&rec.dir, rec.digest, &other, None)
                 .unwrap_err()
                 .to_string();
             assert!(

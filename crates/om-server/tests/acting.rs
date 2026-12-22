@@ -78,6 +78,7 @@ fn acting_on_the_mlx_engine_refuses_a_two_option_admission_by_name() {
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
             step_cost: om_drive::StepCost::Reported,
             width_seeds: None,
+            activation: None,
         };
         let mut d = Driver::open(cfg, &attached.spec, attached.identity.clone()).unwrap();
         // Alone, the first request offers no choice, and Acting serves it.
