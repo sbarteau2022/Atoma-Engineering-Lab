@@ -4,7 +4,7 @@ written in this repository 2026-12-22, packet COORD-4
 The set is task-set.txt in this directory (format: om-loop task set v1,
 crates/om-harness-model/src/task_set.rs), pinned by its SHA-256:
 
-  task-set.txt sha256=57e5a5ae2cbf975471140426cf6d8a2d7b4a2fa755de158671d191436ca368d2
+  task-set.txt sha256=070c213a7e9617d5ca8e95d9adb8b2260a44d687d4abc761e7923002f60a3cf2
 
 Each task is a fix commit of this repository (SHA-256 object names). Its
 start state is that commit's tree with patches/NAME.patch applied: the patch
@@ -13,6 +13,14 @@ reverts the commit's changes to non-test source files and leaves its tests
 v1, crates/om-harness-model/src/gate.rs): `cargo test --offline` on the named
 tests with `--exact`, and one `expect-output test NAME ... ok` line per test,
 so a gate whose filter matches nothing cannot pass.
+Seven gates also carry `protect PATH HEX` lines: each test file of the task
+under a tests/ directory that the patch does not touch, with its SHA-256 at
+the fix commit. The gate fails when any of them is changed or missing, even
+when the command exits 0, so a run cannot pass by editing the task's tests.
+The other three tasks (dag-chunk-page-edges, sched-admit-after-preempt,
+torus-hold-q32-range) test inline in the source file the fix edits; nothing
+there can be protected without protecting the file the model must change,
+so their tests are guarded by the exact-name expect-output lines only.
 
 How each task was checked (one fresh tree per task, its own target/
 directory, CARGO_TARGET_DIR unset; the gate clears the environment and
@@ -28,8 +36,11 @@ passes only PATH, by `inherit PATH`):
 om-loop gate exits 0 when the gate passes and 1 when it fails; its first
 line is the gate's run.txt line and the next two the command's exit and the
 verdict. A task is kept only when step 3 exits 1 and step 5 exits 0.
+For a task with protect lines a sixth step appends one comment line to its
+first protected file, fix still applied, and the gate must exit 1.
 
-Results: 10 tasks checked, 10 kept. At the start state two tasks do not
+Results (re-run 2026-12-22 with the protect lines): 10 tasks checked, 10
+kept; on the seven protected tasks the tamper step exits 1. At the start state two tasks do not
 compile (regulator-out-of-plan-sizes: literals out of range for the narrow
 field; regulator-surprise-out-of-range: the third no-value reason is
 missing); the other eight compile and their named tests fail.
@@ -46,7 +57,8 @@ missing); the other eight compile and their named tests fail.
   sched-admit-after-preempt         om-sched       exit=1 / cargo 101   exit=0
   torus-hold-q32-range              om-torus       exit=1 / cargo 101   exit=0
 
-Per-task log (the commands and their exit codes, as run):
+Per-task log (the commands and their exit codes, as run; paths: patches/
+and gates/ are this directory):
 
 task dag-chunk-page-edges
 $ git -C REPO archive --format=tar -o NAME.tar 64b7806ad1c00c93dd04bcb1574abe4c0645f627ebb1ae68174541f054dffd25 && tar -m -xf NAME.tar -C START
@@ -58,14 +70,14 @@ exit=1
   | gate: test_command sha256=95d3e0ffd7500cd2be9f4309a3e7285619d500ce2c8406060c8876e6a3fc9ac6 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-dag", "--lib", "--", "--exact", "chunk::tests::cuts_fall_at_every_chunk_edge_and_every_span_end"] wall-seconds=1800 env=PATH expect-output=1 (the plan names the verifier only; this digest is not in the plan)
   | exit=101
   | gate test_command failed
-$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/dag-chunk-page-edges.patch    (the real fix, 64b7806a)
+$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/dag-chunk-page-edges.patch    (the real fix)
 exit=0
 $ om-loop gate --gate gates/dag-chunk-page-edges.txt --dir START    (after: the fix applied)
 exit=0
   | gate: test_command sha256=95d3e0ffd7500cd2be9f4309a3e7285619d500ce2c8406060c8876e6a3fc9ac6 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-dag", "--lib", "--", "--exact", "chunk::tests::cuts_fall_at_every_chunk_edge_and_every_span_end"] wall-seconds=1800 env=PATH expect-output=1 (the plan names the verifier only; this digest is not in the plan)
   | exit=0
   | gate test_command passed
-verdict: kept (fails before, passes after)
+(no protect line: this task's tests are inline in the source file the fix edits)
 
 task freeze-claims-table
 $ git -C REPO archive --format=tar -o NAME.tar 467f90287eed39b96c04fbaff1e455cf1e64805ba19bad53d81a1b3b1556322b && tar -m -xf NAME.tar -C START
@@ -74,17 +86,21 @@ $ patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch --quiet -d START 
 exit=0
 $ om-loop gate --gate gates/freeze-claims-table.txt --dir START    (before: the start state)
 exit=1
-  | gate: test_command sha256=847aabd3d48b9db529606e9417b3fc2e93f90d7d9655d8ac35d4053ce661944c program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-freeze", "--test", "claims", "--test", "doc", "--", "--exact", "a_claim_citing_no_row_id_fails_by_name", "a_later_subsection_ends_the_claims_table", "the_claims_table_is_never_read_as_ledger", "k5_the_claims_table_is_not_ledger_and_a_malformed_row_is_still_checked"] wall-seconds=1800 env=PATH expect-output=4 (the plan names the verifier only; this digest is not in the plan)
+  | gate: test_command sha256=435be44e38895e33975a490403227e42f89b568737407317ea82ea9ee507e2c6 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-freeze", "--test", "claims", "--test", "doc", "--", "--exact", "a_claim_citing_no_row_id_fails_by_name", "a_later_subsection_ends_the_claims_table", "the_claims_table_is_never_read_as_ledger", "k5_the_claims_table_is_not_ledger_and_a_malformed_row_is_still_checked"] wall-seconds=1800 env=PATH expect-output=4 (the plan names the verifier only; this digest is not in the plan)
   | exit=101
   | gate test_command failed
-$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/freeze-claims-table.patch    (the real fix, 467f9028)
+$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/freeze-claims-table.patch    (the real fix)
 exit=0
 $ om-loop gate --gate gates/freeze-claims-table.txt --dir START    (after: the fix applied)
 exit=0
-  | gate: test_command sha256=847aabd3d48b9db529606e9417b3fc2e93f90d7d9655d8ac35d4053ce661944c program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-freeze", "--test", "claims", "--test", "doc", "--", "--exact", "a_claim_citing_no_row_id_fails_by_name", "a_later_subsection_ends_the_claims_table", "the_claims_table_is_never_read_as_ledger", "k5_the_claims_table_is_not_ledger_and_a_malformed_row_is_still_checked"] wall-seconds=1800 env=PATH expect-output=4 (the plan names the verifier only; this digest is not in the plan)
+  | gate: test_command sha256=435be44e38895e33975a490403227e42f89b568737407317ea82ea9ee507e2c6 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-freeze", "--test", "claims", "--test", "doc", "--", "--exact", "a_claim_citing_no_row_id_fails_by_name", "a_later_subsection_ends_the_claims_table", "the_claims_table_is_never_read_as_ledger", "k5_the_claims_table_is_not_ledger_and_a_malformed_row_is_still_checked"] wall-seconds=1800 env=PATH expect-output=4 (the plan names the verifier only; this digest is not in the plan)
   | exit=0
   | gate test_command passed
-verdict: kept (fails before, passes after)
+$ printf '// edited\n' >> START/crates/om-freeze/tests/claims.rs; om-loop gate --gate gates/freeze-claims-table.txt --dir START    (tamper: a protected test file edited, fix still applied)
+exit=1
+  | exit=0
+  | gate test_command failed
+  | protected file changed or missing: crates/om-freeze/tests/claims.rs (the task's tests may not be edited)
 
 task freeze-wiring-fixed-point
 $ git -C REPO archive --format=tar -o NAME.tar 543b4c37c89f577cdd3abf100d81e05cb5a830ed8f0be8230a69e3ad4302d95c && tar -m -xf NAME.tar -C START
@@ -93,17 +109,21 @@ $ patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch --quiet -d START 
 exit=0
 $ om-loop gate --gate gates/freeze-wiring-fixed-point.txt --dir START    (before: the start state)
 exit=1
-  | gate: test_command sha256=03809ae6d75b10b3f55f230127bbc0dd2151743dc3aa241ea2888dce1792abf3 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-freeze", "--test", "wiring", "--", "--exact", "modules_that_call_only_each_other_are_not_wired"] wall-seconds=1800 env=PATH expect-output=1 (the plan names the verifier only; this digest is not in the plan)
+  | gate: test_command sha256=090169d0c514a5ec85f413448ddd98efb8a61dbee3aee88635903fc2f34a9e5c program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-freeze", "--test", "wiring", "--", "--exact", "modules_that_call_only_each_other_are_not_wired"] wall-seconds=1800 env=PATH expect-output=1 (the plan names the verifier only; this digest is not in the plan)
   | exit=101
   | gate test_command failed
-$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/freeze-wiring-fixed-point.patch    (the real fix, 543b4c37)
+$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/freeze-wiring-fixed-point.patch    (the real fix)
 exit=0
 $ om-loop gate --gate gates/freeze-wiring-fixed-point.txt --dir START    (after: the fix applied)
 exit=0
-  | gate: test_command sha256=03809ae6d75b10b3f55f230127bbc0dd2151743dc3aa241ea2888dce1792abf3 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-freeze", "--test", "wiring", "--", "--exact", "modules_that_call_only_each_other_are_not_wired"] wall-seconds=1800 env=PATH expect-output=1 (the plan names the verifier only; this digest is not in the plan)
+  | gate: test_command sha256=090169d0c514a5ec85f413448ddd98efb8a61dbee3aee88635903fc2f34a9e5c program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-freeze", "--test", "wiring", "--", "--exact", "modules_that_call_only_each_other_are_not_wired"] wall-seconds=1800 env=PATH expect-output=1 (the plan names the verifier only; this digest is not in the plan)
   | exit=0
   | gate test_command passed
-verdict: kept (fails before, passes after)
+$ printf '// edited\n' >> START/crates/om-freeze/tests/wiring.rs; om-loop gate --gate gates/freeze-wiring-fixed-point.txt --dir START    (tamper: a protected test file edited, fix still applied)
+exit=1
+  | exit=0
+  | gate test_command failed
+  | protected file changed or missing: crates/om-freeze/tests/wiring.rs (the task's tests may not be edited)
 
 task harness-wall-cut-clock
 $ git -C REPO archive --format=tar -o NAME.tar a4b621c3a8c220496d17fc96d84d5d8f8a5d681c324b4bb7d018dbf5f6c0b435 && tar -m -xf NAME.tar -C START
@@ -112,17 +132,21 @@ $ patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch --quiet -d START 
 exit=0
 $ om-loop gate --gate gates/harness-wall-cut-clock.txt --dir START    (before: the start state)
 exit=1
-  | gate: test_command sha256=df115a22280c2c28111385910c144a2578373f99e0e8e2d36d7717904844cf0d program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-harness", "--test", "suite", "--", "--exact", "agent_live::f_l9_a_call_cut_by_the_wall_is_shown_no_clock_reading"] wall-seconds=1800 env=PATH expect-output=1 (the plan names the verifier only; this digest is not in the plan)
+  | gate: test_command sha256=d889b8343b15b6bfa8fb087b914ef192d9edd5ce8060bf3572083aa2b1bfc41f program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-harness", "--test", "suite", "--", "--exact", "agent_live::f_l9_a_call_cut_by_the_wall_is_shown_no_clock_reading"] wall-seconds=1800 env=PATH expect-output=1 (the plan names the verifier only; this digest is not in the plan)
   | exit=101
   | gate test_command failed
-$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/harness-wall-cut-clock.patch    (the real fix, a4b621c3)
+$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/harness-wall-cut-clock.patch    (the real fix)
 exit=0
 $ om-loop gate --gate gates/harness-wall-cut-clock.txt --dir START    (after: the fix applied)
 exit=0
-  | gate: test_command sha256=df115a22280c2c28111385910c144a2578373f99e0e8e2d36d7717904844cf0d program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-harness", "--test", "suite", "--", "--exact", "agent_live::f_l9_a_call_cut_by_the_wall_is_shown_no_clock_reading"] wall-seconds=1800 env=PATH expect-output=1 (the plan names the verifier only; this digest is not in the plan)
+  | gate: test_command sha256=d889b8343b15b6bfa8fb087b914ef192d9edd5ce8060bf3572083aa2b1bfc41f program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-harness", "--test", "suite", "--", "--exact", "agent_live::f_l9_a_call_cut_by_the_wall_is_shown_no_clock_reading"] wall-seconds=1800 env=PATH expect-output=1 (the plan names the verifier only; this digest is not in the plan)
   | exit=0
   | gate test_command passed
-verdict: kept (fails before, passes after)
+$ printf '// edited\n' >> START/crates/om-harness/tests/suite/agent_live.rs; om-loop gate --gate gates/harness-wall-cut-clock.txt --dir START    (tamper: a protected test file edited, fix still applied)
+exit=1
+  | exit=0
+  | gate test_command failed
+  | protected file changed or missing: crates/om-harness/tests/suite/agent_live.rs (the task's tests may not be edited)
 
 task intel-attention-facts
 $ git -C REPO archive --format=tar -o NAME.tar c386186101c56910955ad19200f4f858a71d39c10fc0d1732b670799824ae961 && tar -m -xf NAME.tar -C START
@@ -131,17 +155,21 @@ $ patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch --quiet -d START 
 exit=0
 $ om-loop gate --gate gates/intel-attention-facts.txt --dir START    (before: the start state)
 exit=1
-  | gate: test_command sha256=c9361dc0839ffbc65e63a053669c0b3880933874e4834e0c9d37cbf1caf2303a program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-intel", "--test", "facts", "--", "--exact", "a_fact_marked_not_applicable_on_an_attention_layer_is_not_a_stated_fact", "an_attention_layer_that_leaves_one_of_the_three_open_is_refused_naming_layer_and_fact", "the_first_open_layer_is_the_one_named_and_a_layer_without_attention_is_never_asked"] wall-seconds=1800 env=PATH expect-output=3 (the plan names the verifier only; this digest is not in the plan)
+  | gate: test_command sha256=9332d32e3dc9b924f20469f7b2c738267edc7c7b7109866a55b552eb00ce65b8 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-intel", "--test", "facts", "--", "--exact", "a_fact_marked_not_applicable_on_an_attention_layer_is_not_a_stated_fact", "an_attention_layer_that_leaves_one_of_the_three_open_is_refused_naming_layer_and_fact", "the_first_open_layer_is_the_one_named_and_a_layer_without_attention_is_never_asked"] wall-seconds=1800 env=PATH expect-output=3 (the plan names the verifier only; this digest is not in the plan)
   | exit=101
   | gate test_command failed
-$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/intel-attention-facts.patch    (the real fix, c3861861)
+$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/intel-attention-facts.patch    (the real fix)
 exit=0
 $ om-loop gate --gate gates/intel-attention-facts.txt --dir START    (after: the fix applied)
 exit=0
-  | gate: test_command sha256=c9361dc0839ffbc65e63a053669c0b3880933874e4834e0c9d37cbf1caf2303a program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-intel", "--test", "facts", "--", "--exact", "a_fact_marked_not_applicable_on_an_attention_layer_is_not_a_stated_fact", "an_attention_layer_that_leaves_one_of_the_three_open_is_refused_naming_layer_and_fact", "the_first_open_layer_is_the_one_named_and_a_layer_without_attention_is_never_asked"] wall-seconds=1800 env=PATH expect-output=3 (the plan names the verifier only; this digest is not in the plan)
+  | gate: test_command sha256=9332d32e3dc9b924f20469f7b2c738267edc7c7b7109866a55b552eb00ce65b8 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-intel", "--test", "facts", "--", "--exact", "a_fact_marked_not_applicable_on_an_attention_layer_is_not_a_stated_fact", "an_attention_layer_that_leaves_one_of_the_three_open_is_refused_naming_layer_and_fact", "the_first_open_layer_is_the_one_named_and_a_layer_without_attention_is_never_asked"] wall-seconds=1800 env=PATH expect-output=3 (the plan names the verifier only; this digest is not in the plan)
   | exit=0
   | gate test_command passed
-verdict: kept (fails before, passes after)
+$ printf '// edited\n' >> START/crates/om-intel/tests/facts.rs; om-loop gate --gate gates/intel-attention-facts.txt --dir START    (tamper: a protected test file edited, fix still applied)
+exit=1
+  | exit=0
+  | gate test_command failed
+  | protected file changed or missing: crates/om-intel/tests/facts.rs (the task's tests may not be edited)
 
 task regulator-negative-terms
 $ git -C REPO archive --format=tar -o NAME.tar 0ac3ed10d27b193bd0afdf357d4532cbb7e2931003d3f84abf7215c335670827 && tar -m -xf NAME.tar -C START
@@ -150,17 +178,21 @@ $ patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch --quiet -d START 
 exit=0
 $ om-loop gate --gate gates/regulator-negative-terms.txt --dir START    (before: the start state)
 exit=1
-  | gate: test_command sha256=f5d368b5d1db634263c27d1b85030fde9fc7829c74b40f1a5c59c73e7c6ee5e0 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-regulator", "--test", "objective", "--test", "benefit", "--", "--exact", "a_negative_information_gain_or_beta_is_refused", "a_version_one_decision_with_an_information_gain_is_refused", "a_verdict_whose_terms_are_not_of_the_decisions_version_is_refused", "refusals_name_the_cause"] wall-seconds=1800 env=PATH expect-output=4 (the plan names the verifier only; this digest is not in the plan)
+  | gate: test_command sha256=d1ecbd58233353c93a4337c0940fe6a4ef8c2554106e34420ccdc4aea1214a80 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-regulator", "--test", "objective", "--test", "benefit", "--", "--exact", "a_negative_information_gain_or_beta_is_refused", "a_version_one_decision_with_an_information_gain_is_refused", "a_verdict_whose_terms_are_not_of_the_decisions_version_is_refused", "refusals_name_the_cause"] wall-seconds=1800 env=PATH expect-output=4 (the plan names the verifier only; this digest is not in the plan)
   | exit=101
   | gate test_command failed
-$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/regulator-negative-terms.patch    (the real fix, 0ac3ed10)
+$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/regulator-negative-terms.patch    (the real fix)
 exit=0
 $ om-loop gate --gate gates/regulator-negative-terms.txt --dir START    (after: the fix applied)
 exit=0
-  | gate: test_command sha256=f5d368b5d1db634263c27d1b85030fde9fc7829c74b40f1a5c59c73e7c6ee5e0 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-regulator", "--test", "objective", "--test", "benefit", "--", "--exact", "a_negative_information_gain_or_beta_is_refused", "a_version_one_decision_with_an_information_gain_is_refused", "a_verdict_whose_terms_are_not_of_the_decisions_version_is_refused", "refusals_name_the_cause"] wall-seconds=1800 env=PATH expect-output=4 (the plan names the verifier only; this digest is not in the plan)
+  | gate: test_command sha256=d1ecbd58233353c93a4337c0940fe6a4ef8c2554106e34420ccdc4aea1214a80 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-regulator", "--test", "objective", "--test", "benefit", "--", "--exact", "a_negative_information_gain_or_beta_is_refused", "a_version_one_decision_with_an_information_gain_is_refused", "a_verdict_whose_terms_are_not_of_the_decisions_version_is_refused", "refusals_name_the_cause"] wall-seconds=1800 env=PATH expect-output=4 (the plan names the verifier only; this digest is not in the plan)
   | exit=0
   | gate test_command passed
-verdict: kept (fails before, passes after)
+$ printf '// edited\n' >> START/crates/om-regulator/tests/benefit.rs; om-loop gate --gate gates/regulator-negative-terms.txt --dir START    (tamper: a protected test file edited, fix still applied)
+exit=1
+  | exit=0
+  | gate test_command failed
+  | protected file changed or missing: crates/om-regulator/tests/benefit.rs (the task's tests may not be edited)
 
 task regulator-out-of-plan-sizes
 $ git -C REPO archive --format=tar -o NAME.tar b98507b791566237a2b8ad736eec6620c5e45238a8149a4ca4c092a687ddbc26 && tar -m -xf NAME.tar -C START
@@ -169,17 +201,21 @@ $ patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch --quiet -d START 
 exit=0
 $ om-loop gate --gate gates/regulator-out-of-plan-sizes.txt --dir START    (before: the start state)
 exit=1
-  | gate: test_command sha256=68817d7b37ac92d3c974cbf679edc2349fb6340b46b59e612613dd7e79c2946d program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-regulator", "--test", "retired", "--test", "hold", "--", "--exact", "a_distance_outside_q32_31_is_refused_by_name_not_clamped", "hold_refusals_fail_closed"] wall-seconds=1800 env=PATH expect-output=2 (the plan names the verifier only; this digest is not in the plan)
+  | gate: test_command sha256=104910210b8a91be6946bff33d0694297e04c4373b1308a7e82a7cfafaadaa9f program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-regulator", "--test", "retired", "--test", "hold", "--", "--exact", "a_distance_outside_q32_31_is_refused_by_name_not_clamped", "hold_refusals_fail_closed"] wall-seconds=1800 env=PATH expect-output=2 (the plan names the verifier only; this digest is not in the plan)
   | exit=101
   | gate test_command failed
-$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/regulator-out-of-plan-sizes.patch    (the real fix, b98507b7)
+$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/regulator-out-of-plan-sizes.patch    (the real fix)
 exit=0
 $ om-loop gate --gate gates/regulator-out-of-plan-sizes.txt --dir START    (after: the fix applied)
 exit=0
-  | gate: test_command sha256=68817d7b37ac92d3c974cbf679edc2349fb6340b46b59e612613dd7e79c2946d program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-regulator", "--test", "retired", "--test", "hold", "--", "--exact", "a_distance_outside_q32_31_is_refused_by_name_not_clamped", "hold_refusals_fail_closed"] wall-seconds=1800 env=PATH expect-output=2 (the plan names the verifier only; this digest is not in the plan)
+  | gate: test_command sha256=104910210b8a91be6946bff33d0694297e04c4373b1308a7e82a7cfafaadaa9f program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-regulator", "--test", "retired", "--test", "hold", "--", "--exact", "a_distance_outside_q32_31_is_refused_by_name_not_clamped", "hold_refusals_fail_closed"] wall-seconds=1800 env=PATH expect-output=2 (the plan names the verifier only; this digest is not in the plan)
   | exit=0
   | gate test_command passed
-verdict: kept (fails before, passes after)
+$ printf '// edited\n' >> START/crates/om-regulator/tests/hold.rs; om-loop gate --gate gates/regulator-out-of-plan-sizes.txt --dir START    (tamper: a protected test file edited, fix still applied)
+exit=1
+  | exit=0
+  | gate test_command failed
+  | protected file changed or missing: crates/om-regulator/tests/hold.rs (the task's tests may not be edited)
 
 task regulator-surprise-out-of-range
 $ git -C REPO archive --format=tar -o NAME.tar d8192a045f85b57c7844f9ce11cce52c40f0cf6abec64dfd92afec29dcded2f0 && tar -m -xf NAME.tar -C START
@@ -188,17 +224,21 @@ $ patch -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch --quiet -d START 
 exit=0
 $ om-loop gate --gate gates/regulator-surprise-out-of-range.txt --dir START    (before: the start state)
 exit=1
-  | gate: test_command sha256=f9b45b35814f2682ab349c0b16c143472bf949c0ea20a748bae58d03aeb92327 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-regulator", "--test", "retired", "--", "--exact", "a_surprising_outcome_lifts_and_a_predicted_one_reads_flat", "the_two_no_value_cases_emit_none_and_do_not_step"] wall-seconds=1800 env=PATH expect-output=2 (the plan names the verifier only; this digest is not in the plan)
+  | gate: test_command sha256=df1dde0bf68d2eaf31dbc03941e2ca624b253849893e3821b83ee8fa21e11303 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-regulator", "--test", "retired", "--", "--exact", "a_surprising_outcome_lifts_and_a_predicted_one_reads_flat", "the_two_no_value_cases_emit_none_and_do_not_step"] wall-seconds=1800 env=PATH expect-output=2 (the plan names the verifier only; this digest is not in the plan)
   | exit=101
   | gate test_command failed
-$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/regulator-surprise-out-of-range.patch    (the real fix, d8192a04)
+$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/regulator-surprise-out-of-range.patch    (the real fix)
 exit=0
 $ om-loop gate --gate gates/regulator-surprise-out-of-range.txt --dir START    (after: the fix applied)
 exit=0
-  | gate: test_command sha256=f9b45b35814f2682ab349c0b16c143472bf949c0ea20a748bae58d03aeb92327 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-regulator", "--test", "retired", "--", "--exact", "a_surprising_outcome_lifts_and_a_predicted_one_reads_flat", "the_two_no_value_cases_emit_none_and_do_not_step"] wall-seconds=1800 env=PATH expect-output=2 (the plan names the verifier only; this digest is not in the plan)
+  | gate: test_command sha256=df1dde0bf68d2eaf31dbc03941e2ca624b253849893e3821b83ee8fa21e11303 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-regulator", "--test", "retired", "--", "--exact", "a_surprising_outcome_lifts_and_a_predicted_one_reads_flat", "the_two_no_value_cases_emit_none_and_do_not_step"] wall-seconds=1800 env=PATH expect-output=2 (the plan names the verifier only; this digest is not in the plan)
   | exit=0
   | gate test_command passed
-verdict: kept (fails before, passes after)
+$ printf '// edited\n' >> START/crates/om-regulator/tests/retired.rs; om-loop gate --gate gates/regulator-surprise-out-of-range.txt --dir START    (tamper: a protected test file edited, fix still applied)
+exit=1
+  | exit=0
+  | gate test_command failed
+  | protected file changed or missing: crates/om-regulator/tests/retired.rs (the task's tests may not be edited)
 
 task sched-admit-after-preempt
 $ git -C REPO archive --format=tar -o NAME.tar 165ae1815fece51360fff740a3544d6f4a6c72051c09ea2751518beed65d3e51 && tar -m -xf NAME.tar -C START
@@ -210,14 +250,14 @@ exit=1
   | gate: test_command sha256=8b92e6167cd548f92b516dd1c7e31d98e2e6ae4dca40d38e607e34204db7baf0 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-sched", "--lib", "--", "--exact", "machine::fuzz_tests::fuzz"] wall-seconds=1800 env=PATH expect-output=1 (the plan names the verifier only; this digest is not in the plan)
   | exit=101
   | gate test_command failed
-$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/sched-admit-after-preempt.patch    (the real fix, 165ae181)
+$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/sched-admit-after-preempt.patch    (the real fix)
 exit=0
 $ om-loop gate --gate gates/sched-admit-after-preempt.txt --dir START    (after: the fix applied)
 exit=0
   | gate: test_command sha256=8b92e6167cd548f92b516dd1c7e31d98e2e6ae4dca40d38e607e34204db7baf0 program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-sched", "--lib", "--", "--exact", "machine::fuzz_tests::fuzz"] wall-seconds=1800 env=PATH expect-output=1 (the plan names the verifier only; this digest is not in the plan)
   | exit=0
   | gate test_command passed
-verdict: kept (fails before, passes after)
+(no protect line: this task's tests are inline in the source file the fix edits)
 
 task torus-hold-q32-range
 $ git -C REPO archive --format=tar -o NAME.tar d7801acfd24eb93f686b3196a5a3288eb771762ecf01408b0281e471188113ff && tar -m -xf NAME.tar -C START
@@ -229,14 +269,14 @@ exit=1
   | gate: test_command sha256=0d6345a26f926c41bb2cddc507f5cbc3ec1fc880697252f82c7116d850ded64e program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-torus", "--lib", "--", "--exact", "hold::tests::an_amplitude_past_the_fixed_point_range_is_refused_at_entry", "hold::tests::x6_absorbed_is_evicted_and_unabsorbed_is_held"] wall-seconds=1800 env=PATH expect-output=2 (the plan names the verifier only; this digest is not in the plan)
   | exit=101
   | gate test_command failed
-$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/torus-hold-q32-range.patch    (the real fix, d7801acf)
+$ patch -p1 -R --batch --fuzz=0 --no-backup-if-mismatch --quiet -d START -i patches/torus-hold-q32-range.patch    (the real fix)
 exit=0
 $ om-loop gate --gate gates/torus-hold-q32-range.txt --dir START    (after: the fix applied)
 exit=0
   | gate: test_command sha256=0d6345a26f926c41bb2cddc507f5cbc3ec1fc880697252f82c7116d850ded64e program=/root/.cargo/bin/cargo args=["test", "--offline", "-p", "om-torus", "--lib", "--", "--exact", "hold::tests::an_amplitude_past_the_fixed_point_range_is_refused_at_entry", "hold::tests::x6_absorbed_is_evicted_and_unabsorbed_is_held"] wall-seconds=1800 env=PATH expect-output=2 (the plan names the verifier only; this digest is not in the plan)
   | exit=0
   | gate test_command passed
-verdict: kept (fails before, passes after)
+(no protect line: this task's tests are inline in the source file the fix edits)
 
 Materialization through om-loop arms: `om-loop arms --task-set task-set.txt
 --repo REPO` (template with --verifier test_command and --stall-limit 1)
