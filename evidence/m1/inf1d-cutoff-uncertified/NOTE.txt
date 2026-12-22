@@ -1,0 +1,9 @@
+UNCERTIFIED. Not a PR-INF-1-M1d result.
+
+The first timed PR-INF-1-M1d sitting (started 2026-12-22T11:29:41Z at 7aa84ee3, start swap 681.5 MB)
+was killed at 2026-12-22T12:43Z when the Claude session that launched it was paused as idle; the runner,
+its caffeinate and its gate all show "Terminated: 15". 18 of 20 server starts finished (rounds 0-3 and
+round 4's 8-bit arms); round 4's 4-bit arms never ran. No verify-run and no reader ran, so there is no
+summary.txt and no verdict. The frozen block has no resume rule and the runner refuses an existing output
+directory, so the sitting was rerun from scratch at 13:09:59Z into evidence/m1/inf1d (the certified one).
+The run records (runs/) are not committed; they are kept on the Mac.
