@@ -77,7 +77,7 @@ returns and error paths are the same).
   function's locals into a long parameter list; whether that is an improvement is a judgement.
 - **`om-server` argument parser.** s035 turned the flag parser's locals into fields of a
   struct. Main's `--efe-beta` arm, added later, was repointed at those fields by hand (`1647ac18`).
-- **`om-reuse` is touched** (s043, s077, s094). R-048's numbers came from the binary built before this
+- **`om-reuse` is touched** (s043, s077, s094). R-051's numbers came from the binary built before this
   change; a reader may want `om-reuse mem2d` rerun on c3 to confirm identical output (about 40 minutes).
 
 ## Changes made by hand, outside any session's diff

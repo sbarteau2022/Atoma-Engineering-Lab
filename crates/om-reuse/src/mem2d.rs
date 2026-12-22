@@ -1,7 +1,7 @@
 //! PR-MEM-2D: PR-MEM-2C's lookup on a corpus of real work sessions, with a
 //! dimension sweep and a search that touches a bounded number of nodes.
 //!
-//! Provenance: written in this repository (packet DAG-4, after R-047 and the
+//! Provenance: written in this repository (packet DAG-4, after R-050 and the
 //! owner's question of 2026-12-21: does the hyperbolic address let an agent
 //! find what it needs without traversing the whole graph). The arms of
 //! PR-MEM-2C are kept as they were (`crate::mem2c`). Added here:
