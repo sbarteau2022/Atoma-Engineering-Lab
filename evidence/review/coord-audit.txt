@@ -34,3 +34,21 @@ Open from the builders' reports, carried to COORD-3 or the R15:
   - the monitor's real Inbox view is not wired yet (COORD-3);
   - coordinator: a failed send_down loses the decision until new frames;
   - monitor re-reads the whole prefix each step (O(n^2) per run).
+
+COORD-3 (submit/coord-3 ab324f0c, spool bus, tap, om-loop flags, dispatcher
+as coordinator, arms runner):
+  mutants:
+    spool reader digest check disabled       killed (lib coord)
+    dispatch verify: tap head vs loop.head   killed (suite coord_runs)
+  result: 2/2 killed.
+  Merged state: om-harness lib 65, suite 423, trace 22, doc 9;
+  om-harness-model lib 27, suite 156 (2 ignored: real endpoints);
+  om-ir harness_loop 96; clippy clean on om-ir, om-harness,
+  om-harness-model, om-telemetry, om-frontier; om-freeze check wiring ok.
+  Carried open (builder's report): C0 with nudges on is not runnable (a v19
+  plan turns orders into redesigns), reported as "not run" in the table;
+  the coordinator log head depends on pump timing (replay still exact);
+  a batch of turns read in one pump judges only its end; the nudge
+  end-to-end test leans on a 1.5 s reply; arms cannot take --workspace.
+  om-freeze check doc fails on R-037's commits in this shallow clone
+  (pre-existing; they live on another branch).
