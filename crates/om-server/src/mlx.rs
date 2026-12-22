@@ -60,7 +60,10 @@
 //!   for every model, which the engine reports again at open and `drive.open`
 //!   checks against the identity;
 //! - the running width: the operator's `--max-running`, else what the memory
-//!   plan holds, at most a default cap whose source is named.
+//!   plan holds, at most a default cap whose source is named;
+//! - the memory the plan divides: the device's working set, or the
+//!   operator's lower `--device-budget` (rule AI-M0), with each pool array
+//!   held to the largest buffer the device reports.
 
 use crate::backend::{Backend, BackendConfig, PrefixChoice, RegulatorChoice};
 use crate::engine::{AttachFact, EngineHandle, EngineKind};
@@ -2642,6 +2645,13 @@ mod tests {
             (exact.sched.max_running, exact.page_pool_bytes),
             (4, 4 * SEQUENCE)
         );
+        let why = exact.max_running.source.to_string();
+        assert!(why.contains("the default cap"), "{why}");
+        let four = MlxConfig {
+            max_running: Some(4),
+            ..cfg.clone()
+        };
+        assert!(plan_on(Some(4 * SEQUENCE), &four).is_ok());
         // One byte less: three, and the plan says why with both numbers.
         let held = plan_on(Some(4 * SEQUENCE - 1), &cfg).unwrap();
         assert_eq!(
@@ -2655,10 +2665,6 @@ mod tests {
              (max_buffer_bytes=5368709119)"
         );
         // The operator's width is refused, not lowered.
-        let four = MlxConfig {
-            max_running: Some(4),
-            ..cfg.clone()
-        };
         let e = plan_on(Some(4 * SEQUENCE - 1), &four)
             .unwrap_err()
             .to_string();

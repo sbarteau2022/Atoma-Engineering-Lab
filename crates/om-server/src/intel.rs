@@ -233,8 +233,9 @@ pub fn arch_report(
     out
 }
 
-/// What the operator stated to `om-server intel --model`. Nothing here is
-/// defaulted: `None` is "not stated", and the report says what is missing.
+/// What the operator stated to `om-server intel --model`. `None` is "not
+/// stated": a verify plan then says what is missing, and a serve plan takes
+/// what `serve` takes without the flag, naming it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelRequest {
     /// The checkpoint directory.
@@ -245,7 +246,8 @@ pub struct ModelRequest {
     pub working_reserve_bytes: Option<u64>,
     pub max_running: Option<u32>,
     /// Checkpoint stride in pages. Packet SV-2, ONE_MIND.md §8.4.9.
-    /// Required for a recurrent model; `None` is not a default.
+    /// Verifying a recurrent model requires it. Serving reads it as `serve
+    /// --prefix dag --checkpoint-stride`, in the server's pages.
     pub checkpoint_stride: Option<u32>,
     /// Report a SHA-256 of the weight tensors (reads every byte; never on by default).
     pub hash_weights: bool,
@@ -610,22 +612,7 @@ pub fn model_report(
     match purpose {
         Purpose::Verify => write_activation(&mut out, &machine, &arch, &facts, &operator),
         Purpose::Serve => {
-            let defaults = MlxConfig::default();
-            let cfg = MlxConfig {
-                context_tokens,
-                max_running: request.max_running,
-                device_budget_bytes: request.device_budget_bytes,
-                working_reserve_bytes: request
-                    .working_reserve_bytes
-                    .unwrap_or(defaults.working_reserve_bytes),
-                // `serve` takes a stride only with the typed DAG.
-                prefix: match request.checkpoint_stride {
-                    Some(_) => PrefixChoice::Dag,
-                    None => PrefixChoice::Off,
-                },
-                checkpoint_stride: request.checkpoint_stride,
-                ..defaults
-            };
+            let cfg = serve_config(request, context_tokens);
             let attach = || {
                 if checkpoint.shards.is_empty() {
                     return Err(OmError::hole(HoleId::Discover01));
@@ -639,6 +626,27 @@ pub fn model_report(
     }
     write_kernel_network(&mut out, &machine, &facts, purpose, context_tokens);
     Ok(out)
+}
+
+/// What `serve --engine mlx` is configured with under the flags `request`
+/// states; every other setting is the server's default.
+fn serve_config(request: &ModelRequest, context_tokens: u32) -> MlxConfig {
+    let defaults = MlxConfig::default();
+    MlxConfig {
+        context_tokens,
+        max_running: request.max_running,
+        device_budget_bytes: request.device_budget_bytes,
+        working_reserve_bytes: request
+            .working_reserve_bytes
+            .unwrap_or(defaults.working_reserve_bytes),
+        // `serve` takes a stride only with the typed DAG.
+        prefix: match request.checkpoint_stride {
+            Some(_) => PrefixChoice::Dag,
+            None => PrefixChoice::Off,
+        },
+        checkpoint_stride: request.checkpoint_stride,
+        ..defaults
+    }
 }
 
 /// The activation section of the model report for verifying: every value with
@@ -1445,6 +1453,44 @@ mod tests {
         };
         let none = list(&without, "applegpu_g13g");
         assert_eq!(none[1]["usable"], false);
+    }
+
+    /// The serving plan of `intel` is configured as `serve` would be.
+    #[test]
+    fn intel_configures_the_serving_plan_as_serve_would() {
+        let request = ModelRequest {
+            dir: PathBuf::from("/m"),
+            purpose: Some(Purpose::Serve),
+            context_tokens: Some(2048),
+            device_budget_bytes: None,
+            working_reserve_bytes: None,
+            max_running: None,
+            checkpoint_stride: None,
+            hash_weights: false,
+        };
+        let served = MlxConfig {
+            context_tokens: 2048,
+            ..MlxConfig::default()
+        };
+        assert_eq!(serve_config(&request, 2048), served);
+        let stated = ModelRequest {
+            device_budget_bytes: Some(4 << 30),
+            working_reserve_bytes: Some(2 << 30),
+            max_running: Some(3),
+            checkpoint_stride: Some(4),
+            ..request
+        };
+        assert_eq!(
+            serve_config(&stated, 2048),
+            MlxConfig {
+                device_budget_bytes: Some(4 << 30),
+                working_reserve_bytes: 2 << 30,
+                max_running: Some(3),
+                prefix: PrefixChoice::Dag,
+                checkpoint_stride: Some(4),
+                ..served
+            }
+        );
     }
 
     /// AI-M0: a device that reports a working set leaves no budget to state.
