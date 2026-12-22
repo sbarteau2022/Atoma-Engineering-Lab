@@ -697,6 +697,335 @@ fn positive(key: &str, value: u32, index: usize) -> Result<(), OmError> {
     Ok(())
 }
 
+/// Resolved attention geometry for a configuration.
+struct AttentionGeometry {
+    q_heads: u32,
+    stated_kv_heads: Option<u32>,
+    kv_heads: u32,
+    global_kv: Option<u32>,
+    stated_head_dim: Option<u32>,
+    head_dim: u32,
+    global_head_dim: Option<u32>,
+    window: u32,
+    q_scale: f64,
+    q_scale_origin: Option<(&'static str, Origin)>,
+}
+
+// Attention geometry.
+fn attention_geometry(
+    c: &Cfg,
+    convention: Option<&DescriptionFamily>,
+    has_attention: bool,
+    hidden_size: u32,
+) -> Result<AttentionGeometry, OmError> {
+    let q_heads = if has_attention {
+        c.u32_req("num_attention_heads")?
+    } else {
+        0
+    };
+    let stated_kv_heads = c.u32_opt("num_key_value_heads")?;
+    let kv_heads = stated_kv_heads.unwrap_or(q_heads);
+    let global_kv = c.u32_opt("num_global_key_value_heads")?;
+    let stated_head_dim = c.u32_opt("head_dim")?;
+    let head_dim = match stated_head_dim {
+        Some(d) => d,
+        None if has_attention => {
+            if q_heads == 0 || !hidden_size.is_multiple_of(q_heads) {
+                return Err(refuse(
+                    "head_dim",
+                    "not stated, and hidden_size is not divisible by num_attention_heads",
+                    format!("hidden_size={hidden_size}, num_attention_heads={q_heads}"),
+                ));
+            }
+            hidden_size / q_heads
+        }
+        None => 0,
+    };
+    let global_head_dim = c.u32_opt("global_head_dim")?;
+    let window = c.u32_opt("sliding_window")?.unwrap_or(0);
+    let (q_scale, q_scale_origin) = match convention.and_then(|f| f.q_scale_field) {
+        Some((field, default)) => match c.f64_opt(field)? {
+            Some(stated) => (stated, Some((field, Origin::Stated))),
+            None => (default, Some((field, Origin::ReferenceDefault))),
+        },
+        None => (1.0, None),
+    };
+    if !(q_scale.is_finite() && q_scale > 0.0) {
+        let field = q_scale_origin.map_or("attention scale", |(f, _)| f);
+        return Err(refuse(
+            field,
+            "the query scale must be finite and above zero",
+            format!("{field}={q_scale}"),
+        ));
+    }
+    Ok(AttentionGeometry {
+        q_heads,
+        stated_kv_heads,
+        kv_heads,
+        global_kv,
+        stated_head_dim,
+        head_dim,
+        global_head_dim,
+        window,
+        q_scale,
+        q_scale_origin,
+    })
+}
+
+// Feed-forward kinds.
+fn feed_forward_setup(
+    c: &Cfg,
+    n: usize,
+    model_type: Option<&str>,
+    root_type: Option<&str>,
+    named_type: &str,
+) -> Result<(u32, Vec<bool>, bool), OmError> {
+    let n_experts = ["num_experts", "num_local_experts", "n_routed_experts"]
+        .iter()
+        .find_map(|key| c.get(key).map(|v| as_u32(key, v)))
+        .transpose()?
+        .unwrap_or(0);
+    if n_experts == 0
+        && crate::family::numeric_family(model_type, root_type).is_some_and(|f| f.always_moe)
+    {
+        return Err(refuse(
+            "num_experts",
+            "the family's configuration class is a sparse-expert class and the configuration \
+             states no expert count, which would read every feed-forward layer as dense",
+            format!(
+                "model_type={named_type}, looked_for=num_experts|num_local_experts|n_routed_experts"
+            ),
+        ));
+    }
+    let mut mlp_only = vec![false; n];
+    if let Some(v) = c.get("mlp_only_layers") {
+        let field = "mlp_only_layers";
+        for (i, item) in as_array(field, v)?.iter().enumerate() {
+            let layer = as_u32(&format!("{field}[{i}]"), item)? as usize;
+            if layer >= n {
+                return Err(refuse(
+                    &format!("{field}[{i}]"),
+                    "names a layer the model does not have",
+                    format!("layer={layer}, num_hidden_layers={n}"),
+                ));
+            }
+            mlp_only[layer] = true;
+        }
+    }
+    let hybrid = c.get("hybrid_override_pattern").is_some() || c.get("layers_block_type").is_some();
+    Ok((n_experts, mlp_only, hybrid))
+}
+
+// Cross-layer K/V sharing (the source: gemma4_text.py `previous_kvs`): the
+// last M layers read the K/V of the last earlier layer of the same type.
+fn kv_sharing(c: &Cfg, n: usize) -> Result<(usize, usize), OmError> {
+    let shared = c.u32_opt("num_kv_shared_layers")?.unwrap_or(0) as usize;
+    if shared >= n && shared > 0 {
+        return Err(refuse(
+            "num_kv_shared_layers",
+            "must be below num_hidden_layers",
+            format!("num_kv_shared_layers={shared}, num_hidden_layers={n}"),
+        ));
+    }
+    Ok((shared, n - shared))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_layers(
+    c: &Cfg,
+    blocks: &[Block],
+    n: usize,
+    geom: &AttentionGeometry,
+    convention: Option<&DescriptionFamily>,
+    attention_nope: bool,
+    marks: &Markers,
+    first_shared: usize,
+    hybrid: bool,
+    n_experts: u32,
+    mlp_only: &[bool],
+) -> Result<Vec<LayerDescription>, OmError> {
+    let mut gated_delta: Option<u64> = None;
+    let mut mamba2: Option<u64> = None;
+    // Each state size is one number per model; it is computed when the first
+    // layer of its kind is met, so a model without such layers never reads
+    // the fields.
+    let mut layers = Vec::with_capacity(n);
+    for (i, &block) in blocks.iter().enumerate() {
+        let layer = match block {
+            Block::Full | Block::Sliding => {
+                let span = if block == Block::Sliding {
+                    if geom.window == 0 {
+                        return Err(refuse(
+                            "sliding_window",
+                            "a layer is sliding attention and no window above zero is stated",
+                            format!("layer={i}, sliding_window={}", geom.window),
+                        ));
+                    }
+                    Span::Sliding {
+                        window: geom.window,
+                    }
+                } else {
+                    Span::Global
+                };
+                let (kv_key, layer_kv, dim_key, layer_dim) = if block == Block::Full {
+                    (
+                        geom.global_kv
+                            .map_or("num_key_value_heads", |_| "num_global_key_value_heads"),
+                        geom.global_kv.unwrap_or(geom.kv_heads),
+                        geom.global_head_dim
+                            .map_or("head_dim", |_| "global_head_dim"),
+                        geom.global_head_dim.unwrap_or(geom.head_dim),
+                    )
+                } else {
+                    (
+                        "num_key_value_heads",
+                        geom.kv_heads,
+                        "head_dim",
+                        geom.head_dim,
+                    )
+                };
+                positive("num_attention_heads", geom.q_heads, i)?;
+                positive(kv_key, layer_kv, i)?;
+                positive(dim_key, layer_dim, i)?;
+                if !geom.q_heads.is_multiple_of(layer_kv) {
+                    return Err(refuse(
+                        "num_attention_heads",
+                        &format!("must be a positive multiple of {kv_key}"),
+                        format!(
+                            "num_attention_heads={}, {kv_key}={layer_kv}, layer={i}",
+                            geom.q_heads
+                        ),
+                    ));
+                }
+                let scale = match convention.and_then(|f| f.attn_scale) {
+                    Some(fixed) => fixed,
+                    None => (geom.q_scale / f64::from(layer_dim).sqrt()) as f32,
+                };
+                let marked_free = match marks {
+                    Markers::None => false,
+                    Markers::Free(free) => free[i],
+                    Markers::Theta(theta) => theta[i] == 0.0,
+                };
+                let position = if attention_nope || marked_free {
+                    Position::None
+                } else {
+                    let (position, theta) = rotary(c, block, i, layer_dim)?;
+                    if let Markers::Theta(per_layer) = marks {
+                        if per_layer[i] != theta {
+                            return Err(refuse(
+                                &format!("layer_rope_theta[{i}]"),
+                                "a per-layer rotary base that differs from the base the other \
+                                 fields give is not read",
+                                format!("layer_rope_theta={}, rope_theta={theta}", per_layer[i]),
+                            ));
+                        }
+                    }
+                    position
+                };
+                let kv_source = if i >= first_shared {
+                    let source = (0..first_shared)
+                        .rev()
+                        .find(|&j| blocks[j] == block)
+                        .ok_or_else(|| {
+                            refuse(
+                                "num_kv_shared_layers",
+                                "a layer shares K/V and no earlier layer of its type owns any",
+                                format!(
+                                    "layer={i}, layer_type={}, first_shared_layer={first_shared}",
+                                    block.type_name()
+                                ),
+                            )
+                        })?;
+                    Some(source as u32)
+                } else {
+                    None
+                };
+                let ffn = if hybrid {
+                    FfnKind::None
+                } else if n_experts > 0 && !mlp_only[i] {
+                    FfnKind::Moe
+                } else {
+                    FfnKind::Dense
+                };
+                LayerDescription {
+                    mixer: Mixer::Attention(Attention {
+                        span,
+                        q_heads: geom.q_heads,
+                        kv_heads: layer_kv,
+                        head_dim: layer_dim,
+                        scale,
+                        position,
+                        kv_source,
+                    }),
+                    ffn,
+                }
+            }
+            Block::GatedDelta => {
+                let state_elems = match gated_delta {
+                    Some(elems) => elems,
+                    None => *gated_delta.insert(gated_delta_elems(c)?),
+                };
+                let ffn = if hybrid {
+                    FfnKind::None
+                } else if n_experts > 0 && !mlp_only[i] {
+                    FfnKind::Moe
+                } else {
+                    FfnKind::Dense
+                };
+                LayerDescription {
+                    mixer: Mixer::GatedDelta { state_elems },
+                    ffn,
+                }
+            }
+            Block::Mamba2 => {
+                let state_elems = match mamba2 {
+                    Some(elems) => elems,
+                    None => *mamba2.insert(mamba2_elems(c)?),
+                };
+                let ffn = if hybrid {
+                    FfnKind::None
+                } else if n_experts > 0 && !mlp_only[i] {
+                    FfnKind::Moe
+                } else {
+                    FfnKind::Dense
+                };
+                LayerDescription {
+                    mixer: Mixer::Mamba2 { state_elems },
+                    ffn,
+                }
+            }
+            Block::MlpDense => LayerDescription {
+                mixer: Mixer::None,
+                ffn: FfnKind::Dense,
+            },
+            Block::MlpMoe => LayerDescription {
+                mixer: Mixer::None,
+                ffn: FfnKind::Moe,
+            },
+        };
+        layers.push(layer);
+    }
+    Ok(layers)
+}
+
+fn read_dtype(c: &Cfg) -> Result<Option<Dtype>, OmError> {
+    let stated_dtype = match c.str_opt("torch_dtype")? {
+        Some(name) => Some(("torch_dtype", name)),
+        None => c.str_opt("dtype")?.map(|name| ("dtype", name)),
+    };
+    match stated_dtype {
+        None => Ok(None),
+        Some((_, "bfloat16")) => Ok(Some(Dtype::Bf16)),
+        Some((_, "float16")) => Ok(Some(Dtype::F16)),
+        Some((_, "float32")) => Ok(Some(Dtype::F32)),
+        Some((key, other)) => Err(refuse(
+            key,
+            "an element type this build does not know",
+            format!("{key}={other:?}, known=bfloat16|float16|float32"),
+        )),
+    }
+}
+
 pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
     let root = parse(json)?;
     let c = Cfg::of(&root)?;
@@ -748,104 +1077,10 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
     let blocks = pattern(&c, n)?;
     let has_attention = blocks.iter().any(|b| b.is_attention());
 
-    // Attention geometry.
-    let q_heads = if has_attention {
-        c.u32_req("num_attention_heads")?
-    } else {
-        0
-    };
-    let stated_kv_heads = c.u32_opt("num_key_value_heads")?;
-    let kv_heads = stated_kv_heads.unwrap_or(q_heads);
-    let global_kv = c.u32_opt("num_global_key_value_heads")?;
-    let stated_head_dim = c.u32_opt("head_dim")?;
-    let head_dim = match stated_head_dim {
-        Some(d) => d,
-        None if has_attention => {
-            if q_heads == 0 || !hidden_size.is_multiple_of(q_heads) {
-                return Err(refuse(
-                    "head_dim",
-                    "not stated, and hidden_size is not divisible by num_attention_heads",
-                    format!("hidden_size={hidden_size}, num_attention_heads={q_heads}"),
-                ));
-            }
-            hidden_size / q_heads
-        }
-        None => 0,
-    };
-    let global_head_dim = c.u32_opt("global_head_dim")?;
-    let window = c.u32_opt("sliding_window")?.unwrap_or(0);
-    let (q_scale, q_scale_origin) = match convention.and_then(|f| f.q_scale_field) {
-        Some((field, default)) => match c.f64_opt(field)? {
-            Some(stated) => (stated, Some((field, Origin::Stated))),
-            None => (default, Some((field, Origin::ReferenceDefault))),
-        },
-        None => (1.0, None),
-    };
-    if !(q_scale.is_finite() && q_scale > 0.0) {
-        let field = q_scale_origin.map_or("attention scale", |(f, _)| f);
-        return Err(refuse(
-            field,
-            "the query scale must be finite and above zero",
-            format!("{field}={q_scale}"),
-        ));
-    }
-
-    // Feed-forward kinds.
-    let n_experts = ["num_experts", "num_local_experts", "n_routed_experts"]
-        .iter()
-        .find_map(|key| c.get(key).map(|v| as_u32(key, v)))
-        .transpose()?
-        .unwrap_or(0);
-    if n_experts == 0
-        && crate::family::numeric_family(model_type, root_type).is_some_and(|f| f.always_moe)
-    {
-        return Err(refuse(
-            "num_experts",
-            "the family's configuration class is a sparse-expert class and the configuration \
-             states no expert count, which would read every feed-forward layer as dense",
-            format!(
-                "model_type={named_type}, looked_for=num_experts|num_local_experts|n_routed_experts"
-            ),
-        ));
-    }
-    let mut mlp_only = vec![false; n];
-    if let Some(v) = c.get("mlp_only_layers") {
-        let field = "mlp_only_layers";
-        for (i, item) in as_array(field, v)?.iter().enumerate() {
-            let layer = as_u32(&format!("{field}[{i}]"), item)? as usize;
-            if layer >= n {
-                return Err(refuse(
-                    &format!("{field}[{i}]"),
-                    "names a layer the model does not have",
-                    format!("layer={layer}, num_hidden_layers={n}"),
-                ));
-            }
-            mlp_only[layer] = true;
-        }
-    }
-    // Nemotron-H blocks are mixer-only or feed-forward-only.
-    let hybrid = c.get("hybrid_override_pattern").is_some() || c.get("layers_block_type").is_some();
-    let ffn_beside_mixer = |i: usize| -> FfnKind {
-        if hybrid {
-            FfnKind::None
-        } else if n_experts > 0 && !mlp_only[i] {
-            FfnKind::Moe
-        } else {
-            FfnKind::Dense
-        }
-    };
-
-    // Cross-layer K/V sharing (the source: gemma4_text.py `previous_kvs`): the
-    // last M layers read the K/V of the last earlier layer of the same type.
-    let shared = c.u32_opt("num_kv_shared_layers")?.unwrap_or(0) as usize;
-    if shared >= n && shared > 0 {
-        return Err(refuse(
-            "num_kv_shared_layers",
-            "must be below num_hidden_layers",
-            format!("num_kv_shared_layers={shared}, num_hidden_layers={n}"),
-        ));
-    }
-    let first_shared = n - shared;
+    let geom = attention_geometry(&c, convention, has_attention, hidden_size)?;
+    let (n_experts, mlp_only, hybrid) =
+        feed_forward_setup(&c, n, model_type, root_type, named_type)?;
+    let (_shared, first_shared) = kv_sharing(&c, n)?;
 
     let attention_nope = convention.is_some_and(|f| f.attention_nope);
     let marks = if has_attention && !attention_nope {
@@ -853,153 +1088,22 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
     } else {
         Markers::None
     };
-    // Each state size is one number per model; it is computed when the first
-    // layer of its kind is met, so a model without such layers never reads
-    // the fields.
-    let mut gated_delta: Option<u64> = None;
-    let mut mamba2: Option<u64> = None;
 
-    let mut layers = Vec::with_capacity(n);
-    for (i, &block) in blocks.iter().enumerate() {
-        let layer = match block {
-            Block::Full | Block::Sliding => {
-                let span = if block == Block::Sliding {
-                    if window == 0 {
-                        return Err(refuse(
-                            "sliding_window",
-                            "a layer is sliding attention and no window above zero is stated",
-                            format!("layer={i}, sliding_window={window}"),
-                        ));
-                    }
-                    Span::Sliding { window }
-                } else {
-                    Span::Global
-                };
-                let (kv_key, layer_kv, dim_key, layer_dim) = if block == Block::Full {
-                    (
-                        global_kv.map_or("num_key_value_heads", |_| "num_global_key_value_heads"),
-                        global_kv.unwrap_or(kv_heads),
-                        global_head_dim.map_or("head_dim", |_| "global_head_dim"),
-                        global_head_dim.unwrap_or(head_dim),
-                    )
-                } else {
-                    ("num_key_value_heads", kv_heads, "head_dim", head_dim)
-                };
-                positive("num_attention_heads", q_heads, i)?;
-                positive(kv_key, layer_kv, i)?;
-                positive(dim_key, layer_dim, i)?;
-                if !q_heads.is_multiple_of(layer_kv) {
-                    return Err(refuse(
-                        "num_attention_heads",
-                        &format!("must be a positive multiple of {kv_key}"),
-                        format!("num_attention_heads={q_heads}, {kv_key}={layer_kv}, layer={i}"),
-                    ));
-                }
-                let scale = match convention.and_then(|f| f.attn_scale) {
-                    Some(fixed) => fixed,
-                    None => (q_scale / f64::from(layer_dim).sqrt()) as f32,
-                };
-                let marked_free = match &marks {
-                    Markers::None => false,
-                    Markers::Free(free) => free[i],
-                    Markers::Theta(theta) => theta[i] == 0.0,
-                };
-                let position = if attention_nope || marked_free {
-                    Position::None
-                } else {
-                    let (position, theta) = rotary(&c, block, i, layer_dim)?;
-                    if let Markers::Theta(per_layer) = &marks {
-                        if per_layer[i] != theta {
-                            return Err(refuse(
-                                &format!("layer_rope_theta[{i}]"),
-                                "a per-layer rotary base that differs from the base the other \
-                                 fields give is not read",
-                                format!("layer_rope_theta={}, rope_theta={theta}", per_layer[i]),
-                            ));
-                        }
-                    }
-                    position
-                };
-                let kv_source = if i >= first_shared {
-                    let source = (0..first_shared)
-                        .rev()
-                        .find(|&j| blocks[j] == block)
-                        .ok_or_else(|| {
-                            refuse(
-                                "num_kv_shared_layers",
-                                "a layer shares K/V and no earlier layer of its type owns any",
-                                format!(
-                                    "layer={i}, layer_type={}, first_shared_layer={first_shared}",
-                                    block.type_name()
-                                ),
-                            )
-                        })?;
-                    Some(source as u32)
-                } else {
-                    None
-                };
-                LayerDescription {
-                    mixer: Mixer::Attention(Attention {
-                        span,
-                        q_heads,
-                        kv_heads: layer_kv,
-                        head_dim: layer_dim,
-                        scale,
-                        position,
-                        kv_source,
-                    }),
-                    ffn: ffn_beside_mixer(i),
-                }
-            }
-            Block::GatedDelta => {
-                let state_elems = match gated_delta {
-                    Some(elems) => elems,
-                    None => *gated_delta.insert(gated_delta_elems(&c)?),
-                };
-                LayerDescription {
-                    mixer: Mixer::GatedDelta { state_elems },
-                    ffn: ffn_beside_mixer(i),
-                }
-            }
-            Block::Mamba2 => {
-                let state_elems = match mamba2 {
-                    Some(elems) => elems,
-                    None => *mamba2.insert(mamba2_elems(&c)?),
-                };
-                LayerDescription {
-                    mixer: Mixer::Mamba2 { state_elems },
-                    ffn: ffn_beside_mixer(i),
-                }
-            }
-            Block::MlpDense => LayerDescription {
-                mixer: Mixer::None,
-                ffn: FfnKind::Dense,
-            },
-            Block::MlpMoe => LayerDescription {
-                mixer: Mixer::None,
-                ffn: FfnKind::Moe,
-            },
-        };
-        layers.push(layer);
-    }
+    let layers = build_layers(
+        &c,
+        &blocks,
+        n,
+        &geom,
+        convention,
+        attention_nope,
+        &marks,
+        first_shared,
+        hybrid,
+        n_experts,
+        &mlp_only,
+    )?;
 
-    let stated_dtype = match c.str_opt("torch_dtype")? {
-        Some(name) => Some(("torch_dtype", name)),
-        None => c.str_opt("dtype")?.map(|name| ("dtype", name)),
-    };
-    let dtype = match stated_dtype {
-        None => None,
-        Some((_, "bfloat16")) => Some(Dtype::Bf16),
-        Some((_, "float16")) => Some(Dtype::F16),
-        Some((_, "float32")) => Some(Dtype::F32),
-        Some((key, other)) => {
-            return Err(refuse(
-                key,
-                "an element type this build does not know",
-                format!("{key}={other:?}, known=bfloat16|float16|float32"),
-            ))
-        }
-    };
+    let dtype = read_dtype(&c)?;
 
     let mut conventions = Vec::new();
     if has_attention {
@@ -1010,16 +1114,14 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
             if f.attention_nope {
                 conventions.push(Convention::PositionFreeAttention);
             }
-            if let Some((_, factor)) = q_scale_origin {
+            if let Some((_, factor)) = geom.q_scale_origin {
                 conventions.push(Convention::QueryScale { factor });
             }
         }
-        // The two defaults of audit D16, said in the description so that the
-        // report can say them (review finding 2, discover-R15.txt).
-        if stated_kv_heads.is_none() {
+        if geom.stated_kv_heads.is_none() {
             conventions.push(Convention::KvHeadsFromQueryHeads);
         }
-        if stated_head_dim.is_none() {
+        if geom.stated_head_dim.is_none() {
             conventions.push(Convention::HeadDimFromHiddenSize);
         }
     }

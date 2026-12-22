@@ -20,12 +20,16 @@
 //! files into the model identity").
 
 use om_discover::from_config_json;
+
+#[path = "../../om-intel/tests/real_models/mod.rs"]
+mod real_models;
+
 use om_ir::core::Fact::{self, Known, NotApplicable, Unknown};
 use om_ir::model::{
     Convention, Dtype, ExpertGeometry, F32Bits, FfnKind, LayerFacts, LayerKind, LogitSoftcap,
-    ModelDescription, ModelFacts, PositionFacts, RopeFacts, RopeKind, RopeLayout, RopeScaling,
-    RotaryPairs,
+    ModelDescription, ModelFacts, PositionFacts, RopeFacts, RopeKind, RopeScaling, RotaryPairs,
 };
+use real_models::half_split;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -63,14 +67,6 @@ const QUARTER: u32 = 0x3e80_0000; // 0.25
 const EPS_1E6: u32 = 0x3586_37bd; // 1e-6
 const EPS_1E5: u32 = 0x3727_c5ac; // 1e-5
 const SCALE_128: u32 = 0x3db5_04f3; // 128^-0.5
-
-fn half_split(dims: u32, freq_dims: u32, partner_offset: u32) -> RotaryPairs {
-    RotaryPairs {
-        dims,
-        freq_dims,
-        layout: RopeLayout::HalfSplit { partner_offset },
-    }
-}
 
 fn rope(kind: RopeKind, fraction: u32, pairs: RotaryPairs, theta: u32) -> Fact<PositionFacts> {
     Known(PositionFacts::Rope(RopeFacts {

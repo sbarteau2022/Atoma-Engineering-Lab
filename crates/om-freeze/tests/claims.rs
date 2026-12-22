@@ -3,11 +3,11 @@
 //! Provenance: written in this repository with `crates/om-freeze/src/claims.rs`
 //! (packet R-1, §8.4.7 wave 7). No source.
 
+mod common;
+use common::*;
 use om_freeze::claims::{
     check_claims, check_claims_from_doc, extract_claims, extract_ledger, Finding as ClaimsFinding,
 };
-use std::fs;
-use std::path::PathBuf;
 
 const CLEAN_DOC: &str = "\
 # ONE MIND
@@ -184,19 +184,4 @@ fn check_claims_on_the_real_workspace_passes_today() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-}
-
-fn workspace_root() -> PathBuf {
-    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    loop {
-        if dir.join("Cargo.toml").exists() {
-            let body = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
-            if body.contains("crates/om-freeze") {
-                return dir;
-            }
-        }
-        if !dir.pop() {
-            panic!("could not find workspace root");
-        }
-    }
 }

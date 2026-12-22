@@ -498,6 +498,19 @@ impl Geometry {
     }
 
     fn build(&self, keyed: bool) -> Result<Vec<(GeometryField, Vec<u8>)>, GeometryField> {
+        let mut out: Vec<(GeometryField, Vec<u8>)> = Vec::new();
+        self.build_model_fields(keyed, &mut out)?;
+        for (i, layer) in self.layers.iter().enumerate() {
+            Self::build_layer_fields(layer, i, keyed, &mut out)?;
+        }
+        Ok(out)
+    }
+
+    fn build_model_fields(
+        &self,
+        keyed: bool,
+        out: &mut Vec<(GeometryField, Vec<u8>)>,
+    ) -> Result<(), GeometryField> {
         let Geometry {
             layers,
             vocab_size,
@@ -508,7 +521,6 @@ impl Geometry {
             tied_embeddings,
             rope_scaling,
         } = self;
-        let mut out: Vec<(GeometryField, Vec<u8>)> = Vec::new();
         out.push((
             GeometryField::LayerCount,
             (layers.len() as u32).to_le_bytes().to_vec(),
@@ -559,91 +571,98 @@ impl Geometry {
                 })
             }),
         )?;
-        for (i, layer) in layers.iter().enumerate() {
-            let LayerGeometry {
-                kind,
-                ffn,
-                kv_heads,
-                head_dim,
-                window,
-                kv_source,
-                state_elems,
-                q_heads,
-                attn_scale,
-                position,
-                experts,
-            } = layer;
-            let at = |f: LayerField| GeometryField::Layer(i, f);
-            out.push((at(LayerField::Kind), vec![layer_kind_tag(*kind)]));
-            out.push((at(LayerField::Ffn), vec![ffn_tag(*ffn)]));
-            out.push((at(LayerField::KvHeads), kv_heads.to_le_bytes().to_vec()));
-            out.push((at(LayerField::HeadDim), head_dim.to_le_bytes().to_vec()));
-            out.push((at(LayerField::Window), window.to_le_bytes().to_vec()));
-            let mut source = Vec::new();
-            match kv_source {
-                None => source.push(0x00),
-                Some(s) => {
-                    source.push(0x01);
-                    source.extend_from_slice(&s.to_le_bytes());
-                }
+        Ok(())
+    }
+
+    fn build_layer_fields(
+        layer: &LayerGeometry,
+        index: usize,
+        keyed: bool,
+        out: &mut Vec<(GeometryField, Vec<u8>)>,
+    ) -> Result<(), GeometryField> {
+        let LayerGeometry {
+            kind,
+            ffn,
+            kv_heads,
+            head_dim,
+            window,
+            kv_source,
+            state_elems,
+            q_heads,
+            attn_scale,
+            position,
+            experts,
+        } = layer;
+        let at = |f: LayerField| GeometryField::Layer(index, f);
+        out.push((at(LayerField::Kind), vec![layer_kind_tag(*kind)]));
+        out.push((at(LayerField::Ffn), vec![ffn_tag(*ffn)]));
+        out.push((at(LayerField::KvHeads), kv_heads.to_le_bytes().to_vec()));
+        out.push((at(LayerField::HeadDim), head_dim.to_le_bytes().to_vec()));
+        out.push((at(LayerField::Window), window.to_le_bytes().to_vec()));
+        let mut source = Vec::new();
+        match kv_source {
+            None => source.push(0x00),
+            Some(s) => {
+                source.push(0x01);
+                source.extend_from_slice(&s.to_le_bytes());
             }
-            out.push((at(LayerField::KvSource), source));
-            out.push((
-                at(LayerField::StateElems),
-                state_elems.to_le_bytes().to_vec(),
-            ));
-            let mut layer_fact = |f: LayerField, bytes: Option<Vec<u8>>| match bytes {
-                Some(b) => {
-                    out.push((at(f), b));
-                    Ok(())
-                }
-                None => Err(at(f)),
-            };
-            layer_fact(
-                LayerField::QHeads,
-                fact_bytes(q_heads, keyed, |o, v| o.extend_from_slice(&v.to_le_bytes())),
-            )?;
-            layer_fact(
-                LayerField::AttnScale,
-                fact_bytes(attn_scale, keyed, |o, v| {
-                    o.extend_from_slice(&v.to_le_bytes())
-                }),
-            )?;
-            layer_fact(
-                LayerField::Position,
-                fact_bytes(position, keyed, |o, p| match p {
-                    PositionGeometry::None => o.push(0x01),
-                    PositionGeometry::Rope {
-                        kind,
-                        pairs,
-                        theta_bits,
-                        fraction_bits,
-                    } => {
-                        o.push(0x02);
-                        o.push(rope_kind_tag(*kind));
-                        o.extend_from_slice(&pairs.dims.to_le_bytes());
-                        o.extend_from_slice(&pairs.freq_dims.to_le_bytes());
-                        match pairs.layout {
-                            PairLayout::HalfSplit { partner_offset } => {
-                                o.push(0x01);
-                                o.extend_from_slice(&partner_offset.to_le_bytes());
-                            }
-                            PairLayout::Interleaved => o.push(0x02),
-                        }
-                        o.extend_from_slice(&theta_bits.to_le_bytes());
-                        o.extend_from_slice(&fraction_bits.to_le_bytes());
-                    }
-                }),
-            )?;
-            layer_fact(
-                LayerField::Experts,
-                fact_bytes(experts, keyed, |o, e| {
-                    o.extend_from_slice(&e.count.to_le_bytes());
-                    o.extend_from_slice(&e.top_k.to_le_bytes());
-                }),
-            )?;
         }
-        Ok(out)
+        out.push((at(LayerField::KvSource), source));
+        out.push((
+            at(LayerField::StateElems),
+            state_elems.to_le_bytes().to_vec(),
+        ));
+        let mut layer_fact = |f: LayerField, bytes: Option<Vec<u8>>| match bytes {
+            Some(b) => {
+                out.push((at(f), b));
+                Ok(())
+            }
+            None => Err(at(f)),
+        };
+        layer_fact(
+            LayerField::QHeads,
+            fact_bytes(q_heads, keyed, |o, v| o.extend_from_slice(&v.to_le_bytes())),
+        )?;
+        layer_fact(
+            LayerField::AttnScale,
+            fact_bytes(attn_scale, keyed, |o, v| {
+                o.extend_from_slice(&v.to_le_bytes())
+            }),
+        )?;
+        layer_fact(
+            LayerField::Position,
+            fact_bytes(position, keyed, |o, p| match p {
+                PositionGeometry::None => o.push(0x01),
+                PositionGeometry::Rope {
+                    kind,
+                    pairs,
+                    theta_bits,
+                    fraction_bits,
+                } => {
+                    o.push(0x02);
+                    o.push(rope_kind_tag(*kind));
+                    o.extend_from_slice(&pairs.dims.to_le_bytes());
+                    o.extend_from_slice(&pairs.freq_dims.to_le_bytes());
+                    match pairs.layout {
+                        PairLayout::HalfSplit { partner_offset } => {
+                            o.push(0x01);
+                            o.extend_from_slice(&partner_offset.to_le_bytes());
+                        }
+                        PairLayout::Interleaved => o.push(0x02),
+                    }
+                    o.extend_from_slice(&theta_bits.to_le_bytes());
+                    o.extend_from_slice(&fraction_bits.to_le_bytes());
+                }
+            }),
+        )?;
+        layer_fact(
+            LayerField::Experts,
+            fact_bytes(experts, keyed, |o, e| {
+                o.extend_from_slice(&e.count.to_le_bytes());
+                o.extend_from_slice(&e.top_k.to_le_bytes());
+            }),
+        )?;
+        Ok(())
     }
 
     /// The first field that is [`Fact::Unknown`], in encoding order.
@@ -1456,6 +1475,14 @@ fn check_complete(p: &IdentityParts) -> Result<(), OmError> {
     let site = "core.identity";
     let reference = p.profile.kernel_family == KernelFamily::CpuReference;
     let g = &p.geometry;
+    check_geometry_basics(g, site)?;
+    check_model_level_fields(g, p.profile.kernel_family, site)?;
+    check_layers(g, reference, site)?;
+    check_elements(p, site)?;
+    Ok(())
+}
+
+fn check_geometry_basics(g: &Geometry, site: &str) -> Result<(), OmError> {
     if g.layers.is_empty() || g.layers.len() > MAX_LAYERS {
         return Err(refuse(
             site,
@@ -1473,6 +1500,15 @@ fn check_complete(p: &IdentityParts) -> Result<(), OmError> {
             hole_detail(format_args!("geometry.{field}"), field.supplied_by()),
         ));
     }
+    Ok(())
+}
+
+fn check_model_level_fields(
+    g: &Geometry,
+    kernel_family: KernelFamily,
+    site: &str,
+) -> Result<(), OmError> {
+    let reference = kernel_family == KernelFamily::CpuReference;
     // A model-level field that does not exist is accepted only for the one
     // kernel family whose numbers are not a transformer's.
     let model_level: [(&str, bool); 6] = [
@@ -1488,75 +1524,97 @@ fn check_complete(p: &IdentityParts) -> Result<(), OmError> {
             return Err(refuse(
                 site,
                 "a model-level field is not applicable, which only the CPU reference executor may state",
-                format!("field=geometry.{name}, kernel_family={}", p.profile.kernel_family.name()),
+                format!("field=geometry.{name}, kernel_family={}", kernel_family.name()),
             ));
         }
     }
+    Ok(())
+}
+
+fn check_layers(g: &Geometry, reference: bool, site: &str) -> Result<(), OmError> {
     for (i, l) in g.layers.iter().enumerate() {
-        let attention = l.kind.is_attention();
-        let per_layer: [(LayerField, bool, bool); 3] = [
-            (
-                LayerField::QHeads,
-                l.q_heads.is_known(),
-                l.q_heads.is_not_applicable(),
-            ),
-            (
-                LayerField::AttnScale,
-                l.attn_scale.is_known(),
-                l.attn_scale.is_not_applicable(),
-            ),
-            (
-                LayerField::Position,
-                l.position.is_known(),
-                l.position.is_not_applicable(),
-            ),
-        ];
-        for (field, known, na) in per_layer {
-            let ok = if attention { known } else { na };
-            if !ok {
-                return Err(refuse(
-                    site,
-                    if attention {
-                        "an attention layer must state this field"
-                    } else {
-                        "a layer without attention has no value for this field"
-                    },
-                    format!(
-                        "field=geometry.layers[{i}].{}, kind={}",
-                        field.name(),
-                        kind_name(l.kind)
-                    ),
-                ));
-            }
-        }
-        let moe = l.ffn == FfnKind::Moe;
-        let experts_ok = if moe {
-            l.experts.is_known() || (reference && l.experts.is_not_applicable())
-        } else {
-            l.experts.is_not_applicable()
-        };
-        if !experts_ok {
+        check_layer(i, l, reference, site)?;
+    }
+    Ok(())
+}
+
+fn check_layer(
+    index: usize,
+    layer: &LayerGeometry,
+    reference: bool,
+    site: &str,
+) -> Result<(), OmError> {
+    let attention = layer.kind.is_attention();
+    let per_layer: [(LayerField, bool, bool); 3] = [
+        (
+            LayerField::QHeads,
+            layer.q_heads.is_known(),
+            layer.q_heads.is_not_applicable(),
+        ),
+        (
+            LayerField::AttnScale,
+            layer.attn_scale.is_known(),
+            layer.attn_scale.is_not_applicable(),
+        ),
+        (
+            LayerField::Position,
+            layer.position.is_known(),
+            layer.position.is_not_applicable(),
+        ),
+    ];
+    for (field, known, na) in per_layer {
+        let ok = if attention { known } else { na };
+        if !ok {
             return Err(refuse(
                 site,
-                if moe {
-                    "a mixture-of-experts layer must state its experts"
+                if attention {
+                    "an attention layer must state this field"
                 } else {
-                    "a layer without a mixture of experts has none to state"
+                    "a layer without attention has no value for this field"
                 },
-                format!("field=geometry.layers[{i}].experts, ffn={}", l.ffn.name()),
+                format!(
+                    "field=geometry.layers[{index}].{}, kind={}",
+                    field.name(),
+                    kind_name(layer.kind)
+                ),
             ));
         }
-        if let Fact::Known(e) = l.experts {
-            if e.count == 0 || e.top_k == 0 || e.top_k > e.count {
-                return Err(refuse(
-                    site,
-                    "the experts are not a valid top-k selection",
-                    format!("layer={i}, count={}, top_k={}", e.count, e.top_k),
-                ));
-            }
+    }
+    let moe = layer.ffn == FfnKind::Moe;
+    let experts_ok = if moe {
+        layer.experts.is_known() || (reference && layer.experts.is_not_applicable())
+    } else {
+        layer.experts.is_not_applicable()
+    };
+    if !experts_ok {
+        return Err(refuse(
+            site,
+            if moe {
+                "a mixture-of-experts layer must state its experts"
+            } else {
+                "a layer without a mixture of experts has none to state"
+            },
+            format!(
+                "field=geometry.layers[{index}].experts, ffn={}",
+                layer.ffn.name()
+            ),
+        ));
+    }
+    if let Fact::Known(e) = layer.experts {
+        if e.count == 0 || e.top_k == 0 || e.top_k > e.count {
+            return Err(refuse(
+                site,
+                "the experts are not a valid top-k selection",
+                format!("layer={index}, count={}, top_k={}", e.count, e.top_k),
+            ));
         }
     }
+    Ok(())
+}
+
+fn check_elements(p: &IdentityParts, site: &str) -> Result<(), OmError> {
     let e = &p.elements;
+    let g = &p.geometry;
     if let Err(field) = e.fields() {
         return Err(refuse(
             site,
@@ -2238,11 +2296,55 @@ impl StepDeterministic {
             refusal,
             prev,
         } = self;
+        vec![
+            (StepField::Identity, identity.0.to_vec()),
+            (StepField::RequestId, request_id.to_le_bytes().to_vec()),
+            (StepField::StepIndex, step_index.to_le_bytes().to_vec()),
+            (StepField::Phase, vec![phase_tag(*phase)]),
+            (
+                StepField::PositionStart,
+                position_start.to_le_bytes().to_vec(),
+            ),
+            (
+                StepField::InputTokens,
+                Self::input_tokens_bytes(input_tokens),
+            ),
+            (StepField::Outputs, Self::outputs_bytes(outputs)),
+            (StepField::Sampling, Self::sampling_bytes(sampling)),
+            (StepField::PlanId, plan_id.to_le_bytes().to_vec()),
+            (StepField::EngineReceipt, engine_receipt.0.to_vec()),
+            (StepField::Band, Self::band_bytes(band)),
+            (
+                StepField::Kernels,
+                Self::kernels_bytes(kernels, self.is_version_1()),
+            ),
+            (StepField::Launches, Self::launches_bytes(launches)),
+            (
+                StepField::WeightBytesRead,
+                Self::weight_bytes_read_bytes(weight_bytes_read),
+            ),
+            (StepField::PagesRead, Self::pages_bytes(pages_read)),
+            (StepField::PagesAppended, Self::pages_bytes(pages_appended)),
+            (StepField::StateAfter, Self::state_after_bytes(state_after)),
+            (StepField::Logits, Self::logits_bytes(logits)),
+            (StepField::StoreCalls, Self::counter_bytes(store_calls)),
+            (StepField::Compiles, Self::counter_bytes(compiles)),
+            (StepField::GraphBuilds, Self::counter_bytes(graph_builds)),
+            (StepField::Refusal, Self::refusal_bytes(refusal)),
+            (StepField::Prev, prev.0.to_vec()),
+        ]
+    }
+
+    fn input_tokens_bytes(input_tokens: &[u32]) -> Vec<u8> {
         let mut input = Vec::new();
         input.extend_from_slice(&(input_tokens.len() as u16).to_le_bytes());
         for t in input_tokens {
             input.extend_from_slice(&t.to_le_bytes());
         }
+        input
+    }
+
+    fn outputs_bytes(outputs: &[RowOutput]) -> Vec<u8> {
         let mut out_bytes = Vec::new();
         for o in outputs {
             match o {
@@ -2253,15 +2355,27 @@ impl StepDeterministic {
                 }
             }
         }
+        out_bytes
+    }
+
+    fn sampling_bytes(sampling: &SamplingRule) -> Vec<u8> {
         let mut sampling_bytes = Vec::new();
         sampling.put(&mut sampling_bytes);
+        sampling_bytes
+    }
+
+    fn band_bytes(band: &Reported<BandId>) -> Vec<u8> {
         let mut band_bytes = Vec::new();
         put_reported(&mut band_bytes, band, |o, b| {
             o.extend_from_slice(&b.0.to_le_bytes())
         });
-        // Empty for a version 1 step: the field is not in its encoding.
+        band_bytes
+    }
+
+    fn kernels_bytes(kernels: &Reported<Vec<KernelChoice>>, is_version_1: bool) -> Vec<u8> {
         let mut kernel_bytes = Vec::new();
-        if !self.is_version_1() {
+        // Empty for a version 1 step: the field is not in its encoding.
+        if !is_version_1 {
             put_reported(&mut kernel_bytes, kernels, |o, list| {
                 o.extend_from_slice(&(list.len() as u32).to_le_bytes());
                 for k in list {
@@ -2273,6 +2387,10 @@ impl StepDeterministic {
                 }
             });
         }
+        kernel_bytes
+    }
+
+    fn launches_bytes(launches: &Reported<Vec<Launch>>) -> Vec<u8> {
         let mut launch_bytes = Vec::new();
         put_reported(&mut launch_bytes, launches, |o, list| {
             o.extend_from_slice(&(list.len() as u32).to_le_bytes());
@@ -2285,14 +2403,24 @@ impl StepDeterministic {
                 o.extend_from_slice(&l.bytes_written.to_le_bytes());
             }
         });
+        launch_bytes
+    }
+
+    fn weight_bytes_read_bytes(weight_bytes_read: &Reported<u64>) -> Vec<u8> {
         let mut weight_bytes = Vec::new();
         put_reported(&mut weight_bytes, weight_bytes_read, |o, v| {
             o.extend_from_slice(&v.to_le_bytes())
         });
-        let mut read_bytes = Vec::new();
-        put_pages(&mut read_bytes, pages_read);
-        let mut appended_bytes = Vec::new();
-        put_pages(&mut appended_bytes, pages_appended);
+        weight_bytes
+    }
+
+    fn pages_bytes(pages: &[PageRef]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        put_pages(&mut bytes, pages);
+        bytes
+    }
+
+    fn state_after_bytes(state_after: &Reported<Option<Digest32>>) -> Vec<u8> {
         let mut state_bytes = Vec::new();
         put_reported(&mut state_bytes, state_after, |o, s| match s {
             None => o.push(0x01),
@@ -2301,46 +2429,28 @@ impl StepDeterministic {
                 o.extend_from_slice(&d.0);
             }
         });
+        state_bytes
+    }
+
+    fn logits_bytes(logits: &Reported<Digest32>) -> Vec<u8> {
         let mut logits_bytes = Vec::new();
         put_reported(&mut logits_bytes, logits, |o, d| o.extend_from_slice(&d.0));
-        let counter = |r: &Reported<u32>| {
-            let mut b = Vec::new();
-            put_reported(&mut b, r, |o, v| o.extend_from_slice(&v.to_le_bytes()));
-            b
-        };
+        logits_bytes
+    }
+
+    fn counter_bytes(r: &Reported<u32>) -> Vec<u8> {
+        let mut b = Vec::new();
+        put_reported(&mut b, r, |o, v| o.extend_from_slice(&v.to_le_bytes()));
+        b
+    }
+
+    fn refusal_bytes(refusal: &Option<StepRefusal>) -> Vec<u8> {
         let mut refusal_bytes = Vec::new();
         match refusal {
             None => refusal_bytes.push(0x01),
             Some(r) => put_refusal(&mut refusal_bytes, r),
         }
-        vec![
-            (StepField::Identity, identity.0.to_vec()),
-            (StepField::RequestId, request_id.to_le_bytes().to_vec()),
-            (StepField::StepIndex, step_index.to_le_bytes().to_vec()),
-            (StepField::Phase, vec![phase_tag(*phase)]),
-            (
-                StepField::PositionStart,
-                position_start.to_le_bytes().to_vec(),
-            ),
-            (StepField::InputTokens, input),
-            (StepField::Outputs, out_bytes),
-            (StepField::Sampling, sampling_bytes),
-            (StepField::PlanId, plan_id.to_le_bytes().to_vec()),
-            (StepField::EngineReceipt, engine_receipt.0.to_vec()),
-            (StepField::Band, band_bytes),
-            (StepField::Kernels, kernel_bytes),
-            (StepField::Launches, launch_bytes),
-            (StepField::WeightBytesRead, weight_bytes),
-            (StepField::PagesRead, read_bytes),
-            (StepField::PagesAppended, appended_bytes),
-            (StepField::StateAfter, state_bytes),
-            (StepField::Logits, logits_bytes),
-            (StepField::StoreCalls, counter(store_calls)),
-            (StepField::Compiles, counter(compiles)),
-            (StepField::GraphBuilds, counter(graph_builds)),
-            (StepField::Refusal, refusal_bytes),
-            (StepField::Prev, prev.0.to_vec()),
-        ]
+        refusal_bytes
     }
 
     /// Whether the step is written as version 1: its kernels are not

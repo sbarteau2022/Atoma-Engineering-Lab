@@ -18,8 +18,9 @@ use om_discover::from_config_json;
 use om_intel::{resolve, select_kernels, Operator, Purpose};
 use om_ir::core::Fact;
 use om_ir::model::{Dtype, ModelFacts, WeightFormat};
-use om_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
+mod real_models;
 use om_ir::OmError;
+use real_models::cloud_x86;
 
 const EXTRACTS: [(&str, &str); 5] = [
     (
@@ -43,20 +44,6 @@ const EXTRACTS: [(&str, &str); 5] = [
         include_str!("../../om-discover/testdata/qwq_32b_qwen2.json"),
     ),
 ];
-
-/// The cloud sandbox of §9 R-001, as the probe printed it on 2026-12-12.
-fn cloud_x86() -> Substrate {
-    Substrate {
-        os: Os::Linux,
-        arch: Arch::X86_64,
-        logical_cores: 4,
-        perf_cores: None,
-        memory_bytes: 16_868_585_472,
-        page_bytes: 4_096,
-        backends: Backends::of(&[Backend::Reference]),
-        cpu_name: Some("Intel(R) Xeon(R) Processor @ 2.30GHz".into()),
-    }
-}
 
 fn facts_of(json: &str) -> ModelFacts {
     from_config_json(json)

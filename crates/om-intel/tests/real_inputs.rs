@@ -20,45 +20,17 @@ use om_intel::{
     Style, PAGE_TOKENS,
 };
 use om_ir::model::{Dtype, LayerKind};
-use om_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
+use om_ir::substrate::Arch;
 use om_ir::{HoleId, OmError};
 
 const GIB: u64 = 1 << 30;
 
 // ---------------------------------------------------------------- machines
 
-/// The owner's M1, as the probe printed it on 2026-12-12 (§9 R-003).
-fn m1() -> Substrate {
-    Substrate {
-        os: Os::Macos,
-        arch: Arch::Arm64,
-        logical_cores: 8,
-        perf_cores: Some(4),
-        memory_bytes: 8_589_934_592,
-        page_bytes: 16_384,
-        backends: Backends::of(&[Backend::Reference]),
-        cpu_name: Some("Apple M1".into()),
-    }
-}
-
-/// The cloud sandbox of §9 R-001, as the probe printed it on 2026-12-12.
-fn cloud_x86() -> Substrate {
-    Substrate {
-        os: Os::Linux,
-        arch: Arch::X86_64,
-        logical_cores: 4,
-        perf_cores: None,
-        memory_bytes: 16_868_585_472,
-        page_bytes: 4_096,
-        backends: Backends::of(&[Backend::Reference]),
-        cpu_name: Some("Intel(R) Xeon(R) Processor @ 2.30GHz".into()),
-    }
-}
-
 // ------------------------------------------------------------------ models
 
 mod real_models;
-use real_models::{gemma4_e4b, muse_glimmer, nemotron_h, qwen36, qwq_32b};
+use real_models::{cloud_x86, gemma4_e4b, m1, muse_glimmer, nemotron_h, qwen36, qwq_32b};
 
 /// Resident weights of the 4-bit Qwen3.6-35B-A3B checkpoint as the source
 /// states them: 18.63 GiB (`docs/RT_COMPLETION_PLAN.md`).

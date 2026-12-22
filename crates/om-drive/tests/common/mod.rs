@@ -295,10 +295,13 @@ pub fn dense_model() -> ModelDescription {
 
 use om_drive::{
     regulator_policy, unit_weights, DriveConfig, DriveError, Driver, Ended, EngineSpec, Outcome,
+    SchedPolicy,
 };
 use om_ir::regulator::Mode;
+use om_sched::abi::PageRef;
 use om_sched::determinism::Mode as DetMode;
-use om_sched::types::{Request, RequestSampling, SchedulerConfig};
+use om_sched::record::Decision;
+use om_sched::types::{LaneClass, Request, RequestSampling, SchedulerConfig};
 
 /// A model, an identity attached to it, and the engine spec of the run.
 pub struct Fixture {
@@ -359,6 +362,52 @@ impl Shape {
     }
 }
 
+/// 32 pages of 4 tokens, six running, budget 16, chunk 8, no prefix cache.
+pub fn mixed_shape() -> Shape {
+    Shape {
+        pages: 32,
+        max_running: 6,
+        max_seqs_per_step: 6,
+        token_budget: 16,
+        prefill_chunk: 8,
+        max_waiting: 64,
+        prefix_cache: false,
+    }
+}
+
+/// 24 pages, two running, prefix cache on: the three system prompts hold 12
+/// pages and one round's one-off prompts 12 more before their replies, so
+/// every round evicts.
+///
+/// The pool H-SC-1b is run at: 24 pages, two running, prefix cache on. A
+/// request here holds at most 7 pages and the cache fills within the first
+/// round, so every later admission evicts.
+pub fn trace_shape() -> Shape {
+    Shape {
+        pages: 24,
+        max_running: 2,
+        max_seqs_per_step: 2,
+        token_budget: 16,
+        prefill_chunk: 8,
+        max_waiting: 64,
+        prefix_cache: true,
+    }
+}
+
+/// P1's shape: 4-token pages, three running, token budget 16, prefill chunk
+/// 8, no prefix cache.
+pub fn p1_shape(pages: u32) -> Shape {
+    Shape {
+        pages,
+        max_running: 3,
+        max_seqs_per_step: 3,
+        token_budget: 16,
+        prefill_chunk: 8,
+        max_waiting: 64,
+        prefix_cache: false,
+    }
+}
+
 pub fn sched_config(f: &Fixture, s: Shape) -> SchedulerConfig {
     SchedulerConfig {
         page_tokens: 4,
@@ -397,6 +446,14 @@ pub fn open(f: &Fixture, s: Shape, mode: Mode) -> Driver {
     Driver::open(drive_config(f, s, mode), &f.spec, f.identity.clone()).unwrap()
 }
 
+pub fn config(f: &Fixture, s: Shape, mode: Mode, policy: SchedPolicy, depth: u32) -> DriveConfig {
+    DriveConfig {
+        sched_policy: policy,
+        pipeline_depth: depth,
+        ..drive_config(f, s, mode)
+    }
+}
+
 /// As [`drive_config`] at pipeline depth 1 (packet ASYNC-1): for a test that
 /// reads or writes engine pages between steps, which a step in flight holds
 /// pinned at depth 2, or that tests the depth-1 live page reads.
@@ -431,6 +488,20 @@ pub fn request(id: u64, prompt: Vec<u32>, max_new: u32) -> Request {
     }
 }
 
+/// Marks a request as background lane.
+pub fn background(mut r: Request) -> Request {
+    r.lane.class = LaneClass::BACKGROUND;
+    r
+}
+
+/// P1's requests, long first: one long (prompt 60, 24 new) and five short
+/// (prompt 12, 12 new).
+pub fn p1_long_first() -> Vec<Request> {
+    std::iter::once(request(1, prompt(1, 60), 24))
+        .chain((2..=6).map(|id| request(id, prompt(id as u32, 12), 12)))
+        .collect()
+}
+
 /// A seeded request.
 pub fn seeded(id: u64, prompt: Vec<u32>, max_new: u32, seed: u64) -> Request {
     Request {
@@ -442,6 +513,21 @@ pub fn seeded(id: u64, prompt: Vec<u32>, max_new: u32, seed: u64) -> Request {
         },
         ..request(id, prompt, max_new)
     }
+}
+
+/// Background load: eight background requests (prompt 24, 8 new: 8 pages
+/// each at their end) at step 0, more than the pool holds at once. At step
+/// 6 one interactive request (prompt 8, 4 new: 3 pages) arrives behind
+/// them. With `load` false the background is absent.
+pub fn mixed(load: bool) -> Vec<(u64, Request)> {
+    let mut out = Vec::new();
+    if load {
+        for id in 1..=8u64 {
+            out.push((0, background(request(id, prompt(id as u32, 24), 8))));
+        }
+    }
+    out.push((6, request(20, prompt(20, 8), 4)));
+    out
 }
 
 /// Runs to idle, checking the pool accounting after every step.
@@ -605,4 +691,17 @@ pub fn read_logs(rec: &om_drive::RunRecord) -> Logs {
         )
         .unwrap(),
     }
+}
+
+/// The pages the decision log granted to `seq`, in grant order.
+pub fn granted(d: &Driver, seq: u64) -> Vec<PageRef> {
+    d.decision_log()
+        .receipts()
+        .iter()
+        .filter_map(|r| match &r.body().decision {
+            Decision::Granted { seq: s, pages } if *s == seq => Some(pages.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
 }

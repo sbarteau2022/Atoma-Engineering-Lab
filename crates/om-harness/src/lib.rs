@@ -122,7 +122,9 @@ pub use agent::{
     LOOP_LOG_MAGIC, LOOP_LOG_VERSION,
 };
 pub use agent::{file_key, ListFault, Listing, WorkspaceFault, WorkspacePort};
-pub use digest::{empty_output_digest, judge_digest, plan_digest, sha256, JUDGE_DIGEST_SCHEME};
+pub use digest::{
+    argv_digest, empty_output_digest, judge_digest, plan_digest, sha256, JUDGE_DIGEST_SCHEME,
+};
 pub use engine::{Engine, Escalation, NotCarried, PacketReport, RunReport};
 pub use executor::{
     check_label, CallLimits, Execution, Executor, ExecutorKind, ProcessConfig, ProcessExecutor,

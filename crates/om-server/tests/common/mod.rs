@@ -16,6 +16,7 @@
 #![allow(dead_code)]
 
 pub mod process;
+pub mod serve;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
@@ -406,6 +407,15 @@ pub fn streamed_tokens(events: &[(String, serde_json::Value)]) -> Vec<u32> {
         .collect()
 }
 
+pub fn tokens_of(j: &serde_json::Value) -> Vec<u32> {
+    j["tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_u64().unwrap() as u32)
+        .collect()
+}
+
 // ---------------------------------------------------------------- the oracle
 
 use om_drive::{DriveConfig, Driver, Outcome};
@@ -518,4 +528,15 @@ pub fn tiny_qwen_folder(name: &str, real: &Path) -> (Dir, u32) {
     std::fs::write(dir.file("config.json"), config_json(ids, 3)).unwrap();
     std::fs::write(dir.file("model.safetensors"), weight_file()).unwrap();
     (dir, ids)
+}
+
+/// `n` tokens of the committed PR-MLX-3 text `held-c.u32`.
+pub fn passage(at: usize, n: usize) -> Vec<u32> {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/m1/mlx3/held-out/held-c.u32");
+    let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    raw.as_chunks::<4>().0[at..at + n]
+        .iter()
+        .map(|b| u32::from_le_bytes(*b))
+        .collect()
 }

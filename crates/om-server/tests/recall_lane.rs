@@ -23,15 +23,6 @@ use om_server::reference::ReferenceConfig;
 use om_torus::recall_store::{Pieces, Rule, Store, CARD_PARAMS};
 use std::sync::Arc;
 
-fn tokens_of(j: &serde_json::Value) -> Vec<u32> {
-    j["tokens"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t.as_u64().unwrap() as u32)
-        .collect()
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_record_verifies() {
     let plain = ReferenceConfig::default();

@@ -223,7 +223,7 @@
 use super::code::{CodePort, CodeRefusal, CodeSeam, FileLevel, SeamClass, SymbolFact};
 use super::workspace::{self, listable, WorkspacePort};
 use crate::digest::sha256;
-use om_ir::harness::Digest32;
+use om_ir::harness::{put_bytes, Digest32};
 use om_ir::harness_loop::{
     slice_rule_fault, slice_rule_matches, slice_rules_overlap, Exclusion, SliceRef, SymbolRule,
     MAX_SLICE_SYMBOLS,
@@ -279,11 +279,6 @@ fn valid_name(name: &[u8]) -> bool {
         && name
             .iter()
             .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
-}
-
-fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
-    out.extend_from_slice(&(b.len() as u32).to_le_bytes());
-    out.extend_from_slice(b);
 }
 
 /// The lines of a text, each with its number from 1; a final `\n` ends
@@ -598,6 +593,251 @@ pub struct Decomposition {
     pub slices: Vec<SliceSpec>,
 }
 
+// ------------------------------------------------------------------ decomposition parsing
+
+/// Mutable state while reading a decomposition's text form. Extracted from
+/// [`Decomposition::parse`] so each line kind is handled by a named method.
+struct DecompositionParseState {
+    header: bool,
+    // Version 2 (packet CODE-4): the `code` line and the symbol rules
+    // are words of it alone; under a version 1 header they are unknown
+    // lines, as before.
+    v2: bool,
+    code: Option<Digest32>,
+    base: Option<Digest32>,
+    slices: Vec<SliceSpec>,
+}
+
+impl DecompositionParseState {
+    fn new() -> Self {
+        Self {
+            header: false,
+            v2: false,
+            code: None,
+            base: None,
+            slices: Vec::new(),
+        }
+    }
+
+    fn read_header(&mut self, n: usize, line: &str) -> Result<(), OmError> {
+        if line == DECOMPOSITION_HEADER_CODE {
+            self.v2 = true;
+        } else if line != DECOMPOSITION_HEADER {
+            return Err(decomposition_bad(
+                n,
+                "a decomposition does not begin with `om-decomposition v1`",
+                String::new(),
+            ));
+        }
+        self.header = true;
+        Ok(())
+    }
+
+    fn read_line(&mut self, n: usize, line: &str) -> Result<(), OmError> {
+        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+        match word {
+            "code" if self.v2 => self.handle_code(n, rest),
+            "interior-symbol" | "boundary-symbol" if self.v2 => {
+                self.handle_symbol_rule(n, word, rest)
+            }
+            "base" => self.handle_base(n, rest),
+            "slice" => self.handle_slice(n, rest),
+            "interior" | "boundary" | "new" => self.handle_file_rule(n, word, rest),
+            other => Err(decomposition_bad(
+                n,
+                "an unknown decomposition line",
+                format!("word={}", shown(other.as_bytes())),
+            )),
+        }
+    }
+
+    fn handle_code(&mut self, n: usize, rest: &str) -> Result<(), OmError> {
+        if self.code.is_some() || self.base.is_none() || !self.slices.is_empty() {
+            return Err(decomposition_bad(
+                n,
+                "a decomposition states its code graph twice, before its base, or after a slice",
+                String::new(),
+            ));
+        }
+        self.code = Some(digest_of(rest).ok_or_else(|| {
+            decomposition_bad(
+                n,
+                "a code graph digest is not 64 lowercase hex digits",
+                String::new(),
+            )
+        })?);
+        Ok(())
+    }
+
+    fn handle_symbol_rule(&mut self, n: usize, word: &str, rest: &str) -> Result<(), OmError> {
+        let Some(slice) = self.slices.last_mut() else {
+            return Err(decomposition_bad(
+                n,
+                "a rule comes before any slice",
+                format!("kind={word}"),
+            ));
+        };
+        let rule = SymbolRule::parse(rest.as_bytes())
+            .map_err(|why| decomposition_bad(n, why, format!("rule={}", shown(rest.as_bytes()))))?;
+        let list = if word == "interior-symbol" {
+            &mut slice.interior_symbols
+        } else {
+            &mut slice.boundary_symbols
+        };
+        if list.contains(&rule) {
+            return Err(decomposition_bad(
+                n,
+                "a rule is stated twice in one list",
+                format!("kind={word}, rule={}", shown(rest.as_bytes())),
+            ));
+        }
+        if list.len() >= MAX_SLICE_SYMBOLS {
+            return Err(decomposition_bad(
+                n,
+                "a slice states more symbol rules than the limit",
+                format!("kind={word}, max={MAX_SLICE_SYMBOLS}"),
+            ));
+        }
+        list.push(rule);
+        Ok(())
+    }
+
+    fn handle_base(&mut self, n: usize, rest: &str) -> Result<(), OmError> {
+        if self.base.is_some() || !self.slices.is_empty() {
+            return Err(decomposition_bad(
+                n,
+                "a decomposition states its base twice, or after a slice",
+                String::new(),
+            ));
+        }
+        self.base = Some(digest_of(rest).ok_or_else(|| {
+            decomposition_bad(n, "a base is not 64 lowercase hex digits", String::new())
+        })?);
+        Ok(())
+    }
+
+    fn handle_slice(&mut self, n: usize, rest: &str) -> Result<(), OmError> {
+        if self.base.is_none() {
+            return Err(decomposition_bad(
+                n,
+                "a slice comes before the base",
+                String::new(),
+            ));
+        }
+        if self.v2 && self.code.is_none() {
+            return Err(decomposition_bad(
+                n,
+                "a slice comes before the code graph digest",
+                String::new(),
+            ));
+        }
+        if !valid_name(rest.as_bytes()) {
+            return Err(decomposition_bad(
+                n,
+                "a slice name is not 1 to 64 bytes of [A-Za-z0-9_-]",
+                format!("name={}", shown(rest.as_bytes())),
+            ));
+        }
+        if self.slices.iter().any(|s| s.name == rest.as_bytes()) {
+            return Err(decomposition_bad(
+                n,
+                "a slice name is used twice",
+                format!("name={}", shown(rest.as_bytes())),
+            ));
+        }
+        self.slices.push(SliceSpec {
+            name: rest.as_bytes().to_vec(),
+            interior: Vec::new(),
+            boundary: Vec::new(),
+            new: Vec::new(),
+            interior_symbols: Vec::new(),
+            boundary_symbols: Vec::new(),
+        });
+        Ok(())
+    }
+
+    fn handle_file_rule(&mut self, n: usize, word: &str, rest: &str) -> Result<(), OmError> {
+        let Some(slice) = self.slices.last_mut() else {
+            return Err(decomposition_bad(
+                n,
+                "a rule comes before any slice",
+                format!("kind={word}"),
+            ));
+        };
+        let rule = rest.as_bytes().to_vec();
+        if let Some(why) = slice_rule_fault(&rule, word == "new") {
+            return Err(decomposition_bad(n, why, format!("rule={}", shown(&rule))));
+        }
+        let list = match word {
+            "interior" => &mut slice.interior,
+            "boundary" => &mut slice.boundary,
+            "new" => &mut slice.new,
+            other => {
+                return Err(decomposition_bad(
+                    n,
+                    "an unknown rule kind",
+                    format!("kind={}", shown(other.as_bytes())),
+                ))
+            }
+        };
+        if list.contains(&rule) {
+            return Err(decomposition_bad(
+                n,
+                "a rule is stated twice in one list",
+                format!("kind={word}, rule={}", shown(&rule)),
+            ));
+        }
+        list.push(rule);
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Decomposition, OmError> {
+        if !self.header {
+            return Err(refuse(
+                "a decomposition has no header line",
+                "lines=blank_or_comment",
+            ));
+        }
+        let Some(base) = self.base else {
+            return Err(refuse("a decomposition states no base", "base=none"));
+        };
+        if self.v2 && self.code.is_none() {
+            return Err(refuse(
+                "a version 2 decomposition states no code graph digest",
+                "code=none",
+            ));
+        }
+        if self.slices.is_empty() {
+            return Err(refuse("a decomposition states no slice", "slices=0"));
+        }
+        let mut slices = self.slices;
+        for s in &mut slices {
+            s.interior.sort();
+            s.boundary.sort();
+            s.new.sort();
+            s.interior_symbols.sort();
+            s.boundary_symbols.sort();
+        }
+        slices.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(Decomposition {
+            base,
+            code: self.code,
+            slices,
+        })
+    }
+}
+
+fn decomposition_bad(n: usize, what: &str, detail: String) -> OmError {
+    refuse(
+        what,
+        if detail.is_empty() {
+            format!("line={n}")
+        } else {
+            format!("line={n}, {detail}")
+        },
+    )
+}
+
 impl Decomposition {
     /// Reads the text format of the module docs.
     pub fn parse(text: &[u8]) -> Result<Decomposition, OmError> {
@@ -607,205 +847,18 @@ impl Decomposition {
                 format!("at={}", e.valid_up_to()),
             )
         })?;
-        let bad = |n: usize, what: &str, detail: String| {
-            refuse(
-                what,
-                if detail.is_empty() {
-                    format!("line={n}")
-                } else {
-                    format!("line={n}, {detail}")
-                },
-            )
-        };
-        let mut header = false;
-        // Version 2 (packet CODE-4): the `code` line and the symbol rules
-        // are words of it alone; under a version 1 header they are unknown
-        // lines, as before.
-        let mut v2 = false;
-        let mut code: Option<Digest32> = None;
-        let mut base: Option<Digest32> = None;
-        let mut slices: Vec<SliceSpec> = Vec::new();
+        let mut state = DecompositionParseState::new();
         for (n, line) in lines_of(text, "decomposition")? {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            if !header {
-                if line == DECOMPOSITION_HEADER_CODE {
-                    v2 = true;
-                } else if line != DECOMPOSITION_HEADER {
-                    return Err(bad(
-                        n,
-                        "a decomposition does not begin with `om-decomposition v1`",
-                        String::new(),
-                    ));
-                }
-                header = true;
+            if !state.header {
+                state.read_header(n, line)?;
                 continue;
             }
-            let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
-            match word {
-                "code" if v2 => {
-                    if code.is_some() || base.is_none() || !slices.is_empty() {
-                        return Err(bad(
-                            n,
-                            "a decomposition states its code graph twice, before its base, or after a slice",
-                            String::new(),
-                        ));
-                    }
-                    code = Some(digest_of(rest).ok_or_else(|| {
-                        bad(
-                            n,
-                            "a code graph digest is not 64 lowercase hex digits",
-                            String::new(),
-                        )
-                    })?);
-                }
-                "interior-symbol" | "boundary-symbol" if v2 => {
-                    let Some(slice) = slices.last_mut() else {
-                        return Err(bad(
-                            n,
-                            "a rule comes before any slice",
-                            format!("kind={word}"),
-                        ));
-                    };
-                    let rule = SymbolRule::parse(rest.as_bytes())
-                        .map_err(|why| bad(n, why, format!("rule={}", shown(rest.as_bytes()))))?;
-                    let list = if word == "interior-symbol" {
-                        &mut slice.interior_symbols
-                    } else {
-                        &mut slice.boundary_symbols
-                    };
-                    if list.contains(&rule) {
-                        return Err(bad(
-                            n,
-                            "a rule is stated twice in one list",
-                            format!("kind={word}, rule={}", shown(rest.as_bytes())),
-                        ));
-                    }
-                    if list.len() >= MAX_SLICE_SYMBOLS {
-                        return Err(bad(
-                            n,
-                            "a slice states more symbol rules than the limit",
-                            format!("kind={word}, max={MAX_SLICE_SYMBOLS}"),
-                        ));
-                    }
-                    list.push(rule);
-                }
-                "base" => {
-                    if base.is_some() || !slices.is_empty() {
-                        return Err(bad(
-                            n,
-                            "a decomposition states its base twice, or after a slice",
-                            String::new(),
-                        ));
-                    }
-                    base = Some(digest_of(rest).ok_or_else(|| {
-                        bad(n, "a base is not 64 lowercase hex digits", String::new())
-                    })?);
-                }
-                "slice" => {
-                    if base.is_none() {
-                        return Err(bad(n, "a slice comes before the base", String::new()));
-                    }
-                    if v2 && code.is_none() {
-                        return Err(bad(
-                            n,
-                            "a slice comes before the code graph digest",
-                            String::new(),
-                        ));
-                    }
-                    if !valid_name(rest.as_bytes()) {
-                        return Err(bad(
-                            n,
-                            "a slice name is not 1 to 64 bytes of [A-Za-z0-9_-]",
-                            format!("name={}", shown(rest.as_bytes())),
-                        ));
-                    }
-                    if slices.iter().any(|s| s.name == rest.as_bytes()) {
-                        return Err(bad(
-                            n,
-                            "a slice name is used twice",
-                            format!("name={}", shown(rest.as_bytes())),
-                        ));
-                    }
-                    slices.push(SliceSpec {
-                        name: rest.as_bytes().to_vec(),
-                        interior: Vec::new(),
-                        boundary: Vec::new(),
-                        new: Vec::new(),
-                        interior_symbols: Vec::new(),
-                        boundary_symbols: Vec::new(),
-                    });
-                }
-                "interior" | "boundary" | "new" => {
-                    let Some(slice) = slices.last_mut() else {
-                        return Err(bad(
-                            n,
-                            "a rule comes before any slice",
-                            format!("kind={word}"),
-                        ));
-                    };
-                    let rule = rest.as_bytes().to_vec();
-                    if let Some(why) = slice_rule_fault(&rule, word == "new") {
-                        return Err(bad(n, why, format!("rule={}", shown(&rule))));
-                    }
-                    let list = match word {
-                        "interior" => &mut slice.interior,
-                        "boundary" => &mut slice.boundary,
-                        "new" => &mut slice.new,
-                        other => {
-                            return Err(bad(
-                                n,
-                                "an unknown rule kind",
-                                format!("kind={}", shown(other.as_bytes())),
-                            ))
-                        }
-                    };
-                    if list.contains(&rule) {
-                        return Err(bad(
-                            n,
-                            "a rule is stated twice in one list",
-                            format!("kind={word}, rule={}", shown(&rule)),
-                        ));
-                    }
-                    list.push(rule);
-                }
-                other => {
-                    return Err(bad(
-                        n,
-                        "an unknown decomposition line",
-                        format!("word={}", shown(other.as_bytes())),
-                    ))
-                }
-            }
+            state.read_line(n, line)?;
         }
-        if !header {
-            return Err(refuse(
-                "a decomposition has no header line",
-                "lines=blank_or_comment",
-            ));
-        }
-        let Some(base) = base else {
-            return Err(refuse("a decomposition states no base", "base=none"));
-        };
-        if v2 && code.is_none() {
-            return Err(refuse(
-                "a version 2 decomposition states no code graph digest",
-                "code=none",
-            ));
-        }
-        if slices.is_empty() {
-            return Err(refuse("a decomposition states no slice", "slices=0"));
-        }
-        for s in &mut slices {
-            s.interior.sort();
-            s.boundary.sort();
-            s.new.sort();
-            s.interior_symbols.sort();
-            s.boundary_symbols.sort();
-        }
-        slices.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(Decomposition { base, code, slices })
+        state.finish()
     }
 
     /// The canonical encoding (the module docs): version 1 without a code
@@ -1510,6 +1563,17 @@ pub struct CodeMoved {
 
 impl Merged {
     pub fn text(&self) -> String {
+        let mut out = self.summary_text();
+        out.push_str(&self.moved_seams_text());
+        if self.code.is_some() {
+            out.push_str(&self.code_text());
+            out.push_str(&self.spliced_text());
+        }
+        out
+    }
+
+    /// The merged header and the per-submission change sets.
+    pub fn summary_text(&self) -> String {
         let mut out = format!(
             "merged sha256={} files={}\n",
             self.digest,
@@ -1518,7 +1582,12 @@ impl Merged {
         for c in &self.changes {
             out.push_str(&c.text());
         }
-        out.push_str(&format!("moved seams {}\n", self.moved.len()));
+        out
+    }
+
+    /// The moved (declared) seams section.
+    pub fn moved_seams_text(&self) -> String {
+        let mut out = format!("moved seams {}\n", self.moved.len());
         for m in &self.moved {
             out.push_str(&format!(
                 "  moved owner={} reader={} path={} {} -> {}\n",
@@ -1529,9 +1598,15 @@ impl Merged {
                 m.new.map(|d| d.to_string()).unwrap_or_else(|| "-".into())
             ));
         }
+        out
+    }
+
+    /// The code-graph section. Empty when this merge has no code graph.
+    pub fn code_text(&self) -> String {
         let Some(code) = &self.code else {
-            return out;
+            return String::new();
         };
+        let mut out = String::new();
         out.push_str(&format!("code sha256={code}\n"));
         out.push_str(&format!(
             "moved symbol seams {}\n",
@@ -1567,6 +1642,13 @@ impl Merged {
             "computed seams sha256={}\n",
             sha256(self.seams_text().as_bytes())
         ));
+        out.push_str(&self.code_moved_text());
+        out
+    }
+
+    /// The per-class computed-seam listing.
+    pub fn code_moved_text(&self) -> String {
+        let mut out = String::new();
         // The audit order: soft, hard, file, abi, use. A reader must act
         // on the hard, FILE and ABI seams, so each is printed; the soft
         // and use seams are counted for each reader slice and file, with
@@ -1619,7 +1701,12 @@ impl Merged {
                 }
             }
         }
-        out.push_str(&format!("spliced {}\n", self.spliced.len()));
+        out
+    }
+
+    /// The spliced-files section.
+    pub fn spliced_text(&self) -> String {
+        let mut out = format!("spliced {}\n", self.spliced.len());
         for (p, b) in &self.spliced {
             let proof = match self.splice_proofs.iter().find(|x| x.path == *p) {
                 Some(x) => format!(
@@ -2288,6 +2375,9 @@ fn moved_surfaces(
 /// each changed only its own symbols (the file is then put together from
 /// the base and each owner's spans, see [`Merged::spliced`]), and the seams
 /// computed from the code graphs. `base_port` is the base tree's graph.
+type ChangedPaths<'a> = Vec<(&'a [u8], Vec<usize>)>;
+type AppliedMerge = (Manifest, Vec<(Vec<u8>, Vec<u8>)>);
+
 pub fn merge_code(
     d: &Decomposition,
     base: &Manifest,
@@ -2295,7 +2385,32 @@ pub fn merge_code(
     submissions: &[CodeSubmission<'_>],
 ) -> Result<Merged, OmError> {
     let dispatch = dispatch_check_code(d, base, base_port)?;
-    let mut sets: Vec<(ChangeSet, &CodeSubmission<'_>, &ResolvedSlice)> = Vec::new();
+    let sets = collect_change_sets(&dispatch, base, base_port, submissions)?;
+    let by_path = paths_changed_by(&sets)?;
+    let (manifest, spliced) = apply_changes(base, base_port, &sets, &by_path)?;
+    let moved = moved_file_seams(&dispatch, &manifest);
+    let moved_symbols = moved_symbol_seams(&dispatch, &sets);
+    let code_moved = computed_seams(&dispatch, base_port, &sets)?;
+    Ok(Merged {
+        digest: manifest.digest(),
+        manifest,
+        changes: sets.into_iter().map(|(c, _, _)| c).collect(),
+        moved,
+        code: dispatch.code,
+        moved_symbols,
+        code_moved,
+        spliced,
+        splice_proofs: Vec::new(),
+    })
+}
+
+fn collect_change_sets<'a, 'd>(
+    dispatch: &'d Dispatch,
+    base: &Manifest,
+    base_port: &dyn CodePort,
+    submissions: &'a [CodeSubmission<'a>],
+) -> Result<Vec<(ChangeSet, &'a CodeSubmission<'a>, &'d ResolvedSlice)>, OmError> {
+    let mut sets: Vec<(ChangeSet, &'a CodeSubmission<'a>, &'d ResolvedSlice)> = Vec::new();
     for sub in submissions {
         let Some(resolved) = dispatch.slice(&sub.slice) else {
             return Err(refuse(
@@ -2313,6 +2428,12 @@ pub fn merge_code(
         sets.push((set, sub, resolved));
     }
     sets.sort_by(|a, b| a.0.slice.cmp(&b.0.slice));
+    Ok(sets)
+}
+
+fn paths_changed_by<'a>(
+    sets: &'a [(ChangeSet, &'a CodeSubmission<'a>, &'a ResolvedSlice)],
+) -> Result<ChangedPaths<'a>, OmError> {
     // Who changed each path. Two slices may share one only by symbol.
     let mut by_path: Vec<(&[u8], Vec<usize>)> = Vec::new();
     for (i, (set, _, resolved)) in sets.iter().enumerate() {
@@ -2339,9 +2460,18 @@ pub fn merge_code(
             }
         }
     }
+    Ok(by_path)
+}
+
+fn apply_changes(
+    base: &Manifest,
+    base_port: &dyn CodePort,
+    sets: &[(ChangeSet, &CodeSubmission<'_>, &ResolvedSlice)],
+    by_path: &[(&[u8], Vec<usize>)],
+) -> Result<AppliedMerge, OmError> {
     let mut entries = base.entries.clone();
     let mut spliced: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-    for (path, who) in &by_path {
+    for (path, who) in by_path {
         let at = entries.binary_search_by(|e| e.path.as_slice().cmp(path));
         if who.len() >= 2 {
             let Ok(i) = at else {
@@ -2392,7 +2522,11 @@ pub fn merge_code(
         commit: base.commit.clone(),
         entries,
     };
-    let moved = dispatch
+    Ok((manifest, spliced))
+}
+
+fn moved_file_seams(dispatch: &Dispatch, manifest: &Manifest) -> Vec<MovedSeam> {
+    dispatch
         .seams
         .iter()
         .filter_map(|s| {
@@ -2405,7 +2539,13 @@ pub fn merge_code(
                 new: now,
             })
         })
-        .collect();
+        .collect()
+}
+
+fn moved_symbol_seams(
+    dispatch: &Dispatch,
+    sets: &[(ChangeSet, &CodeSubmission<'_>, &ResolvedSlice)],
+) -> Vec<MovedSymbol> {
     // The declared symbol seams: moved when the owner's tree gives another
     // surface, and also when it cannot say.
     let mut moved_symbols = Vec::new();
@@ -2444,18 +2584,7 @@ pub fn merge_code(
         }
     }
     moved_symbols.sort();
-    let code_moved = computed_seams(&dispatch, base_port, &sets)?;
-    Ok(Merged {
-        digest: manifest.digest(),
-        manifest,
-        changes: sets.into_iter().map(|(c, _, _)| c).collect(),
-        moved,
-        code: dispatch.code,
-        moved_symbols,
-        code_moved,
-        spliced,
-        splice_proofs: Vec::new(),
-    })
+    moved_symbols
 }
 
 /// One file two or more slices changed by symbol: the base bytes with each
@@ -2555,233 +2684,255 @@ pub fn splice_check_code(
 ) -> Result<(), OmError> {
     let dispatch = dispatch_check_code(d, base, base_port)?;
     let mut proofs = Vec::new();
-    for (path, bytes) in &merged.spliced {
-        let no = |what: &'static str, detail: String| {
-            refuse(what, format!("path={}, {detail}", shown(path)))
-        };
-        let Some(entry) = merged.manifest.get(path) else {
-            return Err(no(
-                "a spliced file is not in the merged manifest",
-                "side=merged".to_string(),
-            ));
-        };
-        let file = merged_port.file(path).map_err(|r| {
-            no(
-                "the merged tree's code graph does not hold a spliced file",
-                format!("side=merged: {r}"),
-            )
-        })?;
-        if file.key != entry.key || entry.content != sha256(bytes) {
-            return Err(no(
-                "the merged tree's code graph was not built from the spliced bytes",
-                format!(
-                    "side=merged, manifest_key={}, graph_key={}",
-                    entry.key, file.key
-                ),
-            ));
-        }
-        if let FileLevel::FileOnly(why) = &file.level {
-            return Err(no(
-                "a spliced file is at file level in the merged tree's code graph: its pieces do not go together as symbols",
-                format!("side=merged, hole={why}"),
-            ));
-        }
-        // Who owns what in this file, and whose graph speaks for it: the
-        // owner's submitted graph when it changed the file, else the base.
-        struct Owner<'x> {
-            slice: &'x [u8],
-            rules: Vec<&'x ResolvedSymbol>,
-            port: Option<&'x dyn CodePort>,
-        }
-        let mut owners: Vec<Owner<'_>> = Vec::new();
-        for r in &dispatch.slices {
-            let rules: Vec<&ResolvedSymbol> = r
-                .interior_symbols
-                .iter()
-                .filter(|s| s.rule.path == *path)
-                .collect();
-            if rules.is_empty() {
-                continue;
-            }
-            let sub = submissions.iter().find(|s| s.slice == r.spec.name);
-            let changed = sub.is_some_and(|s| {
-                s.manifest.get(path).map(|e| e.key) != base.get(path).map(|e| e.key)
-            });
-            owners.push(Owner {
-                slice: &r.spec.name,
-                rules,
-                port: sub.filter(|_| changed).map(|s| s.code),
-            });
-        }
-        let symbols = |port: &dyn CodePort, side: &str| {
-            port.symbols_of(path).map_err(|r| {
-                no(
-                    "a code graph cannot list the symbols of a spliced file",
-                    format!("side={side}: {r}"),
-                )
-            })
-        };
-        let base_syms = symbols(base_port, "base")?;
-        let merged_syms = symbols(merged_port, "merged")?;
-        // What the merged graph must hold: name, the digests when one
-        // graph holds them, and the side they come from.
-        type Want = (Vec<u8>, Option<(Digest32, Digest32)>, String);
-        let mut want: Vec<Want> = Vec::new();
-        for f in &base_syms {
-            if owners
-                .iter()
-                .any(|o| o.rules.iter().any(|r| name_within(&f.name, &r.rule.name)))
-            {
-                continue;
-            }
-            // The owners that changed the file and own a symbol inside
-            // this one.
-            let inside: Vec<&Owner<'_>> = owners
-                .iter()
-                .filter(|o| {
-                    o.port.is_some() && o.rules.iter().any(|r| name_within(&r.rule.name, &f.name))
-                })
-                .collect();
-            match inside.as_slice() {
-                [] => want.push((
-                    f.name.clone(),
-                    Some((f.surface, f.body)),
-                    "base".to_string(),
-                )),
-                [one] => {
-                    let side = format!("slice {}", String::from_utf8_lossy(one.slice));
-                    let port = one.port.unwrap_or(base_port);
-                    let nth = base_syms
-                        .iter()
-                        .filter(|b| b.name == f.name)
-                        .position(|b| b.start == f.start)
-                        .unwrap_or(0);
-                    let theirs: Vec<SymbolFact> = symbols(port, &side)?
-                        .into_iter()
-                        .filter(|t| t.name == f.name)
-                        .collect();
-                    let Some(t) = theirs.get(nth) else {
-                        return Err(no(
-                            "a spliced file lost a definition",
-                            format!(
-                                "symbol={}, side={side}: its graph holds {} definitions of the name",
-                                shown(&f.name),
-                                theirs.len()
-                            ),
-                        ));
-                    };
-                    want.push((f.name.clone(), Some((t.surface, t.body)), side));
-                }
-                [_, _, ..] => want.push((f.name.clone(), None, "base".to_string())),
-            }
-        }
-        let mut cuts: [Vec<(u32, u32)>; 2] = [Vec::new(), Vec::new()];
-        for o in &owners {
-            let side = match o.port {
-                Some(_) => format!("slice {}", String::from_utf8_lossy(o.slice)),
-                None => "base".to_string(),
-            };
-            let port = o.port.unwrap_or(base_port);
-            for f in symbols(port, &side)? {
-                if o.rules.iter().any(|r| name_within(&f.name, &r.rule.name)) {
-                    want.push((f.name, Some((f.surface, f.body)), side.clone()));
-                }
-            }
-            for r in &o.rules {
-                cuts[0].extend(r.defs.iter().map(|d| (d.start, d.end)));
-                cuts[1].extend(
-                    merged_syms
-                        .iter()
-                        .filter(|f| f.name == r.rule.name)
-                        .map(|f| (f.start, f.end)),
-                );
-            }
-        }
-        // The set of definitions: nothing gained, nothing lost.
-        let mut names: Vec<&[u8]> = want
-            .iter()
-            .map(|w| w.0.as_slice())
-            .chain(merged_syms.iter().map(|f| f.name.as_slice()))
-            .collect();
-        names.sort();
-        names.dedup();
-        let mut proof = SpliceProof {
-            path: path.clone(),
-            key: entry.key,
-            definitions: merged_syms.len() as u32,
-            owned: 0,
-            base: 0,
-            enclosing: 0,
-        };
-        for name in names {
-            let wanted: Vec<&Want> = want.iter().filter(|w| w.0 == name).collect();
-            let found: Vec<&SymbolFact> = merged_syms.iter().filter(|f| f.name == name).collect();
-            if wanted.len() != found.len() {
-                let side = wanted.first().map_or("no graph", |w| w.2.as_str());
-                return Err(no(
-                    if found.len() > wanted.len() {
-                        "a spliced file gained a definition"
-                    } else {
-                        "a spliced file lost a definition"
-                    },
-                    format!(
-                        "symbol={}, side={side}: {} definitions expected, the merged graph holds {}",
-                        shown(name),
-                        wanted.len(),
-                        found.len()
-                    ),
-                ));
-            }
-            for (w, f) in wanted.iter().zip(&found) {
-                let Some((surface, body)) = w.1 else {
-                    proof.enclosing += 1;
-                    continue;
-                };
-                let differs = if f.surface != surface {
-                    Some("surface")
-                } else if f.body != body {
-                    Some("body")
-                } else {
-                    None
-                };
-                if let Some(which) = differs {
-                    return Err(no(
-                        if w.2 == "base" {
-                            "a symbol no slice owns is not the base's in the spliced file"
-                        } else {
-                            "an owned symbol is not its owner's in the spliced file"
-                        },
-                        format!("symbol={}, side={}, differs={which}", shown(name), w.2),
-                    ));
-                }
-                if w.2 == "base" {
-                    proof.base += 1;
-                } else {
-                    proof.owned += 1;
-                }
-            }
-        }
-        for c in &mut cuts {
-            c.sort();
-        }
-        let outside = |port: &dyn CodePort, cuts: &[(u32, u32)], side: &str| {
-            port.outside_digest(path, cuts).map_err(|r| {
-                no(
-                    "the owned spans of a spliced file do not cut it",
-                    format!("side={side}: {r}"),
-                )
-            })
-        };
-        if outside(base_port, &cuts[0], "base")? != outside(merged_port, &cuts[1], "merged")? {
-            return Err(no(
-                "bytes outside every owned symbol are not the base's in the spliced file",
-                "symbol=-, side=base".to_string(),
-            ));
-        }
+    for spliced in &merged.spliced {
+        let proof = splice_check_one_file(
+            &dispatch,
+            base,
+            base_port,
+            submissions,
+            &merged.manifest,
+            merged_port,
+            spliced,
+        )?;
         proofs.push(proof);
     }
     merged.splice_proofs = proofs;
     Ok(())
+}
+
+/// Proof of one spliced file (see [`splice_check_code`]).
+fn splice_check_one_file(
+    dispatch: &Dispatch,
+    base: &Manifest,
+    base_port: &dyn CodePort,
+    submissions: &[CodeSubmission<'_>],
+    merged_manifest: &Manifest,
+    merged_port: &dyn CodePort,
+    spliced: &(Vec<u8>, Vec<u8>),
+) -> Result<SpliceProof, OmError> {
+    let (path, bytes) = spliced;
+    let no = |what: &'static str, detail: String| {
+        refuse(what, format!("path={}, {detail}", shown(path)))
+    };
+    let Some(entry) = merged_manifest.get(path) else {
+        return Err(no(
+            "a spliced file is not in the merged manifest",
+            "side=merged".to_string(),
+        ));
+    };
+    let file = merged_port.file(path).map_err(|r| {
+        no(
+            "the merged tree's code graph does not hold a spliced file",
+            format!("side=merged: {r}"),
+        )
+    })?;
+    if file.key != entry.key || entry.content != sha256(bytes) {
+        return Err(no(
+            "the merged tree's code graph was not built from the spliced bytes",
+            format!(
+                "side=merged, manifest_key={}, graph_key={}",
+                entry.key, file.key
+            ),
+        ));
+    }
+    if let FileLevel::FileOnly(why) = &file.level {
+        return Err(no(
+            "a spliced file is at file level in the merged tree's code graph: its pieces do not go together as symbols",
+            format!("side=merged, hole={why}"),
+        ));
+    }
+    // Who owns what in this file, and whose graph speaks for it: the
+    // owner's submitted graph when it changed the file, else the base.
+    struct Owner<'x> {
+        slice: &'x [u8],
+        rules: Vec<&'x ResolvedSymbol>,
+        port: Option<&'x dyn CodePort>,
+    }
+    let mut owners: Vec<Owner<'_>> = Vec::new();
+    for r in &dispatch.slices {
+        let rules: Vec<&ResolvedSymbol> = r
+            .interior_symbols
+            .iter()
+            .filter(|s| s.rule.path == *path)
+            .collect();
+        if rules.is_empty() {
+            continue;
+        }
+        let sub = submissions.iter().find(|s| s.slice == r.spec.name);
+        let changed = sub
+            .is_some_and(|s| s.manifest.get(path).map(|e| e.key) != base.get(path).map(|e| e.key));
+        owners.push(Owner {
+            slice: &r.spec.name,
+            rules,
+            port: sub.filter(|_| changed).map(|s| s.code),
+        });
+    }
+    let symbols = |port: &dyn CodePort, side: &str| {
+        port.symbols_of(path).map_err(|r| {
+            no(
+                "a code graph cannot list the symbols of a spliced file",
+                format!("side={side}: {r}"),
+            )
+        })
+    };
+    let base_syms = symbols(base_port, "base")?;
+    let merged_syms = symbols(merged_port, "merged")?;
+    // What the merged graph must hold: name, the digests when one
+    // graph holds them, and the side they come from.
+    type Want = (Vec<u8>, Option<(Digest32, Digest32)>, String);
+    let mut want: Vec<Want> = Vec::new();
+    for f in &base_syms {
+        if owners
+            .iter()
+            .any(|o| o.rules.iter().any(|r| name_within(&f.name, &r.rule.name)))
+        {
+            continue;
+        }
+        // The owners that changed the file and own a symbol inside
+        // this one.
+        let inside: Vec<&Owner<'_>> = owners
+            .iter()
+            .filter(|o| {
+                o.port.is_some() && o.rules.iter().any(|r| name_within(&r.rule.name, &f.name))
+            })
+            .collect();
+        match inside.as_slice() {
+            [] => want.push((
+                f.name.clone(),
+                Some((f.surface, f.body)),
+                "base".to_string(),
+            )),
+            [one] => {
+                let side = format!("slice {}", String::from_utf8_lossy(one.slice));
+                let port = one.port.unwrap_or(base_port);
+                let nth = base_syms
+                    .iter()
+                    .filter(|b| b.name == f.name)
+                    .position(|b| b.start == f.start)
+                    .unwrap_or(0);
+                let theirs: Vec<SymbolFact> = symbols(port, &side)?
+                    .into_iter()
+                    .filter(|t| t.name == f.name)
+                    .collect();
+                let Some(t) = theirs.get(nth) else {
+                    return Err(no(
+                        "a spliced file lost a definition",
+                        format!(
+                            "symbol={}, side={side}: its graph holds {} definitions of the name",
+                            shown(&f.name),
+                            theirs.len()
+                        ),
+                    ));
+                };
+                want.push((f.name.clone(), Some((t.surface, t.body)), side));
+            }
+            [_, _, ..] => want.push((f.name.clone(), None, "base".to_string())),
+        }
+    }
+    let mut cuts: [Vec<(u32, u32)>; 2] = [Vec::new(), Vec::new()];
+    for o in &owners {
+        let side = match o.port {
+            Some(_) => format!("slice {}", String::from_utf8_lossy(o.slice)),
+            None => "base".to_string(),
+        };
+        let port = o.port.unwrap_or(base_port);
+        for f in symbols(port, &side)? {
+            if o.rules.iter().any(|r| name_within(&f.name, &r.rule.name)) {
+                want.push((f.name, Some((f.surface, f.body)), side.clone()));
+            }
+        }
+        for r in &o.rules {
+            cuts[0].extend(r.defs.iter().map(|d| (d.start, d.end)));
+            cuts[1].extend(
+                merged_syms
+                    .iter()
+                    .filter(|f| f.name == r.rule.name)
+                    .map(|f| (f.start, f.end)),
+            );
+        }
+    }
+    // The set of definitions: nothing gained, nothing lost.
+    let mut names: Vec<&[u8]> = want
+        .iter()
+        .map(|w| w.0.as_slice())
+        .chain(merged_syms.iter().map(|f| f.name.as_slice()))
+        .collect();
+    names.sort();
+    names.dedup();
+    let mut proof = SpliceProof {
+        path: path.to_vec(),
+        key: entry.key,
+        definitions: merged_syms.len() as u32,
+        owned: 0,
+        base: 0,
+        enclosing: 0,
+    };
+    for name in names {
+        let wanted: Vec<&Want> = want.iter().filter(|w| w.0 == name).collect();
+        let found: Vec<&SymbolFact> = merged_syms.iter().filter(|f| f.name == name).collect();
+        if wanted.len() != found.len() {
+            let side = wanted.first().map_or("no graph", |w| w.2.as_str());
+            return Err(no(
+                if found.len() > wanted.len() {
+                    "a spliced file gained a definition"
+                } else {
+                    "a spliced file lost a definition"
+                },
+                format!(
+                    "symbol={}, side={side}: {} definitions expected, the merged graph holds {}",
+                    shown(name),
+                    wanted.len(),
+                    found.len()
+                ),
+            ));
+        }
+        for (w, f) in wanted.iter().zip(&found) {
+            let Some((surface, body)) = w.1 else {
+                proof.enclosing += 1;
+                continue;
+            };
+            let differs = if f.surface != surface {
+                Some("surface")
+            } else if f.body != body {
+                Some("body")
+            } else {
+                None
+            };
+            if let Some(which) = differs {
+                return Err(no(
+                    if w.2 == "base" {
+                        "a symbol no slice owns is not the base's in the spliced file"
+                    } else {
+                        "an owned symbol is not its owner's in the spliced file"
+                    },
+                    format!("symbol={}, side={}, differs={which}", shown(name), w.2),
+                ));
+            }
+            if w.2 == "base" {
+                proof.base += 1;
+            } else {
+                proof.owned += 1;
+            }
+        }
+    }
+    for c in &mut cuts {
+        c.sort();
+    }
+    let outside = |port: &dyn CodePort, cuts: &[(u32, u32)], side: &str| {
+        port.outside_digest(path, cuts).map_err(|r| {
+            no(
+                "the owned spans of a spliced file do not cut it",
+                format!("side={side}: {r}"),
+            )
+        })
+    };
+    if outside(base_port, &cuts[0], "base")? != outside(merged_port, &cuts[1], "merged")? {
+        return Err(no(
+            "bytes outside every owned symbol are not the base's in the spliced file",
+            "symbol=-, side=base".to_string(),
+        ));
+    }
+    Ok(proof)
 }
 
 /// The slice whose interior holds the site `start` of `path` in the tree

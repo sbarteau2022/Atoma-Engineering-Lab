@@ -538,82 +538,123 @@ const SCHED_POLICY_NEEDS: &str =
     "need fcfs-lazy-lru (the default), fcfs-reuse, fcfs-lane or fcfs-lane+width";
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
-    let mut listen: SocketAddr = "127.0.0.1:4800".parse().expect("default address parses");
-    let mut edge_threads = EdgeThreads::Auto;
-    let mut tokenizer_dir = None;
-    let mut engine = None;
-    let mut model: Option<PathBuf> = None;
-    let mut run_dir: Option<PathBuf> = None;
-    let mut config = ReferenceConfig::default();
-    let mut mlx_config = MlxConfig::default();
-    let mut draft = DraftFlags::default();
+    let mut args = args.into_iter().peekable();
+    match args.peek().map(String::as_str) {
+        Some("intel") => {
+            args.next();
+            parse_intel(args).map(Command::Intel)
+        }
+        Some("verify-run") => {
+            args.next();
+            parse_verify_run(args)
+        }
+        Some("ids") => {
+            args.next();
+            parse_ids(args)
+        }
+        Some("d2") => {
+            args.next();
+            parse_d2(args)
+        }
+        Some("recall-store") => {
+            args.next();
+            parse_recall_store(args)
+        }
+        Some("readout") => {
+            args.next();
+            parse_readout(args)
+        }
+        Some("relay") => {
+            args.next();
+            parse_relay(args)
+        }
+        Some("relay-verify") => {
+            args.next();
+            parse_relay_verify(args)
+        }
+        Some("relay-report") => {
+            args.next();
+            parse_relay_report(args)
+        }
+        _ => parse_serve_args(args),
+    }
+}
+
+/// The serve (default) command: parse its flags, then resolve the engine.
+fn parse_serve_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
+    let mut state = ServeParseState::new();
+    let mut args = args.into_iter().peekable();
+    while let Some(a) = args.next() {
+        if a == "--help" || a == "-h" {
+            return Ok(Command::Help);
+        }
+        state.apply_flag(&a, &mut args)?;
+    }
+    state.finish()
+}
+
+/// Mutable state accumulated while parsing the serve command's flags.
+struct ServeParseState {
+    listen: SocketAddr,
+    edge_threads: EdgeThreads,
+    tokenizer_dir: Option<PathBuf>,
+    engine: Option<EngineName>,
+    model: Option<PathBuf>,
+    run_dir: Option<PathBuf>,
+    config: ReferenceConfig,
+    mlx_config: MlxConfig,
+    draft: DraftFlags,
     // The engine flags given and the one engine each belongs to (`None`:
     // either), so that a flag that would do nothing is refused by name.
-    let mut engine_flags: Vec<(&'static str, Option<EngineName>)> = Vec::new();
-    let mut args = args.into_iter().peekable();
-    if args.peek().map(String::as_str) == Some("intel") {
-        args.next();
-        return parse_intel(args).map(Command::Intel);
+    engine_flags: Vec<(&'static str, Option<EngineName>)>,
+}
+
+impl ServeParseState {
+    fn new() -> Self {
+        Self {
+            listen: "127.0.0.1:4800".parse().expect("default address parses"),
+            edge_threads: EdgeThreads::Auto,
+            tokenizer_dir: None,
+            engine: None,
+            model: None,
+            run_dir: None,
+            config: ReferenceConfig::default(),
+            mlx_config: MlxConfig::default(),
+            draft: DraftFlags::default(),
+            engine_flags: Vec::new(),
+        }
     }
-    if args.peek().map(String::as_str) == Some("verify-run") {
-        args.next();
-        return parse_verify_run(args);
-    }
-    if args.peek().map(String::as_str) == Some("ids") {
-        args.next();
-        return parse_ids(args);
-    }
-    if args.peek().map(String::as_str) == Some("d2") {
-        args.next();
-        return parse_d2(args);
-    }
-    if args.peek().map(String::as_str) == Some("recall-store") {
-        args.next();
-        return parse_recall_store(args);
-    }
-    if args.peek().map(String::as_str) == Some("readout") {
-        args.next();
-        return parse_readout(args);
-    }
-    if args.peek().map(String::as_str) == Some("relay") {
-        args.next();
-        return parse_relay(args);
-    }
-    if args.peek().map(String::as_str) == Some("relay-verify") {
-        args.next();
-        return parse_relay_verify(args);
-    }
-    if args.peek().map(String::as_str) == Some("relay-report") {
-        args.next();
-        return parse_relay_report(args);
-    }
-    while let Some(a) = args.next() {
-        match a.as_str() {
+
+    fn apply_flag<I>(&mut self, a: &str, args: &mut std::iter::Peekable<I>) -> Result<(), String>
+    where
+        I: Iterator<Item = String>,
+    {
+        match a {
             "--listen" => {
                 let v = args.next().ok_or("--listen needs ADDR:PORT")?;
-                listen = v.parse().map_err(|e| format!("--listen {v}: {e}"))?;
+                self.listen = v.parse().map_err(|e| format!("--listen {v}: {e}"))?;
             }
             "--edge-threads" => {
                 let v = args.next().ok_or("--edge-threads needs auto or a count")?;
-                edge_threads = parse_edge_threads(&v)?;
+                self.edge_threads = parse_edge_threads(&v)?;
             }
             "--tokenizer-dir" => {
                 let v = args.next().ok_or("--tokenizer-dir needs a directory")?;
-                tokenizer_dir = Some(PathBuf::from(v));
+                self.tokenizer_dir = Some(PathBuf::from(v));
             }
             "--engine" => {
                 let v = args.next().ok_or("--engine needs mlx or reference")?;
-                engine = Some(EngineName::parse(&v)?);
+                self.engine = Some(EngineName::parse(&v)?);
             }
             "--model" => {
                 let v = args.next().ok_or("--model needs a checkpoint directory")?;
-                model = Some(PathBuf::from(v));
-                engine_flags.push(("--model", None));
+                self.model = Some(PathBuf::from(v));
+                self.engine_flags.push(("--model", None));
             }
             "--run-dir" => {
                 let v = args.next().ok_or("--run-dir needs a directory")?;
-                run_dir = Some(PathBuf::from(v));
-                engine_flags.push(("--run-dir", None));
+                self.run_dir = Some(PathBuf::from(v));
+                self.engine_flags.push(("--run-dir", None));
             }
             "--regulator" => {
                 let v = args.next().ok_or("--regulator needs shadow or off")?;
@@ -626,58 +667,65 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                     ),
                     _ => return Err(format!("--regulator {v}: need shadow or off")),
                 };
-                config.regulator = choice;
-                mlx_config.regulator = choice;
-                engine_flags.push(("--regulator", None));
+                self.config.regulator = choice;
+                self.mlx_config.regulator = choice;
+                self.engine_flags.push(("--regulator", None));
             }
             "--ref-pages" => {
                 let v = args.next().ok_or("--ref-pages needs a count")?;
-                config.pages = parse_count("--ref-pages", &v)?;
-                engine_flags.push(("--ref-pages", Some(EngineName::Reference)));
+                self.config.pages = parse_count("--ref-pages", &v)?;
+                self.engine_flags
+                    .push(("--ref-pages", Some(EngineName::Reference)));
             }
             "--ref-max-running" => {
                 let v = args.next().ok_or("--ref-max-running needs a count")?;
-                config.max_running = parse_count("--ref-max-running", &v)?;
-                engine_flags.push(("--ref-max-running", Some(EngineName::Reference)));
+                self.config.max_running = parse_count("--ref-max-running", &v)?;
+                self.engine_flags
+                    .push(("--ref-max-running", Some(EngineName::Reference)));
             }
             "--ref-max-waiting" => {
                 let v = args.next().ok_or("--ref-max-waiting needs a count")?;
-                config.max_waiting = parse_count("--ref-max-waiting", &v)?;
-                engine_flags.push(("--ref-max-waiting", Some(EngineName::Reference)));
+                self.config.max_waiting = parse_count("--ref-max-waiting", &v)?;
+                self.engine_flags
+                    .push(("--ref-max-waiting", Some(EngineName::Reference)));
             }
             "--ref-ingress" => {
                 let v = args.next().ok_or("--ref-ingress needs a count")?;
-                config.ingress = parse_count("--ref-ingress", &v)? as usize;
-                engine_flags.push(("--ref-ingress", Some(EngineName::Reference)));
+                self.config.ingress = parse_count("--ref-ingress", &v)? as usize;
+                self.engine_flags
+                    .push(("--ref-ingress", Some(EngineName::Reference)));
             }
             "--context" => {
                 let v = args.next().ok_or("--context needs a token count")?;
-                mlx_config.context_tokens = parse_count("--context", &v)?;
-                engine_flags.push(("--context", Some(EngineName::Mlx)));
+                self.mlx_config.context_tokens = parse_count("--context", &v)?;
+                self.engine_flags.push(("--context", Some(EngineName::Mlx)));
             }
             "--max-running" => {
                 let v = args.next().ok_or("--max-running needs a count")?;
-                mlx_config.max_running = Some(parse_count("--max-running", &v)?);
-                engine_flags.push(("--max-running", Some(EngineName::Mlx)));
+                self.mlx_config.max_running = Some(parse_count("--max-running", &v)?);
+                self.engine_flags
+                    .push(("--max-running", Some(EngineName::Mlx)));
             }
             "--max-waiting" => {
                 let v = args.next().ok_or("--max-waiting needs a count")?;
-                mlx_config.max_waiting = parse_count("--max-waiting", &v)?;
-                engine_flags.push(("--max-waiting", Some(EngineName::Mlx)));
+                self.mlx_config.max_waiting = parse_count("--max-waiting", &v)?;
+                self.engine_flags
+                    .push(("--max-waiting", Some(EngineName::Mlx)));
             }
             "--working-reserve" => {
                 let v = args.next().ok_or("--working-reserve needs a byte count")?;
-                mlx_config.working_reserve_bytes = parse_bytes("--working-reserve", &v)?;
-                engine_flags.push(("--working-reserve", Some(EngineName::Mlx)));
+                self.mlx_config.working_reserve_bytes = parse_bytes("--working-reserve", &v)?;
+                self.engine_flags
+                    .push(("--working-reserve", Some(EngineName::Mlx)));
             }
             "--overlap" => {
-                mlx_config.overlap = match args.next().ok_or("--overlap needs on or off")?.as_str()
-                {
-                    "on" => true,
-                    "off" => false,
-                    v => return Err(format!("--overlap {v}: need on or off")),
-                };
-                engine_flags.push(("--overlap", Some(EngineName::Mlx)));
+                self.mlx_config.overlap =
+                    match args.next().ok_or("--overlap needs on or off")?.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        v => return Err(format!("--overlap {v}: need on or off")),
+                    };
+                self.engine_flags.push(("--overlap", Some(EngineName::Mlx)));
             }
             "--pipeline-depth" => {
                 let v = args.next().ok_or("--pipeline-depth needs 1 or 2")?;
@@ -686,17 +734,17 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                     "2" => 2,
                     _ => return Err(format!("--pipeline-depth {v}: need 1 or 2")),
                 };
-                config.pipeline_depth = n;
-                mlx_config.pipeline_depth = n;
-                engine_flags.push(("--pipeline-depth", None));
+                self.config.pipeline_depth = n;
+                self.mlx_config.pipeline_depth = n;
+                self.engine_flags.push(("--pipeline-depth", None));
             }
             "--sched-policy" => {
                 let v = args.next().ok_or(SCHED_POLICY_NEEDS)?;
                 let p = om_drive::SchedPolicy::from_name(&v)
                     .ok_or_else(|| format!("--sched-policy {v}: {SCHED_POLICY_NEEDS}"))?;
-                config.sched_policy = p;
-                mlx_config.sched_policy = p;
-                engine_flags.push(("--sched-policy", None));
+                self.config.sched_policy = p;
+                self.mlx_config.sched_policy = p;
+                self.engine_flags.push(("--sched-policy", None));
             }
             "--step-cost" => {
                 let v = args.next().ok_or("--step-cost needs reported")?;
@@ -708,64 +756,97 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                     ),
                     _ => return Err(format!("--step-cost {v}: need reported")),
                 }
-                engine_flags.push(("--step-cost", None));
+                self.engine_flags.push(("--step-cost", None));
             }
             "--prefix" => {
                 let v = args.next().ok_or("--prefix needs off, pages or dag")?;
                 let choice = PrefixChoice::parse(&v)?;
-                config.prefix = choice;
-                mlx_config.prefix = choice;
-                engine_flags.push(("--prefix", None));
+                self.config.prefix = choice;
+                self.mlx_config.prefix = choice;
+                self.engine_flags.push(("--prefix", None));
             }
             "--checkpoint-stride" => {
                 let v = args
                     .next()
                     .ok_or("--checkpoint-stride needs a page count")?;
                 let n = parse_count("--checkpoint-stride", &v)?;
-                config.checkpoint_stride = Some(n);
-                mlx_config.checkpoint_stride = Some(n);
-                engine_flags.push(("--checkpoint-stride", None));
+                self.config.checkpoint_stride = Some(n);
+                self.mlx_config.checkpoint_stride = Some(n);
+                self.engine_flags.push(("--checkpoint-stride", None));
             }
             "--draft" => {
                 let v = args.next().ok_or("--draft needs lookup or recall")?;
-                draft.draft(&v)?;
-                engine_flags.push(("--draft", Some(EngineName::Reference)));
+                self.draft.draft(&v)?;
+                self.engine_flags
+                    .push(("--draft", Some(EngineName::Reference)));
             }
             "--draft-len" => {
                 let v = args.next().ok_or("--draft-len needs a count")?;
-                draft.len(&v)?;
-                engine_flags.push(("--draft-len", Some(EngineName::Reference)));
+                self.draft.len(&v)?;
+                self.engine_flags
+                    .push(("--draft-len", Some(EngineName::Reference)));
             }
             "--recall-store" => {
                 let v = args.next().ok_or("--recall-store needs a file")?;
-                draft.store(&v);
-                engine_flags.push(("--recall-store", Some(EngineName::Reference)));
+                self.draft.store(&v);
+                self.engine_flags
+                    .push(("--recall-store", Some(EngineName::Reference)));
             }
             "--recall-rule" => {
                 let v = args
                     .next()
                     .ok_or("--recall-rule needs recent, freq, torus, flat or scope")?;
-                draft.rule(&v);
-                engine_flags.push(("--recall-rule", Some(EngineName::Reference)));
+                self.draft.rule(&v);
+                self.engine_flags
+                    .push(("--recall-rule", Some(EngineName::Reference)));
             }
-            "--help" | "-h" => return Ok(Command::Help),
             other => return Err(format!("unknown argument {other}")),
         }
+        Ok(())
     }
-    config.draft = draft.lane()?;
-    if let Some(DraftLane {
-        source: om_drive::DraftSource::Recall(r),
-        ..
-    }) = &config.draft
-    {
-        if r.rule == om_torus::recall_store::Rule::Scope {
-            let dir = tokenizer_dir.as_ref().ok_or(
-                "--recall-rule scope needs --tokenizer-dir DIR: the store's byte table is checked against the served tokenizer",
-            )?;
-            scope_table_matches(&r.store, dir)?;
+
+    fn finish(self) -> Result<Command, String> {
+        let mut config = self.config;
+        config.draft = self.draft.lane()?;
+        if let Some(DraftLane {
+            source: om_drive::DraftSource::Recall(r),
+            ..
+        }) = &config.draft
+        {
+            if r.rule == om_torus::recall_store::Rule::Scope {
+                let dir = self.tokenizer_dir.as_ref().ok_or(
+                    "--recall-rule scope needs --tokenizer-dir DIR: the store's byte table is checked against the served tokenizer",
+                )?;
+                scope_table_matches(&r.store, dir)?;
+            }
         }
+        let engine = resolve_serve_engine(
+            self.engine,
+            &self.engine_flags,
+            self.model,
+            self.run_dir,
+            config,
+            self.mlx_config,
+        )?;
+        Ok(Command::Serve {
+            listen: self.listen,
+            edge_threads: self.edge_threads,
+            tokenizer_dir: self.tokenizer_dir,
+            engine,
+        })
     }
-    let engine = match engine {
+}
+
+/// Resolve `--engine` (or its absence) into the serve command's engine.
+fn resolve_serve_engine(
+    engine: Option<EngineName>,
+    engine_flags: &[(&'static str, Option<EngineName>)],
+    model: Option<PathBuf>,
+    run_dir: Option<PathBuf>,
+    config: ReferenceConfig,
+    mlx_config: MlxConfig,
+) -> Result<Option<EngineArgs>, String> {
+    match engine {
         Some(chosen) => {
             let named = chosen.name();
             if let Some((flag, Some(owner))) = engine_flags
@@ -777,14 +858,14 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                     owner.name()
                 ));
             }
-            Some(EngineArgs {
+            Ok(Some(EngineArgs {
                 model: model.ok_or(format!("--engine {named} needs --model DIR"))?,
                 run_dir: run_dir.ok_or(format!("--engine {named} needs --run-dir DIR"))?,
                 config: match chosen {
                     EngineName::Reference => EngineConfig::Reference(config),
                     EngineName::Mlx => EngineConfig::Mlx(mlx_config),
                 },
-            })
+            }))
         }
         None => {
             if let Some((flag, owner)) = engine_flags.first() {
@@ -793,15 +874,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                     owner.map_or(String::new(), |o| format!(" {}", o.name()))
                 ));
             }
-            None
+            Ok(None)
         }
-    };
-    Ok(Command::Serve {
-        listen,
-        edge_threads,
-        tokenizer_dir,
-        engine,
-    })
+    }
 }
 
 /// The arguments after `verify-run`.
@@ -1493,55 +1568,47 @@ fn d2_verify(
     }
 }
 
-fn main() -> ExitCode {
-    let command = match parse_args(std::env::args().skip(1)) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("om-server: {e}\n{USAGE}");
-            return ExitCode::from(2);
+fn handle_simple_command(command: &Command) -> Option<ExitCode> {
+    match command {
+        Command::Help => {
+            println!("{USAGE}");
+            Some(ExitCode::SUCCESS)
         }
-    };
-    if command == Command::Help {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
-    if let Command::VerifyRun {
-        engine,
-        run_dir,
-        manifest_digest,
-        model,
-        draft,
-    } = &command
-    {
-        return verify(*engine, run_dir, *manifest_digest, model, draft.clone());
-    }
-    if let Command::D2Verify {
-        vectors,
-        receipt,
-        replay,
-    } = &command
-    {
-        return d2_verify(vectors, receipt.as_deref(), replay.as_deref());
-    }
-    if let Command::RecallStore {
-        out,
-        inputs,
-        tokenizer_dir,
-    } = &command
-    {
-        return match recall_store_build(out, inputs, tokenizer_dir.as_deref()) {
-            Ok(text) => {
-                print!("{text}");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("om-server: recall-store: {e}");
-                ExitCode::FAILURE
-            }
-        };
-    }
-    if let Command::Readout { run_dir, ledger } = &command {
-        return match readout(run_dir, *ledger) {
+        Command::VerifyRun {
+            engine,
+            run_dir,
+            manifest_digest,
+            model,
+            draft,
+        } => Some(verify(
+            *engine,
+            run_dir,
+            *manifest_digest,
+            model,
+            draft.clone(),
+        )),
+        Command::D2Verify {
+            vectors,
+            receipt,
+            replay,
+        } => Some(d2_verify(vectors, receipt.as_deref(), replay.as_deref())),
+        Command::RecallStore {
+            out,
+            inputs,
+            tokenizer_dir,
+        } => Some(
+            match recall_store_build(out, inputs, tokenizer_dir.as_deref()) {
+                Ok(text) => {
+                    print!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("om-server: recall-store: {e}");
+                    ExitCode::FAILURE
+                }
+            },
+        ),
+        Command::Readout { run_dir, ledger } => Some(match readout(run_dir, *ledger) {
             Ok(text) => {
                 print!("{text}");
                 ExitCode::SUCCESS
@@ -1550,10 +1617,8 @@ fn main() -> ExitCode {
                 eprintln!("om-server: readout {}: {e}", run_dir.display());
                 ExitCode::FAILURE
             }
-        };
-    }
-    if let Command::RelayVerify { run_dir } = &command {
-        return match relay_verify(run_dir) {
+        }),
+        Command::RelayVerify { run_dir } => Some(match relay_verify(run_dir) {
             Ok(text) => {
                 print!("{text}");
                 ExitCode::SUCCESS
@@ -1562,63 +1627,73 @@ fn main() -> ExitCode {
                 eprintln!("om-server: relay-verify {}: {e}\nFAIL", run_dir.display());
                 ExitCode::FAILURE
             }
-        };
-    }
-    if let Command::RelayReport {
-        run_dir,
-        tokenizer_dir,
-        recall,
-        harness_run,
-    } = &command
-    {
-        return match relay_report(
+        }),
+        Command::RelayReport {
             run_dir,
-            tokenizer_dir.as_deref(),
-            recall.as_ref(),
-            harness_run.as_deref(),
-        ) {
-            Ok(text) => {
-                print!("{text}");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("om-server: relay-report: {e}");
-                ExitCode::FAILURE
-            }
-        };
+            tokenizer_dir,
+            recall,
+            harness_run,
+        } => Some(
+            match relay_report(
+                run_dir,
+                tokenizer_dir.as_deref(),
+                recall.as_ref(),
+                harness_run.as_deref(),
+            ) {
+                Ok(text) => {
+                    print!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("om-server: relay-report: {e}");
+                    ExitCode::FAILURE
+                }
+            },
+        ),
+        Command::Ids {
+            tokenizer_dir,
+            text,
+            max_bytes,
+            count,
+            out,
+        } => Some(
+            match om_server::ids::write(tokenizer_dir, text, *max_bytes, *count, out) {
+                Ok(written) => {
+                    print!("{written}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("om-server: {e}");
+                    ExitCode::FAILURE
+                }
+            },
+        ),
+        _ => None,
     }
-    if let Command::Ids {
-        tokenizer_dir,
-        text,
-        max_bytes,
-        count,
-        out,
-    } = &command
-    {
-        return match om_server::ids::write(tokenizer_dir, text, *max_bytes, *count, out) {
-            Ok(written) => {
-                print!("{written}");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("om-server: {e}");
-                ExitCode::FAILURE
-            }
-        };
-    }
-    // Everything past this point runs on an identified machine or not at all.
+}
+
+fn identify_machine_and_accelerator(
+) -> Result<(om_ir::substrate::Substrate, intel::AcceleratorAnswer), ExitCode> {
     let machine = match om_engine_sys::describe() {
         Ok(m) => m,
         Err(e) => {
             eprintln!("om-server: cannot identify this machine: {e}");
-            return ExitCode::FAILURE;
+            return Err(ExitCode::FAILURE);
         }
     };
     // The accelerator is the other half of the record. A platform with no
     // probe answers with a hole, which is reported and does not stop the
     // edge: nothing here runs on the device yet.
     let accelerator = intel::AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
-    let mut relay = None;
+    Ok((machine, accelerator))
+}
+
+fn prepare_runtime(
+    command: Command,
+    machine: &om_ir::substrate::Substrate,
+    accelerator: &intel::AcceleratorAnswer,
+    relay: &mut Option<Arc<Relay>>,
+) -> Result<(SocketAddr, EdgeThreads, Option<PathBuf>, Option<EngineArgs>), ExitCode> {
     let (listen, edge_threads, tokenizer_dir, engine) = match command {
         Command::Help
         | Command::VerifyRun { .. }
@@ -1635,31 +1710,31 @@ fn main() -> ExitCode {
         Command::Relay(args) => {
             let (listen, edge_threads) = (args.listen, args.edge_threads);
             match open_relay(args) {
-                Ok(r) => relay = Some(Arc::new(r)),
+                Ok(r) => *relay = Some(Arc::new(r)),
                 Err(e) => {
                     eprintln!("om-server: cannot start the relay: {e}");
-                    return ExitCode::FAILURE;
+                    return Err(ExitCode::FAILURE);
                 }
             }
             (listen, edge_threads, None, None)
         }
         Command::Intel(None) => {
-            print!("{}", intel::report(&machine, &accelerator));
+            print!("{}", intel::report(machine, accelerator));
             let arch = om_engine_sys::describe_accelerator_arch();
-            print!("\n{}", intel::arch_report(&machine, &arch));
-            return ExitCode::SUCCESS;
+            print!("\n{}", intel::arch_report(machine, &arch));
+            return Err(ExitCode::SUCCESS);
         }
         Command::Intel(Some(request)) => {
-            return match intel::model_report(&machine, &accelerator, &request) {
+            return match intel::model_report(machine, accelerator, &request) {
                 Ok(text) => {
                     println!("machine {machine}");
                     println!("accelerator {accelerator}\n");
                     print!("{text}");
-                    ExitCode::SUCCESS
+                    Err(ExitCode::SUCCESS)
                 }
                 Err(e) => {
                     eprintln!("om-server: {e}");
-                    ExitCode::FAILURE
+                    Err(ExitCode::FAILURE)
                 }
             };
         }
@@ -1670,33 +1745,39 @@ fn main() -> ExitCode {
             engine,
         } => (listen, edge_threads, tokenizer_dir, engine),
     };
-    // The tokenizer and the chat template are read before anything listens: a
-    // checkpoint this build cannot tokenize stops the start, naming why.
-    let text = match &tokenizer_dir {
-        None => None,
+    Ok((listen, edge_threads, tokenizer_dir, engine))
+}
+
+fn load_text_edge(tokenizer_dir: Option<&PathBuf>) -> Result<Option<Arc<TextEdge>>, ExitCode> {
+    match tokenizer_dir {
+        None => Ok(None),
         Some(dir) => match TextEdge::load(dir) {
             Ok(edge) => {
                 eprintln!(
                     "om-server: tokenizer and chat template loaded from {}",
                     dir.display()
                 );
-                Some(Arc::new(edge))
+                Ok(Some(Arc::new(edge)))
             }
             Err(e) => {
                 eprintln!(
                     "om-server: cannot load the tokenizer from {}: {e}",
                     dir.display()
                 );
-                return ExitCode::FAILURE;
+                Err(ExitCode::FAILURE)
             }
         },
-    };
-    // The engine's identity is attached before anything listens: a checkpoint
-    // it cannot stand for, or may not serve, stops the start, naming why.
-    let engine = match engine {
-        None => None,
-        Some(args) => match attach(&args, tokenizer_dir.as_deref()) {
-            Ok(attached) => Some((args.run_dir, attached)),
+    }
+}
+
+fn attach_engine(
+    engine: Option<EngineArgs>,
+    tokenizer_dir: Option<&std::path::Path>,
+) -> Result<Option<(PathBuf, AttachedEngine)>, ExitCode> {
+    match engine {
+        None => Ok(None),
+        Some(args) => match attach(&args, tokenizer_dir) {
+            Ok(attached) => Ok(Some((args.run_dir, attached))),
             Err(e) => {
                 eprintln!(
                     "om-server: cannot start the {} from {}: {e}",
@@ -1706,30 +1787,80 @@ fn main() -> ExitCode {
                     },
                     args.model.display()
                 );
-                return ExitCode::FAILURE;
+                Err(ExitCode::FAILURE)
             }
         },
-    };
-    let (threads, source) = match edge_threads {
+    }
+}
+
+fn resolve_edge_threads(
+    edge_threads: EdgeThreads,
+    machine: &om_ir::substrate::Substrate,
+) -> (u32, String) {
+    match edge_threads {
         EdgeThreads::Auto => (
-            thread_plan(&machine, ENGINE_COMPLETION).edge_threads,
+            thread_plan(machine, ENGINE_COMPLETION).edge_threads,
             format!("{} {}", RuleId::T1, Evidence::Designed.name()),
         ),
         EdgeThreads::Fixed(n) => (n, "--edge-threads".to_string()),
-    };
-    eprintln!("om-server: machine {machine}");
-    eprintln!("om-server: accelerator {accelerator}");
-    eprintln!("om-server: edge_threads={threads} [{source}]");
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
+    }
+}
+
+fn build_edge_runtime(threads: u32) -> Result<tokio::runtime::Runtime, ExitCode> {
+    match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(threads as usize)
         .enable_all()
         .build()
     {
-        Ok(rt) => rt,
+        Ok(rt) => Ok(rt),
         Err(e) => {
             eprintln!("om-server: cannot start the edge runtime (edge_threads={threads}): {e}");
-            return ExitCode::FAILURE;
+            Err(ExitCode::FAILURE)
         }
+    }
+}
+
+fn main() -> ExitCode {
+    let command = match parse_args(std::env::args().skip(1)) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("om-server: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(code) = handle_simple_command(&command) {
+        return code;
+    }
+    // Everything past this point runs on an identified machine or not at all.
+    let (machine, accelerator) = match identify_machine_and_accelerator() {
+        Ok(x) => x,
+        Err(code) => return code,
+    };
+    let mut relay = None;
+    let (listen, edge_threads, tokenizer_dir, engine) =
+        match prepare_runtime(command, &machine, &accelerator, &mut relay) {
+            Ok(x) => x,
+            Err(code) => return code,
+        };
+    // The tokenizer and the chat template are read before anything listens: a
+    // checkpoint this build cannot tokenize stops the start, naming why.
+    let text = match load_text_edge(tokenizer_dir.as_ref()) {
+        Ok(t) => t,
+        Err(code) => return code,
+    };
+    // The engine's identity is attached before anything listens: a checkpoint
+    // it cannot stand for, or may not serve, stops the start, naming why.
+    let engine = match attach_engine(engine, tokenizer_dir.as_deref()) {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    let (threads, source) = resolve_edge_threads(edge_threads, &machine);
+    eprintln!("om-server: machine {machine}");
+    eprintln!("om-server: accelerator {accelerator}");
+    eprintln!("om-server: edge_threads={threads} [{source}]");
+    let runtime = match build_edge_runtime(threads) {
+        Ok(rt) => rt,
+        Err(code) => return code,
     };
     runtime.block_on(run(listen, machine, accelerator, text, engine, relay))
 }

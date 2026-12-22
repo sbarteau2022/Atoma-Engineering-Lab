@@ -70,7 +70,7 @@ use super::sitrep::{self, At, CallOutcome, OpenItem, SitrepFacts};
 use super::workspace;
 use crate::digest::sha256;
 use crate::store::DeliverableStore;
-use om_ir::harness::Digest32;
+use om_ir::harness::{put_bytes, Digest32};
 use om_ir::harness_loop::{
     CallRefusal, CodeFault, Disposition, EntryKind, FilePin, GraphPolicy, LoopPlan, MemoryAnswer,
     ModelReply, PinRule, ResetMemory, SliceRole, SymbolPin, ToolTarget, WholeWhy,
@@ -370,11 +370,6 @@ pub struct WorkGraph {
 fn put_at(out: &mut Vec<u8>, at: &At) {
     out.extend_from_slice(&at.seq.to_le_bytes());
     out.extend_from_slice(&at.receipt.0);
-}
-
-fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
-    out.extend_from_slice(&(b.len() as u32).to_le_bytes());
-    out.extend_from_slice(b);
 }
 
 impl WorkGraph {

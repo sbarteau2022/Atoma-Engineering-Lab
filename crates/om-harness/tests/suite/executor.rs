@@ -9,7 +9,6 @@ use om_harness::{
     PROCESS_EXECUTOR_LABEL_SCHEME, PROCESS_EXECUTOR_SCHEME,
 };
 use om_ir::harness::{Budget, Command, Digest32, Ended, MAX_WALL_MILLIS};
-use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
@@ -21,13 +20,6 @@ const BUDGET: Budget = Budget {
 fn run(exec: &ProcessExecutor, command: &Command) -> (Ended, Vec<u8>) {
     let done = exec.execute(command, &BUDGET).unwrap();
     (done.ended, done.output)
-}
-
-fn refusal(e: OmError) -> String {
-    match e {
-        OmError::Refused(text) => text,
-        other => panic!("expected a refusal, got {other:?}"),
-    }
 }
 
 #[test]

@@ -21,7 +21,7 @@ use om_ir::harness::Digest32;
 use om_ir::harness_loop::{
     decode_span, CallRefusal, Disposition, EntryKind, LoopEntryBody, LoopOutcome, LoopPlan,
     LoopPlanParts, MemoryAnswer, Message, ModelRequest, NativeCall, NoticeRole, ParamDecl,
-    ParamType, ResetBody, ResetMemory, ResetPolicy, ToolDecl, ToolOffer, ToolTarget, TurnBody,
+    ParamType, ResetBody, ResetMemory, ResetPolicy, ToolOffer, ToolTarget, TurnBody,
     REPORT_BYTES_PER_TOKEN,
 };
 
@@ -35,17 +35,6 @@ fn text_param(name: &str, max_bytes: u32) -> ParamDecl {
         required: true,
         default: None,
         format: None,
-    }
-}
-
-fn decl(name: &str, params: Vec<ParamDecl>, target: ToolTarget) -> ToolDecl {
-    ToolDecl {
-        offer: ToolOffer {
-            name: name.as_bytes().to_vec(),
-            description: format!("the {name} tool").into_bytes(),
-            params,
-        },
-        target,
     }
 }
 
@@ -135,13 +124,6 @@ pub(super) fn run_with(
         ports,
     )
     .unwrap_or_else(|e| panic!("the run aborted: {e}"))
-}
-
-pub(super) fn replays(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun) {
-    let again = replay_loop(plan, &run.log, &mut rig.store)
-        .unwrap_or_else(|e| panic!("the run does not replay: {e}"));
-    assert_eq!(again.log.encode(), run.log.encode());
-    assert_eq!(again.log.head(), run.log.head());
 }
 
 pub(super) fn get(rig: &Rig, digest: &Digest32) -> Vec<u8> {

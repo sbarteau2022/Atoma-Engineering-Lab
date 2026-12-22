@@ -10,8 +10,9 @@
 //! `agent_kit`); every run below is a real run of the loop and every replay
 //! a real replay.
 
+use super::agent_kit::replays;
 use super::agent_kit::*;
-use super::agent_reset::{big, get, replays, resets_of, restate, with_reset, GOAL};
+use super::agent_reset::{big, get, resets_of, restate, with_reset, GOAL};
 use om_harness::agent::sitrep::{self, facts};
 use om_harness::{run_loop_ports, EnginePort, LoopPorts, LoopRun};
 use om_ir::harness_loop::{

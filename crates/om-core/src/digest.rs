@@ -52,7 +52,7 @@ pub fn sha256(bytes: &[u8]) -> Digest32 {
     Digest32(Sha256::digest(bytes).into())
 }
 
-fn tagged(scheme: &str) -> Sha256 {
+pub fn tagged(scheme: &str) -> Sha256 {
     let mut h = Sha256::new();
     h.update(scheme.as_bytes());
     h.update([0u8]);

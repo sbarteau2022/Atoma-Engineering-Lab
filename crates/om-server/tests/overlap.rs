@@ -26,7 +26,9 @@ use om_engine_sys::engine::{OverlapStats, PageId, SnapshotId};
 use om_ir::regulator::Mode;
 use om_sched::types::{FinishReason, Request, RequestSampling, SchedulerConfig};
 use om_server::mlx::{attach_checkpoint, plan, MlxConfig};
-use std::path::{Path, PathBuf};
+mod common;
+use common::passage;
+use std::path::PathBuf;
 
 const FIRST: u64 = 1;
 const SECOND: u64 = 2;
@@ -51,17 +53,6 @@ impl End {
             End::Deadline(_) => FinishReason::Deadline,
         }
     }
-}
-
-/// `n` tokens of a committed PR-MLX-3 text.
-fn passage(at: usize, n: usize) -> Vec<u32> {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/m1/mlx3/held-out/held-c.u32");
-    let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    raw.as_chunks::<4>().0[at..at + n]
-        .iter()
-        .map(|b| u32::from_le_bytes(*b))
-        .collect()
 }
 
 fn request(id: u64, prompt: Vec<u32>) -> Request {

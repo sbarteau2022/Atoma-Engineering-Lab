@@ -10,17 +10,6 @@ use om_harness::{replay_loop, DirStore, LoopLog};
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{LoopOutcome, LoopPlan, ToolTarget};
 use std::path::Path;
-use std::process::{Command, Output};
-
-fn record(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
-        .arg(out)
-        .args(extra)
-        .arg(task)
-        .output()
-        .expect("the recorder did not start")
-}
 
 fn task_file(dir: &TempDir) -> std::path::PathBuf {
     let path = dir.path().join("task.txt");

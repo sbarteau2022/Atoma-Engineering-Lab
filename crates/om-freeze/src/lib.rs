@@ -36,8 +36,9 @@ pub use doc::{
     ALLOWED_ROOT_FILES,
 };
 pub use freeze::{
-    block, document_at, enter, find_root, freeze_commit, introducing_commit, parse_freeze,
-    sha256_hex, utc_date, verify_root, verify_text, Entry, DOCUMENT, FREEZE_FILE,
+    block, document_at, enter, find_root, freeze_commit, hex_lower, introducing_commit,
+    parse_freeze, sha256_hex, utc_date, verify_root, verify_text, workspace_root, Entry, DOCUMENT,
+    FREEZE_FILE,
 };
 pub use holes::{check_holes, hole_codes};
 pub use intake::{

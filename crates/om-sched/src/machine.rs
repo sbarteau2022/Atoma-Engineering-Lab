@@ -469,11 +469,7 @@ fn eff_chunk(cfg: &SchedulerConfig) -> u32 {
     }
 }
 
-fn validate_open(
-    cfg: &SchedulerConfig,
-    pages: &[PageRef],
-    snapshots: &[SnapRef],
-) -> Result<(), Refusal> {
+fn validate_open_prefix_index(cfg: &SchedulerConfig) -> Result<(), Refusal> {
     if cfg.prefix_index == PrefixIndex::Dag && (!cfg.prefix_cache || cfg.persist) {
         return Err(Refusal::new(
             RefusalKind::ConfigPrefixIndex,
@@ -481,6 +477,10 @@ fn validate_open(
             [u64::from(cfg.prefix_cache), u64::from(cfg.persist), 0],
         ));
     }
+    Ok(())
+}
+
+fn validate_open_dag_budget(cfg: &SchedulerConfig) -> Result<(), Refusal> {
     // A planned chunk is never trimmed, and decodes are planned first, so a
     // budget below chunk + (max_running - 1) can hold a prompt back while
     // other requests decode (outside review of DAG-2a, N1). Refused here.
@@ -498,6 +498,10 @@ fn validate_open(
             ],
         ));
     }
+    Ok(())
+}
+
+fn validate_open_page_tokens(cfg: &SchedulerConfig) -> Result<(), Refusal> {
     if cfg.page_tokens == 0 || !cfg.page_tokens.is_power_of_two() {
         return Err(Refusal::new(
             RefusalKind::ConfigPageTokens,
@@ -505,6 +509,10 @@ fn validate_open(
             [u64::from(cfg.page_tokens), 0, 0],
         ));
     }
+    Ok(())
+}
+
+fn validate_open_limits(cfg: &SchedulerConfig) -> Result<(), Refusal> {
     let cap = MAX_SEQS_PER_PLAN as u64;
     if cfg.max_running == 0
         || cfg.max_seqs_per_step == 0
@@ -521,6 +529,10 @@ fn validate_open(
             ],
         ));
     }
+    Ok(())
+}
+
+fn validate_open_budget(cfg: &SchedulerConfig) -> Result<(), Refusal> {
     if cfg.token_budget == 0
         || cfg.prefill_chunk == 0
         || cfg.vocab_size == 0
@@ -537,9 +549,21 @@ fn validate_open(
             ],
         ));
     }
+    Ok(())
+}
+
+fn validate_open_queue(cfg: &SchedulerConfig) -> Result<(), Refusal> {
     if cfg.max_waiting == 0 {
         return Err(Refusal::new(RefusalKind::ConfigQueue, 0, [0, 0, 0]));
     }
+    Ok(())
+}
+
+fn validate_open_pool(
+    cfg: &SchedulerConfig,
+    pages: &[PageRef],
+    snapshots: &[SnapRef],
+) -> Result<(), Refusal> {
     let free_pages: BTreeSet<_> = pages.iter().map(|&p| pkey(p)).collect();
     let free_snaps: BTreeSet<_> = snapshots.iter().map(|&s| skey(s)).collect();
     let bad_pool = free_pages.len() != pages.len()
@@ -559,6 +583,10 @@ fn validate_open(
             [pages.len() as u64, snapshots.len() as u64, 0],
         ));
     }
+    Ok(())
+}
+
+fn validate_open_recurrent(cfg: &SchedulerConfig, snapshots: &[SnapRef]) -> Result<(), Refusal> {
     if cfg.has_recurrent && snapshots.len() < 2 {
         return Err(Refusal::new(
             RefusalKind::ConfigRecurrentSnapshots,
@@ -588,6 +616,22 @@ fn validate_open(
             Some(_) => {}
         }
     }
+    Ok(())
+}
+
+fn validate_open(
+    cfg: &SchedulerConfig,
+    pages: &[PageRef],
+    snapshots: &[SnapRef],
+) -> Result<(), Refusal> {
+    validate_open_prefix_index(cfg)?;
+    validate_open_dag_budget(cfg)?;
+    validate_open_page_tokens(cfg)?;
+    validate_open_limits(cfg)?;
+    validate_open_budget(cfg)?;
+    validate_open_queue(cfg)?;
+    validate_open_pool(cfg, pages, snapshots)?;
+    validate_open_recurrent(cfg, snapshots)?;
     Ok(())
 }
 
@@ -3076,187 +3120,18 @@ impl SchedulerCore {
                 .get(&e.seq_id)
                 .ok_or_else(|| inv(InvariantSite::RunningLookup, e.seq_id, 9))?;
             let later = self.in_later_step(e.seq_id);
-            if let Some(reason) = self.running[idx].doomed {
-                if !later {
-                    done.push(self.finish(idx, reason)?);
-                    abnormal = true;
-                }
-                continue;
-            }
-            if row.status != RT_OK {
-                if later {
-                    self.running[idx].doomed = Some(FinishReason::Engine(row.status));
-                    self.stats.late_finishes += 1;
-                } else {
-                    done.push(self.finish(idx, FinishReason::Engine(row.status))?);
-                    abnormal = true;
-                }
-                continue;
-            }
-            let row_tokens = result
-                .tokens_of(row)
-                .ok_or_else(|| inv(InvariantSite::RunningLookup, e.seq_id, 10))?;
-            let accepted = row.accepted_drafts as usize;
-            let token = *row_tokens
-                .get(accepted)
-                .ok_or_else(|| inv(InvariantSite::RunningLookup, e.seq_id, 10))?;
-            {
-                let seq = &mut self.running[idx];
-                if seq.generated == 0 {
-                    self.stats.prefill_tokens += u64::from(e.query_len);
-                } else {
-                    self.stats.decode_tokens += u64::from(e.query_len);
-                }
-                // Packet B1-LANE: accepted drafts are generated tokens whose
-                // K/V this step wrote; the step's own token stays pending.
-                seq.tokens.extend_from_slice(&row_tokens[..accepted]);
-                seq.generated += accepted as u32;
-                seq.computed += e.query_len + accepted as u32;
-                seq.steps += 1;
-                tokens_out += accepted as u32;
-            }
-            if let Some(out) = e.out {
-                if let Some(p) = self.running[idx].snap {
-                    if !self.running[idx].own_snaps.contains(&p) {
-                        self.release_cached_snap(p);
-                    }
-                }
-                self.running[idx].snap = Some(out);
-            }
-            if self.cfg.prefix_cache {
-                let (boundary_registered, n) = self.register_full_blocks(idx)?;
-                blocks_cached += n;
-                if let Some(t) = self.typed.as_mut() {
-                    let s = &self.running[idx];
-                    t.progress(e.seq_id, s.computed, &s.tokens, &s.req.cache_salt)
-                        .map_err(|_| inv(InvariantSite::Dag, e.seq_id, 5))?;
-                }
-                let seq = &self.running[idx];
-                let at_boundary = seq.computed.is_multiple_of(self.cfg.page_tokens)
-                    && seq.hashes.len() as u32 * self.cfg.page_tokens == seq.computed;
-                let stride = self.cfg.checkpoint_stride.unwrap_or(0);
-                let depth = seq.hashes.len() as u32;
-                // Packet SV-2, ONE_MIND.md §8.4.9. A checkpoint every `stride`
-                // pages, not every page. Stride 1 is the source tests' choice.
-                let at_stride = stride > 0 && depth > 0 && depth.is_multiple_of(stride);
-                if self.cfg.has_recurrent
-                    && boundary_registered
-                    && at_boundary
-                    && at_stride
-                    && !self.free_snaps.is_empty()
-                {
-                    // Align mode: keep this boundary state for future prefix hits.
-                    let h = *seq
-                        .hashes
-                        .last()
-                        .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, e.seq_id, 3))?;
-                    let cur = seq
-                        .snap
-                        .ok_or_else(|| inv(InvariantSite::OwnedSnapshot, e.seq_id, 2))?;
-                    let fresh = self.pop_snap()?;
-                    let page = *self.running[idx]
-                        .pages
-                        .get(self.running[idx].hashes.len().saturating_sub(1))
-                        .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, e.seq_id, 4))?;
-                    let slot = self.running[idx]
-                        .own_snaps
-                        .iter()
-                        .position(|s| *s == cur)
-                        .ok_or_else(|| inv(InvariantSite::OwnedSnapshot, e.seq_id, 3))?;
-                    self.running[idx].own_snaps[slot] = fresh;
-                    self.tick += 1;
-                    self.snap_cache.insert(
-                        h,
-                        CachedSnap {
-                            snap: cur,
-                            users: 1,
-                            last_access: self.tick,
-                            page,
-                        },
-                    );
-                    self.stats.cached_snapshots += 1;
-                    snapshots_cached += 1;
-                    if self.cfg.persist {
-                        self.io
-                            .push(IoAction::PersistSnapshot { hash: h, snap: cur });
-                    }
-                }
-                // Packet SV-2, ONE_MIND.md §8.4.9. LMCache unfull chunk: if the
-                // prompt length is not a multiple of the stride, also keep a
-                // checkpoint at the prompt end. A rule, not a tuned constant.
-                // When the prompt ends on a stride boundary, `unfull` is false
-                // and the boundary checkpoint above is the only one.
-                let stride = self.cfg.checkpoint_stride.unwrap_or(0);
-                let page_tokens = self.cfg.page_tokens;
-                let chunk = stride.saturating_mul(page_tokens);
-                let prompt_len = self.orig_prompt_len.get(&e.seq_id).copied().unwrap_or(0) as u32;
-                let unfull =
-                    self.cfg.has_recurrent && chunk > 0 && !prompt_len.is_multiple_of(chunk);
-                if unfull && self.running[idx].computed == prompt_len && !self.free_snaps.is_empty()
-                {
-                    let page_i = (prompt_len as usize).saturating_sub(1) / page_tokens as usize;
-                    let page = self.running[idx].pages.get(page_i).copied();
-                    let salt = self.running[idx].req.cache_salt.clone();
-                    let prompt_tokens = self.running[idx].tokens.clone();
-                    let cur = self.running[idx].snap;
-                    if let (Some(page), Some(cur)) = (page, cur) {
-                        if prompt_tokens.len() >= prompt_len as usize
-                            && self.running[idx].own_snaps.contains(&cur)
-                        {
-                            let key = prompt_end_key(&prompt_tokens[..prompt_len as usize], &salt);
-                            if !self.prompt_ends.contains_key(&key) {
-                                let fresh = self.pop_snap()?;
-                                let slot =
-                                    self.running[idx].own_snaps.iter().position(|s| *s == cur);
-                                if let Some(slot) = slot {
-                                    self.running[idx].own_snaps[slot] = fresh;
-                                    self.tick += 1;
-                                    self.prompt_ends.insert(
-                                        key,
-                                        CachedSnap {
-                                            snap: cur,
-                                            users: 1,
-                                            last_access: self.tick,
-                                            page,
-                                        },
-                                    );
-                                    self.stats.cached_snapshots += 1;
-                                    snapshots_cached += 1;
-                                    if self.cfg.persist {
-                                        self.io.push(IoAction::PersistSnapshot {
-                                            hash: key,
-                                            snap: cur,
-                                        });
-                                    }
-                                } else {
-                                    self.free_snaps.insert(skey(fresh));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            let seq = &mut self.running[idx];
-            if seq.pending() == 0 {
-                tokens_out += 1;
-                seq.tokens.push(token);
-                seq.generated += 1;
-                let reason = if seq.req.stop_tokens.contains(&token) {
-                    Some(FinishReason::Stop)
-                } else if seq.generated >= seq.req.max_new_tokens {
-                    Some(FinishReason::Length)
-                } else {
-                    None
-                };
-                if let Some(reason) = reason {
-                    if later {
-                        seq.doomed = Some(reason);
-                        self.stats.late_finishes += 1;
-                    } else {
-                        done.push(self.finish(idx, reason)?);
-                    }
-                }
-            }
+            self.process_step_entry(
+                idx,
+                e,
+                row,
+                &result,
+                later,
+                &mut done,
+                &mut abnormal,
+                &mut tokens_out,
+                &mut blocks_cached,
+                &mut snapshots_cached,
+            )?;
         }
         self.last_completed = Some(flight.plan_id);
         self.pending.push(Decision::StepApplied {
@@ -3271,6 +3146,228 @@ impl SchedulerCore {
             self.check_conservation()?;
         }
         Ok(Output::Stepped { finished: done })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn process_step_entry(
+        &mut self,
+        idx: usize,
+        e: &InFlightEntry,
+        row: &SeqResult,
+        result: &StepResult,
+        later: bool,
+        done: &mut Vec<Completion>,
+        abnormal: &mut bool,
+        tokens_out: &mut u32,
+        blocks_cached: &mut u32,
+        snapshots_cached: &mut u32,
+    ) -> Result<(), Refusal> {
+        if let Some(reason) = self.running[idx].doomed {
+            if !later {
+                done.push(self.finish(idx, reason)?);
+                *abnormal = true;
+            }
+            return Ok(());
+        }
+        if row.status != RT_OK {
+            if later {
+                self.running[idx].doomed = Some(FinishReason::Engine(row.status));
+                self.stats.late_finishes += 1;
+            } else {
+                done.push(self.finish(idx, FinishReason::Engine(row.status))?);
+                *abnormal = true;
+            }
+            return Ok(());
+        }
+        let row_tokens = result
+            .tokens_of(row)
+            .ok_or_else(|| inv(InvariantSite::RunningLookup, e.seq_id, 10))?;
+        let accepted = row.accepted_drafts as usize;
+        let token = *row_tokens
+            .get(accepted)
+            .ok_or_else(|| inv(InvariantSite::RunningLookup, e.seq_id, 10))?;
+        self.apply_step_token_accounting(idx, e, row_tokens, accepted, tokens_out);
+        if let Some(out) = e.out {
+            self.apply_step_snapshot_out(idx, out);
+        }
+        if self.cfg.prefix_cache {
+            self.cache_step_checkpoints(idx, e, blocks_cached, snapshots_cached)?;
+        }
+        let seq = &mut self.running[idx];
+        if seq.pending() == 0 {
+            *tokens_out += 1;
+            seq.tokens.push(token);
+            seq.generated += 1;
+            let reason = if seq.req.stop_tokens.contains(&token) {
+                Some(FinishReason::Stop)
+            } else if seq.generated >= seq.req.max_new_tokens {
+                Some(FinishReason::Length)
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                if later {
+                    seq.doomed = Some(reason);
+                    self.stats.late_finishes += 1;
+                } else {
+                    done.push(self.finish(idx, reason)?);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_step_token_accounting(
+        &mut self,
+        idx: usize,
+        e: &InFlightEntry,
+        row_tokens: &[u32],
+        accepted: usize,
+        tokens_out: &mut u32,
+    ) {
+        let seq = &mut self.running[idx];
+        if seq.generated == 0 {
+            self.stats.prefill_tokens += u64::from(e.query_len);
+        } else {
+            self.stats.decode_tokens += u64::from(e.query_len);
+        }
+        // Packet B1-LANE: accepted drafts are generated tokens whose
+        // K/V this step wrote; the step's own token stays pending.
+        seq.tokens.extend_from_slice(&row_tokens[..accepted]);
+        seq.generated += accepted as u32;
+        seq.computed += e.query_len + accepted as u32;
+        seq.steps += 1;
+        *tokens_out += accepted as u32;
+    }
+
+    fn apply_step_snapshot_out(&mut self, idx: usize, out: SnapRef) {
+        if let Some(p) = self.running[idx].snap {
+            if !self.running[idx].own_snaps.contains(&p) {
+                self.release_cached_snap(p);
+            }
+        }
+        self.running[idx].snap = Some(out);
+    }
+
+    fn cache_step_checkpoints(
+        &mut self,
+        idx: usize,
+        e: &InFlightEntry,
+        blocks_cached: &mut u32,
+        snapshots_cached: &mut u32,
+    ) -> Result<(), Refusal> {
+        if !self.cfg.prefix_cache {
+            return Ok(());
+        }
+        let (boundary_registered, n) = self.register_full_blocks(idx)?;
+        *blocks_cached += n;
+        if let Some(t) = self.typed.as_mut() {
+            let s = &self.running[idx];
+            t.progress(e.seq_id, s.computed, &s.tokens, &s.req.cache_salt)
+                .map_err(|_| inv(InvariantSite::Dag, e.seq_id, 5))?;
+        }
+        let seq = &self.running[idx];
+        let at_boundary = seq.computed.is_multiple_of(self.cfg.page_tokens)
+            && seq.hashes.len() as u32 * self.cfg.page_tokens == seq.computed;
+        let stride = self.cfg.checkpoint_stride.unwrap_or(0);
+        let depth = seq.hashes.len() as u32;
+        // Packet SV-2, ONE_MIND.md §8.4.9. A checkpoint every `stride`
+        // pages, not every page. Stride 1 is the source tests' choice.
+        let at_stride = stride > 0 && depth > 0 && depth.is_multiple_of(stride);
+        if self.cfg.has_recurrent
+            && boundary_registered
+            && at_boundary
+            && at_stride
+            && !self.free_snaps.is_empty()
+        {
+            // Align mode: keep this boundary state for future prefix hits.
+            let h = *seq
+                .hashes
+                .last()
+                .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, e.seq_id, 3))?;
+            let cur = seq
+                .snap
+                .ok_or_else(|| inv(InvariantSite::OwnedSnapshot, e.seq_id, 2))?;
+            let fresh = self.pop_snap()?;
+            let page = *self.running[idx]
+                .pages
+                .get(self.running[idx].hashes.len().saturating_sub(1))
+                .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, e.seq_id, 4))?;
+            let slot = self.running[idx]
+                .own_snaps
+                .iter()
+                .position(|s| *s == cur)
+                .ok_or_else(|| inv(InvariantSite::OwnedSnapshot, e.seq_id, 3))?;
+            self.running[idx].own_snaps[slot] = fresh;
+            self.tick += 1;
+            self.snap_cache.insert(
+                h,
+                CachedSnap {
+                    snap: cur,
+                    users: 1,
+                    last_access: self.tick,
+                    page,
+                },
+            );
+            self.stats.cached_snapshots += 1;
+            *snapshots_cached += 1;
+            if self.cfg.persist {
+                self.io
+                    .push(IoAction::PersistSnapshot { hash: h, snap: cur });
+            }
+        }
+        // Packet SV-2, ONE_MIND.md §8.4.9. LMCache unfull chunk: if the
+        // prompt length is not a multiple of the stride, also keep a
+        // checkpoint at the prompt end. A rule, not a tuned constant.
+        // When the prompt ends on a stride boundary, `unfull` is false
+        // and the boundary checkpoint above is the only one.
+        let stride = self.cfg.checkpoint_stride.unwrap_or(0);
+        let page_tokens = self.cfg.page_tokens;
+        let chunk = stride.saturating_mul(page_tokens);
+        let prompt_len = self.orig_prompt_len.get(&e.seq_id).copied().unwrap_or(0) as u32;
+        let unfull = self.cfg.has_recurrent && chunk > 0 && !prompt_len.is_multiple_of(chunk);
+        if unfull && self.running[idx].computed == prompt_len && !self.free_snaps.is_empty() {
+            let page_i = (prompt_len as usize).saturating_sub(1) / page_tokens as usize;
+            let page = self.running[idx].pages.get(page_i).copied();
+            let salt = self.running[idx].req.cache_salt.clone();
+            let prompt_tokens = self.running[idx].tokens.clone();
+            let cur = self.running[idx].snap;
+            if let (Some(page), Some(cur)) = (page, cur) {
+                if prompt_tokens.len() >= prompt_len as usize
+                    && self.running[idx].own_snaps.contains(&cur)
+                {
+                    let key = prompt_end_key(&prompt_tokens[..prompt_len as usize], &salt);
+                    if !self.prompt_ends.contains_key(&key) {
+                        let fresh = self.pop_snap()?;
+                        let slot = self.running[idx].own_snaps.iter().position(|s| *s == cur);
+                        if let Some(slot) = slot {
+                            self.running[idx].own_snaps[slot] = fresh;
+                            self.tick += 1;
+                            self.prompt_ends.insert(
+                                key,
+                                CachedSnap {
+                                    snap: cur,
+                                    users: 1,
+                                    last_access: self.tick,
+                                    page,
+                                },
+                            );
+                            self.stats.cached_snapshots += 1;
+                            *snapshots_cached += 1;
+                            if self.cfg.persist {
+                                self.io.push(IoAction::PersistSnapshot {
+                                    hash: key,
+                                    snap: cur,
+                                });
+                            }
+                        } else {
+                            self.free_snaps.insert(skey(fresh));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn handle_step_failed(&mut self, plan_id: u64, status: i32) -> Result<Output, Refusal> {

@@ -569,6 +569,14 @@ impl StepPlan {
         seqs: Vec<SeqStep>,
         limits: &PlanLimits,
     ) -> Result<StepPlan, PlanError> {
+        Self::validate_header(&seqs, limits)?;
+        let (page_uses, snapshot_in_slots) = Self::collect_uses(&seqs);
+        let (total_tokens, total_blocks) =
+            Self::validate_sequences(&seqs, limits, &page_uses, &snapshot_in_slots)?;
+        Ok(Self::pack(plan_id, mode, seqs, total_tokens, total_blocks))
+    }
+
+    fn validate_header(seqs: &[SeqStep], limits: &PlanLimits) -> Result<(), PlanError> {
         if limits.page_tokens == 0 {
             return Err(bad(None, "page_tokens", "page_tokens must be >= 1"));
         }
@@ -585,8 +593,10 @@ impl StepPlan {
                 ),
             ));
         }
-        let page_tokens = u64::from(limits.page_tokens);
+        Ok(())
+    }
 
+    fn collect_uses(seqs: &[SeqStep]) -> (BTreeMap<u32, Vec<usize>>, BTreeSet<u32>) {
         // Every page slot occurrence (sequence index) and every snapshot_in
         // slot, so a per-sequence check can see the whole plan.
         let mut page_uses: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
@@ -599,253 +609,336 @@ impl StepPlan {
                 snapshot_in_slots.insert(r.index);
             }
         }
+        (page_uses, snapshot_in_slots)
+    }
 
+    fn validate_sequences(
+        seqs: &[SeqStep],
+        limits: &PlanLimits,
+        page_uses: &BTreeMap<u32, Vec<usize>>,
+        snapshot_in_slots: &BTreeSet<u32>,
+    ) -> Result<(u64, u64), PlanError> {
         let mut seen_ids: BTreeSet<u64> = BTreeSet::new();
         let mut snapshot_out_slots: BTreeSet<u32> = BTreeSet::new();
         let mut total_tokens: u64 = 0;
         let mut total_blocks: u64 = 0;
 
         for (i, s) in seqs.iter().enumerate() {
-            let at = Some(i);
-            if !seen_ids.insert(s.seq_id) {
-                return Err(bad(at, "seq_id", format!("duplicate seq_id {}", s.seq_id)));
-            }
-            if s.tokens.is_empty() {
-                return Err(bad(at, "tokens", "query_len must be >= 1"));
-            }
-            total_tokens += s.tokens.len() as u64;
-            if total_tokens > MAX_TOKENS_PER_PLAN {
-                return Err(bad(
-                    at,
-                    "tokens",
-                    format!("plan token count exceeds the limit of {MAX_TOKENS_PER_PLAN}"),
-                ));
-            }
-            if let Some((k, t)) = s
-                .tokens
-                .iter()
-                .enumerate()
-                .find(|(_, &t)| t >= limits.vocab_size)
-            {
-                return Err(bad(
-                    at,
-                    "tokens",
-                    format!("token[{k}] = {t} >= vocab_size {}", limits.vocab_size),
-                ));
-            }
-            let span = u64::from(s.context_len) + s.tokens.len() as u64;
-            if span > u64::from(u32::MAX) {
-                return Err(bad(
-                    at,
-                    "context_len",
-                    format!(
-                        "context_len {} + query_len {} exceeds u32 positions",
-                        s.context_len,
-                        s.tokens.len()
-                    ),
-                ));
-            }
-            let needed = (span + s.drafts.len() as u64).div_ceil(page_tokens);
-            if s.pages.len() as u64 != needed {
+            Self::validate_sequence(
+                i,
+                s,
+                limits,
+                page_uses,
+                snapshot_in_slots,
+                &mut seen_ids,
+                &mut snapshot_out_slots,
+                &mut total_tokens,
+                &mut total_blocks,
+            )?;
+        }
+        Ok((total_tokens, total_blocks))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn validate_sequence(
+        i: usize,
+        s: &SeqStep,
+        limits: &PlanLimits,
+        page_uses: &BTreeMap<u32, Vec<usize>>,
+        snapshot_in_slots: &BTreeSet<u32>,
+        seen_ids: &mut BTreeSet<u64>,
+        snapshot_out_slots: &mut BTreeSet<u32>,
+        total_tokens: &mut u64,
+        total_blocks: &mut u64,
+    ) -> Result<(), PlanError> {
+        let at = Some(i);
+        if !seen_ids.insert(s.seq_id) {
+            return Err(bad(at, "seq_id", format!("duplicate seq_id {}", s.seq_id)));
+        }
+        Self::check_seq_tokens_and_pages(s, i, limits, page_uses, total_tokens, total_blocks)?;
+        Self::check_seq_snapshots(at, s, limits, snapshot_in_slots, snapshot_out_slots)?;
+        Self::check_seq_drafts(at, s, limits)?;
+        Self::check_seq_sample(at, s)?;
+        Self::check_seq_embeds(at, s)?;
+        Ok(())
+    }
+
+    fn check_seq_tokens_and_pages(
+        s: &SeqStep,
+        i: usize,
+        limits: &PlanLimits,
+        page_uses: &BTreeMap<u32, Vec<usize>>,
+        total_tokens: &mut u64,
+        total_blocks: &mut u64,
+    ) -> Result<(), PlanError> {
+        let at = Some(i);
+        let page_tokens = u64::from(limits.page_tokens);
+        if s.tokens.is_empty() {
+            return Err(bad(at, "tokens", "query_len must be >= 1"));
+        }
+        *total_tokens += s.tokens.len() as u64;
+        if *total_tokens > MAX_TOKENS_PER_PLAN {
+            return Err(bad(
+                at,
+                "tokens",
+                format!("plan token count exceeds the limit of {MAX_TOKENS_PER_PLAN}"),
+            ));
+        }
+        if let Some((k, t)) = s
+            .tokens
+            .iter()
+            .enumerate()
+            .find(|(_, &t)| t >= limits.vocab_size)
+        {
+            return Err(bad(
+                at,
+                "tokens",
+                format!("token[{k}] = {t} >= vocab_size {}", limits.vocab_size),
+            ));
+        }
+        let span = u64::from(s.context_len) + s.tokens.len() as u64;
+        if span > u64::from(u32::MAX) {
+            return Err(bad(
+                at,
+                "context_len",
+                format!(
+                    "context_len {} + query_len {} exceeds u32 positions",
+                    s.context_len,
+                    s.tokens.len()
+                ),
+            ));
+        }
+        let needed = (span + s.drafts.len() as u64).div_ceil(page_tokens);
+        if s.pages.len() as u64 != needed {
+            return Err(bad(
+                at,
+                "pages",
+                format!(
+                    "{} pages given, ceil(({} + {} + {} drafts) / {}) = {needed} required",
+                    s.pages.len(),
+                    s.context_len,
+                    s.tokens.len(),
+                    s.drafts.len(),
+                    limits.page_tokens
+                ),
+            ));
+        }
+        *total_blocks += needed;
+        if *total_blocks > MAX_BLOCK_TABLE_LEN {
+            return Err(bad(
+                at,
+                "pages",
+                format!("block table length exceeds the limit of {MAX_BLOCK_TABLE_LEN}"),
+            ));
+        }
+        for (k, p) in s.pages.iter().enumerate() {
+            if p.index >= limits.page_count {
                 return Err(bad(
                     at,
                     "pages",
                     format!(
-                        "{} pages given, ceil(({} + {} + {} drafts) / {}) = {needed} required",
-                        s.pages.len(),
-                        s.context_len,
-                        s.tokens.len(),
-                        s.drafts.len(),
-                        limits.page_tokens
+                        "pages[{k}].index {} >= page_count {}",
+                        p.index, limits.page_count
                     ),
                 ));
             }
-            total_blocks += needed;
-            if total_blocks > MAX_BLOCK_TABLE_LEN {
+            if p.generation == 0 {
+                return Err(bad(at, "pages", format!("pages[{k}].generation is 0")));
+            }
+        }
+        let first_written = u64::from(s.context_len) / page_tokens;
+        for (k, p) in s.pages.iter().enumerate() {
+            if (k as u64) < first_written {
+                continue;
+            }
+            let uses = page_uses.get(&p.index).map(Vec::as_slice).unwrap_or(&[]);
+            if let Some(&other) = uses.iter().find(|&&j| j != i) {
                 return Err(bad(
                     at,
                     "pages",
-                    format!("block table length exceeds the limit of {MAX_BLOCK_TABLE_LEN}"),
+                    format!("written page {} is also used by seq {other}", p.index),
                 ));
             }
-            for (k, p) in s.pages.iter().enumerate() {
-                if p.index >= limits.page_count {
-                    return Err(bad(
-                        at,
-                        "pages",
-                        format!(
-                            "pages[{k}].index {} >= page_count {}",
-                            p.index, limits.page_count
-                        ),
-                    ));
-                }
-                if p.generation == 0 {
-                    return Err(bad(at, "pages", format!("pages[{k}].generation is 0")));
-                }
-            }
-            let first_written = u64::from(s.context_len) / page_tokens;
-            for (k, p) in s.pages.iter().enumerate() {
-                if (k as u64) < first_written {
-                    continue;
-                }
-                let uses = page_uses.get(&p.index).map(Vec::as_slice).unwrap_or(&[]);
-                if let Some(&other) = uses.iter().find(|&&j| j != i) {
-                    return Err(bad(
-                        at,
-                        "pages",
-                        format!("written page {} is also used by seq {other}", p.index),
-                    ));
-                }
-                if uses.len() > 1 {
-                    return Err(bad(
-                        at,
-                        "pages",
-                        format!(
-                            "written page {} appears more than once in this sequence",
-                            p.index
-                        ),
-                    ));
-                }
-            }
-
-            check_snapshot(at, "snapshot_in", s.snapshot_in, limits)?;
-            check_snapshot(at, "snapshot_out", s.snapshot_out, limits)?;
-            if limits.has_recurrent {
-                match (s.context_len == 0, s.snapshot_in.is_some()) {
-                    (true, true) => {
-                        return Err(bad(at, "snapshot_in", "must be None when context_len == 0"))
-                    }
-                    (false, false) => {
-                        return Err(bad(at, "snapshot_in", "required when context_len > 0"))
-                    }
-                    _ => {}
-                }
-                let out = match s.snapshot_out {
-                    Some(r) => r,
-                    None => {
-                        return Err(bad(
-                            at,
-                            "snapshot_out",
-                            "required when the model has recurrent layers",
-                        ))
-                    }
-                };
-                if !snapshot_out_slots.insert(out.index) {
-                    return Err(bad(
-                        at,
-                        "snapshot_out",
-                        format!(
-                            "snapshot slot {} is the snapshot_out of another sequence",
-                            out.index
-                        ),
-                    ));
-                }
-                if snapshot_in_slots.contains(&out.index) {
-                    return Err(bad(
-                        at,
-                        "snapshot_out",
-                        format!(
-                            "snapshot slot {} is also a snapshot_in in this plan",
-                            out.index
-                        ),
-                    ));
-                }
-            } else {
-                if s.snapshot_in.is_some() {
-                    return Err(bad(
-                        at,
-                        "snapshot_in",
-                        "must be None without recurrent layers",
-                    ));
-                }
-                if s.snapshot_out.is_some() {
-                    return Err(bad(
-                        at,
-                        "snapshot_out",
-                        "must be None without recurrent layers",
-                    ));
-                }
-            }
-
-            if s.drafts.len() > MAX_DRAFTS {
+            if uses.len() > 1 {
                 return Err(bad(
                     at,
-                    "drafts",
+                    "pages",
                     format!(
-                        "{} drafts exceeds the limit of {MAX_DRAFTS}",
-                        s.drafts.len()
+                        "written page {} appears more than once in this sequence",
+                        p.index
                     ),
                 ));
             }
-            if let Some((k, t)) = s
-                .drafts
-                .iter()
-                .enumerate()
-                .find(|(_, &t)| t >= limits.vocab_size)
-            {
+        }
+        Ok(())
+    }
+
+    fn check_seq_snapshots(
+        at: Option<usize>,
+        s: &SeqStep,
+        limits: &PlanLimits,
+        snapshot_in_slots: &BTreeSet<u32>,
+        snapshot_out_slots: &mut BTreeSet<u32>,
+    ) -> Result<(), PlanError> {
+        check_snapshot(at, "snapshot_in", s.snapshot_in, limits)?;
+        check_snapshot(at, "snapshot_out", s.snapshot_out, limits)?;
+        if limits.has_recurrent {
+            match (s.context_len == 0, s.snapshot_in.is_some()) {
+                (true, true) => {
+                    return Err(bad(at, "snapshot_in", "must be None when context_len == 0"))
+                }
+                (false, false) => {
+                    return Err(bad(at, "snapshot_in", "required when context_len > 0"))
+                }
+                _ => {}
+            }
+            let out = match s.snapshot_out {
+                Some(r) => r,
+                None => {
+                    return Err(bad(
+                        at,
+                        "snapshot_out",
+                        "required when the model has recurrent layers",
+                    ))
+                }
+            };
+            if !snapshot_out_slots.insert(out.index) {
                 return Err(bad(
                     at,
-                    "drafts",
-                    format!("drafts[{k}] = {t} >= vocab_size {}", limits.vocab_size),
+                    "snapshot_out",
+                    format!(
+                        "snapshot slot {} is the snapshot_out of another sequence",
+                        out.index
+                    ),
                 ));
             }
-
-            if let Sampling::Seeded {
-                temperature, top_p, ..
-            } = s.sample
-            {
-                if !(temperature.is_finite() && temperature > 0.0) {
-                    return Err(bad(
-                        at,
-                        "sample",
-                        format!("temperature {temperature} must be finite and > 0"),
-                    ));
-                }
-                if !(top_p > 0.0 && top_p <= 1.0) {
-                    return Err(bad(
-                        at,
-                        "sample",
-                        format!("top_p {top_p} must be in (0, 1]"),
-                    ));
-                }
+            if snapshot_in_slots.contains(&out.index) {
+                return Err(bad(
+                    at,
+                    "snapshot_out",
+                    format!(
+                        "snapshot slot {} is also a snapshot_in in this plan",
+                        out.index
+                    ),
+                ));
             }
+        } else {
+            if s.snapshot_in.is_some() {
+                return Err(bad(
+                    at,
+                    "snapshot_in",
+                    "must be None without recurrent layers",
+                ));
+            }
+            if s.snapshot_out.is_some() {
+                return Err(bad(
+                    at,
+                    "snapshot_out",
+                    "must be None without recurrent layers",
+                ));
+            }
+        }
+        Ok(())
+    }
 
-            if !s.embed_spans.is_empty() {
-                let qlen = s.tokens.len() as u64;
-                let mut intervals: Vec<(u32, u32)> = Vec::with_capacity(s.embed_spans.len());
-                for (k, sp) in s.embed_spans.iter().enumerate() {
-                    if sp.rows == 0 {
-                        return Err(bad(
-                            at,
-                            "embed_spans",
-                            format!("embed_spans[{k}].rows must be >= 1"),
-                        ));
-                    }
-                    if u64::from(sp.query_offset) + u64::from(sp.rows) > qlen {
-                        return Err(bad(
-                            at,
-                            "embed_spans",
-                            format!("embed_spans[{k}] range exceeds query_len {qlen}"),
-                        ));
-                    }
-                    if sp.embed.generation == 0 {
-                        return Err(bad(
-                            at,
-                            "embed_spans",
-                            format!("embed_spans[{k}].embed.generation is 0"),
-                        ));
-                    }
-                    intervals.push((sp.query_offset, sp.query_offset + sp.rows));
+    fn check_seq_drafts(
+        at: Option<usize>,
+        s: &SeqStep,
+        limits: &PlanLimits,
+    ) -> Result<(), PlanError> {
+        if s.drafts.len() > MAX_DRAFTS {
+            return Err(bad(
+                at,
+                "drafts",
+                format!(
+                    "{} drafts exceeds the limit of {MAX_DRAFTS}",
+                    s.drafts.len()
+                ),
+            ));
+        }
+        if let Some((k, t)) = s
+            .drafts
+            .iter()
+            .enumerate()
+            .find(|(_, &t)| t >= limits.vocab_size)
+        {
+            return Err(bad(
+                at,
+                "drafts",
+                format!("drafts[{k}] = {t} >= vocab_size {}", limits.vocab_size),
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_seq_sample(at: Option<usize>, s: &SeqStep) -> Result<(), PlanError> {
+        if let Sampling::Seeded {
+            temperature, top_p, ..
+        } = s.sample
+        {
+            if !(temperature.is_finite() && temperature > 0.0) {
+                return Err(bad(
+                    at,
+                    "sample",
+                    format!("temperature {temperature} must be finite and > 0"),
+                ));
+            }
+            if !(top_p > 0.0 && top_p <= 1.0) {
+                return Err(bad(
+                    at,
+                    "sample",
+                    format!("top_p {top_p} must be in (0, 1]"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_seq_embeds(at: Option<usize>, s: &SeqStep) -> Result<(), PlanError> {
+        if !s.embed_spans.is_empty() {
+            let qlen = s.tokens.len() as u64;
+            let mut intervals: Vec<(u32, u32)> = Vec::with_capacity(s.embed_spans.len());
+            for (k, sp) in s.embed_spans.iter().enumerate() {
+                if sp.rows == 0 {
+                    return Err(bad(
+                        at,
+                        "embed_spans",
+                        format!("embed_spans[{k}].rows must be >= 1"),
+                    ));
                 }
-                intervals.sort_unstable();
-                for w in intervals.windows(2) {
-                    if w[1].0 < w[0].1 {
-                        return Err(bad(at, "embed_spans", "overlapping query ranges"));
-                    }
+                if u64::from(sp.query_offset) + u64::from(sp.rows) > qlen {
+                    return Err(bad(
+                        at,
+                        "embed_spans",
+                        format!("embed_spans[{k}] range exceeds query_len {qlen}"),
+                    ));
+                }
+                if sp.embed.generation == 0 {
+                    return Err(bad(
+                        at,
+                        "embed_spans",
+                        format!("embed_spans[{k}].embed.generation is 0"),
+                    ));
+                }
+                intervals.push((sp.query_offset, sp.query_offset + sp.rows));
+            }
+            intervals.sort_unstable();
+            for w in intervals.windows(2) {
+                if w[1].0 < w[0].1 {
+                    return Err(bad(at, "embed_spans", "overlapping query ranges"));
                 }
             }
         }
+        Ok(())
+    }
 
+    fn pack(
+        plan_id: u64,
+        mode: Mode,
+        seqs: Vec<SeqStep>,
+        total_tokens: u64,
+        total_blocks: u64,
+    ) -> StepPlan {
         // Pack. Every count was bounded above, so the u32 casts are lossless.
         let mut plan = StepPlan {
             abi_version: RT_ABI_VERSION,
@@ -888,7 +981,7 @@ impl StepPlan {
             }
             plan.seqs.push(row);
         }
-        Ok(plan)
+        plan
     }
 
     /// Packet ASYNC-1. Marks the named sequences `RT_SEQ_RELAY`: each must
