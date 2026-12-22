@@ -59,6 +59,7 @@ const USAGE: &str =
        om-server recall-store --out FILE [--tokenizer-dir DIR] IDS_FILE...
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
        om-server readout --run-dir DIR [--ledger RHO,DRIVE,THRESHOLD,OCTAVE,AMPLITUDE]
+       om-server decisions --run-dir DIR
        om-server ids --tokenizer-dir DIR --text FILE --max-bytes N --count N --out FILE
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
                        [--device-budget BYTES] [--working-reserve BYTES]
@@ -205,6 +206,11 @@ const USAGE: &str =
                   (default evidence/d2-attention/<os>-<arch>/d2-verify.txt).
                   --replay PATH also writes the replay lines, to find where
                   two machines part.
+  decisions       read a run directory's decision log (verified against its
+                  manifest) and print one line per opening, queued and
+                  admitted request (with its prefix hit), snapshot eviction,
+                  spill, restore and finished request, in log order (stage
+                  OFF's runner, scripts/bench/off_restore.sh, reads it).
   readout         read a run directory's regulator log (verified against its
                   manifest) and print each stream's holding governor after
                   every observation, one TSV row each. --ledger
@@ -362,6 +368,10 @@ enum Command {
     Readout {
         run_dir: PathBuf,
         ledger: Option<om_drive::ledger::LedgerParams>,
+    },
+    /// `decisions`: the snapshot and request lines of a run's decision log.
+    Decisions {
+        run_dir: PathBuf,
     },
     /// `d2 verify`: the four D-2 modules against the check script's vectors.
     D2Verify {
@@ -603,6 +613,23 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     if args.peek().map(String::as_str) == Some("readout") {
         args.next();
         return parse_readout(args);
+    }
+    if args.peek().map(String::as_str) == Some("decisions") {
+        args.next();
+        let (mut run_dir, mut args) = (None, args);
+        while let Some(a) = args.next() {
+            match a.as_str() {
+                "--run-dir" => {
+                    run_dir = Some(PathBuf::from(
+                        args.next().ok_or("--run-dir needs a directory")?,
+                    ))
+                }
+                other => return Err(format!("decisions: unknown argument {other}")),
+            }
+        }
+        return Ok(Command::Decisions {
+            run_dir: run_dir.ok_or("decisions needs --run-dir DIR")?,
+        });
     }
     if args.peek().map(String::as_str) == Some("relay") {
         args.next();
@@ -1350,6 +1377,54 @@ fn parse_readout(mut args: impl Iterator<Item = String>) -> Result<Command, Stri
     })
 }
 
+/// The text `om-server decisions` prints: `manifest=<hex>`, then one line per
+/// decision of the kinds stage OFF's reader needs, in log order, each led by
+/// its kind. Hashes are lowercase hex.
+fn decisions_text(run_dir: &std::path::Path) -> Result<String, String> {
+    use om_sched::record::Decision;
+    use std::fmt::Write as _;
+    let (log, manifest) =
+        om_drive::ledger::read_decision_log(run_dir).map_err(|e| e.to_string())?;
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let mut out = String::new();
+    let _ = writeln!(out, "manifest={manifest}");
+    for r in log.receipts() {
+        let line = match &r.body().decision {
+            Decision::Opened { pages, snapshots } => {
+                format!("opened pages={pages} snapshots={snapshots}")
+            }
+            Decision::Queued {
+                request,
+                prompt_len,
+                ..
+            } => format!("queued request={request} prompt_len={prompt_len}"),
+            Decision::Admitted {
+                request,
+                hit_tokens,
+                ..
+            } => {
+                format!("admitted request={request} hit_tokens={hit_tokens}")
+            }
+            Decision::SnapshotsEvicted { evicted, .. } => format!(
+                "evicted_snapshots {}",
+                evicted.iter().map(|h| hex(h)).collect::<Vec<_>>().join(",")
+            ),
+            Decision::SnapshotSpilled { hash } => format!("spilled hash={}", hex(hash)),
+            Decision::SnapshotRestored { request, hash, .. } => {
+                format!("restored request={request} hash={}", hex(hash))
+            }
+            Decision::Finished {
+                request, generated, ..
+            } => {
+                format!("finished request={request} generated={generated}")
+            }
+            _ => continue,
+        };
+        let _ = writeln!(out, "{line}");
+    }
+    Ok(out)
+}
+
 /// The text `om-server readout` prints: the manifest digest, one TSV row
 /// per stream and observation of the holding governor (Q32.31 raw
 /// integers, `-` for a null), and with a ledger one line per stream and the
@@ -1648,6 +1723,18 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::Decisions { run_dir } = &command {
+        return match decisions_text(run_dir) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("om-server: decisions {}: {e}", run_dir.display());
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Command::RelayVerify { run_dir } = &command {
         return match relay_verify(run_dir) {
             Ok(text) => {
@@ -1721,6 +1808,7 @@ fn main() -> ExitCode {
         | Command::D2Verify { .. }
         | Command::RecallStore { .. }
         | Command::Readout { .. }
+        | Command::Decisions { .. }
         | Command::RelayVerify { .. }
         | Command::RelayReport { .. }
         | Command::Ids { .. } => {
@@ -2200,6 +2288,20 @@ async fn run(
                         p.traces,
                         p.stacked
                     );
+                    if let Some((st, times)) = &end.restore {
+                        eprintln!(
+                            "om-server: restore points: spilled={} spilled_bytes={} restored={} restored_bytes={} dropped_rows={}",
+                            st.spilled, st.spilled_bytes, st.restored, st.restored_bytes, st.dropped_rows
+                        );
+                        // PR-OFF-1 H-OFF-2: one line per spill and restore, in order.
+                        for t in times {
+                            eprintln!(
+                                "om-server: restore point io={} ns={}",
+                                if t.spill { "spill" } else { "restore" },
+                                t.nanos
+                            );
+                        }
+                    }
                 }
             }
             Err(e) => {
@@ -2217,6 +2319,20 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Command, String> {
         parse_args(args.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn decisions_parses_and_needs_a_run_dir() {
+        assert_eq!(
+            parse(&["decisions", "--run-dir", "/r"]),
+            Ok(Command::Decisions {
+                run_dir: "/r".into()
+            })
+        );
+        assert!(parse(&["decisions"]).unwrap_err().contains("--run-dir"));
+        assert!(parse(&["decisions", "--run-dir", "/r", "--x"])
+            .unwrap_err()
+            .contains("unknown argument"));
     }
 
     #[test]

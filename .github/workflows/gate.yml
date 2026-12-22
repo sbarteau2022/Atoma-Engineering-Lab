@@ -156,6 +156,9 @@ jobs:
       - name: "GDN-REPLAY reader: tests"
         run: bash scripts/bench/tests/test_gdn_replay_read.sh
 
+      - name: "OFF reader (PR-OFF-1): tests"
+        run: bash scripts/bench/tests/test_off_restore_read.sh
+
       - name: Reproduction kit (rows that need no M1)
         run: bash scripts/repro/all.sh
 

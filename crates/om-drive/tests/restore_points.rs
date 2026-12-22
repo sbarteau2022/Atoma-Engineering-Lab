@@ -238,8 +238,44 @@ fn the_service_attaches_restore_points_and_serves_the_same_tokens() {
     // The service decides what the driver run decided: one file per spill.
     assert_eq!(files as u64, on.stats.spilled_snapshots);
     assert!(points.join("index.sqlite").exists());
+    // The shutdown hands back what the store did and the wall time of each
+    // spill and restore (PR-OFF-1's runner reads them from om-server's log).
+    let (st, times) = end.restore.clone().expect("restore points were attached");
+    assert_eq!(st.spilled, on.stats.spilled_snapshots);
+    assert_eq!(st.restored, 1);
+    assert_eq!(times.iter().filter(|t| t.spill).count() as u64, st.spilled);
+    assert_eq!(times.iter().filter(|t| !t.spill).count(), 1);
+    assert!(times.iter().all(|t| t.nanos > 0));
     let rec = end.record.expect("a run was written");
     verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    // The decision log, verified against the manifest, names the same work:
+    // the spills, the one restore (for request 4) and request 4's prefix hit.
+    let (log, digest) = om_drive::ledger::read_decision_log(&rec.dir).unwrap();
+    assert_eq!(digest, rec.digest);
+    use om_sched::Decision;
+    let ds: Vec<&Decision> = log.receipts().iter().map(|r| &r.body().decision).collect();
+    let spilled = ds
+        .iter()
+        .filter(|d| matches!(d, Decision::SnapshotSpilled { .. }))
+        .count();
+    assert_eq!(spilled as u64, st.spilled);
+    let restored: Vec<u64> = ds
+        .iter()
+        .filter_map(|d| match d {
+            Decision::SnapshotRestored { request, .. } => Some(*request),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(restored, vec![4]);
+    let hit4 = ds.iter().find_map(|d| match d {
+        Decision::Admitted {
+            request: 4,
+            hit_tokens,
+            ..
+        } => Some(*hit_tokens),
+        _ => None,
+    });
+    assert_eq!(hit4, Some(hits[&4]));
 }
 
 #[test]

@@ -633,6 +633,9 @@ pub struct ShutdownEnd {
     /// The step program's setting and counts over the whole run (packet
     /// T-S1a).
     pub step_program: StepProgramStats,
+    /// Stage OFF: what the restore store did and the wall time of each
+    /// spill and restore, when restore points were attached.
+    pub restore: Option<(crate::restore::RestoreStats, Vec<crate::restore::IoTime>)>,
 }
 
 /// A driver thread and its ingress.
@@ -786,6 +789,7 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
     let overlap = driver.overlap()?;
     let rows = driver.engine_mut().rows_in_one_pass()?;
     let step_program = driver.step_program()?;
+    let restore = driver.restore_stats().zip(driver.restore_times());
     let record = match dir {
         Some(d) => Some(driver.finish(&d)?),
         None => None,
@@ -796,6 +800,7 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
         overlap,
         rows,
         step_program,
+        restore,
     })
 }
 

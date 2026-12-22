@@ -39,6 +39,19 @@ pub struct RestoreStore {
     digests: BTreeMap<[u8; 32], [u8; 32]>,
     /// Files written and read, and bytes moved, since open.
     pub stats: RestoreStats,
+    /// The driver's wall time of each spill and restore, in order (PR-OFF-1's
+    /// H-OFF-2 reads the spills). Measurement only: nothing here enters the
+    /// run record, which stays deterministic.
+    pub times: Vec<IoTime>,
+}
+
+/// One spill or restore as the driver timed it: for a spill, the read of the
+/// slot from the engine and the file's write, sync and rename; for a restore,
+/// the file's read and digest check and the write of the slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IoTime {
+    pub spill: bool,
+    pub nanos: u64,
 }
 
 /// What a store has done since it was opened.
@@ -108,6 +121,7 @@ impl RestoreStore {
             db,
             digests: BTreeMap::new(),
             stats: RestoreStats::default(),
+            times: Vec::new(),
         };
         store.rebuild()?;
         Ok(store)

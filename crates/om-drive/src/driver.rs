@@ -600,6 +600,12 @@ impl Driver {
         self.pipe.restore_points().map(|r| r.stats)
     }
 
+    /// Stage OFF. The wall time of each spill and restore so far, in order
+    /// (measurement only; see [`crate::restore::IoTime`]).
+    pub fn restore_times(&self) -> Option<Vec<crate::restore::IoTime>> {
+        self.pipe.restore_points().map(|r| r.times.clone())
+    }
+
     /// Context pages the receipt recorder read and digested, and digests it
     /// reused because the page was not written since (packet B1-REC).
     pub fn page_digest_counts(&self) -> (u64, u64) {

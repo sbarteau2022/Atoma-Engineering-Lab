@@ -749,7 +749,9 @@ impl Pipeline {
                     "attach_restore_points was not called",
                 ));
             };
-            if matches!(a, IoAction::SpillSnapshot { .. }) {
+            let started = std::time::Instant::now();
+            let spill = matches!(a, IoAction::SpillSnapshot { .. });
+            if spill {
                 let bytes = self.engine.read_snapshot(snap)?;
                 store.spill(hash, &bytes)?;
                 confirmed.push(*hash);
@@ -758,6 +760,9 @@ impl Pipeline {
                 let bytes = store.restore(hash, len)?;
                 self.engine.write_snapshot(snap, &bytes)?;
             }
+            // Measurement only (PR-OFF-1, H-OFF-2): never part of the record.
+            let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            store.times.push(crate::restore::IoTime { spill, nanos });
         }
         for hash in confirmed {
             let applied = self.core.apply(InputEvent::Spilled { hash });
