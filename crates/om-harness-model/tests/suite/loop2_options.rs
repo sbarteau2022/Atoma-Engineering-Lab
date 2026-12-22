@@ -9,6 +9,8 @@
 
 use super::common::om_loop_unlimited as om_loop;
 use super::common::*;
+#[cfg(feature = "edge")]
+use om_harness::DirStore;
 use om_ir::harness_loop::{
     CallRefusal, Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, NoteKind,
 };
