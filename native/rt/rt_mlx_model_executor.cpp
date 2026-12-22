@@ -1031,18 +1031,20 @@ private:
         return mx::split(y, at, -1, *s_);
     }
 
+    // Off Metal there is no row kernel: each row of x [N, 1, H] is the call its own step makes (packet RES).
+    mx::array linear_each_row(const mx::array& x, const QLinear& q) const {
+        std::vector<mx::array> y;
+        for (int r = 0; r < x.shape(0); ++r) y.push_back(linear(row_of(x, r), q));
+        return mx::concatenate(y, 0, *s_);
+    }
+
     // x [N, 1, H], N rows of one or of several sequences: each row's result has the bits linear() gives it alone.
     mx::array linear_rows(const mx::array& x, const QLinear& q) const {
         const int N = x.shape(0), H = x.shape(-1);
         auto flat = mx::reshape(x, {N, H}, *s_);
         // The exact product takes each row on its own already, at any count of rows.
         if (exact_) return mx::reshape(linear(flat, q), {N, 1, q.weight.shape(0)}, *s_);
-        if (!rt::kMlxMetal) {
-            // No row kernel off Metal: each row is the call its own step makes.
-            std::vector<mx::array> y;
-            for (int r = 0; r < N; ++r) y.push_back(linear(row_of(x, r), q));
-            return mx::concatenate(y, 0, *s_);
-        }
+        if (!rt::kMlxMetal) return linear_each_row(x, q);  // no row kernel off Metal (packet RES)
         // One launch takes every row: a thread of rt_qmv_rows holds the same state at any row count (rt_qmv_rows.h,
         // rebuilt 2026-12-21 for H-ROWS-SPILL), and each row keeps the bits it has alone. Splitting the rows over
         // several launches would be chosen from a measured cost of this kernel by launch width; no such cell exists
