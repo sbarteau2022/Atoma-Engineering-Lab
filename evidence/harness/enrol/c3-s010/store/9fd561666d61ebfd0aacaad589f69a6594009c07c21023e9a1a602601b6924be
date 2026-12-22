@@ -1,0 +1,1 @@
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-discover/src/describe.rs. Keep the signature of `describe` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-discover --all-targets` until it is clean. Reply with what you extracted.

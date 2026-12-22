@@ -8,7 +8,7 @@
 use super::common::*;
 use om_harness::{replay_loop, DirStore, LoopLog};
 use om_ir::harness::Digest32;
-use om_ir::harness_loop::{LoopOutcome, LoopPlan};
+use om_ir::harness_loop::{LoopOutcome, LoopPlan, ToolTarget};
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -347,4 +347,38 @@ fn a_run_that_repeats_a_call_and_never_finishes_may_open_a_frontier_goal() {
         ),
         "{run_txt}"
     );
+}
+
+/// A check that fails and is piped into `tail`: the model is told its status
+/// (the second request holds it), the plan declares a shell enrolment reads
+/// as one that reports pipes, and `--pre-pipefail-shell` gives the shell of
+/// before, which says 0.
+#[test]
+fn a_failed_check_behind_a_pipe_is_shown_as_failed() {
+    for (flags, shown, pipefail) in [
+        (&[][..], "exit_code=101\\nno", true),
+        (&["--pre-pipefail-shell"][..], "exit_code=0\\nno", false),
+    ] {
+        let peer = Peer::start(&[
+            "call\tc1\tshell\t{\"script\":\"(echo no; exit 101) | tail -1\"}",
+            "finish-call",
+        ]);
+        let dir = TempDir::new("recorder-pipe");
+        let out = dir.path().join("run");
+        let mut args = vec!["--context-window", "8192", "--token-ceiling", "100000"];
+        args.extend_from_slice(flags);
+        let result = record(&peer, &out, &task_file(&dir), &args);
+        assert!(
+            result.status.success(),
+            "stderr={}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let asked = String::from_utf8(peer.request_body(2)).unwrap();
+        assert!(asked.contains(shown), "{flags:?}: {asked}");
+        let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+        let ToolTarget::Process(tool) = &plan.tool(b"shell").unwrap().1.target else {
+            panic!("the shell is not a process tool");
+        };
+        assert_eq!(om_harness_model::shell::has_pipefail(tool), pipefail);
+    }
 }

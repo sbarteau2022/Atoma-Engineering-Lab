@@ -1,0 +1,10 @@
+seams of crates/om-discover/src/describe.rs::describe (graph sha256=9ba131885f5cb8bfd57b8360994f8a141919c79dfe715d13908ae40fb9df6aff): 4 seams, 4 listed
+hard 0
+soft 0
+use 4
+abi 0
+file 0
+USE crates/om-discover/src/checkpoint.rs:24: imports from checkpoint
+USE crates/om-discover/src/checkpoint.rs:163 in discover: calls from checkpoint::discover
+USE crates/om-discover/src/describe.rs:1056 in from_config_json: calls from describe::from_config_json
+USE crates/om-discover/src/describe.rs:1061 in family_of: calls from describe::family_of

@@ -3767,6 +3767,7 @@ dependencies = [
  "om-discover",
  "om-drive",
  "om-engine-sys",
+ "om-fixed",
  "om-intel",
  "om-ir",
  "om-regulator",

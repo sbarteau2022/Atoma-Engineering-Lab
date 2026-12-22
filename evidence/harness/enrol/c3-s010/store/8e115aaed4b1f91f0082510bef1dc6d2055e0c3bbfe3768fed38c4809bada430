@@ -1,0 +1,3 @@
+- `cargo test -p om-discover`: all tests passed.
+- `cargo clippy -p om-discover --all-targets -- -D warnings`: clean (added `#[allow(clippy::too_many_arguments)]` to `build_layers`).
+- `cargo fmt -p om-discover`: completed with no changes needed beyond formatting.

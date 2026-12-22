@@ -1,0 +1,9 @@
+Extracted in `crates/om-discover/src/describe.rs`:
+
+- `AttentionGeometry` and `attention_geometry(...)`
+- `feed_forward_setup(...)`
+- `kv_sharing(...)`
+- `build_layers(...)`
+- `read_dtype(...)`
+
+`describe` keeps its signature and orchestrates these helpers in the original order. `cargo check -p om-discover --all-targets` is clean.
