@@ -3,20 +3,21 @@
 # (PR-INF-1-M1b). Consumer: scripts/bench/inf1_read.py. The runner R-035 was taken with is this file at 0344473.
 # One sitting of PR-INF-1-M1b: om-server at two commits, mlx_lm.server and oMLX on the same requests, one at a time.
 # With block m1c (PR-INF-1-M1c, 2026-12-22): one om-server arm, now, at a commit with ed03e56's engine, against the
-# same two baselines; arms now, mlxlm, omlx; dry-ours runs the now arm only.
+# same two baselines; arms now, mlxlm, omlx; dry-ours runs the now arm only. With block m1d (PR-INF-1-M1d): now and
+# mlxlm only, and nothing of oMLX is started, read or recorded.
 #   before     A0, om-server of the commit R-035 served        after      A1, om-server of <commit>
 #   nooverlap  A2, A1's binary with --overlap off              mlxlm, omlx  B and C
 #   scripts/bench/inf1_m1.sh <out dir> <commit>             the sitting: 5 rounds, 12 cells an arm. Refused while the
 #                                                           block is a DRAFT.
 #   scripts/bench/inf1_m1.sh <out dir> <commit> dry         one round that keeps no time: counts, refusals, texts
 #   scripts/bench/inf1_m1.sh <out dir> <commit> dry-ours    the same with om-server's three arms only
-#   scripts/bench/inf1_m1.sh <out dir> <commit> <mode> m1c  any mode above, under PR-INF-1-M1c
+#   scripts/bench/inf1_m1.sh <out dir> <commit> <mode> m1c  any mode above, under PR-INF-1-M1c (m1d likewise)
 #   A dry run writes no clock time, and of a server's log only om-server's counts: the servers log their speeds.
 # Order: the table ORDER, and the checkpoint that goes first alternates. For each checkpoint each arm in turn passes the
 # gate, starts its server, answers one discarded warm-up, runs its 6 cells and is stopped.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-USAGE="usage: inf1_m1.sh <out dir> <commit of A1, or of N under m1c> [sitting|dry|dry-ours] [m1b|m1c]"
+USAGE="usage: inf1_m1.sh <out dir> <commit of A1, or of N under m1c> [sitting|dry|dry-ours] [m1b|m1c|m1d]"
 OUT="${1:?$USAGE}"; NEW="${2:?$USAGE}"; MODE="${3:-sitting}"; BLOCK="${4:-m1b}"
 # One line a round, as the block orders the arms.
 ORDER=("before after nooverlap mlxlm omlx"
@@ -30,6 +31,9 @@ case $BLOCK in
     # PR-INF-1-M1c's table: N is now, B mlxlm, C omlx.
     m1c) ORDER=("now mlxlm omlx" "mlxlm omlx now" "omlx now mlxlm" "now omlx mlxlm" "mlxlm now omlx")
         OLD= S7=ed03e56 OURS_ARMS=now PREREG=PR-INF-1-M1c ;;
+    # PR-INF-1-M1d's table: N is now, B mlxlm.
+    m1d) ORDER=("now mlxlm" "mlxlm now" "now mlxlm" "mlxlm now" "now mlxlm")
+        OLD= S7=ed03e56 OURS_ARMS=now PREREG=PR-INF-1-M1d ;;
     *) echo "refused: block $BLOCK" >&2; exit 2 ;;
 esac
 case $MODE in
@@ -38,6 +42,8 @@ case $MODE in
     dry-ours) DRY=(dry) ORDER=("$OURS_ARMS") ;;
     *) echo "refused: mode $MODE" >&2; exit 2 ;;
 esac
+# oMLX is touched only when an arm of the rounds to be run is omlx.
+case " ${ORDER[*]} " in *" omlx "*) OMLX=1 ;; *) OMLX=0 ;; esac
 [ -z "$OLD" ] || OLD=$(git rev-parse --verify "$OLD^{commit}")
 NEW=$(git rev-parse --verify "$NEW^{commit}")
 git merge-base --is-ancestor "$S7" "$NEW" && git diff --quiet "$S7" "$NEW" -- crates native Cargo.lock \
@@ -90,6 +96,7 @@ fi
         "$MODELS"/Qwen3.5-0.8B-{8,4}bit/model.safetensors
     [ "$MODE" != dry-ours ] || exit 0
     "$BASE/mlx-lm/bin/python" -I -c 'import mlx.core as mx, mlx_lm; print("mlx", mx.__version__, "mlx-lm", mlx_lm.__version__)'
+    [ "$OMLX" = 1 ] || { echo "omlx: not an arm of this run"; exit 0; }
     echo "omlx $("$BASE/omlx/bin/omlx" --version)"
     echo "oMLX settings file, the parts that govern a request (no key, no account):"
     python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1]))

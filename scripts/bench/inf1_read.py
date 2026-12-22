@@ -5,6 +5,7 @@
     python3 -I scripts/bench/inf1_read.py <out dir>          PR-INF-1-M1, the sitting of R-035
     python3 -I scripts/bench/inf1_read.py <out dir> m1b      PR-INF-1-M1b
     python3 -I scripts/bench/inf1_read.py <out dir> m1c      PR-INF-1-M1c
+    python3 -I scripts/bench/inf1_read.py <out dir> m1d      PR-INF-1-M1d
 
 Exit 0 when the files could be read, whatever they say; a broken or missing line is exit 1 and names itself. Files of
 a dry run hold no times: the conditions are read and no figure is made.
@@ -25,12 +26,13 @@ BLOCKS = {
             20261216,
             (("after", "before"), ("nooverlap", "before"))),
     "m1c": (("now", "mlxlm", "omlx"), (("now", "mlxlm"), ("now", "omlx")), 20261222, ()),
+    "m1d": (("now", "mlxlm"), (("now", "mlxlm"),), 20261222, ()),
 }
 CELLS = [(q, size, n) for q in ("8bit", "4bit") for size in (4000, 16000) for n in (1, 2, 4)]
 METRICS = ("ttft ms", "decode tok/s", "aggregate tok/s")
 NEW, ROUNDS, RESAMPLES = 256, 5, 10000
 BAND = (0.965, 1.035)  # PR-INF-1-M1b and -M1c: a median ratio in here is reported and decides no packet
-BANDED = ("m1b", "m1c")
+BANDED = ("m1b", "m1c", "m1d")
 
 
 def stop(why):
@@ -258,6 +260,6 @@ def main(out, block="m1"):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3) or sys.argv[2:] not in ([], ["m1"], ["m1b"], ["m1c"]):
-        stop("usage: inf1_read.py <out dir> [m1|m1b|m1c]")
+    if len(sys.argv) not in (2, 3) or sys.argv[2:] not in ([], ["m1"], ["m1b"], ["m1c"], ["m1d"]):
+        stop("usage: inf1_read.py <out dir> [m1|m1b|m1c|m1d]")
     main(*sys.argv[1:])
