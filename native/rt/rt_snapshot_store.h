@@ -14,6 +14,7 @@
 #endif
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace rt {
@@ -22,13 +23,25 @@ namespace rt {
 // Packet RES, ONE_MIND.md 8.4.25. A snapshot's contents as the evaluated arrays of the step that made them, in the
 // order of the row and covering all of it: float32, or bfloat16 that widens to the row's float32 exactly. Arrays are
 // immutable, and MLX reuses a buffer only when nothing else holds it, so what is held here does not change.
+// Packet GDB, ONE_MIND.md 8.4.26. A state that is row `row` of `pass`, the states of all the sequences of one pass.
+struct StateRow {
+    mlx::core::array pass;
+    int row;
+};
 struct HeldState {
     struct Part {
         uint64_t at;  // first float of the row this part holds
         mlx::core::array array;
+        std::optional<StateRow> in;  // `array` is this row of it
     };
     std::vector<Part> parts;
-    const mlx::core::array& at(uint64_t first_float) const;
+    const mlx::core::array& at(uint64_t first_float) const { return part(first_float).array; }
+    // Null when the part that starts there is no pass's row.
+    const StateRow* row_at(uint64_t first_float) const {
+        const Part& p = part(first_float);
+        return p.in ? &*p.in : nullptr;
+    }
+    const Part& part(uint64_t first_float) const;
     void copy_to(float* row) const;
 };
 #endif
@@ -66,6 +79,9 @@ public:
     // Packet RES. Writes the row of every slot that holds arrays and that no plan pins, so that what is held stays
     // what the plans in flight name.
     void settle_unpinned();
+    // Writes `snap`'s row if the slot holds arrays (nothing if it does not), for a reader that takes the row from
+    // the pool array itself: the step program, whose traced input is the pool and a row number (packet T-S1a).
+    void settle_row(rt_snapshot_ref snap);
     void set_residency(bool on);
     struct StateCounts {
         uint64_t held = 0;     // slots holding arrays now

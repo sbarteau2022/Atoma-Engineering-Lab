@@ -2893,6 +2893,28 @@ These are observations across the sources, offered as input to stage I6. They ar
 
 ---
 
+### A-KERN.6 Sweep of late-2026 preprints and code (2026-12-21)
+
+Five parallel passes, one per kernel family, covered preprints from mid-November to 2026-12-21 and the code released with them. The reports are in `evidence/intake/kernel-sweep-2026-12/`: `SUMMARY.md` plus one per family (quantized mat-vec, decode attention, linear attention and GDN, integer and deterministic, Metal step runtime). Each report lists its search record and marks which papers were read only as abstracts. The engine thread checked the commits that change our plan against the cloned source: MLX e9ad529 (#5126), 1e90e424 (#5174), 5beed19 (#4922), 9ef1889 (#4973), 245dac1 (#5100); llama.cpp d35dc4d (#31669); mlx-lm e9308d7 (#1559). One correction: on the M1, #4973 routes SDPA to the split kernel from 9 rows (`gen < 15 ? 8 : 32`), not from 3. Nothing here was reproduced by us.
+
+- *Nothing replaces our M1 kernels.* No released kernel on any GPU does integer GDN, exact attention whose answer is the same for every split count, or a whole integer decode on Metal. Unison (arXiv 2612.08359, code not released) is the nearest design and the only cross-vendor bit-exact result on an Apple GPU (M5 Max). It rounds ties to even, as we do, on a coarser grid.
+- *Taken as ideas that leave our bits alone:*
+  - per-KV-head FX attention launch;
+  - GDN replay instead of rollback in verify (llama.cpp #31669);
+  - mlx-lm's packed serial GDN kernel for float mode (#1559, MIT);
+  - x-interleave in the float row kernel (metalSPARSE, arXiv 2611.14545);
+  - an exhaustive 32-bit check of the scalar ops, and Unison's "0 changed answers vs fp32" bar;
+  - a census of stalled decay updates in H-FX-3 (arXiv 2612.29580), with a Weyl-dither fallback (arXiv 2609.39185, ssm-dither@5fd80de, MIT);
+  - lithos-metal's dispatch probe (6653b7d, Apache-2.0) as an M1 tool.
+- *MLX upgrade hazards:*
+  - #5126 drops the cached gated-delta chunk that our chunk pin relies on;
+  - #4973 routes SDPA by row count;
+  - #5100 rewrites affine qmv.
+  
+  #5174 (host encode, -12% on M5 Max by its author) is the gain that comes with the bump.
+- *Command-buffer expectations:* Apple measurements from October to December put dispatch removal at 0 to 8% at batch 1, with persistent kernels neutral or slower (arXiv 2610.31479 and two probes). lithos-metal's ICB replay of Qwen3.5-0.8B reached 0.96x mlx-lm on an M5 Pro, by its authors' count.
+- *CUDA, later:* Humming with `use_batch_invariant`, FlashInfer with a fixed split, vLLM's fused GDN decode, and int8-MMA digit splitting for exact sums (Unison, tritify@db52e0c).
+
 ## A-PREFIX — Prefix and KV reuse
 
 ### A-PREFIX.0 Search record (stage I5)

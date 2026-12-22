@@ -1,0 +1,10 @@
+inputs 1047821
+function    differ  sub input  sub output  neither | differ from the C++ twin run with flush-to-zero
+exp            532          0         532        0 | 0
+log           4095       4095           0        0 | 0
+log1p            0          0           0        0 | 0
+recip        11259       3071        8188        0 | 0
+rsqrt         4095       4095           0        0 | 0
+sigmoid        532          0         532        0 | 0
+silu          8576       4093        4483        0 | 0
+softplus       532          0         532        0 | 0

@@ -74,6 +74,7 @@ pub mod map;
 mod pipeline;
 pub mod policy;
 pub mod record;
+pub mod restore;
 pub mod run;
 pub mod width;
 mod writer;

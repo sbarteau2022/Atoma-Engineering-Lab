@@ -23,6 +23,7 @@ members = [
     "crates/om-memory",
     "crates/om-telemetry",
     "crates/om-code",
+    "crates/om-pmath",
     "crates/om-hosted",
     "crates/om-mind",
     "crates/om-ple",

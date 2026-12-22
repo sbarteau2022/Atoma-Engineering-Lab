@@ -66,7 +66,7 @@ use crate::driver::{DriveError, DriveStats, Driver, Outcome, ShutdownMode};
 use crate::policy::refuse;
 use crate::run::RunRecord;
 use om_core::Identity;
-use om_engine_sys::engine::{OverlapStats, StateCounts};
+use om_engine_sys::engine::{OverlapStats, StateCounts, StepProgramStats};
 use om_ir::text::Span;
 use om_ir::OmError;
 use om_sched::types::{Lane, Request, RequestSampling};
@@ -632,6 +632,12 @@ pub struct ShutdownEnd {
     /// Passes that computed several sequences' rows, and those rows
     /// (`Engine::rows_in_one_pass`).
     pub rows: (u64, u64),
+    /// The step program's setting and counts over the whole run (packet
+    /// T-S1a).
+    pub step_program: StepProgramStats,
+    /// Stage OFF: what the restore store did and the wall time of each
+    /// spill and restore, when restore points were attached.
+    pub restore: Option<(crate::restore::RestoreStats, Vec<crate::restore::IoTime>)>,
 }
 
 /// A driver thread and its ingress.
@@ -785,6 +791,8 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
     let overlap = driver.overlap()?;
     let states = driver.engine_mut().state_counts()?;
     let rows = driver.engine_mut().rows_in_one_pass()?;
+    let step_program = driver.step_program()?;
+    let restore = driver.restore_stats().zip(driver.restore_times());
     let record = match dir {
         Some(d) => Some(driver.finish(&d)?),
         None => None,
@@ -795,6 +803,8 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
         overlap,
         states,
         rows,
+        step_program,
+        restore,
     })
 }
 
@@ -806,6 +816,20 @@ impl Service {
         spec: EngineSpec,
         identity: Identity,
         ingress: usize,
+    ) -> Result<Service, OmError> {
+        Service::spawn_with_restore(cfg, spec, identity, ingress, None)
+    }
+
+    /// [`Service::spawn`], with the restore-point store (stage OFF,
+    /// ONE_MIND.md §3.4.5.6) attached right after the driver opens. `Some`
+    /// needs a scheduler that spills checkpoints and refuses otherwise; a
+    /// scheduler that spills with `None` stops at its first spill, by name.
+    pub fn spawn_with_restore(
+        cfg: DriveConfig,
+        spec: EngineSpec,
+        identity: Identity,
+        ingress: usize,
+        restore: Option<std::path::PathBuf>,
     ) -> Result<Service, OmError> {
         if ingress == 0 {
             return Err(refuse(
@@ -819,7 +843,13 @@ impl Service {
         let join = std::thread::Builder::new()
             .name("om-drive".to_string())
             .spawn(move || {
-                let driver = match Driver::open(cfg, &spec, identity) {
+                let opened = Driver::open(cfg, &spec, identity).and_then(|mut d| {
+                    if let Some(dir) = &restore {
+                        d.attach_restore_points(dir)?;
+                    }
+                    Ok(d)
+                });
+                let driver = match opened {
                     Ok(d) => {
                         let _ = ready_tx.send(Ok(()));
                         d

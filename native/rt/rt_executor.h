@@ -38,9 +38,21 @@ struct OverlapCounts {
     uint64_t enqueued = 0, used = 0, dropped = 0;
 };
 
-// Packet S-7c: passes that computed one token of each of several sequences, and the sequences' steps in them.
+// Packet S-7c: passes that computed one token of each of several sequences, and the sequences' steps in them. Packet
+// GDB: `joined`, the passes built with their recurrent states copied side by side first.
 struct RowCounts {
-    uint64_t passes = 0, rows = 0;
+    uint64_t passes = 0, rows = 0, joined = 0;
+};
+
+// Packet T-S1a (rt_engine_step_program_get): keys traced, steps run through a program, traces MLX made.
+struct StepProgramCounts {
+    uint64_t programs = 0, steps = 0, traces = 0;
+    uint64_t stacked = 0;  // projection groups read as one stacked matmul (RT_STEP_PROGRAM_FUSED)
+};
+
+// Packet GDN-REPLAY (rt_engine_gdn_verify_get): verify passes committed by replay, and the row updates they ran.
+struct GdnVerifyCounts {
+    uint64_t replays = 0, replayed_rows = 0;
 };
 
 // Packet MEM-1: what the executor's allocator holds, for the whole process (rt_memory_stats).
@@ -74,6 +86,22 @@ public:
     // A page or a snapshot is about to change outside a step: whatever was enqueued ahead is discarded.
     virtual void pools_changed() {}
     virtual OverlapCounts overlap_counts() const { return {}; }
+    // Packet T-S1a, rt_engine_set_step_program. An executor without a step program refuses any mode but off.
+    virtual void set_step_program(uint32_t mode) {
+        if (mode != RT_STEP_PROGRAM_OFF) fail(RT_UNSUPPORTED, "this executor has no step program");
+    }
+    virtual StepProgramCounts step_program_counts() const { return {}; }
+    // Packet T-S1c, rt_engine_set_math. An executor without pinned math refuses RT_MATH_PINNED.
+    virtual void set_math(uint32_t mode) {
+        if (mode != RT_MATH_LIBRARY) fail(RT_UNSUPPORTED, "this executor has no pinned math");
+    }
+    virtual uint64_t pinned_nodes() const { return 0; }
+    // Packet GDN-REPLAY, rt_engine_set_gdn_verify. An executor with no verify pass takes only KEEP (it has nothing
+    // to replay, so the setting changes nothing there).
+    virtual void set_gdn_verify(uint32_t mode) {
+        if (mode != RT_GDN_VERIFY_KEEP) fail(RT_UNSUPPORTED, "this executor has no verify pass to replay");
+    }
+    virtual GdnVerifyCounts gdn_verify_counts() const { return {}; }
     // Packet MEM-1, rt_engine_memory_get and rt_engine_set_cache_limit.
     virtual MemoryCounts memory_counts() const { fail(RT_UNSUPPORTED, "this executor does not allocate through MLX"); }
     virtual void set_cache_limit(uint64_t) { fail(RT_UNSUPPORTED, "this executor keeps no buffer cache to bound"); }
@@ -110,6 +138,12 @@ std::unique_ptr<Executor> make_reference_executor(const rt_model_desc& model, ui
 // Full ABI v2 model-descriptor validation (rules in rt_abi.h). Shared by
 // rt_engine_create and the executors. Throws Failure(RT_INVALID_ARGUMENT).
 void validate_model(const rt_model_desc& model);
+
+// Checks an rt_weight_conventions against its rt_weights_desc (rules in
+// rt_abi.h, packet MC-1). Needs no executor, so an engine built without MLX
+// checks it too. Throws RT_INVALID_ARGUMENT naming the field.
+void validate_weight_conventions(const rt_weights_desc& w, const rt_weight_conventions& c);
+
 
 // Model shape derived from a descriptor (attention vs recurrent layer counts).
 ModelShape model_shape(const rt_model_desc& model);

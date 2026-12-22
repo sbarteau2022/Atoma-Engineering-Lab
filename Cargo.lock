@@ -3579,6 +3579,7 @@ dependencies = [
  "om-regulator",
  "om-sched",
  "om-torus",
+ "rusqlite",
  "sha2 0.10.9",
 ]
 
@@ -3714,6 +3715,10 @@ dependencies = [
  "serde_json",
  "tungstenite",
 ]
+
+[[package]]
+name = "om-pmath"
+version = "0.1.0"
 
 [[package]]
 name = "om-regulator"
