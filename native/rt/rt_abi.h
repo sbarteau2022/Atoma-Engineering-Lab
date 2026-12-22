@@ -736,20 +736,24 @@ int32_t rt_engine_completion_set(rt_engine* engine, uint32_t mode, rt_error* err
 int32_t rt_engine_set_content_check(rt_engine* engine, uint32_t on, rt_error* err);
 
 /* Packet S-7b, ONE_MIND.md §8.4.7, under finding F2 of
- * evidence/review/k10-k11-arms-R15.txt. on = 1: after a plan of one sequence
- * with one token, greedy and without logits, the executor enqueues that
- * sequence's next step before it has read this one's token. The next plan
- * uses it if it names the same sequence, length, token, pages and snapshot,
- * and else discards it. What a step enqueued ahead computes stays in arrays
- * of its own until a plan uses it: no page, snapshot or receipt shows it. Only
+ * evidence/review/k10-k11-arms-R15.txt. on = 1: after a plan whose sequences
+ * all have one token, greedy and without logits, and run in one pass, the
+ * executor enqueues the next step of each before it has read this one's
+ * tokens. The next plan uses them if each of its sequences names the length,
+ * token, pages and snapshot of the step held for it, and else discards them
+ * all. The plan must have the same sequences: a pass is used whole or not at
+ * all, because the kernels it ran depend on how many it had. Freeing, copying
+ * or writing any page or snapshot through this interface discards what is
+ * held too. What a step enqueued ahead computes stays in arrays of its own
+ * until a plan uses it: no page, snapshot or receipt shows it. Only
  * before the first rt_submit, RT_BUSY after. Excludes
  * rt_engine_set_content_check(1), in either order. RT_UNSUPPORTED on an
  * executor that has none. Added without a struct change to an existing
  * struct, so RT_ABI_VERSION stays 3. */
 int32_t rt_engine_set_overlap(rt_engine* engine, uint32_t on, rt_error* err);
 
-/* The sequence takes no more steps, whatever the cause. A step enqueued ahead
- * for it is discarded, and on return nothing on the GPU reads its pages. The
+/* The sequence takes no more steps, whatever the cause. A pass enqueued ahead
+ * with it is discarded whole, and on return nothing on the GPU reads its pages. The
  * caller says this before it reuses them. RT_BUSY while a step that names
  * this sequence is queued or running (packet ASYNC-1: a step in flight for
  * other sequences no longer refuses it, since the depth-2 loop ends a
@@ -759,11 +763,36 @@ int32_t rt_engine_end_sequence(rt_engine* engine, uint64_t seq_id, rt_error* err
 
 typedef struct rt_overlap_stats {
     uint32_t on;
-    uint32_t held;     /* 1: a step is enqueued ahead now */
+    uint32_t held;     /* steps enqueued ahead now, one a sequence */
     uint64_t enqueued; /* == used + dropped + held */
     uint64_t used;
     uint64_t dropped;
 } rt_overlap_stats; /* 32 bytes */
+
+/* Packet RES, ONE_MIND.md 8.4.25. on = 1 (the default): a snapshot slot a step
+ * wrote holds the step's own output arrays, and its pool row is written only
+ * when something needs the row. on = 0: the row is written at the end of every
+ * step. No byte any call returns differs. Only before the first rt_submit,
+ * RT_BUSY after. An executor that writes rows itself holds nothing either way. */
+int32_t rt_engine_set_state_residency(rt_engine* engine, uint32_t on, rt_error* err);
+/* held: slots holding arrays now. kept: states put in a slot as arrays.
+ * settled: of those, the ones whose row was written after all. leased: leases
+ * given out. */
+int32_t rt_engine_state_get(const rt_engine* engine, uint64_t* held, uint64_t* kept, uint64_t* settled,
+                            uint64_t* leased, rt_error* err);
+
+/* A counted reference to the arrays an unpinned snapshot holds. *out is NULL,
+ * with RT_OK, when its contents are its pool row: read them with
+ * rt_snapshot_read_raw. The arrays keep their bytes until the lease is freed,
+ * whatever happens to the slot or the engine. *parts is how many there are. */
+typedef struct rt_state_lease rt_state_lease;
+int32_t rt_snapshot_lease(rt_engine* engine, rt_snapshot_ref snap, rt_state_lease** out, uint32_t* parts,
+                          rt_error* err);
+/* The snapshot's bytes as `count` == *parts pieces: end to end they are what
+ * rt_snapshot_read_raw gives. The pointers live as long as the lease. Any
+ * thread, one at a time for one lease. */
+int32_t rt_state_lease_read(rt_state_lease* lease, const void** data, uint64_t* bytes, uint32_t count, rt_error* err);
+void rt_state_lease_free(rt_state_lease* lease); /* NULL does nothing; any thread */
 
 int32_t rt_engine_overlap_get(const rt_engine* engine, rt_overlap_stats* out, rt_error* err);
 

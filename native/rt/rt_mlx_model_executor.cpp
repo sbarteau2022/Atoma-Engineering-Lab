@@ -39,6 +39,7 @@
 // branch in run_seq(). It is proven by the parity run PR-MLX-1 and by nothing
 // else.
 #include "rt_mlx_model_executor.h"
+#include "rt_mlx_copy.h"
 #include "rt_mlx_device.h"
 #include "rt_paged_sdpa.h"
 #include "rt_sampling.h"
@@ -55,12 +56,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#if defined(__APPLE__)
-#include <dispatch/dispatch.h>
-#else
-#include <thread>
-#endif
-#include <type_traits>
 #include <unordered_set>
 #include <time.h>
 #include <memory>
@@ -227,82 +222,6 @@ void rt_scatter_kv_rows(const mx::array& src, uint32_t Hkv, uint32_t D, uint32_t
             for (uint32_t d = 0; d < D; ++d) q[d] = p[int64_t(d) * sd];
         }
     }
-}
-
-// Fork-join over [0, n): GCD's global queue on macOS, plain threads elsewhere (PORT-0). Bodies must not throw
-// (callers validate first). Every index is run exactly once on either path; bodies write disjoint rows.
-template <class F>
-void rt_parallel_for(size_t n, F&& f) {
-    if (n <= 1) {
-        for (size_t i = 0; i < n; ++i) f(i);
-        return;
-    }
-#if defined(__APPLE__)
-    struct Ctx {
-        F* f;
-    } ctx{&f};
-    dispatch_apply_f(n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), &ctx,
-                     [](void* c, size_t i) { (*static_cast<Ctx*>(c)->f)(i); });
-#else
-    const size_t hw = std::max<size_t>(1, std::thread::hardware_concurrency());
-    const size_t workers = std::min(n, hw);
-    std::vector<std::thread> pool;
-    pool.reserve(workers - 1);
-    for (size_t w = 1; w < workers; ++w)
-        pool.emplace_back([&f, w, workers, n] {
-            for (size_t i = w; i < n; i += workers) f(i);
-        });
-    for (size_t i = 0; i < n; i += workers) f(i);
-    for (auto& t : pool) t.join();
-#endif
-}
-
-// Row-major bit copy of an evaluated bfloat16 array (any shape/strides) into a contiguous destination.
-inline float rt_to_f32(float v) { return v; }
-inline float rt_to_f32(uint16_t b) {  // bfloat16 bits: the high half of a float32
-    const uint32_t u = uint32_t(b) << 16;
-    float f;
-    std::memcpy(&f, &u, sizeof f);
-    return f;
-}
-
-// Row-major copy of an evaluated array (any shape/strides) of element type S (float32 or bfloat16 bits) into a
-// contiguous float32 destination. bfloat16 widens exactly.
-template <class S>
-void rt_copy_flat_f32_as(const mx::array& a, float* dst) {
-    const S* p = a.data<S>();
-    const int nd = int(a.ndim());
-    if (a.flags().row_contiguous) {
-        const size_t n = a.size();
-        if constexpr (std::is_same_v<S, float>) std::memcpy(dst, p, n * sizeof(float));
-        else for (size_t i = 0; i < n; ++i) dst[i] = rt_to_f32(p[i]);
-        return;
-    }
-    if (nd == 0) {
-        dst[0] = rt_to_f32(p[0]);
-        return;
-    }
-    const auto& sh = a.shape();
-    const auto& st = a.strides();
-    const int64_t inner = sh[size_t(nd - 1)], sti = st[size_t(nd - 1)];
-    const int64_t total = int64_t(a.size());
-    if (total == 0) return;
-    std::vector<int64_t> idx(size_t(nd), 0);
-    for (int64_t out = 0; out < total; out += inner) {
-        int64_t off = 0;
-        for (int k = 0; k < nd - 1; ++k) off += idx[size_t(k)] * st[size_t(k)];
-        for (int64_t j = 0; j < inner; ++j) dst[out + j] = rt_to_f32(p[off + j * sti]);
-        for (int k = nd - 2; k >= 0; --k) {
-            if (++idx[size_t(k)] < sh[size_t(k)]) break;
-            idx[size_t(k)] = 0;
-        }
-    }
-}
-
-// The caller has checked that `a` is float32 or bfloat16.
-void rt_copy_flat_f32(const mx::array& a, float* dst) {
-    if (a.dtype() == mx::float32) rt_copy_flat_f32_as<float>(a, dst);
-    else rt_copy_flat_f32_as<uint16_t>(a, dst);
 }
 
 bool ends_with(const std::string& s, const std::string& suffix) {
@@ -567,7 +486,10 @@ public:
         }
         // Packet S-7c. A model whose matrices the kernel does not have runs each sequence in its own pass.
         verify_arm_ = st.test_arm == RT_MLX_ARM_VERIFY;
-        rows_ = (st.test_arm == RT_MLX_ARM_NONE || verify_arm_) && attn_read_ == RT_MLX_ATTN_PAGED_DECODE && rows_take_every_matrix();
+        // Off Metal there is no paged read: the pass gathers each sequence's K/V as its own step does (packet RES).
+        const uint32_t rows_read = rt::kMlxMetal ? RT_MLX_ATTN_PAGED_DECODE : RT_MLX_ATTN_GATHER_SDPA;
+        rows_ = (st.test_arm == RT_MLX_ARM_NONE || (verify_arm_ && rt::kMlxMetal)) && attn_read_ == rows_read &&
+                rows_take_every_matrix();
         if (verify_arm_ && !rows_)
             fail(RT_UNSUPPORTED, Diag("mlx executor: the verify arm needs the paged read and the row kernel for every "
                                       "matrix of the model")
@@ -590,7 +512,7 @@ public:
         try {
             drop_ahead();
         } catch (...) {
-            ahead_.reset();
+            ahead_.clear();
         }
         w_.reset();
         t_.clear();
@@ -609,7 +531,8 @@ public:
     void end_sequence(uint64_t seq_id) override {
         if (!overlap_) return;
         std::lock_guard<std::mutex> lk(ahead_mu_);
-        if (ahead_ && ahead_->seq_id == seq_id) drop_ahead();
+        // The whole pass goes: what is left of it could only be claimed by a plan of fewer sequences (take_ahead).
+        if (std::any_of(ahead_.begin(), ahead_.end(), [&](const Ahead& a) { return a.seq_id == seq_id; })) drop_ahead();
     }
     void pools_changed() override {
         if (!overlap_) return;
@@ -619,7 +542,7 @@ public:
     OverlapCounts overlap_counts() const override {
         std::lock_guard<std::mutex> lk(ahead_mu_);
         OverlapCounts c = counts_;
-        c.held = ahead_.has_value();
+        c.held = uint32_t(ahead_.size());
         return c;
     }
 
@@ -915,8 +838,13 @@ private:
     // x [N, 1, H], N rows of one or of several sequences: each row's result has the bits linear() gives it alone.
     mx::array linear_rows(const mx::array& x, const QLinear& q) const {
         const int N = x.shape(0), H = x.shape(-1);
-        auto flat = mx::reshape(x, {N, H}, *s_);
         std::vector<mx::array> y;
+        if (!rt::kMlxMetal) {
+            // No row kernel off Metal: each row is the call its own step makes.
+            for (int r = 0; r < N; ++r) y.push_back(linear(row_of(x, r), q));
+            return mx::concatenate(y, 0, *s_);
+        }
+        auto flat = mx::reshape(x, {N, H}, *s_);
         // kQmvRowsPerCall rows a launch (rt_qmv_rows.h, H-ROWS-SPILL); each row keeps the bits it has alone.
         for (int at = 0; at < N; at += kQmvRowsPerCall) {
             const int to = std::min(N, at + kQmvRowsPerCall);
@@ -925,9 +853,9 @@ private:
         }
         return mx::reshape(y.size() == 1 ? y[0] : mx::concatenate(y, 0, *s_), {N, 1, q.weight.shape(0)}, *s_);
     }
-    // Whether every matrix of the model's decode step has the kernel linear_rows uses.
+    // Whether linear_rows can run every matrix of the model's decode step: on Metal the row kernel must take it, off
+    // Metal linear() takes any. The feed-forward must be dense either way.
     bool rows_take_every_matrix() const {
-        if (!rt::kMlxMetal) return false;  // rt_qmv_rows is a Metal kernel; off Metal every row takes linear()
         std::vector<const QLinear*> all{&w_->embed_tokens};
         if (w_->lm_head) all.push_back(&*w_->lm_head);
         for (size_t i = 0; i < layers_.size(); ++i) {
@@ -939,7 +867,7 @@ private:
                 if (*q) all.push_back(&**q);
         }
         for (const QLinear* q : all)
-            if (!rt_qmv_rows_takes(q->scales, q->group, q->bits)) return false;
+            if (rt::kMlxMetal && !rt_qmv_rows_takes(q->scales, q->group, q->bits)) return false;
         return true;
     }
 
@@ -1066,6 +994,14 @@ private:
         return linear(swiglu(linear(x, *lw.ff_gate_proj), linear(x, *lw.ff_up_proj)), *lw.ff_down_proj);
     }
 
+    mx::array sdpa(const mx::array& q, const mx::array& k, const mx::array& v, float scale, const char* mask) const {
+#if defined(MLX_VERSION_NUMERIC) && MLX_VERSION_NUMERIC >= 32005
+        return mx::fast::scaled_dot_product_attention(q, k, v, scale, -1, mask, std::nullopt, std::nullopt, false, *s_);
+#else
+        return mx::fast::scaled_dot_product_attention(q, k, v, scale, mask, std::nullopt, std::nullopt, false, *s_);
+#endif
+    }
+
     // Full attention. x [1, L, H]. Context is either past_k/past_v [1, Hkv, C, D] (gathered), or kv_pool with
     // block_table_u32 (paged kernel, single-token steps only).
     mx::array attention(const mx::array& x, uint32_t li, uint32_t ctx, const std::optional<mx::array>& past_k,
@@ -1133,13 +1069,7 @@ private:
         } else {
             auto keys = past_k ? mx::concatenate({*past_k, k}, 2, *s_) : k;
             auto vals = past_v ? mx::concatenate({*past_v, v}, 2, *s_) : v;
-#if defined(MLX_VERSION_NUMERIC) && MLX_VERSION_NUMERIC >= 32005
-            y = mx::fast::scaled_dot_product_attention(q, keys, vals, Ld.attn_scale, -1, L > 1 ? "causal" : "",
-                                                        std::nullopt, std::nullopt, false, *s_);
-#else
-            y = mx::fast::scaled_dot_product_attention(q, keys, vals, Ld.attn_scale, L > 1 ? "causal" : "",
-                                                        std::nullopt, std::nullopt, false, *s_);
-#endif
+            y = sdpa(q, keys, vals, Ld.attn_scale, L > 1 ? "causal" : "");
             y = mx::reshape(mx::transpose(y, {0, 2, 1, 3}, *s_), {1, L, Hq * D}, *s_);
         }
         if (cfg_.attn_output_gate) y = sig_mul(y, gate);
@@ -1266,8 +1196,18 @@ private:
         }
     };
 
+    // What one sequence's step needs of the plan, checked.
+    struct StepIn {
+        const rt_seq_plan* plan;
+        std::vector<uint32_t> tokens;
+        uint32_t ctx;
+        const rt_page_ref* blocks;
+        bool has_snap_in, gpu_greedy;
+    };
+
     // K-11 arm (a): the step after the last one run, enqueued before that one's token was read. It reads pages
     // [0, ctx) of the pool before the plan that names them arrives; the plan must then name the same ones.
+    // One of these a sequence: a pass of several sequences enqueues the next pass the same way (rows ahead).
     struct Ahead {
         uint64_t seq_id;
         uint32_t ctx;
@@ -1279,20 +1219,50 @@ private:
     // Discards the step enqueued ahead. Its K/V rows and recurrent state are arrays of its own graph: nothing of it is
     // in a page or a snapshot. The wait is for its reads of the pages, which the caller may be about to reuse.
     void drop_ahead() const {
-        if (!ahead_) return;
+        if (ahead_.empty()) return;
         mx::synchronize(*s_);
-        ahead_.reset();
-        ++counts_.dropped;
+        counts_.dropped += ahead_.size();
+        ahead_.clear();
     }
-    bool ahead_is(const rt_seq_plan& s, uint32_t token, const rt_page_ref* blocks) const {
-        if (!ahead_ || ahead_->seq_id != s.seq_id || ahead_->ctx != s.context_len || ahead_->token != token ||
-            ahead_->blocks.size() > s.block_count || ahead_->snap.index != s.snapshot_in.index ||
-            ahead_->snap.generation != s.snapshot_in.generation)
+    static bool ahead_is(const Ahead& a, const StepIn& in) {
+        const rt_seq_plan& s = *in.plan;
+        if (a.seq_id != s.seq_id || a.ctx != s.context_len || a.token != in.tokens[0] ||
+            a.blocks.size() > s.block_count || a.snap.index != s.snapshot_in.index ||
+            a.snap.generation != s.snapshot_in.generation)
             return false;
-        for (size_t b = 0; b < ahead_->blocks.size(); ++b)
-            if (ahead_->blocks[b].index != blocks[b].index || ahead_->blocks[b].generation != blocks[b].generation)
+        for (size_t b = 0; b < a.blocks.size(); ++b)
+            if (a.blocks[b].index != in.blocks[b].index || a.blocks[b].generation != in.blocks[b].generation)
                 return false;
         return true;
+    }
+    // The pass enqueued ahead, in `in`'s order, if it was built for exactly these sequences and each plan is the one it
+    // was built for; else it is discarded and the result is empty. Part of a pass is never claimed: which kernels a
+    // pass runs depends on how many rows it has, and the receipt names them from the plan. Nothing is held on return.
+    std::vector<StepGraph> take_ahead(const std::vector<StepIn>& in) const {
+        std::vector<size_t> at;
+        for (const StepIn& s : in)
+            for (size_t i = 0; i < ahead_.size(); ++i)
+                if (s.gpu_greedy && ahead_is(ahead_[i], s)) at.push_back(i);
+        std::vector<StepGraph> out;
+        if (at.size() != in.size() || ahead_.size() != in.size()) {
+            drop_ahead();
+            return out;
+        }
+        for (size_t i : at) out.push_back(std::move(ahead_[i].graph));
+        counts_.used += at.size();
+        ahead_.clear();
+        return out;
+    }
+    // Holds `next`, already enqueued, as the step after the one `in` plans.
+    void hold_ahead(const std::vector<StepIn>& in, std::vector<StepGraph> next) const {
+        const uint32_t P = layout_.page_tokens;
+        for (size_t i = 0; i < in.size(); ++i) {
+            const StepIn& s = in[i];
+            ahead_.push_back(Ahead{s.plan->seq_id, s.ctx + 1, std::nullopt,
+                                   {s.blocks, s.blocks + (s.ctx + 1 + P - 1) / P}, s.plan->snapshot_out,
+                                   std::move(next[i])});
+        }
+        counts_.enqueued += in.size();
     }
 
     // The recurrence runs in float32, as the reference's does (its state starts as float32 zeros and
@@ -1308,6 +1278,8 @@ private:
         const int cd = 2 * Hk * Dk + Hv * Dv;
         if (!snap_in)
             return {mx::zeros({1, Hv, Dv, Dk}, mx::float32, *s_), mx::zeros({1, K - 1, cd}, mx::bfloat16, *s_)};
+        if (const HeldState* held = snapshots.held(*snap_in))
+            return {held->at(state_off_[li]), held->at(state_off_[li] + uint64_t(Hv) * Dv * Dk)};
         const int row = int(snap_in->index);
         const uint64_t st_at = state_off_[li], cv_at = st_at + uint64_t(Hv) * Dv * Dk, end = cv_at + uint64_t(K - 1) * cd;
         const mx::array& pool = snapshots.device_array();
@@ -1316,14 +1288,18 @@ private:
                            mx::bfloat16, *s_)};
     }
 
-    // What one sequence's step needs of the plan, checked.
-    struct StepIn {
-        const rt_seq_plan* plan;
-        std::vector<uint32_t> tokens;
-        uint32_t ctx;
-        const rt_page_ref* blocks;
-        bool has_snap_in, gpu_greedy;
-    };
+    // Rows [0, ctx) of one layer's K and V, [1, Hkv, ctx, D] each, gathered from the pages `table` (int32) names.
+    std::pair<mx::array, mx::array> gather_kv(const PagePool& pages, uint64_t base, const mx::array& table, uint32_t ctx,
+                                              int Hkv, int D) const {
+        const int P = int(layout_.page_tokens), count = int(pages.page_count()), blocks = int(table.size());
+        mx::array slot = mx::slice(pages.device_array(), {0, int(base)},
+                                   {count, int(base + 2ull * uint64_t(P) * uint64_t(Hkv) * uint64_t(D))}, *s_);
+        slot = mx::reshape(slot, {count, 2, P, Hkv, D}, *s_);
+        mx::array got = mx::transpose(mx::take(slot, table, 0, *s_), {1, 3, 0, 2, 4}, *s_);
+        got = mx::reshape(got, {2, Hkv, blocks * P, D}, *s_);
+        return {mx::slice(got, {0, 0, 0, 0}, {1, Hkv, int(ctx), D}, *s_),
+                mx::slice(got, {1, 0, 0, 0}, {2, Hkv, int(ctx), D}, *s_)};
+    }
 
     // x [1, L, H] is the embedded input. `ctx` rows are in the pool. With `prev`, the step before this one is still
     // unevaluated: its K/V row is row `ctx`, its recurrent state is this step's, and the snapshot is not read.
@@ -1364,21 +1340,9 @@ private:
                 std::optional<mx::array> pk, pv;
                 if (ctx > 0 && !paged_layer) {
                     const auto tg = clk::now();
-                    const mx::array& pool = pages.device_array();
-                    const uint32_t num_blocks = (ctx + P - 1) / P;
-                    if (!idx_arr) {
-                        std::vector<int32_t> b_idx(num_blocks);
-                        for (uint32_t b = 0; b < num_blocks; ++b) b_idx[b] = int32_t(blocks[b].index);
-                        idx_arr.emplace(b_idx.data(), mx::Shape{int(num_blocks)}, mx::int32);
-                    }
-                    mx::array slot_slice = mx::slice(pool, {0, int(kv_s.base)},
-                                                     {int(pages.page_count()), int(kv_s.base + 2ull * P * Hkv * D)}, *s_);
-                    slot_slice = mx::reshape(slot_slice, {int(pages.page_count()), 2, int(P), Hkv, D}, *s_);
-                    mx::array gathered = mx::take(slot_slice, *idx_arr, 0, *s_);
-                    gathered = mx::transpose(gathered, {1, 3, 0, 2, 4}, *s_);
-                    gathered = mx::reshape(gathered, {2, Hkv, int(num_blocks * P), D}, *s_);
-                    pk.emplace(mx::slice(gathered, {0, 0, 0, 0}, {1, Hkv, int(ctx), D}, *s_));
-                    pv.emplace(mx::slice(gathered, {1, 0, 0, 0}, {2, Hkv, int(ctx), D}, *s_));
+                    auto past = gather_kv(pages, kv_s.base, *idx_arr, ctx, Hkv, D);
+                    pk.emplace(std::move(past.first));
+                    pv.emplace(std::move(past.second));
                     so.gather_ms += ms(tg, clk::now());
                 }
                 if (paged_layer) ++so.attn_paged;
@@ -1420,7 +1384,10 @@ private:
     // ---- one token of each of several sequences, in one pass (packet S-7c) --
     // Attention and the recurrence read each sequence's own pages and state, one call a sequence. The matrices, which
     // are what a step reads most of, are read once for all. Returns one graph a sequence, as build_step would.
-    std::vector<StepGraph> build_rows(const std::vector<StepIn>& in, PagePool& pages, SnapshotStore& snapshots) const {
+    // With `prev`, the pass this one follows, still unevaluated and in `in`'s order: each sequence's token is the one
+    // prev picks, its K/V row `ctx` and its recurrent state are prev's, and no snapshot is read (build_step's `prev`).
+    std::vector<StepGraph> build_rows(const std::vector<StepIn>& in, PagePool& pages, SnapshotStore& snapshots,
+                                      const std::vector<StepGraph>* prev) const {
         const int N = int(in.size());
         const uint32_t P = layout_.page_tokens;
         std::vector<StepGraph> so(in.size());
@@ -1430,9 +1397,14 @@ private:
             tokens.push_back(s.tokens[0]);
             std::vector<uint32_t> idx((s.ctx + P - 1) / P);
             for (size_t b = 0; b < idx.size(); ++b) idx[b] = s.blocks[b].index;
-            tables.emplace_back(idx.data(), mx::Shape{int(idx.size())}, mx::uint32);
+            tables.emplace_back(idx.data(), mx::Shape{int(idx.size())}, rt::kMlxMetal ? mx::uint32 : mx::int32);
         }
-        mx::array x = mx::reshape(embed(tokens), {N, 1, hidden_}, *s_);
+        auto picked = [&] {
+            std::vector<mx::array> t;
+            for (const StepGraph& g : *prev) t.push_back(mx::reshape(g.outs[0], {1}, *s_));
+            return mx::concatenate(t, 0, *s_);
+        };
+        mx::array x = mx::reshape(prev ? embed(picked()) : embed(tokens), {N, 1, hidden_}, *s_);
         for (uint32_t li = 0; li < layers_.size(); ++li) {
             const rt_layer_desc& Ld = layers_[li];
             const LayerWeights& lw = w_->layers[li];
@@ -1459,22 +1431,42 @@ private:
                 std::vector<mx::array> y;
                 for (int i = 0; i < N; ++i) {
                     const int ctx = int(in[size_t(i)].ctx);
-                    const auto sel = rt::paged_sdpa_select(arch_, ctx + 1, Hq, Hkv, 1, D);
-                    if (sel.kind == rt::PagedSdpaSelect::kUnsupported)
-                        fail(RT_UNSUPPORTED, Diag("mlx executor: attn_read PAGED_DECODE has no kernel for this step")
-                                                 .kv("layer", li).kv("keys", uint32_t(ctx + 1)).kv("q_heads", Hq)
-                                                 .kv("kv_heads", Hkv).kv("head_dim", D)
-                                                 .kv("gpu_architecture", arch_.empty() ? std::string("unknown") : arch_));
+                    // Rows not in the pool: this step's own, after prev's when there is one.
+                    const int fresh = prev ? 2 : 1, pos = ctx + fresh - 1;
                     auto turn = [&](const mx::array& a) {
-                        return mx::fast::rope(a, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, ctx, std::nullopt, *s_);
+                        return mx::fast::rope(a, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
                     };
-                    auto qi = turn(mx::reshape(row_of(q, i), {Hq, 1, D}, *s_));
                     auto ki = turn(mx::transpose(row_of(k, i), {0, 2, 1, 3}, *s_));
                     auto vi = mx::transpose(row_of(v, i), {0, 2, 1, 3}, *s_);
+                    mx::array kr = ki, vr = vi;
+                    if (prev) {
+                        const KvOut& p = (*prev)[size_t(i)].kv_out[so[size_t(i)].kv_out.size()];
+                        kr = mx::concatenate({p.k, ki}, 2, *s_);
+                        vr = mx::concatenate({p.v, vi}, 2, *s_);
+                    }
+                    if (!rt::kMlxMetal) {
+                        // As attention() reads a gathered past, one sequence a call.
+                        auto past = gather_kv(pages, kv_s.base, tables[size_t(i)], uint32_t(ctx), Hkv, D);
+                        auto o = sdpa(turn(mx::transpose(row_of(q, i), {0, 2, 1, 3}, *s_)),
+                                      mx::concatenate({past.first, kr}, 2, *s_),
+                                      mx::concatenate({past.second, vr}, 2, *s_), Ld.attn_scale, "");
+                        y.push_back(mx::reshape(mx::transpose(o, {0, 2, 1, 3}, *s_), {1, 1, Hq * D}, *s_));
+                        so[size_t(i)].kv_out.push_back({li, ki, vi});
+                        ++so[size_t(i)].attn_gather;
+                        continue;
+                    }
+                    const auto sel = rt::paged_sdpa_select(arch_, pos + 1, Hq, Hkv, 1, D);
+                    if (sel.kind == rt::PagedSdpaSelect::kUnsupported)
+                        fail(RT_UNSUPPORTED, Diag("mlx executor: attn_read PAGED_DECODE has no kernel for this step")
+                                                 .kv("layer", li).kv("keys", uint32_t(pos + 1)).kv("q_heads", Hq)
+                                                 .kv("kv_heads", Hkv).kv("head_dim", D)
+                                                 .kv("gpu_architecture", arch_.empty() ? std::string("unknown") : arch_));
+                    auto qi = turn(mx::reshape(row_of(q, i), {Hq, 1, D}, *s_));
                     const rt::PagedKvView view{&pages.device_array(), &tables[size_t(i)], uint32_t(ctx), P,
                                                uint32_t(layout_.page_floats()), uint32_t(kv_s.base)};
-                    auto o = rt::paged_sdpa(qi, mx::reshape(ki, {Hkv, 1, D}, *s_), mx::reshape(vi, {Hkv, 1, D}, *s_),
-                                            view, Ld.attn_scale, sel, *s_);
+                    auto o = rt::paged_sdpa(qi, mx::reshape(kr, {Hkv, fresh, D}, *s_),
+                                            mx::reshape(vr, {Hkv, fresh, D}, *s_), view, Ld.attn_scale, sel,
+                                            *s_);
                     y.push_back(mx::reshape(o, {1, 1, Hq * D}, *s_));
                     so[size_t(i)].kv_out.push_back({li, ki, vi});
                     ++so[size_t(i)].attn_paged;
@@ -1484,7 +1476,14 @@ private:
                 r = linear_rows(r, *lw.o_proj);
             } else {
                 std::vector<mx::array> convs, states;
-                for (const StepIn& s : in) {
+                for (size_t i = 0; i < in.size(); ++i) {
+                    if (prev) {
+                        const StOut& p = (*prev)[i].st_out[so[i].st_out.size()];
+                        states.push_back(p.state);
+                        convs.push_back(p.conv);
+                        continue;
+                    }
+                    const StepIn& s = in[i];
                     auto [state, conv] = read_state(li, s.has_snap_in ? &s.plan->snapshot_in : nullptr, snapshots);
                     states.push_back(state);
                     convs.push_back(conv);
@@ -1605,13 +1604,31 @@ private:
                s.emit_logits != 2;
     }
 
-    std::vector<StepGraph> run_rows(const std::vector<StepIn>& in, PagePool& pages, SnapshotStore& snapshots) const {
-        if (overlap_) drop_ahead();
-        std::vector<StepGraph> graphs = build_rows(in, pages, snapshots);
-        std::vector<mx::array> outs;
-        for (const StepGraph& g : graphs) outs.insert(outs.end(), g.outs.begin(), g.outs.end());
-        mx::eval(outs);
-        mx::synchronize(*s_);
+    // `whole`: these sequences are the whole plan. Only then is the next pass enqueued ahead, as run_seq does for a
+    // plan of one sequence: another sequence's step in the plan would run after it and discard it.
+    std::vector<StepGraph> run_rows(const std::vector<StepIn>& in, PagePool& pages, SnapshotStore& snapshots,
+                                    bool whole) const {
+        auto outs_of = [](const std::vector<StepGraph>& graphs) {
+            std::vector<mx::array> outs;
+            for (const StepGraph& g : graphs) outs.insert(outs.end(), g.outs.begin(), g.outs.end());
+            return outs;
+        };
+        std::vector<StepGraph> graphs = take_ahead(in);
+        const bool hit = !graphs.empty();
+        if (!hit) graphs = build_rows(in, pages, snapshots, nullptr);
+        std::vector<mx::array> outs = outs_of(graphs);
+        const bool arm = overlap_ && whole &&
+                         std::all_of(in.begin(), in.end(), [](const StepIn& s) { return s.gpu_greedy; });
+        if (arm) {
+            if (!hit) mx::async_eval(outs);
+            std::vector<StepGraph> next = build_rows(in, pages, snapshots, &graphs);
+            mx::async_eval(outs_of(next));
+            hold_ahead(in, std::move(next));
+            for (mx::array& o : outs) o.wait();
+        } else {
+            mx::eval(outs);
+            mx::synchronize(*s_);
+        }
         ++row_passes_;
         row_rows_ += in.size();
         if (profile_) std::fprintf(stderr, "RT_PROFILE rows_in_one_pass=%zu\n", in.size());
@@ -1668,7 +1685,7 @@ private:
         const StepIn in = prepare(plan, i, pages, snapshots);
         const rt_seq_plan& s = *in.plan;
         const std::vector<uint32_t>& tokens = in.tokens;
-        const uint32_t ctx = in.ctx, L = uint32_t(tokens.size()), P = layout_.page_tokens;
+        const uint32_t ctx = in.ctx, L = uint32_t(tokens.size());
         const rt_page_ref* blocks = in.blocks;
         const bool has_snap_in = in.has_snap_in, gpu_greedy = in.gpu_greedy;
         if (s.draft_count > 0) {
@@ -1695,16 +1712,13 @@ private:
             }
         }
         const bool arm_step = gpu_greedy && L == 1 && s.embed_count == 0 && plan.seqs.size() == 1;
-        const bool hit = overlap_ && arm_step && ahead_is(s, tokens[0], blocks);
-        StepGraph g = hit ? std::move(ahead_->graph)
+        std::vector<StepGraph> held;
+        if (arm_step) held = take_ahead({in});
+        else drop_ahead();
+        const bool hit = !held.empty();
+        StepGraph g = hit ? std::move(held[0])
                           : build_step(x, ctx, L, gpu_greedy, blocks, has_snap_in ? &s.snapshot_in : nullptr,
                                        pages, snapshots, nullptr, s.emit_logits == 2);
-        if (hit) {
-            ahead_.reset();
-            ++counts_.used;
-        } else {
-            drop_ahead();
-        }
         const std::vector<mx::array>& outs = g.outs;
         mx::array head_out = outs[0];
         const auto t_built = clk::now();
@@ -1715,12 +1729,11 @@ private:
         const double count_cpu_ms = (cnt1.tv_sec - cnt0.tv_sec) * 1e3 + (cnt1.tv_nsec - cnt0.tv_nsec) / 1e6;
         if (overlap_ && arm_step) {
             if (!hit) mx::async_eval(outs);
-            StepGraph next = build_step(embed(mx::reshape(head_out, {1}, *s_)), ctx, 1, true, blocks, nullptr, pages,
-                                        snapshots, &g);
-            mx::async_eval(next.outs);
-            ahead_.emplace(Ahead{s.seq_id, ctx + 1, std::nullopt, {blocks, blocks + (ctx + 1 + P - 1) / P}, s.snapshot_out,
-                                 std::move(next)});
-            ++counts_.enqueued;
+            std::vector<StepGraph> next;
+            next.push_back(build_step(embed(mx::reshape(head_out, {1}, *s_)), ctx, 1, true, blocks, nullptr, pages,
+                                        snapshots, &g));
+            mx::async_eval(next[0].outs);
+            hold_ahead({in}, std::move(next));
             for (mx::array o : outs) o.wait();
         } else {
             mx::eval(outs);
@@ -1811,7 +1824,8 @@ private:
             if (gpu_greedy) {
                 refuse_bad_gpu_rows(g, s, 1);
                 const uint32_t tok = head_out.item<uint32_t>();
-                if (ahead_) ahead_->token = tok;
+                for (Ahead& a : ahead_)
+                    if (a.seq_id == s.seq_id) a.token = tok;
                 bytes_out += sizeof(uint32_t);
                 so.tokens.assign(1, tok);
             } else {
@@ -1903,7 +1917,6 @@ private:
             commits.reserve(st_out.size());
             for (const StOut& o : st_out) commits.emplace_back(o.state, o.conv);
             const int s_idx = int(s.snapshot_out.index);
-            // S1: host write into the persistent snapshot row (no take, concatenate, slice_update or re-eval).
             // The row is float32; bfloat16 values widen into it exactly, any other type is refused.
             for (size_t ci = 0; ci < commits.size(); ++ci)
                 for (const mx::array* c : {&commits[ci].first, &commits[ci].second})
@@ -1922,13 +1935,14 @@ private:
                 mx::eval(pend);
                 mx::synchronize(*s_);
             }
-            float* row = static_cast<float*>(snapshots.host_row(uint32_t(s_idx)));
-            rt_parallel_for(st_out.size(), [&](size_t ci) {
+            // Packet RES: the slot keeps the arrays themselves; the store writes its row only when something needs it.
+            HeldState held;
+            for (size_t ci = 0; ci < st_out.size(); ++ci) {
                 const uint64_t off = state_off_[st_out[ci].layer];
-                const uint64_t st_n = commits[ci].first.size();
-                rt_copy_flat_f32(commits[ci].first, row + off);
-                rt_copy_flat_f32(commits[ci].second, row + off + st_n);
-            });
+                held.parts.push_back({off, commits[ci].first});
+                held.parts.push_back({off + commits[ci].first.size(), commits[ci].second});
+            }
+            snapshots.hold(uint32_t(s_idx), std::move(held));
         }
         so.status = RT_OK;
     }
@@ -2087,7 +2101,7 @@ private:
     // engine's worker, the end of a sequence comes from the caller's thread.
     bool overlap_ = false;
     mutable std::mutex ahead_mu_;
-    mutable std::optional<Ahead> ahead_;
+    mutable std::vector<Ahead> ahead_;  // of one pass, one a sequence
     mutable OverlapCounts counts_;
     // Packet S-7c: the passes that computed several sequences' rows, and those rows.
     bool rows_ = false;
@@ -2128,7 +2142,12 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
     out.seqs.assign(n, SeqOutput{});
     // F5: a sequence that fails says why. The message leaves with the status.
     auto refuse = [&](size_t i, int32_t status, std::string why) {
-        if (overlap_) drop_ahead();  // a sequence that fails leaves nothing enqueued
+        // A sequence that fails leaves nothing enqueued: neither a pass held, nor one claimed or being built when
+        // something threw, which ahead_ no longer names.
+        if (overlap_) {
+            drop_ahead();
+            mx::synchronize(*s_);
+        }
         SeqOutput& so = out.seqs[i];
         so.status = status;
         so.error = std::move(why);
@@ -2187,7 +2206,7 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
             continue;
         }
         std::vector<StepGraph> graphs;
-        if (!guard({}, who, [&] { graphs = run_rows(in, pages, snapshots); })) continue;
+        if (!guard({}, who, [&] { graphs = run_rows(in, pages, snapshots, who.size() == n); })) continue;
         for (size_t k = 0; k < who.size(); ++k)
             guard({who[k]}, {}, [&] {
                 uint64_t bytes_out = 0;

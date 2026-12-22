@@ -73,6 +73,7 @@ fn verify(context_tokens: u32, budget: u64, reserve: u64) -> Operator {
         weights_bytes: None,
         max_running: None,
         checkpoint_stride: None,
+        states_outside_pool: 0,
     }
 }
 
@@ -284,6 +285,26 @@ fn an_operator_who_asks_for_fewer_sequences_gets_them_and_the_rest_becomes_pages
     );
 }
 
+/// Packet RES, ONE_MIND.md 8.4.25: states the executor keeps as arrays take
+/// budget from the pool and take no snapshot slot.
+#[test]
+fn states_kept_outside_the_pool_are_counted_for_each_sequence() {
+    let mut op = verify(32_768, 8 * GIB, GIB);
+    op.checkpoint_stride = Some(256);
+    op.max_running = Some(2);
+    let pool_only = resolve(&m1(), &qwen36(), &op).unwrap().memory;
+    op.states_outside_pool = 3;
+    let m = resolve(&m1(), &qwen36(), &op).unwrap().memory;
+    assert_eq!(
+        m.per_sequence_bytes,
+        pool_only.per_sequence_bytes + 3 * 65_863_680
+    );
+    assert_eq!(m.snapshot_count, pool_only.snapshot_count);
+    let held =
+        m.page_count as u64 * m.page_bytes + (m.snapshot_count as u64 + 3 * 2) * m.snapshot_bytes;
+    assert!(held <= m.usable_bytes && m.usable_bytes - held < m.page_bytes);
+}
+
 #[test]
 fn a_sliding_model_reports_the_kv_it_keeps_past_the_window() {
     let a = resolve(
@@ -384,6 +405,7 @@ fn the_m1_cannot_hold_the_35b_checkpoint_and_says_so_with_the_numbers() {
         weights_bytes: Some(QWEN36_WEIGHTS),
         max_running: None,
         checkpoint_stride: None,
+        states_outside_pool: 0,
     };
     assert_eq!(
         refused(size_memory(&qwen36(), Dtype::Bf16, &op)),
