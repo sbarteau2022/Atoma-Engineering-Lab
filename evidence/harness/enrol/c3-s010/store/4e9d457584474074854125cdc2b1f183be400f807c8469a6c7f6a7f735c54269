@@ -1,0 +1,25 @@
+test a_directory_s_towers_come_from_every_weight_file_and_the_refusal_names_its_path ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/weights.rs (/c3/target/debug/deps/weights-81058b2849baef29)
+
+running 9 tests
+test a_family_or_layout_this_build_cannot_read_is_refused ... ok
+test a_stated_value_is_marked_stated_and_the_reference_default_follows_the_family ... ok
+test d10_geometry_stated_in_part_is_refused_and_never_written_as_zero ... ok
+test the_descriptor_carries_every_value_and_where_it_came_from ... ok
+test quantization_is_read_strictly ... ok
+test the_gated_delta_geometry_gives_the_state_size_discovery_computed ... ok
+test the_prefix_comes_from_the_tensor_names ... ok
+test the_real_extract_states_no_quantization_and_is_refused ... ok
+test the_header_s_rules_stop_a_descriptor_the_engine_could_not_load ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests om_discover
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

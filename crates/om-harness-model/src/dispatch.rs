@@ -398,6 +398,7 @@ pub const FLAG_OPTIONS: &[&str] = &[
     "--hooks",
     "--legacy-history",
     "--pre-live-plan",
+    "--pre-pipefail-shell",
     "--code",
 ];
 

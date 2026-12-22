@@ -13,7 +13,7 @@ workspace = true
 # `--engine mlx`: the MLX executor behind the scheduler driver. Off by default;
 # needs OM_MLX_ROOT, as om-engine-sys's `mlx` does. Without it the flag is
 # refused with H-ENGINE-01.
-mlx = ["om-drive/mlx", "om-engine-sys/mlx"]
+mlx = ["om-core/mlx", "om-drive/mlx", "om-engine-sys/mlx"]
 # `om-server relay` to an `https://` upstream (packet RELAY-1): rustls with its
 # default provider (aws-lc-rs) and the platform's trust roots. Off by default; without it an
 # https upstream is refused at start, naming this feature.
@@ -21,6 +21,7 @@ upstream-tls = ["dep:tokio-rustls", "dep:rustls-native-certs"]
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+om-fixed = { path = "../om-fixed" }
 om-engine-sys = { path = "../om-engine-sys" }
 om-intel = { path = "../om-intel" }
 om-transduce = { path = "../om-transduce" }

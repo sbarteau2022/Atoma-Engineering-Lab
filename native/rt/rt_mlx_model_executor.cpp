@@ -1487,6 +1487,7 @@ private:
         // is evaluated with the step (push_state puts it last in outs) and commit() refuses a row that is false
         // (outside audit 2026-12-19 and the necessity check beside it, ONE_MIND.md 8.4.21).
         std::optional<mx::array> finite;
+        std::optional<mx::array> hidden;  // emit_logits 2: the final-norm row the logits were read from, float32
         double gather_ms = 0.0, state_ms = 0.0;
         uint32_t attn_paged = 0, attn_gather = 0;  // attention read counts
         void push_state() {
@@ -1643,7 +1644,8 @@ private:
     // unevaluated: its K/V row is row `ctx`, its recurrent state is this step's, and the snapshot is not read.
     StepGraph build_step(mx::array x, uint32_t ctx, uint32_t L, bool gpu_greedy,
                          const rt_page_ref* blocks, const rt_snapshot_ref* snap_in, PagePool& pages,
-                         SnapshotStore& snapshots, const StepGraph* prev, const ProgIn* pin = nullptr) const {
+                         SnapshotStore& snapshots, const StepGraph* prev, const ProgIn* pin = nullptr,
+                         bool tap = false) const {
         using clk = std::chrono::steady_clock;
         auto ms = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
         const uint32_t P = layout_.page_tokens;
@@ -1730,7 +1732,11 @@ private:
         so.outs.push_back(gpu_greedy
             ? mx::argmax(flat_logits, -1, false, *s_)
             : mx::contiguous(mx::astype(flat_logits, mx::float32, *s_), false, *s_));
+        // The row the logits were read from (emit_logits 2, packet DIST-5). Nothing is added to any other step.
+        if (tap)
+            so.hidden = mx::contiguous(mx::astype(mx::reshape(last, {hidden_}, *s_), mx::float32, *s_), false, *s_);
         so.push_state();
+        if (so.hidden) so.outs.push_back(*so.hidden);
         return so;
     }
 
@@ -1968,7 +1974,8 @@ private:
 
     // Whether a sequence's step can be a row of such a pass.
     bool is_row(const rt_seq_plan& s) const {
-        return rows_ && s.query_len == 1 && s.context_len > 0 && s.draft_count == 0 && s.embed_count == 0;
+        return rows_ && s.query_len == 1 && s.context_len > 0 && s.draft_count == 0 && s.embed_count == 0 &&
+               s.emit_logits != 2;
     }
 
     // The timing of one pass of several rows, filled by run_rows and printed by the caller after the rows' commits
@@ -2281,7 +2288,7 @@ private:
         const bool hit = !held.empty();
         StepGraph g = hit ? std::move(held[0])
                           : build_step(x, ctx, L, gpu_greedy, blocks, has_snap_in ? &s.snapshot_in : nullptr,
-                                       pages, snapshots, nullptr);
+                                       pages, snapshots, nullptr, nullptr, s.emit_logits == 2);
         const std::vector<mx::array>& outs = g.outs;
         mx::array head_out = outs[0];
         const auto t_built = clk::now();
@@ -2366,6 +2373,23 @@ private:
                               .kv("vocab", uint64_t(vocab_)));
     }
 
+    // The final-norm row of the step, after its logits (rt_abi.h, emit_logits 2). A row that is missing, of another
+    // size or not finite is refused before anything of the step is written.
+    void append_hidden(const StepGraph& g, const rt_seq_plan& s, std::vector<float>& out, uint64_t& bytes_out) const {
+        if (!g.hidden || g.hidden->dtype() != mx::float32 || g.hidden->size() != size_t(hidden_))
+            fail(RT_INTERNAL, Diag("mlx executor: the step has no hidden row of hidden_size float32")
+                                  .kv("seq_id", s.seq_id)
+                                  .kv("hidden_size", uint64_t(hidden_)));
+        const float* h = g.hidden->data<float>();
+        for (int j = 0; j < hidden_; ++j)
+            if (!std::isfinite(h[j]))
+                fail(RT_INTERNAL, Diag("mlx executor: the hidden row holds a non-finite value")
+                                      .kv("seq_id", s.seq_id)
+                                      .kv("index", uint64_t(j)));
+        out.insert(out.end(), h, h + hidden_);
+        bytes_out += 4ull * uint64_t(hidden_);
+    }
+
     // RT_GDN_VERIFY_REPLAY: each layer's state after row `last`, from the state before the pass by the same single-step
     // updates the pass ran, on the inputs it kept (packet GDN-REPLAY). Lazy: commit() evaluates them with the conv
     // windows. Bit-equal to the state the pass computed at row `last`: same kernel, same inputs, same order.
@@ -2413,6 +2437,7 @@ private:
                 bytes_out += 4ull * vocab_;
                 refuse_bad_logits(lg.data(), s, 0);
                 so.tokens.assign(1, sample_token(lg, s.sample, s.seq_id, ctx + Q_len - 1));
+                if (s.emit_logits == 2) append_hidden(g, s, lg, bytes_out);
                 if (s.emit_logits) so.logits = std::move(lg);
             }
         } else {

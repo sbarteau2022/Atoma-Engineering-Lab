@@ -13,6 +13,7 @@
 
 pub mod controls;
 pub mod corpus_code;
+pub mod dims;
 pub mod graph;
 pub mod hyperbolicity;
 pub mod mem3;

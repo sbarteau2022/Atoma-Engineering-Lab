@@ -156,6 +156,7 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
             "--legacy-history",
             // The build before sent no lane (packet SC-3 added it).
             "--no-lane",
+            "--pre-pipefail-shell",
         ],
     );
     ok(&result);
@@ -262,6 +263,7 @@ fn with_no_option_the_plan_is_prefix_stable_and_the_requests_are_the_build_befor
             "--token-ceiling",
             "100000",
             "--no-lane",
+            "--pre-pipefail-shell",
         ],
     ));
     let (plan_before, log_before) = read_run(&before);

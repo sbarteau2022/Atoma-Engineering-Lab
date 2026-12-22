@@ -1,0 +1,7 @@
+./crates/om-discover/src/describe.rs:1014:                conventions.push(Convention::QueryScale { factor });
+./crates/om-discover/tests/real_configs.rs:289:            [Convention::QueryScale {
+./crates/om-discover/tests/real_facts.rs:463:            Convention::QueryScale {
+./crates/om-discover/tests/real_facts.rs:906:    // absent, the family's reference default 3.87 applies (QueryScale convention, origin ReferenceDefault)
+./crates/om-ir/src/model/description.rs:248:    QueryScale { factor: Origin },
+./crates/om-ir/src/model/description.rs:280:            Convention::QueryScale {
+./crates/om-ir/src/model/description.rs:283:            Convention::QueryScale {

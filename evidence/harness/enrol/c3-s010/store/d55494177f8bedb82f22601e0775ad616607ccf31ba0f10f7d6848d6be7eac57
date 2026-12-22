@@ -1,0 +1,40 @@
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/refusals.rs (/c3/target/debug/deps/refusals-7b8bd099686eb48e)
+
+running 16 tests
+test d1_a_mistyped_expert_count_is_refused ... ok
+test d21_a_configuration_that_names_no_family_is_refused ... FAILED
+test d22_a_per_layer_rotary_base_is_position_free_at_zero_and_otherwise_must_agree ... ok
+test d3_a_mistyped_block_list_is_refused_and_never_becomes_full_attention ... ok
+test d23_a_state_size_that_does_not_fit_is_refused ... ok
+test d4_a_mistyped_flag_is_refused ... ok
+test d6_a_mistyped_rotary_variant_is_refused ... ok
+test d5_an_element_type_is_stated_known_or_absent_and_never_assumed ... ok
+test d2_a_bad_dense_layer_list_is_refused ... ok
+test d7_a_position_free_marker_is_0_1_true_or_false ... ok
+test d8_each_geometry_fault_names_its_own_field ... ok
+test d9_a_position_scheme_is_never_invented ... ok
+test rotary_parameters_are_refused_where_they_cannot_be_represented ... ok
+test the_layer_pattern_is_refused_where_it_is_unknown_short_or_ambiguous ... ok
+test the_shape_of_the_file_itself_is_checked ... ok
+test what_the_engine_cannot_represent_is_refused_by_name ... ok
+
+failures:
+
+---- d21_a_configuration_that_names_no_family_is_refused stdout ----
+
+thread 'd21_a_configuration_that_names_no_family_is_refused' (1095) panicked at crates/om-discover/tests/refusals.rs:226:5:
+assertion `left == right` failed
+  left: "discover.model_type: required to look up what the family's reference code adds, and the configuration              does not state it (looked_in=text_config,root)"
+ right: "discover.model_type: required to look up what the family's reference code adds, and the configuration does not state it (looked_in=text_config,root)"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    d21_a_configuration_that_names_no_family_is_refused
+
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p om-discover --test refusals`

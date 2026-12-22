@@ -1,0 +1,20 @@
+graph joined-c1 arm H3 ap 0.8753 d_held 0.1083 unsettled 0
+graph joined-c1 arm E3 ap 0.8411 d_held 0.1551 unsettled 0
+graph joined-c1 arm E8 ap 0.9066 d_held 0.0886 unsettled 0
+graph joined-c1 arm H4E4 ap 0.9206 d_held 0.0696 unsettled 0
+graph joined-c1 arm H8 ap 0.9209 d_held 0.0751 unsettled 0
+graph joined-c2 arm H3 ap 0.6268 d_held 0.1222 unsettled 0
+graph joined-c2 arm E3 ap 0.5427 d_held 0.1703 unsettled 0
+graph joined-c2 arm E8 ap 0.7755 d_held 0.0948 unsettled 0
+graph joined-c2 arm H4E4 ap 0.7942 d_held 0.0859 unsettled 0
+graph joined-c2 arm H8 ap 0.7988 d_held 0.0864 unsettled 0
+graph joined-c3 arm H3 ap 0.7979 d_held 0.1210 unsettled 0
+graph joined-c3 arm E3 ap 0.7688 d_held 0.1551 unsettled 0
+graph joined-c3 arm E8 ap 0.8943 d_held 0.0845 unsettled 0
+graph joined-c3 arm H4E4 ap 0.8940 d_held 0.0805 unsettled 0
+graph joined-c3 arm H8 ap 0.8941 d_held 0.0810 unsettled 0
+best_wide H8
+gain joined-c1 H8 over H3 0.0457 seeds_up 4
+gain joined-c2 H8 over H3 0.1720 seeds_up 5
+gain joined-c3 H8 over H3 0.0962 seeds_up 5
+decision KEEP H3
