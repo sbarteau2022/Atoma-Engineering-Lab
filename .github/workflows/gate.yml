@@ -159,6 +159,13 @@ jobs:
       - name: "OFF reader (PR-OFF-1): tests"
         run: bash scripts/bench/tests/test_off_restore_read.sh
 
+      - name: "PR-INF-1-M1, -M1b and -M1c runner order and reader tests"
+        run: |
+          bash scripts/bench/tests/test_inf1_read.sh
+          bash scripts/bench/tests/test_inf1b_order.sh
+          bash scripts/bench/tests/test_inf1b_read.sh
+          bash scripts/bench/tests/test_inf1c.sh
+
       - name: Reproduction kit (rows that need no M1)
         run: bash scripts/repro/all.sh
 
