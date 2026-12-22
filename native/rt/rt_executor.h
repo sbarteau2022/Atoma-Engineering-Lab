@@ -42,6 +42,11 @@ struct RowCounts {
     uint64_t passes = 0, rows = 0;
 };
 
+// Packet MEM-1: what the executor's allocator holds, for the whole process (rt_memory_stats).
+struct MemoryCounts {
+    uint64_t active = 0, cache = 0, peak_active = 0, cache_limit = 0;
+};
+
 class Executor {
 public:
     virtual ~Executor() = default;
@@ -68,6 +73,9 @@ public:
     // A page or a snapshot is about to change outside a step: whatever was enqueued ahead is discarded.
     virtual void pools_changed() {}
     virtual OverlapCounts overlap_counts() const { return {}; }
+    // Packet MEM-1, rt_engine_memory_get and rt_engine_set_cache_limit.
+    virtual MemoryCounts memory_counts() const { fail(RT_UNSUPPORTED, "this executor does not allocate through MLX"); }
+    virtual void set_cache_limit(uint64_t) { fail(RT_UNSUPPORTED, "this executor keeps no buffer cache to bound"); }
 };
 
 // Deterministic CPU toy model for tests (RT_EXECUTOR_REFERENCE). Contract:

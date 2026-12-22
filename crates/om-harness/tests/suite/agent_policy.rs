@@ -34,6 +34,8 @@ fn text_param(name: &str, required: bool) -> ParamDecl {
         ty: ParamType::Str { max_bytes: 1000 },
         description: format!("the {name}").into_bytes(),
         required,
+        default: None,
+        format: None,
     }
 }
 
@@ -87,6 +89,8 @@ pub(super) fn with_attempts(mut p: LoopPlanParts, stall_limit: u32) -> LoopPlanP
                 ty: ParamType::Int { lo: 0, hi: 1000 },
                 description: b"the attempt this one answers".to_vec(),
                 required: true,
+                default: None,
+                format: None,
             },
             text_param("cause", true),
             text_param("changes", true),
@@ -366,6 +370,7 @@ fn run_with(
 ) -> LoopRun {
     let mut tools = EnginePort::new(&rig.engine);
     let ports = LoopPorts {
+        library: None,
         code: None,
         verifier: verifier.map(|v| v as &mut dyn VerifierPort),
         memory: memory.map(|m| m as &mut dyn MemoryPort),
@@ -631,6 +636,7 @@ fn the_same_approach_is_still_refused_under_a_live_policy() {
     p.policy.prefix_stable = true;
     p.policy.live = Some(om_ir::harness_loop::LivePolicy {
         summary_grace_millis: 2_000,
+        read_before_end: false,
     });
     same_approach("live-same", p);
 }

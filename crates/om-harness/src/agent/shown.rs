@@ -15,8 +15,9 @@ use super::code::{CodeSeam, SeamClass, SymbolFact};
 use om_ir::harness::Digest32;
 use om_ir::harness::{Ended, RefusalKind};
 use om_ir::harness_loop::{
-    ArgFault, ArgValue, AttemptFault, GraphFault, MemoryAnswer, MemoryOp, Message, NoteKind,
-    NoticeRole, ParamType, PathFault, SchemaWhy, ToolOffer, MAX_WORKSPACE_FILE_BYTES,
+    ArgFault, ArgValue, AttemptFault, GraphFault, LibraryAnswer, LibraryFault, MemoryAnswer,
+    MemoryOp, Message, NoteKind, NoticeRole, PathFault, SchemaWhy, ToolOffer,
+    MAX_WORKSPACE_FILE_BYTES,
 };
 use om_ir::harness_loop::{CodeFault, MAX_SYMBOL_READ_BYTES};
 
@@ -26,39 +27,15 @@ fn lossy(bytes: &[u8]) -> String {
 
 /// The first way the arguments break the declared schema, or `Ok`. Supplied
 /// arguments are checked first, in name order, then required parameters in
-/// declaration order. The refusal names the field (C24 b).
+/// declaration order. The refusal names the field, or for a value inside a
+/// list or an object its path (`points[2].x`, packet HAR-OFFER) (C24 b). The
+/// check is [`om_ir::tool_args::check_arguments`], the one a plan's defaults
+/// pass too.
 pub(crate) fn check_schema(
     offer: &ToolOffer,
     values: &[(Vec<u8>, ArgValue)],
 ) -> Result<(), (Vec<u8>, SchemaWhy)> {
-    for (name, value) in values {
-        let Some(param) = offer.params.iter().find(|p| p.name == *name) else {
-            return Err((name.clone(), SchemaWhy::Unknown));
-        };
-        match (&param.ty, value) {
-            (ParamType::Str { max_bytes }, ArgValue::Str(s)) => {
-                if s.len() > *max_bytes as usize {
-                    return Err((name.clone(), SchemaWhy::TooLong));
-                }
-                if std::str::from_utf8(s).is_err() {
-                    return Err((name.clone(), SchemaWhy::NotText));
-                }
-            }
-            (ParamType::Int { lo, hi }, ArgValue::Int(n)) => {
-                if n < lo || n > hi {
-                    return Err((name.clone(), SchemaWhy::OutOfRange));
-                }
-            }
-            (ParamType::Bool, ArgValue::Bool(_)) => {}
-            _ => return Err((name.clone(), SchemaWhy::WrongType)),
-        }
-    }
-    for param in &offer.params {
-        if param.required && !values.iter().any(|(n, _)| *n == param.name) {
-            return Err((param.name.clone(), SchemaWhy::Missing));
-        }
-    }
-    Ok(())
+    om_ir::tool_args::check_arguments(&offer.params, values)
 }
 
 fn why_text(why: SchemaWhy) -> &'static str {
@@ -70,6 +47,13 @@ fn why_text(why: SchemaWhy) -> &'static str {
         SchemaWhy::TooLong => "longer than its limit",
         SchemaWhy::NotText => "not valid UTF-8",
         SchemaWhy::Empty => "empty, and this record must say something",
+        SchemaWhy::NotListed => "not one of its listed values",
+        SchemaWhy::TooFew => "a list with fewer items than its least",
+        SchemaWhy::TooMany => "a list or object with more items than its most",
+        SchemaWhy::TooDeep => "an object nested deeper than its limit",
+        SchemaWhy::NumberForm => {
+            "a number longer than 64 bytes or with an exponent of more than six digits"
+        }
     }
 }
 
@@ -230,6 +214,17 @@ pub(crate) fn repeat_fact_text(name: &[u8], made: u32, same: u32, result: &Diges
 pub(crate) fn unknown_tool_name_text(name: &[u8]) -> String {
     format!(
         "refused: no tool of this name is offered in this run (tool={})",
+        name_text(name)
+    )
+}
+
+/// Packet HAR-LATE: a call of a tool the plan offers only from a later
+/// user turn, made while the model answered user turn `current` (0 is
+/// none yet).
+pub(crate) fn not_yet_offered_text(name: &[u8], from_turn: u32, current: u32) -> String {
+    format!(
+        "refused: this tool is offered from user turn {from_turn}, and this is user turn {}; it is not in this request's tool list and nothing ran (tool={})",
+        current.max(1),
         name_text(name)
     )
 }
@@ -557,6 +552,90 @@ pub(crate) fn memory_failed_text(op: MemoryOp) -> &'static str {
         MemoryOp::Commit => "error: the memory could not commit",
         MemoryOp::Recall => "error: the memory could not recall",
     }
+}
+
+/// The library answered (packet LIB-PORT). Built from the typed answer
+/// only; nothing in it is read from a clock. Answers the text and how many
+/// hits it lists.
+///
+/// ```text
+/// library: hits=N (answer sha256=D, bound=B bytes)
+/// [1 source="S" date_read="YYYY-MM-DD" receipt=R]
+/// the hit's text
+/// [2 source="S" date_read="YYYY-MM-DD" receipt=R text_bytes=L cut]
+/// the head of a text that did not fit
+/// [omitted: K of N hits beyond the byte bound]
+/// ```
+///
+/// The text is never longer than `bound` bytes (the plan's
+/// `max_shown_bytes`, at least 256, which the first line and the last
+/// always fit in). Hits are listed whole, in the library's order, while
+/// they fit; the first that does not is listed with the head of its text,
+/// cut at a character boundary, when at least one byte of it fits, and the
+/// rest are counted on the last line. Source and date are shown quoted
+/// ([`quoted`]): they are the library's bytes, not the harness's words.
+pub(crate) fn library_text(
+    answer: &LibraryAnswer,
+    digest: &Digest32,
+    bound: usize,
+) -> (String, u32) {
+    let n = answer.hits.len();
+    let mut out = format!("library: hits={n} (answer sha256={digest}, bound={bound} bytes)");
+    let foot = |left: usize| format!("\n[omitted: {left} of {n} hits beyond the byte bound]");
+    let mut shown = 0usize;
+    for (at, hit) in answer.hits.iter().enumerate() {
+        let label = format!(
+            "\n[{} source={} date_read={} receipt={}",
+            at + 1,
+            quoted(&hit.source),
+            quoted(&hit.date_read),
+            hit.receipt
+        );
+        // The last line is needed unless this hit is the last and fits
+        // whole.
+        let after = if at + 1 == n { 0 } else { foot(n).len() };
+        if out.len() + label.len() + 2 + hit.text.len() + after <= bound {
+            out.push_str(&label);
+            out.push_str("]\n");
+            out.push_str(&String::from_utf8_lossy(&hit.text));
+            shown += 1;
+            continue;
+        }
+        let cut_label = format!("{label} text_bytes={} cut]\n", hit.text.len());
+        let used = out.len() + cut_label.len() + foot(n).len();
+        let cut = cut_at(&hit.text, bound.saturating_sub(used));
+        if cut > 0 {
+            out.push_str(&cut_label);
+            out.push_str(&String::from_utf8_lossy(&hit.text[..cut]));
+            shown += 1;
+        }
+        break;
+    }
+    if shown < n {
+        out.push_str(&foot(n - shown));
+    }
+    (out, shown as u32)
+}
+
+/// The library gave no usable answer (packet LIB-PORT). The port's words
+/// are a fault, not here: the text is fixed for each kind.
+pub(crate) fn library_failed_text(fault: LibraryFault) -> String {
+    let why = match fault {
+        LibraryFault::Unreachable => "it could not be reached",
+        LibraryFault::TlsRefused => "the connection's TLS rule refused it",
+        LibraryFault::Refused => "it answered an error status",
+        LibraryFault::BadReply => "its reply was not one the harness can read",
+        LibraryFault::NotAsked => {
+            return format!(
+                "error: the library was not asked: the query is not one it takes ({}). Nothing was sent.",
+                fault.word()
+            )
+        }
+    };
+    format!(
+        "error: the library gave no answer: {why} ({}). The query was asked once and is not retried by the harness.",
+        fault.word()
+    )
 }
 
 /// A call other than the restate tool while a readback is due (packet
@@ -901,6 +980,74 @@ mod tests {
                 .unwrap();
             let kept = clipped.matches('\u{20ac}').count() * 3;
             assert_eq!(kept + dropped, text.len(), "limit {limit}: {clipped}");
+        }
+    }
+    /// Packet LIB-PORT: the library's shown text is held to every byte
+    /// bound a plan may carry. At the bound that is exactly the whole
+    /// text's length every hit is shown whole; one byte under it the text
+    /// still fits and says what it left out; and at no bound is the text
+    /// longer than the bound, the line of what was left out included.
+    #[test]
+    fn the_library_text_fits_every_bound_and_is_whole_at_its_own_length() {
+        use om_ir::harness_loop::{LibraryAnswer, LibraryItem};
+        let hit = |n: u8, text: &str| LibraryItem {
+            source: format!("https://example.org/{n}").into_bytes(),
+            date_read: b"2026-11-02".to_vec(),
+            receipt: Digest32([n; 32]),
+            text: text.as_bytes().to_vec(),
+        };
+        let answer = LibraryAnswer {
+            library: Digest32([7; 32]),
+            raw: Digest32([8; 32]),
+            hits: vec![
+                hit(1, "a short finding"),
+                hit(2, &"the second finding is longer. ".repeat(6)),
+                hit(3, "the third"),
+            ],
+        };
+        let digest = Digest32([9; 32]);
+        // The whole text's length is found at a bound of the same number
+        // of digits, so the header is the same.
+        let (whole, n) = library_text(&answer, &digest, 9999);
+        assert_eq!(n, 3);
+        assert!(
+            !whole.contains("omitted") && !whole.contains(" cut]"),
+            "{whole}"
+        );
+        let full = whole.len() - 1; // "bound=999" is one digit shorter
+        assert!((300..1000).contains(&full), "{full}");
+        let (exact, n) = library_text(&answer, &digest, full);
+        assert_eq!((exact.len(), n), (full, 3), "{exact}");
+        assert!(
+            !exact.contains("omitted") && !exact.contains(" cut]"),
+            "{exact}"
+        );
+        let (under, n) = library_text(&answer, &digest, full - 1);
+        assert!(under.len() < full, "{under}");
+        assert!(n < 3 || under.contains(" cut]"), "{under}");
+        for bound in 256..=full + 2 {
+            let (text, shown) = library_text(&answer, &digest, bound);
+            assert!(
+                text.len() <= bound,
+                "bound {bound}: {} bytes: {text}",
+                text.len()
+            );
+            assert!(shown <= 3, "bound {bound}");
+            let left = 3 - shown;
+            assert_eq!(
+                text.ends_with(&format!(
+                    "\n[omitted: {left} of 3 hits beyond the byte bound]"
+                )),
+                left > 0,
+                "bound {bound}: {text}"
+            );
+            for at in 1..=3u32 {
+                assert_eq!(
+                    text.contains(&format!("\n[{at} source=")),
+                    at <= shown,
+                    "bound {bound}: {text}"
+                );
+            }
         }
     }
 }

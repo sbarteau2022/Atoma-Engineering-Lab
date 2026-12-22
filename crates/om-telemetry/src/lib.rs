@@ -40,7 +40,9 @@
 //!   (card F-4 c). Only the kind is projected.
 //! - The trace file of `om_harness::trace` and the frontier and regulator
 //!   logs: `om-loop` writes no trace file into its folder.
-//! - The export to HyperDX (packet OBS-3).
+//! - The export (packet OBS-3): it is `om-hosted::export` (`om-loop export`),
+//!   which reads this crate's file through `Database::contents` and writes
+//!   nothing here. HyperDX itself has not been tested as its target.
 
 pub mod command;
 mod index;

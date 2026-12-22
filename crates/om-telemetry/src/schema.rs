@@ -18,6 +18,37 @@
 //! an older file's content is to delete it and index the run folders again.
 //! A file that has tables but no version is refused too.
 //!
+//! # Version 9
+//!
+//! Version 9 (packet LIB-PORT) adds the decision kinds `library_answered`
+//! (a call of the library query tool the library port answered; `choice`
+//! `queried`, `arg` the hits of the answer, inputs the library, the query,
+//! the raw reply and the answer) and `library_failed` (the port gave no
+//! usable answer; `choice` `unreachable`, `tls_refused`, `refused`,
+//! `bad_reply` or `not_asked`, inputs the library and the query), and the disposition
+//! words `library_queried` and `library_failed`. No column is added or
+//! changed. A version 8 file is refused like any other version.
+//!
+//! # Version 8
+//!
+//! Version 8 (packet HAR-LATE) adds the decision kind `tools_offered` (at
+//! the turn receipt whose request is the first to offer a tool the plan
+//! offers only from a later user turn: `choice` `added`, `arg` the number
+//! of tools added, inputs the request and the SHA-256 of each added
+//! tool's name; it marks where the tool list, and with it the prompt's
+//! prefix, changed) and the refusal word `not_yet_offered` (`arg` the user
+//! turn the tool is offered from). No column is added or changed. A
+//! version 7 file is refused like any other version.
+//!
+//! # Version 7
+//!
+//! Version 7 (packet HAR-YIELD) adds the decision kind `text_yielded` (one
+//! for each `TextYield` entry: a reply with no tool call yielded the user
+//! turn; `choice` `delivered`, `ended` or `source_failed`, `arg` the user
+//! turn it answered, input the reply; it has no `tool_call` row, since no
+//! call was made). No column is added or changed. A version 6 file is
+//! refused like any other version.
+//!
 //! # Version 6
 //!
 //! Version 6 (packet CODE-4) adds the decision kinds `symbol_read` (a call
@@ -100,7 +131,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
 /// The schema version this build writes and reads.
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 9;
 
 /// `application_id` of a telemetry file: "OMT1" as a big-endian integer.
 pub const APPLICATION_ID: i32 = 0x4F4D_5431;

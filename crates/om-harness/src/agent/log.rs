@@ -288,6 +288,8 @@ impl LoopLog {
         let mut resets_seen: u32 = 0;
         let mut restated_seen: u32 = 0;
         let mut user_turns_seen: u32 = 0;
+        // Packet HAR-YIELD: the model turn of the last text yield entry.
+        let mut text_yield_seen: Option<u32> = None;
         while pos < bytes.len() {
             let index = log.entries.len();
             let frame_at = pos;
@@ -457,6 +459,19 @@ impl LoopLog {
                         ));
                     }
                     user_turns_seen = u.index;
+                }
+                EntryKind::TextYield(y) => {
+                    // Packet HAR-YIELD: in the turn in progress, for the
+                    // user turn received last, once per model turn.
+                    if y.turn != turn_seen + 1
+                        || y.user_turn != user_turns_seen
+                        || text_yield_seen == Some(y.turn)
+                    {
+                        return Err(place(
+                            "a text yield entry that is not in the turn in progress, does not answer the user turn received last, or is the second of its model turn",
+                        ));
+                    }
+                    text_yield_seen = Some(y.turn);
                 }
                 EntryKind::Close { .. } => {}
             }

@@ -21,8 +21,9 @@
 //!   port) answers with what the chain records: each `UserTurn` entry from
 //!   the port gives back its text from the store by digest, a
 //!   `Yielded { Ended }` call gives back the end, and a
-//!   `Yielded { SourceFailed }` call the refusal; its identity is the one
-//!   the first such entry names. A listed plan needs no port: the turns are
+//!   `Yielded { SourceFailed }` call the refusal, and a `TextYield` entry
+//!   (packet HAR-YIELD) the end or the refusal it records in the same way;
+//!   its identity is the one the first such entry names. A listed plan needs no port: the turns are
 //!   in the plan.
 //!
 //! The machine mints a fresh log. Replay accepts only if that log is, entry by
@@ -49,8 +50,8 @@ use super::code::{
 };
 use super::log::LoopLog;
 use super::ports::{
-    Dispatched, LoopPorts, MemoryPort, ModelError, ModelPort, Reading, RunControl, ToolPort,
-    TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
+    Dispatched, LibraryError, LibraryPort, LoopPorts, MemoryPort, ModelError, ModelPort, Reading,
+    RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
 };
 use super::run::{refuse, run_loop_ports, LoopRun};
 use super::workspace::{ListFault, Listing, WorkspaceFault, WorkspacePort};
@@ -59,8 +60,9 @@ use crate::executor::{CallLimits, Execution};
 use crate::store::DeliverableStore;
 use om_ir::harness::{Budget, Capability, Command, Digest32, Dispatch, RefusalKind, ToolCall};
 use om_ir::harness_loop::{
-    CallRefusal, CodeFault, Disposition, EntryKind, Exclusion, InputPoint, MemoryAnswer,
-    ModelFailureKind, ModelReply, PathFault, ResetMemory, TurnFrom, TurnSource, YieldNext,
+    CallRefusal, CodeFault, Disposition, EntryKind, Exclusion, InputPoint, LibraryAnswer,
+    LibraryFault, MemoryAnswer, ModelFailureKind, ModelReply, PathFault, ResetMemory, TurnFrom,
+    TurnSource, YieldNext,
 };
 use om_ir::OmError;
 use std::cell::RefCell;
@@ -265,6 +267,41 @@ impl MemoryPort for RecordedMemory {
 
     fn recall(&mut self, _: &[u8], _: u32) -> Result<MemoryAnswer, OmError> {
         self.next()
+    }
+}
+
+/// The library in replay (packet LIB-PORT): the answers the receipts name,
+/// read from the run's store, and the recorded faults, in call order. No
+/// library is asked and nothing is sent: a call the log does not record is
+/// a fault that refuses the replay.
+struct RecordedLibrary {
+    identity: Digest32,
+    answers: VecDeque<Result<LibraryAnswer, LibraryFault>>,
+    fault: Option<String>,
+}
+
+impl LibraryPort for RecordedLibrary {
+    fn identity(&self) -> Digest32 {
+        self.identity
+    }
+
+    fn query(&mut self, _: &[u8], _: u32) -> Result<LibraryAnswer, LibraryError> {
+        match self.answers.pop_front() {
+            Some(Ok(answer)) => Ok(answer),
+            Some(Err(fault)) => Err(LibraryError::new(
+                fault,
+                "recorded failure: the words of the live failure are not in the chain",
+            )),
+            None => {
+                self.fault.get_or_insert_with(|| {
+                    "the loop asked the library more often than the log records, and replay asks no network".to_string()
+                });
+                Err(LibraryError::new(
+                    LibraryFault::Unreachable,
+                    "no recorded library answer",
+                ))
+            }
+        }
     }
 }
 
@@ -513,8 +550,9 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
     let mut code_answers = VecDeque::new();
     let mut turn_answers = VecDeque::new();
     let mut turn_identity = None;
+    let mut library_answers = VecDeque::new();
     let verified = plan.parts().verifier.is_some();
-    for entry in entries {
+    for (entry_index, entry) in entries.iter().enumerate() {
         match &entry.body().kind {
             EntryKind::Input {
                 elapsed_millis,
@@ -766,6 +804,25 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                             memory_identity.get_or_insert(*memory);
                             memory_answers.push_back(Err(()));
                         }
+                        // Packet LIB-PORT: the stored answer, or the
+                        // recorded fault. An answer the store does not hold
+                        // could only come from the network, which replay
+                        // never asks: it is refused, naming the entry.
+                        Disposition::LibraryQueried { answer, .. } => {
+                            let Some(bytes) = store.get(answer)? else {
+                                return Err(refuse_replay(
+                                    "the store does not hold a library answer the log names, and replay asks no network",
+                                    format!(
+                                        "entry={entry_index}, turn={}, answer={answer}",
+                                        turn.turn
+                                    ),
+                                ));
+                            };
+                            library_answers.push_back(Ok(LibraryAnswer::decode(&bytes)?));
+                        }
+                        Disposition::LibraryFailed { fault, .. } => {
+                            library_answers.push_back(Err(*fault));
+                        }
                         Disposition::Finished { pass: None, .. } => {}
                         Disposition::Finished {
                             pass: Some(pass), ..
@@ -810,6 +867,14 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                     }));
                 }
             }
+            // Packet HAR-YIELD: a text yield is asked of the source like a
+            // yield call; a delivered turn is answered from the `UserTurn`
+            // entry that follows it, the end and the failure here.
+            EntryKind::TextYield(y) => match y.next {
+                YieldNext::Delivered => {}
+                YieldNext::Ended => turn_answers.push_back(Ok(TurnAnswer::End)),
+                YieldNext::SourceFailed => turn_answers.push_back(Err(())),
+            },
             EntryKind::Open { .. }
             | EntryKind::Intent { .. }
             | EntryKind::Archive { .. }
@@ -866,7 +931,18 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         answers: RefCell::new(code_answers),
         fault: RefCell::new(None),
     });
+    let mut recorded_library = plan
+        .parts()
+        .policy
+        .library
+        .as_ref()
+        .map(|l| RecordedLibrary {
+            identity: l.library,
+            answers: library_answers,
+            fault: None,
+        });
     let ports = LoopPorts {
+        library: recorded_library.as_mut().map(|l| l as &mut dyn LibraryPort),
         code: recorded_code.as_ref().map(|c| c as &dyn CodePort),
         verifier: verified.then_some(&mut verifier as &mut dyn VerifierPort),
         memory: plan
@@ -911,6 +987,9 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         .as_ref()
         .and_then(|c| c.fault.borrow().clone())
     {
+        return Err(refuse_replay(&fault, "the machine left the log"));
+    }
+    if let Some(fault) = recorded_library.as_ref().and_then(|l| l.fault.clone()) {
         return Err(refuse_replay(&fault, "the machine left the log"));
     }
 

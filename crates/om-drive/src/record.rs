@@ -1707,6 +1707,7 @@ mod tests {
                     ignored_prefixes: vec![],
                 },
                 overlap: false,
+                cache_limit_bytes: None,
             })),
             kernels: Some(one.clone()),
             model: f.spec.model.clone(),

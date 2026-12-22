@@ -96,6 +96,12 @@ inline void write_error(rt_error* err, int32_t status, const char* message) noex
 
 inline void clear_error(rt_error* err) noexcept { write_error(err, RT_OK, ""); }
 
+// a + b, refused in the same way as checked_mul when the sum does not fit in 64 bits (packet MEM-1).
+inline uint64_t checked_add(uint64_t a, uint64_t b, const char* what) {
+    if (b > UINT64_MAX - a) fail(RT_INVALID_ARGUMENT, Diag(std::string(what) + ": the sum is above 64 bits").kv("a", a).kv("b", b));
+    return a + b;
+}
+
 // a * b, refused (RT_INVALID_ARGUMENT, naming `what`) when the product does not fit in 64 bits. For byte and element
 // counts made from caller-chosen sizes (outside audit 2026-12-19, ONE_MIND.md 8.4.21).
 inline uint64_t checked_mul(uint64_t a, uint64_t b, const char* what) {

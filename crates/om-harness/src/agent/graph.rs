@@ -52,8 +52,18 @@
 //! and of links (from, type, to). It claims nothing about retrieval
 //! quality.
 //!
+//! # Symbol pins (packet CODE-PIN)
+//!
+//! Under a plan whose resets pin symbols ([`GraphPolicy::symbol_pins`]),
+//! [`at_reset`] hands in each reached file version by the symbols the
+//! chain's `SymbolRead` records prove were read in that version, read from
+//! the call records themselves (the facts carry no symbol digests), or
+//! whole with the case named; the rule is `symbol_rule`'s. The whole
+//! file is the floor: no case pins less than what was read.
+//!
 //! Provenance: written in this repository (packet CTX-2, 2026-12-19, on the
-//! R22 card sections 13a and 13b). No code from other repositories.
+//! R22 card sections 13a and 13b; symbol pins packet CODE-PIN,
+//! 2026-12-21). No code from other repositories.
 
 use super::log::LoopLog;
 use super::sitrep::{self, At, CallOutcome, OpenItem, SitrepFacts};
@@ -62,8 +72,9 @@ use crate::digest::sha256;
 use crate::store::DeliverableStore;
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{
-    EntryKind, GraphPolicy, LoopPlan, MemoryAnswer, ResetMemory, SliceRole, ToolTarget,
-    REPORT_BYTES_PER_TOKEN,
+    CallRefusal, CodeFault, Disposition, EntryKind, FilePin, GraphPolicy, LoopPlan, MemoryAnswer,
+    ModelReply, PinRule, ResetMemory, SliceRole, SymbolPin, ToolTarget, WholeWhy,
+    MAX_SLICE_SYMBOLS, REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 
@@ -619,6 +630,8 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
                 | CallOutcome::Noted { .. }
                 | CallOutcome::Memory { .. }
                 | CallOutcome::MemoryFailed { .. }
+                | CallOutcome::LibraryQueried { .. }
+                | CallOutcome::LibraryFailed { .. }
                 | CallOutcome::Restated { .. }
                 | CallOutcome::ReportRecalled { .. }
                 | CallOutcome::FileRead { .. }
@@ -657,7 +670,8 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
             | EntryKind::Attempt(_)
             | EntryKind::Served { .. }
             | EntryKind::Reset(_)
-            | EntryKind::UserTurn(_) => None,
+            | EntryKind::UserTurn(_)
+            | EntryKind::TextYield(_) => None,
         })
         .collect();
     let mut files: Vec<NodeFact> = Vec::new();
@@ -1203,15 +1217,177 @@ pub struct Handing {
     pub cut: Vec<Digest32>,
     pub file_bytes: u64,
     pub budget_bytes: u64,
+    /// Packet CODE-PIN, under a plan whose resets pin symbols: how each
+    /// pinned file was pinned, one for each of `pinned`, in its order.
+    pub pins: Option<Vec<FilePin>>,
+}
+
+/// What the chain proves of symbol calls (packet CODE-PIN), read from its
+/// call records.
+#[derive(Default)]
+struct SymbolRecord {
+    /// Each successful symbol read: SHA-256 of its path, the key of the
+    /// file version read (the one the code graph was built from) and the
+    /// span and digests recorded.
+    reads: Vec<(Digest32, Digest32, SymbolPin)>,
+    /// The keys stale refusals name: file versions the workspace answered
+    /// that are not the version the code graph was built from.
+    stale: Vec<Digest32>,
+    /// The paths of symbol calls the code graph refused as file level only.
+    file_level: Vec<Vec<u8>>,
+}
+
+fn symbol_record<S: DeliverableStore + ?Sized>(
+    log: &LoopLog,
+    store: &S,
+) -> Result<SymbolRecord, OmError> {
+    let mut rec = SymbolRecord::default();
+    for entry in log.entries() {
+        let EntryKind::Turn(t) = &entry.body().kind else {
+            continue;
+        };
+        let mut reply: Option<ModelReply> = None;
+        for (i, c) in t.calls.iter().enumerate() {
+            match &c.disposition {
+                Disposition::SymbolRead {
+                    path,
+                    name,
+                    key,
+                    content,
+                    start,
+                    end,
+                    surface,
+                    body,
+                    ..
+                } => rec.reads.push((
+                    *path,
+                    *key,
+                    SymbolPin {
+                        name: *name,
+                        start: *start,
+                        end: *end,
+                        content: *content,
+                        surface: *surface,
+                        body: *body,
+                    },
+                )),
+                Disposition::Refused(CallRefusal::CodeRefused {
+                    fault: CodeFault::Stale { key, .. },
+                    ..
+                }) => rec.stale.push(*key),
+                Disposition::Refused(CallRefusal::CodeRefused {
+                    fault: CodeFault::FileLevelOnly,
+                    ..
+                }) => {
+                    let place = || format!("turn={}, call={i}", t.turn);
+                    if reply.is_none() {
+                        let Some(r) = &t.reply else {
+                            return Err(refuse("a code refusal in a turn with no reply", place()));
+                        };
+                        let bytes = store.get(&r.digest)?.ok_or_else(|| {
+                            refuse("the store does not hold a turn's reply", place())
+                        })?;
+                        reply = Some(ModelReply::decode(&bytes)?);
+                    }
+                    let Some(path) = reply
+                        .as_ref()
+                        .and_then(|r| r.calls.get(i))
+                        .and_then(|n| sitrep::text_value(n, b"path"))
+                    else {
+                        return Err(refuse(
+                            "a file level only refusal whose call names no path",
+                            place(),
+                        ));
+                    };
+                    rec.file_level.push(path.to_vec());
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(rec)
+}
+
+/// The symbol pin rule for one reached file version (packet CODE-PIN):
+/// path `path`, key `key`, bytes `text`. In this order: stale if a symbol
+/// of the path was read in another version, or a stale refusal names this
+/// version (the graph's spans are not proven of these bytes); else the
+/// symbols read in this version, each once, the outermost only (a symbol
+/// inside another is shown by it), ascending, each span checked against
+/// these bytes; else whole, file level only if a symbol call of the path
+/// was refused so, and no symbol read otherwise.
+fn symbol_rule(
+    rec: &SymbolRecord,
+    path: &[u8],
+    key: &Digest32,
+    text: &str,
+) -> Result<PinRule, OmError> {
+    let path_digest = sha256(path);
+    let of_path: Vec<&(Digest32, Digest32, SymbolPin)> =
+        rec.reads.iter().filter(|r| r.0 == path_digest).collect();
+    if of_path.iter().any(|r| r.1 != *key) || rec.stale.contains(key) {
+        return Ok(PinRule::Whole(WholeWhy::Stale));
+    }
+    if of_path.is_empty() {
+        return Ok(PinRule::Whole(
+            if rec.file_level.iter().any(|p| p == path) {
+                WholeWhy::FileLevelOnly
+            } else {
+                WholeWhy::NoSymbolRead
+            },
+        ));
+    }
+    let mut spans: Vec<SymbolPin> = of_path.iter().map(|r| r.2).collect();
+    spans.sort_by(|a, b| {
+        (a.start, std::cmp::Reverse(a.end)).cmp(&(b.start, std::cmp::Reverse(b.end)))
+    });
+    let mut kept: Vec<SymbolPin> = Vec::new();
+    for s in spans {
+        let cut = text
+            .as_bytes()
+            .get(s.start as usize..s.end as usize)
+            .filter(|_| s.start < s.end);
+        if cut.map(sha256) != Some(s.content) {
+            return Err(refuse(
+                "a recorded symbol read's span is not its content in the bytes it was read from",
+                format!("key={key}, start={}, end={}", s.start, s.end),
+            ));
+        }
+        match kept.last() {
+            Some(k) if s.end <= k.end => continue,
+            Some(k) if s.start < k.end => {
+                return Err(refuse(
+                    "two recorded symbol reads of one file version overlap without one holding the other",
+                    format!(
+                        "key={key}, spans={}..{} and {}..{}",
+                        k.start, k.end, s.start, s.end
+                    ),
+                ))
+            }
+            _ => kept.push(s),
+        }
+    }
+    if kept.len() > MAX_SLICE_SYMBOLS {
+        return Err(refuse(
+            "a file version holds more symbols read than a pin may hold",
+            format!("key={key}, symbols={}, max={MAX_SLICE_SYMBOLS}", kept.len()),
+        ));
+    }
+    Ok(PinRule::Symbols(kept))
 }
 
 /// The neighbourhood at a reset and the files it hands in: for each path
-/// reached, its newest version read, whole, from the stored bytes, in
-/// canonical order (path bytes, then commit), while the file budget
+/// reached, its newest version read, from the stored bytes, in canonical
+/// order (path bytes, then commit), while the file budget
 /// (`window * file_budget_permille / 1000` tokens at
 /// [`REPORT_BYTES_PER_TOKEN`] bytes each) holds them; the first that does
 /// not fit and every one after it are cut and named by key, as are older
-/// versions of a reached path.
+/// versions of a reached path. Each is pinned whole, or, under a plan whose
+/// resets pin symbols ([`GraphPolicy::symbol_pins`], packet CODE-PIN), by
+/// the rule of `symbol_rule`: a symbol pin is kept only if its message is
+/// smaller than the whole message (else whole, no saving), and the budget
+/// is spent on the message pinned. The whole file is the floor: no case
+/// pins less than the symbols the record proves were read.
 pub fn at_reset<S: DeliverableStore + ?Sized>(
     facts: &SitrepFacts,
     log: &LoopLog,
@@ -1230,9 +1406,14 @@ pub fn at_reset<S: DeliverableStore + ?Sized>(
         .find(|t| matches!(t.target, ToolTarget::GraphWalk))
         .map(|t| t.offer.name.clone())
         .unwrap_or_default();
-    let section = section(&graph, &neighbourhood, &walk_tool);
+    let mut section = section(&graph, &neighbourhood, &walk_tool);
     let budget_bytes =
         u64::from(window) * u64::from(policy.file_budget_permille) / 1000 * REPORT_BYTES_PER_TOKEN;
+    let record = if policy.symbol_pins {
+        Some(symbol_record(log, store)?)
+    } else {
+        None
+    };
     // The newest version of each reached path; the rest are cut.
     let mut reached: Vec<(&NodeFact, &FileFacts)> = neighbourhood
         .reached
@@ -1254,6 +1435,8 @@ pub fn at_reset<S: DeliverableStore + ?Sized>(
             .map(|n| n.node)
     };
     let mut pinned = Vec::new();
+    let mut pins = Vec::new();
+    let mut pin_lines = Vec::new();
     let mut cut = Vec::new();
     let mut file_bytes: u64 = 0;
     let mut full = false;
@@ -1278,14 +1461,86 @@ pub fn at_reset<S: DeliverableStore + ?Sized>(
                 format!("key={key}"),
             ));
         };
-        let message = workspace::pinned_text(path, &graph.commit, &key, text);
+        let whole = workspace::pinned_text(path, &graph.commit, &key, text);
+        let (message, pin) = match &record {
+            None => (whole, None),
+            Some(rec) => {
+                let rule = symbol_rule(rec, &ff.path, &key, text)?;
+                let (message, rule) = match rule {
+                    PinRule::Symbols(symbols) => {
+                        let mut names = Vec::with_capacity(symbols.len());
+                        for s in &symbols {
+                            let name = store.get(&s.name)?.ok_or_else(|| {
+                                refuse(
+                                    "the store does not hold a pinned symbol's name",
+                                    format!("key={key}, name={}", s.name),
+                                )
+                            })?;
+                            names.push(String::from_utf8(name).map_err(|_| {
+                                refuse(
+                                    "a pinned symbol's stored name is not UTF-8",
+                                    format!("key={key}, name={}", s.name),
+                                )
+                            })?);
+                        }
+                        let shown: Vec<workspace::PinnedSymbol<'_>> = symbols
+                            .iter()
+                            .zip(&names)
+                            .map(|(s, n)| workspace::PinnedSymbol {
+                                name: n,
+                                start: s.start,
+                                end: s.end,
+                                surface: s.surface,
+                                body: s.body,
+                            })
+                            .collect();
+                        let Some(m) =
+                            workspace::symbol_pinned_text(path, &graph.commit, &key, text, &shown)
+                        else {
+                            return Err(refuse(
+                                "a pinned symbol's span is not a text span of its file",
+                                format!("key={key}"),
+                            ));
+                        };
+                        if m.len() < whole.len() {
+                            (m, PinRule::Symbols(symbols))
+                        } else {
+                            (whole.clone(), PinRule::Whole(WholeWhy::NoSaving))
+                        }
+                    }
+                    PinRule::Whole(why) => (whole.clone(), PinRule::Whole(why)),
+                };
+                let pin = FilePin {
+                    whole_bytes: whole.len() as u64,
+                    pinned_bytes: message.len() as u64,
+                    rule,
+                };
+                (message, Some(pin))
+            }
+        };
         if file_bytes + message.len() as u64 > budget_bytes {
             full = true;
             cut.push(key);
             continue;
         }
         file_bytes += message.len() as u64;
+        if let Some(pin) = pin {
+            pin_lines.push((pin_line(path, &key, &pin), node.at));
+            pins.push(pin);
+        }
         pinned.push((key, message));
+    }
+    if record.is_some() {
+        // The pin of each file first, so a cut of the section keeps them.
+        let mut items: Vec<(usize, String, At)> = pin_lines
+            .into_iter()
+            .map(|(line, at)| (0, line, at))
+            .collect();
+        items.append(&mut section.items);
+        for (i, item) in items.iter_mut().enumerate() {
+            item.0 = i;
+        }
+        section.items = items;
     }
     Ok(Handing {
         graph: neighbourhood.graph,
@@ -1296,7 +1551,29 @@ pub fn at_reset<S: DeliverableStore + ?Sized>(
         cut,
         file_bytes,
         budget_bytes,
+        pins: record.map(|_| pins),
     })
+}
+
+/// The report's line for one file a reset pinned under a symbol pin rule.
+fn pin_line(path: &str, key: &Digest32, pin: &FilePin) -> String {
+    let rule = match &pin.rule {
+        PinRule::Symbols(s) => format!("{} symbols", s.len()),
+        PinRule::Whole(WholeWhy::NoSymbolRead) => "whole, no symbol of it was read".to_string(),
+        PinRule::Whole(WholeWhy::FileLevelOnly) => {
+            "whole, the code graph holds it at file level only".to_string()
+        }
+        PinRule::Whole(WholeWhy::Stale) => {
+            "whole, its symbols were read in another version (stale graph)".to_string()
+        }
+        PinRule::Whole(WholeWhy::NoSaving) => "whole, its symbols would not be smaller".to_string(),
+    };
+    format!(
+        "  pinned {path} (key sha256={key}): {rule}, {} of {} bytes, {} saved\n",
+        pin.pinned_bytes,
+        pin.whole_bytes,
+        pin.whole_bytes - pin.pinned_bytes
+    )
 }
 
 /// The answer of a graph walk: the proven links of type `kind` out of and
@@ -1331,4 +1608,98 @@ pub fn walk_answer(graph: &WorkGraph, node: &Node, kind: LinkKind) -> String {
         out.push_str("  none\n");
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(n: u8) -> Digest32 {
+        Digest32([n; 32])
+    }
+
+    const TEXT: &str = "fn a() {}\nfn b() {}\nfn c() {}\n";
+
+    /// A recorded symbol read of `p.rs` at key `key`, span `start..end` of
+    /// `TEXT`, with the content digest of that span.
+    fn read(key: Digest32, start: u32, end: u32) -> (Digest32, Digest32, SymbolPin) {
+        (
+            sha256(b"p.rs"),
+            key,
+            SymbolPin {
+                name: d(start as u8),
+                start,
+                end,
+                content: sha256(&TEXT.as_bytes()[start as usize..end as usize]),
+                surface: d(1),
+                body: d(2),
+            },
+        )
+    }
+
+    fn rule(rec: &SymbolRecord) -> Result<PinRule, String> {
+        symbol_rule(rec, b"p.rs", &d(9), TEXT).map_err(|e| e.to_string())
+    }
+
+    /// The order of the rule: stale first (another version read, or a stale
+    /// refusal of this one), then the symbols (outermost, each once,
+    /// ascending), then file level only, then no symbol read.
+    #[test]
+    fn the_symbol_rule_decides_in_its_order() {
+        let mut rec = SymbolRecord::default();
+        assert_eq!(rule(&rec), Ok(PinRule::Whole(WholeWhy::NoSymbolRead)));
+        rec.file_level.push(b"other.rs".to_vec());
+        assert_eq!(rule(&rec), Ok(PinRule::Whole(WholeWhy::NoSymbolRead)));
+        rec.file_level.push(b"p.rs".to_vec());
+        assert_eq!(rule(&rec), Ok(PinRule::Whole(WholeWhy::FileLevelOnly)));
+        // Reads of this version, out of order, one twice, one inside
+        // another: the outer ones, once, ascending.
+        rec.reads = vec![
+            read(d(9), 20, 29),
+            read(d(9), 0, 19),
+            read(d(9), 10, 19),
+            read(d(9), 0, 19),
+        ];
+        rec.reads.push((sha256(b"q.rs"), d(8), read(d(8), 0, 9).2));
+        let got = rule(&rec).unwrap();
+        assert_eq!(
+            got,
+            PinRule::Symbols(vec![read(d(9), 0, 19).2, read(d(9), 20, 29).2])
+        );
+        // A stale refusal of this version wins over the reads.
+        rec.stale.push(d(9));
+        assert_eq!(rule(&rec), Ok(PinRule::Whole(WholeWhy::Stale)));
+        rec.stale = vec![d(7)];
+        assert!(matches!(rule(&rec), Ok(PinRule::Symbols(_))));
+        // So does a read of this path in another version.
+        rec.reads.push(read(d(7), 0, 9));
+        assert_eq!(rule(&rec), Ok(PinRule::Whole(WholeWhy::Stale)));
+    }
+
+    /// A recorded span whose content is not those bytes, a span past the
+    /// file, and two spans that overlap without one holding the other stop
+    /// the reset, named.
+    #[test]
+    fn the_symbol_rule_refuses_spans_the_bytes_do_not_prove() {
+        let mut rec = SymbolRecord::default();
+        let mut wrong = read(d(9), 0, 9);
+        wrong.2.content = d(5);
+        rec.reads = vec![wrong];
+        let e = rule(&rec).unwrap_err();
+        assert!(
+            e.contains("is not its content in the bytes it was read from"),
+            "{e}"
+        );
+        let mut past = read(d(9), 0, 9);
+        past.2.end = 31;
+        rec.reads = vec![past];
+        let e = rule(&rec).unwrap_err();
+        assert!(
+            e.contains("is not its content in the bytes it was read from"),
+            "{e}"
+        );
+        rec.reads = vec![read(d(9), 0, 15), read(d(9), 10, 19)];
+        let e = rule(&rec).unwrap_err();
+        assert!(e.contains("overlap without one holding the other"), "{e}");
+    }
 }
