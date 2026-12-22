@@ -717,3 +717,42 @@ fn width_seed_bytes_that_are_not_canonical_are_refused() {
     order[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
     refused(&order, "ascending");
 }
+
+/// A step's cost is filed per row of the rows it held, and a step logged at
+/// 0 ns is no measurement.
+#[test]
+fn width_costs_are_per_row_and_skip_unmeasured_steps() {
+    let f = Fixture::new(false);
+    let cfg = config(
+        &f,
+        wide_shape(),
+        Mode::Off,
+        SchedPolicy::FcfsLaneWidth,
+        // Two rows: 800, 400 a row. Four rows: 0, no measurement.
+        StepCost::Table(vec![1_000, 800, 1_800, 0]),
+        1,
+    );
+    let m = drive(&f, cfg, long_load(), "int4-per-row").unwrap();
+    assert!(m.rows.contains(&2) && m.rows.contains(&4), "{:?}", m.rows);
+    let costs = measured_costs(&m);
+    assert_eq!(
+        (costs.get(&2), costs.get(&4)),
+        (Some(&400), None),
+        "{costs:?}"
+    );
+}
+
+#[test]
+fn seeds_under_another_scheduler_policy_are_refused_at_open() {
+    let f = Fixture::new(false);
+    let mut cfg = drive_config(&f, wide_shape(), Mode::Off);
+    cfg.sched_policy = SchedPolicy::FcfsLane;
+    cfg.width_seeds = Some(seeds(&[(1, 1_000)]));
+    let e = drive(&f, cfg, Vec::new(), "int4-other-policy")
+        .err()
+        .expect("opened with seeds no policy reads");
+    assert!(
+        e.contains("width seeds are read by the width policy only"),
+        "{e}"
+    );
+}
