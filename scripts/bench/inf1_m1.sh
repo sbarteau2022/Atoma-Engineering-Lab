@@ -2,40 +2,52 @@
 # Provenance: written in this repository for packet S-6 (PR-INF-1-M1), 2026-12-16, and extended for packet S-8
 # (PR-INF-1-M1b). Consumer: scripts/bench/inf1_read.py. The runner R-035 was taken with is this file at 0344473.
 # One sitting of PR-INF-1-M1b: om-server at two commits, mlx_lm.server and oMLX on the same requests, one at a time.
+# With block m1c (PR-INF-1-M1c, 2026-12-22): one om-server arm, now, at a commit with ed03e56's engine, against the
+# same two baselines; arms now, mlxlm, omlx; dry-ours runs the now arm only.
 #   before     A0, om-server of the commit R-035 served        after      A1, om-server of <commit>
 #   nooverlap  A2, A1's binary with --overlap off              mlxlm, omlx  B and C
 #   scripts/bench/inf1_m1.sh <out dir> <commit>             the sitting: 5 rounds, 12 cells an arm. Refused while the
 #                                                           block is a DRAFT.
 #   scripts/bench/inf1_m1.sh <out dir> <commit> dry         one round that keeps no time: counts, refusals, texts
 #   scripts/bench/inf1_m1.sh <out dir> <commit> dry-ours    the same with om-server's three arms only
+#   scripts/bench/inf1_m1.sh <out dir> <commit> <mode> m1c  any mode above, under PR-INF-1-M1c
 #   A dry run writes no clock time, and of a server's log only om-server's counts: the servers log their speeds.
 # Order: the table ORDER, and the checkpoint that goes first alternates. For each checkpoint each arm in turn passes the
 # gate, starts its server, answers one discarded warm-up, runs its 6 cells and is stopped.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-USAGE="usage: inf1_m1.sh <out dir> <commit of A1> [dry|dry-ours]"
-OUT="${1:?$USAGE}"; NEW="${2:?$USAGE}"; MODE="${3:-sitting}"
+USAGE="usage: inf1_m1.sh <out dir> <commit of A1, or of N under m1c> [sitting|dry|dry-ours] [m1b|m1c]"
+OUT="${1:?$USAGE}"; NEW="${2:?$USAGE}"; MODE="${3:-sitting}"; BLOCK="${4:-m1b}"
 # One line a round, as the block orders the arms.
 ORDER=("before after nooverlap mlxlm omlx"
     "after nooverlap mlxlm omlx before"
     "nooverlap omlx before after mlxlm"
     "mlxlm before omlx nooverlap after"
     "omlx mlxlm after before nooverlap")
-OLD=86da9e6 S7=dc507cc
+OLD=86da9e6 S7=dc507cc OURS_ARMS="before after nooverlap" PREREG=PR-INF-1-M1b
+case $BLOCK in
+    m1b) ;;
+    # PR-INF-1-M1c's table: N is now, B mlxlm, C omlx.
+    m1c) ORDER=("now mlxlm omlx" "mlxlm omlx now" "omlx now mlxlm" "now omlx mlxlm" "mlxlm now omlx")
+        OLD= S7=ed03e56 OURS_ARMS=now PREREG=PR-INF-1-M1c ;;
+    *) echo "refused: block $BLOCK" >&2; exit 2 ;;
+esac
 case $MODE in
     sitting) DRY=() ;;
     dry) DRY=(dry) ORDER=("${ORDER[0]}") ;;
-    dry-ours) DRY=(dry) ORDER=("before after nooverlap") ;;
+    dry-ours) DRY=(dry) ORDER=("$OURS_ARMS") ;;
     *) echo "refused: mode $MODE" >&2; exit 2 ;;
 esac
-OLD=$(git rev-parse --verify "$OLD^{commit}"); NEW=$(git rev-parse --verify "$NEW^{commit}")
+[ -z "$OLD" ] || OLD=$(git rev-parse --verify "$OLD^{commit}")
+NEW=$(git rev-parse --verify "$NEW^{commit}")
 git merge-base --is-ancestor "$S7" "$NEW" && git diff --quiet "$S7" "$NEW" -- crates native Cargo.lock \
-    || { echo "refused: A1 is $S7 or a later commit with its crates/, native/ and Cargo.lock, and $NEW is not" >&2; exit 2; }
+    || { echo "refused: the arm is $S7 or a later commit with its crates/, native/ and Cargo.lock, and $NEW is not" >&2; exit 2; }
 [ ! -e "$OUT" ] || { echo "refused: $OUT exists" >&2; exit 2; }
 [ -z "$(git status --porcelain)" ] || { echo "refused: the tree has changes, so no commit names this run" >&2; exit 2; }
 if [ "$MODE" = sitting ]; then
-    awk '/PREREG:PR-INF-1-M1b:BEGIN/{on=1} /PREREG:PR-INF-1-M1b:END/{on=0} on && /^Status:/' ONE_MIND.md | grep -q 'FROZEN' \
-        || { echo "refused: PR-INF-1-M1b is not frozen, and no timed number is read before it is" >&2; exit 2; }
+    awk -v b="PREREG:$PREREG:BEGIN" -v e="PREREG:$PREREG:END" 'index($0, b){on=1} index($0, e){on=0} on && /^Status:/' \
+        ONE_MIND.md | grep -q 'FROZEN' \
+        || { echo "refused: $PREREG is not frozen, and no timed number is read before it is" >&2; exit 2; }
 fi
 BASE="$HOME/baselines"; MODELS="$HOME/models"; PORT=4811
 export OM_MLX_ROOT="${OM_MLX_ROOT:-$BASE/mlx-lm/lib/python3.12/site-packages/mlx}" HF_HUB_OFFLINE=1
@@ -58,7 +70,7 @@ build() { # commit: om-server of that commit, from a tree of its own and a targe
     mkdir -p "$BIN/$1"; cp "$W/target/release/om-server" "$BIN/$1/om-server"
     git worktree remove --force "$W/tree"; rm -rf "$W/target"
 }
-build "$OLD"; build "$NEW"
+[ -z "$OLD" ] || build "$OLD"; build "$NEW"
 caffeinate -dims -w $$ &
 mkdir -p "$OUT/servers" "$OUT/runs"; OUT=$(cd "$OUT" && pwd)
 git show 651cb11:ONE_MIND.md > "$W/prompts"
@@ -72,9 +84,10 @@ if [ "$MODE" = sitting ] && [ "$(apps)" != "/Applications/Claude.app " ]; then
     echo "refused: only the Claude app may be open, and these are: $(apps)" >&2; exit 2
 fi
 {
-    echo "mode=$MODE commit=$(git rev-parse HEAD) before=$OLD after=$NEW"; sw_vers; uname -srm; sysctl hw.model hw.memsize
-    sysctl kern.boottime; mlx_same
-    shasum -a 256 "$BIN/$OLD/om-server" "$BIN/$NEW/om-server" "$W/prompts" "$MODELS"/Qwen3.5-0.8B-{8,4}bit/model.safetensors
+    echo "block=$BLOCK mode=$MODE commit=$(git rev-parse HEAD) before=${OLD:-none} after=$NEW"; sw_vers; uname -srm
+    sysctl hw.model hw.memsize kern.boottime; mlx_same
+    shasum -a 256 ${OLD:+"$BIN/$OLD/om-server"} "$BIN/$NEW/om-server" "$W/prompts" \
+        "$MODELS"/Qwen3.5-0.8B-{8,4}bit/model.safetensors
     [ "$MODE" != dry-ours ] || exit 0
     "$BASE/mlx-lm/bin/python" -I -c 'import mlx.core as mx, mlx_lm; print("mlx", mx.__version__, "mlx-lm", mlx_lm.__version__)'
     echo "omlx $("$BASE/omlx/bin/omlx" --version)"
@@ -86,13 +99,13 @@ for k in ("version", "server", "model", "memory", "scheduler", "cache", "samplin
 } | sed "s|$HOME|~|g" > "$OUT/env.txt"
 
 ours() { # arm -> OURS, its binary; not 0 when the arm is not om-server
-    case $1 in before) OURS="$BIN/$OLD/om-server" ;; after | nooverlap) OURS="$BIN/$NEW/om-server" ;; *) return 1 ;; esac
+    case $1 in before) OURS="$BIN/$OLD/om-server" ;; after | nooverlap | now) OURS="$BIN/$NEW/om-server" ;; *) return 1 ;; esac
 }
 start() { # arm width round -> PID, MODEL
     local m="$MODELS/Qwen3.5-0.8B-${2}bit" tag="r$3-${2}bit-$1" cmd
     MODEL="Qwen3.5-0.8B-${2}bit"
     case $1 in
-        before | after | nooverlap) ours "$1"
+        before | after | nooverlap | now) ours "$1"
             cmd=("$OURS" --listen "127.0.0.1:$PORT" --engine mlx --model "$m" --tokenizer-dir "$m" --run-dir "$RUNS/$tag")
             [ "$1" != nooverlap ] || cmd+=(--overlap off) ;;
         mlxlm) cmd=("$BASE/mlx-lm/bin/mlx_lm.server" --model "$m" --host 127.0.0.1 --port $PORT --prompt-cache-size 0)
@@ -164,5 +177,5 @@ done
 # A reply's error text comes from the server and goes to raw.jsonl unscrubbed, so look for the key in every file.
 # Read with -f so the key is in no process list. (Added by the certifier.)
 ! grep -rqF -f "$INF1_OMLX_KEY_FILE" "$OUT" || { echo "refused: the oMLX key is in a file of $OUT; nothing is committed" >&2; exit 1; }
-python3 -I scripts/bench/inf1_read.py "$OUT" m1b | tee "$OUT/summary.txt"
+python3 -I scripts/bench/inf1_read.py "$OUT" "$BLOCK" | tee "$OUT/summary.txt"
 [ "$BAD" -eq 0 ] || { echo "a run record of ours did not verify, see $OUT/verify-run.txt" >&2; exit 1; }
