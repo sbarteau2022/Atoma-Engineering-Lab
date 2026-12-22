@@ -545,5 +545,7 @@ fn an_engine_whose_known_answer_is_not_the_pinned_one_is_refused() {
     );
 }
 
+#[path = "mlx_real_model/cache.rs"]
+mod cache;
 #[path = "mlx_real_model/residency.rs"]
 mod residency;

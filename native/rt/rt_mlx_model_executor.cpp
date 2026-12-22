@@ -496,7 +496,10 @@ public:
                                      .kv("attn_read", attn_read_));
         warm_compiled();
         take_kernel_answer();
-        if (rows_ && !verify_arm_) check_gated_delta_widths();
+        if (rows_ && !verify_arm_) {
+            check_gated_delta_widths();
+            mx::clear_cache();  // the check's buffers, of every width
+        }
     }
 
     std::optional<std::array<uint8_t, 32>> kernel_answer() const override { return kernel_answer_; }
@@ -1952,6 +1955,10 @@ private:
                 held.parts.push_back({off + commits[ci].first.size(), commits[ci].second, std::nullopt});
             }
             snapshots.hold(uint32_t(s_idx), std::move(held));
+            if (is_row(s)) {
+                const StOut& o = st_out.back();
+                kept_.push_back({o.in ? o.in->pass.shape(0) : 1, (o.in ? o.in->pass : o.state).data_shared_ptr()});
+            }
         }
         so.status = RT_OK;
     }
@@ -2160,6 +2167,28 @@ private:
     mutable std::mutex ahead_mu_;
     mutable std::vector<Ahead> ahead_;  // of one pass, one a sequence
     mutable OverlapCounts counts_;
+    // Packet GDB, the buffers of a pass's states. A layer's states of N sequences are one buffer, and MLX reuses a
+    // freed buffer only for a size at most two pages under its own. So when the number of sequences changes, the old
+    // buffers fit nothing and MLX would keep every width's. return_buffers gives MLX's freed buffers back whenever
+    // some are of a width that no pass of the last decoding plan has: in steady decode never, after a change for the
+    // steps in which the old passes' states go. `kept_` names one buffer of each pass committed, `freed_` the widths
+    // of those gone since. Only the thread that steps touches the three.
+    struct KeptPass { int width; std::weak_ptr<mx::array::Data> buffer; };
+    mutable std::vector<KeptPass> kept_;
+    std::vector<int> freed_, widths_;  // widths_: of the last plan's passes that decoded
+    void return_buffers() {
+        std::erase_if(kept_, [&](const KeptPass& k) {
+            if (!k.buffer.expired()) return false;
+            if (std::find(freed_.begin(), freed_.end(), k.width) == freed_.end()) freed_.push_back(k.width);
+            return true;
+        });
+        if (std::all_of(freed_.begin(), freed_.end(), [&](int w) {
+                return std::find(widths_.begin(), widths_.end(), w) != widths_.end();
+            }))
+            return;
+        mx::clear_cache();
+        freed_.clear();
+    }
     // Packet S-7c: the passes that computed several sequences' rows, and those rows.
     bool rows_ = false;
     bool verify_arm_ = false;  // packet U-1: RT_MLX_ARM_VERIFY
@@ -2252,6 +2281,12 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
     // Packet S-7c: single-token steps go through the model together, kQmvRowsMax at most. The plan validator lets a
     // page or snapshot that one sequence writes appear nowhere else in the plan, so computing every row before any is
     // written changes no read.
+    if (!rows.empty()) {
+        widths_.clear();
+        for (size_t at = 0; at < rows.size(); at += kQmvRowsMax)
+            widths_.push_back(int(std::min(rows.size() - at, size_t(kQmvRowsMax))));
+    }
+    return_buffers();
     for (size_t at = 0; at < rows.size(); at += kQmvRowsMax) {
         std::vector<size_t> who;
         std::vector<StepIn> in;
