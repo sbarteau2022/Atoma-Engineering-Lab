@@ -156,13 +156,15 @@ def main():
 
 def judge_mlx3(lab, binary, env):
     """PR-MLX-3 on this device: mlx-lm's reference on A's ids, the judge, the verdict, the known answer."""
+    # The reference imports mlx and mlx_lm from the --target directory, so it runs without -I (isolated mode
+    # ignores PYTHONPATH; v1's reference steps died on `import mlx`). The judge needs only the standard library.
     pylib = env["PYTHONPATH"]
     step("4-mlx-lm", f"python3 -m pip install --quiet --target {pylib} 'mlx-lm==0.32.2' 'mlx[cuda12]==0.32.5' "
          f"&& python3 -c 'import mlx_lm, mlx.core as mx; print(mx.__version__, mx.default_device())'", env)
     judgements = []
     for label, (_, digest) in CHECKPOINTS.items():
         runs, ref = f"{WORK}/runs/{label}", f"{WORK}/runs/{label}/ref"
-        step(f"4-ref-{label}", f"mkdir -p {ref} && cd {lab} && python3 -I -B sandbox/mlx-executor/parity/reference.py "
+        step(f"4-ref-{label}", f"mkdir -p {ref} && cd {lab} && python3 -B sandbox/mlx-executor/parity/reference.py "
              f"mlx3 {WORK}/models/{label} evidence/m1/mlx3/cases-mlx3.txt {runs}/A {ref} {label} && "
              f"cp {ref}/{label}-reference3.txt {OUT}/", env)
         out = f"{OUT}/{label}-judgement.txt"
@@ -176,7 +178,7 @@ def judge_mlx3(lab, binary, env):
         for n in (1, 2):
             step(f"4-answer-{label}-{n}", f"cd {lab} && {binary} history {WORK}/models/{label} {digest} gather-sdpa "
                  f"vision_tower. {ids}:4 | head -1 | tee {OUT}/{label}-kernel-answer-{n}.txt", env)
-    step("4-verdict", f"cd {lab} && python3 -I -B scripts/verify/pr_mlx3_judge.py verdict {' '.join(judgements)} "
+    step("4-verdict", f"set -o pipefail; cd {lab} && python3 -I -B scripts/verify/pr_mlx3_judge.py verdict {' '.join(judgements)} "
          f"| tee {OUT}/verdict.txt", env)
     for name in ["4-verdict.log"] + [f"{l}-kernel-answer-{n}.txt" for l in CHECKPOINTS for n in (1, 2)] + \
             [f"4-judge-{l}.log" for l in CHECKPOINTS]:
