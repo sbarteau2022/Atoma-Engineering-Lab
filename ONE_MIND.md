@@ -4554,7 +4554,7 @@ With overlap on, 22 steps were enqueued ahead, 7 used and 15 discarded. The sche
 
 **What we learned.** The harness could not see the receipt fault, because no bit on the CPU build depends on which kernel ran; reading the code found it. A test that frees its slots early measures the discard path, not serving.
 
-**Next.** H-RES-6 and the Metal kernels when an M1 run happens; the served path in the cloud ( ) after PORT-1; a CUDA run on Kaggle.
+**Next.** H-RES-6 and the Metal kernels when an M1 run happens; the served path in the cloud (`om-server`, `tests/overlap.rs`) after PORT-1; a CUDA run on Kaggle.
 
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
