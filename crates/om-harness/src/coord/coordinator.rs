@@ -51,7 +51,7 @@ use super::answer::{
     ModelAnswerer, ProposalSeen,
 };
 use super::log::CoordLog;
-use super::monitor::{fired, nudge_text, read_chain, Grace, InboxView, Planned};
+use super::monitor::{fired, nudge_text, read_chain, Grace, Planned};
 use crate::agent::LoopLog;
 use crate::agent::LoopReceipt;
 use crate::digest::sha256;
@@ -202,7 +202,6 @@ pub struct Coordinator<'m, S: DeliverableStore> {
     policy: CoordinatorPolicy,
     store: S,
     log: CoordLog,
-    view: Box<dyn InboxView + 'm>,
     answers: Answers<'m>,
     agents: BTreeMap<Vec<u8>, Agent>,
     history: Vec<ProposalSeen>,
@@ -213,15 +212,14 @@ pub struct Coordinator<'m, S: DeliverableStore> {
 
 impl<'m, S: DeliverableStore> Coordinator<'m, S> {
     /// Opens a coordinator over `agents` (each a name of 1 to 64 bytes of
-    /// `[A-Za-z0-9_-]`, no repeat, 1 to 256 of them). `view` reads the
-    /// agents' chains' taken-in entries (see the monitor). `model` is
+    /// `[A-Za-z0-9_-]`, no repeat, 1 to 256 of them). The monitor reads the
+    /// messages each agent took in from its chain's `Inbox` entries. `model` is
     /// required under a model answerer, whose identity must be the policy's,
     /// and refused under the rule answerer.
     pub fn open(
         policy: CoordinatorPolicy,
         agents: &[Vec<u8>],
         store: S,
-        view: Box<dyn InboxView + 'm>,
         model: Option<ModelAnswerer<'m>>,
     ) -> Result<Coordinator<'m, S>, OmError> {
         let answers = match (&policy.answerer, model) {
@@ -249,14 +247,13 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                 Answers::Live(m)
             }
         };
-        Coordinator::start(policy, agents, store, view, answers)
+        Coordinator::start(policy, agents, store, answers)
     }
 
     fn start(
         policy: CoordinatorPolicy,
         agents: &[Vec<u8>],
         mut store: S,
-        view: Box<dyn InboxView + 'm>,
         answers: Answers<'m>,
     ) -> Result<Coordinator<'m, S>, OmError> {
         let mut names = agents.to_vec();
@@ -277,7 +274,6 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             policy,
             store,
             log,
-            view,
             answers,
             agents: names.into_iter().map(|n| (n, Agent::new())).collect(),
             history: Vec::new(),
@@ -426,7 +422,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             return Ok(Vec::new());
         }
         let a = self.agent(agent)?;
-        let facts = read_chain(&a.prefix, &*self.view);
+        let facts = read_chain(&a.prefix);
         let mut plans = Vec::new();
         for f in fired(&facts, &self.policy) {
             if let Some(p) = a.grace.plan(&f, &facts, self.policy.grace_turns) {
@@ -788,14 +784,12 @@ pub struct Replayed {
 /// Rebuilds the coordinator's decisions from its chain, its policy, the
 /// store and the chains of the agents it read, and refuses the first
 /// divergence, naming the entry (module text). `chains` holds each agent's
-/// chain at least as far as the coordinator read it; `view` must be the
-/// view the coordinator ran with.
+/// chain at least as far as the coordinator read it.
 pub fn replay_coordinator<S: DeliverableStore + ?Sized>(
     log: &CoordLog,
     policy: &CoordinatorPolicy,
     store: &S,
     chains: &[(&[u8], &LoopLog)],
-    view: &dyn InboxView,
 ) -> Result<Replayed, OmError> {
     let recorded = log.entries();
     let Some(first) = recorded.first() else {
@@ -845,14 +839,9 @@ pub fn replay_coordinator<S: DeliverableStore + ?Sized>(
             (chain.entries().iter().map(tap_frame).collect(), 0usize),
         );
     }
-    let mut coord: Coordinator<'_, ReplayStore<'_, S>> = Coordinator::start(
-        *policy,
-        agents,
-        ReplayStore { inner: store },
-        Box::new(view),
-        answers,
-    )
-    .map_err(|cause| refuse("entry 0 does not open again", format!("cause=\"{cause}\"")))?;
+    let mut coord: Coordinator<'_, ReplayStore<'_, S>> =
+        Coordinator::start(*policy, agents, ReplayStore { inner: store }, answers)
+            .map_err(|cause| refuse("entry 0 does not open again", format!("cause=\"{cause}\"")))?;
     compare(log, &coord.log, 0)?;
     let mut i = 1;
     while i < recorded.len() {
@@ -949,7 +938,6 @@ fn compare(record: &CoordLog, rebuilt: &CoordLog, from: usize) -> Result<(), OmE
 mod tests {
     use super::super::membus::MemBus;
     use super::super::monitor::tests::{open, start, turn, C};
-    use super::super::monitor::NoInbox;
     use super::*;
     use crate::agent::ports::{BusPort, ModelError};
     use crate::agent::ModelPort;
@@ -958,10 +946,8 @@ mod tests {
     use om_ir::harness_loop::{
         Message, ModelFailureKind, ModelRequest, Sampling, StopReason, Usage,
     };
-    use std::cell::RefCell;
     use std::collections::VecDeque;
     use std::path::PathBuf;
-    use std::rc::Rc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -1036,7 +1022,7 @@ mod tests {
         let policy = CoordinatorPolicy::with_defaults(4);
         let mut bus = MemBus::new(&agents()).unwrap();
         let mut a = bus.endpoint(b"a").unwrap();
-        let mut c = Coordinator::open(policy, &agents(), s, Box::new(NoInbox), None).unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
         let log_a = repeats();
         let sent = c.step(&mut bus, b"a", &frames(&log_a, 0..)).unwrap();
         assert_eq!(sent.len(), 1);
@@ -1072,8 +1058,7 @@ mod tests {
             .collect();
         assert_eq!(kinds, [1, 2, 3, 5]);
         let log = CoordLog::decode_verified(&closed.log.encode(), closed.log.head()).unwrap();
-        let r =
-            replay_coordinator(&log, &policy, &closed.store, &[(b"a", &log_a)], &NoInbox).unwrap();
+        let r = replay_coordinator(&log, &policy, &closed.store, &[(b"a", &log_a)]).unwrap();
         assert_eq!((r.head, r.sent, r.entries), (log.head(), 1, 4));
 
         // Another policy: the open's policy digest differs.
@@ -1081,7 +1066,7 @@ mod tests {
             repeat_count: 4,
             ..policy
         };
-        let e = replay_coordinator(&log, &other, &closed.store, &[(b"a", &log_a)], &NoInbox)
+        let e = replay_coordinator(&log, &other, &closed.store, &[(b"a", &log_a)])
             .unwrap_err()
             .to_string();
         assert!(e.contains("entry=0"), "{e}");
@@ -1091,43 +1076,24 @@ mod tests {
             start(1),
             turn(1, &[C(1, 1, false), C(1, 1, false), C(1, 1, false)], 11),
         ]);
-        let e = replay_coordinator(&log, &policy, &closed.store, &[(b"a", &changed)], &NoInbox)
+        let e = replay_coordinator(&log, &policy, &closed.store, &[(b"a", &changed)])
             .unwrap_err()
             .to_string();
         assert!(e.contains("entry=1") && e.contains("diverges"), "{e}");
         // No chain given for a read.
-        let e = replay_coordinator(&log, &policy, &closed.store, &[], &NoInbox)
+        let e = replay_coordinator(&log, &policy, &closed.store, &[])
             .unwrap_err()
             .to_string();
         assert!(e.contains("entry=1"), "{e}");
     }
 
-    /// The test's view of a taken-in message: a `Served` entry whose
-    /// request id is 0xC0DE names, by its attempt (from 1), a digest in the
-    /// list.
-    /// It stands in for packet COORD-1's `Inbox` entry through the same
-    /// hook a real view uses.
-    #[derive(Clone)]
-    struct Listed(Rc<RefCell<Vec<Digest32>>>);
-
-    impl InboxView for Listed {
-        fn taken_in(&self, entry: &EntryKind) -> Option<Digest32> {
-            match entry {
-                EntryKind::Served {
-                    attempt,
-                    request_id: 0xC0DE,
-                    ..
-                } => self.0.borrow().get(*attempt as usize - 1).copied(),
-                _ => None,
-            }
-        }
-    }
-
-    fn taken(index: u32) -> EntryKind {
-        EntryKind::Served {
-            turn: 2,
-            attempt: index,
-            request_id: 0xC0DE,
+    /// The `Inbox` entry of down message `seq` of digest `message`, a
+    /// nudge, as the loop mints it after the reading that took it in.
+    fn taken(message: Digest32, seq: u32) -> EntryKind {
+        EntryKind::Inbox {
+            message,
+            body: 0x11,
+            seq,
         }
     }
 
@@ -1137,17 +1103,15 @@ mod tests {
         let policy = CoordinatorPolicy::with_defaults(4);
         let mut bus = MemBus::new(&agents()).unwrap();
         let mut a = bus.endpoint(b"a").unwrap();
-        let list = Listed(Rc::new(RefCell::new(Vec::new())));
-        let mut c = Coordinator::open(policy, &agents(), s, Box::new(list.clone()), None).unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
         let first = repeats();
         let nudge = c.step(&mut bus, b"a", &frames(&first, 0..)).unwrap()[0];
-        list.0.borrow_mut().push(nudge);
         let mut kinds = vec![
             open(),
             start(1),
             turn(1, &[C(1, 1, false), C(1, 1, false), C(1, 1, false)], 10),
             start(2),
-            taken(1),
+            taken(nudge, 1),
             turn(2, &[C(1, 1, false)], 20),
         ];
         let second = loop_log(kinds.clone());
@@ -1172,26 +1136,28 @@ mod tests {
             .unwrap()
             .is_empty());
         let closed = c.close().unwrap();
-        replay_coordinator(
-            &closed.log,
-            &policy,
-            &closed.store,
-            &[(b"a", &third)],
-            &list,
-        )
-        .unwrap();
-        // The same record replayed with no view of taken-in messages: the
-        // order is a decision the rules would not make.
+        replay_coordinator(&closed.log, &policy, &closed.store, &[(b"a", &third)]).unwrap();
+        // The same record against a chain whose `Inbox` entry names another
+        // message: the read of it differs, and so would the order.
+        let mut other = vec![
+            open(),
+            start(1),
+            turn(1, &[C(1, 1, false), C(1, 1, false), C(1, 1, false)], 10),
+            start(2),
+            taken(d(99), 1),
+            turn(2, &[C(1, 1, false)], 20),
+        ];
+        other.push(start(3));
+        other.push(turn(3, &[C(1, 1, false)], 30));
         let e = replay_coordinator(
             &closed.log,
             &policy,
             &closed.store,
-            &[(b"a", &third)],
-            &NoInbox,
+            &[(b"a", &loop_log(other))],
         )
         .unwrap_err()
         .to_string();
-        assert!(e.contains("entry=4"), "{e}");
+        assert!(e.contains("entry=3"), "{e}");
     }
 
     fn proposal(goal: u8, number: u32, approach: &str) -> Proposal {
@@ -1239,7 +1205,7 @@ mod tests {
         let mut bus = MemBus::new(&agents()).unwrap();
         let mut ea = bus.endpoint(b"a").unwrap();
         let mut eb = bus.endpoint(b"b").unwrap();
-        let mut c = Coordinator::open(policy, &agents(), s, Box::new(NoInbox), None).unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
         let la = loop_log(vec![opened(1)]);
         let lb = loop_log(vec![opened(2)]);
         c.step(&mut bus, b"a", &frames(&la, 0..)).unwrap();
@@ -1312,7 +1278,6 @@ mod tests {
             &policy,
             &closed.store,
             &[(b"a", &la), (b"b", &lb)],
-            &NoInbox,
         )
         .unwrap();
     }
@@ -1323,7 +1288,7 @@ mod tests {
         let policy = CoordinatorPolicy::with_defaults(8);
         let mut bus = MemBus::new(&agents()).unwrap();
         let mut eb = bus.endpoint(b"b").unwrap();
-        let mut c = Coordinator::open(policy, &agents(), s, Box::new(NoInbox), None).unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
         let la = loop_log(vec![opened(1)]);
         let lb = loop_log(vec![opened(2)]);
         c.step(&mut bus, b"a", &frames(&la, 0..)).unwrap();
@@ -1371,7 +1336,7 @@ mod tests {
         let (_dir, s) = store("refuse");
         let policy = CoordinatorPolicy::with_defaults(4);
         let mut bus = MemBus::new(&agents()).unwrap();
-        let mut c = Coordinator::open(policy, &agents(), s, Box::new(NoInbox), None).unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
         let la = loop_log(vec![opened(1)]);
         let ra = la.entries()[0].digest();
         let p = |seq, run| {
@@ -1410,7 +1375,7 @@ mod tests {
         let (_dir, s) = store("tap");
         let policy = CoordinatorPolicy::with_defaults(4);
         let mut bus = MemBus::new(&agents()).unwrap();
-        let mut c = Coordinator::open(policy, &agents(), s, Box::new(NoInbox), None).unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
         let log = repeats();
         let all = frames(&log, 0..);
         // Not from the open.
@@ -1447,7 +1412,7 @@ mod tests {
             vec![b"a b".to_vec()],
         ] {
             let (_dir, s) = store("names");
-            assert!(Coordinator::open(policy, &names, s, Box::new(NoInbox), None).is_err());
+            assert!(Coordinator::open(policy, &names, s, None).is_err());
         }
     }
 
@@ -1534,8 +1499,7 @@ mod tests {
         let ra = la.entries()[0].digest();
         let closed = {
             let answerer = ModelAnswerer::new(&mut model, sampling(), 5_000);
-            let mut c =
-                Coordinator::open(policy, &agents(), s, Box::new(NoInbox), Some(answerer)).unwrap();
+            let mut c = Coordinator::open(policy, &agents(), s, Some(answerer)).unwrap();
             c.step(&mut bus, b"a", &frames(&la, 0..)).unwrap();
             let p1 = up(
                 b"a",
@@ -1594,14 +1558,7 @@ mod tests {
         assert_eq!(asked.len(), 3);
         assert!(asked[0].is_some() && asked[1].is_none() && asked[2].is_some());
         // Replay asks no model: none is given.
-        replay_coordinator(
-            &closed.log,
-            &policy,
-            &closed.store,
-            &[(b"a", &la)],
-            &NoInbox,
-        )
-        .unwrap();
+        replay_coordinator(&closed.log, &policy, &closed.store, &[(b"a", &la)]).unwrap();
     }
 
     #[test]
@@ -1620,7 +1577,6 @@ mod tests {
             model_policy,
             &agents(),
             s1,
-            Box::new(NoInbox),
             Some(ModelAnswerer::new(&mut wrong, sampling(), 1)),
         )
         .err()
@@ -1628,13 +1584,12 @@ mod tests {
         .to_string();
         assert!(e.contains("identity"), "{e}");
         let (_d2, s2) = store("m2");
-        assert!(Coordinator::open(model_policy, &agents(), s2, Box::new(NoInbox), None).is_err());
+        assert!(Coordinator::open(model_policy, &agents(), s2, None).is_err());
         let (_d3, s3) = store("m3");
         assert!(Coordinator::open(
             CoordinatorPolicy::with_defaults(8),
             &agents(),
             s3,
-            Box::new(NoInbox),
             Some(ModelAnswerer::new(&mut wrong, sampling(), 1)),
         )
         .is_err());
@@ -1645,7 +1600,7 @@ mod tests {
         let (_dir, s) = store("quiet");
         let policy = CoordinatorPolicy::with_defaults(4);
         let mut bus = MemBus::new(&agents()).unwrap();
-        let mut c = Coordinator::open(policy, &agents(), s, Box::new(NoInbox), None).unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
         let log = loop_log(vec![
             open(),
             start(1),

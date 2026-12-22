@@ -830,7 +830,7 @@ fn a_failed_slice_is_recorded_and_retried_alone_with_a_changed_approach() {
         copy_dir(&second, &old);
         let text = record(&old).replacen("om-dispatch record v2\n", "om-dispatch record v1\n", 1);
         std::fs::write(old.join("dispatch.record"), text).unwrap();
-        let named = "the record: it is a version 1 record, whose head binds its output directory's absolute path; this build reads and writes version 2 and converts nothing (offset=0)";
+        let named = "the record: it is a version 1 record, whose head binds its output directory's absolute path; this build reads versions 2 and 3 and converts nothing (offset=0)";
         assert_eq!(verify_err(&old), named);
         let o = om_loop(&["dispatch", "verify", s(&old)]);
         assert_eq!(code(&o), 1, "{}", shown(&o));

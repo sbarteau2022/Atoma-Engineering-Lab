@@ -11,7 +11,10 @@
 
 use super::agent_kit::*;
 use om_harness::agent::ports::BusPort;
-use om_harness::coord::{replay_coordinator, CoordLog, Coordinator, MemBus, NoInbox};
+use om_harness::coord::{
+    read_tap_chain, replay_coordinator, CoordLog, Coordinator, MemBus, SpoolCoordinator,
+    SpoolEndpoint,
+};
 use om_harness::{sha256, DirStore, LoopLog};
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::bus::{
@@ -63,7 +66,7 @@ fn a_real_thrashing_chain_is_nudged_once_per_signal_and_the_record_replays() {
     let policy = CoordinatorPolicy::with_defaults(4);
     let mut bus = MemBus::new(&agents()).unwrap();
     let mut a = bus.endpoint(b"a").unwrap();
-    let mut c = Coordinator::open(policy, &agents(), store, Box::new(NoInbox), None).unwrap();
+    let mut c = Coordinator::open(policy, &agents(), store, None).unwrap();
 
     // Through turn 2: two repeats, two failures. Nothing.
     a.publish(&log.prefix(through_turn(&log, 2)).unwrap())
@@ -119,14 +122,13 @@ fn a_real_thrashing_chain_is_nudged_once_per_signal_and_the_record_replays() {
     let closed = c.close().unwrap();
     let bytes = closed.log.encode();
     let record = CoordLog::decode_verified(&bytes, closed.log.head()).unwrap();
-    let replayed =
-        replay_coordinator(&record, &policy, &closed.store, &[(b"a", &log)], &NoInbox).unwrap();
+    let replayed = replay_coordinator(&record, &policy, &closed.store, &[(b"a", &log)]).unwrap();
     assert_eq!(replayed.head, record.head());
     assert_eq!(replayed.sent, 2);
 
     // A chain cut before the record's last read: refused, naming the read.
     let short = log.prefix(through_turn(&log, 4)).unwrap();
-    let e = replay_coordinator(&record, &policy, &closed.store, &[(b"a", &short)], &NoInbox)
+    let e = replay_coordinator(&record, &policy, &closed.store, &[(b"a", &short)])
         .unwrap_err()
         .to_string();
     assert!(e.contains("further than the chain given"), "{e}");
@@ -135,10 +137,77 @@ fn a_real_thrashing_chain_is_nudged_once_per_signal_and_the_record_replays() {
         repeat_count: 4,
         ..policy
     };
-    let e = replay_coordinator(&record, &stricter, &closed.store, &[(b"a", &log)], &NoInbox)
+    let e = replay_coordinator(&record, &stricter, &closed.store, &[(b"a", &log)])
         .unwrap_err()
         .to_string();
     assert!(e.contains("entry=0"), "{e}");
+}
+
+/// The same thrashing chain over the spool bus (packet COORD-3): the
+/// endpoint writes each sealed entry to its tap as the loop would, the
+/// coordinator reads the tap from the files, its nudges land in `down/`, the
+/// tap reads back as the chain, and the record replays.
+#[test]
+fn a_real_chain_tapped_through_the_spool_is_nudged_and_reads_back_whole() {
+    let (rig, log) = thrashing_run("coord-spool");
+    let root = rig.dir.path().join("spool");
+    let store = DirStore::open(rig.dir.path().join("coord-store")).unwrap();
+    let policy = CoordinatorPolicy::with_defaults(4);
+    let mut side = SpoolCoordinator::open(&root, &agents()).unwrap();
+    let mut a = SpoolEndpoint::open(&root, b"a").unwrap();
+    let mut c = Coordinator::open(policy, &agents(), store, None).unwrap();
+
+    let three = through_turn(&log, 3);
+    for e in &log.entries()[..three] {
+        a.sealed(e).unwrap();
+    }
+    // An entry out of order is refused before anything is written.
+    let e = a.sealed(&log.entries()[three + 1]).unwrap_err().to_string();
+    assert!(e.contains("not the next"), "{e}");
+    let pumped = c.pump(&mut side).unwrap();
+    assert_eq!((pumped.read, pumped.sent), (1, 1));
+    let got = a.poll().unwrap();
+    assert_eq!(got.len(), 1);
+    assert!(matches!(
+        down(&got[0]).body,
+        BusBody::Nudge {
+            signal: Signal::RepeatedCall,
+            ..
+        }
+    ));
+    let four = through_turn(&log, 4);
+    for e in &log.entries()[three..four] {
+        a.sealed(e).unwrap();
+    }
+    assert_eq!(c.pump(&mut side).unwrap().sent, 1);
+    for e in &log.entries()[four..] {
+        a.sealed(e).unwrap();
+    }
+    let pumped = c.pump(&mut side).unwrap();
+    assert_eq!((pumped.read, pumped.sent), (1, 0));
+
+    let tapped = read_tap_chain(&root, b"a").unwrap().expect("a tapped");
+    assert_eq!(tapped.head(), log.head());
+    assert_eq!(tapped.entries().len(), log.entries().len());
+    assert!(read_tap_chain(&root, b"b").unwrap().is_none());
+
+    let closed = c.close().unwrap();
+    let replayed =
+        replay_coordinator(&closed.log, &policy, &closed.store, &[(b"a", &tapped)]).unwrap();
+    assert_eq!((replayed.head, replayed.sent), (closed.log.head(), 2));
+
+    // A frame edited on disk: the reader names the file.
+    let tap = root.join("a").join("tap");
+    let mut names: Vec<_> = std::fs::read_dir(&tap)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    names.sort();
+    let mut bytes = std::fs::read(&names[1]).unwrap();
+    bytes[5] ^= 1;
+    std::fs::write(&names[1], bytes).unwrap();
+    let e = read_tap_chain(&root, b"a").unwrap_err().to_string();
+    assert!(e.contains(&names[1].display().to_string()), "{e}");
 }
 
 fn proposal(approach: &str) -> Proposal {
@@ -167,7 +236,7 @@ fn a_proposal_sent_on_the_in_process_bus_is_answered_during_the_wait() {
     let mut a = bus.endpoint(b"a").unwrap();
     let mut b = bus.endpoint(b"b").unwrap();
     let coord = Rc::new(RefCell::new(
-        Coordinator::open(policy, &agents(), store, Box::new(NoInbox), None).unwrap(),
+        Coordinator::open(policy, &agents(), store, None).unwrap(),
     ));
     {
         let (coord, mut side) = (coord.clone(), bus.clone());
@@ -264,7 +333,6 @@ fn a_proposal_sent_on_the_in_process_bus_is_answered_during_the_wait() {
         &policy,
         &closed.store,
         &[(b"a", &log_a), (b"b", &run_b.log)],
-        &NoInbox,
     )
     .unwrap();
 }

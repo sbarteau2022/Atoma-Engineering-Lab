@@ -54,7 +54,7 @@
 use super::code::{
     decode_seams, CodePort, CodeRefusal, CodeSeam, FileFact, SymbolFact, SymbolKind,
 };
-use super::log::LoopLog;
+use super::log::{LoopLog, LoopReceipt};
 use super::ports::{
     BusPort, Dispatched, LibraryError, LibraryPort, LoopPorts, MemoryPort, ModelError, ModelPort,
     Reading, RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
@@ -530,6 +530,12 @@ impl BusPort for RecordedBus {
 
     fn wait(&mut self, _: u64) -> Result<Vec<Vec<u8>>, OmError> {
         self.next()
+    }
+
+    /// Replay feeds no coordinator: the chain it rebuilds is compared with
+    /// the record, which is the tap's content.
+    fn sealed(&mut self, _: &LoopReceipt) -> Result<(), OmError> {
+        Ok(())
     }
 }
 

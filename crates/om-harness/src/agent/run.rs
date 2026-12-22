@@ -426,7 +426,9 @@ pub enum FaultSite {
     TextYield,
     /// The coordinator's bus (packet COORD-1): the run's done message,
     /// sent after the `Close` entry, could not be sent. The chain is
-    /// whole; the coordinator learns the run closed from its chain.
+    /// whole; the coordinator learns the run closed from its chain. Or
+    /// (packet COORD-3) the bus's tap could not take an entry: the chain
+    /// is whole, and the next read of the bus stops the run.
     Bus,
 }
 
@@ -601,6 +603,11 @@ struct Coord<'a> {
     /// A hard trigger fired past the redesign limit: the run closes
     /// `Stalled`.
     exhausted: bool,
+    /// Packet COORD-3: the entries handed to the bus's tap so far.
+    tapped: usize,
+    /// Packet COORD-3: why the tap could not take an entry; the next read
+    /// of the bus stops the run with it.
+    tap_fault: Option<String>,
 }
 
 /// A redesign in progress.
@@ -966,6 +973,8 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         commits: Vec::new(),
         moved_at: None,
         exhausted: false,
+        tapped: 0,
+        tap_fault: None,
     });
     // Packet HAR-TURN: under a turn policy the task is user turn 1, received
     // at open; its entry comes right after `Open`.
@@ -1082,7 +1091,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             }
         };
         let summary = self.close_summary(outcome)?;
-        self.log.mint(EntryKind::Close {
+        self.mint(EntryKind::Close {
             outcome,
             turns: self.completed,
             tool_calls: self.tool_calls,
@@ -1091,6 +1100,37 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         });
         self.send_done();
         Ok(outcome)
+    }
+
+    /// Mints one entry and, under a coordination policy, hands every entry
+    /// not yet handed to the bus's tap (packet COORD-3): the first mint
+    /// after the run opened hands the `Open` entry (and the `UserTurn`
+    /// minted with it) too.
+    fn mint(&mut self, kind: EntryKind) -> usize {
+        let index = self.log.mint(kind);
+        self.tap();
+        index
+    }
+
+    /// Hands the entries not yet handed to the tap, in order. The first
+    /// that cannot be handed stops the tap and is kept as a fault; the next
+    /// read of the bus stops the run with it.
+    fn tap(&mut self) {
+        let Some(c) = self.coord.as_mut() else {
+            return;
+        };
+        if c.tap_fault.is_some() {
+            return;
+        }
+        while c.tapped < self.log.len() {
+            if let Err(e) = c.bus.sealed(&self.log.entries()[c.tapped]) {
+                let text = format!("the tap could not take entry {}: {e}", c.tapped);
+                c.tap_fault = Some(text.clone());
+                self.fault(FaultSite::Bus, text);
+                return;
+            }
+            c.tapped += 1;
+        }
     }
 
     /// Packet COORD-1: the done message after the `Close` entry, its head
@@ -1143,7 +1183,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     /// One reading of the run control, recorded before it is acted on.
     fn read(&mut self, point: InputPoint) {
         let reading = self.control.read();
-        self.log.mint(EntryKind::Input {
+        self.mint(EntryKind::Input {
             turn: self.turn_number(),
             point,
             elapsed_millis: reading.elapsed_millis,
@@ -1173,7 +1213,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         }
         self.read(InputPoint::AfterModel(attempt));
         if let Some(request_id) = self.model.served_id() {
-            self.log.mint(EntryKind::Served {
+            self.mint(EntryKind::Served {
                 turn: self.turn_number(),
                 attempt,
                 request_id,
@@ -1358,7 +1398,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         self.pinned_len += 1;
         self.messages.splice(start..cut, [pointer]);
         self.archives.push((digest, span.len() as u32));
-        self.log.mint(EntryKind::Archive {
+        self.mint(EntryKind::Archive {
             turn: self.turn_number(),
             index,
             span: digest,
@@ -1463,7 +1503,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 }
             }
         };
-        self.log.mint(EntryKind::Reset(ResetBody {
+        self.mint(EntryKind::Reset(ResetBody {
             turn: self.turn_number(),
             number,
             facts: facts_digest,
@@ -1480,7 +1520,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         self.messages.truncate(1);
         self.rider_open = false;
         if let Some(h) = &handing {
-            self.log.mint(EntryKind::Handed(HandedBody {
+            self.mint(EntryKind::Handed(HandedBody {
                 reset: number,
                 graph: h.graph,
                 entries: h.entries,
@@ -1719,7 +1759,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     }
 
     fn mint_turn(&mut self, body: TurnBody) -> Result<(), OmError> {
-        let index = self.log.mint(EntryKind::Turn(body));
+        let index = self.mint(EntryKind::Turn(body));
         crate::trace::record_turn(&self.log, index)?;
         self.completed += 1;
         Ok(())
@@ -3493,7 +3533,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         ));
                     }
                 };
-                self.log.mint(EntryKind::Intent {
+                self.mint(EntryKind::Intent {
                     turn: self.turn_number(),
                     call: index,
                     executor,
@@ -3564,7 +3604,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         ordinal,
                     }),
                 );
-                self.log.mint(EntryKind::Intent {
+                self.mint(EntryKind::Intent {
                     turn: self.turn_number(),
                     call: index,
                     executor,
@@ -3705,7 +3745,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         Ok(match answer {
             Ok(Some((text, from))) => {
                 let digest = self.store.put(&text)?;
-                self.log.mint(EntryKind::UserTurn(UserTurnBody {
+                self.mint(EntryKind::UserTurn(UserTurnBody {
                     index: asked,
                     after_turn: self.turn_number(),
                     text: digest,
@@ -3752,7 +3792,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             Ok(None) => YieldNext::Ended,
             Err(_) => YieldNext::SourceFailed,
         };
-        self.log.mint(EntryKind::TextYield(TextYieldBody {
+        self.mint(EntryKind::TextYield(TextYieldBody {
             turn: self.turn_number(),
             user_turn: current,
             reply: reply_digest,
@@ -3805,6 +3845,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         let Some(c) = self.coord.as_mut() else {
             return Ok(Vec::new());
         };
+        if let Some(why) = &c.tap_fault {
+            return Err(refuse(
+                "the bus's tap could not take an entry of the chain, so the coordinator cannot read this run past it",
+                format!("turn={turn}, cause={why}"),
+            ));
+        }
         let got = match wait {
             Some(millis) => c.bus.wait(millis),
             None => c.bus.poll(),
@@ -3861,7 +3907,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             c.taken += 1;
             let seq = c.taken;
             let digest = self.store.put(&bytes)?;
-            self.log.mint(EntryKind::Inbox {
+            self.mint(EntryKind::Inbox {
                 message: digest,
                 body: message.body.tag(),
                 seq,
@@ -4050,7 +4096,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             NoticeRole::Redesign(number),
             shown::redesign_text(number, &trigger, propose).into_bytes(),
         ));
-        self.log.mint(EntryKind::Redesign { number, trigger });
+        self.mint(EntryKind::Redesign { number, trigger });
     }
 
     /// A same-approach refusal at the gate: counted since the last answered
@@ -4077,7 +4123,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         let outbox = c.outbox.take();
         let trigger = c.trigger.take();
         if let Some((message, seq)) = outbox {
-            self.log.mint(EntryKind::Outbox {
+            self.mint(EntryKind::Outbox {
                 message,
                 body: 0x01,
                 seq,
@@ -4412,7 +4458,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         if stalled {
             self.stalled_total += 1;
         }
-        let at = self.log.mint(EntryKind::Attempt(AttemptBody {
+        let at = self.mint(EntryKind::Attempt(AttemptBody {
             turn: self.turn_number(),
             call: index,
             number: terms.number,

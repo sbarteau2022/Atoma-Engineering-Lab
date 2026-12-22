@@ -8,9 +8,9 @@
 //!
 //! - [`monitor`]: the soft signals (repeated call, failing calls, spend
 //!   without movement) read deterministically from a subagent's chain
-//!   prefix, and the grace that turns an ignored nudge into an order. The
-//!   [`monitor::InboxView`] trait is the hook for packet COORD-1's `Inbox`
-//!   entries.
+//!   prefix, and the grace that turns an ignored nudge into an order. A
+//!   message is known taken in from the chain's own `Inbox` entries
+//!   (packet COORD-3).
 //! - [`log`]: the coordinator's own sealed chain (`om-coord-log` v1) of
 //!   `om_ir::harness_loop::bus::CoordEntryBody` entries.
 //! - [`answer`]: the rule answerer (default) and the model answerer (opt-in).
@@ -19,18 +19,18 @@
 //! - [`membus`]: [`MemBus`], the in-process bus: a [`MemEndpoint`] per
 //!   agent implements the loop's `BusPort`; the bus itself is the
 //!   coordinator's side.
+//! - [`spool`]: the spool bus between `om-loop` processes (packet COORD-3):
+//!   a directory per agent with `up/`, `down/` and `tap/`, a
+//!   [`SpoolEndpoint`] per agent (the loop's `BusPort`, which also writes
+//!   each sealed chain entry to the tap) and [`SpoolCoordinator`] (the
+//!   coordinator's side).
 //!
 //! The policy and the messages are `om_ir::harness_loop::bus`
 //! (`CoordinatorPolicy`, `BusMessage`).
 //!
 //! # Stated limits
 //!
-//! - **Taken-in facts need COORD-1.** Until a view over COORD-1's `Inbox`
-//!   entries is given, [`monitor::NoInbox`] is the only view this build
-//!   ships: nudges are sent, never known to be read, and never become
-//!   orders.
-//! - **Not built here:** the spool bus and the tap of `om-loop` processes
-//!   (packet COORD-3), drift (card section 6), thresholds learned from
+//! - **Not built here:** drift (card section 6), thresholds learned from
 //!   history, answers that grant tools, a slice or budget.
 
 pub mod answer;
@@ -38,6 +38,7 @@ pub mod coordinator;
 pub mod log;
 pub mod membus;
 pub mod monitor;
+pub mod spool;
 
 pub use answer::ModelAnswerer;
 pub use coordinator::{
@@ -45,4 +46,4 @@ pub use coordinator::{
 };
 pub use log::{CoordLog, CoordReceipt, COORD_LOG_MAGIC, COORD_LOG_VERSION};
 pub use membus::{MemBus, MemEndpoint};
-pub use monitor::{InboxView, NoInbox};
+pub use spool::{read_tap_chain, SpoolCoordinator, SpoolEndpoint};

@@ -14,6 +14,7 @@
 mod common;
 
 mod code4_symbols;
+mod coord_runs;
 mod ctx1b_options;
 mod ctx2_options;
 mod ctx3_slices;
