@@ -5332,9 +5332,9 @@ pub enum NoticeRole {
     /// (from 1) in the canonical order of the handed files. Its text names
     /// no reset, so the same files at two resets are the same messages.
     Pinned(u32),
-    /// A nudge taken in from the bus (packet COORD-1), by its number (from
-    /// 1) among the run's nudges: the signal word and the coordinator's
-    /// text. It never stops the run.
+    /// A nudge taken in from the bus (packet COORD-1), by its number among
+    /// the run's nudges, from 1: the signal word and the coordinator's text.
+    /// It never stops the run.
     Nudge(u32),
     /// Why redesign number `n` (from 1) of the run began (packet COORD-1):
     /// shown once, as the redesign is minted.
@@ -14997,7 +14997,8 @@ mod tests {
         }
         let bytes = LoopPlan::new(with_coord(parts())).unwrap().encode();
         hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
-        let mut edits: Vec<Box<dyn Fn(&mut CoordPolicy)>> = vec![
+        type Edit = Box<dyn Fn(&mut CoordPolicy)>;
+        let mut edits: Vec<Edit> = vec![
             Box::new(|c| c.agent = b"worker-2".to_vec()),
             Box::new(|c| c.answer_wait_millis = 1),
             Box::new(|c| c.on_silence = OnSilence::Close),
@@ -15032,8 +15033,10 @@ mod tests {
             "the version 17 plan's bytes moved"
         );
         assert!(RunPolicy::default().is_empty());
-        let mut p = RunPolicy::default();
-        p.coord = Some(coord_policy());
+        let p = RunPolicy {
+            coord: Some(coord_policy()),
+            ..Default::default()
+        };
         assert!(!p.is_empty());
     }
 
@@ -15085,7 +15088,8 @@ mod tests {
             refused(p, "same_approach_limit is outside 1 ..= 64");
         }
         // The propose tool's parameters, each way they can be wrong.
-        let breaks: Vec<Box<dyn Fn(&mut Vec<ParamDecl>)>> = vec![
+        type Break = Box<dyn Fn(&mut Vec<ParamDecl>)>;
+        let breaks: Vec<Break> = vec![
             Box::new(|ps| {
                 ps.pop();
             }),
