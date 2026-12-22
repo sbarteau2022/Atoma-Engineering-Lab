@@ -165,12 +165,21 @@ impl fmt::Display for Substrate {
 pub enum AcceleratorKind {
     /// The platform's default Metal device.
     Metal,
+    /// MLX's CPU backend, in a non-Apple build compiled for it
+    /// (`OM_MLX_DEVICE=cpu`, `native/rt/rt_accel_mlx.cpp`, packet PORT-1): the
+    /// host's cores run MLX's CPU kernels on arrays in host memory.
+    MlxCpu,
+    /// MLX's CUDA backend, in a non-Apple build compiled for it
+    /// (`OM_MLX_DEVICE=cuda`, packet PORT-2).
+    Cuda,
 }
 
 impl AcceleratorKind {
     pub const fn name(self) -> &'static str {
         match self {
             AcceleratorKind::Metal => "metal",
+            AcceleratorKind::MlxCpu => "mlx-cpu",
+            AcceleratorKind::Cuda => "cuda",
         }
     }
 }
@@ -417,6 +426,14 @@ impl AcceleratorArch {
         }
         if features & !features_probed != 0 {
             return Err(refuse("a feature passed that was not probed"));
+        }
+        // GPU families and shader features are Metal's questions; off Metal
+        // the probe asks none (rt_accel_mlx.cpp), so an answer is refused.
+        if kind != AcceleratorKind::Metal && (families_asked | features_probed) != 0 {
+            return Err(refuse(&format!(
+                "a {} device answered Metal's family or feature questions",
+                kind.name()
+            )));
         }
         Ok(Self {
             kind,

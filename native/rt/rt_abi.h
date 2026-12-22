@@ -878,6 +878,11 @@ int32_t rt_substrate_describe(rt_substrate* out, rt_error* err);
  * A value the platform does not report is 0 with its known bit clear. */
 #define RT_ACCEL_NONE 0u
 #define RT_ACCEL_METAL 1u
+/* PORT-1 (2026-12-22): a non-Apple build holding the MLX executor states the
+ * device it was compiled for (rt_accel_mlx.cpp): MLX's CPU backend, or its
+ * CUDA backend. Additions; no struct changed, RT_ABI_VERSION stays. */
+#define RT_ACCEL_MLX_CPU 2u
+#define RT_ACCEL_CUDA 3u
 #define RT_ACCEL_KNOWN_NAME 1u
 #define RT_ACCEL_KNOWN_WORKING_SET 2u
 #define RT_ACCEL_KNOWN_MAX_BUFFER 4u

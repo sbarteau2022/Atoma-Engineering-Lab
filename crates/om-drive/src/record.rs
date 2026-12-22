@@ -162,6 +162,28 @@ impl StepKernels {
                     max: qmv_rows_max()?,
                 }
             }
+            // The gather read groups no rows: the executor sets its joint
+            // pass only under the paged read (`rows_` in
+            // `rt_mlx_model_executor.cpp`), so every sequence is its own
+            // pass. It is the served read off Metal, where the paged read is
+            // refused (packet PORT-1).
+            Executor::Mlx(src)
+                if src.settings.attn_read == AttnRead::GatherSdpa
+                    && src.settings.test_arm == TestArm::Off =>
+            {
+                if let Some(lane) = &spec.draft {
+                    return Err(refuse(
+                        "drive.kernels",
+                        "a draft lane is refused with kernels bound under the MLX executor: how a \
+                         drafted step groups is not stated",
+                        format!(
+                            "attn_read={:?}, test_arm={:?}, draft={:?}",
+                            src.settings.attn_read, src.settings.test_arm, lane.length
+                        ),
+                    ));
+                }
+                PassRule::Alone
+            }
             Executor::Mlx(src) => {
                 return Err(refuse(
                     "drive.kernels",
@@ -1662,8 +1684,9 @@ mod tests {
     }
 
     /// Kernels are bound for the MLX executor only under the served settings
-    /// (the paged read, no test arm): what it groups under another setting
-    /// is not stated here, so such a spec is refused by name.
+    /// (the paged read or, each sequence alone, the gather read; no test
+    /// arm): what it groups under another setting is not stated here, so
+    /// such a spec is refused by name.
     #[test]
     fn kernels_bound_to_the_mlx_executor_off_the_served_settings_are_refused() {
         use crate::config::MlxSource;
@@ -1734,9 +1757,26 @@ mod tests {
                 && e.contains("draft=Fixed(2)"),
             "{e}"
         );
+        // The gather read (the served read off Metal, PORT-1): each
+        // sequence its own pass, and a draft lane still refused.
+        let gather = StepKernels::of(&spec(AttnRead::GatherSdpa, TestArm::Off))
+            .unwrap()
+            .unwrap();
+        assert_eq!(gather.rule, PassRule::Alone);
+        let mut drafting = spec(AttnRead::GatherSdpa, TestArm::Off);
+        drafting.draft = Some(crate::lane::DraftLane {
+            length: crate::lane::DraftLength::Fixed(2),
+            source: crate::lane::DraftSource::Session,
+            efe_beta: None,
+        });
+        let e = StepKernels::of(&drafting).err().unwrap().to_string();
+        assert!(
+            e.starts_with("drive.kernels: a draft lane is refused"),
+            "{e}"
+        );
         for (read, arm) in [
             (AttnRead::PagedDecode, TestArm::Verify),
-            (AttnRead::GatherSdpa, TestArm::Off),
+            (AttnRead::GatherSdpa, TestArm::Verify),
         ] {
             let e = StepKernels::of(&spec(read, arm)).err().unwrap().to_string();
             assert!(

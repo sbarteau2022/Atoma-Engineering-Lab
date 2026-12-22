@@ -1202,6 +1202,12 @@ fn the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows() {
     // rows their parity runs are recorded in.
     for e in VARIANTS {
         let rows: Vec<&str> = e.certified.iter().map(|(_, row)| *row).collect();
+        // PORT-1: every entry on the MLX CPU device is certified by R-050,
+        // PR-MLX-3 judged on that device.
+        if e.device == Device::Accelerator(AcceleratorKind::MlxCpu) {
+            assert_eq!(rows, ["R-050"], "{}", e.variant);
+            continue;
+        }
         let expected: &[&str] = match e.variant {
             KernelVariant::ReferenceAttention | KernelVariant::ReferencePosition => {
                 &["R-001", "R-003"]
@@ -1238,7 +1244,9 @@ fn the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows() {
 fn the_shipped_entries_state_the_dequantization_form_of_the_kernels_they_name() {
     for e in VARIANTS {
         let expected = match e.variant {
-            KernelVariant::MlxEmbed | KernelVariant::MlxQmm => Some(DequantForm::PerWeight),
+            KernelVariant::MlxEmbed | KernelVariant::MlxQmm | KernelVariant::MlxQmmCpu => {
+                Some(DequantForm::PerWeight)
+            }
             KernelVariant::MlxQmv | KernelVariant::RtQmvRows => Some(DequantForm::Factored),
             KernelVariant::MlxQmatmulDispatch => Some(DequantForm::ByMatrix),
             _ => None,
@@ -1443,14 +1451,21 @@ fn serving_binds_every_band_or_names_what_is_missing() {
     )
     .unwrap_err();
     assert_eq!(e.operation, Operation::Norm);
+    // The MLX CPU device's norm is set aside first, for its device (PORT-1).
     assert_eq!(
         e.set_aside,
-        vec![(
-            KernelVariant::MlxRmsNorm,
-            Unfit::LayerKinds {
-                missing: KindSet::of(&[LayerKind::MlpOnly])
-            }
-        )]
+        vec![
+            (
+                KernelVariant::MlxRmsNorm,
+                Unfit::NoDevice(Device::Accelerator(AcceleratorKind::MlxCpu))
+            ),
+            (
+                KernelVariant::MlxRmsNorm,
+                Unfit::LayerKinds {
+                    missing: KindSet::of(&[LayerKind::MlpOnly])
+                }
+            )
+        ]
     );
     assert!(e
         .to_string()
@@ -1474,10 +1489,12 @@ fn the_served_kernels_need_the_device_its_shared_memory_and_a_format_they_read()
     };
     // No accelerator in the record.
     let e = select(&shipped(), &on(&substrate), &ask(Operation::Linear)).unwrap_err();
-    assert!(e
-        .set_aside
-        .iter()
-        .all(|(_, why)| *why == Unfit::NoDevice(Device::Accelerator(AcceleratorKind::Metal))));
+    assert!(e.set_aside.iter().all(|(_, why)| matches!(
+        why,
+        Unfit::NoDevice(Device::Accelerator(
+            AcceleratorKind::Metal | AcceleratorKind::MlxCpu
+        ))
+    )));
     // A device that does not share memory with the host: the attention
     // kernels read pages the host wrote, so they are refused by name.
     let mut discrete = m1_metal();
@@ -1526,7 +1543,13 @@ fn the_served_kernels_need_the_device_its_shared_memory_and_a_format_they_read()
     let e = select(&shipped(), &machine, &quantized_norm).unwrap_err();
     assert_eq!(
         e.set_aside,
-        vec![(KernelVariant::MlxRmsNorm, Unfit::Weights)]
+        vec![
+            (
+                KernelVariant::MlxRmsNorm,
+                Unfit::NoDevice(Device::Accelerator(AcceleratorKind::MlxCpu))
+            ),
+            (KernelVariant::MlxRmsNorm, Unfit::Weights)
+        ]
     );
 }
 

@@ -1029,9 +1029,15 @@ mod tests {
         assert!(text.contains(&machine.to_string()));
         assert!(text.contains(&accelerator.to_string()));
         // A platform with no accelerator probe says so by naming the hole. A
-        // platform with one never answers with that hole.
+        // platform with one never answers with that hole: macOS (Metal), and
+        // a build holding the MLX executor elsewhere, which states the device
+        // it was compiled for (PORT-1).
         let unprobed = accelerator == AcceleratorAnswer::Unread(OmError::hole(HoleId::Accel01));
-        assert_eq!(unprobed, !cfg!(target_os = "macos"), "{accelerator}");
+        assert_eq!(
+            unprobed,
+            !cfg!(any(target_os = "macos", feature = "mlx")),
+            "{accelerator}"
+        );
         assert!(text.contains("reference-oracle  class=oracle backend=reference storage=f32"));
         for hole in [
             HoleId::Kernel01,
@@ -1065,7 +1071,7 @@ mod tests {
         );
         assert!(text.contains(&key), "{text}");
         assert!(text.contains("reference-oracle  receipt R-00"), "{text}");
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", feature = "mlx")))]
         assert!(text.contains(&format!("not read: {}", OmError::hole(HoleId::Accel01))));
         assert_eq!(
             arch_report(&machine, &arch),
@@ -1322,13 +1328,19 @@ mod tests {
             &not_oracle("mlx-qmm"),
             &not_oracle("rt-qmv-rows"),
             &not_oracle("mlx-qmatmul-dispatch"),
+            &not_oracle("mlx-qmm-cpu"),
         ]
         .map(|s| s.as_str())
         .join("; ");
-        // The head runs on one row of a pass: never the matrix kernels.
-        let head = [&not_oracle("mlx-qmv"), &not_oracle("rt-qmv-rows")]
-            .map(|s| s.as_str())
-            .join("; ");
+        // The head runs on one row of a pass: never Metal's matrix kernels.
+        // On the MLX CPU device one kernel serves every linear and the head.
+        let head = [
+            &not_oracle("mlx-qmv"),
+            &not_oracle("rt-qmv-rows"),
+            &not_oracle("mlx-qmm-cpu"),
+        ]
+        .map(|s| s.as_str())
+        .join("; ");
         let decode = format!(
             "  band [decode rows=1 context=4097..=8192 id=0x604d]
     embed (model) -> none (H-KERNEL-01; {})
@@ -1395,16 +1407,20 @@ mod tests {
         // names the backend) holds it and lacks the device, since this
         // report was given no accelerator record. The M1 found the second
         // arm untested (2026-12-18, Q0 at 79d9128).
-        let why = if machine.backends.has(Backend::Mlx) {
-            "it runs on device metal and the hardware record holds none"
+        // With the backend held, each device's entry is set aside for its
+        // own device (Metal's, and the MLX CPU device's from PORT-1).
+        let mlx_sdpa = if machine.backends.has(Backend::Mlx) {
+            "mlx-sdpa: it runs on device metal and the hardware record holds none; mlx-sdpa: it \
+             runs on device mlx-cpu and the hardware record holds none; rt-paged-sdpa: it runs \
+             on device metal and the hardware record holds none"
         } else {
-            "backend mlx is not compiled into this build"
+            "mlx-sdpa: backend mlx is not compiled into this build; rt-paged-sdpa: backend mlx \
+             is not compiled into this build"
         };
         assert!(
             text.contains(&format!(
                 "    attention_paged (10 layers) -> none (H-KERNEL-01; reference-attention: it \
-                 is of class oracle, and the purpose needs class throughput; mlx-sdpa: {why}; \
-                 rt-paged-sdpa: {why})\n"
+                 is of class oracle, and the purpose needs class throughput; {mlx_sdpa})\n"
             )),
             "{text}"
         );
