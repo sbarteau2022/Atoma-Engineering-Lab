@@ -193,6 +193,17 @@ fn another_attachment_is_refused_naming_the_first_entry_and_both_values() {
             "computed=absent",
         ],
     );
+    // The last entry has nothing after it to compare.
+    refused(
+        under(without(attached(), "machine")),
+        &["entry=machine", "computed=absent"],
+    );
+    let mut more = attached();
+    more.push(entry("proven_by", "y"));
+    refused(
+        under(more),
+        &["entry=proven_by", "recorded=absent", "computed=\"y\""],
+    );
     let mut more = attached();
     more.push(entry("accelerator", "x"));
     refused(
@@ -387,6 +398,62 @@ fn one_set_of_entries_has_one_encoding() {
 /// A manifest written by the build of base commit 5ff2275 (version 2), by
 /// the run [`write`] makes at width 3.
 const VERSION_2: &str = "6f6d2d64726976652d72756e2d6d616e69666573740200bc1c9f5a84674e9bf13c6b7fa32b33bd28e4bedbc8f670ce34d9bc081cf503bc858823caa185b367096f99b56a4c5538b5ff2aa8493dd811e31aeccca98c03988d7d5042a734fa504ed7e495c3574ca0ab8b79c779eafba86e6f10257afa3fb8b23f25e4bd77f984dce71fed26be253b7131d6cabd11ea87cbd1ae023a7c3811cf33a7248c59971d27909ee10dff5b03cf875732f05399130354bc36de14b4dcb1b16eaf6b69ec2e7e56f14f054783a7f5bad2d4e59536d0531f0925b7e24598d0881f6ca1f1f3dd09748412f8fa89585ea78bd4d29a16d9efa38b8c85eb0cc6e638d6f22011409ded293093bd8aba66aab9ef19b13dd538e1cacb204a165e4b020a0000004a000000000000008b0000000000000026000000000000003700000000000000210000000000000076e7b984aa14d91bfb8d6181b70776e1d111b25356bd867992ab7fad73e9419e";
+
+/// A manifest that says "none" and carries a digest is not an encoding.
+#[test]
+fn an_absent_activation_with_a_digest_is_refused() {
+    let f = Fixture::new(false);
+    let run = write(&f, config(&f, 3), true, "act-tag");
+    let digest = run.record.manifest.activation.unwrap().0;
+    let mut bytes = run.record.manifest.encode();
+    let at = bytes.windows(32).position(|w| w == digest).unwrap() - 1;
+    assert_eq!(bytes[at], 1);
+    bytes[at] = 0;
+    let body = bytes.len() - 32;
+    let mut h = Sha256::new();
+    h.update(b"om-drive-run-manifest-digest-v1\0");
+    h.update(&bytes[..body]);
+    bytes[body..].copy_from_slice(&h.finalize());
+    let e = RunManifest::decode(&bytes).unwrap_err().to_string();
+    assert!(
+        e.contains("neither recorded nor absent") && e.contains("tag=0"),
+        "{e}"
+    );
+}
+
+/// Writer and verifier take the entries from one function, so a name on
+/// another field's value would agree with itself: each is pinned here.
+#[test]
+fn each_logged_entry_states_its_own_field() {
+    let f = Fixture::new(false);
+    let mut s = config(&f, 3).sched;
+    (s.page_tokens, s.page_count, s.snapshot_count) = (1, 2, 3);
+    (s.max_running, s.max_seqs_per_step, s.token_budget) = (4, 5, 6);
+    (s.prefill_chunk, s.max_waiting, s.checkpoint_stride) = (7, 8, Some(9));
+    s.prefix_cache = false;
+    let got: Vec<_> = logged_entries(&s, Mode::Acting, SchedPolicy::FcfsLaneWidth, None)
+        .into_iter()
+        .map(|(name, value)| format!("{name}={}", value.as_deref().unwrap_or("absent")))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            "page_tokens=1",
+            "page_count=2",
+            "snapshot_count=3",
+            "max_running=4",
+            "max_seqs_per_step=5",
+            "token_budget=6",
+            "prefill_chunk=7",
+            "max_waiting=8",
+            "prefix=off",
+            "checkpoint_stride=9",
+            "regulator=acting",
+            "sched_policy=fcfs-lane+width",
+            "width_seeds=absent",
+        ]
+    );
+}
 
 #[test]
 fn a_version_2_manifest_is_refused_by_its_version() {

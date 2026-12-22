@@ -924,11 +924,20 @@ async fn a_served_run_names_its_activation_and_two_starts_name_the_same_one() {
     }
     let (other, b) = served_activation(ReferenceConfig {
         pages: 128,
+        prefix: om_server::backend::PrefixChoice::Dag,
         ..ReferenceConfig::default()
     })
     .await;
     assert_ne!(first, other);
-    assert_eq!(b.get("page_count").map(|e| e.value.as_str()), Some("128"));
+    // The typed index can never have a step planned ahead, so the depth
+    // asked (2) is served as 1.
+    for (name, want) in [
+        ("page_count", "128"),
+        ("prefix", "dag"),
+        ("pipeline_depth", "1"),
+    ] {
+        assert_eq!(b.get(name).map(|e| e.value.as_str()), Some(want), "{name}");
+    }
 }
 
 // ----------------------------------------------------------------- start
