@@ -179,6 +179,10 @@ def one_round(a, work, ids, P, rnd, arm, timed):
         size = sum(os.path.getsize(os.path.join(points, f)) for f in os.listdir(points))
     spill_ns = ",".join(str(n) for k, n in io if k == "spill") or "-"
     restore_ns = ",".join(str(n) for k, n in io if k == "restore") or "-"
+    # Revision 3: the page files' times, reported beside the round (not read by H-OFF-2).
+    pio = [(k, int(n)) for k, n in re.findall(r"om-server: restore point io=page-(spill|restore) ns=(\d+)", log)]
+    with open(os.path.join(a.keep, name + ".pages.txt"), "w") as f:
+        f.write("".join(f"{k} {n}\n" for k, n in pio))
     # The decision lines of the run, in log order, kept whole for the reader.
     with open(os.path.join(a.keep, name + ".decisions.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")

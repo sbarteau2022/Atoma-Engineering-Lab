@@ -13,8 +13,11 @@ arm C B's hit is not below the cell's restored depth (A's deepest stayed residen
 cell's first non-VOID round in the same arm. H-OFF-0 fails on: an arm-R round that restored for B other than exactly
 one checkpoint, or a checkpoint not evicted in its load phase and spilled; an arm-R round whose hit is below the
 restored depth with no restore; a failed verify-run; B's hit in the decisions differing from the reply's; B's arm-R
-tokens differing from the no-reuse run's. Arm C's tokens differing from the no-reuse run are reported as a G-DAG-1
-finding, not an OFF failure.
+tokens differing from the no-reuse run's; (revision 3) a page restored for B that the run never spilled. Arm C's
+tokens differing from the no-reuse run are reported as a G-DAG-1 finding, not an OFF failure. An eviction is either
+kind: a snapshot-slot eviction (`evicted_snapshots`) or a page eviction (`evicted_pages`, revision 3: a page run and
+its checkpoint spill when their page is evicted). When no round is read (every round VOID), H-OFF-0 is INCONCLUSIVE,
+never HOLDS: the 6cd7de00 dry run printed HOLDS over zero rounds.
 
 Exit 0: every record is whole and the lines are printed. Exit 1: a record or its decision lines are malformed.
 """
@@ -90,12 +93,17 @@ def judge_round(dec, where):
     for k, kv in dec[a_end:b_q]:
         if k == "evicted_snapshots" and kv.get("hashes"):
             evicted |= set(kv["hashes"].split(","))
+        if k == "evicted_pages" and kv.get("victims"):
+            evicted |= set(kv["victims"].split(","))
     spilled = {kv["hash"] for k, kv in dec if k == "spilled"}
     restored = [kv["hash"] for k, kv in dec if k == "restored" and kv["request"] == b]
+    page_spilled = {kv["hash"] for k, kv in dec if k == "page_spilled"}
+    page_restored = [kv["hash"] for k, kv in dec if k == "page_restored" and kv["request"] == b]
     hits = [int(kv["hit_tokens"]) for k, kv in dec if k == "admitted" and kv["request"] == b]
     if len(hits) != 1:
         fail(f"{where}: B was admitted {len(hits)} times")
-    return {"evicted": evicted, "spilled": spilled, "restored": restored, "hit": hits[0]}
+    return {"evicted": evicted, "spilled": spilled, "restored": restored, "hit": hits[0],
+            "page_spilled": page_spilled, "page_restored": page_restored}
 
 
 def read(path):
@@ -187,7 +195,7 @@ def quartiles(xs):
 def main(paths):
     if not paths:
         fail("usage: off_restore_read.py <record> [<record> ...]")
-    labels, out, h0_bad, gdag, void_rounds = set(), [], [], [], 0
+    labels, out, h0_bad, gdag, void_rounds, read_rounds = set(), [], [], [], 0, 0
     cells, any_run = [], False
     for path in paths:
         head, dry, n_rounds, rounds, noreuse = read(path)
@@ -222,6 +230,9 @@ def main(paths):
                         h = x["restored"][0]
                         if h not in x["evicted"] or h not in x["spilled"]:
                             h0_bad.append(f"{tag}: B restored a checkpoint not evicted in the load phase and spilled")
+                        lost = [p for p in x["page_restored"] if p not in x["page_spilled"]]
+                        if lost:
+                            h0_bad.append(f"{tag}: B restored {len(lost)} page(s) the run never spilled")
                         if x["tokens"] != noreuse[P]:
                             h0_bad.append(f"{tag}: B's tokens differ from the no-reuse run")
                     else:
@@ -233,6 +244,7 @@ def main(paths):
                     if first.setdefault(arm, x["hit"]) != x["hit"]:
                         void_rounds += 1
                         continue
+                    read_rounds += 1
                     if r > 0:
                         ok[arm].append(x)
             if dry:
@@ -240,14 +252,17 @@ def main(paths):
                            f"arm C read {'C' in first}")
                 continue
             cells.append((label, P, ok, depth))
+    h0_none = not h0_bad and read_rounds == 0
     if h0_bad:
         print("H-OFF-0 FAILS: " + "; ".join(h0_bad))
+    elif h0_none:
+        print("H-OFF-0 INCONCLUSIVE: no round was read (every round VOID)")
     else:
         print("H-OFF-0 HOLDS: every read arm-R round restored exactly the evicted, spilled checkpoint for B, its "
               "record replays, and B's tokens equal the no-reuse run's")
     for g in gdag:
         print("G-DAG-1 FINDING: " + g)
-    print(f"VOID rounds: {void_rounds}")
+    print(f"VOID rounds: {void_rounds}; read rounds: {read_rounds}")
     print("Label: F_NOCACHE read, fsync (no F_FULLFSYNC: no durability claim)")
     if not any_run:
         print("\n".join(out))
@@ -284,7 +299,7 @@ def main(paths):
     print("H-OFF-2 " + ("HOLDS" if not h2_bad else "FAILS: " + "; ".join(h2_bad)))
     if h0_bad:
         print("DECISION: stage OFF stays off and the cause is found first")
-    elif inconclusive:
+    elif inconclusive or h0_none:
         print("DECISION: INCONCLUSIVE; repeat under these conditions")
     elif not h1_bad and not h2_bad:
         print("DECISION: --restore-points becomes the MLX default whenever the prefix DAG is on, at "

@@ -40,18 +40,26 @@ for P in (128, 512, 1024):
                    "admitted request=1 hit_tokens=0", "finished request=1 generated=1"]
             for q in range(2, 6):
                 dec += [f"queued request={q} prompt_len=1024", f"admitted request={q} hit_tokens=0"]
-            evict = not (fault == "noevict" and (P, r) == (512, 3))
+            evict = not (fault == "noevict" and (P, r) == (512, 3)) and fault != "noevictall"
+            page = fault in ("pageevict", "pagelost")  # revision 3: the page eviction spills the run
             if evict:
-                dec.append("evicted_snapshots " + ",".join([deep, H(P - 64)]))
+                if page:
+                    dec.append("evicted_pages need=2 candidates=9 victims=" + ",".join([deep, H(P - 64)]))
+                else:
+                    dec.append("evicted_snapshots " + ",".join([deep, H(P - 64)]))
                 if arm == "R":
                     dec += ([] if fault == "nospill" and (P, r) == (512, 4) else [f"spilled hash={deep}"])
                     dec.append(f"spilled hash={H(P - 64)}")
+                    if page and not (fault == "pagelost" and (P, r) == (512, 4)):
+                        dec.append(f"page_spilled hash={deep}")
             else:
                 hit = P  # nothing evicted: B hits the resident checkpoint
             for q in range(2, 6):
                 dec.append(f"finished request={q} generated=1")
             dec.append(f"queued request=6 prompt_len={P + 16}")
             if arm == "R" and evict and not (fault == "norestore" and (P, r) == (1024, 2)):
+                if page:
+                    dec.append(f"page_restored request=6 hash={deep}")
                 dec.append(f"restored request=6 hash={deep}")
             if arm == "R" and fault == "norestore" and (P, r) == (1024, 2):
                 hit = 0
@@ -145,6 +153,16 @@ want "a restore of an evicted hash never spilled fails H-OFF-0" 0 "not evicted i
     "${READ[@]}" "$W/nospill.txt"
 make "$W/noevict.txt" 8bit 20 30 10 noevict
 want "a round without eviction is VOID" 0 "VOID rounds: 2" "${READ[@]}" "$W/noevict.txt"
+# Revision 3: page evictions count as evictions, a page restored unspilled fails, zero read rounds is no HOLDS.
+make "$W/pg8.txt" 8bit 20 30 10 pageevict; make "$W/pg4.txt" 4bit 20 40 12 pageevict
+want "page runs hold" 0 "H-OFF-0 HOLDS" "${READ[@]}" "$W/pg8.txt" "$W/pg4.txt"
+want "page runs read every round" 0 "VOID rounds: 0; read rounds: 252" "${READ[@]}" "$W/pg8.txt" "$W/pg4.txt"
+make "$W/pglost.txt" 8bit 20 30 10 pagelost
+want "a page restored unspilled" 0 "B restored 1 page(s) the run never spilled" "${READ[@]}" "$W/pglost.txt" "$W/pg4.txt"
+make "$W/void0.txt" 8bit 0 100 10 noevictall
+want "zero read rounds is no HOLDS" 0 "H-OFF-0 INCONCLUSIVE: no round was read" "${READ[@]}" "$W/void0.txt"
+make "$W/void20.txt" 8bit 20 30 10 noevictall
+want "zero read rounds decides nothing" 0 "DECISION: INCONCLUSIVE" "${READ[@]}" "$W/void20.txt" "$W/a4.txt"
 make "$W/norestore.txt" 8bit 20 30 10 norestore
 want "spilled but not restored fails H-OFF-0" 0 "with no restore" "${READ[@]}" "$W/norestore.txt"
 want "H-OFF-0 decision" 0 "DECISION: stage OFF stays off" "${READ[@]}" "$W/norestore.txt" "$W/a4.txt"

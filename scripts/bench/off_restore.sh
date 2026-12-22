@@ -3,6 +3,8 @@
 # thread, on the pattern of scripts/bench/gdn_replay.sh. Runner: scripts/bench/off_restore_run.py; reader:
 # scripts/bench/off_restore_read.py (self-test scripts/bench/tests/test_off_restore_read.sh).
 # PR-OFF-1: restore an evicted recurrent checkpoint from the SSD against recomputing its prefix, on om-server.
+# Revision 3 (2026-12-22): the sitting is gated on PR-OFF-1b, which replaces PR-OFF-1 unread (page runs spill too; the
+# 6cd7de00 dry run of PR-OFF-1 voided every round). Record headers keep the "PR-OFF-1" format name.
 #   scripts/bench/off_restore.sh --dry-run <out dir>
 #       builds om-server with MLX and runs round 0 of every cell once at 8 then 4 bit, with the no-reuse run, and reads
 #       it: evictions, spills, restores, verify-run and tokens. NO time is recorded, so it may run before the block is
@@ -16,7 +18,8 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 USAGE="usage: off_restore.sh --dry-run <out dir> | <out dir>"
-ROUNDS=20   # PR-OFF-1 "Procedure"
+BLOCK=PR-OFF-1b   # the block this sitting answers (ONE_MIND.md §6)
+ROUNDS=20   # PR-OFF-1 "Procedure", unchanged in PR-OFF-1b
 IDS=evidence/m1/paged-sdpa/token_ids_32784.u32
 MODELS=${MODELS:-$HOME/models}
 DRY=0
@@ -32,10 +35,10 @@ esac; }
 [ -z "$(find "$OUT" -maxdepth 1 -name '*bit.txt' 2>/dev/null)" ] || { echo "refused: $OUT holds a record; it is taken once" >&2; exit 2; }
 [ -f "$IDS" ] || { echo "refused: no ids file $IDS" >&2; exit 2; }
 if [ "$DRY" -eq 0 ]; then
-    awk '/PREREG:PR-OFF-1:BEGIN/{on=1} /PREREG:PR-OFF-1:END/{on=0} on && /^Status:/' ONE_MIND.md \
-        | grep -q 'FROZEN' || { echo "refused: PR-OFF-1 is not frozen" >&2; exit 2; }
+    awk -v b="$BLOCK" '$0 ~ "PREREG:" b ":BEGIN"{on=1} $0 ~ "PREREG:" b ":END"{on=0} on && /^Status:/' ONE_MIND.md \
+        | grep -q 'FROZEN' || { echo "refused: $BLOCK is not frozen" >&2; exit 2; }
     cargo run -q --release -p om-freeze -- verify > /dev/null || { echo "refused: om-freeze verify fails" >&2; exit 2; }
-    grep -q '^PR-OFF-1 ' preregistrations.freeze || { echo "refused: PR-OFF-1 has no freeze entry" >&2; exit 2; }
+    grep -q "^$BLOCK " preregistrations.freeze || { echo "refused: $BLOCK has no freeze entry" >&2; exit 2; }
     [ -z "$(git status --porcelain)" ] || { echo "refused: the tree has changes, so no commit names this sitting" >&2; exit 2; }
     SWAP_MB=$(sysctl -n vm.swapusage | sed -E 's/.*used = ([0-9.]+)M.*/\1/')
     echo "swap in use before: ${SWAP_MB} MB"

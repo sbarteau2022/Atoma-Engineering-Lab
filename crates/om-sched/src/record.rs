@@ -39,6 +39,7 @@
 //!          | 0x09 request spans                 SubmitTyped
 //!          | 0x0a                             RequestStepAhead
 //!          | 0x0b hash:digest                 Spilled (stage OFF)
+//!          | 0x0c hash:digest                 PageSpilled (stage OFF, page runs)
 //! spans    = count:u32 (kind:u8 start:u32 end:u32)*   kind = index in SpanKind::ALL
 //! request  = id:u64 prompt:u32s max_new:u32 sampling stop:u32s salt:bytes deadline lane
 //! sampling = 0x01 | 0x02 seed:u64 temperature:f32 top_p:f32 top_k:u32
@@ -56,7 +57,8 @@
 //! and a reader older than the tag refuses it by name. Tag 21 (`Width`, packet
 //! SC-4) likewise: only a policy that answers a width writes it. Event 0x0b and
 //! tags 22 and 23 (stage OFF) likewise: only a run with `spill_snapshots`
-//! writes them, and the config's `persist` byte (once a bool) reads 0x03 for
+//! writes them; event 0x0c and tags 24 and 25 (page runs, §3.4.5.6
+//! revision 3) likewise, and the config's `persist` byte (once a bool) reads 0x03 for
 //! spill. `decode(encode(x)) == x` and
 //! `encode(decode(b)) == b` for every accepted `b`: one value has one byte
 //! string. The record and log sealing is in [`crate::log`].
@@ -303,6 +305,10 @@ pub enum InputEvent {
     /// evicted checkpoint of block `hash`, which the core asked it to spill,
     /// is on disk. Only under `spill_snapshots`.
     Spilled { hash: [u8; 32] },
+    /// Stage OFF, page runs. The driver confirms that the evicted page of
+    /// block `hash`, which the core asked it to spill, is on disk. Only
+    /// under `spill_snapshots`.
+    PageSpilled { hash: [u8; 32] },
 }
 
 /// One thing the core decided because of an input.
@@ -434,6 +440,16 @@ pub enum Decision {
         request: u64,
         hash: [u8; 32],
         snap: SnapRef,
+    },
+    /// Stage OFF, page runs. The page of block `hash` is on disk (tag 24).
+    PageSpilled { hash: [u8; 32] },
+    /// Stage OFF, page runs. `request` was admitted on a prefix that runs
+    /// through spilled block `hash`, whose bytes go back into `page`
+    /// (tag 25).
+    PageRestored {
+        request: u64,
+        hash: [u8; 32],
+        page: PageRef,
     },
 }
 
@@ -681,6 +697,10 @@ impl InputEvent {
                 w.u8(0x0b);
                 w.raw(hash);
             }
+            InputEvent::PageSpilled { hash } => {
+                w.u8(0x0c);
+                w.raw(hash);
+            }
         }
     }
 }
@@ -918,6 +938,20 @@ impl Decision {
                 w.u64(*request);
                 w.raw(hash);
                 put_snap(w, snap);
+            }
+            Decision::PageSpilled { hash } => {
+                w.u8(24);
+                w.raw(hash);
+            }
+            Decision::PageRestored {
+                request,
+                hash,
+                page,
+            } => {
+                w.u8(25);
+                w.u64(*request);
+                w.raw(hash);
+                put_page(w, page);
             }
             Decision::Faulted { refusal } => {
                 w.u8(19);
@@ -1203,6 +1237,9 @@ impl InputEvent {
             0x0b => InputEvent::Spilled {
                 hash: get_hash(r, "block hash")?,
             },
+            0x0c => InputEvent::PageSpilled {
+                hash: get_hash(r, "block hash")?,
+            },
             tag => return Err(r.unknown_tag("event", at, tag)),
         })
     }
@@ -1401,6 +1438,14 @@ impl Decision {
                 request: r.u64("request")?,
                 hash: get_hash(r, "block hash")?,
                 snap: get_snap(r)?,
+            },
+            24 => Decision::PageSpilled {
+                hash: get_hash(r, "block hash")?,
+            },
+            25 => Decision::PageRestored {
+                request: r.u64("request")?,
+                hash: get_hash(r, "block hash")?,
+                page: get_page(r)?,
             },
             tag => return Err(r.unknown_tag("decision", at, tag)),
         })

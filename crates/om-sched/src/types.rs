@@ -193,6 +193,11 @@ pub struct SchedStats {
     pub spilled_snapshots: u64,
     /// Stage OFF. Spilled checkpoints taken back into a slot for a prefix hit.
     pub restored_snapshots: u64,
+    /// Stage OFF, page runs. Evicted pages the driver confirmed on disk.
+    pub spilled_pages: u64,
+    /// Stage OFF, page runs. Spilled pages written back into a fresh page
+    /// for a prefix hit.
+    pub restored_pages: u64,
     /// Blocks put back into the prefix cache by an `Adopt` input.
     pub adopted_blocks: u64,
     /// Recompute preemptions triggered by lazy page assignment.
@@ -245,6 +250,17 @@ pub enum IoAction {
     /// the step this input planned is submitted: a sequence admitted by it
     /// resumes from that slot.
     RestoreSnapshot { hash: BlockHash, snap: SnapRef },
+    /// Stage OFF, page runs (ONE_MIND.md §3.4.5.6 revision 3). Block `hash`
+    /// left the cache from `page`: copy the page's bytes out now, before any
+    /// step this input planned runs (the page is free and may be written by
+    /// it), then confirm with [`crate::InputEvent::PageSpilled`]. A restore
+    /// point is the page run of its chain plus the checkpoint at its end, so
+    /// a page eviction no longer throws the run away.
+    SpillPage { hash: BlockHash, page: PageRef },
+    /// Stage OFF, page runs. Write the spilled bytes of block `hash` into
+    /// `page` before the step this input planned is submitted: a sequence
+    /// admitted by it reads the page as its prefix.
+    RestorePage { hash: BlockHash, page: PageRef },
 }
 
 /// A cached block as a restart needs it (parents before children).

@@ -24,7 +24,7 @@ use crate::record::{
     alone_band, check_record, ForwardLog, ForwardRecord, PreRead, Recorder, StepKernels,
 };
 use om_core::{CoreLog, Identity};
-use om_engine_sys::engine::{Engine, Pending, PoolConfig, SnapshotId, StepReport};
+use om_engine_sys::engine::{Engine, PageId, Pending, PoolConfig, SnapshotId, StepReport};
 use om_intel::kernels::{bind, needs, Machine, Need, Registry};
 use om_intel::resolve::Purpose;
 use om_intel::speculation::{speculation_options, Candidate, Pass};
@@ -722,26 +722,23 @@ impl Pipeline {
     /// confirmation right after the input that asked for it. Restart
     /// persistence (`persist`) is refused at open, so its actions never come.
     fn do_io(&mut self, io: &[om_sched::types::IoAction]) -> Result<(), OmError> {
+        use crate::restore::Kind;
         use om_sched::types::IoAction;
-        let mut confirmed = Vec::new();
+        let mut confirmed: Vec<(Kind, [u8; 32])> = Vec::new();
+        let persist = || {
+            refuse(
+                "drive.apply",
+                "the scheduler asked for restart persistence work and the driver has no store for it",
+                format!("actions={}", io.len()),
+            )
+        };
         for a in io {
-            let (hash, snap) = match a {
-                IoAction::SpillSnapshot { hash, snap }
-                | IoAction::RestoreSnapshot { hash, snap } => (
-                    hash,
-                    SnapshotId {
-                        index: snap.index,
-                        generation: snap.generation,
-                    },
-                ),
-                IoAction::PersistBlock { .. } | IoAction::PersistSnapshot { .. } => {
-                    return Err(refuse(
-                        "drive.apply",
-                        "the scheduler asked for restart persistence work and the driver has no store for it",
-                        format!("actions={}", io.len()),
-                    ));
-                }
-            };
+            if matches!(
+                a,
+                IoAction::PersistBlock { .. } | IoAction::PersistSnapshot { .. }
+            ) {
+                return Err(persist());
+            }
             let Some(store) = self.restore.as_mut() else {
                 return Err(refuse(
                     "drive.apply",
@@ -750,24 +747,54 @@ impl Pipeline {
                 ));
             };
             let started = std::time::Instant::now();
-            let spill = matches!(a, IoAction::SpillSnapshot { .. });
-            if spill {
-                let bytes = self.engine.read_snapshot(snap)?;
-                store.spill(hash, &bytes)?;
-                confirmed.push(*hash);
-            } else {
-                let len = self.engine.caps().snapshot_bytes as usize;
-                let bytes = store.restore(hash, len)?;
-                self.engine.write_snapshot(snap, &bytes)?;
-            }
+            let (spill, kind) = match a {
+                IoAction::SpillSnapshot { hash, snap } => {
+                    let bytes = self.engine.read_snapshot(snap_id(snap))?;
+                    store.spill(hash, &bytes)?;
+                    confirmed.push((Kind::Snapshot, *hash));
+                    (true, Kind::Snapshot)
+                }
+                IoAction::RestoreSnapshot { hash, snap } => {
+                    let len = self.engine.caps().snapshot_bytes as usize;
+                    let bytes = store.restore(hash, len)?;
+                    self.engine.write_snapshot(snap_id(snap), &bytes)?;
+                    (false, Kind::Snapshot)
+                }
+                // Revision 3 (page runs): an evicted page goes out as the
+                // pool's own bytes, and comes back into a fresh page.
+                IoAction::SpillPage { hash, page } => {
+                    let bytes = self.engine.read_page(page_id(page))?;
+                    store.spill_page(hash, &bytes)?;
+                    confirmed.push((Kind::Page, *hash));
+                    (true, Kind::Page)
+                }
+                IoAction::RestorePage { hash, page } => {
+                    let len = self.engine.caps().page_bytes as usize;
+                    let bytes = store.restore_page(hash, len)?;
+                    self.engine.write_page(page_id(page), &bytes)?;
+                    (false, Kind::Page)
+                }
+                IoAction::PersistBlock { .. } | IoAction::PersistSnapshot { .. } => {
+                    return Err(persist());
+                }
+            };
             // Measurement only (PR-OFF-1, H-OFF-2): never part of the record.
             let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-            store.times.push(crate::restore::IoTime { spill, nanos });
+            store
+                .times
+                .push(crate::restore::IoTime { spill, kind, nanos });
         }
-        for hash in confirmed {
-            let applied = self.core.apply(InputEvent::Spilled { hash });
+        for (kind, hash) in confirmed {
+            let applied = match kind {
+                Kind::Snapshot => self.core.apply(InputEvent::Spilled { hash }),
+                Kind::Page => self.core.apply(InputEvent::PageSpilled { hash }),
+            };
             self.keep(&applied)?;
-            if !matches!(applied.output, Output::Spilled) || !applied.io.is_empty() {
+            let ok = match kind {
+                Kind::Snapshot => matches!(applied.output, Output::Spilled),
+                Kind::Page => matches!(applied.output, Output::PageSpilled),
+            };
+            if !ok || !applied.io.is_empty() {
                 return Err(refuse(
                     "drive.apply",
                     "the scheduler did not take a spill it asked for",
@@ -1746,4 +1773,20 @@ fn pass_of(plan: &StepPlan, index: usize) -> Result<Pass, OmError> {
         other_rows,
         other_context_tokens: other_context,
     })
+}
+
+/// The engine's name for a scheduler snapshot slot.
+fn snap_id(s: &SnapRef) -> SnapshotId {
+    SnapshotId {
+        index: s.index,
+        generation: s.generation,
+    }
+}
+
+/// The engine's name for a scheduler page.
+fn page_id(p: &PageRef) -> PageId {
+    PageId {
+        index: p.index,
+        generation: p.generation,
+    }
 }

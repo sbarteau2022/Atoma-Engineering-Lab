@@ -1071,7 +1071,7 @@ fn verify_run_inner(
             // Stage OFF. The pipeline confirms a spill itself, right after
             // the input that asked for it, as the live run did: here it has
             // already been applied, and must be the logged one.
-            InputEvent::Spilled { .. } => {
+            InputEvent::Spilled { .. } | InputEvent::PageSpilled { .. } => {
                 check(&pipe, i)?;
                 i += 1;
             }

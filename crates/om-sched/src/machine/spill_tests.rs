@@ -212,3 +212,206 @@ fn a_run_without_spill_writes_none_of_its_records() {
         Decision::SnapshotSpilled { .. } | Decision::SnapshotRestored { .. }
     )));
 }
+
+// ------------------------------------------------- revision 3: page runs
+//
+// The M1 dry run at 6cd7de00 (evidence/m1/ts1e/6cd7de00…/off-dry) spilled
+// nothing: under the served sizing (snapshots 44 >= pages 40) the scheduler
+// runs short of pages first, and a page eviction dropped the block's page
+// and its checkpoint together. These tests size the pools the same way
+// round: snapshot slots to spare, pages short.
+
+fn page_cfg(index: crate::types::PrefixIndex) -> SchedulerConfig {
+    let mut k = cfg(true, true);
+    // A leaves 3 full blocks cached; B and C together need all 8 pages, so
+    // their admissions evict A's blocks. Slots never run short.
+    k.page_count = 8;
+    k.snapshot_count = 16;
+    k.spill_snapshots = true;
+    k.prefix_index = index;
+    k
+}
+
+/// Runs to idle, confirming every spill of either kind when `confirm`.
+fn drive_pages(c: &mut Session, confirm: bool) -> (Vec<IoAction>, Vec<Completion>) {
+    let mut io = Vec::new();
+    let mut done = Vec::new();
+    for _ in 0..1_000 {
+        let Some(plan) = c.next_step().unwrap() else {
+            return (io, done);
+        };
+        for a in c.take_io() {
+            match (&a, confirm) {
+                (IoAction::SpillSnapshot { hash, .. }, true) => c.spilled(*hash).unwrap(),
+                (IoAction::SpillPage { hash, .. }, true) => c.page_spilled(*hash).unwrap(),
+                _ => {}
+            }
+            io.push(a);
+        }
+        let answers = scripted_answers(&plan);
+        done.extend(c.complete_step(result_of(&plan, &answers)).unwrap());
+        done.extend(c.take_stray_completions());
+        c.check_conservation().unwrap();
+    }
+    panic!("no idle after 1,000 steps");
+}
+
+fn page_script(
+    index: crate::types::PrefixIndex,
+    spill: bool,
+    confirm: bool,
+) -> (Session, Vec<IoAction>, Vec<Completion>) {
+    let mut k = page_cfg(index);
+    k.spill_snapshots = spill;
+    let mut c = session(k);
+    let prompt: Vec<u32> = (1..=13).collect();
+    c.submit(req(1, prompt.clone(), 2)).unwrap();
+    let (mut io, mut done) = drive_pages(&mut c, confirm);
+    c.submit(req(2, (101..=113).collect(), 2)).unwrap();
+    c.submit(req(3, (201..=213).collect(), 2)).unwrap();
+    let (more, d) = drive_pages(&mut c, confirm);
+    io.extend(more);
+    done.extend(d);
+    c.submit(req(4, prompt, 2)).unwrap();
+    let (more, d) = drive_pages(&mut c, confirm);
+    io.extend(more);
+    done.extend(d);
+    (c, io, done)
+}
+
+fn tokens_of(d: &[Completion]) -> Vec<(u64, Vec<u32>)> {
+    let mut v: Vec<_> = d.iter().map(|c| (c.id, c.tokens.clone())).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn a_page_eviction_spills_the_run_and_its_checkpoint_and_a_hit_brings_both_back() {
+    for index in [
+        crate::types::PrefixIndex::Pages,
+        crate::types::PrefixIndex::Dag,
+    ] {
+        let (c, io, done) = page_script(index, true, true);
+        let page_spills: Vec<_> = io
+            .iter()
+            .filter_map(|a| match a {
+                IoAction::SpillPage { hash, page } => Some((*hash, *page)),
+                _ => None,
+            })
+            .collect();
+        let page_restores: Vec<_> = io
+            .iter()
+            .filter_map(|a| match a {
+                IoAction::RestorePage { hash, page } => Some((*hash, *page)),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !page_spills.is_empty(),
+            "{index:?}: B and C evicted A's pages and spilled none: {io:?}"
+        );
+        assert!(
+            io.iter()
+                .any(|a| matches!(a, IoAction::SpillSnapshot { .. })),
+            "{index:?}: the evicted page's checkpoint was dropped, not spilled: {io:?}"
+        );
+        assert!(
+            !page_restores.is_empty(),
+            "{index:?}: request 4 brought no page back: {io:?}"
+        );
+        for (h, _) in &page_restores {
+            assert!(
+                page_spills.iter().any(|(s, _)| s == h),
+                "{index:?}: a restored page that was never spilled"
+            );
+        }
+        // The restore is recorded; the hit is the restored run, resumed from
+        // the restored checkpoint (not recomputed from 0).
+        let hit = admitted_hit(&c, 4);
+        assert_eq!(
+            hit,
+            page_restores.len() as u32 * 4,
+            "{index:?}: request 4's hit is its restored pages"
+        );
+        let d = decisions(&c);
+        assert!(d
+            .iter()
+            .any(|x| matches!(x, Decision::PageRestored { request: 4, .. })));
+        assert!(d
+            .iter()
+            .any(|x| matches!(x, Decision::SnapshotRestored { request: 4, .. })));
+        let st = c.stats();
+        assert_eq!(st.spilled_pages, page_spills.len() as u64);
+        assert_eq!(st.restored_pages, page_restores.len() as u64);
+        // Every IO for a page that is written back comes after the spill
+        // that freed whatever was on it before, in one input's order.
+        // The scripted engine's tokens depend only on sequence and position:
+        // a restored request answers what a recomputed one does.
+        let (plain, _, plain_done) = page_script(index, false, false);
+        assert_eq!(
+            admitted_hit(&plain, 4),
+            0,
+            "{index:?}: without spill the run is gone"
+        );
+        assert_eq!(tokens_of(&done), tokens_of(&plain_done), "{index:?}");
+    }
+}
+
+#[test]
+fn an_unconfirmed_page_spill_is_never_a_hit() {
+    for index in [
+        crate::types::PrefixIndex::Pages,
+        crate::types::PrefixIndex::Dag,
+    ] {
+        let (c, io, _) = page_script(index, true, false);
+        assert!(io.iter().any(|a| matches!(a, IoAction::SpillPage { .. })));
+        assert!(
+            !io.iter().any(|a| matches!(
+                a,
+                IoAction::RestorePage { .. } | IoAction::RestoreSnapshot { .. }
+            )),
+            "{index:?}: a page the driver never confirmed was restored: {io:?}"
+        );
+        assert_eq!(admitted_hit(&c, 4), 0, "{index:?}");
+        assert_eq!(c.stats().restored_pages, 0);
+    }
+}
+
+#[test]
+fn a_page_spill_confirmation_the_core_did_not_ask_for_is_refused() {
+    let mut c = session(page_cfg(crate::types::PrefixIndex::Pages));
+    assert_eq!(
+        c.page_spilled([7; 32]).unwrap_err().kind,
+        RefusalKind::PageSpillNotPending
+    );
+    let (mut c2, io, _) = page_script(crate::types::PrefixIndex::Pages, true, true);
+    let Some(IoAction::SpillPage { hash, .. }) =
+        io.iter().find(|a| matches!(a, IoAction::SpillPage { .. }))
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        c2.page_spilled(*hash).unwrap_err().kind,
+        RefusalKind::PageSpillNotPending
+    );
+    // A page spill is not a checkpoint spill, and the other way round.
+    assert_eq!(
+        c2.spilled([9; 32]).unwrap_err().kind,
+        RefusalKind::SpillNotPending
+    );
+    c2.check_conservation().unwrap();
+}
+
+/// A run with page spills replays from its input log to the same decisions.
+#[test]
+fn a_page_run_replays() {
+    let (c, _, _) = page_script(crate::types::PrefixIndex::Dag, true, true);
+    let ib = c.input_log().encode();
+    let db = c.decision_log().encode();
+    let inputs = InputLog::decode_verified(&ib, c.input_head()).unwrap();
+    let decs = DecisionLog::decode_verified(&db, c.decision_head()).unwrap();
+    crate::replay::verify(&inputs, &decs, Box::new(crate::policy::FcfsLazyLru)).unwrap();
+    let r = crate::replay::replay(&inputs, Box::new(crate::policy::FcfsLazyLru)).unwrap();
+    assert_eq!(r.decisions.head(), c.decision_head());
+    assert_eq!(fingerprint(&r.core), fingerprint(&c.core));
+}

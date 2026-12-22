@@ -1445,6 +1445,26 @@ fn decisions_text(run_dir: &std::path::Path) -> Result<String, String> {
             Decision::SnapshotRestored { request, hash, .. } => {
                 format!("restored request={request} hash={}", hex(hash))
             }
+            // Revision 3 of stage OFF: page runs, and the page evictions
+            // that spill them (the 6cd7de00 dry run had none to show).
+            Decision::Evicted {
+                need,
+                candidates,
+                victims,
+                ..
+            } => format!(
+                "evicted_pages need={need} candidates={candidates} victims={}",
+                victims
+                    .iter()
+                    .filter(|v| v.outcome == om_sched::record::VictimOutcome::Evicted)
+                    .map(|v| hex(&v.hash))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            Decision::PageSpilled { hash } => format!("page_spilled hash={}", hex(hash)),
+            Decision::PageRestored { request, hash, .. } => {
+                format!("page_restored request={request} hash={}", hex(hash))
+            }
             Decision::Finished {
                 request, generated, ..
             } => {
@@ -2322,16 +2342,22 @@ async fn run(
                     );
                     if let Some((st, times)) = &end.restore {
                         eprintln!(
-                            "om-server: restore points: spilled={} spilled_bytes={} restored={} restored_bytes={} dropped_rows={}",
-                            st.spilled, st.spilled_bytes, st.restored, st.restored_bytes, st.dropped_rows
+                            "om-server: restore points: spilled={} spilled_bytes={} restored={} restored_bytes={} dropped_rows={} spilled_pages={} spilled_page_bytes={} restored_pages={} restored_page_bytes={}",
+                            st.spilled, st.spilled_bytes, st.restored, st.restored_bytes, st.dropped_rows,
+                            st.spilled_pages, st.spilled_page_bytes, st.restored_pages, st.restored_page_bytes
                         );
-                        // PR-OFF-1 H-OFF-2: one line per spill and restore, in order.
+                        // PR-OFF-1 H-OFF-2: one line per checkpoint spill and
+                        // restore, in order (`io=spill|restore`); revision 3
+                        // adds the page files as `io=page-spill|page-restore`,
+                        // which the H-OFF-2 lines never match.
                         for t in times {
-                            eprintln!(
-                                "om-server: restore point io={} ns={}",
-                                if t.spill { "spill" } else { "restore" },
-                                t.nanos
-                            );
+                            let io = match (t.kind, t.spill) {
+                                (om_drive::restore::Kind::Snapshot, true) => "spill",
+                                (om_drive::restore::Kind::Snapshot, false) => "restore",
+                                (om_drive::restore::Kind::Page, true) => "page-spill",
+                                (om_drive::restore::Kind::Page, false) => "page-restore",
+                            };
+                            eprintln!("om-server: restore point io={io} ns={}", t.nanos);
                         }
                     }
                 }

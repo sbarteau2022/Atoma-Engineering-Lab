@@ -11,6 +11,15 @@
 //! often. It is rebuilt from the files when it is opened, and a row whose
 //! file is gone or whose bytes disagree with it is dropped there.
 //!
+//! Revision 3 (page runs, 2026-12-22): a restore point is the checkpoint at
+//! a block's end AND the K/V pages of its chain. The M1 dry run at 6cd7de00
+//! showed why: under the served sizing the scheduler runs short of pages
+//! long before snapshot slots, and a page eviction threw the run and its
+//! checkpoint away, so nothing was ever spilled. An evicted page worth
+//! keeping is written here too, as `<dir>/<block hash hex>.page`, indexed
+//! in its own table (`restore_pages`, same columns) so a block's page and
+//! checkpoint never share a row.
+//!
 //! A restore checks the bytes against the digest this store took when it
 //! wrote them. A file that no longer holds them is refused by name: the
 //! scheduler has already planned on the restore, so the run stops rather
@@ -31,12 +40,45 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const SITE: &str = "drive.restore";
 
-/// The page files of one run's spilled checkpoints, and their index.
+/// What a file holds: a block's recurrent checkpoint or its K/V page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Snapshot,
+    Page,
+}
+
+impl Kind {
+    const ALL: [Kind; 2] = [Kind::Snapshot, Kind::Page];
+
+    fn ext(self) -> &'static str {
+        match self {
+            Kind::Snapshot => "snap",
+            Kind::Page => "page",
+        }
+    }
+
+    fn table(self) -> &'static str {
+        match self {
+            Kind::Snapshot => "restore_points",
+            Kind::Page => "restore_pages",
+        }
+    }
+
+    fn noun(self) -> &'static str {
+        match self {
+            Kind::Snapshot => "snapshot",
+            Kind::Page => "page",
+        }
+    }
+}
+
+/// The page files of one run's spilled checkpoints and pages, and their
+/// index.
 pub struct RestoreStore {
     dir: PathBuf,
     db: Connection,
-    /// Block hash to the SHA-256 of the bytes written for it.
-    digests: BTreeMap<[u8; 32], [u8; 32]>,
+    /// Kind and block hash to the SHA-256 of the bytes written for it.
+    digests: BTreeMap<(Kind, [u8; 32]), [u8; 32]>,
     /// Files written and read, and bytes moved, since open.
     pub stats: RestoreStats,
     /// The driver's wall time of each spill and restore, in order (PR-OFF-1's
@@ -51,6 +93,8 @@ pub struct RestoreStore {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IoTime {
     pub spill: bool,
+    /// What moved: a checkpoint (H-OFF-2 reads these) or a page.
+    pub kind: Kind,
     pub nanos: u64,
 }
 
@@ -61,6 +105,11 @@ pub struct RestoreStats {
     pub spilled_bytes: u64,
     pub restored: u64,
     pub restored_bytes: u64,
+    /// Revision 3: the same for pages (the four above count checkpoints).
+    pub spilled_pages: u64,
+    pub spilled_page_bytes: u64,
+    pub restored_pages: u64,
+    pub restored_page_bytes: u64,
     /// Index rows dropped at open because their file was gone or disagreed.
     pub dropped_rows: u64,
 }
@@ -104,18 +153,21 @@ impl RestoreStore {
         })?;
         let db = Connection::open(dir.join("index.sqlite"))
             .map_err(|e| sql(e, "cannot open the restore index"))?;
-        db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS restore_points (
-                 block_hash TEXT PRIMARY KEY,
-                 sha256 TEXT NOT NULL,
-                 path TEXT NOT NULL,
-                 bytes INTEGER NOT NULL,
-                 written_ms INTEGER NOT NULL,
-                 restored_ms INTEGER,
-                 restores INTEGER NOT NULL DEFAULT 0
-             );",
-        )
-        .map_err(|e| sql(e, "cannot create the restore index"))?;
+        for kind in Kind::ALL {
+            db.execute_batch(&format!(
+                "CREATE TABLE IF NOT EXISTS {} (
+                     block_hash TEXT PRIMARY KEY,
+                     sha256 TEXT NOT NULL,
+                     path TEXT NOT NULL,
+                     bytes INTEGER NOT NULL,
+                     written_ms INTEGER NOT NULL,
+                     restored_ms INTEGER,
+                     restores INTEGER NOT NULL DEFAULT 0
+                 );",
+                kind.table()
+            ))
+            .map_err(|e| sql(e, "cannot create the restore index"))?;
+        }
         let mut store = RestoreStore {
             dir: dir.to_path_buf(),
             db,
@@ -123,7 +175,9 @@ impl RestoreStore {
             stats: RestoreStats::default(),
             times: Vec::new(),
         };
-        store.rebuild()?;
+        for kind in Kind::ALL {
+            store.rebuild(kind)?;
+        }
         Ok(store)
     }
 
@@ -132,16 +186,17 @@ impl RestoreStore {
         &self.dir
     }
 
-    fn path_of(&self, hash: &[u8; 32]) -> PathBuf {
-        self.dir.join(format!("{}.snap", hex(hash)))
+    fn path_of(&self, kind: Kind, hash: &[u8; 32]) -> PathBuf {
+        self.dir.join(format!("{}.{}", hex(hash), kind.ext()))
     }
 
-    /// The index from the files: the files decide, the rows follow.
-    fn rebuild(&mut self) -> Result<(), OmError> {
+    /// The index of one kind from its files: the files decide, the rows
+    /// follow.
+    fn rebuild(&mut self, kind: Kind) -> Result<(), OmError> {
         let rows: Vec<(String, String)> = {
             let mut q = self
                 .db
-                .prepare("SELECT block_hash, sha256 FROM restore_points")
+                .prepare(&format!("SELECT block_hash, sha256 FROM {}", kind.table()))
                 .map_err(|e| sql(e, "cannot read the restore index"))?;
             let it = q
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -167,7 +222,11 @@ impl RestoreStore {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let Some(hash) = name.strip_suffix(".snap").and_then(unhex32) else {
+            let Some(hash) = name
+                .strip_suffix(kind.ext())
+                .and_then(|n| n.strip_suffix('.'))
+                .and_then(unhex32)
+            else {
                 continue;
             };
             let bytes = std::fs::read(&path).map_err(|e| {
@@ -185,9 +244,12 @@ impl RestoreStore {
             }
             self.db
                 .execute(
-                    "INSERT INTO restore_points (block_hash, sha256, path, bytes, written_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5)
-                     ON CONFLICT(block_hash) DO UPDATE SET sha256 = ?2, path = ?3, bytes = ?4",
+                    &format!(
+                        "INSERT INTO {} (block_hash, sha256, path, bytes, written_ms)
+                         VALUES (?1, ?2, ?3, ?4, ?5)
+                         ON CONFLICT(block_hash) DO UPDATE SET sha256 = ?2, path = ?3, bytes = ?4",
+                        kind.table()
+                    ),
                     params![
                         key,
                         hex(&digest),
@@ -197,12 +259,12 @@ impl RestoreStore {
                     ],
                 )
                 .map_err(|e| sql(e, "cannot write the restore index"))?;
-            self.digests.insert(hash, digest);
+            self.digests.insert((kind, hash), digest);
         }
         for gone in indexed.keys() {
             self.db
                 .execute(
-                    "DELETE FROM restore_points WHERE block_hash = ?1",
+                    &format!("DELETE FROM {} WHERE block_hash = ?1", kind.table()),
                     params![gone],
                 )
                 .map_err(|e| sql(e, "cannot write the restore index"))?;
@@ -215,8 +277,18 @@ impl RestoreStore {
     /// file is written under a temporary name, synced and then renamed, so
     /// a crash leaves either the whole file or none.
     pub fn spill(&mut self, hash: &[u8; 32], bytes: &[u8]) -> Result<(), OmError> {
-        let path = self.path_of(hash);
-        let tmp = path.with_extension("snap.tmp");
+        self.spill_kind(Kind::Snapshot, hash, bytes)
+    }
+
+    /// Revision 3. Writes the bytes of block `hash`'s K/V page, as
+    /// [`RestoreStore::spill`] does a checkpoint's.
+    pub fn spill_page(&mut self, hash: &[u8; 32], bytes: &[u8]) -> Result<(), OmError> {
+        self.spill_kind(Kind::Page, hash, bytes)
+    }
+
+    fn spill_kind(&mut self, kind: Kind, hash: &[u8; 32], bytes: &[u8]) -> Result<(), OmError> {
+        let path = self.path_of(kind, hash);
+        let tmp = path.with_extension(format!("{}.tmp", kind.ext()));
         let write = || -> std::io::Result<()> {
             let mut f = std::fs::File::create(&tmp)?;
             uncached(&f)?;
@@ -234,10 +306,13 @@ impl RestoreStore {
         let digest: [u8; 32] = Sha256::digest(bytes).into();
         self.db
             .execute(
-                "INSERT INTO restore_points (block_hash, sha256, path, bytes, written_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(block_hash) DO UPDATE SET sha256 = ?2, path = ?3, bytes = ?4,
-                     written_ms = ?5",
+                &format!(
+                    "INSERT INTO {} (block_hash, sha256, path, bytes, written_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(block_hash) DO UPDATE SET sha256 = ?2, path = ?3, bytes = ?4,
+                         written_ms = ?5",
+                    kind.table()
+                ),
                 params![
                     hex(hash),
                     hex(&digest),
@@ -247,9 +322,17 @@ impl RestoreStore {
                 ],
             )
             .map_err(|e| sql(e, "cannot write the restore index"))?;
-        self.digests.insert(*hash, digest);
-        self.stats.spilled += 1;
-        self.stats.spilled_bytes += bytes.len() as u64;
+        self.digests.insert((kind, *hash), digest);
+        match kind {
+            Kind::Snapshot => {
+                self.stats.spilled += 1;
+                self.stats.spilled_bytes += bytes.len() as u64;
+            }
+            Kind::Page => {
+                self.stats.spilled_pages += 1;
+                self.stats.spilled_page_bytes += bytes.len() as u64;
+            }
+        }
         Ok(())
     }
 
@@ -258,15 +341,30 @@ impl RestoreStore {
     /// file cannot be read, when it is not `len` bytes, or when its bytes
     /// are not the ones written.
     pub fn restore(&mut self, hash: &[u8; 32], len: usize) -> Result<Vec<u8>, OmError> {
+        self.restore_kind(Kind::Snapshot, hash, len)
+    }
+
+    /// Revision 3. The page bytes written for block `hash`, checked as
+    /// [`RestoreStore::restore`] checks a checkpoint's.
+    pub fn restore_page(&mut self, hash: &[u8; 32], len: usize) -> Result<Vec<u8>, OmError> {
+        self.restore_kind(Kind::Page, hash, len)
+    }
+
+    fn restore_kind(
+        &mut self,
+        kind: Kind,
+        hash: &[u8; 32],
+        len: usize,
+    ) -> Result<Vec<u8>, OmError> {
         let key = hex(hash);
-        let want = *self.digests.get(hash).ok_or_else(|| {
+        let want = *self.digests.get(&(kind, *hash)).ok_or_else(|| {
             refuse(
                 SITE,
                 "no restore point was written for this block",
-                format!("block={key}"),
+                format!("block={key}, kind={}", kind.noun()),
             )
         })?;
-        let path = self.path_of(hash);
+        let path = self.path_of(kind, hash);
         let read = || -> std::io::Result<Vec<u8>> {
             let mut f = std::fs::File::open(&path)?;
             uncached(&f)?;
@@ -284,8 +382,12 @@ impl RestoreStore {
         if bytes.len() != len {
             return Err(refuse(
                 SITE,
-                "a restore point is not one snapshot long",
-                format!("block={key}, bytes={}, snapshot_bytes={len}", bytes.len()),
+                &format!("a restore point is not one {} long", kind.noun()),
+                format!(
+                    "block={key}, bytes={}, {}_bytes={len}",
+                    bytes.len(),
+                    kind.noun()
+                ),
             ));
         }
         let got: [u8; 32] = Sha256::digest(&bytes).into();
@@ -298,13 +400,24 @@ impl RestoreStore {
         }
         self.db
             .execute(
-                "UPDATE restore_points SET restored_ms = ?2, restores = restores + 1
-                 WHERE block_hash = ?1",
+                &format!(
+                    "UPDATE {} SET restored_ms = ?2, restores = restores + 1
+                     WHERE block_hash = ?1",
+                    kind.table()
+                ),
                 params![key, now_ms()],
             )
             .map_err(|e| sql(e, "cannot write the restore index"))?;
-        self.stats.restored += 1;
-        self.stats.restored_bytes += bytes.len() as u64;
+        match kind {
+            Kind::Snapshot => {
+                self.stats.restored += 1;
+                self.stats.restored_bytes += bytes.len() as u64;
+            }
+            Kind::Page => {
+                self.stats.restored_pages += 1;
+                self.stats.restored_page_bytes += bytes.len() as u64;
+            }
+        }
         Ok(bytes)
     }
 
@@ -382,6 +495,36 @@ mod tests {
         std::fs::write(dir.join(format!("{}.snap", hex(&[1; 32]))), &changed).unwrap();
         let e = s.restore(&[1; 32], 512).unwrap_err().to_string();
         assert!(e.contains("not the ones written"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_page_and_a_checkpoint_of_one_block_are_kept_apart() {
+        let dir = tmp();
+        let page: Vec<u8> = (0..2048u32).map(|i| (i * 13 % 241) as u8).collect();
+        let snap = vec![7u8; 1024];
+        {
+            let mut s = RestoreStore::open(&dir).unwrap();
+            s.spill_page(&[4; 32], &page).unwrap();
+            s.spill(&[4; 32], &snap).unwrap();
+            assert_eq!(s.restore_page(&[4; 32], page.len()).unwrap(), page);
+            assert_eq!(s.restore(&[4; 32], snap.len()).unwrap(), snap);
+            assert_eq!((s.stats.spilled, s.stats.spilled_pages), (1, 1));
+            assert_eq!((s.stats.restored, s.stats.restored_pages), (1, 1));
+            assert_eq!(s.stats.spilled_page_bytes, 2048);
+            let e = s
+                .restore_page(&[5; 32], page.len())
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains("no restore point was written"), "{e}");
+        }
+        assert!(dir.join(format!("{}.page", hex(&[4; 32]))).exists());
+        assert!(dir.join(format!("{}.snap", hex(&[4; 32]))).exists());
+        // Reopened: both kinds are rebuilt from their own files.
+        let mut s = RestoreStore::open(&dir).unwrap();
+        assert_eq!(s.stats.dropped_rows, 0);
+        assert_eq!(s.restore_page(&[4; 32], page.len()).unwrap(), page);
+        assert_eq!(s.restore(&[4; 32], snap.len()).unwrap(), snap);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
