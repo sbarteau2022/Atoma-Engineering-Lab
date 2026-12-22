@@ -814,8 +814,8 @@ impl Pipeline {
         Ok(out)
     }
 
-    /// Asks [`speculation_options`]. Purpose is verify: this driver runs the
-    /// reference oracle, and serving has no throughput kernel.
+    /// Asks [`speculation_options`]. Purpose is verify, which binds only
+    /// oracle entries; the served kernels are bound at attach, not here.
     ///
     /// A verify step (drafts, packet B1-LANE) is not enumerated: the draft
     /// lane chose its drafts on its own regulator key before the step was

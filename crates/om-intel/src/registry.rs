@@ -219,10 +219,10 @@ pub const REGISTRY: &[KernelSet] = &[KernelSet {
 // ---------------------------------------------------------------------------
 // Rule AI-S2 (packet SV-1, 2026-12-15): the certification key is
 // (backend, arch id). Added beside AI-S1 (ONE_MIND.md §3.4.4
-// "Hardware-agnostic identification", item 1). The serving activation reads
-// this key (`resolve`); the oracle's selection (`usable_on`, AI-K1) and the
-// network's own fit (`Entry::fit`, which the server binds through) still
-// read the substrate class.
+// "Hardware-agnostic identification", item 1). Serving reads this key over
+// the network's binding (`certify_bound`), in `resolve` and at the server's
+// attach; the oracle's selection (`usable_on`, AI-K1) and the network's own
+// fit (`Entry::fit`) still read the substrate class.
 // ---------------------------------------------------------------------------
 
 /// A parity receipt recorded under a certification key.
@@ -362,34 +362,47 @@ fn rows_under(
     Ok(rows)
 }
 
-/// Rule AI-S2 over a network binding: for every bound entry, the row the
-/// entry itself names for `class` that was read on `key`'s arch id. Returns
-/// those rows, or refuses naming the first entry that has none.
-pub(crate) fn network_receipts(
+/// What rule AI-S2 found for a network binding: the machine's key and the
+/// ledger rows, read on it, that the bound entries name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Certified {
+    pub key: CertKey,
+    pub receipts: Vec<&'static str>,
+}
+
+/// Rule AI-S2 over a network binding, the one rule serving is refused by in
+/// `resolve` and at the server's attach: the machine has a certification key,
+/// a network row was read on it, and every bound entry itself names such a
+/// row. The substrate class is not asked again here: the binding already
+/// took only entries certified for it.
+pub fn certify_bound(
+    substrate: &Substrate,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
     bound: &BoundBands<'_>,
-    class: SubstrateClass,
-    key: &CertKey,
-) -> Result<Vec<&'static str>, OmError> {
-    let read_here = network_rows(key)?;
+) -> Result<Certified, OmError> {
+    let key = cert_key(Backend::Mlx, substrate, arch)?;
+    let read_here = network_rows(&key)?;
     let mut receipts = BTreeSet::new();
     for (band, chosen) in bound {
         for (operation, entry) in chosen {
-            let mine = entry.certified.iter().filter(|(c, _)| *c == class);
-            let row = mine
-                .clone()
-                .find(|(_, row)| read_here.contains(row))
-                .ok_or_else(|| {
-                    OmError::Refused(format!(
-                        "intel.kernels: {} has no parity receipt for {key} (operation={operation}, \
-                         band=[{band}], its rows on {class}: {})",
-                        entry.variant,
-                        mine.map(|(_, row)| *row).collect::<Vec<_>>().join(", ")
-                    ))
-                })?;
-            receipts.insert(row.1);
+            let mut mine = entry.certified.iter().map(|(_, row)| *row);
+            let row = mine.find(|row| read_here.contains(row)).ok_or_else(|| {
+                let named: Vec<&str> = entry.certified.iter().map(|(_, row)| *row).collect();
+                OmError::Refused(format!(
+                    "kernel set {}: {} has no parity receipt for {key} (operation={operation}, \
+                     band=[{band}], its rows: {})",
+                    KernelSetId::MlxNetwork.name(),
+                    entry.variant,
+                    named.join(", ")
+                ))
+            })?;
+            receipts.insert(row);
         }
     }
-    Ok(receipts.into_iter().collect())
+    Ok(Certified {
+        key,
+        receipts: receipts.into_iter().collect(),
+    })
 }
 
 #[cfg(test)]
@@ -537,21 +550,33 @@ mod arch_key_tests {
         static ENTRY: Entry = PLANTED;
         let band = Band::of(Phase::Decode, 1, 2).unwrap();
         let bound = vec![(band, vec![(Operation::Embed, &ENTRY)])];
-        let class = SubstrateClass {
+        let substrate = Substrate {
             os: Os::Macos,
             arch: Arch::Arm64,
+            logical_cores: 8,
+            perf_cores: Some(4),
+            memory_bytes: 8_589_934_592,
+            page_bytes: 16_384,
+            backends: Backends::of(&[Backend::Reference, Backend::Mlx]),
+            cpu_name: None,
         };
-        let key = CertKey {
-            backend: Backend::Mlx,
-            arch_id: ArchId::new("applegpu_g13g").unwrap(),
-        };
-        let e = network_receipts(&bound, class, &key)
+        let arch = AcceleratorArch::from_masks(
+            AcceleratorKind::Metal,
+            Some(ArchId::new("applegpu_g13g").unwrap()),
+            0,
+            0,
+            0,
+            0,
+            None,
+        )
+        .map(Some);
+        let e = certify_bound(&substrate, &arch, &bound)
             .unwrap_err()
             .to_string();
         assert!(
             e.contains("has no parity receipt for mlx@applegpu_g13g (operation=embed"),
             "{e}"
         );
-        assert!(e.ends_with("its rows on macos/arm64: R-034)"), "{e}");
+        assert!(e.ends_with("its rows: R-034)"), "{e}");
     }
 }

@@ -4,14 +4,12 @@
 //! ONE_MIND.md §3.4.4). No source file is carried.
 
 use crate::kernels::{bands_within, bind_bands, needs, BoundBands, Machine, Registry};
-use crate::registry::{
-    cert_key, network_receipts, KernelClass, KernelSetId, SubstrateClass, REGISTRY,
-};
+use crate::registry::{certify_bound, KernelClass, KernelSetId, SubstrateClass, REGISTRY};
 use crate::rule::{Evidence, RuleId};
 use om_ir::core::Phase;
 use om_ir::kernel::{Band, ContextSpan, RowSpan};
 use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts};
-use om_ir::substrate::{AcceleratorArch, Backend, Substrate};
+use om_ir::substrate::{AcceleratorArch, Substrate};
 use om_ir::{HoleId, OmError};
 use std::fmt;
 
@@ -239,8 +237,7 @@ fn served(
         None => OmError::hole(e.hole()),
         Some(_) => refused(e.hole(), &e),
     })?;
-    let key = cert_key(Backend::Mlx, machine.substrate, arch)?;
-    let receipts = network_receipts(&bound, SubstrateClass::of(machine.substrate), &key)?;
+    let receipts = certify_bound(machine.substrate, arch, &bound)?.receipts;
     let storage = bound
         .iter()
         .flat_map(|(_, chosen)| chosen)
