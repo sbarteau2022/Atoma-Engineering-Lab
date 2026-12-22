@@ -106,7 +106,7 @@ class Search(unittest.TestCase):
 
 
 class Margin(unittest.TestCase):
-    def test_the_placeholder_is_unset_and_a_number_is_read(self):
+    def test_the_blank_is_unset_and_a_number_is_read(self):
         self.assertIsNone(ai1_read.margin(UNSET))
         self.assertEqual(ai1_read.margin(SET_10), 10.0)
 

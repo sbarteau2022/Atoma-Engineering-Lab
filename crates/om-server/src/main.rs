@@ -1701,8 +1701,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Command::Intel(Some(request)) => {
-            let arch = om_engine_sys::describe_accelerator_arch();
-            return match intel::model_report(&machine, &accelerator, &arch, &request) {
+            return match intel::model_report(&machine, &accelerator, &request) {
                 Ok(text) => {
                     println!("machine {machine}");
                     println!("accelerator {accelerator}\n");

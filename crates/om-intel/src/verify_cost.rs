@@ -155,8 +155,8 @@ impl fmt::Display for CostRefusal {
             ),
             CostRefusal::ArchNotSat { arch_id } => write!(
                 f,
-                "intel.verify_cost: architecture {} was not sat under PR-SPEC-S1 (sat: \
-                 {SITTING_ARCH}); no cost is assumed",
+                "intel.verify_cost: architecture {}: PR-SPEC-S1 sat \
+                 {SITTING_ARCH} only; no cost is assumed",
                 arch_id.as_deref().unwrap_or("not reported")
             ),
             CostRefusal::ContextNotSat { context_tokens } => write!(

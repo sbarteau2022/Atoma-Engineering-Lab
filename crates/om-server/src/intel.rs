@@ -309,6 +309,16 @@ fn write_numerics(out: &mut String, d: &om_ir::model::ModelDescription) {
 pub fn model_report(
     substrate: &Substrate,
     accelerator: &AcceleratorAnswer,
+    request: &ModelRequest,
+) -> Result<String, OmError> {
+    let arch = om_engine_sys::describe_accelerator_arch();
+    model_report_on(substrate, accelerator, &arch, request)
+}
+
+/// [`model_report`] for the architecture answer given.
+fn model_report_on(
+    substrate: &Substrate,
+    accelerator: &AcceleratorAnswer,
     arch: &Result<Option<AcceleratorArch>, OmError>,
     request: &ModelRequest,
 ) -> Result<String, OmError> {
@@ -1290,7 +1300,7 @@ mod tests {
         let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
         let dir = ConfigOnly::new("verify-cost");
         let report = |arch: &Result<Option<AcceleratorArch>, OmError>, asked: &ModelRequest| {
-            model_report(&machine, &AcceleratorAnswer::NoDevice, arch, asked).unwrap()
+            model_report_on(&machine, &AcceleratorAnswer::NoDevice, arch, asked).unwrap()
         };
         // Another machine class: refused before any weight byte is wanted.
         let text = report(&metal_arch("applegpu_g13s"), &dir.request());
@@ -1329,13 +1339,7 @@ mod tests {
     fn a_model_report_states_what_was_read_and_assumes_nothing_that_was_not_stated() {
         let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
         let dir = ConfigOnly::new("read");
-        let text = model_report(
-            &machine,
-            &AcceleratorAnswer::NoDevice,
-            &Ok(None),
-            &dir.request(),
-        )
-        .unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &dir.request()).unwrap();
         println!("{text}");
         for line in [
             "  model_type=\"qwen3_5_moe_text\" family=listed",
@@ -1375,7 +1379,7 @@ mod tests {
             ..dir.request()
         };
         // No weight file: the digest is refused, not reported as a value.
-        let refused = model_report(&machine, &AcceleratorAnswer::NoDevice, &Ok(None), &asked)
+        let refused = model_report(&machine, &AcceleratorAnswer::NoDevice, &asked)
             .unwrap_err()
             .to_string();
         assert!(
@@ -1391,15 +1395,9 @@ mod tests {
         file.extend_from_slice(&[1, 2, 3, 4]);
         std::fs::write(dir.0.join("model.safetensors"), file).unwrap();
 
-        let silent = model_report(
-            &machine,
-            &AcceleratorAnswer::NoDevice,
-            &Ok(None),
-            &dir.request(),
-        )
-        .unwrap();
+        let silent = model_report(&machine, &AcceleratorAnswer::NoDevice, &dir.request()).unwrap();
         assert!(!silent.contains("weights_digest="), "{silent}");
-        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &Ok(None), &asked).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &asked).unwrap();
         let line = text
             .lines()
             .find(|l| l.trim_start().starts_with("weights_digest="))
@@ -1419,8 +1417,7 @@ mod tests {
             ..dir.request()
         };
         // No device budget: the hole that would have supplied it, and the flag.
-        let text =
-            model_report(&machine, &AcceleratorAnswer::NoDevice, &Ok(None), &verify).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &verify).unwrap();
         assert!(text.contains(&format!("not resolved: {}", OmError::hole(HoleId::Accel01))));
         assert!(text.contains("state --device-budget BYTES."), "{text}");
         // A budget and no reserve: the next missing input.
@@ -1428,8 +1425,7 @@ mod tests {
             device_budget_bytes: Some(5 << 30),
             ..verify.clone()
         };
-        let text =
-            model_report(&machine, &AcceleratorAnswer::NoDevice, &Ok(None), &budgeted).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &budgeted).unwrap();
         assert!(text.contains(&format!("not resolved: {}", OmError::hole(HoleId::Calib01))));
         assert!(text.contains("state --working-reserve BYTES."), "{text}");
         // Everything stated: the plan, each value with its rule.
@@ -1439,8 +1435,7 @@ mod tests {
             checkpoint_stride: Some(256),
             ..budgeted.clone()
         };
-        let text =
-            model_report(&machine, &AcceleratorAnswer::NoDevice, &Ok(None), &stated).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &stated).unwrap();
         println!("{text}");
         // The plan is resolved. The one thing that is not is the tokenizer:
         // this test's checkpoint folder holds no tokenizer.json.
@@ -1462,7 +1457,7 @@ mod tests {
             purpose: Some(Purpose::Serve),
             ..stated
         };
-        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &Ok(None), &serve).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &serve).unwrap();
         assert!(text.contains("weights_bytes=not known (no weight file in the directory)"));
         assert!(text.contains(&format!(
             "not resolved: {}",
@@ -1479,13 +1474,7 @@ mod tests {
         let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
         let dir = ConfigOnly::new("network");
         // Without a purpose and a context there is no band, and no section.
-        let text = model_report(
-            &machine,
-            &AcceleratorAnswer::NoDevice,
-            &Ok(None),
-            &dir.request(),
-        )
-        .unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &dir.request()).unwrap();
         assert!(!text.contains("kernel network"), "{text}");
         let stated = ModelRequest {
             purpose: Some(Purpose::Verify),
@@ -1494,8 +1483,7 @@ mod tests {
             working_reserve_bytes: Some(512 << 20),
             ..dir.request()
         };
-        let text =
-            model_report(&machine, &AcceleratorAnswer::NoDevice, &Ok(None), &stated).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &stated).unwrap();
         assert!(
             text.contains(
                 "  bands shown: 2 of the bands this context has, the decode pass of one row and \
@@ -1574,7 +1562,7 @@ mod tests {
             context_tokens: Some(100),
             ..stated.clone()
         };
-        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &Ok(None), &short).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &short).unwrap();
         assert!(
             text.contains("  band [prefill rows=65..=128 context=65..=128 id=0x5887]\n"),
             "{text}"
@@ -1585,7 +1573,7 @@ mod tests {
             purpose: Some(Purpose::Serve),
             ..stated
         };
-        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &Ok(None), &serve).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &serve).unwrap();
         // The machine is the live probe's, so why the MLX kernels are set
         // aside depends on the build: one without the MLX executor does not
         // hold the backend; one with it (the `mlx` feature, where the probe
@@ -1651,7 +1639,7 @@ mod tests {
             working_reserve_bytes: Some(512 << 20),
             ..dir.request()
         };
-        let text = model_report(&m1, &AcceleratorAnswer::Device(metal), &Ok(None), &serve).unwrap();
+        let text = model_report(&m1, &AcceleratorAnswer::Device(metal), &serve).unwrap();
         println!("{text}");
         assert!(
             text.contains("    attention_paged (10 layers) -> rt-paged-sdpa\n"),
@@ -1674,7 +1662,7 @@ mod tests {
             "{text}"
         );
         // Without the record the same kernels are set aside, each by name.
-        let text = model_report(&m1, &AcceleratorAnswer::NoDevice, &Ok(None), &serve).unwrap();
+        let text = model_report(&m1, &AcceleratorAnswer::NoDevice, &serve).unwrap();
         assert!(
             text.contains(
                 "    attention_paged (10 layers) -> none (H-KERNEL-01; reference-attention: it \
@@ -1827,13 +1815,7 @@ mod tests {
         let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
         let dir = ConfigOnly::new("absent");
         std::fs::remove_file(dir.0.join("config.json")).unwrap();
-        let err = model_report(
-            &machine,
-            &AcceleratorAnswer::NoDevice,
-            &Ok(None),
-            &dir.request(),
-        )
-        .unwrap_err();
+        let err = model_report(&machine, &AcceleratorAnswer::NoDevice, &dir.request()).unwrap_err();
         let text = err.to_string();
         assert!(text.starts_with("discover.checkpoint: cannot read a file of the checkpoint"));
         assert!(text.contains("config.json"), "{text}");

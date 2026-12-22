@@ -3,7 +3,7 @@
 
     python3 -I -B scripts/bench/ai1_read.py <out dir>
 
-The margin is read from the PR-AI-1 block of ONE_MIND.md and nowhere else. While it is the owner's placeholder no
+The margin is read from the PR-AI-1 block of ONE_MIND.md and nowhere else. While the owner has not written it no
 verdict is printed. Exit 0 when the files could be read, whatever they say; a broken or missing row names itself.
 """
 import json
@@ -37,7 +37,7 @@ def block_of(text):
 
 
 def margin(text):
-    """PR-AI-1's margin in percent, or None while the block holds the owner's placeholder."""
+    """PR-AI-1's margin in percent, or None while the block still shows the owner's blank."""
     block = block_of(text)
     if "⟨owner⟩" in block:
         return None
@@ -201,7 +201,7 @@ def read(env, runs, raw, one_mind):
     if env["mode"] == "check":
         out.append("VERDICT REFUSED: a runner check is not the test.")
     elif m is None:
-        out.append("VERDICT REFUSED: the margin in PR-AI-1 is still the owner's placeholder (ONE_MIND.md).")
+        out.append("VERDICT REFUSED: the margin in PR-AI-1 is still the owner's blank (ONE_MIND.md).")
     elif searched:
         out.append("VERDICT REFUSED: PR-AI-1 still searches %s, which om-server does not expose." % ", ".join(searched))
     elif memory:
