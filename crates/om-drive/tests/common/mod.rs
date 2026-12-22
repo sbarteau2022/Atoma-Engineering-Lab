@@ -390,6 +390,7 @@ pub fn drive_config(f: &Fixture, s: Shape, mode: Mode) -> DriveConfig {
         length_history: om_drive::LengthHistory::Withheld,
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         step_cost: om_drive::StepCost::Reported,
+        width_seeds: None,
     }
 }
 

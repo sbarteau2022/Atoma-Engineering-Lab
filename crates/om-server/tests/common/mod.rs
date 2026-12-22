@@ -437,6 +437,7 @@ pub fn oracle(
         length_history: om_drive::LengthHistory::Withheld,
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         step_cost: om_drive::StepCost::Reported,
+        width_seeds: None,
     };
     let mut d = Driver::open(drive, spec, identity.clone()).unwrap();
     d.submit(SchedRequest {

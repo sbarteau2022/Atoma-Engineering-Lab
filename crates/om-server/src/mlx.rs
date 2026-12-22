@@ -415,6 +415,8 @@ pub struct MlxConfig {
     /// The scheduler policy (packet SC-7, `--sched-policy`): the same
     /// `DriveConfig::sched_policy` the reference engine's run gets.
     pub sched_policy: om_drive::SchedPolicy,
+    /// The file of measured width costs (`--width-costs`, packet INT-4).
+    pub width_costs: Option<std::path::PathBuf>,
 }
 
 impl MlxConfig {
@@ -442,6 +444,7 @@ impl Default for MlxConfig {
             checkpoint_stride: None,
             pipeline_depth: 1,
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+            width_costs: None,
         }
     }
 }
@@ -1162,6 +1165,7 @@ pub fn start(
         max_positions: Some(cfg.context_tokens),
         pipeline_depth: cfg.pipeline_depth,
         sched_policy: cfg.sched_policy,
+        width_costs: cfg.width_costs.clone(),
     };
     let kind = EngineKind::Mlx {
         weights_digest: proof.weights_digest.to_string(),

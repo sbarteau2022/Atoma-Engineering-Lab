@@ -96,6 +96,8 @@ pub struct ReferenceConfig {
     /// The scheduler policy (packet SC-7, `--sched-policy`). `fcfs-lazy-lru`
     /// by default, the path every run before the packet took.
     pub sched_policy: om_drive::SchedPolicy,
+    /// The file of measured width costs (`--width-costs`, packet INT-4).
+    pub width_costs: Option<std::path::PathBuf>,
 }
 
 impl Default for ReferenceConfig {
@@ -112,6 +114,7 @@ impl Default for ReferenceConfig {
             draft: None,
             pipeline_depth: 2,
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+            width_costs: None,
         }
     }
 }
@@ -248,6 +251,7 @@ pub fn start(
         max_positions: None,
         pipeline_depth: cfg.pipeline_depth,
         sched_policy: cfg.sched_policy,
+        width_costs: cfg.width_costs.clone(),
     };
     Backend::start(EngineKind::Reference, identity, spec, backend, run_dir)
 }

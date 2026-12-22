@@ -42,6 +42,7 @@ mod reply;
 mod sse;
 pub mod text;
 mod tools;
+pub mod width_store;
 
 pub use engine::{
     AttachFact, BackendInfo, EngineHandle, EngineKind, Event, Faults, FinishReason,
