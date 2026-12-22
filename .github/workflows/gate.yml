@@ -156,12 +156,19 @@ jobs:
         if: needs.scope.outputs.native == 'true'
         run: |
           set -euo pipefail
+          # test_qmv_rows_emulated compiles the Metal body of rt_qmv_rows.h as C++; take the raw string out of the
+          # header the same way native/rt/tests/run_tests.sh does, so that suite is checked here too.
+          gen="$RUNNER_TEMP/rt-gen"
+          mkdir -p "$gen"
+          awk '/^    return R"METAL\($/ { on = 1; n++; next } /^\)METAL";$/ { on = 0 } on { print } END { if (n != 1) exit 1 }' \
+            native/rt/rt_qmv_rows.h > "$gen/rt_qmv_rows_body.inc"
+          test -s "$gen/rt_qmv_rows_body.inc"
           n=0
           while IFS= read -r f; do
             # The files that are MLX graph code, and their suites, need MLX's headers (the mlx-cpu job compiles them).
             case "$(basename "$f")" in rt_mlx_model_executor.cpp|*paged_sdpa*.cpp|test_mlx_*|test_paged_decode.cpp|test_qmv_rows.cpp) continue ;; esac
             echo "$f"
-            clang++ -std=c++20 -Wall -Wextra -Werror -fsyntax-only -pthread -DRT_TESTING -Inative/rt -Inative/rt/tests "$f" || { echo "FAILED $f"; exit 1; }
+            clang++ -std=c++20 -Wall -Wextra -Werror -fsyntax-only -pthread -DRT_TESTING -Inative/rt -Inative/rt/tests -I"$gen" "$f" || { echo "FAILED $f"; exit 1; }
             n=$((n + 1))
           done < <(git ls-files 'native/rt/*.cpp')
           echo "$n files"
