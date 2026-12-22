@@ -58,7 +58,8 @@ pub const ALLOWED_ROOT_FILES: &[&str] = &[
 /// Directories that are allowed to sit directly at the repository root.
 ///
 /// `crates`, `native`, `schema`, `apps`, `bindings`, `evidence`, `sandbox`,
-/// `prereg` come from §3.3. `scripts` is allowed because §3.2 refers to
+/// `prereg` come from §3.3, and `third_party` (crates patched through
+/// `[patch.crates-io]`, MIND-1). `scripts` is allowed because §3.2 refers to
 /// `scripts/verify/*.py` by name. `.git` and `target` are the git working
 /// copy and Cargo's build output; they are skipped, not flagged. `.github`
 /// holds the CI workflow (packet H-5, `.github/workflows/gate.yml`); §3.3
@@ -83,6 +84,7 @@ pub const ALLOWED_ROOT_DIRS: &[&str] = &[
     "schema",
     "scripts",
     "target",
+    "third_party",
 ];
 
 /// Markdown file names that are allowed inside the scan scope.

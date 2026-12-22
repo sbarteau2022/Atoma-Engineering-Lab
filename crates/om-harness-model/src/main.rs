@@ -908,7 +908,10 @@ fn usage(why: &str) -> ExitCode {
          --mcp-tool-from-turn NAME=N  the MCP server's tool NAME, offered from user turn N (from 2) on (plan version 14; needs --turns or --turns-tool)\n  \
          --symbol-pins              a reset pins the symbols the run read of each file it hands in, not the whole file (plan version 15; needs --code and --graph-depth)\n  \
          --library URL              the tool library_query asks the hosted research library at URL, read-only (plan version 16; https, or http to loopback; needs --library-collection)\n  \
-         --key-env NAME             the variable holding the library's key; its value is never printed or recorded (needs --library)"
+         --key-env NAME             the variable holding the library's key; its value is never printed or recorded (needs --library)\n\
+         \n\
+         om-loop mind open|mint|withdraw|write-behind|show --dir DIR ...  the persistent embedded mind \
+         (MIND-1; the engine needs the feature `mind`; `om-loop mind` alone prints its usage)"
     );
     ExitCode::from(2)
 }
@@ -2972,6 +2975,11 @@ fn main() -> ExitCode {
         Some("export") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return om_hosted::command::export_command(&rest);
+        }
+        // Packet MIND-1: the persistent embedded mind (om-mind).
+        Some("mind") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_mind::command::mind(&rest);
         }
         // Packet DISPATCH: the dispatcher of a decomposition's slices.
         Some("dispatch") => {

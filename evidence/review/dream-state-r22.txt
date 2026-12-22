@@ -1,0 +1,514 @@
+DREAM STATE (R22): offline replay and recombination of the mind, held as hypotheses
+Author: thread "Design the model's dream state", 2026-12-22. Base: main e11ce95.
+Status: PAPER ONLY. Nothing here is built and nothing was run. No figure in this file is
+ours; every figure is the cited authors' and is marked with how much of the source was read.
+
+Asked by the owner, 2026-12-22 01:02Z: "The model needs its own 'dream state' so it can walk
+and or. Connect its own new trajectories and make novel connections on its own. How would we
+allow it to do such a thing?" 01:04Z: "What do you think, should we?" 01:06Z: "Are you pulling
+neuroscience in the r22 or just ai preprint lit". 01:07Z: "Be epic and go for it" (given to
+the recommendation: write the R22 report now, paper only, as a packet that unlocks once
+minting has produced atoms and PR-RECALL-1 has a result).
+
+Rule kept throughout (stated in the regulator thread before the go): each neuroscience
+finding is labelled either M (a mechanism we can state and test in this system, with the
+hypothesis that tests it) or A (an analogy only). A measured result in rats or people is not
+evidence for this design. It is at most a hypothesis for its preregistration.
+
+-------------------------------------------------------------------------------------------
+0. THE ANSWER IN ONE PARAGRAPH
+-------------------------------------------------------------------------------------------
+Yes, and the mathematics already in the repository says what kind of dream is lawful. With no
+input arriving, the accuracy term of variational free energy is empty, so the only move a
+system can make on its BELIEFS offline is to lower complexity: Bayesian model reduction,
+which prunes (Hobson and Friston; Friston et al. 2017). What it can do besides is PROPOSE:
+generate candidate structure (links between atoms that never met in waking use, new
+trajectories through the mind graph) and rank each candidate by the information its test
+would buy. A proposal is not a belief. It enters the mind UNCONFIRMED, at the prior of
+om_regulator::belief (PR 160), and only waking evidence moves that belief. It can be used
+only through the lossless draft path, where the model's own greedy verify decides every
+emitted token, so a dream can save forward passes but can never change an answer.
+"Dreams propose, waking disposes." The test is a preregistered comparison on held-out work
+sessions (PR-DREAM-1): the same mind with and without a night, plus controls that separate
+recombination from rehearsal, chosen links from random links, and our method from the
+published one (A-MEM style links).
+
+-------------------------------------------------------------------------------------------
+1. CONTEXT: THE CODE AND STATE THIS LANDS IN
+-------------------------------------------------------------------------------------------
+1.1 The mind is empty. Atoms are the feed-forward key-value rows minted from a teacher's
+    activations (ONE_MIND §3.7.10 part 2) and the trajectories the harness model mints "in
+    motion" when recall misses (decision 2026-12-15). T-7 (the minting run) has not run; the
+    owner's earlier SurrealDB store is gone (2026-12-16). A dream needs something to walk, so
+    nothing in this report can be measured until T-7 yields atoms. This is the first gate.
+1.2 Recall has not been shown to pay. PR-RECALL-1 (ONE_MIND §6, DRAFT) asks whether the
+    served engine with recall asked first beats the standard model per finished task; arm C
+    (store empty) against arm B says whether what was written helps. A dream improves what is
+    written. If B does not beat C, there is nothing for a dream to improve. Second gate.
+1.3 The typed context DAG (om-dag) and its lookup (om-reuse). Measured so far: in-session
+    walks equal recency (R-044); a joined graph over sessions, files and symbols reads
+    tree-like (R-045); an address lookup helps over MRU, BM25 and popularity by about 2,000 bp
+    on corpus c2, and a personalised-PageRank walk (W) is ahead of the address by 461 bp
+    (R-047); hyperbolic over flat is UNDETERMINED (169 bp, CI [-10, 465]); PR-SIG-2 (R-046)
+    found a mixed-curvature fit 21.5% under flat in distortion (a fit, not retrieval).
+    Consequence: a dream's candidate generator must carry BOTH the hyperbolic and the flat
+    address, and the walk, and may not assume hyperbolic wins. Owner's framing (2026-12-21):
+    real work corpora only (c3: refactor sessions with diffs kept), not throwaway sessions.
+1.4 Receipts and replay. verify_run replays a served run from its log and refuses a changed
+    byte (G-SHIP part 1, partial). Every waking decision a dream could learn from is
+    therefore available as recorded, bit-exact history: the dream starts from real history,
+    not from a reconstruction.
+1.5 The regulator's objective and belief (PR 160, open, branch claude/project-thread-sea30y).
+    om_regulator::belief::AcceptanceBelief is Beta(α, β) over a draft key's per-token
+    acceptance, generative model "Bernoulli(a) until the first rejection, capped at L"
+    (POSTULATE G), exact conjugate update after stabilised forgetting toward Beta(1,1) with
+    KEEP = 1 - ρ_slow, surprise() = -ln P(N), information_gain(L) = I(a; N_L) in closed form
+    (digamma differences, fixed point). This is exactly the statistic a dreamed link needs:
+    a dreamed link is used as a draft source, its draft of L tokens observes N accepted, and
+    its belief is an AcceptanceBelief keyed by the link. No new belief type is needed.
+    What PR 160 does not have and a dream needs: ln B(α, β) (for model reduction, §4.3).
+1.6 The lossless entry point. Draft lanes S and R (om-drive lane.rs; om-torus recall_store)
+    propose tokens; the regulator admits or refuses; only admitted tokens are planned; the
+    executor's exact greedy verify emits the same tokens as a run without the lane (U-1).
+    This is the only place a dreamed link may act. Q12 (lossy class) stays closed; nothing
+    here opens it.
+1.7 G-SHIP part 2 (learns from history). A dream is a use of history, so D against N in
+    PR-DREAM-1 is a with-more-history arm against the same build with that use withheld. It
+    counts toward part 2 only as the measured outcome of that comparison, never as shadow
+    computation of what a dream would choose.
+1.8 Holes found while reading (stated, not fixed here):
+    H-DR-a  No crate holds links between atoms with a status and a belief. om-dag holds
+            typed nodes and edges of sessions; the mind store is not built.
+    H-DR-b  No fixed-point ln-gamma exists (belief.rs has ln via CORDIC and digamma only).
+    H-DR-c  The break-even acceptance a* of a draft (where verify cost equals the steps
+            saved) needs SPEC-S1's measured cost of a failed draft on the M1.
+    H-DR-d  PR-RECALL-1's gap records (what recall missed, with the context) are specified
+            but not yet written by any build. They are the dream's best cue (§3, TMR row).
+
+-------------------------------------------------------------------------------------------
+2. WHAT "DREAM" MEANS HERE, OPERATIONALLY
+-------------------------------------------------------------------------------------------
+A night is a deterministic offline job over (mind digest, receipts since the last night,
+gap records, night seed, budget). It does three things and nothing else:
+  (a) REPLAY recorded trajectories in priority order and settle the beliefs that waking
+      evidence has already earned (confirm, prune, compose);
+  (b) PROPOSE new links between atoms or DAG nodes never co-used in waking, from four
+      generators, and test each with short model rollouts ("does a trajectory join them");
+  (c) ADMIT the best proposals, capped, as UNCONFIRMED links at the prior, with a night
+      receipt that replays bit for bit.
+It changes no weights (owner rule: no other set of weights; a small decision model only if
+needed) and no emitted token.
+
+-------------------------------------------------------------------------------------------
+3. NEUROSCIENCE GROUNDING (labelled M or A)
+-------------------------------------------------------------------------------------------
+Read depth key: [F] full text read earlier in training, details from memory, re-check owed at
+FRONTIER entry; [Ab] abstract or index page read this session through search; [R] review or
+theory paper (its claims are hypotheses, not findings).
+
+N1  Replay of waking sequences during sleep and rest. Wilson & McNaughton 1994 (Science 265:
+    676) [F]; Skaggs & McNaughton 1996 (Science 271:1870) [F]. Place-cell co-firing and
+    order from a run recur in later sleep.
+    -> M. Our replay reads recorded receipts, which are the actual sequences, bit-exact.
+       Tested by arm E (rehearsal only) of PR-DREAM-1: if replay alone gives the gain, the
+       recombination machinery is not needed.
+
+N2  Reverse and forward replay; reverse replay at reward. Foster & Wilson 2006 (Nature 440:
+    680) [F]; Diba & Buzsáki 2007 (Nat Neurosci 10:1241) [F]; Ambrose, Pfeiffer & Foster 2016
+    (Neuron 91:1124, reverse replay scales with reward) [F].
+    -> M. Replay a finished, passed task backwards from its end to credit the links on its
+       path (need term, §4.2). A design option fixed on HOME (forward vs backward order), not
+       a separate hypothesis.
+
+N3  Sequences never experienced: shortcuts and unexplored paths. Gupta, van der Meer,
+    Touretzky & Redish 2010 (Neuron 65:695, replay of never-taken shortcuts) [F]; Ólafsdóttir
+    et al. 2015 (eLife 4:e06063, sequences through seen-but-unvisited space) [F]; Pfeiffer &
+    Foster 2013 (Nature 497:74, sequences to remembered goals) [F].
+    -> M. Generator G1 (transitive: u-w and w-v used, u-v never) and G3 (walk). H-DR-4 tests
+       that chosen shortcuts beat random links of equal count.
+
+N4  Preplay: sequences before the environment is experienced. Dragoi & Tonegawa 2011 (Nature
+    469:397) [F]. CONTESTED: Silva, Feng & Foster 2015 (Nat Neurosci 18:1772) found trajectory
+    events only after experience [Ab]; Farooq et al. / Denis-style reanalyses (2019-2020)
+    argue preplay is masked by statistics [Ab, via the PMC7197404 record].
+    -> M for our system regardless of how the biology settles: generator G2 proposes from the
+       GEOMETRY of minted atoms before any waking co-use (pre-existing structure supports
+       paths not yet walked). The biology is cited as a contested analogy, not support.
+
+N5  Causal role of ripples. Girardeau et al. 2009 (Nat Neurosci 12:1222, ripple disruption
+    impairs spatial learning) [F]; Ego-Stengel & Wilson 2010 (Hippocampus 20:1) [F];
+    Fernández-Ruiz et al. 2019 (Science 364:1082, prolonging ripples improves memory) [F].
+    -> M. The causal ablation is arm N (no night) against arm D. It is the only claim the
+       preregistration makes first (H-DR-2).
+
+N6  Inference across events never experienced together. Ellenbogen et al. 2007 (PNAS 104:
+    7723, transitive inference needs time and sleep) [F]; Barron et al. 2020 (Cell 183:228,
+    co-activation of cells during ripples at rest encodes inferred links, humans and mice)
+    [Ab].
+    -> M. G1 is this operation. The BRIDGE subset of held-out tasks (tasks that touch two
+       HOME components never co-used) is where H-DR-6 expects the gain to sit.
+
+N7  Prioritised replay. Mattar & Daw 2018 (Nat Neurosci 21:1609: replay priority = gain x
+    need, gain from the policy improvement a backup buys, need from expected future
+    occupancy) [F]; Schapiro et al. 2018 (Nat Commun 9:3920: weakly learned items replayed
+    more at rest; replay predicted later memory only in those who slept) [Ab].
+    -> M. Our priority is need x (-G): need from discounted future use read off receipts, G
+       the expected free energy of trying the link (pragmatic benefit plus
+       information_gain). Weakly learned = high posterior variance = high information gain,
+       which is Schapiro's finding restated. H-DR-7 tests calibration.
+
+N8  Complementary learning systems. McClelland, McNaughton & O'Reilly 1995 (Psych Rev 102:
+    419) [F]; Kumaran, Hassabis & McClelland 2016 (TiCS 20:512) [F].
+    -> PARTLY M, PARTLY A. M: two speeds of write, fast episodic receipts in waking and slow
+       evidence-gated structure in the night. A: the core CLS argument (interleaving to stop
+       catastrophic interference in gradient-trained weights) does not transfer; the mind
+       is not trained by gradient, so interference of that kind does not occur.
+
+N9  Generalisation by recurrence over episodes at retrieval time. Kumaran & McClelland 2012
+    (Psych Rev 119:573, REMERGE) [F].
+    -> M, and it is the NULL. REMERGE gets transitive inference with no consolidation, by
+       recurrent similarity at query time. Our waking walk (W, personalised PageRank, R-047)
+       is that. If the query-time walk already finds every link a dream would admit, the
+       dream adds only latency. Arm N therefore keeps the walk on; D must beat N WITH the
+       walk (H-DR-2), or the dream is not built further.
+
+N10 Synaptic homeostasis: sleep downscales. Tononi & Cirelli 2003, 2006, 2014 (Neuron 81:12,
+    "Sleep and the price of plasticity") [F]; de Vivo et al. 2017 (Science 355:507, ~18%
+    smaller axon-spine interfaces after sleep) [F]. CONTESTED (Frank 2012 and others argue
+    for net potentiation in some circuits) [F].
+    -> M. Stabilised forgetting toward the prior (already in AcceptanceBelief, KEEP) plus
+       model reduction (§4.3). Arm P (prune only) isolates it.
+
+N11 Reverse learning of parasitic modes. Crick & Mitchison 1983 (Nature 304:111) [F].
+    -> M. A link that drafts often and is rejected often is the parasitic association;
+       model reduction against the break-even reduced model removes it (§4.3).
+
+N12 REM as optimisation of the generative model under the free energy principle. Hobson &
+    Friston 2012 (Prog Neurobiol 98:82) [F]; Hobson, Hong & Friston 2014 (Front Psychol 5:
+    1133) [F]. Offline, with sensory precision down, the brain can only minimise complexity;
+    dreaming prunes redundant model structure.
+    -> M, and it is the central rule of this design (§0, §4.1): no belief moves on dream
+       data; dream data only ranks proposals and model reduction runs on waking evidence.
+
+N13 The overfitted brain. Hoel 2021 (Patterns 2:100244: dreams as noise injection that helps
+    generalisation, like dropout or domain randomisation) [F].
+    -> A. Its mechanism is regularisation of a trained network; we train nothing. What
+       transfers as a knob: a temperature on G2/G3 sampling so the night also proposes far,
+       low-prior links (exploration), fixed on HOME. Not a hypothesis of the block.
+
+N14 Sleep and insight; NREM and REM roles. Wagner et al. 2004 (Nature 427:352: sleep more than
+    doubled discovery of a hidden rule) [F]; Cai, Mednick et al. 2009 (PNAS 106:10130: REM,
+    not quiet rest, improved remote-associates solutions) [F]; Lewis, Knoblich & Poe 2018
+    (TiCS 22:491, R: NREM replay abstracts gist within a schema, REM co-activates across
+    schemas, interleaving supports analogy; a proposed model, not a finding) [Ab]; Lewis &
+    Durrant 2011 (TiCS 15:343, overlapping replay builds schemata) [F].
+    -> M as a schedule: a night has an NREM-like stage (replay and consolidation inside a
+       component: confirm, prune, compose) and a REM-like stage (recombination ACROSS
+       components: G2 across subtrees, G1 across sessions). Lewis et al. predict the
+       interleaving matters; the block fixes the order on HOME and reports it, it does not
+       test it.
+
+N15 Replay reorganises experience into structure. Liu, Dolan, Kurth-Nelson & Behrens 2019
+    (Cell 178:640: human replay orders items by learned abstract structure, not by experienced
+    order) [F].
+    -> M. Replay order follows the typed DAG's structure (node types, containment) rather
+       than receipt time order. Design choice, fixed on HOME.
+
+N16 Targeted memory reactivation. Rasch et al. 2007 (Science 315:1426, odour cue in slow-wave
+    sleep) [F]; Hu et al. 2020 (Psych Bull 146:218, meta-analysis: cueing in NREM helps) [F].
+    -> M. Generator G4: the night is cued by waking failures, the gap records where recall
+       missed (H-DR-d). "Dream about what you failed to recall."
+
+N17 Sleep-dependent memory triage. Stickgold & Walker 2013 (Nat Neurosci 16:139) [F].
+    -> M. The need term: what is expected to be used again is consolidated first.
+
+N18 Dreams are not replays. Subjective dream content rarely replays episodes literally
+    (Stickgold et al. 2000, Tetris hypnagogia, Science 290:350) [F].
+    -> A, and a caveat: this design models replay and recombination, not phenomenology.
+
+N19 Spontaneous activity as the generative model running top-down. Pezzulo, Zorzi &
+    Corbetta 2021 (TiCS 25:730, R: rest activity samples the generative model to refine
+    priors for future use) [Ab].
+    -> M in spirit: model rollouts from atom contexts are samples of the generative model;
+       they rank proposals (§4.2) and never update beliefs.
+
+-------------------------------------------------------------------------------------------
+4. ACTIVE INFERENCE: WHAT THE MATHEMATICS ALLOWS
+-------------------------------------------------------------------------------------------
+Sources: Friston, Lin, Frith, Pezzulo, Hobson & Ondobaka 2017 (Neural Comput 29:2633,
+"Active inference, curiosity and insight": curiosity as sampling to resolve uncertainty
+about hypotheses; insight as Bayesian model reduction, "evinces mechanisms associated with
+sleep" with the hallmarks of aha moments) [Ab + F]; Friston & Penny 2011 (NeuroImage 56:
+2089, post hoc model selection) [F]; Friston, Parr & Zeidman 2018 (arXiv 1805.07092, Bayesian
+model reduction) [F]; Smith, Schwartenbeck, Parr & Friston 2020 (Front Comput Neurosci 14:
+41, structure learning as model expansion then reduction) [F]; Schwartenbeck et al. 2019
+(eLife 8:e41703, novelty and curiosity terms) [F]; Da Costa et al. 2020 (the conjugate
+learning and novelty cited by belief.rs) [F]; Friston et al. 2024/2025 (arXiv 2407.20292,
+"From pixels to planning", renormalising generative models, structure learning and model
+selection; BMR not confirmed in the abstract read) [Ab].
+
+4.1 The central rule. Free energy F = complexity - accuracy. With no observation, accuracy is
+    empty. A night can lawfully (i) reduce complexity of beliefs that waking evidence already
+    shaped (model reduction), and (ii) compute the EXPECTED free energy of candidate
+    structure, which needs no observation. It cannot (iii) treat its own rollouts as
+    observations: that is training on recursively generated data, which collapses the tails
+    of a model's distribution (Shumailov et al. 2024, Nature 631:755) [Ab]. So: rollouts
+    enter a separate field, dream_score, which ranks; only waking observe() moves a belief.
+    Invariant DR-I2.
+
+4.2 Scoring a proposal by expected free energy. For a candidate link k from source node u,
+    used as a draft of length L:
+      -G(k) = B(k) + I(k)
+      B(k) = pragmatic value: the regulator's existing benefit of a draft, F_step * E[N] /
+             (1 + E[N]) (ONE_MIND §3.6.2), less the expected verify cost of a failed draft
+             (H-DR-c), with E[N] from belief.expected_accepted(L) at the prior;
+      I(k) = epistemic value: belief.information_gain(L) (PR 160), exact.
+    At the prior every candidate has the same I; candidates differ by B through dream_score,
+    which sets a candidate-specific prior predictive only for RANKING (POSTULATE DR-P1: a
+    rollout's pointwise mutual information between u's context and v's continuation,
+    PMI = ln p(v | u) - ln p(v | null), predicts waking acceptance; H-DR-7 tests it).
+    Priority (Mattar and Daw form): priority(k) = need(u) * (-G(k)), need(u) the discounted
+    future use of u: sum over recorded receipts of gamma^(steps until u is used), gamma fixed
+    on HOME (a successor-representation row, Stachenfeld, Botvinick & Gershman 2017, Nat
+    Neurosci 20:1643 [F]).
+    Complexity: each admitted link costs c_link nats (bytes and lookup time expressed through
+    the regulator's own price, fixed on HOME), and the unconfirmed share of the mind is
+    capped (DR-I5). Admit while -G(k) * need(u) > c_link, best first, to the cap.
+
+4.3 Model reduction for a Beta belief (closed form, exact for the conjugate model). Full
+    prior Beta(α0, β0) = Beta(1,1), current posterior Beta(α, β). A reduced prior
+    Beta(α0', β0') gives the reduced posterior α' = α + α0' - α0, β' = β + β0' - β0 (when
+    positive), and the change in log evidence is
+      ΔF = [ln B(α', β') - ln B(α0', β0')] - [ln B(α, β) - ln B(α0, β0)].
+    POSTULATE DR-P2: with stabilised forgetting the posterior is read as effective counts
+    (α - α0, β - β0); the formula is exact for those counts, and that reading is stated, not
+    hidden.
+    Two reduced models, both from the regulator's own break-even acceptance a* (H-DR-c):
+      R_low  = Beta(c a*, c (1 - a*)) restricted below a*: "this link does not pay";
+      R_high = the same above a*: "this link pays".
+    PRUNE when ΔF(R_low) > θ; CONFIRM when ΔF(R_high) > θ; θ = ln 20 (about 3 nats,
+    "strong" on the Kass and Raftery 1995 scale) unless HOME fixes otherwise; c fixed on HOME.
+    A link with no waking data has ΔF = 0 for both: a night can neither confirm nor prune it.
+    That is the central rule again, now as arithmetic.
+    Insight in Friston et al.'s sense is a ΔF jump at a night: a link whose evidence crossed
+    θ during the night's reduction. Counted per night, not tested.
+    Owed: ln B in fixed point (H-DR-b): ln Γ by the recurrence up to 8 and Stirling's series
+    to x^-7 above it, the pattern belief.rs already uses for digamma, with a reference script
+    in the style of scripts/verify/beta_voi.py.
+
+4.4 Waking use of an unconfirmed link. The regulator already scores drafts by EFE with the
+    novelty term (PR 160). An unconfirmed link is offered as a draft source in lane R or in
+    the DAG lookup's ordering; the regulator admits it when -G (benefit + information gain)
+    beats not drafting; the verify emits only the model's own tokens; belief.observe(L, N)
+    records the outcome under the link's key. Exploration is therefore the regulator's
+    existing objective, not a new rule: a high-variance link is tried because the
+    information it buys is priced, and stops being tried when its belief says it does not
+    pay.
+
+-------------------------------------------------------------------------------------------
+5. AI GROUNDING: NEAREST NEIGHBOURS, WHAT WE TAKE, WHAT WE REFUSE
+-------------------------------------------------------------------------------------------
+L1  Dyna (Sutton 1990, ICML; 1991 SIGART Bull 2:160) [F]. Planning updates from simulated
+    experience drawn from a learned model. TAKE: offline use of the model. REFUSE: updating
+    values from simulated experience (DR-I2, §4.1).
+L2  Experience replay; prioritised replay. Lin 1992 (Mach Learn 8:293) [F]; Schaul et al.
+    2016 (ICLR, priority by TD error) [F]. TAKE: priority; our priority is need x EFE (§4.2).
+L3  Wake-sleep. Hinton, Dayan, Frey & Neal 1995 (Science 268:1158) [F]. Sleep trains the
+    recognition model on fantasies from the generative model. TAKE LATER: once the ledger has
+    labelled confirmations, a small proposer (owner rule allows a small decision model only)
+    could learn which candidates get confirmed. Not in v1.
+L4  Generative replay for continual learning. Shin et al. 2017 (NeurIPS) [F]; van de Ven,
+    Siegelmann & Tolias 2020 (Nat Commun 11:4069) [F]. Solves forgetting in trained nets.
+    REFUSE for now: nothing is trained; relevant only if T-6's trained fallback ever opens.
+L5  World models; Dreamer. Ha & Schmidhuber 2018 [F]; Hafner et al. 2020-2025 (DreamerV3,
+    Nature 2025) [F]. Policy learned inside imagined rollouts. TAKE: short rollouts as
+    tests. REFUSE: policy updates from imagination (DR-I2).
+L6  DreamCoder. Ellis et al. 2021 (PLDI): wake (solve), abstraction sleep (refactor solved
+    programs into new library primitives under a description-length objective), dream sleep
+    (train the recognition model on fantasies and replays) [F]. TAKE: abstraction sleep as
+    operation COMPOSE: a chain of CONFIRMED links used in the same order in at least k waking
+    receipts is minted as one macro trajectory atom when model reduction prefers it (BMR is
+    the Bayesian form of description length). A macro is a longer draft unit, which is where
+    speculative decoding's measured gains come from (longer accepted runs). Dream sleep = L3.
+L7  Sleep-time compute. Lin, Snell et al. 2025 (arXiv 2504.13171, Letta and UC Berkeley):
+    precompute inferences about a context before queries arrive; on their Stateful
+    GSM-Symbolic and Stateful AIME, about 5x less test-time compute at equal accuracy, up to
+    about 13% and 18% accuracy from scaling sleep-time compute, about 2.5x lower cost per
+    query when amortised over related queries; less effective when queries are hard to
+    predict from the context [Ab; authors' figures on benchmarks they built]. TAKE: the
+    accounting (offline compute is counted and amortised; payback is reported). Arm E is
+    the matched-compute control in our setting.
+L8  A-MEM. Xu, Liang, Mei, Gao, Tan & Zhang 2025 (NeurIPS 2025, arXiv 2502.12110): an LLM
+    generates links between memory notes when a note is added (Zettelkasten) and may revise
+    older notes ("memory evolution"); reported better than baselines on long-term
+    conversation across six models [Ab]. This is the published baseline for "a model makes
+    its own connections": arm L. NOTE what we refuse from it: memory evolution rewrites old
+    notes, which would break replay; our links never rewrite an atom.
+L9  HippoRAG. Gutiérrez et al. 2024 (NeurIPS, hippocampal indexing theory, personalised
+    PageRank over a knowledge graph) [F]. Already our waking walk W (R-047). Generator G3.
+L10 Generative agents' reflection. Park et al. 2023 (UIST) [F]: periodic synthesis of higher
+    level memories. Analogy for COMPOSE; their reflections are text the model writes, which
+    would enter answers unverified. REFUSE that path.
+L11 Link prediction, including hyperbolic. Liben-Nowell & Kleinberg 2007 (JASIST 58:1019,
+    common neighbours, Adamic-Adar, Katz) [F]; Nickel & Kiela 2017 (NeurIPS, Poincaré
+    embeddings) [F]; Chami et al. 2019 (NeurIPS, HGCN) [F]. G1 is common-neighbour
+    prediction; G2 is distance-based prediction in the address space. Both are classic;
+    what is new here is the test (waking, lossless, Bayesian) not the scorer.
+L12 Model collapse. Shumailov et al. 2024 (Nature 631:755) [Ab]: recursive training on
+    generated data loses the tails. The reason for DR-I2.
+
+Where the engineering wins came from, read together: replay buys most when it is
+prioritised (L2, N7); offline compute pays only when queries are predictable from what is
+stored (L7, its own stated limit); library learning pays when reused abstractions lengthen
+solutions' common pieces (L6). Our setting matches all three conditions only if agent work is
+repetitive enough. c3's refactor tasks (dedupe a helper, split a function) are; that is a
+reason the corpus suits the test, and a reason a gain on c3 does not generalise by itself.
+
+-------------------------------------------------------------------------------------------
+6. THE DESIGN
+-------------------------------------------------------------------------------------------
+6.1 The link record (new; H-DR-a).
+      Link { id, from: NodeId, to: NodeId, kind: LinkKind, origin: Waking | Dream(night),
+             status: Unconfirmed | Confirmed | Pruned, belief: AcceptanceBelief,
+             dream_score: Option<DreamScore{pmi_nats: Q32_31, generator, rollout_receipt}>,
+             admitted_at_night, last_observed_step }
+    NodeId is an atom id or an om-dag node id. LinkKind names the generator's relation
+    (Transitive, Geometric{space: Hyperbolic|Flat}, Walk, Cued, Compose, Random-control).
+    Pruned links are kept as tombstones with their evidence (replay and audit), never
+    deleted inside a sitting.
+
+6.2 One night, in order (all fixed point where it touches a decision; every step receipted).
+    D0 Gather: receipts and gap records since the last night; refuse by name if any fails
+       verification (fail loud). Read only HOME-side material in a sitting (DR-I3).
+    D1 Replay and settle (NREM-like, inside components): walk recorded trajectories in
+       priority order (§4.2), backwards from passed task ends (N2), in structure order (N15);
+       run model reduction (§4.3) on every link with waking evidence: confirm, prune;
+       stabilised forgetting already happened at observe time. COMPOSE (L6) on confirmed
+       chains.
+    D2 Propose (REM-like, across components): G1 transitive, G2 geometric near miss (small
+       address distance, deep separation in the DAG; run in the hyperbolic AND the flat
+       address), G3 walk (personalised PageRank mass above a threshold, no link), G4 cued by
+       gap records (candidates whose content predicts what the model generated after a
+       recall miss). G5 random is a control and exists only in arm R.
+    D3 Test: for each candidate above a cheap pre-score, a short greedy rollout of the served
+       model from u's context, scoring v's continuation: PMI in nats. Budget: a fixed number
+       of rollout tokens per night, fixed on HOME. Rollout scores are RECORDED; replay of a
+       night reads the record rather than re-running a possibly nondeterministic executor
+       (same ruling as SC-4: decisions are functions of logged inputs).
+    D4 Score and admit: -G(k) * need(u) against c_link, best first, to the unconfirmed cap.
+       Admitted links start at Beta(1,1).
+    D5 Receipt: night receipt = hash chain over (mind digest before, inputs digests, every
+       admit/confirm/prune/compose with its terms, mind digest after). `verify-night`
+       replays it and refuses a changed byte (G-SHIP part 1 extended to nights).
+
+6.3 Waking. §4.4. A dreamed link can only (i) be offered as a draft source, or (ii) reorder
+    candidates the lookup was going to read anyway. Both are verified by the model; neither
+    can change an emitted token. Confirmed links are preferred over unconfirmed in ordering;
+    an unconfirmed link is tried only when the regulator's EFE admits it.
+
+6.4 Invariants (each refused by name, never clamped).
+    DR-I1 Lossless: for every task, every arm emits the same tokens as arm N. A difference
+          is a defect that voids the sitting.
+    DR-I2 No belief moves on dream data: AcceptanceBelief::observe is called only from the
+          waking verify path. A reader of the receipts counts calls by origin; any call from
+          a night is a defect.
+    DR-I3 Held-out isolation: no night in a sitting reads a HELD-OUT session, receipt or gap
+          record before that session's own run; checked by manifest like PR-RECALL-1's
+          heldout-absent list.
+    DR-I4 Replay: a night replays bit for bit from its record.
+    DR-I5 Containment: unconfirmed links never exceed a fixed share of links (cap fixed on
+          HOME); a night that would pass it admits fewer.
+    DR-I6 No new weights; no rewriting of an atom or a node (A-MEM's evolution refused).
+    DR-I7 Fail loud: a missing input, an unverifiable receipt, a refused ln, an overflow:
+          the night stops with the site named; no partial admit.
+
+6.5 Cost and scheduling. A night costs rollout forward passes. On the 8 GB M1 it competes
+    with the overnight test queue (02:17 review, 03:47 M1 pass, 05:37 janitor), so in a
+    sitting nights run in the cloud reference executor or in a declared slot; in service a
+    night runs only when the engine is idle. Every report gives the night's cost and the
+    number of held-out tasks needed to pay it back. A dream that never pays back is a loss
+    even if it raises recall.
+
+-------------------------------------------------------------------------------------------
+7. THE TEST
+-------------------------------------------------------------------------------------------
+The block PR-DREAM-1 is written into ONE_MIND §6 (DRAFT, text only, not frozen). Summary:
+arms N (no night; waking walk on), P (prune only), E (rehearsal only at equal night compute),
+R (random links, equal count), L (A-MEM style model-proposed links, equal count; published
+baseline), D (full night). Unit: per finished task on HELD-OUT, HOME beside it. Primary:
+forward passes per finished task and recall share, D against N (H-DR-2). The kill lines and
+the eight other hypotheses are in the block. Nothing is run before it is frozen by someone
+other than its author.
+
+-------------------------------------------------------------------------------------------
+8. PACKETS (ONE_MIND §8.4.23), ALL LOCKED UNTIL THE GATE OPENS
+-------------------------------------------------------------------------------------------
+Gate: (1) T-7 has written a mind with at least the atom floor fixed at freeze, every atom
+re-verifying from its receipt; (2) PR-RECALL-1 has a verdict, and arm B beat arm C (if not,
+this block stays closed and that is recorded); (3) PR 160 (belief) is on main.
+DREAM-0 (now) this report, the PR-DREAM-1 draft, §8.4.23. Owed inside DREAM-0 before freeze:
+       FRONTIER entries (aspect A-DREAM) for the sources above with full-text reads and
+       read_by lines; every [F] above is from earlier reading and is re-checked there.
+DREAM-1 ln B and model reduction in om_regulator::belief (fixed point, reference script).
+DREAM-2 the link ledger (6.1) with caps, tombstones and receipts; crate chosen at unlock
+       against that day's wiring (om-dag is the likely home).
+DREAM-3 generators G1 to G5 and the rollout test (om-reuse holds the walk and addresses).
+DREAM-4 the night runner and `verify-night` (om-server subcommand), D0 to D5.
+DREAM-5 waking use: unconfirmed links as draft sources under the regulator's EFE, observe,
+       confirm and prune; wiring row in §8.7.
+DREAM-6 the sitting of PR-DREAM-1.
+
+-------------------------------------------------------------------------------------------
+9. WHAT COULD KILL IT, AND DISSENT
+-------------------------------------------------------------------------------------------
+K1 The query-time walk already finds the links (N9, REMERGE). Then a night adds nothing but
+   cost. H-DR-2 is built to show this.
+K2 Rehearsal alone explains any gain (N1 without N3). H-DR-3 (D against E).
+K3 Volume, not choice (any extra links help). H-DR-4 (D against R).
+K4 The published method is as good (A-MEM). H-DR-5.
+K5 Too little repetition in the work for offline compute to pay (L7's own limit). Then the
+   payback line fails; reported, and the design waits for a corpus that represents service.
+K6 Self-confirmation: links are tried only where they already look likely, so the beliefs
+   are biased toward the dream's own ranking. Mitigation: a fixed exploration share of
+   waking tries goes to unconfirmed links in random order, logged; H-DR-7 reads only that
+   share for calibration.
+K7 Hubness: in a tree-like graph a few hub nodes have small distance to everything (G2
+   proposes hubs). Mitigation: per-node admit cap; reported.
+K8 Underpowered corpus (R-045 was undetermined on 8 held sessions). The block's G-STAT floor
+   and a power line computed on HOME before freeze.
+Dissent recorded: Hoel's account and SHY are contested in neuroscience; preplay is
+contested; Lewis et al. is a proposal. None of them is used as evidence; each is used only
+to suggest a mechanism that the block tests.
+
+-------------------------------------------------------------------------------------------
+10. NEXT STEPS THE PUBLISHED WINS PREDICT (2 TO 5 STEPS OUT, NOT IN THIS BLOCK)
+-------------------------------------------------------------------------------------------
+1. A learned proposer (wake-sleep, DreamCoder's recognition model): once confirmations
+   exist, a small decision model predicts which candidates get confirmed, replacing the
+   rollout pre-score. Owner rule allows a small decision model and nothing else.
+2. Macro atoms (COMPOSE) as the main payoff: longer verified drafts are where speculative
+   decoding's gains have come from; the dream may matter more for this than for links.
+3. Anticipation (sleep-time compute proper): precompute for the agent's open tasks, not only
+   the mind.
+4. Cross-mind nights for the hosted product: a link confirmed in several users' waking use
+   becomes a shipped update (the owner's "compounded intelligence" direction), with each
+   user's evidence kept separate.
+5. Distillation in motion: a night's gap-cued candidates (G4) become the teacher's prompts
+   in the next minting run (T-3/T-7), closing the loop between dreaming and minting.
+
+-------------------------------------------------------------------------------------------
+11. QUESTIONS FOR THE OWNER
+-------------------------------------------------------------------------------------------
+None that change the goal. The numbers left as ⟨owner⟩ in PR-DREAM-1 (atom floor, unconfirmed
+cap, night budget, margins) are set at freeze from HOME, as in PR-RECALL-1.
+
+-------------------------------------------------------------------------------------------
+12. SOURCES READ THIS SESSION (search index or abstract pages)
+-------------------------------------------------------------------------------------------
+arXiv 2504.13171 (sleep-time compute); arXiv 2502.12110 and the NeurIPS 2025 record (A-MEM);
+PubMed 28777724 and UCL Discovery 1570070 (Friston et al. 2017); PMC7116148 (Barron et al.
+2020); Cardiff ORCA 111453 (Lewis et al. 2018); PMC8363551 (Pezzulo et al. 2021); PMC6095134
+(Silva et al. 2015) and PMC7197404 (preplay reanalysis); arXiv 2407.20292 (From pixels to
+planning); PMC6156217 (Schapiro et al. 2018); Nature s41586-024-07566-y (Shumailov et al.
+2024). Every other source is [F]: read before this session, details from memory, to be
+re-read for the FRONTIER entry before PR-DREAM-1 freezes.

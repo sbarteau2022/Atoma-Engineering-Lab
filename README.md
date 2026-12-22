@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=48 prereg=20 crates=24 -->
+<!-- readme-facts: ledger=48 prereg=20 crates=25 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -31,6 +31,7 @@ Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit
 | Harness | Fail-closed engine, MCP and model edges, chained receipts and replay; API models through the `om-server` relay. A labelled API track of PR-HAR-1 (61 tasks, decides nothing under PR-HAR-1): Beam 30/61, Nemotron 3.5 33/61 (a lower bound, throttled), every run replayed. | harness-R15, [results](evidence/harness/har1-api/live-2/RESULTS.txt) |
 | Boundary transducer | Ids equal to the reference tokenizer on every Unicode scalar and the baseline prompts. | R-019 |
 | Regulator | Receipts and replay built; shadow mode; drift estimator is a named hole. | regulator-R15 |
+| Persistent embedded mind | Built, empty: embedded SurrealDB copy cloned bucket by bucket from a home, a bad bucket refused by name, cold start with no server, withdrawal that syncs, reads served from memory. Cloud CPU: 100,000 atoms mint in 218 s and reopen in 1.06 s. Nothing minted yet. | ONE_MIND §3.5.4 |
 
 Full ledger: ONE_MIND §9. Preregistrations: §6, frozen by hash in [preregistrations.freeze](preregistrations.freeze).
 <!-- /block:status -->
@@ -73,7 +74,7 @@ Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokeniz
 <!-- block:map -->
 | Path | Holds |
 |---|---|
-| `crates/` | 24 Rust crates (`om-*`): edge, scheduler, intel, harness, code facts, telemetry, hosted library, memory, regulator, DAG, transducer, gates |
+| `crates/` | 25 Rust crates (`om-*`): edge, scheduler, intel, harness, code facts, telemetry, hosted library, memory, embedded mind, regulator, DAG, transducer, gates |
 | `native/rt/` | C++ engine core, C ABI, CPU oracle, MLX executor behind a feature |
 | `sandbox/` | Unchanged source copies at pinned commits, never built |
 | `evidence/` | Receipts per ledger row; `review/` holds one independent review per subject |
