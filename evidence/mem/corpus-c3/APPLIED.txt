@@ -1,9 +1,9 @@
 # Corpus c3 diffs brought into the code (2026-12-22). One line per session: id, state, task.
-# state: applied = git apply --3way, no conflict; merged = conflict hunks resolved by hand; left-out-drift = the function changed on main after the pin; left-out-checks = the diff failed its own clippy or fmt.
+# state: applied = git apply --3way, no conflict; merged = conflict hunks resolved by hand; left-out-drift = the function changed on main after the pin; left-out-checks = the diff failed its own clippy or fmt; taken-out-drift = applied, then removed on 2026-12-22 when main rewrote the same function (the file was taken from main).
 s001 applied dedupe om-server post crates/om-server/tests/common/mod.rs crates/om-server/tests/text_routes.rs crates/om-server/tests/transport.rs
 s002 applied dedupe om-drive mode_tag crates/om-drive/src/record.rs crates/om-drive/src/run.rs
 s003 applied split om-code item crates/om-code/src/rust.rs 760 195
-s004 applied split om-discover weights_from_config crates/om-discover/src/weights.rs 42 195
+s004 taken-out-drift split om-discover weights_from_config crates/om-discover/src/weights.rs 42 195
 s005 applied dedupe om-harness-model refused crates/om-harness-model/tests/suite/code4_symbols.rs crates/om-harness-model/tests/suite/ctx3_slices.rs crates/om-harness-model/tests/suite/turn_options.rs
 s006 applied dedupe om-sched dag_cfg crates/om-sched/src/machine/typed_tests.rs crates/om-sched/src/machine/writer_tests.rs
 s007 applied dedupe om-harness dispositions crates/om-harness/tests/suite/agent_policy.rs crates/om-harness/tests/suite/agent_reset.rs
@@ -30,14 +30,14 @@ s027 merged dedupe om-drive background crates/om-drive/tests/sc2_admission.rs cr
 s028 applied dedupe om-harness frame_bytes crates/om-harness/src/agent/log.rs crates/om-harness/src/receipt.rs
 s029 merged dedupe om-harness-model write crates/om-harness-model/tests/suite/code4_symbols.rs crates/om-harness-model/tests/suite/ctx3_slices.rs
 s030 merged dedupe om-server get crates/om-server/tests/common/mod.rs crates/om-server/tests/transport.rs
-s031 applied split om-sched handle_step_result crates/om-sched/src/machine.rs 3059 216
+s031 taken-out-drift split om-sched handle_step_result crates/om-sched/src/machine.rs 3059 216
 s032 left-out-drift split om-harness execute crates/om-harness/src/executor.rs 249 132
 s033 left-out-drift split om-harness-model slice_command crates/om-harness-model/src/slice_command.rs 298 204
 s034 left-out-drift split om-ir encode crates/om-ir/src/harness_loop.rs 5944 246
-s035 applied split om-server parse_args crates/om-server/src/main.rs 540 266
+s035 taken-out-drift split om-server parse_args crates/om-server/src/main.rs 540 266
 s036 applied dedupe om-intel m1 crates/om-intel/tests/kernel_network.rs crates/om-intel/tests/real_inputs.rs
 s037 merged dedupe om-server parse_sse crates/om-server/tests/common/mod.rs crates/om-server/tests/transport.rs
-s038 applied split om-server main crates/om-server/src/main.rs 1496 240
+s038 taken-out-drift split om-server main crates/om-server/src/main.rs 1496 240
 s039 merged dedupe om-drive mode_of crates/om-drive/src/record.rs crates/om-drive/src/run.rs
 s040 applied split om-bench read_one crates/om-bench/src/mem3.rs 334 154
 s041 applied split om-freeze check_ledger crates/om-freeze/src/doc.rs 380 174
@@ -67,7 +67,7 @@ s064 left-out-drift split om-harness-model plan_for crates/om-harness-model/src/
 s065 applied split om-engine-sys collect crates/om-engine-sys/src/engine.rs 1844 136
 s066 left-out-drift split om-harness decode_verified crates/om-harness/src/agent/log.rs 249 238
 s067 applied dedupe om-freeze hex_lower crates/om-freeze/src/intake.rs crates/om-freeze/tests/intake.rs
-s068 applied split om-sched validate_open crates/om-sched/src/machine.rs 472 121
+s068 taken-out-drift split om-sched validate_open crates/om-sched/src/machine.rs 472 121
 s069 left-out-drift split om-harness verify crates/om-harness/src/agent/sitrep.rs 4508 178
 s070 applied split om-code print_graph crates/om-code/src/main.rs 672 172
 s071 merged dedupe om-harness-model record crates/om-harness-model/tests/suite/index_command.rs crates/om-harness-model/tests/suite/recorder.rs
@@ -77,7 +77,7 @@ s074 merged dedupe om-harness-model read_run crates/om-harness-model/tests/suite
 s075 applied dedupe om-discover half_split crates/om-discover/tests/real_configs.rs crates/om-discover/tests/real_facts.rs
 s076 applied dedupe om-server passage crates/om-server/tests/acting.rs crates/om-server/tests/overlap.rs
 s077 applied split om-reuse parse crates/om-reuse/src/corpus.rs 302 134
-s078 applied split om-drive record crates/om-drive/src/record.rs 608 236
+s078 taken-out-drift split om-drive record crates/om-drive/src/record.rs 608 236
 s079 merged dedupe om-drive p1_shape crates/om-drive/tests/sc1_reuse.rs crates/om-drive/tests/sc2_admission.rs crates/om-drive/tests/sc4_width.rs
 s080 left-out-drift split om-ir encode crates/om-ir/src/harness_loop.rs 1349 140
 s081 left-out-drift split om-ir read_disposition crates/om-ir/src/harness_loop.rs 5716 207

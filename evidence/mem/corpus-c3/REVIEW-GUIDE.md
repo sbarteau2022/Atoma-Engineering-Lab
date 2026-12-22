@@ -1,5 +1,7 @@
 # Reading guide for the corpus c3 refactor diffs (for the independent reader)
 
+**Update 2026-12-22 23:30Z:** six splits listed below are no longer in the code (s004, s031, s035, s038, s068, s078): main rewrote their functions and the four files were taken from main. 72 diffs remain, 31 of them splits. The `om-server` argument parser note below no longer applies. The counts under "look at first" were taken with all 78 in.
+
 Written by the author of the merge, 2026-12-22. It is a map, not a review: nothing here says a diff is correct.
 The code change is commit `642fd716` (78 diffs squashed) plus the follow-ups named at the end. Each session's own
 diff against the pin is `evidence/mem/corpus-c3/diffs/sNNN.patch`, its task and files are in `APPLIED.txt`.
