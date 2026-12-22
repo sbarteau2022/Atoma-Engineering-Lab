@@ -1,0 +1,16 @@
+
+running 3 tests
+test at_4bit_a_sequence_that_ends_leaves_what_it_leaves_without_the_overlap ... OM_MLX_MODEL_4BIT Length: 12 tokens, OverlapStats { on: true, held: false, enqueued: 22, used: 20, dropped: 2 }
+OM_MLX_MODEL_4BIT StopToken(23): 5 tokens, OverlapStats { on: true, held: false, enqueued: 15, used: 13, dropped: 2 }
+OM_MLX_MODEL_4BIT Cancel(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+OM_MLX_MODEL_4BIT Deadline(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+ok
+test at_8bit_a_sequence_that_ends_leaves_what_it_leaves_without_the_overlap ... OM_MLX_MODEL_8BIT Length: 12 tokens, OverlapStats { on: true, held: false, enqueued: 22, used: 20, dropped: 2 }
+OM_MLX_MODEL_8BIT StopToken(3889): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+OM_MLX_MODEL_8BIT Cancel(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+OM_MLX_MODEL_8BIT Deadline(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+ok
+test the_overlap_and_the_content_check_refuse_each_other_and_a_late_change ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3875.99s
+

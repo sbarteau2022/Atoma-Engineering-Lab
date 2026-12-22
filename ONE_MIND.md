@@ -4568,7 +4568,9 @@ The one-stream change is mostly not this packet's: the overlap of one sequence w
 
 **What we learned.** The harness could not see the receipt fault, because no bit on the CPU build depends on which kernel ran; reading the code found it. A test that frees its slots early measures the discard path, not serving. CI compiled the C++ runtime with gcc only, so a clang error reached the M1; CI now reads the portable runtime and its tests with clang under the suites' warnings, and that step refuses the old source.
 
-**Next.** H-RES-6 in a timed sitting on the M1; the served path in the cloud (`om-server`, `tests/overlap.rs`) after PORT-1; a CUDA run on Kaggle.
+**Served path, cloud CPU build, real 8 and 4 bit weights.** `om-server`'s `tests/overlap.rs`, on a local merge of `6f1db856` with PR 173 at `de895c8` (PORT-1, not merged yet, lets the server attach off Metal; the merge was not pushed). A request ended by its length, a stop token, a cancel or a deadline leaves the same tokens, decision log, pool accounting, pages and snapshots with the overlap on and off, in all 8 cases, 2 enqueued steps dropped in each (`evidence/cloud/res/served-overlap.txt`).
+
+**Next.** H-RES-6 in a timed sitting on the M1; a CUDA run on Kaggle.
 
 ### 8.4.26 Packet GDB: one recurrence call for all the sequences of a pass (2026-12-22)
 
