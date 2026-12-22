@@ -495,9 +495,9 @@ void SnapshotStore::debug_corrupt_byte(uint32_t index, uint64_t offset) {
 #endif
 
 #ifdef RT_HAVE_MLX_EXECUTOR
-const mlx::core::array& HeldState::at(uint64_t first_float) const {
+const HeldState::Part& HeldState::part(uint64_t first_float) const {
     for (const Part& p : parts)
-        if (p.at == first_float) return p.array;
+        if (p.at == first_float) return p;
     fail(RT_INTERNAL, Diag("HeldState: no part starts there").kv("at", first_float).kv("parts", uint64_t(parts.size())));
 }
 
