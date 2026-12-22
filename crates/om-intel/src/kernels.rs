@@ -277,9 +277,12 @@ const MLX_CPU_SERVED: &[(SubstrateClass, &str)] = &[(LINUX_X86_64, "R-050")];
 /// constructor, `rows_take_every_matrix`), and a non-Metal build refuses the
 /// paged read (`rt_paged_sdpa_portable.cpp`, `PAGED_DECODE_BUILT` in
 /// om-engine-sys `engine.rs`). Every sequence of a pass is its own pass.
-const CPU_OWN_PASS: &str = "off Metal every sequence is its own pass (rows_ is set only under \
-                            PAGED_DECODE, which a non-Metal build refuses: \
-                            rt_paged_sdpa_portable.cpp); a pass of one row is that row alone";
+const CPU_OWN_PASS: &str = "off Metal a joint gather pass runs each row as its own call: \
+                            linear_rows calls linear() once per row and the gather read reads \
+                            each sequence's own pages (rt_mlx_model_executor.cpp, PR 172); \
+                            packet RES (om-core tests/mlx_real_model/residency.rs, H-RES-4) \
+                            finds every token, state digest and page byte of the joint passes \
+                            equal to the same step run alone on both PROVEN checkpoints";
 
 /// The MLX CPU device's entries' common fields: MLX's operations as on
 /// Metal, run by MLX's CPU backend, certified by [`MLX_CPU_SERVED`].

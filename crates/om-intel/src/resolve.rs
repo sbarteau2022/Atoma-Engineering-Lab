@@ -59,6 +59,11 @@ pub struct Operator {
     /// default: [`size_memory`] refuses with "checkpoint stride is absent".
     /// A model with no recurrent layer does not require a stride.
     pub checkpoint_stride: Option<u32>,
+    /// Recurrent states each running sequence has in memory outside the
+    /// snapshot pool from one step to the next, because the executor keeps
+    /// them as arrays (packet RES, ONE_MIND.md §8.4.25). 0 when every state
+    /// is a pool row.
+    pub states_outside_pool: u32,
 }
 
 /// Rule AI-A1.
@@ -365,11 +370,12 @@ pub fn size_memory(
         (0, 0, 0)
     };
     let snapshots_per_running = in_flight + reuse;
+    let outside = u64::from(op.states_outside_pool);
     let per_sequence = per_sequence_bytes(
         op.context_tokens,
         page_bytes,
         snapshot_bytes,
-        snapshots_per_running,
+        snapshots_per_running.saturating_add(outside),
     );
     if per_sequence == 0 {
         return Err(refuse(
@@ -413,9 +419,10 @@ pub fn size_memory(
         ))
     })?;
     // Cannot underflow: usable >= max_running x per_sequence, and that
-    // product already contains these snapshots. A model with no attention
-    // layer has page_bytes 0 and takes no pages.
-    let page_count = (usable - snapshot_count as u64 * snapshot_bytes)
+    // product already contains these states. A model with no attention layer
+    // has page_bytes 0 and takes no pages.
+    let states = u64::from(snapshot_count) + outside * u64::from(max_running);
+    let page_count = (usable - states * snapshot_bytes)
         .checked_div(page_bytes)
         .unwrap_or(0);
     let page_count = u32::try_from(page_count).map_err(|_| {

@@ -6,6 +6,7 @@
 // next hand-out would wrap to 0 is retired permanently.
 #include "rt_snapshot_store.h"
 #ifdef RT_HAVE_MLX_EXECUTOR
+#include "rt_mlx_copy.h"
 #include "rt_mlx_device.h"
 #endif
 
@@ -110,6 +111,7 @@ std::vector<rt_snapshot_ref> SnapshotStore::alloc(uint32_t count) {
         if (s.allocated || s.retired) continue;
         ++s.generation;  // never wraps: free() retires at kGenMax
         s.allocated = true;
+        let_go(s);
 #ifdef RT_HAVE_MLX_EXECUTOR
         if (floats_ > 0) {
             if (use_bf16_) {
@@ -167,6 +169,7 @@ void SnapshotStore::free(const rt_snapshot_ref* snaps, uint32_t count) {
         s.write_open = false;
         s.immutable = false;
         s.has_page_id = false;
+        let_go(s);
         if (s.generation == kGenMax) {
             s.retired = true;
         } else if (++s.generation == kGenMax) {
@@ -227,6 +230,7 @@ float* SnapshotStore::data(rt_snapshot_ref snap) {
     refuse_immutable(s, snap);
     check_digest(s, snap.index, snap.generation);
     s.write_open = true;
+    settle(snap.index);
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (use_bf16_) fail(RT_UNSUPPORTED, "SnapshotStore::data() float* unavailable on bfloat16 store");
     return floats_ ? (device_pool_.data<float>() + uint64_t(snap.index) * floats_) : nullptr;
@@ -237,6 +241,7 @@ float* SnapshotStore::data(rt_snapshot_ref snap) {
 const float* SnapshotStore::data(rt_snapshot_ref snap) const {
     const Slot& s = checked(snap);
     check_digest(s, snap.index, snap.generation);
+    const_cast<SnapshotStore*>(this)->settle(snap.index);  // the contents do not change, only where they are
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (use_bf16_) fail(RT_UNSUPPORTED, "SnapshotStore::data() float* unavailable on bfloat16 store");
     return floats_ ? (device_pool_.data<float>() + uint64_t(snap.index) * floats_) : nullptr;
@@ -252,6 +257,10 @@ void SnapshotStore::read_floats(rt_snapshot_ref snap, float* out, uint64_t float
     check_digest(s, snap.index, snap.generation);
     if (floats == 0) return;
 #ifdef RT_HAVE_MLX_EXECUTOR
+    if (s.held) {
+        s.held->copy_to(out);
+        return;
+    }
     if (use_bf16_) {
         const uint16_t* src = device_pool_.data<uint16_t>() + uint64_t(snap.index) * floats_;
         for (uint64_t k = 0; k < floats; ++k) out[k] = bf16_to_f32(src[k]);
@@ -268,6 +277,7 @@ void SnapshotStore::write_floats(rt_snapshot_ref snap, const float* in, uint64_t
     if (floats != floats_) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::write_floats: element count does not match the snapshot size").kv("got", floats).kv("snapshot_floats", floats_));
     Slot& s = checked(snap);
     refuse_immutable(s, snap);
+    let_go(s);
     if (floats == 0) {
         record_digest(s, snap.index);
         return;
@@ -293,6 +303,10 @@ void SnapshotStore::read_raw(rt_snapshot_ref snap, void* out, uint64_t bytes) co
     check_digest(s, snap.index, snap.generation);
     if (bytes == 0) return;
 #ifdef RT_HAVE_MLX_EXECUTOR
+    if (s.held) {
+        s.held->copy_to(static_cast<float*>(out));  // held slots are of a float32 store only
+        return;
+    }
     const char* base = use_bf16_ ? reinterpret_cast<const char*>(device_pool_.data<uint16_t>())
                                  : reinterpret_cast<const char*>(device_pool_.data<float>());
     std::memcpy(out, base + uint64_t(snap.index) * bytes, bytes);
@@ -305,6 +319,7 @@ void SnapshotStore::write_raw(rt_snapshot_ref snap, const void* in, uint64_t byt
     check_write_raw(in, bytes);
     Slot& s = checked(snap);
     refuse_immutable(s, snap);
+    let_go(s);
     if (bytes == 0) {
         record_digest(s, snap.index);
         return;
@@ -393,6 +408,8 @@ void SnapshotStore::copy_forward(rt_snapshot_ref src, rt_snapshot_ref dst, uint3
     }
     refuse_immutable(*dp, dst);
     check_digest(*sp, src.index, src.generation);
+    settle(src.index);
+    let_go(*dp);
     const uint64_t n = slot_bytes_len();
     if (n > 0) std::memcpy(slot_bytes_mut(dst.index), slot_bytes(src.index), static_cast<size_t>(n));
     record_digest(*dp, dst.index);
@@ -411,6 +428,7 @@ void SnapshotStore::set_content_check(bool on) {
     content_check_ = on;
     for (uint32_t i = 0; i < slots_.size(); ++i) {
         Slot& s = slots_[i];
+        settle(i);  // a tag is over the row's bytes
         if (on && s.allocated) {
             record_digest(s, i);
         } else {
@@ -418,6 +436,38 @@ void SnapshotStore::set_content_check(bool on) {
             s.write_open = false;
         }
     }
+}
+
+void SnapshotStore::settle(uint32_t index) {
+#ifdef RT_HAVE_MLX_EXECUTOR
+    Slot& s = slots_[index];
+    if (!s.held) return;
+    s.held->copy_to(device_pool_.data<float>() + uint64_t(index) * floats_);
+    let_go(s);
+    ++settled_;
+#else
+    (void)index;
+#endif
+}
+
+void SnapshotStore::let_go(Slot& slot) {
+#ifdef RT_HAVE_MLX_EXECUTOR
+    if (slot.held) --held_;
+    slot.held.reset();
+#else
+    (void)slot;
+#endif
+}
+
+void SnapshotStore::settle_unpinned() {
+    for (uint32_t i = 0; i < slots_.size(); ++i)
+        if (slots_[i].pins == 0) settle(i);
+}
+
+void SnapshotStore::set_residency(bool on) {
+    residency_ = on;
+    if (!on)
+        for (uint32_t i = 0; i < slots_.size(); ++i) settle(i);
 }
 
 void SnapshotStore::commit_open_digests() {
@@ -439,11 +489,52 @@ void SnapshotStore::debug_corrupt_byte(uint32_t index, uint64_t offset) {
         fail(RT_INVALID_ARGUMENT, "debug_corrupt_byte: snapshot slot must exist and be allocated");
     const uint64_t n = slot_bytes_len();
     if (offset >= n) fail(RT_INVALID_ARGUMENT, "debug_corrupt_byte: no such byte in the slot");
+    settle(index);
     slot_bytes_mut(index)[offset] ^= 0x01u;
 }
 #endif
 
 #ifdef RT_HAVE_MLX_EXECUTOR
+const mlx::core::array& HeldState::at(uint64_t first_float) const {
+    for (const Part& p : parts)
+        if (p.at == first_float) return p.array;
+    fail(RT_INTERNAL, Diag("HeldState: no part starts there").kv("at", first_float).kv("parts", uint64_t(parts.size())));
+}
+
+void HeldState::copy_to(float* row) const {
+    rt_parallel_for(parts.size(), [&](size_t i) { rt_copy_flat_f32(parts[i].array, row + parts[i].at); });
+}
+
+void SnapshotStore::hold(uint32_t index, HeldState state) {
+    uint64_t next = 0;
+    for (HeldState::Part& p : state.parts) {
+        const bool f32 = p.array.dtype() == mlx::core::float32;
+        if (p.at != next || (!f32 && p.array.dtype() != mlx::core::bfloat16) || !p.array.is_available())
+            fail(RT_INTERNAL, Diag("SnapshotStore::hold: a part is out of order, unevaluated, or neither float32 nor "
+                                   "bfloat16")
+                                  .kv("index", index).kv("at", p.at).kv("expected_at", next));
+        next += p.array.size();
+    }
+    if (next != floats_ || use_bf16_)
+        fail(RT_INTERNAL, Diag("SnapshotStore::hold: the parts are not one float32 snapshot")
+                              .kv("index", index).kv("floats", next).kv("snapshot_floats", floats_));
+    // The checks of a host write, and the slot marked open for commit_open_digests.
+    float* row = static_cast<float*>(host_row(index));
+    if (!residency_ || content_check_) {
+        state.copy_to(row);
+        return;
+    }
+    slots_[index].held = std::make_shared<const HeldState>(std::move(state));
+    ++held_;
+    ++kept_;
+}
+
+std::shared_ptr<const HeldState> SnapshotStore::lease(rt_snapshot_ref snap) {
+    const Slot& s = checked(snap);
+    if (s.held) ++leased_;
+    return s.held;
+}
+
 void SnapshotStore::check_read(rt_snapshot_ref snap) const {
     check_digest(checked(snap), snap.index, snap.generation);
 }
@@ -458,6 +549,7 @@ void* SnapshotStore::host_row(uint32_t index) {
     if (slots_[index].allocated) {
         refuse_immutable(slots_[index], rt_snapshot_ref{index, slots_[index].generation});
         slots_[index].write_open = true;
+        let_go(slots_[index]);
     }
     if (use_bf16_) return device_pool_.data<uint16_t>() + uint64_t(index) * floats_;
     return device_pool_.data<float>() + uint64_t(index) * floats_;

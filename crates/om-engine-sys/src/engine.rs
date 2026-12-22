@@ -300,8 +300,9 @@ pub struct MlxSettings {
     pub ignored_prefixes: Vec<String>,
 }
 
-/// What became of the steps the executor enqueued ahead. `enqueued` is
-/// `used + dropped`, and one more while a step is `held`.
+/// What became of the steps the executor enqueued ahead, counted by sequence.
+/// `enqueued` is `used + dropped`, and more only while steps are `held`: one
+/// for each sequence of the last pass. A pass is used or dropped whole.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OverlapStats {
     pub on: bool,
@@ -309,6 +310,48 @@ pub struct OverlapStats {
     pub enqueued: u64,
     pub used: u64,
     pub dropped: u64,
+}
+
+/// A snapshot's bytes, kept by the arrays they were computed into
+/// ([`Engine::lease_snapshot`]). Does not depend on the engine and may be read
+/// on another thread.
+pub struct StateLease {
+    lease: sys::Lease,
+    bytes: usize,
+}
+
+impl StateLease {
+    /// The bytes as pieces: end to end they are the snapshot.
+    pub fn parts(&mut self) -> Result<Vec<&[u8]>, OmError> {
+        let (mut out, mut err) = (Vec::new(), blank_error());
+        let status = sys::lease_read(&mut self.lease, &mut out, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("state_lease_read", status, &err));
+        }
+        let got: usize = out.iter().map(|p| p.len()).sum();
+        if got != self.bytes {
+            return Err(refuse(
+                "state_lease_read",
+                "the parts of a lease are not one snapshot long",
+                format!("got={got}, snapshot_bytes={}", self.bytes),
+            ));
+        }
+        Ok(out)
+    }
+}
+
+/// What became of the recurrent states steps wrote (packet RES,
+/// `rt_engine_state_get`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StateCounts {
+    /// Snapshots whose contents are a step's arrays now, not their pool row.
+    pub held: u64,
+    /// States put in a snapshot as arrays.
+    pub kept: u64,
+    /// Of those, the ones whose pool row was written after all.
+    pub settled: u64,
+    /// Leases given out.
+    pub leased: u64,
 }
 
 /// What MLX's allocator holds, for the whole process: every engine in it
@@ -761,6 +804,12 @@ mod sys {
         _opaque: [u8; 0],
     }
 
+    /// The opaque `rt_state_lease`.
+    #[repr(C)]
+    pub struct RtStateLease {
+        _opaque: [u8; 0],
+    }
+
     type CompleteFn = unsafe extern "C" fn(*mut c_void, u64);
 
     extern "C" {
@@ -850,6 +899,34 @@ mod sys {
             err: *mut abi::rt_error,
         ) -> i32;
         fn rt_engine_set_overlap(engine: *mut RtEngine, on: u32, err: *mut abi::rt_error) -> i32;
+        fn rt_engine_set_state_residency(
+            engine: *mut RtEngine,
+            on: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_state_get(
+            engine: *const RtEngine,
+            held: *mut u64,
+            kept: *mut u64,
+            settled: *mut u64,
+            leased: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_snapshot_lease(
+            engine: *mut RtEngine,
+            snap: abi::rt_snapshot_ref,
+            out: *mut *mut RtStateLease,
+            parts: *mut u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_state_lease_read(
+            lease: *mut RtStateLease,
+            data: *mut *const c_void,
+            bytes: *mut u64,
+            count: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_state_lease_free(lease: *mut RtStateLease);
         fn rt_engine_end_sequence(
             engine: *mut RtEngine,
             seq_id: u64,
@@ -914,6 +991,65 @@ mod sys {
             // this call.
             unsafe { rt_engine_destroy(self.0.as_ptr()) }
         }
+    }
+
+    /// A live lease and how many parts it has. Only [`snapshot_lease`] makes
+    /// one and only `Drop` ends it.
+    pub struct Lease(NonNull<RtStateLease>, u32);
+
+    // SAFETY: rt_abi.h says any thread may read or free a lease, one at a
+    // time, and that it does not depend on the engine. Every use below takes
+    // the lease by `&mut` or in `Drop`, and it is not `Sync`.
+    unsafe impl Send for Lease {}
+
+    impl Drop for Lease {
+        fn drop(&mut self) {
+            // SAFETY: the pointer came from a successful `rt_snapshot_lease`
+            // and this is the only place that frees it. The slices
+            // [`lease_read`] gave borrow the lease, so none outlives it.
+            unsafe { rt_state_lease_free(self.0.as_ptr()) }
+        }
+    }
+
+    pub fn snapshot_lease(
+        h: &mut Handle,
+        snap: abi::rt_snapshot_ref,
+        err: &mut abi::rt_error,
+    ) -> (i32, Option<Lease>) {
+        let (mut out, mut parts) = (std::ptr::null_mut(), 0);
+        // SAFETY: `h` is live; the other three are exclusive references.
+        let status = unsafe { rt_snapshot_lease(h.0.as_ptr(), snap, &mut out, &mut parts, err) };
+        (status, NonNull::new(out).map(|p| Lease(p, parts)))
+    }
+
+    pub fn lease_read<'a>(
+        lease: &'a mut Lease,
+        out: &mut Vec<&'a [u8]>,
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        let n = lease.1 as usize;
+        let (mut data, mut bytes) = (vec![std::ptr::null(); n], vec![0u64; n]);
+        // SAFETY: the lease is live and exclusively borrowed; `data` and
+        // `bytes` have the `n` elements the callee writes.
+        let status = unsafe {
+            rt_state_lease_read(
+                lease.0.as_ptr(),
+                data.as_mut_ptr(),
+                bytes.as_mut_ptr(),
+                lease.1,
+                err,
+            )
+        };
+        if status == abi::RT_OK {
+            for (p, n) in data.into_iter().zip(bytes) {
+                // SAFETY: after RT_OK each pointer is to `n` readable bytes
+                // that do not change until the lease is freed (rt_abi.h), and
+                // the slice borrows the lease. A part is never empty, so the
+                // pointer is not null.
+                out.push(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n as usize) });
+            }
+        }
+        status
     }
 
     /// Creates an engine with no completion callback.
@@ -1172,6 +1308,26 @@ mod sys {
         // SAFETY: `h` is live and exclusively borrowed, and `err` is an
         // exclusive reference.
         unsafe { rt_engine_set_overlap(h.0.as_ptr(), u32::from(on), err) }
+    }
+
+    pub fn set_state_residency(h: &mut Handle, on: bool, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_state_residency(h.0.as_ptr(), u32::from(on), err) }
+    }
+
+    pub fn state_get(h: &Handle, out: &mut super::StateCounts, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; the counts and `err` are exclusive references
+        // to five separate places.
+        unsafe {
+            rt_engine_state_get(
+                h.0.as_ptr(),
+                &mut out.held,
+                &mut out.kept,
+                &mut out.settled,
+                &mut out.leased,
+                err,
+            )
+        }
     }
 
     pub fn set_capture(h: &mut Handle, on: bool, err: &mut abi::rt_error) -> i32 {
@@ -1494,8 +1650,30 @@ impl Engine {
         Ok(())
     }
 
+    /// Whether a snapshot a step wrote may stay the step's arrays, its pool
+    /// row written only when something needs it (packet RES,
+    /// `rt_engine_set_state_residency`; on unless this turns it off). What any
+    /// call returns is the same. `BUSY` once a step has been submitted.
+    pub fn set_state_residency(&mut self, on: bool) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let status = sys::set_state_residency(&mut self.handle, on, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_state_residency", status, &err));
+        }
+        Ok(())
+    }
+
+    pub fn state_counts(&self) -> Result<StateCounts, OmError> {
+        let (mut out, mut err) = (StateCounts::default(), blank_error());
+        let status = sys::state_get(&self.handle, &mut out, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("state_counts", status, &err));
+        }
+        Ok(out)
+    }
+
     /// Says that a sequence takes no more steps (`rt_engine_end_sequence`). A
-    /// step enqueued ahead for it is discarded and no longer reads its pages,
+    /// pass enqueued ahead with it is discarded and no longer reads its pages,
     /// so this comes before the pages are used for anything else.
     pub fn end_sequence(&mut self, seq_id: u64) -> Result<(), OmError> {
         let mut err = blank_error();
@@ -1521,7 +1699,7 @@ impl Engine {
         }
         Ok(OverlapStats {
             on: raw.on == 1,
-            held: raw.held == 1,
+            held: raw.held != 0,
             enqueued: raw.enqueued,
             used: raw.used,
             dropped: raw.dropped,
@@ -1718,13 +1896,43 @@ impl Engine {
 
     /// The pool's own bytes of one recurrent snapshot.
     pub fn read_snapshot(&mut self, snap: SnapshotId) -> Result<Vec<u8>, OmError> {
-        let mut out = vec![0u8; self.sized("snapshot_read", "snapshot", self.caps.snapshot_bytes)?];
+        let mut out = Vec::new();
+        self.read_snapshot_into(snap, &mut out)?;
+        Ok(out)
+    }
+
+    /// As [`Engine::read_snapshot`], into `out`, which ends exactly one
+    /// snapshot long. A buffer already that long is reused as it is: no new
+    /// allocation and no zero-fill, which on a 20 MB snapshot cost the
+    /// driver's thread about a third of the copy (throughput gap assessment
+    /// 2026-12-22). Every byte is then overwritten by the copy.
+    pub fn read_snapshot_into(
+        &mut self,
+        snap: SnapshotId,
+        out: &mut Vec<u8>,
+    ) -> Result<(), OmError> {
+        let n = self.sized("snapshot_read", "snapshot", self.caps.snapshot_bytes)?;
+        out.resize(n, 0);
         let mut err = blank_error();
-        let status = sys::snapshot_read_raw(&mut self.handle, snap.raw(), &mut out, &mut err);
+        let status = sys::snapshot_read_raw(&mut self.handle, snap.raw(), out, &mut err);
         if status != abi::RT_OK {
             return Err(engine_error("snapshot_read", status, &err));
         }
-        Ok(out)
+        Ok(())
+    }
+
+    /// The same bytes without a copy, for as long as the lease is kept and
+    /// whatever happens to the snapshot (packet RES). `None` when the
+    /// snapshot's contents are its pool row, which the next step may write:
+    /// then they are read with [`Engine::read_snapshot_into`].
+    pub fn lease_snapshot(&mut self, snap: SnapshotId) -> Result<Option<StateLease>, OmError> {
+        let bytes = self.sized("snapshot_lease", "snapshot", self.caps.snapshot_bytes)?;
+        let mut err = blank_error();
+        let (status, lease) = sys::snapshot_lease(&mut self.handle, snap.raw(), &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("snapshot_lease", status, &err));
+        }
+        Ok(lease.map(|lease| StateLease { lease, bytes }))
     }
 
     /// Overwrites a snapshot's bytes. `bytes` must be exactly one snapshot.

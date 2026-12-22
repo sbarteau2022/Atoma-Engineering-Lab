@@ -29,6 +29,7 @@ const MLX_PORTABLE: &[&str] = &[
     "rt_accel_mlx.cpp",
 ];
 const MLX_HEADERS: &[&str] = &[
+    "rt_mlx_copy.h",
     "rt_mlx_device.h",
     "rt_qmv_rows.h",
     "rt_mlx_model_executor.h",
