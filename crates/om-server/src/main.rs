@@ -22,6 +22,7 @@ use om_server::backend::{Backend, PrefixChoice, RegulatorChoice};
 use om_server::mlx::{self, MlxConfig};
 use om_server::reference::{self, ReferenceConfig};
 use om_server::relay::{Mode as RelayMode, Relay, RelayConfig, UpstreamUrl};
+use om_server::tap::{self, TapArgs};
 use om_server::{intel, serve, EngineHandle, ServerConfig, TextEdge, REFERENCE_LABEL};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -56,6 +57,7 @@ const USAGE: &str =
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
        om-server readout --run-dir DIR [--ledger RHO,DRIVE,THRESHOLD,OCTAVE,AMPLITUDE]
        om-server ids --tokenizer-dir DIR --text FILE --max-bytes N --count N --out FILE
+       om-server tap --model DIR --steps N --out DIR [--unjudged-backend] PROMPT_FILE...
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
                        [--device-budget BYTES] [--working-reserve BYTES]
                        [--max-running N] [--checkpoint-stride PAGES] [--hash-weights]]
@@ -312,6 +314,8 @@ enum Command {
         count: usize,
         out: PathBuf,
     },
+    /// `tap`: hidden-state atoms from a local checkpoint (packet DIST-5).
+    Tap(TapArgs),
     /// `recall-store`: a toroidal recall store from token-id files (lane R).
     RecallStore {
         out: PathBuf,
@@ -589,6 +593,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     if args.peek().map(String::as_str) == Some("ids") {
         args.next();
         return parse_ids(args);
+    }
+    if args.peek().map(String::as_str) == Some("tap") {
+        args.next();
+        return parse_tap(args);
     }
     if args.peek().map(String::as_str) == Some("d2") {
         args.next();
@@ -901,6 +909,36 @@ fn parse_ids(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
         count: count.ok_or("ids needs --count N")?,
         out: out.ok_or("ids needs --out FILE")?,
     })
+}
+
+/// The arguments after `tap`: `--model DIR --steps N --out DIR` and one or
+/// more prompt files.
+fn parse_tap(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let (mut model, mut out, mut steps, mut prompts) = (None, None, None, Vec::new());
+    let mut unjudged = false;
+    while let Some(a) = args.next() {
+        let mut value = || args.next().ok_or(format!("{a} needs a value"));
+        match a.as_str() {
+            "--model" => model = Some(PathBuf::from(value()?)),
+            "--out" => out = Some(PathBuf::from(value()?)),
+            "--unjudged-backend" => unjudged = true,
+            "--steps" => steps = Some(parse_count("--steps", &value()?)?),
+            other if other.starts_with("--") => {
+                return Err(format!("tap: unknown argument {other}"))
+            }
+            other => prompts.push(PathBuf::from(other)),
+        }
+    }
+    if prompts.is_empty() {
+        return Err("tap needs one or more prompt files".into());
+    }
+    Ok(Command::Tap(TapArgs {
+        model: model.ok_or("tap needs --model DIR")?,
+        out: out.ok_or("tap needs --out DIR")?,
+        steps: steps.ok_or("tap needs --steps N")?,
+        unjudged,
+        prompts,
+    }))
 }
 
 /// The arguments after `recall-store`: `--out FILE` and one or more id files.
@@ -1638,6 +1676,18 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::Tap(args) = &command {
+        return match tap::run(args) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("om-server: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // Everything past this point runs on an identified machine or not at all.
     let machine = match om_engine_sys::describe() {
         Ok(m) => m,
@@ -1659,7 +1709,8 @@ fn main() -> ExitCode {
         | Command::Readout { .. }
         | Command::RelayVerify { .. }
         | Command::RelayReport { .. }
-        | Command::Ids { .. } => {
+        | Command::Ids { .. }
+        | Command::Tap(_) => {
             unreachable!("handled above")
         }
         // The records are opened before anything listens: a relay that cannot
@@ -2232,6 +2283,20 @@ mod tests {
         assert_eq!(
             parse(&["ids", "--count", "0"]),
             Err("--count 0: need a count >= 1".to_string())
+        );
+        assert_eq!(
+            parse(&["tap", "--model", "/m", "--steps", "8", "--out", "o", "p1", "p2"]),
+            Ok(Command::Tap(TapArgs {
+                model: PathBuf::from("/m"),
+                out: PathBuf::from("o"),
+                steps: 8,
+                unjudged: false,
+                prompts: vec![PathBuf::from("p1"), PathBuf::from("p2")],
+            }))
+        );
+        assert_eq!(
+            parse(&["tap", "--model", "/m", "--steps", "8", "--out", "o"]),
+            Err("tap needs one or more prompt files".to_string())
         );
         assert_eq!(parse(&["intel"]), Ok(Command::Intel(None)));
         assert_eq!(parse(&["--help"]), Ok(Command::Help));

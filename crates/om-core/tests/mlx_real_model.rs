@@ -163,6 +163,55 @@ fn served_read() -> AttnRead {
     }
 }
 
+/// The tap of packet DIST-5: the hidden row is `hidden_size` finite values,
+/// the same bits on a new sequence, and asking for it changes no logit.
+#[test]
+fn a_tapped_step_gives_the_plain_steps_logits_and_a_repeatable_hidden_row() {
+    let Some(real) = real("OM_MLX_MODEL_8BIT") else {
+        return;
+    };
+    let mut engine = mlx_engine(
+        &real.identity,
+        real.checkpoint(),
+        &settings(served_read()),
+        POOL,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let tokens = [248_045, 846, 198];
+    let (plain, chose) = step(&mut engine, 1, &tokens);
+    let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    let mut rows = Vec::new();
+    for seq_id in [2, 3] {
+        let pages = engine.alloc_pages(1).unwrap_or_else(|e| panic!("{e}"));
+        let snaps = engine.alloc_snapshots(1).unwrap_or_else(|e| panic!("{e}"));
+        let plan = StepPlan {
+            plan_id: seq_id,
+            seqs: vec![SeqPlan {
+                seq_id,
+                context_len: 0,
+                tokens: tokens.to_vec(),
+                pages: pages.clone(),
+                snapshot_in: None,
+                snapshot_out: Some(snaps[0]),
+                sample: Sample::Greedy,
+                emit_logits: true,
+            }],
+        };
+        let (report, hidden) = engine.run_tapped(&plan).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(report.status, 0, "{}", report.failure);
+        assert_eq!(report.seqs[0].tokens, [chose]);
+        assert_eq!(bits(&report.logits), bits(&plain));
+        assert_eq!(hidden.len(), real.ck.description.hidden_size as usize);
+        assert!(hidden.iter().all(|v| v.is_finite()) && hidden.iter().any(|v| *v != 0.0));
+        engine.free_pages(&pages).unwrap_or_else(|e| panic!("{e}"));
+        engine
+            .free_snapshots(&snaps)
+            .unwrap_or_else(|e| panic!("{e}"));
+        rows.push(bits(&hidden));
+    }
+    assert_eq!(rows[0], rows[1]);
+}
+
 fn runs_a_step(variable: &str) {
     let Some(real) = real(variable) else { return };
     let vocab = real.ck.description.vocab_size as usize;

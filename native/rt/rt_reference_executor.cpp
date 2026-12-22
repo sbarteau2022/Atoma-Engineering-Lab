@@ -162,6 +162,12 @@ public:
                 continue;
             }
             const rt_seq_plan& ps = plan.seqs[i];
+            if (ps.emit_logits == 2) {
+                out.seqs[i].status = RT_UNSUPPORTED;
+                out.seqs[i].error = Diag("reference executor: it has no hidden state to return (emit_logits 2)")
+                                        .kv("seq_id", ps.seq_id);
+                continue;
+            }
             if (ps.draft_count > 0 && uint64_t(ps.draft_offset) + ps.draft_count > plan.draft_tokens.size()) {
                 out.seqs[i].status = RT_INVALID_ARGUMENT;
                 out.seqs[i].error = Diag("reference executor: the draft range is outside draft_tokens")

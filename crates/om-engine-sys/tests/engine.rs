@@ -123,6 +123,27 @@ fn caps_are_what_the_header_computes() {
     assert_eq!(e.vocab(), 256);
 }
 
+/// The reference executor hashes tokens and has no hidden state: it says so,
+/// and the engine runs the plain step afterwards.
+#[test]
+fn a_tapped_step_is_refused_by_name_without_a_hidden_state() {
+    let mut e = engine(true);
+    let (mut plan, _) = prefill(&mut e, Sample::Greedy);
+    let (report, hidden) = e.run_tapped(&plan).unwrap_or_else(|_| panic!("submit"));
+    assert_ne!(report.status, 0);
+    assert!(
+        report
+            .failure
+            .contains("it has no hidden state to return (emit_logits 2)"),
+        "{}",
+        report.failure
+    );
+    assert!(hidden.is_empty() && report.logits.is_empty());
+    assert_eq!(e.run(&plan).unwrap().logits.len(), 256);
+    plan.seqs[0].emit_logits = false;
+    assert!(e.run_tapped(&plan).is_err());
+}
+
 #[test]
 fn a_step_returns_a_token_logits_a_receipt_and_changes_the_pages() {
     let mut e = engine(true);

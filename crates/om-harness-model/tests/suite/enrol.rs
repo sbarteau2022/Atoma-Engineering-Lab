@@ -1,6 +1,9 @@
 //! `om-loop mind enrol` (packet DIST-4) on a real run: session s010 of corpus
 //! c3 (`evidence/harness/enrol/c3-s010`: its plan, chain, store and acceptance
 //! record, copied unchanged). Nothing here asks a model.
+//!
+//! Provenance: written in this repository (2026-12-22, packet DIST). No source
+//! file is carried.
 
 use super::common::TempDir;
 use om_harness::sha256;

@@ -1,4 +1,7 @@
 //! PR-DIM-1's reader and its ranking, checked against cases worked by hand.
+//!
+//! Provenance: written in this repository (2026-12-22, packet DIST). No source
+//! file is carried.
 
 use om_bench::dims::{held_out_ap, read, run, stored, ARMS};
 use om_bench::signature::Pairs;
