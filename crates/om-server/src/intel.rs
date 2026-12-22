@@ -1224,6 +1224,48 @@ mod tests {
         }
     }
 
+    /// The M1's records (R-003, R-006) with the MLX backend compiled in: the
+    /// report names the network set and the receipts its arch id has.
+    #[test]
+    fn the_report_names_the_network_set_and_its_receipts_under_the_arch_key() {
+        let machine = Substrate {
+            os: om_ir::substrate::Os::Macos,
+            arch: om_ir::substrate::Arch::Arm64,
+            logical_cores: 8,
+            perf_cores: Some(4),
+            memory_bytes: 8_589_934_592,
+            page_bytes: 16_384,
+            backends: om_ir::substrate::Backends::of(&[Backend::Reference, Backend::Mlx]),
+            cpu_name: Some("Apple M1".into()),
+        };
+        let kind = om_ir::substrate::AcceleratorKind::Metal;
+        let metal = AcceleratorAnswer::Device(Accelerator {
+            kind,
+            unified_memory: true,
+            working_set_bytes: Some(5_726_633_984),
+            max_buffer_bytes: Some(4_294_967_296),
+            name: Some("Apple M1".into()),
+        });
+        let text = report(&machine, &metal);
+        assert!(
+            text.contains("  mlx-network  class=throughput backend=mlx: no fixed set"),
+            "{text}"
+        );
+        assert!(!text.contains("a serving activation answers"), "{text}");
+        for (id, line) in [
+            ("applegpu_g13g", "mlx-network  receipts R-030, R-036"),
+            (
+                "applegpu_g15s",
+                "mlx-network  refused: kernel set mlx-network: no parity receipt",
+            ),
+        ] {
+            let id = om_ir::substrate::ArchId::new(id).unwrap();
+            let arch = AcceleratorArch::from_masks(kind, Some(id), 0, 0, 0, 0, None).map(Some);
+            let text = arch_report(&machine, &arch);
+            assert!(text.contains(line), "{text}");
+        }
+    }
+
     #[test]
     fn a_model_report_states_what_was_read_and_assumes_nothing_that_was_not_stated() {
         let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
