@@ -1,0 +1,2 @@
+r0-8bit-now therm 0
+r0-4bit-now therm 0

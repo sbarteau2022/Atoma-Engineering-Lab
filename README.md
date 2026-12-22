@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=48 prereg=22 crates=25 -->
+<!-- readme-facts: ledger=49 prereg=22 crates=25 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -20,7 +20,7 @@ Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit
 | Model forward pass (MLX) | **Passes** PR-MLX-3 against a float32 reference; PR-MLX-1 and PR-MLX-2 failed and stay failed. | R-020, R-022, R-030 |
 | Serving real tokens | Greedy replies equal the same prompt served alone, 400 of 400, with arrivals mid-generation. | R-033, R-034 |
 | Live requests at the edge | No thread per live request: 10 to 11 threads from 64 to 4,096 live requests; the 256 cap is gone. Cloud CPU, reference engine. | R-041 |
-| Speed against mlx-lm and oMLX | **Lost** 72 of 72 verdicts (no cross-request batching then, 64-token prefill pieces). | R-035 |
+| Speed against mlx-lm | **Lost** 36 of 36 verdicts, today's engine (main `ed03e56`). One stream, decode tok/s, ours against mlx-lm: 8-bit 51.7 vs 52.2 (inside the noise band), 4-bit 77.1 vs 85.3. At 4 streams per-stream decode is about half of mlx-lm's (8-bit 22.9 vs 39.5, 4-bit 22.5 vs 46.4), and first token takes 9 to 26% longer. oMLX not measured this time; R-035 (72 of 72 lost, 16 December) is superseded. | R-049 |
 | Batched verify and rollback | Exact at 2 to 16 rows. One verify pass costs 1.26 to 1.28 single steps at 2 rows, 1.79 to 1.81 at 4, 13.9 to 14.2 at 8 (cause unmeasured). Lookup draft lane off by default, reference engine only. | R-036, R-042 |
 | Typed context DAG reuse | Exact on the served path (48 reuses, 444 pages byte-equal). Nothing about speed. | R-037 |
 | What to keep in the K/V cache | Simulated on 24 recorded agent sessions: the value-density rule recomputes 18% fewer prompt ids than LRU, against a 28.5% ceiling. Not yet run on the engine. | R-043 |

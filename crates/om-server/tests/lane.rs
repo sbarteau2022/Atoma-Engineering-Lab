@@ -28,10 +28,18 @@ fn looping(seed: u32, block: u32, times: u32) -> Vec<u32> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record_verifies() {
-    for length in [DraftLength::MatchLength, DraftLength::Fixed(3)] {
+    // Packet J-10e: the third run states β, so every admitted proposal is a
+    // version-2 speculation decision, recorded in Shadow and replayed.
+    let one = om_ir::regulator::Q32_31::ONE;
+    for (length, efe_beta) in [
+        (DraftLength::MatchLength, None),
+        (DraftLength::Fixed(3), None),
+        (DraftLength::MatchLength, Some(one)),
+    ] {
         let lane = DraftLane {
             length,
             source: om_drive::DraftSource::Session,
+            efe_beta,
         };
         let cfg = ReferenceConfig {
             draft: Some(lane.clone()),
@@ -168,6 +176,21 @@ async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record
             })
             .count();
         assert!(admitted > 0, "{length:?}: no proposal was admitted");
+        let objective = reg
+            .receipts()
+            .iter()
+            .filter(|r| {
+                matches!(&r.body().event,
+                    EventBody::Decide(b) if b.decision().beta().is_some())
+            })
+            .count();
+        match efe_beta {
+            None => assert_eq!(objective, 0, "{length:?}"),
+            Some(_) => assert_eq!(
+                objective, admitted,
+                "every admitted proposal is a version-2 decision"
+            ),
+        }
         let tables = LaneTables::rebuild(&reg, &inputs).unwrap();
         let passes: u64 = tables.cost.values().map(|c| c.passes).sum();
         let accepted: u64 = tables.cost.values().map(|c| c.accepted).sum();
@@ -197,6 +220,7 @@ async fn the_backend_refuses_a_lane_it_cannot_run_by_name() {
             draft: Some(DraftLane {
                 length: DraftLength::Fixed(17),
                 source: om_drive::DraftSource::Session,
+                efe_beta: None,
             }),
             ..ReferenceConfig::default()
         },
@@ -230,6 +254,7 @@ async fn a_served_chat_whose_history_the_lane_would_copy_an_end_of_sequence_from
                 draft: Some(DraftLane {
                     length: DraftLength::MatchLength,
                     source: om_drive::DraftSource::Session,
+                    efe_beta: None,
                 }),
                 ..ReferenceConfig::default()
             },

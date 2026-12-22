@@ -72,6 +72,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
                 store: Arc::clone(store),
                 rule,
             }),
+            efe_beta: None,
         };
         let srv = start(
             "recall-lane",
@@ -161,6 +162,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
                     store: Arc::clone(other),
                     rule,
                 }),
+                efe_beta: None,
             }),
             ..spec.clone()
         };
@@ -179,6 +181,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
                         Rule::Flat
                     },
                 }),
+                efe_beta: None,
             }),
             ..spec.clone()
         };
@@ -192,6 +195,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
                         store: Arc::clone(&plain_store),
                         rule,
                     }),
+                    efe_beta: None,
                 }),
                 ..spec.clone()
             };
@@ -201,6 +205,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
             draft: Some(DraftLane {
                 length,
                 source: DraftSource::Session,
+                efe_beta: None,
             }),
             ..spec
         };

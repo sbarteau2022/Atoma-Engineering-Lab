@@ -243,3 +243,27 @@ fn a_busy_endpoint_leaves_the_cursor_and_a_later_export_resumes() {
     assert_eq!(read_cursor(&cursor).unwrap().len(), 3);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn an_unreadable_rejected_count_is_refused_not_read_as_zero() {
+    for (i, bad) in ["\"two\"", "-3", "1.5", "null"].iter().enumerate() {
+        let (dir, _runs, db) = indexed(&format!("badcount{i}"));
+        let cursor = dir.join("cursor");
+        let body = format!("{{\"partialSuccess\":{{\"rejectedSpans\":{bad}}}}}");
+        let (port, got) = capture(vec![answer(200, &body)]);
+        let client = Client::new(
+            Endpoint::parse(&format!("http://127.0.0.1:{port}"), "--url").unwrap(),
+            None,
+            Duration::from_secs(5),
+            None,
+        )
+        .unwrap();
+        let why = export(&db, Target::Endpoint(&client), &cursor, 0, 16)
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains("rejectedSpans is not a count"), "{bad}: {why}");
+        got.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(read_cursor(&cursor).unwrap().is_empty(), "{bad}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

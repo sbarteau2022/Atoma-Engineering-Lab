@@ -1099,6 +1099,7 @@ fn the_offered_actions_form_a_decision_whose_default_is_the_step_with_no_draft()
         pages: 0,
         predicted_error: Q32_31::ZERO,
         info_gain: None,
+        expected_accepted: None,
     };
     let options: Vec<PlanOption> = actions
         .iter()

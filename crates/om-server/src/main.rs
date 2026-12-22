@@ -34,7 +34,7 @@ const USAGE: &str =
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
-                  [--draft lookup|recall [--draft-len N]
+                  [--draft lookup|recall [--draft-len N] [--efe-beta B]
                    [--recall-store FILE] [--recall-rule recent|freq|torus|flat|scope]]
                   [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
@@ -43,7 +43,7 @@ const USAGE: &str =
                   [--prefix off|dag [--checkpoint-stride PAGES]]
                   [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
-                 [--engine reference|mlx] [--draft lookup|recall [--draft-len N]
+                 [--engine reference|mlx] [--draft lookup|recall [--draft-len N] [--efe-beta B]
                   [--recall-store FILE] [--recall-rule R]]
        om-server relay --upstream-url URL | --replay DIR
                  --upstream-model ID --context-window TOKENS --run-dir DIR
@@ -154,6 +154,13 @@ const USAGE: &str =
                   and verified exactly, so the tokens are the ones of a run
                   without it. The store's digest and rule are part of the
                   scheduler policy: verify-run needs the same flags and file.
+  --efe-beta B    with --draft lookup or recall: no default. The draft length
+                  becomes a regulator decision by expected free energy,
+                  g = (B*cost - I)/(1 + E[N]), over the proposal, its cut to
+                  the throttle's cap and no draft, with I and E[N] from the
+                  stream's Beta acceptance belief (ONE_MIND 3.6.2, J-10e).
+                  B is uncalibrated until PR-REG-ACT-1: --regulator shadow
+                  records the decision, acting refuses it by name
   --recall-store FILE  with --draft recall: the store (om-server recall-store)
   --recall-rule R with --draft recall: recent, freq, torus, flat or scope
                   (default freq, the HOME winner of toroidal-recall-r22.txt
@@ -390,6 +397,7 @@ struct DraftFlags {
     len: Option<u8>,
     store: Option<PathBuf>,
     rule: Option<String>,
+    efe_beta: Option<om_ir::regulator::Q32_31>,
 }
 
 /// Lane R's read rule when `--recall-rule` is not given: the rule with the
@@ -425,6 +433,20 @@ impl DraftFlags {
         self.rule = Some(v.to_string());
     }
 
+    /// `--efe-beta B`: a decimal, not negative, finite, below `1e9`, converted
+    /// once to Q32.31 by rounding `B·2^31` half away from zero.
+    fn efe_beta(&mut self, v: &str) -> Result<(), String> {
+        let b = v
+            .parse::<f64>()
+            .ok()
+            .filter(|b| b.is_finite() && *b >= 0.0 && *b < 1.0e9)
+            .ok_or_else(|| format!("--efe-beta {v}: need a decimal from 0 to below 1e9"))?;
+        self.efe_beta = Some(om_ir::regulator::Q32_31(
+            (b * 2_147_483_648.0).round() as i64
+        ));
+        Ok(())
+    }
+
     fn len(&mut self, v: &str) -> Result<(), String> {
         let n = v
             .parse::<u8>()
@@ -444,6 +466,9 @@ impl DraftFlags {
                 "--recall-rule"
             };
             return Err(format!("{flag} belongs to --draft recall"));
+        }
+        if self.lane.is_none() && self.efe_beta.is_some() {
+            return Err("--efe-beta belongs to --draft lookup or --draft recall".into());
         }
         let length = self
             .len
@@ -481,11 +506,13 @@ impl DraftFlags {
                         store: Arc::new(store),
                         rule,
                     }),
+                    efe_beta: self.efe_beta,
                 }
             }
             (Some(_), _) => DraftLane {
                 length,
                 source: om_drive::DraftSource::Session,
+                efe_beta: self.efe_beta,
             },
         };
         lane.check().map_err(|e| e.to_string())?;
@@ -785,6 +812,11 @@ impl ServeParseState {
                 self.draft.len(&v)?;
                 self.engine_flags
                     .push(("--draft-len", Some(EngineName::Reference)));
+            }
+            "--efe-beta" => {
+                let v = args.next().ok_or("--efe-beta needs a decimal")?;
+                draft.efe_beta(&v)?;
+                engine_flags.push(("--efe-beta", Some(EngineName::Reference)));
             }
             "--recall-store" => {
                 let v = args.next().ok_or("--recall-store needs a file")?;
@@ -2370,6 +2402,7 @@ mod tests {
             Ok(Some(DraftLane {
                 length: DraftLength::MatchLength,
                 source: om_drive::DraftSource::Session,
+                efe_beta: None,
             }))
         );
         // Either order.
@@ -2378,8 +2411,29 @@ mod tests {
             Ok(Some(DraftLane {
                 length: DraftLength::Fixed(4),
                 source: om_drive::DraftSource::Session,
+                efe_beta: None,
             }))
         );
+        // Packet J-10e: β rides on the lane, converted once to Q32.31.
+        assert_eq!(
+            draft_of(&["--draft", "lookup", "--efe-beta", "0.5"]),
+            Ok(Some(DraftLane {
+                length: DraftLength::MatchLength,
+                source: om_drive::DraftSource::Session,
+                efe_beta: Some(om_ir::regulator::Q32_31::HALF),
+            }))
+        );
+        assert_eq!(
+            draft_of(&["--efe-beta", "1"]),
+            Err("--efe-beta belongs to --draft lookup or --draft recall".into())
+        );
+        for bad in ["-1", "nan", "inf", "x"] {
+            let e = draft_of(&["--draft", "lookup", "--efe-beta", bad]).unwrap_err();
+            assert!(
+                e.contains("need a decimal from 0 to below 1e9"),
+                "{bad}: {e}"
+            );
+        }
         assert_eq!(
             draft_of(&["--draft", "mtp"]),
             Err("--draft mtp: need lookup or recall; no other draft lane exists".into())
@@ -2429,6 +2483,7 @@ mod tests {
             Ok(Some(DraftLane {
                 length: DraftLength::MatchLength,
                 source: om_drive::DraftSource::Recall(r),
+                efe_beta: None,
             })) => {
                 assert_eq!(r.rule, RECALL_DEFAULT_RULE);
                 let want = om_torus::recall_store::Store::decode(&std::fs::read(&file).unwrap())
@@ -2440,7 +2495,7 @@ mod tests {
         }
         assert!(matches!(
             draft_of(&["--recall-rule", "torus", "--draft", "recall", "--recall-store", f, "--draft-len", "2"]),
-            Ok(Some(DraftLane { length: DraftLength::Fixed(2), source: om_drive::DraftSource::Recall(r) }))
+            Ok(Some(DraftLane { length: DraftLength::Fixed(2), source: om_drive::DraftSource::Recall(r), efe_beta: None }))
                 if r.rule == om_torus::recall_store::Rule::Torus
         ));
         // Rule scope needs the store's byte table; a store written without
@@ -2529,6 +2584,7 @@ mod tests {
                 draft: Some(DraftLane {
                     length: DraftLength::Fixed(2),
                     source: om_drive::DraftSource::Session,
+                    efe_beta: None,
                 }),
                 ..
             })

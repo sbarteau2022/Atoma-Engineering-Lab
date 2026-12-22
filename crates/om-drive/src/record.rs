@@ -1803,6 +1803,7 @@ mod tests {
         drafting.draft = Some(crate::lane::DraftLane {
             length: crate::lane::DraftLength::Fixed(2),
             source: crate::lane::DraftSource::Session,
+            efe_beta: None,
         });
         let e = StepKernels::of(&drafting).err().unwrap().to_string();
         assert!(

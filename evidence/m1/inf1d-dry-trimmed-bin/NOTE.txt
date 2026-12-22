@@ -1,0 +1,5 @@
+Not certified. Untimed M1d dry run at 7aa84ee3 with an om-server built outside the runner, from ed03e56 trimmed to
+om-server's 13 crates (upstream-tls feature emptied, lock pruned 749 -> 78, nothing added), because the crates were not
+yet fetched and the runner's offline build refused (see ../inf1c-dry-ours/runner-offline-build-refused.log).
+That binary's sha256, c97d94152033234d075d33274f99a50f41f769621b6c0319107925f227364894, later turned out equal to the
+runner's own build after `cargo fetch --locked` (inf1d-dry2). inf1c-dry-ours used the same binary.

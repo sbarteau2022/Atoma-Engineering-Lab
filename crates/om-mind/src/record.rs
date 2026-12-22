@@ -641,6 +641,80 @@ mod tests {
         assert!(lower.check().is_err());
     }
 
+    /// Night review 2026-12-22 (PR 166, merged by day): each bound a record
+    /// check states is held at its edge, from both sides. Six mutants that
+    /// moved or removed one of these checks passed every test before.
+    #[test]
+    fn each_record_bound_is_held_at_its_edge() {
+        let link = |from: Digest32, alpha: i64, beta: i64| Link {
+            from,
+            to: atom(2).id(),
+            kind: LinkKind::Supports,
+            run: d(200),
+            receipt: d(201),
+            belief: BetaCounts {
+                alpha: Q32_31(alpha),
+                beta: Q32_31(beta),
+            },
+            version: 0,
+        };
+        link(atom(1).id(), 1, 1).check().unwrap();
+        let e = link(atom(2).id(), 1, 1).check().unwrap_err().to_string();
+        assert!(e.contains("to itself"), "{e}");
+        for (a, b) in [(0, 1), (1, 0), (-1, 1)] {
+            let e = link(atom(1).id(), a, b).check().unwrap_err().to_string();
+            assert!(e.contains("Beta counts must be positive"), "{e}");
+        }
+
+        let traj = |n: usize| Trajectory {
+            run: d(200),
+            receipt: d(201),
+            atoms: vec![d(7); n],
+        };
+        traj(1).check().unwrap();
+        traj(MAX_TRAJECTORY).check().unwrap();
+        for n in [0, MAX_TRAJECTORY + 1] {
+            let e = traj(n).check().unwrap_err().to_string();
+            assert!(e.contains("it must list 1 to"), "{n}: {e}");
+        }
+        // A decoded count of 0 is refused: magic 4, version 1, run and
+        // receipt 32 each, then the u32 count, then the digests.
+        let mut bytes = traj(1).encode();
+        assert_eq!(bytes[69..73], 1u32.to_le_bytes());
+        bytes[69..73].copy_from_slice(&0u32.to_le_bytes());
+        bytes.truncate(73);
+        let e = Trajectory::decode(&bytes).unwrap_err().to_string();
+        assert!(e.contains("lists 0 atoms"), "{e}");
+
+        // x0 one ulp below 1 is inside the rounding tolerance of the form,
+        // so only the upper-sheet bound refuses it.
+        let one = Q32_31::ONE.0;
+        HyperPoint([Q32_31(one), Q32_31::ZERO, Q32_31::ZERO, Q32_31::ZERO])
+            .check()
+            .unwrap();
+        let e = HyperPoint([Q32_31(one - 1), Q32_31::ZERO, Q32_31::ZERO, Q32_31::ZERO])
+            .check()
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("x0 must be >= 1"), "{e}");
+
+        // The tolerance is the rounding of Q32.31: one ulp off along x1 at
+        // r = 3 is accepted, a thousand ulps (about 5e-7) is refused.
+        let r: f64 = 3.0;
+        let q = |v: f64| Q32_31((v * 2_147_483_648.0).round() as i64);
+        let off = |ulps: i64| {
+            HyperPoint([
+                q(r.cosh()),
+                Q32_31(q(r.sinh()).0 + ulps),
+                Q32_31::ZERO,
+                Q32_31::ZERO,
+            ])
+        };
+        off(1).check().unwrap();
+        let e = off(1000).check().unwrap_err().to_string();
+        assert!(e.contains("off the hyperboloid"), "{e}");
+    }
+
     #[test]
     fn a_row_whose_bytes_name_another_id_is_refused() {
         let a = atom(1);

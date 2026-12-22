@@ -1,0 +1,15 @@
+Freeze record: PR-SPEC-1 amendment (2026-12-21) "How θ is measured" (ONE_MIND §6, after the PR-SPEC-1 block)
+Frozen 2026-12-22 by the nightly review run, which wrote none of this text, before any run of it. PR 160.
+
+Read against:
+- the halves: low bit of SHA-256(manifest digest 32 bytes || request id 8 bytes BE), whole streams; fixed before data,
+  depends on nothing measured, recomputable from the run directory. Sound.
+- a*: read from om_intel::verify_cost, the 2-row cell's pays_above_centi (R-042), not chosen. Checked against
+  evidence/m1/spec-s1/summary.txt: 8 bit P=128 M=2 full "pays above 0.62" (matches); 4 bit P=128 M=2 full
+  "pays above 0.98" (the draft said 0.97). Corrected the example to 0.98 at the freeze; the rule reads the table, so
+  the rule is unchanged. A missing width or context is refused, not interpolated.
+- K = ceil(1/rho_fast) = 10 with rho_fast = 0.10 (§3.7.8). K/2 and 2K readout only.
+- θ: least fast-valve loss whose exceedance predicts "spent" with precision >= 0.5 on the calibration half; held-out
+  precision and recall reported; check window [0.306, 0.547) from H-REGULATOR-01 stated first; no-θ outcome stated.
+- β is not measured here (left to PR-REG-ACT-1's amendment, frozen the same night).
+Verdict: sound; FROZEN. From this commit the rule does not change; a change is a new amendment.
