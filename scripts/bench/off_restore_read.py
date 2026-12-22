@@ -248,6 +248,7 @@ def main(paths):
     for g in gdag:
         print("G-DAG-1 FINDING: " + g)
     print(f"VOID rounds: {void_rounds}")
+    print("Label: F_NOCACHE read, fsync (no F_FULLFSYNC: no durability claim)")
     if not any_run:
         print("\n".join(out))
         return

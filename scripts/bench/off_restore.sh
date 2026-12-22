@@ -67,8 +67,8 @@ for q in 8bit 4bit; do
     python3 -I scripts/bench/off_restore_run.py --server "$BIN" --model "$MODELS/Qwen3.5-0.8B-$q" --label "$q" \
         --digest "$(digest "$q")" --ids "$IDS" --commit "$COMMIT" --out "$OUT/$q.txt" "${MODE[@]}"
 done
+state AFTER >> "$OUT/env.txt"
 if [ "$DRY" -eq 0 ]; then
-    state AFTER >> "$OUT/env.txt"
     RC=0; pmset -g therm | scripts/bench/therm_gate.sh || RC=$?
     [ "$RC" -eq 0 ] || { echo "VOID: therm_gate exit $RC after the sitting" | tee "$OUT/VOID.txt" >&2; exit 1; }
 fi

@@ -9,10 +9,18 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 READ=(python3 -I scripts/bench/off_restore_read.py)
 BAD=0
-make() { # file, label, rounds (0 = dry), R/C time ratio (percent), spill ms, fault
+make() { # file, label, rounds (0 = dry), R/C time ratio (percent, or "30,512:51" per prefix), spill ms, fault
+    # A fault "spreadNNN:P,P" multiplies arm C's odd rounds by NNN/100 at those prefixes.
     python3 -I - "$@" <<'PY'
 import os, sys
-path, label, rounds, ratio, spill_ms, fault = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
+path, label, rounds, ratio_arg, spill_ms, fault = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], float(sys.argv[5]), sys.argv[6]
+base, *over = ratio_arg.split(",")
+ratio = {P: int(base) for P in (128, 512, 1024)}
+ratio.update({int(k): int(v) for k, v in (o.split(":") for o in over)})
+spread = None
+if fault.startswith("spread") and ":" in fault:
+    f, ps = fault.split(":")
+    spread = (int(f[6:]), {int(x) for x in ps.split(",")})
 dry = rounds == 0
 keep = path[:-4] + ".decisions"
 os.makedirs(keep)
@@ -36,7 +44,8 @@ for P in (128, 512, 1024):
             if evict:
                 dec.append("evicted_snapshots " + ",".join([deep, H(P - 64)]))
                 if arm == "R":
-                    dec += [f"spilled hash={deep}", f"spilled hash={H(P - 64)}"]
+                    dec += ([] if fault == "nospill" and (P, r) == (512, 4) else [f"spilled hash={deep}"])
+                    dec.append(f"spilled hash={H(P - 64)}")
             else:
                 hit = P  # nothing evicted: B hits the resident checkpoint
             for q in range(2, 6):
@@ -57,16 +66,18 @@ for P in (128, 512, 1024):
             open(os.path.join(keep, name + ".decisions.txt"), "w").write("\n".join(dec) + "\n")
             timed = not dry and r > 0
             c_ns = 300_000_000 + P * 400_000 + r * 1000
-            ns = c_ns if arm == "C" else c_ns * ratio // 100
+            ns = c_ns if arm == "C" else c_ns * ratio[P] // 100
             if fault == "spread" and arm == "C" and r % 2 and P != 128:
                 ns *= 2
+            if spread and arm == "C" and r % 2 and P in spread[1]:
+                ns = ns * spread[0] // 100
             verify = "-" if arm == "C" else ("fail" if fault == "verify" and (P, r) == (512, 2) else "ok")
             t = toks
             if arm == "R" and fault == "tokens" and (P, r) == (128, 3):
                 t = "5,6,7,9"
             if arm == "C" and fault == "ctokens" and (P, r) == (128, 3):
                 t = "5,6,7,9"
-            sp = ",".join([str(spill_ms * 1_000_000)] * 2) if (timed and arm == "R" and evict) else "-"
+            sp = ",".join([str(round(spill_ms * 1_000_000))] * 2) if (timed and arm == "R" and evict) else "-"
             rs = str(9_000_000) if (timed and arm == "R" and evict) else "-"
             line = (f"round {P} {r} {arm} ttft_ns {ns if timed else '-'} hit {hit} tokens {t} verify {verify} "
                     f"points_bytes {40403000 if arm == 'R' else 0} spill_ns {sp} restore_ns {rs} decisions {name}.decisions.txt")
@@ -105,6 +116,33 @@ want "spill decision" 0 "DECISION: it stays opt-in and the spill moves off" "${R
 make "$W/spread8.txt" 8bit 20 30 10 spread; make "$W/spread4.txt" 4bit 20 30 10 spread
 want "too few cells timed" 0 "H-OFF-1 INCONCLUSIVE: 2 of 6" "${READ[@]}" "$W/spread8.txt" "$W/spread4.txt"
 want "inconclusive decision" 0 "DECISION: INCONCLUSIVE" "${READ[@]}" "$W/spread8.txt" "$W/spread4.txt"
+# Edges: each threshold is pinned from both sides, so a moved constant changes a line.
+make "$W/e50.txt" 8bit 20 30,512:50,1024:50 10 none
+want "t = 0.50 at 512 and 1024 holds" 0 "H-OFF-1 HOLDS" "${READ[@]}" "$W/e50.txt" "$W/a4.txt"
+make "$W/e512.txt" 8bit 20 30,512:51 10 none
+want "t just above 0.5 at 512 fails" 0 "H-OFF-1 FAILS: 8bit P=512 t=0.510" "${READ[@]}" "$W/e512.txt" "$W/a4.txt"
+make "$W/e1024.txt" 8bit 20 30,1024:51 10 none
+want "t just above 0.5 at 1024 fails" 0 "H-OFF-1 FAILS: 8bit P=1024 t=0.510" "${READ[@]}" "$W/e1024.txt" "$W/a4.txt"
+make "$W/e128a.txt" 8bit 20 30,128:100 10 none
+want "t = 1.00 at 128 holds" 0 "H-OFF-1 HOLDS" "${READ[@]}" "$W/e128a.txt" "$W/a4.txt"
+make "$W/e128.txt" 8bit 20 30,128:101 10 none
+want "t just above 1.0 at 128 fails" 0 "H-OFF-1 FAILS: 8bit P=128 t=1.010" "${READ[@]}" "$W/e128.txt" "$W/a4.txt"
+make "$W/s15.txt" 8bit 20 30 15 none
+want "spill median 15 ms holds" 0 "H-OFF-2 HOLDS" "${READ[@]}" "$W/s15.txt" "$W/a4.txt"
+make "$W/s15b.txt" 8bit 20 30 15.001 none
+want "spill median just above 15 ms fails" 0 "H-OFF-2 FAILS: 8bit P=128 spill median 15001000" "${READ[@]}" "$W/s15b.txt" "$W/a4.txt"
+make "$W/q124a.txt" 8bit 20 30 10 spread124:512,1024; make "$W/q124b.txt" 4bit 20 30 10 spread124:512,1024
+want "spread 1.24 keeps every cell" 0 "H-OFF-1 HOLDS" "${READ[@]}" "$W/q124a.txt" "$W/q124b.txt"
+make "$W/q126a.txt" 8bit 20 30 10 spread126:512,1024; make "$W/q126b.txt" 4bit 20 30 10 spread126:1024
+want "spread just above 1.25 voids, 3 timed cells are INCONCLUSIVE" 0 "H-OFF-1 INCONCLUSIVE: 3 of 6" \
+    "${READ[@]}" "$W/q126a.txt" "$W/q126b.txt"
+make "$W/q4.txt" 4bit 20 30 10 spread126:512,1024
+want "4 timed cells are enough" 0 "H-OFF-1 HOLDS" "${READ[@]}" "$W/a8.txt" "$W/q4.txt"
+make "$W/q2s.txt" 4bit 20 30 40 spread126:512,1024
+want "H-OFF-2 is judged in a spread-VOID cell too" 0 "4bit P=512 spill median 40000000" "${READ[@]}" "$W/a8.txt" "$W/q2s.txt"
+make "$W/nospill.txt" 8bit 20 30 10 nospill
+want "a restore of an evicted hash never spilled fails H-OFF-0" 0 "not evicted in the load phase and spilled" \
+    "${READ[@]}" "$W/nospill.txt"
 make "$W/noevict.txt" 8bit 20 30 10 noevict
 want "a round without eviction is VOID" 0 "VOID rounds: 2" "${READ[@]}" "$W/noevict.txt"
 make "$W/norestore.txt" 8bit 20 30 10 norestore
