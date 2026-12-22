@@ -111,6 +111,8 @@ pub(crate) struct Pipeline {
     pub engine: Engine,
     /// Packet SC-4. What a step's logged cost is.
     step_cost: crate::config::StepCost,
+    /// Packet INT-4. Written into the run directory with the logs.
+    width_seeds: Option<crate::width::WidthSeeds>,
     rec: Recorder,
     pub inputs: InputLog,
     pub decisions: DecisionLog,
@@ -357,6 +359,13 @@ fn check_config(cfg: &DriveConfig) -> Result<(), OmError> {
         ));
     }
     check_depth(cfg)?;
+    if cfg.width_seeds.is_some() && cfg.sched_policy != SchedPolicy::FcfsLaneWidth {
+        return Err(refuse(
+            "drive.open",
+            "width seeds are read by the width policy only",
+            format!("sched_policy={:?}", cfg.sched_policy),
+        ));
+    }
     if cfg.regulator.max_entries() < cfg.sched.max_running {
         return Err(refuse(
             "drive.open",
@@ -520,6 +529,7 @@ impl Pipeline {
                 &cfg.regulator,
                 cfg.sched.max_running,
                 Rc::clone(&shared),
+                cfg.width_seeds.as_ref(),
             )?);
         }
         let (core, applied) = SchedulerCore::open(cfg.sched.clone(), pages, snaps, policy)?;
@@ -539,6 +549,7 @@ impl Pipeline {
             shared,
             engine,
             step_cost: cfg.step_cost.clone(),
+            width_seeds: cfg.width_seeds.clone(),
             rec: Recorder::new(identity, cfg.sched.page_tokens, cfg.ms_per_tick, kernels)?,
             inputs: InputLog::new(),
             decisions: DecisionLog::new(),
@@ -1388,6 +1399,7 @@ impl Pipeline {
             forward,
             pending_forward,
             dead,
+            width_seeds,
             ..
         } = self;
         if !pending_forward.is_empty() {
@@ -1432,6 +1444,7 @@ impl Pipeline {
             regulator,
             forward,
             sched_policy,
+            width_seeds,
         })
     }
 }
@@ -1444,6 +1457,7 @@ pub(crate) struct Logs {
     pub regulator: RegulatorLog,
     pub forward: ForwardLog,
     pub sched_policy: om_ir::harness::Digest32,
+    pub width_seeds: Option<crate::width::WidthSeeds>,
 }
 
 /// Result of deriving or supplying a model's kernel needs: either the list

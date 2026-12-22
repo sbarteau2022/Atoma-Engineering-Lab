@@ -291,7 +291,7 @@ fn h_sc_5_runs_under_the_width_policy_replay_byte_for_byte() {
             let width_off = om_sched::policy::policy_digest_of(
                 om_drive::width::WIDTH_POLICY_NAME,
                 om_drive::width::WIDTH_POLICY_VERSION,
-                &om_drive::width::width_rules(om_sched::Policy::rules(&om_sched::FcfsLane)),
+                &om_drive::width::width_rules(om_sched::Policy::rules(&om_sched::FcfsLane), None),
                 None,
             );
             if mode == Mode::Acting {
@@ -482,3 +482,231 @@ fn p1_and_mixed_lanes_under_the_width_policy() {
 }
 
 const PIN_WIDTH: (u64, u64, u64, u64, u64, u64, u64) = (86, 2, 1, 33, 79, 1, 1);
+
+// ------------------------------------------- INT-4: learned width costs
+
+/// Ns of a step of 1, 2, 3, 4 rows: 1000, 400, 600, 700 per row, so width 2
+/// is the best by far.
+const BEST2: [u64; 4] = [1_000, 800, 1_800, 2_800];
+const BEST: u32 = 2;
+const SOURCE: om_ir::harness::Digest32 = om_ir::harness::Digest32([9; 32]);
+
+fn long_load() -> Vec<(u64, Request)> {
+    at0((1..=40u64)
+        .map(|id| request(id, prompt(id as u32, 8), 16))
+        .collect())
+}
+
+fn drive_width(
+    f: &Fixture,
+    arrivals: Vec<(u64, Request)>,
+    seeds: Option<om_drive::width::WidthSeeds>,
+    name: &str,
+) -> Measured {
+    let mut cfg = config(
+        f,
+        wide_shape(),
+        Mode::Off,
+        SchedPolicy::FcfsLaneWidth,
+        StepCost::Table(BEST2.to_vec()),
+        1,
+    );
+    cfg.width_seeds = seeds;
+    drive(f, cfg, arrivals, name).unwrap()
+}
+
+fn seeds(costs: &[(u32, u64)]) -> om_drive::width::WidthSeeds {
+    om_drive::width::WidthSeeds {
+        source: SOURCE,
+        costs: costs.iter().copied().collect(),
+    }
+}
+
+fn measured_costs(m: &Measured) -> BTreeMap<u32, u64> {
+    om_drive::run::width_costs(&m.record.dir, &m.record.manifest)
+        .unwrap()
+        .iter()
+        .map(|c| (c.rows, c.mean_ns_per_row))
+        .collect()
+}
+
+/// The first ask from which the best width is answered for a whole window.
+fn holds(widths: &[u32]) -> usize {
+    widths
+        .windows(usize::from(om_drive::width::WIDTH_WINDOW))
+        .position(|w| w.iter().all(|&x| x == BEST))
+        .expect("the best width was never held")
+}
+
+/// H-INT-3: a run seeded with an earlier run's costs holds the best width
+/// sooner, and replays from its directory alone.
+#[test]
+fn h_int_3_a_seeded_run_holds_the_best_width_sooner_and_replays() {
+    let f = Fixture::new(false);
+    let first = drive_width(&f, long_load(), None, "int4-first");
+    let candidates = om_drive::width::width_candidates(4);
+    let learned: Vec<(u32, u64)> = measured_costs(&first)
+        .into_iter()
+        .filter(|(w, _)| candidates.contains(w))
+        .collect();
+    let second = drive_width(&f, long_load(), Some(seeds(&learned)), "int4-second");
+    println!(
+        "H-INT-3: learned {learned:?}; unseeded holds from ask {} (answers {:?}); seeded holds from ask {} (answers {:?}); asks {} and {}",
+        holds(&first.widths),
+        &first.widths[..8],
+        holds(&second.widths),
+        &second.widths[..8],
+        first.widths.len(),
+        second.widths.len(),
+    );
+    println!(
+        "H-INT-3 seeded, every ask that is not {BEST}: {:?}",
+        second
+            .widths
+            .iter()
+            .enumerate()
+            .filter(|(_, &w)| w != BEST)
+            .collect::<Vec<_>>()
+    );
+    assert!(holds(&second.widths) < holds(&first.widths));
+    assert_eq!(first.tokens, second.tokens);
+    om_drive::verify_run(&second.record.dir, second.record.digest, &f.spec).unwrap();
+    let again = drive_width(&f, long_load(), Some(seeds(&learned)), "int4-again");
+    assert_eq!(again.decisions, second.decisions);
+}
+
+/// A seed that calls the best width the most expensive is corrected once the
+/// width is stale: it is run, confirmed and switched to.
+#[test]
+fn a_wrong_seed_is_corrected_by_measurement() {
+    let f = Fixture::new(false);
+    let wrong = seeds(&[(1, 1_000), (2, 5_000), (4, 700)]);
+    let m = drive_width(&f, long_load(), Some(wrong), "int4-wrong");
+    let at = holds(&m.widths);
+    println!(
+        "wrong seed: width {BEST} held from ask {at} of {}",
+        m.widths.len()
+    );
+    assert!(!m.widths[..64].contains(&BEST), "{:?}", &m.widths[..64]);
+    // Stale after 64, the other unrun width first, then one window.
+    assert!(at <= 64 + 2 + 8, "held only from ask {at}");
+    om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec).unwrap();
+}
+
+/// One sequence alone under a controller that tries widths 1, 2 and 4: every
+/// step holds one row, so only width 1 was measured. Storing the cost under
+/// the width in force would seed widths 2 and 4 with one row's 1000 ns.
+#[test]
+fn a_step_is_stored_under_the_rows_it_held_not_the_width_in_force() {
+    let f = Fixture::new(false);
+    let m = drive_width(
+        &f,
+        at0(vec![request(1, prompt(1, 8), 40)]),
+        None,
+        "int4-alone",
+    );
+    assert!(
+        m.widths.contains(&2) && m.widths.contains(&4),
+        "{:?}",
+        m.widths
+    );
+    assert_eq!(measured_costs(&m), BTreeMap::from([(1, 1_000)]));
+}
+
+/// The seeds are in the run directory and bound by its policy digest.
+#[test]
+fn altered_or_removed_seeds_are_refused_by_name() {
+    let f = Fixture::new(false);
+    let given = seeds(&[(1, 1_000), (2, 400), (4, 700)]);
+    let m = drive_width(&f, long_load(), Some(given.clone()), "int4-tamper");
+    let file = m.record.dir.join(om_drive::run::FILE_WIDTH_SEEDS);
+    let kept = std::fs::read(&file).unwrap();
+    assert_eq!(kept, given.encode());
+    let refused = || {
+        om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec)
+            .unwrap_err()
+            .to_string()
+    };
+    std::fs::write(&file, seeds(&[(1, 1_000), (2, 401), (4, 700)]).encode()).unwrap();
+    let e = refused();
+    assert!(
+        e.contains("are not the ones the run's scheduler policy binds"),
+        "{e}"
+    );
+    std::fs::write(&file, &kept[..kept.len() - 1]).unwrap();
+    let e = refused();
+    assert!(
+        e.contains("width-seeds.bin") && e.contains("drive.width_seeds"),
+        "{e}"
+    );
+    std::fs::remove_file(&file).unwrap();
+    let e = refused();
+    assert!(
+        e.contains("the record of its width seeds is missing"),
+        "{e}"
+    );
+    std::fs::write(&file, &kept).unwrap();
+    om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec).unwrap();
+
+    let plain = drive_width(&f, long_load(), None, "int4-planted");
+    std::fs::write(
+        plain.record.dir.join(om_drive::run::FILE_WIDTH_SEEDS),
+        &kept,
+    )
+    .unwrap();
+    let e = om_drive::verify_run(&plain.record.dir, plain.record.digest, &f.spec)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("are not the ones"), "{e}");
+}
+
+/// Without seeds the policy is the one of before: its text and its digest.
+#[test]
+fn the_unseeded_width_policy_digest_is_unchanged() {
+    let inner = om_sched::Policy::rules(&om_sched::FcfsLane);
+    let text = om_drive::width::width_rules(inner, None);
+    assert_eq!(text, format!("{}{inner}", om_drive::width::WIDTH_OWN_RULES));
+    assert!(text.contains("rng seed 1, no seed costs; "));
+    let digest = om_sched::policy::policy_digest_of(
+        om_drive::width::WIDTH_POLICY_NAME,
+        om_drive::width::WIDTH_POLICY_VERSION,
+        &text,
+        None,
+    );
+    println!("unseeded width policy digest {digest}");
+    assert_eq!(
+        digest.to_string(),
+        "04987cf51de1ffe2207bc9f76beef22c4174a1fb35b38013992cc7634db98e25"
+    );
+    let seeded = om_drive::width::width_rules(inner, Some(&seeds(&[(2, 400)])));
+    assert!(
+        seeded.contains("seed costs in ns per row by width 2=400 read under store key 0909"),
+        "{seeded}"
+    );
+    assert!(!seeded.contains("no seed costs"));
+}
+
+#[test]
+fn width_seed_bytes_that_are_not_canonical_are_refused() {
+    use om_drive::width::WidthSeeds;
+    let s = seeds(&[(1, 5), (4, 7)]);
+    let good = s.encode();
+    assert_eq!(WidthSeeds::decode(&good).unwrap(), s);
+    let refused = |bytes: &[u8], why: &str| {
+        let e = WidthSeeds::decode(bytes).unwrap_err().to_string();
+        assert!(e.contains(why), "{e}");
+    };
+    refused(&good[..10], "end inside the header");
+    refused(&good[..good.len() - 1], "not the stated seeds");
+    refused(&seeds(&[]).encode(), "at least one");
+    let mut other = good.clone();
+    other[0] ^= 1;
+    refused(&other, "not a record of width seeds");
+    let mut version = good.clone();
+    version[20] = 2;
+    refused(&version, "another version");
+    let mut order = good.clone();
+    let at = good.len() - 12;
+    order[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+    refused(&order, "ascending");
+}

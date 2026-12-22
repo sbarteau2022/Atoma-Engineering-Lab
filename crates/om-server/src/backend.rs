@@ -78,6 +78,7 @@
 use crate::engine::{
     BackendInfo, EngineHandle, EngineKind, Event, Faults, FinishReason, Submission,
 };
+use crate::width_store::WidthFile;
 use om_core::Identity;
 use om_drive::{
     regulator_policy, unit_weights, DriveConfig, DriveError, EngineSpec, Outcome, Service,
@@ -140,6 +141,9 @@ pub struct BackendConfig {
     /// is always the executor's own (`StepCost::Reported`): a stated table
     /// is a simulation input and is not served.
     pub sched_policy: om_drive::SchedPolicy,
+    /// The file of measured width costs (packet INT-4, `--width-costs`).
+    /// `None` reads and writes nothing.
+    pub width_costs: Option<PathBuf>,
 }
 
 /// A running backend: the driver thread and the bridge that feeds
@@ -149,9 +153,16 @@ pub struct Backend {
     stop: Option<oneshot::Sender<()>>,
     bridge: Option<JoinHandle<()>>,
     run_dir: PathBuf,
+    width_file: Option<WidthFile>,
 }
 
 impl Backend {
+    /// Where the run's width costs go once its record is written: `None`
+    /// without `--width-costs`.
+    pub fn width_file(&self) -> Option<WidthFile> {
+        self.width_file.clone()
+    }
+
     /// Starts the driver thread and the bridge task, and returns the handle
     /// the edge submits through. Must be called inside a tokio runtime.
     ///
@@ -173,7 +184,29 @@ impl Backend {
             max_positions,
             pipeline_depth,
             sched_policy,
+            width_costs,
         } = cfg;
+        // Read and refused, if it must be, before anything is started.
+        let width_file = match width_costs {
+            None => None,
+            Some(path) => {
+                let arch = match kind {
+                    EngineKind::Reference => None,
+                    EngineKind::Mlx { .. } => Some(om_engine_sys::describe_accelerator_arch()),
+                };
+                Some(WidthFile::new(
+                    &path,
+                    sched_policy,
+                    &om_engine_sys::describe()?,
+                    arch.as_ref(),
+                    identity.record().parts().weights.0,
+                )?)
+            }
+        };
+        let width_seeds = match &width_file {
+            None => None,
+            Some(f) => f.seeds(sched.max_running)?,
+        };
         prepare_run_dir(run_dir)?;
         let faults = Arc::new(Faults::default());
         // With the draft lane on, every running sequence holds two regulator
@@ -197,6 +230,7 @@ impl Backend {
             length_history: om_drive::LengthHistory::Withheld,
             sched_policy,
             step_cost: om_drive::StepCost::Reported,
+            width_seeds,
         };
         // Packet F3-CAPTURE: the depth the driver serves, and why it is not
         // the one asked.
@@ -244,6 +278,7 @@ impl Backend {
                 stop: Some(stop),
                 bridge: Some(bridge),
                 run_dir: run_dir.to_path_buf(),
+                width_file,
             },
             engine,
         ))

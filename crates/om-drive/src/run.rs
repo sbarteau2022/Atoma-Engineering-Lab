@@ -16,6 +16,10 @@
 //! | `forward.log` | the forward-pass option set, its count, and both answers ([`crate::record::ForwardLog`]) | [`RunHeads::forward`] |
 //! | `manifest.bin` | [`RunManifest`], below | its own digest |
 //!
+//! A seventh, `width-seeds.bin` ([`crate::width::WidthSeeds`]), is in a run
+//! whose width controller was seeded. The manifest binds it through
+//! `sched_policy_digest`: the seeds are part of that policy's rules.
+//!
 //! # The manifest's encoding
 //!
 //! Integers are little endian. Version 2 adds the forward log. A version-1
@@ -83,6 +87,7 @@ use crate::record::ForwardLog;
 use crate::record::StepKernels;
 #[cfg(feature = "test-seam")]
 use crate::record::MAX_REQUEST_ID;
+use crate::width::WidthSeeds;
 use om_core::replay::compare;
 #[cfg(feature = "test-seam")]
 use om_core::Identity;
@@ -92,6 +97,8 @@ use om_ir::regulator::Mode;
 use om_ir::OmError;
 use om_regulator::RegulatorLog;
 use om_sched::abi::StepResult;
+use om_sched::policy::WidthCost;
+use om_sched::record::Decision;
 use om_sched::record::InputEvent;
 #[cfg(feature = "test-seam")]
 use om_sched::record::NoPlanReason;
@@ -101,6 +108,7 @@ use om_sched::types::Request;
 use om_sched::Completion;
 use om_sched::{DecisionLog, InputLog, Output};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -115,6 +123,8 @@ pub const FILE_CORE: &str = "core.log";
 pub const FILE_REGULATOR: &str = "regulator.log";
 pub const FILE_FORWARD: &str = "forward.log";
 pub const FILE_MANIFEST: &str = "manifest.bin";
+/// Packet INT-4. Only in a run with seeded widths.
+pub const FILE_WIDTH_SEEDS: &str = "width-seeds.bin";
 
 /// The head of each of the run's logs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -397,6 +407,9 @@ pub(crate) fn write_run(logs: Logs, ms_per_tick: u32, dir: &Path) -> Result<RunR
     }
     write_new(&dir.join(FILE_REGULATOR), &regulator)?;
     write_new(&dir.join(FILE_FORWARD), &forward)?;
+    if let Some(seeds) = &logs.width_seeds {
+        write_new(&dir.join(FILE_WIDTH_SEEDS), &seeds.encode())?;
+    }
     let encoded = manifest.encode();
     write_new(&dir.join(FILE_MANIFEST), &encoded)?;
     let core_len = fs::metadata(dir.join(FILE_CORE))
@@ -421,6 +434,54 @@ pub(crate) fn write_run(logs: Logs, ms_per_tick: u32, dir: &Path) -> Result<RunR
             encoded.len() as u64,
         ],
     })
+}
+
+/// Packet INT-4. What the steps of a written run cost, by the rows they
+/// held: for each row count, the steps with a measurement and the mean of
+/// `encode_ns` over rows, from the logged step results (the core's own width
+/// observation rule). A step of `n` rows is what a step at width `n` costs
+/// when the load fills it; the width in force is not read, because a wider
+/// cap changes nothing about a step the load did not fill.
+pub fn width_costs(dir: &Path, manifest: &RunManifest) -> Result<Vec<WidthCost>, OmError> {
+    let inputs = InputLog::decode_verified(&read(dir, FILE_INPUTS)?, manifest.heads.input)
+        .map_err(|e| named(FILE_INPUTS, e))?;
+    let mut by_rows: BTreeMap<u32, (u64, u128)> = BTreeMap::new();
+    for r in inputs.receipts() {
+        let InputEvent::StepResult(res) = &r.body().event else {
+            continue;
+        };
+        let rows = res.seqs.len();
+        if rows == 0 || res.encode_ns == 0 {
+            continue;
+        }
+        let e = by_rows.entry(rows as u32).or_default();
+        e.0 += 1;
+        e.1 += u128::from((res.encode_ns / rows as u64).max(1));
+    }
+    Ok(by_rows
+        .into_iter()
+        .map(|(rows, (count, sum))| WidthCost {
+            rows,
+            count,
+            // A mean of u64 values is one.
+            mean_ns_per_row: (sum / u128::from(count)) as u64,
+        })
+        .collect())
+}
+
+/// The seeds a run directory records, `None` when it has no such file.
+fn recorded_seeds(dir: &Path) -> Result<Option<WidthSeeds>, OmError> {
+    match fs::read(dir.join(FILE_WIDTH_SEEDS)) {
+        Ok(bytes) => WidthSeeds::decode(&bytes)
+            .map(Some)
+            .map_err(|e| named(FILE_WIDTH_SEEDS, e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(refuse(
+            "drive.verify",
+            "cannot read the file",
+            format!("file={FILE_WIDTH_SEEDS}, error=\"{e}\""),
+        )),
+    }
 }
 
 /// What a verification checked.
@@ -806,8 +867,10 @@ fn verify_run_inner(
         ),
     ];
     // Packet SC-4: the width policy over the lane policy, by its own two
-    // digests. Its answers read only logged step costs, so it replays with
-    // the reported costs whatever the run was fed.
+    // digests. Its answers read only logged step costs and the run's
+    // recorded seeds (packet INT-4), so it replays with the reported costs
+    // whatever the run was fed.
+    let width_seeds = recorded_seeds(dir)?;
     let width_digests = [
         om_sched::Policy::rules(&om_sched::FcfsLane),
         crate::policy::lane_acting_rules(),
@@ -816,10 +879,38 @@ fn verify_run_inner(
         om_sched::policy::policy_digest_of(
             crate::width::WIDTH_POLICY_NAME,
             crate::width::WIDTH_POLICY_VERSION,
-            &crate::width::width_rules(inner),
+            &crate::width::width_rules(inner, width_seeds.as_ref()),
             drafts.as_deref(),
         )
     });
+    if width_seeds.is_some() && !width_digests.contains(&manifest.sched_policy) {
+        return Err(refuse(
+            "drive.verify",
+            "the recorded width seeds are not the ones the run's scheduler policy binds",
+            format!(
+                "file={FILE_WIDTH_SEEDS}, manifest={}",
+                manifest.sched_policy
+            ),
+        ));
+    }
+    // Only the width policy logs a width: a run that did, under none of its
+    // unseeded digests and with no record of seeds, has lost the record.
+    if width_seeds.is_none()
+        && !width_digests.contains(&manifest.sched_policy)
+        && decisions
+            .receipts()
+            .iter()
+            .any(|r| matches!(r.body().decision, Decision::Width { .. }))
+    {
+        return Err(refuse(
+            "drive.verify",
+            "the run set widths under a seeded policy and the record of its width seeds is missing (or the run is under another width policy version)",
+            format!(
+                "file={FILE_WIDTH_SEEDS}, manifest={}",
+                manifest.sched_policy
+            ),
+        ));
+    }
     let sched_policy = if reuse_digests.contains(&manifest.sched_policy) {
         SchedPolicy::FcfsReuse
     } else if lane_digests.contains(&manifest.sched_policy) {
@@ -837,6 +928,7 @@ fn verify_run_inner(
         length_history,
         sched_policy,
         step_cost: crate::config::StepCost::Reported,
+        width_seeds,
     };
     let identity = recorded.identity().clone();
     // The record states whether the run bound kernels (K-R3): a run whose

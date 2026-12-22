@@ -36,13 +36,15 @@ const USAGE: &str =
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
                   [--draft lookup|recall [--draft-len N] [--efe-beta B]
                    [--recall-store FILE] [--recall-rule recent|freq|torus|flat|scope]]
-                  [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
+                  [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]
+                  [--width-costs FILE]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
                   [--working-reserve BYTES] [--overlap on|off]
                   [--state-residency on|off]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
-                  [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
+                  [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]
+                  [--width-costs FILE]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx] [--draft lookup|recall [--draft-len N] [--efe-beta B]
                   [--recall-store FILE] [--recall-rule R]]
@@ -141,6 +143,11 @@ const USAGE: &str =
                   chosen by SV-8's controller from the logged step costs).
                   The run record names it by digest; verify-run finds it
                   there. Any other value is refused.
+  --width-costs FILE  with --sched-policy fcfs-lane+width: widths measured by
+                  earlier runs seed this run's controller, and the run's own
+                  measurements are merged into FILE once its record is
+                  written. An absent FILE starts empty; a file of another
+                  machine, engine build, model or registry is refused.
   --step-cost     with --engine: reported, the only value served: each
                   step's cost is the executor's own encode_ns, the input
                   fcfs-lane+width reads. A stated table is refused.
@@ -744,6 +751,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 mlx_config.sched_policy = p;
                 engine_flags.push(("--sched-policy", None));
             }
+            "--width-costs" => {
+                let v = PathBuf::from(args.next().ok_or("--width-costs needs a file")?);
+                config.width_costs = Some(v.clone());
+                mlx_config.width_costs = Some(v);
+                engine_flags.push(("--width-costs", None));
+            }
             "--step-cost" => {
                 let v = args.next().ok_or("--step-cost needs reported")?;
                 match v.as_str() {
@@ -826,6 +839,13 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 return Err(format!(
                     "{flag} belongs to --engine {}, not to --engine {named}",
                     owner.name()
+                ));
+            }
+            let widths = om_drive::SchedPolicy::FcfsLaneWidth;
+            if config.width_costs.is_some() && config.sched_policy != widths {
+                return Err(format!(
+                    "--width-costs belongs to --sched-policy {}",
+                    widths.name()
                 ));
             }
             Some(EngineArgs {
@@ -2108,6 +2128,7 @@ async fn run(
     // The record is written whether or not the drain timed out: what ran is
     // what the record says.
     if let Some(backend) = backend {
+        let width_file = backend.width_file();
         match backend.shutdown().await {
             Ok(end) => {
                 if let Some(rec) = end.record {
@@ -2142,6 +2163,18 @@ async fn run(
                         "om-server: several sequences in one pass: passes={} rows={}",
                         end.rows.0, end.rows.1
                     );
+                    if let Some(f) = width_file {
+                        match f.merge_run(&rec) {
+                            Ok(n) => eprintln!(
+                                "om-server: width costs: {n} widths measured, file {}",
+                                f.path().display()
+                            ),
+                            Err(e) => {
+                                eprintln!("om-server: {e}");
+                                code = ExitCode::FAILURE;
+                            }
+                        }
+                    }
                 }
             }
             Err(e) => {
@@ -2716,6 +2749,7 @@ mod tests {
                 draft: None,
                 pipeline_depth: 2,
                 sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+                width_costs: None,
             })
         );
         // Acting is not offered, and a reference-only flag alone is refused.

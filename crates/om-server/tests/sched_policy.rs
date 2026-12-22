@@ -45,7 +45,7 @@ fn digest_of(p: SchedPolicy) -> om_ir::harness::Digest32 {
         SchedPolicy::FcfsLaneWidth => om_sched::policy::policy_digest_of(
             om_drive::width::WIDTH_POLICY_NAME,
             om_drive::width::WIDTH_POLICY_VERSION,
-            &om_drive::width::width_rules(om_sched::Policy::rules(&om_sched::FcfsLane)),
+            &om_drive::width::width_rules(om_sched::Policy::rules(&om_sched::FcfsLane), None),
             None,
         ),
     }
@@ -122,4 +122,57 @@ async fn a_served_run_under_each_policy_answers_and_its_record_verifies() {
         om_drive::verify_run(&dir.0, rec.digest, &spec)
             .unwrap_or_else(|e| panic!("{}: {e}", p.name()));
     }
+}
+
+/// Packet INT-4: the backend seeds its run from the width-cost file, and a
+/// written run is merged into it. The second run verifies with the file gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_served_run_starts_from_the_widths_an_earlier_one_measured() {
+    let store = Dir::new("widths-store");
+    let file = store.file("widths");
+    let serve_once = |name: &'static str| {
+        let file = file.clone();
+        async move {
+            let cfg = ReferenceConfig {
+                sched_policy: SchedPolicy::FcfsLaneWidth,
+                width_costs: Some(file),
+                ..ReferenceConfig::default()
+            };
+            let srv = start(
+                name,
+                Options {
+                    reference: cfg,
+                    ..Options::default()
+                },
+            )
+            .await;
+            let a = post_json(
+                Version::HTTP_2,
+                srv.addr,
+                "/v1/generate",
+                &body(&prompt(7, 16), 12, 0),
+            )
+            .await;
+            assert_eq!(a.status, StatusCode::OK, "{:?}", a.body);
+            let widths = srv.backend.as_ref().unwrap().width_file().unwrap();
+            let (end, dir, spec) = srv.shutdown().await;
+            let rec = end.record.unwrap();
+            assert!(widths.merge_run(&rec).unwrap() > 0);
+            (rec, dir, spec)
+        }
+    };
+    let (_, first, _) = serve_once("widths-first").await;
+    assert!(!first.file(om_drive::run::FILE_WIDTH_SEEDS).exists());
+    let left = std::fs::read(&file).unwrap();
+    let (rec, second, spec) = serve_once("widths-second").await;
+    let given = std::fs::read(second.file(om_drive::run::FILE_WIDTH_SEEDS)).unwrap();
+    let given = om_drive::width::WidthSeeds::decode(&given).unwrap();
+    assert!(!given.costs.is_empty());
+    assert_ne!(
+        rec.manifest.sched_policy,
+        digest_of(SchedPolicy::FcfsLaneWidth)
+    );
+    assert_ne!(std::fs::read(&file).unwrap(), left, "nothing was merged");
+    std::fs::remove_file(&file).unwrap();
+    om_drive::verify_run(&second.0, rec.digest, &spec).unwrap();
 }

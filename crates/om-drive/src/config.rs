@@ -115,6 +115,10 @@ pub struct DriveConfig {
     /// Packet SC-4. What a step's logged cost is. `Reported` is every run
     /// before the packet, byte for byte.
     pub step_cost: StepCost,
+    /// Packet INT-4. What the width controller starts from. `None` is every
+    /// run before the packet; `Some` is refused under another scheduler
+    /// policy than [`SchedPolicy::FcfsLaneWidth`].
+    pub width_seeds: Option<crate::width::WidthSeeds>,
 }
 
 /// Packet SC-1. Which scheduler policy a run uses.

@@ -25,7 +25,10 @@
 //! The rule, in the order `decide` applies it:
 //!
 //! 1. A candidate with no measured cost is run first (reason `unmeasured`).
-//!    The controller never ranks on a guess.
+//!    The controller never ranks on a guess. A width candidate that holds
+//!    only a seed cost is also run once (same reason) after step
+//!    `stale_after`: a seed stored too high never leads, so nothing else
+//!    would measure it.
 //! 2. A candidate *leads* when the highest cost in its window is below the
 //!    lowest cost in the chosen variant's window by more than the stated
 //!    hysteresis. If the leading candidate with the lowest such cost is
@@ -118,7 +121,7 @@ use om_ir::kernel::{Band, KernelVariant, Operation};
 use om_ir::regulator::{ByteSink, Policy};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 /// First bytes of a selection-ledger file.
@@ -897,15 +900,25 @@ impl Controller {
 
     /// Packet SC-4. A controller whose candidates are the scheduler widths
     /// `widths` (each at least 1, at most `u16::MAX`), at [`WIDTH_SITE`],
-    /// each with [`LosslessReceipt::RowInvariant`] and no seed cost. The
-    /// rule is the kernel vocabulary's. Refused by name as [`Controller::new`]
-    /// refuses, and a width of zero or above `u16::MAX`.
+    /// each with [`LosslessReceipt::RowInvariant`]. `seeds` is where the
+    /// seed costs came from and the cost by width. The rule is the kernel
+    /// vocabulary's, plus the one run of a seeded width (module text).
+    /// Refused by name as [`Controller::new`] refuses, a width of zero or
+    /// above `u16::MAX`, and a seed for a width that is no candidate.
     pub fn new_widths(
         policy: &Policy,
         widths: &[u32],
+        seeds: Option<(Digest32, &BTreeMap<u32, u64>)>,
         tuning: Tuning,
         rng_seed: u64,
     ) -> Result<Controller, OmError> {
+        let stray = seeds.and_then(|(_, costs)| costs.keys().find(|w| !widths.contains(w)));
+        if let Some(w) = stray {
+            return Err(OmError::Refused(format!(
+                "selection.controller: a seed cost for a width that is no candidate \
+                 ({WIDTH_SITE}, width={w})"
+            )));
+        }
         let mut candidates = Vec::with_capacity(widths.len());
         for &w in widths {
             let id = u16::try_from(w).ok().filter(|&id| id >= 1).ok_or_else(|| {
@@ -917,7 +930,7 @@ impl Controller {
             candidates.push(Candidate {
                 variant: VariantId(id),
                 receipt: LosslessReceipt::RowInvariant,
-                seed_cost: None,
+                seed_cost: seeds.and_then(|(_, costs)| costs.get(&w).copied()),
             });
         }
         Controller::build(
@@ -927,7 +940,7 @@ impl Controller {
             candidates,
             tuning,
             rng_seed,
-            None,
+            seeds.map(|(from, _)| from),
         )
     }
 
@@ -1176,7 +1189,14 @@ impl Controller {
                 self.site
             )));
         }
-        let unmeasured = (0..self.beliefs.len()).find(|&i| self.beliefs[i].mean().is_none());
+        // Past `stale_after` a width that never ran is as unmeasured as one
+        // with no seed (module text, rule 1).
+        let due = self.ledger.header.vocabulary == Vocabulary::Width
+            && self.step > u64::from(self.tuning.stale_after);
+        let unmeasured = (0..self.beliefs.len()).find(|&i| {
+            let b = &self.beliefs[i];
+            b.mean().is_none() || (due && b.measured_at.is_none())
+        });
         let (index, reason, tie) = if let Some(i) = unmeasured {
             (i, Reason::Unmeasured, Tie::None)
         } else if let Some((i, tie)) = self.leader().filter(|&(i, _)| !self.confirmed(i)) {

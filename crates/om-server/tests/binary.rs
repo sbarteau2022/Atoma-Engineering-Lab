@@ -402,3 +402,165 @@ fn the_real_qwen_files_cannot_be_served_by_the_reference_executor_and_the_refusa
         "{e}"
     );
 }
+
+// --------------------------------- packet INT-4: --width-costs FILE
+//
+// The reference executor's step costs are its wall clock and no model's, so
+// nothing here asserts a cost.
+
+fn arg(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+struct Served {
+    srv: Server,
+    run: Dir,
+}
+
+/// Starts the binary with the width policy and the file, and serves three
+/// requests, so there are steps to measure.
+fn served(model: &str, file: &Path, name: &str) -> Served {
+    let run = Dir::new(name);
+    std::fs::remove_dir_all(&run.0).unwrap();
+    let listen = format!("127.0.0.1:{}", free_port());
+    let mut srv = Server::start(&[
+        "--listen",
+        &listen,
+        "--engine",
+        "reference",
+        "--model",
+        model,
+        "--tokenizer-dir",
+        model,
+        "--run-dir",
+        arg(&run.0),
+        "--sched-policy",
+        "fcfs-lane+width",
+        "--width-costs",
+        arg(file),
+    ]);
+    let addr = listen_addr(&srv.wait_for("listening on"));
+    for seed in 1..=3 {
+        let body = serde_json::json!({
+            "prompt_tokens": [10, 20, 30, 40 + seed],
+            "max_new_tokens": 8,
+        });
+        let (status, _, body) = http(addr, "POST", "/v1/generate", &body.to_string());
+        assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
+    }
+    Served { srv, run }
+}
+
+fn verify(run: &Dir, model: &str, lines: &[String]) {
+    let digest = lines
+        .iter()
+        .find_map(|l| l.strip_prefix("om-server: manifest digest "))
+        .expect("a manifest digest");
+    let (code, out, err) = common::process::run(&[
+        "verify-run",
+        "--run-dir",
+        arg(&run.0),
+        "--manifest-digest",
+        digest,
+        "--model",
+        model,
+    ]);
+    assert_eq!(code, 0, "{out}{err}");
+}
+
+fn stopped(s: Served) -> (Dir, Vec<String>) {
+    let (code, lines) = s.srv.terminate();
+    assert_eq!(code, 0, "{lines:#?}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("om-server: width costs: ")),
+        "{lines:#?}"
+    );
+    (s.run, lines)
+}
+
+/// The first run leaves the file, the second starts from it and binds what
+/// it started from in its own directory: it verifies with the file gone. A
+/// killed server leaves the file as it was. A file that is not a store stops
+/// the start and is left alone.
+#[test]
+#[ignore = "needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)"]
+fn the_server_carries_width_costs_across_runs() {
+    let (folder, _) = tiny_qwen_folder("int4-model", &real_tokenizer_dir());
+    let model = folder.0.to_str().unwrap();
+    let store = Dir::new("int4-store");
+    let file = store.file("widths");
+
+    let (first, lines) = stopped(served(model, &file, "int4-first"));
+    let seeds = |run: &Dir| run.0.join(om_drive::run::FILE_WIDTH_SEEDS);
+    assert!(
+        !seeds(&first).exists(),
+        "the first run had nothing to start from"
+    );
+    let after_first = std::fs::read(&file).unwrap();
+    verify(&first, model, &lines);
+
+    let (second, lines) = stopped(served(model, &file, "int4-second"));
+    let given = om_drive::width::WidthSeeds::decode(&std::fs::read(seeds(&second)).unwrap());
+    assert!(!given.unwrap().costs.is_empty());
+    let after_second = std::fs::read(&file).unwrap();
+    assert_ne!(after_first, after_second, "the second run merged nothing");
+
+    let mut third = served(model, &file, "int4-third");
+    third.srv.child.kill().unwrap();
+    third.srv.child.wait().unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), after_second);
+
+    std::fs::remove_file(&file).unwrap();
+    verify(&second, model, &lines);
+
+    std::fs::write(&file, b"not a store").unwrap();
+    let run = Dir::new("int4-refused");
+    std::fs::remove_dir_all(&run.0).unwrap();
+    let (code, _, err) = common::process::run(&[
+        "--listen",
+        "127.0.0.1:0",
+        "--engine",
+        "reference",
+        "--model",
+        model,
+        "--tokenizer-dir",
+        model,
+        "--run-dir",
+        arg(&run.0),
+        "--sched-policy",
+        "fcfs-lane+width",
+        "--width-costs",
+        arg(&file),
+    ]);
+    assert_ne!(code, 0, "{err}");
+    assert!(err.contains("server.width_costs"), "{err}");
+    assert_eq!(std::fs::read(&file).unwrap(), b"not a store");
+}
+
+#[test]
+fn the_flag_without_the_width_policy_is_refused_by_name() {
+    for policy in [&[][..], &["--sched-policy", "fcfs-lane"][..]] {
+        let mut args = vec![
+            "--engine",
+            "reference",
+            "--model",
+            "/m",
+            "--run-dir",
+            "/r",
+            "--width-costs",
+            "/w",
+        ];
+        args.extend_from_slice(policy);
+        let (code, _, err) = run(&args);
+        assert_eq!(code, 2, "{err}");
+        assert!(
+            err.contains("--width-costs belongs to --sched-policy fcfs-lane+width"),
+            "{err}"
+        );
+    }
+    let (code, _, err) = common::process::run(&["--width-costs", "/w"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("--width-costs belongs to --engine"), "{err}");
+}
