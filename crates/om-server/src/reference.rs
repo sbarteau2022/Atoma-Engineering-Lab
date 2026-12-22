@@ -39,11 +39,11 @@
 //! operations enters the registry with its oracle variant and this constant
 //! changes with them.
 
-use crate::backend::{Backend, BackendConfig, PrefixChoice, RegulatorChoice};
+use crate::backend::{engine_entries, Backend, BackendConfig, PrefixChoice, RegulatorChoice};
 use crate::engine::{EngineHandle, EngineKind};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, template, vocabulary, Checkpoint};
-use om_drive::{DraftLane, EngineSpec, Executor};
+use om_drive::{ActivationEntry, DraftLane, EngineSpec, Executor};
 use om_ir::core::{
     AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
 };
@@ -181,6 +181,13 @@ pub fn attach(
 /// is built with this value.
 pub const REFERENCE_KERNELS: Option<om_core::KernelBinding> = None;
 
+/// The attached part of a reference run's activation, what `verify-run`
+/// computes again. It binds no kernels ([`REFERENCE_KERNELS`]) and runs on no
+/// device, so it states neither.
+pub fn attached_entries() -> Result<Vec<ActivationEntry>, OmError> {
+    engine_entries("reference-executor")
+}
+
 /// The engine spec of a checkpoint folder, as a run of it was made: what
 /// `om_drive::verify_run` is handed to replay on a fresh reference engine.
 /// Reads `config.json` and the weight headers only; no weight is hashed.
@@ -252,6 +259,8 @@ pub fn start(
         pipeline_depth: cfg.pipeline_depth,
         sched_policy: cfg.sched_policy,
         width_costs: cfg.width_costs.clone(),
+        attached: attached_entries()?,
+        planned: Vec::new(),
     };
     Backend::start(EngineKind::Reference, identity, spec, backend, run_dir)
 }

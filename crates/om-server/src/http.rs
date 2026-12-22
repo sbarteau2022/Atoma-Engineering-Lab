@@ -305,6 +305,7 @@ fn backend_json(r: &BackendInfo) -> serde_json::Value {
     };
     engine["regulator"] = r.regulator.into();
     engine["identity"] = r.identity.clone().into();
+    engine["activation_digest"] = r.activation.clone().into();
     engine["run_dir"] = r.run_dir.clone().into();
     engine["pages"] = r.pages.into();
     engine["page_tokens"] = r.page_tokens.into();
@@ -921,6 +922,7 @@ mod tests {
             kind: EngineKind::Reference,
             regulator: "shadow",
             identity: "ab".into(),
+            activation: "cd".into(),
             run_dir: "/r".into(),
             pages: 1,
             page_tokens: 16,
@@ -952,5 +954,6 @@ mod tests {
         assert_eq!(j["pump_faults"], 2);
         assert_eq!(j["lost_faults"], 3);
         assert_eq!(j["kind"], "reference-executor");
+        assert_eq!(j["activation_digest"], "cd");
     }
 }

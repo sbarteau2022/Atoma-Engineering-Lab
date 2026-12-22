@@ -206,6 +206,64 @@ async fn verify_run_accepts_the_record_a_server_wrote_and_refuses_a_wrong_digest
         ok.1
     );
     assert!(ok.1.contains("regulator_mode=Shadow"), "{}", ok.1);
+    let activation = rec.manifest.activation.expect("a served run records one");
+    assert!(
+        ok.1.contains(&format!("activation={activation}")),
+        "{}",
+        ok.1
+    );
+
+    // Another run's activation, as a forger would put it: the file, the
+    // manifest rebound to it, and the new manifest digest handed over. It
+    // was made on another machine, so what is computed now is not it.
+    let path = Path::new(dir).join(om_drive::run::FILE_ACTIVATION);
+    let original = std::fs::read(&path).unwrap();
+    let mut attached = om_server::reference::attached_entries().unwrap();
+    attached
+        .iter_mut()
+        .find(|e| e.name == "machine")
+        .unwrap()
+        .value = "another".into();
+    let real = om_drive::Activation::decode(&original).unwrap();
+    let planned = [
+        "page_tokens",
+        "page_count",
+        "snapshot_count",
+        "max_running",
+        "max_seqs_per_step",
+        "token_budget",
+        "prefill_chunk",
+        "max_waiting",
+        "prefix",
+        "checkpoint_stride",
+        "regulator",
+        "sched_policy",
+        "pipeline_depth",
+    ]
+    .map(|n| real.get(n).unwrap().clone())
+    .to_vec();
+    let another = om_drive::Activation::new(attached, planned).unwrap();
+    std::fs::write(&path, another.encode()).unwrap();
+    let mut manifest = rec.manifest;
+    manifest.activation = Some(another.digest());
+    let manifest_path = Path::new(dir).join(om_drive::run::FILE_MANIFEST);
+    std::fs::write(&manifest_path, manifest.encode()).unwrap();
+    let (code, _o, err) = run(&[
+        "verify-run",
+        "--run-dir",
+        dir,
+        "--manifest-digest",
+        &manifest.digest().to_string(),
+        "--model",
+        model,
+    ]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("entry=machine") && err.contains("recorded=\"another\""),
+        "{err}"
+    );
+    std::fs::write(&path, original).unwrap();
+    std::fs::write(&manifest_path, rec.manifest.encode()).unwrap();
 
     let wrong = "9".repeat(64);
     let (code, _o, err) = run(&[
@@ -279,7 +337,7 @@ fn the_binary_serves_the_reference_executor_writes_its_record_on_sigterm_and_ver
     ]);
     let line = srv.wait_for("listening on");
     assert!(
-        line.contains("engine: reference executor: the CPU stand-in of om-engine-sys; it loads no weights and its tokens are not a model's output; driven through om-drive (regulator=shadow, pages=256, max_running=4, max_waiting=64, ingress=64)"),
+        line.contains("engine: reference executor: the CPU stand-in of om-engine-sys; it loads no weights and its tokens are not a model's output; driven through om-drive (regulator=shadow, pages=256, page_tokens=16, max_running=4, token_budget=256, max_waiting=64, ingress=64, pipeline_depth=2)"),
         "{line}"
     );
     assert!(
@@ -537,6 +595,49 @@ fn the_server_carries_width_costs_across_runs() {
     assert_ne!(code, 0, "{err}");
     assert!(err.contains("server.width_costs"), "{err}");
     assert_eq!(std::fs::read(&file).unwrap(), b"not a store");
+}
+
+/// Two processes of one command on one machine name one activation, on the
+/// start line, in `GET /v1/engine` and in the run record.
+#[test]
+#[ignore = "needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)"]
+fn two_server_processes_name_the_same_activation() {
+    let (folder, _) = tiny_qwen_folder("int5-model", &real_tokenizer_dir());
+    let model = folder.0.to_str().unwrap();
+    let named = |name: &str| {
+        let run = Dir::new(name);
+        std::fs::remove_dir_all(&run.0).unwrap();
+        let listen = format!("127.0.0.1:{}", free_port());
+        let mut srv = Server::start(&[
+            "--listen",
+            &listen,
+            "--engine",
+            "reference",
+            "--model",
+            model,
+            "--tokenizer-dir",
+            model,
+            "--run-dir",
+            arg(&run.0),
+        ]);
+        let line = srv.wait_for("listening on");
+        let started = line
+            .rsplit_once("; activation=")
+            .expect("on the start line")
+            .1;
+        let (status, _, body) = http(listen_addr(&line), "GET", "/v1/engine", "");
+        assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
+        let j: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(j["engine"]["activation_digest"], started);
+        let (code, lines) = srv.terminate();
+        assert_eq!(code, 0, "{lines:#?}");
+        verify(&run, model, &lines);
+        let bytes = std::fs::read(run.0.join(om_drive::run::FILE_MANIFEST)).unwrap();
+        let manifest = om_drive::run::RunManifest::decode(&bytes).unwrap();
+        assert_eq!(manifest.activation.unwrap().to_string(), started);
+        started.to_string()
+    };
+    assert_eq!(named("int5-one"), named("int5-two"));
 }
 
 #[test]

@@ -113,6 +113,8 @@ pub(crate) struct Pipeline {
     step_cost: crate::config::StepCost,
     /// Packet INT-4. Written into the run directory with the logs.
     width_seeds: Option<crate::width::WidthSeeds>,
+    /// Packet INT-5. Likewise.
+    activation: Option<crate::activation::Activation>,
     rec: Recorder,
     pub inputs: InputLog,
     pub decisions: DecisionLog,
@@ -550,6 +552,7 @@ impl Pipeline {
             engine,
             step_cost: cfg.step_cost.clone(),
             width_seeds: cfg.width_seeds.clone(),
+            activation: cfg.activation.clone(),
             rec: Recorder::new(identity, cfg.sched.page_tokens, cfg.ms_per_tick, kernels)?,
             inputs: InputLog::new(),
             decisions: DecisionLog::new(),
@@ -1400,6 +1403,7 @@ impl Pipeline {
             pending_forward,
             dead,
             width_seeds,
+            activation,
             ..
         } = self;
         if !pending_forward.is_empty() {
@@ -1445,6 +1449,7 @@ impl Pipeline {
             forward,
             sched_policy,
             width_seeds,
+            activation,
         })
     }
 }
@@ -1458,6 +1463,7 @@ pub(crate) struct Logs {
     pub forward: ForwardLog,
     pub sched_policy: om_ir::harness::Digest32,
     pub width_seeds: Option<crate::width::WidthSeeds>,
+    pub activation: Option<crate::activation::Activation>,
 }
 
 /// Result of deriving or supplying a model's kernel needs: either the list

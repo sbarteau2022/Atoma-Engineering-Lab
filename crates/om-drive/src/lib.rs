@@ -30,6 +30,7 @@
 //!
 //! # Map
 //!
+//! - [`activation`]: [`activation::Activation`], what a served run ran under.
 //! - [`config`]: [`config::DriveConfig`], [`config::EngineSpec`].
 //! - [`driver`]: [`driver::Driver`], the synchronous loop.
 //! - [`front`]: [`front::Service`], the thread front: std threads and bounded
@@ -65,6 +66,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod activation;
 pub mod config;
 pub mod driver;
 pub mod front;
@@ -78,6 +80,7 @@ pub mod run;
 pub mod width;
 mod writer;
 
+pub use activation::{Activation, ActivationEntry};
 pub use config::{
     lane_regulator_policy, regulator_policy, unit_weights, DriveConfig, EngineSpec, Executor,
     LengthHistory, MlxSource, SchedPolicy, StepCost,
@@ -88,4 +91,4 @@ pub use driver::{
 pub use front::{Service, ServiceHandle, ShutdownEnd, SubmitError, SubmitSpec, TokenStream};
 pub use lane::{DraftLane, DraftLength, DraftSource, LaneTables, RecallLane};
 pub use pipeline::{served_depth, ServedDepth, StepFailure, MAX_FAILURES_KEPT};
-pub use run::{verify_run, RunHeads, RunManifest, RunRecord, Verified};
+pub use run::{verify_run, verify_run_activated, RunHeads, RunManifest, RunRecord, Verified};

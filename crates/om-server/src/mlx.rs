@@ -65,6 +65,7 @@
 //!   operator's lower `--device-budget` (rule AI-M0), with each pool array
 //!   held to the largest buffer the device reports.
 
+use crate::backend::engine_entries;
 use crate::backend::{Backend, BackendConfig, PrefixChoice, RegulatorChoice};
 use crate::engine::{AttachFact, EngineHandle, EngineKind};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
@@ -262,10 +263,8 @@ pub struct MlxFacts {
 impl MlxFacts {
     /// One line per fact, for the start line and `GET /v1/engine`.
     pub fn lines(&self) -> Vec<AttachFact> {
-        let line = |name: &'static str, value: String, source: &Source| AttachFact {
-            name,
-            value,
-            source: source.to_string(),
+        let line = |name: &str, value: String, source: &Source| {
+            AttachFact::new(name, value, source.to_string())
         };
         vec![
             line(
@@ -674,11 +673,11 @@ pub struct ServedKernels {
 impl ServedKernels {
     /// The receipts line of the start line and `GET /v1/engine`.
     fn line(&self) -> AttachFact {
-        AttachFact {
-            name: "parity_receipts",
-            value: self.certified.receipts.join("|"),
-            source: format!("rule AI-S2, key {}", self.certified.key),
-        }
+        AttachFact::new(
+            "parity_receipts",
+            self.certified.receipts.join("|"),
+            format!("rule AI-S2, key {}", self.certified.key),
+        )
     }
 
     /// The variants as the step receipts name them (K-R3). The executor
@@ -964,10 +963,8 @@ pub struct Planned {
 impl Planned {
     /// The plan's facts as lines, for the start line and `GET /v1/engine`.
     pub fn lines(&self) -> Vec<AttachFact> {
-        let line = |name: &'static str, value: String, source: Source| AttachFact {
-            name,
-            value,
-            source: source.to_string(),
+        let line = |name: &str, value: String, source: Source| {
+            AttachFact::new(name, value, source.to_string())
         };
         let plan = |rule: &str| Source::Plan {
             rule: rule.to_string(),
@@ -1276,6 +1273,75 @@ pub(crate) fn attach_lines(
     lines
 }
 
+/// The attached part of an MLX run's activation, what `verify-run` computes
+/// again: the device's records, the build, the kernels bound for every served
+/// band and the facts the checkpoint was attached with.
+pub fn attached_entries(attached: &Attached) -> Result<Vec<AttachFact>, OmError> {
+    let no_device = || OmError::Refused("server.mlx: no device in the record".to_owned());
+    let device = om_engine_sys::describe_accelerator()?.ok_or_else(no_device)?;
+    let mut arch = om_engine_sys::describe_accelerator_arch()?.ok_or_else(no_device)?;
+    // The probe's free text, not one of its answers.
+    arch.note = None;
+    let bytes = |v: Option<u64>| v.map_or("not-reported".to_string(), |n| n.to_string());
+    let registry = Registry::shipped()?
+        .digest()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let mut out = engine_entries("mlx")?;
+    let mut entry = |name: &str, value: String, source: &str| {
+        out.push(AttachFact::new(name, value, source));
+    };
+    entry(
+        "accelerator",
+        format!(
+            "kind={} unified_memory={} working_set_bytes={} max_buffer_bytes={}",
+            device.kind.name(),
+            device.unified_memory,
+            bytes(device.working_set_bytes),
+            bytes(device.max_buffer_bytes)
+        ),
+        "probed: the accelerator record",
+    );
+    entry(
+        "accelerator_arch",
+        arch.to_string(),
+        "probed: the accelerator arch",
+    );
+    entry("kernel_registry", registry, "built: the shipped registry");
+    entry(
+        "mlx_version",
+        LINKED_MLX_VERSION.unwrap_or("none").to_string(),
+        "built: the linked MLX",
+    );
+    entry(
+        "proven_by",
+        attached.device_proof.row.to_string(),
+        "the PR-MLX-3 row of this device",
+    );
+    entry(
+        "attn_read",
+        format!("{:?}", attached.kernels.attn_read),
+        "follows the decode attention bound (K-R3)",
+    );
+    entry(
+        "moe_path",
+        format!("{:?}", settings(&attached.facts).moe_path),
+        "executor setting of the PR-MLX-3 runs",
+    );
+    for (band, chosen) in &attached.kernels.bands {
+        let list: Vec<String> = chosen.iter().map(|(o, v)| format!("{o}={v}")).collect();
+        entry(
+            &format!("kernels.{:05}", band.id().0),
+            format!("band=[{band}] {}", list.join(" ")),
+            "registry selection for this machine (K-R3)",
+        );
+    }
+    out.extend(attached.facts.lines());
+    out.push(attached.kernels.line());
+    Ok(out)
+}
+
 /// Starts the MLX backend for an attached checkpoint ([`Backend::start`]).
 /// `device` is the accelerator record the plan is sized against.
 pub fn start(
@@ -1284,6 +1350,7 @@ pub fn start(
     cfg: &MlxConfig,
     run_dir: &Path,
 ) -> Result<(Backend, EngineHandle), OmError> {
+    let entries = attached_entries(&attached)?;
     let Attached {
         identity,
         mut spec,
@@ -1300,6 +1367,13 @@ pub fn start(
     let planned = plan_sourced(&spec.model.facts(), &facts, weights_bytes, device, cfg)?;
     check_overlap(cfg, &planned.sched, spec.draft.is_some())?;
     let lines = attach_lines(&facts, &planned, &kernels);
+    let mut chosen = planned.lines();
+    for (name, value, flag) in [
+        ("overlap", cfg.overlap, "--overlap"),
+        ("state_residency", cfg.state_residency, "--state-residency"),
+    ] {
+        chosen.push(AttachFact::new(name, value.to_string(), flag));
+    }
     let backend = BackendConfig {
         sched: planned.sched,
         ingress: cfg.ingress,
@@ -1309,6 +1383,8 @@ pub fn start(
         pipeline_depth: cfg.pipeline_depth,
         sched_policy: cfg.sched_policy,
         width_costs: cfg.width_costs.clone(),
+        attached: entries,
+        planned: chosen,
     };
     let kind = EngineKind::Mlx {
         weights_digest: proof.weights_digest.to_string(),
@@ -1734,7 +1810,11 @@ mod tests {
             let lines = attach_lines(&mlx(), &planned, &k);
             let line = lines.last().unwrap();
             assert_eq!(
-                (line.name, line.value.as_str(), line.source.as_str()),
+                (
+                    line.name.as_str(),
+                    line.value.as_str(),
+                    line.source.as_str()
+                ),
                 (
                     "parity_receipts",
                     value,
@@ -2369,7 +2449,10 @@ mod tests {
     #[test]
     fn every_fact_names_its_source() {
         let lines = mlx().lines();
-        let got: Vec<(&str, &str)> = lines.iter().map(|l| (l.name, l.value.as_str())).collect();
+        let got: Vec<(&str, &str)> = lines
+            .iter()
+            .map(|l| (l.name.as_str(), l.value.as_str()))
+            .collect();
         assert_eq!(
             got,
             [
@@ -2734,7 +2817,7 @@ mod tests {
         assert_eq!((p.sched.max_running, p.budget.bytes), (2, two));
         let budget = &p.lines()[1];
         assert_eq!(
-            (budget.name, budget.source.as_str()),
+            (budget.name.as_str(), budget.source.as_str()),
             (
                 "device_budget_bytes",
                 "operator: --device-budget (rule AI-M0, declared)"

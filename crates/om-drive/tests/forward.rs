@@ -393,6 +393,7 @@ fn probe_and_model_facts_failures_go_into_the_record_with_their_cause() {
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
             step_cost: om_drive::StepCost::Reported,
             width_seeds: None,
+            activation: None,
         },
         &spec_no_dtype,
         id_no_dtype,
