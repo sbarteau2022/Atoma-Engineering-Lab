@@ -319,26 +319,10 @@ impl RestoreStore {
 }
 
 /// Keeps a restore point's bytes out of the file cache, so a restore reads
-/// the SSD and does not hold 20 MB of page cache per point (PR-OFF-1). On
-/// macOS this is `fcntl(F_NOCACHE, 1)`, which needs no privilege; elsewhere
-/// it does nothing and a restore may be served from the page cache.
-#[cfg(target_os = "macos")]
+/// the SSD and does not hold 20 MB of page cache per point (PR-OFF-1):
+/// `F_NOCACHE` on macOS, nothing elsewhere.
 fn uncached(f: &std::fs::File) -> std::io::Result<()> {
-    use std::os::fd::AsRawFd;
-    extern "C" {
-        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
-    }
-    const F_NOCACHE: i32 = 48;
-    // SAFETY: `fd` is open for the life of `f`; F_NOCACHE takes one int.
-    if unsafe { fcntl(f.as_raw_fd(), F_NOCACHE, 1i32) } == -1 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn uncached(_: &std::fs::File) -> std::io::Result<()> {
-    Ok(())
+    om_engine_sys::file_cache::uncached(f)
 }
 
 #[cfg(test)]
