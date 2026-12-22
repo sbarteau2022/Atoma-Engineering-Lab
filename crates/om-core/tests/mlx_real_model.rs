@@ -25,6 +25,7 @@ use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, discover_weights, Checkpoint};
 use om_engine_sys::engine::{
     AttnRead, Engine, MlxSettings, MoePath, PoolConfig, Sample, SeqPlan, StepPlan,
+    PAGED_DECODE_BUILT,
 };
 use om_engine_sys::weights::WeightsDesc;
 use om_ir::core::{
@@ -152,10 +153,41 @@ fn step(engine: &mut Engine, seq_id: u64, tokens: &[u32]) -> (Vec<f32>, u32) {
     (out.logits, out.seqs[0].tokens[0])
 }
 
+/// The read a test that needs one of them takes: the paged kernel where the
+/// build holds it (Metal), else the gather read (packet PORT-0).
+fn served_read() -> AttnRead {
+    if PAGED_DECODE_BUILT {
+        AttnRead::PagedDecode
+    } else {
+        AttnRead::GatherSdpa
+    }
+}
+
 fn runs_a_step(variable: &str) {
     let Some(real) = real(variable) else { return };
     let vocab = real.ck.description.vocab_size as usize;
-    for attn_read in [AttnRead::GatherSdpa, AttnRead::PagedDecode] {
+    if !PAGED_DECODE_BUILT {
+        // Off Metal the paged read is refused by name at construction, never
+        // replaced by the gather read in silence.
+        let text = refusal(mlx_engine(
+            &real.identity,
+            real.checkpoint(),
+            &settings(AttnRead::PagedDecode),
+            POOL,
+        ));
+        assert!(
+            text.contains("attn_read PAGED_DECODE has no kernel for this layer")
+                && (text.contains("gpu_architecture=mlx-cpu")
+                    || text.contains("gpu_architecture=mlx-cuda")),
+            "{text}"
+        );
+    }
+    let reads: &[AttnRead] = if PAGED_DECODE_BUILT {
+        &[AttnRead::GatherSdpa, AttnRead::PagedDecode]
+    } else {
+        &[AttnRead::GatherSdpa]
+    };
+    for &attn_read in reads {
         let mut engine = mlx_engine(
             &real.identity,
             real.checkpoint(),
@@ -455,7 +487,7 @@ fn phases_meet_only_in_the_pool(variable: &str) {
     let mut engine = mlx_engine(
         &real.identity,
         real.checkpoint(),
-        &settings(AttnRead::PagedDecode),
+        &settings(served_read()),
         pool,
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -495,7 +527,7 @@ fn an_engine_whose_known_answer_is_not_the_pinned_one_is_refused() {
         checkpoint.kernel_answer = pin;
         mlx_engine(&real.identity, checkpoint, &settings(read), POOL)
     };
-    let mut engine = open(None, AttnRead::PagedDecode).unwrap_or_else(|e| panic!("{e}"));
+    let mut engine = open(None, served_read()).unwrap_or_else(|e| panic!("{e}"));
     let answer = engine.kernel_answer().unwrap_or_else(|e| panic!("{e}"));
     step(&mut engine, 1, &[248_045]);
     drop(engine);
@@ -504,7 +536,7 @@ fn an_engine_whose_known_answer_is_not_the_pinned_one_is_refused() {
     drop(again);
     let mut other = answer;
     other[31] ^= 1;
-    let text = refusal(open(Some(other), AttnRead::PagedDecode));
+    let text = refusal(open(Some(other), served_read()));
     assert!(
         text.starts_with("core.mlx: H-KERNEL-PIN-01:")
             && text.contains("pinned=")

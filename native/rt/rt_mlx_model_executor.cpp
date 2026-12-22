@@ -39,6 +39,7 @@
 // branch in run_seq(). It is proven by the parity run PR-MLX-1 and by nothing
 // else.
 #include "rt_mlx_model_executor.h"
+#include "rt_mlx_device.h"
 #include "rt_paged_sdpa.h"
 #include "rt_sampling.h"
 #include "rt_qmv_rows.h"
@@ -54,7 +55,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#if defined(__APPLE__)
 #include <dispatch/dispatch.h>
+#else
+#include <thread>
+#endif
 #include <type_traits>
 #include <unordered_set>
 #include <time.h>
@@ -115,7 +120,7 @@ private:
         Pool() {
             free.reserve(kMaxExecutors);
             for (size_t i = 0; i < kMaxExecutors; ++i)
-                free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));
+                free.push_back(mx::new_thread_unsafe_stream(rt::mlx_device()));
         }
     };
     static Pool& pool() {
@@ -224,18 +229,32 @@ void rt_scatter_kv_rows(const mx::array& src, uint32_t Hkv, uint32_t D, uint32_t
     }
 }
 
-// Fork-join over [0, n) on GCD's global queue. Bodies must not throw (callers validate first).
+// Fork-join over [0, n): GCD's global queue on macOS, plain threads elsewhere (PORT-0). Bodies must not throw
+// (callers validate first). Every index is run exactly once on either path; bodies write disjoint rows.
 template <class F>
 void rt_parallel_for(size_t n, F&& f) {
     if (n <= 1) {
         for (size_t i = 0; i < n; ++i) f(i);
         return;
     }
+#if defined(__APPLE__)
     struct Ctx {
         F* f;
     } ctx{&f};
     dispatch_apply_f(n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), &ctx,
                      [](void* c, size_t i) { (*static_cast<Ctx*>(c)->f)(i); });
+#else
+    const size_t hw = std::max<size_t>(1, std::thread::hardware_concurrency());
+    const size_t workers = std::min(n, hw);
+    std::vector<std::thread> pool;
+    pool.reserve(workers - 1);
+    for (size_t w = 1; w < workers; ++w)
+        pool.emplace_back([&f, w, workers, n] {
+            for (size_t i = w; i < n; i += workers) f(i);
+        });
+    for (size_t i = 0; i < n; i += workers) f(i);
+    for (auto& t : pool) t.join();
+#endif
 }
 
 // Row-major bit copy of an evaluated bfloat16 array (any shape/strides) into a contiguous destination.
@@ -915,6 +934,7 @@ private:
     }
     // Whether every matrix of the model's decode step has the kernel linear_rows uses.
     bool rows_take_every_matrix() const {
+        if (!rt::kMlxMetal) return false;  // rt_qmv_rows is a Metal kernel; off Metal every row takes linear()
         std::vector<const QLinear*> all{&w_->embed_tokens};
         if (w_->lm_head) all.push_back(&*w_->lm_head);
         for (size_t i = 0; i < layers_.size(); ++i) {
@@ -1745,8 +1765,8 @@ private:
                     mx::slice(epool, {int(sp.embed.index), off}, {int(sp.embed.index) + 1, off + len}, *s_),
                     mx::bfloat16, *s_);
                 span_arr = mx::reshape(span_arr, {1, int(sp.rows), hidden_}, *s_);
-                x = mx::slice_update(x, span_arr, {0, int(sp.query_offset), 0},
-                                     {1, int(sp.query_offset + sp.rows), hidden_}, *s_);
+                x = mx::slice_update(x, span_arr, mx::Shape{0, int(sp.query_offset), 0},
+                                     mx::Shape{1, int(sp.query_offset + sp.rows), hidden_}, *s_);
             }
         }
         const bool arm_step = gpu_greedy && L == 1 && s.embed_count == 0 && plan.seqs.size() == 1;
@@ -2129,9 +2149,12 @@ private:
     mutable std::atomic<uint64_t> row_passes_{0}, row_rows_{0};
     std::vector<std::string> ignored_;
     mutable std::unordered_set<std::string> read_;  // tensors the forward's checks named; cleared after construction
-    // GPU family string the paged kernel's selection reads (it mirrors MLX's own routing).
+    // GPU family string the paged kernel's selection reads (it mirrors MLX's own routing). Off Metal it names the
+    // backend, and paged_sdpa_select refuses every shape there (rt_paged_sdpa_portable.cpp).
     std::string arch_ = [] {
-        const auto& info = mx::device_info(mx::Device::gpu);
+        rt::mlx_device_check("mlx executor");
+        if (!rt::kMlxMetal) return std::string(rt::kMlxBackendName);
+        const auto info = mx::device_info(mx::Device::gpu);  // a copy: gcc's dangling-reference check
         auto it = info.find("architecture");
         if (it == info.end()) return std::string();
         if (const auto* a = std::get_if<std::string>(&it->second)) return *a;
