@@ -1,0 +1,31 @@
+== conditions: every cell and round that does not stand
+VOID 8bit 4000 bytes x1 round 0 mlxlm: not run
+VOID 8bit 4000 bytes x1 round 0 omlx: not run
+VOID 8bit 4000 bytes x2 round 0 mlxlm: not run
+VOID 8bit 4000 bytes x2 round 0 omlx: not run
+VOID 8bit 4000 bytes x4 round 0 mlxlm: not run
+VOID 8bit 4000 bytes x4 round 0 omlx: not run
+VOID 8bit 16000 bytes x1 round 0 mlxlm: not run
+VOID 8bit 16000 bytes x1 round 0 omlx: not run
+VOID 8bit 16000 bytes x2 round 0 mlxlm: not run
+VOID 8bit 16000 bytes x2 round 0 omlx: not run
+VOID 8bit 16000 bytes x4 round 0 mlxlm: not run
+VOID 8bit 16000 bytes x4 round 0 omlx: not run
+VOID 4bit 4000 bytes x1 round 0 mlxlm: not run
+VOID 4bit 4000 bytes x1 round 0 omlx: not run
+VOID 4bit 4000 bytes x2 round 0 mlxlm: not run
+VOID 4bit 4000 bytes x2 round 0 omlx: not run
+VOID 4bit 4000 bytes x4 round 0 mlxlm: not run
+VOID 4bit 4000 bytes x4 round 0 omlx: not run
+VOID 4bit 16000 bytes x1 round 0 mlxlm: not run
+VOID 4bit 16000 bytes x1 round 0 omlx: not run
+VOID 4bit 16000 bytes x2 round 0 mlxlm: not run
+VOID 4bit 16000 bytes x2 round 0 omlx: not run
+VOID 4bit 16000 bytes x4 round 0 mlxlm: not run
+VOID 4bit 16000 bytes x4 round 0 omlx: not run
+12 of 36 cell-rounds stand
+apps open: the same for every arm
+== greedy text: characters in common with mlx-lm's, round 0, by stream
+== pieces: text chunks a request of 256 tokens came in, fewest to most; characters in the first, most
+now: 256 to 256 pieces; first piece up to 4 characters
+dry run: no time was kept, so there is no figure and no verdict

@@ -1,0 +1,4 @@
+r0-8bit-now therm 0
+r0-8bit-mlxlm therm 0
+r0-4bit-now therm 0
+r0-4bit-mlxlm therm 0
