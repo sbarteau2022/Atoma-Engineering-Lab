@@ -46,6 +46,13 @@ use om_ir::substrate::{
 };
 use om_ir::{HoleId, OmError};
 
+/// What `build.rs` compiled the native engine from, as named byte strings:
+/// every compiled file and header (paths from the repository root), MLX's
+/// version header when MLX is linked, and the compile switches (`switch/`).
+/// The calibration store is filed under a digest of it
+/// (`om_intel::EngineDigest::of`; packet INT-3).
+pub const ENGINE_BUILD: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/engine_build.rs"));
+
 /// `RT_SUBSTRATE_KNOWN_*` in `rt_abi.h`.
 const KNOWN_CORES: u32 = 1;
 const KNOWN_PERF_CORES: u32 = 2;
@@ -711,5 +718,72 @@ mod tests {
             typed(&raw).unwrap_err().to_string(),
             "substrate.backends: unknown backend bit (got=0x9, known=0x3)"
         );
+    }
+}
+
+#[cfg(test)]
+mod engine_build_tests {
+    use super::ENGINE_BUILD;
+    use std::path::Path;
+
+    fn part(name: &str) -> Option<&'static [u8]> {
+        ENGINE_BUILD.iter().find(|(n, _)| *n == name).map(|p| p.1)
+    }
+
+    fn text(name: &str) -> &'static str {
+        std::str::from_utf8(part(name).unwrap_or_else(|| panic!("no part {name}"))).unwrap()
+    }
+
+    /// Every file of the manifest holds the bytes on disk, and every file a
+    /// listed file includes by quotes is listed, so no header can change the
+    /// engine and keep its digest.
+    #[test]
+    fn the_engine_build_holds_every_file_it_compiles_and_every_header_of_them() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let files = ENGINE_BUILD
+            .iter()
+            .filter(|(n, _)| n.starts_with("native/") || n.starts_with("crates/"));
+        for (name, bytes) in files {
+            assert_eq!(std::fs::read(repo.join(name)).unwrap(), *bytes, "{name}");
+            let dir = name.rsplit_once('/').unwrap().0;
+            for line in std::str::from_utf8(bytes).unwrap().lines() {
+                if !name.ends_with(".rs") && line.starts_with("#include \"rt_") {
+                    let header = line.split('"').nth(1).unwrap();
+                    assert!(
+                        part(&format!("{dir}/{header}")).is_some()
+                            || part(&format!("native/rt/{header}")).is_some(),
+                        "{name} includes {header}, which the manifest does not hold"
+                    );
+                }
+            }
+        }
+        for compiled in [
+            "crates/om-engine-sys/build.rs",
+            "crates/om-engine-sys/native/abi_layout.cpp",
+            "native/rt/rt_substrate.cpp",
+            "native/rt/rt_engine.cpp",
+            "native/rt/rt_reference_executor.cpp",
+            "native/rt/rt_page_pool.h",
+        ] {
+            assert!(part(compiled).is_some(), "{compiled}");
+        }
+        assert_eq!(
+            part("native/rt/rt_mlx_model_executor.cpp").is_some(),
+            cfg!(feature = "mlx")
+        );
+    }
+
+    /// The switches: what was compiled for, by which compiler, with which
+    /// arguments, and no path of this checkout among them.
+    #[test]
+    fn the_engine_build_holds_its_switches_without_this_checkouts_path() {
+        assert!(!text("switch/target").is_empty());
+        assert!(!text("switch/compiler").is_empty());
+        let args = text("switch/compiler-args");
+        assert!(args.lines().any(|a| a.starts_with("-O")), "{args}");
+        assert!(args.lines().any(|a| a == "-std=c++20"), "{args}");
+        assert!(!args.contains(env!("CARGO_MANIFEST_DIR")), "{args}");
+        assert_eq!(args.contains("RT_HAVE_MLX_EXECUTOR"), cfg!(feature = "mlx"));
+        assert_eq!(part("mlx/version.h").is_some(), cfg!(feature = "mlx"));
     }
 }

@@ -1561,12 +1561,20 @@ mod in_motion {
     use super::*;
     use om_intel::{
         in_motion, lossless_receipt, CalibrationRecord, CalibrationStore, DeviceFingerprint,
-        EngineVersion, WeightsDigest, REGISTRY_MISMATCH,
+        EngineDigest, WeightsDigest, REGISTRY_MISMATCH,
     };
     use om_ir::regulator::{
         Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights,
     };
     use om_regulator::selection::{ExplorationShare, InitialRule, LosslessReceipt, Reason, Tuning};
+
+    /// The store key's computed parts, of a planted build.
+    fn measured_on() -> (DeviceFingerprint, EngineDigest) {
+        (
+            DeviceFingerprint::of(&m1_mlx(), None).unwrap(),
+            EngineDigest::of(&[("native/rt/a.cpp", b"int a;")]).unwrap(),
+        )
+    }
 
     fn policy() -> Policy {
         let weights = Weights::new(Q32_31(1 << 20), Q32_31(0), Q32_31(0), Q32_31(0)).unwrap();
@@ -1707,8 +1715,8 @@ mod in_motion {
 
         // One of the two has a record in the store (a planted cost).
         let mut store = CalibrationStore::new(
-            DeviceFingerprint([1; 32]),
-            EngineVersion(1),
+            measured_on().0,
+            measured_on().1,
             WeightsDigest([2; 32]),
             &registry,
         );
@@ -1798,8 +1806,8 @@ mod in_motion {
         // A store with a record for neither candidate at this site seeds
         // nothing, so nothing is said to come from it.
         let empty = CalibrationStore::new(
-            DeviceFingerprint([1; 32]),
-            EngineVersion(1),
+            measured_on().0,
+            measured_on().1,
             WeightsDigest([2; 32]),
             &registry,
         );
@@ -1824,8 +1832,8 @@ mod in_motion {
 
         // A store filed under the shipped registry, not the one read.
         let other = CalibrationStore::new(
-            DeviceFingerprint([1; 32]),
-            EngineVersion(1),
+            measured_on().0,
+            measured_on().1,
             WeightsDigest([2; 32]),
             &shipped(),
         );
