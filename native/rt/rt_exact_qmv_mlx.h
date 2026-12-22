@@ -33,7 +33,7 @@ inline const char* exact_prep_metal_body() {
     return R"METAL(
   const uint v = threadgroup_position_in_grid.y;
   const uint t = thread_position_in_threadgroup.x;
-  const device rtpm_u16* xv = (const device rtpm_u16*)x + v * uint(K);
+  const auto xv = x + v * uint(K);
   threadgroup int red_e[256];
   threadgroup int red_n[256];
   int e = 0;
@@ -85,8 +85,8 @@ inline const char* exact_qmv_metal_body() {
   rtpm_u16 bi = 0;
   if (live) {
     for (int j = 0; j < WPG; ++j) wq[j] = w[row * uint(WPR) + g * uint(WPG) + uint(j)];
-    sc = ((const device rtpm_u16*)scales)[row * uint(G) + g];
-    bi = ((const device rtpm_u16*)biases)[row * uint(G) + g];
+    sc = scales[row * uint(G) + g];
+    bi = biases[row * uint(G) + g];
   }
   for (int mm = 0; mm < VB; ++mm) {
     const uint m = m0 + uint(mm);
@@ -95,7 +95,7 @@ inline const char* exact_qmv_metal_body() {
       if (info[2 * m + 1] != 0) {
         val = RTPM_NAN;
       } else {
-        const device rtex_i32* xg = (const device rtex_i32*)xp + m * uint(K) + g * 64;
+        const device rtex_i32* xg = xp + m * uint(K) + g * 64; /* xp: m * K >= 64 int32, never under 8 elements */
         const rtex_i64 s = BITS == 8 ? rtex_dot8(wq, xg) : rtex_dot4(wq, xg);
         val = rtex_group(s, xs[m * uint(G) + g], sc, bi, info[2 * m] - RTEX_W - 134);
       }

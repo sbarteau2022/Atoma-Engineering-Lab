@@ -38,7 +38,7 @@
 #define RTFXK_FROM_BF16(EMIT) \
     EMIT(  const uint v = threadgroup_position_in_grid.y; \
   const uint t = thread_position_in_threadgroup.x; \
-  const device rtfx_u16* xv = (const device rtfx_u16*)x + v * uint(K); \
+  const auto xv = x + v * uint(K); \
   threadgroup int red[256]; \
   threadgroup int bad[256]; \
   int emx = 0; \
@@ -163,8 +163,8 @@ inline std::string rtfxk_rows_refusal(long long m, long long k, long long out, i
   int em = 0; \
   if (live) { \
     for (int j = 0; j < WPG; ++j) wq[j] = w[row * uint(WPR) + g * uint(WPG) + uint(j)]; \
-    sc = ((const device rtfx_u16*)scales)[row * uint(G) + g]; \
-    bi = ((const device rtfx_u16*)biases)[row * uint(G) + g]; \
+    sc = scales[row * uint(G) + g]; \
+    bi = biases[row * uint(G) + g]; \
     em = emin[row]; \
   } \
   for (uint b = threadgroup_position_in_grid.y; b < nb; b += gy) { \
@@ -173,7 +173,7 @@ inline std::string rtfxk_rows_refusal(long long m, long long k, long long out, i
       const uint mv = m0 + uint(mm); \
       rtfx_u128 term = rtfx_mk(0, 0); \
       if (live && mv < M) { \
-        const device rtfx_i32* xg = (const device rtfx_i32*)x + mv * uint(K) + g * 64; \
+        const device rtfx_i32* xg = (const device rtfx_i32*)x + mv * uint(K) + g * 64; /* x: m * K >= 64 int32, never under 8 elements */ \
         const rtfx_i64 s = BITS == 8 ? rtfxq_dot8(wq, xg) : rtfxq_dot4(wq, xg); \
         term = rtfxq_term(s, rtfxq_xsum(xg), sc, bi, em); \
       } \
@@ -267,7 +267,7 @@ inline std::string rtfxk_rows_refusal(long long m, long long k, long long out, i
 #define RTFXK_NORM(EMIT) \
     EMIT(  const uint v = threadgroup_position_in_grid.y; \
   const uint t = thread_position_in_threadgroup.x; \
-  const device rtfx_i64* xv = (const device rtfx_i64*)xm + v * uint(N); \
+  const auto xv = xm + v * uint(N); \
   threadgroup int red_msb[256]; \
   threadgroup int red_bad[256]; \
   threadgroup int red_top[256]; \

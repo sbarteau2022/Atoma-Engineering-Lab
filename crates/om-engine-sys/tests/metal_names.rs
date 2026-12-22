@@ -135,3 +135,82 @@ fn the_check_refuses_planted_names() {
         0
     );
 }
+
+/// MLX's `metal_kernel` passes an input with fewer than 8 elements in the
+/// `constant` address space, not `device` (mlx `custom_kernel.cpp`,
+/// `max_constant_array_size = 8`). A body that casts an input to a `device`
+/// pointer then fails to compile, but only on a model whose layer makes that
+/// input small: the exact kernel cast `scales` and `biases` this way and
+/// compiled on Qwen's shapes, then failed on the step-program test's tiny
+/// model on the M1 (2026-12-22, "C-style cast from 'const constant ..."). A
+/// cast `(const device T*)name` or `(device T*)name` is refused unless the
+/// line says why the array is never under 8 elements. Files whose kernels
+/// read only weights are listed, not annotated, because their bodies are
+/// pinned by digest (the R-042 rows probe and G1).
+fn device_casts(text: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let code = line.split("//").next().unwrap_or("");
+        let cast = code.contains("(const device ")
+            || code.contains("((const device ")
+            || code.contains("(device ");
+        let is_cast = cast
+            && code.split("device ").skip(1).any(|r| {
+                r.split_once(')').is_some_and(|(ty, rest)| {
+                    ty.trim_end().ends_with('*')
+                        && rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                })
+            });
+        if is_cast && !line.contains("never under 8 elements") {
+            out.push((n + 1, line.trim().to_string()));
+        }
+    }
+    out
+}
+
+/// Weight-only kernels: `w` is a whole matrix.
+const WEIGHT_ONLY: &[&str] = &["rt_qmv_rows.h", "rt_qmv_rows_ru.h"];
+
+#[test]
+fn no_kernel_body_casts_an_input_to_a_device_pointer() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/rt");
+    let mut bad = Vec::new();
+    for e in fs::read_dir(&dir).expect("native/rt") {
+        let p = e.unwrap().path();
+        let file = p.file_name().unwrap().to_string_lossy().to_string();
+        if p.extension().and_then(|x| x.to_str()) != Some("h")
+            || WEIGHT_ONLY.contains(&file.as_str())
+        {
+            continue;
+        }
+        for (n, l) in device_casts(&fs::read_to_string(&p).unwrap()) {
+            bad.push(format!("{file}:{n}: {l}"));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "a kernel body casts to a device pointer; an input under 8 elements is `constant` and the Metal build fails:\n{}",
+        bad.join("\n")
+    );
+}
+
+#[test]
+fn the_cast_check_refuses_planted_casts() {
+    assert_eq!(
+        device_casts("    sc = ((const device rtpm_u16*)scales)[row];").len(),
+        1
+    );
+    assert_eq!(
+        device_casts("  const device rtfx_u16* xv = (const device rtfx_u16*)x + v; \\").len(),
+        1
+    );
+    assert_eq!(device_casts("    sc = scales[row];").len(), 0);
+    assert_eq!(
+        device_casts("  const device float* x [[buffer(0)]],").len(),
+        0
+    );
+    assert_eq!(
+        device_casts("  const device rtex_i32* xg = (const device rtex_i32*)xp + 1; /* never under 8 elements */").len(),
+        0
+    );
+}
