@@ -25,3 +25,8 @@ om-discover = { path = "../om-discover" }
 [[test]]
 name = "mlx_real_model"
 required-features = ["mlx"]
+
+# One test, alone in its process: it reads MLX's process-wide memory counters.
+[[test]]
+name = "mlx_cache"
+required-features = ["mlx"]
