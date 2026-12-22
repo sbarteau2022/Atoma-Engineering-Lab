@@ -17,14 +17,34 @@ use om_sched::types::Request;
 /// two; requests 2 and 3 together need all four, so their admission evicts
 /// every checkpoint request 1 left.
 fn shape_cfg(f: &Fixture, depth: u32, spill: bool) -> om_drive::DriveConfig {
+    pressure_cfg(f, depth, spill, Pressure::Slots)
+}
+
+/// Which pool runs out first when requests 2 and 3 are admitted.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Pressure {
+    /// Four snapshot slots, pages to spare: a checkpoint is evicted alone.
+    Slots,
+    /// Stage OFF revision 3: 14 pages and 16 slots, the M1's served order
+    /// (40 pages, 44 slots at 6cd7de00): request 1's cached pages are
+    /// evicted, and their checkpoints with them.
+    Pages,
+}
+
+fn pressure_cfg(f: &Fixture, depth: u32, spill: bool, p: Pressure) -> om_drive::DriveConfig {
     let shape = Shape {
         max_running: 2,
         max_seqs_per_step: 2,
+        pages: if p == Pressure::Pages {
+            14
+        } else {
+            Shape::small().pages
+        },
         ..Shape::small()
     };
     let mut cfg = drive_config(f, shape, Mode::Shadow);
     cfg.pipeline_depth = depth;
-    cfg.sched.snapshot_count = 4;
+    cfg.sched.snapshot_count = if p == Pressure::Pages { 16 } else { 4 };
     cfg.sched.spill_snapshots = spill;
     cfg
 }
@@ -52,7 +72,16 @@ struct Phases {
 /// Request 1 alone, then 2 and 3 together (their admission evicts 1's
 /// checkpoints), then 1's prompt again as request 4.
 fn phases(f: &Fixture, depth: u32, spill: bool, name: &str) -> Phases {
-    let mut d = Driver::open(shape_cfg(f, depth, spill), &f.spec, f.identity.clone()).unwrap();
+    phases_under(f, depth, spill, name, Pressure::Slots)
+}
+
+fn phases_under(f: &Fixture, depth: u32, spill: bool, name: &str, p: Pressure) -> Phases {
+    let mut d = Driver::open(
+        pressure_cfg(f, depth, spill, p),
+        &f.spec,
+        f.identity.clone(),
+    )
+    .unwrap();
     let store = Dir::new(&format!("{name}-restore"));
     if spill {
         d.attach_restore_points(&store.file("points")).unwrap();
@@ -89,6 +118,63 @@ fn phases(f: &Fixture, depth: u32, spill: bool, name: &str) -> Phases {
         store: store_stats,
         record,
         _dirs: (store, run),
+    }
+}
+
+/// Stage OFF revision 3, the cloud tier of PR-OFF-1b's H-OFF-0: with pages
+/// running out before snapshot slots, request 1's cached pages are evicted
+/// with their checkpoints; with spill on, both go to the store, request 4
+/// restores the run (pages and checkpoint) for a prefix hit, its tokens are
+/// the no-spill run's, and the record replays.
+#[test]
+fn under_page_pressure_a_spilled_run_and_its_checkpoint_come_back_for_a_hit() {
+    let f = Fixture::new(true);
+    for depth in [1, 2] {
+        let off = phases_under(
+            &f,
+            depth,
+            false,
+            &format!("pages-off-{depth}"),
+            Pressure::Pages,
+        );
+        let on = phases_under(
+            &f,
+            depth,
+            true,
+            &format!("pages-on-{depth}"),
+            Pressure::Pages,
+        );
+        assert!(
+            off.stats.evicted_pages > 0,
+            "depth {depth}: no page evicted: {:?}",
+            off.stats
+        );
+        assert!(on.stats.spilled_pages > 0, "depth {depth}: {:?}", on.stats);
+        assert!(
+            on.stats.spilled_snapshots > 0,
+            "depth {depth}: {:?}",
+            on.stats
+        );
+        assert!(on.stats.restored_pages > 0, "depth {depth}: {:?}", on.stats);
+        assert_eq!(
+            on.stats.restored_snapshots, 1,
+            "depth {depth}: {:?}",
+            on.stats
+        );
+        // Without spill request 4 resumes from whatever shallower start stayed
+        // resident; with it, from the deeper restored run.
+        assert!(
+            on.hit_4 > off.hit_4,
+            "depth {depth}: {} vs {}",
+            on.hit_4,
+            off.hit_4
+        );
+        let store = on.store.unwrap();
+        assert_eq!(store.spilled_pages, on.stats.spilled_pages);
+        assert_eq!(store.restored_pages, on.stats.restored_pages);
+        assert_eq!(on.tokens, off.tokens, "depth {depth}");
+        let v = verify_run(&on.record.dir, on.record.digest, &f.spec).unwrap();
+        assert!(v.plans_rerun > 0);
     }
 }
 
