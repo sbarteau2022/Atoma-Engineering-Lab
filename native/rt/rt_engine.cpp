@@ -1203,8 +1203,7 @@ int32_t rt_state_lease_read(rt_state_lease* lease, const void** data, uint64_t* 
             rt::fail(RT_INVALID_ARGUMENT, Diag("count is not the lease's number of parts")
                                               .kv("got", count)
                                               .kv("parts", uint64_t(parts.size())));
-        const bool first = lease->widened.empty();
-        if (first) lease->widened.resize(parts.size());
+        lease->widened.resize(parts.size());
         for (uint32_t i = 0; i < count; ++i) {
             const mlx::core::array& a = parts[i].array;
             bytes[i] = uint64_t(a.size()) * sizeof(float);
@@ -1212,9 +1211,10 @@ int32_t rt_state_lease_read(rt_state_lease* lease, const void** data, uint64_t* 
                 data[i] = a.data<float>();
                 continue;
             }
-            if (first) {
-                lease->widened[i].resize(a.size());
-                rt::rt_copy_flat_f32(a, lease->widened[i].data());
+            if (lease->widened[i].size() != a.size()) {  // the first read, or one that failed before this part
+                std::vector<float> flat(a.size());
+                rt::rt_copy_flat_f32(a, flat.data());
+                lease->widened[i] = std::move(flat);
             }
             data[i] = lease->widened[i].data();
         }

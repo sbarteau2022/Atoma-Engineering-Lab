@@ -27,7 +27,10 @@ const POOL: PoolConfig = PoolConfig {
 /// (prompt tokens, round it starts in, tokens it decodes). All three cross a
 /// page edge while decoding, the third joins two running ones, the second ends
 /// before the third and the first is left alone at the end.
-const STREAMS: [(usize, usize, usize); 3] = [(14, 0, 8), (13, 0, 6), (13, 3, 4)];
+const STREAMS: [(usize, usize, usize); 3] = [(14, 0, 11), (13, 0, 8), (13, 3, 5)];
+/// (stream, round) it sits out without ending: the plan names fewer sequences
+/// than the pass held ahead was built for.
+const SITS_OUT: (usize, usize) = (2, 5);
 /// The round whose steps also return logits. They are not computed ahead, so
 /// what was enqueued for them is discarded.
 const LOGITS: usize = 1;
@@ -123,6 +126,9 @@ struct Drive<'a> {
     arm: Arm,
     engine: Engine,
     streams: Vec<Option<Stream>>,
+    ended: Vec<Stream>,
+    /// The streams the last round decoded.
+    decoded: Vec<usize>,
     plan_id: u64,
     out: Run,
 }
@@ -190,7 +196,7 @@ impl Drive<'_> {
             }
         }
         let running: Vec<usize> = (0..STREAMS.len())
-            .filter(|&i| self.streams[i].is_some())
+            .filter(|&i| self.streams[i].is_some() && (i, round) != SITS_OUT)
             .collect();
         if running.is_empty() {
             return false;
@@ -212,21 +218,27 @@ impl Drive<'_> {
         assert_eq!(after.kept - before.kept, n);
         assert_eq!(after.leased - before.leased, n);
         if self.arm.together {
-            // H-RES-3: steady decode copies no state.
+            // H-RES-3: steady decode copies no state. A stream this plan
+            // leaves out, ended or not, has its last two written.
+            let out = self.decoded.iter().filter(|i| !running.contains(i));
+            let left_out = if self.arm.residency { out.count() } else { 0 };
             assert_eq!(
-                after.settled, before.settled,
+                after.settled - before.settled,
+                2 * left_out as u64,
                 "{:?}, round {round}",
                 self.arm
             );
         }
+        self.decoded.clone_from(&running);
         for i in running {
             let s = self.streams[i].as_mut().unwrap();
             s.left -= 1;
             if s.left == 0 {
+                // Its slots stay allocated, as in the driver, which owns them
+                // all from the start: a change of the pools would discard what
+                // is enqueued ahead for the sequences that go on.
                 self.engine.end_sequence(i as u64 + 1).unwrap();
-                let s = self.streams[i].take().unwrap();
-                self.engine.free_pages(&s.pages).unwrap();
-                self.engine.free_snapshots(&s.snaps).unwrap();
+                self.ended.extend(self.streams[i].take());
             }
         }
         true
@@ -246,6 +258,8 @@ fn run(real: &Real, arm: Arm) -> Run {
         arm,
         engine: open(real, arm),
         streams: STREAMS.iter().map(|_| None).collect(),
+        ended: Vec::new(),
+        decoded: Vec::new(),
         plan_id: 0,
         out: Run::default(),
     };
@@ -255,8 +269,15 @@ fn run(real: &Real, arm: Arm) -> Run {
         round += 1;
     }
     let Drive {
-        engine, mut out, ..
+        mut engine,
+        mut out,
+        ended,
+        ..
     } = drive;
+    for s in ended {
+        engine.free_pages(&s.pages).unwrap();
+        engine.free_snapshots(&s.snaps).unwrap();
+    }
     out.counts = engine.state_counts().unwrap();
     out.rows = engine.rows_in_one_pass().unwrap();
     out.ahead = engine.overlap_stats().unwrap();
@@ -321,13 +342,16 @@ fn the_arms_agree(variable: &str) {
         let arm = arm(residency, overlap, together);
         let got = run(&real, arm);
         same(&base, &got, &format!("{arm:?}"));
-        // The arm ran what it names: 8 rounds, 18 decode steps, one of them
+        // The arm ran what it names: 11 rounds, 24 decode steps, two of them
         // of a sequence alone.
-        assert_eq!(got.rows, if together { (7, 17) } else { (0, 0) });
+        assert_eq!(got.rows, if together { (9, 22) } else { (0, 0) });
         let ahead = got.ahead;
-        assert_eq!(ahead.enqueued, ahead.used + ahead.dropped);
-        // Claimed: all three twice, then two, then the last alone.
-        assert_eq!(ahead.used, if overlap { 9 } else { 0 }, "{ahead:?}");
+        // A pass is claimed only by a plan of the sequences it was built for:
+        // rounds 4 and 7 claim three steps and round 10 one. Dropped: rounds
+        // 1 (logits), 3 (a prefill), 5 and 6 (one sits out, then is back) and
+        // each stream's end.
+        let want = if overlap { (22, 7, 15) } else { (0, 0, 0) };
+        assert_eq!((ahead.enqueued, ahead.used, ahead.dropped), want);
     }
 }
 

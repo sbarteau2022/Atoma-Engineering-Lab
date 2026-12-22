@@ -544,6 +544,7 @@ pub fn model_report(
         },
         max_running: request.max_running,
         checkpoint_stride: request.checkpoint_stride,
+        states_outside_pool: 0,
     };
     let _ = writeln!(
         out,

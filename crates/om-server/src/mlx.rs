@@ -872,6 +872,9 @@ pub fn plan_sourced(
             max_running: cfg.max_running,
             checkpoint_stride: has_recurrent
                 .then_some(intel_stride(reuse_stride.unwrap_or(context_pages))),
+            // The last two states stay arrays beside their pool rows, and a
+            // step enqueued ahead has made one more.
+            states_outside_pool: 2 * u32::from(cfg.state_residency) + u32::from(cfg.overlap),
         },
     )?;
     let max_running = match cfg.max_running {

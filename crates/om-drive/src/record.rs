@@ -60,7 +60,9 @@ use crate::config::{EngineSpec, Executor};
 use crate::policy::refuse;
 use crate::writer::{LogWriter, State};
 use om_core::{CoreLog, Identity, KernelBinding, RequestClose, StepDraft};
-use om_engine_sys::engine::{AttnRead, Engine, PageId, SnapshotId, StepReport, TestArm};
+use om_engine_sys::engine::{
+    AttnRead, Engine, PageId, SnapshotId, StepReport, TestArm, PAGED_DECODE_BUILT,
+};
 use om_ir::core::{
     NotReportedReason, PageRef, Phase, Reported, RequestMeasured, RowOutput, SamplingRule,
     StepMeasured, StopReason,
@@ -131,7 +133,7 @@ pub(crate) struct StepKernels {
 impl StepKernels {
     /// The kernels `spec` binds, if any. The pass rule is the executor's: the
     /// reference executor's, or the MLX executor's under the served settings
-    /// (the paged read, no test arm). Kernels bound under any other MLX
+    /// ([`rows_read`], no test arm). Kernels bound under any other MLX
     /// setting are refused by name: what that executor groups is not stated
     /// here. So is a draft lane with kernels bound under the MLX executor's
     /// row grouping: [`PassRule::joint`] keeps a drafted step out of every
@@ -144,7 +146,7 @@ impl StepKernels {
         let rule = match &spec.executor {
             Executor::Reference => PassRule::Alone,
             Executor::Mlx(src)
-                if src.settings.attn_read == AttnRead::PagedDecode
+                if src.settings.attn_read == rows_read()
                     && src.settings.test_arm == TestArm::Off =>
             {
                 if let Some(lane) = &spec.draft {
@@ -177,6 +179,17 @@ impl StepKernels {
             binding: binding.clone(),
             rule,
         }))
+    }
+}
+
+/// The attention read under which the MLX executor runs several sequences in
+/// one pass: the paged kernel where the build has it, else (off Metal, packet
+/// RES) the gather read. `rows_` in `rt_mlx_model_executor.cpp`.
+fn rows_read() -> AttnRead {
+    if PAGED_DECODE_BUILT {
+        AttnRead::PagedDecode
+    } else {
+        AttnRead::GatherSdpa
     }
 }
 
@@ -1675,7 +1688,7 @@ mod tests {
     }
 
     /// Kernels are bound for the MLX executor only under the served settings
-    /// (the paged read, no test arm): what it groups under another setting
+    /// (`rows_read`, no test arm): what it groups under another setting
     /// is not stated here, so such a spec is refused by name.
     #[test]
     fn kernels_bound_to_the_mlx_executor_off_the_served_settings_are_refused() {
@@ -1728,13 +1741,16 @@ mod tests {
             kv_dtype: f.spec.kv_dtype,
             draft: None,
         };
-        let served = StepKernels::of(&spec(AttnRead::PagedDecode, TestArm::Off))
-            .unwrap()
-            .unwrap();
+        let (read, other) = if PAGED_DECODE_BUILT {
+            (AttnRead::PagedDecode, AttnRead::GatherSdpa)
+        } else {
+            (AttnRead::GatherSdpa, AttnRead::PagedDecode)
+        };
+        let served = StepKernels::of(&spec(read, TestArm::Off)).unwrap().unwrap();
         assert!(matches!(served.rule, PassRule::Rows { max } if max >= 2));
         // A draft lane beside that grouping is refused by name (review
         // B2-NET N4): no MLX verify arm states how a drafted step groups.
-        let mut drafting = spec(AttnRead::PagedDecode, TestArm::Off);
+        let mut drafting = spec(read, TestArm::Off);
         drafting.draft = Some(crate::lane::DraftLane {
             length: crate::lane::DraftLength::Fixed(2),
             source: crate::lane::DraftSource::Session,
@@ -1743,15 +1759,12 @@ mod tests {
         let e = StepKernels::of(&drafting).err().unwrap().to_string();
         assert!(
             e.starts_with("drive.kernels: a draft lane is refused")
-                && e.contains("attn_read=PagedDecode")
+                && e.contains(&format!("attn_read={read:?}"))
                 && e.contains("test_arm=Off")
                 && e.contains("draft=Fixed(2)"),
             "{e}"
         );
-        for (read, arm) in [
-            (AttnRead::PagedDecode, TestArm::Verify),
-            (AttnRead::GatherSdpa, TestArm::Off),
-        ] {
+        for (read, arm) in [(read, TestArm::Verify), (other, TestArm::Off)] {
             let e = StepKernels::of(&spec(read, arm)).err().unwrap().to_string();
             assert!(
                 e.contains("drive.kernels")

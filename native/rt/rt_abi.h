@@ -737,16 +737,19 @@ int32_t rt_engine_set_content_check(rt_engine* engine, uint32_t on, rt_error* er
  * executor enqueues the next step of each before it has read this one's
  * tokens. The next plan uses them if each of its sequences names the length,
  * token, pages and snapshot of the step held for it, and else discards them
- * all; a step held for a sequence the plan leaves out is discarded alone. What a step enqueued ahead computes stays in arrays
- * of its own until a plan uses it: no page, snapshot or receipt shows it. Only
+ * all. The plan must have the same sequences: a pass is used whole or not at
+ * all, because the kernels it ran depend on how many it had. Freeing, copying
+ * or writing any page or snapshot through this interface discards what is
+ * held too. What a step enqueued ahead computes stays in arrays of its own
+ * until a plan uses it: no page, snapshot or receipt shows it. Only
  * before the first rt_submit, RT_BUSY after. Excludes
  * rt_engine_set_content_check(1), in either order. RT_UNSUPPORTED on an
  * executor that has none. Added without a struct change to an existing
  * struct, so RT_ABI_VERSION stays 3. */
 int32_t rt_engine_set_overlap(rt_engine* engine, uint32_t on, rt_error* err);
 
-/* The sequence takes no more steps, whatever the cause. A step enqueued ahead
- * for it is discarded, and on return nothing on the GPU reads its pages. The
+/* The sequence takes no more steps, whatever the cause. A pass enqueued ahead
+ * with it is discarded whole, and on return nothing on the GPU reads its pages. The
  * caller says this before it reuses them. RT_BUSY while a step that names
  * this sequence is queued or running (packet ASYNC-1: a step in flight for
  * other sequences no longer refuses it, since the depth-2 loop ends a

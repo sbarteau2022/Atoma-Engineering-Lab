@@ -90,9 +90,9 @@ const USAGE: &str =
                   4; at least 2), requests that may wait (default 128) and
                   bytes kept free for activations (default 1GiB, not measured)
   --overlap       with --engine mlx: on (default) or off. On, when every
-                  running sequence is decoding, the next step of each is
-                  enqueued before the tokens of this one are read. A step past
-                  a reply's end is discarded. The replies are the same either
+                  running sequence is decoding and there are at most 8, the
+                  next step of each is enqueued before the tokens of this one
+                  are read. It is discarded when a reply ends. The replies are the same either
                   way.
   --state-residency
                   with --engine mlx: on (default) or off. On, a recurrent

@@ -302,7 +302,7 @@ pub struct MlxSettings {
 
 /// What became of the steps the executor enqueued ahead, counted by sequence.
 /// `enqueued` is `used + dropped`, and more only while steps are `held`: one
-/// for each sequence of the last pass.
+/// for each sequence of the last pass. A pass is used or dropped whole.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OverlapStats {
     pub on: bool,
@@ -1673,7 +1673,7 @@ impl Engine {
     }
 
     /// Says that a sequence takes no more steps (`rt_engine_end_sequence`). A
-    /// step enqueued ahead for it is discarded and no longer reads its pages,
+    /// pass enqueued ahead with it is discarded and no longer reads its pages,
     /// so this comes before the pages are used for anything else.
     pub fn end_sequence(&mut self, seq_id: u64) -> Result<(), OmError> {
         let mut err = blank_error();

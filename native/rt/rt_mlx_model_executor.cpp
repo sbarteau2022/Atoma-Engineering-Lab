@@ -531,14 +531,8 @@ public:
     void end_sequence(uint64_t seq_id) override {
         if (!overlap_) return;
         std::lock_guard<std::mutex> lk(ahead_mu_);
-        for (size_t i = 0; i < ahead_.size(); ++i) {
-            if (ahead_[i].seq_id != seq_id) continue;
-            // The other sequences' steps of the same pass stay: their arrays are their own.
-            mx::synchronize(*s_);
-            ahead_.erase(ahead_.begin() + ptrdiff_t(i));
-            ++counts_.dropped;
-            return;
-        }
+        // The whole pass goes: what is left of it could only be claimed by a plan of fewer sequences (take_ahead).
+        if (std::any_of(ahead_.begin(), ahead_.end(), [&](const Ahead& a) { return a.seq_id == seq_id; })) drop_ahead();
     }
     void pools_changed() override {
         if (!overlap_) return;
@@ -1240,22 +1234,21 @@ private:
                 return false;
         return true;
     }
-    // The steps enqueued ahead for exactly these sequences' plans, in `in`'s order; empty when any of them has none.
-    // Steps held for other sequences are discarded either way, so nothing is held on return. The caller waits for the
-    // graphs returned, which waits for the discarded ones too: a pass is one evaluation.
+    // The pass enqueued ahead, in `in`'s order, if it was built for exactly these sequences and each plan is the one it
+    // was built for; else it is discarded and the result is empty. Part of a pass is never claimed: which kernels a
+    // pass runs depends on how many rows it has, and the receipt names them from the plan. Nothing is held on return.
     std::vector<StepGraph> take_ahead(const std::vector<StepIn>& in) const {
         std::vector<size_t> at;
         for (const StepIn& s : in)
             for (size_t i = 0; i < ahead_.size(); ++i)
                 if (s.gpu_greedy && ahead_is(ahead_[i], s)) at.push_back(i);
         std::vector<StepGraph> out;
-        if (at.size() != in.size()) {
+        if (at.size() != in.size() || ahead_.size() != in.size()) {
             drop_ahead();
             return out;
         }
         for (size_t i : at) out.push_back(std::move(ahead_[i].graph));
         counts_.used += at.size();
-        counts_.dropped += ahead_.size() - at.size();
         ahead_.clear();
         return out;
     }
@@ -2125,7 +2118,12 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
     out.seqs.assign(n, SeqOutput{});
     // F5: a sequence that fails says why. The message leaves with the status.
     auto refuse = [&](size_t i, int32_t status, std::string why) {
-        if (overlap_) drop_ahead();  // a sequence that fails leaves nothing enqueued
+        // A sequence that fails leaves nothing enqueued: neither a pass held, nor one claimed or being built when
+        // something threw, which ahead_ no longer names.
+        if (overlap_) {
+            drop_ahead();
+            mx::synchronize(*s_);
+        }
         SeqOutput& so = out.seqs[i];
         so.status = status;
         so.error = std::move(why);
