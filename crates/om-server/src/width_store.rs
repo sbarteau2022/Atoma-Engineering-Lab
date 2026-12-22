@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 /// The most steps a stored cost counts for when a run is merged into it. A
 /// run of this many measured steps or more at a width therefore makes up at
 /// least half of what is stored, however long the history.
-pub const WIDTH_HISTORY: u32 = 64;
+const WIDTH_HISTORY: u32 = 64;
 
 /// The accelerator arch probe's answer (`om_engine_sys::describe_accelerator_arch`).
 pub type ArchAnswer = Result<Option<AcceleratorArch>, OmError>;
@@ -112,7 +112,7 @@ impl WidthFile {
     /// The store in the file; an empty one when there is no file. Refused by
     /// name: a file that cannot be read, or that is not a store under this
     /// key (`CalibrationStore::decode_for`).
-    pub fn load(&self) -> Result<CalibrationStore, OmError> {
+    fn load(&self) -> Result<CalibrationStore, OmError> {
         let bytes = match fs::read(&self.path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
