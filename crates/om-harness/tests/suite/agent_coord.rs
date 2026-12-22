@@ -18,8 +18,8 @@ use super::agent_policy::{
 use om_harness::agent::sitrep::facts;
 use om_harness::agent::BusPort;
 use om_harness::{
-    replay_loop, run_loop_ports, sha256, EnginePort, FaultSite, LoopPorts, LoopRun, MemoryPort,
-    VerifierPort,
+    replay_loop, run_loop_ports, sha256, EnginePort, FaultSite, LoopPorts, LoopReceipt, LoopRun,
+    MemoryPort, VerifierPort,
 };
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::bus::{BusBody, BusMessage, CallAt, Signal, Trigger, Verdict};
@@ -155,6 +155,10 @@ struct Desk {
     last_nudge: Option<Digest32>,
     /// The done message cannot be taken.
     refuse_done: bool,
+    /// The tap (packet COORD-3): the digest of each entry handed over.
+    tapped: Vec<Digest32>,
+    /// The tap refuses the entry of this sequence number.
+    refuse_tap_at: Option<u64>,
 }
 
 impl Desk {
@@ -167,6 +171,8 @@ impl Desk {
             seq: 0,
             last_nudge: None,
             refuse_done: false,
+            tapped: Vec::new(),
+            refuse_tap_at: None,
         }
     }
 
@@ -260,6 +266,14 @@ impl BusPort for Desk {
         self.reads.push(Some(millis));
         Ok(self.take())
     }
+
+    fn sealed(&mut self, entry: &LoopReceipt) -> Result<(), OmError> {
+        if self.refuse_tap_at == Some(entry.body().seq) {
+            return Err(OmError::Refused("the tap is full".to_string()));
+        }
+        self.tapped.push(entry.digest());
+        Ok(())
+    }
 }
 
 // --------------------------------------------------------------------- run
@@ -310,6 +324,9 @@ fn holds(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun, desk: &Desk) {
         }
     );
     assert_eq!(done.seq as usize, desk.sent.len());
+    // Packet COORD-3: the tap got every entry of the chain, once, in order.
+    let chain: Vec<Digest32> = run.log.entries().iter().map(|e| e.digest()).collect();
+    assert_eq!(desk.tapped, chain);
 }
 
 fn kinds(run: &LoopRun) -> Vec<String> {
@@ -1013,4 +1030,27 @@ fn same_approach_refusals_trigger_a_redesign_at_the_limit_and_not_before() {
     assert!(notices(&model, 2).is_empty());
     assert_eq!(notices(&model, 3)[0].0, NoticeRole::Redesign(1));
     holds(&mut rig, &plan, &run, &desk);
+}
+
+/// Packet COORD-3: a tap that cannot take an entry is a fault, and the
+/// next read of the bus stops the run naming it; the entries before it
+/// were handed over in order.
+#[test]
+fn a_tap_that_cannot_take_an_entry_stops_the_run_at_the_next_read_of_the_bus() {
+    let mut rig = Rig::new("coord-tap-fault");
+    let plan = plan(coord_parts(policy(OnSilence::Own, 2, true)));
+    let mut model = HandBuilt::replies(vec![
+        calling(vec![shell("c1", "true")]),
+        calling(vec![attempt("a1", 0, "start", "first", "first")]),
+    ]);
+    let mut verifier = Scripted::passing_after(&[]);
+    let mut desk = Desk::new(&plan, Vec::new());
+    // Entry 2 is turn 1's receipt: Open, the turn-start reading, the turn.
+    desk.refuse_tap_at = Some(2);
+    let e = run_coord(&mut rig, &plan, &mut model, &mut verifier, None, &mut desk).unwrap_err();
+    assert!(e.contains("the bus's tap could not take an entry"), "{e}");
+    assert!(e.contains("the tap is full"), "{e}");
+    assert_eq!(desk.tapped.len(), 2);
+    // Turn 1's start read the bus once; turn 2's start never did.
+    assert_eq!(desk.reads, vec![None]);
 }

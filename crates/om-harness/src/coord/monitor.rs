@@ -50,49 +50,33 @@
 //!   proposal is taken in, which starts every signal of that agent over
 //!   (the floors stay).
 //!
-//! # Taken in: the hook for packet COORD-1
+//! # Taken in
 //!
 //! The subagent records each down message it takes in as an `Inbox` entry
-//! naming the message's digest (packet COORD-1). Those entry kinds are not in
-//! this build's `EntryKind`, so the monitor reads them through
-//! [`InboxView`]: one function from an entry kind to the digest it records
-//! as taken in. The point it was taken at is read from the last `Input`
-//! entry before it: after `TurnStart` of turn `t` every call of `t` counts
-//! as after it; after `BeforeCall(i)` the calls from `i`; after
-//! `AfterTool(i)` the calls from `i + 1`; after any other point (the pause's
-//! `AwaitAnswer` among them) only the calls of later turns, which is the
-//! safe side. [`NoInbox`] is the view of chains of plans without a
-//! coordination policy: none of their entries records a message taken in,
+//! naming the message's digest (packet COORD-1), right after the `Input`
+//! reading whose read of the bus took it in. The monitor reads those entries
+//! directly (packet COORD-3; until then it read them through a hook that
+//! no real chain fed). The point a message was taken at is read from the
+//! last `Input` entry before its `Inbox` entry, as the loop orders them
+//! (`agent/run.rs`: `poll_bus` after the `TurnStart` and `AfterTool`
+//! readings, the pause's wait before its `AwaitAnswer` reading):
+//!
+//! - after `TurnStart` of turn `t`, every call of `t` counts as after it;
+//! - after `AwaitAnswer` of turn `t`, also every call of `t`: the pause runs
+//!   at the head of the step of turn `t`, before its `TurnStart` reading
+//!   and its model call, and its reading carries that turn's number;
+//! - after `AfterTool(i)`, the calls from `i + 1`; after `BeforeCall(i)`,
+//!   the calls from `i`;
+//! - after any other point, where the loop takes nothing in, only the
+//!   calls of later turns, which is the safe side.
+//!
+//! A chain of a plan without a coordination policy holds no `Inbox` entry,
 //! so under it a nudge is never known to be read and never becomes an
 //! order.
 
 use om_ir::harness::{Digest32, Ended};
 use om_ir::harness_loop::bus::{CallAt, CoordinatorPolicy, Signal, MAX_EVIDENCE};
 use om_ir::harness_loop::{Disposition, EntryKind, InputPoint, LoopEntryBody, LoopOutcome};
-
-/// Reads, from one entry of a subagent's chain, the digest of the down
-/// message it records the agent took in. The hook packet COORD-1's `Inbox`
-/// entries plug into.
-pub trait InboxView {
-    fn taken_in(&self, entry: &EntryKind) -> Option<Digest32>;
-}
-
-impl<T: InboxView + ?Sized> InboxView for &T {
-    fn taken_in(&self, entry: &EntryKind) -> Option<Digest32> {
-        (**self).taken_in(entry)
-    }
-}
-
-/// The view of a chain whose plan has no coordination policy: no entry
-/// records a message taken in.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoInbox;
-
-impl InboxView for NoInbox {
-    fn taken_in(&self, _entry: &EntryKind) -> Option<Digest32> {
-        None
-    }
-}
 
 /// One call of the prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,25 +124,24 @@ fn failing(d: &Disposition) -> bool {
 }
 
 /// Reads the facts the signals are made of from a chain prefix.
-pub fn read_chain(prefix: &[LoopEntryBody], view: &dyn InboxView) -> ChainFacts {
+pub fn read_chain(prefix: &[LoopEntryBody]) -> ChainFacts {
     let mut facts = ChainFacts::default();
     let mut turn_tokens: Vec<(u32, u64)> = Vec::new();
     let mut last_input: Option<(u32, InputPoint)> = None;
     for entry in prefix {
-        if let Some(message) = view.taken_in(&entry.kind) {
-            let (turn, mark) = match last_input {
-                None => (0, CallAt { turn: 1, call: 0 }),
-                Some((turn, point)) => (turn, mark_after(turn, point)),
-            };
-            facts.taken.push(TakenIn {
-                message,
-                turn,
-                mark,
-                seq: entry.seq,
-            });
-            continue;
-        }
         match &entry.kind {
+            EntryKind::Inbox { message, .. } => {
+                let (turn, mark) = match last_input {
+                    None => (0, CallAt { turn: 1, call: 0 }),
+                    Some((turn, point)) => (turn, mark_after(turn, point)),
+                };
+                facts.taken.push(TakenIn {
+                    message: *message,
+                    turn,
+                    mark,
+                    seq: entry.seq,
+                });
+            }
             EntryKind::Input { turn, point, .. } => last_input = Some((*turn, *point)),
             EntryKind::Turn(body) => {
                 for (i, c) in body.calls.iter().enumerate() {
@@ -196,7 +179,7 @@ pub fn read_chain(prefix: &[LoopEntryBody], view: &dyn InboxView) -> ChainFacts 
 
 fn mark_after(turn: u32, point: InputPoint) -> CallAt {
     match point {
-        InputPoint::TurnStart => CallAt { turn, call: 0 },
+        InputPoint::TurnStart | InputPoint::AwaitAnswer(_) => CallAt { turn, call: 0 },
         InputPoint::BeforeCall(i) => CallAt { turn, call: i },
         InputPoint::AfterTool(i) => CallAt {
             turn,
@@ -547,30 +530,12 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// A view that reads a taken-in message from a marker: a `Served`
-    /// entry with request id 0xC0DE names, in its attempt, the digest
-    /// `d(attempt)`. Stands in for packet COORD-1's `Inbox` entry in these
-    /// unit tests, through the same hook a real `Inbox` view uses.
-    pub(crate) struct MarkerInbox;
-
-    impl InboxView for MarkerInbox {
-        fn taken_in(&self, entry: &EntryKind) -> Option<Digest32> {
-            match entry {
-                EntryKind::Served {
-                    attempt,
-                    request_id: 0xC0DE,
-                    ..
-                } => Some(d(*attempt as u8)),
-                _ => None,
-            }
-        }
-    }
-
+    /// The `Inbox` entry of a nudge of digest `d(n)` taken in.
     pub(crate) fn inbox(n: u8) -> EntryKind {
-        EntryKind::Served {
-            turn: 1,
-            attempt: u32::from(n),
-            request_id: 0xC0DE,
+        EntryKind::Inbox {
+            message: d(n),
+            body: 0x11,
+            seq: 1,
         }
     }
 
@@ -579,7 +544,7 @@ pub(crate) mod tests {
     }
 
     fn signals(kinds: Vec<EntryKind>, p: &CoordinatorPolicy) -> Vec<Fired> {
-        fired(&read_chain(&chain(kinds), &NoInbox), p)
+        fired(&read_chain(&chain(kinds)), p)
     }
 
     #[test]
@@ -719,7 +684,7 @@ pub(crate) mod tests {
             }),
             ..policy()
         };
-        let facts = read_chain(&chain(kinds.clone()), &NoInbox);
+        let facts = read_chain(&chain(kinds.clone()));
         assert_eq!((facts.moved_turn, facts.spend_since), (Some(2), 400));
         // At the envelope: no signal; one under: the signal, with the
         // calls after the move as evidence.
@@ -775,7 +740,7 @@ pub(crate) mod tests {
     }
 
     fn fire(kinds: &[EntryKind]) -> (ChainFacts, Fired) {
-        let facts = read_chain(&chain(kinds.to_vec()), &MarkerInbox);
+        let facts = read_chain(&chain(kinds.to_vec()));
         let f = fired(&facts, &policy()).remove(0);
         (facts, f)
     }
@@ -878,16 +843,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn under_no_inbox_a_nudge_never_becomes_an_order() {
+    fn a_nudge_with_no_inbox_entry_never_becomes_an_order() {
+        // The chain of a plan without a coordination policy, or one whose
+        // reads have not taken the nudge in yet: no `Inbox` entry.
         let kinds = vec![
             open(),
             start(1),
             turn(1, &[C(1, 1, true), C(1, 1, true), C(1, 1, true)], 10),
             start(2),
-            inbox(80),
             turn(2, &[C(1, 1, true)], 20),
         ];
-        let facts = read_chain(&chain(kinds), &NoInbox);
+        let facts = read_chain(&chain(kinds));
         assert!(facts.taken.is_empty());
         let f = fired(&facts, &policy()).remove(0);
         let mut g = Grace::default();
@@ -902,6 +868,44 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_message_taken_in_during_the_pause_counts_the_calls_of_that_turn() {
+        // The pause of redesign 1 runs at the head of turn 3's step: its
+        // reading carries turn 3, and turn 3's calls come after it.
+        let await_answer = EntryKind::Input {
+            turn: 3,
+            point: InputPoint::AwaitAnswer(1),
+            elapsed_millis: 0,
+            cancelled: false,
+        };
+        let mut g = Grace::default();
+        let first = vec![
+            open(),
+            start(1),
+            turn(1, &[C(1, 1, true), C(1, 1, true), C(1, 1, true)], 10),
+        ];
+        let (facts, f) = fire(&first);
+        assert_eq!(g.plan(&f, &facts, 3), Some(Planned::Nudge));
+        g.nudged(&f, d(90));
+        let kinds = vec![
+            open(),
+            start(1),
+            turn(1, &[C(1, 1, true), C(1, 1, true), C(1, 1, true)], 10),
+            start(2),
+            turn(2, &[C(2, 2, false)], 20),
+            await_answer,
+            inbox(90),
+            start(3),
+            turn(3, &[C(1, 1, true)], 30),
+        ];
+        let (facts, f) = fire(&kinds);
+        assert_eq!(
+            (facts.taken[0].turn, facts.taken[0].mark),
+            (3, CallAt { turn: 3, call: 0 })
+        );
+        assert_eq!(g.plan(&f, &facts, 3), Some(Planned::Order { nudge: d(90) }));
+    }
+
+    #[test]
     fn a_closed_chain_reads_its_outcome() {
         let kinds = vec![
             open(),
@@ -913,7 +917,7 @@ pub(crate) mod tests {
                 summary: None,
             },
         ];
-        let facts = read_chain(&chain(kinds), &NoInbox);
+        let facts = read_chain(&chain(kinds));
         assert_eq!(facts.closed, Some(LoopOutcome::Stalled));
     }
 }

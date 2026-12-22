@@ -17,6 +17,7 @@
 //! - [`RunControl`]: the clock and the cancel flag as inputs. Every reading
 //!   the loop acts on is recorded in the chain.
 
+use super::log::LoopReceipt;
 use super::workspace::WorkspacePort;
 use crate::engine::Engine;
 use crate::executor::{CallLimits, Execution};
@@ -286,6 +287,14 @@ pub trait BusPort {
     /// Waits up to `millis` for a down message, then answers as `poll`.
     /// Empty when the wait passed with none.
     fn wait(&mut self, millis: u64) -> Result<Vec<Vec<u8>>, OmError>;
+    /// The tap (packet COORD-3, card section 3.4): one sealed entry of the
+    /// run's chain, handed over as it is minted, each entry once and in
+    /// chain order (the `Open` entry, and the `UserTurn` minted with it,
+    /// at the first mint after the run opened). It is what the coordinator
+    /// monitors. An `Err` is a tap that could not take it: the run's next
+    /// read of the bus stops the run, naming it, since a coordinator that
+    /// misses an entry refuses every later one.
+    fn sealed(&mut self, entry: &LoopReceipt) -> Result<(), OmError>;
 }
 
 /// The ports a run is handed beside the model, the tools and the run

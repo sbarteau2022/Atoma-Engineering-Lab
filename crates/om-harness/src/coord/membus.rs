@@ -10,9 +10,10 @@
 //! first out, and a take empties what it returns: nothing is answered twice.
 //!
 //! - The subagent's side is a [`MemEndpoint`] per agent, which implements
-//!   the loop's [`BusPort`], and publishes its chain with
-//!   [`MemEndpoint::publish`] (the run harness calls it with the run's log
-//!   as it grows; each entry goes on the tap once).
+//!   the loop's [`BusPort`]: the loop hands it each entry as it is minted
+//!   ([`BusPort::sealed`], packet COORD-3), and a driver holding a log may
+//!   publish it with [`MemEndpoint::publish`]; each entry goes on the tap
+//!   once either way.
 //! - The coordinator's side is the [`MemBus`] itself, which implements
 //!   [`CoordinatorBus`].
 //!
@@ -31,7 +32,7 @@
 
 use super::coordinator::{tap_frame, CoordinatorBus};
 use crate::agent::ports::BusPort;
-use crate::agent::LoopLog;
+use crate::agent::{LoopLog, LoopReceipt};
 use crate::digest::sha256;
 use om_ir::harness::Digest32;
 use om_ir::OmError;
@@ -218,6 +219,27 @@ impl BusPort for MemEndpoint {
             self.bus.run_pump()?;
         }
         self.poll()
+    }
+
+    /// Puts the entry's tap frame on the tap. It must be the next entry
+    /// this endpoint publishes, the same count [`MemEndpoint::publish`]
+    /// keeps.
+    fn sealed(&mut self, entry: &LoopReceipt) -> Result<(), OmError> {
+        if entry.body().seq != self.published as u64 {
+            return Err(refuse(
+                "a sealed entry is not the next this endpoint publishes",
+                format!(
+                    "agent={}, seq={}, published={}",
+                    name(&self.agent),
+                    entry.body().seq,
+                    self.published
+                ),
+            ));
+        }
+        let frame = tap_frame(entry);
+        self.bus.with(&self.agent, |q| q.tap.push_back(frame))?;
+        self.published += 1;
+        Ok(())
     }
 }
 
