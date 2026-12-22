@@ -266,6 +266,28 @@ pub trait TurnPort {
     fn next_turn(&mut self, index: u32, reply: &[u8]) -> Result<TurnAnswer, OmError>;
 }
 
+/// The subagent's end of the two-way bus between a brigade's coordinator
+/// and its subagents (packet COORD-1, `evidence/review/coord-r22.txt` §3.4).
+/// Messages are the canonical bytes of `om_ir::harness_loop::bus::BusMessage`;
+/// the port moves bytes and judges nothing. The loop reads it only at its
+/// recorded read points, stores every message it takes in by digest and names
+/// it in an `Inbox` entry, so replay feeds the same bytes from the store and
+/// never asks a bus.
+pub trait BusPort {
+    /// A stable identity of the bus endpoint. Not all zero.
+    fn identity(&self) -> Digest32;
+    /// Sends one up message (a proposal, or the run's done message). An
+    /// `Err` is a bus that could not take it; its words are kept in the
+    /// run's faults.
+    fn send(&mut self, message: &[u8]) -> Result<(), OmError>;
+    /// Every down message for this run that has arrived and was not taken
+    /// before, in arrival order, without waiting. Empty when none.
+    fn poll(&mut self) -> Result<Vec<Vec<u8>>, OmError>;
+    /// Waits up to `millis` for a down message, then answers as `poll`.
+    /// Empty when the wait passed with none.
+    fn wait(&mut self, millis: u64) -> Result<Vec<Vec<u8>>, OmError>;
+}
+
 /// The ports a run is handed beside the model, the tools and the run
 /// control. Each is asked only when the plan names what it serves.
 #[derive(Default)]
