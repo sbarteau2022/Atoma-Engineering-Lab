@@ -388,7 +388,7 @@ Atoma-Engineering-Lab/
   README.md              three paragraphs and a link here; updated with every change (R19)
   Cargo.toml             one workspace
   preregistrations.freeze  frozen §6 blocks: id, SHA-256, commit, date
-  .github/workflows/     the CI gate (packet H-5): `gate.yml` runs format, clippy, tests and the om-freeze checks; `fold-log.yml` folds `adjustment-log/` into §11 on main
+  .github/workflows/     the CI gate (packet H-5): `gate.yml` runs format, clippy, the tests of the crates in scope (`scripts/ci/scope.py`; all of them nightly and by hand) and the om-freeze checks; `fold-log.yml` folds `adjustment-log/` into §11 on main
   adjustment-log/        §11 rows of pull requests, one `<date>-<topic>.row` file each; on main only from a merge until `fold-log.yml` folds it (and until a fold by hand if that workflow fails)
   crates/
     om-fixed             Q32.31, CORDIC, golden step, exact integer hyperbolic addresses
@@ -3972,7 +3972,7 @@ Written at the owner's request: "give me the next group of work batches. outline
 **How to work the week without the certifier.**
 1. One packet, one branch `submit/<packet-id>-<topic>` cut from main, one pull request. Never `main`, never a force push. A packet that needs a line in a shared file (`main.rs`, `lib.rs`, the workspace `Cargo.toml`, this file's tables) adds only its own line.
 2. A packet whose dependency is not yet merged is cut from the dependency's branch and says so in its pull request. The certifier merges in dependency order.
-3. Every pull request quotes its gate: format check, clippy with warnings denied, the workspace test count, `om-freeze verify`, `check holes`, and its own "done when" evidence. Three planted faults, each failing a test, for anything that decides.
+3. Every pull request quotes its gate: format check, clippy with warnings denied, the test count of the crates in scope (touched crates and their direct dependents), `om-freeze verify`, `check holes`, and its own "done when" evidence. Three planted faults, each failing a test, for anything that decides.
 4. Author is not reviewer (R15). A second agent may write a review file under `evidence/review/` before the certifier returns; it never edits the reviewed text.
 5. Nothing measured decides anything unless its preregistration was frozen first with `om-freeze freeze <ID>` by someone other than the author of the measured code. A sitting on the M1 is one job at a time, never beside a baseline server.
 6. No figure reaches a preprint, a release note or the website unless it is a MEASURED row of §9 with its commit and evidence path. An INHERITED figure is named as inherited or left out.
@@ -4482,7 +4482,7 @@ Owner, 2026-12-19 15:41Z: testing on the 8 GB M1 is the bottleneck; build the ba
 - PR-MLX-3 `mlx2`, gather read, all 13 cases and the joint step, both checkpoints: ran to the end (about 93 min each). Outputs `evidence/cloud/port0/{8bit,4bit}-ours-A.txt`; f32 rows kept off the repo, their sha256 in those files.
 - Against the M1's committed run (`evidence/m1/mlx3/run/gather-sdpa/*-ours-A.txt`), `scripts/verify/port0_compare.py` → `evidence/cloud/port0/compare-m1.txt`: all 32 fed ids equal in 5 of 13 cases at 8 bit and 8 of 13 at 4 bit. Every case that differs first differs at a near-tie: the M1's pick is tied first or second among the CPU logits, 0 to 0.75 below the CPU's pick (bf16 steps of 0.125 at these magnitudes). This is the expected split of two bf16 backends free-running greedy; PR-MLX-3's judge is not applied, since its bounds were calibrated on Metal.
 - Tests with the `mlx` feature on the CPU build, both checkpoints present: 459 passed. The 12 `om-core` real-model tests pass (paged read refused by name, gather read run). 15 `om-server` tests stop at hole `Accel01` at attach: the accelerator record and the kernel-set key exist only for Metal, so serving MLX off the Mac is refused by name, as designed, until PORT-1.
-- CI: job `mlx-cpu` in `gate.yml` builds, lints and tests the four `mlx` crates and the parity runner on the CPU backend on every pull request (real-weights tests skip there).
+- CI: job `mlx-cpu` in `gate.yml` builds, lints and tests the four `mlx` crates and the parity runner on the CPU backend on every pull request that touches them or `native/` (real-weights tests skip there).
 
 **Owed on the M1 (nightly pass).** Q0 MLX suites at this PR's head: the macOS file list is unchanged, but `rt_mlx_device.h` now supplies the device at every former `Device::gpu` site.
 
