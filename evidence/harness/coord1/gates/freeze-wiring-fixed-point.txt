@@ -1,0 +1,14 @@
+om-loop gate v1
+program cargo
+arg test
+arg --offline
+arg -p
+arg om-freeze
+arg --test
+arg wiring
+arg --
+arg --exact
+arg modules_that_call_only_each_other_are_not_wired
+wall-seconds 1800
+inherit PATH
+expect-output test modules_that_call_only_each_other_are_not_wired ... ok

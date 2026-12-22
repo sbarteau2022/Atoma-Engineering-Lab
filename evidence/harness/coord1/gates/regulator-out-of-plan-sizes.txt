@@ -1,0 +1,18 @@
+om-loop gate v1
+program cargo
+arg test
+arg --offline
+arg -p
+arg om-regulator
+arg --test
+arg retired
+arg --test
+arg hold
+arg --
+arg --exact
+arg a_distance_outside_q32_31_is_refused_by_name_not_clamped
+arg hold_refusals_fail_closed
+wall-seconds 1800
+inherit PATH
+expect-output test a_distance_outside_q32_31_is_refused_by_name_not_clamped ... ok
+expect-output test hold_refusals_fail_closed ... ok

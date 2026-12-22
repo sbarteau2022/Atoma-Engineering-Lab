@@ -1,0 +1,22 @@
+om-loop gate v1
+program cargo
+arg test
+arg --offline
+arg -p
+arg om-regulator
+arg --test
+arg objective
+arg --test
+arg benefit
+arg --
+arg --exact
+arg a_negative_information_gain_or_beta_is_refused
+arg a_version_one_decision_with_an_information_gain_is_refused
+arg a_verdict_whose_terms_are_not_of_the_decisions_version_is_refused
+arg refusals_name_the_cause
+wall-seconds 1800
+inherit PATH
+expect-output test a_negative_information_gain_or_beta_is_refused ... ok
+expect-output test a_version_one_decision_with_an_information_gain_is_refused ... ok
+expect-output test a_verdict_whose_terms_are_not_of_the_decisions_version_is_refused ... ok
+expect-output test refusals_name_the_cause ... ok

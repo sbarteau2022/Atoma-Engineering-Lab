@@ -1,0 +1,22 @@
+om-loop gate v1
+program cargo
+arg test
+arg --offline
+arg -p
+arg om-freeze
+arg --test
+arg claims
+arg --test
+arg doc
+arg --
+arg --exact
+arg a_claim_citing_no_row_id_fails_by_name
+arg a_later_subsection_ends_the_claims_table
+arg the_claims_table_is_never_read_as_ledger
+arg k5_the_claims_table_is_not_ledger_and_a_malformed_row_is_still_checked
+wall-seconds 1800
+inherit PATH
+expect-output test a_claim_citing_no_row_id_fails_by_name ... ok
+expect-output test a_later_subsection_ends_the_claims_table ... ok
+expect-output test the_claims_table_is_never_read_as_ledger ... ok
+expect-output test k5_the_claims_table_is_not_ledger_and_a_malformed_row_is_still_checked ... ok

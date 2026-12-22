@@ -1,0 +1,86 @@
+--- a/crates/om-freeze/src/claims.rs
++++ b/crates/om-freeze/src/claims.rs
+@@ -120,14 +120,7 @@
+ pub fn extract_ledger(doc: &str) -> Result<Vec<LedgerRow>, String> {
+     let (section, start_line) = extract_section_body(doc, "## 9. ", 9)?;
+     let mut rows: Vec<LedgerRow> = Vec::new();
+-    // Only the first contiguous table of §9 is the ledger (same bound as
+-    // G-DOC-3 in doc.rs); §9.1's claims table must never be read as ledger.
+-    let ledger_lines = section
+-        .lines()
+-        .enumerate()
+-        .skip_while(|(_, l)| !l.starts_with('|'))
+-        .take_while(|(_, l)| l.starts_with('|'));
+-    for (idx, raw) in ledger_lines {
++    for (idx, raw) in section.lines().enumerate() {
+         let line_no = start_line + idx;
+         let cells = parse_table_row(raw);
+         if cells.len() < 5 {
+@@ -171,11 +164,7 @@
+             continue;
+         }
+         let row_id = cells[1].trim();
+-        // The header row is the only row allowed to name no ledger row. Any
+-        // other row whose Row cell is not `R-###` is a claim that cites
+-        // nothing: it is kept, and the ledger lookup reports it as
+-        // RowMissing, so it fails loud instead of being skipped.
+-        if cells[0].trim() == "Claim" && row_id == "Row" {
++        if !is_row_id(row_id) {
+             continue;
+         }
+         let text = cells[0].trim().to_string();
+@@ -247,12 +236,7 @@
+ /// Find the next `##` or `###` header at the start of a line (either ends a
+ /// subsection).
+ fn find_next_subsection_header(text: &str) -> Option<usize> {
+-    // The nearer of the two; `or_else` would skip a `###` that comes before
+-    // a later `##`.
+-    match (text.find("\n## "), text.find("\n### ")) {
+-        (Some(a), Some(b)) => Some(a.min(b)),
+-        (a, b) => a.or(b),
+-    }
++    text.find("\n## ").or_else(|| text.find("\n### "))
+ }
+ 
+ fn line_of_offset(doc: &str, offset: usize) -> usize {
+--- a/crates/om-freeze/src/doc.rs
++++ b/crates/om-freeze/src/doc.rs
+@@ -363,12 +363,7 @@
+ pub fn check_ledger(root: &Path, doc: &str) -> Result<Vec<Finding>, String> {
+     let labels = read_labels(doc)?;
+     let section = section_lines(doc, "## 9. ").ok_or("§9 (`## 9. `) not found")?;
+-    // The ledger is the first contiguous table of §9. Later tables in §9
+-    // (such as §9.1 Claims, packet R-1) are read by their own gate.
+-    let mut table = section
+-        .iter()
+-        .skip_while(|l| !l.starts_with('|'))
+-        .take_while(|l| l.starts_with('|'));
++    let mut table = section.iter().filter(|l| l.starts_with('|'));
+     let header = cells(table.next().ok_or("§9 has no ledger table")?);
+     let col = |name: &str| -> Result<usize, String> {
+         header
+@@ -382,9 +377,23 @@
+         col("Evidence")?,
+         col("Reproduce")?,
+     );
++    // Only ledger rows (first cell `R-###`) are read. §9 subsections (such
++    // as §9.1 Claims, added by packet R-1) have their own tables and are
++    // scanned by their own gate; this filter keeps them out of G-DOC-3.
+     let rows: Vec<Vec<String>> = table
+         .map(|l| cells(l))
+-        .filter(|c| !c.is_empty() && !c[0].chars().all(|ch| ch == '-' || ch == ':'))
++        .filter(|c| {
++            if c.is_empty() {
++                return false;
++            }
++            if c[0].chars().all(|ch| ch == '-' || ch == ':') {
++                return false;
++            }
++            let first = c[0].trim_matches('`');
++            first.starts_with("R-")
++                && first.len() > 2
++                && first[2..].chars().all(|ch| ch.is_ascii_digit())
++        })
+         .collect();
+     if rows.is_empty() {
+         return Err("§9 has no ledger row".into());

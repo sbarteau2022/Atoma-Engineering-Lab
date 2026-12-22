@@ -1,0 +1,14 @@
+om-loop gate v1
+program cargo
+arg test
+arg --offline
+arg -p
+arg om-harness
+arg --test
+arg suite
+arg --
+arg --exact
+arg agent_live::f_l9_a_call_cut_by_the_wall_is_shown_no_clock_reading
+wall-seconds 1800
+inherit PATH
+expect-output test agent_live::f_l9_a_call_cut_by_the_wall_is_shown_no_clock_reading ... ok

@@ -1,0 +1,133 @@
+--- a/crates/om-ir/src/regulator.rs
++++ b/crates/om-ir/src/regulator.rs
+@@ -1202,34 +1202,8 @@
+                 format!("terms={}, expected={want_terms}", terms.len()),
+             ));
+         }
+-        let objective = decision.beta().is_some();
+-        for (i, t) in terms.iter().enumerate() {
++        for t in terms {
+             t.terms.check()?;
+-            // The encoder writes each term by its own kind and the decoder
+-            // reads every term by the receipt version, so a term of the other
+-            // kind would encode to bytes that decode to something else.
+-            if t.terms.is_objective() != objective {
+-                return Err(refuse(
+-                    site,
+-                    "a term is not of the decision's version",
+-                    format!("option={i}, objective_decision={objective}"),
+-                ));
+-            }
+-        }
+-        if !objective {
+-            // A version-1 receipt has no info_gain field: a value here would
+-            // be dropped from the receipt without a trace.
+-            if let Some(i) = decision
+-                .options()
+-                .iter()
+-                .position(|o| o.cost().info_gain.is_some())
+-            {
+-                return Err(refuse(
+-                    site,
+-                    "a version-1 decision carries an information gain it cannot record",
+-                    format!("option={i}"),
+-                ));
+-            }
+         }
+         match mode {
+             Mode::Off | Mode::Shadow => {
+--- a/crates/om-regulator/src/benefit.rs
++++ b/crates/om-regulator/src/benefit.rs
+@@ -73,11 +73,6 @@
+     InformationGainNull,
+     /// A draft needs the holding governor's acceptance, and none was given.
+     AcceptanceNull,
+-    /// `I` is below zero. Information gain is a mutual information and is
+-    /// not negative; a negative value is refused, not clamped.
+-    InformationGainNegative { raw: i64 },
+-    /// `β` is below zero, which would reward cost (POSTULATE C needs `β ≥ 0`).
+-    BetaNegative { raw: i64 },
+     /// Mode Off computes nothing.
+     ModeOff,
+     /// A sum left its range.
+@@ -122,10 +117,6 @@
+             Self::AcceptanceNull => {
+                 write!(f, "{s}: acceptance is null")
+             }
+-            Self::InformationGainNegative { raw } => {
+-                write!(f, "{s}: information gain is negative (raw={raw})")
+-            }
+-            Self::BetaNegative { raw } => write!(f, "{s}: beta is negative (raw={raw})"),
+             Self::ModeOff => write!(f, "{s}: mode Off computes nothing"),
+             Self::Overflow { what } => write!(f, "{s}: {what} overflows"),
+             Self::Refused(e) => write!(f, "{s}: {e}"),
+@@ -171,9 +162,7 @@
+         return Err(BenefitRefusal::ExpectedOutOfRange { raw: expected.0 });
+     }
+     let g = i128::from(Q32_31::ONE.0) + i128::from(expected.0);
+-    // Floor, as documented: `/` truncates toward zero, which differs for the
+-    // negative F that J-10a admits. `g > 0`, so `div_euclid` is the floor.
+-    let q = (i128::from(f_total) << 31).div_euclid(g);
++    let q = (i128::from(f_total) << 31) / g;
+     i64::try_from(q).map_err(|_| BenefitRefusal::Overflow {
+         what: "F per token",
+     })
+@@ -203,12 +192,6 @@
+         _ => 0,
+     };
+     let info = cost.info_gain.ok_or(BenefitRefusal::InformationGainNull)?;
+-    if info.0 < 0 {
+-        return Err(BenefitRefusal::InformationGainNegative { raw: info.0 });
+-    }
+-    if beta.0 < 0 {
+-        return Err(BenefitRefusal::BetaNegative { raw: beta.0 });
+-    }
+     let level = if draft_len == 0 {
+         Q32_31::ZERO
+     } else {
+--- a/crates/om-regulator/src/epistemic.rs
++++ b/crates/om-regulator/src/epistemic.rs
+@@ -33,8 +33,6 @@
+     LnArgument { raw: i64 },
+     /// A product or a sum does not fit in Q32.31. Not clamped.
+     Overflow { term: &'static str },
+-    /// `P⁻` is a variance and is below zero. Not clamped to zero.
+-    VarianceNegative { raw: i64 },
+ }
+ 
+ impl std::fmt::Display for EpistemicRefusal {
+@@ -62,9 +60,6 @@
+             }
+             EpistemicRefusal::Overflow { term } => {
+                 write!(f, "{site}: the {term} term overflows")
+-            }
+-            EpistemicRefusal::VarianceNegative { raw } => {
+-                write!(f, "{site}: the predictive variance is negative (raw={raw})")
+             }
+         }
+     }
+@@ -126,13 +121,6 @@
+         return Err(EpistemicRefusal::DraftTooLong { length: draft_len });
+     }
+     let a = acceptance.ok_or(EpistemicRefusal::AcceptanceNull)?;
+-    // A negative variance would give `I < 0`, a gain that lowers knowledge,
+-    // or an `ln` argument below one; it is refused, never clamped.
+-    if predictive_variance.0 < 0 {
+-        return Err(EpistemicRefusal::VarianceNegative {
+-            raw: predictive_variance.0,
+-        });
+-    }
+     if let RhoEstimate::NotYetEstimable(why) = rho {
+         return Err(EpistemicRefusal::RhoNull { why });
+     }
+@@ -240,10 +228,6 @@
+             (
+                 information_gain(Some(Q32_31::HALF), 17, rho_present(), Q32_31::ONE),
+                 "above 16",
+-            ),
+-            (
+-                information_gain(Some(Q32_31::HALF), 2, rho_present(), Q32_31(-1)),
+-                "variance is negative",
+             ),
+         ];
+         for (got, needle) in cases {
