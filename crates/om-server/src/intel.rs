@@ -544,7 +544,11 @@ pub fn model_report(
         },
         max_running: request.max_running,
         checkpoint_stride: request.checkpoint_stride,
-        states_outside_pool: 0,
+        // What `serve --engine mlx` keeps by default; the oracle keeps none.
+        states_outside_pool: match purpose {
+            Purpose::Serve => crate::mlx::MlxConfig::default().states_outside_pool(),
+            Purpose::Verify => 0,
+        },
     };
     let _ = writeln!(
         out,

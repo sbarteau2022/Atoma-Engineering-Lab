@@ -382,6 +382,15 @@ pub struct MlxConfig {
     pub sched_policy: om_drive::SchedPolicy,
 }
 
+impl MlxConfig {
+    /// Recurrent states of each running sequence in memory beside the
+    /// snapshot pool: its last two stay arrays, and a step enqueued ahead has
+    /// made one more (packet RES, ONE_MIND.md 8.4.25).
+    pub fn states_outside_pool(&self) -> u32 {
+        2 * u32::from(self.state_residency) + u32::from(self.overlap)
+    }
+}
+
 impl Default for MlxConfig {
     fn default() -> Self {
         Self {
@@ -872,9 +881,7 @@ pub fn plan_sourced(
             max_running: cfg.max_running,
             checkpoint_stride: has_recurrent
                 .then_some(intel_stride(reuse_stride.unwrap_or(context_pages))),
-            // The last two states stay arrays beside their pool rows, and a
-            // step enqueued ahead has made one more.
-            states_outside_pool: 2 * u32::from(cfg.state_residency) + u32::from(cfg.overlap),
+            states_outside_pool: cfg.states_outside_pool(),
         },
     )?;
     let max_running = match cfg.max_running {
@@ -1637,6 +1644,7 @@ mod tests {
     /// main's before the literals were moved, input for input, refusals
     /// included. The repository holds no configuration of the proven
     /// checkpoints, so the models are the real extracts of `om-discover`.
+    /// That plan counted no state outside the pool, so none is made here.
     #[test]
     fn each_proven_row_plans_as_main_did() {
         let want: Vec<&str> = include_str!("../testdata/mlx-plan-0b7998f.txt")
@@ -1670,6 +1678,8 @@ mod tests {
                                     context_tokens: ctx,
                                     prefix,
                                     checkpoint_stride: stride,
+                                    state_residency: false,
+                                    overlap: false,
                                     ..MlxConfig::default()
                                 };
                                 let r = plan(&model, &facts, 1 << 30, budget, &cfg);
@@ -1690,6 +1700,39 @@ mod tests {
                 assert_eq!(g, w, "{}", p.name);
             }
         }
+    }
+
+    /// Packet RES. As served, each sequence of a recurrent model needs room
+    /// for three more states than its pool rows.
+    #[test]
+    fn the_plan_counts_the_states_kept_as_arrays() {
+        let facts = read_facts(&proven_towers(), &PROVEN[0]).unwrap();
+        let json = include_str!("../../om-discover/testdata/qwen3_6_moe_text_config.json");
+        let model = om_discover::from_config_json(json).unwrap().facts();
+        let per_sequence = |state_residency, overlap| {
+            let cfg = MlxConfig {
+                context_tokens: 2048,
+                state_residency,
+                overlap,
+                ..MlxConfig::default()
+            };
+            // One sequence fits, so the refusal states the bytes it needs.
+            let e = plan(&model, &facts, 1 << 30, Some(2_500_000_000), &cfg)
+                .unwrap_err()
+                .to_string();
+            let tail = e.split_once("per_sequence_bytes=").expect(&e).1;
+            let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse::<u64>().unwrap()
+        };
+        let pool_only = per_sequence(false, false);
+        const STATE: u64 = 65_863_680;
+        assert_eq!(per_sequence(false, true), pool_only + STATE);
+        assert_eq!(per_sequence(true, false), pool_only + 2 * STATE);
+        let served = MlxConfig::default();
+        assert_eq!(
+            per_sequence(served.state_residency, served.overlap),
+            pool_only + 3 * STATE
+        );
     }
 
     /// Packet B1-FACTS. Each fact is reported with where it was read.

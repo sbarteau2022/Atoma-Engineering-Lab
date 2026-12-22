@@ -98,9 +98,12 @@ fn attach(dir: &Path) -> (EngineSpec, Identity) {
     (spec, identity)
 }
 
+/// Each step's two digests.
+type Receipts = Vec<(Digest32, Digest32)>;
+
 struct Record {
     /// By request: its tokens, and every step's receipt and state digest.
-    requests: Vec<(Vec<u32>, Vec<(Digest32, Digest32)>)>,
+    requests: Vec<(Vec<u32>, Receipts)>,
     decisions: Vec<u8>,
     states: StateCounts,
     /// Steps computed ahead and used; rows that ran in passes of several.
