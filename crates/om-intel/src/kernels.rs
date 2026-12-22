@@ -270,7 +270,7 @@ const MLX: Entry = Entry {
 /// on the cloud container's MLX 0.32.5 CPU backend (Linux x86-64), at a pin
 /// holding every CPU entry's code (`rt_mlx_model_executor.cpp`,
 /// `rt_paged_sdpa_portable.cpp`, `rt_accel_mlx.cpp`).
-const MLX_CPU_SERVED: &[(SubstrateClass, &str)] = &[(LINUX_X86_64, "R-050")];
+const MLX_CPU_SERVED: &[(SubstrateClass, &str)] = &[(LINUX_X86_64, "R-052")];
 
 /// Row invariance on the MLX CPU device. Off Metal the executor joins no
 /// rows: it sets `rows_` only under the paged read (`rt_mlx_model_executor.cpp`
@@ -1905,10 +1905,10 @@ mod tests {
                 assert!(!e.phases.contains(&Phase::Verify), "{}", e.variant);
                 let rows: Vec<&str> = e.certified.iter().map(|(_, r)| *r).collect();
                 // PORT-1: the MLX CPU device's entries, certified on the
-                // cloud container's class by R-050 alone, and none of the
+                // cloud container's class by R-052 alone, and none of the
                 // Metal kernels among them.
                 if e.device == Device::Accelerator(AcceleratorKind::MlxCpu) {
-                    assert_eq!(e.certified, &[(LINUX_X86_64, "R-050")], "{}", e.variant);
+                    assert_eq!(e.certified, &[(LINUX_X86_64, "R-052")], "{}", e.variant);
                     assert!(
                         ![
                             KernelVariant::MlxQmv,

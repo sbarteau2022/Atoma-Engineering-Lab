@@ -1202,10 +1202,10 @@ fn the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows() {
     // rows their parity runs are recorded in.
     for e in VARIANTS {
         let rows: Vec<&str> = e.certified.iter().map(|(_, row)| *row).collect();
-        // PORT-1: every entry on the MLX CPU device is certified by R-050,
+        // PORT-1: every entry on the MLX CPU device is certified by R-052,
         // PR-MLX-3 judged on that device.
         if e.device == Device::Accelerator(AcceleratorKind::MlxCpu) {
-            assert_eq!(rows, ["R-050"], "{}", e.variant);
+            assert_eq!(rows, ["R-052"], "{}", e.variant);
             continue;
         }
         let expected: &[&str] = match e.variant {

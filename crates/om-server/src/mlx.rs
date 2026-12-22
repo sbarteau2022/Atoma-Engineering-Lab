@@ -135,7 +135,7 @@ pub const PROVEN: &[Proven] = &[
         kernel_answer: "77223f953303d476708f7c401634dda11691987ec37439d398f298fc82bd2cb9",
         off_metal: &[DeviceProof {
             device: AcceleratorKind::MlxCpu,
-            row: "R-050",
+            row: "R-052",
             kernel_answer: "ea73ebddd3eb0c560bdc2b961d636cbe36cdf5d504c90b7da4b6c29c1725ab6d",
             run_files: "evidence/cloud/port1/",
         }],
@@ -149,7 +149,7 @@ pub const PROVEN: &[Proven] = &[
         kernel_answer: "efc9f28742677c91d9aea111ba2a178d8580616aaf665adc0a6d76780635b68b",
         off_metal: &[DeviceProof {
             device: AcceleratorKind::MlxCpu,
-            row: "R-050",
+            row: "R-052",
             kernel_answer: "7126bb5c0ce8835d55049e46da57472a51aa89de670436111c8083765c00e641",
             run_files: "evidence/cloud/port1/",
         }],
@@ -1217,7 +1217,7 @@ mod tests {
                 p.pinned_answer()
             );
             let cpu = p.on(AcceleratorKind::MlxCpu).unwrap();
-            assert_eq!(cpu.row, "R-050");
+            assert_eq!(cpu.row, "R-052");
             assert_ne!(
                 cpu.kernel_answer, p.kernel_answer,
                 "MLX's CPU backend rounds otherwise"
@@ -1569,7 +1569,7 @@ mod tests {
         );
     }
 
-    /// The cloud container of R-050 with the MLX CPU build: Linux x86-64,
+    /// The cloud container of R-052 with the MLX CPU build: Linux x86-64,
     /// both backends compiled in. Its accelerator record is what
     /// `rt_accel_mlx.cpp` stated there (`OM_MLX_DEVICE=cpu`, MLX 0.32.5).
     fn cloud_mlx_cpu() -> (Substrate, Accelerator) {
