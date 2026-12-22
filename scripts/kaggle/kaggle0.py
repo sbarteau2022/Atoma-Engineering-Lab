@@ -78,13 +78,20 @@ def main():
 
     step("0-machine", "nvidia-smi; ldd --version | head -1; nproc; free -g; python3 --version", env)
     step("1-rust", "curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal && ~/.cargo/bin/rustc -V", env)
+    # MLX's CUDA kernels are compiled at run time by NVRTC. MLX 0.32.5 (backend/cuda/jit_module.cpp,
+    # include_path_args) takes the CUDA headers from <site-packages>/nvidia/cuda_runtime/include next to
+    # libmlx, and only without them from CUDA_HOME/CUDA_PATH or /usr/local/cuda. mlx-cuda-12 does not
+    # depend on the runtime wheel, so run 2 fell through to Kaggle's /usr/local/cuda, which is CUDA 13,
+    # and NVRTC 12.9 failed on its cuda_fp8.hpp. The CUDA 12.9 runtime wheel ships those headers.
     # MLX goes into its own --target directory with the image's pip: no venv (run 1's `python3 -m venv` died in
     # 0 s, most likely no ensurepip on Kaggle's image). PY runs Python with that directory first on the path.
     pylib = f"{WORK}/pylib"
     env["PYTHONPATH"] = pylib
     py = "python3"
     step("1-mlx", f"set -x; python3 --version; python3 -m pip --version; "
-         f"python3 -m pip install --quiet --target {pylib} 'mlx[cuda12]==0.32.5' huggingface_hub && "
+         f"python3 -m pip install --quiet --target {pylib} 'mlx[cuda12]==0.32.5' "
+         f"'nvidia-cuda-runtime-cu12==12.9.*' huggingface_hub && "
+         f"ls {pylib}/nvidia/cuda_runtime/include/cuda_fp8.hpp && "
          f"python3 -c 'import mlx.core as mx; print(mx.__version__, mx.default_device(), mx.is_available(mx.gpu))'",
          env)
     root = subprocess.run([py, "-c", "import mlx.core, os; print(os.path.dirname(mlx.core.__file__))"],
