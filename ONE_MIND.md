@@ -2190,7 +2190,7 @@ Status: **FROZEN 2026-12-22** by the audit thread, which wrote none of this bloc
 <!-- PREREG:PR-INF-1-M1d:BEGIN -->
 ### PR-INF-1-M1d — Today's served engine against mlx-lm on the M1, two arms
 
-Status: DRAFT 2026-12-22, written by the thread "Certify current MLX throughput numbers". Freezes on a non-author's review, before any timed number of any arm. From the freeze commit no arm, cell, metric, condition or verdict rule changes; a change is a new block.
+Status: **FROZEN 2026-12-22** by the audit thread, which wrote none of this block or its m1d runner, reader and test changes, at the commit that introduced this line and before any timed number of any arm (`evidence/review/pr-inf-1-m1d-freeze.txt`). Read at 83ba8f46: the four inf1 tests pass and 5 of 5 one-at-a-time mutants are killed (seed, `now` in the client and runner, the band for m1d, the order table). The claim that the band covers the 3-to-2 place imbalance is the author's assumption, not a measurement; the five round ratios are published so a reader can see it. History before this line: DRAFT 2026-12-22, written by the thread "Certify current MLX throughput numbers". Freezes on a non-author's review, before any timed number of any arm. From the freeze commit no arm, cell, metric, condition or verdict rule changes; a change is a new block.
 
 **Why a new block.** PR-INF-1-M1c (frozen 2026-12-22 at `05170a1f`) needs arm C, oMLX 0.8.5, and oMLX is not installed on the M1. The owner declined its reinstall on 2026-12-22 ("No, skip oMLX"). M1c therefore stays frozen and unsat, and this block takes its place with arm C removed. Nothing else changes. mlx-lm stays the reference baseline, as in PR-BASE-1 (amendment 2).
 
