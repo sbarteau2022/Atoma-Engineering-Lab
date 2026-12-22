@@ -1,0 +1,570 @@
+//! Coordinated `om-loop` runs (packet COORD-3, evidence/review/coord-r22.txt
+//! sections 3.4 and 5) driven as the program they are: the `--coord-*`
+//! options on one run with no coordinator, and `om-loop dispatch --coord`
+//! as the coordinator of its children over the spool bus, against the
+//! protocol peer with one routed script per slice (a conformance fixture,
+//! not a model: each test chooses every reply). Each child is a real
+//! `om-loop` run, the coordinator the real one with the rule answerer, and
+//! `dispatch verify` replays both.
+//!
+//! Provenance: written in this repository 2026-12-22, packet COORD-3, from
+//! evidence/review/coord-r22.txt. Every file below is written by the test;
+//! the clean engineering manifest is the PH-2 case kept in the repository.
+
+use super::common::*;
+use super::dispatch::{
+    code, decomposition, dispatch, repo, s, shown, template_with, RoutedPeer, ALPHA, A_SCRIPT,
+};
+use om_harness::coord::{read_tap_chain, CoordLog};
+use om_harness::{replay_loop, DirStore, LoopLog};
+use om_harness_model::dispatch::{digest_from_hex, verify};
+use om_ir::harness::Digest32;
+use om_ir::harness_loop::bus::{BusBody, BusMessage, CoordKind, Trigger, Verdict};
+use om_ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const ONE_SLICE: &str = "\
+slice packet-a
+interior ledger.md
+interior src/a.rs
+new src/a/
+";
+
+const TASK: &str =
+    "MARKER-ALPHA: raise a() to ten, add the extra module and send the clean manifest.";
+
+fn clean_manifest() -> String {
+    std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/harness/ph2/cases/clean.json"),
+    )
+    .unwrap()
+}
+
+fn call(id: &str, tool: &str, args: serde_json::Value) -> String {
+    format!("call\t{id}\t{tool}\t{args}")
+}
+
+fn attempt(id: &str, answers: u32, summary: &str) -> String {
+    call(
+        id,
+        "finish",
+        serde_json::json!({
+            "answers": answers,
+            "cause": format!("the check of attempt {answers}"),
+            "changes": format!("change {answers}"),
+            "summary": summary,
+        }),
+    )
+}
+
+/// The replies of a run that stalls at the gate, is told to redesign,
+/// proposes, then edits and passes: an empty manifest twice (the second
+/// stalls: limit 1), a proposal, the edit, the clean manifest.
+fn stall_redesign_finish() -> Vec<String> {
+    vec![
+        attempt("f0", 0, "{}"),
+        call("c1", "shell", serde_json::json!({"script": "echo look"})),
+        attempt("f1", 1, "{}"),
+        call(
+            "p1",
+            "propose",
+            serde_json::json!({
+                "approach": "edit a() and the ledger, then send the clean manifest",
+                "why": "the check refuses an empty manifest, twice",
+            }),
+        ),
+        call("c2", "shell", serde_json::json!({"script": A_SCRIPT})),
+        attempt("f2", 2, &clean_manifest()),
+    ]
+}
+
+fn hex(text: &str) -> Digest32 {
+    digest_from_hex(text.trim()).unwrap_or_else(|| panic!("not a digest: {text:?}"))
+}
+
+/// A run's plan and chain, read against its head and replayed.
+fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
+    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+    assert_eq!(again.log.head(), head, "replay gave another chain");
+    (plan, log)
+}
+
+fn outcome(log: &LoopLog) -> LoopOutcome {
+    match log.entries().last().unwrap().body().kind {
+        EntryKind::Close { outcome, .. } => outcome,
+        ref other => panic!("the chain ends in {other:?}"),
+    }
+}
+
+fn redesigns(log: &LoopLog) -> Vec<(u32, Trigger)> {
+    log.entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Redesign { number, trigger } => Some((*number, *trigger)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn inbox_bodies(log: &LoopLog) -> Vec<u8> {
+    log.entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Inbox { body, .. } => Some(*body),
+            _ => None,
+        })
+        .collect()
+}
+
+fn last_attempt_passed(log: &LoopLog) -> bool {
+    log.entries()
+        .iter()
+        .rev()
+        .find_map(|e| match &e.body().kind {
+            EntryKind::Attempt(a) => Some(matches!(a.result, GateResult::Passed(_))),
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
+fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+    Command::new(recorder_path())
+        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+        .arg(out)
+        .args(["--context-window", "8192", "--tokens-unlimited"])
+        .args(extra)
+        .arg(task)
+        .output()
+        .expect("om-loop did not start")
+}
+
+fn task_file(dir: &TempDir) -> PathBuf {
+    let path = dir.path().join("task.txt");
+    std::fs::write(&path, TASK).unwrap();
+    path
+}
+
+/// The arm with a coordination policy and no coordinator (PR-COORD-1's
+/// C1): no wait, the run's own proposal on silence. The stall becomes a
+/// redesign, the proposal is sent to a spool nobody reads, the run proceeds
+/// on its own proposal and passes; the tap holds the run's whole chain and
+/// the record replays with no spool.
+#[test]
+fn a_coordinated_run_with_no_coordinator_redesigns_on_its_own_proposal() {
+    let lines = stall_redesign_finish();
+    let fixtures: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let peer = Peer::start(&fixtures);
+    let dir = TempDir::new("coord-c1");
+    let out = dir.path().join("run");
+    let spool = dir.path().join("spool");
+    let o = om_loop(
+        &peer,
+        &out,
+        &task_file(&dir),
+        &[
+            "--verifier",
+            "engineering_verify",
+            "--stall-limit",
+            "1",
+            "--coord-agent",
+            "solo",
+            "--coord-spool",
+            s(&spool),
+            "--coord-wait-ms",
+            "0",
+        ],
+    );
+    assert!(o.status.success(), "{}", shown(&o));
+    let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
+    assert!(text.contains("outcome: Finished"), "{text}");
+    assert!(text.contains("replay: the same chain"), "{text}");
+    assert!(
+        text.contains("coord: agent=solo spool=")
+            && text.contains("wait_ms=0 on_silence=own max_redesigns=2 same_approach=2 nudges=off"),
+        "{text}"
+    );
+    let (plan, log) = read_run(&out);
+    assert!(plan.parts().policy.coord.is_some());
+    assert_eq!(outcome(&log), LoopOutcome::Finished);
+    assert_eq!(redesigns(&log), [(1, Trigger::StallLimit { stalled: 1 })]);
+    assert!(inbox_bodies(&log).is_empty(), "nothing could answer");
+    assert!(last_attempt_passed(&log));
+    // The tap is the chain, entry for entry.
+    let tapped = read_tap_chain(&spool, b"solo").unwrap().unwrap();
+    assert_eq!(tapped.head(), log.head());
+    // The proposal and the done message are in up/, in order.
+    let up: Vec<PathBuf> = {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(spool.join("solo/up"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        v.sort();
+        v
+    };
+    let kinds: Vec<&'static str> = up
+        .iter()
+        .map(
+            |p| match BusMessage::decode(&std::fs::read(p).unwrap()).unwrap().body {
+                BusBody::Proposal(_) => "proposal",
+                BusBody::Done { .. } => "done",
+                _ => "other",
+            },
+        )
+        .collect();
+    assert_eq!(kinds, ["proposal", "done"]);
+    // The same spool again: refused before anything is written.
+    let again = dir.path().join("again");
+    let o = om_loop(
+        &peer,
+        &again,
+        &task_file(&dir),
+        &[
+            "--verifier",
+            "engineering_verify",
+            "--stall-limit",
+            "1",
+            "--coord-agent",
+            "solo",
+            "--coord-spool",
+            s(&spool),
+            "--coord-wait-ms",
+            "0",
+        ],
+    );
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("another run"),
+        "{}",
+        shown(&o)
+    );
+    assert!(!again.join("plan.bin").exists());
+}
+
+#[test]
+fn the_coordination_options_are_refused_by_name_before_anything_is_written() {
+    let peer = Peer::start(&["finish-call"]);
+    let dir = TempDir::new("coord-refusals");
+    let spool = dir.path().join("spool");
+    let cases: [(&[&str], &str); 7] = [
+        (&["--coord-agent", "a"], "--coord-agent needs --coord-spool"),
+        (
+            &["--coord-spool", s(&spool)],
+            "--coord-spool needs --coord-agent",
+        ),
+        (&["--coord-nudges"], "--coord-nudges needs --coord-agent"),
+        (
+            &[
+                "--coord-agent",
+                "a",
+                "--coord-spool",
+                s(&spool),
+                "--coord-nudges",
+            ],
+            "needs --coord-wait-ms",
+        ),
+        (
+            &[
+                "--coord-agent",
+                "a",
+                "--coord-spool",
+                s(&spool),
+                "--coord-wait-ms",
+                "0",
+            ],
+            "no trigger could ever start a redesign",
+        ),
+        (
+            &[
+                "--coord-agent",
+                "a",
+                "--coord-spool",
+                s(&spool),
+                "--coord-wait-ms",
+                "0",
+                "--coord-nudges",
+                "--legacy-history",
+            ],
+            "--coord-agent and --legacy-history",
+        ),
+        (
+            &[
+                "--coord-agent",
+                "a",
+                "--coord-spool",
+                s(&spool),
+                "--coord-wait-ms",
+                "0",
+                "--coord-nudges",
+                "--coord-on-silence",
+                "later",
+            ],
+            "--coord-on-silence is own or close",
+        ),
+    ];
+    for (i, (extra, want)) in cases.iter().enumerate() {
+        let out = dir.path().join(format!("run-{i}"));
+        let o = om_loop(&peer, &out, &task_file(&dir), extra);
+        assert_eq!(code(&o), 2, "{extra:?}: {}", shown(&o));
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains(want),
+            "{extra:?}: {}",
+            shown(&o)
+        );
+        assert!(!out.exists(), "{extra:?} wrote its directory");
+    }
+    assert!(!spool.exists());
+}
+
+/// A coordinator policy file with the given grace, repeat count and
+/// children's settings.
+fn policy_file(
+    dir: &Path,
+    repeat_count: u32,
+    wait_ms: u64,
+    silence: &str,
+    nudges: &str,
+) -> PathBuf {
+    let path = dir.join("coord.txt");
+    std::fs::write(
+        &path,
+        format!(
+            "om-loop dispatch coord v1\nrepeat-window 16\nrepeat-count {repeat_count}\nfailing-streak 16\ngrace-turns 8\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms {wait_ms}\non-silence {silence}\nmax-redesigns 2\nsame-approach 2\nnudges {nudges}\n"
+        ),
+    )
+    .unwrap();
+    path
+}
+
+fn coord_log(out: &Path) -> CoordLog {
+    let head = hex(&std::fs::read_to_string(out.join("coord/coord.head")).unwrap());
+    CoordLog::read_verified(&out.join("coord/coord.log"), head).unwrap()
+}
+
+fn sent_bodies(out: &Path, log: &CoordLog) -> Vec<BusBody> {
+    let store = DirStore::open(out.join("coord/store")).unwrap();
+    log.entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            CoordKind::Sent { message, .. } => {
+                let bytes = om_harness::DeliverableStore::get(&store, message)
+                    .unwrap()
+                    .expect("a sent message is in the store");
+                Some(BusMessage::decode(&bytes).unwrap().body)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The headline of COORD-3: one coordinated child that stalls, is told to
+/// redesign, proposes, is approved by the dispatcher's coordinator (the
+/// rule answerer) through the spool, and finishes; the record is version
+/// 3, and `dispatch verify` replays the child and the coordinator and
+/// refuses an edited coordinator chain, policy file and tap by name.
+#[test]
+fn a_dispatched_child_that_stalls_is_approved_by_the_coordinator_and_finishes() {
+    let peer = RoutedPeer::start(&[(ALPHA, stall_redesign_finish())]);
+    let dir = TempDir::new("coord-dispatch");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
+    let tpl = template_with(
+        dir.path(),
+        "template.txt",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK)],
+        &["--verifier", "engineering_verify", "--stall-limit", "1"],
+    );
+    // Close on silence and a long wait: the run finishes only if the
+    // coordinator answers.
+    let policy = policy_file(dir.path(), 16, 30_000, "close", "off");
+    let out = dir.path().join("out");
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    let record = std::fs::read_to_string(out.join("dispatch.record")).unwrap();
+    assert!(record.starts_with("om-dispatch record v3\n"), "{record}");
+    assert!(
+        record.contains("\narg --coord-agent\narg packet-a\narg --coord-spool\narg spool\n"),
+        "{record}"
+    );
+
+    let run = out.join("slices/packet-a/run");
+    let (_, log) = read_run(&run);
+    assert_eq!(outcome(&log), LoopOutcome::Finished);
+    assert_eq!(redesigns(&log), [(1, Trigger::StallLimit { stalled: 1 })]);
+    assert!(last_attempt_passed(&log));
+    assert_eq!(inbox_bodies(&log).len(), 1, "the answer, taken in");
+
+    let clog = coord_log(&out);
+    let sent = sent_bodies(&out, &clog);
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [BusBody::Answer {
+                verdict: Verdict::Approve,
+                ..
+            }]
+        ),
+        "{sent:?}"
+    );
+    let took = clog
+        .entries()
+        .iter()
+        .filter(|e| matches!(e.body().kind, CoordKind::Took { .. }))
+        .count();
+    assert_eq!(took, 2, "the proposal and the done message");
+
+    let v = verify(&out).unwrap();
+    let c = v.coordinator.expect("a coordinated record");
+    assert!(c.contains(&format!("replayed to {}", clog.head())), "{c}");
+    assert_eq!(v.merge, "merged");
+    let o = Command::new(recorder_path())
+        .args(["dispatch", "verify", s(&out)])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", shown(&o));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("coordinator: replayed to"));
+
+    // Tampers, each named.
+    let flip = |path: &Path, at: usize| {
+        let mut b = std::fs::read(path).unwrap();
+        let i = at.min(b.len() - 1);
+        b[i] ^= 1;
+        std::fs::write(path, b).unwrap();
+    };
+    {
+        let copy = dir.path().join("tamper-log");
+        copy_tree(&out, &copy);
+        flip(&copy.join("coord/coord.log"), 40);
+        let e = verify(&copy).err().unwrap();
+        assert!(
+            e.starts_with("the coordinator:") && e.contains("coord/coord.log"),
+            "{e}"
+        );
+    }
+    {
+        let copy = dir.path().join("tamper-policy");
+        copy_tree(&out, &copy);
+        let p = copy.join("plan/coord.txt");
+        let t = std::fs::read_to_string(&p)
+            .unwrap()
+            .replace("grace-turns 8", "grace-turns 9");
+        std::fs::write(&p, t).unwrap();
+        let e = verify(&copy).err().unwrap();
+        assert!(
+            e.contains("plan/coord.txt is not the plan's policy file"),
+            "{e}"
+        );
+    }
+    {
+        let copy = dir.path().join("tamper-tap");
+        copy_tree(&out, &copy);
+        let tap = copy.join("spool/packet-a/tap");
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&tap)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        files.sort();
+        std::fs::remove_file(files.last().unwrap()).unwrap();
+        let e = verify(&copy).err().unwrap();
+        assert!(e.contains("agent packet-a"), "{e}");
+    }
+}
+
+/// The coordinator's nudge: a child with nudges on calls the same command
+/// three times; the coordinator sends one repeated-call nudge through the
+/// spool, the child takes it in at a turn start (an `Inbox` entry) and the
+/// model's next request shows it; the child then changes course and
+/// finishes. Both chains replay under `dispatch verify`.
+#[test]
+fn the_coordinator_nudges_a_child_that_repeats_a_call() {
+    let same = || call("c", "shell", serde_json::json!({"script": "echo same"}));
+    let lines = vec![
+        same(),
+        same(),
+        same(),
+        // A slow reply: the nudge is in down/ before the next turn starts.
+        "slow\t1500".to_string(),
+        call("c5", "shell", serde_json::json!({"script": A_SCRIPT})),
+        "finish-call".to_string(),
+    ];
+    let peer = RoutedPeer::start(&[(ALPHA, lines)]);
+    let dir = TempDir::new("coord-nudge");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
+    let tpl = template_with(
+        dir.path(),
+        "template.txt",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK)],
+        &[],
+    );
+    let policy = policy_file(dir.path(), 3, 0, "own", "on");
+    let out = dir.path().join("out");
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    assert!(std::fs::read_to_string(out.join("dispatch.record"))
+        .unwrap()
+        .contains("\narg --coord-nudges\n"));
+
+    let clog = coord_log(&out);
+    let sent = sent_bodies(&out, &clog);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let BusBody::Nudge { text, .. } = &sent[0] else {
+        panic!("not a nudge: {sent:?}")
+    };
+    let text = String::from_utf8(text.clone()).unwrap();
+    assert!(
+        text.starts_with("Coordinator nudge (repeated_call)"),
+        "{text}"
+    );
+
+    let run = out.join("slices/packet-a/run");
+    let (_, log) = read_run(&run);
+    assert_eq!(outcome(&log), LoopOutcome::Finished);
+    assert!(redesigns(&log).is_empty());
+    assert_eq!(inbox_bodies(&log).len(), 1, "the nudge, taken in once");
+    // The request after it carries the nudge's words.
+    let mut requests: Vec<PathBuf> = std::fs::read_dir(run.join("transcript"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().ends_with("-request.json"))
+        .collect();
+    requests.sort();
+    let shown_at: Vec<usize> = requests
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| {
+            std::fs::read_to_string(p)
+                .unwrap()
+                .contains("Coordinator nudge (repeated_call)")
+        })
+        .map(|(i, _)| i + 1)
+        .collect();
+    assert!(
+        shown_at.first().is_some_and(|n| *n >= 4),
+        "the nudge is shown from request 4 or 5 on: {shown_at:?}"
+    );
+
+    let v = verify(&out).unwrap();
+    assert!(v.coordinator.unwrap().contains("sent 1"));
+}
+
+/// A copy of a directory tree.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
