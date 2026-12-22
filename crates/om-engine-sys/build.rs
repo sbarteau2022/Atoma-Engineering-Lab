@@ -43,10 +43,18 @@ fn mlx_lib_file() -> &'static str {
     }
 }
 
-/// The device the MLX arrays live on (packet PORT-0, `native/rt/rt_mlx_device.h`).
+/// The device the MLX arrays live on (packets PORT-0 and PORT-2,
+/// `native/rt/rt_mlx_device.h`).
+#[derive(Clone, Copy, PartialEq)]
+enum MlxDevice {
+    Metal,
+    Cpu,
+    Cuda,
+}
+
 /// macOS is Metal and takes no setting. Everywhere else `OM_MLX_DEVICE` must
-/// name it; `cpu` is the only one built so far. Nothing is guessed.
-fn mlx_device_cpu() -> bool {
+/// name it: `cpu` or `cuda`. Nothing is guessed.
+fn mlx_device() -> MlxDevice {
     println!("cargo:rerun-if-env-changed=OM_MLX_DEVICE");
     let device = std::env::var("OM_MLX_DEVICE").ok();
     if target_is_macos() {
@@ -55,13 +63,14 @@ fn mlx_device_cpu() -> bool {
             "om-engine-sys build: on macOS the MLX device is Metal (OM_MLX_DEVICE={})",
             device.unwrap_or_default()
         );
-        return false;
+        return MlxDevice::Metal;
     }
     match device.as_deref() {
-        Some("cpu") => true,
+        Some("cpu") => MlxDevice::Cpu,
+        Some("cuda") => MlxDevice::Cuda,
         other => panic!(
-            "om-engine-sys build: an MLX build off macOS needs OM_MLX_DEVICE=cpu; no other device is built \
-             yet (OM_MLX_DEVICE={})",
+            "om-engine-sys build: an MLX build off macOS needs OM_MLX_DEVICE=cpu or cuda \
+             (OM_MLX_DEVICE={})",
             other.unwrap_or("unset")
         ),
     }
@@ -137,11 +146,18 @@ fn main() {
         println!("cargo:rerun-if-changed={}", rt.join(h).display());
     }
     let mlx = mlx_root();
-    let mlx_cpu = mlx.is_some() && mlx_device_cpu();
-    // The Rust side reads the device too: `COLLECT_DEADLINE` is longer on MLX's CPU backend (engine.rs).
+    let device = mlx.as_ref().map(|_| mlx_device());
+    let mlx_cpu = device == Some(MlxDevice::Cpu);
+    let mlx_cuda = device == Some(MlxDevice::Cuda);
+    // The Rust side reads the device too: `COLLECT_DEADLINE` is longer on
+    // MLX's CPU backend, and `PAGED_DECODE_BUILT` is false off Metal (engine.rs).
     println!("cargo::rustc-check-cfg=cfg(om_mlx_cpu)");
+    println!("cargo::rustc-check-cfg=cfg(om_mlx_cuda)");
     if mlx_cpu {
         println!("cargo:rustc-cfg=om_mlx_cpu");
+    }
+    if mlx_cuda {
+        println!("cargo:rustc-cfg=om_mlx_cuda");
     }
     // Every C++ file of this crate is compiled through this one builder, and
     // the MLX define is set here and nowhere else. The pools and the engine
@@ -166,6 +182,9 @@ fn main() {
         }
         if mlx_cpu {
             build.define("RT_MLX_DEVICE_CPU", None);
+        }
+        if mlx_cuda {
+            build.define("RT_MLX_DEVICE_CUDA", None);
         }
         build
     };

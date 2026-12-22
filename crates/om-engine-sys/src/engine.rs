@@ -62,9 +62,10 @@ pub const COLLECT_DEADLINE: Duration = Duration::from_secs(60);
 pub const COLLECT_DEADLINE: Duration = Duration::from_secs(30 * 60);
 
 /// Whether this build holds the paged decode kernel (`AttnRead::PagedDecode`).
-/// It is Metal only: on MLX's CPU backend (packet PORT-0) the executor refuses
-/// that read by name at construction, and `AttnRead::GatherSdpa` is the read.
-pub const PAGED_DECODE_BUILT: bool = cfg!(not(om_mlx_cpu));
+/// It is Metal only: on MLX's CPU or CUDA backend (packets PORT-0, PORT-2) the
+/// executor refuses that read by name at construction, and
+/// `AttnRead::GatherSdpa` is the read.
+pub const PAGED_DECODE_BUILT: bool = cfg!(not(any(om_mlx_cpu, om_mlx_cuda)));
 
 fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("engine.{site}: {what} ({detail})"))

@@ -17,9 +17,9 @@
 
 extern "C" int64_t om_parity_gpu_architecture(char* out, uint64_t cap) noexcept {
 #if !defined(__APPLE__)
-    // PORT-0: off macOS the MLX build runs on MLX's CPU backend and has no GPU architecture. The line names the
-    // backend instead, the same string the executor's paged-kernel selection reads there (rt_mlx_device.h).
-    static const char kBackend[] = "mlx-cpu";
+    // PORT-0 and PORT-2: off macOS the line names the MLX backend (build.rs sets RT_PARITY_BACKEND from
+    // OM_MLX_DEVICE), the same string the executor's paged-kernel selection reads there (rt_mlx_device.h).
+    static const char kBackend[] = RT_PARITY_BACKEND;
     if (!out || sizeof(kBackend) > cap) return -2;
     std::memcpy(out, kBackend, sizeof(kBackend));
     return static_cast<int64_t>(sizeof(kBackend) - 1);

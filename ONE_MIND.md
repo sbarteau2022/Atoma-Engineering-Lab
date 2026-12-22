@@ -4490,8 +4490,8 @@ Owner, 2026-12-19 15:41Z: testing on the 8 GB M1 is the bottleneck; build the ba
 |---|---|---|---|
 | PORT-0 | MLX executor on Linux over MLX's CPU backend; real-weights correctness in the cloud; CI job | none | built 2026-12-22 (this section) |
 | PORT-1 | Accelerator record and kernel-set key for non-Metal MLX (`mlx@cpu:linux-x86_64`, `mlx@sm_75`), parity receipts from PORT-0 and KAGGLE-0 runs, so om-server attaches and the server, harness and regulator run end to end off the Mac | PORT-0 | open |
-| PORT-2 | `OM_MLX_DEVICE=cuda` (the GPU device off Apple, `mlx[cuda12]`), the same refusals | PORT-0 | open |
-| KAGGLE-0 | Free Kaggle T4 notebook, launched direct against `api.kaggle.com`: build, PR-MLX-3 on CUDA, the `mlx` test suites, then om-server with the regulator under a short om-loop harness run. Engagement and correctness, not timing | PORT-1, PORT-2 | open |
+| PORT-2 | `OM_MLX_DEVICE=cuda` (the GPU device off Apple, `mlx-cuda-12` 0.32.5 on PyPI), the same refusals | PORT-0 | built 2026-12-22, not yet run on a GPU: compiles; against the CPU-only library it is refused at construction by name ("the linked MLX library does not hold this build's device (backend=mlx-cuda)") |
+| KAGGLE-0 | Free Kaggle T4 runs, launched direct against `api.kaggle.com`. Step 1 (`scripts/kaggle/kaggle0.py`): build, PR-MLX-3 on CUDA twice (replay), compare with the M1 and the CPU run, the `mlx` test suites. Step 2: om-server with the regulator under a short om-loop harness run. Engagement and correctness, not timing | step 1: PORT-2; step 2: PORT-1 | step 1 written 2026-12-22, unrun |
 | CUDA-K | Port the paged SDPA and rows kernels to `mx::fast::cuda_kernel`, gated against the Metal rows | PORT-2 | open; required before any paid run |
 
 ### 8.5 Epics for later phases (decomposed when their phase opens)

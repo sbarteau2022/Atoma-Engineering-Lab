@@ -177,7 +177,8 @@ fn runs_a_step(variable: &str) {
         ));
         assert!(
             text.contains("attn_read PAGED_DECODE has no kernel for this layer")
-                && text.contains("gpu_architecture=mlx-cpu"),
+                && (text.contains("gpu_architecture=mlx-cpu")
+                    || text.contains("gpu_architecture=mlx-cuda")),
             "{text}"
         );
     }
