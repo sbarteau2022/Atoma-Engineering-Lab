@@ -25,7 +25,9 @@ members = [
     "crates/om-code",
     "crates/om-pmath",
     "crates/om-hosted",
+    "crates/om-mind",
 ]
+exclude = ["third_party"]
 resolver = "2"
 
 [workspace.package]
@@ -36,3 +38,12 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# surrealdb 4.1.2 (om-mind, feature `surreal`) needs geo 0.32, which pins
+# i_overlay to 4.0.x; qdrant-edge 0.9.0 (om-memory, feature `edge`) needs geo
+# 0.33, which needs i_overlay 4.5.x, and one lockfile can hold only one 4.x.
+# qdrant-edge 0.10.0 resolves but needs a nightly compiler on Linux
+# (`allocator_api`). So geo 0.32.0 is patched to accept i_overlay up to 4.5:
+# a one-line change, see third_party/geo-0.32.0/PATCH.txt (MIND-1, ONE_MIND §3.5.4).
+[patch.crates-io]
+geo = { path = "third_party/geo-0.32.0" }

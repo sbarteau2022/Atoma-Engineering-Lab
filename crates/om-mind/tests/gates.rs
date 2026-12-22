@@ -1,0 +1,417 @@
+//! The MIND-1 gates (ONE_MIND.md §3.5.4), each a test against real embedded
+//! SurrealKV stores. The home in these tests is a second embedded store
+//! reached through the same client; a live SurrealDB server is owed (§3.5.4
+//! holes).
+//!
+//! Run: `cargo test -p om-mind --features surreal --test gates`.
+//!
+//! Provenance: written in this repository (packet MIND-1, 2026-12-22) for the
+//! gates of ONE_MIND.md §3.5.4.
+
+#![cfg(feature = "surreal")]
+
+use om_ir::harness::Digest32;
+use om_mind::bucket::bucket_of;
+use om_mind::store::Store;
+use om_mind::sync::sync;
+use om_mind::{
+    Address, AtomClass, BetaCounts, HomeState, Link, LinkKind, Mind, MindConfig, MintAtom, Table,
+    Withdrawal,
+};
+use std::path::PathBuf;
+
+fn scratch(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("om-mind-gates-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&p);
+    std::fs::create_dir_all(&p).unwrap();
+    p
+}
+
+fn d(b: u8) -> Digest32 {
+    Digest32([b; 32])
+}
+
+fn batch(tag: &str, n: usize) -> Vec<MintAtom> {
+    (0..n)
+        .map(|i| MintAtom {
+            class: AtomClass::Text,
+            payload: format!("{tag}-{i}").into_bytes(),
+            address: Address::UNPLACED,
+        })
+        .collect()
+}
+
+fn kv(dir: &std::path::Path) -> String {
+    format!("surrealkv://{}", dir.display())
+}
+
+/// MIND-G3 and persistence: a minted atom survives close and reopen with the
+/// same bytes, id and payload, and the view digest is unchanged.
+#[test]
+fn g3_a_minted_atom_replays_to_the_same_bytes_after_reopen() {
+    let dir = scratch("g3");
+    let cfg = MindConfig {
+        dir: dir.clone(),
+        home: None,
+    };
+    let (ids, digest, enc) = {
+        let (mut m, rep) = Mind::open(&cfg).unwrap();
+        assert_eq!(rep.home, HomeState::NotConfigured);
+        assert_eq!(rep.atoms, 0);
+        let ids = m.mint(d(1), d(2), &batch("a", 5), true).unwrap();
+        let enc = m.view().atom(&ids[0]).unwrap().encode();
+        (ids, m.view().digest(), enc)
+    };
+    let (m, rep) = Mind::open(&cfg).unwrap();
+    assert!(rep.refused.is_empty(), "{:?}", rep.refused);
+    assert_eq!(rep.atoms, 5);
+    assert_eq!(rep.trajectories, 1);
+    assert_eq!(rep.digest, digest);
+    let a = m.view().atom(&ids[0]).unwrap();
+    assert_eq!(a.encode(), enc);
+    assert_eq!(a.id(), ids[0]);
+    assert_eq!(m.payload(a).unwrap(), b"a-0");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MIND-G1: with the home unreachable the mind serves exactly what it last
+/// synced, and says the home was unreachable.
+#[test]
+fn g1_cold_start_with_the_home_unreachable_serves_the_local_copy() {
+    let dir = scratch("g1");
+    let home_dir = scratch("g1-home");
+    let home_url = kv(&home_dir.join("db"));
+    let digest = {
+        let (mut m, _) = Mind::open(&MindConfig {
+            dir: dir.clone(),
+            home: Some(home_url.clone()),
+        })
+        .unwrap();
+        m.mint(d(1), d(2), &batch("g1", 20), true).unwrap();
+        let wb = m.write_behind().unwrap();
+        assert!(wb.refused.is_empty());
+        m.view().digest()
+    };
+    // The home is now an address nothing answers at.
+    let (m, rep) = Mind::open(&MindConfig {
+        dir: dir.clone(),
+        home: Some("ws://127.0.0.1:9".to_string()),
+    })
+    .unwrap();
+    match &rep.home {
+        HomeState::Unreachable(why) => assert!(!why.is_empty()),
+        other => panic!("expected Unreachable, got {other:?}"),
+    }
+    assert_eq!(rep.atoms, 20);
+    assert_eq!(m.view().digest(), digest);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&home_dir);
+}
+
+/// MIND-G2: a clone into an empty copy reproduces every summary; a resumed
+/// clone reads only what differs; a corrupt home bucket is refused by name
+/// and the rest still arrive.
+#[test]
+fn g2_clone_checks_resumes_and_refuses_a_corrupt_bucket() {
+    let home_dir = scratch("g2-home");
+    let a_dir = scratch("g2-a");
+    let home_url = kv(&home_dir.join("db"));
+
+    // Fill the home through a mind that writes behind to it.
+    let ids = {
+        let (mut m, _) = Mind::open(&MindConfig {
+            dir: a_dir.clone(),
+            home: Some(home_url.clone()),
+        })
+        .unwrap();
+        let ids = m.mint(d(1), d(2), &batch("g2", 600), true).unwrap();
+        for w in ids.windows(2).take(50) {
+            m.link(Link {
+                from: w[0],
+                to: w[1],
+                kind: LinkKind::Follows,
+                run: d(1),
+                receipt: d(2),
+                belief: BetaCounts::PRIOR,
+                version: 0,
+            })
+            .unwrap();
+        }
+        let wb = m.write_behind().unwrap();
+        assert!(wb.refused.is_empty() && wb.conflicts.is_empty());
+        ids
+    };
+    let home = Store::open(&home_url).unwrap();
+
+    // A clean clone into an empty store reproduces every summary.
+    let b_dir = scratch("g2-b");
+    let b = Store::open(&kv(&b_dir.join("db"))).unwrap();
+    let rep = sync(&home, &b).unwrap();
+    assert!(rep.refused.is_empty(), "{:?}", rep.refused);
+    for t in Table::ALL {
+        assert_eq!(home.summaries(t).unwrap(), b.summaries(t).unwrap(), "{t:?}");
+    }
+    // A second run reads nothing: every bucket is equal.
+    let again = sync(&home, &b).unwrap();
+    assert_eq!(again.merged, 0);
+    assert_eq!(again.equal, 4 * 256);
+
+    // Corrupt one home row (bytes changed, summary not) and drop another in
+    // a different bucket.
+    let bad = ids[0];
+    let mut other = ids[1];
+    for id in &ids {
+        if bucket_of(id) != bucket_of(&bad) {
+            other = *id;
+            break;
+        }
+    }
+    let mut body = Mind::open(&MindConfig {
+        dir: a_dir.clone(),
+        home: None,
+    })
+    .unwrap()
+    .0
+    .view()
+    .atom(&bad)
+    .unwrap()
+    .encode();
+    let last = body.len() - 5;
+    body[last] ^= 0x01; // a phase byte: it still decodes, the summary is off
+    home.corrupt_row_for_test(Table::Atom, &bad, body).unwrap();
+    home.drop_row_for_test(Table::Atom, &other).unwrap();
+
+    // A fresh clone: those two buckets are refused by name, the rest arrive.
+    let c_dir = scratch("g2-c");
+    let c = Store::open(&kv(&c_dir.join("db"))).unwrap();
+    let rep = sync(&home, &c).unwrap();
+    let refused: Vec<(Table, u8)> = rep.refused.iter().map(|r| (r.table, r.bucket)).collect();
+    assert!(
+        refused.contains(&(Table::Atom, bucket_of(&bad))),
+        "{refused:?}"
+    );
+    assert!(
+        refused.contains(&(Table::Atom, bucket_of(&other))),
+        "{refused:?}"
+    );
+    assert_eq!(rep.refused.len(), 2, "{:?}", rep.refused);
+    let hs = home.summaries(Table::Atom).unwrap();
+    let cs = c.summaries(Table::Atom).unwrap();
+    for bkt in 0..256usize {
+        if bkt as u8 == bucket_of(&bad) || bkt as u8 == bucket_of(&other) {
+            continue;
+        }
+        assert_eq!(hs[bkt], cs[bkt], "bucket {bkt}");
+    }
+
+    for p in [home_dir, a_dir, b_dir, c_dir] {
+        let _ = std::fs::remove_dir_all(&p);
+    }
+}
+
+/// MIND-G4: withdrawing run R removes exactly R's atoms, trajectories and the
+/// links touching them; the other run's bytes are unchanged; a copy synced
+/// afterwards loses them too.
+#[test]
+fn g4_withdrawal_removes_exactly_one_runs_records_everywhere() {
+    let dir = scratch("g4");
+    let home_dir = scratch("g4-home");
+    let home_url = kv(&home_dir.join("db"));
+    let cfg = MindConfig {
+        dir: dir.clone(),
+        home: Some(home_url.clone()),
+    };
+    let (mut m, _) = Mind::open(&cfg).unwrap();
+    let keep = m.mint(d(10), d(11), &batch("keep", 30), true).unwrap();
+    let drop = m.mint(d(20), d(21), &batch("drop", 30), true).unwrap();
+    // A link from the kept run into the withdrawn run's atoms.
+    m.link(Link {
+        from: keep[0],
+        to: drop[0],
+        kind: LinkKind::Supports,
+        run: d(10),
+        receipt: d(11),
+        belief: BetaCounts::PRIOR,
+        version: 0,
+    })
+    .unwrap();
+    m.link(Link {
+        from: keep[0],
+        to: keep[1],
+        kind: LinkKind::Follows,
+        run: d(10),
+        receipt: d(11),
+        belief: BetaCounts::PRIOR,
+        version: 0,
+    })
+    .unwrap();
+    // The home gets both runs first.
+    m.write_behind().unwrap();
+    let kept_bytes: Vec<Vec<u8>> = keep
+        .iter()
+        .map(|id| m.view().atom(id).unwrap().encode())
+        .collect();
+
+    let removed = m
+        .withdraw(Withdrawal {
+            run: d(20),
+            receipt: d(22),
+        })
+        .unwrap();
+    // 30 atoms, 1 trajectory, 1 link into them.
+    assert_eq!(removed, 32);
+    assert_eq!(m.view().atom_count(), 30);
+    assert!(drop.iter().all(|id| m.view().atom(id).is_none()));
+    assert_eq!(m.view().out_links(&keep[0]).len(), 1);
+    for (id, b) in keep.iter().zip(&kept_bytes) {
+        assert_eq!(&m.view().atom(id).unwrap().encode(), b);
+    }
+    // The home still holds run 20 until the next write-behind, which removes it.
+    let wb = m.write_behind().unwrap();
+    assert!(wb.withdrawn_removed >= 32, "{wb:?}");
+    drop_mind(m);
+
+    // A fresh copy cloned from the home has none of run 20.
+    let fresh = scratch("g4-fresh");
+    let (f, rep) = Mind::open(&MindConfig {
+        dir: fresh.clone(),
+        home: Some(home_url),
+    })
+    .unwrap();
+    assert!(matches!(rep.home, HomeState::Cloned(_)));
+    assert_eq!(f.view().atom_count(), 30);
+    assert!(f.view().is_withdrawn(&d(20)));
+    assert!(drop.iter().all(|id| f.view().atom(id).is_none()));
+    for p in [dir, home_dir, fresh] {
+        let _ = std::fs::remove_dir_all(&p);
+    }
+}
+
+fn drop_mind(m: Mind) {
+    drop(m);
+}
+
+/// MIND-G5: reads of the view make no store call.
+#[test]
+fn g5_view_reads_make_no_store_call() {
+    let dir = scratch("g5");
+    let (mut m, _) = Mind::open(&MindConfig {
+        dir: dir.clone(),
+        home: None,
+    })
+    .unwrap();
+    let ids = m.mint(d(1), d(2), &batch("g5", 100), true).unwrap();
+    let before = m.store_calls();
+    let mut seen = 0usize;
+    for i in 0..10_000usize {
+        let id = &ids[i % ids.len()];
+        if m.view().atom(id).is_some() {
+            seen += 1;
+        }
+        seen += m.view().out_links(id).len();
+        seen += m.view().atoms_of_run(&d(1)).len() / 100;
+    }
+    assert_eq!(m.store_calls(), before);
+    assert_eq!(seen, 20_000);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A link's later version replaces the earlier one in the store and the view,
+/// and a merge keeps the higher version.
+#[test]
+fn a_links_higher_version_wins() {
+    let dir = scratch("ver");
+    let (mut m, _) = Mind::open(&MindConfig {
+        dir: dir.clone(),
+        home: None,
+    })
+    .unwrap();
+    let ids = m.mint(d(1), d(2), &batch("v", 2), false).unwrap();
+    let mut l = Link {
+        from: ids[0],
+        to: ids[1],
+        kind: LinkKind::Derives,
+        run: d(1),
+        receipt: d(2),
+        belief: BetaCounts::PRIOR,
+        version: 0,
+    };
+    m.link(l).unwrap();
+    l.version = 1;
+    l.belief.alpha.0 *= 3;
+    m.link(l).unwrap();
+    assert_eq!(m.view().link_count(), 1);
+    assert_eq!(m.view().out_links(&ids[0])[0].version, 1);
+    drop(m);
+    let (m, _) = Mind::open(&MindConfig {
+        dir: dir.clone(),
+        home: None,
+    })
+    .unwrap();
+    assert_eq!(m.view().out_links(&ids[0])[0].version, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `om-loop mind`: mint files, show one, open, withdraw, through the command.
+#[test]
+fn the_command_mints_shows_opens_and_withdraws() {
+    use om_mind::command::{parse, run};
+    let dir = scratch("cmd");
+    let f1 = dir.join("one.txt");
+    let f2 = dir.join("two.txt");
+    std::fs::write(&f1, b"first").unwrap();
+    std::fs::write(&f2, b"second").unwrap();
+    let mind_dir = dir.join("mind").display().to_string();
+    let run_hex = "0a".repeat(32);
+    let rec_hex = "0b".repeat(32);
+    let args = |v: &[&str]| parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
+
+    let out = run(
+        "mint",
+        &args(&[
+            "--dir",
+            &mind_dir,
+            "--run",
+            &run_hex,
+            "--receipt",
+            &rec_hex,
+            "--class",
+            "x",
+            "--trajectory",
+            &f1.display().to_string(),
+            &f2.display().to_string(),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(out.len(), 2);
+    let id = out[0].strip_prefix("atom ").unwrap().to_string();
+
+    let shown = run("show", &args(&["--dir", &mind_dir, "--atom", &id])).unwrap();
+    assert!(shown.contains(&"class Text".to_string()), "{shown:?}");
+    assert!(shown.contains(&format!("run {run_hex}")), "{shown:?}");
+
+    let opened = run("open", &args(&["--dir", &mind_dir])).unwrap();
+    assert!(opened.contains(&"home none".to_string()), "{opened:?}");
+    assert!(opened.contains(&"atoms 2".to_string()), "{opened:?}");
+    assert!(opened.contains(&"trajectories 1".to_string()), "{opened:?}");
+
+    let gone = run(
+        "withdraw",
+        &args(&[
+            "--dir",
+            &mind_dir,
+            "--run",
+            &run_hex,
+            "--receipt",
+            &"0c".repeat(32),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(gone, vec!["removed 3".to_string()]);
+    let opened = run("open", &args(&["--dir", &mind_dir])).unwrap();
+    assert!(opened.contains(&"atoms 0".to_string()), "{opened:?}");
+
+    assert!(run("nope", &args(&["--dir", &mind_dir])).is_err());
+    assert!(run("write-behind", &args(&["--dir", &mind_dir])).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

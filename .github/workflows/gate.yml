@@ -230,6 +230,41 @@ jobs:
       - name: Test om-harness-model with the edge feature
         run: cargo test -p om-harness-model --features edge
 
+  # The persistent embedded mind's engine (SurrealDB 4.1.2 with SurrealKV,
+  # ~345 packages) sits behind the non-default `surreal` feature of om-mind
+  # (MIND-1, ONE_MIND.md §3.5.4), as Qdrant Edge sits behind `edge`. This job
+  # builds and tests it in its own runner and cache: the gates MIND-G1 to G5
+  # (tests/gates.rs). MIND-G6 (tests/cost.rs, ignored) is run by hand in
+  # release.
+  mind:
+    name: om-mind with the surreal feature
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # SHA-256 repository: see the first step of the job above.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install the stable Rust toolchain with clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache the Cargo registry and the target directory
+        uses: Swatinem/rust-cache@v2
+
+      - name: Clippy om-mind with the surreal feature, warnings denied
+        run: cargo clippy -p om-mind --features surreal --all-targets -- -D warnings
+
+      - name: Test om-mind with the surreal feature
+        run: cargo test -p om-mind --features surreal
+
+      # `om-loop mind` with the engine on (om-harness-model's `mind` forwards
+      # om-mind's `surreal`): it must compile and lint; its behaviour is the
+      # command test in om-mind's gates.
+      - name: Clippy om-harness-model with the mind feature, warnings denied
+        run: cargo clippy -p om-harness-model --features mind --bins -- -D warnings
+
       # LIB-H and OBS-3: the hosted library client and the OTLP export, with
       # TLS (rustls, already in the lock through om-server's upstream-tls) and
       # the memory commit of a pull. The live proof against a real Qdrant and
