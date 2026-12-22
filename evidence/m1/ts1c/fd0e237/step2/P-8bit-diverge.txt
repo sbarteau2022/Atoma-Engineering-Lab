@@ -1,0 +1,3 @@
+differing replies by kind: solo 31 of 100, first 31 of 100, second 31 of 100, r030 8 of 13
+first differing token (0-based): median 8, lowest 0, highest 29
+second arm's own solo against its batched replies: 0 of 200 differ

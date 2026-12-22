@@ -1,0 +1,91 @@
+== 2026-12-20T17:24:25Z BEFORE
+vm.swapusage: total = 3072.00M  used = 1637.88M  free = 1434.12M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix head aa34156da08502aeff2a57764f69395c2b8a8670439d14fae59b5cb294b668cd
+== cmd: native/rt/tests/run_tests.sh test_mlx_step_program test_mlx_model_executor test_paged_decode test_qmv_rows
+=== test_mlx_step_program
+  step program: programs=20 steps=80 traces=20 stacked=4
+  pinned: program vs lazy 0 state floats differ; pinned nodes lazy=420 compiled=120 fused=120; vs library math: 24 of 84 tokens differ, 4 of 4 states differ
+PASS the_program_replays_itself_and_keeps_the_lazy_tokens
+PASS pinned_math_makes_the_program_and_the_lazy_step_bit_equal
+PASS the_setting_is_refused_where_it_is_not_measured
+3 tests, 0 failures
+=== test_mlx_model_executor
+PASS settings_default_is_valid
+PASS settings_refusals
+PASS weights_descriptor_refusals
+PASS unimplemented_shapes_are_refused_by_name
+PASS unproven_steps_are_refused_by_name
+PASS the_verify_arm_takes_only_the_gates_drafts
+PASS construction_refusals
+7 tests, 0 failures
+=== test_paged_decode
+device architecture: applegpu_g13g
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1 L=8 shuffled (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=17 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=17 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=17 L=8 shuffled (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1024 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1024 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1024 L=8 shuffled (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=4096 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=4096 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=4096 L=8 shuffled (unsupported -> gather path)
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=1 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=1 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=1 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=2 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=2 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=2 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=8193 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=8193 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=8193 L=8 shuffled (unsupported -> gather path)
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=1 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=1 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=1 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=2 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=2 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=2 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=8 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=8 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=8 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=1 identity 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=1 reversed 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=1 shuffled 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=2 identity 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=2 reversed 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=2 shuffled 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=8 identity 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=8 reversed 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=8 shuffled 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] negative control ctx=64 corrupted block table detected=1
+  [PASS] negative control ctx=2048 corrupted block table detected=1
+  [PASS] negative control ctx=9000 corrupted block table detected=1
+U-BIT: 120 pass, 0 fail, 15 skipped (unsupported shapes), negative controls ok
+=== test_qmv_rows
+8-bit: 0 outputs differ; 518 sums of eight depend on the order
+PASS at_8bit_each_row_has_the_bits_mlx_gives_it_alone
+4-bit: 0 outputs differ; 518 sums of eight depend on the order
+PASS at_4bit_each_row_has_the_bits_mlx_gives_it_alone
+RU 8-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_8bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+RU 4-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_4bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+PASS ru_refuses_the_planted_faults_before_launch
+5 tests, 0 failures
+
+=== summary: 4 passed, 0 failed
+  PASS test_mlx_step_program
+  PASS test_mlx_model_executor
+  PASS test_paged_decode
+  PASS test_qmv_rows
+== exit 0
+== 2026-12-20T17:25:13Z AFTER
+vm.swapusage: total = 3072.00M  used = 1629.88M  free = 1442.12M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

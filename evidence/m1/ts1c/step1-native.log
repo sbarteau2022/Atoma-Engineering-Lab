@@ -1,0 +1,64 @@
+== 2026-12-20T18:18:58Z BEFORE
+vm.swapusage: total = 4096.00M  used = 2811.88M  free = 1284.12M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix head aa34156da08502aeff2a57764f69395c2b8a8670439d14fae59b5cb294b668cd
+== cmd: native/rt/tests/run_tests.sh test_pmath test_mlx_pmath test_mlx_step_program
+=== test_pmath
+PASS the_cpp_twin_gives_the_digests_of_the_rust_crate
+PASS special_values
+2 tests, 0 failures
+=== test_mlx_pmath
+  device: gpu (the Metal kernels)
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:92: bad == 0
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:105: bad_g == 0
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:106: bad_beta == 0
+  differ from the twin: elementwise 2208, g 31, beta 11
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:124: bad == 0
+  silu vs the exact graph: pinned 519 of 65536 off (worst 917 steps), library 1526 off (worst 917)
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:176: worst_p <= 1
+  swiglu vs the exact graph: pinned 1339 of 65536 off (worst 16324 steps), library 2232 off (worst 16324)
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:176: worst_p <= 1
+  sig_mul vs the exact graph: pinned 350 of 65536 off (worst 15190 steps), library 1291 off (worst 15190)
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:176: worst_p <= 1
+  gd gates vs the exact graph: g worst relative pinned 6.28e-06, library 6.21e-06 (254 NaN inputs); beta worst pinned 109 steps, library 109
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:208: beta_p <= 1
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:249: it != want.end() && it->second == got
+  metal exp: 020c7e3b8ad33f63 (NOT the file's)
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:249: it != want.end() && it->second == got
+  metal log: 8902ad30ae32e113 (NOT the file's)
+  metal log1p: fc328260a91e99b9 (the file's)
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:249: it != want.end() && it->second == got
+  metal recip: 032814237f0c9d08 (NOT the file's)
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:249: it != want.end() && it->second == got
+  metal rsqrt: 0a61186ff2de7c39 (NOT the file's)
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:249: it != want.end() && it->second == got
+  metal sigmoid: a5eb7a724a5dfe83 (NOT the file's)
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:249: it != want.end() && it->second == got
+  metal silu: 9430386053a48864 (NOT the file's)
+  CHECK failed native/rt/tests/test_mlx_pmath.cpp:249: it != want.end() && it->second == got
+  metal softplus: 4ae95ee96a3a80c7 (NOT the file's)
+FAIL the_device_ops_are_the_cpp_twin_bit_for_bit
+FAIL a_strided_input_is_read_as_its_values
+FAIL the_pinned_ops_are_the_exact_graph_within_a_step
+FAIL the_metal_build_gives_the_digests
+4 tests, 15 failures
+=== test_mlx_step_program
+  step program: programs=20 steps=80 traces=20 stacked=4
+  pinned: program vs lazy 0 state floats differ; pinned nodes lazy=420 compiled=120 fused=120; vs library math: 24 of 84 tokens differ, 4 of 4 states differ
+PASS the_program_replays_itself_and_keeps_the_lazy_tokens
+PASS pinned_math_makes_the_program_and_the_lazy_step_bit_equal
+PASS the_setting_is_refused_where_it_is_not_measured
+3 tests, 0 failures
+
+=== summary: 2 passed, 1 failed
+  PASS test_pmath
+  PASS test_mlx_step_program
+  FAIL test_mlx_pmath (run)
+== exit 1
+== 2026-12-20T18:19:30Z AFTER
+vm.swapusage: total = 4096.00M  used = 2811.88M  free = 1284.12M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
