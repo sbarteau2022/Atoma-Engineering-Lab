@@ -1900,16 +1900,54 @@ private:
         return rows_ && s.query_len == 1 && s.context_len > 0 && s.draft_count == 0 && s.embed_count == 0;
     }
 
-    std::vector<StepGraph> run_rows(const std::vector<StepIn>& in, PagePool& pages, SnapshotStore& snapshots) const {
+    // The timing of one pass of several rows, filled by run_rows and printed by the caller after the rows' commits
+    // (packet GAP-0, throughput gap assessment 2026-12-22): the same split as run_seq's RT_PROFILE line, so a step of
+    // N streams can be read as build, encode, GPU wait and write-back.
+    struct RowsProfile {
+        double build_ms = 0, encode_ms = 0, wait_ms = 0, host_cpu_ms = 0;
+        size_t graph_nodes = 0;
+        uint32_t attn_paged = 0;
+    };
+
+    std::vector<StepGraph> run_rows(const std::vector<StepIn>& in, PagePool& pages, SnapshotStore& snapshots,
+                                    RowsProfile* prof = nullptr) const {
+        using clk = std::chrono::steady_clock;
+        auto ms = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+        auto cpu_ms = [] {
+            timespec t{};
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+            return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+        };
+        const auto t0 = clk::now();
+        const double c0 = prof ? cpu_ms() : 0;
         if (overlap_) drop_ahead();
         std::vector<StepGraph> graphs = build_rows(in, pages, snapshots);
         std::vector<mx::array> outs;
         for (const StepGraph& g : graphs) outs.insert(outs.end(), g.outs.begin(), g.outs.end());
+        const auto t_built = clk::now();
+        double count_cpu = 0;
+        if (prof) {
+            const double k0 = cpu_ms();
+            prof->graph_nodes = rt_count_graph_nodes(outs);
+            count_cpu = cpu_ms() - k0;
+            for (const StepGraph& g : graphs) prof->attn_paged += g.attn_paged;
+        }
+        // As run_seq without overlap: async_eval's wall time is the host's encode and commit (MLX encodes a GPU
+        // stream's commands on the calling thread), the wait after it the GPU time the host did not hide.
+        const auto t_enc0 = clk::now();
+        mx::async_eval(outs);
+        const auto t_enc1 = clk::now();
         mx::eval(outs);
         mx::synchronize(*s_);
+        const auto t_done = clk::now();
         ++row_passes_;
         row_rows_ += in.size();
-        if (profile_) std::fprintf(stderr, "RT_PROFILE rows_in_one_pass=%zu\n", in.size());
+        if (prof) {
+            prof->build_ms = ms(t0, t_built);
+            prof->encode_ms = ms(t_enc0, t_enc1);
+            prof->wait_ms = ms(t_enc1, t_done);
+            prof->host_cpu_ms = cpu_ms() - c0 - count_cpu;
+        }
         return graphs;
     }
 
@@ -2676,12 +2714,31 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
             continue;
         }
         std::vector<StepGraph> graphs;
-        if (!guard({}, who, [&] { graphs = run_rows(in, pages, snapshots); })) continue;
+        RowsProfile prof;
+        if (!guard({}, who, [&] { graphs = run_rows(in, pages, snapshots, profile_ ? &prof : nullptr); })) continue;
+        const auto t_commit0 = std::chrono::steady_clock::now();
+        uint64_t rows_bytes_out = 0;
         for (size_t k = 0; k < who.size(); ++k)
             guard({who[k]}, {}, [&] {
                 uint64_t bytes_out = 0;
                 commit(plan, in[k], graphs[k], pages, snapshots, out.seqs[who[k]], bytes_out);
+                rows_bytes_out += bytes_out;
             });
+        if (profile_) {
+            uint32_t ctx_min = in[0].ctx, ctx_max = in[0].ctx;
+            for (const StepIn& x : in) {
+                ctx_min = std::min(ctx_min, x.ctx);
+                ctx_max = std::max(ctx_max, x.ctx);
+            }
+            const double writeback_ms =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_commit0).count();
+            std::fprintf(stderr,
+                         "RT_PROFILE rows_in_one_pass=%zu ctx_min=%u ctx_max=%u build_ms=%.3f encode_ms=%.3f "
+                         "wait_ms=%.3f writeback_ms=%.3f host_bytes_out=%llu attn_paged=%u host_cpu_ms=%.3f "
+                         "graph_nodes=%zu overlap=0\n",
+                         who.size(), ctx_min, ctx_max, prof.build_ms, prof.encode_ms, prof.wait_ms, writeback_ms,
+                         (unsigned long long)rows_bytes_out, prof.attn_paged, prof.host_cpu_ms, prof.graph_nodes);
+        }
     }
     for (size_t i : alone) guard({i}, {}, [&] { run_seq(plan, i, pages, snapshots, embeds, out.seqs[i]); });
 }
