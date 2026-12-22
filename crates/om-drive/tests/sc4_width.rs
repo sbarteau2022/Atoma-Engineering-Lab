@@ -568,6 +568,13 @@ fn h_int_3_a_seeded_run_holds_the_best_width_sooner_and_replays() {
             .filter(|(_, &w)| w != BEST)
             .collect::<Vec<_>>()
     );
+    // Not the verdict's measure: the seeded run's late probes of the widths
+    // it had not run count against it here.
+    println!(
+        "H-INT-3 last change of the answer (ask, width): unseeded {:?}, seeded {:?}",
+        settled(&first.widths),
+        settled(&second.widths),
+    );
     assert!(holds(&second.widths) < holds(&first.widths));
     assert_eq!(first.tokens, second.tokens);
     om_drive::verify_run(&second.record.dir, second.record.digest, &f.spec).unwrap();
