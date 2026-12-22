@@ -1,6 +1,7 @@
 # Provenance: written in this repository, 2026-12-22 (packet UNP, ONE_MIND.md 8.4.27).
 # GPU time of the matrices of one decode pass at 1 to 4 rows, summed from the medians of rows-probe-6cd7de00.log (arm
-# "served": the row kernel main served until packet UNP, each launch timed alone on the M1).
+# "served": the row kernel main serves, each launch timed alone on the M1). These sums do not explain a step: they are
+# larger than the whole step at 4 rows (ONE_MIND.md 8.4.27, "What we learned").
 # Counts: the 2-D matrices of Qwen3.5-0.8B-4bit's safetensors header. Two shapes were not probed and are scaled from
 # q_proj (4096x1024) by their size: in_proj_qkv (6144x1024) and in_proj_z (2048x1024). in_proj_a and _b (16 rows) left out.
 # Run: python3 -I evidence/m1/unp/pass_sum.py evidence/m1/unp/rows-probe-6cd7de00.log

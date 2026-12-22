@@ -19,10 +19,8 @@
 //!
 //! What code it describes: the executor at the sitting's commit, before
 //! `linear_rows` launched the row kernel 4 rows at a time (2026-12-19,
-//! H-ROWS-SPILL) and before the kernel was rebuilt so a thread's state does
-//! not grow with the rows (2026-12-21). Every cell is the old kernel's cost;
-//! a re-sitting under a new block replaces them. No cell measures the rebuilt
-//! kernel, so `linear_rows` reads none and launches every row at once.
+//! H-ROWS-SPILL). The 8 and 16-row cells are the old launches' cost; a
+//! re-sitting under a new block replaces them.
 //!
 //! What it refuses: anything that was not sat. No interpolation between
 //! contexts or row counts, no other checkpoint, no other machine. The

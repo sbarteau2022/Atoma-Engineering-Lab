@@ -4640,11 +4640,11 @@ At 4 streams a step is about 1.4 ms shorter on both checkpoints, more than the s
 
 **What we learned.** A schedule whose streams never change places cannot test anything that depends on their places. Counting the arrays in use does not show what a process holds: the cloud runs before Amendment 2 could not have seen this, because the CPU allocator keeps 32 MiB at most.
 
-**Next.** The step time on Kaggle's GPU against the code before this packet; then one attention launch for all rows (B1-BATCH-M2) and one rotation call. Superseded the same day: the kernel timings of §8.4.27 put the matrices first.
+**Next.** The step time on Kaggle's GPU against the code before this packet; then one attention launch for all rows (B1-BATCH-M2) and one rotation call. §8.4.27 tried the matrices first and failed; the order is open until each part is measured inside a step.
 
 ### 8.4.27 Packet UNP: the row kernel unpacks each weight once (2026-12-22)
 
-State: built, bits hold in the cloud's emulation of the kernel; the Metal bits and the speed are the M1's to show. This section, with its hypotheses, was committed before any run on the M1.
+State: WITHDRAWN 2026-12-22. The bits hold on the M1; the speed prediction failed and the kill line of H-UNP-2 was met. The kernel was never merged. Its code is at `64125702` and what it started from is on PR 117. Everything down to "Results, cloud" is as it was committed before the run on the M1.
 
 **Grounding, the gap.** After GDB (§8.4.26) a step of 4 streams takes about 31.1 ms at 8 bit and 32.3 at 4 bit, against 25.4 and 21.6 for mlx-lm (R-049, another run). Going from one stream to four adds 13 ms at 8 bit and 20 at 4 bit. Attention, the recurrence, the norms and the driver do the same work at both widths, so the 7 ms between those two figures can only come from the matrices, and in the wrong direction for bandwidth: the 4-bit file is half the size.
 
@@ -4676,6 +4676,26 @@ A launch timed alone runs slower than in a full step, so the sums are above the 
 | H-UNP-4 | Most of the gain is from unpacking once and not from PR 117's rebuild: `c0af1b27`, which has only the rebuild, gains less than half of it | Half or more |
 
 **Results, cloud.** H-UNP-1 in the emulation, 1 to 17, 31 and 32 rows, both widths: no output differs, and a sum taken in reverse changes 1011 and 346 of them (`evidence/cloud/unp/emulated.txt`). A kernel that unpacks inside the loop over rows is refused by `qmv_rows_call.rs`. The MLX CPU build does not run this kernel.
+
+**Results, M1** (`evidence/m1/unp/64125702/`; untimed: swap 1.7 GB, so not a ledger row). Median ms a step, mean of two runs an arm, in the order BASE PACKED NEW NEW PACKED BASE. BASE is main, PACKED is PR 117's kernel (`c0af1b27`), NEW is this packet.
+
+| Cell | BASE | PACKED | NEW |
+|---|---|---|---|
+| 8 bit, 1 stream | 18.99 | 19.27 | 18.92 |
+| 8 bit, 4 streams | 32.55 | 33.17 | 33.02 |
+| 4 bit, 1 stream | 12.83 | 12.76 | 12.92 |
+| 4 bit, 4 streams | 34.24 | 34.16 | 38.45 |
+
+- H-UNP-1 holds: no output differs at 1 to 16 and 32 rows, both widths. Replies are equal in all six arms and verify-run passes.
+- H-UNP-2 fails: NEW is 0.5 ms slower at 8 bit and 4.2 ms slower at 4 bit. The last cell drifts (BASE 32.6, then 35.9), but both NEW runs (36.9 and 40.1) are above every other run. The kill line is met.
+- H-UNP-3 holds. H-UNP-4 has no gain to divide; PACKED is within 0.7 ms of BASE in every cell.
+
+**What we learned.**
+1. *The reading of the cause was wrong.* Unpacking a weight again for every row is not what makes four rows dear in a real step. Why NEW is slower at 4 bit is not known; its larger thread state (86 registers against 62, hand counts) is a guess nobody has checked.
+2. *The evidence for it was weak, and the section shows how.* The probe's sums for four rows, 43.3 and 48.6 ms, are larger than the whole step they were to explain, 31.1 and 32.3 ms. Small launches timed alone do not add up to a step. We used their ratios all the same, and nothing showed that the ratios carry over. "The matrices are most of the step at 4 streams" is therefore not established, and neither is the order it gave.
+3. *Rule from here.* No further kernel is built for this gap on timings of a kernel alone. The share of a part is first measured inside a running step.
+
+**Next.** A probe that runs the real step of 4 streams and lets one part (the matrices, the head, attention, the recurrence) do the work of one row only. What the step gets shorter by is what the other three rows cost in that part. The part that costs most is then the one to change.
 
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
