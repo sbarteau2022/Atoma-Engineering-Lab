@@ -12,6 +12,7 @@
 //! | `edit_file` | `read_file`, one exact replacement, `write_file` |
 //! | `view_image` | `read_file`; the picture goes to the model (only when it takes images) |
 //! | `mcp_find`, `mcp_call` | the task's applications (only when it has any) |
+//! | `delegate` | nothing itself: it runs subagents ([`crate::delegate`]; only when the settings allow any, and only for the lead) |
 //!
 //! A command that ran and failed is a result, with its exit code. A call that
 //! could not be made is a result too, flagged as an error and saying why, so
@@ -25,7 +26,9 @@
 //! A line that names nothing on the shelf is only text, so nothing a command
 //! prints can put a picture in a request that the shelf does not hold.
 
+use crate::delegate::{absolute, delegate, Packet};
 use crate::mcp::{McpClient, Part};
+use crate::plan::Desk;
 use crate::session::{Fault, Limits, Session};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
@@ -111,6 +114,7 @@ enum Kind {
     View,
     McpFind,
     McpCall,
+    Delegate,
 }
 
 fn param(name: &str, ty: ParamType, required: bool, description: &str) -> ParamDecl {
@@ -131,7 +135,7 @@ fn text(max_bytes: u32) -> ParamType {
 const LONG: u32 = 1 << 20;
 const PATH: &str = "The file's path, absolute or relative to the task's working directory.";
 
-fn offer(kind: Kind, limits: &Limits) -> ToolOffer {
+fn offer(kind: Kind, limits: &Limits, subagents: u32) -> ToolOffer {
     let line = ParamType::Int {
         lo: 1,
         hi: 100_000_000,
@@ -196,12 +200,63 @@ fn offer(kind: Kind, limits: &Limits) -> ToolOffer {
                 param("tool", text(256), true, "The tool's name."),
             ],
         ),
+        Kind::Delegate => (
+            "delegate",
+            "Give scoped packets of work to subagents that work at the same time in this container, and wait for all of them. Each sees the task and its own brief, none of your messages. Returns each one's report and the files that changed.",
+            vec![
+                param(
+                    "minutes",
+                    ParamType::Int { lo: 1, hi: 240 },
+                    true,
+                    "The time each packet may take. At most two thirds of your own time left is given.",
+                ),
+                param(
+                    "packets",
+                    ParamType::Array {
+                        items: Box::new(ParamType::Object {
+                            props: vec![
+                                param("brief", text(32_768), true, "What to do, the inputs and decisions it rests on (paths, values, units, which document governs), what to deliver and how it will be checked."),
+                                param("name", text(40), true, "A short name: letters, digits, - and _."),
+                                param(
+                                    "owns",
+                                    ParamType::Array {
+                                        items: Box::new(text(4096)),
+                                        items_description: b"A file, or a directory with all it holds.".to_vec(),
+                                        min_items: 0,
+                                        max_items: 64,
+                                    },
+                                    true,
+                                    "The only paths it may write. No two packets may share one. Empty for work that only reports.",
+                                ),
+                            ],
+                        }),
+                        items_description: b"One packet.".to_vec(),
+                        min_items: 1,
+                        max_items: subagents.max(1),
+                    },
+                    true,
+                    "The packets, independent of each other.",
+                ),
+            ],
+        ),
     };
     ToolOffer {
         name: name.as_bytes().to_vec(),
         description: description.as_bytes().to_vec(),
         params,
     }
+}
+
+/// Who the tools are for.
+pub struct Seat {
+    /// Whether the model reads pictures.
+    pub images: bool,
+    /// When the run's time ends.
+    pub ends: Instant,
+    /// What a subagent may write; `None` is the lead.
+    pub packet: Option<Packet>,
+    /// Held by a lead that may give work out.
+    pub desk: Option<Arc<Desk>>,
 }
 
 pub struct PleTools {
@@ -212,7 +267,11 @@ pub struct PleTools {
     shelf: ImageShelf,
     offers: Vec<(ToolId, Kind, ToolOffer)>,
     /// When the run's time ends, for the time shown beside a command.
-    ends: Option<Instant>,
+    ends: Instant,
+    /// What a subagent may write; `None` is the lead, who may write anything.
+    packet: Option<Packet>,
+    /// Held by a lead that may give work out.
+    desk: Option<Arc<Desk>>,
 }
 
 impl PleTools {
@@ -221,9 +280,15 @@ impl PleTools {
         limits: Limits,
         workdir: &str,
         mcp: Vec<McpClient>,
-        images: bool,
-        ends: Option<Instant>,
+        seat: Seat,
     ) -> Result<PleTools, String> {
+        let Seat {
+            images,
+            ends,
+            packet,
+            desk,
+        } = seat;
+        let subagents = desk.as_ref().map_or(0, |d| d.settings.subagents);
         let mut kinds = vec![Kind::Bash, Kind::Read, Kind::Write, Kind::Edit];
         if images {
             kinds.push(Kind::View);
@@ -231,9 +296,12 @@ impl PleTools {
         if !mcp.is_empty() {
             kinds.extend([Kind::McpFind, Kind::McpCall]);
         }
+        if subagents > 0 {
+            kinds.push(Kind::Delegate);
+        }
         let mut offers = Vec::new();
         for kind in kinds {
-            let offer = offer(kind, &limits);
+            let offer = offer(kind, &limits, subagents);
             let mut schema = Vec::new();
             om_harness_model::wire::render_tools(&mut schema, std::slice::from_ref(&offer))
                 .map_err(|e| e.to_string())?;
@@ -247,6 +315,8 @@ impl PleTools {
             shelf: ImageShelf::default(),
             offers,
             ends,
+            packet,
+            desk,
         })
     }
 
@@ -264,13 +334,27 @@ impl PleTools {
             .collect()
     }
 
+    /// The longest each tool may take, in the order of `declarations`. The
+    /// loop cuts it to the time the run has left.
+    pub fn walls(&self) -> Vec<u64> {
+        let one = (self.limits.exec_timeout_sec + 60) * 1000;
+        self.offers
+            .iter()
+            .map(|(_, kind, _)| match kind {
+                Kind::Delegate => 86_400_000,
+                _ => one,
+            })
+            .collect()
+    }
+
     /// How much time is left, coarsely: the text changes seldom enough that
     /// a command repeated with the same result still reads as repeated.
     fn time_left(&self) -> String {
-        let Some(ends) = self.ends else {
-            return String::new();
-        };
-        let minutes = ends.saturating_duration_since(Instant::now()).as_secs() / 60;
+        let minutes = self
+            .ends
+            .saturating_duration_since(Instant::now())
+            .as_secs()
+            / 60;
         let step = if minutes >= 60 { 30 } else { 5 };
         match minutes / step * step {
             0 => " time_left=under 5 minutes".to_string(),
@@ -334,6 +418,15 @@ impl PleTools {
     }
 
     fn write(&self, path: &str, content: &str) -> Result<String, String> {
+        if let Some(packet) = &self.packet {
+            if !packet.may_write(&absolute(&self.workdir, path)) {
+                return Err(format!(
+                    "{path} is not yours to write; you own {:?} and the scratch folder {}. Say in your report what should change there",
+                    packet.owns,
+                    packet.scratch()
+                ));
+            }
+        }
         if content.len() as u64 > self.limits.max_write_bytes {
             return Err(format!(
                 "the content is {} bytes, over the bound of {}",
@@ -484,6 +577,10 @@ impl PleTools {
             Kind::Edit => self.edit(text("path")?, text("old")?, text("new")?),
             Kind::View => self.view(text("path")?),
             Kind::McpFind => self.mcp_find(text("query")?),
+            Kind::Delegate => match &self.desk {
+                Some(desk) => delegate(desk, args, self.ends),
+                None => Err("this run may not give work out".to_string()),
+            },
             Kind::McpCall => {
                 let arguments = args
                     .get("arguments")
@@ -522,6 +619,8 @@ impl ToolTransport for PleTools {
         put(&self.limits.exec_timeout_sec.to_le_bytes());
         put(&self.limits.max_output_bytes.to_le_bytes());
         put(&self.limits.max_write_bytes.to_le_bytes());
+        put(format!("{:?}", self.packet).as_bytes());
+        put(format!("{:?}", self.desk.as_ref().map(|d| d.settings.subagents)).as_bytes());
         for client in &self.mcp {
             put(client.server.name.as_bytes());
             put(client.server.url.as_bytes());

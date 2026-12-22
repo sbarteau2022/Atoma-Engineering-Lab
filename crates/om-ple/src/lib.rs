@@ -12,6 +12,7 @@
 //! [`stream`], [`model`]). The loop, its budgets, its archive and its record
 //! are `om-harness`'s, and nothing in it is changed for this.
 
+pub mod delegate;
 pub mod egress;
 pub mod mcp;
 pub mod model;
@@ -22,6 +23,7 @@ pub mod tools;
 
 use egress::Proxies;
 use model::Settings;
+use plan::Desk;
 use session::Session;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -68,14 +70,15 @@ impl Server {
             .join(format!("{}-{number}", std::process::id()));
         // A panic must not leave the evaluator waiting for `done`.
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            plan::run_task(
-                &session,
-                &task,
-                &self.settings,
-                &self.key,
-                &self.proxies,
-                &record,
-            )
+            plan::run_task(Desk {
+                session: session.clone(),
+                task,
+                settings: self.settings.clone(),
+                key: self.key.clone(),
+                proxies: self.proxies.clone(),
+                records: record.clone(),
+                runs: AtomicU64::new(0),
+            })
         }))
         .unwrap_or_else(|_| Err("the run broke off (a defect in the harness)".to_string()));
         match ran {

@@ -230,6 +230,8 @@ struct Shared {
 pub struct Session {
     out: Sender<Outgoing>,
     shared: Arc<Shared>,
+    /// The subagent this handle is for; `None` is the lead.
+    child: Option<Arc<str>>,
 }
 
 /// Builds one JSON object frame.
@@ -323,7 +325,21 @@ impl Session {
             waiting: HashMap::new(),
         };
         let thread = std::thread::spawn(move || owner.run());
-        Ok((Session { out, shared }, task, thread))
+        let session = Session {
+            out,
+            shared,
+            child: None,
+        };
+        Ok((session, task, thread))
+    }
+
+    /// A handle for the subagent `name`: its log lines say so, and what it
+    /// says is never the task's last words.
+    pub fn for_child(&self, name: &str) -> Session {
+        Session {
+            child: Some(name.into()),
+            ..self.clone()
+        }
     }
 
     /// The evaluator has said the time is up, or the connection is over.
@@ -451,9 +467,13 @@ impl Session {
 
     /// A line of the run's log.
     pub fn log(&self, text: &str) {
-        let _ = self
-            .out
-            .send(Outgoing::OneWay(Frame::new("log").text("text", text).end()));
+        let text = match &self.child {
+            Some(name) => format!("[{name}] {text}"),
+            None => text.to_string(),
+        };
+        let _ = self.out.send(Outgoing::OneWay(
+            Frame::new("log").text("text", &text).end(),
+        ));
     }
 
     /// The tokens of one model call, as the endpoint reported them.
@@ -468,6 +488,9 @@ impl Session {
 
     /// What `done` says if the time runs out before the run ends.
     pub fn last_words(&self, text: &str) {
+        if self.child.is_some() {
+            return;
+        }
         if let Ok(mut words) = self.shared.last_words.lock() {
             *words = text.to_string();
         }

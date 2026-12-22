@@ -100,7 +100,12 @@ fn say(text: &str) -> (u16, String) {
 
 /// Starts a server for `name` at `base` and connects to it as the evaluator.
 fn connect(name: &str, base: &str) -> WebSocket<TcpStream> {
+    connect_with(name, base, "0")
+}
+
+fn connect_with(name: &str, base: &str, subagents: &str) -> WebSocket<TcpStream> {
     let settings = Settings::read(|key| match key {
+        "OM_PLE_SUBAGENTS" => Some(subagents.to_string()),
         "MODEL_NAME" => Some(name.to_string()),
         "MODEL_BASE_URL" => Some(base.to_string()),
         _ => None,
@@ -167,10 +172,17 @@ fn evaluate(ws: &mut WebSocket<TcpStream>, files: HashMap<String, Vec<u8>>) -> S
         match frame["type"].as_str().unwrap() {
             "exec" => {
                 let command = frame["command"].as_str().unwrap().to_string();
+                let output = if command.starts_with("date ") {
+                    "1000.5\n".to_string()
+                } else if command.starts_with("find ") {
+                    "/app/loads.csv\n/app/stray.txt\n".to_string()
+                } else {
+                    format!("ran {command}")
+                };
                 send(
                     ws,
                     json!({"type": "result", "id": id, "ok": true, "exit_code": 0,
-                        "output": format!("ran {command}"), "truncated": false, "timed_out": false}),
+                        "output": output, "truncated": false, "timed_out": false}),
                 );
                 seen.commands.push(command);
             }
@@ -414,4 +426,74 @@ fn a_cancel_ends_the_task_with_what_the_model_last_said() {
     let seen = evaluate(&mut ws, HashMap::new());
     assert_eq!(seen.done, "Starting with the loads.");
     assert!(cancelled.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn the_lead_gives_out_packets_and_checks_what_comes_back() {
+    let (base, asked) = model(|_, body| {
+        let messages = body["messages"].as_array().unwrap();
+        let prompt = messages[1]["content"].as_str().unwrap();
+        let first = messages.len() == 2;
+        if prompt.starts_with("Your packet, \"loads\"") {
+            return match (first, messages.len()) {
+                (true, _) => call(
+                    "l1",
+                    "write_file",
+                    json!({"path": "loads.csv", "content": "w,12\n"}),
+                ),
+                (_, 4) => call(
+                    "l2",
+                    "write_file",
+                    json!({"path": "report.md", "content": "mine now"}),
+                ),
+                _ => call("l3", "finish", json!({"summary": "w is 12 kN/m."})),
+            };
+        }
+        if prompt.starts_with("Your packet, \"check\"") {
+            return call("c1", "finish", json!({"summary": "The span is 6 m."}));
+        }
+        if first {
+            return call(
+                "d",
+                "delegate",
+                json!({"minutes": 10, "packets": [
+                    {"name": "loads", "brief": "Find w.", "owns": ["loads.csv"]},
+                    {"name": "check", "brief": "Find the span.", "owns": []}]}),
+            );
+        }
+        call("e", "finish", json!({"summary": "M is 54 kNm."}))
+    });
+    let mut ws = connect_with("Beam-1.0-501B-A23B", &base, "3");
+    send(&mut ws, task(3600, json!([])));
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "M is 54 kNm.", "logs: {:?}", seen.logs);
+    assert_eq!(seen.files["loads.csv"], b"w,12\n");
+    assert!(
+        !seen.files.contains_key("report.md"),
+        "a packet wrote what it does not own"
+    );
+    // Every agent's calls are paid for, so every one is reported.
+    assert_eq!(seen.usage.len(), 6);
+    assert!(seen.logs.iter().any(|l| l.starts_with("[loads] ")));
+
+    let asked = asked.lock().unwrap();
+    let has_delegate = |body: &Value| {
+        let tools = body["tools"].as_array().unwrap();
+        tools.iter().any(|t| t["function"]["name"] == "delegate")
+    };
+    for body in asked.iter() {
+        let prompt = body["messages"][1]["content"].as_str().unwrap();
+        assert_eq!(has_delegate(body), !prompt.starts_with("Your packet"));
+        assert!(prompt.contains("Size the beam."));
+    }
+    let last = asked.last().unwrap()["messages"].as_array().unwrap();
+    let report = last[3]["content"].as_str().unwrap();
+    for part in [
+        "== loads report ==\nw is 12 kN/m.",
+        "== check report ==\nThe span is 6 m.",
+        "Files of loads changed: 1\n- /app/loads.csv",
+        "no packet owned them; check these:\n- /app/stray.txt",
+    ] {
+        assert!(report.contains(part), "{part:?} is not in {report}");
+    }
 }

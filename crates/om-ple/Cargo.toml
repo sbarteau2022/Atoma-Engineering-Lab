@@ -14,7 +14,7 @@ om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
 om-harness-mcp = { path = "../om-harness-mcp" }
 om-harness-model = { path = "../om-harness-model" }
-om-hosted = { path = "../om-hosted", features = ["tls"] }
+om-hosted = { path = "../om-hosted" }
 base64 = "0.22"
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "tls12", "std"] }
 rustls-native-certs = "0.8"

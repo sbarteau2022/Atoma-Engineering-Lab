@@ -20,6 +20,7 @@
 //! - A picture a tool result names goes after the results as a user message.
 //! - For Claude, the first and the newest message are marked for its cache.
 
+use crate::delegate::MAX_PACKETS;
 use crate::egress::{Egress, Proxies};
 use crate::session::Session;
 use crate::stream::{assemble, Fields, Held, Kept};
@@ -57,6 +58,8 @@ pub struct Settings {
     pub effort: Option<String>,
     /// Whether to mark messages for Claude's cache.
     pub cache_marks: bool,
+    /// The most subagents at once; 0 offers no `delegate` tool.
+    pub subagents: u32,
 }
 
 impl Settings {
@@ -106,6 +109,17 @@ impl Settings {
             Some(_) => return Err("OM_PLE_IMAGES is neither true nor false".to_string()),
             None => known.is_some_and(|(_, _, images)| *images),
         };
+        let subagents = match get("OM_PLE_SUBAGENTS") {
+            None => 0,
+            Some(v) => v
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n <= MAX_PACKETS)
+                .ok_or_else(|| {
+                    format!("OM_PLE_SUBAGENTS is not a whole number from 0 to {MAX_PACKETS}")
+                })?,
+        };
         Ok(Settings {
             endpoint: format!("{}/chat/completions", base.trim().trim_end_matches('/')),
             window,
@@ -113,6 +127,7 @@ impl Settings {
             images,
             effort: get("OM_PLE_REASONING_EFFORT").map(|v| v.trim().to_string()),
             cache_marks: name.contains("claude"),
+            subagents,
             model,
         })
     }
@@ -452,10 +467,10 @@ impl ModelPort for StreamPort {
         }
         let ids: Vec<&CallRef> = reply.calls.iter().map(|c| &c.call).collect();
         // An id the endpoint left out or gave twice is this port's own.
-        for at in 0..got.kept.calls.len() {
+        for (at, given) in ids.iter().enumerate().take(got.kept.calls.len()) {
             let id = got.kept.calls[at].id.clone();
             if id.is_empty() || got.kept.calls[..at].iter().any(|c| c.id == id) {
-                got.kept.calls[at].id = String::from_utf8_lossy(&ids[at].id).replace('.', "_");
+                got.kept.calls[at].id = String::from_utf8_lossy(&given.id).replace('.', "_");
             }
         }
         let key = kept_key(&reply.text, ids.first().map(|c| c.id.as_slice()));

@@ -2,6 +2,9 @@
 # Builds the harness from the sources beside this file and keeps only the
 # program. The evaluator runs it as root, once, with the internet and 30
 # minutes; what is outside /opt/harness is thrown away.
+#
+# Provenance: written in this repository (packet PLE-1, 2026-12-22). No source
+# file is carried.
 set -euo pipefail
 
 src="$(cd "$(dirname "$0")" && pwd)"

@@ -9,11 +9,12 @@
 //! the task leaves in its container counts whatever `done` says; `done`
 //! always says something.
 
+use crate::delegate::Packet;
 use crate::egress::Proxies;
 use crate::mcp::McpClient;
 use crate::model::{Settings, StreamPort};
 use crate::session::{Session, Task};
-use crate::tools::PleTools;
+use crate::tools::{PleTools, Seat};
 use om_harness::{
     run_loop, DirStore, Engine, EnginePort, Executor, ModelPort, Reading, RunControl, ToolExecutor,
 };
@@ -22,6 +23,9 @@ use om_ir::harness_loop::{
     ArchivePolicy, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, ParamDecl, ParamType,
     RetryPolicy, RunPolicy, Sampling, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
 };
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Time kept at the very end to send `done`.
@@ -50,6 +54,20 @@ Long tasks: older messages may be archived, so keep your findings, decisions and
 Do not repeat a call that failed without changing something. Never invent data, results or citations; if something could not be done, say so in the deliverable and in your summary.
 
 When everything is done and checked, call finish on its own. Its summary is the final answer a grader reads: give the results asked for with their values and units, the files written, the key assumptions and anything left undone.";
+
+/// Added to [`SYSTEM`] for a lead that may give work out.
+const LEAD: &str = "
+
+You lead this task and can give work to subagents with the delegate tool. Use it when parts are large and independent, for example reading separate groups of documents, computing separate quantities, or an independent check of your key results by someone who has not seen your numbers. Do small or tightly linked work yourself: every subagent reads its inputs again and costs as much as you do. \
+First read the task and settle what governs, then write each brief so that it stands alone: the exact inputs, the values and conventions already decided, the output file and its format, and how you will check it. Give each file one owner. \
+You stay responsible for the whole. Check what comes back against the inputs, resolve disagreements by going to the source, and put the deliverables together yourself.";
+
+/// Said to a subagent in place of [`LEAD`].
+const CHILD: &str = "
+
+You are one of several engineers on this task and have been given one packet of it. Do that packet and nothing else; the lead puts the whole together. Write only to the paths the packet gives you and your scratch folder, with commands as well as with the file tools. \
+Do not take a value of the brief on trust when the inputs can show it wrong: say so in your report. \
+Your finish summary is your report and all the lead sees of your work, so keep it under 700 words: the results with values, units and the document each rests on, the files written, how you checked them, and what is doubtful or undone.";
 
 /// How long before the end of the task the work stops.
 fn margin(limit: Duration) -> Duration {
@@ -139,8 +157,21 @@ fn recall_tool() -> ToolDecl {
 }
 
 /// The task as the model reads it.
-fn task_text(task: &Task, tools: &PleTools, work: Duration) -> String {
-    let mut text = task.instruction.clone();
+fn task_text(task: &Task, packet: Option<&Packet>, tools: &PleTools, work: Duration) -> String {
+    let mut text = match packet {
+        None => task.instruction.clone(),
+        Some(packet) => format!(
+            "Your packet, {:?}:\n\n{}\n\nYou may write: {}\nYour scratch folder: {}\n\n---\nThe whole task it is part of, for context only:\n\n{}",
+            packet.name,
+            packet.brief,
+            match packet.owns.as_slice() {
+                [] => "nothing in the working directory; report what you find".to_string(),
+                owns => owns.join(", "),
+            },
+            packet.scratch(),
+            task.instruction
+        ),
+    };
     text.push_str(&format!(
         "\n\n---\nWorking directory: {}\nTime for the work: about {} minutes.\n",
         task.workdir,
@@ -157,6 +188,7 @@ fn task_text(task: &Task, tools: &PleTools, work: Duration) -> String {
 }
 
 fn plan(
+    system: String,
     task: String,
     settings: &Settings,
     work: Duration,
@@ -170,7 +202,7 @@ fn plan(
     tools.push(recall_tool());
     let max_output_tokens = settings.max_output;
     LoopPlan::new(LoopPlanParts {
-        system: SYSTEM.as_bytes().to_vec(),
+        system: system.into_bytes(),
         task: task.into_bytes(),
         tools,
         // Neither is sent: the port leaves both to the endpoint.
@@ -222,22 +254,44 @@ fn plan(
     .map_err(|e| e.to_string())
 }
 
-/// Runs `task` and gives the final answer. `store` is a directory for the
-/// run's record. An `Err` is a run that made no answer, in words.
-pub fn run_task(
-    session: &Session,
-    task: &Task,
-    settings: &Settings,
-    key: &str,
-    proxies: &Proxies,
-    store: &std::path::Path,
-) -> Result<String, String> {
-    let started = Instant::now();
-    let limit = task
+/// What every agent of one task shares.
+pub struct Desk {
+    pub session: Session,
+    pub task: Task,
+    pub settings: Settings,
+    pub key: String,
+    pub proxies: Proxies,
+    /// The directory of the task's records, one below it for each run.
+    pub records: PathBuf,
+    /// Runs opened so far.
+    pub runs: AtomicU64,
+}
+
+/// Runs the task and gives the final answer. An `Err` is a run that made no
+/// answer, in words.
+pub fn run_task(desk: Desk) -> Result<String, String> {
+    let limit = desk
+        .task
         .limits
         .agent_timeout_sec
         .map_or(NO_LIMIT, Duration::from_secs)
         .min(Duration::from_secs(86_400));
+    run_agent(&Arc::new(desk), None, limit)
+}
+
+/// Runs one agent for at most `limit`: the lead, or a subagent on `packet`.
+pub fn run_agent(
+    desk: &Arc<Desk>,
+    packet: Option<&Packet>,
+    limit: Duration,
+) -> Result<String, String> {
+    let started = Instant::now();
+    let (task, settings) = (&desk.task, &desk.settings);
+    let session = &match packet {
+        Some(packet) => desk.session.for_child(&packet.name),
+        None => desk.session.clone(),
+    };
+    let leads = packet.is_none() && settings.subagents > 0;
     let work = limit - margin(limit);
     let cutoff = started + limit.saturating_sub(CLOSING.min(limit / 20));
 
@@ -255,34 +309,45 @@ pub fn run_task(
     }
     let transport = PleTools::new(
         session.clone(),
-        task.limits.clone(),
+        task.limits,
         &task.workdir,
         servers,
-        settings.images,
-        Some(started + work),
+        Seat {
+            images: settings.images,
+            ends: started + work,
+            packet: packet.cloned(),
+            desk: leads.then(|| desk.clone()),
+        },
     )?;
-    let task_text = task_text(task, &transport, work) + &lost;
+    let task_text = task_text(task, packet, &transport, work) + &lost;
     let declared = transport.declarations();
     let shelf = transport.shelf();
+    let walls = transport.walls();
     let executor = ToolExecutor::new(transport).map_err(|e| e.to_string())?;
     let grants = executor
         .tools()
         .iter()
-        .map(|tool| Capability {
+        .zip(walls)
+        .map(|(tool, max_wall_millis)| Capability {
             executor: executor.identity(),
             tool: *tool,
             max_calls: MAX_TOOL_CALLS,
-            max_wall_millis: (task.limits.exec_timeout_sec + 60) * 1000,
+            max_wall_millis,
             max_output_bytes: 16 << 20,
         })
         .collect();
     let grants = CapabilitySet::new(grants).map_err(|e| e.to_string())?;
-    let plan = plan(task_text, settings, work, declared, grants)?;
+    let system = match packet {
+        Some(_) => [SYSTEM, CHILD].concat(),
+        None if leads => [SYSTEM, LEAD].concat(),
+        None => SYSTEM.to_string(),
+    };
+    let plan = plan(system, task_text, settings, work, declared, grants)?;
 
     let mut model = StreamPort::new(
         settings.clone(),
-        key,
-        proxies,
+        &desk.key,
+        &desk.proxies,
         session.clone(),
         shelf,
         Some(cutoff),
@@ -297,7 +362,9 @@ pub fn run_task(
         work_ends: started + work,
         cutoff,
     };
-    let mut store = DirStore::open(store).map_err(|e| e.to_string())?;
+    let run = desk.runs.fetch_add(1, Ordering::Relaxed);
+    let mut store =
+        DirStore::open(desk.records.join(run.to_string())).map_err(|e| e.to_string())?;
     session.log(&format!(
         "om-ple: run opens (model={}, identity={}, work_sec={}, tools={})",
         settings.model,

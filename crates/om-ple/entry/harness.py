@@ -3,6 +3,9 @@
 The harness is a Rust program, `om-ple`, built from the sources beside this
 file by install.sh. It reads PORT, the MODEL_* and proxy variables the
 evaluator sets, and the OM_PLE_* settings of submission.yaml.
+
+Provenance: written in this repository (packet PLE-1, 2026-12-22). No
+source file is carried.
 """
 
 import os

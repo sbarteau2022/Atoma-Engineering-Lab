@@ -12,6 +12,7 @@
 
 use om_hosted::http1::{read_response, write_all, Deadline, HttpError, Response, Wire};
 use rustls::pki_types::ServerName;
+use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
@@ -131,7 +132,38 @@ pub struct Egress {
 
 enum Conn {
     Plain(TcpStream),
-    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+    Tls(Box<TlsStream>),
+}
+
+/// `om-hosted`'s own TLS stays behind its feature `tls`. This crate does not
+/// turn it on: features join across a workspace build, and `om-loop` is to
+/// refuse `https://` unless it was asked for.
+struct TlsStream(rustls::StreamOwned<rustls::ClientConnection, TcpStream>);
+
+impl Read for TlsStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Write for TlsStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Wire for TlsStream {
+    fn read_within(&mut self, limit: Duration) -> std::io::Result<()> {
+        self.0.sock.set_read_timeout(Some(limit))
+    }
+
+    fn write_within(&mut self, limit: Duration) -> std::io::Result<()> {
+        self.0.sock.set_write_timeout(Some(limit))
+    }
 }
 
 impl Egress {
@@ -256,7 +288,9 @@ impl Egress {
                     _ => HttpError::Io(format!("the TLS handshake broke: {e}")),
                 })?;
         }
-        Ok(Conn::Tls(Box::new(rustls::StreamOwned::new(conn, tcp))))
+        Ok(Conn::Tls(Box::new(TlsStream(rustls::StreamOwned::new(
+            conn, tcp,
+        )))))
     }
 }
 

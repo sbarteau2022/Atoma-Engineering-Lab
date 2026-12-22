@@ -34,11 +34,12 @@ fn main() -> ExitCode {
     match start() {
         Ok((server, listener)) => {
             eprintln!(
-                "om-ple: serving {} (window={}, max_output={}, images={})",
+                "om-ple: serving {} (window={}, max_output={}, images={}, subagents={})",
                 server.settings.model,
                 server.settings.window,
                 server.settings.max_output,
-                server.settings.images
+                server.settings.images,
+                server.settings.subagents
             );
             server.serve(&listener);
             ExitCode::SUCCESS
