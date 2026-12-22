@@ -1,0 +1,5 @@
+  12 om-server: step program: mode=compiled programs=2 steps=510 traces=2 stacked=0
+   6 om-server: step program: mode=fused programs=2 steps=510 traces=2 stacked=48
+  12 om-server: step program: mode=off programs=0 steps=0 traces=0 stacked=0
+  24 om-server: steps enqueued ahead: overlap=off enqueued=0 used=0 dropped=0
+   6 om-server: steps enqueued ahead: overlap=on enqueued=510 used=508 dropped=2

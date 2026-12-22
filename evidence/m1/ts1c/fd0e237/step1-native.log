@@ -1,0 +1,48 @@
+== 2026-12-20T18:45:05Z BEFORE
+vm.swapusage: total = 4096.00M  used = 3180.56M  free = 915.44M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix head fd0e237b12566e1a24a68bfc2ceb60b9b5cc123eaf59c7759ef3ff5c36f12c32
+== cmd: native/rt/tests/run_tests.sh test_pmath test_mlx_pmath test_mlx_step_program
+=== test_pmath
+PASS the_cpp_twin_gives_the_digests_of_the_rust_crate
+PASS special_values
+2 tests, 0 failures
+=== test_mlx_pmath
+  device: gpu (the Metal kernels)
+  silu vs the exact graph: pinned 0 of 65536 off (worst 0 steps), library 1007 off (worst 3)
+  swiglu vs the exact graph: pinned 0 of 65536 off (worst 0 steps), library 893 off (worst 3)
+  sig_mul vs the exact graph: pinned 0 of 65536 off (worst 0 steps), library 941 off (worst 2)
+  gd gates vs the exact graph: g worst relative pinned 6.28e-06, library 6.21e-06 (254 NaN inputs); beta worst pinned 0 steps, library 2
+  metal exp: 020c7e3b8ad33f63 (the file's)
+  metal log: 8902ad30ae32e113 (the file's)
+  metal log1p: 2797b4f73491a652 (the file's)
+  metal recip: 032814237f0c9d08 (the file's)
+  metal rsqrt: 0a61186ff2de7c39 (the file's)
+  metal sigmoid: a5eb7a724a5dfe83 (the file's)
+  metal silu: 9430386053a48864 (the file's)
+  metal softplus: 4ae95ee96a3a80c7 (the file's)
+PASS the_device_ops_are_the_cpp_twin_bit_for_bit
+PASS a_strided_input_is_read_as_its_values
+PASS the_pinned_ops_are_the_exact_graph_within_a_step
+PASS the_metal_build_gives_the_digests
+4 tests, 0 failures
+=== test_mlx_step_program
+  step program: programs=20 steps=80 traces=20 stacked=4
+  pinned: program vs lazy 0 state floats differ; pinned nodes lazy=420 compiled=120 fused=120; vs library math: 24 of 84 tokens differ, 4 of 4 states differ
+PASS the_program_replays_itself_and_keeps_the_lazy_tokens
+PASS pinned_math_makes_the_program_and_the_lazy_step_bit_equal
+PASS the_setting_is_refused_where_it_is_not_measured
+3 tests, 0 failures
+
+=== summary: 3 passed, 0 failed
+  PASS test_pmath
+  PASS test_mlx_pmath
+  PASS test_mlx_step_program
+== exit 0
+== 2026-12-20T18:45:42Z AFTER
+vm.swapusage: total = 4096.00M  used = 3172.56M  free = 923.44M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

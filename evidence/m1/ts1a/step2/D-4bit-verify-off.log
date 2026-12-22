@@ -1,0 +1,14 @@
+== 2026-12-20T18:15:10Z BEFORE
+vm.swapusage: total = 4096.00M  used = 2931.88M  free = 1164.12M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/Atoma Engineering Lab Unified Repo/wt-mfix head aa34156da08502aeff2a57764f69395c2b8a8670439d14fae59b5cb294b668cd
+== cmd: /Users/alexbutkovich/dev/targets/ts1/om-server-aa34156 verify-run --engine mlx --run-dir /Users/alexbutkovich/dev/targets/ts1/runs/D-4bit --manifest-digest 4de094e681322f0899c7802f7e10b9948696e97ba6f80e25ddb6b9c50dccd135 --model /Users/alexbutkovich/models/Qwen3.5-0.8B-4bit --step-program off
+om-server: run NOT verified (dir=/Users/alexbutkovich/dev/targets/ts1/runs/D-4bit): drive.verify: the engine's result for a plan is not the logged one (file=inputs.log, receipt=260, plan_id=127, logged_receipt=33b5e55d14236d5c0a353e59bbee201c11c5d588fb13ec02047ec6250d99d117, rerun_receipt=e40ca2c1c7aae107cb5689eb40df330d283fd96ca3ebbd786f38681f9b67bb7a)
+== exit 1
+== 2026-12-20T18:15:19Z AFTER
+vm.swapusage: total = 4096.00M  used = 2923.88M  free = 1172.12M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
