@@ -1,0 +1,116 @@
+~/baselines/mlx-lm/lib/python3.12/site-packages/mlx_lm/server.py:1894: UserWarning: mlx_lm.server is not recommended for production as it only implements basic security checks.
+  warnings.warn(
+2026-12-22 07:34:04,903 - INFO - Starting httpd at 127.0.0.1 on port 4811...
+2026-12-22 07:34:06,106 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:06,107 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:06,107 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:06,107 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:06] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:34:07,198 - INFO - Prompt processing progress: 997/998
+2026-12-22 07:34:07,221 - INFO - Prompt processing progress: 998/998
+2026-12-22 07:34:10,300 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:10,300 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:10,300 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:10,300 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:10] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:34:11,504 - INFO - Prompt processing progress: 1092/1093
+2026-12-22 07:34:11,516 - INFO - Prompt processing progress: 1093/1093
+2026-12-22 07:34:14,574 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:14,574 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:14,574 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:14,574 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:14] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:34:14,576 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:14,576 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:14,576 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:14,576 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:14] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:34:16,889 - INFO - Prompt processing progress: 1092/1093
+2026-12-22 07:34:16,890 - INFO - Prompt processing progress: 986/987
+2026-12-22 07:34:16,911 - INFO - Prompt processing progress: 1093/1093
+2026-12-22 07:34:16,912 - INFO - Prompt processing progress: 987/987
+2026-12-22 07:34:21,364 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:21,364 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:21,364 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:21,364 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:21] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:34:21,365 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:21,365 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:21,365 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:21,365 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:21] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:34:21,366 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:21,366 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:21,366 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:21,366 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:21] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:34:21,368 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:21,368 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:21,368 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:21,368 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:21] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:34:25,935 - INFO - Prompt processing progress: 952/953
+2026-12-22 07:34:25,935 - INFO - Prompt processing progress: 997/998
+2026-12-22 07:34:25,935 - INFO - Prompt processing progress: 986/987
+2026-12-22 07:34:25,935 - INFO - Prompt processing progress: 1092/1093
+2026-12-22 07:34:25,962 - INFO - Prompt processing progress: 953/953
+2026-12-22 07:34:25,962 - INFO - Prompt processing progress: 987/987
+2026-12-22 07:34:25,962 - INFO - Prompt processing progress: 1093/1093
+2026-12-22 07:34:25,963 - INFO - Prompt processing progress: 998/998
+2026-12-22 07:34:31,578 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:31,578 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:31,578 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:31,578 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:31] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:34:33,789 - INFO - Prompt processing progress: 2048/4028
+2026-12-22 07:34:36,061 - INFO - Prompt processing progress: 4027/4028
+2026-12-22 07:34:36,087 - INFO - Prompt processing progress: 4028/4028
+2026-12-22 07:34:39,393 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:39,393 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:39,393 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:39,393 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:39] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:34:39,399 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:39,399 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:39,399 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:39,399 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:39] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:34:43,827 - INFO - Prompt processing progress: 2048/4028
+2026-12-22 07:34:43,827 - INFO - Prompt processing progress: 2048/4037
+2026-12-22 07:34:48,413 - INFO - Prompt processing progress: 4027/4028
+2026-12-22 07:34:48,413 - INFO - Prompt processing progress: 4036/4037
+2026-12-22 07:34:48,432 - INFO - Prompt processing progress: 4028/4028
+2026-12-22 07:34:48,432 - INFO - Prompt processing progress: 4037/4037
+2026-12-22 07:34:53,354 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:53,354 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:53,354 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:53,354 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:53] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:34:53,359 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:53,359 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:53,359 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:53,359 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:53] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:34:53,363 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:53,363 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:53,363 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:53,363 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:53] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:34:53,368 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 07:34:53,368 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 07:34:53,368 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 07:34:53,368 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 07:34:53] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 07:35:02,157 - INFO - Prompt processing progress: 2048/4186
+2026-12-22 07:35:02,157 - INFO - Prompt processing progress: 2048/4037
+2026-12-22 07:35:02,157 - INFO - Prompt processing progress: 2048/4028
+2026-12-22 07:35:02,157 - INFO - Prompt processing progress: 2048/3995
+2026-12-22 07:35:11,440 - INFO - Prompt processing progress: 4096/4186
+2026-12-22 07:35:11,440 - INFO - Prompt processing progress: 3994/3995
+2026-12-22 07:35:11,445 - INFO - Prompt processing progress: 4036/4037
+2026-12-22 07:35:11,445 - INFO - Prompt processing progress: 4027/4028
+2026-12-22 07:35:11,614 - INFO - Prompt processing progress: 4028/4028
+2026-12-22 07:35:11,614 - INFO - Prompt processing progress: 3995/3995
+2026-12-22 07:35:11,614 - INFO - Prompt processing progress: 4185/4186
+2026-12-22 07:35:11,614 - INFO - Prompt processing progress: 4037/4037
+2026-12-22 07:35:11,649 - INFO - Prompt processing progress: 4186/4186

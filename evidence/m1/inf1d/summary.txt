@@ -1,0 +1,84 @@
+== conditions: every cell and round that does not stand
+120 of 120 cell-rounds stand
+apps open: the same for every arm
+== greedy text: characters in common with mlx-lm's, round 0, by stream
+8bit 4000 bytes x1 now: 168/942
+8bit 4000 bytes x2 now: 76/1030 201/892
+8bit 4000 bytes x4 now: 76/980 201/892 32/676 682/682
+8bit 16000 bytes x1 now: 860/860
+8bit 16000 bytes x2 now: 860/860 979/979
+8bit 16000 bytes x4 now: 860/860 148/975 17/961 372/916
+4bit 4000 bytes x1 now: 1226/1226
+4bit 4000 bytes x2 now: 1226/1226 1097/1097
+4bit 4000 bytes x4 now: 504/874 1097/1097 423/423 726/726
+4bit 16000 bytes x1 now: 726/726
+4bit 16000 bytes x2 now: 726/726 70/963
+4bit 16000 bytes x4 now: 726/726 942/942 1067/1067 788/788
+== pieces: text chunks a request of 256 tokens came in, fewest to most; characters in the first, most
+now: 256 to 256 pieces; first piece up to 4 characters
+mlxlm: 253 to 256 pieces; first piece up to 4 characters
+== figures: median over rounds (lowest to highest)
+8bit 4000 bytes x1 now, 5 rounds: ttft ms 1391.76 (1391.03 to 1394.89); decode tok/s 51.65 (51.39 to 51.69); aggregate tok/s 40.46 (40.29 to 40.48); slowest stream 51.39 tok/s
+8bit 4000 bytes x1 mlxlm, 5 rounds: ttft ms 1226.51 (1224.68 to 1229.73); decode tok/s 52.21 (51.78 to 52.28); aggregate tok/s 41.87 (41.61 to 41.95); slowest stream 51.78 tok/s
+8bit 4000 bytes x2 now, 5 rounds: ttft ms 2638.11 (2574.69 to 2648.15); decode tok/s 36.16 (35.84 to 36.21); aggregate tok/s 52.71 (52.61 to 52.78); slowest stream 35.40 tok/s
+8bit 4000 bytes x2 mlxlm, 5 rounds: ttft ms 2341.28 (2337.30 to 2344.65); decode tok/s 49.44 (49.29 to 49.65); aggregate tok/s 68.26 (68.10 to 68.46); slowest stream 49.28 tok/s
+8bit 4000 bytes x4 now, 5 rounds: ttft ms 5034.76 (4997.17 to 5091.34); decode tok/s 22.92 (22.84 to 23.07); aggregate tok/s 63.57 (63.17 to 63.70); slowest stream 21.88 tok/s
+8bit 4000 bytes x4 mlxlm, 5 rounds: ttft ms 4584.98 (4580.32 to 4591.50); decode tok/s 39.49 (38.63 to 39.92); aggregate tok/s 92.71 (91.52 to 93.34); slowest stream 38.62 tok/s
+8bit 16000 bytes x1 now, 5 rounds: ttft ms 5595.49 (5553.36 to 5650.55); decode tok/s 47.76 (47.42 to 48.07); aggregate tok/s 23.44 (23.25 to 23.49); slowest stream 47.42 tok/s
+8bit 16000 bytes x1 mlxlm, 5 rounds: ttft ms 4487.56 (4482.62 to 4489.81); decode tok/s 50.38 (50.20 to 50.46); aggregate tok/s 26.82 (26.75 to 26.83); slowest stream 50.20 tok/s
+8bit 16000 bytes x2 now, 5 rounds: ttft ms 11201.20 (11116.77 to 11342.61); decode tok/s 32.58 (31.98 to 33.26); aggregate tok/s 26.86 (26.51 to 27.21); slowest stream 31.98 tok/s
+8bit 16000 bytes x2 mlxlm, 5 rounds: ttft ms 8986.36 (8971.27 to 8989.12); decode tok/s 45.20 (44.94 to 45.40); aggregate tok/s 34.99 (34.96 to 35.06); slowest stream 44.93 tok/s
+8bit 16000 bytes x4 now, 5 rounds: ttft ms 22776.21 (21969.46 to 23141.14); decode tok/s 18.71 (16.86 to 20.30); aggregate tok/s 27.94 (26.91 to 29.21); slowest stream 16.73 tok/s
+8bit 16000 bytes x4 mlxlm, 5 rounds: ttft ms 18124.49 (18109.62 to 18150.74); decode tok/s 35.53 (35.46 to 35.74); aggregate tok/s 40.42 (40.39 to 40.44); slowest stream 35.42 tok/s
+4bit 4000 bytes x1 now, 5 rounds: ttft ms 1379.51 (1370.53 to 1385.88); decode tok/s 77.12 (75.39 to 77.20); aggregate tok/s 54.66 (53.86 to 54.73); slowest stream 75.39 tok/s
+4bit 4000 bytes x1 mlxlm, 5 rounds: ttft ms 1234.35 (1227.54 to 1237.24); decode tok/s 85.29 (85.12 to 85.45); aggregate tok/s 60.64 (60.52 to 60.77); slowest stream 85.12 tok/s
+4bit 4000 bytes x2 now, 5 rounds: ttft ms 2599.54 (2530.04 to 2612.23); decode tok/s 43.32 (42.98 to 43.62); aggregate tok/s 60.29 (60.01 to 60.43); slowest stream 42.35 tok/s
+4bit 4000 bytes x2 mlxlm, 5 rounds: ttft ms 2363.03 (2359.99 to 2365.87); decode tok/s 58.05 (57.89 to 58.32); aggregate tok/s 75.76 (75.64 to 76.04); slowest stream 57.88 tok/s
+4bit 4000 bytes x4 now, 5 rounds: ttft ms 5038.51 (4889.18 to 5044.98); decode tok/s 22.46 (22.05 to 22.48); aggregate tok/s 62.75 (62.19 to 62.89); slowest stream 21.15 tok/s
+4bit 4000 bytes x4 mlxlm, 5 rounds: ttft ms 4630.82 (4630.14 to 4637.17); decode tok/s 46.35 (46.24 to 46.58); aggregate tok/s 101.04 (100.92 to 101.26); slowest stream 46.23 tok/s
+4bit 16000 bytes x1 now, 5 rounds: ttft ms 5499.10 (5482.90 to 5588.96); decode tok/s 68.63 (66.40 to 69.19); aggregate tok/s 27.62 (27.41 to 27.89); slowest stream 66.40 tok/s
+4bit 16000 bytes x1 mlxlm, 5 rounds: ttft ms 4532.06 (4530.57 to 4532.23); decode tok/s 78.79 (78.63 to 78.95); aggregate tok/s 32.95 (32.93 to 32.98); slowest stream 78.63 tok/s
+4bit 16000 bytes x2 now, 5 rounds: ttft ms 10972.30 (10948.38 to 11156.42); decode tok/s 38.73 (37.71 to 39.49); aggregate tok/s 29.18 (28.46 to 29.39); slowest stream 37.64 tok/s
+4bit 16000 bytes x2 mlxlm, 5 rounds: ttft ms 9072.37 (9067.51 to 9080.16); decode tok/s 52.89 (52.84 to 53.01); aggregate tok/s 36.85 (36.82 to 36.89); slowest stream 52.84 tok/s
+4bit 16000 bytes x4 now, 5 rounds: ttft ms 22128.95 (22087.01 to 22488.78); decode tok/s 19.39 (18.87 to 19.99); aggregate tok/s 28.95 (28.47 to 29.34); slowest stream 18.72 tok/s
+4bit 16000 bytes x4 mlxlm, 5 rounds: ttft ms 18316.87 (18307.87 to 18318.17); decode tok/s 40.43 (40.03 to 41.56); aggregate tok/s 41.53 (41.43 to 41.85); slowest stream 39.98 tok/s
+== verdicts: median paired ratio, over 1 is better for the first arm named; 95% interval, 10000 resamples
+8bit 4000 bytes x1 now against mlxlm, ttft ms: 0.882 [0.878, 0.884] LOSS; by round 0.878 0.883 0.882 0.881 0.884
+8bit 4000 bytes x1 now against mlxlm, decode tok/s: 0.989 [0.984, 0.998] LOSS, in the band; by round 0.988 0.984 0.998 0.989 0.992
+8bit 4000 bytes x1 now against mlxlm, aggregate tok/s: 0.965 [0.962, 0.972] LOSS, in the band; by round 0.964 0.962 0.972 0.965 0.968
+8bit 4000 bytes x2 now against mlxlm, ttft ms: 0.889 [0.883, 0.909] LOSS; by round 0.888 0.909 0.909 0.889 0.883
+8bit 4000 bytes x2 now against mlxlm, decode tok/s: 0.730 [0.722, 0.734] LOSS; by round 0.734 0.725 0.722 0.730 0.734
+8bit 4000 bytes x2 now against mlxlm, aggregate tok/s: 0.772 [0.768, 0.774] LOSS; by round 0.774 0.771 0.768 0.772 0.773
+8bit 4000 bytes x4 now against mlxlm, ttft ms: 0.911 [0.900, 0.919] LOSS; by round 0.909 0.919 0.900 0.911 0.917
+8bit 4000 bytes x4 now against mlxlm, decode tok/s: 0.584 [0.572, 0.593] LOSS; by round 0.584 0.587 0.572 0.579 0.593
+8bit 4000 bytes x4 now against mlxlm, aggregate tok/s: 0.687 [0.677, 0.695] LOSS; by round 0.687 0.691 0.677 0.684 0.695
+8bit 16000 bytes x1 now against mlxlm, ttft ms: 0.802 [0.795, 0.807] LOSS; by round 0.800 0.802 0.795 0.804 0.807
+8bit 16000 bytes x1 now against mlxlm, decode tok/s: 0.947 [0.941, 0.956] LOSS; by round 0.956 0.955 0.943 0.947 0.941
+8bit 16000 bytes x1 now against mlxlm, aggregate tok/s: 0.874 [0.867, 0.876] LOSS; by round 0.876 0.876 0.867 0.874 0.873
+8bit 16000 bytes x2 now against mlxlm, ttft ms: 0.801 [0.793, 0.808] LOSS; by round 0.801 0.793 0.799 0.808 0.808
+8bit 16000 bytes x2 now against mlxlm, decode tok/s: 0.722 [0.708, 0.732] LOSS; by round 0.722 0.708 0.721 0.723 0.732
+8bit 16000 bytes x2 now against mlxlm, aggregate tok/s: 0.767 [0.757, 0.776] LOSS; by round 0.766 0.757 0.767 0.773 0.776
+8bit 16000 bytes x4 now against mlxlm, ttft ms: 0.796 [0.783, 0.824] LOSS; by round 0.807 0.783 0.796 0.792 0.824
+8bit 16000 bytes x4 now against mlxlm, decode tok/s: 0.527 [0.472, 0.572] LOSS; by round 0.572 0.527 0.514 0.472 0.556
+8bit 16000 bytes x4 now against mlxlm, aggregate tok/s: 0.691 [0.665, 0.723] LOSS; by round 0.723 0.691 0.690 0.665 0.720
+4bit 4000 bytes x1 now against mlxlm, ttft ms: 0.895 [0.886, 0.902] LOSS; by round 0.894 0.896 0.895 0.886 0.902
+4bit 4000 bytes x1 now against mlxlm, decode tok/s: 0.903 [0.882, 0.907] LOSS; by round 0.906 0.903 0.907 0.897 0.882
+4bit 4000 bytes x1 now against mlxlm, aggregate tok/s: 0.901 [0.888, 0.903] LOSS; by round 0.902 0.901 0.903 0.894 0.888
+4bit 4000 bytes x2 now against mlxlm, ttft ms: 0.909 [0.905, 0.934] LOSS; by round 0.934 0.911 0.908 0.905 0.909
+4bit 4000 bytes x2 now against mlxlm, decode tok/s: 0.743 [0.742, 0.752] LOSS; by round 0.742 0.747 0.743 0.752 0.743
+4bit 4000 bytes x2 now against mlxlm, aggregate tok/s: 0.796 [0.792, 0.798] LOSS; by round 0.797 0.796 0.792 0.798 0.792
+4bit 4000 bytes x4 now against mlxlm, ttft ms: 0.919 [0.918, 0.947] LOSS; by round 0.937 0.918 0.919 0.947 0.918
+4bit 4000 bytes x4 now against mlxlm, decode tok/s: 0.484 [0.473, 0.485] LOSS; by round 0.473 0.485 0.483 0.484 0.485
+4bit 4000 bytes x4 now against mlxlm, aggregate tok/s: 0.621 [0.614, 0.622] LOSS; by round 0.614 0.621 0.622 0.622 0.620
+4bit 16000 bytes x1 now against mlxlm, ttft ms: 0.824 [0.811, 0.827] LOSS; by round 0.825 0.827 0.819 0.824 0.811
+4bit 16000 bytes x1 now against mlxlm, decode tok/s: 0.873 [0.842, 0.878] LOSS; by round 0.876 0.873 0.867 0.842 0.878
+4bit 16000 bytes x1 now against mlxlm, aggregate tok/s: 0.838 [0.831, 0.846] LOSS; by round 0.846 0.845 0.838 0.831 0.838
+4bit 16000 bytes x2 now against mlxlm, ttft ms: 0.827 [0.813, 0.829] LOSS; by round 0.823 0.829 0.827 0.813 0.828
+4bit 16000 bytes x2 now against mlxlm, decode tok/s: 0.731 [0.711, 0.747] LOSS; by round 0.747 0.746 0.731 0.711 0.731
+4bit 16000 bytes x2 now against mlxlm, aggregate tok/s: 0.791 [0.771, 0.798] LOSS; by round 0.795 0.798 0.791 0.771 0.791
+4bit 16000 bytes x4 now against mlxlm, ttft ms: 0.828 [0.815, 0.829] LOSS; by round 0.828 0.829 0.824 0.815 0.829
+4bit 16000 bytes x4 now against mlxlm, decode tok/s: 0.469 [0.467, 0.499] LOSS; by round 0.499 0.486 0.467 0.469 0.468
+4bit 16000 bytes x4 now against mlxlm, aggregate tok/s: 0.692 [0.685, 0.708] LOSS; by round 0.708 0.703 0.692 0.685 0.692
+== verdicts counted: 36 of 36; one in the band decides no packet
+now against mlxlm: 34 LOSS
+now against mlxlm: 2 LOSS in the band

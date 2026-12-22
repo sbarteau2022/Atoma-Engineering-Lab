@@ -1,0 +1,27 @@
+r0-8bit-now: ~/dev/atoma-fixtures/inf1b-bin/ed03e5644cbf3a8614171d4ad1ab818394cae17b2fc0fb693c9639490745dbab/om-server --listen 127.0.0.1:4811 --engine mlx --model ~/models/Qwen3.5-0.8B-8bit --tokenizer-dir ~/models/Qwen3.5-0.8B-8bit --run-dir ~/Atoma Engineering Lab Unified Repo/wt-inf1c/evidence/m1/inf1d/runs/r0-8bit-now
+r0-8bit-mlxlm: ~/baselines/mlx-lm/bin/mlx_lm.server --model ~/models/Qwen3.5-0.8B-8bit --host 127.0.0.1 --port 4811 --prompt-cache-size 0
+r0-8bit-mlxlm exit 143
+r0-4bit-now: ~/dev/atoma-fixtures/inf1b-bin/ed03e5644cbf3a8614171d4ad1ab818394cae17b2fc0fb693c9639490745dbab/om-server --listen 127.0.0.1:4811 --engine mlx --model ~/models/Qwen3.5-0.8B-4bit --tokenizer-dir ~/models/Qwen3.5-0.8B-4bit --run-dir ~/Atoma Engineering Lab Unified Repo/wt-inf1c/evidence/m1/inf1d/runs/r0-4bit-now
+r0-4bit-mlxlm: ~/baselines/mlx-lm/bin/mlx_lm.server --model ~/models/Qwen3.5-0.8B-4bit --host 127.0.0.1 --port 4811 --prompt-cache-size 0
+r0-4bit-mlxlm exit 143
+r1-4bit-mlxlm: ~/baselines/mlx-lm/bin/mlx_lm.server --model ~/models/Qwen3.5-0.8B-4bit --host 127.0.0.1 --port 4811 --prompt-cache-size 0
+r1-4bit-mlxlm exit 143
+r1-4bit-now: ~/dev/atoma-fixtures/inf1b-bin/ed03e5644cbf3a8614171d4ad1ab818394cae17b2fc0fb693c9639490745dbab/om-server --listen 127.0.0.1:4811 --engine mlx --model ~/models/Qwen3.5-0.8B-4bit --tokenizer-dir ~/models/Qwen3.5-0.8B-4bit --run-dir ~/Atoma Engineering Lab Unified Repo/wt-inf1c/evidence/m1/inf1d/runs/r1-4bit-now
+r1-8bit-mlxlm: ~/baselines/mlx-lm/bin/mlx_lm.server --model ~/models/Qwen3.5-0.8B-8bit --host 127.0.0.1 --port 4811 --prompt-cache-size 0
+r1-8bit-mlxlm exit 143
+r1-8bit-now: ~/dev/atoma-fixtures/inf1b-bin/ed03e5644cbf3a8614171d4ad1ab818394cae17b2fc0fb693c9639490745dbab/om-server --listen 127.0.0.1:4811 --engine mlx --model ~/models/Qwen3.5-0.8B-8bit --tokenizer-dir ~/models/Qwen3.5-0.8B-8bit --run-dir ~/Atoma Engineering Lab Unified Repo/wt-inf1c/evidence/m1/inf1d/runs/r1-8bit-now
+r2-8bit-now: ~/dev/atoma-fixtures/inf1b-bin/ed03e5644cbf3a8614171d4ad1ab818394cae17b2fc0fb693c9639490745dbab/om-server --listen 127.0.0.1:4811 --engine mlx --model ~/models/Qwen3.5-0.8B-8bit --tokenizer-dir ~/models/Qwen3.5-0.8B-8bit --run-dir ~/Atoma Engineering Lab Unified Repo/wt-inf1c/evidence/m1/inf1d/runs/r2-8bit-now
+r2-8bit-mlxlm: ~/baselines/mlx-lm/bin/mlx_lm.server --model ~/models/Qwen3.5-0.8B-8bit --host 127.0.0.1 --port 4811 --prompt-cache-size 0
+r2-8bit-mlxlm exit 143
+r2-4bit-now: ~/dev/atoma-fixtures/inf1b-bin/ed03e5644cbf3a8614171d4ad1ab818394cae17b2fc0fb693c9639490745dbab/om-server --listen 127.0.0.1:4811 --engine mlx --model ~/models/Qwen3.5-0.8B-4bit --tokenizer-dir ~/models/Qwen3.5-0.8B-4bit --run-dir ~/Atoma Engineering Lab Unified Repo/wt-inf1c/evidence/m1/inf1d/runs/r2-4bit-now
+r2-4bit-mlxlm: ~/baselines/mlx-lm/bin/mlx_lm.server --model ~/models/Qwen3.5-0.8B-4bit --host 127.0.0.1 --port 4811 --prompt-cache-size 0
+r2-4bit-mlxlm exit 143
+r3-4bit-mlxlm: ~/baselines/mlx-lm/bin/mlx_lm.server --model ~/models/Qwen3.5-0.8B-4bit --host 127.0.0.1 --port 4811 --prompt-cache-size 0
+r3-4bit-mlxlm exit 143
+r3-4bit-now: ~/dev/atoma-fixtures/inf1b-bin/ed03e5644cbf3a8614171d4ad1ab818394cae17b2fc0fb693c9639490745dbab/om-server --listen 127.0.0.1:4811 --engine mlx --model ~/models/Qwen3.5-0.8B-4bit --tokenizer-dir ~/models/Qwen3.5-0.8B-4bit --run-dir ~/Atoma Engineering Lab Unified Repo/wt-inf1c/evidence/m1/inf1d/runs/r3-4bit-now
+r3-8bit-mlxlm: ~/baselines/mlx-lm/bin/mlx_lm.server --model ~/models/Qwen3.5-0.8B-8bit --host 127.0.0.1 --port 4811 --prompt-cache-size 0
+r3-8bit-mlxlm exit 143
+r3-8bit-now: ~/dev/atoma-fixtures/inf1b-bin/ed03e5644cbf3a8614171d4ad1ab818394cae17b2fc0fb693c9639490745dbab/om-server --listen 127.0.0.1:4811 --engine mlx --model ~/models/Qwen3.5-0.8B-8bit --tokenizer-dir ~/models/Qwen3.5-0.8B-8bit --run-dir ~/Atoma Engineering Lab Unified Repo/wt-inf1c/evidence/m1/inf1d/runs/r3-8bit-now
+r4-8bit-now: ~/dev/atoma-fixtures/inf1b-bin/ed03e5644cbf3a8614171d4ad1ab818394cae17b2fc0fb693c9639490745dbab/om-server --listen 127.0.0.1:4811 --engine mlx --model ~/models/Qwen3.5-0.8B-8bit --tokenizer-dir ~/models/Qwen3.5-0.8B-8bit --run-dir ~/Atoma Engineering Lab Unified Repo/wt-inf1c/evidence/m1/inf1d/runs/r4-8bit-now
+r4-8bit-mlxlm: ~/baselines/mlx-lm/bin/mlx_lm.server --model ~/models/Qwen3.5-0.8B-8bit --host 127.0.0.1 --port 4811 --prompt-cache-size 0
+r4-8bit-mlxlm exit 143

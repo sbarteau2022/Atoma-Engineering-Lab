@@ -849,11 +849,17 @@ fn a_replay_holds_an_exchange_the_live_client_abandoned() {
 
 #[test]
 fn nothing_listening_upstream_is_a_recorded_connect_fault() {
-    // An address nothing listens on: bound, read, let go.
-    let gone = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    // An address nothing listens on. Dropping a bound listener frees its
+    // port for the next bind(":0") in a parallel test (a fake upstream once
+    // took it and answered 404, PR 171 CI). Instead the port stays held by the
+    // client end of an open connection: that end is bound, so the kernel will
+    // not hand the port to another bind, and it does not listen, so a connect
+    // to it is refused.
+    let lst = TcpListener::bind("127.0.0.1:0").unwrap();
+    let held = std::net::TcpStream::connect(lst.local_addr().unwrap()).unwrap();
+    let _peer = lst.accept().unwrap();
+    drop(lst);
+    let gone = held.local_addr().unwrap();
     let run = Dir::new("relay-dead");
     let mut srv = Server::start(&[
         "relay",

@@ -1,0 +1,93 @@
+Reviewer: an independent subagent reviewer (Claude), neither the author of PR-INF-1-M1d nor the runner of the sitting. 2026-12-22.
+Subject: the PR-INF-1-M1d timed sitting, evidence/m1/inf1d/ on origin/inf1d (= submit/m1-inf1d-2026-12-22, head 156bf275).
+Scripts read at the frozen commit 7aa84ee3 (main does not yet hold the m1c/m1d runner, reader or client changes).
+The extracted copy in the scratchpad equals `git archive origin/inf1d evidence/m1/inf1d` byte for byte (diff -r).
+
+Freeze. `cargo run -q -p om-freeze -- verify`: "20 entries ok". Own sha256 of the bytes strictly between the markers:
+  PR-INF-1-M1   282ab13e...67d7  PR-INF-1-M1b 685519e5...9030  PR-INF-1-M1c b4ae6745...f514  PR-INF-1-M1d 09ced1a5...b423
+  all equal preregistrations.freeze; M1d's block hashes the same at 7aa84ee3, at origin/inf1d and in the working tree.
+  Runner and reader had a non-author read before the sitting (evidence/review/pr-inf-1-m1d-freeze.txt at 7aa84ee3).
+
+1. Arms: PASS.
+  - env.txt:1 runner HEAD 7aa84ee3, after=ed03e5644cbf (the N commit itself); `git merge-base --is-ancestor ed03e564
+    7aa84ee3` true and `git diff --quiet ed03e564 7aa84ee3 -- crates native Cargo.lock` true. The runner refuses
+    otherwise (inf1_m1.sh:49-50) and refuses a dirty tree (:52) and an unfrozen block (:54-56).
+  - env.txt:11 om-server sha256 c97d9415...4894 at inf1b-bin/ed03e56.../om-server; commands.txt:1,4,9,... every N start
+    uses that path with --engine mlx --model/--tokenizer-dir of the checkpoint (default settings).
+  - env.txt:15 "mlx 0.32.5 mlx-lm 0.32.2"; commands.txt:2,5,6,9,... every B start is
+    `mlx_lm.server ... --prompt-cache-size 0`. mlx-lm logs show "Prompt Cache: 0 sequences" throughout.
+  - oMLX not started: env.txt:16 "omlx: not an arm of this run"; no omlx tag in commands/apps/therm/raw.
+  - Caveat (provenance): the runner's build() skips building when the binary already exists (inf1_m1.sh:73), and it
+    writes no build log. That c97d9415 is the runner's own offline build of ed03e56 rests on
+    inf1d-dry-trimmed-bin/NOTE.txt:4-5 (binary first built outside the runner from a trimmed tree; later "turned out
+    equal" to the runner's build in inf1d-dry2). inf1d-dry2/env.txt:11 shows the same sha, but nothing in that folder
+    records that the old binary was removed first. Equal hashes of a full and a trimmed build are plausible and, if the
+    rebuild happened, decisive; the evidence for the rebuild itself is the author's note only.
+2. Order: PASS. commands.txt (start lines), apps.txt, therm.txt and the "=== before" headers of states.txt all give
+   r0 8bit N B, 4bit N B | r1 4bit B N, 8bit B N | r2 8bit N B, 4bit N B | r3 4bit B N, 8bit B N | r4 8bit N B, 4bit N B.
+   Arms N B / B N / N B / B N / N B and 8-bit first in rounds 0, 2, 4, as the block's table. 20 starts.
+3. Machine: PASS, with one unrecorded note.
+  - Swap at start: states.txt:4 (before r0-8bit-now, 13:10:38Z) "used = 710.81M" (<= 1 GB). Swap later rose to 1.84 GB
+    of 3 GB (states.txt:229, after r1-8bit-now); not a rule.
+  - Apps: apps.txt:1-20 "/Applications/Claude.app" only, for every arm; the runner refuses otherwise (inf1_m1.sh:89-91).
+  - Gate: gate.txt has 20 PASSED lines whose times equal, one for one, the 20 "before" timestamps in states.txt; each
+    REFUSED line (GPU 92-95 % just after the previous server stopped, or load >= 3.0) is followed by a PASSED retry.
+  - Speed limit: therm.txt:1-20 all "therm 0"; all 40 states entries read "No thermal/performance warning level" and
+    "No CPU power status has been recorded"; no CPU/GPU_Speed_Limit line anywhere. Nothing to void.
+  - MLX digest: env.txt:9-10 "libmlx.dylib: OK" "mlx.metallib: OK" against evidence/m1/inf1b/mlx.sha256 (0b8158bf...,
+    5871f533...); the runner refuses the sitting otherwise (inf1_m1.sh:62-64).
+  - Note (not voiding, not recorded in the evidence): kern.boottime (env.txt:8) is 07:51:06Z; the certified sitting
+    started 13:09:59Z after the M1d dry runs and after the cut-off sitting (11:29Z-12:43Z) on the same boot. The block
+    says "restarted before the sitting"; that is literally true but the restart was not immediately before it.
+    The ledger row should say so. Background daemons appear in a few "after" snapshots (e.g. corespotlightd 110 % after
+    r0-8bit-mlxlm, states.txt); the gate passed before every arm.
+4. Conditions: PASS. Own script over raw.jsonl (280 records = 2 arms x 5 rounds x 2 checkpoints x 14 streams, 1+2+4 at each of two sizes):
+  - every record status 200, done, no error, completion_tokens 256, finish "length", chunks = len(chunk_ns) >= 2,
+    chunk times monotone and after send; streams 0..n-1 once per cell; first send at 0 in every cell.
+  - prompt_tokens equal across arms in all 120 (round, cell) pairs, and identical across rounds:
+    4000 B streams 0-3 = 1093, 987, 953, 998; 16000 B = 4028, 4037, 4186, 3995 (both checkpoints).
+  - reused prompt tokens: mlx-lm reports prompt_tokens_details.cached_tokens = 0 on all 140 of its records, and its logs
+    show every prefill processed to N/N (15 of 15 requests a server); om-server reports no field, and its MLX path
+    states "No prefix cache" (crates/om-server/src/mlx.rs:36 at ed03e56). om-server logs: 15 submitted, 0 refused,
+    tokens_out 3840 = 15 x 256, steps_failed 0, every start. Warm-ups: 20 of 20 status 200, 256 tokens.
+  - 120 of 120 cell-rounds stand (60 per arm); no speed limit, so none voided. Matches summary.txt:2.
+5. Verdict: PASS.
+  - `python3 -I scripts/bench/inf1_read.py <evidence dir> m1d` (reader at 7aa84ee3): exit 0, output identical to
+    summary.txt byte for byte. 36 of 36 verdicts: 34 LOSS, 2 LOSS in the band.
+  - Own recomputation from raw.jsonl with the PR-INF-1-M1 clock (TTFT = first text chunk - send; decode = (tokens-1) /
+    (last - first chunk), mean over streams; aggregate = all tokens / last chunk from first send; TTFT median over streams):
+      8bit 4000 x1 decode: N 51.65, B 52.21 tok/s; ratios .9882 .9845 .9977 .9888 .9918; median 0.9888 [0.9845, 0.9977]
+        = summary.txt:47 (0.989 [0.984, 0.998] LOSS, in the band).
+      4bit 16000 x1 TTFT: N 5499.10, B 4532.06 ms; ratio B/N .8251 .8266 .8188 .8239 .8109; median 0.8239 [0.8109, 0.8266]
+        = summary.txt:73 (0.824 [0.811, 0.827] LOSS).
+      8bit 4000 x4 aggregate: N 63.57, B 92.71 tok/s; ratios .6871 .6914 .6768 .6840 .6952; median 0.6871 [0.6768, 0.6952]
+        = summary.txt:54 (0.687 [0.677, 0.695] LOSS).
+      4bit 4000 x4 decode (extra): median 0.4845 [0.4734, 0.4853] = summary.txt:71.
+  - TTFT direction: the reader takes other/ours for a time (inf1_read.py:245), so below 1 means om-server is slower;
+    confirmed in the 4bit 16000 x1 cell (N's TTFT is the larger, ratio 0.824).
+  - Band and seed as frozen: BAND (0.965, 1.035) inclusive, m1d in BANDED, seed 20261222, 10,000 resamples
+    (inf1_read.py:29, 33-35, 102-106). My bootstrap with seed 20261222 reproduces the reader's intervals.
+6. verify-run.txt: PASS. verify-run.txt:1-10, all ten om-server records (r0-r4 x 8/4 bit) "verified" by the binary that
+   wrote them. Limitation: the run records (runs/) were not committed, so this reviewer could not re-run verify-run.
+7. Unvoided breaches and folder hygiene: PASS (none found).
+  - No request in raw.jsonl breaks a condition; no therm code is non-zero; no om-server or mlx-lm log holds an error.
+  - The cut-off first sitting is kept apart in evidence/m1/inf1d-cutoff-uncertified/ (NOTE.txt marks it UNCERTIFIED,
+    18 of 20 starts, no reader run); none of its 252 records is in inf1d/raw.jsonl. Other inf1d folders on the branch
+    (inf1d-dry2, inf1d-dry-trimmed-bin, and inf1c-dry-ours) are dry runs with no clock (no chunk_ns in any record).
+  - Rerun after a cut-off is not a resample in disguise: reading the cut-off's 8-bit cells (its only complete ones) gives
+    the same 16 LOSS + 2 LOSS-in-band as the certified sitting's 8-bit cells; its 4-bit cells are INCOMPLETE (4 of 5).
+
+Surprising or worth stating in the ledger row:
+  - 8bit 4000 x1 aggregate is "in the band" by 1.4e-5: its median ratio is 0.965014 against the inclusive edge 0.965.
+    It is a LOSS either way; only its "decides no packet" status hangs on that margin.
+  - Both in-band verdicts are one-stream 8-bit 4000 B (decode 0.989, aggregate 0.965). Every other cell loses outside
+    the band; the 2- and 4-stream decode ratios are 0.47 to 0.74, so the rows/shared-pass work on main did not close
+    the batching gap. Expected-first called 8-bit one-stream decode in the band and 4-bit a loss (~0.91): observed
+    0.989 and 0.903, both as stated.
+
+Final verdict: CERTIFIABLE.
+  No check fails. Two items to carry into the ledger row, neither of which voids a cell under the block:
+  (a) the Mac's restart preceded the dry runs and the cut-off sitting on the same boot (boot 07:51Z, sitting 13:09Z);
+  (b) the om-server binary's identity with the runner's own build of ed03e56 rests on the author's NOTE in
+      inf1d-dry-trimmed-bin and the equal sha in inf1d-dry2, not on a build log; and the run records verified in
+      verify-run.txt are on the Mac only, so verify-run was not re-run by a reader.

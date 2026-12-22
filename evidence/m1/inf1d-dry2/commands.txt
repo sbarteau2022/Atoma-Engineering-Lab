@@ -1,0 +1,6 @@
+r0-8bit-now: ~/dev/atoma-fixtures/inf1b-bin/ed03e5644cbf3a8614171d4ad1ab818394cae17b2fc0fb693c9639490745dbab/om-server --listen 127.0.0.1:4811 --engine mlx --model ~/models/Qwen3.5-0.8B-8bit --tokenizer-dir ~/models/Qwen3.5-0.8B-8bit --run-dir ~/dev/inf1-evidence/inf1d-dry2/runs/r0-8bit-now
+r0-8bit-mlxlm: ~/baselines/mlx-lm/bin/mlx_lm.server --model ~/models/Qwen3.5-0.8B-8bit --host 127.0.0.1 --port 4811 --prompt-cache-size 0
+r0-8bit-mlxlm exit 143
+r0-4bit-now: ~/dev/atoma-fixtures/inf1b-bin/ed03e5644cbf3a8614171d4ad1ab818394cae17b2fc0fb693c9639490745dbab/om-server --listen 127.0.0.1:4811 --engine mlx --model ~/models/Qwen3.5-0.8B-4bit --tokenizer-dir ~/models/Qwen3.5-0.8B-4bit --run-dir ~/dev/inf1-evidence/inf1d-dry2/runs/r0-4bit-now
+r0-4bit-mlxlm: ~/baselines/mlx-lm/bin/mlx_lm.server --model ~/models/Qwen3.5-0.8B-4bit --host 127.0.0.1 --port 4811 --prompt-cache-size 0
+r0-4bit-mlxlm exit 143

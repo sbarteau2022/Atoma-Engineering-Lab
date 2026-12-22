@@ -1,0 +1,20 @@
+== conditions: every cell and round that does not stand
+24 of 24 cell-rounds stand
+apps open: the same for every arm
+== greedy text: characters in common with mlx-lm's, round 0, by stream
+8bit 4000 bytes x1 now: 168/942
+8bit 4000 bytes x2 now: 76/1030 201/892
+8bit 4000 bytes x4 now: 76/980 201/892 32/676 682/682
+8bit 16000 bytes x1 now: 860/860
+8bit 16000 bytes x2 now: 860/860 979/979
+8bit 16000 bytes x4 now: 860/860 148/975 17/961 372/916
+4bit 4000 bytes x1 now: 1226/1226
+4bit 4000 bytes x2 now: 1226/1226 1097/1097
+4bit 4000 bytes x4 now: 504/874 1097/1097 423/423 726/726
+4bit 16000 bytes x1 now: 726/726
+4bit 16000 bytes x2 now: 726/726 70/963
+4bit 16000 bytes x4 now: 726/726 942/942 1067/1067 788/788
+== pieces: text chunks a request of 256 tokens came in, fewest to most; characters in the first, most
+now: 256 to 256 pieces; first piece up to 4 characters
+mlxlm: 253 to 256 pieces; first piece up to 4 characters
+dry run: no time was kept, so there is no figure and no verdict
