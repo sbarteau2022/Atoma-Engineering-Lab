@@ -1,0 +1,20 @@
+PR-INF-1-M1c non-author read and freeze (audit thread, 2026-12-22, on Stewart's 07:53Z ask to run the Mac numbers).
+The audit thread wrote none of the block or its m1c runner/reader/client/test changes (author: thread "Certify current
+MLX throughput numbers", PR 167).
+
+Read at 0e7bce65.
+- Order table (N B C / B C N / C N B / N C B / B N C): each arm takes each place at least once; follow pairs
+  N>B 2, B>C 2, C>N 2, N>C 2, C>B 1, B>N 1 (none above 2). 3 arms x 2 checkpoints x 5 rounds = 30 starts.
+  2 comparisons x 12 cells x 3 metrics = 72 verdicts. Band and G-STAT as PR-INF-1-M1b.
+- Engine pin: refuses any commit not descended from ed03e56 or whose crates/, native/, Cargo.lock differ (tested).
+- Tests: test_inf1_read, test_inf1b_order, test_inf1b_read, test_inf1c all exit 0.
+- Mutants, one at a time, file restored between:
+  killed: BANDED without m1c; m1c comparisons without (now, omlx); BAND 0.965->0.96; runner S7 ed03e56->dc507cc;
+          runner round 3 order changed.
+  SURVIVED: seed 20261222->20261216 in inf1_read.py (checked by eye against the block);
+            "now" removed from inf1_client.py OURS; "now" removed from inf1_m1.sh ours() case.
+            Both "now" survivors break the N arm outright (usage field / no binary) and the dry run, which precedes
+            the sitting, fails loudly on them. Not blocking.
+- Note for the sitting: the om-server binary is built once into ~/dev/atoma-fixtures/inf1b-bin/<commit> and reused,
+  so a dry run first leaves the sitting with no build; check swap <= 1 GB after the dry run's build.
+Verdict: FROZEN.
