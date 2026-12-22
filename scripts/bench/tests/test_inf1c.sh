@@ -105,3 +105,44 @@ echo "test_inf1c.sh: m1d reader ok, 36 verdicts, an omlx row refused"
 if scripts/bench/inf1_m1.sh "$W/y" 86da9e6 dry m1d 2> "$W/err"; then echo "FAIL m1d accepted 86da9e6"; exit 1; fi
 grep -q "refused: the arm is ed03e56" "$W/err" || { cat "$W/err"; echo "FAIL m1d wrong refusal"; exit 1; }
 echo "test_inf1c.sh: m1d runner refuses an engine other than ed03e56's"
+# 6. (Night review 2026-12-22.) The runner's own lines, run as written: what each block and mode resolves to, and the
+# freeze check of the sitting. Lines 'ORDER=(' to the OMLX line and the sitting's 'if' are cut from inf1_m1.sh and run
+# in a subshell with the arguments set, so a block that checks another block's status, a dry-ours that runs another
+# block's arms, or oMLX touched by a run without an omlx arm, fails here before any server is built.
+R=scripts/bench/inf1_m1.sh
+CONF=$(sed -n '/^ORDER=("before after nooverlap mlxlm omlx"$/,/^case " \${ORDER\[\*\]} " in/p' "$R")
+CHECK=$(sed -n '/^if \[ "\$MODE" = sitting \]; then$/,/^fi$/p' "$R" | head -5)
+[ -n "$CONF" ] && [ -n "$CHECK" ] || { echo "FAIL the runner's config or freeze lines were not found"; exit 1; }
+resolve() { # block mode -> "PREREG|ORDER rows joined by ;|OMLX"
+    (BLOCK=$1 MODE=$2; eval "$CONF"; IFS=';'; echo "$PREREG|${ORDER[*]}|$OMLX")
+}
+for want in "m1b sitting|PR-INF-1-M1b|5|1" "m1c sitting|PR-INF-1-M1c|5|1" "m1d sitting|PR-INF-1-M1d|5|0" \
+    "m1c dry|PR-INF-1-M1c|1|1" "m1d dry|PR-INF-1-M1d|1|0"; do
+    args=${want%%|*}; rest=${want#*|}; got=$(resolve $args)
+    rows=$(echo "${got#*|}" | cut -d'|' -f1 | tr ';' '\n' | grep -c .)
+    [ "${got%%|*}|$rows|${got##*|}" = "$rest" ] || { echo "FAIL $args resolves to $got, want $rest"; exit 1; }
+done
+for b in m1c m1d; do
+    [ "$(resolve $b dry-ours | cut -d'|' -f2)" = now ] || { echo "FAIL $b dry-ours runs $(resolve $b dry-ours)"; exit 1; }
+    [ "$(resolve $b dry-ours | cut -d'|' -f3)" = 0 ] || { echo "FAIL $b dry-ours touches oMLX"; exit 1; }
+done
+mkdir -p "$W/freeze"
+for b in m1c m1d; do
+    P=$(resolve $b sitting | cut -d'|' -f1)
+    for status in FROZEN DRAFT; do
+        # Every block of the copy is frozen except the one under test, which takes $status.
+        python3 -I - ONE_MIND.md "$W/freeze/ONE_MIND.md" "${b#m1}" "$status" <<'PY'
+import re, sys
+src, dst, letter, status = sys.argv[1:]
+doc = open(src).read()
+name = "PR-INF-1-M1" + letter
+a, z = doc.index("<!-- PREREG:%s:BEGIN -->" % name), doc.index("<!-- PREREG:%s:END -->" % name)
+block = re.sub(r"(?m)^Status: .*$", "Status: **%s 2026-12-22**" % status, doc[a:z], count=1)
+open(dst, "w").write(doc[:a] + block + doc[z:])
+PY
+        if (cd "$W/freeze" && PREREG=$P MODE=sitting; eval "$CHECK") 2> "$W/ferr"; then got=pass; else got=refused; fi
+        want=pass; [ $status = FROZEN ] || want=refused
+        [ $got = $want ] || { cat "$W/ferr"; echo "FAIL $b sitting with its block $status: $got"; exit 1; }
+    done
+done
+echo "test_inf1c.sh: each block resolves to its own prereg, arms and oMLX use; the sitting refuses a DRAFT block"
