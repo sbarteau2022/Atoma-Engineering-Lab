@@ -1895,7 +1895,7 @@ fn verify(
             return ExitCode::FAILURE;
         }
     };
-    match om_drive::verify_run_activated(run_dir, Digest32(digest), &spec, &attached) {
+    match om_drive::verify_run(run_dir, Digest32(digest), &spec, Some(&attached)) {
         Ok(v) => {
             println!(
                 "om-server: run verified (dir={}, manifest={})",

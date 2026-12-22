@@ -325,7 +325,7 @@ impl Backend {
             planned.push(ActivationEntry::new(
                 "max_positions",
                 n.to_string(),
-                "--context-tokens",
+                "--context",
             ));
         }
         let stated = Activation::new(attached, planned)?;

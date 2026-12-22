@@ -209,11 +209,11 @@ pub fn verify(
     digest: om_ir::harness::Digest32,
     spec: &EngineSpec,
 ) -> Result<om_drive::Verified, om_ir::OmError> {
-    om_drive::verify_run_activated(
+    om_drive::verify_run(
         dir,
         digest,
         spec,
-        &om_server::reference::attached_entries()?,
+        Some(&om_server::reference::attached_entries()?),
     )
 }
 

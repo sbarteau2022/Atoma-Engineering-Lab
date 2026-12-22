@@ -286,7 +286,7 @@ fn h_sc_5_runs_under_the_width_policy_replay_byte_for_byte() {
                     .collect::<std::collections::BTreeSet<_>>()
             );
             assert!(!m.widths.is_empty(), "{label} {mode:?}: no width asked");
-            om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec)
+            om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec, None)
                 .unwrap_or_else(|e| panic!("{label} {mode:?}: {e}"));
             let width_off = om_sched::policy::policy_digest_of(
                 om_drive::width::WIDTH_POLICY_NAME,
@@ -577,7 +577,7 @@ fn h_int_3_a_seeded_run_holds_the_best_width_sooner_and_replays() {
     );
     assert!(holds(&second.widths) < holds(&first.widths));
     assert_eq!(first.tokens, second.tokens);
-    om_drive::verify_run(&second.record.dir, second.record.digest, &f.spec).unwrap();
+    om_drive::verify_run(&second.record.dir, second.record.digest, &f.spec, None).unwrap();
     let again = drive_width(&f, long_load(), Some(seeds(&learned)), "int4-again");
     assert_eq!(again.decisions, second.decisions);
 }
@@ -597,7 +597,7 @@ fn a_wrong_seed_is_corrected_by_measurement() {
     assert!(!m.widths[..64].contains(&BEST), "{:?}", &m.widths[..64]);
     // Stale after 64, the other unrun width first, then one window.
     assert!(at <= 64 + 2 + 8, "held only from ask {at}");
-    om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec).unwrap();
+    om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec, None).unwrap();
 }
 
 /// One sequence alone under a controller that tries widths 1, 2 and 4: every
@@ -630,7 +630,7 @@ fn altered_or_removed_seeds_are_refused_by_name() {
     let kept = std::fs::read(&file).unwrap();
     assert_eq!(kept, given.encode());
     let refused = || {
-        om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec)
+        om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec, None)
             .unwrap_err()
             .to_string()
     };
@@ -653,7 +653,7 @@ fn altered_or_removed_seeds_are_refused_by_name() {
         "{e}"
     );
     std::fs::write(&file, &kept).unwrap();
-    om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec).unwrap();
+    om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec, None).unwrap();
 
     let plain = drive_width(&f, long_load(), None, "int4-planted");
     std::fs::write(
@@ -661,7 +661,7 @@ fn altered_or_removed_seeds_are_refused_by_name() {
         &kept,
     )
     .unwrap();
-    let e = om_drive::verify_run(&plain.record.dir, plain.record.digest, &f.spec)
+    let e = om_drive::verify_run(&plain.record.dir, plain.record.digest, &f.spec, None)
         .unwrap_err()
         .to_string();
     assert!(e.contains("are not the ones"), "{e}");

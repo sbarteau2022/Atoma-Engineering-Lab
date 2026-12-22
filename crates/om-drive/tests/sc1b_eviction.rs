@@ -262,7 +262,7 @@ fn check(f: &Fixture, ms: &[Measured; 4]) {
     let [lru, off, shadow, acting] = ms;
     for m in [off, shadow, acting] {
         assert_eq!(m.tokens, lru.tokens, "a request's tokens moved");
-        om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec).unwrap();
+        om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec, None).unwrap();
         // Every settled eviction is scored under both predictors.
         assert_eq!(m.surprise[0].len(), m.surprise[1].len());
         assert_eq!(m.asked_again as u64, m.stats.evicted_reasked_blocks);

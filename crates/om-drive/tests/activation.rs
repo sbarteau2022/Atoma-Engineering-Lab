@@ -1,5 +1,5 @@
 //! The activation record (packet INT-5): what a run is served under, bound by
-//! the manifest and checked by `verify_run_activated`.
+//! the manifest and checked by `verify_run`.
 //!
 //! The entries here are inputs a test states; none is a probed or measured
 //! value.
@@ -11,7 +11,7 @@ use common::*;
 use om_drive::activation::{logged_entries, Activation, ActivationEntry};
 use om_drive::run::{RunManifest, FILE_ACTIVATION, FILE_MANIFEST};
 use om_drive::width::WidthSeeds;
-use om_drive::{verify_run, verify_run_activated, DriveConfig, Driver, RunRecord, SchedPolicy};
+use om_drive::{verify_run, DriveConfig, Driver, RunRecord, SchedPolicy};
 use om_ir::harness::Digest32;
 use om_ir::regulator::Mode;
 use sha2::{Digest, Sha256};
@@ -98,7 +98,7 @@ fn forged(f: &Fixture, run: &Written, bytes: &[u8]) -> Result<(), String> {
     let mut m = run.record.manifest;
     m.activation = Some(Digest32(bytes[bytes.len() - 32..].try_into().unwrap()));
     fs::write(work.join(FILE_MANIFEST), m.encode()).unwrap();
-    verify_run_activated(&work, m.digest(), &f.spec, &attached())
+    verify_run(&work, m.digest(), &f.spec, Some(&attached()))
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
@@ -133,10 +133,10 @@ fn a_run_binds_its_activation_and_absent_and_present_are_refused_both_ways() {
     // The order a caller states the entries in is not part of them.
     let mut reversed = attached();
     reversed.reverse();
-    let v = verify_run_activated(&rec.dir, rec.digest, &f.spec, &reversed).unwrap();
+    let v = verify_run(&rec.dir, rec.digest, &f.spec, Some(&reversed)).unwrap();
     assert_eq!(v.manifest, rec.manifest);
     refused(
-        verify_run(&rec.dir, rec.digest, &f.spec)
+        verify_run(&rec.dir, rec.digest, &f.spec, None)
             .map(|_| ())
             .map_err(|e| e.to_string()),
         &[
@@ -149,9 +149,9 @@ fn a_run_binds_its_activation_and_absent_and_present_are_refused_both_ways() {
     let rec = &bare.record;
     assert_eq!(rec.manifest.activation, None);
     assert!(!rec.dir.join(FILE_ACTIVATION).exists());
-    verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     refused(
-        verify_run_activated(&rec.dir, rec.digest, &f.spec, &attached())
+        verify_run(&rec.dir, rec.digest, &f.spec, Some(&attached()))
             .map(|_| ())
             .map_err(|e| e.to_string()),
         &[FILE_ACTIVATION, "the run records none"],
@@ -163,7 +163,7 @@ fn another_attachment_is_refused_naming_the_first_entry_and_both_values() {
     let f = Fixture::new(false);
     let run = write(&f, config(&f, 3), true, "act-attached");
     let under = |now: Vec<ActivationEntry>| {
-        verify_run_activated(&run.record.dir, run.record.digest, &f.spec, &now)
+        verify_run(&run.record.dir, run.record.digest, &f.spec, Some(&now))
             .map(|_| ())
             .map_err(|e| e.to_string())
     };
@@ -263,7 +263,7 @@ fn a_rewritten_activation_with_a_matching_manifest_is_refused_where_a_record_sta
     m.activation = Some(Digest32(bytes[bytes.len() - 32..].try_into().unwrap()));
     fs::write(work.join(FILE_MANIFEST), m.encode()).unwrap();
     fs::write(work.join(FILE_ACTIVATION), &bytes).unwrap();
-    let e = verify_run_activated(&work, run.record.digest, &f.spec, &attached()).unwrap_err();
+    let e = verify_run(&work, run.record.digest, &f.spec, Some(&attached())).unwrap_err();
     assert!(
         e.to_string().contains("not the one the caller holds"),
         "{e}"
@@ -281,7 +281,7 @@ fn the_width_seeds_entry_is_held_to_the_seeds_file() {
     });
     let run = write(&f, cfg.clone(), true, "act-seeds");
     let rec = &run.record;
-    verify_run_activated(&rec.dir, rec.digest, &f.spec, &attached()).unwrap();
+    verify_run(&rec.dir, rec.digest, &f.spec, Some(&attached())).unwrap();
     for bad in [
         with_value(planned(&cfg), "width_seeds", "0"),
         without(planned(&cfg), "width_seeds"),
@@ -299,7 +299,7 @@ fn a_changed_missing_or_unbound_activation_file_is_refused_naming_it() {
     let path = work.join(FILE_ACTIVATION);
     let original = fs::read(&path).unwrap();
     let check = || {
-        verify_run_activated(&work, run.record.digest, &f.spec, &attached())
+        verify_run(&work, run.record.digest, &f.spec, Some(&attached()))
             .map(|_| ())
             .map_err(|e| e.to_string())
     };
@@ -326,7 +326,7 @@ fn a_changed_missing_or_unbound_activation_file_is_refused_naming_it() {
     let bare = write(&f, config(&f, 3), false, "act-unbound");
     fs::write(bare.record.dir.join(FILE_ACTIVATION), &original).unwrap();
     refused(
-        verify_run(&bare.record.dir, bare.record.digest, &f.spec)
+        verify_run(&bare.record.dir, bare.record.digest, &f.spec, None)
             .map(|_| ())
             .map_err(|e| e.to_string()),
         &[FILE_ACTIVATION, "manifest=none"],
@@ -452,7 +452,7 @@ fn a_run_with_a_step_planned_ahead_is_held_to_depth_two() {
     two.push(entry("pipeline_depth", "2"));
     let run = write(&f, cfg.clone(), true, "act-depth");
     let rec = &run.record;
-    let v = verify_run_activated(&rec.dir, rec.digest, &f.spec, &attached()).unwrap();
+    let v = verify_run(&rec.dir, rec.digest, &f.spec, Some(&attached())).unwrap();
     assert_eq!(v.served.depth, 2, "no step of this run was planned ahead");
     let under = |planned| {
         let bytes = Activation::new(attached(), planned).unwrap().encode();

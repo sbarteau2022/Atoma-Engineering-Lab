@@ -184,7 +184,7 @@ fn a_whole_step_the_engine_refuses_ends_that_plans_sequence_alone() {
     // applied as logged, everything else is run again.
     let dir = Dir::new("iso-serial");
     let rec = d.finish(&dir.file("run")).unwrap();
-    let v = om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    let v = om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     assert_eq!(v.plans_failed_as_logged, 1);
     // The regulator wrote a Skip with EngineError for the refused step.
     let l = read_logs(&rec);
@@ -316,7 +316,7 @@ fn in_a_batch_the_failed_plan_ends_exactly_its_sequences_and_nothing_else_fails_
     );
     let dir = Dir::new("iso-batch");
     let rec = d.finish(&dir.file("run")).unwrap();
-    let v = om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    let v = om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     assert_eq!(v.plans_failed_as_logged, t.failed_plans.len());
 }
 
@@ -389,7 +389,7 @@ fn a_request_the_scheduler_refuses_mid_run_ends_alone_and_changes_nothing() {
     // Refusals are inputs: they are in the log, and the log replays.
     let dir = Dir::new("iso-refused");
     let rec = d.finish(&dir.file("run")).unwrap();
-    om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
 }
 
 #[test]

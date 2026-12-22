@@ -67,7 +67,7 @@
 //!    `om_regulator::replay` of the log alone must succeed;
 //! 4. the activation file is the one the manifest binds, or both are absent;
 //!    the caller states the same attached part entry for entry
-//!    ([`verify_run_activated`]; [`verify_run`] states that there is none);
+//!    ([`verify_run`]'s `attached`, `None` for a run that must record none);
 //!    and every entry a log also states agrees with it
 //!    ([`crate::activation::logged_entries`], and `pipeline_depth` 2 where
 //!    the logs hold a step planned ahead);
@@ -774,25 +774,17 @@ pub fn run_with_env(
 /// is the engine the run used: the model description is not in any log (the
 /// identity binds its geometry digest, not the description), so the caller
 /// states it, and the fresh engine's refusal or its different receipts say
-/// when it was not the one.
+/// when it was not the one. `attached` is the attached part of the run's
+/// activation as the caller computes it now, from the engine it attached:
+/// any entry that differs is refused, and so is `None` for a run that
+/// records an activation.
 pub fn verify_run(
     dir: &Path,
     expected_manifest_digest: Digest32,
     spec: &EngineSpec,
+    attached: Option<&[ActivationEntry]>,
 ) -> Result<Verified, OmError> {
-    verify_run_inner(dir, expected_manifest_digest, spec, None, None)
-}
-
-/// As [`verify_run`], for a run that records an activation: `attached` is
-/// the attached part of it as the caller computes it now, from the engine it
-/// attached. Any entry that differs is refused.
-pub fn verify_run_activated(
-    dir: &Path,
-    expected_manifest_digest: Digest32,
-    spec: &EngineSpec,
-    attached: &[ActivationEntry],
-) -> Result<Verified, OmError> {
-    verify_run_inner(dir, expected_manifest_digest, spec, Some(attached), None)
+    verify_run_inner(dir, expected_manifest_digest, spec, attached, None)
 }
 
 /// As [`verify_run`], using `env` for the forward-pass enumerator (machine

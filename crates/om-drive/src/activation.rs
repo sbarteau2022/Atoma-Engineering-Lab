@@ -6,7 +6,7 @@
 //!
 //! The list has two parts. `attached` is what the engine was attached as; a
 //! verifier computes it again and every entry must be equal
-//! ([`crate::run::verify_run_activated`]). `planned` is what the server's
+//! ([`crate::run::verify_run`]). `planned` is what the server's
 //! flags chose; a verifier cannot compute it, so it checks the entries a log
 //! of the run also states ([`logged_entries`], and `pipeline_depth` when the
 //! logs show a step planned ahead) and holds the rest by digest.
@@ -317,7 +317,7 @@ pub fn prefix_name(s: &SchedulerConfig) -> &'static str {
 /// name: the scheduler configuration of the input log's `Open`, the
 /// manifest's regulator mode, the policy its scheduler digest names and the
 /// width seeds file. The writer of an activation states them with these
-/// values and [`crate::run::verify_run_activated`] holds it to them. `None`:
+/// values and [`crate::run::verify_run`] holds it to them. `None`:
 /// the run has no width seeds, so the activation must not state any.
 pub fn logged_entries(
     sched: &SchedulerConfig,
