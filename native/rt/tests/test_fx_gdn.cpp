@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "rt_fx_gdn.h"
+#include "tests/rt_dd.h"
 #include "tests/rt_test.h"
 
 namespace {
@@ -570,6 +571,12 @@ RT_TEST(q_and_k_are_their_l2_norms_with_q_scaled_by_dk_to_the_minus_half) {
 }
 
 RT_TEST(the_head_step_delta_state_and_readout_are_within_their_bounds) {
+    // The reference here is double-double (tests/rt_dd.h): the bounds carry the reference's own rounding as 2^-62 and
+    // 2^-63 terms, which long double cannot meet where it is 53 bits (Apple arm64; night of 2026-12-22 at 17a321ae:
+    // state word 341x and readout 914x their bounds). Inputs enter exactly (from_i64), as they did under x87.
+    using rtdd::dd;
+    const auto fv = [](int64_t m, int e) { return rtdd::ldexp(dd::from_i64(m), e); };
+    const auto p2 = [](int e) { return dd(std::ldexp(1.0, e)); };
     Rng r{19};
     double worst_d = 0, worst_s = 0, worst_o = 0;
     int top_bad = 0, loose = 0;
@@ -591,20 +598,20 @@ RT_TEST(the_head_step_delta_state_and_readout_are_within_their_bounds) {
         const uint64_t G = rtfx_gdn_decay(r.signed_bits(30), -32, rtfx_f32_sig(f32_bits(-4.0f)),
                                           rtfx_f32_exp(f32_bits(-4.0f)), MA, eA, &eg);
         const uint64_t beta = rtfx_sigmoid62(r.signed_bits(30), -29);
-        const ld g = fx_val(int64_t(G), eg), b = std::ldexp(ld(beta), -62);
+        const dd g = fv(int64_t(G), eg), b = fv(int64_t(beta), -62);
         // Long double of the step from the same inputs.
-        std::vector<ld> S0(S.size());
-        for (size_t w = 0; w < S.size(); ++w) S0[w] = fx_val(S[w], Se);
-        std::vector<ld> dref(static_cast<size_t>(Dv)), gr(static_cast<size_t>(Dv)), grmag(static_cast<size_t>(Dv));
+        std::vector<dd> S0(S.size());
+        for (size_t w = 0; w < S.size(); ++w) S0[w] = fv(S[w], Se);
+        std::vector<dd> dref(static_cast<size_t>(Dv)), gr(static_cast<size_t>(Dv)), grmag(static_cast<size_t>(Dv));
         for (int i = 0; i < Dv; ++i) {
-            ld rr = 0, mag = 0;
+            dd rr = 0.0, mag = 0.0;
             for (int j = 0; j < Dk; ++j) {
-                rr += S0[size_t(i * Dk + j)] * fx_val(k[size_t(j)], ke);
-                mag += std::fabs(S0[size_t(i * Dk + j)] * fx_val(k[size_t(j)], ke));
+                rr += S0[size_t(i * Dk + j)] * fv(k[size_t(j)], ke);
+                mag += rtdd::fabs(S0[size_t(i * Dk + j)] * fv(k[size_t(j)], ke));
             }
             gr[size_t(i)] = g * rr;
             grmag[size_t(i)] = g * mag;
-            dref[size_t(i)] = b * (fx_val(v[size_t(i)], ve) - g * rr);
+            dref[size_t(i)] = b * (fv(v[size_t(i)], ve) - g * rr);
         }
         int32_t oe = 0, de = 0;
         rt::fx_gdn_head(Dk, Dv, S.data(), &Se, q.data(), qe, k.data(), ke, v.data(), ve, G, eg, beta, o.data(), &oe,
@@ -612,11 +619,11 @@ RT_TEST(the_head_step_delta_state_and_readout_are_within_their_bounds) {
         // delta: half its step, plus beta times d's rounding (2^-60 of the larger operand) and r's (2^-61 of g r),
         // and long double's own sum (Dk 2^-63 of the sum of magnitudes).
         for (int i = 0; i < Dv; ++i) {
-            const ld big = std::max(std::fabs(fx_val(v[size_t(i)], ve)), std::fabs(gr[size_t(i)]));
-            const ld allow = std::ldexp(1.0L, de) / 2 +
-                             b * (big * std::ldexp(1.0L, -59) + std::fabs(gr[size_t(i)]) * std::ldexp(1.0L, -60) +
-                                  grmag[size_t(i)] * Dk * std::ldexp(1.0L, -63));
-            const ld err = std::fabs(fx_val(dl[size_t(i)], de) - dref[size_t(i)]);
+            const dd big = rtdd::max(rtdd::fabs(fv(v[size_t(i)], ve)), rtdd::fabs(gr[size_t(i)]));
+            const dd allow = p2(de - 1) +
+                             b * (big * p2(-59) + rtdd::fabs(gr[size_t(i)]) * p2(-60) +
+                                  grmag[size_t(i)] * dd(double(Dk)) * p2(-63));
+            const dd err = rtdd::fabs(fv(dl[size_t(i)], de) - dref[size_t(i)]);
             worst_d = std::max(worst_d, double(err / allow));
         }
         // state words: one rounding of g S + k delta (the FX delta), so within half a step (and long double's own
@@ -625,28 +632,27 @@ RT_TEST(the_head_step_delta_state_and_readout_are_within_their_bounds) {
         for (int i = 0; i < Dv; ++i)
             for (int j = 0; j < Dk; ++j) {
                 const size_t w = size_t(i * Dk + j);
-                const ld kd = fx_val(k[size_t(j)], ke) * fx_val(dl[size_t(i)], de);
-                const ld want = g * S0[w] + kd;
-                const ld allow =
-                    std::ldexp(1.0L, Se) / 2 + (std::fabs(g * S0[w]) + std::fabs(kd)) * std::ldexp(1.0L, -62);
-                worst_s = std::max(worst_s, double(std::fabs(fx_val(S[w], Se) - want) / allow));
+                const dd kd = fv(k[size_t(j)], ke) * fv(dl[size_t(i)], de);
+                const dd want = g * S0[w] + kd;
+                const dd allow = p2(Se - 1) + (rtdd::fabs(g * S0[w]) + rtdd::fabs(kd)) * p2(-62);
+                worst_s = std::max(worst_s, double(rtdd::fabs(fv(S[w], Se) - want) / allow));
                 top = std::max(top, rt::fx_msb_abs64(S[w]));
             }
         top_bad += top > rt::kFxStateTop;
         loose += top >= 0 && top < 57;
         // readout: one rounding of the exact S' q.
         for (int i = 0; i < Dv; ++i) {
-            ld want = 0, mag = 0;
+            dd want = 0.0, mag = 0.0;
             for (int j = 0; j < Dk; ++j) {
-                want += fx_val(S[size_t(i * Dk + j)], Se) * fx_val(q[size_t(j)], qe);
-                mag += std::fabs(fx_val(S[size_t(i * Dk + j)], Se) * fx_val(q[size_t(j)], qe));
+                want += fv(S[size_t(i * Dk + j)], Se) * fv(q[size_t(j)], qe);
+                mag += rtdd::fabs(fv(S[size_t(i * Dk + j)], Se) * fv(q[size_t(j)], qe));
             }
-            const ld allow = std::ldexp(1.0L, oe) / 2 + mag * std::ldexp(1.0L, -62);
-            worst_o = std::max(worst_o, double(std::fabs(fx_val(o[size_t(i)], oe) - want) / allow));
+            const dd allow = p2(oe - 1) + mag * p2(-62);
+            worst_o = std::max(worst_o, double(rtdd::fabs(fv(o[size_t(i)], oe) - want) / allow));
         }
     }
     std::printf(
-        "  head: worst error / bound: delta %.3f, state word %.3f, readout %.3f; state top above 61: %d heads\n",
+        "  head: worst error / bound: delta %.6f, state word %.6f, readout %.6f; state top above 61: %d heads\n",
         worst_d, worst_s, worst_o, top_bad);
     CHECK(worst_d <= 1.0 && worst_s <= 1.0 && worst_o <= 1.0);
     CHECK(top_bad == 0 && loose == 0);

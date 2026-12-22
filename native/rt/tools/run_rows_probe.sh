@@ -29,8 +29,10 @@ command -v "$CXX" >/dev/null 2>&1 || fail E_NO_COMPILER "$CXX not found; install
 MLX=${OM_MLX_ROOT:-${MLX_ROOT:-vendor/mlx}}
 UTILS="$MLX/include/mlx/backend/metal/kernels/utils.h"
 [ -f "$UTILS" ] || fail E_NO_MLX_HEADERS "$UTILS missing; set OM_MLX_ROOT to the MLX install (include/ and lib/)"
-HEADER=native/rt/rt_qmv_rows.h
-[ -f "$HEADER" ] || fail E_NO_KERNEL_HEADER "$HEADER missing"
+# H-ROWS-SPILL is a question about the kernel R-042 timed (x_thread[ROWS][...], launched at up to 8 rows), not about
+# the weight-stationary kernel that replaced it in b6880a8 (its cost is G3's timed question). The probe therefore
+# reads that body from git at R-042's commit, whatever the checkout holds. Override with ROWS_PROBE_COMMIT.
+BODY_COMMIT=${ROWS_PROBE_COMMIT:-659464b}
 
 MLX_VERSION="unknown"
 if [ -f "$MLX/include/mlx/version.h" ]; then
@@ -44,6 +46,9 @@ STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 OUT=${1:-evidence/m1/rows-probe/$STAMP}
 shift || true
 mkdir -p "$OUT" || fail E_OUT_DIR "cannot create $OUT"
+HEADER="$OUT/rt_qmv_rows.$BODY_COMMIT.h"
+git show "$BODY_COMMIT:native/rt/rt_qmv_rows.h" > "$HEADER" 2>/dev/null \
+    || fail E_NO_KERNEL_HEADER "git show $BODY_COMMIT:native/rt/rt_qmv_rows.h failed (fetch the history: git fetch --unshallow)"
 
 BUILD=${TMPDIR:-/tmp}/rows-probe-build
 mkdir -p "$BUILD"
@@ -58,6 +63,7 @@ fi
 {
     echo "utc: $STAMP"
     echo "git_head: $GIT_HEAD"
+    echo "kernel_body: native/rt/rt_qmv_rows.h at $BODY_COMMIT ($(git rev-parse "$BODY_COMMIT"), sha256 $(shasum -a 256 "$HEADER" | cut -d' ' -f1))"
     echo "os: $(sw_vers -productName) $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
     echo "hw: $(sysctl -n hw.model) $(sysctl -n machdep.cpu.brand_string) $(($(sysctl -n hw.memsize) / 1073741824))GB"
     echo "compiler: $("$CXX" --version | head -1)"

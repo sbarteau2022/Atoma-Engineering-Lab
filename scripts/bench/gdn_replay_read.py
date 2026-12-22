@@ -87,6 +87,9 @@ def read(path):
             if len(w) != 2 or not w[1].isdigit():
                 fail(f"{where}: a malformed end line")
             end = int(w[1])
+        elif w[0] == "kernel_answer" and len(w) == 3 and f"kernel_answer {w[1]}" not in head:
+            # verify_time.rs writes one per engine (`verify` in the head, `off` after the passes)
+            head[f"kernel_answer {w[1]}"] = w[2]
         elif len(w) >= 2 and w[0] not in head:
             head[w[0]] = " ".join(w[1:])
         else:
@@ -95,6 +98,11 @@ def read(path):
         fail(f"{path}: no end line")
     if end != len(passes):
         fail(f"{path}: the end line counts {end} passes, the record holds {len(passes)}")
+    for k in ("kernel_answer verify", "kernel_answer off"):
+        if k not in head:
+            fail(f"{path}: no `{k}` line")
+    if head["kernel_answer verify"] != head["kernel_answer off"]:
+        fail(f"{path}: the two engines answered with different kernels")
     if head.get("gdn_verify") != "both":
         fail(f"{path}: the head does not say `gdn_verify both`")
     try:

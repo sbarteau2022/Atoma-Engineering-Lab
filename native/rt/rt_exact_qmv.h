@@ -76,8 +76,8 @@ RTPM_FN float rtex_i64_f(rtex_i64 v) { \
         rtex_i32 sh = p - 23; \
         mant = u >> (rtex_u64)sh; \
         rtex_u64 rem = u & ((((rtex_u64)1) << (rtex_u64)sh) - (rtex_u64)1); \
-        rtex_u64 half = ((rtex_u64)1) << (rtex_u64)(sh - 1); \
-        if (rem > half || (rem == half && (mant & (rtex_u64)1) != (rtex_u64)0)) mant += (rtex_u64)1; \
+        rtex_u64 halfway = ((rtex_u64)1) << (rtex_u64)(sh - 1); \
+        if (rem > halfway || (rem == halfway && (mant & (rtex_u64)1) != (rtex_u64)0)) mant += (rtex_u64)1; \
         if (mant == (((rtex_u64)1) << (rtex_u64)24)) { \
             mant >>= (rtex_u64)1; \
             p += 1; \

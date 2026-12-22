@@ -43,6 +43,9 @@ for r in range(rounds + 1):
                     n += 1
                     if fault == "repeat" and n == 5:
                         out.append(out[-1]); n += 1
+# verify_time.rs writes the off engine's answer after the passes (line 471), as the M1 record did
+if fault != "nooff":
+    out.append(f"kernel_answer off {'12' if fault == 'kernel' else '11'}")
 out += [f"end {n + (1 if fault == 'endcount' else 0)}"]
 open(path, "w").write("\n".join(out) + "\n")
 PY
@@ -76,6 +79,10 @@ make "$W/repeat.txt" 8bit 20 101 90 repeat
 want "repeated pass refused" 1 "a repeated pass" "${READ[@]}" "$W/repeat.txt"
 make "$W/end.txt" 8bit 20 101 90 endcount
 want "end count refused" 1 "the end line counts" "${READ[@]}" "$W/end.txt"
+make "$W/kernel.txt" 8bit 20 101 90 kernel
+want "different kernel answers refused" 1 "different kernels" "${READ[@]}" "$W/kernel.txt"
+make "$W/nooff.txt" 8bit 20 101 90 nooff
+want "missing off answer refused" 1 "kernel_answer off" "${READ[@]}" "$W/nooff.txt"
 make "$W/nohead.txt" 8bit 20 101 90 nohead
 want "head without gdn_verify refused" 1 "gdn_verify both" "${READ[@]}" "$W/nohead.txt"
 make "$W/short.txt" 8bit 3 101 90 none

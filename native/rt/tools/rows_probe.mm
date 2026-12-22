@@ -169,6 +169,13 @@ const char* const kHalfHeader =
     "};\n\n";
 
 std::string half_variant(const std::string& body) {
+    // The probe generates the R-042 kernel's template list (T, BITS, COLS, OUT, ROWS) and its 2-D launch. The
+    // weight-stationary kernel that replaced it (b6880a8) takes RB and GROUP_BLOCKS and a 3-D grid; its flat cost is
+    // G3's timed question, not this probe's. run_rows_probe.sh hands this probe the R-042 body pinned from git.
+    if (body.find("GROUP_BLOCKS") != std::string::npos || body.find("RB") != std::string::npos)
+        die(kInput, "E_BODY_NOT_R042",
+            "the body names RB / GROUP_BLOCKS: it is the weight-stationary kernel (b6880a8), which this probe does not "
+            "generate; probe the R-042 body (run_rows_probe.sh pins it from git)");
     const size_t at = body.find(kXThreadFloat);
     if (at == std::string::npos || body.find(kXThreadFloat, at + 1) != std::string::npos)
         die(kInput, "E_HALF_VARIANT",

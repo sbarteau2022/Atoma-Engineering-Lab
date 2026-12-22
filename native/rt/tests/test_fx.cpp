@@ -3,11 +3,12 @@
 //
 // The C++ twin of the fixed-point step's integer library (rt_fx.h), with no MLX: each 128-bit operation against the
 // compiler's unsigned __int128, the ties-to-even shifts against their definition, isqrt and the integer 1/sqrt
-// against the defining inequalities, the exp2 table against its committed digest and exp2 against long double, the
+// against the defining inequalities, the exp2 table against its committed digest and exp2 against a double-double value (tests/rt_dd.h), the
 // bfloat16 conversion and requantization, that no float type appears in the shared text, and one digest over fixed
 // cases that every compiler and flag set must give (the M1 and CI build it with -O3 -march=native
 // -ffp-contract=fast too; nothing in it is float, so that is expected, and checked).
 #include "rt_fx.h"
+#include "tests/rt_dd.h"
 #include "tests/rt_test.h"
 
 #include <cmath>
@@ -151,19 +152,20 @@ RT_TEST(the_exp2_table_is_the_committed_one) {
     CHECK(ss.str().find(std::string("exp2_tab ") + RTFX_EXP2_DIGEST_TEXT) != std::string::npos);
 }
 
-RT_TEST(exp2_is_within_its_bound_of_the_long_double_value) {
+RT_TEST(exp2_is_within_its_bound_of_the_exact_value) {
+    // The reference is double-double (tests/rt_dd.h, about 2^-104): long double is only 53 bits on Apple arm64,
+    // too coarse to resolve a 2^-53 bound (night of 2026-12-22: 2.2e-16 read against 1.1e-16).
     Rng r{4};
-    long double worst = 0;
+    double worst = 0;
     for (int i = 0; i < 300000; ++i) {
         const uint32_t f = uint32_t(r.next());
-        const long double exact = std::exp2l((long double)f / 4294967296.0L);
-        const long double got = (long double)rtfx_exp2_frac(f) / 4611686018427387904.0L;  // 2^62
-        const long double rel = std::fabs(got - exact) / exact;
+        const rtdd::dd exact = rtdd::exp2_unit(rtdd::ldexp(rtdd::dd::from_i64(int64_t(f)), -32));
+        const rtdd::dd got = rtdd::ldexp(rtdd::dd::from_i64(int64_t(rtfx_exp2_frac(f))), -62);
+        const double rel = double(rtdd::fabs(got - exact) / exact);
         if (rel > worst) worst = rel;
     }
-    std::printf("  exp2 worst relative error %.3Le (bound 2^-53 = %.3Le)\n", worst, std::ldexp(1.0L, -53));
-    // long double carries 64 bits: the comparison resolves to about 2^-63.
-    CHECK(worst < std::ldexp(1.0L, -53));
+    std::printf("  exp2 worst relative error %.3e (bound 2^-53 = %.3e)\n", worst, std::ldexp(1.0, -53));
+    CHECK(worst < std::ldexp(1.0, -53));
     // Monotone across table boundaries, and exact at the entries.
     for (uint32_t i = 1; i < 4096; ++i) {
         const uint32_t f = i << 20;
@@ -173,7 +175,8 @@ RT_TEST(exp2_is_within_its_bound_of_the_long_double_value) {
     // The signed form: 2^-1.5 and 2^3.
     int32_t e = 0;
     const uint64_t m = rtfx_exp2(int64_t(-3) << 31, &e);
-    CHECK(std::fabs(std::ldexp((long double)m, e) - std::exp2l(-1.5L)) < std::ldexp(1.0L, -53));
+    const rtdd::dd want = rtdd::exp2_unit(rtdd::dd(0.5)) * rtdd::dd(0.25);  // 2^-1.5
+    CHECK(double(rtdd::fabs(rtdd::ldexp(rtdd::dd::from_i64(int64_t(m)), e) - want)) < std::ldexp(1.0, -53));
     CHECK(rtfx_exp2(int64_t(3) << 32, &e) == (uint64_t(1) << 62) && e == 3 - 62);
 }
 
