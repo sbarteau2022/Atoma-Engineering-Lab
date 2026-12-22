@@ -1,0 +1,16 @@
+== 2026-12-22T03:43:55Z BEFORE
+vm.swapusage: total = 5120.00M  used = 4543.81M  free = 576.19M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/dev/ts1e-12c-notls head ad9ebf352e1f7ac454e2a43cf686035feb764e9a
+== cmd: cargo build --release --offline --locked -p om-server --features mlx
+   Compiling hyper-util v0.1.22
+   Compiling om-server v0.1.0 (~/dev/ts1e-12c-notls/crates/om-server)
+    Finished `release` profile [optimized] target(s) in 7.58s
+== exit 0
+== 2026-12-22T03:44:03Z AFTER
+vm.swapusage: total = 5120.00M  used = 4519.81M  free = 600.19M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
