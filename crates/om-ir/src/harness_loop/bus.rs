@@ -652,20 +652,7 @@ fn put_opt_digest(out: &mut Vec<u8>, d: &Option<Digest32>) {
 fn put_proposal(out: &mut Vec<u8>, p: &Proposal) {
     put_digest(out, &p.goal);
     out.extend_from_slice(&p.number.to_le_bytes());
-    match p.trigger {
-        Trigger::StallLimit { stalled } => {
-            put_u8(out, 0x01);
-            out.extend_from_slice(&stalled.to_le_bytes());
-        }
-        Trigger::SameApproach { refusals } => {
-            put_u8(out, 0x02);
-            out.extend_from_slice(&refusals.to_le_bytes());
-        }
-        Trigger::Ordered { order } => {
-            put_u8(out, 0x03);
-            put_digest(out, &order);
-        }
-    }
+    put_trigger(out, p.trigger);
     out.extend_from_slice(&(p.tried.len() as u32).to_le_bytes());
     for (n, d) in &p.tried {
         out.extend_from_slice(&n.to_le_bytes());
@@ -686,6 +673,49 @@ fn put_proposal(out: &mut Vec<u8>, p: &Proposal) {
             put_bytes(out, &ask.text);
         }
     }
+}
+
+/// The `trigger` production, shared with the subagent chain's `Redesign`
+/// entry (packet COORD-1), so both hold one trigger the same way.
+pub(crate) fn put_trigger(out: &mut Vec<u8>, trigger: Trigger) {
+    match trigger {
+        Trigger::StallLimit { stalled } => {
+            put_u8(out, 0x01);
+            out.extend_from_slice(&stalled.to_le_bytes());
+        }
+        Trigger::SameApproach { refusals } => {
+            put_u8(out, 0x02);
+            out.extend_from_slice(&refusals.to_le_bytes());
+        }
+        Trigger::Ordered { order } => {
+            put_u8(out, 0x03);
+            put_digest(out, &order);
+        }
+    }
+}
+
+/// Reads the `trigger` production back, refusing a count of 0 and a zero
+/// order digest.
+pub(crate) fn read_trigger(r: &mut Reader<'_>) -> Result<Trigger, OmError> {
+    let (tat, t) = r.tag("trigger")?;
+    Ok(match t {
+        0x01 | 0x02 => {
+            let at = r.at();
+            let n = r.u32("trigger count")?;
+            if n == 0 {
+                return Err(r.refuse_at(at, "a trigger counts nothing", "count=0"));
+            }
+            if t == 0x01 {
+                Trigger::StallLimit { stalled: n }
+            } else {
+                Trigger::SameApproach { refusals: n }
+            }
+        }
+        0x03 => Trigger::Ordered {
+            order: read_nonzero(r, "order")?,
+        },
+        other => return Err(r.unknown_tag("trigger", tat, other)),
+    })
 }
 
 fn read_nonzero(r: &mut Reader<'_>, field: &'static str) -> Result<Digest32, OmError> {
@@ -782,25 +812,7 @@ fn read_proposal(r: &mut Reader<'_>) -> Result<Proposal, OmError> {
     if number == 0 {
         return Err(r.refuse_at(at, "a proposal's number is 0", "number=0"));
     }
-    let (tat, t) = r.tag("trigger")?;
-    let trigger = match t {
-        0x01 | 0x02 => {
-            let at = r.at();
-            let n = r.u32("trigger count")?;
-            if n == 0 {
-                return Err(r.refuse_at(at, "a trigger counts nothing", "count=0"));
-            }
-            if t == 0x01 {
-                Trigger::StallLimit { stalled: n }
-            } else {
-                Trigger::SameApproach { refusals: n }
-            }
-        }
-        0x03 => Trigger::Ordered {
-            order: read_nonzero(r, "order")?,
-        },
-        other => return Err(r.unknown_tag("trigger", tat, other)),
-    };
+    let trigger = read_trigger(r)?;
     let n = r.count("tried", MAX_PROPOSAL_LIST)?;
     let mut tried = Vec::with_capacity(n);
     for _ in 0..n {
