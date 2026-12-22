@@ -1,0 +1,203 @@
+ crates/om-discover/src/describe.rs | 323 ++++++++++++++++++++++++-------------
+ 1 file changed, 210 insertions(+), 113 deletions(-)
+===
+diff --git a/crates/om-discover/src/describe.rs b/crates/om-discover/src/describe.rs
+index 78ba770..baae647 100644
+--- a/crates/om-discover/src/describe.rs
++++ b/crates/om-discover/src/describe.rs
+@@ -697,58 +697,26 @@ fn positive(key: &str, value: u32, index: usize) -> Result<(), OmError> {
+     Ok(())
+ }
+ 
+-pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
+-    let root = parse(json)?;
+-    let c = Cfg::of(&root)?;
+-    reject_unrepresentable(&c)?;
+-
+-    // The text configuration's model type first (gemma4_text), then the root's.
+-    let model_type = c.str_opt("model_type")?;
+-    let root_type = present(c.root, "model_type")
+-        .map(|v| as_str("model_type", v))
+-        .transpose()?;
+-    let Some(named_type) = model_type else {
+-        return Err(refuse(
+-            "model_type",
+-            "required to look up what the family's reference code adds, and the configuration \
+-             does not state it",
+-            "looked_in=text_config,root",
+-        ));
+-    };
+-    let (family, is_listed) = description_family(model_type, root_type);
+-    let family_note = FamilyNote {
+-        model_type: named_type.to_string(),
+-        status: if is_listed {
+-            FamilyStatus::Listed
+-        } else {
+-            FamilyStatus::Unlisted
+-        },
+-        read_from: family.map(|f| f.read_from),
+-    };
+-    let convention: Option<&DescriptionFamily> = family.filter(|f| !f.adds_nothing());
+-
+-    let n_layers = c.u32_req("num_hidden_layers")?;
+-    if n_layers == 0 || n_layers > MAX_LAYERS {
+-        return Err(refuse(
+-            "num_hidden_layers",
+-            "must be at least 1 and at most this build's limit",
+-            format!("num_hidden_layers={n_layers}, limit={MAX_LAYERS}"),
+-        ));
+-    }
+-    let n = n_layers as usize;
+-    let hidden_size = c.u32_req("hidden_size")?;
+-    let vocab_size = c.u32_req("vocab_size")?;
+-    if hidden_size == 0 || vocab_size == 0 {
+-        return Err(refuse(
+-            "hidden_size",
+-            "hidden_size and vocab_size must be at least 1",
+-            format!("hidden_size={hidden_size}, vocab_size={vocab_size}"),
+-        ));
+-    }
+-    let blocks = pattern(&c, n)?;
+-    let has_attention = blocks.iter().any(|b| b.is_attention());
++/// Resolved attention geometry for a configuration.
++struct AttentionGeometry {
++    q_heads: u32,
++    stated_kv_heads: Option<u32>,
++    kv_heads: u32,
++    global_kv: Option<u32>,
++    stated_head_dim: Option<u32>,
++    head_dim: u32,
++    global_head_dim: Option<u32>,
++    window: u32,
++    q_scale: f64,
++    q_scale_origin: Option<(&'static str, Origin)>,
++}
+ 
+-    // Attention geometry.
++fn attention_geometry(
++    c: &Cfg,
++    convention: Option<&DescriptionFamily>,
++    has_attention: bool,
++    hidden_size: u32,
++) -> Result<AttentionGeometry, OmError> {
+     let q_heads = if has_attention {
+         c.u32_req("num_attention_heads")?
+     } else {
+@@ -789,8 +757,27 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
+             format!("{field}={q_scale}"),
+         ));
+     }
++    Ok(AttentionGeometry {
++        q_heads,
++        stated_kv_heads,
++        kv_heads,
++        global_kv,
++        stated_head_dim,
++        head_dim,
++        global_head_dim,
++        window,
++        q_scale,
++        q_scale_origin,
++    })
++}
+ 
+-    // Feed-forward kinds.
++fn feed_forward_setup(
++    c: &Cfg,
++    n: usize,
++    model_type: Option<&str>,
++    root_type: Option<&str>,
++    named_type: &str,
++) -> Result<(u32, Vec<bool>, bool), OmError> {
+     let n_experts = ["num_experts", "num_local_experts", "n_routed_experts"]
+         .iter()
+         .find_map(|key| c.get(key).map(|v| as_u32(key, v)))
+@@ -823,20 +810,11 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
+             mlp_only[layer] = true;
+         }
+     }
+-    // Nemotron-H blocks are mixer-only or feed-forward-only.
+     let hybrid = c.get("hybrid_override_pattern").is_some() || c.get("layers_block_type").is_some();
+-    let ffn_beside_mixer = |i: usize| -> FfnKind {
+-        if hybrid {
+-            FfnKind::None
+-        } else if n_experts > 0 && !mlp_only[i] {
+-            FfnKind::Moe
+-        } else {
+-            FfnKind::Dense
+-        }
+-    };
++    Ok((n_experts, mlp_only, hybrid))
++}
+ 
+-    // Cross-layer K/V sharing (the source: gemma4_text.py `previous_kvs`): the
+-    // last M layers read the K/V of the last earlier layer of the same type.
++fn kv_sharing(c: &Cfg, n: usize) -> Result<(usize, usize), OmError> {
+     let shared = c.u32_opt("num_kv_shared_layers")?.unwrap_or(0) as usize;
+     if shared >= n && shared > 0 {
+         return Err(refuse(
+@@ -845,61 +823,79 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
+             format!("num_kv_shared_layers={shared}, num_hidden_layers={n}"),
+         ));
+     }
+-    let first_shared = n - shared;
++    Ok((shared, n - shared))
++}
+ 
+-    let attention_nope = convention.is_some_and(|f| f.attention_nope);
+-    let marks = if has_attention && !attention_nope {
+-        markers(&c, n)?
+-    } else {
+-        Markers::None
+-    };
+-    // Each state size is one number per model; it is computed when the first
+-    // layer of its kind is met, so a model without such layers never reads
+-    // the fields.
++#[allow(clippy::too_many_arguments)]
++fn build_layers(
++    c: &Cfg,
++    blocks: &[Block],
++    n: usize,
++    _has_attention: bool,
++    geom: &AttentionGeometry,
++    convention: Option<&DescriptionFamily>,
++    attention_nope: bool,
++    marks: &Markers,
++    first_shared: usize,
++    hybrid: bool,
++    n_experts: u32,
++    mlp_only: &[bool],
++) -> Result<Vec<LayerDescription>, OmError> {
+     let mut gated_delta: Option<u64> = None;
+     let mut mamba2: Option<u64> = None;
+-
+     let mut layers = Vec::with_capacity(n);
+     for (i, &block) in blocks.iter().enumerate() {
+         let layer = match block {
+             Block::Full | Block::Sliding => {
+                 let span = if block == Block::Sliding {
+-                    if window == 0 {
++                    if geom.window == 0 {
+                         return Err(refuse(
+                             "sliding_window",
+                             "a layer is sliding attention and no window above zero is stated",
+-                            format!("layer={i}, sliding_window={window}"),
++                            format!("layer={i}, sliding_window={}", geom.window),
+                         ));
+                     }
+-                    Span::Sliding { window }
++                    Span::Sliding {
++                        window: geom.window,
++                    }
+                 } else {
+                     Span::Global
+                 };
+                 let (kv_key, layer_kv, dim_key, layer_dim) = if block == Block::Full {
+                     (
+-                        global_kv.map_or("num_key_value_heads", |_| "num_global_key_value_heads"),
+-                        global_kv.unwrap_or(kv_heads),
+-                        global_head_dim.map_or("head_dim", |_| "global_head_dim"),
+-                        global_head_dim.unwrap_or(head_dim),
++                        geom.global_kv
++                            .map_or("num_key_value_heads", |_| "num_global_key_value_heads"),
++                        geom.global_kv.unwrap_or(geom.kv_heads),

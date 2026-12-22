@@ -23,6 +23,8 @@
 //!   its record, and the judges `om-loop --judge` asks of it.
 //! - [`clock`]: [`WallClock`], the clock and file-based cancel flag of a real
 //!   run.
+//! - [`enrol`]: `om-loop mind enrol`, text atoms from one finished, replayed
+//!   and verified run (packet DIST-4).
 //! - [`memory`]: [`ShardMemory`], the memory port over `om-memory`'s
 //!   embedded shard, behind this crate's feature `edge` (packet LOOP-2).
 //! - [`turns_file`]: the file of user turns `om-loop --turns` reads (packet
@@ -54,6 +56,7 @@ pub mod campaign;
 pub mod clock;
 pub mod code_command;
 pub mod dispatch;
+pub mod enrol;
 pub mod http;
 pub mod memory;
 pub mod port;

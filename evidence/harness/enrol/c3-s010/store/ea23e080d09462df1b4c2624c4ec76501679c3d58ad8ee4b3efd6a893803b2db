@@ -1,0 +1,11 @@
+Refactored `describe` in `crates/om-discover/src/describe.rs` into smaller named helpers without changing behaviour:
+
+- `AttentionGeometry` + `attention_geometry(...)`: attention heads, K/V heads, head dims, sliding window, query scale.
+- `feed_forward_setup(...)`: expert count, `mlp_only_layers`, hybrid flag.
+- `kv_sharing(...)`: cross-layer K/V sharing validation.
+- `build_layers(...)`: per-layer construction loop (attention, gated-delta, Mamba2, MLP).
+- `read_dtype(...)`: torch/dtype parsing.
+
+`describe` keeps its signature and orchestrates these helpers in the original order. Callers (`checkpoint::discover`, `from_config_json`, `family_of`) are unchanged. All `om-discover` tests pass; `cargo check`, `clippy -D warnings`, and `cargo fmt` are clean.
+
+Left undone: `build_layers` still takes 11 arguments and uses `#[allow(clippy::too_many_arguments)]`; it could be further cleaned by grouping its inputs into a context struct, but behaviour is unchanged and all checks pass.

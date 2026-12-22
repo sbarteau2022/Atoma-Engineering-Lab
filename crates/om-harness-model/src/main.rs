@@ -2967,6 +2967,11 @@ fn main() -> ExitCode {
         // Packet MIND-1: the persistent embedded mind (om-mind).
         Some("mind") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
+            // Packet DIST-4: a finished run's atoms. It reads the harness's
+            // chain, so it lives here and not in om-mind.
+            if rest.first().is_some_and(|s| s == "enrol") {
+                return om_harness_model::enrol::enrol_command(&rest[1..]);
+            }
             return om_mind::command::mind(&rest);
         }
         // Packet DISPATCH: the dispatcher of a decomposition's slices.

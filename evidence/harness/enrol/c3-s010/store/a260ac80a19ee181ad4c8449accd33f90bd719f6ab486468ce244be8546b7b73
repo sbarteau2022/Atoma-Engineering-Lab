@@ -1,0 +1,14 @@
+/// What a family's reference code adds to the layer description.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DescriptionFamily {
+    pub model_types: &'static [&'static str],
+    /// A fixed attention scale, in place of `1 / sqrt(head_dim)`.
+    pub attn_scale: Option<f32>,
+    /// Attention layers carry no positional rotation at all.
+    pub attention_nope: bool,
+    /// The attention scale is multiplied by this configuration field (the
+    /// query is scaled after a scaleless norm); the number is the reference
+    /// code's default when the field is absent.
+    pub q_scale_field: Option<(&'static str, f64)>,
+    pub read_from: &'static str,
+}
