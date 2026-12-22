@@ -1,0 +1,98 @@
+== 2026-12-19T19:57:29Z BEFORE
+vm.swapusage: total = 5120.00M  used = 3462.00M  free = 1658.00M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/dev/rows-notls head 7ef30e0a54b65de6c5b038be34847fd221bb148b
+== cmd: cargo test --release --offline --locked -p om-server --features mlx --test rows -- --nocapture --test-threads=1
+   Compiling libc v0.2.191
+   Compiling version_check v0.9.5
+   Compiling typenum v1.20.1
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling om-ir v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-ir)
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling cfg-if v1.0.5
+   Compiling cc v1.14.0
+   Compiling generic-array v0.14.7
+   Compiling smallvec v1.16.6
+   Compiling pin-project-lite v0.2.19
+   Compiling itoa v1.0.19
+   Compiling bytes v1.12.2
+   Compiling unicode-general-category v1.1.0
+   Compiling futures-core v0.3.34
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling syn v3.0.10
+   Compiling digest v0.10.7
+   Compiling cpufeatures v0.2.17
+   Compiling errno v0.3.15
+   Compiling sha2 v0.10.9
+   Compiling signal-hook-registry v1.4.9
+   Compiling socket2 v0.6.7
+   Compiling mio v1.2.6
+   Compiling om-engine-sys v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-engine-sys)
+   Compiling http v1.6.0
+   Compiling serde_core v1.0.230
+   Compiling om-transduce v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-transduce)
+   Compiling om-fixed v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-fixed)
+   Compiling httparse v1.10.1
+   Compiling tracing-core v0.1.37
+   Compiling zmij v1.0.23
+   Compiling hashbrown v0.17.2
+   Compiling equivalent v1.0.3
+   Compiling futures-sink v0.3.34
+   Compiling tracing v0.1.44
+   Compiling indexmap v2.15.0
+   Compiling http-body v1.1.0
+   Compiling try-lock v0.2.5
+   Compiling om-core v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-core)
+   Compiling serde v1.0.230
+   Compiling slab v0.4.12
+   Compiling serde_json v1.0.157
+   Compiling tokio-macros v2.7.2
+   Compiling fnv v1.0.7
+   Compiling atomic-waker v1.1.2
+   Compiling serde_derive v1.0.230
+   Compiling want v0.3.2
+   Compiling tokio v1.54.2
+   Compiling om-dag v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-dag)
+   Compiling om-regulator v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-regulator)
+   Compiling futures-channel v0.3.34
+   Compiling httpdate v1.0.3
+   Compiling memchr v2.8.4
+   Compiling om-drive v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-drive)
+   Compiling futures-task v0.3.34
+   Compiling futures-util v0.3.34
+   Compiling om-intel v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-intel)
+   Compiling om-sched v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-sched)
+   Compiling om-torus v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-torus)
+   Compiling om-server v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-server)
+   Compiling tower-service v0.3.3
+   Compiling sync_wrapper v1.0.3
+   Compiling http-body-util v0.1.5
+   Compiling tokio-util v0.7.20
+   Compiling h2 v0.4.21
+   Compiling hyper v1.13.1
+   Compiling hyper-util v0.1.22
+   Compiling om-discover v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-discover)
+    Finished `release` profile [optimized] target(s) in 37.23s
+     Running tests/rows.rs (/Users/alexbutkovich/dev/targets/rows-clean/release/build/om-server/ad291b89e7803be7/out/rows-ad291b89e7803be7)
+
+running 2 tests
+test at_4bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... OM_MLX_MODEL_4BIT: 200 sequence steps in 42 passes equal the same steps alone
+ok
+test at_8bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... OM_MLX_MODEL_8BIT: 200 sequence steps in 42 passes equal the same steps alone
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 40.94s
+
+== exit 0
+== 2026-12-19T19:58:48Z AFTER
+vm.swapusage: total = 5120.00M  used = 4040.06M  free = 1079.94M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

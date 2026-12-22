@@ -1,0 +1,13 @@
+Sun Dec 20 20:35:23 UTC 2026
+stopped by me on the owner's word (2026-12-20T20:34Z): mediaanalysisd pid 97929 (macOS photo analysis, 104% CPU)
+already gone before I looked: cargo-mutants (om-sched) and Zed; my own queued timing (time2.sh) had ended with the previous session
+  PID  %CPU COMMAND
+97929 118.5 /System/Library/PrivateFrameworks/MediaAnalysis.framework/Versions/A/mediaanalysisd
+  430  24.4 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon
+  925   7.9 /Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer) --type=rendere
+  916   6.2 /Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper --type=gpu-process --gpu-recent-cras
+15446   3.8 /System/Library/Frameworks/CoreSpotlight.framework/spotlightknowledged
+98529   1.6 /usr/libexec/sysmond
+15462   1.0 /Users/alexbutkovich/Library/Application Support/Claude/claude-code-fixed/a/claude.app/Contents/MacOS/claude --args-from-env
+20:36Z: mediaanalysisd pid 97929 ignored SIGTERM; sent SIGKILL. After 5 s: 15800 (pids now running, if any)
+2026-12-20T21:53:42Z: stopped WallpaperAerialsExtension pid 709 and VTDecoderXPCService pid 18254 (animated wallpaper; GPU 15% kept the gate shut 21:01-21:53Z). After: 14244 
