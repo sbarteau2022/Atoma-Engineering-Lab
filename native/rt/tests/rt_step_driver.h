@@ -203,6 +203,21 @@ struct StepBuf {
 // refactored engine, rt_collect_detail); it must fill b.result.
 using CollectFn = std::function<int32_t(rt_engine*, uint64_t, rt_step_result*, rt_error*)>;
 
+// The failure text of the last step collected through rt_collect on this thread, when the step failed but the
+// collect itself succeeded (a sequence refused by the executor): rt_step_result carries only the status, so the
+// driver collects with rt_collect_detail and keeps the step's own message for the report in `advance`.
+inline std::string& last_step_failure() {
+    static thread_local std::string text;
+    return text;
+}
+
+inline int32_t rt_collect_keeping_failure(rt_engine* e, uint64_t ticket, rt_step_result* out, rt_error* err) {
+    rt_step_detail d{};
+    const int32_t st = rt_collect_detail(e, ticket, out, &d, err);
+    last_step_failure() = (st == RT_OK && out->status != RT_OK) ? std::string(d.failure.message) : std::string();
+    return st;
+}
+
 class Driver {
 public:
     // `cb` and `cb_ctx` replace the driver's own completion callback (a test
@@ -308,7 +323,12 @@ public:
                          (unsigned long long)ticket);
             std::exit(2);
         }
-        if (collect(engine_, ticket, &b.result, &err) != RT_OK) die("collect", err);
+        auto plain = collect.target<int32_t (*)(rt_engine*, uint64_t, rt_step_result*, rt_error*)>();
+        const bool keep = plain != nullptr && *plain == &rt_collect;
+        last_step_failure().clear();
+        if ((keep ? rt_collect_keeping_failure(engine_, ticket, &b.result, &err)
+                  : collect(engine_, ticket, &b.result, &err)) != RT_OK)
+            die("collect", err);
         return ticket;
     }
 
@@ -319,8 +339,10 @@ public:
             Seq& s = seqs[i];
             const rt_seq_result& r = b.rseqs[i];
             if (r.status != RT_OK || r.token_count != 1) {
-                std::fprintf(stderr, "rt_step_driver: seq %llu status %d token_count %u\n",
-                             (unsigned long long)s.id, r.status, r.token_count);
+                std::fprintf(stderr, "rt_step_driver: seq %llu status %d token_count %u: %s\n",
+                             (unsigned long long)s.id, r.status, r.token_count,
+                             last_step_failure().empty() ? "(no step message: collected by a callback)"
+                                                         : last_step_failure().c_str());
                 std::exit(2);
             }
             s.context_len += uint32_t(s.next.size());
