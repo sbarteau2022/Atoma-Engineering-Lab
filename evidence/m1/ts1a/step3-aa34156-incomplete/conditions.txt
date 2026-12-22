@@ -1,0 +1,3 @@
+r0-8bit-A therm 0 swap_before_mb 2779.88 swap_after_mb 3135.12
+r0-8bit-B therm 0 swap_before_mb 3135.12 swap_after_mb 3135.12
+r0-8bit-C therm 0 swap_before_mb 3055.12 swap_after_mb 3252.56

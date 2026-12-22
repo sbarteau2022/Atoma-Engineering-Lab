@@ -1,0 +1,3 @@
+function custom_kernel_rt_qmv_rows_bfloat16_t_4_1024_1024_4_uint32_t_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t
+  maxTotalThreadsPerThreadgroup=448 threadExecutionWidth=32 staticThreadgroupMemoryLength=0
+  performanceStatistics: (nil)

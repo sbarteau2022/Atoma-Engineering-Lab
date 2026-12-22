@@ -1,0 +1,8 @@
+/Users/alexbutkovich/dev/rows-stats/rows_stats.mm:33:41: warning: 'MTLPipelineOptionArgumentInfo' is deprecated: first deprecated in macOS 13.0 [-Wdeprecated-declarations]
+   33 |             options:(MTLPipelineOption)(MTLPipelineOptionArgumentInfo | MTLPipelineOptionBufferTypeInfo) reflection:&refl error:&e];
+      |                                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                         MTLPipelineOptionBindingInfo
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Metal.framework/Headers/MTLDevice.h:278:5: note: 'MTLPipelineOptionArgumentInfo' has been explicitly marked deprecated here
+  278 |     MTLPipelineOptionArgumentInfo API_DEPRECATED_WITH_REPLACEMENT("MTLPipelineOptionBindingInfo", macos(10.11, 13.0), ios(8.0, 16.0)) = 1 << 0,
+      |     ^
+1 warning generated.

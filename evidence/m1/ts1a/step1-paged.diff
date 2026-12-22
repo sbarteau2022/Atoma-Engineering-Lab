@@ -1,0 +1,11 @@
+--- -	2026-12-20 11:25:13
++++ /Users/alexbutkovich/dev/ts1-paged/native/rt/tests/test_mlx_step_program.cpp	2026-12-20 11:25:13
+@@ -134,7 +134,7 @@
+         cv.gd_conv_layout = RT_CONV_LAYOUT_CHANNEL_KERNEL;
+         cv.gd_l2_eps = 1e-6f;
+         st.abi_version = RT_ABI_VERSION;
+-        st.attn_read = RT_MLX_ATTN_GATHER_SDPA;  // the paged read is a Metal kernel
++        st.attn_read = RT_MLX_ATTN_PAGED_DECODE;  // the paged read is a Metal kernel
+         st.moe_path = RT_MLX_MOE_DECODE_FAST;
+         pool.page_tokens = kPageTokens;
+         pool.page_count = 64;
