@@ -1,0 +1,4 @@
+r0-8bit-now /Applications/Claude.app /Applications/Gemini.app 
+r0-8bit-mlxlm /Applications/Claude.app /Applications/Gemini.app 
+r0-4bit-now /Applications/Claude.app /Applications/Gemini.app 
+r0-4bit-mlxlm /Applications/Claude.app /Applications/Gemini.app 

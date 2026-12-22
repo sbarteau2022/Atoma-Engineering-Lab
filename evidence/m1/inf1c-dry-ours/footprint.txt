@@ -1,0 +1,4 @@
+r0-8bit-now     phys_footprint: 4719 MB
+r0-8bit-now     phys_footprint_peak: 4719 MB
+r0-4bit-now     phys_footprint: 4443 MB
+r0-4bit-now     phys_footprint_peak: 4443 MB

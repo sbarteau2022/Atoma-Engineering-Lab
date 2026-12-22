@@ -1,0 +1,40 @@
+Night review 2026-12-22 of PR 166 (MIND-1: om-mind, the persistent embedded mind), merged by day 2026-12-22 06:59Z
+without a night review. Reviewed at main 5a31b191; fixes on submit/night-fixes-2026-12-22.
+
+Scope tonight: the default-feature code of om-mind (record, canon, bucket, blob). The surreal-feature store, sync
+and gates (G1-G5) were not mutated tonight: building surrealdb per mutant does not fit the night; CI's job
+"om-mind with the surreal feature" runs them on every head.
+
+Mutants, one at a time, cargo +1.100.1 test -p om-mind --lib:
+  record.rs Link::check self-link check removed                 SURVIVED before; caught after
+  record.rs Link::check Beta counts <= 0 -> < 0                  SURVIVED before; caught after
+  record.rs Trajectory::check bound MAX_TRAJECTORY -> +1         SURVIVED before; caught after
+  record.rs Trajectory::decode n == 0 accepted                   SURVIVED before; caught after
+  record.rs HyperPoint::check x0 >= 1 -> x0 >= 0                 SURVIVED before; caught after
+  record.rs HyperPoint::check tolerance x1000                     SURVIVED before; caught after
+  bucket.rs Summary::add carry dropped                           caught
+  bucket.rs Summary::decode bucket mismatch accepted             caught
+  blob.rs get length mismatch accepted                           caught
+
+Finding and fix (f40dc012c4d45bc2ad319bb0c5246cd88ea0bf4ed622133cb47765749dd716f5): crates/om-mind/src/record.rs, the six checks above were stated in code and doc but no test
+held them; new test record::tests::each_record_bound_is_held_at_its_edge holds each at the edge from both sides
+(a link to itself; alpha or beta 0 and -1; 1, MAX and MAX+1 atoms, and 0; a decoded count of 0; x0 one ulp below 1,
+which lies inside the form's rounding tolerance so only the sheet bound refuses it; one ulp off the hyperboloid at
+r = 3 accepted, a thousand refused).
+
+Checks at f40dc012c4d45bc2ad319bb0c5246cd88ea0bf4ed622133cb47765749dd716f5: om-mind tests 12 passed (lib), clippy -D warnings 0, fmt 0; cheap repo checks:
+  fold_log --check-pr: 0 
+  fold_log --check: 0 
+  verify: verify: 20 entries ok
+  verify exit 0
+  check holes: 0 check holes: ok
+  check boundary: 0 check boundary: ok
+  check doc: 0 check doc: ok
+  check prov syn: 0 check prov syn: ok
+  check claims: 0 check claims: ok
+  check wiring: 0 check wiring: ok
+  check intake parity: 0 check intake parity: ok
+  check_readme: 0 README OK
+Full suite: GitHub CI on the pushed head of this branch.
+
+CERTIFIED: PR 166 at f40dc012c4d45bc2ad319bb0c5246cd88ea0bf4ed622133cb47765749dd716f5 (default-feature code; the surreal-feature store is left for a later night)
