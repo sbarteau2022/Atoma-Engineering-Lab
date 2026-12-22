@@ -1,0 +1,50 @@
+Night review 2026-12-22, PR 160 (Regulator: FEP audit J-10e, posterior E[N] J-10f, θ and β amendments)
+Reviewer: the nightly review run (wrote none of this PR). Branch claude/project-thread-sea30y.
+
+Main merged up to: ed03e564 (merge commit 8360cefe; no conflict, 66 main commits brought in).
+cargo +1.100.1 check --workspace --all-targets --locked: exit 0 (PlanCost gained a field; every constructor on
+main still compiles).
+Scoped tests at 8737d62609e02434d23011d00e4e719a76207a58fa93a12e2bb9b1465903d07b (crates the PR changes; om-intel for its touched test and as a user of PlanCost):
+  om-regulator  exit 0  19 test binaries ok
+  om-ir         exit 0  2 test binaries ok
+  om-drive      exit 0  30 test binaries ok
+  om-server     exit 0  14 test binaries ok
+  om-intel      exit 0  6 test binaries ok
+  totals: 987 passed, 0 failed
+  (A first pass that ran while mutants rebuilt the same target failed om-drive and om-server doctests with
+  "can't find crate"; that was the shared target, and the clean re-run above passes.)
+  cargo clippy -D warnings and cargo fmt --check on the five crates: exit 0, exit 0.
+  fold_log --check-pr origin/main and --check 0; om-freeze verify "18 entries ok";
+  om-freeze check holes|boundary|doc|prov syn|claims|wiring|intake parity all ok; check_readme.py "README OK".
+  scripts/verify/beta_voi.py reproduces β* 0.1482 (8 bit) and 3.829 (4 bit); belief_refs.py runs (its bound is
+  checked by belief.rs's test, which passes).
+Full suite: GitHub CI on the pushed head.
+
+Mutants, one at a time in the source, restored after each; test command cargo test -p <crate>:
+  A free_energy.rs wide_lt (true,true) left > right -> >=            SURVIVED before the fix; caught after (lib)
+  B free_energy.rs wide_lt (false,false) left < right -> <=          caught
+  C belief.rs failure counted when accepted == drafted              caught (conjugate update test)
+  D belief.rs forgetting removed                                    caught
+  E om-ir decode: v3/v4 receipt that is not a decision accepted     caught (om-ir)
+  F om-ir option bound e > (draft+1)                                caught (om-regulator objective)
+  G om-ir option bound e < -1                                       caught (om-regulator objective)
+  H om-ir decode: v4 decision with no count accepted                SURVIVED before the fix; caught after
+  I om-ir version-1 decision carrying a count accepted              caught (om-regulator objective)
+
+Findings and fixes (commit 8737d626)
+  F1 crates/om-regulator/src/free_energy.rs l.90-99 (wide_lt): equal nonzero products were untested, so a
+     compare that broke ties toward the later option (argmin_g ties go to the lowest index) survived. Added equal
+     products at both signs and across different factors to the_wide_compare_is_exact_where_i128_overflows.
+  F2 crates/om-ir/src/regulator.rs l.3592-3602: "a version-4 decision carries no expected accepted count" (claimed
+     refused by name in the PR body and J-10f) had no test. Added to
+     the_posterior_expected_count_is_scored_recorded_and_replayed: a real v4 body decodes; the same body with its
+     one count tag replaced by absent is refused with that message.
+  F3 ONE_MIND §6, PR-SPEC-1 θ amendment: the 4-bit a* example said 0.97; R-042's table (P=128, 2 rows, arm full)
+     holds 0.98. Corrected at the freeze; the rule reads the table and is unchanged.
+Frozen tonight as a non-author (the PR asked for it): the PR-SPEC-1 θ amendment and the PR-REG-ACT-1
+speculation-point amendment; records evidence/review/pr-spec-1-theta-amendment-freeze.txt and
+pr-reg-act-1-speculation-amendment-freeze.txt, row adjustment-log/2026-12-22-regulator-amendments-frozen.row.
+G-WIRE: the belief is reached from om-server through the lane (check wiring ok). The MLX lane stays refused until
+U-1; --efe-beta is reference-engine only and acting refuses an uncalibrated β by name.
+
+CERTIFIED: PR 160 at 8737d62609e02434d23011d00e4e719a76207a58fa93a12e2bb9b1465903d07b
