@@ -60,6 +60,7 @@ pub mod enrol;
 pub mod http;
 pub mod memory;
 pub mod port;
+pub mod shell;
 pub mod slice_command;
 pub mod turns_file;
 pub mod wire;

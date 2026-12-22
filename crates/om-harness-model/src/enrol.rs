@@ -26,7 +26,7 @@
 //!   by the same script, with other work between them. A check is a script
 //!   that holds one of the acceptance record's own commands. A pass counts
 //!   only when the script's exit status is the check's ([`status_speaks`]):
-//!   `cargo test | tail` exits 0 whatever cargo did.
+//!   under `/bin/sh -c`, `cargo test | tail` exits 0 whatever cargo did.
 //! - **failure-with-reason**: a check that failed in the run (it exited
 //!   nonzero, or its output holds cargo's own failure line) and that the
 //!   acceptance record says passes on the run's result, with what was said and
@@ -36,11 +36,12 @@
 //! The atoms and the receipt are functions of the run folder and the
 //! acceptance record alone: a second enrolment writes the same bytes.
 
+use crate::shell;
 use om_harness::{replay_loop, sha256, DeliverableStore, DirStore, LoopLog};
 use om_ir::harness::{Digest32, Ended};
 use om_ir::harness_loop::{
     ArgValue, AttemptBody, CallArgs, Disposition, EntryKind, GateResult, LoopOutcome, LoopPlan,
-    ModelReply,
+    ModelReply, ToolTarget,
 };
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -122,16 +123,25 @@ fn accepted_checks(record: &str) -> Result<Vec<&str>, String> {
 }
 
 /// Whether a script's exit status can only be 0 when every command in it
-/// exited 0: commands joined by `&&` alone. A pipe, `;`, `||`, a line break or
-/// a background `&` lets a later command answer for an earlier one. Quotes are
-/// not read, so a quoted `|` also says no: a doubt is never a pass.
-pub fn status_speaks(script: &str) -> bool {
+/// exited 0: commands joined by `&&`, and by pipes when the shell ran with
+/// `pipefail`. Without it a pipe, and always `;`, `||`, a line break or a
+/// background `&`, lets a later command answer for an earlier one; `!` turns a
+/// failure into a pass. Quotes are not read, so a quoted `;` also says no: a
+/// doubt is never a pass.
+pub fn status_speaks(script: &str, pipefail: bool) -> bool {
     let plain = script
         .trim()
         .replace("&&", " ")
         .replace("2>&1", " ")
         .replace("&>", " ");
-    !plain.contains(['|', ';', '&', '\n', '`']) && !plain.contains("$(")
+    let plain = if pipefail && !plain.contains("||") {
+        plain.replace('|', " ")
+    } else {
+        plain
+    };
+    !plain.contains(['|', ';', '&', '\n', '`'])
+        && !plain.contains("$(")
+        && !plain.split_whitespace().any(|w| w == "!")
 }
 
 /// The lines cargo ends a failed build or test with.
@@ -168,6 +178,8 @@ struct Ran {
     /// The script and the check it holds, when it holds one.
     check: Option<(String, String)>,
     exit: Option<i32>,
+    /// The tool ran with `pipefail`, by the plan.
+    pipefail: bool,
     /// A check that exited nonzero, or whose output says it failed.
     failed: bool,
     output: Digest32,
@@ -187,7 +199,20 @@ fn load<S: DeliverableStore>(store: &S, d: &Digest32, what: &str) -> Result<Vec<
         .ok_or_else(|| format!("the store does not hold the {what} the chain names (digest={d})"))
 }
 
-fn scan<S: DeliverableStore>(log: &LoopLog, store: &S, checks: &[&str]) -> Result<Scan, String> {
+/// Whether the plan's tool of this name runs its script with `pipefail`.
+fn pipefail(plan: &LoopPlan, tool: &[u8]) -> bool {
+    plan.parts().tools.iter().any(|t| {
+        t.offer.name == tool
+            && matches!(&t.target, ToolTarget::Process(p) if shell::has_pipefail(p))
+    })
+}
+
+fn scan<S: DeliverableStore>(
+    plan: &LoopPlan,
+    log: &LoopLog,
+    store: &S,
+    checks: &[&str],
+) -> Result<Scan, String> {
     let mut out = Scan {
         calls: Vec::new(),
         said: BTreeMap::new(),
@@ -253,6 +278,7 @@ fn scan<S: DeliverableStore>(log: &LoopLog, store: &S, checks: &[&str]) -> Resul
                         text,
                         check,
                         exit,
+                        pipefail: pipefail(plan, &asked.call.name),
                         failed,
                         output: *output,
                     });
@@ -305,7 +331,7 @@ fn derive<S: DeliverableStore>(
         .map(|b| std::str::from_utf8(b).map_err(|e| format!("the acceptance record: {e}")))
         .transpose()?;
     let checks = record.map(accepted_checks).transpose()?.unwrap_or_default();
-    let s = scan(log, store, &checks)?;
+    let s = scan(plan, log, store, &checks)?;
     let (turn, summary, pass) = s
         .finish
         .ok_or("the chain is closed as finished and holds no finish")?;
@@ -359,7 +385,7 @@ fn derive<S: DeliverableStore>(
             .collect();
         // An invariant: passes with work between the first and the last.
         match (passed.first(), passed.last()) {
-            (Some(_), _) if !status_speaks(script) => masked += 1,
+            (Some(_), _) if !status_speaks(script, s.calls[at[0]].pipefail) => masked += 1,
             (Some(a), Some(b)) if a != b && !work(&s.calls, *a, *b).is_empty() => {
                 atoms.push(TextAtom {
                     kind: Kind::Invariant,

@@ -8,6 +8,7 @@
 use super::common::TempDir;
 use om_harness::sha256;
 use om_harness_model::enrol::{enrol, status_speaks, Kind};
+use om_harness_model::shell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -108,17 +109,25 @@ fn a_damaged_run_is_refused() {
 
 #[test]
 fn a_masked_status_is_never_read_as_a_pass() {
-    assert!(status_speaks("cd /repo && cargo test -p om-ir"));
-    assert!(status_speaks("cargo clippy -p om-ir 2>&1"));
+    for pipefail in [false, true] {
+        assert!(status_speaks("cd /repo && cargo test -p om-ir", pipefail));
+        assert!(status_speaks("cargo clippy -p om-ir 2>&1", pipefail));
+    }
+    let piped = "cd /repo && cargo test 2>&1 | grep result | tail -3";
+    assert!(!status_speaks(piped, false));
+    assert!(status_speaks(piped, true));
     for masked in [
-        "cargo test 2>&1 | tail -3",
+        "cargo test | tail -3; echo done",
+        "cargo test | tail -3 || true",
+        "! cargo test",
         "cargo test; echo done",
         "cargo test || true",
         "cargo test\necho done",
         "cargo test &",
         "echo $(cargo test)",
     ] {
-        assert!(!status_speaks(masked), "{masked}");
+        assert!(!status_speaks(masked, false), "{masked}");
+        assert!(!status_speaks(masked, true), "{masked}");
     }
 }
 
@@ -144,4 +153,24 @@ fn the_command_writes_the_atoms_and_refuses_an_old_directory() {
     assert!(said.ends_with(&format!("receipt {}\n", sha256(&receipt))));
     assert_eq!(fs::read_dir(&out).unwrap().count(), 4);
     assert!(!ask().status.success());
+}
+
+/// The shell the plan declares, asked what it does: the status a check has
+/// after it was piped, and the sessions recorded before it.
+#[test]
+fn the_shell_tool_reports_a_failure_through_a_pipe() {
+    shell::check().unwrap();
+    let run = |script: &str| {
+        Command::new(shell::PROGRAM)
+            .args(shell::FIXED_ARGS)
+            .arg(script)
+            .env_clear()
+            .output()
+            .unwrap()
+            .status
+            .code()
+    };
+    assert_eq!(run("(echo no; exit 101) | tail -1"), Some(101));
+    assert_eq!(run("(echo yes; exit 0) | tail -1"), Some(0));
+    assert_eq!(run("exit 101 | tail -1; echo done"), Some(0));
 }
