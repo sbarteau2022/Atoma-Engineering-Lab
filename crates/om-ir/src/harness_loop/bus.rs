@@ -64,6 +64,8 @@
 //!       | 0x03 sent agent:bytes message:digest (not zero) body:u8 seq:u32 (>= 1)
 //!       | 0x04 took agent:bytes message:digest (not zero) body:u8 seq:u32 (>= 1)
 //!       | 0x05 close sent:u32 took:u32
+//!       | 0x06 asked agent:bytes proposal:digest (not zero) request:digest (not zero)
+//!              reply:opt-digest                     (packet COORD-2, the model answerer)
 //! ```
 //!
 //! `read` records that the coordinator has read the subagent's chain up to
@@ -902,6 +904,19 @@ pub enum CoordKind {
     },
     /// Last entry.
     Close { sent: u32, took: u32 },
+    /// Packet COORD-2: the coordinator's model answerer was asked about
+    /// the proposal of digest `proposal` from `agent`. `request` is the
+    /// digest of the `ModelRequest` encoding sent, in the store; `reply`
+    /// the digest of the `ModelReply` encoding it answered, in the store,
+    /// or `None` when the model gave no usable reply (the words are in the
+    /// coordinator's faults, not the chain) and no answer was sent. Replay
+    /// reads the reply from the store and never asks a model.
+    Asked {
+        agent: Vec<u8>,
+        proposal: Digest32,
+        request: Digest32,
+        reply: Option<Digest32>,
+    },
 }
 
 /// One entry of the coordinator's chain, before it is sealed: `prev` is the
@@ -981,6 +996,20 @@ impl CoordEntryBody {
                 }
             }
             CoordKind::Close { .. } => {}
+            CoordKind::Asked {
+                agent,
+                proposal,
+                request,
+                reply,
+            } => {
+                check_agent(agent)?;
+                if zero(proposal) || zero(request) || reply.as_ref().is_some_and(zero) {
+                    return Err(bad(
+                        "an asked entry names the zero proposal, request or reply",
+                        "",
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -1042,6 +1071,18 @@ impl CoordEntryBody {
                 put_u8(&mut out, 0x05);
                 out.extend_from_slice(&sent.to_le_bytes());
                 out.extend_from_slice(&took.to_le_bytes());
+            }
+            CoordKind::Asked {
+                agent,
+                proposal,
+                request,
+                reply,
+            } => {
+                put_u8(&mut out, 0x06);
+                put_bytes(&mut out, agent);
+                put_digest(&mut out, proposal);
+                put_digest(&mut out, request);
+                put_opt_digest(&mut out, reply);
             }
         }
         Ok(out)
@@ -1125,6 +1166,12 @@ impl CoordEntryBody {
                 sent: r.u32("sent")?,
                 took: r.u32("took")?,
             },
+            0x06 => CoordKind::Asked {
+                agent: read_agent(&mut r)?,
+                proposal: read_nonzero(&mut r, "proposal")?,
+                request: read_nonzero(&mut r, "request")?,
+                reply: read_opt_digest(&mut r, "reply")?,
+            },
             other => return Err(r.unknown_tag("coordinator entry kind", tat, other)),
         };
         r.finish("coordinator entry")?;
@@ -1143,6 +1190,290 @@ fn read_agent(r: &mut Reader<'_>) -> Result<Vec<u8>, OmError> {
         ));
     }
     Ok(a)
+}
+
+// ------------------------------------------------- the coordinator's policy
+
+/// First bytes of a coordinator policy (packet COORD-2).
+pub const COORD_POLICY_MAGIC: &[u8; 15] = b"om-coord-policy";
+/// The coordinator policy version this build writes and reads.
+pub const COORD_POLICY_VERSION: u16 = 1;
+/// Card section 3.1 defaults: the same call `k` times within the last `w`.
+pub const DEFAULT_REPEAT_WINDOW: u32 = 8;
+pub const DEFAULT_REPEAT_COUNT: u32 = 3;
+/// Card section 3.1 default: `f` failing calls in a row.
+pub const DEFAULT_FAILING_STREAK: u32 = 4;
+/// Card section 3.1 default: turns after a nudge was taken in during which
+/// the same signal again is a nudge ignored.
+pub const DEFAULT_GRACE_TURNS: u32 = 3;
+/// The widest repeat window a policy may name.
+pub const MAX_REPEAT_WINDOW: u32 = 64;
+/// The longest grace a policy may name.
+pub const MAX_GRACE_TURNS: u32 = 1024;
+
+/// The spend envelope of the monitor's spend-without-movement signal (card
+/// section 3.1): the 75th percentile of the spend of earlier finished runs
+/// of the same task kind, times a margin, in integers.
+///
+/// Stated decision: the policy stores the computed `tokens`, with `runs`
+/// and `margin_permille` beside it as the record of how it was computed.
+/// The spends themselves are not in the policy: they are the history of
+/// other runs, which the policy's digest should not have to carry, and the
+/// monitor needs only the number. [`SpendEnvelope::from_spends`] is the one
+/// way this build computes one; a policy decoded from bytes is taken as it
+/// was written (nothing here can re-check `tokens` without the spends).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpendEnvelope {
+    /// Tokens since the last attempt that moved (or since the run began)
+    /// above which the signal fires. At least 1.
+    pub tokens: u64,
+    /// How many earlier finished runs the percentile was taken over. At
+    /// least 1.
+    pub runs: u32,
+    /// The margin, in thousandths (1000 is the percentile itself). At least 1.
+    pub margin_permille: u32,
+}
+
+impl SpendEnvelope {
+    /// The envelope over the token spends of earlier finished runs: the 75th
+    /// percentile by nearest rank (the value at 1-based rank
+    /// `ceil(75 * n / 100)` of the spends sorted ascending), times
+    /// `margin_permille / 1000`, rounded down. Refuses no spends, a zero
+    /// margin, or an envelope of 0 tokens, naming which.
+    pub fn from_spends(spends: &[u64], margin_permille: u32) -> Result<SpendEnvelope, OmError> {
+        if spends.is_empty() {
+            return Err(bad(
+                "a spend envelope needs at least one earlier finished run",
+                "runs=0",
+            ));
+        }
+        let runs = u32::try_from(spends.len()).map_err(|_| {
+            bad(
+                "a spend envelope is taken over more runs than a u32 counts",
+                format!("runs={}", spends.len()),
+            )
+        })?;
+        if margin_permille == 0 {
+            return Err(bad("a spend envelope's margin is 0", "margin_permille=0"));
+        }
+        let mut sorted = spends.to_vec();
+        sorted.sort_unstable();
+        let n = sorted.len() as u128;
+        let rank = (75 * n).div_ceil(100) as usize;
+        let p75 = sorted[rank - 1] as u128;
+        let tokens = p75 * u128::from(margin_permille) / 1000;
+        let tokens = u64::try_from(tokens).unwrap_or(u64::MAX);
+        if tokens == 0 {
+            return Err(bad(
+                "a spend envelope comes to 0 tokens",
+                format!("p75={p75}, margin_permille={margin_permille}"),
+            ));
+        }
+        Ok(SpendEnvelope {
+            tokens,
+            runs,
+            margin_permille,
+        })
+    }
+}
+
+/// Who answers a proposal (card section 3.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnswererPolicy {
+    /// The default: approve, amend with the evidence of another agent's
+    /// failure with the same approach, or stop past the redesign bound.
+    Rule,
+    /// Opt-in: the coordinator's own model, by the identity its port gives.
+    Model { identity: Digest32 },
+}
+
+/// The coordinator's policy (packet COORD-2): the thresholds of the
+/// monitor's soft signals, the grace before an order, the spend envelope,
+/// the answerer and the brigade's redesign bound. Its digest is named in the
+/// coordinator chain's `Open` entry.
+///
+/// ```text
+/// policy   = "om-coord-policy" (15 bytes) version:u16 (=1)
+///            repeat_window:u32 (repeat_count ..= 64) repeat_count:u32 (2 ..= 16)
+///            failing_streak:u32 (1 ..= 16) grace_turns:u32 (1 ..= 1024)
+///            envelope:(0x01 none | 0x02 tokens:u64 (>= 1) runs:u32 (>= 1)
+///                      margin_permille:u32 (>= 1))
+///            answerer:(0x01 rule | 0x02 model identity:digest (not zero))
+///            redesign_bound:u32 (>= 1)
+/// ```
+///
+/// `repeat_count` and `failing_streak` are at most [`MAX_EVIDENCE`], so the
+/// calls that make a signal always fit a nudge's evidence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CoordinatorPolicy {
+    pub repeat_window: u32,
+    pub repeat_count: u32,
+    pub failing_streak: u32,
+    pub grace_turns: u32,
+    /// No envelope, no spend signal.
+    pub envelope: Option<SpendEnvelope>,
+    pub answerer: AnswererPolicy,
+    /// The brigade's redesign total past which the rule answerer stops a
+    /// proposal.
+    pub redesign_bound: u32,
+}
+
+impl CoordinatorPolicy {
+    /// The card's defaults (window 8, count 3, streak 4, grace 3), no
+    /// envelope, the rule answerer, and the bound given.
+    pub fn with_defaults(redesign_bound: u32) -> CoordinatorPolicy {
+        CoordinatorPolicy {
+            repeat_window: DEFAULT_REPEAT_WINDOW,
+            repeat_count: DEFAULT_REPEAT_COUNT,
+            failing_streak: DEFAULT_FAILING_STREAK,
+            grace_turns: DEFAULT_GRACE_TURNS,
+            envelope: None,
+            answerer: AnswererPolicy::Rule,
+            redesign_bound,
+        }
+    }
+
+    /// Every rule of the encoding, before a byte is written.
+    pub fn check(&self) -> Result<(), OmError> {
+        let max_evidence = MAX_EVIDENCE as u32;
+        if self.repeat_count < 2 || self.repeat_count > max_evidence {
+            return Err(bad(
+                "a policy's repeat count is outside 2 ..= 16",
+                format!("repeat_count={}", self.repeat_count),
+            ));
+        }
+        if self.repeat_window < self.repeat_count || self.repeat_window > MAX_REPEAT_WINDOW {
+            return Err(bad(
+                "a policy's repeat window is shorter than its count or wider than 64",
+                format!(
+                    "repeat_window={}, repeat_count={}",
+                    self.repeat_window, self.repeat_count
+                ),
+            ));
+        }
+        if self.failing_streak == 0 || self.failing_streak > max_evidence {
+            return Err(bad(
+                "a policy's failing streak is outside 1 ..= 16",
+                format!("failing_streak={}", self.failing_streak),
+            ));
+        }
+        if self.grace_turns == 0 || self.grace_turns > MAX_GRACE_TURNS {
+            return Err(bad(
+                "a policy's grace is outside 1 ..= 1024 turns",
+                format!("grace_turns={}", self.grace_turns),
+            ));
+        }
+        if let Some(e) = &self.envelope {
+            if e.tokens == 0 || e.runs == 0 || e.margin_permille == 0 {
+                return Err(bad(
+                    "a spend envelope counts 0 tokens, 0 runs or a 0 margin",
+                    format!(
+                        "tokens={}, runs={}, margin_permille={}",
+                        e.tokens, e.runs, e.margin_permille
+                    ),
+                ));
+            }
+        }
+        if let AnswererPolicy::Model { identity } = &self.answerer {
+            if zero(identity) {
+                return Err(bad(
+                    "a model answerer names the zero identity",
+                    "identity=0",
+                ));
+            }
+        }
+        if self.redesign_bound == 0 {
+            return Err(bad("a policy's redesign bound is 0", "redesign_bound=0"));
+        }
+        Ok(())
+    }
+
+    /// The canonical bytes. Refuses a policy that breaks a rule, naming it.
+    pub fn encode(&self) -> Result<Vec<u8>, OmError> {
+        self.check()?;
+        let mut out = Vec::new();
+        out.extend_from_slice(COORD_POLICY_MAGIC);
+        out.extend_from_slice(&COORD_POLICY_VERSION.to_le_bytes());
+        for v in [
+            self.repeat_window,
+            self.repeat_count,
+            self.failing_streak,
+            self.grace_turns,
+        ] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        match &self.envelope {
+            None => put_u8(&mut out, 0x01),
+            Some(e) => {
+                put_u8(&mut out, 0x02);
+                out.extend_from_slice(&e.tokens.to_le_bytes());
+                out.extend_from_slice(&e.runs.to_le_bytes());
+                out.extend_from_slice(&e.margin_permille.to_le_bytes());
+            }
+        }
+        match &self.answerer {
+            AnswererPolicy::Rule => put_u8(&mut out, 0x01),
+            AnswererPolicy::Model { identity } => {
+                put_u8(&mut out, 0x02);
+                put_digest(&mut out, identity);
+            }
+        }
+        out.extend_from_slice(&self.redesign_bound.to_le_bytes());
+        Ok(out)
+    }
+
+    /// Reads a policy back; refuses anything [`CoordinatorPolicy::encode`]
+    /// would not have written, naming the byte offset.
+    pub fn decode(bytes: &[u8]) -> Result<CoordinatorPolicy, OmError> {
+        let mut r = Reader::for_site(bytes, 0, "harness.loop.bus");
+        r.header(
+            COORD_POLICY_MAGIC,
+            COORD_POLICY_VERSION,
+            "coordinator policy",
+        )?;
+        let at = r.at();
+        let repeat_window = r.u32("repeat_window")?;
+        let repeat_count = r.u32("repeat_count")?;
+        let failing_streak = r.u32("failing_streak")?;
+        let grace_turns = r.u32("grace_turns")?;
+        let (eat, e) = r.tag("envelope")?;
+        let envelope = match e {
+            0x01 => None,
+            0x02 => Some(SpendEnvelope {
+                tokens: r.u64("envelope tokens")?,
+                runs: r.u32("envelope runs")?,
+                margin_permille: r.u32("envelope margin")?,
+            }),
+            other => return Err(r.unknown_tag("envelope", eat, other)),
+        };
+        let (aat, a) = r.tag("answerer")?;
+        let answerer = match a {
+            0x01 => AnswererPolicy::Rule,
+            0x02 => AnswererPolicy::Model {
+                identity: r.digest("answerer identity")?,
+            },
+            other => return Err(r.unknown_tag("answerer", aat, other)),
+        };
+        let redesign_bound = r.u32("redesign_bound")?;
+        r.finish("coordinator policy")?;
+        let policy = CoordinatorPolicy {
+            repeat_window,
+            repeat_count,
+            failing_streak,
+            grace_turns,
+            envelope,
+            answerer,
+            redesign_bound,
+        };
+        policy.check().map_err(|cause| {
+            r.refuse_at(
+                at,
+                "a coordinator policy's values break a rule of the encoding",
+                cause,
+            )
+        })?;
+        Ok(policy)
+    }
 }
 
 #[cfg(test)]
@@ -1373,6 +1704,18 @@ mod tests {
                 seq: 1,
             },
             CoordKind::Close { sent: 1, took: 1 },
+            CoordKind::Asked {
+                agent: b"b".to_vec(),
+                proposal: d(6),
+                request: d(7),
+                reply: Some(d(8)),
+            },
+            CoordKind::Asked {
+                agent: b"b".to_vec(),
+                proposal: d(6),
+                request: d(7),
+                reply: None,
+            },
         ];
         kinds
             .into_iter()
@@ -1454,5 +1797,160 @@ mod tests {
         ] {
             assert_eq!(Signal::from_tag(s.tag()), Some(s));
         }
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    fn policy() -> CoordinatorPolicy {
+        CoordinatorPolicy {
+            envelope: Some(SpendEnvelope {
+                tokens: 120_000,
+                runs: 9,
+                margin_permille: 1500,
+            }),
+            answerer: AnswererPolicy::Model {
+                identity: Digest32([7; 32]),
+            },
+            ..CoordinatorPolicy::with_defaults(6)
+        }
+    }
+
+    #[test]
+    fn a_policy_round_trips_byte_for_byte_and_refuses_cuts() {
+        for p in [CoordinatorPolicy::with_defaults(4), policy()] {
+            let bytes = p.encode().unwrap();
+            assert!(bytes.starts_with(COORD_POLICY_MAGIC));
+            let back = CoordinatorPolicy::decode(&bytes).unwrap();
+            assert_eq!(back, p);
+            assert_eq!(back.encode().unwrap(), bytes);
+            for cut in 0..bytes.len() {
+                assert!(
+                    CoordinatorPolicy::decode(&bytes[..cut]).is_err(),
+                    "cut {cut}"
+                );
+            }
+            let mut longer = bytes.clone();
+            longer.push(0);
+            assert!(CoordinatorPolicy::decode(&longer).is_err());
+        }
+    }
+
+    #[test]
+    fn the_defaults_are_the_cards() {
+        let p = CoordinatorPolicy::with_defaults(2);
+        assert_eq!(
+            (
+                p.repeat_window,
+                p.repeat_count,
+                p.failing_streak,
+                p.grace_turns
+            ),
+            (8, 3, 4, 3)
+        );
+        assert_eq!(p.envelope, None);
+        assert_eq!(p.answerer, AnswererPolicy::Rule);
+    }
+
+    #[test]
+    fn the_encoder_and_the_decoder_refuse_the_same_values() {
+        let base = CoordinatorPolicy::with_defaults(3);
+        let bad_policies = [
+            CoordinatorPolicy {
+                repeat_count: 1,
+                ..base
+            },
+            CoordinatorPolicy {
+                repeat_count: 17,
+                repeat_window: 20,
+                ..base
+            },
+            CoordinatorPolicy {
+                repeat_window: 2,
+                ..base
+            },
+            CoordinatorPolicy {
+                repeat_window: 65,
+                ..base
+            },
+            CoordinatorPolicy {
+                failing_streak: 0,
+                ..base
+            },
+            CoordinatorPolicy {
+                failing_streak: 17,
+                ..base
+            },
+            CoordinatorPolicy {
+                grace_turns: 0,
+                ..base
+            },
+            CoordinatorPolicy {
+                grace_turns: 1025,
+                ..base
+            },
+            CoordinatorPolicy {
+                envelope: Some(SpendEnvelope {
+                    tokens: 0,
+                    runs: 1,
+                    margin_permille: 1000,
+                }),
+                ..base
+            },
+            CoordinatorPolicy {
+                answerer: AnswererPolicy::Model {
+                    identity: Digest32([0; 32]),
+                },
+                ..base
+            },
+            CoordinatorPolicy {
+                redesign_bound: 0,
+                ..base
+            },
+        ];
+        // A valid encoding, with the fields patched by hand, reads back as
+        // a refusal for each bad value.
+        let good = base.encode().unwrap();
+        for p in bad_policies {
+            assert!(p.encode().is_err(), "{p:?}");
+            let mut bytes = good.clone();
+            let h = COORD_POLICY_MAGIC.len() + 2;
+            bytes[h..h + 4].copy_from_slice(&p.repeat_window.to_le_bytes());
+            bytes[h + 4..h + 8].copy_from_slice(&p.repeat_count.to_le_bytes());
+            bytes[h + 8..h + 12].copy_from_slice(&p.failing_streak.to_le_bytes());
+            bytes[h + 12..h + 16].copy_from_slice(&p.grace_turns.to_le_bytes());
+            let tail = bytes.len() - 4;
+            bytes[tail..].copy_from_slice(&p.redesign_bound.to_le_bytes());
+            if p.envelope.is_none() && p.answerer == AnswererPolicy::Rule {
+                let e = CoordinatorPolicy::decode(&bytes).unwrap_err().to_string();
+                assert!(e.contains("coordinator policy"), "{e}");
+            }
+        }
+        let mut bytes = good.clone();
+        let tag_at = COORD_POLICY_MAGIC.len() + 2 + 16;
+        bytes[tag_at] = 0x03;
+        let e = CoordinatorPolicy::decode(&bytes).unwrap_err().to_string();
+        assert!(e.contains("envelope"), "{e}");
+    }
+
+    #[test]
+    fn the_envelope_is_the_nearest_rank_p75_times_the_margin() {
+        // n = 4: rank ceil(3) = 3, the third smallest.
+        let e = SpendEnvelope::from_spends(&[400, 100, 300, 200], 1000).unwrap();
+        assert_eq!((e.tokens, e.runs, e.margin_permille), (300, 4, 1000));
+        // n = 5: rank ceil(3.75) = 4.
+        let e = SpendEnvelope::from_spends(&[10, 20, 30, 40, 50], 1500).unwrap();
+        assert_eq!(e.tokens, 60);
+        // n = 1: the one spend.
+        let e = SpendEnvelope::from_spends(&[7], 2000).unwrap();
+        assert_eq!(e.tokens, 14);
+        assert!(SpendEnvelope::from_spends(&[], 1000).is_err());
+        assert!(SpendEnvelope::from_spends(&[5], 0).is_err());
+        assert!(SpendEnvelope::from_spends(&[1], 500).is_err());
+        // No overflow at the top.
+        let e = SpendEnvelope::from_spends(&[u64::MAX], 3000).unwrap();
+        assert_eq!(e.tokens, u64::MAX);
     }
 }
