@@ -37,6 +37,7 @@ fn lane_spec(f: &Fixture, length: DraftLength) -> EngineSpec {
         draft: Some(DraftLane {
             length,
             source: om_drive::DraftSource::Session,
+            efe_beta: None,
         }),
         ..f.spec.clone()
     }

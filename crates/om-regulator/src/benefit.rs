@@ -183,9 +183,10 @@ pub fn per_token(f_total: i64, expected: Q32_31) -> Result<i64, BenefitRefusal> 
 /// (packet J-10a, §3.6.2 (5)).
 ///
 /// `c̄` counts rows, microseconds and pages. It does not add the tokens the
-/// step emits. `I` null is refused. `acceptance` is
-/// [`crate::holding::Governor::acceptance`]; a draft of length at least 1
-/// refuses a null level. `β` is the caller's value, with no default.
+/// step emits. `I` null is refused. `E[N]` is the option's own
+/// `expected_accepted` when it carries one (the posterior of the caller's
+/// belief, packet J-10f); otherwise the plug-in from `acceptance`, and a
+/// draft of length at least 1 refuses a null level. `β` is the caller's value, with no default.
 pub fn objective(
     weights: &Weights,
     beta: Q32_31,
@@ -209,12 +210,20 @@ pub fn objective(
     if beta.0 < 0 {
         return Err(BenefitRefusal::BetaNegative { raw: beta.0 });
     }
-    let level = if draft_len == 0 {
-        Q32_31::ZERO
-    } else {
-        acceptance.ok_or(BenefitRefusal::AcceptanceNull)?
+    // Packet J-10f: the caller's posterior `E[N] = Σ E[a^i]` when the option
+    // carries it (checked against the draft length by `PlanOption::new`);
+    // otherwise the plug-in `Σ â^i` from the decision's level.
+    let expected = match cost.expected_accepted {
+        Some(e) => e,
+        None => {
+            let level = if draft_len == 0 {
+                Q32_31::ZERO
+            } else {
+                acceptance.ok_or(BenefitRefusal::AcceptanceNull)?
+            };
+            expected_accepted(level, draft_len)?
+        }
     };
-    let expected = expected_accepted(level, draft_len)?;
     let part = |w: Q32_31, n: u64| -> Result<i128, BenefitRefusal> {
         let n = i128::from(n);
         i128::from(w.0)

@@ -1,0 +1,19 @@
+Freeze record: PR-REG-ACT-1 parameter amendment, speculation point (2026-12-21) (ONE_MIND §6, inside PR-REG-ACT-1)
+Frozen 2026-12-22 by the nightly review run, which wrote none of this text, before any Acting or EFE run on MLX. PR 160.
+
+Reproduced: python3 -I scripts/verify/beta_voi.py (stdlib, reads evidence/m1/spec-s1/summary.txt, R-042):
+  8bit P=512 beta* = 0.1482 nats per single step (L=1 sets it; L=3 0.1009, L=7 0.1188, L=15 0.1278)
+  4bit P=512 beta* = 3.829 (L=1 and L=3 carry S = 0, skipped)
+  8bit choices: prior cost-only L=0, EFE L=3 (1.223 steps/token); Beta(1,4) EFE L=1; Beta(2,8) both L=0;
+  Beta(4,1), (8,2), (20,5) both L=3 (0.755, 0.745, 0.737); 4bit both L=0 everywhere.
+These are the values the amendment quotes.
+
+Read against: the unit (one single decode step, R-042 t), the option costs (R-042 cost column via
+om_intel::verify_cost, only the sat lengths 1, 3, 7, 15), the weights (per_micro = 1/t, per_token = 0,
+per_page = 0, reasons given), the β rule (β >= I/S for every option at the prior, the smallest such β; K = 1/rho_slow
+= 50 matches the belief's λ = 0.98 in belief.rs), the arms (EFE, Cost-only) and the kill line for the epistemic
+term, the prediction, and the named limits. The rule is fixed before any run and every number in it is read from a
+committed table by a committed script.
+Note, not a defect: the 4-bit dV of L=1 and L=3 prints as -0.00000 (grid rounding of a zero value of information);
+the script skips S <= 1e-12 (the amendment: "options with S(L) = 0 are skipped").
+Verdict: sound; FROZEN.

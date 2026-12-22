@@ -71,6 +71,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod belief;
 pub mod benefit;
 pub mod cordic;
 pub mod drift;
