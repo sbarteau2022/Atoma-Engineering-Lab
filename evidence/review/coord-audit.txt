@@ -52,3 +52,21 @@ as coordinator, arms runner):
   end-to-end test leans on a 1.5 s reply; arms cannot take --workspace.
   om-freeze check doc fails on R-037's commits in this shallow clone
   (pre-existing; they live on another branch).
+
+COORD-4 (gated task set), orchestrator audit 2026-12-22
+- Builder's open edge: nothing kept a model from editing the task's tests.
+  Closed: gate line `protect PATH HEX`; GateRun.changed; passed() needs it
+  empty; report names the file. Unit test
+  a_changed_or_missing_protected_file_fails_the_gate_even_at_status_zero.
+- Mutants on the protect logic (cargo test -p om-harness-model --lib gate):
+  M1 passed() ignores changed            killed
+  M2 digest comparison dropped           killed
+  M3 absolute-path refusal removed       survives, equivalent: "/x" splits
+     to an empty first component, which the empty-component check refuses.
+- Seven of ten gates protect their tests/ files; three tasks test inline in
+  the file the fix edits and cannot be protected (stated in VERIFY.txt and
+  the PR-COORD-1 draft).
+- All ten tasks re-verified with the new gates: before exit 1, after exit 0,
+  tamper exit 1 on the seven (evidence/harness/coord1/VERIFY.txt).
+- Set re-pinned: task-set.txt sha256=070c213a7e9617d5ca8e95d9adb8b2260a44d687d4abc761e7923002f60a3cf2
+- om-harness-model: lib 41, suite 160 (2 ignored); clippy -D warnings and fmt clean.
