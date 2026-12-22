@@ -212,6 +212,11 @@ mod wide_tests {
         assert!(!wide_lt(big, 1 << 62, -big, 1 << 62));
         assert!(wide_lt(-big, 1 << 62, -(big - 1), 1 << 62));
         assert!(!wide_lt(0, 5, 0, 7));
+        // Equal products are not less, at every sign (ties go to the lowest
+        // index in argmin_g; night review 2026-12-22).
+        assert!(!wide_lt(big, 1 << 62, big, 1 << 62));
+        assert!(!wide_lt(-big, 1 << 62, -big, 1 << 62));
+        assert!(!wide_lt(-big, 1 << 62, -(big * 2), 1 << 61));
         assert!(wide_lt(-1, 5, 0, 7));
         assert!(!wide_lt(0, 5, -1, 7));
         // Against i128 where it fits.

@@ -381,4 +381,38 @@ fn the_posterior_expected_count_is_scored_recorded_and_replayed() {
         err.contains("expected accepted count it cannot record"),
         "{err}"
     );
+
+    // (Night review 2026-12-22.) A version-4 body whose options all read
+    // "absent" is not canonical (those bytes are version 3) and is refused by
+    // name. One option carries a distinctive count; its tag and value are
+    // replaced by the absent tag and the result is decoded.
+    let marked = Q32_31(2 * Q32_31::ONE.0 + 12_345);
+    let d4 = Decision::objective(
+        DecisionPoint::Speculation,
+        &[spec(4, Some(marked)).unwrap(), spec(0, None).unwrap()],
+        0,
+        beta(),
+        Some(level),
+    )
+    .unwrap();
+    let got4 = reg.decide(subject, &d4).unwrap();
+    let body = got4.receipt.as_ref().unwrap().body().encode();
+    assert_eq!(u16::from_le_bytes([body[20], body[21]]), RECEIPT_VERSION_V4);
+    om_ir::regulator::ReceiptBody::decode(&body, 0).unwrap();
+    let mut tagged = vec![0x02u8];
+    tagged.extend_from_slice(&marked.0.to_le_bytes());
+    let at: Vec<usize> = (0..=body.len() - tagged.len())
+        .filter(|&i| body[i..i + tagged.len()] == tagged[..])
+        .collect();
+    assert_eq!(at.len(), 1, "the marked count is not unique in the body");
+    let mut none = body[..at[0]].to_vec();
+    none.push(0x01);
+    none.extend_from_slice(&body[at[0] + tagged.len()..]);
+    let err = om_ir::regulator::ReceiptBody::decode(&none, 0)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("a version-4 decision carries no expected accepted count"),
+        "{err}"
+    );
 }
