@@ -815,8 +815,9 @@ impl ServeParseState {
             }
             "--efe-beta" => {
                 let v = args.next().ok_or("--efe-beta needs a decimal")?;
-                draft.efe_beta(&v)?;
-                engine_flags.push(("--efe-beta", Some(EngineName::Reference)));
+                self.draft.efe_beta(&v)?;
+                self.engine_flags
+                    .push(("--efe-beta", Some(EngineName::Reference)));
             }
             "--recall-store" => {
                 let v = args.next().ok_or("--recall-store needs a file")?;
