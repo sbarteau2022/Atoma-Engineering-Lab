@@ -27,16 +27,22 @@ constexpr int kQmvRowsMax = 8;
 // every row of x and every row's partial sums in each thread (x_thread[ROWS][vpt], sum[ROWS], result[ROWS][4]): 21
 // floats a row at 4 bits and 13 at 8 bits, about 182 registers at 4 bits and 8 rows against the M1's 128. Now a
 // thread's state is set by the width and kQmvRowsBlock alone:
-//   - the four output rows' packed weights of the current block and their scales and biases (held, not reloaded);
+//   - the four output rows' weights of the current block, unpacked (codes, below), and their scales and biases;
 //   - one row of x at a time (x_thread[vpt], sum), streamed over the held weights;
 //   - result[kQmvRowsBlock][4], the partial sums of the rows of one row block.
-// Hand count in 32-bit registers (DERIVED, not compiler output): weights 8 at 4 bits (4 rows x 4 uint16) or 16 at
-// 8 bits (4 rows x 8 uint8 as 16-bit halves; only the width's array is live, BITS being a constant), scales and
-// biases 8, x_thread 16 (4 bits) or 8 (8 bits), sum and accum 2, result 4 x kQmvRowsBlock = 16, pointers and loop
-// state about 12: about 62 at either width, at every ROWS. qmv_fast itself is about 38; the old kernel was about
-// 98 / 66 (4 / 8 bits) at 4 rows and 182 / 120 at 8. kQmvRowsBlock = 4 keeps the count under the about 69 registers
-// at which a core of the M1 can still hold 24 simdgroups (208 KB / 768 threads; metal-benchmarks); 8 would be about
-// 78. Both are estimates: the compiler's own count is check (1) on the M1.
+//
+// Weights are unpacked once a launch and row block, not once a row (packet UNP, ONE_MIND.md 8.4.27). On the M1 turning
+// a code into a float is the dear part of a product: an integer to float conversion takes a thread 4 cycles, a
+// multiply-add 1 (metal-benchmarks). The kernel before this one masked and converted every weight again for every
+// row; in the probe of 2026-12-22 the fourth row alone cost the head 1.9 ms at 4 bits and 1.4 ms at 8. Every value a
+// 16-bit float has to hold here is held exactly: 0 to 255 at 8 bits, and at 4 bits the code times 1, 16, 256 or 4096,
+// at most 61440. The product is still a 32-bit float times that same value, so nothing rounds differently.
+//
+// Hand count in 32-bit registers (DERIVED, not compiler output): codes 32 at 4 bits (4 rows x 16 halves) or 16 at
+// 8 bits, scales and biases 8, x_thread 16 or 8, sum and accum 2, result 4 x kQmvRowsBlock = 16, pointers and loop
+// state about 12: about 86 at 4 bits and 62 at 8, at every ROWS. The M1 allows a thread 128 and keeps 24 simdgroups a
+// core resident up to about 69 (208 KB / 768 threads); above that fewer threads share the core. The kernel before
+// b6880a8 read 112 at 4 bits and 4 rows in the same probe and spilled from 5.
 //
 // Rows are cut into blocks of kQmvRowsBlock. A threadgroup still owns 8 output rows (two simdgroups of four, as
 // qmv_fast), and holds kQmvRowsGroupBlocks row blocks side by side (one simdgroup pair each, along z), so the
@@ -47,7 +53,7 @@ constexpr int kQmvRowsMax = 8;
 // exactly the statements of qmv_fast (load_vector, qdot, result += qdot, then simd_sum over the 32 lanes): per block
 // k in increasing order, sum and x_thread from m's slice of x in qmv_fast's order, accum over the lane's values in
 // qmv_fast's order, result[m][r] += s * accum + sum * b, and one simd_sum after the last block. Nothing of another
-// row enters any of these values; what moved is only when the loads happen (the weights once a block for all rows,
+// row enters any of these values; what moved is only when the loads happen (the weights once a block for a row block,
 // the row's x once a block) and which lane of which simdgroup sums row m. The lane is still the lane qmv_fast uses
 // (thread_index_in_simdgroup, the same columns), a simdgroup is still 32 threads of one (y, z) with the 8 output rows
 // of the threadgroup split 4 and 4, so simd_sum adds the same 32 values. Whether the Metal compiler keeps them is
@@ -75,8 +81,7 @@ inline const char* rt_qmv_rows_body() {
 
   thread float s[4];
   thread float b[4];
-  thread uint8_t w8[4][8];
-  thread uint16_t w4[4][4];
+  thread half codes[4][values_per_thread];
   thread float x_thread[values_per_thread];
 
   for (int m0 = int(tpos.z) * RB; m0 < ROWS; m0 += RB * GROUP_BLOCKS) {
@@ -92,10 +97,16 @@ inline const char* rt_qmv_rows_body() {
         s[row] = scales[g];
         b[row] = biases[g];
         if (BITS == 8) {
-          for (int i = 0; i < 8; i++) w8[row][i] = wl[i];
+          for (int i = 0; i < 8; i++) codes[row][i] = half(wl[i]);
         } else {
           const device uint16_t* wh = (const device uint16_t*)wl;
-          for (int i = 0; i < 4; i++) w4[row][i] = wh[i];
+          for (int i = 0; i < 4; i++) {
+            const uint16_t four = wh[i];
+            codes[row][4 * i] = half(four & 0x000f);
+            codes[row][4 * i + 1] = half(four & 0x00f0);
+            codes[row][4 * i + 2] = half(four & 0x0f00);
+            codes[row][4 * i + 3] = half(four & 0xf000);
+          }
         }
       }
       for (int j = 0; j < RB; j++) {
@@ -123,12 +134,12 @@ inline const char* rt_qmv_rows_body() {
           float accum = 0;
           if (BITS == 8) {
             for (int i = 0; i < values_per_thread; i++) {
-              accum += x_thread[i] * w8[row][i];
+              accum += x_thread[i] * codes[row][i];
             }
           } else {
             for (int i = 0; i < values_per_thread / 4; i++) {
-              accum += (x_thread[4 * i] * (w4[row][i] & 0x000f) + x_thread[4 * i + 1] * (w4[row][i] & 0x00f0) +
-                        x_thread[4 * i + 2] * (w4[row][i] & 0x0f00) + x_thread[4 * i + 3] * (w4[row][i] & 0xf000));
+              accum += (x_thread[4 * i] * codes[row][4 * i] + x_thread[4 * i + 1] * codes[row][4 * i + 1] +
+                        x_thread[4 * i + 2] * codes[row][4 * i + 2] + x_thread[4 * i + 3] * codes[row][4 * i + 3]);
             }
           }
           result[j][row] += s[row] * accum + sum * b[row];

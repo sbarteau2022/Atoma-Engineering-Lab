@@ -21,7 +21,8 @@
 //! `native/rt/tests/test_qmv_rows_emulated.cpp` runs the body on the CPU.
 //!
 //! Provenance: written in this repository (2026-12-19, engine thread);
-//! rewritten 2026-12-21 for the rebuilt kernel.
+//! rewritten 2026-12-21 for the rebuilt kernel; the check that weights are
+//! unpacked once added 2026-12-22 (packet UNP).
 
 use std::fs;
 use std::path::Path;
@@ -113,6 +114,29 @@ fn state_is_bounded(header: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Weights become floats once a row block, before the rows stream through
+/// them: the loop over the rows holds no mask and no conversion of a code
+/// (packet UNP, ONE_MIND.md 8.4.27). An integer to float conversion costs an
+/// M1 thread four multiply-adds, so one a row is most of the row's cost.
+fn unpacked_once(header: &str) -> Result<(), String> {
+    let b = body(header)?;
+    let (_, rows) = b
+        .split_once("for (int j = 0; j < RB; j++) {")
+        .ok_or("the body has no loop over a row block")?;
+    let (rows, _) = rows
+        .split_once("ws += block_size")
+        .ok_or("the loop over a row block does not end before the next block")?;
+    for sign in ["half(", "wl[", "wh[", "0x0", "uint8_t", "uint16_t"] {
+        if rows.contains(sign) {
+            return Err(format!("a row unpacks weights again: {sign}"));
+        }
+    }
+    if !rows.contains("codes[row][") {
+        return Err("the rows do not read the unpacked codes".into());
+    }
+    Ok(())
+}
+
 /// The launcher refuses no row count by a cap, and no per-call cap is stated.
 fn no_row_cap(header: &str) -> Result<(), String> {
     if header.contains("kQmvRowsPerCall") {
@@ -142,9 +166,14 @@ fn linear_rows(exec: &str) -> Result<&str, String> {
     Ok(&exec[start..start + len])
 }
 
-/// `linear_rows` launches the kernel once, on every row.
+/// On Metal `linear_rows` launches the kernel once, on every row. Off Metal
+/// there is no row kernel and each row is a call of its own; that branch
+/// returns first and is not looked at.
 fn one_launch(exec: &str) -> Result<(), String> {
-    let body = linear_rows(exec)?;
+    let (_, body) = linear_rows(exec)?
+        .split_once("\n        }\n")
+        .filter(|(off_metal, _)| off_metal.contains("if (!rt::kMlxMetal) {"))
+        .ok_or("linear_rows does not start with its branch off Metal")?;
     for word in ["kQmvRows", "for (", "mx::slice", "concatenate"] {
         if body.contains(word) {
             return Err(format!("linear_rows splits the rows ({word}):\n{body}"));
@@ -170,6 +199,21 @@ fn the_thread_state_does_not_grow_with_the_rows() {
     state_is_bounded(&header).unwrap();
     assert_eq!(constant(&header, "kQmvRowsBlock"), Ok(4));
     assert_eq!(constant(&header, "kQmvRowsGroupBlocks"), Ok(4));
+}
+
+#[test]
+fn the_weights_are_unpacked_once_for_a_row_block() {
+    let header = read("native/rt/rt_qmv_rows.h");
+    unpacked_once(&header).unwrap();
+    let fault = header.replacen(
+        "accum += x_thread[i] * codes[row][i];",
+        "accum += x_thread[i] * wl[i];",
+        1,
+    );
+    assert_ne!(fault, header, "the plant site is gone");
+    assert!(unpacked_once(&fault)
+        .unwrap_err()
+        .contains("unpacks weights again"));
 }
 
 #[test]

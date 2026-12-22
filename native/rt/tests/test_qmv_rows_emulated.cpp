@@ -125,8 +125,25 @@ struct Exact {
     operator float() const { return v; }
 };
 
+// A Metal half made from an integer: rounded to 11 significant bits, ties to even, as the conversion does. The body
+// relies on every code it holds being exact; were one not, the outputs would differ from the port's.
+struct Half {
+    float v = 0;
+    Half() = default;
+    explicit Half(int n) {
+        int unit = 1;
+        while (n / unit >= 2048) unit *= 2;
+        int q = n / unit;
+        const int rest = n % unit;
+        if (2 * rest > unit || (2 * rest == unit && (q & 1))) ++q;
+        v = float(q) * float(unit);
+    }
+    operator float() const { return v; }
+};
+
 #define device
 #define thread
+#define half Half
 
 // The served body, as rt_qmv_rows.h states it.
 // MLX types each input by its dtype: scales and biases are bfloat16 (S here), x and y are T.
@@ -135,6 +152,7 @@ void served(const uint32_t* w, const S* scales, const S* biases, const T* x, T* 
             uint3 thread_position_in_threadgroup, uint thread_index_in_simdgroup) {
 #include "rt_qmv_rows_body.inc"
 }
+#undef half
 
 // MLX 0.32.5 qmv_fast_impl for one row (tid.x), group 64, K a multiple of the block, out a multiple of 8. With
 // reversed = true the sum of x is taken in the other order: the planted fault that shows the inputs see the order.
