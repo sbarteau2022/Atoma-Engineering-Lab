@@ -50,6 +50,7 @@
 //!   know is ignored, and everything it needs and cannot read is a typed
 //!   `Malformed`.
 
+pub mod arms;
 pub mod campaign;
 pub mod clock;
 pub mod code_command;

@@ -609,7 +609,8 @@
 //!   [`om_harness_model::coord_run`] states the rules.
 //!
 //! `om-loop dispatch --coord FILE` is the coordinator of such runs, one per
-//! slice.
+//! slice; `om-loop arms` runs a task set under the arms of PR-COORD-1
+//! ([`om_harness_model::arms`]).
 //!
 //! # The dispatcher (packet DISPATCH)
 //!
@@ -3061,6 +3062,11 @@ fn main() -> ExitCode {
         Some("mind") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return om_mind::command::mind(&rest);
+        }
+        // Packet COORD-3: the arms runner of PR-COORD-1.
+        Some("arms") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_harness_model::arms::arms_command(&rest);
         }
         // Packet DISPATCH: the dispatcher of a decomposition's slices.
         Some("dispatch") => {

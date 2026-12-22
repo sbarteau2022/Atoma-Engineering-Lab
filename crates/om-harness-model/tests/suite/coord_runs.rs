@@ -568,3 +568,97 @@ fn copy_tree(from: &Path, to: &Path) {
         }
     }
 }
+
+/// `om-loop arms` (PR-COORD-1's runner) on a task set of one task, every
+/// cell against the protocol peer: C0 closes `Stalled` at the stall limit
+/// with the checker failing; C1 and C2 redesign, propose and pass, C2's
+/// proposal answered by its coordinator, whose chain replays. The table is
+/// text, one line per cell and one per run.
+#[test]
+fn the_arms_runner_measures_every_cell_of_one_task() {
+    let mut lines: Vec<String> = stall_redesign_finish()[..3].to_vec();
+    for _ in 0..4 {
+        lines.extend(stall_redesign_finish());
+    }
+    let peer = RoutedPeer::start(&[(ALPHA, lines)]);
+    let dir = TempDir::new("coord-arms");
+    let tpl = template_with(
+        dir.path(),
+        "tasks.txt",
+        &peer.base(),
+        120,
+        &[("t1", TASK)],
+        &["--verifier", "engineering_verify", "--stall-limit", "1"],
+    );
+    let policy = policy_file(dir.path(), 16, 30_000, "own", "off");
+    let out = dir.path().join("out");
+    let o = Command::new(recorder_path())
+        .args([
+            "arms",
+            "--template",
+            s(&tpl),
+            "--coord",
+            s(&policy),
+            "--out",
+            s(&out),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    let text = std::fs::read_to_string(out.join("results.txt")).unwrap();
+    let row = |cell: &str| {
+        text.lines()
+            .find(|l| l.starts_with(&format!("{cell} ")))
+            .unwrap_or_else(|| panic!("no {cell} line: {text}"))
+            .split(' ')
+            .map(str::to_string)
+            .collect::<Vec<String>>()
+    };
+    // cell nudges coordinator tasks passed tokens per_mtok per_task
+    // redesigns redesign_then_pass own_stop_failing no_record
+    let c0 = row("C0-off");
+    assert_eq!((c0[3].as_str(), c0[4].as_str()), ("1", "0"), "{text}");
+    assert_eq!(&c0[8..], ["0", "0", "1", "0"], "{text}");
+    assert!(
+        row("C0-on")[3..].join(" ").starts_with("not run:"),
+        "{text}"
+    );
+    for cell in ["C1-off", "C1-on", "C2-off", "C2-on"] {
+        let r = row(cell);
+        assert_eq!((r[3].as_str(), r[4].as_str()), ("1", "1"), "{cell}: {text}");
+        assert_eq!(&r[8..], ["1", "1", "0", "0"], "{cell}: {text}");
+        assert_ne!(r[6], "n/a", "{cell}: {text}");
+    }
+    assert_eq!(row("C1-on")[2], "none");
+    let c2 = row("C2-off");
+    assert!(
+        c2[2].starts_with("rule(head=") && c2[2].ends_with(",sent=1,took=2)"),
+        "{text}"
+    );
+    assert!(text.contains("run C2-on t1 exit=0 passed=yes"), "{text}");
+    assert!(text.contains("run C0-off t1 exit=0 passed=no"), "{text}");
+    assert!(out.join("C2-on/coord/coord.log").is_file());
+    // The template must give the gate.
+    let bare = template_with(
+        dir.path(),
+        "bare.txt",
+        &peer.base(),
+        120,
+        &[("t1", TASK)],
+        &[],
+    );
+    let o = Command::new(recorder_path())
+        .args([
+            "arms",
+            "--template",
+            s(&bare),
+            "--coord",
+            s(&policy),
+            "--out",
+            s(&dir.path().join("bare")),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--verifier and --stall-limit"));
+}
