@@ -137,8 +137,11 @@ class Sway(unittest.TestCase):
     ENV = {"commit": "c", "machine": "m", "rounds": 2, "new_tokens": 256}
 
     def test_the_settings_are_the_default_the_doubling_widths_and_the_learned_one(self):
-        self.assertEqual(ai1_sway.settings(5, "f"), {"default": {}, "w1": {"width": 1}, "w2": {"width": 2},
-                                                     "w4": {"width": 4}, "learned": {"width_costs": "f"}})
+        self.assertEqual(ai1_sway.settings(5, "f"), {"default": {}, "w2": {"width": 2}, "w4": {"width": 4},
+                                                     "learned": {"width": 4, "width_costs": "f"}})
+        self.assertIn("w8", ai1_sway.settings(8, "f"))
+        with self.assertRaisesRegex(SystemExit, "least width"):
+            ai1_sway.settings(1, "f")
         self.assertEqual(ai1_run.flags("mlx", {"width_costs": "f"}),
                          ["--sched-policy", "fcfs-lane+width", "--width-costs", "f"])
 

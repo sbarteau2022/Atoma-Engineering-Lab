@@ -4,9 +4,10 @@
     python3 -I -B scripts/bench/ai1_sway.py --server BIN --model DIR --tokenizer-dir DIR --out DIR --source FILE
         --sizes BYTES[,..] --concurrency N[,..] --fit N --rounds N [--new-tokens N]
 
-Settings: `default` (what om-server resolves), `w1`, `w2`, `w4` .. up to --fit (--max-running stated), and `learned`
-(--sched-policy fcfs-lane+width with one --width-costs file kept over the rounds, so its later rounds start from what
-its earlier ones measured). The setting that goes first moves each round.
+Settings: `default` (what om-server resolves), `w2`, `w4`, `w8` .. up to --fit (--max-running stated; the server
+batches at least 2), and `learned` (the widest of those with --sched-policy fcfs-lane+width and one --width-costs file
+kept over the rounds, so its later rounds start from what its earlier ones measured). The setting that goes first
+moves each round.
 EXPLORATORY: its text may not be the scoring text of a PR-AI-1 sitting, and no claim rests on it.
 """
 import argparse
@@ -25,13 +26,11 @@ from ai1_run import Runner, git  # noqa: E402
 
 
 def settings(fit, costs):
-    out = {"default": {}}
-    width = 1
-    while width <= fit:
-        out["w%d" % width] = {"width": width}
-        width *= 2
-    out["learned"] = {"width_costs": costs}
-    return out
+    widths = [2**i for i in range(1, fit.bit_length()) if 2**i <= fit]
+    if not widths:
+        raise SystemExit("refused: --fit is under 2, the server's least width")
+    return {"default": {}, **{"w%d" % w: {"width": w} for w in widths},
+            "learned": {"width": widths[-1], "width_costs": costs}}
 
 
 def read(env, runs, raw):
