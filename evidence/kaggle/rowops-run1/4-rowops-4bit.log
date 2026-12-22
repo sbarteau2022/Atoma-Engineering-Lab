@@ -1,0 +1,23 @@
+mlx 0.32.5 Device(gpu, 0) checkpoint 4bit
+operation                        rows type               compared  differ    values  largest gap
+attention                           2 mlx.core.bfloat16       132       0         0            0
+attention                           3 mlx.core.bfloat16       198       0         0            0
+attention                           4 mlx.core.bfloat16       264       0         0            0
+conv1d                              2 mlx.core.bfloat16       396       1         1     0.000488
+conv1d                              3 mlx.core.bfloat16       594       2         2     0.000488
+conv1d                              4 mlx.core.bfloat16       792       2         2     0.000488
+gated_delta_update output 0         2 mlx.core.bfloat16       396       0         0            0
+gated_delta_update output 0         3 mlx.core.bfloat16       594       0         0            0
+gated_delta_update output 0         4 mlx.core.bfloat16       792       0         0            0
+gated_delta_update output 1         2 mlx.core.float32        396       0         0            0
+gated_delta_update output 1         3 mlx.core.float32        594       0         0            0
+gated_delta_update output 1         4 mlx.core.float32        792       0         0            0
+quantized_matmul                    2 mlx.core.bfloat16      4114       0         0            0
+quantized_matmul                    3 mlx.core.bfloat16      6171       0         0            0
+quantized_matmul                    4 mlx.core.bfloat16      8228       0         0            0
+rms_norm                            2 mlx.core.bfloat16      2530       0         0            0
+rms_norm                            3 mlx.core.bfloat16      3795       0         0            0
+rms_norm                            4 mlx.core.bfloat16      5060       0         0            0
+rope                                2 mlx.core.bfloat16       264       0         0            0
+rope                                3 mlx.core.bfloat16       396       0         0            0
+rope                                4 mlx.core.bfloat16       528       0         0            0

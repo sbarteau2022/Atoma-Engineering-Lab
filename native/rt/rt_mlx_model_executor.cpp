@@ -1425,6 +1425,16 @@ private:
             return mx::concatenate(y, 0, *s_);
         });
     }
+    // The depthwise convolution of N windows [N, K, cd] of one token each. MLX's CUDA convolution leaves other bits in
+    // a row when rows share the call (scripts/kaggle/row_ops.py on a T4: 1 to 4 values a run, every other operation of
+    // the pass equal), so off Metal each row is the call its own step makes, as in linear_each_row.
+    mx::array conv_rows(const mx::array& conv_in, const mx::array& weight, int groups) const {
+        auto one = [&](const mx::array& w) { return mx::conv1d(w, weight, 1, 0, 1, groups, *s_); };
+        if (rt::kMlxMetal || conv_in.shape(0) == 1) return one(conv_in);
+        std::vector<mx::array> y;
+        for (int r = 0; r < conv_in.shape(0); ++r) y.push_back(one(row_of(conv_in, r)));
+        return mx::concatenate(y, 0, *s_);
+    }
     // The rest of both: conv_in [N, K, cd] is each row's convolution window, update(GdInputs) the recurrence's output
     // [N, 1, Hv, Dv], its states kept by the caller.
     template <class Update>
@@ -1436,7 +1446,7 @@ private:
         auto z = linear_rows(x, *lw.in_proj_z);
         auto b = linear_rows(x, *lw.in_proj_b);
         auto a = linear_rows(x, *lw.in_proj_a);
-        auto conv_out = silu(mx::conv1d(conv_in, *lw.conv1d_w, 1, 0, 1, cd, *s_));
+        auto conv_out = silu(conv_rows(conv_in, *lw.conv1d_w, cd));
         auto parts = mx::split(conv_out, mx::Shape{kd, 2 * kd}, -1, *s_);
         auto q = mx::reshape(parts[0], {N, 1, Hk, Dk}, *s_);
         auto k = mx::reshape(parts[1], {N, 1, Hk, Dk}, *s_);
