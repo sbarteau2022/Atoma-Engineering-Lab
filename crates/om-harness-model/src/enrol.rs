@@ -1,7 +1,7 @@
 //! `om-loop mind enrol`: text atoms from one finished harness run (packet
 //! DIST-4, class X of the distillation protocol).
 //!
-//! Provenance: written in this repository (2026-12-22, ONE_MIND.md §8.4.28).
+//! Provenance: written in this repository (2026-12-22, ONE_MIND.md §8.4.30).
 //! The three kinds are the enrolment rule of the owner's Coherent Memory
 //! Playbook (a verified result, an invariant, a failure with its reason); no
 //! source file is carried.
