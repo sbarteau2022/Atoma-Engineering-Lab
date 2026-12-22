@@ -752,24 +752,22 @@ impl Recorder {
                 // Copied now, because the next step may reuse the snapshot;
                 // digested by the writer. With a capture, the copy the
                 // engine took as the step finished.
+                let mut bytes = self.log.buffer();
                 match &report.capture {
-                    None => {
-                        let mut bytes = self.log.buffer();
-                        engine.read_snapshot_into(snap, &mut bytes)?;
-                        Some(bytes)
+                    None => engine.read_snapshot_into(snap, &mut bytes)?,
+                    Some(c) => {
+                        let copy = c.snapshot(snap).ok_or_else(|| {
+                            refuse(
+                                "drive.record",
+                                "the step's capture holds no copy of its snapshot_out",
+                                format!("plan_id={}, request={id}", plan.plan_id()),
+                            )
+                        })?;
+                        bytes.clear();
+                        bytes.extend_from_slice(copy);
                     }
-                    Some(c) => Some(
-                        c.snapshot(snap)
-                            .ok_or_else(|| {
-                                refuse(
-                                    "drive.record",
-                                    "the step's capture holds no copy of its snapshot_out",
-                                    format!("plan_id={}, request={id}", plan.plan_id()),
-                                )
-                            })?
-                            .to_vec(),
-                    ),
                 }
+                Some(bytes)
             } else {
                 None
             };

@@ -26,8 +26,8 @@
 //! - **State buffers come back.** Once a state is digested its buffer is
 //!   returned and [`LogWriter::buffer`] hands it out again, so the driver's
 //!   copy lands in memory that is already mapped (no allocation, zero-fill or
-//!   page faults on the engine's thread). No more buffers exist than states
-//!   in flight, so the spares are bounded the same way.
+//!   page faults on the driver's thread). At most `QUEUE + 2` spares are kept;
+//!   one more is freed, so a driver that takes none back holds no more.
 
 use crate::policy::refuse;
 use om_core::{CoreLog, Identity, KernelBinding, RequestClose, RequestOpen, StepDraft};
@@ -73,7 +73,7 @@ fn apply(
     log: &mut CoreLog,
     identity: &Identity,
     op: Op,
-    spare: &Sender<Vec<u8>>,
+    spare: &SyncSender<Vec<u8>>,
 ) -> Result<(), OmError> {
     match op {
         Op::Begin(open) => log.begin(open).map(drop),
@@ -85,8 +85,8 @@ fn apply(
         } => {
             if let Some(bytes) = state {
                 draft.state_after = Reported::Value(Some(identity.tag_state(&bytes).digest()));
-                // The driver may have gone; then the buffer is simply freed.
-                let _ = spare.send(bytes);
+                // Freed when the spares are full or the driver has gone.
+                let _ = spare.try_send(bytes);
             }
             log.record_step(request, *draft, measured).map(drop)
         }
@@ -108,7 +108,7 @@ fn write(
     kernels: Option<KernelBinding>,
     ops: Receiver<Op>,
     refused: Arc<OnceLock<OmError>>,
-    spare: Sender<Vec<u8>>,
+    spare: SyncSender<Vec<u8>>,
 ) -> CoreLog {
     let mut log = CoreLog::new(&identity);
     // Bound before anything is recorded (the log refuses it after), so every
@@ -138,7 +138,7 @@ impl LogWriter {
     /// Opens the writer of a log that binds `kernels`, if any.
     pub fn open(identity: Identity, kernels: Option<KernelBinding>) -> Result<LogWriter, OmError> {
         let (ops, rx) = sync_channel(QUEUE);
-        let (give_back, spare) = channel();
+        let (give_back, spare) = sync_channel(QUEUE + 2);
         let refused = Arc::new(OnceLock::new());
         let theirs = Arc::clone(&refused);
         let thread = std::thread::Builder::new()
@@ -341,6 +341,45 @@ mod tests {
         let log = w.into_log().unwrap();
         assert_eq!(log.head(), plain.head());
         assert_eq!(log.encode().unwrap(), plain.encode().unwrap());
+    }
+
+    /// A digested state's buffer is handed out again, and what the driver
+    /// writes into it is what the next receipt digests. Buffers nobody takes
+    /// back are not kept past the bound.
+    #[test]
+    fn a_digested_states_buffer_comes_back_and_the_spares_are_bounded() {
+        let id = identity();
+        let w = LogWriter::open(id.clone(), None).unwrap();
+        let mut plain = CoreLog::new(&id);
+        w.begin(open(1)).unwrap();
+        plain.begin(open(1)).unwrap();
+        let mut step = |k: u32, bytes: Vec<u8>| {
+            let tag = id.tag_state(&bytes).digest();
+            plain
+                .record_step(1, draft(k, Reported::Value(Some(tag))), measured())
+                .unwrap();
+            w.step(1, draft(k, Reported::Value(None)), Some(bytes), measured())
+                .unwrap();
+        };
+        assert_eq!(w.buffer().capacity(), 0, "none before a state is sent");
+        let first = vec![1u8; 4096];
+        let at = first.as_ptr();
+        step(0, first);
+        w.copy().unwrap(); // the writer is past step 0
+        let mut again = w.buffer();
+        assert_eq!((again.as_ptr(), again.len()), (at, 4096));
+        again.fill(2);
+        step(1, again);
+        for k in 2..20 {
+            step(k, vec![k as u8; 64]);
+        }
+        let head = w.copy().unwrap().head();
+        let mut spares = 0;
+        while w.buffer().capacity() != 0 {
+            spares += 1;
+        }
+        assert_eq!(spares, QUEUE + 2);
+        assert_eq!(head, plain.head());
     }
 
     /// A step for a request that is not open is refused by the log on the
