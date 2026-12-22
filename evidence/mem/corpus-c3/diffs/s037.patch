@@ -1,0 +1,41 @@
+diff --git a/crates/om-server/tests/transport.rs b/crates/om-server/tests/transport.rs
+index 0c518e3..a6eaf0e 100644
+--- a/crates/om-server/tests/transport.rs
++++ b/crates/om-server/tests/transport.rs
+@@ -29,6 +29,9 @@ type HttpClient = Client<HttpConnector, Full<Bytes>>;
+ 
+ const WAIT: Duration = Duration::from_secs(10);
+ 
++mod common;
++use common::parse_sse;
++
+ struct Running {
+     addr: SocketAddr,
+     stop: Option<oneshot::Sender<()>>,
+@@ -96,26 +99,6 @@ async fn next_submission(rx: &mut mpsc::Receiver<Submission>) -> Submission {
+         .expect("handle alive")
+ }
+ 
+-/// Parse a complete SSE body into (event name, data JSON) pairs.
+-fn parse_sse(body: &[u8]) -> Vec<(String, serde_json::Value)> {
+-    let text = std::str::from_utf8(body).unwrap();
+-    text.split("\n\n")
+-        .filter(|chunk| !chunk.is_empty())
+-        .map(|chunk| {
+-            let mut name = None;
+-            let mut data = None;
+-            for line in chunk.lines() {
+-                if let Some(v) = line.strip_prefix("event: ") {
+-                    name = Some(v.to_owned());
+-                } else if let Some(v) = line.strip_prefix("data: ") {
+-                    data = Some(serde_json::from_str(v).unwrap());
+-                }
+-            }
+-            (name.expect("event line"), data.expect("data line"))
+-        })
+-        .collect()
+-}
+-
+ fn streamed_tokens(events: &[(String, serde_json::Value)]) -> Vec<u64> {
+     events
+         .iter()

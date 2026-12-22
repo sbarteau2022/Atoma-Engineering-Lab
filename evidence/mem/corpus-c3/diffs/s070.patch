@@ -1,0 +1,79 @@
+diff --git a/crates/om-code/src/main.rs b/crates/om-code/src/main.rs
+index fcfd13b..84e5a9c 100644
+--- a/crates/om-code/src/main.rs
++++ b/crates/om-code/src/main.rs
+@@ -669,8 +669,7 @@ fn print_abi(sites: &[AbiSite], outside: &[AbiOutside]) {
+     }
+ }
+ 
+-fn print_graph(g: &CodeGraph, linked: &Linked, encoded: usize, digest: &str) {
+-    let outside = &linked.outside;
++fn print_outside_dirs(outside: &[String]) {
+     // Files outside every member, counted by their top two directories.
+     let mut dirs: BTreeMap<String, usize> = BTreeMap::new();
+     for p in outside {
+@@ -685,6 +684,10 @@ fn print_graph(g: &CodeGraph, linked: &Linked, encoded: usize, digest: &str) {
+     for (d, n) in &dirs {
+         println!("outside {d}: {n} Rust files in no workspace member, not linked");
+     }
++}
++
++fn print_units(g: &CodeGraph, linked: &Linked) {
++    let outside = &linked.outside;
+     let by = |s: UnitStanding| g.units.iter().filter(|u| u.standing == s).count();
+     let c_units = g
+         .units
+@@ -709,8 +712,14 @@ fn print_graph(g: &CodeGraph, linked: &Linked, encoded: usize, digest: &str) {
+     {
+         println!("unplaced {}", String::from_utf8_lossy(&u.path));
+     }
++}
++
++fn print_crates_and_symbols(g: &CodeGraph) {
+     println!("crates: {}", g.crates.len());
+     println!("symbols: {}", g.symbols.len());
++}
++
++fn print_links(g: &CodeGraph) {
+     for k in LinkKind::all() {
+         let p = g.proven.iter().filter(|l| l.kind == k).count();
+         let c: Vec<&Standing> = g
+@@ -731,6 +740,9 @@ fn print_graph(g: &CodeGraph, linked: &Linked, encoded: usize, digest: &str) {
+             count("by_name")
+         );
+     }
++}
++
++fn print_path_references(g: &CodeGraph) {
+     // H-PARSE-4: the path references (every link that a written path makes,
+     // method calls by name excluded).
+     let path_kind = |k: LinkKind| {
+@@ -810,7 +822,9 @@ fn print_graph(g: &CodeGraph, linked: &Linked, encoded: usize, digest: &str) {
+         .filter(|l| matches!(l.standing, Standing::ByName { .. }))
+         .count();
+     println!("method calls claimed by name: {by_name}");
+-    print_abi(&linked.abi_sites, &linked.abi_outside);
++}
++
++fn print_holes(g: &CodeGraph) {
+     for k in [
+         HoleKind::RefusedFile,
+         HoleKind::MacroCall,
+@@ -838,6 +852,17 @@ fn print_graph(g: &CodeGraph, linked: &Linked, encoded: usize, digest: &str) {
+             String::from_utf8_lossy(&h.detail)
+         );
+     }
++}
++
++fn print_graph(g: &CodeGraph, linked: &Linked, encoded: usize, digest: &str) {
++    let outside = &linked.outside;
++    print_outside_dirs(outside);
++    print_units(g, linked);
++    print_crates_and_symbols(g);
++    print_links(g);
++    print_path_references(g);
++    print_abi(&linked.abi_sites, &linked.abi_outside);
++    print_holes(g);
+     println!("graph bytes: {encoded}");
+     println!("graph_digest: {digest}");
+ }

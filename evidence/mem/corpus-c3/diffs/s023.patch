@@ -1,0 +1,82 @@
+diff --git a/crates/om-drive/tests/common/mod.rs b/crates/om-drive/tests/common/mod.rs
+index 107ab20..5bf6371 100644
+--- a/crates/om-drive/tests/common/mod.rs
++++ b/crates/om-drive/tests/common/mod.rs
+@@ -359,6 +359,25 @@ impl Shape {
+     }
+ }
+ 
++/// 24 pages, two running, prefix cache on: the three system prompts hold 12
++/// pages and one round's one-off prompts 12 more before their replies, so
++/// every round evicts.
++///
++/// The pool H-SC-1b is run at: 24 pages, two running, prefix cache on. A
++/// request here holds at most 7 pages and the cache fills within the first
++/// round, so every later admission evicts.
++pub fn trace_shape() -> Shape {
++    Shape {
++        pages: 24,
++        max_running: 2,
++        max_seqs_per_step: 2,
++        token_budget: 16,
++        prefill_chunk: 8,
++        max_waiting: 64,
++        prefix_cache: true,
++    }
++}
++
+ pub fn sched_config(f: &Fixture, s: Shape) -> SchedulerConfig {
+     SchedulerConfig {
+         page_tokens: 4,
+diff --git a/crates/om-drive/tests/sc1_reuse.rs b/crates/om-drive/tests/sc1_reuse.rs
+index 804ca4f..ed6214d 100644
+--- a/crates/om-drive/tests/sc1_reuse.rs
++++ b/crates/om-drive/tests/sc1_reuse.rs
+@@ -216,21 +216,6 @@ fn agent_trace() -> Vec<Request> {
+     out
+ }
+ 
+-/// The pool H-SC-1b is run at: 24 pages, two running, prefix cache on. A
+-/// request here holds at most 7 pages and the cache fills within the first
+-/// round, so every later admission evicts.
+-fn trace_shape() -> Shape {
+-    Shape {
+-        pages: 24,
+-        max_running: 2,
+-        max_seqs_per_step: 2,
+-        token_budget: 16,
+-        prefill_chunk: 8,
+-        max_waiting: 64,
+-        prefix_cache: true,
+-    }
+-}
+-
+ /// H-SC-1b, the part this packet can test: on the synthetic agent trace at
+ /// a pool that forces eviction, `fcfs-reuse` serves more prompt tokens from
+ /// the prefix cache than `fcfs-lazy-lru` and computes fewer evicted blocks
+diff --git a/crates/om-drive/tests/sc1b_eviction.rs b/crates/om-drive/tests/sc1b_eviction.rs
+index c432c99..02c6e2b 100644
+--- a/crates/om-drive/tests/sc1b_eviction.rs
++++ b/crates/om-drive/tests/sc1b_eviction.rs
+@@ -147,21 +147,6 @@ fn agent_trace() -> Vec<Request> {
+     out
+ }
+ 
+-/// 24 pages, two running, prefix cache on: the three system prompts hold 12
+-/// pages and one round's one-off prompts 12 more before their replies, so
+-/// every round evicts.
+-fn trace_shape() -> Shape {
+-    Shape {
+-        pages: 24,
+-        max_running: 2,
+-        max_seqs_per_step: 2,
+-        token_budget: 16,
+-        prefill_chunk: 8,
+-        max_waiting: 64,
+-        prefix_cache: true,
+-    }
+-}
+-
+ fn mean(xs: &[Option<i64>]) -> String {
+     let finite: Vec<i64> = xs.iter().flatten().copied().collect();
+     let inf = xs.len() - finite.len();

@@ -1,0 +1,72 @@
+diff --git a/crates/om-drive/tests/common/mod.rs b/crates/om-drive/tests/common/mod.rs
+index 107ab20..8084368 100644
+--- a/crates/om-drive/tests/common/mod.rs
++++ b/crates/om-drive/tests/common/mod.rs
+@@ -431,6 +431,14 @@ pub fn request(id: u64, prompt: Vec<u32>, max_new: u32) -> Request {
+     }
+ }
+ 
++/// P1's requests, long first: one long (prompt 60, 24 new) and five short
++/// (prompt 12, 12 new).
++pub fn p1_long_first() -> Vec<Request> {
++    std::iter::once(request(1, prompt(1, 60), 24))
++        .chain((2..=6).map(|id| request(id, prompt(id as u32, 12), 12)))
++        .collect()
++}
++
+ /// A seeded request.
+ pub fn seeded(id: u64, prompt: Vec<u32>, max_new: u32, seed: u64) -> Request {
+     Request {
+diff --git a/crates/om-drive/tests/sc1_reuse.rs b/crates/om-drive/tests/sc1_reuse.rs
+index 804ca4f..caadb24 100644
+--- a/crates/om-drive/tests/sc1_reuse.rs
++++ b/crates/om-drive/tests/sc1_reuse.rs
+@@ -104,14 +104,6 @@ fn p1_shape(pages: u32) -> Shape {
+     }
+ }
+ 
+-/// P1's requests, long first: one long (prompt 60, 24 new) and five short
+-/// (prompt 12, 12 new).
+-fn p1_long_first() -> Vec<Request> {
+-    std::iter::once(request(1, prompt(1, 60), 24))
+-        .chain((2..=6).map(|id| request(id, prompt(id as u32, 12), 12)))
+-        .collect()
+-}
+-
+ /// H-SC-1 as hypothesised: under `fcfs-reuse`, P1 at 24 pages with the long
+ /// request first ends in at most 56 steps with at most 4 preemptions, no
+ /// request preempted more than twice. Kill: more than 64 steps, or any
+diff --git a/crates/om-drive/tests/sc2_admission.rs b/crates/om-drive/tests/sc2_admission.rs
+index ae319b8..7682286 100644
+--- a/crates/om-drive/tests/sc2_admission.rs
++++ b/crates/om-drive/tests/sc2_admission.rs
+@@ -176,12 +176,6 @@ fn p1_shape(pages: u32) -> Shape {
+     }
+ }
+ 
+-fn p1_long_first() -> Vec<Request> {
+-    std::iter::once(request(1, prompt(1, 60), 24))
+-        .chain((2..=6).map(|id| request(id, prompt(id as u32, 12), 12)))
+-        .collect()
+-}
+-
+ /// H-SC-1 re-measured under `fcfs-lane` (pass: at most 56 steps, at most 4
+ /// preemptions, no request preempted more than twice; kill: more than 64
+ /// steps or a token that differs from the solo run).
+diff --git a/crates/om-drive/tests/sc4_width.rs b/crates/om-drive/tests/sc4_width.rs
+index c1bc15f..611027b 100644
+--- a/crates/om-drive/tests/sc4_width.rs
++++ b/crates/om-drive/tests/sc4_width.rs
+@@ -205,12 +205,6 @@ fn p1_shape(pages: u32) -> Shape {
+     }
+ }
+ 
+-fn p1_long_first() -> Vec<Request> {
+-    std::iter::once(request(1, prompt(1, 60), 24))
+-        .chain((2..=6).map(|id| request(id, prompt(id as u32, 12), 12)))
+-        .collect()
+-}
+-
+ fn mixed_shape() -> Shape {
+     Shape {
+         pages: 32,

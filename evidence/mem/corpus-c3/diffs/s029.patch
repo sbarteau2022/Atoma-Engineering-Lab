@@ -1,0 +1,51 @@
+diff --git a/crates/om-harness-model/tests/suite/code4_symbols.rs b/crates/om-harness-model/tests/suite/code4_symbols.rs
+index 4c37101..5e11d2b 100644
+--- a/crates/om-harness-model/tests/suite/code4_symbols.rs
++++ b/crates/om-harness-model/tests/suite/code4_symbols.rs
+@@ -89,12 +89,6 @@ fn s(p: &Path) -> &str {
+     p.to_str().unwrap()
+ }
+ 
+-fn write(root: &Path, path: &str, text: &str) {
+-    let full = root.join(path);
+-    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+-    std::fs::write(full, text).unwrap();
+-}
+-
+ /// One cargo workspace of one member: an enum, a match over it with no
+ /// catch-all arm in another file, one with a catch-all arm in a third, and
+ /// one C file.
+diff --git a/crates/om-harness-model/tests/suite/common/mod.rs b/crates/om-harness-model/tests/suite/common/mod.rs
+index 6ce31e1..713cc90 100644
+--- a/crates/om-harness-model/tests/suite/common/mod.rs
++++ b/crates/om-harness-model/tests/suite/common/mod.rs
+@@ -44,6 +44,12 @@ pub fn sha(bytes: &[u8]) -> Digest32 {
+     Digest32(Sha256::digest(bytes).into())
+ }
+ 
++pub fn write(root: &Path, path: &str, text: &str) {
++    let full = root.join(path);
++    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
++    std::fs::write(full, text).unwrap();
++}
++
+ /// Builds one target of `package` (`flag` is `--example` or `--bin`, `kind`
+ /// the word cargo reports for it) with the cargo that runs the tests and
+ /// returns the path cargo itself reports for the built program. Nothing
+diff --git a/crates/om-harness-model/tests/suite/ctx3_slices.rs b/crates/om-harness-model/tests/suite/ctx3_slices.rs
+index d9d1d66..45220d5 100644
+--- a/crates/om-harness-model/tests/suite/ctx3_slices.rs
++++ b/crates/om-harness-model/tests/suite/ctx3_slices.rs
+@@ -58,12 +58,6 @@ fn s(p: &Path) -> &str {
+     p.to_str().unwrap()
+ }
+ 
+-fn write(root: &Path, path: &str, text: &str) {
+-    let full = root.join(path);
+-    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+-    std::fs::write(full, text).unwrap();
+-}
+-
+ fn copy_dir(from: &Path, to: &Path) {
+     std::fs::create_dir_all(to).unwrap();
+     for entry in std::fs::read_dir(from).unwrap() {

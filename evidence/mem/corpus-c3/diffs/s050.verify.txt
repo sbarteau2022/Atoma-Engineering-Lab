@@ -1,6 +1,6 @@
-diff_files 0 insertions_deletions 
+diff_files 9 insertions_deletions  9 files changed, 47 insertions(+), 84 deletions(-)
 PASS cargo check -p om-harness-model --all-targets
 PASS cargo test -p om-harness-model
 PASS cargo clippy -p om-harness-model --all-targets -- -D warnings
 PASS cargo fmt -p om-harness-model -- --check
-definitions_after 8 of 8 files
+definitions_after 0 of 8 files

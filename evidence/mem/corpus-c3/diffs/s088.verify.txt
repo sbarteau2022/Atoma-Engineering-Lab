@@ -1,6 +1,6 @@
-diff_files 0 insertions_deletions 
+diff_files 1 insertions_deletions  1 file changed, 255 insertions(+), 172 deletions(-)
 PASS cargo check -p om-server --all-targets
 PASS cargo test -p om-server
 PASS cargo clippy -p om-server --all-targets -- -D warnings
 PASS cargo fmt -p om-server -- --check
-fn_lines_after 206
+fn_lines_after 44

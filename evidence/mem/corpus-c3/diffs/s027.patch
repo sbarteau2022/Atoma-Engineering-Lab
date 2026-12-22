@@ -1,0 +1,76 @@
+diff --git a/crates/om-drive/tests/common/mod.rs b/crates/om-drive/tests/common/mod.rs
+index 107ab20..c0fbf04 100644
+--- a/crates/om-drive/tests/common/mod.rs
++++ b/crates/om-drive/tests/common/mod.rs
+@@ -298,7 +298,7 @@ use om_drive::{
+ };
+ use om_ir::regulator::Mode;
+ use om_sched::determinism::Mode as DetMode;
+-use om_sched::types::{Request, RequestSampling, SchedulerConfig};
++use om_sched::types::{LaneClass, Request, RequestSampling, SchedulerConfig};
+ 
+ /// A model, an identity attached to it, and the engine spec of the run.
+ pub struct Fixture {
+@@ -431,6 +431,12 @@ pub fn request(id: u64, prompt: Vec<u32>, max_new: u32) -> Request {
+     }
+ }
+ 
++/// Marks a request as background lane.
++pub fn background(mut r: Request) -> Request {
++    r.lane.class = LaneClass::BACKGROUND;
++    r
++}
++
+ /// A seeded request.
+ pub fn seeded(id: u64, prompt: Vec<u32>, max_new: u32, seed: u64) -> Request {
+     Request {
+diff --git a/crates/om-drive/tests/sc2_admission.rs b/crates/om-drive/tests/sc2_admission.rs
+index ae319b8..8bb225f 100644
+--- a/crates/om-drive/tests/sc2_admission.rs
++++ b/crates/om-drive/tests/sc2_admission.rs
+@@ -26,7 +26,7 @@ use common::*;
+ use om_drive::{DriveConfig, Driver, SchedPolicy};
+ use om_ir::regulator::Mode;
+ use om_sched::record::Decision;
+-use om_sched::types::{LaneClass, Request, SchedStats};
++use om_sched::types::{Request, SchedStats};
+ use std::collections::BTreeMap;
+ 
+ fn config(f: &Fixture, s: Shape, mode: Mode, policy: SchedPolicy, depth: u32) -> DriveConfig {
+@@ -37,11 +37,6 @@ fn config(f: &Fixture, s: Shape, mode: Mode, policy: SchedPolicy, depth: u32) ->
+     }
+ }
+ 
+-fn background(mut r: Request) -> Request {
+-    r.lane.class = LaneClass::BACKGROUND;
+-    r
+-}
+-
+ /// What one run measured.
+ struct Measured {
+     steps: u64,
+diff --git a/crates/om-drive/tests/sc4_width.rs b/crates/om-drive/tests/sc4_width.rs
+index c1bc15f..272ac94 100644
+--- a/crates/om-drive/tests/sc4_width.rs
++++ b/crates/om-drive/tests/sc4_width.rs
+@@ -22,7 +22,7 @@ use common::*;
+ use om_drive::{DriveConfig, Driver, SchedPolicy, StepCost};
+ use om_ir::regulator::Mode;
+ use om_sched::record::Decision;
+-use om_sched::types::{LaneClass, Request, SchedStats};
++use om_sched::types::{Request, SchedStats};
+ use std::collections::BTreeMap;
+ 
+ /// R-035's aggregate decode rates at 1, 2 and 4 streams (23.70, 24.21,
+@@ -47,11 +47,6 @@ fn config(
+     }
+ }
+ 
+-fn background(mut r: Request) -> Request {
+-    r.lane.class = LaneClass::BACKGROUND;
+-    r
+-}
+-
+ struct Measured {
+     steps: u64,
+     stats: SchedStats,

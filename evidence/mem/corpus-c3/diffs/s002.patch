@@ -1,64 +1,29 @@
-diff --git a/crates/om-drive/src/policy.rs b/crates/om-drive/src/policy.rs
-index ae51ccc..80361ef 100644
---- a/crates/om-drive/src/policy.rs
-+++ b/crates/om-drive/src/policy.rs
-@@ -188,6 +188,14 @@ pub(crate) fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) ->
-     OmError::Refused(format!("{site}: {what} ({detail})"))
- }
- 
-+pub(crate) fn mode_tag(m: Mode) -> u8 {
-+    match m {
-+        Mode::Off => 1,
-+        Mode::Shadow => 2,
-+        Mode::Acting => 3,
-+    }
-+}
-+
- /// The name an acting regulated policy reports.
- pub const ACTING_POLICY_NAME: &str = "fcfs-lazy-lru+regulated";
- /// The version an acting regulated policy reports.
 diff --git a/crates/om-drive/src/record.rs b/crates/om-drive/src/record.rs
-index 21003fb..65a3590 100644
+index 21003fb..1c0c890 100644
 --- a/crates/om-drive/src/record.rs
 +++ b/crates/om-drive/src/record.rs
-@@ -57,7 +57,7 @@
- //! logs (`StepFailed`) and the regulator's (a `Skip` with `EngineError`).
- 
- use crate::config::{EngineSpec, Executor};
--use crate::policy::refuse;
-+use crate::policy::{mode_tag, refuse};
- use crate::writer::LogWriter;
- use om_core::{CoreLog, Identity, KernelBinding, RequestClose, StepDraft};
- use om_engine_sys::engine::{AttnRead, Engine, PageId, SnapshotId, StepReport, TestArm};
-@@ -1001,14 +1001,6 @@ fn sha256(bytes: &[u8]) -> Digest32 {
+@@ -1001,7 +1001,7 @@ fn sha256(bytes: &[u8]) -> Digest32 {
      Digest32(h.finalize().into())
  }
  
 -fn mode_tag(m: Mode) -> u8 {
--    match m {
--        Mode::Off => 1,
--        Mode::Shadow => 2,
--        Mode::Acting => 3,
--    }
--}
--
- fn mode_of(tag: u8) -> Option<Mode> {
-     match tag {
-         1 => Some(Mode::Off),
++pub(crate) fn mode_tag(m: Mode) -> u8 {
+     match m {
+         Mode::Off => 1,
+         Mode::Shadow => 2,
 diff --git a/crates/om-drive/src/run.rs b/crates/om-drive/src/run.rs
-index 5c37b00..c59b21d 100644
+index 5c37b00..0eeedba 100644
 --- a/crates/om-drive/src/run.rs
 +++ b/crates/om-drive/src/run.rs
-@@ -78,7 +78,7 @@ use crate::pipeline::ForwardEnv;
- #[cfg(feature = "test-seam")]
+@@ -79,6 +79,7 @@ use crate::pipeline::ForwardEnv;
  use crate::pipeline::Ran;
  use crate::pipeline::{build_engine, Executed, Logs, Pipeline, ServedDepth};
--use crate::policy::{refuse, RegSide};
-+use crate::policy::{mode_tag, refuse, RegSide};
+ use crate::policy::{refuse, RegSide};
++use crate::record::mode_tag;
  use crate::record::ForwardLog;
  use crate::record::StepKernels;
  #[cfg(feature = "test-seam")]
-@@ -153,14 +153,6 @@ pub struct RunManifest {
+@@ -153,14 +154,6 @@ pub struct RunManifest {
      pub counts: RunCounts,
  }
  

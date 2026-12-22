@@ -1,0 +1,528 @@
+diff --git a/crates/om-server/src/relay_report.rs b/crates/om-server/src/relay_report.rs
+index 896f917..a75facb 100644
+--- a/crates/om-server/src/relay_report.rs
++++ b/crates/om-server/src/relay_report.rs
+@@ -203,6 +203,24 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
+     let _ = writeln!(out, "  verified: head {}", hex(&v.head));
+     let _ = writeln!(out, "  {}", header.join(" "));
+ 
++    let replies = record_section(&mut out, &v);
++
++    if let Some(edge) = inputs.text {
++        let prompts = own_edge_section(&mut out, &v, edge, inputs);
++        if let Some((store, rule)) = inputs.recall {
++            recall_section(&mut out, edge, store, rule, &replies, &prompts);
++        }
++    } else if inputs.recall.is_some() {
++        return Err("--recall-store needs --tokenizer-dir: the store is read in token ids".into());
++    }
++
++    if let Some(run) = inputs.harness_run {
++        harness_section(&mut out, &v, run)?;
++    }
++    Ok(out)
++}
++
++fn record_section(out: &mut String, v: &crate::relay::Verified) -> Vec<Option<Reply>> {
+     // ---- record
+     let mut by_status: BTreeMap<String, u64> = BTreeMap::new();
+     let mut by_fault: BTreeMap<String, u64> = BTreeMap::new();
+@@ -266,260 +284,272 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
+         "  upstream_ms (timings.log, not in the chain): {}",
+         spread(v.exchanges.iter().filter_map(|e| e.upstream_ms).collect())
+     );
++    replies
++}
+ 
++fn own_edge_section(
++    out: &mut String,
++    v: &crate::relay::Verified,
++    edge: &TextEdge,
++    inputs: &Inputs<'_>,
++) -> Vec<Option<Vec<u32>>> {
+     // ---- own edge
++    let mut refused: BTreeMap<String, u64> = BTreeMap::new();
++    let (mut prepared, mut shared_sum, mut later_sum) = (0u64, 0u64, 0u64);
++    // Later requests that hold some earlier request's context whole.
++    let (mut whole, mut later) = (0u64, 0u64);
++    let mut sizes = Vec::new();
++    let mut earlier: Vec<usize> = Vec::new();
++    // Where each prepared prompt's generation prompt starts: the ids
++    // before it are the request's context.
++    let mut contexts: Vec<usize> = vec![0; v.exchanges.len()];
++    // Later requests that hold no earlier context whole: the exchange,
++    // and how much of the context of the prepared request before it they
++    // still begin with.
++    let mut breaks: Vec<String> = Vec::new();
++    // Later requests that hold an earlier context whole and then leave
++    // its generation prompt: the exchange, and how much of that
++    // generation prompt they keep.
++    let mut tails: Vec<String> = Vec::new();
+     let mut prompts: Vec<Option<Vec<u32>>> = vec![None; v.exchanges.len()];
+-    if let Some(edge) = inputs.text {
+-        let mut refused: BTreeMap<String, u64> = BTreeMap::new();
+-        let (mut prepared, mut shared_sum, mut later_sum) = (0u64, 0u64, 0u64);
+-        // Later requests that hold some earlier request's context whole.
+-        let (mut whole, mut later) = (0u64, 0u64);
+-        let mut sizes = Vec::new();
+-        let mut earlier: Vec<usize> = Vec::new();
+-        // Where each prepared prompt's generation prompt starts: the ids
+-        // before it are the request's context.
+-        let mut contexts: Vec<usize> = vec![0; v.exchanges.len()];
+-        // Later requests that hold no earlier context whole: the exchange,
+-        // and how much of the context of the prepared request before it they
+-        // still begin with.
+-        let mut breaks: Vec<String> = Vec::new();
+-        // Later requests that hold an earlier context whole and then leave
+-        // its generation prompt: the exchange, and how much of that
+-        // generation prompt they keep.
+-        let mut tails: Vec<String> = Vec::new();
+-        for (i, e) in v.exchanges.iter().enumerate() {
+-            let body = own_body(&e.request).unwrap_or_else(|| e.request.clone());
+-            match edge.prepare(
+-                TextRoute::ChatCompletions,
+-                &body,
+-                inputs.max_prompt_tokens,
+-                inputs.max_new_tokens,
+-            ) {
+-                Ok(p) => {
+-                    prepared += 1;
+-                    let ids = p.request.prompt_tokens;
+-                    // The chat route always renders a generation prompt, as
+-                    // the last span. A prompt with no spans is all context.
+-                    contexts[i] = p
+-                        .request
+-                        .spans
+-                        .as_deref()
+-                        .and_then(<[_]>::last)
+-                        .map_or(ids.len(), |s| s.start as usize);
+-                    sizes.push(ids.len() as u64);
+-                    if let Some(&before) = earlier.last() {
+-                        // What this request shares with each earlier one.
+-                        let shared =
+-                            |j: usize| common_prefix(&ids, prompts[j].as_deref().unwrap_or(&[]));
+-                        let best = earlier.iter().map(|&j| shared(j)).max().unwrap_or(0);
+-                        // The longest earlier request whose context is held
+-                        // whole: the one this request goes on from.
+-                        let from = earlier
+-                            .iter()
+-                            .copied()
+-                            .filter(|&j| shared(j) >= contexts[j])
+-                            .max_by_key(|&j| contexts[j]);
+-                        shared_sum += best as u64;
+-                        later_sum += ids.len() as u64;
+-                        later += 1;
+-                        whole += u64::from(from.is_some());
+-                        match from {
+-                            None => breaks.push(format!(
+-                                "{}: {} of {}",
+-                                i + 1,
+-                                shared(before),
+-                                contexts[before]
+-                            )),
+-                            Some(j) => {
+-                                let all = prompts[j].as_deref().map_or(0, <[u32]>::len);
+-                                if shared(j) < all {
+-                                    tails.push(format!(
+-                                        "{}: {} of {}",
+-                                        i + 1,
+-                                        shared(j) - contexts[j],
+-                                        all - contexts[j]
+-                                    ));
+-                                }
++    for (i, e) in v.exchanges.iter().enumerate() {
++        let body = own_body(&e.request).unwrap_or_else(|| e.request.clone());
++        match edge.prepare(
++            TextRoute::ChatCompletions,
++            &body,
++            inputs.max_prompt_tokens,
++            inputs.max_new_tokens,
++        ) {
++            Ok(p) => {
++                prepared += 1;
++                let ids = p.request.prompt_tokens;
++                // The chat route always renders a generation prompt, as
++                // the last span. A prompt with no spans is all context.
++                contexts[i] = p
++                    .request
++                    .spans
++                    .as_deref()
++                    .and_then(<[_]>::last)
++                    .map_or(ids.len(), |s| s.start as usize);
++                sizes.push(ids.len() as u64);
++                if let Some(&before) = earlier.last() {
++                    // What this request shares with each earlier one.
++                    let shared =
++                        |j: usize| common_prefix(&ids, prompts[j].as_deref().unwrap_or(&[]));
++                    let best = earlier.iter().map(|&j| shared(j)).max().unwrap_or(0);
++                    // The longest earlier request whose context is held
++                    // whole: the one this request goes on from.
++                    let from = earlier
++                        .iter()
++                        .copied()
++                        .filter(|&j| shared(j) >= contexts[j])
++                        .max_by_key(|&j| contexts[j]);
++                    shared_sum += best as u64;
++                    later_sum += ids.len() as u64;
++                    later += 1;
++                    whole += u64::from(from.is_some());
++                    match from {
++                        None => breaks.push(format!(
++                            "{}: {} of {}",
++                            i + 1,
++                            shared(before),
++                            contexts[before]
++                        )),
++                        Some(j) => {
++                            let all = prompts[j].as_deref().map_or(0, <[u32]>::len);
++                            if shared(j) < all {
++                                tails.push(format!(
++                                    "{}: {} of {}",
++                                    i + 1,
++                                    shared(j) - contexts[j],
++                                    all - contexts[j]
++                                ));
+                             }
+                         }
+                     }
+-                    prompts[i] = Some(ids);
+-                    earlier.push(i);
+-                }
+-                Err(err) => {
+-                    // The refusal without its bracketed detail (which names
+-                    // the message it met), so like refusals group.
+-                    let full = err.to_string();
+-                    let why = full.split(" (").next().unwrap_or(&full).trim();
+-                    *refused.entry(format!("\"{why}\"")).or_default() += 1;
+                 }
++                prompts[i] = Some(ids);
++                earlier.push(i);
++            }
++            Err(err) => {
++                // The refusal without its bracketed detail (which names
++                // the message it met), so like refusals group.
++                let full = err.to_string();
++                let why = full.split(" (").next().unwrap_or(&full).trim();
++                *refused.entry(format!("\"{why}\"")).or_default() += 1;
+             }
+         }
++    }
++    let _ = writeln!(
++        out,
++        "\nown edge (this server's tokenizer and chat template on the recorded requests)"
++    );
++    let _ = writeln!(
++        out,
++        "  prepared: {prepared} of {}; refused by reason: {}",
++        v.exchanges.len(),
++        counted(&refused)
++    );
++    let in_order: Vec<String> = sizes.iter().take(32).map(u64::to_string).collect();
++    let _ = writeln!(
++        out,
++        "  prompt tokens, prepared requests in order{}: {}",
++        if sizes.len() > 32 { " (first 32)" } else { "" },
++        if in_order.is_empty() {
++            "none".into()
++        } else {
++            in_order.join(" ")
++        }
++    );
++    let _ = writeln!(out, "  prompt tokens: {}", spread(sizes));
++    if later_sum > 0 {
++        let listed = |xs: &[String]| {
++            if xs.is_empty() {
++                "none".to_string()
++            } else {
++                xs.iter()
++                    .take(32)
++                    .map(String::as_str)
++                    .collect::<Vec<_>>()
++                    .join(", ")
++            }
++        };
++        let first = |xs: &[String]| if xs.len() > 32 { " (first 32)" } else { "" };
+         let _ = writeln!(
+             out,
+-            "\nown edge (this server's tokenizer and chat template on the recorded requests)"
++            "  requests after the first that hold an earlier request's whole context as their prefix: {whole} of {later}"
+         );
+         let _ = writeln!(
+             out,
+-            "  prepared: {prepared} of {}; refused by reason: {}",
+-            v.exchanges.len(),
+-            counted(&refused)
++            "  requests that rewrite earlier context (exchange: tokens kept of the context of the prepared request before it){}: {}",
++            first(&breaks),
++            listed(&breaks)
+         );
+-        let in_order: Vec<String> = sizes.iter().take(32).map(u64::to_string).collect();
+         let _ = writeln!(
+             out,
+-            "  prompt tokens, prepared requests in order{}: {}",
+-            if sizes.len() > 32 { " (first 32)" } else { "" },
+-            if in_order.is_empty() {
+-                "none".into()
+-            } else {
+-                in_order.join(" ")
+-            }
++            "  requests that keep an earlier context whole and do not go on with its generation prompt (exchange: tokens kept of the generation prompt){}: {}",
++            first(&tails),
++            listed(&tails)
+         );
+-        let _ = writeln!(out, "  prompt tokens: {}", spread(sizes));
+-        if later_sum > 0 {
+-            let listed = |xs: &[String]| {
+-                if xs.is_empty() {
+-                    "none".to_string()
+-                } else {
+-                    xs.iter()
+-                        .take(32)
+-                        .map(String::as_str)
+-                        .collect::<Vec<_>>()
+-                        .join(", ")
+-                }
+-            };
+-            let first = |xs: &[String]| if xs.len() > 32 { " (first 32)" } else { "" };
+-            let _ = writeln!(
+-                out,
+-                "  requests after the first that hold an earlier request's whole context as their prefix: {whole} of {later}"
+-            );
+-            let _ = writeln!(
+-                out,
+-                "  requests that rewrite earlier context (exchange: tokens kept of the context of the prepared request before it){}: {}",
+-                first(&breaks),
+-                listed(&breaks)
+-            );
+-            let _ = writeln!(
+-                out,
+-                "  requests that keep an earlier context whole and do not go on with its generation prompt (exchange: tokens kept of the generation prompt){}: {}",
+-                first(&tails),
+-                listed(&tails)
+-            );
+-            let _ = writeln!(
+-                out,
+-                "  prefix an earlier request already held: {shared_sum} of {later_sum} prompt tokens after the first request ({:.4})",
+-                shared_sum as f64 / later_sum as f64
+-            );
+-        } else {
+-            let _ = writeln!(
+-                out,
+-                "  prefix an earlier request already held: no second prepared request"
+-            );
+-        }
++        let _ = writeln!(
++            out,
++            "  prefix an earlier request already held: {shared_sum} of {later_sum} prompt tokens after the first request ({:.4})",
++            shared_sum as f64 / later_sum as f64
++        );
++    } else {
++        let _ = writeln!(
++            out,
++            "  prefix an earlier request already held: no second prepared request"
++        );
++    }
++    prompts
++}
+ 
+-        // ---- recall
+-        if let Some((store, rule)) = inputs.recall {
+-            let (mut tokens, mut steps, mut drafted, mut accepted, mut walked) =
+-                (0u64, 0u64, 0u64, 0u64, 0u64);
+-            let mut untokenized = 0u64;
+-            for (i, r) in replies.iter().enumerate() {
+-                let (Some(r), Some(prompt)) = (r, prompts[i].as_deref()) else {
+-                    continue;
+-                };
+-                let mut ids = Vec::new();
+-                let mut ok = true;
+-                for s in &r.segments {
+-                    match edge.program().ingress(s.as_bytes()) {
+-                        Ok(g) => ids.extend(g.ids),
+-                        Err(_) => ok = false,
+-                    }
+-                }
+-                if !ok {
+-                    untokenized += 1;
+-                    continue;
+-                }
+-                if ids.is_empty() {
+-                    continue;
+-                }
+-                let (s, d, a) = recall_walk(store, rule, prompt, &ids);
+-                tokens += ids.len() as u64;
+-                steps += s;
+-                drafted += d;
+-                accepted += a;
+-                walked += 1;
+-            }
+-            let _ = writeln!(
+-                out,
+-                "\nrecall counterfactual (lane R, rule {}, store {}; the reply as its own model, not a served run)",
+-                rule.name(),
+-                hex(&store.digest())
+-            );
+-            let _ = writeln!(
+-                out,
+-                "  replies walked: {walked}; replies whose text the tokenizer refused: {untokenized}"
+-            );
+-            if steps > 0 {
+-                let _ = writeln!(
+-                    out,
+-                    "  reply tokens {tokens}, steps {steps}, tokens per step {:.4}; drafted {drafted}, accepted {accepted}{}",
+-                    tokens as f64 / steps as f64,
+-                    if drafted > 0 {
+-                        format!(" (precision {:.4})", accepted as f64 / drafted as f64)
+-                    } else {
+-                        String::new()
+-                    }
+-                );
++fn recall_section(
++    out: &mut String,
++    edge: &TextEdge,
++    store: &om_torus::recall_store::Store,
++    rule: om_torus::recall_store::Rule,
++    replies: &[Option<Reply>],
++    prompts: &[Option<Vec<u32>>],
++) {
++    // ---- recall
++    let (mut tokens, mut steps, mut drafted, mut accepted, mut walked) =
++        (0u64, 0u64, 0u64, 0u64, 0u64);
++    let mut untokenized = 0u64;
++    for (i, r) in replies.iter().enumerate() {
++        let (Some(r), Some(prompt)) = (r, prompts[i].as_deref()) else {
++            continue;
++        };
++        let mut ids = Vec::new();
++        let mut ok = true;
++        for s in &r.segments {
++            match edge.program().ingress(s.as_bytes()) {
++                Ok(g) => ids.extend(g.ids),
++                Err(_) => ok = false,
+             }
+         }
+-    } else if inputs.recall.is_some() {
+-        return Err("--recall-store needs --tokenizer-dir: the store is read in token ids".into());
+-    }
+-
+-    // ---- harness
+-    if let Some(run) = inputs.harness_run {
+-        let _ = writeln!(out, "\nharness run {}", run.display());
+-        let mut digests: BTreeMap<String, u64> = BTreeMap::new();
+-        for e in &v.exchanges {
+-            *digests.entry(hex(&Sha256::digest(&e.request))).or_default() += 1;
++        if !ok {
++            untokenized += 1;
++            continue;
+         }
+-        let dir = run.join("transcript");
+-        let mut names: Vec<_> = std::fs::read_dir(&dir)
+-            .map_err(|e| format!("{}: {e}", dir.display()))?
+-            .filter_map(Result::ok)
+-            .map(|d| d.file_name().to_string_lossy().into_owned())
+-            .filter(|n| n.ends_with("-request.json"))
+-            .collect();
+-        names.sort();
+-        let mut joined = 0u64;
+-        let mut missing = Vec::new();
+-        for n in &names {
+-            let bytes = std::fs::read(dir.join(n)).map_err(|e| format!("{n}: {e}"))?;
+-            if digests.contains_key(&hex(&Sha256::digest(&bytes))) {
+-                joined += 1;
+-            } else {
+-                missing.push(n.clone());
+-            }
++        if ids.is_empty() {
++            continue;
+         }
++        let (s, d, a) = recall_walk(store, rule, prompt, &ids);
++        tokens += ids.len() as u64;
++        steps += s;
++        drafted += d;
++        accepted += a;
++        walked += 1;
++    }
++    let _ = writeln!(
++        out,
++        "\nrecall counterfactual (lane R, rule {}, store {}; the reply as its own model, not a served run)",
++        rule.name(),
++        hex(&store.digest())
++    );
++    let _ = writeln!(
++        out,
++        "  replies walked: {walked}; replies whose text the tokenizer refused: {untokenized}"
++    );
++    if steps > 0 {
+         let _ = writeln!(
+             out,
+-            "  requests in the harness transcript: {}; found in this record by digest: {joined}",
+-            names.len()
++            "  reply tokens {tokens}, steps {steps}, tokens per step {:.4}; drafted {drafted}, accepted {accepted}{}",
++            tokens as f64 / steps as f64,
++            if drafted > 0 {
++                format!(" (precision {:.4})", accepted as f64 / drafted as f64)
++            } else {
++                String::new()
++            }
+         );
+-        if !missing.is_empty() {
+-            let _ = writeln!(out, "  not in this record: {}", missing.join(", "));
++    }
++}
++
++fn harness_section(out: &mut String, v: &crate::relay::Verified, run: &Path) -> Result<(), String> {
++    // ---- harness
++    let _ = writeln!(out, "\nharness run {}", run.display());
++    let mut digests: BTreeMap<String, u64> = BTreeMap::new();
++    for e in &v.exchanges {
++        *digests.entry(hex(&Sha256::digest(&e.request))).or_default() += 1;
++    }
++    let dir = run.join("transcript");
++    let mut names: Vec<_> = std::fs::read_dir(&dir)
++        .map_err(|e| format!("{}: {e}", dir.display()))?
++        .filter_map(Result::ok)
++        .map(|d| d.file_name().to_string_lossy().into_owned())
++        .filter(|n| n.ends_with("-request.json"))
++        .collect();
++    names.sort();
++    let mut joined = 0u64;
++    let mut missing = Vec::new();
++    for n in &names {
++        let bytes = std::fs::read(dir.join(n)).map_err(|e| format!("{n}: {e}"))?;
++        if digests.contains_key(&hex(&Sha256::digest(&bytes))) {
++            joined += 1;
++        } else {
++            missing.push(n.clone());
+         }
+-        match std::fs::read_to_string(run.join("run.txt")) {
+-            Ok(text) => {
+-                let _ = writeln!(out, "  run.txt:");
+-                for l in text.lines() {
+-                    let _ = writeln!(out, "    {l}");
+-                }
+-            }
+-            Err(e) => {
+-                let _ = writeln!(out, "  run.txt: {e}");
++    }
++    let _ = writeln!(
++        out,
++        "  requests in the harness transcript: {}; found in this record by digest: {joined}",
++        names.len()
++    );
++    if !missing.is_empty() {
++        let _ = writeln!(out, "  not in this record: {}", missing.join(", "));
++    }
++    match std::fs::read_to_string(run.join("run.txt")) {
++        Ok(text) => {
++            let _ = writeln!(out, "  run.txt:");
++            for l in text.lines() {
++                let _ = writeln!(out, "    {l}");
+             }
+         }
++        Err(e) => {
++            let _ = writeln!(out, "  run.txt: {e}");
++        }
+     }
+-    Ok(out)
++    Ok(())
+ }

@@ -1,0 +1,467 @@
+diff --git a/crates/om-ir/src/harness_loop.rs b/crates/om-ir/src/harness_loop.rs
+index 7feb357..2398f83 100644
+--- a/crates/om-ir/src/harness_loop.rs
++++ b/crates/om-ir/src/harness_loop.rs
+@@ -5715,209 +5715,259 @@ fn read_nonzero_digest(r: &mut Reader<'_>, field: &str, what: &str) -> Result<Di
+ 
+ fn read_disposition(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
+     let (at, tag) = r.tag("disposition")?;
+-    Ok(match tag {
+-        0x01 => Disposition::Refused(read_reason(r)?),
+-        0x02 => {
+-            let (kat, k) = r.tag("gate refusal")?;
+-            let kind = match k {
+-                0x01 => RefusalKind::NoGrant,
+-                0x02 => RefusalKind::GrantExhausted,
+-                0x03 => RefusalKind::ExecutorNotAttached,
+-                0x04 => RefusalKind::ToolNotOffered,
+-                other => return Err(r.unknown_tag("gate refusal", kat, other)),
+-            };
+-            Disposition::Gated {
+-                kind,
+-                dispatch: read_dispatch(r)?,
+-            }
+-        }
+-        0x03 => {
+-            let dispatch = read_dispatch(r)?;
+-            let eat = r.at();
+-            let executor = r.digest("executor identity")?;
+-            if executor == Digest32::ZERO {
+-                return Err(r.refuse_at(
+-                    eat,
+-                    "a call that reached an executor names none",
+-                    "executor=0000000000000000",
+-                ));
+-            }
+-            Disposition::Ran {
+-                dispatch,
+-                executor,
+-                ended: read_ended(r)?,
+-                output: r.digest("output digest")?,
+-                output_len: r.u64("output length")?,
+-            }
+-        }
+-        0x04 => {
+-            let dispatch = read_dispatch(r)?;
+-            let eat = r.at();
+-            let executor = r.digest("executor identity")?;
+-            if executor == Digest32::ZERO {
+-                return Err(r.refuse_at(
+-                    eat,
+-                    "a call that reached an executor names none",
+-                    "executor=0000000000000000",
+-                ));
+-            }
+-            Disposition::ExecutorFailed { dispatch, executor }
+-        }
+-        0x05 => Disposition::Finished {
+-            summary: r.digest("summary digest")?,
+-            pass: None,
+-        },
+-        0x07 => Disposition::Finished {
+-            summary: r.digest("summary digest")?,
+-            pass: Some(r.digest("verifier pass")?),
+-        },
+-        0x08 => Disposition::FinishRefused {
+-            findings: r.digest("finish findings")?,
+-        },
+-        0x06 => Disposition::Recalled {
+-            span: r.digest("recalled span digest")?,
+-            message: r.u32("recalled message index")?,
+-        },
+-        0x09 => {
+-            let (kat, k) = r.tag("note kind")?;
+-            let kind = match k {
+-                0x01 => NoteKind::Research,
+-                0x02 => NoteKind::Hypothesis,
+-                other => return Err(r.unknown_tag("note kind", kat, other)),
+-            };
+-            Disposition::Noted {
+-                kind,
+-                record: r.digest("note record")?,
+-            }
+-        }
+-        0x0a => Disposition::Memory {
+-            op: read_memory_op(r)?,
+-            memory: read_nonzero_digest(r, "memory identity", "a memory answer names no memory")?,
+-            answer: r.digest("memory answer")?,
+-        },
+-        0x0b => Disposition::MemoryFailed {
+-            op: read_memory_op(r)?,
+-            memory: read_nonzero_digest(r, "memory identity", "a memory failure names no memory")?,
+-        },
+-        0x0c => Disposition::Restated {
+-            reset: nonzero_u32(r, "reset number", "a readback names reset 0")?,
+-            next_step: r.digest("next step")?,
+-        },
+-        0x0d => Disposition::ReportRecalled {
+-            facts: read_nonzero_digest(r, "report facts", "a report recall names no facts")?,
+-            text: r.digest("recalled section text")?,
+-        },
+-        0x0e => {
+-            let path = read_nonzero_digest(r, "file path", "a file read names no path")?;
+-            let key = read_nonzero_digest(r, "file key", "a file read names no key")?;
+-            let content = read_nonzero_digest(r, "file content", "a file read names no content")?;
+-            let lat = r.at();
+-            let first = r.u32("first line")?;
+-            let last = r.u32("last line")?;
+-            if (first == 0) != (last == 0) || first > last {
+-                return Err(r.refuse_at(
+-                    lat,
+-                    "a file read's lines are not first..=last from 1, or 0..=0",
+-                    format!("first={first}, last={last}"),
+-                ));
+-            }
+-            Disposition::FileRead {
+-                path,
+-                key,
+-                content,
+-                first,
+-                last,
+-            }
+-        }
+-        0x0f => {
+-            let eat = r.at();
+-            let entries = r.u64("graph entries")?;
+-            if entries == 0 {
+-                return Err(r.refuse_at(
+-                    eat,
+-                    "a graph walk names a graph of 0 entries",
+-                    "entries=0",
+-                ));
+-            }
+-            Disposition::GraphWalked {
+-                entries,
+-                graph: read_nonzero_digest(r, "graph", "a graph walk names no graph")?,
+-                answer: r.digest("graph walk answer")?,
+-            }
+-        }
+-        0x10 => {
+-            let user_turn = nonzero_u32(r, "user turn", "a yield names user turn 0")?;
+-            let reply = r.digest("yield reply")?;
+-            let (nat, n) = r.tag("yield next")?;
+-            let next = match n {
+-                0x01 => YieldNext::Delivered,
+-                0x02 => YieldNext::Ended,
+-                0x03 => YieldNext::SourceFailed,
+-                other => return Err(r.unknown_tag("yield next", nat, other)),
+-            };
+-            Disposition::Yielded {
+-                user_turn,
+-                reply,
+-                next,
+-            }
+-        }
+-        0x11 => {
+-            let path = read_nonzero_digest(r, "symbol path", "a symbol read names no path")?;
+-            let name = read_nonzero_digest(r, "symbol name", "a symbol read names no symbol")?;
+-            let key = r.digest("file key")?;
+-            let file = r.digest("symbol file content")?;
+-            let content = r.digest("symbol content")?;
+-            let graph = read_nonzero_digest(r, "code graph", "a symbol read names no code graph")?;
+-            let sat = r.at();
+-            let start = r.u32("symbol start")?;
+-            let end = r.u32("symbol end")?;
+-            if start >= end {
+-                return Err(r.refuse_at(
+-                    sat,
+-                    "a symbol read's span is not start..end with start < end",
+-                    format!("start={start}, end={end}"),
+-                ));
+-            }
+-            Disposition::SymbolRead {
+-                path,
+-                name,
+-                key,
+-                file,
+-                content,
+-                graph,
+-                start,
+-                end,
+-                surface: r.digest("symbol surface")?,
+-                body: r.digest("symbol body")?,
+-            }
+-        }
+-        0x12 => {
+-            let path = read_nonzero_digest(r, "symbol path", "a seam walk names no path")?;
+-            let name = read_nonzero_digest(r, "symbol name", "a seam walk names no symbol")?;
+-            let graph = read_nonzero_digest(r, "code graph", "a seam walk names no code graph")?;
+-            let list = r.digest("seam walk list")?;
+-            let answer = r.digest("seam walk answer")?;
+-            let cat = r.at();
+-            let seams = r.u32("seams")?;
+-            let listed = r.u32("listed seams")?;
+-            if listed > seams {
+-                return Err(r.refuse_at(
+-                    cat,
+-                    "a seam walk lists more seams than the graph gave",
+-                    format!("seams={seams}, listed={listed}"),
+-                ));
+-            }
+-            Disposition::SeamWalked {
+-                path,
+-                name,
+-                graph,
+-                list,
+-                answer,
+-                seams,
+-                listed,
+-            }
+-        }
+-        other => return Err(r.unknown_tag("disposition", at, other)),
++    match tag {
++        0x01 => read_disposition_refused(r),
++        0x02 => read_disposition_gated(r),
++        0x03 => read_disposition_ran(r),
++        0x04 => read_disposition_executor_failed(r),
++        0x05 => read_disposition_finished(r),
++        0x06 => read_disposition_recalled(r),
++        0x07 => read_disposition_finished_with_pass(r),
++        0x08 => read_disposition_finish_refused(r),
++        0x09 => read_disposition_noted(r),
++        0x0a => read_disposition_memory(r),
++        0x0b => read_disposition_memory_failed(r),
++        0x0c => read_disposition_restated(r),
++        0x0d => read_disposition_report_recalled(r),
++        0x0e => read_disposition_file_read(r),
++        0x0f => read_disposition_graph_walked(r),
++        0x10 => read_disposition_yielded(r),
++        0x11 => read_disposition_symbol_read(r),
++        0x12 => read_disposition_seam_walked(r),
++        other => Err(r.unknown_tag("disposition", at, other)),
++    }
++}
++
++fn read_disposition_refused(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    Ok(Disposition::Refused(read_reason(r)?))
++}
++
++fn read_disposition_gated(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    let (kat, k) = r.tag("gate refusal")?;
++    let kind = match k {
++        0x01 => RefusalKind::NoGrant,
++        0x02 => RefusalKind::GrantExhausted,
++        0x03 => RefusalKind::ExecutorNotAttached,
++        0x04 => RefusalKind::ToolNotOffered,
++        other => return Err(r.unknown_tag("gate refusal", kat, other)),
++    };
++    Ok(Disposition::Gated {
++        kind,
++        dispatch: read_dispatch(r)?,
++    })
++}
++
++fn read_disposition_ran(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    let dispatch = read_dispatch(r)?;
++    let eat = r.at();
++    let executor = r.digest("executor identity")?;
++    if executor == Digest32::ZERO {
++        return Err(r.refuse_at(
++            eat,
++            "a call that reached an executor names none",
++            "executor=0000000000000000",
++        ));
++    }
++    Ok(Disposition::Ran {
++        dispatch,
++        executor,
++        ended: read_ended(r)?,
++        output: r.digest("output digest")?,
++        output_len: r.u64("output length")?,
++    })
++}
++
++fn read_disposition_executor_failed(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    let dispatch = read_dispatch(r)?;
++    let eat = r.at();
++    let executor = r.digest("executor identity")?;
++    if executor == Digest32::ZERO {
++        return Err(r.refuse_at(
++            eat,
++            "a call that reached an executor names none",
++            "executor=0000000000000000",
++        ));
++    }
++    Ok(Disposition::ExecutorFailed { dispatch, executor })
++}
++
++fn read_disposition_finished(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    Ok(Disposition::Finished {
++        summary: r.digest("summary digest")?,
++        pass: None,
++    })
++}
++
++fn read_disposition_finished_with_pass(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    Ok(Disposition::Finished {
++        summary: r.digest("summary digest")?,
++        pass: Some(r.digest("verifier pass")?),
++    })
++}
++
++fn read_disposition_finish_refused(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    Ok(Disposition::FinishRefused {
++        findings: r.digest("finish findings")?,
++    })
++}
++
++fn read_disposition_recalled(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    Ok(Disposition::Recalled {
++        span: r.digest("recalled span digest")?,
++        message: r.u32("recalled message index")?,
++    })
++}
++
++fn read_disposition_noted(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    let (kat, k) = r.tag("note kind")?;
++    let kind = match k {
++        0x01 => NoteKind::Research,
++        0x02 => NoteKind::Hypothesis,
++        other => return Err(r.unknown_tag("note kind", kat, other)),
++    };
++    Ok(Disposition::Noted {
++        kind,
++        record: r.digest("note record")?,
++    })
++}
++
++fn read_disposition_memory(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    Ok(Disposition::Memory {
++        op: read_memory_op(r)?,
++        memory: read_nonzero_digest(r, "memory identity", "a memory answer names no memory")?,
++        answer: r.digest("memory answer")?,
++    })
++}
++
++fn read_disposition_memory_failed(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    Ok(Disposition::MemoryFailed {
++        op: read_memory_op(r)?,
++        memory: read_nonzero_digest(r, "memory identity", "a memory failure names no memory")?,
++    })
++}
++
++fn read_disposition_restated(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    Ok(Disposition::Restated {
++        reset: nonzero_u32(r, "reset number", "a readback names reset 0")?,
++        next_step: r.digest("next step")?,
++    })
++}
++
++fn read_disposition_report_recalled(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    Ok(Disposition::ReportRecalled {
++        facts: read_nonzero_digest(r, "report facts", "a report recall names no facts")?,
++        text: r.digest("recalled section text")?,
++    })
++}
++
++fn read_disposition_file_read(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    let path = read_nonzero_digest(r, "file path", "a file read names no path")?;
++    let key = read_nonzero_digest(r, "file key", "a file read names no key")?;
++    let content = read_nonzero_digest(r, "file content", "a file read names no content")?;
++    let lat = r.at();
++    let first = r.u32("first line")?;
++    let last = r.u32("last line")?;
++    if (first == 0) != (last == 0) || first > last {
++        return Err(r.refuse_at(
++            lat,
++            "a file read's lines are not first..=last from 1, or 0..=0",
++            format!("first={first}, last={last}"),
++        ));
++    }
++    Ok(Disposition::FileRead {
++        path,
++        key,
++        content,
++        first,
++        last,
++    })
++}
++
++fn read_disposition_graph_walked(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    let eat = r.at();
++    let entries = r.u64("graph entries")?;
++    if entries == 0 {
++        return Err(r.refuse_at(eat, "a graph walk names a graph of 0 entries", "entries=0"));
++    }
++    Ok(Disposition::GraphWalked {
++        entries,
++        graph: read_nonzero_digest(r, "graph", "a graph walk names no graph")?,
++        answer: r.digest("graph walk answer")?,
++    })
++}
++
++fn read_disposition_yielded(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    let user_turn = nonzero_u32(r, "user turn", "a yield names user turn 0")?;
++    let reply = r.digest("yield reply")?;
++    let (nat, n) = r.tag("yield next")?;
++    let next = match n {
++        0x01 => YieldNext::Delivered,
++        0x02 => YieldNext::Ended,
++        0x03 => YieldNext::SourceFailed,
++        other => return Err(r.unknown_tag("yield next", nat, other)),
++    };
++    Ok(Disposition::Yielded {
++        user_turn,
++        reply,
++        next,
++    })
++}
++
++fn read_disposition_symbol_read(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    let path = read_nonzero_digest(r, "symbol path", "a symbol read names no path")?;
++    let name = read_nonzero_digest(r, "symbol name", "a symbol read names no symbol")?;
++    let key = r.digest("file key")?;
++    let file = r.digest("symbol file content")?;
++    let content = r.digest("symbol content")?;
++    let graph = read_nonzero_digest(r, "code graph", "a symbol read names no code graph")?;
++    let sat = r.at();
++    let start = r.u32("symbol start")?;
++    let end = r.u32("symbol end")?;
++    if start >= end {
++        return Err(r.refuse_at(
++            sat,
++            "a symbol read's span is not start..end with start < end",
++            format!("start={start}, end={end}"),
++        ));
++    }
++    Ok(Disposition::SymbolRead {
++        path,
++        name,
++        key,
++        file,
++        content,
++        graph,
++        start,
++        end,
++        surface: r.digest("symbol surface")?,
++        body: r.digest("symbol body")?,
++    })
++}
++
++fn read_disposition_seam_walked(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
++    let path = read_nonzero_digest(r, "symbol path", "a seam walk names no path")?;
++    let name = read_nonzero_digest(r, "symbol name", "a seam walk names no symbol")?;
++    let graph = read_nonzero_digest(r, "code graph", "a seam walk names no code graph")?;
++    let list = r.digest("seam walk list")?;
++    let answer = r.digest("seam walk answer")?;
++    let cat = r.at();
++    let seams = r.u32("seams")?;
++    let listed = r.u32("listed seams")?;
++    if listed > seams {
++        return Err(r.refuse_at(
++            cat,
++            "a seam walk lists more seams than the graph gave",
++            format!("seams={seams}, listed={listed}"),
++        ));
++    }
++    Ok(Disposition::SeamWalked {
++        path,
++        name,
++        graph,
++        list,
++        answer,
++        seams,
++        listed,
+     })
+ }
+ 
