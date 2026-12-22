@@ -25,9 +25,10 @@
 //!   environment, no file. The same inputs give the same activation.
 //! - **Nothing guessed.** An input nobody has supplied is a hole or a
 //!   refusal that names it; no default is invented to keep going.
-//! - **No oracle in a serving seat.** The CPU reference oracle is the only
-//!   kernel set in this build. It may verify. Asked to serve, the resolver
-//!   answers hole `H-KERNEL-01`.
+//! - **No oracle in a serving seat.** The CPU reference oracle may verify.
+//!   Asked to serve, the resolver binds the kernel network the server binds,
+//!   or answers with the network's refusal (`H-KERNEL-01` where no device
+//!   kernel fits).
 //!
 //! Below the kernel sets is the kernel network ([`kernels`]): per operation
 //! of a model's forward pass and per band of a step, the one registered
@@ -54,13 +55,13 @@ pub use calibration::{
     REGISTRY_MISMATCH, STORE_MAGIC, STORE_VERSION,
 };
 pub use registry::{
-    cert_key, ArchReceipt, KernelClass, KernelSet, KernelSetId, SubstrateClass, ARCH_RECEIPTS,
-    REGISTRY,
+    cert_key, certify_bound, network_rows, ArchReceipt, Certified, KernelClass, KernelSet,
+    KernelSetId, SubstrateClass, ARCH_RECEIPTS, REGISTRY,
 };
 pub use resolve::{
-    fit, page_bytes, per_sequence_bytes, resolve, reuse_checkpoints, select_kernels, size_memory,
-    thread_plan, Activation, Completion, KernelPlan, MemoryPlan, Note, Operator, Purpose, Style,
-    ThreadPlan, Value, ValueKind, ENGINE_COMPLETION, PAGE_TOKENS, PREFILL_CHUNK,
+    fit, page_bytes, per_sequence_bytes, resolve, reuse_checkpoints, select_kernels, served_bands,
+    size_memory, thread_plan, Activation, Completion, KernelPlan, MemoryPlan, Note, Operator,
+    Purpose, Style, ThreadPlan, Value, ValueKind, ENGINE_COMPLETION, PAGE_TOKENS, PREFILL_CHUNK,
 };
 pub use rule::{Evidence, RuleId};
 pub use tokenizer::{tokenizer_plan, TokenizerClass, TokenizerPlan};

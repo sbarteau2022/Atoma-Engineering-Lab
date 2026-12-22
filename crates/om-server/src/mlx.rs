@@ -68,15 +68,15 @@ use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, discover_towers, discover_weights, template, vocabulary, Towers};
 use om_drive::{EngineSpec, Executor, MlxSource};
 use om_engine_sys::engine::{AttnRead, MlxSettings, MoePath, TestArm};
-use om_intel::kernels::{bands_within, bind_bands, needs, BoundBands, Machine, Registry};
-use om_intel::{size_memory, Operator, Purpose};
+use om_intel::kernels::{bind_bands, needs, BoundBands, Machine, Registry};
+use om_intel::{certify_bound, served_bands, size_memory, Certified, Operator, Purpose};
 use om_ir::core::{
     AdapterDigest, ElementTypes, Fact, KernelFamily, KernelTypes, MathClass, NumericProfile,
 };
 use om_ir::core::{BandId, KernelChoice, NotReportedReason, Phase, Reported};
-use om_ir::kernel::{Band, ContextSpan, KernelVariant, Operation, RowSpan};
+use om_ir::kernel::{Band, KernelVariant, Operation};
 use om_ir::model::{Dtype, ModelFacts};
-use om_ir::substrate::AcceleratorKind;
+use om_ir::substrate::{AcceleratorArch, AcceleratorKind};
 use om_ir::{HoleId, OmError};
 use om_sched::determinism::Mode as DetMode;
 use om_sched::types::SchedulerConfig;
@@ -552,33 +552,6 @@ pub fn check_build(linked: Option<&str>) -> Result<(), OmError> {
 
 // ------------------------------------------------------------- kernels
 
-/// The bands a served step can fall in (K-R3): a prefill chunk of 1 to
-/// `page_tokens` rows at any context, and a decode pass of any number of
-/// one-token rows once a prompt is held (a context of two or more after the
-/// step). The scheduler's `prefill_chunk` is the page ([`plan`]).
-pub fn served_bands(page_tokens: u32) -> Vec<Band> {
-    let mut bands = bands_within(
-        Phase::PrefillChunk,
-        RowSpan {
-            min: 1,
-            max: page_tokens,
-        },
-        ContextSpan {
-            min: 1,
-            max: u32::MAX,
-        },
-    );
-    bands.extend(bands_within(
-        Phase::Decode,
-        RowSpan::ANY,
-        ContextSpan {
-            min: 2,
-            max: u32::MAX,
-        },
-    ));
-    bands
-}
-
 /// What `rt_mlx_model_executor.cpp` runs for `operation` in `band` under
 /// `read`, read from its code; `None` for an operation it does not run.
 ///
@@ -680,9 +653,20 @@ fn one_row_per_sequence(band: Band) -> bool {
 pub struct ServedKernels {
     pub bands: Vec<(Band, Vec<(Operation, KernelVariant)>)>,
     pub attn_read: AttnRead,
+    /// The machine's certification key and the rows read on it (AI-S2).
+    pub certified: Certified,
 }
 
 impl ServedKernels {
+    /// The receipts line of the start line and `GET /v1/engine`.
+    fn line(&self) -> AttachFact {
+        AttachFact {
+            name: "parity_receipts",
+            value: self.certified.receipts.join("|"),
+            source: format!("rule AI-S2, key {}", self.certified.key),
+        }
+    }
+
     /// The variants as the step receipts name them (K-R3). The executor
     /// counts no bytes per kernel, so each kernel's bytes read is the named
     /// hole `no_per_kernel_counters` (K-R8).
@@ -712,11 +696,14 @@ impl ServedKernels {
 /// Binds the served kernels through the registry (K-R3, K-R6): every
 /// operation `facts` needs, in every [`served_bands`] band of a page of
 /// `page_tokens`, for serving on `machine`. Refuses by name, with the hole, the first band an operation
-/// has no single fit in; refuses a model whose decode passes would need two
-/// attention reads; and refuses a selection the executor would not run
+/// has no single fit in; refuses, in the words of `om-server intel`, a device
+/// whose arch no certifying row was read on ([`certify_bound`], AI-S2, asked
+/// of the arch probe's answer `arch`); refuses a model whose decode passes
+/// would need two attention reads; and refuses a selection the executor would not run
 /// ([`executor_runs`]), naming the band, the operation and both variants.
 pub fn served_kernels(
     machine: &Machine<'_>,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
     facts: &ModelFacts,
     page_tokens: u32,
 ) -> Result<ServedKernels, OmError> {
@@ -739,6 +726,7 @@ pub fn served_kernels(
             e.hole().code()
         ))
     })?;
+    let certified = certify_bound(machine.substrate, arch, &bound)?;
     // The read is one setting of the executor: the decode attention chosen
     // decides it.
     let attn_read = match bound
@@ -759,7 +747,7 @@ pub fn served_kernels(
                 .to_owned(),
         )
     })?;
-    agree(&bound, device, attn_read)
+    agree(&bound, device, attn_read, certified)
 }
 
 /// The kernels `bound` names, once each is what the executor runs under
@@ -769,6 +757,7 @@ fn agree(
     bound: &BoundBands<'_>,
     device: AcceleratorKind,
     attn_read: AttnRead,
+    certified: Certified,
 ) -> Result<ServedKernels, OmError> {
     let mut out = Vec::with_capacity(bound.len());
     for (band, chosen) in bound {
@@ -792,6 +781,7 @@ fn agree(
     Ok(ServedKernels {
         bands: out,
         attn_read,
+        certified,
     })
 }
 
@@ -843,6 +833,7 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
             substrate: &substrate,
             accelerator: accelerator.as_ref(),
         },
+        &om_engine_sys::describe_accelerator_arch(),
         &checkpoint.description.facts(),
         facts.page_tokens.value,
     )?;
@@ -1124,6 +1115,15 @@ pub fn check_overlap(cfg: &MlxConfig, sched: &SchedulerConfig, lane: bool) -> Re
     Ok(())
 }
 
+/// What an attached engine states about itself: the facts it was attached
+/// with, what was planned, and the receipts its kernels are served under.
+fn attach_lines(facts: &MlxFacts, planned: &Planned, kernels: &ServedKernels) -> Vec<AttachFact> {
+    let mut lines = facts.lines();
+    lines.extend(planned.lines());
+    lines.push(kernels.line());
+    lines
+}
+
 /// Starts the MLX backend for an attached checkpoint ([`Backend::start`]).
 /// `device_budget_bytes` is the accelerator record's working set.
 pub fn start(
@@ -1139,7 +1139,7 @@ pub fn start(
         device_proof,
         weights_bytes,
         facts,
-        kernels: _,
+        kernels,
     } = attached;
     if let Executor::Mlx(source) = &mut spec.executor {
         source.overlap = cfg.overlap;
@@ -1153,8 +1153,7 @@ pub fn start(
         cfg,
     )?;
     check_overlap(cfg, &planned.sched, spec.draft.is_some())?;
-    let mut lines = facts.lines();
-    lines.extend(planned.lines());
+    let lines = attach_lines(&facts, &planned, &kernels);
     let backend = BackendConfig {
         sched: planned.sched,
         ingress: cfg.ingress,
@@ -1463,7 +1462,10 @@ mod tests {
 
     use om_ir::core::Fact;
     use om_ir::model::{FfnKind, WeightFormat};
-    use om_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backend, Backends, Os, Substrate};
+    use om_ir::substrate::{
+        Accelerator, AcceleratorArch, AcceleratorKind, Arch, ArchId, Backend, Backends, Os,
+        Substrate,
+    };
 
     /// The M1 of ledger row R-006 with the MLX backend compiled in.
     fn m1_mlx() -> Substrate {
@@ -1499,6 +1501,7 @@ mod tests {
         let mut facts = hybrid();
         for l in &mut facts.layers {
             l.ffn = FfnKind::Dense;
+            l.experts = Fact::NotApplicable;
         }
         facts.numerics.weights = Fact::Known(WeightFormat::Affine {
             bits: 4,
@@ -1507,6 +1510,110 @@ mod tests {
             bias: Dtype::Bf16,
         });
         facts
+    }
+
+    /// The architecture the probe states for `device`, under `id`.
+    fn arch_on(device: &Accelerator, id: &str) -> Result<Option<AcceleratorArch>, OmError> {
+        AcceleratorArch::from_masks(
+            device.kind,
+            Some(ArchId::new(id).unwrap()),
+            0,
+            0,
+            0,
+            0,
+            None,
+        )
+        .map(Some)
+    }
+
+    /// The architecture id the certifying row of each MLX device was read on.
+    fn certified_id(kind: AcceleratorKind) -> &'static str {
+        match kind {
+            AcceleratorKind::Metal => "applegpu_g13g",
+            AcceleratorKind::MlxCpu => "mlx-cpu:x86_64",
+            AcceleratorKind::Cuda => "sm_75",
+        }
+    }
+
+    /// What the probe states on `machine` when it is the certified one.
+    fn arch_of(machine: &Machine<'_>) -> Result<Option<AcceleratorArch>, OmError> {
+        match machine.accelerator {
+            Some(d) => arch_on(d, certified_id(d.kind)),
+            None => Ok(None),
+        }
+    }
+
+    /// What AI-S2 finds for `bound` on the certified M1.
+    fn certified(bound: &BoundBands<'_>) -> Certified {
+        let arch = arch_on(&m1_metal(), certified_id(AcceleratorKind::Metal));
+        certify_bound(&m1_mlx(), &arch, bound).unwrap()
+    }
+
+    /// The start line and `GET /v1/engine` state the receipts the attached
+    /// kernels are served under, and the key they were read on.
+    #[test]
+    fn the_attach_lines_carry_the_receipts_and_the_arch_key() {
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let (cloud, cpu) = cloud_mlx_cpu();
+        let cfg = MlxConfig {
+            max_running: Some(2),
+            context_tokens: 2048,
+            ..MlxConfig::default()
+        };
+        let planned = plan_sourced(&hybrid(), &mlx(), 1 << 30, Some(1024 << 30), &cfg).unwrap();
+        for (substrate, accelerator, value, source) in [
+            (substrate, metal, "R-030|R-036", "mlx@applegpu_g13g"),
+            (cloud, cpu, "R-050", "mlx@mlx-cpu:x86_64"),
+        ] {
+            let machine = Machine {
+                substrate: &substrate,
+                accelerator: Some(&accelerator),
+            };
+            let k = served_kernels(&machine, &arch_of(&machine), &dense_4bit(), page()).unwrap();
+            let lines = attach_lines(&mlx(), &planned, &k);
+            let line = lines.last().unwrap();
+            assert_eq!(
+                (line.name, line.value.as_str(), line.source.as_str()),
+                (
+                    "parity_receipts",
+                    value,
+                    &*format!("rule AI-S2, key {source}")
+                )
+            );
+            assert_eq!(lines.len(), mlx().lines().len() + planned.lines().len() + 1);
+        }
+    }
+
+    /// AI-S2 at the server's own binding: a Metal architecture no certifying
+    /// row was read on is refused there with the words `intel` refuses it in.
+    #[test]
+    fn a_device_intel_refuses_is_refused_at_the_servers_binding_in_the_same_words() {
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let arch = arch_on(&metal, "applegpu_g15s");
+        let operator = Operator {
+            purpose: Purpose::Serve,
+            context_tokens: 4096,
+            device_budget_bytes: metal.working_set_bytes,
+            working_reserve_bytes: Some(1 << 30),
+            weights_bytes: Some(625_000_000),
+            max_running: None,
+            checkpoint_stride: Some(256),
+            states_outside_pool: 0,
+        };
+        let intel = om_intel::resolve(&machine, &arch, &dense_4bit(), &operator).unwrap_err();
+        let server = served_kernels(&machine, &arch, &dense_4bit(), page())
+            .expect_err("the server bound kernels on an architecture intel refuses");
+        assert_eq!(server.to_string(), intel.to_string());
+        assert!(
+            server
+                .to_string()
+                .starts_with("kernel set mlx-network: no parity receipt for mlx@applegpu_g15s"),
+            "{server}"
+        );
     }
 
     fn band(phase: Phase, rows: u32, context: u32) -> Band {
@@ -1518,6 +1625,53 @@ mod tests {
         list.iter().find(|(o, _)| *o == op).unwrap().1
     }
 
+    /// H-INT-1: `om-server intel` resolves a serving activation from the
+    /// network the server binds, with the same variant in every served band.
+    #[test]
+    fn intel_resolves_exactly_the_kernels_the_server_binds() {
+        let (m1, metal) = (m1_mlx(), m1_metal());
+        let (cloud, cpu) = cloud_mlx_cpu();
+        for (substrate, accelerator, id) in
+            [(m1, metal, "applegpu_g13g"), (cloud, cpu, "mlx-cpu:x86_64")]
+        {
+            let machine = Machine {
+                substrate: &substrate,
+                accelerator: Some(&accelerator),
+            };
+            let arch = arch_on(&accelerator, id);
+            let operator = Operator {
+                purpose: Purpose::Serve,
+                context_tokens: 4096,
+                device_budget_bytes: accelerator.working_set_bytes,
+                working_reserve_bytes: Some(1 << 30),
+                weights_bytes: Some(625_000_000),
+                max_running: None,
+                checkpoint_stride: Some(256),
+                states_outside_pool: 0,
+            };
+            let mut text = String::new();
+            crate::intel::write_activation(&mut text, &machine, &arch, &dense_4bit(), &operator);
+            assert!(text.contains("  kernel_set=mlx-network ["), "{id}\n{text}");
+            assert!(
+                text.contains("  linear -> ") && text.contains("  parity_receipts=R-0"),
+                "{text}"
+            );
+            let resolved = om_intel::resolve(&machine, &arch, &dense_4bit(), &operator).unwrap();
+            let served =
+                served_kernels(&machine, &arch_of(&machine), &dense_4bit(), page()).unwrap();
+            for (band, list) in &served.bands {
+                let (_, bound) = resolved
+                    .kernels
+                    .bound
+                    .iter()
+                    .find(|(b, _)| b == band)
+                    .unwrap_or_else(|| panic!("{id}: intel does not bind {band}"));
+                let bound: Vec<_> = bound.iter().map(|(o, e)| (*o, e.variant)).collect();
+                assert_eq!(&bound, list, "{id} {band}");
+            }
+        }
+    }
+
     #[test]
     fn every_served_band_binds_the_kernel_the_executor_runs_and_the_receipt_names_it() {
         let (substrate, metal) = (m1_mlx(), m1_metal());
@@ -1525,7 +1679,7 @@ mod tests {
             substrate: &substrate,
             accelerator: Some(&metal),
         };
-        let k = served_kernels(&machine, &dense_4bit(), page()).unwrap();
+        let k = served_kernels(&machine, &arch_of(&machine), &dense_4bit(), page()).unwrap();
         assert_eq!(k.attn_read, AttnRead::PagedDecode);
         assert_eq!(k.bands.len(), served_bands(page()).len());
         use KernelVariant::*;
@@ -1603,7 +1757,7 @@ mod tests {
             substrate: &substrate,
             accelerator: Some(&cpu),
         };
-        let k = served_kernels(&machine, &dense_4bit(), page()).unwrap();
+        let k = served_kernels(&machine, &arch_of(&machine), &dense_4bit(), page()).unwrap();
         assert_eq!(k.attn_read, AttnRead::GatherSdpa);
         assert_eq!(k.bands.len(), served_bands(page()).len());
         use KernelVariant::*;
@@ -1630,6 +1784,7 @@ mod tests {
                 substrate: &substrate,
                 accelerator: Some(&metal),
             },
+            &arch_on(&metal, certified_id(metal.kind)),
             &dense_4bit(),
             page(),
         )
@@ -1643,6 +1798,7 @@ mod tests {
                 substrate: &m1,
                 accelerator: Some(&cpu),
             },
+            &arch_on(&cpu, certified_id(cpu.kind)),
             &dense_4bit(),
             page(),
         )
@@ -1669,6 +1825,7 @@ mod tests {
                 substrate: &substrate,
                 accelerator: Some(&cuda),
             },
+            &arch_on(&cuda, certified_id(cuda.kind)),
             &dense_4bit(),
             page(),
         )
@@ -1708,6 +1865,7 @@ mod tests {
         // A sparse feed-forward: the executor runs no expert kernel.
         let e = served_kernels(
             &on_m1,
+            &arch_of(&on_m1),
             &{
                 let mut f = dense_4bit();
                 f.layers[0].ffn = hybrid().layers[0].ffn;
@@ -1727,6 +1885,7 @@ mod tests {
                 substrate: &substrate,
                 accelerator: None,
             },
+            &Ok(None),
             &dense_4bit(),
             page(),
         )
@@ -1749,6 +1908,7 @@ mod tests {
                 substrate: &substrate,
                 accelerator: Some(&discrete),
             },
+            &arch_on(&discrete, certified_id(discrete.kind)),
             &dense_4bit(),
             page(),
         )
@@ -1765,6 +1925,7 @@ mod tests {
                 substrate: &reference,
                 accelerator: Some(&metal),
             },
+            &arch_on(&metal, certified_id(metal.kind)),
             &dense_4bit(),
             page(),
         )
@@ -1791,10 +1952,21 @@ mod tests {
             &served_bands(page()),
         )
         .unwrap();
-        assert!(agree(&bound, AcceleratorKind::Metal, AttnRead::PagedDecode).is_ok());
-        let e = agree(&bound, AcceleratorKind::Metal, AttnRead::GatherSdpa)
-            .unwrap_err()
-            .to_string();
+        assert!(agree(
+            &bound,
+            AcceleratorKind::Metal,
+            AttnRead::PagedDecode,
+            certified(&bound)
+        )
+        .is_ok());
+        let e = agree(
+            &bound,
+            AcceleratorKind::Metal,
+            AttnRead::GatherSdpa,
+            certified(&bound),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             e.contains("executor does not run")
                 && e.contains("chosen=rt-paged-sdpa")
@@ -1849,9 +2021,14 @@ mod tests {
             &served_bands(page()),
         )
         .unwrap();
-        let e = agree(&bound, AcceleratorKind::Metal, AttnRead::PagedDecode)
-            .unwrap_err()
-            .to_string();
+        let e = agree(
+            &bound,
+            AcceleratorKind::Metal,
+            AttnRead::PagedDecode,
+            certified(&bound),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             e.contains("executor does not run")
                 && e.contains("prefill rows=2")
@@ -1888,9 +2065,14 @@ mod tests {
             .filter(|b| b.phase() == Phase::PrefillChunk && b.rows().range().0 >= 17)
             .collect();
         let bound = bind_bands(&registry, &machine, &needs_head, Purpose::Serve, &bands).unwrap();
-        let e = agree(&bound, AcceleratorKind::Metal, AttnRead::PagedDecode)
-            .unwrap_err()
-            .to_string();
+        let e = agree(
+            &bound,
+            AcceleratorKind::Metal,
+            AttnRead::PagedDecode,
+            certified(&bound),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             e.contains("operation=head")
                 && e.contains("chosen=mlx-qmm")

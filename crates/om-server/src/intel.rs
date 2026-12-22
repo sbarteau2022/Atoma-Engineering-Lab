@@ -8,21 +8,23 @@
 //! resolved. `GET /v1/engine` carries the same machine record and kernel
 //! sets as JSON (this crate is outside the model boundary).
 
-use om_intel::kernels::{bands_within, coverage, needs, Covered, Machine, Need, Registry};
+use om_intel::kernels::{
+    bands_within, coverage, needs, Covered, Machine, Need, Registry, VARIANTS,
+};
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, SpeculationOptions};
 use om_intel::{
-    cert_key, resolve, thread_plan, Evidence, KernelClass, Operator, Purpose, RuleId,
+    cert_key, network_rows, resolve, thread_plan, Evidence, Operator, Purpose, RuleId,
     SubstrateClass, ENGINE_COMPLETION, PREFILL_CHUNK, REGISTRY,
 };
 use om_ir::core::Fact;
 use om_ir::core::Phase;
-use om_ir::kernel::{Band, ContextSpan, KernelVariant, RowSpan};
+use om_ir::kernel::{Band, ContextSpan, Device, KernelVariant, RowSpan};
 use om_ir::model::ModelFacts;
 use om_ir::model::{FamilyStatus, FfnKind, LayerKind, LogitSoftcap, Mixer, Origin, Position};
 use om_ir::regulator::MAX_DRAFTS;
 use om_ir::substrate::{Accelerator, AcceleratorArch, Backend, Substrate};
 use om_ir::{HoleId, OmError};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -81,9 +83,8 @@ pub fn report(substrate: &Substrate, accelerator: &AcceleratorAnswer) -> String 
         let _ = writeln!(
             out,
             "  the kernel network reads unified_memory={} from this record (K-R1 device \
-             capability); no kernel set above runs on the device ({})",
-            a.unified_memory,
-            HoleId::Kernel01
+             capability)",
+            a.unified_memory
         );
     }
     let _ = writeln!(out);
@@ -109,13 +110,24 @@ pub fn report(substrate: &Substrate, accelerator: &AcceleratorAnswer) -> String 
             set.storage.name(),
         );
     }
-    if !REGISTRY.iter().any(|s| s.class == KernelClass::Throughput) {
-        let _ = writeln!(
+    let networked = matches!(accelerator, AcceleratorAnswer::Device(a) if VARIANTS.iter().any(
+        |e| e.device == Device::Accelerator(a.kind) && substrate.backends.has(e.backend)
+    ));
+    let _ = if networked {
+        writeln!(
             out,
-            "  no throughput kernel set is registered, so a serving activation answers: {}",
+            "  mlx-network  class=throughput backend=mlx: no fixed set; the kernel network binds \
+             it per operation of a model (`--model DIR --purpose serve`), under the \
+             certification key below"
+        )
+    } else {
+        writeln!(
+            out,
+            "  the kernel network holds no throughput kernel for this machine, so a serving \
+             activation answers: {}",
             OmError::hole(HoleId::Kernel01)
-        );
-    }
+        )
+    };
 
     let t = thread_plan(substrate, ENGINE_COMPLETION);
     let _ = writeln!(out, "\nthreads");
@@ -192,6 +204,13 @@ pub fn arch_report(
                         Err(e) => format!("refused: {e}"),
                     };
                     let _ = writeln!(out, "  {key}  {}  {receipt}", set.id.name());
+                }
+                if *b == Backend::Mlx {
+                    let receipt = match network_rows(&key) {
+                        Ok(rows) => format!("receipts {}", rows.join(", ")),
+                        Err(e) => format!("refused: {e}"),
+                    };
+                    let _ = writeln!(out, "  {key}  mlx-network  {receipt}");
                 }
             }
             Err(e) => {
@@ -568,25 +587,6 @@ pub fn model_report(
         },
         stated(operator.max_running.map(u64::from)),
     );
-    match resolve(substrate, &facts, &operator) {
-        Ok(activation) => {
-            for value in activation.values() {
-                let _ = writeln!(out, "  {value}");
-            }
-            for (kind, set) in &activation.kernels.bindings {
-                let _ = writeln!(out, "  {} -> {}", kind.name(), set.name());
-            }
-            for note in &activation.notes {
-                let _ = writeln!(out, "  note: {note}");
-            }
-        }
-        Err(e) => {
-            let _ = writeln!(out, "  not resolved: {e}");
-            if let OmError::Hole { id, .. } = &e {
-                let _ = writeln!(out, "  {}", what_would_fill(*id, &operator));
-            }
-        }
-    }
     let device = match accelerator {
         AcceleratorAnswer::Device(a) => Some(a),
         AcceleratorAnswer::NoDevice | AcceleratorAnswer::Unread(_) => None,
@@ -595,8 +595,64 @@ pub fn model_report(
         substrate,
         accelerator: device,
     };
+    write_activation(
+        &mut out,
+        &machine,
+        &om_engine_sys::describe_accelerator_arch(),
+        &facts,
+        &operator,
+    );
     write_kernel_network(&mut out, &machine, &facts, purpose, context_tokens);
     Ok(out)
+}
+
+/// The activation section of the model report: every value with its rule, or
+/// the refusal and what would answer it.
+pub(crate) fn write_activation(
+    out: &mut String,
+    machine: &Machine<'_>,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
+    facts: &ModelFacts,
+    operator: &Operator,
+) {
+    match resolve(machine, arch, facts, operator) {
+        Ok(activation) => {
+            for value in activation.values() {
+                let _ = writeln!(out, "  {value}");
+            }
+            for (kind, set) in &activation.kernels.bindings {
+                let _ = writeln!(out, "  {} -> {}", kind.name(), set.name());
+            }
+            let mut bound: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
+            for (operation, entry) in activation.kernels.bound.iter().flat_map(|(_, c)| c) {
+                bound
+                    .entry(*operation)
+                    .or_default()
+                    .insert(entry.variant.name());
+            }
+            for (operation, variants) in bound {
+                let _ = writeln!(
+                    out,
+                    "  {operation} -> {}",
+                    variants.into_iter().collect::<Vec<_>>().join(", ")
+                );
+            }
+            let _ = writeln!(
+                out,
+                "  parity_receipts={}",
+                activation.kernels.receipts.join(", ")
+            );
+            for note in &activation.notes {
+                let _ = writeln!(out, "  note: {note}");
+            }
+        }
+        Err(e) => {
+            let _ = writeln!(out, "  not resolved: {e}");
+            if let OmError::Hole { id, .. } = &e {
+                let _ = writeln!(out, "  {}", what_would_fill(*id, operator));
+            }
+        }
+    }
 }
 
 /// The kernel network section of the model report (ONE_MIND.md §3.4.5,
@@ -951,8 +1007,9 @@ fn what_would_fill(hole: HoleId, operator: &Operator) -> &'static str {
              be stated for it."
         }
         HoleId::Kernel01 => {
-            "missing: a throughput kernel set for this model's layers. The registry holds only \
-             the reference oracle, which never serves; --purpose verify plans against it."
+            "missing: a device for the kernel network. Its throughput kernels run on an \
+             accelerator this record does not hold; the reference oracle, which never serves, \
+             is what --purpose verify plans against."
         }
         _ => "this hole is the one to close; ONE_MIND.md has its row.",
     }
@@ -1164,6 +1221,48 @@ mod tests {
     impl Drop for ConfigOnly {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The M1's records (R-003, R-006) with the MLX backend compiled in: the
+    /// report names the network set and the receipts its arch id has.
+    #[test]
+    fn the_report_names_the_network_set_and_its_receipts_under_the_arch_key() {
+        let machine = Substrate {
+            os: om_ir::substrate::Os::Macos,
+            arch: om_ir::substrate::Arch::Arm64,
+            logical_cores: 8,
+            perf_cores: Some(4),
+            memory_bytes: 8_589_934_592,
+            page_bytes: 16_384,
+            backends: om_ir::substrate::Backends::of(&[Backend::Reference, Backend::Mlx]),
+            cpu_name: Some("Apple M1".into()),
+        };
+        let kind = om_ir::substrate::AcceleratorKind::Metal;
+        let metal = AcceleratorAnswer::Device(Accelerator {
+            kind,
+            unified_memory: true,
+            working_set_bytes: Some(5_726_633_984),
+            max_buffer_bytes: Some(4_294_967_296),
+            name: Some("Apple M1".into()),
+        });
+        let text = report(&machine, &metal);
+        assert!(
+            text.contains("  mlx-network  class=throughput backend=mlx: no fixed set"),
+            "{text}"
+        );
+        assert!(!text.contains("a serving activation answers"), "{text}");
+        for (id, line) in [
+            ("applegpu_g13g", "mlx-network  receipts R-030, R-036"),
+            (
+                "applegpu_g15s",
+                "mlx-network  refused: kernel set mlx-network: no parity receipt",
+            ),
+        ] {
+            let id = om_ir::substrate::ArchId::new(id).unwrap();
+            let arch = AcceleratorArch::from_masks(kind, Some(id), 0, 0, 0, 0, None).map(Some);
+            let text = arch_report(&machine, &arch);
+            assert!(text.contains(line), "{text}");
         }
     }
 

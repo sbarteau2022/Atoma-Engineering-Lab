@@ -14,7 +14,9 @@ use om_intel::kernels::{
     NeedsRefusal, Registry, Unfit, VARIANTS,
 };
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, Why};
-use om_intel::{KernelClass, Purpose, SubstrateClass};
+use om_intel::{
+    resolve, Activation, KernelClass, KernelSetId, Operator, Purpose, SubstrateClass, PREFILL_CHUNK,
+};
 use om_ir::core::{Fact, Phase};
 use om_ir::kernel::{
     Band, Capability, ContextSpan, DequantForm, Device, Family, KernelVariant, KindSet, Operation,
@@ -22,8 +24,10 @@ use om_ir::kernel::{
 };
 use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts, WeightFormat};
 use om_ir::regulator::{Decision, DecisionPoint, PlanAction, PlanCost, PlanOption, Q32_31};
-use om_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backend, Backends, Os, Substrate};
-use om_ir::HoleId;
+use om_ir::substrate::{
+    Accelerator, AcceleratorArch, AcceleratorKind, Arch, ArchId, Backend, Backends, Os, Substrate,
+};
+use om_ir::{HoleId, OmError};
 
 const EXTRACTS: [(&str, &str); 5] = [
     (
@@ -1286,6 +1290,7 @@ fn dense_hybrid() -> ModelFacts {
     let mut model = facts("qwen36");
     for l in &mut model.layers {
         l.ffn = FfnKind::Dense;
+        l.experts = Fact::NotApplicable;
     }
     model.numerics.weights = Fact::Known(WeightFormat::Affine {
         bits: 4,
@@ -1294,6 +1299,148 @@ fn dense_hybrid() -> ModelFacts {
         bias: Dtype::Bf16,
     });
     model
+}
+
+/// The arch record a device stated under `id`, or one that stated none.
+fn arch(kind: AcceleratorKind, id: Option<&str>) -> Result<Option<AcceleratorArch>, OmError> {
+    let id = id.map(|t| ArchId::new(t).unwrap());
+    AcceleratorArch::from_masks(kind, id, 0, 0, 0, 0, None).map(Some)
+}
+
+/// The cloud container of R-050 with the MLX CPU build, as
+/// `rt_accel_mlx.cpp` stated its device there (`OM_MLX_DEVICE=cpu`).
+fn cloud_mlx_cpu() -> (Substrate, Accelerator) {
+    (
+        Substrate {
+            backends: Backends::of(&[Backend::Reference, Backend::Mlx]),
+            ..cloud_x86()
+        },
+        Accelerator {
+            kind: AcceleratorKind::MlxCpu,
+            unified_memory: true,
+            working_set_bytes: Some(13_494_815_948),
+            max_buffer_bytes: None,
+            name: Some("Intel(R) Xeon(R) Processor @ 2.80GHz".into()),
+        },
+    )
+}
+
+fn serving_operator() -> Operator {
+    Operator {
+        purpose: Purpose::Serve,
+        context_tokens: 4096,
+        device_budget_bytes: Some(5_726_633_984),
+        working_reserve_bytes: Some(1 << 30),
+        // The 4-bit checkpoint's weight files (R-008) are under this.
+        weights_bytes: Some(625_000_000),
+        max_running: None,
+        checkpoint_stride: Some(256),
+        states_outside_pool: 0,
+    }
+}
+
+fn serve_on(
+    substrate: &Substrate,
+    accelerator: &Accelerator,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
+    model: &ModelFacts,
+) -> Result<Activation, OmError> {
+    let machine = Machine {
+        substrate,
+        accelerator: Some(accelerator),
+    };
+    resolve(&machine, arch, model, &serving_operator())
+}
+
+#[test]
+fn serving_resolves_the_set_the_network_binds_on_each_certified_device() {
+    let (cpu_substrate, cpu) = cloud_mlx_cpu();
+    let cases = [
+        (
+            m1_mlx(),
+            m1_metal(),
+            "applegpu_g13g",
+            &["R-030", "R-036"][..],
+        ),
+        (cpu_substrate, cpu, "mlx-cpu:x86_64", &["R-050"][..]),
+    ];
+    let model = dense_hybrid();
+    for (substrate, accelerator, id, receipts) in cases {
+        let record = arch(accelerator.kind, Some(id));
+        let a = serve_on(&substrate, &accelerator, &record, &model).unwrap();
+        assert_eq!(a.kernels.set, KernelSetId::MlxNetwork, "{id}");
+        assert_eq!(a.kernels.class, KernelClass::Throughput);
+        // Gated-delta state is float32; the pools are sized by the widest.
+        assert_eq!(a.kernels.storage, Dtype::F32);
+        assert_eq!(a.kernels.receipts, receipts, "{id}");
+        assert_eq!(
+            a.kernels.bindings,
+            vec![
+                (LayerKind::FullAttention, KernelSetId::MlxNetwork),
+                (LayerKind::GatedDelta, KernelSetId::MlxNetwork),
+            ]
+        );
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&accelerator),
+        };
+        let bound = bind_bands(
+            &shipped(),
+            &machine,
+            &needs(&model).unwrap(),
+            Purpose::Serve,
+            &om_intel::served_bands(PREFILL_CHUNK),
+        )
+        .unwrap();
+        assert_eq!(a.kernels.bound, bound, "{id}");
+    }
+}
+
+#[test]
+fn a_device_no_certifying_row_was_read_on_is_refused_by_its_arch_id() {
+    let model = dense_hybrid();
+    // Same substrate class as the M1, another GPU.
+    let m3 = arch(AcceleratorKind::Metal, Some("applegpu_g15s"));
+    let e = serve_on(&m1_mlx(), &m1_metal(), &m3, &model).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "kernel set mlx-network: no parity receipt for mlx@applegpu_g15s (receipts: \
+         mlx@applegpu_g13g R-030, mlx@applegpu_g13g R-036, mlx@mlx-cpu:x86_64 R-050)"
+    );
+    // A device that states no arch id gives no key.
+    let unstated = arch(AcceleratorKind::Metal, None);
+    let e = serve_on(&m1_mlx(), &m1_metal(), &unstated, &model).unwrap_err();
+    assert!(e.to_string().contains("did not report one"), "{e}");
+    // The probe's own refusal is passed on.
+    let e = serve_on(
+        &m1_mlx(),
+        &m1_metal(),
+        &Err(OmError::hole(HoleId::Accel01)),
+        &model,
+    );
+    assert_eq!(e, Err(OmError::hole(HoleId::Accel01)));
+}
+
+#[test]
+fn serving_refuses_with_the_networks_own_refusal() {
+    let record = arch(AcceleratorKind::Metal, Some("applegpu_g13g"));
+    // Qwen3.6 is sparse, and no variant routes experts.
+    let mut sparse = facts("qwen36");
+    sparse.numerics.weights = dense_hybrid().numerics.weights;
+    let e = serve_on(&m1_mlx(), &m1_metal(), &record, &sparse).unwrap_err();
+    assert!(
+        e.to_string().contains(
+            "intel.kernels: H-KERNEL-01: intel.kernel: no throughput variant for moe_route in band"
+        ),
+        "{e}"
+    );
+    let mut unstated = dense_hybrid();
+    unstated.numerics.weights = Fact::Unknown;
+    let e = serve_on(&m1_mlx(), &m1_metal(), &record, &unstated).unwrap_err();
+    assert!(
+        e.to_string().contains("intel.kernels: H-DISCOVER-01: "),
+        "{e}"
+    );
 }
 
 /// What `rt_mlx_model_executor.cpp` runs under the served settings, stated
