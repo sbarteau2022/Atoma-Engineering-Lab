@@ -39,7 +39,7 @@ const USAGE: &str =
                   [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
-                  [--working-reserve BYTES] [--overlap on|off]
+                  [--device-budget BYTES] [--working-reserve BYTES] [--overlap on|off]
                   [--state-residency on|off]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
                   [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
@@ -89,6 +89,9 @@ const USAGE: &str =
                   once (default: what the device's working set holds, at most
                   4; at least 2), requests that may wait (default 128) and
                   bytes kept free for activations (default 1GiB, not measured)
+  --device-budget with --engine mlx: plan in BYTES instead of the device's
+                  whole working set (rule AI-M0); a number above the working
+                  set is refused. `intel --model` takes it for a serving plan.
   --overlap       with --engine mlx: on (default) or off. On, when every
                   running sequence is decoding and there are at most 8, the
                   next step of each is enqueued before the tokens of this one
@@ -698,6 +701,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 let v = args.next().ok_or("--max-waiting needs a count")?;
                 mlx_config.max_waiting = parse_count("--max-waiting", &v)?;
                 engine_flags.push(("--max-waiting", Some(EngineName::Mlx)));
+            }
+            "--device-budget" => {
+                let v = args.next().ok_or("--device-budget needs a byte count")?;
+                mlx_config.device_budget_bytes = Some(parse_bytes("--device-budget", &v)?);
+                engine_flags.push(("--device-budget", Some(EngineName::Mlx)));
             }
             "--working-reserve" => {
                 let v = args.next().ok_or("--working-reserve needs a byte count")?;
@@ -1903,7 +1911,7 @@ fn verify(
 /// Starts the backend of an attached engine. The words say what it is.
 fn start(
     attached: AttachedEngine,
-    device_budget_bytes: Option<u64>,
+    device: Option<&om_ir::substrate::Accelerator>,
     run_dir: &std::path::Path,
 ) -> (String, Result<(Backend, EngineHandle), om_ir::OmError>) {
     match attached {
@@ -1933,7 +1941,7 @@ fn start(
                 "MLX executor, {} (weights_digest={}, proven by {})",
                 attached.proof.name, attached.proof.weights_digest, attached.device_proof.row
             ),
-            mlx::start(*attached, device_budget_bytes, &config, run_dir),
+            mlx::start(*attached, device, &config, run_dir),
         ),
     }
 }
@@ -2034,11 +2042,11 @@ async fn run(
             (EngineHandle::unlinked(), String::new(), None)
         }
         Some((run_dir, attached)) => {
-            let budget = match &accelerator {
-                intel::AcceleratorAnswer::Device(a) => a.working_set_bytes,
+            let device = match &accelerator {
+                intel::AcceleratorAnswer::Device(a) => Some(a),
                 _ => None,
             };
-            let (label, started) = match start(attached, budget, &run_dir) {
+            let (label, started) = match start(attached, device, &run_dir) {
                 (label, Ok(x)) => (label, x),
                 (label, Err(e)) => {
                     eprintln!("om-server: cannot start the engine ({label}): {e}");
@@ -2760,6 +2768,8 @@ mod tests {
             "9",
             "--working-reserve",
             "2GiB",
+            "--device-budget",
+            "4GiB",
             "--regulator",
             "off",
             "--overlap",
@@ -2775,6 +2785,7 @@ mod tests {
             EngineConfig::Mlx(MlxConfig {
                 context_tokens: 2048,
                 working_reserve_bytes: 2 << 30,
+                device_budget_bytes: Some(4 << 30),
                 max_running: Some(8),
                 max_waiting: 9,
                 regulator: RegulatorChoice::Off,

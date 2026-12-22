@@ -264,7 +264,9 @@ fn engine_info(state: &State) -> Response<Body> {
             "holes": HoleId::ALL.iter().map(|h| h.code()).collect::<Vec<_>>(),
             "machine": c.machine.as_ref().map(crate::intel::machine_json),
             "accelerator": c.accelerator.as_ref().map(crate::intel::accelerator_json),
-            "kernel_sets": c.machine.as_ref().map(crate::intel::kernel_sets_json),
+            "kernel_sets": c.machine.as_ref().map(|m| {
+                crate::intel::kernel_sets_json(m, &om_engine_sys::describe_accelerator_arch())
+            }),
     });
     if let Some(b) = state.engine.backend_info() {
         info["engine"] = backend_json(b);

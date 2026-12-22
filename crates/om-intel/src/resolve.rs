@@ -384,6 +384,36 @@ fn refuse(text: String) -> OmError {
     OmError::Refused(text)
 }
 
+/// The bytes a device kernel set's plan divides, and where they came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceBudget {
+    pub bytes: u64,
+    /// `Probed`: the device's working set. `Declared`: the operator's number.
+    pub evidence: Evidence,
+}
+
+/// Rule AI-M0: the working set the device reports, lowered by the operator's
+/// number. Nothing is taken off it for a margin (open question Q10). A number
+/// above the working set is refused with both; with neither figure the answer
+/// is the hole.
+pub fn device_budget(
+    working_set: Option<u64>,
+    stated: Option<u64>,
+) -> Result<DeviceBudget, OmError> {
+    let (bytes, evidence) = match (working_set, stated) {
+        (Some(set), Some(n)) if n > set => {
+            return Err(refuse(format!(
+                "intel.budget: the stated device budget is above the working set the device \
+                 reports (stated={n}, working_set_bytes={set})"
+            )))
+        }
+        (_, Some(n)) => (n, Evidence::Declared),
+        (Some(set), None) => (set, Evidence::Probed),
+        (None, None) => return Err(OmError::hole(HoleId::Accel01)),
+    };
+    Ok(DeviceBudget { bytes, evidence })
+}
+
 /// Rules AI-M1 to AI-M4, AI-P1 to AI-P5, AI-Q1 to AI-Q3 and AI-V1.
 /// `storage` is the element type of the chosen kernel set (AI-K3).
 pub fn size_memory(
@@ -558,6 +588,11 @@ pub enum Note {
     /// A recurrent model with only the two snapshots a step needs: a cached
     /// prefix can be resumed only by the sequence that holds its state.
     NoRestorePoints,
+    /// AI-M0 takes the whole device budget: open question Q10 has no ruling.
+    NoBudgetMargin,
+    /// The device reports no largest buffer, so AI-M0's buffer clause was not
+    /// checked.
+    BufferLimitUnreported,
 }
 
 impl fmt::Display for Note {
@@ -590,6 +625,14 @@ impl fmt::Display for Note {
             Note::NoRestorePoints => f.write_str(
                 "no restore points: snapshots cover running sequences only, so a cached prefix \
                  of this recurrent model can be resumed only by the sequence that holds its state",
+            ),
+            Note::NoBudgetMargin => f.write_str(
+                "no margin below the device budget and no free-memory bound are applied (open \
+                 question Q10)",
+            ),
+            Note::BufferLimitUnreported => f.write_str(
+                "the device reports no largest buffer: the page pool and the snapshot store, one \
+                 array each, are not checked against one",
             ),
         }
     }
@@ -675,51 +718,10 @@ impl Activation {
     /// Every resolved value, in a fixed order, each with its rule.
     pub fn values(&self) -> Vec<Value> {
         let m = &self.memory;
-        let v = |name, value, rule, evidence| Value {
-            name,
-            value,
-            rule,
-            evidence,
-        };
-        use Evidence::{Derived, Designed, Inherited, Probed};
-        use ValueKind::{Bytes, Count, Name, Switch, Text};
-        vec![
-            v(
-                "substrate_class",
-                Text(self.class.to_string()),
-                RuleId::S1,
-                Probed,
-            ),
-            v(
-                "attention_style",
-                Text(self.style.to_string()),
-                RuleId::A1,
-                Derived,
-            ),
-            v(
-                "kernel_set",
-                Name(self.kernels.set.name()),
-                RuleId::K1,
-                Derived,
-            ),
-            v(
-                "kernel_class",
-                Name(self.kernels.class.name()),
-                RuleId::K2,
-                Derived,
-            ),
-            v(
-                "kv_storage",
-                Name(self.kernels.storage.name()),
-                RuleId::K3,
-                Derived,
-            ),
-            v(
-                "edge_threads",
-                Count(self.threads.edge_threads as u64),
-                RuleId::T1,
-                Designed,
-            ),
+        use Evidence::{Derived, Designed, Inherited};
+        use ValueKind::{Bytes, Count, Switch};
+        let mut out = choice_values(self.class, self.style, &self.kernels, &self.threads);
+        out.extend([
             v(
                 "page_tokens",
                 Count(m.page_tokens as u64),
@@ -807,8 +809,64 @@ impl Activation {
                 RuleId::P3,
                 Derived,
             ),
-        ]
+        ]);
+        out
     }
+}
+
+fn v(name: &'static str, value: ValueKind, rule: RuleId, evidence: Evidence) -> Value {
+    Value {
+        name,
+        value,
+        rule,
+        evidence,
+    }
+}
+
+/// The first values of [`Activation::values`], the ones no memory figure
+/// enters. The server's report takes its memory values from the plan it
+/// serves instead.
+pub fn choice_values(
+    class: SubstrateClass,
+    style: Style,
+    kernels: &KernelPlan,
+    threads: &ThreadPlan,
+) -> Vec<Value> {
+    use Evidence::{Derived, Designed, Probed};
+    use ValueKind::{Count, Name, Text};
+    vec![
+        v(
+            "substrate_class",
+            Text(class.to_string()),
+            RuleId::S1,
+            Probed,
+        ),
+        v(
+            "attention_style",
+            Text(style.to_string()),
+            RuleId::A1,
+            Derived,
+        ),
+        v("kernel_set", Name(kernels.set.name()), RuleId::K1, Derived),
+        v(
+            "kernel_class",
+            Name(kernels.class.name()),
+            RuleId::K2,
+            Derived,
+        ),
+        v(
+            "kv_storage",
+            Name(kernels.storage.name()),
+            RuleId::K3,
+            Derived,
+        ),
+        v(
+            "edge_threads",
+            Count(threads.edge_threads as u64),
+            RuleId::T1,
+            Designed,
+        ),
+    ]
 }
 
 /// Resolve one activation. Fails on the first rule that cannot be met.

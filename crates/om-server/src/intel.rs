@@ -8,17 +8,21 @@
 //! resolved. `GET /v1/engine` carries the same machine record and kernel
 //! sets as JSON (this crate is outside the model boundary).
 
+use crate::backend::PrefixChoice;
+use crate::mlx::{self, MlxConfig, MlxFacts, Proven};
 use om_intel::kernels::{
     bands_within, coverage, needs, Covered, Machine, Need, Registry, VARIANTS,
 };
+use om_intel::registry::Ineligible;
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, SpeculationOptions};
 use om_intel::{
-    cert_key, network_rows, resolve, thread_plan, Evidence, Operator, Purpose, RuleId,
-    SubstrateClass, ENGINE_COMPLETION, PREFILL_CHUNK, REGISTRY,
+    cert_key, choice_values, network_rows, resolve, select_kernels, thread_plan, Evidence,
+    KernelClass, KernelSetId, Operator, Purpose, RuleId, Style, SubstrateClass, Value,
+    ENGINE_COMPLETION, PREFILL_CHUNK, REGISTRY,
 };
 use om_ir::core::Fact;
 use om_ir::core::Phase;
-use om_ir::kernel::{Band, ContextSpan, Device, KernelVariant, RowSpan};
+use om_ir::kernel::{Band, ContextSpan, Device, KernelVariant, Operation, RowSpan};
 use om_ir::model::ModelFacts;
 use om_ir::model::{FamilyStatus, FfnKind, LayerKind, LogitSoftcap, Mixer, Origin, Position};
 use om_ir::regulator::MAX_DRAFTS;
@@ -147,20 +151,28 @@ pub fn report(substrate: &Substrate, accelerator: &AcceleratorAnswer) -> String 
     );
 
     let _ = writeln!(out, "\nnot resolved yet, and the hole behind each");
-    for (what, hole) in [
-        (
+    let working_set = match accelerator {
+        AcceleratorAnswer::Device(a) => a.working_set_bytes,
+        AcceleratorAnswer::NoDevice | AcceleratorAnswer::Unread(_) => None,
+    };
+    let budget = match working_set {
+        Some(_) => None,
+        None => Some((
             "device memory budget (the operator states it)",
             HoleId::Accel01,
-        ),
+        )),
+    };
+    for (what, hole) in budget.into_iter().chain([
         ("model facts from a checkpoint", HoleId::Discover01),
         ("measured working reserve", HoleId::Calib01),
-    ] {
+    ]) {
         let _ = writeln!(out, "  {what}: {}", OmError::hole(hole));
     }
     let _ = writeln!(
         out,
         "  The memory rules (AI-M1 to AI-M4, AI-P1 to AI-P5, AI-Q1 to AI-Q3, AI-V1) need those\n  \
-         three inputs. They are exercised on real architectures in crates/om-intel/tests."
+         inputs and a device budget (AI-M0). They are exercised on real architectures in\n  \
+         crates/om-intel/tests."
     );
 
     let _ = writeln!(out, "\nrules");
@@ -550,6 +562,8 @@ pub fn model_report(
         );
         return Ok(out);
     };
+    // The serving plan is the server's own (below); this statement is what
+    // the oracle's plan reads and what both report as stated.
     let operator = Operator {
         purpose,
         context_tokens,
@@ -563,11 +577,8 @@ pub fn model_report(
         },
         max_running: request.max_running,
         checkpoint_stride: request.checkpoint_stride,
-        // What `serve --engine mlx` keeps by default; the oracle keeps none.
-        states_outside_pool: match purpose {
-            Purpose::Serve => crate::mlx::MlxConfig::default().states_outside_pool(),
-            Purpose::Verify => 0,
-        },
+        // The oracle keeps no state outside the pool.
+        states_outside_pool: 0,
     };
     let _ = writeln!(
         out,
@@ -595,20 +606,44 @@ pub fn model_report(
         substrate,
         accelerator: device,
     };
-    write_activation(
-        &mut out,
-        &machine,
-        &om_engine_sys::describe_accelerator_arch(),
-        &facts,
-        &operator,
-    );
+    let arch = om_engine_sys::describe_accelerator_arch();
+    match purpose {
+        Purpose::Verify => write_activation(&mut out, &machine, &arch, &facts, &operator),
+        Purpose::Serve => {
+            let defaults = MlxConfig::default();
+            let cfg = MlxConfig {
+                context_tokens,
+                max_running: request.max_running,
+                device_budget_bytes: request.device_budget_bytes,
+                working_reserve_bytes: request
+                    .working_reserve_bytes
+                    .unwrap_or(defaults.working_reserve_bytes),
+                // `serve` takes a stride only with the typed DAG.
+                prefix: match request.checkpoint_stride {
+                    Some(_) => PrefixChoice::Dag,
+                    None => PrefixChoice::Off,
+                },
+                checkpoint_stride: request.checkpoint_stride,
+                ..defaults
+            };
+            let attach = || {
+                if checkpoint.shards.is_empty() {
+                    return Err(OmError::hole(HoleId::Discover01));
+                }
+                let digest = checkpoint.weights_digest()?;
+                let (proof, _, mlx_facts) = mlx::checkpoint_facts(&request.dir, &digest)?;
+                Ok((proof, mlx_facts, checkpoint.tensor_bytes()))
+            };
+            write_served(&mut out, &machine, &arch, &facts, attach, &cfg);
+        }
+    }
     write_kernel_network(&mut out, &machine, &facts, purpose, context_tokens);
     Ok(out)
 }
 
-/// The activation section of the model report: every value with its rule, or
-/// the refusal and what would answer it.
-pub(crate) fn write_activation(
+/// The activation section of the model report for verifying: every value with
+/// its rule, or the refusal and what would answer it.
+fn write_activation(
     out: &mut String,
     machine: &Machine<'_>,
     arch: &Result<Option<AcceleratorArch>, OmError>,
@@ -617,26 +652,17 @@ pub(crate) fn write_activation(
 ) {
     match resolve(machine, arch, facts, operator) {
         Ok(activation) => {
-            for value in activation.values() {
-                let _ = writeln!(out, "  {value}");
-            }
-            for (kind, set) in &activation.kernels.bindings {
-                let _ = writeln!(out, "  {} -> {}", kind.name(), set.name());
-            }
-            let mut bound: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
-            for (operation, entry) in activation.kernels.bound.iter().flat_map(|(_, c)| c) {
-                bound
-                    .entry(*operation)
-                    .or_default()
-                    .insert(entry.variant.name());
-            }
-            for (operation, variants) in bound {
-                let _ = writeln!(
-                    out,
-                    "  {operation} -> {}",
-                    variants.into_iter().collect::<Vec<_>>().join(", ")
-                );
-            }
+            write_choices(
+                out,
+                &activation.values(),
+                &activation.kernels.bindings,
+                activation
+                    .kernels
+                    .bound
+                    .iter()
+                    .flat_map(|(_, chosen)| chosen)
+                    .map(|(operation, entry)| (*operation, entry.variant)),
+            );
             let _ = writeln!(
                 out,
                 "  parity_receipts={}",
@@ -646,12 +672,100 @@ pub(crate) fn write_activation(
                 let _ = writeln!(out, "  note: {note}");
             }
         }
-        Err(e) => {
-            let _ = writeln!(out, "  not resolved: {e}");
-            if let OmError::Hole { id, .. } = &e {
-                let _ = writeln!(out, "  {}", what_would_fill(*id, operator));
+        Err(e) => write_refusal(
+            out,
+            &e,
+            operator.device_budget_bytes,
+            operator.working_reserve_bytes,
+        ),
+    }
+}
+
+/// The activation section for serving: what `serve --engine mlx` would attach
+/// and plan with `cfg` on this machine, from the server's own functions, or
+/// its refusal. `checkpoint` reads the proven row, the facts and the weight
+/// bytes; it is asked only once a kernel is found.
+pub(crate) fn write_served(
+    out: &mut String,
+    machine: &Machine<'_>,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
+    facts: &ModelFacts,
+    checkpoint: impl FnOnce() -> Result<(&'static Proven, MlxFacts, u64), OmError>,
+    cfg: &MlxConfig,
+) {
+    let served = facts
+        .validate()
+        .and_then(|()| select_kernels(machine, arch, facts, Purpose::Serve))
+        .and_then(|kernels| {
+            let (proof, mlx_facts, weights_bytes) = checkpoint()?;
+            // A kernel was selected, so the record holds a device.
+            let device = machine.accelerator.ok_or(OmError::hole(HoleId::Accel01))?;
+            let (_, mlx_facts) = mlx::on_device(proof, mlx_facts, device.kind)?;
+            let bound = mlx::served_kernels(machine, arch, facts, mlx_facts.page_tokens.value)?;
+            let planned = mlx::plan_sourced(facts, &mlx_facts, weights_bytes, Some(device), cfg)?;
+            Ok((
+                kernels,
+                mlx::attach_lines(&mlx_facts, &planned, &bound),
+                bound,
+            ))
+        });
+    match served {
+        Ok((kernels, lines, bound)) => {
+            write_choices(
+                out,
+                &choice_values(
+                    SubstrateClass::of(machine.substrate),
+                    Style::of(facts),
+                    &kernels,
+                    &thread_plan(machine.substrate, ENGINE_COMPLETION),
+                ),
+                &kernels.bindings,
+                bound.bands.into_iter().flat_map(|(_, chosen)| chosen),
+            );
+            for f in lines {
+                let _ = writeln!(out, "  {}={} [{}]", f.name, f.value, f.source);
             }
         }
+        Err(e) => write_refusal(
+            out,
+            &e,
+            cfg.device_budget_bytes,
+            Some(cfg.working_reserve_bytes),
+        ),
+    }
+}
+
+/// The values of an activation, the set of each layer kind, and the variants
+/// of each operation across the bands bound.
+fn write_choices(
+    out: &mut String,
+    values: &[Value],
+    bindings: &[(LayerKind, KernelSetId)],
+    chosen: impl Iterator<Item = (Operation, KernelVariant)>,
+) {
+    for value in values {
+        let _ = writeln!(out, "  {value}");
+    }
+    for (kind, set) in bindings {
+        let _ = writeln!(out, "  {} -> {}", kind.name(), set.name());
+    }
+    let mut bound: BTreeMap<Operation, BTreeSet<&str>> = BTreeMap::new();
+    for (operation, variant) in chosen {
+        bound.entry(operation).or_default().insert(variant.name());
+    }
+    for (operation, variants) in bound {
+        let _ = writeln!(
+            out,
+            "  {operation} -> {}",
+            variants.into_iter().collect::<Vec<_>>().join(", ")
+        );
+    }
+}
+
+fn write_refusal(out: &mut String, e: &OmError, budget: Option<u64>, reserve: Option<u64>) {
+    let _ = writeln!(out, "  not resolved: {e}");
+    if let OmError::Hole { id, .. } = e {
+        let _ = writeln!(out, "  {}", what_would_fill(*id, budget, reserve));
     }
 }
 
@@ -992,13 +1106,13 @@ fn covered_line(row: &Covered<'_>) -> String {
 
 /// For a hole the resolver answered with: what was missing here and what,
 /// if anything, the operator can state in its place.
-fn what_would_fill(hole: HoleId, operator: &Operator) -> &'static str {
+fn what_would_fill(hole: HoleId, budget: Option<u64>, reserve: Option<u64>) -> &'static str {
     match hole {
-        HoleId::Accel01 if operator.device_budget_bytes.is_none() => {
+        HoleId::Accel01 if budget.is_none() => {
             "missing: the bytes the device may hold. No accelerator probe supplied them here; \
              state --device-budget BYTES."
         }
-        HoleId::Calib01 if operator.working_reserve_bytes.is_none() => {
+        HoleId::Calib01 if reserve.is_none() => {
             "missing: the bytes kept free for the forward pass. No calibration run supplies them \
              yet; state --working-reserve BYTES."
         }
@@ -1057,8 +1171,36 @@ pub fn accelerator_json(a: &AcceleratorAnswer) -> serde_json::Value {
     }
 }
 
-/// The registered kernel sets and whether each is usable on `s`.
-pub fn kernel_sets_json(s: &Substrate) -> serde_json::Value {
+/// The kernel sets and whether each is usable on `s`: the registered ones,
+/// then the served set, which has no fixed storage type and is certified by
+/// the arch id `arch` states (AI-S2).
+pub fn kernel_sets_json(
+    s: &Substrate,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
+) -> serde_json::Value {
+    let served = KernelSetId::MlxNetwork;
+    let rows = if s.backends.has(Backend::Mlx) {
+        cert_key(Backend::Mlx, s, arch).and_then(|key| {
+            let rows = network_rows(&key)?;
+            Ok(format!("ledger rows {} under key {key}", rows.join(", ")))
+        })
+    } else {
+        Err(OmError::Refused(
+            Ineligible::BackendNotCompiled(Backend::Mlx).to_string(),
+        ))
+    };
+    let (usable, detail) = match rows {
+        Ok(detail) => (true, detail),
+        Err(why) => (false, why.to_string()),
+    };
+    let served = serde_json::json!({
+        "name": served.name(),
+        "class": KernelClass::Throughput.name(),
+        "backend": Backend::Mlx.name(),
+        "storage": null,
+        "usable": usable,
+        "detail": detail,
+    });
     REGISTRY
         .iter()
         .map(|set| {
@@ -1075,6 +1217,7 @@ pub fn kernel_sets_json(s: &Substrate) -> serde_json::Value {
                 "detail": detail,
             })
         })
+        .chain([served])
         .collect()
 }
 
@@ -1264,6 +1407,55 @@ mod tests {
             let text = arch_report(&machine, &arch);
             assert!(text.contains(line), "{text}");
         }
+    }
+
+    /// GET /v1/engine lists the served set beside the oracle, usable only
+    /// where a row was read on the device's arch id.
+    #[test]
+    fn the_kernel_sets_list_states_the_served_set() {
+        let (machine, metal) = m1_mlx();
+        let list = |machine: &Substrate, id: &str| {
+            let id = om_ir::substrate::ArchId::new(id).unwrap();
+            let arch = AcceleratorArch::from_masks(metal.kind, Some(id), 0, 0, 0, 0, None);
+            kernel_sets_json(machine, &arch.map(Some))
+        };
+        let sets = list(&machine, "applegpu_g13g");
+        assert_eq!(sets[0]["name"], "reference-oracle");
+        assert_eq!(
+            sets[1],
+            serde_json::json!({
+                "name": "mlx-network",
+                "class": "throughput",
+                "backend": "mlx",
+                "storage": null,
+                "usable": true,
+                "detail": "ledger rows R-030, R-036 under key mlx@applegpu_g13g",
+            })
+        );
+        let other = list(&machine, "applegpu_g15s");
+        assert_eq!(other[1]["usable"], false);
+        let why = other[1]["detail"].as_str().unwrap();
+        assert!(
+            why.contains("no parity receipt for mlx@applegpu_g15s"),
+            "{why}"
+        );
+        let without = Substrate {
+            backends: om_ir::substrate::Backends::of(&[Backend::Reference]),
+            ..machine
+        };
+        let none = list(&without, "applegpu_g13g");
+        assert_eq!(none[1]["usable"], false);
+    }
+
+    /// AI-M0: a device that reports a working set leaves no budget to state.
+    #[test]
+    fn the_machine_report_names_no_budget_hole_where_a_working_set_is_read() {
+        let (machine, metal) = m1_mlx();
+        let line = "device memory budget (the operator states it)";
+        let with = report(&machine, &AcceleratorAnswer::Device(metal));
+        assert!(!with.contains(line), "{with}");
+        let without = report(&machine, &AcceleratorAnswer::NoDevice);
+        assert!(without.contains(line), "{without}");
     }
 
     #[test]

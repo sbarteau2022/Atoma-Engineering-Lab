@@ -16,9 +16,9 @@
 
 use om_intel::kernels::Machine;
 use om_intel::{
-    fit, page_bytes, per_sequence_bytes, resolve, reuse_checkpoints, select_kernels, size_memory,
-    thread_plan, Completion, Evidence, KernelClass, KernelSetId, Note, Operator, Purpose, RuleId,
-    Style, PAGE_TOKENS,
+    device_budget, fit, page_bytes, per_sequence_bytes, resolve, reuse_checkpoints, select_kernels,
+    size_memory, thread_plan, Completion, DeviceBudget, Evidence, KernelClass, KernelSetId, Note,
+    Operator, Purpose, RuleId, Style, PAGE_TOKENS,
 };
 use om_ir::model::{Dtype, LayerKind};
 use om_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
@@ -246,10 +246,12 @@ fn the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled() {
     // `tokenizer_plan`, not from the model description this plan is built on,
     // and must not appear here. AI-S2 (packet SV-1) keys parity receipts by
     // (backend, arch id) and is read by `cert_key`; no plan value comes from
-    // it until selection moves from AI-S1 onto it, so it is exempt too.
+    // it until selection moves from AI-S1 onto it, so it is exempt too. AI-M0
+    // is the device budget: this plan is the oracle's, whose budget is the
+    // operator's statement.
     let values = a.values();
     for rule in RuleId::ALL {
-        let exempt = matches!(rule, RuleId::X1 | RuleId::X2 | RuleId::S2);
+        let exempt = matches!(rule, RuleId::X1 | RuleId::X2 | RuleId::S2 | RuleId::M0);
         assert_eq!(
             values.iter().any(|v| v.rule == *rule),
             !exempt,
@@ -427,6 +429,38 @@ fn the_m1_cannot_hold_the_35b_checkpoint_and_says_so_with_the_numbers() {
         refused(size_memory(&qwen36(), Dtype::Bf16, &op)),
         "intel.memory: the model does not fit the device budget (device_budget_bytes=8589934592, \
          weights_bytes=20003810181, working_reserve_bytes=1073741824)"
+    );
+}
+
+/// Rule AI-M0 on the working set the M1 reported (R-006).
+#[test]
+fn the_device_budget_is_the_working_set_or_the_operators_lower_number() {
+    const SET: u64 = 5_726_633_984;
+    let budget = |bytes, evidence| Ok(DeviceBudget { bytes, evidence });
+    assert_eq!(
+        device_budget(Some(SET), None),
+        budget(SET, Evidence::Probed)
+    );
+    assert_eq!(
+        device_budget(Some(SET), Some(SET)),
+        budget(SET, Evidence::Declared)
+    );
+    assert_eq!(
+        device_budget(Some(SET), Some(GIB)),
+        budget(GIB, Evidence::Declared)
+    );
+    assert_eq!(
+        refused(device_budget(Some(SET), Some(SET + 1))),
+        "intel.budget: the stated device budget is above the working set the device reports \
+         (stated=5726633985, working_set_bytes=5726633984)"
+    );
+    assert_eq!(
+        device_budget(None, Some(GIB)),
+        budget(GIB, Evidence::Declared)
+    );
+    assert_eq!(
+        device_budget(None, None),
+        Err(OmError::hole(HoleId::Accel01))
     );
 }
 

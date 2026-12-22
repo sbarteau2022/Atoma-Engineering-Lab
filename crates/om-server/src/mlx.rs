@@ -68,15 +68,19 @@ use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, discover_towers, discover_weights, template, vocabulary, Towers};
 use om_drive::{EngineSpec, Executor, MlxSource};
 use om_engine_sys::engine::{AttnRead, MlxSettings, MoePath, TestArm};
+use om_engine_sys::weights::WeightsDesc;
 use om_intel::kernels::{bind_bands, needs, BoundBands, Machine, Registry};
-use om_intel::{certify_bound, served_bands, size_memory, Certified, Operator, Purpose};
+use om_intel::{
+    certify_bound, device_budget, fit, per_sequence_bytes, served_bands, size_memory, Certified,
+    DeviceBudget, Evidence, Note, Operator, Purpose, RuleId,
+};
 use om_ir::core::{
     AdapterDigest, ElementTypes, Fact, KernelFamily, KernelTypes, MathClass, NumericProfile,
 };
 use om_ir::core::{BandId, KernelChoice, NotReportedReason, Phase, Reported};
 use om_ir::kernel::{Band, KernelVariant, Operation};
 use om_ir::model::{Dtype, ModelFacts};
-use om_ir::substrate::{AcceleratorArch, AcceleratorKind};
+use om_ir::substrate::{Accelerator, AcceleratorArch, AcceleratorKind};
 use om_ir::{HoleId, OmError};
 use om_sched::determinism::Mode as DetMode;
 use om_sched::types::SchedulerConfig;
@@ -381,6 +385,9 @@ pub struct MlxConfig {
     /// `None`: what the device budget holds, at most [`DEFAULT_MAX_RUNNING`].
     /// `Some`: the operator's `--max-running`.
     pub max_running: Option<u32>,
+    /// The operator's `--device-budget`, which lowers the device's working
+    /// set (rule AI-M0). `None`: the working set.
+    pub device_budget_bytes: Option<u64>,
     pub max_waiting: u32,
     pub ingress: usize,
     pub queue: usize,
@@ -432,6 +439,7 @@ impl Default for MlxConfig {
             context_tokens: 8192,
             working_reserve_bytes: 1 << 30,
             max_running: None,
+            device_budget_bytes: None,
             max_waiting: 128,
             ingress: 64,
             queue: 128,
@@ -815,15 +823,41 @@ pub fn settings(facts: &MlxFacts) -> MlxSettings {
     }
 }
 
+/// The row of the checkpoint under `weights_digest`, its weights descriptor
+/// and the facts it is attached with.
+pub(crate) fn checkpoint_facts(
+    dir: &Path,
+    weights_digest: &[u8; 32],
+) -> Result<(&'static Proven, WeightsDesc, MlxFacts), OmError> {
+    let proof = proven(weights_digest)?;
+    let weights = discover_weights(dir)?;
+    let facts = read_facts(&discover_towers(dir, &weights.prefix)?, proof)?;
+    Ok((proof, weights, facts))
+}
+
+/// The row and known answer of `device`, and `facts` naming that row as the
+/// page size's source (the size is the same in every row of a checkpoint).
+pub(crate) fn on_device(
+    proof: &'static Proven,
+    mut facts: MlxFacts,
+    device: AcceleratorKind,
+) -> Result<(DeviceProof, MlxFacts), OmError> {
+    let device_proof = proof.on(device)?;
+    facts.page_tokens.source = Source::Proof {
+        row: device_proof.row,
+        field: "page_tokens",
+        files: device_proof.run_files,
+    };
+    Ok((device_proof, facts))
+}
+
 /// Reads the folder, hashes its weight files and attaches the identity.
 /// Refuses an unproven checkpoint before anything else is read from it.
 pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
     check_build(LINKED_MLX_VERSION)?;
     let checkpoint = discover(dir)?;
     let weights_digest = checkpoint.weights_digest()?;
-    let proof = proven(&weights_digest)?;
-    let weights = discover_weights(dir)?;
-    let facts = read_facts(&discover_towers(dir, &weights.prefix)?, proof)?;
+    let (proof, weights, facts) = checkpoint_facts(dir, &weights_digest)?;
     // The served kernels, chosen through the registry for this machine
     // (K-R3); the executor's attention read follows from the choice.
     let substrate = om_engine_sys::describe()?;
@@ -837,19 +871,10 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
         &checkpoint.description.facts(),
         facts.page_tokens.value,
     )?;
-    // The row and the known answer of the device this build runs on.
     let device = accelerator.as_ref().map(|a| a.kind).ok_or_else(|| {
         OmError::Refused("server.mlx: kernels were bound with no device in the record".to_owned())
     })?;
-    let device_proof = proof.on(device)?;
-    // The page size is the same in every row of a checkpoint; its source is
-    // the row of the device served.
-    let mut facts = facts;
-    facts.page_tokens.source = Source::Proof {
-        row: device_proof.row,
-        field: "page_tokens",
-        files: device_proof.run_files,
-    };
+    let (device_proof, facts) = on_device(proof, facts, device)?;
     let mut elements = ElementTypes::for_model(
         &checkpoint.description.facts(),
         KernelTypes {
@@ -914,43 +939,135 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
     })
 }
 
-/// A scheduler configuration and where its running width came from.
+/// A scheduler configuration, where its running width came from, and the
+/// memory it was sized against (rule AI-M0).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Planned {
     pub sched: SchedulerConfig,
     pub max_running: Sourced<u32>,
+    pub budget: DeviceBudget,
+    pub working_reserve_bytes: u64,
+    /// The page pool and the snapshot store as the executor allocates them,
+    /// one array each.
+    pub page_pool_bytes: u64,
+    pub snapshot_store_bytes: u64,
+    /// The largest buffer the device reports.
+    pub max_buffer_bytes: Option<u64>,
 }
 
 impl Planned {
     /// The plan's facts as lines, for the start line and `GET /v1/engine`.
     pub fn lines(&self) -> Vec<AttachFact> {
-        vec![AttachFact {
-            name: "max_running",
-            value: self.max_running.value.to_string(),
-            source: self.max_running.source.to_string(),
-        }]
+        let line = |name: &'static str, value: String, source: Source| AttachFact {
+            name,
+            value,
+            source: source.to_string(),
+        };
+        let plan = |rule: &str| Source::Plan {
+            rule: rule.to_string(),
+        };
+        let m0 = RuleId::M0;
+        let budget = match self.budget.evidence {
+            Evidence::Declared => Source::Operator {
+                flag: "--device-budget (rule AI-M0, declared)",
+            },
+            e => plan(&format!(
+                "rule {m0}, {}: the working set the device reports",
+                e.name()
+            )),
+        };
+        let pool = plan(&format!("one array, held to max_buffer_bytes (rule {m0})"));
+        let mut lines = vec![
+            line(
+                "max_running",
+                self.max_running.value.to_string(),
+                self.max_running.source.clone(),
+            ),
+            line("device_budget_bytes", self.budget.bytes.to_string(), budget),
+            line(
+                "working_reserve_bytes",
+                self.working_reserve_bytes.to_string(),
+                plan("kept free for the forward pass, --working-reserve; unmeasured (H-CALIB-01)"),
+            ),
+            line(
+                "page_count",
+                self.sched.page_count.to_string(),
+                plan("max_running x the pages of one context"),
+            ),
+            line(
+                "snapshot_count",
+                self.sched.snapshot_count.to_string(),
+                plan("max_running x the snapshots of one sequence"),
+            ),
+            line(
+                "page_pool_bytes",
+                self.page_pool_bytes.to_string(),
+                pool.clone(),
+            ),
+            line(
+                "snapshot_store_bytes",
+                self.snapshot_store_bytes.to_string(),
+                pool,
+            ),
+            line(
+                "max_buffer_bytes",
+                self.max_buffer_bytes
+                    .map_or("not reported".to_string(), |n| n.to_string()),
+                plan("the largest buffer the device reports"),
+            ),
+        ];
+        let unchecked = self
+            .max_buffer_bytes
+            .is_none()
+            .then_some(Note::BufferLimitUnreported);
+        lines.extend(
+            std::iter::once(Note::NoBudgetMargin)
+                .chain(unchecked)
+                .map(|n| line("note", n.to_string(), plan(&format!("rule {m0}")))),
+        );
+        lines
     }
 }
 
 /// The scheduler's configuration: the width from the device budget, and the
 /// settings that make a reply independent of the load (module documentation).
-/// `model` is the checkpoint's description, `facts` what it was attached with.
+/// `model` is the checkpoint's description, `facts` what it was attached with,
+/// `working_set_bytes` a device's working set with no largest buffer stated.
 pub fn plan(
     model: &ModelFacts,
     facts: &MlxFacts,
     weights_bytes: u64,
-    device_budget_bytes: Option<u64>,
+    working_set_bytes: Option<u64>,
     cfg: &MlxConfig,
 ) -> Result<SchedulerConfig, OmError> {
-    plan_sourced(model, facts, weights_bytes, device_budget_bytes, cfg).map(|p| p.sched)
+    planned(model, facts, weights_bytes, working_set_bytes, None, cfg).map(|p| p.sched)
 }
 
-/// [`plan`], with the source of the running width.
+/// The plan `serve` starts with on `device`, each figure with its source.
+/// `om-server intel --purpose serve` prints this same plan.
 pub fn plan_sourced(
     model: &ModelFacts,
     facts: &MlxFacts,
     weights_bytes: u64,
-    device_budget_bytes: Option<u64>,
+    device: Option<&Accelerator>,
+    cfg: &MlxConfig,
+) -> Result<Planned, OmError> {
+    planned(
+        model,
+        facts,
+        weights_bytes,
+        device.and_then(|d| d.working_set_bytes),
+        device.and_then(|d| d.max_buffer_bytes),
+        cfg,
+    )
+}
+
+fn planned(
+    model: &ModelFacts,
+    facts: &MlxFacts,
+    weights_bytes: u64,
+    working_set_bytes: Option<u64>,
+    max_buffer_bytes: Option<u64>,
     cfg: &MlxConfig,
 ) -> Result<Planned, OmError> {
     let page_tokens = facts.page_tokens.value;
@@ -996,13 +1113,14 @@ pub fn plan_sourced(
     // this one. A stride of the whole context asks for one checkpoint each.
     let reserved_tokens = context_pages.saturating_mul(page_tokens);
     let intel_stride = |pages: u32| pages.saturating_mul(page_tokens) / om_intel::PAGE_TOKENS;
+    let budget = device_budget(working_set_bytes, cfg.device_budget_bytes)?;
     let memory = size_memory(
         model,
         facts.state_dtype.value,
         &Operator {
             purpose: Purpose::Serve,
             context_tokens: reserved_tokens,
-            device_budget_bytes,
+            device_budget_bytes: Some(budget.bytes),
             working_reserve_bytes: Some(cfg.working_reserve_bytes),
             weights_bytes: Some(weights_bytes),
             max_running: cfg.max_running,
@@ -1011,7 +1129,46 @@ pub fn plan_sourced(
             states_outside_pool: cfg.states_outside_pool(),
         },
     )?;
-    let max_running = match cfg.max_running {
+    // Each sequence's in-flight pair, and under the DAG its reuse checkpoints
+    // as the memory plan counted them.
+    let per_sequence_snapshots = match reuse_stride {
+        Some(_) => {
+            u32::try_from(memory.in_flight_snapshots + memory.reuse_checkpoints).map_err(|_| {
+                OmError::Refused(format!(
+                    "server.mlx: snapshots per sequence are above 32 bits (reuse_checkpoints={})",
+                    memory.reuse_checkpoints
+                ))
+            })?
+        }
+        None => 2,
+    };
+    let per_sequence_snapshots = if has_recurrent {
+        per_sequence_snapshots
+    } else {
+        0
+    };
+    // AI-M0's buffer clause. What one sequence puts in each pool, at the
+    // element types the executor allocates, and the sequences one buffer of
+    // the device then holds.
+    let page_sequence_bytes = per_sequence_bytes(
+        reserved_tokens,
+        om_intel::page_bytes(model, facts.kv_dtype.value),
+        0,
+        0,
+    );
+    let state_sequence_bytes =
+        u64::from(per_sequence_snapshots).saturating_mul(memory.snapshot_bytes);
+    let tightest = max_buffer_bytes.and_then(|limit| {
+        [
+            ("page pool", page_sequence_bytes),
+            ("snapshot store", state_sequence_bytes),
+        ]
+        .into_iter()
+        .filter(|(_, each)| *each > 0)
+        .map(|(pool, each)| (fit(limit, each), pool, each, limit))
+        .min_by_key(|t| t.0)
+    });
+    let mut max_running = match cfg.max_running {
         Some(n) => Sourced {
             value: n,
             source: Source::Operator {
@@ -1037,6 +1194,29 @@ pub fn plan_sourced(
             },
         },
     };
+    // The buffer clause lowers a width the rules chose; one the operator
+    // stated is refused.
+    let asked = u64::from(max_running.value);
+    if let Some((holds, pool, each, limit)) = tightest.filter(|t| asked > t.0) {
+        let why = format!(
+            "the {pool} is one array and {asked} sequences of {each} bytes are {} bytes, above \
+             the device's largest buffer (max_buffer_bytes={limit})",
+            asked.saturating_mul(each)
+        );
+        if cfg.max_running.is_some() || holds < u64::from(MIN_RUNNING) {
+            return Err(OmError::Refused(format!(
+                "server.mlx: {}: {why}",
+                RuleId::M0
+            )));
+        }
+        max_running = Sourced {
+            // Below the width asked about, which is 32 bits.
+            value: holds as u32,
+            source: Source::Plan {
+                rule: format!("rule {}: {why}", RuleId::M0),
+            },
+        };
+    }
     let sourced_width = max_running.clone();
     let max_running = max_running.value;
     if max_running < MIN_RUNNING {
@@ -1053,28 +1233,11 @@ pub fn plan_sourced(
             ))
         })
     };
-    // Each sequence's in-flight pair, and under the DAG its reuse checkpoints
-    // as the memory plan counted them.
-    let per_sequence_snapshots = match reuse_stride {
-        Some(_) => {
-            u32::try_from(memory.in_flight_snapshots + memory.reuse_checkpoints).map_err(|_| {
-                OmError::Refused(format!(
-                    "server.mlx: snapshots per sequence are above 32 bits (reuse_checkpoints={})",
-                    memory.reuse_checkpoints
-                ))
-            })?
-        }
-        None => 2,
-    };
     let (prefix_cache, prefix_index) = cfg.prefix.sched();
     let sched = SchedulerConfig {
         page_tokens,
         page_count: product(max_running, context_pages, "the page count")?,
-        snapshot_count: if has_recurrent {
-            product(max_running, per_sequence_snapshots, "the snapshot count")?
-        } else {
-            0
-        },
+        snapshot_count: product(max_running, per_sequence_snapshots, "the snapshot count")?,
         vocab_size: model.vocab_size,
         has_recurrent,
         mode: DetMode::Deterministic,
@@ -1089,8 +1252,14 @@ pub fn plan_sourced(
         checkpoint_stride: has_recurrent.then_some(reuse_stride.unwrap_or(context_pages)),
     };
     Ok(Planned {
-        sched,
         max_running: sourced_width,
+        budget,
+        working_reserve_bytes: cfg.working_reserve_bytes,
+        // At most one buffer each where the device states one.
+        page_pool_bytes: u64::from(max_running).saturating_mul(page_sequence_bytes),
+        snapshot_store_bytes: u64::from(max_running).saturating_mul(state_sequence_bytes),
+        max_buffer_bytes,
+        sched,
     })
 }
 
@@ -1117,7 +1286,11 @@ pub fn check_overlap(cfg: &MlxConfig, sched: &SchedulerConfig, lane: bool) -> Re
 
 /// What an attached engine states about itself: the facts it was attached
 /// with, what was planned, and the receipts its kernels are served under.
-fn attach_lines(facts: &MlxFacts, planned: &Planned, kernels: &ServedKernels) -> Vec<AttachFact> {
+pub(crate) fn attach_lines(
+    facts: &MlxFacts,
+    planned: &Planned,
+    kernels: &ServedKernels,
+) -> Vec<AttachFact> {
     let mut lines = facts.lines();
     lines.extend(planned.lines());
     lines.push(kernels.line());
@@ -1125,10 +1298,10 @@ fn attach_lines(facts: &MlxFacts, planned: &Planned, kernels: &ServedKernels) ->
 }
 
 /// Starts the MLX backend for an attached checkpoint ([`Backend::start`]).
-/// `device_budget_bytes` is the accelerator record's working set.
+/// `device` is the accelerator record the plan is sized against.
 pub fn start(
     attached: Attached,
-    device_budget_bytes: Option<u64>,
+    device: Option<&Accelerator>,
     cfg: &MlxConfig,
     run_dir: &Path,
 ) -> Result<(Backend, EngineHandle), OmError> {
@@ -1145,13 +1318,7 @@ pub fn start(
         source.overlap = cfg.overlap;
         source.state_residency = cfg.state_residency;
     }
-    let planned = plan_sourced(
-        &spec.model.facts(),
-        &facts,
-        weights_bytes,
-        device_budget_bytes,
-        cfg,
-    )?;
+    let planned = plan_sourced(&spec.model.facts(), &facts, weights_bytes, device, cfg)?;
     check_overlap(cfg, &planned.sched, spec.draft.is_some())?;
     let lines = attach_lines(&facts, &planned, &kernels);
     let backend = BackendConfig {
@@ -1461,10 +1628,9 @@ mod tests {
     // ------------------------------------------------------------ kernels
 
     use om_ir::core::Fact;
-    use om_ir::model::{FfnKind, WeightFormat};
+    use om_ir::model::{FfnKind, LayerKind, WeightFormat};
     use om_ir::substrate::{
-        Accelerator, AcceleratorArch, AcceleratorKind, Arch, ArchId, Backend, Backends, Os,
-        Substrate,
+        AcceleratorArch, AcceleratorKind, Arch, ArchId, Backend, Backends, Os, Substrate,
     };
 
     /// The M1 of ledger row R-006 with the MLX backend compiled in.
@@ -1560,7 +1726,8 @@ mod tests {
             context_tokens: 2048,
             ..MlxConfig::default()
         };
-        let planned = plan_sourced(&hybrid(), &mlx(), 1 << 30, Some(1024 << 30), &cfg).unwrap();
+        let device = reports(1024 << 30, None);
+        let planned = plan_sourced(&hybrid(), &mlx(), 1 << 30, Some(&device), &cfg).unwrap();
         for (substrate, accelerator, value, source) in [
             (substrate, metal, "R-030|R-036", "mlx@applegpu_g13g"),
             (cloud, cpu, "R-050", "mlx@mlx-cpu:x86_64"),
@@ -1649,8 +1816,11 @@ mod tests {
                 checkpoint_stride: Some(256),
                 states_outside_pool: 0,
             };
-            let mut text = String::new();
-            crate::intel::write_activation(&mut text, &machine, &arch, &dense_4bit(), &operator);
+            let cfg = MlxConfig {
+                context_tokens: 4096,
+                ..MlxConfig::default()
+            };
+            let text = serving_report(&machine, &arch, &dense_4bit(), 625_000_000, &cfg);
             assert!(text.contains("  kernel_set=mlx-network ["), "{id}\n{text}");
             assert!(
                 text.contains("  linear -> ") && text.contains("  parity_receipts=R-0"),
@@ -2253,7 +2423,8 @@ mod tests {
                 max_running,
                 ..MlxConfig::default()
             };
-            let p = plan_sourced(&facts, &mlx(), 1 << 30, Some(bytes), &cfg).ok()?;
+            let device = reports(bytes, None);
+            let p = plan_sourced(&facts, &mlx(), 1 << 30, Some(&device), &cfg).ok()?;
             assert_eq!(p.lines()[0].name, "max_running");
             Some((p.max_running.value, p.lines()[0].source.clone()))
         };
@@ -2363,5 +2534,259 @@ mod tests {
             ..PROVEN[0]
         };
         assert_eq!(read_facts(&proven_towers(), &twice).unwrap(), mlx());
+    }
+
+    // ------------------------------------------------------------ AI-M0
+
+    /// The M1's record with another working set and largest buffer: a test
+    /// input, not a device anyone probed.
+    fn reports(working_set: u64, max_buffer_bytes: Option<u64>) -> Accelerator {
+        Accelerator {
+            working_set_bytes: Some(working_set),
+            max_buffer_bytes,
+            ..m1_metal()
+        }
+    }
+
+    /// The baseline model, Qwen3.5-0.8B, as ledger row R-008 recorded it: 24
+    /// layers, 6 full attention (2 K/V heads of 256, ONE_MIND.md §3.7) and 18
+    /// gated-delta holding 5,050,368 state elements a sequence, vocabulary
+    /// 248,320. The layer records are the 35B extract's with those figures.
+    fn baseline() -> ModelFacts {
+        let mut facts = dense_4bit();
+        let of = |kind| *facts.layers.iter().find(|l| l.kind == kind).unwrap();
+        let mut attention = of(LayerKind::FullAttention);
+        (attention.kv_heads, attention.head_dim) = (2, 256);
+        let mut delta = of(LayerKind::GatedDelta);
+        delta.state_elems = 5_050_368 / 18;
+        facts.layers = (0..24)
+            .map(|i| if i % 4 == 3 { attention } else { delta })
+            .collect();
+        facts.vocab_size = 248_320;
+        facts
+    }
+
+    /// Tensor bytes of the two proven checkpoints' weight files, 4-bit and
+    /// 8-bit (`evidence/weights/m1/*-stdout-facts-20261213.txt`).
+    const BASELINE_WEIGHTS: [u64; 2] = [625_124_032, 1_001_071_296];
+
+    /// H-INT-2: on the M1 of R-006 both baseline checkpoints are planned as
+    /// they were when the server passed the working set with no rule: width 4,
+    /// 512 pages, 8 snapshots. Neither pool is near the largest buffer.
+    #[test]
+    fn the_m1_plans_the_baseline_as_before_with_the_budget_rule_named() {
+        for (weights, fits) in BASELINE_WEIGHTS.into_iter().zip([12, 11]) {
+            let cfg = MlxConfig::default();
+            let p = plan_sourced(&baseline(), &mlx(), weights, Some(&m1_metal()), &cfg).unwrap();
+            let before = plan(&baseline(), &mlx(), weights, Some(5_726_633_984), &cfg).unwrap();
+            assert_eq!(p.sched, before);
+            assert_eq!(
+                (
+                    p.sched.max_running,
+                    p.sched.page_count,
+                    p.sched.snapshot_count
+                ),
+                (4, 512, 8)
+            );
+            assert_eq!(
+                p.max_running.source.to_string(),
+                format!(
+                    "memory plan: the default cap, the widest width served in R-033 and R-035 \
+                     (fits={fits})"
+                )
+            );
+            assert_eq!(
+                (p.page_pool_bytes, p.snapshot_store_bytes),
+                (512 * 786_432, 8 * 20_201_472)
+            );
+            let lines = p.lines();
+            let line = |name: &str| {
+                let f = lines.iter().find(|f| f.name == name).unwrap();
+                (f.value.as_str(), f.source.as_str())
+            };
+            assert_eq!(
+                line("device_budget_bytes"),
+                (
+                    "5726633984",
+                    "memory plan: rule AI-M0, probed: the working set the device reports"
+                )
+            );
+            assert_eq!(line("page_pool_bytes").0, "402653184");
+            assert_eq!(line("snapshot_store_bytes").0, "161611776");
+            assert_eq!(line("max_buffer_bytes").0, "4294967296");
+            let notes: Vec<&str> = lines
+                .iter()
+                .filter(|f| f.name == "note")
+                .map(|f| f.value.as_str())
+                .collect();
+            assert_eq!(notes, [Note::NoBudgetMargin.to_string()]);
+        }
+    }
+
+    /// The buffer clause, page pool. A page of the 35B extract is 64 tokens x
+    /// 20,480 bytes in bf16, and a context of 65,536 tokens takes 1,024.
+    #[test]
+    fn the_page_pool_is_held_to_the_largest_buffer_in_the_bytes_allocated() {
+        const SEQUENCE: u64 = 1024 * 64 * 20_480;
+        let cfg = MlxConfig {
+            context_tokens: 65_536,
+            ..MlxConfig::default()
+        };
+        let plan_on = |max_buffer, cfg: &MlxConfig| {
+            let device = reports(1 << 40, max_buffer);
+            plan_sourced(&hybrid(), &mlx(), 1 << 30, Some(&device), cfg)
+        };
+        // Four sequences exactly: the clause changes nothing.
+        let exact = plan_on(Some(4 * SEQUENCE), &cfg).unwrap();
+        assert_eq!(
+            (exact.sched.max_running, exact.page_pool_bytes),
+            (4, 4 * SEQUENCE)
+        );
+        // One byte less: three, and the plan says why with both numbers.
+        let held = plan_on(Some(4 * SEQUENCE - 1), &cfg).unwrap();
+        assert_eq!(
+            (held.sched.max_running, held.sched.page_count),
+            (3, 3 * 1024)
+        );
+        assert_eq!(
+            held.max_running.source.to_string(),
+            "memory plan: rule AI-M0: the page pool is one array and 4 sequences of 1342177280 \
+             bytes are 5368709120 bytes, above the device's largest buffer \
+             (max_buffer_bytes=5368709119)"
+        );
+        // The operator's width is refused, not lowered.
+        let four = MlxConfig {
+            max_running: Some(4),
+            ..cfg.clone()
+        };
+        let e = plan_on(Some(4 * SEQUENCE - 1), &four)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.starts_with("server.mlx: AI-M0: the page pool is one array and 4 sequences")
+                && e.contains("5368709120 bytes")
+                && e.ends_with("(max_buffer_bytes=5368709119)"),
+            "{e}"
+        );
+        // Fewer than the server batches: refused.
+        let e = plan_on(Some(2 * SEQUENCE - 1), &cfg)
+            .unwrap_err()
+            .to_string();
+        assert!(e.starts_with("server.mlx: AI-M0: the page pool"), "{e}");
+        // A device that states no largest buffer: planned, and said.
+        let open = plan_on(None, &cfg).unwrap();
+        assert_eq!(open.sched.max_running, 4);
+        let lines = open.lines();
+        assert!(lines
+            .iter()
+            .any(|f| f.name == "max_buffer_bytes" && f.value == "not reported"));
+        assert!(lines
+            .iter()
+            .any(|f| f.name == "note" && f.value == Note::BufferLimitUnreported.to_string()));
+    }
+
+    /// The buffer clause, snapshot store: one array too, in f32. Under the
+    /// DAG with a checkpoint every 4 pages, a context of 4,096 tokens keeps
+    /// 2 + 16 states of 65,863,680 bytes a sequence.
+    #[test]
+    fn the_snapshot_store_is_held_to_the_largest_buffer_too() {
+        const SEQUENCE: u64 = 18 * 65_863_680;
+        let cfg = MlxConfig {
+            context_tokens: 4096,
+            prefix: PrefixChoice::Dag,
+            checkpoint_stride: Some(4),
+            ..MlxConfig::default()
+        };
+        let device = reports(1 << 40, Some(4 * SEQUENCE - 1));
+        let p = plan_sourced(&hybrid(), &mlx(), 1 << 30, Some(&device), &cfg).unwrap();
+        assert_eq!((p.sched.max_running, p.sched.snapshot_count), (3, 3 * 18));
+        assert_eq!(p.snapshot_store_bytes, 3 * SEQUENCE);
+        let why = p.max_running.source.to_string();
+        assert!(why.contains("the snapshot store is one array"), "{why}");
+    }
+
+    /// The operator's number lowers the budget the plan divides, and a number
+    /// above the working set is refused with both.
+    #[test]
+    fn the_operators_budget_lowers_the_plan_and_never_raises_it() {
+        let plan_with = |stated| {
+            let cfg = MlxConfig {
+                device_budget_bytes: stated,
+                ..MlxConfig::default()
+            };
+            plan_sourced(
+                &baseline(),
+                &mlx(),
+                BASELINE_WEIGHTS[0],
+                Some(&m1_metal()),
+                &cfg,
+            )
+        };
+        // Room for two sequences of 322,535,424 bytes after weights and reserve.
+        let two = 625_124_032 + (1 << 30) + 2 * 322_535_424;
+        let p = plan_with(Some(two)).unwrap();
+        assert_eq!((p.sched.max_running, p.budget.bytes), (2, two));
+        let budget = &p.lines()[1];
+        assert_eq!(
+            (budget.name, budget.source.as_str()),
+            (
+                "device_budget_bytes",
+                "operator: --device-budget (rule AI-M0, declared)"
+            )
+        );
+        let e = plan_with(Some(5_726_633_985)).unwrap_err().to_string();
+        assert!(
+            e.contains("stated=5726633985, working_set_bytes=5726633984"),
+            "{e}"
+        );
+    }
+
+    /// The serving report on `machine`, the checkpoint standing for one of
+    /// `weights` tensor bytes under the first PR-MLX-3 row.
+    fn serving_report(
+        machine: &Machine<'_>,
+        arch: &Result<Option<AcceleratorArch>, OmError>,
+        facts: &ModelFacts,
+        weights: u64,
+        cfg: &MlxConfig,
+    ) -> String {
+        let mut text = String::new();
+        let checkpoint = || Ok((&PROVEN[0], mlx(), weights));
+        crate::intel::write_served(&mut text, machine, arch, facts, checkpoint, cfg);
+        text
+    }
+
+    /// `intel --purpose serve` prints, with no budget typed, the lines the
+    /// server attaches with; it prints no second memory plan.
+    #[test]
+    fn intel_prints_the_plan_the_server_starts_with() {
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let arch = arch_of(&machine);
+        let cfg = MlxConfig::default();
+        let text = serving_report(&machine, &arch, &baseline(), BASELINE_WEIGHTS[0], &cfg);
+        let served = served_kernels(&machine, &arch, &baseline(), page()).unwrap();
+        let planned =
+            plan_sourced(&baseline(), &mlx(), BASELINE_WEIGHTS[0], Some(&metal), &cfg).unwrap();
+        for f in attach_lines(&mlx(), &planned, &served) {
+            let line = format!("  {}={} [{}]\n", f.name, f.value, f.source);
+            assert!(text.contains(&line), "missing {line}in\n{text}");
+        }
+        assert_eq!(text.matches("max_running=").count(), 1, "{text}");
+        assert!(!text.contains("usable_bytes=4"), "{text}");
+        assert!(!text.contains("page_tokens=16"), "{text}");
+        // Refusals are the server's too.
+        let high = MlxConfig {
+            device_budget_bytes: Some(1 << 40),
+            ..cfg
+        };
+        let text = serving_report(&machine, &arch, &baseline(), BASELINE_WEIGHTS[0], &high);
+        assert!(
+            text.starts_with("  not resolved: intel.budget: the stated device budget is above"),
+            "{text}"
+        );
     }
 }
