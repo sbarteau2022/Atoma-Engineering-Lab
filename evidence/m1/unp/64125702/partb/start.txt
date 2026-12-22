@@ -1,0 +1,12 @@
+8bit-1-BASE start_s 6.23
+8bit-2-PACKED start_s 5.93
+8bit-3-NEW start_s 5.96
+8bit-4-NEW start_s 5.86
+8bit-5-PACKED start_s 6.3
+8bit-6-BASE start_s 6.35
+4bit-1-BASE start_s 5.3
+4bit-2-PACKED start_s 5.45
+4bit-3-NEW start_s 5.18
+4bit-4-NEW start_s 5.08
+4bit-5-PACKED start_s 5.17
+4bit-6-BASE start_s 5.26
