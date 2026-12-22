@@ -1,37 +1,43 @@
 # Atoma-Engineering-Lab
 
-One home for the unified Atoma system: an agentic harness with replay as a first-class ability, and a deterministic, persistent inference engine built to be model-agnostic (today the served path admits only the two Qwen3.5-0.8B checkpoints, 4-bit and 8-bit, that passed PR-MLX-3) (Rust and Tokio scheduler, C++/Metal core). The twelve earlier Atoma repositories are read-only sources, brought in through an audited intake and then decommissioned.
+<!-- block:intro -->
+One home for the unified Atoma system: an agentic harness with replay as a first-class ability, and a deterministic, persistent inference engine (Rust and Tokio scheduler, C++/Metal core). The engine is built to be model-agnostic; today the served path admits only the two Qwen3.5-0.8B checkpoints (4-bit, 8-bit) that passed PR-MLX-3. The twelve earlier Atoma repositories are read-only sources, brought in through an audited intake.
 
-**The plan is one file: [ONE_MIND.md](ONE_MIND.md).** Design, rules, gates, preregistrations, packets, results ledger and lessons all live there; if it is not in that file, it is not decided. The one companion is [FRONTIER.md](FRONTIER.md), summaries of other people's published work only. Nothing in it is a result of this system.
+**The plan is one file: [ONE_MIND.md](ONE_MIND.md).** Design, rules, gates, preregistrations, packets, results ledger and lessons live there; if it is not there, it is not decided. [FRONTIER.md](FRONTIER.md) holds summaries of other people's published work only. ONE_MIND §8.8 is the inventory of every implementation, §8.9 the deletion register.
 
-**Contents:** [Where things stand](#where-things-stand) · [How the pieces fit](#how-the-pieces-fit) · [Build and test](#build-and-test) · [Repository map](#repository-map) · [How work is done](#how-work-is-done) · [Independent reviews](#independent-reviews). ONE_MIND.md opens with a generated index of its own; its §8.8 is the inventory of every implementation (wired, benched, what it uses, next push) and §8.9 the deletion register.
+Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list`, then `get`, `set` or `replace` one block (see the script's help).
+<!-- /block:intro -->
 
 ## Where things stand
 
+<!-- block:status -->
 <!-- readme-facts: ledger=46 prereg=18 crates=25 -->
 
-Plan v0.6.10 (draft, awaiting owner review). Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit). No claim about performance against other servers is in our favour yet.
+Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
 | Area | State | Evidence |
 |---|---|---|
-| Model forward pass (MLX executor) | **Passes** PR-MLX-3 against a float32 reference. PR-MLX-1 and PR-MLX-2 failed earlier and stay failed. | R-020, R-022, R-030 |
+| Model forward pass (MLX) | **Passes** PR-MLX-3 against a float32 reference; PR-MLX-1 and PR-MLX-2 failed and stay failed. | R-020, R-022, R-030 |
 | Serving real tokens | Greedy replies equal the same prompt served alone, 400 of 400, with arrivals mid-generation. | R-033, R-034 |
-| Live requests at the edge | No thread per live request: 10 to 11 process threads from 64 to 4,096 live requests, where the old pump held one each (about 140 at 252). The 256 cap is gone. Cloud CPU, reference engine; not a speed claim, not yet run on the M1. | R-041 |
-| Speed against mlx-lm and oMLX | **Lost** 72 of 72 verdicts. No cross-request batching yet, 64-token prefill pieces. | R-035 |
-| Batched verify and rollback | Exact at 2, 4, 8 and 16 rows. A lookup draft lane exists behind `--draft lookup`, off by default and on the reference engine only; the MLX arm still refuses drafts. Timed on the M1 under PR-SPEC-S1: one verify pass costs 1.26 to 1.28 single steps at 2 rows and 1.79 to 1.81 at 4 (8-bit), but 13.9 to 14.2 at 8 rows; H1 missed, H2 and H4 hold; the cause at 8 and 16 rows is unmeasured. | R-036, R-042, b1-lane-R15 |
-| Typed context DAG reuse | Exact on served path (48 reuses, 444 pages byte-equal). Nothing about speed. | R-037 |
-| What to keep in the K/V cache | Simulated on 24 recorded agent sessions (frozen PR-MEM-1): the owner's value-density rule recomputes 18% fewer prompt ids than LRU (median of 10 seeds), against a 28.5% ceiling. Not yet run on the engine. | R-043 |
-| Relational lookup over the DAG | Open. Inside single sessions the walk reduces to most-recent-first (R-044). Across sessions (frozen PR-MEM-2B) the joined graph of sessions, files and symbols reads tree-like, and a half-hyperbolic, half-flat space fits it 21.5% better than a flat one while type-preserving rewired copies gain at most 2.5% (frozen PR-SIG-2). That is a fit, not retrieval: the walk is never below recency and above it in 2 of 8 held sessions, too few to decide, and the hyperbolic lookup arm is not yet run. | R-044, R-045, R-046 |
-| Paged decode read | **Closed** on the M1 under PR-PAGED-3. Cause found: the pages are free; reading the new token apart from the cache costs 28 to 51 percent. A write-first read (PR-PAGED-5) is frozen and built (PR 98); its M1 sitting is owed. | R-038, R-039, R-040 |
-| Memory geometry | Hyperbolicity gates run. On the one code graph tested, all-hyperbolic beat flat and mixed curvature, so the mixed-curvature bet failed (fits not fully converged). | R-024, R-028, R-029 |
-| Harness | Fail-closed engine, MCP and model edges, chained receipts and replay. The agent loop has run on `om-server` with a real model; three recorded runs replay from their files. | harness-R15, a-1-harness-server-R15 |
+| Live requests at the edge | No thread per live request: 10 to 11 threads from 64 to 4,096 live requests; the 256 cap is gone. Cloud CPU, reference engine. | R-041 |
+| Speed against mlx-lm and oMLX | **Lost** 72 of 72 verdicts (no cross-request batching then, 64-token prefill pieces). | R-035 |
+| Batched verify and rollback | Exact at 2 to 16 rows. One verify pass costs 1.26 to 1.28 single steps at 2 rows, 1.79 to 1.81 at 4, 13.9 to 14.2 at 8 (cause unmeasured). Lookup draft lane off by default, reference engine only. | R-036, R-042 |
+| Typed context DAG reuse | Exact on the served path (48 reuses, 444 pages byte-equal). Nothing about speed. | R-037 |
+| What to keep in the K/V cache | Simulated on 24 recorded agent sessions: the value-density rule recomputes 18% fewer prompt ids than LRU, against a 28.5% ceiling. Not yet run on the engine. | R-043 |
+| Relational lookup over the DAG | Open. In one session the walk reduces to most-recent-first. Across sessions the graph reads tree-like and a half-hyperbolic space fits it 21.5% better than a flat one; that is a fit, not retrieval. | R-044, R-045, R-046 |
+| Paged decode read | **Closed** on the M1 under PR-PAGED-3: reading the new token apart from the cache costs 28 to 51 percent. The write-first read (PR-PAGED-5) is frozen and merged; its M1 sitting is owed. | R-038, R-039, R-040 |
+| MLX memory | The engine reports what MLX's allocator holds and can cap its buffer cache (packet MEM-1). The cap is off until its M1 run sets a size. | ONE_MIND §8.4.22 |
+| Memory geometry | On the one code graph tested, all-hyperbolic beat flat and mixed curvature (fits not fully converged). | R-024, R-028, R-029 |
+| Harness | Fail-closed engine, MCP and model edges, chained receipts and replay; API models through the `om-server` relay. A labelled API track of PR-HAR-1 (61 tasks, decides nothing under PR-HAR-1): Beam 30/61, Nemotron 3.5 33/61 (a lower bound, throttled), every run replayed. | harness-R15, [results](evidence/harness/har1-api/live-2/RESULTS.txt) |
 | Boundary transducer | Ids equal to the reference tokenizer on every Unicode scalar and the baseline prompts. | R-019 |
-| Regulator | Receipts and replay built; runs in shadow mode; drift estimator is a named hole. | regulator-R15 |
+| Regulator | Receipts and replay built; shadow mode; drift estimator is a named hole. | regulator-R15 |
 
-The full ledger is [section 9](ONE_MIND.md); preregistrations are section 6, frozen by hash in [preregistrations.freeze](preregistrations.freeze).
+Full ledger: ONE_MIND §9. Preregistrations: §6, frozen by hash in [preregistrations.freeze](preregistrations.freeze).
+<!-- /block:status -->
 
 ## How the pieces fit
 
+<!-- block:architecture -->
 ```mermaid
 flowchart LR
     C[Client / harness] -->|HTTP/1.1, h2c, SSE| S[om-server]
@@ -45,45 +51,40 @@ flowchart LR
     E --> K[om-core<br/>chained receipts, replay]
 ```
 
-```mermaid
-flowchart LR
-    A[Source repo] --> B[Sandbox copy] --> C[Audit + literature deepdive]
-    C --> D[Refactor, no stubs] --> E[Parity proof vs source]
-    E --> F[Independent review R15] --> G[Certified, ledger row]
-```
+Every source moves through: sandbox copy, audit and literature deepdive, refactor (no stubs), parity proof against the source, independent review (R15), certification and a ledger row.
+<!-- /block:architecture -->
 
 ## Build and test
 
+<!-- block:build -->
 ```sh
-cargo test --workspace                # server edge, probe, resolver, discovery, transducer, harness, regulator
-cargo run -p om-server -- intel       # identify this machine and print what is resolved for it
-cargo run -p om-server -- intel --model ~/models/Qwen3.5-0.8B-8bit --purpose verify --context 8192 \
-    --device-budget 4GiB --working-reserve 512MiB
+cargo test -p <crate>                 # scoped to what changed; CI runs the whole workspace
+cargo run -p om-server -- intel       # identify this machine and what is resolved for it
 cargo run -p om-server -- --listen 127.0.0.1:4800
-
 native/rt/tests/run_tests.sh          # native suites under ASan + UBSan
-native/rt/tests/run_parity.sh         # intake parity: source against refactor
+python3 -I -B scripts/docs/check_readme.py   # this README against the repo
 ```
 
 Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokenizer`; the MLX paths need a Mac. Exact commands per measurement are in the ledger's Reproduce column.
+<!-- /block:build -->
 
 ## Repository map
 
+<!-- block:map -->
 | Path | Holds |
 |---|---|
-| `crates/` | 25 Rust crates (`om-*`): edge, pinned math, scheduler, intel, harness, code facts, telemetry, hosted library and export, short-term memory, regulator, DAG, transducer, gates |
+| `crates/` | 25 Rust crates (`om-*`): edge, pinned math, scheduler, intel, harness, code facts, telemetry, hosted library, memory, regulator, DAG, transducer, gates |
 | `native/rt/` | C++ engine core, C ABI, CPU oracle, MLX executor behind a feature |
-| `sandbox/` | Unchanged source copies at pinned commits, never built into the workspace |
+| `sandbox/` | Unchanged source copies at pinned commits, never built |
 | `evidence/` | Receipts per ledger row; `review/` holds one independent review per subject |
-| `scripts/` | Measurement and verification scripts named by the ledger |
-| `adjustment-log/` | A pull request's ONE_MIND §11 row, one `.row` file each, folded into §11 on main after the merge |
+| `scripts/` | Measurement, verification and docs scripts named by the ledger |
+| `adjustment-log/` | One ONE_MIND §11 row per pull request, folded into §11 after merge |
 
-Where each kind of file goes is [section 3.3](ONE_MIND.md) of the plan.
+Where each kind of file goes: ONE_MIND §3.3.
+<!-- /block:map -->
 
 ## How work is done
 
-Rule R22 in ONE_MIND §2, brigade style. The orchestrator splits work into scoped packets, gives them to subagents, audits each submission adversarially, tests it, certifies it and merges it, and alone marks dead code in §8.9. Subagents finish their scope, check edge cases and run their tests before they submit to a `submit/<topic>` branch. A scheduled janitor outside the loop deletes only what §8.9 marks, runs the tests, keeps this README and the index current, and checks that no synthetic code and no unseconded claim is in the tree. A separate agent writes engineering write-ups only for results certified as pushed to their limit.
-
-## Independent reviews
-
-Everything is reviewed by someone who did not write it (rule R15); the reviewer's text is kept unchanged under [evidence/review](evidence/review) next to a check of it against the code. Each file's own header states its verdict; this README does not restate them. Certification of a component is intake stage I9.
+<!-- block:process -->
+Rule R22 (ONE_MIND §2): ground each change in the frontier and in the code it lands in, preregister, then build. An orchestrator splits work into scoped packets for subagents, audits each submission adversarially, tests it and merges it; subagents push to `submit/<topic>` branches, never to main. Everything is reviewed by someone who did not write it (R15); the reviewer's text is kept unchanged under [evidence/review](evidence/review), and each file's header states its verdict. A nightly run reviews, fixes and merges open pull requests; a janitor keeps this README and the index current.
+<!-- /block:process -->
