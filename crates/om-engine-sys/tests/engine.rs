@@ -6,7 +6,7 @@
 //! 2026-12-13, "P2-37: identity record, sealed step and request receipts,
 //! chained log, replay, engine binding").
 
-use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, StepPlan};
+use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, StepPlan, StepProgram};
 use om_ir::core::Fact;
 use om_ir::model::{
     Attention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription,
@@ -360,4 +360,50 @@ fn the_reference_executor_refuses_the_overlapped_step() {
     assert_eq!(e.overlap_stats().unwrap(), Default::default());
     let m = e.set_overlap(false).unwrap_err().to_string();
     assert!(m.contains("BUSY"), "{m}");
+}
+
+/// Packet T-S1a. The reference executor has no step program: turning it on
+/// is refused by name, turning it off is not, it counts nothing, and the
+/// setting is fixed once a plan has been submitted.
+#[test]
+fn the_reference_executor_refuses_the_step_program() {
+    let mut e = engine(true);
+    let m = e
+        .set_step_program(StepProgram::Compiled)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        m.contains("UNSUPPORTED") && m.contains("no step program"),
+        "{m}"
+    );
+    e.set_step_program(StepProgram::Off).unwrap();
+    let (plan, _) = prefill(&mut e, Sample::Greedy);
+    e.run(&plan).unwrap();
+    assert_eq!(e.step_program_stats().unwrap(), Default::default());
+    let m = e
+        .set_step_program(StepProgram::Off)
+        .unwrap_err()
+        .to_string();
+    assert!(m.contains("BUSY"), "{m}");
+}
+
+/// Packet GDN-REPLAY: the reference executor has no verify pass, so it takes
+/// `Keep` (which changes nothing) and refuses `Replay` by name; the engine
+/// reports the mode it holds and no replays.
+#[test]
+fn the_gdn_verify_mode_is_kept_and_replay_is_refused_without_a_verify_pass() {
+    use om_engine_sys::engine::GdnVerify;
+    let mut e = engine(true);
+    let st = e.gdn_verify_stats().expect("stats");
+    assert_eq!(
+        (st.mode, st.replays, st.replayed_rows),
+        (GdnVerify::Keep, 0, 0)
+    );
+    e.set_gdn_verify(GdnVerify::Keep).expect("keep");
+    let err = e.set_gdn_verify(GdnVerify::Replay).unwrap_err().to_string();
+    assert!(
+        err.contains("set_gdn_verify") && err.contains("no verify pass to replay"),
+        "{err}"
+    );
+    assert_eq!(e.gdn_verify_stats().expect("stats").mode, GdnVerify::Keep);
 }

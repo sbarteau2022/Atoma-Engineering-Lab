@@ -29,6 +29,8 @@ om-regulator = { path = "../om-regulator" }
 om-torus = { path = "../om-torus" }
 om-intel = { path = "../om-intel" }
 sha2 = "0.10.9"
+# Stage OFF's restore index (src/restore.rs): the version om-telemetry pins.
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
 
 [dev-dependencies]
 # Self-dependency: only builds of this crate's tests, examples and benches

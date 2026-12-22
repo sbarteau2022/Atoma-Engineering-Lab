@@ -215,7 +215,23 @@ pub fn source_weights(json: &str, names: &[String], shard_count: usize) -> Answe
 }
 
 pub fn refactor_weights(json: &str, names: &[String], shard_count: usize) -> Answer {
-    let w = match om_discover::weights_from_config(json, names, shards(shard_count)) {
+    // Packet MC-1 (2026-12-18): the workspace reads the weight conventions
+    // from the stored tensor shapes, which the source's cases do not carry.
+    // The names cross with no shape, and one gated-delta conv1d tensor in the
+    // layout mlx_lm writes ([channels, kernel, 1], kernel 4 as in QWEN36) is
+    // added so the fields this trace compares are reached as before.
+    let prefix = if names.iter().any(|n| n.starts_with("language_model.")) {
+        "language_model."
+    } else {
+        ""
+    };
+    let mut tensors: Vec<om_discover::TensorShape> =
+        names.iter().map(|n| (n.clone(), Vec::new())).collect();
+    tensors.push((
+        format!("{prefix}model.layers.0.linear_attn.conv1d.weight"),
+        vec![8192, 4, 1],
+    ));
+    let w = match om_discover::weights_from_config(json, &tensors, shards(shard_count)) {
         Ok(w) => w,
         Err(e) => return refused(e.to_string()),
     };

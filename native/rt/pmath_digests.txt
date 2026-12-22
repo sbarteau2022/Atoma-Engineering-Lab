@@ -1,0 +1,13 @@
+# Packet T-S1c (ONE_MIND.md 3.4.5.3): FNV-1a 64 of each pinned function's output bits over every 4099th
+# float bit pattern and 12 special values (NaN outputs folded to 0x7fc00000). Asserted by
+# crates/om-pmath/tests/pmath.rs and native/rt/tests/test_pmath.cpp; the M1 packet asserts them for Metal.
+# Flush-to-zero contract (2026-12-20): a subnormal is a zero of its sign on the way in and out of every function,
+# the behaviour of the M1's GPU (evidence/m1/ts1c); the digests before it are in git history at aa34156.
+exp 020c7e3b8ad33f63
+log 8902ad30ae32e113
+log1p 2797b4f73491a652
+recip 032814237f0c9d08
+rsqrt 0a61186ff2de7c39
+sigmoid a5eb7a724a5dfe83
+silu 9430386053a48864
+softplus 4ae95ee96a3a80c7

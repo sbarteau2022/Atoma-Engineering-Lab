@@ -20,6 +20,7 @@ use om_discover::{
     discover, discover_weights, family_of, from_config_json, identity_bytes, manifest_fingerprint,
     DtypeTotal,
 };
+use om_engine_sys::weights::ConvLayout;
 use om_ir::core::Fact;
 use om_ir::model::{Convention, Dtype, WeightFormat};
 use serde_json::{json, Map, Value};
@@ -33,6 +34,7 @@ const NORM: &str = "language_model.model.layers.0.input_layernorm.weight";
 const EMBED: &str = "language_model.model.embed_tokens.weight";
 const SCALES: &str = "language_model.model.embed_tokens.scales";
 const BIASES: &str = "language_model.model.embed_tokens.biases";
+const CONV: &str = "language_model.model.layers.0.linear_attn.conv1d.weight";
 
 /// A directory in cargo's scratch space for tests, removed when dropped.
 struct Dir(PathBuf);
@@ -99,6 +101,17 @@ fn first_shard(fill: u8) -> Vec<u8> {
 
 fn second_shard() -> Vec<u8> {
     safetensors(&[(NORM, "BF16", &[4], 8)], 0)
+}
+
+/// The second shard with a gated-delta conv1d tensor in the layout `mlx_lm`
+/// writes (`[channels, kernel, 1]`, the extract's kernel 4): the weights
+/// descriptor reads its conventions from that shape (packet MC-1).
+fn second_shard_with_conv(conv_shape: &[u64]) -> Vec<u8> {
+    let bytes = conv_shape.iter().product::<u64>() * 2;
+    safetensors(
+        &[(NORM, "BF16", &[4], 8), (CONV, "BF16", conv_shape, bytes)],
+        0,
+    )
 }
 
 /// The real configuration with the quantization block of the source's own
@@ -666,7 +679,10 @@ fn a_tensor_whose_bytes_do_not_match_its_shape_and_dtype_is_refused_by_name() {
 fn the_weights_descriptor_of_a_directory_without_an_index_reads_every_header() {
     let dir = Dir::new("weights-headers");
     dir.write("config.json", quantized_config().as_bytes());
-    dir.write("model-00002-of-00002.safetensors", &second_shard());
+    dir.write(
+        "model-00002-of-00002.safetensors",
+        &second_shard_with_conv(&[8, 4, 1]),
+    );
     dir.write("model-00001-of-00002.safetensors", &first_shard(0));
     let w = discover_weights(dir.path()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(w.prefix, "language_model.");
@@ -679,6 +695,23 @@ fn the_weights_descriptor_of_a_directory_without_an_index_reads_every_header() {
     );
     assert_eq!((w.quant_group_size, w.quant_bits), (64, 4));
     assert!(w.quant_rules.is_empty());
+    let gd = w.conventions.gated_delta.unwrap();
+    assert_eq!(gd.conv_layout, ConvLayout::ChannelKernel);
+    assert_eq!(w.conventions.norm_offsets.input, 0.0);
+
+    // The same shard in the layout of a checkpoint `mlx_lm` has not
+    // rewritten: the axes are moved and the zero-centred norms take +1.
+    dir.write(
+        "model-00002-of-00002.safetensors",
+        &second_shard_with_conv(&[8, 1, 4]),
+    );
+    let w = discover_weights(dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        w.conventions.gated_delta.unwrap().conv_layout,
+        ConvLayout::ChannelOneKernel
+    );
+    assert_eq!(w.conventions.norm_offsets.input, 1.0);
+    assert_eq!(w.conventions.norm_offsets.gated, 0.0);
 }
 
 #[test]
@@ -686,7 +719,10 @@ fn the_weights_descriptor_of_a_directory_with_an_index_follows_the_index() {
     let dir = Dir::new("weights-index");
     dir.write("config.json", quantized_config().as_bytes());
     dir.write("model-00001-of-00002.safetensors", &first_shard(0));
-    dir.write("model-00002-of-00002.safetensors", &second_shard());
+    dir.write(
+        "model-00002-of-00002.safetensors",
+        &second_shard_with_conv(&[8, 4, 1]),
+    );
     let index = dir.path().join("model.safetensors.index.json");
     let write_index = |v: Value| fs::write(&index, v.to_string()).unwrap();
 
@@ -694,8 +730,10 @@ fn the_weights_descriptor_of_a_directory_with_an_index_follows_the_index() {
         "metadata": {"format": "mlx"},
         "weight_map": {
             NORM: "model-00002-of-00002.safetensors",
+            CONV: "model-00002-of-00002.safetensors",
             EMBED: "model-00001-of-00002.safetensors",
-            SCALES: "model-00001-of-00002.safetensors"
+            SCALES: "model-00001-of-00002.safetensors",
+            BIASES: "model-00001-of-00002.safetensors"
         }
     }));
     let w = discover_weights(dir.path()).unwrap_or_else(|e| panic!("{e}"));
@@ -709,6 +747,44 @@ fn the_weights_descriptor_of_a_directory_with_an_index_follows_the_index() {
         ]
     );
 
+    // The shapes are read from the headers, so the index must agree with
+    // them: a tensor it leaves out, or files under the wrong shard, is refused.
+    write_index(json!({
+        "weight_map": {
+            NORM: "model-00002-of-00002.safetensors",
+            CONV: "model-00002-of-00002.safetensors",
+            EMBED: "model-00001-of-00002.safetensors",
+            SCALES: "model-00001-of-00002.safetensors"
+        }
+    }));
+    assert_eq!(
+        refusal(discover_weights(dir.path())),
+        format!(
+            "discover.index.weight_map: the index and the shard headers disagree on which tensor \
+             is in which file (path={}, indexed_not_held=None, \
+             held_not_indexed=Some((\"{BIASES}\", \"model-00001-of-00002.safetensors\")))",
+            index.display()
+        )
+    );
+    write_index(json!({
+        "weight_map": {
+            NORM: "model-00001-of-00002.safetensors",
+            CONV: "model-00002-of-00002.safetensors",
+            EMBED: "model-00001-of-00002.safetensors",
+            SCALES: "model-00001-of-00002.safetensors",
+            BIASES: "model-00001-of-00002.safetensors"
+        }
+    }));
+    assert_eq!(
+        refusal(discover_weights(dir.path())),
+        format!(
+            "discover.index.weight_map: the index and the shard headers disagree on which tensor \
+             is in which file (path={}, \
+             indexed_not_held=Some((\"{NORM}\", \"model-00001-of-00002.safetensors\")), \
+             held_not_indexed=Some((\"{NORM}\", \"model-00002-of-00002.safetensors\")))",
+            index.display()
+        )
+    );
     write_index(json!({"weight_map": {NORM: "model-00003-of-00003.safetensors"}}));
     assert_eq!(
         refusal(discover_weights(dir.path())),

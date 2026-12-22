@@ -38,6 +38,8 @@
 //!          | 0x08 parent:opt_digest tokens:u32s salt:bytes with_snapshot:bool   Adopt
 //!          | 0x09 request spans                 SubmitTyped
 //!          | 0x0a                             RequestStepAhead
+//!          | 0x0b hash:digest                 Spilled (stage OFF)
+//!          | 0x0c hash:digest                 PageSpilled (stage OFF, page runs)
 //! spans    = count:u32 (kind:u8 start:u32 end:u32)*   kind = index in SpanKind::ALL
 //! request  = id:u64 prompt:u32s max_new:u32 sampling stop:u32s salt:bytes deadline lane
 //! sampling = 0x01 | 0x02 seed:u64 temperature:f32 top_p:f32 top_k:u32
@@ -53,7 +55,11 @@
 //! added without a version change: only a policy with an admission order
 //! writes it, so every log of another policy is byte for byte what it was,
 //! and a reader older than the tag refuses it by name. Tag 21 (`Width`, packet
-//! SC-4) likewise: only a policy that answers a width writes it. `decode(encode(x)) == x` and
+//! SC-4) likewise: only a policy that answers a width writes it. Event 0x0b and
+//! tags 22 and 23 (stage OFF) likewise: only a run with `spill_snapshots`
+//! writes them; event 0x0c and tags 24 and 25 (page runs, §3.4.5.6
+//! revision 3) likewise, and the config's `persist` byte (once a bool) reads 0x03 for
+//! spill. `decode(encode(x)) == x` and
 //! `encode(decode(b)) == b` for every accepted `b`: one value has one byte
 //! string. The record and log sealing is in [`crate::log`].
 //!
@@ -295,6 +301,14 @@ pub enum InputEvent {
     /// A request arrives with the typed spans that tile its prompt (packet
     /// DAG-2). Only under `PrefixIndex::Dag`.
     SubmitTyped { request: Request, spans: Vec<Span> },
+    /// Stage OFF (ONE_MIND.md §3.4.5.6). The driver confirms that the
+    /// evicted checkpoint of block `hash`, which the core asked it to spill,
+    /// is on disk. Only under `spill_snapshots`.
+    Spilled { hash: [u8; 32] },
+    /// Stage OFF, page runs. The driver confirms that the evicted page of
+    /// block `hash`, which the core asked it to spill, is on disk. Only
+    /// under `spill_snapshots`.
+    PageSpilled { hash: [u8; 32] },
 }
 
 /// One thing the core decided because of an input.
@@ -417,6 +431,26 @@ pub enum Decision {
     /// from 1 to `max_running`. Written only when a policy answers one: a
     /// log made under a policy that does not holds no tag 21.
     Width { width: u32 },
+    /// Stage OFF. The checkpoint of block `hash` is on disk (tag 22). Only a
+    /// run with `spill_snapshots` writes tags 22 and 23.
+    SnapshotSpilled { hash: [u8; 32] },
+    /// Stage OFF. `request` was admitted on a spilled checkpoint, which goes
+    /// back into slot `snap` (tag 23).
+    SnapshotRestored {
+        request: u64,
+        hash: [u8; 32],
+        snap: SnapRef,
+    },
+    /// Stage OFF, page runs. The page of block `hash` is on disk (tag 24).
+    PageSpilled { hash: [u8; 32] },
+    /// Stage OFF, page runs. `request` was admitted on a prefix that runs
+    /// through spilled block `hash`, whose bytes go back into `page`
+    /// (tag 25).
+    PageRestored {
+        request: u64,
+        hash: [u8; 32],
+        page: PageRef,
+    },
 }
 
 // ------------------------------------------------------------------ writing
@@ -472,7 +506,16 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
     w.u32(c.prefill_chunk);
     w.bool(c.prefix_cache);
     w.u32(c.max_waiting);
-    w.bool(c.persist);
+    // One byte for restart persistence and stage OFF's spill: 0x01 neither
+    // and 0x02 persist are the bool this byte was, so every log before
+    // stage OFF reads the same; 0x03 is spill. Both on is refused at open
+    // and has no byte.
+    w.u8(match (c.persist, c.spill_snapshots) {
+        (false, false) => 0x01,
+        (true, false) => 0x02,
+        (false, true) => 0x03,
+        (true, true) => 0x04,
+    });
     // Packet SV-2, ONE_MIND.md §8.4.9. Absent is not a default stride.
     match c.checkpoint_stride {
         None => w.u8(0x01),
@@ -649,6 +692,14 @@ impl InputEvent {
                 w.u8(0x09);
                 put_request(w, request);
                 put_spans(w, spans);
+            }
+            InputEvent::Spilled { hash } => {
+                w.u8(0x0b);
+                w.raw(hash);
+            }
+            InputEvent::PageSpilled { hash } => {
+                w.u8(0x0c);
+                w.raw(hash);
             }
         }
     }
@@ -874,6 +925,34 @@ impl Decision {
                 w.u8(21);
                 w.u32(*width);
             }
+            Decision::SnapshotSpilled { hash } => {
+                w.u8(22);
+                w.raw(hash);
+            }
+            Decision::SnapshotRestored {
+                request,
+                hash,
+                snap,
+            } => {
+                w.u8(23);
+                w.u64(*request);
+                w.raw(hash);
+                put_snap(w, snap);
+            }
+            Decision::PageSpilled { hash } => {
+                w.u8(24);
+                w.raw(hash);
+            }
+            Decision::PageRestored {
+                request,
+                hash,
+                page,
+            } => {
+                w.u8(25);
+                w.u64(*request);
+                w.raw(hash);
+                put_page(w, page);
+            }
             Decision::Faulted { refusal } => {
                 w.u8(19);
                 put_refusal(w, refusal);
@@ -976,6 +1055,19 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
     let raw = r.u32("mode")?;
     let mode = Mode::from_raw(raw)
         .ok_or_else(|| r.refuse_at(at, "unknown mode", format!("mode={raw}")))?;
+    let max_running = r.u32("max_running")?;
+    let max_seqs_per_step = r.u32("max_seqs_per_step")?;
+    let token_budget = r.u32("token_budget")?;
+    let prefill_chunk = r.u32("prefill_chunk")?;
+    let prefix_cache = r.bool("prefix_cache")?;
+    let max_waiting = r.u32("max_waiting")?;
+    let at = r.at();
+    let (persist, spill_snapshots) = match r.u8("persistence")? {
+        0x01 => (false, false),
+        0x02 => (true, false),
+        0x03 => (false, true),
+        tag => return Err(r.unknown_tag("persistence", at, tag)),
+    };
     Ok(SchedulerConfig {
         page_tokens,
         page_count,
@@ -983,13 +1075,14 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         vocab_size,
         has_recurrent,
         mode,
-        max_running: r.u32("max_running")?,
-        max_seqs_per_step: r.u32("max_seqs_per_step")?,
-        token_budget: r.u32("token_budget")?,
-        prefill_chunk: r.u32("prefill_chunk")?,
-        prefix_cache: r.bool("prefix_cache")?,
-        max_waiting: r.u32("max_waiting")?,
-        persist: r.bool("persist")?,
+        max_running,
+        max_seqs_per_step,
+        token_budget,
+        prefill_chunk,
+        prefix_cache,
+        max_waiting,
+        persist,
+        spill_snapshots,
         checkpoint_stride: {
             let at = r.at();
             match r.u8("checkpoint_stride")? {
@@ -1140,6 +1233,12 @@ impl InputEvent {
             0x09 => InputEvent::SubmitTyped {
                 request: get_request(r)?,
                 spans: get_spans(r)?,
+            },
+            0x0b => InputEvent::Spilled {
+                hash: get_hash(r, "block hash")?,
+            },
+            0x0c => InputEvent::PageSpilled {
+                hash: get_hash(r, "block hash")?,
             },
             tag => return Err(r.unknown_tag("event", at, tag)),
         })
@@ -1332,6 +1431,22 @@ impl Decision {
                 }
                 Decision::Width { width }
             }
+            22 => Decision::SnapshotSpilled {
+                hash: get_hash(r, "block hash")?,
+            },
+            23 => Decision::SnapshotRestored {
+                request: r.u64("request")?,
+                hash: get_hash(r, "block hash")?,
+                snap: get_snap(r)?,
+            },
+            24 => Decision::PageSpilled {
+                hash: get_hash(r, "block hash")?,
+            },
+            25 => Decision::PageRestored {
+                request: r.u64("request")?,
+                hash: get_hash(r, "block hash")?,
+                page: get_page(r)?,
+            },
             tag => return Err(r.unknown_tag("decision", at, tag)),
         })
     }

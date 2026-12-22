@@ -43,7 +43,7 @@ PagedSdpaSelect paged_sdpa_select_with_blocks(const std::string& arch, int, int,
 }
 
 mx::array paged_sdpa(const mx::array&, const mx::array&, const mx::array&, const PagedKvView&, float,
-                     const PagedSdpaSelect&, mx::StreamOrDevice) {
+                     const PagedSdpaSelect&, mx::StreamOrDevice, const mx::array*) {
     no_kernel("paged_sdpa");
 }
 

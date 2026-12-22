@@ -140,6 +140,10 @@ pub struct BackendConfig {
     /// is always the executor's own (`StepCost::Reported`): a stated table
     /// is a simulation input and is not served.
     pub sched_policy: om_drive::SchedPolicy,
+    /// Where evicted recurrent checkpoints are spilled and restored from
+    /// (`--restore-points`, stage OFF, ONE_MIND.md §3.4.5.6). `Some` only
+    /// with `sched.spill_snapshots` on; the driver refuses any other pair.
+    pub restore_points: Option<PathBuf>,
 }
 
 /// A running backend: the driver thread and the bridge that feeds
@@ -173,6 +177,7 @@ impl Backend {
             max_positions,
             pipeline_depth,
             sched_policy,
+            restore_points,
         } = cfg;
         prepare_run_dir(run_dir)?;
         let faults = Arc::new(Faults::default());
@@ -223,7 +228,7 @@ impl Backend {
         };
         let typed = sched.prefix_cache && sched.prefix_index == PrefixIndex::Dag;
         let salt = identity.digest().0.to_vec();
-        let service = Service::spawn(drive, spec, identity, ingress)?;
+        let service = Service::spawn_with_restore(drive, spec, identity, ingress, restore_points)?;
         let (engine, submissions) = EngineHandle::driven_channel(queue, info);
         let (stop, stopped) = oneshot::channel();
         let bridge = tokio::spawn(bridge(

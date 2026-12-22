@@ -312,6 +312,76 @@ pub struct OverlapStats {
     pub dropped: u64,
 }
 
+/// The persistent step program (`rt_engine_set_step_program`, packet
+/// T-S1a): `Compiled` runs a single-token greedy step of one sequence as a
+/// program traced once per key and replayed after; `Fused` is `Compiled`
+/// with each layer's projections that read one input (q|k|v, gate|up, the
+/// gated-delta input projections) stacked into one launch; `Off` builds every
+/// step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StepProgram {
+    #[default]
+    Off,
+    Compiled,
+    Fused,
+}
+
+/// The step program's setting and counts: `programs` keys traced, `steps`
+/// steps that ran through one, `traces` traces MLX made for them, `stacked`
+/// projection groups `Fused` stacked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StepProgramStats {
+    pub mode: StepProgram,
+    pub programs: u64,
+    pub steps: u64,
+    pub traces: u64,
+    pub stacked: u64,
+}
+
+/// The math of the executor's transcendental ops (`rt_engine_set_math`,
+/// packet T-S1c): `Library` is MLX's own; `Pinned` computes silu, swiglu,
+/// x * sigmoid(gate) and the gated-delta gates with the pinned functions of
+/// `native/rt/rt_pmath.h` (IEEE add, multiply and fma only), the same code
+/// on the CPU and the GPU and not fused by a compiled step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Math {
+    #[default]
+    Library,
+    Pinned,
+    /// Pinned math plus the exact quantized matrix-vector product in every
+    /// quantized product of the step (packet T-S1d, ONE_MIND 3.4.5.4).
+    Exact,
+}
+
+/// How a verify pass keeps the gated-delta state of its rows (packet
+/// GDN-REPLAY, ONE_MIND 3.4.5.6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GdnVerify {
+    /// The state after every row is kept; the accepted row's is committed (U-1).
+    #[default]
+    Keep,
+    /// No row's state is kept: the accepted rows are replayed from the state
+    /// before the pass at commit (llama.cpp d35dc4d, #31669).
+    Replay,
+}
+
+/// The verify mode and what replay has run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GdnVerifyStats {
+    pub mode: GdnVerify,
+    /// Verify passes committed by replay.
+    pub replays: u64,
+    /// Row updates those replays ran (accepted + 1 a pass).
+    pub replayed_rows: u64,
+}
+
+/// The math setting and the pinned ops the executor has put in its graphs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MathStats {
+    pub mode: Math,
+    pub pinned_nodes: u64,
+}
+
 /// A snapshot's bytes, kept by the arrays they were computed into
 /// ([`Engine::lease_snapshot`]). Does not depend on the engine and may be read
 /// on another thread.
@@ -820,9 +890,10 @@ mod sys {
             ctx: *mut c_void,
             err: *mut abi::rt_error,
         ) -> *mut RtEngine;
-        fn rt_engine_create_mlx(
+        fn rt_engine_create_mlx_conv(
             model: *const abi::rt_model_desc,
             weights: *const abi::rt_weights_desc,
+            conventions: *const abi::rt_weight_conventions,
             settings: *const abi::rt_mlx_settings,
             pool: *const abi::rt_pool_desc,
             on_complete: Option<CompleteFn>,
@@ -955,6 +1026,39 @@ mod sys {
             rows: *mut u64,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_engine_set_step_program(
+            engine: *mut RtEngine,
+            mode: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_step_program_get(
+            engine: *const RtEngine,
+            mode: *mut u32,
+            programs: *mut u64,
+            steps: *mut u64,
+            traces: *mut u64,
+            stacked: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_set_math(engine: *mut RtEngine, mode: u32, err: *mut abi::rt_error) -> i32;
+        fn rt_engine_math_get(
+            engine: *const RtEngine,
+            mode: *mut u32,
+            pinned_nodes: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_set_gdn_verify(
+            engine: *mut RtEngine,
+            mode: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_gdn_verify_get(
+            engine: *const RtEngine,
+            mode: *mut u32,
+            replays: *mut u64,
+            replayed_rows: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_engine_rows_joined_get(
             engine: *const RtEngine,
             joined: *mut u64,
@@ -1077,20 +1181,23 @@ mod sys {
     pub fn create_mlx(
         model: &abi::rt_model_desc,
         weights: &abi::rt_weights_desc,
+        conventions: &abi::rt_weight_conventions,
         settings: &abi::rt_mlx_settings,
         pool: &abi::rt_pool_desc,
         err: &mut abi::rt_error,
     ) -> Option<Handle> {
         // SAFETY: every argument is a reference, so valid and aligned for the
-        // call. The pointer fields of `model`, `weights` and `settings` point
+        // call; `conventions` holds no pointer. The pointer fields of `model`,
+        // `weights` and `settings` point
         // into a `RawModel`, a `RawWeights` and a vector of C strings that
         // the caller holds across the call; the header states that the engine
         // reads them during this call only and copies what it keeps. No
         // callback and a null context, as in `create`.
         let p = unsafe {
-            rt_engine_create_mlx(
+            rt_engine_create_mlx_conv(
                 model,
                 weights,
+                conventions,
                 settings,
                 pool,
                 None,
@@ -1388,6 +1495,53 @@ mod sys {
         unsafe { rt_engine_rows_get(h.0.as_ptr(), passes, rows, err) }
     }
 
+    pub fn set_step_program(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_step_program(h.0.as_ptr(), mode, err) }
+    }
+
+    pub fn step_program_get(
+        h: &Handle,
+        out: &mut (u32, u64, u64, u64, u64),
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: `h` is live; the five counters and `err` are exclusive
+        // references, each written once by the callee.
+        unsafe {
+            rt_engine_step_program_get(
+                h.0.as_ptr(),
+                &mut out.0,
+                &mut out.1,
+                &mut out.2,
+                &mut out.3,
+                &mut out.4,
+                err,
+            )
+        }
+    }
+
+    pub fn set_math(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_math(h.0.as_ptr(), mode, err) }
+    }
+
+    pub fn math_get(h: &Handle, out: &mut (u32, u64), err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; the two outputs and `err` are exclusive
+        // references, each written once by the callee.
+        unsafe { rt_engine_math_get(h.0.as_ptr(), &mut out.0, &mut out.1, err) }
+    }
+
+    pub fn set_gdn_verify(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_gdn_verify(h.0.as_ptr(), mode, err) }
+    }
+
+    pub fn gdn_verify_get(h: &Handle, out: &mut (u32, u64, u64), err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; the three outputs and `err` are exclusive
+        // references, each written once by the callee.
+        unsafe { rt_engine_gdn_verify_get(h.0.as_ptr(), &mut out.0, &mut out.1, &mut out.2, err) }
+    }
+
     pub fn rows_joined_get(h: &Handle, joined: &mut u64, err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live; the other two are exclusive references.
         unsafe { rt_engine_rows_joined_get(h.0.as_ptr(), joined, err) }
@@ -1568,6 +1722,7 @@ impl Engine {
         let handle = sys::create_mlx(
             raw.raw(),
             raw_weights.raw(),
+            raw_weights.conventions(),
             &raw_settings,
             &pool_desc,
             &mut err,
@@ -1733,6 +1888,24 @@ impl Engine {
         Ok((passes, rows))
     }
 
+    /// Turns the persistent step program on or off
+    /// (`rt_engine_set_step_program`, packet T-S1a). The engine refuses with
+    /// `BUSY` once a step has been submitted or with the overlapped step on,
+    /// and with `UNSUPPORTED` on an executor that has no step program.
+    pub fn set_step_program(&mut self, mode: StepProgram) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let raw = match mode {
+            StepProgram::Off => abi::RT_STEP_PROGRAM_OFF,
+            StepProgram::Compiled => abi::RT_STEP_PROGRAM_COMPILED,
+            StepProgram::Fused => abi::RT_STEP_PROGRAM_FUSED,
+        };
+        let status = sys::set_step_program(&mut self.handle, raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_step_program", status, &err));
+        }
+        Ok(())
+    }
+
     /// How many of those passes, discarded ones included, had to copy their
     /// sequences' recurrent states side by side
     /// (`rt_engine_rows_joined_get`, packet GDB).
@@ -1754,6 +1927,114 @@ impl Engine {
             return Err(engine_error("set_cache_limit", status, &err));
         }
         Ok(())
+    }
+
+    /// The step program's setting and counts (`rt_engine_step_program_get`).
+    pub fn step_program_stats(&self) -> Result<StepProgramStats, OmError> {
+        let (mut raw, mut err) = ((0u32, 0u64, 0u64, 0u64, 0u64), blank_error());
+        let status = sys::step_program_get(&self.handle, &mut raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("step_program_stats", status, &err));
+        }
+        let mode = match raw.0 {
+            abi::RT_STEP_PROGRAM_OFF => StepProgram::Off,
+            abi::RT_STEP_PROGRAM_COMPILED => StepProgram::Compiled,
+            abi::RT_STEP_PROGRAM_FUSED => StepProgram::Fused,
+            other => {
+                return Err(OmError::Refused(format!(
+                    "engine.step_program_stats: the engine reports a mode this crate does not know (mode={other})"
+                )))
+            }
+        };
+        Ok(StepProgramStats {
+            mode,
+            programs: raw.1,
+            steps: raw.2,
+            traces: raw.3,
+            stacked: raw.4,
+        })
+    }
+
+    /// Sets the math of the executor's transcendental ops
+    /// (`rt_engine_set_math`, packet T-S1c). The engine refuses with `BUSY`
+    /// once a step has been submitted, and with `UNSUPPORTED` on an executor
+    /// that has no pinned math.
+    pub fn set_math(&mut self, mode: Math) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let raw = match mode {
+            Math::Library => abi::RT_MATH_LIBRARY,
+            Math::Pinned => abi::RT_MATH_PINNED,
+            Math::Exact => abi::RT_MATH_EXACT,
+        };
+        let status = sys::set_math(&mut self.handle, raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_math", status, &err));
+        }
+        Ok(())
+    }
+
+    /// The math setting and the pinned ops built (`rt_engine_math_get`).
+    pub fn math_stats(&self) -> Result<MathStats, OmError> {
+        let (mut raw, mut err) = ((0u32, 0u64), blank_error());
+        let status = sys::math_get(&self.handle, &mut raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("math_stats", status, &err));
+        }
+        let mode = match raw.0 {
+            abi::RT_MATH_LIBRARY => Math::Library,
+            abi::RT_MATH_PINNED => Math::Pinned,
+            abi::RT_MATH_EXACT => Math::Exact,
+            other => {
+                return Err(OmError::Refused(format!(
+                    "engine.math_stats: the engine reports a math this crate does not know (mode={other})"
+                )))
+            }
+        };
+        Ok(MathStats {
+            mode,
+            pinned_nodes: raw.1,
+        })
+    }
+
+    /// How a verify pass keeps the gated-delta state of its rows
+    /// (`rt_engine_set_gdn_verify`, packet GDN-REPLAY): `Keep` keeps every
+    /// row's state, `Replay` keeps the inputs and replays the accepted rows at
+    /// commit. Both commit the same bits. `BUSY` while a step is in flight,
+    /// `UNSUPPORTED` for `Replay` on an executor with no verify pass.
+    pub fn set_gdn_verify(&mut self, mode: GdnVerify) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let raw = match mode {
+            GdnVerify::Keep => abi::RT_GDN_VERIFY_KEEP,
+            GdnVerify::Replay => abi::RT_GDN_VERIFY_REPLAY,
+        };
+        let status = sys::set_gdn_verify(&mut self.handle, raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_gdn_verify", status, &err));
+        }
+        Ok(())
+    }
+
+    /// The verify mode and the replays run (`rt_engine_gdn_verify_get`).
+    pub fn gdn_verify_stats(&self) -> Result<GdnVerifyStats, OmError> {
+        let (mut raw, mut err) = ((0u32, 0u64, 0u64), blank_error());
+        let status = sys::gdn_verify_get(&self.handle, &mut raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("gdn_verify_stats", status, &err));
+        }
+        let mode = match raw.0 {
+            abi::RT_GDN_VERIFY_KEEP => GdnVerify::Keep,
+            abi::RT_GDN_VERIFY_REPLAY => GdnVerify::Replay,
+            other => {
+                return Err(OmError::Refused(format!(
+                    "engine.gdn_verify_stats: the engine reports a verify mode this crate does not know (mode={other})"
+                )))
+            }
+        };
+        Ok(GdnVerifyStats {
+            mode,
+            replays: raw.1,
+            replayed_rows: raw.2,
+        })
     }
 
     /// What MLX's allocator holds, for the whole process

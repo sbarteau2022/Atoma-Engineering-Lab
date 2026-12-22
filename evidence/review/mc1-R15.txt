@@ -1,0 +1,257 @@
+Independent review (R15) of PR 117, packet MC-1 (model-family weight conventions)
+Repository sbarteau2022/Atoma-Engineering-Lab, branch claude/project-thread-yebbp2.
+Head reviewed: d55a8b26ab889e9b35f05207d81343b55ed1e7a6498e117a08447d3e76af670c
+Merge base with origin/main: ee1cb6b1159e8916a38b7bf940e5a5e83a86ec194b969f592bccf146dfbf7f8b
+(origin/main has since moved to bef3d417; this review is of the diff against the merge base.)
+Reviewed 2026-12-18 on the cloud host (Linux x86_64), worktree /home/claude/wt-mc1-r15,
+CARGO_TARGET_DIR=/home/claude/wt-mc1-r15/target. The reviewer did not write the submission.
+Owner's request: "Eliminate model-specific constants from the runtime wherever the architecture
+requires them to be discovered dynamically. Do not remove safety whitelists until their
+replacements have parity evidence."
+Reference: mlx-lm 0.32.2 source at /tmp/claude-0/mlxlm/src/mlx_lm (_version.py says 0.32.2; the
+wheel beside it hashes to 5c0991248cff...dadc04, the value CONVENTIONS_READ_FROM cites).
+
+CHECKED AND FOUND RIGHT
+C1  Every citation in CONVENTION_FAMILIES (crates/om-discover/src/family.rs:218-245) is true.
+    sha256: qwen3_5.py 851449fd...18d9c6, qwen3_next.py 67ca08a4...35e11, qwen3_5_moe.py
+    ef9e8e1f...996619 all match. Lines: qwen3_5.py 21 (MLP import), 22 (RMSNormGated import),
+    169 (nn.silu(conv1d)), 181 (normalize_qk eps=1e-6), 350-372 (sanitize def .. return);
+    qwen3_5_moe.py 52 (hands to language_model.sanitize); qwen3_next.py 69 (precise_swiglu),
+    162 (swiglu MLP), 264 (nn.silu(conv1d)), 276 (normalize_qk eps=1e-6), 480-516 (sanitize);
+    activations.py 10-18 (swiglu, precise_swiglu both silu(gate)*x). All verified with sed -n.
+C2  The sanitize tests as stated are the reference's: qwen3_5 `has_unsanitized_conv1d = any(
+    "conv1d.weight" in k and v.shape[-1] != 1)`, norm +1 gated on it; qwen3_next returns the
+    weights unchanged unless a `model.layers.N.mlp.experts.0.up_proj.weight` key exists, then +1
+    on every norm key (no conv gate) and moveaxis on the shape test. The gated-delta norm
+    (linear_attn.norm) is in neither norm_keys tuple; discovery never offsets it.
+C3  gd_l2_eps: gated_delta.py normalize_qk adds eps*inv_scale^2 as the rms_norm eps; the executor
+    (rt_mlx_model_executor.cpp ~line 526) computes l2_eps*inv_d*inv_d, the same form as before.
+C4  Offset arithmetic: the executor adds in float32 then casts to bf16. mlx-lm computes
+    `v + 1.0` in the stored dtype (bf16 weak-scalar add, one rounding of the exact sum); for a
+    bf16 v the f32 sum is exact or rounds to 1.0 for |v| < 2^-24, so one bf16 rounding results
+    either way. Equal for bf16-stored norms, which is what mlx_lm checkpoints hold.
+C5  Conv layout: ChannelOneKernel is swapaxes(1,2) of [C,1,K] -> [C,K,1], the reference's
+    moveaxis(2,1). Kernel size 1 ([C,1,1]) is read as ChannelKernel by discovery and passes the
+    executor check; the reference does not treat it as unsanitized either. Consistent.
+C6  For the PROVEN checkpoints (mlx_lm conversions, conv [C,K,1]) the old executor had hf=false,
+    no +1, eps 1e-6; the new path gives ChannelKernel, all offsets 0, eps 1e-6: the same bytes
+    and numbers reach the forward, by reading. (Not yet run on the M1; see finding 7.)
+C7  Boundary rules (rt_abi.h 556-603) match validate_weight_conventions
+    (rt_reference_executor.cpp 499-538): abi_version; ffn code; gd fields 0 iff gd_key_heads 0;
+    layout code list; eps finite and > 0; offsets finite; gated and q/k offsets 0 when the role
+    is absent. The Rust check (om-engine-sys/src/weights.rs:297-347) states the same rules and
+    to_raw maps None to the zeros the C++ demands. rt_engine_create_mlx is refused naming its
+    replacement; validation precedes the pool check so non-MLX builds check too.
+C8  Whitelists not weakened: the diff touches crates/om-server/src/mlx.rs only additively
+    (convention_lines and its call in start, a new test); PROVEN untouched. crates/om-intel and
+    crates/om-discover/src/template.rs are not in the diff.
+C9  The executor change compiles: with a stub <dispatch/dispatch.h> and the Linux MLX headers
+    at /tmp/claude-0/mlxenv, `g++ -std=c++20 -fsyntax-only -DRT_HAVE_MLX_EXECUTOR` on
+    rt_mlx_model_executor.cpp reports only two errors, both present at main ee1cb6b too
+    (slice_update overload ambiguity at the Linux MLX version, -Wdangling-reference at the arch_
+    initializer, blame d4cfcd03); rt_engine.cpp and tests/test_mlx_model_executor.cpp pass
+    -fsyntax-only with -Werror. This is a parse check, not a run.
+C10 New code is reachable from the served path: om-server start -> discover_weights ->
+    conventions -> Engine::create (check_against, to_raw, rt_engine_create_mlx_conv) -> executor;
+    the attach report lists each convention with its source.
+
+FINDINGS
+1. should-fix  crates/om-discover/src/weights.rs:97-100 (UnstackedExperts)
+   Discovery strips the "language_model." prefix before the unstacked-experts test; the
+   reference tests the raw key (`k.startswith("model.layers.")`, qwen3_next.py 481-486). Case,
+   run (probe 1 below): model_type qwen3_next, tensors language_model.model.layers.0.
+   linear_attn.conv1d.weight [8192,1,4] + language_model.model.layers.0.mlp.experts.0.up_proj.
+   weight -> accepted with all five offsets 1.0 and ChannelOneKernel. mlx-lm's qwen3_next.sanitize
+   finds no moe_layers, returns the weights unchanged, and the strict load then fails on the
+   prefixed names: the reference never reads this checkpoint, and we read it with conventions it
+   never applied. This contradicts the function's own contract ("a checkpoint whose shapes the
+   reference would not read is refused", weights.rs:61-63). Planted fault F1 (removing the strip,
+   i.e. matching the reference) is not caught by any test.
+2. should-fix  crates/om-discover/src/family.rs:248-260 (convention_family) and :125-136
+   (weights_defaults)
+   mlx-lm picks the module, and so the sanitize, from the ROOT config model_type (utils.py
+   _get_classes, lines 200-228); convention_family tries text_config.model_type first. Case, run
+   (probe 2): root "qwen3_next", text_config "qwen3_5_text", conv [8192,1,4], no experts.0
+   tensors -> accepted with qwen3_5's rule (offsets all 1, axes moved, source cites qwen3_5.py).
+   The reference (qwen3_next.py) would return the weights unchanged. In the same descriptor
+   weights_defaults takes the qwen3_next branch (norm_topk_prob false) because it ORs the two
+   types: two tables pick two different families for one configuration. Either refuse a text
+   type whose family differs from the root's, or select by the root type as the reference does.
+3. should-fix  crates/om-discover/src/family.rs:100-106 / WEIGHTS_FAMILY_TYPES
+   "qwen3_5_text" and "qwen3_5_moe_text" as a ROOT model_type are accepted with cited
+   conventions (probe 5: root and text "qwen3_5_text" accepted, offsets 0). mlx-lm has no
+   models/qwen3_5_text.py and no MODEL_REMAPPING entry (utils.py 48-60), so it raises
+   "Model type qwen3_5_text not supported". The citation names a reference that refuses this
+   checkpoint. (The acceptance predates the PR; the PR attaches a citation to it.)
+4. should-fix  native/rt/tests/test_engine.cpp:398-479, crates/om-engine-sys/src/weights.rs:307
+   Test gaps, shown by planted faults that survived (details under COMMANDS):
+   F3 removing check_activation("gd_gate_activation") for a gated-delta desc
+   (rt_reference_executor.cpp:507): test_engine 28 tests, 0 failures. The test sets both gd
+   activations together and never sends a bad gate code alone.
+   F6 dropping RT_NORM_ROLE_K from the absent-role rule (rt_reference_executor.cpp:531):
+   0 failures; only role q is tested.
+   F4 disabling the Rust (None, Some(_)) arm of check_conventions: om-engine-sys 20+9 tests pass.
+   F1 (finding 1): om-discover all pass.
+   Defence in depth exists for F3 (executor require_silu, MLX builds only) and F4 (the C++
+   check_absent), but the boundary rule the header states is untested. ONE_MIND 8.4.18 reports
+   "21 planted faults, 20 caught"; this reviewer's 7 caught 3.
+5. should-fix  native/rt/rt_mlx_model_executor.cpp:1105,1427,1522 (attention output gate),
+   :962,991 (router softmax, precise), :980,1016,1853 (shared-expert gate sigmoid),
+   :1875-1879 (gated-delta beta = sigmoid(b), g = exp(-exp(A_log)*softplus(a + dt_bias))),
+   :1131,1188 (gated output swiglu in bf16)
+   The inventory in ONE_MIND 8.4.18 names four family facts. The executor still holds these
+   family facts from the same reference files as literals: qwen3_next.py 151 `output *
+   mx.sigmoid(gate)`, 326 `softmax(..., precise=True)`, 339 `mx.sigmoid(shared_expert_gate(x))`,
+   and the gated-delta gate formulas. The gated output in particular is precise_swiglu
+   (qwen3_next.py 69: silu and multiply in float32, then cast) in the reference and a bf16
+   swiglu here; the PR cites line 69 as "silu" and the convention carries no precision. None
+   of this is a regression (all pre-existing), but the inventory should list them as kept and
+   say why, or they should move with the others.
+6. note  crates/om-discover/src/weights.rs:134-146
+   Mixed conv layouts are refused (probe 3: one [C,1,K] and one [C,K,1] -> "stored in two
+   layouts"). mlx-lm qwen3_5 moves each tensor on its own test and would read it (norms +1).
+   Loud and conservative; acceptable, but it is a checkpoint the reference reads and we do not.
+7. note  ONE_MIND.md 8.4.18 row MC-1-M1
+   The executor change (offsets, layout check, eps) has not run: OM_MLX_ROOT is unset on this
+   host, test_mlx_model_executor was not run, and C9 is a parse check only. The PR already makes
+   MC-1-M1 (1)-(4) a precondition of the CERTIFIED line; this review relies on that.
+   Also owed there: the new index/header agreement refusal (weights.rs:491-505) must pass on
+   both PROVEN directories, or the served attach breaks.
+8. note  crates/om-discover/src/weights.rs:87-90
+   The conv1d scan covers every tensor, including keys mlx-lm drops before its test
+   (vision_tower*, model.visual* in Model.sanitize, qwen3_5.py 432; mtp.* is dropped after
+   the test, as here). No such key holds a conv1d.weight in the families listed; noted for a
+   future multimodal checkpoint.
+9. note  crates/om-discover/src/weights.rs:246-266 (prefix)
+   Hugging Face's own Qwen3.5 naming (model.language_model.layers.*), which mlx-lm rewrites
+   (qwen3_5.py 436-437), is refused (probe 4). Loud; pre-existing.
+10. note native/rt/rt_abi.h:569-570
+   "An activation code the executor has no kernel for is RT_UNSUPPORTED": with the code list
+   {SILU} and a SiLU kernel, the boundary refuses every other code as RT_INVALID_ARGUMENT first,
+   so the executor's RT_UNSUPPORTED path (rt_mlx_model_executor.cpp:257-263, 463-467) is dead
+   until a second code exists. Also rt_abi.h:538 says rt_engine_create_mlx is refused "after
+   the descriptors are checked"; it checks model and pool, not weights or settings.
+11. note crates/om-discover/src/family.rs:10-14
+   The module header still says every entry is inherited from a source that read mlx-lm 0.32.3
+   and none was re-verified here; the new conventions table says 0.32.2 and was verified. The
+   header should distinguish the two.
+12. note sandbox/discover/parity/trace.rs:218-234
+   The parity trace adds a fixed conv1d tensor [8192, 4, 1] to every case. It passes today (run
+   below), but a case with another kernel or with no gated-delta keys would now be refused for
+   the injected tensor rather than compared.
+
+COMMANDS RUN (results)
+- git -C /home/claude/atoma-engineering-lab fetch origin claude/project-thread-yebbp2 main;
+  git worktree add /home/claude/wt-mc1-r15 origin/claude/project-thread-yebbp2 -> HEAD d55a8b2.
+- sha256sum qwen3_5.py qwen3_next.py qwen3_5_moe.py gated_delta.py activations.py; sha256sum
+  of the wheel -> as C1; sed -n on every cited line -> as C1.
+- CARGO_TARGET_DIR=/home/claude/wt-mc1-r15/target cargo test -p om-discover -p om-engine-sys
+  -p om-server -p om-sched -> all pass (om-discover 8+10+9+10+8+13+6+0+16+6+8+13; om-engine-sys
+  20+9; om-sched 150+5; om-server 62+5+4+2+3+14+2+15+0+15+2; 0 failed).
+- OUT_DIR=/tmp/claude-0/r15-rt native/rt/tests/run_tests.sh test_engine test_reference_executor
+  -> 2 passed, 0 failed; MLX suites not run (OM_MLX_ROOT unset).
+- sandbox/discover/parity: cargo test --offline (own target dir) -> 15 unit + 1 parity test pass.
+- g++ -fsyntax-only (C9) on rt_mlx_model_executor.cpp (PR and main), rt_engine.cpp,
+  tests/test_mlx_model_executor.cpp -> as C9.
+- Probes (a scratch test file in crates/om-discover/tests, deleted after the run):
+  P1 prefixed qwen3_next unstacked: accepted, offsets 1, ChannelOneKernel (finding 1).
+  P2 root qwen3_next / text qwen3_5_text: accepted under qwen3_5's rule (finding 2).
+  P3 mixed layouts: refused, "stored in two layouts" (finding 6).
+  P4 model.language_model.* names: refused, prefix (finding 9).
+  P5 root qwen3_5_text: accepted (finding 3).
+- Planted faults, each reverted with git checkout and confirmed by git status:
+  F1 weights.rs: do not strip the prefix in UnstackedExperts -> SURVIVED (om-discover passes).
+  F2 family.rs: qwen3_next sanitize = AnyConv1dUnsanitized -> CAUGHT
+     (qwen3_next_sanitizes_only_a_checkpoint_with_unstacked_experts).
+  F5 weights.rs: disable the ChannelOneKernel && !sanitizes refusal -> CAUGHT (same test).
+  F4 om-engine-sys weights.rs: disable the (None, Some) arm -> SURVIVED.
+  F3 rt_reference_executor.cpp: drop the gd_gate_activation check -> SURVIVED (test_engine).
+  F6 rt_reference_executor.cpp: drop role K from the absent rule -> SURVIVED (test_engine).
+  F7 rt_engine.cpp: drop the validate_weight_conventions call -> CAUGHT
+     (weight_conventions_are_stated_and_checked, 39 check failures).
+  Tree clean of source changes after the faults (only the untracked target-parity/ build dir).
+
+VERDICT: CERTIFIABLE at d55a8b26ab889e9b35f05207d81343b55ed1e7a6498e117a08447d3e76af670c
+No blocker: no whitelist was weakened, the cited lines and hashes are true, and for every
+checkpoint the reference itself loads in the listed families (other than mixed layouts, which
+are refused loudly) discovery states the conventions the reference applies. Findings 1-5 should
+be fixed or answered before merge; MC-1-M1 (1)-(4) remains a precondition of any CERTIFIED line.
+
+======================================================================================
+PART 2: re-review of the fixes
+Head reviewed: b90be34682d214c623858ac7709555f40a6cd5225b49e71bc25167b95ddf84a8
+(commit "MC-1: R15 fixes ...", on 3b42916, a merge of origin/main that touched ONE_MIND only).
+Reviewed 2026-12-18, same host and worktree, the new head checked out detached as
+r15/mc1-review-p2 for the run. Diff read: git diff d55a8b2 b90be34 (7 files).
+
+FIX-BY-FIX
+P2-1 (finding 1) RESOLVED. weights.rs: the UnstackedExperts test reads the raw key (the prefix
+     closure and the `prefix` argument are gone). New test
+     qwen3_next_tests_the_raw_key_for_unstacked_experts_as_its_reference_does: prefixed qwen3_next
+     with [C,1,K] conv and experts.0 is refused (unsanitized layout); prefixed with [C,K,1] is read
+     with offsets 0, which is what qwen3_next.sanitize would leave. Re-planted F1 (strip the
+     prefix again) -> CAUGHT by that test.
+P2-2 (finding 2) RESOLVED. family.rs convention_family selects by the ROOT model_type over
+     (root, text) pairs and returns Err(reason); the reason reaches the refusal as
+     discover.model_type with both types and the pair list. Accepted: root qwen3_5 with text
+     absent / qwen3_5 / qwen3_5_text; qwen3_5_moe with absent / itself / qwen3_5_moe_text;
+     qwen3_next with absent / qwen3_next. Refused: no root, bare *_text root, mismatched text.
+     weights_defaults agrees in every accepted case: its qwen3_next branch fires iff root or text
+     is qwen3_next, and in every accepted pair both are qwen3_next or neither is (checked by
+     enumeration; the new family test covers the paired cases). Planted F8 (accept any text
+     type) -> CAUGHT by the_conventions_family_is_chosen_by_the_root_type_as_mlx_lm_chooses_
+     its_module.
+P2-3 (finding 3) RESOLVED. Bare qwen3_5_text / qwen3_5_moe_text roots are refused ("mlx-lm has no
+     module for this root model_type"), test the_conventions_family_follows_the_root_model_type.
+     Real shapes not wrongly refused: the testdata extract qwen3_6_moe_text_config.json is root
+     qwen3_5_moe / text qwen3_5_moe_text (accepted, the existing tests pass on it); the PROVEN
+     Qwen3.5-0.8B checkpoints report text type qwen3_5_text in the M1 attach output
+     (evidence/weights/m1/8bit-stdout-facts-20261213.txt:6) and were loaded by mlx-lm for R-030,
+     which requires a root type with a module, i.e. qwen3_5 (they are VL conversions,
+     ran_without vision_tower.); that pair is accepted. Their config.json is not in this
+     repository, so the root type is inferred, not read: MC-1-M1 (2) attaching both is the check.
+     A gemma4/nemotron/etc. root never reaches this table (refused earlier as no tensor naming,
+     unchanged).
+P2-4 (finding 4) RESOLVED. Re-planted, each reverted and confirmed by git status:
+     F1 -> CAUGHT (om-discover, see P2-1).
+     F3 drop check_activation("gd_gate_activation") -> CAUGHT (test_engine
+        weight_conventions_are_stated_and_checked, 3 failures).
+     F4 disable the Rust (None, Some) arm -> CAUGHT (om-engine-sys
+        the_conventions_rules_are_checked_with_the_descriptor).
+     F6 drop RT_NORM_ROLE_K from the C++ absent rule -> CAUGHT (test_engine, 3 failures).
+     Added by this reviewer: F6r the same in Rust (k never treated as absent) -> CAUGHT;
+     F8 (P2-2) -> CAUGHT.
+P2-5 (findings 5, 10, 11, and note 7) RESOLVED as documentation. ONE_MIND 8.4.18 has an "R15
+     review" paragraph listing the kept executor literals as layer-kind definitions, MC-1-M1
+     gains (5) the precise_swiglu float32 vs bf16 gated output and (6) the index/header check on
+     both PROVEN directories, and the delivered row's fault count includes this review's. rt_abi.h
+     now says rt_engine_create_mlx checks the model and pool descriptors only, and that an
+     unknown activation code is always RT_INVALID_ARGUMENT today. family.rs header separates the
+     inherited 0.32.3 tables from the 0.32.2 conventions table it read.
+
+REMAINING (none blocking)
+R1 note  crates/om-discover/src/weights.rs (prefix detection, pre-existing): a qwen3_next
+   checkpoint whose keys carry "language_model." and whose conv1d is stored sanitized is still
+   accepted (offsets 0, read as stored), while mlx-lm's qwen3_next model would fail its strict
+   load on the prefixed names. The conventions stated are the ones the reference would apply if
+   it could load it, so no wrong number reaches the executor; refusing a "language_model." prefix
+   for a root of qwen3_next would close it.
+R2 note  evidence/intake/owner-papers/distillation-protocol/model_roster.json:35 lists Qwen3.8-27B
+   (mlx-community 4-bit) with model_type "qwen3_5_text". If that is its ROOT type the new rule
+   refuses it, and mlx-lm 0.32.2 could not load it either; if it is the text type (as the attach
+   output prints for the 0.8B), it is accepted. Not served today (not in PROVEN); recorded so a
+   later refusal is not a surprise.
+R3 note  Findings 6, 8, 9, 12 of Part 1 stand as notes, unchanged by design.
+
+COMMANDS RUN (Part 2)
+- git fetch origin claude/project-thread-yebbp2 -> b90be346; git diff d55a8b2 b90be34.
+- cargo test -p om-discover -p om-engine-sys -p om-server -p om-sched -> 418 passed, 0 failed.
+- OUT_DIR=/tmp/claude-0/r15-rt2 native/rt/tests/run_tests.sh test_engine test_reference_executor
+  -> 2 passed, 0 failed (MLX suites not run, OM_MLX_ROOT unset).
+- sandbox/discover/parity cargo test --offline -> 15 + 1 pass.
+- Planted faults F1, F3, F4, F6, F6r, F8 as above: 6 of 6 caught. Tree clean afterwards.
+
+VERDICT: CERTIFIABLE at b90be34682d214c623858ac7709555f40a6cd5225b49e71bc25167b95ddf84a8
+Findings 1-4 are fixed and each fix is pinned by a test that fails under the planted fault;
+finding 5 and notes 7, 10, 11 are answered in the documents. No blocker. The CERTIFIED line
+waits on MC-1-M1 (0)-(6) on the Mac, which this host cannot run.
