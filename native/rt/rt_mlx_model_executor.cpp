@@ -496,6 +496,10 @@ public:
                                      .kv("attn_read", attn_read_));
         warm_compiled();
         take_kernel_answer();
+        if (rows_ && !verify_arm_) {
+            check_gated_delta_widths();
+            mx::clear_cache();  // the check's buffers, of every width
+        }
     }
 
     std::optional<std::array<uint8_t, 32>> kernel_answer() const override { return kernel_answer_; }
@@ -503,7 +507,7 @@ public:
     MemoryCounts memory_counts() const override {
         return {mx::get_active_memory(), mx::get_cache_memory(), mx::get_peak_memory(), CacheBound::stated_total()};
     }
-    RowCounts row_counts() const override { return {row_passes_.load(), row_rows_.load()}; }
+    RowCounts row_counts() const override { return {row_passes_.load(), row_rows_.load(), row_joined_.load()}; }
 
     // Weights are the bulk of memory: hand MLX's buffer cache back on teardown
     // so a following engine (e.g. the G3 fresh-engine run) starts clean.
@@ -1102,13 +1106,18 @@ private:
         return linear(o, *lw.out_proj);
     }
 
-    // gated_delta for one token of each of N sequences. x [N, 1, H], conv [N, K-1, cd]; state[r] is sequence r's own
-    // [1, Hv, Dv, Dk]. The recurrence runs once per sequence, so no state is copied to sit beside another.
-    mx::array gated_delta_rows(const mx::array& x, uint32_t li, mx::array& conv, std::vector<mx::array>& state) const {
+    // gated_delta for one token of each of N sequences, one call of the recurrence for all (packet GDB). x [N, 1, H],
+    // conv [N, K-1, cd], state [N, Hv, Dv, Dk], row r of each being sequence r's. MLX's kernel gives each (row, head)
+    // threads of its own that read nothing of another; take_kernel_answer checks the bits at every width.
+    mx::array gated_delta_rows(const mx::array& x, uint32_t li, mx::array& conv, mx::array& state) const {
         const int N = x.shape(0), K = int(cfg_.gd_conv_kernel);
         auto conv_in = mx::concatenate({conv, linear_rows(x, *w_->layers[li].in_proj_qkv)}, 1, *s_);
         conv = mx::slice(conv_in, {0, 1, 0}, {N, K, conv_in.shape(2)}, *s_);
-        return gated_delta_windows(x, li, conv_in, [&](int r) -> mx::array& { return state[size_t(r)]; });
+        return gated_delta_windows(x, li, conv_in, [&](const GdInputs& in) {
+            auto res = mx::fast::gated_delta_update(in.q, in.k, in.v, in.g, in.beta, state, std::nullopt, *s_);
+            state = res[1];
+            return res[0];
+        });
     }
     // gated_delta for M tokens of one sequence, each row as a single step. x [M, 1, H], conv [1, K-1, cd] and state
     // [1, Hv, Dv, Dk] before row 0; convs[r] and states[r] are the two after row r.
@@ -1123,15 +1132,25 @@ private:
             windows.push_back(mx::slice(line, {0, r, 0}, {1, r + K, cd}, *s_));
             convs.push_back(mx::slice(line, {0, r + 1, 0}, {1, r + K, cd}, *s_));
         }
-        return gated_delta_windows(x, li, mx::concatenate(windows, 0, *s_), [&](int r) -> mx::array& {
-            states.push_back(r == 0 ? state : states[size_t(r - 1)]);
-            return states.back();
+        // Each row starts from the state the row before it left, so the rows cannot share a call.
+        return gated_delta_windows(x, li, mx::concatenate(windows, 0, *s_), [&](const GdInputs& in) {
+            std::vector<mx::array> y;
+            for (int r = 0; r < M; ++r) {
+                auto res = mx::fast::gated_delta_update(row_of(in.q, r), row_of(in.k, r), row_of(in.v, r),
+                                                        row_of(in.g, r), row_of(in.beta, r),
+                                                        r == 0 ? state : states[size_t(r - 1)], std::nullopt, *s_);
+                y.push_back(res[0]);
+                states.push_back(res[1]);
+            }
+            return mx::concatenate(y, 0, *s_);
         });
     }
-    // The rest of both: conv_in [N, K, cd] is each row's convolution window, state_of(r) the state row r starts from
-    // and leaves its own in. Rows run in order.
-    template <class StateOf>
-    mx::array gated_delta_windows(const mx::array& x, uint32_t li, const mx::array& conv_in, StateOf&& state_of) const {
+    // The recurrence's inputs, one token a row: q, k [N, 1, Hk, Dk], v [N, 1, Hv, Dv], g, beta [N, 1, Hv].
+    struct GdInputs { mx::array q, k, v, g, beta; };
+    // The rest of both: conv_in [N, K, cd] is each row's convolution window, update(GdInputs) the recurrence's output
+    // [N, 1, Hv, Dv], its states kept by the caller.
+    template <class Update>
+    mx::array gated_delta_windows(const mx::array& x, uint32_t li, const mx::array& conv_in, Update&& update) const {
         const LayerWeights& lw = w_->layers[li];
         const int N = x.shape(0), Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads),
                   Dk = int(cfg_.gd_key_dim), Dv = int(cfg_.gd_value_dim);
@@ -1147,23 +1166,27 @@ private:
         q = c_scale_({mx::fast::rms_norm(q, std::nullopt, gd_rms_eps_, *s_), *gd_q_scale_})[0];
         k = c_scale_({mx::fast::rms_norm(k, std::nullopt, gd_rms_eps_, *s_), *gd_inv_scale_})[0];
         auto gb = c_gd_gates_({a, b, *lw.dt_bias, *lw.A_log});
-        std::vector<mx::array> y;
-        for (int r = 0; r < N; ++r) {
-            mx::array& state = state_of(r);
-            auto res = mx::fast::gated_delta_update(row_of(q, r), row_of(k, r), row_of(v, r), row_of(gb[0], r),
-                                                    row_of(gb[1], r), state, std::nullopt, *s_);
-            y.push_back(res[0]);
-            state = res[1];
-        }
-        auto o = swiglu(z, mx::reshape(rms(mx::concatenate(y, 0, *s_), *lw.gd_norm), {N, 1, Hv * Dv}, *s_));
+        auto o = swiglu(z, mx::reshape(rms(update(GdInputs{q, k, v, gb[0], gb[1]}), *lw.gd_norm), {N, 1, Hv * Dv}, *s_));
         return linear_rows(o, *lw.out_proj);
     }
 
-    // Row r of the first axis, the axis kept.
+    // [N, Hv, Dv, Dk] of N sequences' states. When they are the rows of one pass, all of them and in order, that is the
+    // pass's own output and nothing is copied: so in steady decode. Else they are copied side by side, once.
+    // Sets `joined` in that case.
+    mx::array states_of_pass(const std::vector<mx::array>& states, const std::vector<const StateRow*>& at,
+                             bool& joined) const {
+        bool whole = at[0] && at[0]->pass.shape(0) == int(at.size());
+        for (size_t i = 0; whole && i < at.size(); ++i)
+            whole = at[i] && at[i]->row == int(i) && at[i]->pass.id() == at[0]->pass.id();
+        joined = joined || !whole;
+        return whole ? at[0]->pass : mx::concatenate(states, 0, *s_);
+    }
+
     // [rows, vocab] logits to [rows] bool: true where the whole row is finite (StepGraph::finite).
     mx::array rows_finite(const mx::array& logits) const {
         return mx::all(mx::isfinite(logits, *s_), -1, false, *s_);
     }
+    // Row r of the first axis, the axis kept.
     mx::array row_of(const mx::array& a, int r) const {
         mx::Shape from(a.ndim(), 0), to = a.shape();
         from[0] = r;
@@ -1172,7 +1195,8 @@ private:
     }
 
     struct KvOut { uint32_t layer; mx::array k, v; };
-    struct StOut { uint32_t layer; mx::array conv, state; };
+    // `in`: the states of the pass that made `state`, which is its row (packet GDB); unset for a sequence's own step.
+    struct StOut { uint32_t layer; mx::array conv, state; std::optional<StateRow> in; };
     // The graph of one step, built and not evaluated. outs[0] is the token (greedy on the GPU) or the logits.
     struct StepGraph {
         std::vector<KvOut> kv_out;
@@ -1188,7 +1212,11 @@ private:
         uint32_t attn_paged = 0, attn_gather = 0;  // attention read counts
         void push_state() {
             for (auto& o : kv_out) { outs.push_back(o.k); outs.push_back(o.v); }
-            for (auto& o : st_out) { outs.push_back(o.conv); outs.push_back(o.state); }
+            for (auto& o : st_out) {
+                outs.push_back(o.conv);
+                outs.push_back(o.state);
+                if (o.in && o.in->row == 0) outs.push_back(o.in->pass);
+            }
             for (auto& row : st_rows)
                 for (auto& o : row) { outs.push_back(o.conv); outs.push_back(o.state); }
             if (finite) outs.push_back(*finite);
@@ -1358,7 +1386,7 @@ private:
                                           : read_state(li, snap_in, snapshots);
                 so.state_ms += ms(ts, clk::now());
                 r = gated_delta(h, li, conv, state);
-                so.st_out.push_back({li, conv, state});
+                so.st_out.push_back({li, conv, state, std::nullopt});
             }
             x = mx::add(x, r, *s_);
             if (Ld.mlp_kind == RT_MLP_DENSE) x = mx::add(x, dense(rms(x, lw.post_attn_norm), lw), *s_);  // new code
@@ -1394,6 +1422,7 @@ private:
             for (size_t b = 0; b < idx.size(); ++b) idx[b] = s.blocks[b].index;
             tables.emplace_back(idx.data(), mx::Shape{int(idx.size())}, rt::kMlxMetal ? mx::uint32 : mx::int32);
         }
+        bool joined = false;
         auto picked = [&] {
             std::vector<mx::array> t;
             for (const StepGraph& g : *prev) t.push_back(mx::reshape(g.outs[0], {1}, *s_));
@@ -1471,22 +1500,28 @@ private:
                 r = linear_rows(r, *lw.o_proj);
             } else {
                 std::vector<mx::array> convs, states;
+                std::vector<const StateRow*> at;  // where each state lies, null when it is no pass's row
                 for (size_t i = 0; i < in.size(); ++i) {
                     if (prev) {
                         const StOut& p = (*prev)[i].st_out[so[i].st_out.size()];
                         states.push_back(p.state);
                         convs.push_back(p.conv);
+                        at.push_back(p.in ? &*p.in : nullptr);
                         continue;
                     }
                     const StepIn& s = in[i];
-                    auto [state, conv] = read_state(li, s.has_snap_in ? &s.plan->snapshot_in : nullptr, snapshots);
+                    const rt_snapshot_ref* snap = s.has_snap_in ? &s.plan->snapshot_in : nullptr;
+                    auto [state, conv] = read_state(li, snap, snapshots);
                     states.push_back(state);
                     convs.push_back(conv);
+                    const HeldState* held = snap ? snapshots.held(*snap) : nullptr;
+                    at.push_back(held ? held->row_at(state_off_[li]) : nullptr);
                 }
                 mx::array conv = mx::concatenate(convs, 0, *s_);
-                r = gated_delta_rows(h, li, conv, states);
+                mx::array state = states_of_pass(states, at, joined);
+                r = gated_delta_rows(h, li, conv, state);
                 for (int i = 0; i < N; ++i)
-                    so[size_t(i)].st_out.push_back({li, row_of(conv, i), states[size_t(i)]});
+                    so[size_t(i)].st_out.push_back({li, row_of(conv, i), row_of(state, i), StateRow{state, i}});
             }
             x = mx::add(x, r, *s_);
             auto m = rms(x, lw.post_attn_norm);
@@ -1505,6 +1540,7 @@ private:
                 : mx::contiguous(mx::astype(row_of(logits, i), mx::float32, *s_), false, *s_));
             g.push_state();
         }
+        if (joined) ++row_joined_;
         return so;
     }
 
@@ -1577,7 +1613,7 @@ private:
                 auto [state, conv] = read_state(li, in.has_snap_in ? &in.plan->snapshot_in : nullptr, snapshots);
                 std::vector<mx::array> convs, states;
                 r = gated_delta_verify(h, li, conv, state, convs, states);
-                for (int i = 0; i < M; ++i) so.st_rows[size_t(i)].push_back({li, convs[size_t(i)], states[size_t(i)]});
+                for (int i = 0; i < M; ++i) so.st_rows[size_t(i)].push_back({li, convs[size_t(i)], states[size_t(i)], std::nullopt});
             }
             x = mx::add(x, r, *s_);
             auto m = rms(x, lw.post_attn_norm);
@@ -1915,10 +1951,14 @@ private:
             HeldState held;
             for (size_t ci = 0; ci < st_out.size(); ++ci) {
                 const uint64_t off = state_off_[st_out[ci].layer];
-                held.parts.push_back({off, commits[ci].first});
-                held.parts.push_back({off + commits[ci].first.size(), commits[ci].second});
+                held.parts.push_back({off, commits[ci].first, st_out[ci].in});
+                held.parts.push_back({off + commits[ci].first.size(), commits[ci].second, std::nullopt});
             }
             snapshots.hold(uint32_t(s_idx), std::move(held));
+            if (is_row(s)) {
+                const StOut& o = st_out.back();
+                kept_.push_back({o.in ? o.in->pass.shape(0) : 1, (o.in ? o.in->pass : o.state).data_shared_ptr()});
+            }
         }
         so.status = RT_OK;
     }
@@ -2035,6 +2075,15 @@ private:
         mx::synchronize(*s_);
     }
 
+    // The next values of the known-answer inputs' fixed integer sequence, `at` being the place in it.
+    mx::array fixed_input(uint32_t& at, const mx::Shape& shape, mx::Dtype type) const {
+        size_t n = 1;
+        for (int d : shape) n *= size_t(d);
+        std::vector<float> v(n);
+        for (float& f : v) f = (float((++at * 2654435761u) >> 24) - 128.0f) / 128.0f;
+        return mx::astype(mx::array(v.data(), shape, mx::float32), type, *s_);
+    }
+
     // rt_engine_kernel_answer. The inputs are multiples of 1/128 from a fixed integer sequence, exact in bfloat16; the
     // state is not zero, since from a zero state both kernels give the same bits for one token.
     void take_kernel_answer() {
@@ -2044,13 +2093,7 @@ private:
         const int Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim),
                   Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
         uint32_t at = 0;
-        auto fixed = [&](const mx::Shape& shape, mx::Dtype type) {
-            size_t n = 1;
-            for (int d : shape) n *= size_t(d);
-            std::vector<float> v(n);
-            for (float& f : v) f = (float((++at * 2654435761u) >> 24) - 128.0f) / 128.0f;
-            return mx::astype(mx::array(v.data(), shape, mx::float32), type, *s_);
-        };
+        auto fixed = [&](const mx::Shape& shape, mx::Dtype type) { return fixed_input(at, shape, type); };
         Sha256 h;
         for (int L : {1, 13}) {
             auto conv = fixed({1, K - 1, 2 * Hk * Dk + Hv * Dv}, mx::bfloat16);
@@ -2066,6 +2109,51 @@ private:
     }
     std::optional<std::array<uint8_t, 32>> kernel_answer_;
 
+    // Packet GDB, H-KERNEL-PIN-01. The answer above pins the recurrent layer at one row. Here every width a pass may
+    // have must give each row the bits it has alone, on the loaded weights, or the engine does not start.
+    void check_gated_delta_widths() {
+        uint32_t li = 0;
+        while (li < layers_.size() && layers_[li].kind != RT_LAYER_GATED_DELTA) ++li;
+        if (li == layers_.size()) return;
+        const int Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim), Dv = int(cfg_.gd_value_dim),
+                  cd = 2 * int(cfg_.gd_key_heads) * Dk + Hv * Dv, K = int(cfg_.gd_conv_kernel);
+        uint32_t at = 0;
+        const mx::array x = fixed_input(at, {kQmvRowsMax, 1, hidden_}, mx::bfloat16),
+                        conv = fixed_input(at, {kQmvRowsMax, K - 1, cd}, mx::bfloat16),
+                        state = fixed_input(at, {kQmvRowsMax, Hv, Dv, Dk}, mx::float32);
+        auto rows = [&](const mx::array& a, int from, int to) {
+            mx::Shape lo(a.ndim(), 0), hi = a.shape();
+            lo[0] = from;
+            hi[0] = to;
+            return mx::slice(a, lo, hi, *s_);
+        };
+        // The layer over rows [from, to): output, convolution tail, state.
+        auto run = [&](int from, int to) {
+            mx::array c = rows(conv, from, to), st = rows(state, from, to);
+            auto y = gated_delta_rows(rows(x, from, to), li, c, st);
+            std::vector<mx::array> outs;
+            for (const mx::array& a : {y, c, st}) outs.push_back(mx::contiguous(a, false, *s_));
+            mx::eval(outs);
+            mx::synchronize(*s_);
+            return outs;
+        };
+        std::vector<std::vector<mx::array>> alone;
+        for (int r = 0; r < kQmvRowsMax; ++r) alone.push_back(run(r, r + 1));
+        const char* const what[] = {"output", "convolution tail", "state"};
+        for (int n = 2; n <= kQmvRowsMax; ++n) {
+            const auto got = run(0, n);
+            for (int r = 0; r < n; ++r)
+                for (size_t o = 0; o < got.size(); ++o) {
+                    const size_t len = alone[size_t(r)][o].nbytes();
+                    if (std::memcmp(got[o].data<uint8_t>() + size_t(r) * len, alone[size_t(r)][o].data<uint8_t>(), len))
+                        fail(RT_UNSUPPORTED, Diag("mlx executor: the recurrent layer gives a row of a pass other bits "
+                                                  "than the row has alone")
+                                                 .kv("layer", li).kv("rows", n).kv("row", r).kv("of", what[o])
+                                                 .kv("mlx", mx::version()));
+                }
+        }
+    }
+
     using CompiledFn = std::function<std::vector<mx::array>(const std::vector<mx::array>&)>;
     CompiledFn c_silu_, c_swiglu_, c_sig_mul_, c_gd_gates_, c_scale_, c_div_, c_moe_comb_, c_moe_tail_;
     bool weights_hf_layout_ = false;
@@ -2079,10 +2167,32 @@ private:
     mutable std::mutex ahead_mu_;
     mutable std::vector<Ahead> ahead_;  // of one pass, one a sequence
     mutable OverlapCounts counts_;
+    // Packet GDB, the buffers of a pass's states. A layer's states of N sequences are one buffer, and MLX reuses a
+    // freed buffer only for a size at most two pages under its own. So when the number of sequences changes, the old
+    // buffers fit nothing and MLX would keep every width's. return_buffers gives MLX's freed buffers back whenever
+    // some are of a width that no pass of the last decoding plan has: in steady decode never, after a change for the
+    // steps in which the old passes' states go. `kept_` names one buffer of each pass committed, `freed_` the widths
+    // of those gone since. Only the thread that steps touches the three.
+    struct KeptPass { int width; std::weak_ptr<mx::array::Data> buffer; };
+    mutable std::vector<KeptPass> kept_;
+    std::vector<int> freed_, widths_;  // widths_: of the last plan's passes that decoded
+    void return_buffers() {
+        std::erase_if(kept_, [&](const KeptPass& k) {
+            if (!k.buffer.expired()) return false;
+            if (std::find(freed_.begin(), freed_.end(), k.width) == freed_.end()) freed_.push_back(k.width);
+            return true;
+        });
+        if (std::all_of(freed_.begin(), freed_.end(), [&](int w) {
+                return std::find(widths_.begin(), widths_.end(), w) != widths_.end();
+            }))
+            return;
+        mx::clear_cache();
+        freed_.clear();
+    }
     // Packet S-7c: the passes that computed several sequences' rows, and those rows.
     bool rows_ = false;
     bool verify_arm_ = false;  // packet U-1: RT_MLX_ARM_VERIFY
-    mutable std::atomic<uint64_t> row_passes_{0}, row_rows_{0};
+    mutable std::atomic<uint64_t> row_passes_{0}, row_rows_{0}, row_joined_{0};
     std::vector<std::string> ignored_;
     mutable std::unordered_set<std::string> read_;  // tensors the forward's checks named; cleared after construction
     // GPU family string the paged kernel's selection reads (it mirrors MLX's own routing). Off Metal it names the
@@ -2171,6 +2281,12 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
     // Packet S-7c: single-token steps go through the model together, kQmvRowsMax at most. The plan validator lets a
     // page or snapshot that one sequence writes appear nowhere else in the plan, so computing every row before any is
     // written changes no read.
+    if (!rows.empty()) {
+        widths_.clear();
+        for (size_t at = 0; at < rows.size(); at += kQmvRowsMax)
+            widths_.push_back(int(std::min(rows.size() - at, size_t(kQmvRowsMax))));
+    }
+    return_buffers();
     for (size_t at = 0; at < rows.size(); at += kQmvRowsMax) {
         std::vector<size_t> who;
         std::vector<StepIn> in;
