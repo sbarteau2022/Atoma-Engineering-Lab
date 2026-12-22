@@ -1,0 +1,36 @@
+diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_executor.cpp
+index 99e55897..a05c454f 100644
+--- a/native/rt/rt_mlx_model_executor.cpp
++++ b/native/rt/rt_mlx_model_executor.cpp
+@@ -1174,7 +1174,7 @@ private:
+                              bool& joined) const {
+         bool whole = at[0] && at[0]->pass.shape(0) == int(at.size());
+         for (size_t i = 0; whole && i < at.size(); ++i)
+-            whole = at[i] && at[i]->row == int(i) && at[i]->pass.id() == at[0]->pass.id();
++            whole = at[i] && at[i]->pass.id() == at[0]->pass.id();
+         joined = joined || !whole;
+         return whole ? at[0]->pass : mx::concatenate(states, 0, *s_);
+     }
+
+
+running 1 test
+test residency::the_8bit_checkpoint_gives_the_same_bits_wherever_its_states_are_kept has been running for over 60 seconds
+Arm { residency: false, overlap: false, together: false }: rows=(0, 0) joined=0 StateCounts { held: 0, kept: 0, settled: 0, leased: 0 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 104.826557087s
+Arm { residency: true, overlap: false, together: false }: rows=(0, 0) joined=0 StateCounts { held: 0, kept: 27, settled: 25, leased: 27 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 96.03921664s
+Arm { residency: false, overlap: false, together: true }: rows=(9, 22) joined=9 StateCounts { held: 0, kept: 0, settled: 0, leased: 0 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 100.619573878s
+Arm { residency: true, overlap: false, together: true }: rows=(9, 22) joined=5 StateCounts { held: 0, kept: 27, settled: 11, leased: 27 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 95.054139112s
+
+thread 'residency::the_8bit_checkpoint_gives_the_same_bits_wherever_its_states_are_kept' (27627) panicked at crates/om-core/tests/mlx_real_model/residency.rs:317:13:
+assertion `left == right` failed: Arm { residency: true, overlap: false, together: true }: stream 0, step 8: token
+  left: 1528
+ right: 1510
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test residency::the_8bit_checkpoint_gives_the_same_bits_wherever_its_states_are_kept ... FAILED
+
+failures:
+
+failures:
+    residency::the_8bit_checkpoint_gives_the_same_bits_wherever_its_states_are_kept
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 400.15s
+
