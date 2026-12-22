@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
@@ -75,6 +76,20 @@ def sitting(a1_gap, best_gap, mode="sitting", rounds=5, extra=()):
     return env, runs, raw
 
 
+def argv(mode, engine):
+    """A command line that passes every check of `arguments` but the one a case is about."""
+    named = ["--%s=x" % n for n in ("server", "model", "tokenizer-dir", "out", "tuning", "scoring")]
+    return [mode, *named, "--engine=" + engine, "--sizes=1,2,3,4", "--concurrency=1,2,4,8,16", "--fit=1",
+            "--memory-budget=1", "--rounds=5"]
+
+
+def regap(raw, run, gap_ns):
+    """Gives every request of one run another chunk gap."""
+    for d in raw:
+        if d["label"].split()[0] == run:
+            d["chunk_ns"] = [1000 + i * gap_ns for i in range(256)]
+
+
 class Search(unittest.TestCase):
     def test_the_grid_is_every_width_up_to_the_fit_by_every_edge_thread_count(self):
         space = ai1_run.space(3, 2)
@@ -104,6 +119,17 @@ class Search(unittest.TestCase):
                          ["--max-running", "3", "--edge-threads", "2"])
         self.assertEqual(ai1_run.flags("reference", {"width": 4}), ["--ref-max-running", "4"])
 
+    def test_check_is_the_reference_engine_and_a_sitting_is_mlx(self):
+        for mode, engine in (("check", "mlx"), ("sitting", "reference")):
+            with self.assertRaisesRegex(SystemExit, "check runs --engine reference"):
+                ai1_run.arguments(argv(mode, engine))
+
+    def test_a_sitting_on_a_changed_tree_is_refused(self):
+        with mock.patch.object(ai1_read, "margin", return_value=10.0), \
+                mock.patch.object(ai1_run, "git", return_value=" M scripts/bench/ai1_run.py"), \
+                self.assertRaisesRegex(SystemExit, "the tree has changes"):
+            ai1_run.arguments(argv("sitting", "mlx"))
+
 
 class Margin(unittest.TestCase):
     def test_the_blank_is_unset_and_a_number_is_read(self):
@@ -123,6 +149,7 @@ class Verdict(unittest.TestCase):
         out = ai1_read.read(*sitting(1_000_000, 1_000_000), UNSET)
         self.assertIn("VERDICT REFUSED: the margin", out)
         self.assertNotIn("VERDICT:", out)
+        self.assertIn("Not checked: heat and power state", out)
 
     def test_no_verdict_from_a_runner_check(self):
         out = ai1_read.read(*sitting(1_000_000, 1_000_000, mode="check"), SET_10)
@@ -150,6 +177,39 @@ class Verdict(unittest.TestCase):
         # 5 percent slower is inside 10 percent; 20 percent slower is not.
         self.assertIn("VERDICT: NOT FALSIFIED", ai1_read.read(*sitting(1_052_000, 1_000_000), SET_10))
         self.assertIn("VERDICT: FALSIFIED", ai1_read.read(*sitting(1_250_000, 1_000_000), SET_10))
+
+    def test_an_interval_across_the_floor_shows_nothing(self):
+        env, runs, raw = sitting(1_000_000, 1_000_000)
+        for run in ("s3-A1", "s4-A1"):
+            regap(raw, run, 1_250_000)
+        out = ai1_read.read(env, runs, raw, SET_10)
+        self.assertIn("95% [0.800, 1.000]", out)
+        self.assertIn("VERDICT: NOT SHOWN", out)
+
+    def test_a_cell_under_four_at_once_does_not_decide(self):
+        env, runs, raw = sitting(1_500_000, 1_000_000)
+        env["cells"] = [[4000, 1]]
+        for run in runs:
+            run["cells"] = [[4000, 1]]
+        raw = [dict(d, label=d["label"][:-1] + "1") for d in raw if d["stream"] == 0]
+        out = ai1_read.read(env, runs, raw, SET_10)
+        self.assertIn("OUTSIDE", out)
+        self.assertIn("VERDICT: NOT FALSIFIED", out)
+
+    def test_the_source_drivers_values_are_not_the_denominator(self):
+        env, runs, raw = sitting(1_000_000, 1_000_000)
+        for r in range(5):
+            regap(raw, "s%d-D" % r, 500_000)
+        out = ai1_read.read(env, runs, raw, SET_10)
+        self.assertIn("A1 over G:", out)
+        self.assertIn("VERDICT: NOT FALSIFIED", out)
+
+    def test_each_random_seed_chooses_from_its_own_runs(self):
+        fast = run_row("t-R2-1", "tune", "R", {"width": 3}, seed=2)
+        env, runs, raw = sitting(1_000_000, 1_000_000, extra=[("t-R2-1", 10_000, fast)])
+        rows = ai1_read.by_run(raw)
+        self.assertEqual(ai1_read.choose(env, runs, rows, "R", 1)[CELL], {"width": 1})
+        self.assertEqual(ai1_read.choose(env, runs, rows, "R", 2)[CELL], {"width": 3})
 
     def test_fewer_than_five_rounds_judge_no_cell(self):
         out = ai1_read.read(*sitting(1_000_000, 1_000_000, rounds=4), SET_10)
@@ -264,6 +324,11 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn("VERDICT REFUSED: a runner check", r.stdout)
             self.assertIn("breaches and failures (0)", r.stdout)
+            # The ids answered depend on the prompt, so tuning and scoring text give different ones.
+            said = {"t": set(), "s": set()}
+            for row in map(json.loads, (d / "out" / "raw.jsonl").open()):
+                said[row["label"][0]].add(row["text"].replace(" ", ""))
+            self.assertFalse(said["t"] & said["s"], "a scoring run read the tuning text")
             arms = {(x["phase"], x["arm"]) for x in map(json.loads, (d / "out" / "runs.jsonl").open())}
             self.assertEqual(arms, {("tune", "G"), ("tune", "R"), ("score", "A1"), ("score", "D"), ("score", "G"),
                                     ("score", "R")})

@@ -156,6 +156,7 @@ def read(env, runs, raw, one_mind):
     out.append("== axes searched: max_running, edge threads. Not exposed by om-server:")
     out += ["  " + sentence for _, sentence in NOT_EXPOSED]
     out.append("  Not run here: arm A2 (not built), the agent-trace and long-document workloads, a second model.")
+    out.append("  Not checked: heat and power state of this machine.")
     out.append("== breaches and failures (%d), none dropped" % len(breaches))
     out += ["  " + b for b in breaches]
 
