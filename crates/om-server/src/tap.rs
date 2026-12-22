@@ -1,5 +1,5 @@
 //! `om-server tap`: hidden-state atoms (class H) from a frozen local
-//! checkpoint, packet DIST-5 of ONE_MIND.md §8.4.26.
+//! checkpoint, packet DIST-5 of ONE_MIND.md §8.4.28.
 //!
 //! Provenance: written in this repository (2026-12-22, DIST-5). The entropy
 //! sieve and its limit are gate G-ENT of the distillation protocol

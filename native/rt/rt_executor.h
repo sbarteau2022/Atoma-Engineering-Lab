@@ -38,9 +38,10 @@ struct OverlapCounts {
     uint64_t enqueued = 0, used = 0, dropped = 0;
 };
 
-// Packet S-7c: passes that computed one token of each of several sequences, and the sequences' steps in them.
+// Packet S-7c: passes that computed one token of each of several sequences, and the sequences' steps in them. Packet
+// GDB: `joined`, the passes built with their recurrent states copied side by side first.
 struct RowCounts {
-    uint64_t passes = 0, rows = 0;
+    uint64_t passes = 0, rows = 0, joined = 0;
 };
 
 // Packet MEM-1: what the executor's allocator holds, for the whole process (rt_memory_stats).

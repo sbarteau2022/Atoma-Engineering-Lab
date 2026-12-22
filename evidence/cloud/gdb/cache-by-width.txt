@@ -1,0 +1,117 @@
+Buffers MLX holds while passes change width: 8-bit checkpoint, MLX 0.32.5 CPU build, 2026-12-22, MiB.
+One stream alone, then four in a pass, leaving one at a time, six rounds each. MLX's cache limit set to 6 GiB in
+all three, since the CPU allocator's default is 32 MiB and Metal's is above what this run needs.
+
+== main 919e217d
+open active=962 cache=31
+prefill rows=1 active=985 cache=31 sum=1016 peak_active=1007
+alone rows=1 active=1024 cache=11 sum=1035 peak_active=1026
+alone rows=1 active=1021 cache=33 sum=1054 peak_active=1045
+alone rows=1 active=1021 cache=34 sum=1055 peak_active=1045
+alone rows=1 active=1021 cache=34 sum=1055 peak_active=1045
+alone rows=1 active=1021 cache=34 sum=1055 peak_active=1045
+alone rows=1 active=1021 cache=34 sum=1055 peak_active=1045
+prefill rows=1 active=985 cache=70 sum=1055 peak_active=1045
+prefill rows=1 active=985 cache=74 sum=1059 peak_active=1045
+prefill rows=1 active=985 cache=74 sum=1059 peak_active=1045
+prefill rows=1 active=985 cache=74 sum=1059 peak_active=1045
+together rows=4 active=1136 cache=31 sum=1167 peak_active=1144
+together rows=4 active=1192 cache=51 sum=1243 peak_active=1220
+together rows=4 active=1191 cache=109 sum=1300 peak_active=1273
+together rows=4 active=1191 cache=109 sum=1300 peak_active=1273
+together rows=4 active=1191 cache=109 sum=1300 peak_active=1273
+together rows=4 active=1189 cache=111 sum=1300 peak_active=1273
+together rows=3 active=1138 cache=171 sum=1310 peak_active=1273
+together rows=3 active=1136 cache=176 sum=1312 peak_active=1273
+together rows=3 active=1138 cache=177 sum=1315 peak_active=1273
+together rows=3 active=1136 cache=179 sum=1315 peak_active=1273
+together rows=3 active=1138 cache=177 sum=1315 peak_active=1273
+together rows=3 active=1136 cache=179 sum=1315 peak_active=1273
+together rows=2 active=1080 cache=238 sum=1318 peak_active=1273
+together rows=2 active=1079 cache=241 sum=1320 peak_active=1273
+together rows=2 active=1079 cache=242 sum=1322 peak_active=1273
+together rows=2 active=1079 cache=242 sum=1322 peak_active=1273
+together rows=2 active=1079 cache=242 sum=1322 peak_active=1273
+together rows=2 active=1079 cache=243 sum=1322 peak_active=1273
+together rows=1 active=1022 cache=300 sum=1322 peak_active=1273
+together rows=1 active=1021 cache=301 sum=1322 peak_active=1273
+together rows=1 active=1021 cache=301 sum=1322 peak_active=1273
+together rows=1 active=1021 cache=301 sum=1322 peak_active=1273
+together rows=1 active=1021 cache=302 sum=1322 peak_active=1273
+together rows=1 active=1021 cache=302 sum=1322 peak_active=1273
+
+== 72edf05a, before the fix
+open active=962 cache=31
+prefill rows=1 active=985 cache=38 sum=1023 peak_active=1007
+alone rows=1 active=1024 cache=18 sum=1042 peak_active=1026
+alone rows=1 active=1021 cache=40 sum=1061 peak_active=1045
+alone rows=1 active=1021 cache=41 sum=1062 peak_active=1045
+alone rows=1 active=1021 cache=41 sum=1062 peak_active=1045
+alone rows=1 active=1021 cache=41 sum=1062 peak_active=1045
+alone rows=1 active=1021 cache=41 sum=1062 peak_active=1045
+prefill rows=1 active=985 cache=77 sum=1062 peak_active=1045
+prefill rows=1 active=985 cache=81 sum=1066 peak_active=1045
+prefill rows=1 active=985 cache=81 sum=1066 peak_active=1045
+prefill rows=1 active=985 cache=81 sum=1066 peak_active=1045
+together rows=4 active=1136 cache=99 sum=1235 peak_active=1148
+together rows=4 active=1189 cache=121 sum=1311 peak_active=1224
+together rows=4 active=1189 cache=197 sum=1386 peak_active=1277
+together rows=4 active=1189 cache=197 sum=1386 peak_active=1277
+together rows=4 active=1189 cache=197 sum=1386 peak_active=1277
+together rows=4 active=1189 cache=197 sum=1386 peak_active=1277
+together rows=3 active=1151 cache=361 sum=1512 peak_active=1277
+together rows=3 active=1134 cache=435 sum=1569 peak_active=1277
+together rows=3 active=1134 cache=491 sum=1625 peak_active=1277
+together rows=3 active=1134 cache=491 sum=1625 peak_active=1277
+together rows=3 active=1134 cache=491 sum=1625 peak_active=1277
+together rows=3 active=1134 cache=491 sum=1625 peak_active=1277
+together rows=2 active=1095 cache=606 sum=1701 peak_active=1277
+together rows=2 active=1077 cache=661 sum=1739 peak_active=1277
+together rows=2 active=1078 cache=698 sum=1776 peak_active=1277
+together rows=2 active=1077 cache=699 sum=1776 peak_active=1277
+together rows=2 active=1077 cache=699 sum=1776 peak_active=1277
+together rows=2 active=1078 cache=699 sum=1777 peak_active=1277
+together rows=1 active=1040 cache=737 sum=1777 peak_active=1277
+together rows=1 active=1021 cache=756 sum=1777 peak_active=1277
+together rows=1 active=1021 cache=756 sum=1777 peak_active=1277
+together rows=1 active=1021 cache=756 sum=1777 peak_active=1277
+together rows=1 active=1021 cache=756 sum=1777 peak_active=1277
+together rows=1 active=1021 cache=756 sum=1777 peak_active=1277
+
+== with the fix
+open active=962 cache=0
+prefill rows=1 active=985 cache=28 sum=1013 peak_active=1007
+alone rows=1 active=1024 cache=9 sum=1032 peak_active=1026
+alone rows=1 active=1021 cache=31 sum=1051 peak_active=1045
+alone rows=1 active=1021 cache=31 sum=1052 peak_active=1045
+alone rows=1 active=1021 cache=31 sum=1052 peak_active=1045
+alone rows=1 active=1021 cache=31 sum=1052 peak_active=1045
+alone rows=1 active=1021 cache=31 sum=1052 peak_active=1045
+prefill rows=1 active=985 cache=67 sum=1052 peak_active=1045
+prefill rows=1 active=985 cache=71 sum=1056 peak_active=1045
+prefill rows=1 active=985 cache=71 sum=1056 peak_active=1045
+prefill rows=1 active=985 cache=71 sum=1056 peak_active=1045
+together rows=4 active=1136 cache=21 sum=1157 peak_active=1148
+together rows=4 active=1189 cache=43 sum=1233 peak_active=1224
+together rows=4 active=1189 cache=119 sum=1308 peak_active=1277
+together rows=4 active=1189 cache=119 sum=1308 peak_active=1277
+together rows=4 active=1189 cache=119 sum=1309 peak_active=1277
+together rows=4 active=1189 cache=120 sum=1309 peak_active=1277
+together rows=3 active=1151 cache=91 sum=1243 peak_active=1277
+together rows=3 active=1134 cache=90 sum=1224 peak_active=1277
+together rows=3 active=1134 cache=71 sum=1205 peak_active=1277
+together rows=3 active=1134 cache=71 sum=1205 peak_active=1277
+together rows=3 active=1134 cache=71 sum=1205 peak_active=1277
+together rows=3 active=1134 cache=72 sum=1206 peak_active=1277
+together rows=2 active=1095 cache=67 sum=1162 peak_active=1277
+together rows=2 active=1077 cache=66 sum=1143 peak_active=1277
+together rows=2 active=1078 cache=46 sum=1124 peak_active=1277
+together rows=2 active=1077 cache=48 sum=1125 peak_active=1277
+together rows=2 active=1077 cache=48 sum=1125 peak_active=1277
+together rows=2 active=1077 cache=48 sum=1125 peak_active=1277
+together rows=1 active=1040 cache=41 sum=1081 peak_active=1277
+together rows=1 active=1021 cache=41 sum=1062 peak_active=1277
+together rows=1 active=1021 cache=22 sum=1043 peak_active=1277
+together rows=1 active=1021 cache=22 sum=1043 peak_active=1277
+together rows=1 active=1021 cache=23 sum=1043 peak_active=1277
+together rows=1 active=1021 cache=23 sum=1043 peak_active=1277

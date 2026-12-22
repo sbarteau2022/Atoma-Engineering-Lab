@@ -2,7 +2,7 @@
 //!
 //! With `/bin/sh -c`, `cargo test | tail` exits 0 whatever cargo did, so the
 //! model is told `exit_code=0` for a failed check, and nothing that reads the
-//! run later can tell a pass from a failure (ONE_MIND.md §8.4.26: 406 check
+//! run later can tell a pass from a failure (ONE_MIND.md §8.4.28: 406 check
 //! scripts in the 96 recorded sessions of corpus c3). `pipefail` gives a
 //! pipeline the status of its last command that failed. `/bin/sh` is not
 //! enough: it is dash on Debian and Ubuntu, which refuses the option.
