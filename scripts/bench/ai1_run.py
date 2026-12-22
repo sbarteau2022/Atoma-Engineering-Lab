@@ -90,8 +90,8 @@ def peak_bytes(pid):
 
 
 class Runner:
-    def __init__(self, a, cells):
-        self.a, self.cells, self.out, self.runs, self.raw = a, cells, pathlib.Path(a.out).resolve(), [], []
+    def __init__(self, a):
+        self.a, self.out, self.runs, self.raw = a, pathlib.Path(a.out).resolve(), [], []
         (self.out / "servers").mkdir(parents=True)
         (self.out / "record").mkdir()
 
@@ -199,7 +199,7 @@ def main(argv):
             prompt(sources[role], size, max(4, *a.concurrency) - 1)
     disjoint(sources["tuning"], sources["scoring"])
     grid = space(a.fit, os.cpu_count())
-    runner = Runner(a, cells)
+    runner = Runner(a)
     env = {"mode": a.mode, "engine": a.engine, "commit": git("rev-parse", "HEAD"),
            "tree_changed": bool(git("status", "--porcelain")),
            "server_sha256": hashlib.sha256(pathlib.Path(a.server).read_bytes()).hexdigest(),
