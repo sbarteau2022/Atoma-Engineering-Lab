@@ -1,0 +1,392 @@
+//! The way out: one POST per connection, to the model endpoint and nowhere
+//! else, through the evaluator's proxy when there is one.
+//!
+//! Provenance: written in this repository (packet PLE-1, 2026-12-22). No
+//! source file is carried. The response reader is `om_hosted::http1`'s.
+//!
+//! An `https` endpoint is reached by `CONNECT` through `HTTPS_PROXY`, with
+//! TLS inside the tunnel against the platform's roots, or directly when no
+//! proxy is set. An `http` endpoint is reached by an absolute-form request
+//! to `HTTP_PROXY`; with no proxy only a loopback one is allowed, because
+//! the request carries the key.
+
+use om_hosted::http1::{read_response, write_all, Deadline, HttpError, Response, Wire};
+use rustls::pki_types::ServerName;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// The largest reply body read.
+const MAX_REPLY: usize = 48 << 20;
+/// A connection not made in this time is given up.
+const CONNECT_WAIT: Duration = Duration::from_secs(30);
+
+/// An `http` or `https` address: where, and the path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Address {
+    tls: bool,
+    /// The user part, only ever of a proxy.
+    user: Option<String>,
+    host: String,
+    port: u16,
+    path: String,
+}
+
+impl Address {
+    /// Reads a URL. Its text is never in a refusal: a proxy's may hold a
+    /// password.
+    fn parse(url: &str) -> Result<Address, String> {
+        let (tls, rest) = if let Some(rest) = url.strip_prefix("https://") {
+            (true, rest)
+        } else if let Some(rest) = url.strip_prefix("http://") {
+            (false, rest)
+        } else {
+            return Err("the URL is neither http nor https".to_string());
+        };
+        let cut = rest.find('/').unwrap_or(rest.len());
+        let (authority, path) = rest.split_at(cut);
+        let (user, place) = match authority.rsplit_once('@') {
+            Some((user, place)) => (Some(user.to_string()), place),
+            None => (None, authority),
+        };
+        let (host, port) = match place.rsplit_once(':') {
+            Some((host, port)) if !port.contains(']') => {
+                let port = port
+                    .parse::<u16>()
+                    .map_err(|_| "the URL's port is not a number")?;
+                (host, port)
+            }
+            _ => (place, if tls { 443 } else { 80 }),
+        };
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        let bad = |c: char| c.is_whitespace() || c.is_control();
+        if host.is_empty() || host.contains(bad) || path.contains(bad) {
+            return Err("the URL has no usable host and path".to_string());
+        }
+        Ok(Address {
+            tls,
+            user,
+            host: host.to_string(),
+            port,
+            path: path.to_string(),
+        })
+    }
+
+    fn authority(&self) -> String {
+        if self.host.contains(':') {
+            format!("[{}]:{}", self.host, self.port)
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
+
+    fn is_loopback(&self) -> bool {
+        self.host == "localhost"
+            || self
+                .host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    }
+}
+
+/// The proxies and exceptions of an environment.
+#[derive(Clone, Debug, Default)]
+pub struct Proxies {
+    pub https: Option<String>,
+    pub http: Option<String>,
+    pub none_for: Option<String>,
+}
+
+impl Proxies {
+    pub fn from_env() -> Proxies {
+        let read = |names: [&str; 2]| {
+            names
+                .iter()
+                .find_map(|n| std::env::var(n).ok().filter(|v| !v.trim().is_empty()))
+        };
+        Proxies {
+            https: read(["HTTPS_PROXY", "https_proxy"]),
+            http: read(["HTTP_PROXY", "http_proxy"]),
+            none_for: read(["NO_PROXY", "no_proxy"]),
+        }
+    }
+
+    fn excepts(&self, host: &str) -> bool {
+        self.none_for.iter().flat_map(|l| l.split(',')).any(|e| {
+            let e = e.trim().trim_start_matches('.');
+            !e.is_empty()
+                && (e == "*" || host == e || host.strip_suffix(e).is_some_and(|h| h.ends_with('.')))
+        })
+    }
+}
+
+/// Posts to one endpoint.
+pub struct Egress {
+    to: Address,
+    proxy: Option<Address>,
+    tls: Option<Arc<rustls::ClientConfig>>,
+    /// Header lines, the key's among them. Never shown.
+    headers: String,
+}
+
+enum Conn {
+    Plain(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+}
+
+impl Egress {
+    pub fn new(url: &str, key: &str, proxies: &Proxies) -> Result<Egress, String> {
+        let to = Address::parse(url).map_err(|e| format!("the model endpoint: {e}"))?;
+        if to.user.is_some() {
+            return Err("the model endpoint's URL holds a user part".to_string());
+        }
+        let proxy = if to.is_loopback() || proxies.excepts(&to.host) {
+            None
+        } else if to.tls {
+            proxies.https.as_deref()
+        } else {
+            proxies.http.as_deref()
+        };
+        let proxy = proxy
+            .map(Address::parse)
+            .transpose()
+            .map_err(|e| format!("the proxy: {e}"))?;
+        if proxy.as_ref().is_some_and(|p| p.tls) {
+            return Err("a proxy reached over https is not supported".to_string());
+        }
+        if !to.tls && proxy.is_none() && !to.is_loopback() {
+            return Err(
+                "a plain http endpoint that is not loopback needs a proxy: the request carries the key"
+                    .to_string(),
+            );
+        }
+        if key.chars().any(|c| c.is_control()) {
+            return Err("the model key holds a control character".to_string());
+        }
+        let mut headers = format!(
+            "Host: {}\r\nConnection: close\r\nContent-Type: application/json\r\nAccept: text/event-stream, application/json\r\nAccept-Encoding: identity\r\n",
+            to.authority()
+        );
+        if !key.is_empty() {
+            headers.push_str(&format!("Authorization: Bearer {key}\r\n"));
+        }
+        let tls = if to.tls { Some(tls_config()?) } else { None };
+        Ok(Egress {
+            to,
+            proxy,
+            tls,
+            headers,
+        })
+    }
+
+    /// One POST of `body`, its whole answer read within `wall`.
+    pub fn post(&self, body: &[u8], wall: Duration) -> Result<Response, HttpError> {
+        let deadline = Deadline::after(wall);
+        let mut conn = self.connect(&deadline)?;
+        let wire: &mut dyn Wire = match &mut conn {
+            Conn::Plain(s) => s,
+            Conn::Tls(s) => &mut **s,
+        };
+        let through = !self.to.tls && self.proxy.is_some();
+        let mut head = if through {
+            format!(
+                "POST http://{}{} HTTP/1.1\r\n",
+                self.to.authority(),
+                self.to.path
+            ) + &self.proxy_auth()
+        } else {
+            format!("POST {} HTTP/1.1\r\n", self.to.path)
+        };
+        head.push_str(&self.headers);
+        head.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
+        write_all(wire, head.as_bytes(), &deadline)?;
+        write_all(wire, body, &deadline)?;
+        read_response(wire, &deadline, MAX_REPLY, true)
+    }
+
+    fn proxy_auth(&self) -> String {
+        use base64::Engine as _;
+        match self.proxy.as_ref().and_then(|p| p.user.as_ref()) {
+            Some(user) => format!(
+                "Proxy-Authorization: Basic {}\r\n",
+                base64::engine::general_purpose::STANDARD.encode(user)
+            ),
+            None => String::new(),
+        }
+    }
+
+    fn connect(&self, deadline: &Deadline) -> Result<Conn, HttpError> {
+        let via = self.proxy.as_ref().unwrap_or(&self.to);
+        let mut tcp = dial(via, deadline)?;
+        let Some(config) = &self.tls else {
+            return Ok(Conn::Plain(tcp));
+        };
+        if self.proxy.is_some() {
+            let to = self.to.authority();
+            let ask = format!(
+                "CONNECT {to} HTTP/1.1\r\nHost: {to}\r\n{}\r\n",
+                self.proxy_auth()
+            );
+            write_all(&mut tcp, ask.as_bytes(), deadline)?;
+            let said = read_response(&mut tcp, deadline, 0, false)?;
+            if said.status != 200 {
+                return Err(HttpError::Connect(format!(
+                    "the proxy refused a tunnel to {to} (status={})",
+                    said.status
+                )));
+            }
+        }
+        let name = ServerName::try_from(self.to.host.clone())
+            .map_err(|e| HttpError::Url(format!("the host is not a TLS server name: {e}")))?;
+        let mut conn = rustls::ClientConnection::new(config.clone(), name)
+            .map_err(|e| HttpError::Url(format!("TLS setup failed: {e}")))?;
+        while conn.is_handshaking() {
+            let left = deadline.left()?;
+            tcp.set_read_timeout(Some(left))
+                .and_then(|()| tcp.set_write_timeout(Some(left)))
+                .and_then(|()| conn.complete_io(&mut tcp).map(|_| ()))
+                .map_err(|e| match e.kind() {
+                    // The certificate or the protocol: no retry mends it.
+                    std::io::ErrorKind::InvalidData => {
+                        HttpError::Url(format!("the TLS handshake failed: {e}"))
+                    }
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
+                        HttpError::TimedOut
+                    }
+                    _ => HttpError::Io(format!("the TLS handshake broke: {e}")),
+                })?;
+        }
+        Ok(Conn::Tls(Box::new(rustls::StreamOwned::new(conn, tcp))))
+    }
+}
+
+fn dial(to: &Address, deadline: &Deadline) -> Result<TcpStream, HttpError> {
+    let mut last = "no address".to_string();
+    let addresses = (to.host.as_str(), to.port)
+        .to_socket_addrs()
+        .map_err(|e| HttpError::Connect(format!("cannot resolve {}: {e}", to.authority())))?;
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, deadline.left()?.min(CONNECT_WAIT)) {
+            Ok(tcp) => {
+                let _ = tcp.set_nodelay(true);
+                return Ok(tcp);
+            }
+            Err(e) => last = e.to_string(),
+        }
+    }
+    Err(HttpError::Connect(format!(
+        "cannot connect to {}: {last}",
+        to.authority()
+    )))
+}
+
+fn tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
+    let mut roots = rustls::RootCertStore::empty();
+    let found = rustls_native_certs::load_native_certs();
+    for cert in found.certs {
+        // A root this build cannot read is skipped; none at all is refused.
+        let _ = roots.add(cert);
+    }
+    if roots.is_empty() {
+        return Err(format!(
+            "the platform gave no TLS roots (errors={})",
+            found.errors.len()
+        ));
+    }
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("TLS setup failed: {e}"))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn urls_are_read_and_a_refusal_never_shows_one() {
+        let a = Address::parse("http://u:p@proxy:3128").unwrap();
+        assert_eq!(
+            (a.host.as_str(), a.port, a.path.as_str()),
+            ("proxy", 3128, "")
+        );
+        assert_eq!(a.user.as_deref(), Some("u:p"));
+        let a = Address::parse("https://api.example/v1/chat/completions").unwrap();
+        assert_eq!((a.port, a.path.as_str()), (443, "/v1/chat/completions"));
+        let e = Address::parse("socks5://u:hunter2@proxy").unwrap_err();
+        assert!(!e.contains("hunter2"));
+    }
+
+    #[test]
+    fn a_key_never_goes_out_in_the_clear_without_a_proxy() {
+        assert!(Egress::new("http://models.example/v1", "k", &Proxies::default()).is_err());
+        assert!(Egress::new("http://127.0.0.1:1/v1", "k", &Proxies::default()).is_ok());
+    }
+
+    #[test]
+    fn no_proxy_names_a_host_and_its_subdomains() {
+        let p = Proxies {
+            none_for: Some("a.example, .b.example".to_string()),
+            ..Proxies::default()
+        };
+        assert!(p.excepts("a.example") && p.excepts("x.b.example"));
+        assert!(!p.excepts("xa.example"));
+    }
+
+    /// One accepted connection: what it read up to the blank line, after
+    /// answering `answer`.
+    fn once(answer: &'static str) -> (u16, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut got = Vec::new();
+            let mut byte = [0u8; 1];
+            while !got.ends_with(b"\r\n\r\n") {
+                s.read_exact(&mut byte).unwrap();
+                got.push(byte[0]);
+            }
+            s.write_all(answer.as_bytes()).unwrap();
+            String::from_utf8(got).unwrap()
+        });
+        (port, seen)
+    }
+
+    #[test]
+    fn https_asks_the_proxy_for_a_tunnel_and_a_refusal_is_a_connection_failure() {
+        let (port, seen) = once("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+        let proxies = Proxies {
+            https: Some(format!("http://u:p@127.0.0.1:{port}")),
+            ..Proxies::default()
+        };
+        let out = Egress::new("https://models.example/v1", "secret", &proxies).unwrap();
+        let e = out.post(b"{}", Duration::from_secs(5)).unwrap_err();
+        assert!(matches!(e, HttpError::Connect(_)), "{e}");
+        let seen = seen.join().unwrap();
+        assert!(seen.starts_with("CONNECT models.example:443 HTTP/1.1\r\n"));
+        assert!(seen.contains("Proxy-Authorization: Basic dTpw\r\n"));
+        // The key is for the endpoint, not for the proxy.
+        assert!(!seen.contains("secret"));
+    }
+
+    #[test]
+    fn http_goes_to_the_proxy_in_absolute_form() {
+        let (port, seen) = once("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        let proxies = Proxies {
+            http: Some(format!("http://127.0.0.1:{port}")),
+            ..Proxies::default()
+        };
+        let out = Egress::new("http://gateway:4000/v1/x", "k", &proxies).unwrap();
+        let answer = out.post(b"", Duration::from_secs(5)).unwrap();
+        assert_eq!((answer.status, answer.body.as_slice()), (200, &b"ok"[..]));
+        assert!(seen
+            .join()
+            .unwrap()
+            .starts_with("POST http://gateway:4000/v1/x HTTP/1.1\r\n"));
+    }
+}

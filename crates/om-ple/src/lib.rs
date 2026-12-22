@@ -1,0 +1,94 @@
+//! The harness as an entry for Google's Physical-Engineering's Last Exam:
+//! `om-harness`'s agent loop behind version 1 of the kit's serve protocol.
+//!
+//! Provenance: written in this repository (packet PLE-1, 2026-12-22). No
+//! source file is carried. The protocol is the kit's `docs/protocol.md`
+//! (google-research/ple at commit 40357c9).
+//!
+//! The evaluator opens one WebSocket per task. The loop runs here; every
+//! command, file and application call it makes is asked of the evaluator and
+//! happens in the task's own container ([`session`], [`tools`], [`mcp`]);
+//! every model call goes out through the evaluator's proxy ([`egress`],
+//! [`stream`], [`model`]). The loop, its budgets, its archive and its record
+//! are `om-harness`'s, and nothing in it is changed for this.
+
+pub mod egress;
+pub mod mcp;
+pub mod model;
+pub mod plan;
+pub mod session;
+pub mod stream;
+pub mod tools;
+
+use egress::Proxies;
+use model::Settings;
+use session::Session;
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+/// What every task of a server shares.
+pub struct Server {
+    pub settings: Settings,
+    pub key: String,
+    pub proxies: Proxies,
+    /// Each task's record goes in a new directory under this one.
+    pub records: PathBuf,
+}
+
+impl Server {
+    /// Serves tasks, one thread each, for as long as `listener` lives.
+    pub fn serve(self, listener: &TcpListener) {
+        let server = Arc::new(self);
+        let tasks = AtomicU64::new(0);
+        for stream in listener.incoming() {
+            let stream = match stream {
+                Ok(stream) => stream,
+                Err(e) => {
+                    eprintln!("om-ple: a connection was not accepted: {e}");
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    continue;
+                }
+            };
+            let server = server.clone();
+            let number = tasks.fetch_add(1, Ordering::Relaxed);
+            std::thread::spawn(move || {
+                if let Err(e) = server.task(stream, number) {
+                    eprintln!("om-ple: connection {number}: {e}");
+                }
+            });
+        }
+    }
+
+    fn task(&self, stream: TcpStream, number: u64) -> Result<(), String> {
+        let (session, task, owner) = Session::serve(stream)?;
+        let record = self
+            .records
+            .join(format!("{}-{number}", std::process::id()));
+        // A panic must not leave the evaluator waiting for `done`.
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            plan::run_task(
+                &session,
+                &task,
+                &self.settings,
+                &self.key,
+                &self.proxies,
+                &record,
+            )
+        }))
+        .unwrap_or_else(|_| Err("the run broke off (a defect in the harness)".to_string()));
+        match ran {
+            Ok(answer) => session.finish(&answer),
+            Err(why) => {
+                session.log(&format!("om-ple: {why}"));
+                session.finish(&format!("No final answer was made: {why}"));
+            }
+        }
+        drop(session);
+        let _ = owner.join();
+        // The record is on a 1 GB scratch disk that the next task needs too.
+        let _ = std::fs::remove_dir_all(&record);
+        Ok(())
+    }
+}

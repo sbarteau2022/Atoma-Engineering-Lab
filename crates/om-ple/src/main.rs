@@ -1,0 +1,51 @@
+//! `om-ple`: serves tasks on `0.0.0.0:$PORT` until it is stopped.
+//!
+//! Provenance: written in this repository (packet PLE-1, 2026-12-22). No
+//! source file is carried.
+//!
+//! Everything it needs is in the environment the evaluator sets (`PORT`,
+//! `MODEL_NAME`, `MODEL_BASE_URL`, `MODEL_API_KEY`, the proxy variables) and
+//! the `OM_PLE_*` settings of `submission.yaml`. The key is never printed.
+
+use om_ple::egress::Proxies;
+use om_ple::model::Settings;
+use om_ple::Server;
+use std::net::TcpListener;
+use std::process::ExitCode;
+
+fn start() -> Result<(Server, TcpListener), String> {
+    let env = |key: &str| std::env::var(key).ok();
+    let port: u16 = env("PORT")
+        .and_then(|p| p.trim().parse().ok())
+        .ok_or("PORT is not a port number")?;
+    let settings = Settings::read(env)?;
+    let server = Server {
+        settings,
+        key: env("MODEL_API_KEY").unwrap_or_default().trim().to_string(),
+        proxies: Proxies::from_env(),
+        records: std::env::temp_dir().join("om-ple"),
+    };
+    let listener = TcpListener::bind(("0.0.0.0", port))
+        .map_err(|e| format!("cannot listen on {port}: {e}"))?;
+    Ok((server, listener))
+}
+
+fn main() -> ExitCode {
+    match start() {
+        Ok((server, listener)) => {
+            eprintln!(
+                "om-ple: serving {} (window={}, max_output={}, images={})",
+                server.settings.model,
+                server.settings.window,
+                server.settings.max_output,
+                server.settings.images
+            );
+            server.serve(&listener);
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("om-ple: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

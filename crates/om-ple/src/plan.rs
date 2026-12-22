@@ -1,0 +1,325 @@
+//! One task, start to end: the plan the loop runs, the ports it runs on, and
+//! the words `done` carries.
+//!
+//! Provenance: written in this repository (packet PLE-1, 2026-12-22). No
+//! source file is carried. The loop is `om_harness::run_loop`, unchanged.
+//!
+//! The run stops [`margin`] before the evaluator would stop it: the loop
+//! then asks for a summary, which has until [`CLOSING`] before the end. What
+//! the task leaves in its container counts whatever `done` says; `done`
+//! always says something.
+
+use crate::egress::Proxies;
+use crate::mcp::McpClient;
+use crate::model::{Settings, StreamPort};
+use crate::session::{Session, Task};
+use crate::tools::PleTools;
+use om_harness::{
+    run_loop, DirStore, Engine, EnginePort, Executor, ModelPort, Reading, RunControl, ToolExecutor,
+};
+use om_ir::harness::{Capability, CapabilitySet};
+use om_ir::harness_loop::{
+    ArchivePolicy, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, ParamDecl, ParamType,
+    RetryPolicy, RunPolicy, Sampling, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
+};
+use std::time::{Duration, Instant};
+
+/// Time kept at the very end to send `done`.
+const CLOSING: Duration = Duration::from_secs(15);
+/// A task that states no limit still gets one.
+const NO_LIMIT: Duration = Duration::from_secs(12 * 3600);
+const MAX_TURNS: u32 = 1000;
+const MAX_TOOL_CALLS: u32 = 10_000;
+/// A longer list of applications' tools is left out of the prompt; the model
+/// finds them with `mcp_find`.
+const MAX_CATALOGUE_BYTES: usize = 60_000;
+
+const SYSTEM: &str = "\
+You are a senior engineer finishing a real piece of engineering work on your own, inside the task's Linux container. \
+Nobody can answer questions: decide, state your assumption, and go on. Act through tool calls.
+
+How to work:
+1. Read the whole task and list every deliverable, with its path, format, units and acceptance criteria. Look at every input file the task names before you rely on it; open drawings and pictures if you can look at them, and otherwise extract their text and geometry with programs.
+2. Compute with programs, not in your head. Keep scripts in files so they can be fixed and run again. Check units, signs, coordinate systems and orders of magnitude, and check a key result a second, independent way.
+3. Use the standards, tools and applications the task names. If one is missing, look for it before you replace it, and say so when you do.
+4. Write a first complete version of each deliverable early, at the exact path asked for, then improve it. Work that is not in the named file does not count.
+5. Before you end, open each deliverable again as its reader would: it exists, it parses, it is complete, its numbers agree with each other and with the inputs, and it meets each criterion of the task. Fix what does not.
+
+Long commands: give bash a timeout, or start them in the background with their output in a file. \
+Long tasks: older messages may be archived, so keep your findings, decisions and remaining steps in a notes file outside the deliverables' folder and read it when you lose the thread. \
+Do not repeat a call that failed without changing something. Never invent data, results or citations; if something could not be done, say so in the deliverable and in your summary.
+
+When everything is done and checked, call finish on its own. Its summary is the final answer a grader reads: give the results asked for with their values and units, the files written, the key assumptions and anything left undone.";
+
+/// How long before the end of the task the work stops.
+fn margin(limit: Duration) -> Duration {
+    (limit / 5).min(Duration::from_secs(90))
+}
+
+/// The clock of one run, and whether the evaluator has ended the task.
+struct Clock {
+    session: Session,
+    started: Instant,
+    /// When the work stops and the summary is asked for.
+    work_ends: Instant,
+    cutoff: Instant,
+}
+
+impl RunControl for Clock {
+    fn read(&mut self) -> Reading {
+        Reading {
+            elapsed_millis: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            cancelled: self.session.over(),
+        }
+    }
+
+    fn pause(&mut self, millis: u64) {
+        let now = Instant::now();
+        // A wait before a retry never eats the time kept for the summary:
+        // it stops when the work does, and after that takes a tenth of what
+        // is left at most.
+        let end = if now < self.work_ends {
+            self.work_ends
+        } else {
+            now + self.cutoff.saturating_duration_since(now) / 10
+        };
+        let until = (now + Duration::from_millis(millis)).min(end);
+        while !self.session.over() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(200)));
+        }
+    }
+}
+
+fn param(name: &str, ty: ParamType, description: &str) -> ParamDecl {
+    ParamDecl {
+        name: name.as_bytes().to_vec(),
+        ty,
+        description: description.as_bytes().to_vec(),
+        required: true,
+        default: None,
+        format: None,
+    }
+}
+
+fn finish_tool() -> ToolDecl {
+    ToolDecl {
+        offer: ToolOffer {
+            name: b"finish".to_vec(),
+            description: b"End the task. Call it alone, once every deliverable is written and checked. Nothing can be changed after it.".to_vec(),
+            params: vec![ParamDecl {
+                required: false,
+                ..param(
+                    "summary",
+                    ParamType::Str { max_bytes: 32_768 },
+                    "The final answer: the results with values and units, the files written, the assumptions, anything left undone. Always give it.",
+                )
+            }],
+        },
+        target: ToolTarget::Finish,
+    }
+}
+
+fn recall_tool() -> ToolDecl {
+    let number = |lo| ParamType::Int { lo, hi: 1_000_000 };
+    ToolDecl {
+        offer: ToolOffer {
+            name: b"recall".to_vec(),
+            description: b"Read back one archived message exactly as it was. The archive notices say which archives exist and how many messages each holds.".to_vec(),
+            params: vec![
+                param("archive", number(1), "The archive number, from 1."),
+                param("message", number(0), "The message in that archive, from 0."),
+            ],
+        },
+        target: ToolTarget::Recall,
+    }
+}
+
+/// The task as the model reads it.
+fn task_text(task: &Task, tools: &PleTools, work: Duration) -> String {
+    let mut text = task.instruction.clone();
+    text.push_str(&format!(
+        "\n\n---\nWorking directory: {}\nTime for the work: about {} minutes.\n",
+        task.workdir,
+        work.as_secs() / 60
+    ));
+    let catalogue = tools.catalogue();
+    if catalogue.len() > MAX_CATALOGUE_BYTES {
+        text.push_str("The task has its own applications with many tools; find them with mcp_find and call them with mcp_call.\n");
+    } else if !catalogue.is_empty() {
+        text.push_str("The task's own applications and their tools (see mcp_find for arguments, call them with mcp_call):\n");
+        text.push_str(&catalogue);
+    }
+    text
+}
+
+fn plan(
+    task: String,
+    settings: &Settings,
+    work: Duration,
+    mut tools: Vec<ToolDecl>,
+    capabilities: CapabilitySet,
+) -> Result<LoopPlan, String> {
+    let wall_millis = u64::try_from(work.as_millis())
+        .unwrap_or(u64::MAX)
+        .clamp(1_000, 86_400_000);
+    tools.insert(0, finish_tool());
+    tools.push(recall_tool());
+    let max_output_tokens = settings.max_output;
+    LoopPlan::new(LoopPlanParts {
+        system: SYSTEM.as_bytes().to_vec(),
+        task: task.into_bytes(),
+        tools,
+        // Neither is sent: the port leaves both to the endpoint.
+        sampling: Sampling {
+            temperature_milli: 1000,
+            top_p_milli: 1000,
+            max_output_tokens,
+            seed: None,
+        },
+        budget: LoopBudget {
+            max_turns: MAX_TURNS,
+            max_tool_calls: MAX_TOOL_CALLS,
+            tokens: TokenCeiling::Unlimited,
+            wall_millis,
+            warn_remaining_millis: (wall_millis / 5).min(600_000),
+            summary_max_tokens: 8192.min(max_output_tokens),
+            idle_turn_limit: 3,
+            repeat_limit: 3,
+            model_call_wall_millis: 25 * 60 * 1000,
+            window_stop_permille: 950,
+        },
+        retry: RetryPolicy {
+            max_attempts: 14,
+            first_wait_millis: 2000,
+            max_wait_millis: 60_000,
+        },
+        texts: LoopTexts {
+            time_warning: b"Notice: little time is left. Make sure every deliverable is written at its path, check them, then call finish.".to_vec(),
+            time_up: b"The time is up and no more calls are made. Reply with the final answer: the results with values and units, the files written, the assumptions, anything left undone.".to_vec(),
+            idle_continue: b"You made no tool call. Go on with the work by making one, or call finish with the final answer if every deliverable is written and checked.".to_vec(),
+            repeat_warning: b"Notice: you have repeated the same call several times with the same result. Try something different.".to_vec(),
+            truncated: b"Your last reply was cut off by the output limit and no call in it was run. Go on in smaller steps; write a long file in parts.".to_vec(),
+        },
+        notices: Vec::new(),
+        result_clip_bytes: 30_000,
+        capabilities,
+        archive: Some(ArchivePolicy {
+            trigger_permille: 800,
+            keep_recent_turns: 10,
+            pointer_text: b"Earlier messages of this task were archived unchanged to keep the context small. Use recall to read one back.".to_vec(),
+        }),
+        verifier: None,
+        policy: RunPolicy {
+            hooks: true,
+            prefix_stable: true,
+            ..RunPolicy::default()
+        },
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Runs `task` and gives the final answer. `store` is a directory for the
+/// run's record. An `Err` is a run that made no answer, in words.
+pub fn run_task(
+    session: &Session,
+    task: &Task,
+    settings: &Settings,
+    key: &str,
+    proxies: &Proxies,
+    store: &std::path::Path,
+) -> Result<String, String> {
+    let started = Instant::now();
+    let limit = task
+        .limits
+        .agent_timeout_sec
+        .map_or(NO_LIMIT, Duration::from_secs)
+        .min(Duration::from_secs(86_400));
+    let work = limit - margin(limit);
+    let cutoff = started + limit.saturating_sub(CLOSING.min(limit / 20));
+
+    let mut servers = Vec::new();
+    let mut lost = String::new();
+    for server in &task.mcp_servers {
+        match McpClient::open(session.clone(), server.clone()) {
+            Ok(client) => servers.push(client),
+            Err(e) => {
+                let said = format!("the application {:?} did not answer: {e}", server.name);
+                session.log(&format!("om-ple: {said}"));
+                lost.push_str(&format!("Note: {said}\n"));
+            }
+        }
+    }
+    let transport = PleTools::new(
+        session.clone(),
+        task.limits.clone(),
+        &task.workdir,
+        servers,
+        settings.images,
+        Some(started + work),
+    )?;
+    let task_text = task_text(task, &transport, work) + &lost;
+    let declared = transport.declarations();
+    let shelf = transport.shelf();
+    let executor = ToolExecutor::new(transport).map_err(|e| e.to_string())?;
+    let grants = executor
+        .tools()
+        .iter()
+        .map(|tool| Capability {
+            executor: executor.identity(),
+            tool: *tool,
+            max_calls: MAX_TOOL_CALLS,
+            max_wall_millis: (task.limits.exec_timeout_sec + 60) * 1000,
+            max_output_bytes: 16 << 20,
+        })
+        .collect();
+    let grants = CapabilitySet::new(grants).map_err(|e| e.to_string())?;
+    let plan = plan(task_text, settings, work, declared, grants)?;
+
+    let mut model = StreamPort::new(
+        settings.clone(),
+        key,
+        proxies,
+        session.clone(),
+        shelf,
+        Some(cutoff),
+    )?;
+    let engine = Engine::without_executor()
+        .attach(executor)
+        .map_err(|e| e.to_string())?;
+    let mut tools = EnginePort::new(&engine);
+    let mut clock = Clock {
+        session: session.clone(),
+        started,
+        work_ends: started + work,
+        cutoff,
+    };
+    let mut store = DirStore::open(store).map_err(|e| e.to_string())?;
+    session.log(&format!(
+        "om-ple: run opens (model={}, identity={}, work_sec={}, tools={})",
+        settings.model,
+        model.identity(),
+        work.as_secs(),
+        plan.parts().tools.len()
+    ));
+    let run = run_loop(&plan, &mut model, &mut tools, &mut clock, &mut store)
+        .map_err(|e| e.to_string())?;
+    session.log(&format!(
+        "om-ple: run closes (outcome={:?}, turns={}, tool_calls={}, tokens={}, faults={})",
+        run.outcome,
+        run.turns,
+        run.tool_calls,
+        run.tokens,
+        run.faults.len()
+    ));
+    match run.summary {
+        Some((_, bytes)) if !bytes.is_empty() => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        _ => Err(format!(
+            "the run ended with no summary (outcome={:?}, turns={}); what it wrote is in the working directory",
+            run.outcome, run.turns
+        )),
+    }
+}

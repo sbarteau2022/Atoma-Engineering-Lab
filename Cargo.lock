@@ -3700,6 +3700,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-ple"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "om-harness",
+ "om-harness-mcp",
+ "om-harness-model",
+ "om-hosted",
+ "om-ir",
+ "rustls",
+ "rustls-native-certs",
+ "serde_json",
+ "tungstenite",
+]
+
+[[package]]
 name = "om-regulator"
 version = "0.1.0"
 dependencies = [

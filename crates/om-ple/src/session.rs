@@ -1,0 +1,604 @@
+//! One task's connection: the evaluator's WebSocket, version 1 of the serve
+//! protocol (`docs/protocol.md` of `google-research/ple` at `40357c9`).
+//!
+//! Provenance: written in this repository (packet PLE-1, 2026-12-22), from
+//! the protocol's document. No source file is carried.
+//!
+//! One thread owns the socket ([`Session::serve`] starts it); everybody else
+//! holds a [`Session`], which hands it frames and waits for the results. The
+//! first message must be the task. After that the thread writes what it is
+//! given, reads results and matches them to requests by id, and notes a
+//! `cancel`.
+//!
+//! What is always true of a task that was read:
+//!
+//! - exactly one `done` is sent, whatever happened: the text the run ended
+//!   with ([`Session::finish`]) or, when the evaluator has cancelled and the
+//!   run has not ended [`LAST_WORDS_AFTER`] later, the last words the run
+//!   left ([`Session::last_words`]);
+//! - a request never waits past its own limit, and one that is waiting when
+//!   the connection ends is told so.
+//!
+//! No keepalive ping is sent (the protocol asks for none). A frame that is
+//! not a result of a request made here is counted and dropped.
+
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
+use om_harness_mcp::json::{self, Node};
+use std::collections::HashMap;
+use std::net::TcpStream;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use tungstenite::protocol::WebSocketConfig;
+use tungstenite::{Message, WebSocket};
+
+/// The protocol's frame bound: 16 MiB either way.
+pub const MAX_FRAME: usize = 16 << 20;
+/// How long after a `cancel` the last words are sent if the run has not
+/// ended by itself. The evaluator waits 10 s.
+pub const LAST_WORDS_AFTER: Duration = Duration::from_secs(5);
+/// The longest wait of the socket thread for a byte before it looks at what
+/// it was given to send.
+const TICK: Duration = Duration::from_millis(5);
+/// How long the first message may take.
+const TASK_WAIT: Duration = Duration::from_secs(60);
+/// How long the peer may take to close after `done`.
+const CLOSE_WAIT: Duration = Duration::from_secs(5);
+
+/// The limits the evaluator states with the task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// The time the task has left when its message is sent; `None` is
+    /// untimed.
+    pub agent_timeout_sec: Option<u64>,
+    pub exec_timeout_sec: u64,
+    pub max_output_bytes: u64,
+    pub max_write_bytes: u64,
+}
+
+/// An MCP server of the task, reachable from its container only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct McpServer {
+    pub name: String,
+    pub url: String,
+}
+
+/// The task message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Task {
+    pub session: String,
+    pub instruction: String,
+    pub workdir: String,
+    pub limits: Limits,
+    pub mcp_servers: Vec<McpServer>,
+}
+
+impl Task {
+    /// Reads the task message. A member that is missing or of the wrong kind
+    /// is refused by name; an MCP server with a transport other than
+    /// `streamable-http` is refused too, because no call could reach it.
+    pub fn parse(frame: &[u8]) -> Result<Task, String> {
+        let root = json::parse(frame).map_err(|e| format!("the task is not strict JSON: {e}"))?;
+        let text = |node: &Node, key: &str| {
+            node.get(key)
+                .and_then(|m| m.value.as_str())
+                .map(str::to_string)
+                .ok_or_else(|| format!("the task message has no string `{key}`"))
+        };
+        if text(&root, "type")? != "task" {
+            return Err("the first message is not a task".to_string());
+        }
+        let protocol = root.get("protocol").and_then(|m| m.value.as_i64());
+        if protocol != Some(1) {
+            return Err(format!(
+                "the task speaks protocol {protocol:?}, this server speaks 1"
+            ));
+        }
+        let limits = root
+            .get("limits")
+            .map(|m| &m.value)
+            .ok_or("the task message has no `limits`")?;
+        let count = |key: &str, default: u64| match limits.get(key).map(|m| &m.value) {
+            None => Ok(default),
+            Some(n) => n
+                .as_i64()
+                .and_then(|n| u64::try_from(n).ok())
+                .filter(|n| *n > 0)
+                .ok_or_else(|| format!("limits.{key} is not a positive integer")),
+        };
+        let agent_timeout_sec = match limits.get("agent_timeout_sec").map(|m| &m.value) {
+            None => None,
+            Some(n) if n.kind() == "null" => None,
+            Some(_) => Some(count("agent_timeout_sec", 1)?),
+        };
+        let mut mcp_servers = Vec::new();
+        if let Some(list) = root.get("mcp_servers").and_then(|m| m.value.as_array()) {
+            for server in list {
+                let name = text(server, "name")?;
+                let transport = text(server, "transport")?;
+                if transport != "streamable-http" {
+                    return Err(format!(
+                        "the MCP server {name:?} has the transport {transport:?}, which this server does not speak"
+                    ));
+                }
+                mcp_servers.push(McpServer {
+                    name,
+                    url: text(server, "url")?,
+                });
+            }
+        }
+        Ok(Task {
+            session: text(&root, "session")?,
+            instruction: text(&root, "instruction")?,
+            workdir: text(&root, "workdir")?,
+            limits: Limits {
+                agent_timeout_sec,
+                exec_timeout_sec: count("exec_timeout_sec", 600)?,
+                max_output_bytes: count("max_output_bytes", 100_000)?,
+                max_write_bytes: count("max_write_bytes", 10_000_000)?,
+            },
+            mcp_servers,
+        })
+    }
+}
+
+/// Why a request has no result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// The evaluator answered `ok: false`; its words.
+    Refused(String),
+    /// No result came within the wait.
+    TimedOut,
+    /// The connection is over.
+    Closed,
+    /// The answer is not what the protocol says it is, or the request is
+    /// over the frame bound.
+    Protocol(String),
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Fault::Refused(why) => write!(f, "{why}"),
+            Fault::TimedOut => write!(f, "the evaluator gave no answer in time"),
+            Fault::Closed => write!(f, "the connection to the evaluator is over"),
+            Fault::Protocol(why) => write!(f, "{why}"),
+        }
+    }
+}
+
+/// What a command gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Exec {
+    pub exit_code: i64,
+    /// stdout and stderr together.
+    pub output: String,
+    pub truncated: bool,
+    pub timed_out: bool,
+}
+
+/// What a read gave: at most 10 MB of the file and its whole size.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileBytes {
+    pub bytes: Vec<u8>,
+    pub size: u64,
+    pub truncated: bool,
+}
+
+/// What an HTTP request made in the task container gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HttpAnswer {
+    pub status: u16,
+    /// Names lower-cased.
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    pub truncated: bool,
+}
+
+impl HttpAnswer {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+enum Outgoing {
+    Request {
+        id: String,
+        frame: String,
+        reply: Sender<Vec<u8>>,
+    },
+    OneWay(String),
+    Done(String),
+}
+
+#[derive(Default)]
+struct Shared {
+    cancelled: AtomicBool,
+    closed: AtomicBool,
+    ids: AtomicU64,
+    last_words: Mutex<String>,
+}
+
+/// A handle on one task's connection. Clones share it.
+#[derive(Clone)]
+pub struct Session {
+    out: Sender<Outgoing>,
+    shared: Arc<Shared>,
+}
+
+/// Builds one JSON object frame.
+struct Frame(Vec<u8>);
+
+impl Frame {
+    fn new(kind: &str) -> Frame {
+        let mut f = Frame(b"{".to_vec());
+        f.text("type", kind);
+        f
+    }
+
+    fn key(&mut self, key: &str) {
+        if self.0.len() > 1 {
+            self.0.push(b',');
+        }
+        json::write_string(&mut self.0, key);
+        self.0.push(b':');
+    }
+
+    fn text(&mut self, key: &str, value: &str) -> &mut Frame {
+        self.key(key);
+        json::write_string(&mut self.0, value);
+        self
+    }
+
+    /// A value that is JSON already: a number, a boolean, an object.
+    fn raw(&mut self, key: &str, value: &str) -> &mut Frame {
+        self.key(key);
+        self.0.extend_from_slice(value.as_bytes());
+        self
+    }
+
+    fn end(&mut self) -> String {
+        self.0.push(b'}');
+        String::from_utf8_lossy(&self.0).into_owned()
+    }
+}
+
+/// Refuses an empty text or one with a NUL here: the evaluator counts either in
+/// a command or a path as a malformed frame, and more than 20 end the task.
+fn no_nul(what: &str, text: &str) -> Result<(), Fault> {
+    if text.is_empty() {
+        return Err(Fault::Protocol(format!("the {what} is empty")));
+    }
+    if text.contains('\0') {
+        return Err(Fault::Protocol(format!("the {what} holds a NUL byte")));
+    }
+    Ok(())
+}
+
+impl Session {
+    /// Accepts the WebSocket on `stream`, reads the task and starts the
+    /// thread that owns the socket. The thread ends when the task is done or
+    /// the connection breaks.
+    pub fn serve(stream: TcpStream) -> Result<(Session, Task, JoinHandle<()>), String> {
+        let _ = stream.set_nodelay(true);
+        stream
+            .set_read_timeout(Some(TASK_WAIT))
+            .and_then(|()| stream.set_write_timeout(Some(TASK_WAIT)))
+            .map_err(|e| format!("cannot set the socket's time limits: {e}"))?;
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(2 * MAX_FRAME))
+            .max_frame_size(Some(2 * MAX_FRAME));
+        let mut socket = tungstenite::accept_with_config(stream, Some(config))
+            .map_err(|e| format!("the WebSocket handshake failed: {e}"))?;
+        let task = loop {
+            match socket.read() {
+                Ok(Message::Text(text)) => break Task::parse(text.as_str().as_bytes()),
+                Ok(Message::Close(_)) => return Err("closed before a task came".to_string()),
+                Ok(_) => {}
+                Err(e) => return Err(format!("no task came: {e}")),
+            }
+        };
+        let task = match task {
+            Ok(task) => task,
+            Err(why) => {
+                let frame = Frame::new("error").text("message", &why).end();
+                let _ = socket.send(Message::text(frame));
+                let _ = socket.close(None);
+                let _ = socket.flush();
+                return Err(why);
+            }
+        };
+        let (out, given) = mpsc::channel();
+        let shared = Arc::new(Shared::default());
+        let owner = Owner {
+            socket,
+            given,
+            shared: shared.clone(),
+            waiting: HashMap::new(),
+        };
+        let thread = std::thread::spawn(move || owner.run());
+        Ok((Session { out, shared }, task, thread))
+    }
+
+    /// The evaluator has said the time is up, or the connection is over.
+    pub fn over(&self) -> bool {
+        self.shared.cancelled.load(Ordering::Relaxed) || self.shared.closed.load(Ordering::Relaxed)
+    }
+
+    fn request(&self, mut frame: Frame, wait: Duration) -> Result<(Vec<u8>, Node), Fault> {
+        let id = self.shared.ids.fetch_add(1, Ordering::Relaxed).to_string();
+        let frame = frame.text("id", &id).end();
+        if frame.len() > MAX_FRAME {
+            return Err(Fault::Protocol(format!(
+                "the request is {} bytes, over the evaluator's bound of {MAX_FRAME}",
+                frame.len()
+            )));
+        }
+        let (reply, answer) = mpsc::channel();
+        self.out
+            .send(Outgoing::Request { id, frame, reply })
+            .map_err(|_| Fault::Closed)?;
+        let bytes = answer.recv_timeout(wait).map_err(|e| match e {
+            RecvTimeoutError::Timeout => Fault::TimedOut,
+            RecvTimeoutError::Disconnected => Fault::Closed,
+        })?;
+        let node = json::parse(&bytes)
+            .map_err(|e| Fault::Protocol(format!("a result is not strict JSON: {e}")))?;
+        if node.get("ok").and_then(|m| m.value.as_bool()) == Some(false) {
+            let why = node.get("error").and_then(|m| m.value.as_str());
+            return Err(Fault::Refused(
+                why.unwrap_or("the evaluator refused, giving no reason")
+                    .to_string(),
+            ));
+        }
+        Ok((bytes, node))
+    }
+
+    /// Runs `command` with `bash -c` in the task container.
+    pub fn exec(&self, command: &str, timeout_sec: u64) -> Result<Exec, Fault> {
+        no_nul("command", command)?;
+        let mut f = Frame::new("exec");
+        f.text("command", command)
+            .raw("timeout_sec", &timeout_sec.to_string());
+        let (_, r) = self.request(f, Duration::from_secs(timeout_sec + 90))?;
+        Ok(Exec {
+            exit_code: r
+                .get("exit_code")
+                .and_then(|m| m.value.as_i64())
+                .ok_or_else(|| Fault::Protocol("an exec result has no exit_code".to_string()))?,
+            output: r
+                .get("output")
+                .and_then(|m| m.value.as_str())
+                .ok_or_else(|| Fault::Protocol("an exec result has no output".to_string()))?
+                .to_string(),
+            truncated: flag(&r, "truncated"),
+            timed_out: flag(&r, "timed_out"),
+        })
+    }
+
+    pub fn read_file(&self, path: &str) -> Result<FileBytes, Fault> {
+        no_nul("path", path)?;
+        let mut f = Frame::new("read_file");
+        f.text("path", path);
+        let (_, r) = self.request(f, Duration::from_secs(180))?;
+        let bytes = decoded(&r, "content_b64")?;
+        let size = r.get("size").and_then(|m| m.value.as_i64());
+        Ok(FileBytes {
+            size: size
+                .and_then(|n| u64::try_from(n).ok())
+                .unwrap_or(bytes.len() as u64),
+            truncated: flag(&r, "truncated"),
+            bytes,
+        })
+    }
+
+    /// Writes a whole file (parents are made). The caller keeps `bytes`
+    /// within the task's write bound.
+    pub fn write_file(&self, path: &str, bytes: &[u8]) -> Result<(), Fault> {
+        no_nul("path", path)?;
+        let mut f = Frame::new("write_file");
+        f.text("path", path)
+            .text("content_b64", &B64.encode(bytes))
+            .raw("append", "false");
+        self.request(f, Duration::from_secs(180)).map(|_| ())
+    }
+
+    /// Makes an HTTP POST from inside the task container.
+    pub fn post(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        timeout_sec: u64,
+    ) -> Result<HttpAnswer, Fault> {
+        let mut h = Frame(b"{".to_vec());
+        for (name, value) in headers {
+            h.text(name, value);
+        }
+        let mut f = Frame::new("http");
+        f.text("method", "POST")
+            .text("url", url)
+            .raw("headers", &h.end())
+            .text("body_b64", &B64.encode(body))
+            .raw("timeout_sec", &timeout_sec.to_string());
+        let (_, r) = self.request(f, Duration::from_secs(timeout_sec + 90))?;
+        let status = r
+            .get("status")
+            .and_then(|m| m.value.as_i64())
+            .and_then(|n| u16::try_from(n).ok())
+            .ok_or_else(|| Fault::Protocol("an http result has no status".to_string()))?;
+        let mut names = Vec::new();
+        if let Some(members) = r.get("headers").and_then(|m| m.value.as_object()) {
+            for m in members {
+                if let Some(value) = m.value.as_str() {
+                    names.push((m.key.to_ascii_lowercase(), value.to_string()));
+                }
+            }
+        }
+        Ok(HttpAnswer {
+            status,
+            headers: names,
+            body: decoded(&r, "body_b64")?,
+            truncated: flag(&r, "truncated"),
+        })
+    }
+
+    /// A line of the run's log.
+    pub fn log(&self, text: &str) {
+        let _ = self
+            .out
+            .send(Outgoing::OneWay(Frame::new("log").text("text", text).end()));
+    }
+
+    /// The tokens of one model call, as the endpoint reported them.
+    pub fn usage(&self, model: &str, input: u64, output: u64, cached: u64) {
+        let mut f = Frame::new("usage");
+        f.text("model", model)
+            .raw("input_tokens", &input.to_string())
+            .raw("output_tokens", &output.to_string())
+            .raw("cache_read_tokens", &cached.to_string());
+        let _ = self.out.send(Outgoing::OneWay(f.end()));
+    }
+
+    /// What `done` says if the time runs out before the run ends.
+    pub fn last_words(&self, text: &str) {
+        if let Ok(mut words) = self.shared.last_words.lock() {
+            *words = text.to_string();
+        }
+    }
+
+    /// Ends the task with `text`.
+    pub fn finish(&self, text: &str) {
+        let _ = self.out.send(Outgoing::Done(done_frame(text)));
+    }
+}
+
+fn done_frame(text: &str) -> String {
+    Frame::new("done").text("final_message", text).end()
+}
+
+fn flag(node: &Node, key: &str) -> bool {
+    node.get(key).and_then(|m| m.value.as_bool()) == Some(true)
+}
+
+fn decoded(node: &Node, key: &str) -> Result<Vec<u8>, Fault> {
+    let text = node
+        .get(key)
+        .and_then(|m| m.value.as_str())
+        .ok_or_else(|| Fault::Protocol(format!("a result has no {key}")))?;
+    B64.decode(text)
+        .map_err(|e| Fault::Protocol(format!("{key} is not base64: {e}")))
+}
+
+/// The thread that owns the socket.
+struct Owner {
+    socket: WebSocket<TcpStream>,
+    given: Receiver<Outgoing>,
+    shared: Arc<Shared>,
+    waiting: HashMap<String, Sender<Vec<u8>>>,
+}
+
+impl Owner {
+    fn run(mut self) {
+        let ended = self.exchange();
+        // Whoever waits for a result is told: their sender is dropped.
+        self.shared.closed.store(true, Ordering::Relaxed);
+        self.waiting.clear();
+        if let Err(why) = ended {
+            eprintln!("om-ple: the evaluator's connection ended: {why}");
+            return;
+        }
+        let _ = self.socket.close(None);
+        let until = Instant::now() + CLOSE_WAIT;
+        while Instant::now() < until {
+            match self.socket.read() {
+                Ok(_) => {}
+                Err(e) if idle(&e) => {}
+                Err(_) => return,
+            }
+        }
+    }
+
+    /// Runs until `done` is written.
+    fn exchange(&mut self) -> Result<(), tungstenite::Error> {
+        self.socket.get_ref().set_read_timeout(Some(TICK))?;
+        let mut cancelled: Option<Instant> = None;
+        loop {
+            loop {
+                match self.given.try_recv() {
+                    Ok(Outgoing::Request { id, frame, reply }) => {
+                        self.waiting.insert(id, reply);
+                        self.socket.send(Message::text(frame))?;
+                    }
+                    Ok(Outgoing::OneWay(frame)) => self.socket.send(Message::text(frame))?,
+                    Ok(Outgoing::Done(frame)) => return self.socket.send(Message::text(frame)),
+                    Err(TryRecvError::Empty) => break,
+                    // Every handle is gone and none said how the run ended.
+                    Err(TryRecvError::Disconnected) => return self.say_last_words(),
+                }
+            }
+            if cancelled.is_some_and(|at| at.elapsed() >= LAST_WORDS_AFTER) {
+                return self.say_last_words();
+            }
+            match self.socket.read() {
+                Ok(Message::Text(text)) => {
+                    if self.take(text.as_str()) {
+                        cancelled.get_or_insert_with(Instant::now);
+                    }
+                }
+                Ok(_) => {}
+                Err(e) if idle(&e) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    fn say_last_words(&mut self) -> Result<(), tungstenite::Error> {
+        let words = self
+            .shared
+            .last_words
+            .lock()
+            .map(|w| w.clone())
+            .unwrap_or_default();
+        self.socket.send(Message::text(done_frame(&words)))
+    }
+
+    /// Hands a result to whoever asked; true when the frame is a cancel.
+    fn take(&mut self, text: &str) -> bool {
+        let Ok(node) = json::parse(text.as_bytes()) else {
+            eprintln!("om-ple: a frame that is not strict JSON was dropped");
+            return false;
+        };
+        let of = |key: &str| node.get(key).and_then(|m| m.value.as_str());
+        match of("type") {
+            Some("cancel") => {
+                self.shared.cancelled.store(true, Ordering::Relaxed);
+                true
+            }
+            Some("result") => {
+                if let Some(reply) = of("id").and_then(|id| self.waiting.remove(id)) {
+                    let _ = reply.send(text.as_bytes().to_vec());
+                }
+                false
+            }
+            other => {
+                eprintln!("om-ple: a frame of type {other:?} was dropped");
+                false
+            }
+        }
+    }
+}
+
+/// A read that only ran out of its tick.
+fn idle(e: &tungstenite::Error) -> bool {
+    matches!(e, tungstenite::Error::Io(io) if matches!(
+        io.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
+    ))
+}
