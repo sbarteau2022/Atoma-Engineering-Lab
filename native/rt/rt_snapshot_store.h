@@ -79,6 +79,9 @@ public:
     // Packet RES. Writes the row of every slot that holds arrays and that no plan pins, so that what is held stays
     // what the plans in flight name.
     void settle_unpinned();
+    // Writes `snap`'s row if the slot holds arrays (nothing if it does not), for a reader that takes the row from
+    // the pool array itself: the step program, whose traced input is the pool and a row number (packet T-S1a).
+    void settle_row(rt_snapshot_ref snap);
     void set_residency(bool on);
     struct StateCounts {
         uint64_t held = 0;     // slots holding arrays now

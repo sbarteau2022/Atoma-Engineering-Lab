@@ -222,6 +222,27 @@ pub fn read_regulator_log(dir: &Path) -> Result<(RegulatorLog, Digest32), OmErro
     Ok((log, manifest.digest()))
 }
 
+/// The scheduler's decision log of a written run, verified against the
+/// manifest's head (stage OFF's runner reads evictions, spills and restores
+/// from it: `om-server decisions`).
+pub fn read_decision_log(dir: &Path) -> Result<(om_sched::DecisionLog, Digest32), OmError> {
+    let read = |name: &str| {
+        std::fs::read(dir.join(name)).map_err(|e| {
+            refuse(
+                "drive.ledger",
+                "a run file cannot be read",
+                format!("file={name}, dir={}, {e}", dir.display()),
+            )
+        })
+    };
+    let manifest = RunManifest::decode(&read(FILE_MANIFEST)?)?;
+    let log = om_sched::DecisionLog::decode_verified(
+        &read(crate::run::FILE_DECISIONS)?,
+        manifest.heads.decision,
+    )?;
+    Ok((log, manifest.digest()))
+}
+
 /// The holding governor of one stream after one Observe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HoldingRow {

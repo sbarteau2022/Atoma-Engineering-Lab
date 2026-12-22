@@ -194,6 +194,9 @@ kinds! {
     TypedNeedsDag = 45, "sched.submit", "a typed submit needs the typed-DAG prefix index", ["", "", ""];
     DraftAnswer = 47, "sched.policy", "a policy's drafts are more than the cap, outside the vocabulary or hold a stop token", ["drafts", "cap", "token"];
     ResultDrafts = 48, "sched.complete", "the accepted drafts are more than were planned or are not the planned ones", ["accepted_drafts", "drafts", "position"];
+    ConfigSpill = 49, "sched.open", "spilling checkpoints needs a recurrent model, the prefix cache on and restart persistence off", ["has_recurrent", "prefix_cache", "persist"];
+    SpillNotPending = 50, "sched.spill", "no evicted checkpoint of this block waits for its spill", ["", "", ""];
+    PageSpillNotPending = 51, "sched.spill", "no evicted page of this block waits for its spill", ["", "", ""];
     ConfigDagBudget = 46, "sched.open", "under the typed-DAG prefix index the step budget must hold a whole planned chunk beside a decode of every other running request", ["token_budget", "chunk", "max_running"];
 }
 

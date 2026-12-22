@@ -101,6 +101,15 @@ const uint32_t kLayout[] = {
     O(rt_weights_desc, tie_embeddings),
     S(rt_weights_desc),
 
+    O(rt_weight_conventions, abi_version),
+    O(rt_weight_conventions, ffn_activation),
+    O(rt_weight_conventions, gd_conv_activation),
+    O(rt_weight_conventions, gd_gate_activation),
+    O(rt_weight_conventions, gd_conv_layout),
+    O(rt_weight_conventions, gd_l2_eps),
+    O(rt_weight_conventions, norm_offset),
+    S(rt_weight_conventions),
+
     O(rt_mlx_settings, abi_version),
     O(rt_mlx_settings, attn_read),
     O(rt_mlx_settings, moe_path),

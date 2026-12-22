@@ -1371,7 +1371,7 @@ PagedSdpaSelect paged_sdpa_select_with_blocks(const std::string& arch, int N, in
 
 mx::array paged_sdpa(const mx::array& q, const mx::array& new_k, const mx::array& new_v,
                      const PagedKvView& kv, float scale, const PagedSdpaSelect& sel,
-                     mx::StreamOrDevice s) {
+                     mx::StreamOrDevice s, const mx::array* n_ctx) {
     if (sel.kind == PagedSdpaSelect::kUnsupported) {
         throw std::invalid_argument(
             sel.refusal.empty() ? "paged_sdpa: unsupported selection (kind=kUnsupported)"
@@ -1419,6 +1419,12 @@ mx::array paged_sdpa(const mx::array& q, const mx::array& new_k, const mx::array
                                    static_cast<uint32_t>(n_new),
                                    static_cast<uint32_t>(gqa)};
     mx::array meta(meta_vals, mx::Shape{8}, mx::uint32);
+    if (n_ctx) {
+        if (n_ctx->ndim() != 1 || n_ctx->shape(0) != 2 || n_ctx->dtype() != mx::uint32)
+            throw std::invalid_argument("paged_sdpa: n_ctx must be uint32 [2] = {N, ctx} (ndim=" +
+                                        std::to_string(n_ctx->ndim()) + ")");
+        meta = mx::concatenate({*n_ctx, mx::array(meta_vals + 2, mx::Shape{6}, mx::uint32)}, 0, s);
+    }
     mx::array sc(&scale, mx::Shape{1}, mx::float32);
     const bool causal = L > 1;
     const uint32_t P = kv.page_tokens;
