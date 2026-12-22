@@ -14,6 +14,11 @@ timing run (a T4 is not the chip any baseline row was taken on). Steps, each log
 Every step runs even if an earlier one failed, so one run brings back as much as it can; the summary file lists
 each step's exit status. Nothing here passes or fails a gate: the outputs are read afterwards.
 
+With KAGGLE0_MODE=res steps 3 and 4 are replaced by packet RES (§8.4.25): its bit-equality tests, then the step
+times with it off and on. Those times compare our own arms on one T4; they are not a result against another server.
+A launcher sets a variable by putting `import os; os.environ["KAGGLE0_MODE"] = "res"` above this file's text (the
+`KAGGLE0_REF` line is read the same way).
+
 Not yet in this notebook (ONE_MIND §8.4.24): om-server with the regulator under an om-loop harness run needs
 PORT-1 (accelerator record and kernel-set key off Metal); until then attach refuses with hole Accel01. Our custom
 kernels (paged SDPA, qmv_rows, torus) are Metal only and are not exercised here.
@@ -25,6 +30,7 @@ import time
 
 REPO = "https://github.com/sbarteau2022/Atoma-Engineering-Lab.git"
 REF = os.environ.get("KAGGLE0_REF", "claude/project-thread-xk6xsc")
+MODE = os.environ.get("KAGGLE0_MODE", "parity")
 OUT = "/kaggle/working/out"
 WORK = "/kaggle/temp" if os.path.isdir("/kaggle/temp") else "/tmp/k0"
 CHECKPOINTS = {
@@ -97,6 +103,8 @@ def main():
              f"print(snapshot_download('{repo}', local_dir='{WORK}/models/{label}'))\"", env)
         env[f"OM_MLX_MODEL_{label.upper()}"] = f"{WORK}/models/{label}"
 
+    if MODE == "res":
+        return packet_res(lab, env)
     parity = f"{lab}/sandbox/mlx-executor/parity"
     if not step("3-build-parity", f"cd {parity} && cargo build --release", env):
         print("[kaggle0] stopping: the parity runner did not build", flush=True)
@@ -129,6 +137,20 @@ def main():
     if os.path.exists(tests):
         lines = [l for l in open(tests) if "test result" in l or "FAILED" in l or "panicked" in l]
         print("[kaggle0] ==== 4-tests summary\n" + "".join(lines[-80:]), flush=True)
+    return finish(lab)
+
+
+def packet_res(lab, env):
+    """Packet RES on this GPU: the same bits with it off and on, then the step times of each arm."""
+    core = "cargo test --release -p om-core --features om-core/mlx --test mlx_real_model"
+    drive = "cargo test --release -p om-drive --features om-drive/mlx --test mlx_residency"
+    tail = "-- --nocapture --test-threads=1"
+    for name, cmd in (("4-res-states", f"{core} residency {tail}"),
+                      ("4-res-records", f"{drive} {tail}"),
+                      ("5-res-times", f"{drive} step_rate {tail} --ignored")):
+        step(name, f"cd {lab} && {cmd}", env)
+        with open(os.path.join(OUT, name + ".log")) as f:
+            print(f"[kaggle0] ==== {name}\n" + "".join(f.readlines()[-60:]), flush=True)
     return finish(lab)
 
 
