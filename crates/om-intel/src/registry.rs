@@ -220,8 +220,8 @@ pub const REGISTRY: &[KernelSet] = &[KernelSet {
 // Rule AI-S2 (packet SV-1, 2026-12-15): the certification key is
 // (backend, arch id). Added beside AI-S1 (ONE_MIND.md §3.4.4
 // "Hardware-agnostic identification", item 1). Serving reads this key over
-// the network's binding (`certify_bound`), in `resolve` and at the server's
-// attach; the oracle's selection (`usable_on`, AI-K1) and the network's own
+// the network's binding (`certify_bound`), in `select_kernels` and at the
+// server's attach; the oracle's selection (`usable_on`, AI-K1) and the network's own
 // fit (`Entry::fit`) still read the substrate class.
 // ---------------------------------------------------------------------------
 
@@ -371,8 +371,8 @@ pub struct Certified {
 }
 
 /// Rule AI-S2 over a network binding, the one rule serving is refused by in
-/// `resolve` and at the server's attach: the machine has a certification key,
-/// a network row was read on it, and every bound entry itself names such a
+/// `select_kernels` and at the server's attach: the machine has a certification
+/// key, a network row was read on it, and every bound entry itself names such a
 /// row. The substrate class is not asked again here: the binding already
 /// took only entries certified for it.
 pub fn certify_bound(

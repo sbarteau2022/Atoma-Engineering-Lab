@@ -142,11 +142,7 @@ fn an_attention_layer_that_leaves_one_of_the_three_open_is_refused_naming_layer_
                     checkpoint_stride: None,
                     states_outside_pool: 0,
                 };
-                assert_eq!(
-                    refusal(resolve(&on(&cloud_x86()), &Ok(None), &facts, &op)),
-                    text,
-                    "{name}"
-                );
+                assert_eq!(refusal(resolve(&cloud_x86(), &facts, &op)), text, "{name}");
             }
         }
     }

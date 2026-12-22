@@ -264,7 +264,9 @@ fn engine_info(state: &State) -> Response<Body> {
             "holes": HoleId::ALL.iter().map(|h| h.code()).collect::<Vec<_>>(),
             "machine": c.machine.as_ref().map(crate::intel::machine_json),
             "accelerator": c.accelerator.as_ref().map(crate::intel::accelerator_json),
-            "kernel_sets": c.machine.as_ref().map(crate::intel::kernel_sets_json),
+            "kernel_sets": c.machine.as_ref().map(|m| {
+                crate::intel::kernel_sets_json(m, &om_engine_sys::describe_accelerator_arch())
+            }),
     });
     if let Some(b) = state.engine.backend_info() {
         info["engine"] = backend_json(b);
@@ -883,6 +885,26 @@ mod tests {
         assert!(!fault.retry_after);
 
         assert!(Failure::of_event(&Event::Token(1)).is_none());
+    }
+
+    /// GET /v1/engine states each kernel set under the arch the device
+    /// probe answers. Only a build with a device backend tells that answer
+    /// from none: the MLX CPU build does, without a device.
+    #[tokio::test]
+    async fn the_engine_route_keys_the_kernel_sets_by_the_probed_arch() {
+        let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+        let arch = om_engine_sys::describe_accelerator_arch();
+        let listed = crate::intel::kernel_sets_json(&machine, &arch);
+        let state = State {
+            engine: EngineHandle::unlinked(),
+            cfg: ServerConfig {
+                machine: Some(machine),
+                ..ServerConfig::default()
+            },
+        };
+        let body = engine_info(&state).into_body().collect().await;
+        let info: serde_json::Value = serde_json::from_slice(&body.unwrap().to_bytes()).unwrap();
+        assert_eq!(info["kernel_sets"], listed);
     }
 
     #[test]

@@ -13,10 +13,13 @@
 //!
 //! Provenance: written in this repository (2026-12-16, packet S-7c).
 
+#[path = "common/device.rs"]
+mod device;
+
 use om_drive::{regulator_policy, unit_weights, DriveConfig, Driver};
 use om_engine_sys::engine::{Engine, PageId, Sample, SeqPlan, SnapshotId, StepPlan};
 use om_ir::regulator::Mode;
-use om_server::mlx::{attach_checkpoint, plan, MlxConfig};
+use om_server::mlx::{attach_checkpoint, plan_sourced, MlxConfig};
 use std::path::{Path, PathBuf};
 
 /// Prompt lengths: one token, either side of a page's end, and either side of
@@ -162,14 +165,15 @@ fn batch_equals_solo(variable: &str) {
         max_running: Some(PROMPTS.len() as u32),
         ..MlxConfig::default()
     };
-    let sched = plan(
+    let sched = plan_sourced(
         &attached.spec.model.facts(),
         &attached.facts,
         attached.weights_bytes,
-        Some(8 << 30),
+        Some(&device::stated(8 << 30)),
         &cfg,
     )
-    .unwrap();
+    .unwrap()
+    .sched;
     assert!(sched.page_count >= PROMPTS.len() as u32 * CONTEXT.div_ceil(sched.page_tokens));
     assert!(sched.snapshot_count >= 2 * PROMPTS.len() as u32);
     let open = || {

@@ -16,9 +16,9 @@
 
 use om_intel::kernels::Machine;
 use om_intel::{
-    fit, page_bytes, per_sequence_bytes, resolve, reuse_checkpoints, select_kernels, size_memory,
-    thread_plan, Completion, Evidence, KernelClass, KernelSetId, Note, Operator, Purpose, RuleId,
-    Style, PAGE_TOKENS,
+    device_budget, fit, page_bytes, per_sequence_bytes, resolve, reuse_checkpoints, select_kernels,
+    size_memory, thread_plan, Completion, DeviceBudget, Evidence, KernelClass, KernelSetId, Note,
+    Operator, Purpose, RuleId, Style, PAGE_TOKENS,
 };
 use om_ir::model::{Dtype, LayerKind};
 use om_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
@@ -182,7 +182,7 @@ fn the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled() {
     // 256*16, so the prompt ends on a boundary and there is no extra slab.
     let mut op = verify(32_768, 8 * GIB, GIB);
     op.checkpoint_stride = Some(256);
-    let a = resolve(&on(&m1()), &Ok(None), &qwen36(), &op).unwrap();
+    let a = resolve(&m1(), &qwen36(), &op).unwrap();
 
     assert_eq!(a.class.to_string(), "macos/arm64");
     assert_eq!(a.kernels.set, KernelSetId::ReferenceOracle);
@@ -246,10 +246,12 @@ fn the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled() {
     // `tokenizer_plan`, not from the model description this plan is built on,
     // and must not appear here. AI-S2 (packet SV-1) keys parity receipts by
     // (backend, arch id) and is read by `cert_key`; no plan value comes from
-    // it until selection moves from AI-S1 onto it, so it is exempt too.
+    // it until selection moves from AI-S1 onto it, so it is exempt too. AI-M0
+    // is the device budget: this plan is the oracle's, whose budget is the
+    // operator's statement.
     let values = a.values();
     for rule in RuleId::ALL {
-        let exempt = matches!(rule, RuleId::X1 | RuleId::X2 | RuleId::S2);
+        let exempt = matches!(rule, RuleId::X1 | RuleId::X2 | RuleId::S2 | RuleId::M0);
         assert_eq!(
             values.iter().any(|v| v.rule == *rule),
             !exempt,
@@ -266,7 +268,7 @@ fn the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled() {
     assert_eq!(values[6].to_string(), "page_tokens=16 [AI-P1 inherited]");
 
     assert_eq!(
-        resolve(&on(&m1()), &Ok(None), &qwen36(), &op).unwrap(),
+        resolve(&m1(), &qwen36(), &op).unwrap(),
         a,
         "resolving is pure"
     );
@@ -277,9 +279,7 @@ fn an_operator_who_asks_for_fewer_sequences_gets_them_and_the_rest_becomes_pages
     let mut op = verify(32_768, 8 * GIB, GIB);
     op.checkpoint_stride = Some(256);
     op.max_running = Some(2);
-    let m = resolve(&on(&m1()), &Ok(None), &qwen36(), &op)
-        .unwrap()
-        .memory;
+    let m = resolve(&m1(), &qwen36(), &op).unwrap().memory;
     assert_eq!(
         (m.max_running, m.max_running_evidence),
         (2, Evidence::Declared)
@@ -289,7 +289,7 @@ fn an_operator_who_asks_for_fewer_sequences_gets_them_and_the_rest_becomes_pages
 
     op.max_running = Some(6);
     assert_eq!(
-        refused(resolve(&on(&m1()), &Ok(None), &qwen36(), &op)),
+        refused(resolve(&m1(), &qwen36(), &op)),
         "intel.memory: max_running does not fit (asked=6, fits=3, usable_bytes=7516192768, \
          per_sequence_bytes=2000814080)"
     );
@@ -302,13 +302,9 @@ fn states_kept_outside_the_pool_are_counted_for_each_sequence() {
     let mut op = verify(32_768, 8 * GIB, GIB);
     op.checkpoint_stride = Some(256);
     op.max_running = Some(2);
-    let pool_only = resolve(&on(&m1()), &Ok(None), &qwen36(), &op)
-        .unwrap()
-        .memory;
+    let pool_only = resolve(&m1(), &qwen36(), &op).unwrap().memory;
     op.states_outside_pool = 3;
-    let m = resolve(&on(&m1()), &Ok(None), &qwen36(), &op)
-        .unwrap()
-        .memory;
+    let m = resolve(&m1(), &qwen36(), &op).unwrap().memory;
     assert_eq!(
         m.per_sequence_bytes,
         pool_only.per_sequence_bytes + 3 * 65_863_680
@@ -322,8 +318,7 @@ fn states_kept_outside_the_pool_are_counted_for_each_sequence() {
 #[test]
 fn a_sliding_model_reports_the_kv_it_keeps_past_the_window() {
     let a = resolve(
-        &on(&cloud_x86()),
-        &Ok(None),
+        &cloud_x86(),
         &gemma4_e4b(),
         &verify(32_768, 16_868_585_472, GIB),
     )
@@ -355,8 +350,7 @@ fn a_sliding_model_reports_the_kv_it_keeps_past_the_window() {
     );
     // Inside the window nothing is past it.
     let short = resolve(
-        &on(&cloud_x86()),
-        &Ok(None),
+        &cloud_x86(),
         &gemma4_e4b(),
         &verify(512, 16_868_585_472, GIB),
     )
@@ -371,7 +365,7 @@ fn a_sliding_model_reports_the_kv_it_keeps_past_the_window() {
 fn a_mamba_hybrid_is_sized_from_its_state_and_its_few_attention_layers() {
     let mut op = verify(32_768, 16_868_585_472, GIB);
     op.checkpoint_stride = Some(256);
-    let a = resolve(&on(&cloud_x86()), &Ok(None), &nemotron_h(), &op).unwrap();
+    let a = resolve(&cloud_x86(), &nemotron_h(), &op).unwrap();
     assert_eq!(
         a.kernels.bindings.iter().map(|b| b.0).collect::<Vec<_>>(),
         vec![
@@ -396,13 +390,6 @@ fn a_mamba_hybrid_is_sized_from_its_state_and_its_few_attention_layers() {
 #[test]
 fn serving_on_a_machine_with_no_device_is_the_kernel_hole() {
     for machine in [m1(), cloud_x86()] {
-        let mut op = verify(32_768, 8 * GIB, GIB);
-        op.purpose = Purpose::Serve;
-        op.weights_bytes = Some(QWEN36_WEIGHTS);
-        assert_eq!(
-            resolve(&on(&machine), &Ok(None), &qwen36(), &op),
-            Err(OmError::hole(HoleId::Kernel01))
-        );
         assert_eq!(
             select_kernels(&on(&machine), &Ok(None), &qwen36(), Purpose::Serve),
             Err(OmError::hole(HoleId::Kernel01))
@@ -431,19 +418,62 @@ fn the_m1_cannot_hold_the_35b_checkpoint_and_says_so_with_the_numbers() {
 }
 
 #[test]
+fn resolve_refuses_a_serving_statement() {
+    let mut op = verify(32_768, 8 * GIB, GIB);
+    op.purpose = Purpose::Serve;
+    op.weights_bytes = Some(QWEN36_WEIGHTS);
+    assert_eq!(
+        refused(resolve(&m1(), &qwen36(), &op)),
+        "intel.resolve: resolves verify plans only; a serving plan is the server's"
+    );
+}
+
+/// Rule AI-M0 on the working set the M1 reported (R-006).
+#[test]
+fn the_device_budget_is_the_working_set_or_the_operators_lower_number() {
+    const SET: u64 = 5_726_633_984;
+    let budget = |bytes, evidence| Ok(DeviceBudget { bytes, evidence });
+    assert_eq!(
+        device_budget(Some(SET), None),
+        budget(SET, Evidence::Probed)
+    );
+    assert_eq!(
+        device_budget(Some(SET), Some(SET)),
+        budget(SET, Evidence::Declared)
+    );
+    assert_eq!(
+        device_budget(Some(SET), Some(GIB)),
+        budget(GIB, Evidence::Declared)
+    );
+    assert_eq!(
+        refused(device_budget(Some(SET), Some(SET + 1))),
+        "intel.budget: the stated device budget is above the working set the device reports \
+         (stated=5726633985, working_set_bytes=5726633984)"
+    );
+    assert_eq!(
+        device_budget(None, Some(GIB)),
+        budget(GIB, Evidence::Declared)
+    );
+    assert_eq!(
+        device_budget(None, None),
+        Err(OmError::hole(HoleId::Accel01))
+    );
+}
+
+#[test]
 fn an_input_nobody_supplied_is_the_hole_that_would_supply_it() {
     let model = qwen36();
     let mut op = verify(32_768, 8 * GIB, GIB);
     op.device_budget_bytes = None;
     assert_eq!(
-        resolve(&on(&m1()), &Ok(None), &model, &op),
+        resolve(&m1(), &model, &op),
         Err(OmError::hole(HoleId::Accel01))
     );
 
     let mut op = verify(32_768, 8 * GIB, GIB);
     op.working_reserve_bytes = None;
     assert_eq!(
-        resolve(&on(&m1()), &Ok(None), &model, &op),
+        resolve(&m1(), &model, &op),
         Err(OmError::hole(HoleId::Calib01))
     );
 
@@ -483,7 +513,7 @@ fn contradictions_and_impossible_sizes_are_refused_with_their_values() {
     let mut op = verify(32_768, 8 * GIB, GIB);
     op.weights_bytes = Some(QWEN36_WEIGHTS);
     assert_eq!(
-        refused(resolve(&on(&m1()), &Ok(None), &model, &op)),
+        refused(resolve(&m1(), &model, &op)),
         "intel.memory: the oracle loads no weights, so verifying takes layer facts only \
          (weights_bytes=20003810181)"
     );
@@ -491,7 +521,7 @@ fn contradictions_and_impossible_sizes_are_refused_with_their_values() {
     let mut tight = verify(32_768, 2 * GIB, GIB);
     tight.checkpoint_stride = Some(256);
     assert_eq!(
-        refused(resolve(&on(&m1()), &Ok(None), &model, &tight)),
+        refused(resolve(&m1(), &model, &tight)),
         "intel.memory: not one sequence of this context fits (usable_bytes=1073741824, \
          per_sequence_bytes=2000814080, context_tokens=32768)"
     );
@@ -501,27 +531,17 @@ fn contradictions_and_impossible_sizes_are_refused_with_their_values() {
     let mut logits = verify(32_768, 7 * GIB + 2_000_000, 2_000_000);
     logits.checkpoint_stride = Some(256);
     assert_eq!(
-        refused(resolve(&on(&m1()), &Ok(None), &model, &logits)),
+        refused(resolve(&m1(), &model, &logits)),
         "intel.memory: the working reserve is smaller than the logits buffer alone \
          (working_reserve_bytes=2000000, logits_bytes=2979840, max_seqs_per_step=3, \
          vocab_size=248320)"
     );
 
     assert_eq!(
-        refused(resolve(
-            &on(&m1()),
-            &Ok(None),
-            &model,
-            &verify(0, 8 * GIB, GIB)
-        )),
+        refused(resolve(&m1(), &model, &verify(0, 8 * GIB, GIB))),
         "intel.memory: context_tokens is zero"
     );
-    let text = refused(resolve(
-        &on(&m1()),
-        &Ok(None),
-        &model,
-        &verify(u32::MAX, 8 * GIB, GIB),
-    ));
+    let text = refused(resolve(&m1(), &model, &verify(u32::MAX, 8 * GIB, GIB)));
     assert!(
         text.starts_with("intel.memory: one sequence would name more pages"),
         "{text}"
@@ -536,8 +556,7 @@ fn a_substrate_class_with_no_parity_receipt_gets_no_kernel() {
     uncertified.arch = Arch::Arm64;
     assert_eq!(
         refused(resolve(
-            &on(&uncertified),
-            &Ok(None),
+            &uncertified,
             &qwen36(),
             &verify(32_768, 8 * GIB, GIB)
         )),
