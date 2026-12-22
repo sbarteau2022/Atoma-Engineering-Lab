@@ -1,5 +1,7 @@
-// Host copies out of evaluated MLX arrays, shared by the executor's writeback and the snapshot store (packet RES,
-// ONE_MIND.md 8.4.25). Moved unchanged from rt_mlx_model_executor.cpp (intake IR-A-MLX-01), 2026-12-22.
+// Provenance: moved unchanged on 2026-12-22 from native/rt/rt_mlx_model_executor.cpp in this repository (intake
+// IR-A-MLX-01; that file names its source), packet RES, ONE_MIND.md 8.4.25.
+//
+// Host copies out of evaluated MLX arrays, shared by the executor's writeback and the snapshot store.
 #pragma once
 #include <mlx/mlx.h>
 
