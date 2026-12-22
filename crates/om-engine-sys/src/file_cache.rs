@@ -12,25 +12,29 @@ use std::io;
 /// its writes are not kept in memory. On macOS this is
 /// `fcntl(fd, F_NOCACHE, 1)`, which needs no privilege. On other systems it
 /// does nothing and returns `Ok`: a read there may be served from the cache.
-#[cfg(target_os = "macos")]
+///
+/// The foreign call is compiled on every Unix, so the Linux CI builds and
+/// lints the same code the M1 runs; only the choice to call it is macOS's.
 pub fn uncached(f: &File) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-    extern "C" {
-        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
-    }
-    // <sys/fcntl.h>: #define F_NOCACHE 48
-    const F_NOCACHE: i32 = 48;
-    // SAFETY: the descriptor is open for as long as `f` is borrowed, and
-    // F_NOCACHE takes one int argument and touches no memory of ours.
-    if unsafe { fcntl(f.as_raw_fd(), F_NOCACHE, 1i32) } == -1 {
-        return Err(io::Error::last_os_error());
+    if cfg!(target_os = "macos") {
+        // <sys/fcntl.h> on macOS: #define F_NOCACHE 48
+        const F_NOCACHE: i32 = 48;
+        return fcntl_int(f, F_NOCACHE, 1);
     }
     Ok(())
 }
 
-/// See the macOS version: nothing to do here.
-#[cfg(not(target_os = "macos"))]
-pub fn uncached(_f: &File) -> io::Result<()> {
+#[allow(unsafe_code)]
+fn fcntl_int(f: &File, cmd: i32, arg: i32) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    extern "C" {
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+    // SAFETY: the descriptor is open for as long as `f` is borrowed; the
+    // commands passed here take one int argument and touch no memory of ours.
+    if unsafe { fcntl(f.as_raw_fd(), cmd, arg) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
     Ok(())
 }
 
@@ -41,6 +45,9 @@ mod tests {
         let p = std::env::temp_dir().join(format!("om-uncached-{}", std::process::id()));
         let f = std::fs::File::create(&p).unwrap();
         super::uncached(&f).unwrap();
+        // The foreign call itself runs on every Unix: F_GETFD (1) on an open
+        // descriptor succeeds.
+        super::fcntl_int(&f, 1, 0).unwrap();
         drop(f);
         let _ = std::fs::remove_file(&p);
     }
