@@ -1,0 +1,18 @@
+== 2026-12-20T17:25:13Z BEFORE
+vm.swapusage: total = 3072.00M  used = 1629.88M  free = 1442.12M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/dev/ts1-paged head 7ef30e0a54b65de6c5b038be34847fd221bb148b
+== cmd: native/rt/tests/run_tests.sh test_mlx_step_program
+=== test_mlx_step_program
+rt_step_driver: engine factory: status 6: rt_engine_create_mlx_conv: mlx executor: attn_read PAGED_DECODE has no kernel for this layer (layer=1, q_heads=4, kv_heads=2, head_dim=16, gpu_architecture=applegpu_g13g)
+
+=== summary: 0 passed, 1 failed
+  FAIL test_mlx_step_program (run)
+== exit 1
+== 2026-12-20T17:25:31Z AFTER
+vm.swapusage: total = 3072.00M  used = 1597.88M  free = 1474.12M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

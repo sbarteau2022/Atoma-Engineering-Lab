@@ -592,6 +592,59 @@ fn the_pre_wall_read_plan_without_the_option_is_refused_by_name() {
     }
 }
 
+/// What a run of [`run_reaching_turn_two`] leaves: the peer, the run's
+/// directory (with the temporary directory that holds it) and the command's
+/// result.
+struct WallRun {
+    peer: Peer,
+    _dir: TempDir,
+    out: PathBuf,
+    result: std::process::Output,
+}
+
+/// Runs the script under a wall of 4 seconds until a run starts its second
+/// turn before the wall, which the test below is about. The first reply
+/// takes 3.4 s, so a machine that stalls for the other 0.6 s starts turn 2
+/// at the wall: that run closes there, makes only the summary request, and
+/// has no late failure to look at (CI, 2026-12-22). The run's own log says
+/// which happened: the elapsed time of the reading that starts turn 2. No
+/// assertion is made here, and five stalled runs fail by name.
+fn run_reaching_turn_two(name: &str, script: &[&str], extra: &[&str]) -> WallRun {
+    const WALL_MILLIS: u64 = 4_000;
+    let mut starts = Vec::new();
+    for n in 0..5 {
+        let dir = TempDir::new(&format!("{name}-{n}"));
+        let task = task_file(&dir);
+        let peer = Peer::start(script);
+        let out = dir.path().join("run");
+        let mut flags = session_flags(&dir, &["--wall-seconds", "4", "--model-call-seconds", "20"]);
+        flags.extend(extra.iter().map(|x| x.to_string()));
+        let result = om_loop(&peer, &out, &task, &strs(&flags));
+        let (_, log) = read_run(&out);
+        let start = log.entries().iter().find_map(|e| match &e.body().kind {
+            EntryKind::Input {
+                turn: 2,
+                point: InputPoint::TurnStart,
+                elapsed_millis,
+                ..
+            } => Some(*elapsed_millis),
+            _ => None,
+        });
+        // A run with no second turn is a finding, not a stall: the caller's
+        // assertions read it.
+        if start.is_none_or(|at| at < WALL_MILLIS) {
+            return WallRun {
+                peer,
+                _dir: dir,
+                out,
+                result,
+            };
+        }
+        starts.push(start);
+    }
+    panic!("{name}: every run started turn 2 after its {WALL_MILLIS} ms wall: {starts:?}");
+}
+
 /// Packet HAR-WALL-END through the command, on a real clock (finding
 /// F-H5): a wall of 4 seconds. The first reply arrives after 3.4 s and
 /// hands the turn back; the second request, made with less than a second
@@ -605,7 +658,6 @@ fn the_pre_wall_read_plan_without_the_option_is_refused_by_name() {
 #[test]
 fn a_failure_that_arrives_after_the_wall_closes_the_run_at_the_wall() {
     let script = ["slow\t3400", "slow-http\t700\t400", "text\twhere I got to"];
-    let wall = ["--wall-seconds", "4", "--model-call-seconds", "20"];
     let inputs = |out: &Path| -> Vec<InputPoint> {
         let (_, log) = read_run(out);
         log.entries()
@@ -617,23 +669,16 @@ fn a_failure_that_arrives_after_the_wall_closes_the_run_at_the_wall() {
             .collect()
     };
 
-    let dir = TempDir::new("no-builtin-wall-end");
-    let task = task_file(&dir);
-    let peer = Peer::start(&script);
-    let out = dir.path().join("run");
-    ok(&om_loop(
-        &peer,
-        &out,
-        &task,
-        &strs(&session_flags(&dir, &wall)),
-    ));
-    let text = run_txt(&out);
+    let run = run_reaching_turn_two("no-builtin-wall-end", &script, &[]);
+    let (peer, out) = (&run.peer, &run.out);
+    ok(&run.result);
+    let text = run_txt(out);
     assert!(text.contains("outcome: TimeBudget\n"), "{text}");
     assert!(text.contains("replay: the same chain\n"), "{text}");
     assert!(text.contains("failed_attempts: 1\n"), "{text}");
     assert!(text.contains("where I got to"), "{text}");
     assert_eq!(
-        inputs(&out),
+        inputs(out),
         vec![
             InputPoint::TurnStart,
             InputPoint::TurnStart,
@@ -641,7 +686,7 @@ fn a_failure_that_arrives_after_the_wall_closes_the_run_at_the_wall() {
             InputPoint::TurnStart,
         ]
     );
-    let (_, log) = read_run(&out);
+    let (_, log) = read_run(out);
     assert_eq!(log.closed(), Some(LoopOutcome::TimeBudget));
     let failures: Vec<Vec<ModelFailureKind>> = log
         .entries()
@@ -658,14 +703,13 @@ fn a_failure_that_arrives_after_the_wall_closes_the_run_at_the_wall() {
     // The summary request was made: three requests reached the peer.
     assert!(!peer.request_body(3).is_empty());
 
-    let dir = TempDir::new("no-builtin-wall-end-before");
-    let task = task_file(&dir);
-    let peer = Peer::start(&script);
-    let out = dir.path().join("run");
-    let mut flags = session_flags(&dir, &wall);
-    flags.push("--pre-wall-read-plan".into());
-    let result = om_loop(&peer, &out, &task, &strs(&flags));
-    let text = run_txt(&out);
+    let run = run_reaching_turn_two(
+        "no-builtin-wall-end-before",
+        &script,
+        &["--pre-wall-read-plan"],
+    );
+    let (out, result) = (&run.out, &run.result);
+    let text = run_txt(out);
     assert!(
         text.contains("outcome: ModelFailed(BadRequest)\n"),
         "status={} {text}",
@@ -673,7 +717,7 @@ fn a_failure_that_arrives_after_the_wall_closes_the_run_at_the_wall() {
     );
     assert!(text.contains("replay: the same chain\n"), "{text}");
     assert_eq!(
-        inputs(&out),
+        inputs(out),
         vec![InputPoint::TurnStart, InputPoint::TurnStart]
     );
 }

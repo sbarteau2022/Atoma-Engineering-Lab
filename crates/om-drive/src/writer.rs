@@ -7,10 +7,14 @@
 //! A step's receipt holds the digest of the recurrent state after it, tens of
 //! megabytes on a hybrid model, and every receipt is chained to the one
 //! before. [`LogWriter`] takes that work off the thread that drives the
-//! engine: the driver copies the state's bytes out, since the next step may
-//! reuse the snapshot, and hands them over with the rest of the receipt. One
-//! thread computes the digest and appends, in the order the driver sent, so
-//! the log holds the bytes it held when the driver wrote it itself.
+//! engine: the driver takes a lease on the state's arrays (packet RES) or,
+//! where the engine has only the snapshot's own memory, which the next step may
+//! reuse, a copy of its bytes, and hands that over with the rest of the receipt.
+//! [`DIGESTERS`] threads compute the digests, one state each, and one thread
+//! appends, in the order the driver sent, waiting for each step's digest. So
+//! the log holds the bytes it held when the driver wrote it itself: a digest
+//! is SHA-256 over one state whichever thread computes it, and a step's
+//! sequences, whose states are separate, are digested side by side.
 //!
 //! # What changes for the caller
 //!
@@ -21,28 +25,51 @@
 //!   left the server before its step was found unrecordable.
 //! - **The queue is bounded.** At most [`QUEUE`] operations wait. When the
 //!   writer falls behind, the driver waits for it, so the states in memory
-//!   are at most `QUEUE + 2`: those queued, one in the writer's hands and one
-//!   in the driver's.
+//!   are at most `QUEUE + 2`: those queued, one whose digest the writer waits
+//!   for and one in the driver's hands. A state being digested is one of
+//!   these.
+//! - **State buffers come back.** Once a state is digested its buffer is
+//!   returned and [`LogWriter::buffer`] hands it out again, so the driver's
+//!   copy lands in memory that is already mapped (no allocation, zero-fill or
+//!   page faults on the driver's thread). A lease ends there instead. At most `QUEUE + 2` spares are kept;
+//!   one more is freed, so a driver that takes none back holds no more.
 
 use crate::policy::refuse;
 use om_core::{CoreLog, Identity, KernelBinding, RequestClose, RequestOpen, StepDraft};
+use om_engine_sys::engine::StateLease;
 use om_ir::core::{Reported, RequestMeasured, StepMeasured};
+use om_ir::harness::Digest32;
 use om_ir::OmError;
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 
 /// Operations that may wait for the writer.
 pub(crate) const QUEUE: usize = 4;
+/// Threads that digest states, at most; fewer on a machine with fewer cores.
+/// Four is the queue: no more states than that wait at once for long.
+const DIGESTERS: usize = 4;
+
+/// The state after a step, in the driver's hands.
+pub(crate) enum State {
+    Copied(Vec<u8>),
+    Leased(StateLease),
+}
+
+/// A state to digest, and where its digest goes.
+struct Job {
+    state: State,
+    to: SyncSender<Result<Digest32, OmError>>,
+}
 
 enum Op {
     Begin(RequestOpen),
     Step {
         request: u64,
         draft: Box<StepDraft>,
-        /// The state's bytes after the step; the writer puts their digest in
-        /// the draft. `None` leaves the draft as it is.
-        state: Option<Vec<u8>>,
+        /// The digest of the state after the step, once a digester has it;
+        /// the writer puts it in the draft. `None` leaves the draft as it is.
+        state: Option<Receiver<Result<Digest32, OmError>>>,
         measured: StepMeasured,
     },
     Finish {
@@ -57,12 +84,43 @@ enum Op {
 pub(crate) struct LogWriter {
     /// `None` once the writer has been told to end.
     ops: Option<SyncSender<Op>>,
+    /// `None` once the digesters have been told to end.
+    jobs: Option<Sender<Job>>,
     thread: Option<JoinHandle<CoreLog>>,
+    digesters: Vec<JoinHandle<()>>,
     /// The first refusal of the log.
     refused: Arc<OnceLock<OmError>>,
+    /// State buffers that have been digested and handed back.
+    spare: Receiver<Vec<u8>>,
 }
 
-fn apply(log: &mut CoreLog, identity: &Identity, op: Op) -> Result<(), OmError> {
+/// Digests states until the driver has gone, taking one at a time.
+fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<Vec<u8>>) {
+    loop {
+        // The lock is held while waiting for a job and not while digesting.
+        // It cannot be poisoned by a digest, only by a panic in `recv`.
+        let Ok(Ok(Job { state, to })) = jobs.lock().map(|j| j.recv()) else {
+            return;
+        };
+        // The state goes back before its digest is out, so a driver that has
+        // seen the step in the log finds the buffer.
+        let digest = match state {
+            State::Copied(bytes) => {
+                let digest = identity.tag_state(&bytes).digest();
+                // Freed when the spares are full or the driver has gone.
+                let _ = spare.try_send(bytes);
+                Ok(digest)
+            }
+            State::Leased(mut lease) => lease
+                .parts()
+                .map(|parts| identity.tag_state_parts(&parts).digest()),
+        };
+        // The writer has gone, or dropped the step after a refusal.
+        let _ = to.send(digest);
+    }
+}
+
+fn apply(log: &mut CoreLog, op: Op) -> Result<(), OmError> {
     match op {
         Op::Begin(open) => log.begin(open).map(drop),
         Op::Step {
@@ -71,8 +129,9 @@ fn apply(log: &mut CoreLog, identity: &Identity, op: Op) -> Result<(), OmError> 
             state,
             measured,
         } => {
-            if let Some(bytes) = state {
-                draft.state_after = Reported::Value(Some(identity.tag_state(&bytes).digest()));
+            if let Some(digest) = state {
+                let digest = digest.recv().map_err(|_| gone())??;
+                draft.state_after = Reported::Value(Some(digest));
             }
             log.record_step(request, *draft, measured).map(drop)
         }
@@ -107,7 +166,7 @@ fn write(
     // room gets it and reads the refusal at its next call.
     for op in ops {
         if refused.get().is_none() {
-            if let Err(e) = apply(&mut log, &identity, op) {
+            if let Err(e) = apply(&mut log, op) {
                 let _ = refused.set(e);
             }
         }
@@ -116,30 +175,54 @@ fn write(
 }
 
 fn gone() -> OmError {
-    refuse("drive.record", "the log writer's thread ended early", "")
+    refuse("drive.record", "a thread of the log writer ended early", "")
 }
 
 impl LogWriter {
     /// Opens the writer of a log that binds `kernels`, if any.
     pub fn open(identity: Identity, kernels: Option<KernelBinding>) -> Result<LogWriter, OmError> {
         let (ops, rx) = sync_channel(QUEUE);
+        let (give_back, spare) = sync_channel(QUEUE + 2);
+        let (jobs, taken) = channel();
         let refused = Arc::new(OnceLock::new());
         let theirs = Arc::clone(&refused);
+        let failed = |e: std::io::Error| {
+            refuse(
+                "drive.record",
+                "a thread of the log writer did not start",
+                format!("cause=\"{e}\""),
+            )
+        };
+        let taken = Arc::new(Mutex::new(taken));
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        // A thread already started ends when `jobs` is dropped by an error.
+        let digesters = (0..cores.min(DIGESTERS))
+            .map(|i| {
+                let (identity, taken) = (identity.clone(), Arc::clone(&taken));
+                let spare = give_back.clone();
+                std::thread::Builder::new()
+                    .name(format!("om-drive-sha{i}"))
+                    .spawn(move || digest(&identity, &taken, &spare))
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(failed)?;
         let thread = std::thread::Builder::new()
             .name("om-drive-log".to_string())
             .spawn(move || write(identity, kernels, rx, theirs))
-            .map_err(|e| {
-                refuse(
-                    "drive.record",
-                    "the log writer's thread did not start",
-                    format!("cause=\"{e}\""),
-                )
-            })?;
+            .map_err(failed)?;
         Ok(LogWriter {
             ops: Some(ops),
+            jobs: Some(jobs),
             thread: Some(thread),
+            digesters,
             refused,
+            spare,
         })
+    }
+
+    /// A buffer for the next state to send: one already digested, else a new empty one.
+    pub fn buffer(&self) -> Vec<u8> {
+        self.spare.try_recv().unwrap_or_default()
     }
 
     fn ok(&self) -> Result<(), OmError> {
@@ -160,9 +243,20 @@ impl LogWriter {
         &self,
         request: u64,
         draft: StepDraft,
-        state: Option<Vec<u8>>,
+        state: Option<State>,
         measured: StepMeasured,
     ) -> Result<(), OmError> {
+        self.ok()?;
+        // The digest starts now, while earlier steps are still queued.
+        let state = match state {
+            Some(state) => {
+                let (to, digest) = sync_channel(1);
+                let jobs = self.jobs.as_ref().ok_or_else(gone)?;
+                jobs.send(Job { state, to }).map_err(|_| gone())?;
+                Some(digest)
+            }
+            None => None,
+        };
         self.send(Op::Step {
             request,
             draft: Box::new(draft),
@@ -195,6 +289,7 @@ impl LogWriter {
 
     /// Ends the writer and hands over the log, or the first refusal.
     pub fn into_log(mut self) -> Result<CoreLog, OmError> {
+        // The writer first: it waits for the digests of the steps queued.
         drop(self.ops.take());
         let thread = self.thread.take().ok_or_else(gone)?;
         let log = thread.join().map_err(|_| gone())?;
@@ -211,6 +306,10 @@ impl Drop for LogWriter {
             // the run is being abandoned and writes nothing.
             let _ = thread.join();
         }
+        drop(self.jobs.take());
+        for digester in self.digesters.drain(..) {
+            let _ = digester.join();
+        }
     }
 }
 
@@ -222,7 +321,6 @@ pub(crate) mod common;
 mod tests {
     use super::*;
     use om_ir::core::{NotReportedReason as Why, Phase, RowOutput, SamplingRule, StopReason};
-    use om_ir::harness::Digest32;
 
     fn identity() -> Identity {
         common::Fixture::new(true).identity
@@ -302,7 +400,7 @@ mod tests {
             w.step(
                 r,
                 draft(k / 2, Reported::Value(None)),
-                Some(bytes),
+                Some(State::Copied(bytes)),
                 measured(),
             )
             .unwrap();
@@ -318,6 +416,46 @@ mod tests {
         let log = w.into_log().unwrap();
         assert_eq!(log.head(), plain.head());
         assert_eq!(log.encode().unwrap(), plain.encode().unwrap());
+    }
+
+    /// A digested state's buffer is handed out again, and what the driver
+    /// writes into it is what the next receipt digests. Buffers nobody takes
+    /// back are not kept past the bound.
+    #[test]
+    fn a_digested_states_buffer_comes_back_and_the_spares_are_bounded() {
+        let id = identity();
+        let w = LogWriter::open(id.clone(), None).unwrap();
+        let mut plain = CoreLog::new(&id);
+        w.begin(open(1)).unwrap();
+        plain.begin(open(1)).unwrap();
+        let mut step = |k: u32, bytes: Vec<u8>| {
+            let tag = id.tag_state(&bytes).digest();
+            plain
+                .record_step(1, draft(k, Reported::Value(Some(tag))), measured())
+                .unwrap();
+            let state = Some(State::Copied(bytes));
+            w.step(1, draft(k, Reported::Value(None)), state, measured())
+                .unwrap();
+        };
+        assert_eq!(w.buffer().capacity(), 0, "none before a state is sent");
+        let first = vec![1u8; 4096];
+        let at = first.as_ptr();
+        step(0, first);
+        w.copy().unwrap(); // the writer is past step 0
+        let mut again = w.buffer();
+        assert_eq!((again.as_ptr(), again.len()), (at, 4096));
+        again.fill(2);
+        step(1, again);
+        for k in 2..20 {
+            step(k, vec![k as u8; 64]);
+        }
+        let head = w.copy().unwrap().head();
+        let mut spares = 0;
+        while w.buffer().capacity() != 0 {
+            spares += 1;
+        }
+        assert_eq!(spares, QUEUE + 2);
+        assert_eq!(head, plain.head());
     }
 
     /// A step for a request that is not open is refused by the log on the

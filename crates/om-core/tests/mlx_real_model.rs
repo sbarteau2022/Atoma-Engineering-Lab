@@ -544,3 +544,6 @@ fn an_engine_whose_known_answer_is_not_the_pinned_one_is_refused() {
         "{text}"
     );
 }
+
+#[path = "mlx_real_model/residency.rs"]
+mod residency;
