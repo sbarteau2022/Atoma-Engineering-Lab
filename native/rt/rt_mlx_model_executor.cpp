@@ -2528,6 +2528,11 @@ private:
                 mx::eval(pend);
                 mx::synchronize(*s_);
             }
+#if defined(RT_MLX_DEVICE_CUDA)
+            // hold() makes the states readable by the host, which on CUDA frees their device buffers; a pass ahead that
+            // is still running reads them there.
+            if (!ahead_.empty()) mx::synchronize(*s_);
+#endif
             // Packet RES: the slot keeps the arrays themselves; the store writes its row only when something needs it.
             HeldState held;
             for (size_t ci = 0; ci < st_out.size(); ++ci) {
