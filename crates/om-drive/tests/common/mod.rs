@@ -423,6 +423,7 @@ pub fn sched_config(f: &Fixture, s: Shape) -> SchedulerConfig {
         prefix_cache: s.prefix_cache,
         max_waiting: s.max_waiting,
         persist: false,
+        spill_snapshots: false,
         // The recurrent fixture states stride 1 page. A dense model states none.
         prefix_index: om_sched::PrefixIndex::Pages,
         checkpoint_stride: if f.recurrent { Some(1) } else { None },

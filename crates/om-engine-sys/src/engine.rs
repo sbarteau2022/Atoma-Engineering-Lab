@@ -51,7 +51,21 @@ use std::time::{Duration, Instant};
 
 /// How long [`Engine::run`] waits for a step before it refuses. The reference
 /// executor takes microseconds per step; this bounds a hung engine.
+#[cfg(not(om_mlx_cpu))]
 pub const COLLECT_DEADLINE: Duration = Duration::from_secs(60);
+/// On MLX's CPU backend (`OM_MLX_DEVICE=cpu`, packet PORT-0) the bound is 30
+/// minutes. That backend's matmul is scalar and single-threaded on x86, so one
+/// 256-token prefill step of Qwen3.5-0.8B takes over 60 s in the cloud
+/// container (measured 2026-12-22, case p1-256 of PR-MLX-3). The bound still
+/// catches a hung engine; it is not a speed claim.
+#[cfg(om_mlx_cpu)]
+pub const COLLECT_DEADLINE: Duration = Duration::from_secs(30 * 60);
+
+/// Whether this build holds the paged decode kernel (`AttnRead::PagedDecode`).
+/// It is Metal only: on MLX's CPU or CUDA backend (packets PORT-0, PORT-2) the
+/// executor refuses that read by name at construction, and
+/// `AttnRead::GatherSdpa` is the read.
+pub const PAGED_DECODE_BUILT: bool = cfg!(not(any(om_mlx_cpu, om_mlx_cuda)));
 
 fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("engine.{site}: {what} ({detail})"))
@@ -286,8 +300,9 @@ pub struct MlxSettings {
     pub ignored_prefixes: Vec<String>,
 }
 
-/// What became of the steps the executor enqueued ahead. `enqueued` is
-/// `used + dropped`, and one more while a step is `held`.
+/// What became of the steps the executor enqueued ahead, counted by sequence.
+/// `enqueued` is `used + dropped`, and more only while steps are `held`: one
+/// for each sequence of the last pass. A pass is used or dropped whole.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OverlapStats {
     pub on: bool,
@@ -295,6 +310,118 @@ pub struct OverlapStats {
     pub enqueued: u64,
     pub used: u64,
     pub dropped: u64,
+}
+
+/// The persistent step program (`rt_engine_set_step_program`, packet
+/// T-S1a): `Compiled` runs a single-token greedy step of one sequence as a
+/// program traced once per key and replayed after; `Fused` is `Compiled`
+/// with each layer's projections that read one input (q|k|v, gate|up, the
+/// gated-delta input projections) stacked into one launch; `Off` builds every
+/// step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StepProgram {
+    #[default]
+    Off,
+    Compiled,
+    Fused,
+}
+
+/// The step program's setting and counts: `programs` keys traced, `steps`
+/// steps that ran through one, `traces` traces MLX made for them, `stacked`
+/// projection groups `Fused` stacked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StepProgramStats {
+    pub mode: StepProgram,
+    pub programs: u64,
+    pub steps: u64,
+    pub traces: u64,
+    pub stacked: u64,
+}
+
+/// The math of the executor's transcendental ops (`rt_engine_set_math`,
+/// packet T-S1c): `Library` is MLX's own; `Pinned` computes silu, swiglu,
+/// x * sigmoid(gate) and the gated-delta gates with the pinned functions of
+/// `native/rt/rt_pmath.h` (IEEE add, multiply and fma only), the same code
+/// on the CPU and the GPU and not fused by a compiled step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Math {
+    #[default]
+    Library,
+    Pinned,
+    /// Pinned math plus the exact quantized matrix-vector product in every
+    /// quantized product of the step (packet T-S1d, ONE_MIND 3.4.5.4).
+    Exact,
+}
+
+/// How a verify pass keeps the gated-delta state of its rows (packet
+/// GDN-REPLAY, ONE_MIND 3.4.5.6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GdnVerify {
+    /// The state after every row is kept; the accepted row's is committed (U-1).
+    #[default]
+    Keep,
+    /// No row's state is kept: the accepted rows are replayed from the state
+    /// before the pass at commit (llama.cpp d35dc4d, #31669).
+    Replay,
+}
+
+/// The verify mode and what replay has run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GdnVerifyStats {
+    pub mode: GdnVerify,
+    /// Verify passes committed by replay.
+    pub replays: u64,
+    /// Row updates those replays ran (accepted + 1 a pass).
+    pub replayed_rows: u64,
+}
+
+/// The math setting and the pinned ops the executor has put in its graphs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MathStats {
+    pub mode: Math,
+    pub pinned_nodes: u64,
+}
+
+/// A snapshot's bytes, kept by the arrays they were computed into
+/// ([`Engine::lease_snapshot`]). Does not depend on the engine and may be read
+/// on another thread.
+pub struct StateLease {
+    lease: sys::Lease,
+    bytes: usize,
+}
+
+impl StateLease {
+    /// The bytes as pieces: end to end they are the snapshot.
+    pub fn parts(&mut self) -> Result<Vec<&[u8]>, OmError> {
+        let (mut out, mut err) = (Vec::new(), blank_error());
+        let status = sys::lease_read(&mut self.lease, &mut out, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("state_lease_read", status, &err));
+        }
+        let got: usize = out.iter().map(|p| p.len()).sum();
+        if got != self.bytes {
+            return Err(refuse(
+                "state_lease_read",
+                "the parts of a lease are not one snapshot long",
+                format!("got={got}, snapshot_bytes={}", self.bytes),
+            ));
+        }
+        Ok(out)
+    }
+}
+
+/// What became of the recurrent states steps wrote (packet RES,
+/// `rt_engine_state_get`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StateCounts {
+    /// Snapshots whose contents are a step's arrays now, not their pool row.
+    pub held: u64,
+    /// States put in a snapshot as arrays.
+    pub kept: u64,
+    /// Of those, the ones whose pool row was written after all.
+    pub settled: u64,
+    /// Leases given out.
+    pub leased: u64,
 }
 
 /// What MLX's allocator holds, for the whole process: every engine in it
@@ -747,6 +874,12 @@ mod sys {
         _opaque: [u8; 0],
     }
 
+    /// The opaque `rt_state_lease`.
+    #[repr(C)]
+    pub struct RtStateLease {
+        _opaque: [u8; 0],
+    }
+
     type CompleteFn = unsafe extern "C" fn(*mut c_void, u64);
 
     extern "C" {
@@ -757,9 +890,10 @@ mod sys {
             ctx: *mut c_void,
             err: *mut abi::rt_error,
         ) -> *mut RtEngine;
-        fn rt_engine_create_mlx(
+        fn rt_engine_create_mlx_conv(
             model: *const abi::rt_model_desc,
             weights: *const abi::rt_weights_desc,
+            conventions: *const abi::rt_weight_conventions,
             settings: *const abi::rt_mlx_settings,
             pool: *const abi::rt_pool_desc,
             on_complete: Option<CompleteFn>,
@@ -836,6 +970,34 @@ mod sys {
             err: *mut abi::rt_error,
         ) -> i32;
         fn rt_engine_set_overlap(engine: *mut RtEngine, on: u32, err: *mut abi::rt_error) -> i32;
+        fn rt_engine_set_state_residency(
+            engine: *mut RtEngine,
+            on: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_state_get(
+            engine: *const RtEngine,
+            held: *mut u64,
+            kept: *mut u64,
+            settled: *mut u64,
+            leased: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_snapshot_lease(
+            engine: *mut RtEngine,
+            snap: abi::rt_snapshot_ref,
+            out: *mut *mut RtStateLease,
+            parts: *mut u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_state_lease_read(
+            lease: *mut RtStateLease,
+            data: *mut *const c_void,
+            bytes: *mut u64,
+            count: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_state_lease_free(lease: *mut RtStateLease);
         fn rt_engine_end_sequence(
             engine: *mut RtEngine,
             seq_id: u64,
@@ -862,6 +1024,44 @@ mod sys {
             engine: *const RtEngine,
             passes: *mut u64,
             rows: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_set_step_program(
+            engine: *mut RtEngine,
+            mode: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_step_program_get(
+            engine: *const RtEngine,
+            mode: *mut u32,
+            programs: *mut u64,
+            steps: *mut u64,
+            traces: *mut u64,
+            stacked: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_set_math(engine: *mut RtEngine, mode: u32, err: *mut abi::rt_error) -> i32;
+        fn rt_engine_math_get(
+            engine: *const RtEngine,
+            mode: *mut u32,
+            pinned_nodes: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_set_gdn_verify(
+            engine: *mut RtEngine,
+            mode: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_gdn_verify_get(
+            engine: *const RtEngine,
+            mode: *mut u32,
+            replays: *mut u64,
+            replayed_rows: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_rows_joined_get(
+            engine: *const RtEngine,
+            joined: *mut u64,
             err: *mut abi::rt_error,
         ) -> i32;
         fn rt_engine_memory_get(
@@ -902,6 +1102,65 @@ mod sys {
         }
     }
 
+    /// A live lease and how many parts it has. Only [`snapshot_lease`] makes
+    /// one and only `Drop` ends it.
+    pub struct Lease(NonNull<RtStateLease>, u32);
+
+    // SAFETY: rt_abi.h says any thread may read or free a lease, one at a
+    // time, and that it does not depend on the engine. Every use below takes
+    // the lease by `&mut` or in `Drop`, and it is not `Sync`.
+    unsafe impl Send for Lease {}
+
+    impl Drop for Lease {
+        fn drop(&mut self) {
+            // SAFETY: the pointer came from a successful `rt_snapshot_lease`
+            // and this is the only place that frees it. The slices
+            // [`lease_read`] gave borrow the lease, so none outlives it.
+            unsafe { rt_state_lease_free(self.0.as_ptr()) }
+        }
+    }
+
+    pub fn snapshot_lease(
+        h: &mut Handle,
+        snap: abi::rt_snapshot_ref,
+        err: &mut abi::rt_error,
+    ) -> (i32, Option<Lease>) {
+        let (mut out, mut parts) = (std::ptr::null_mut(), 0);
+        // SAFETY: `h` is live; the other three are exclusive references.
+        let status = unsafe { rt_snapshot_lease(h.0.as_ptr(), snap, &mut out, &mut parts, err) };
+        (status, NonNull::new(out).map(|p| Lease(p, parts)))
+    }
+
+    pub fn lease_read<'a>(
+        lease: &'a mut Lease,
+        out: &mut Vec<&'a [u8]>,
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        let n = lease.1 as usize;
+        let (mut data, mut bytes) = (vec![std::ptr::null(); n], vec![0u64; n]);
+        // SAFETY: the lease is live and exclusively borrowed; `data` and
+        // `bytes` have the `n` elements the callee writes.
+        let status = unsafe {
+            rt_state_lease_read(
+                lease.0.as_ptr(),
+                data.as_mut_ptr(),
+                bytes.as_mut_ptr(),
+                lease.1,
+                err,
+            )
+        };
+        if status == abi::RT_OK {
+            for (p, n) in data.into_iter().zip(bytes) {
+                // SAFETY: after RT_OK each pointer is to `n` readable bytes
+                // that do not change until the lease is freed (rt_abi.h), and
+                // the slice borrows the lease. A part is never empty, so the
+                // pointer is not null.
+                out.push(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n as usize) });
+            }
+        }
+        status
+    }
+
     /// Creates an engine with no completion callback.
     pub fn create(
         model: &abi::rt_model_desc,
@@ -922,20 +1181,23 @@ mod sys {
     pub fn create_mlx(
         model: &abi::rt_model_desc,
         weights: &abi::rt_weights_desc,
+        conventions: &abi::rt_weight_conventions,
         settings: &abi::rt_mlx_settings,
         pool: &abi::rt_pool_desc,
         err: &mut abi::rt_error,
     ) -> Option<Handle> {
         // SAFETY: every argument is a reference, so valid and aligned for the
-        // call. The pointer fields of `model`, `weights` and `settings` point
+        // call; `conventions` holds no pointer. The pointer fields of `model`,
+        // `weights` and `settings` point
         // into a `RawModel`, a `RawWeights` and a vector of C strings that
         // the caller holds across the call; the header states that the engine
         // reads them during this call only and copies what it keeps. No
         // callback and a null context, as in `create`.
         let p = unsafe {
-            rt_engine_create_mlx(
+            rt_engine_create_mlx_conv(
                 model,
                 weights,
+                conventions,
                 settings,
                 pool,
                 None,
@@ -1160,6 +1422,26 @@ mod sys {
         unsafe { rt_engine_set_overlap(h.0.as_ptr(), u32::from(on), err) }
     }
 
+    pub fn set_state_residency(h: &mut Handle, on: bool, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_state_residency(h.0.as_ptr(), u32::from(on), err) }
+    }
+
+    pub fn state_get(h: &Handle, out: &mut super::StateCounts, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; the counts and `err` are exclusive references
+        // to five separate places.
+        unsafe {
+            rt_engine_state_get(
+                h.0.as_ptr(),
+                &mut out.held,
+                &mut out.kept,
+                &mut out.settled,
+                &mut out.leased,
+                err,
+            )
+        }
+    }
+
     pub fn set_capture(h: &mut Handle, on: bool, err: &mut abi::rt_error) -> i32 {
         // SAFETY: as `set_overlap`.
         unsafe { rt_engine_set_capture(h.0.as_ptr(), u32::from(on), err) }
@@ -1211,6 +1493,58 @@ mod sys {
     pub fn rows_get(h: &Handle, passes: &mut u64, rows: &mut u64, err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live; the other three are exclusive references.
         unsafe { rt_engine_rows_get(h.0.as_ptr(), passes, rows, err) }
+    }
+
+    pub fn set_step_program(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_step_program(h.0.as_ptr(), mode, err) }
+    }
+
+    pub fn step_program_get(
+        h: &Handle,
+        out: &mut (u32, u64, u64, u64, u64),
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: `h` is live; the five counters and `err` are exclusive
+        // references, each written once by the callee.
+        unsafe {
+            rt_engine_step_program_get(
+                h.0.as_ptr(),
+                &mut out.0,
+                &mut out.1,
+                &mut out.2,
+                &mut out.3,
+                &mut out.4,
+                err,
+            )
+        }
+    }
+
+    pub fn set_math(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_math(h.0.as_ptr(), mode, err) }
+    }
+
+    pub fn math_get(h: &Handle, out: &mut (u32, u64), err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; the two outputs and `err` are exclusive
+        // references, each written once by the callee.
+        unsafe { rt_engine_math_get(h.0.as_ptr(), &mut out.0, &mut out.1, err) }
+    }
+
+    pub fn set_gdn_verify(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_gdn_verify(h.0.as_ptr(), mode, err) }
+    }
+
+    pub fn gdn_verify_get(h: &Handle, out: &mut (u32, u64, u64), err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; the three outputs and `err` are exclusive
+        // references, each written once by the callee.
+        unsafe { rt_engine_gdn_verify_get(h.0.as_ptr(), &mut out.0, &mut out.1, &mut out.2, err) }
+    }
+
+    pub fn rows_joined_get(h: &Handle, joined: &mut u64, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; the other two are exclusive references.
+        unsafe { rt_engine_rows_joined_get(h.0.as_ptr(), joined, err) }
     }
 
     pub fn memory_get(h: &Handle, out: &mut abi::rt_memory_stats, err: &mut abi::rt_error) -> i32 {
@@ -1387,6 +1721,7 @@ impl Engine {
         let handle = sys::create_mlx(
             raw.raw(),
             raw_weights.raw(),
+            raw_weights.conventions(),
             &raw_settings,
             &pool_desc,
             &mut err,
@@ -1480,8 +1815,30 @@ impl Engine {
         Ok(())
     }
 
+    /// Whether a snapshot a step wrote may stay the step's arrays, its pool
+    /// row written only when something needs it (packet RES,
+    /// `rt_engine_set_state_residency`; on unless this turns it off). What any
+    /// call returns is the same. `BUSY` once a step has been submitted.
+    pub fn set_state_residency(&mut self, on: bool) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let status = sys::set_state_residency(&mut self.handle, on, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_state_residency", status, &err));
+        }
+        Ok(())
+    }
+
+    pub fn state_counts(&self) -> Result<StateCounts, OmError> {
+        let (mut out, mut err) = (StateCounts::default(), blank_error());
+        let status = sys::state_get(&self.handle, &mut out, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("state_counts", status, &err));
+        }
+        Ok(out)
+    }
+
     /// Says that a sequence takes no more steps (`rt_engine_end_sequence`). A
-    /// step enqueued ahead for it is discarded and no longer reads its pages,
+    /// pass enqueued ahead with it is discarded and no longer reads its pages,
     /// so this comes before the pages are used for anything else.
     pub fn end_sequence(&mut self, seq_id: u64) -> Result<(), OmError> {
         let mut err = blank_error();
@@ -1507,7 +1864,7 @@ impl Engine {
         }
         Ok(OverlapStats {
             on: raw.on == 1,
-            held: raw.held == 1,
+            held: raw.held != 0,
             enqueued: raw.enqueued,
             used: raw.used,
             dropped: raw.dropped,
@@ -1525,6 +1882,36 @@ impl Engine {
         Ok((passes, rows))
     }
 
+    /// Turns the persistent step program on or off
+    /// (`rt_engine_set_step_program`, packet T-S1a). The engine refuses with
+    /// `BUSY` once a step has been submitted or with the overlapped step on,
+    /// and with `UNSUPPORTED` on an executor that has no step program.
+    pub fn set_step_program(&mut self, mode: StepProgram) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let raw = match mode {
+            StepProgram::Off => abi::RT_STEP_PROGRAM_OFF,
+            StepProgram::Compiled => abi::RT_STEP_PROGRAM_COMPILED,
+            StepProgram::Fused => abi::RT_STEP_PROGRAM_FUSED,
+        };
+        let status = sys::set_step_program(&mut self.handle, raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_step_program", status, &err));
+        }
+        Ok(())
+    }
+
+    /// How many of those passes, discarded ones included, had to copy their
+    /// sequences' recurrent states side by side
+    /// (`rt_engine_rows_joined_get`, packet GDB).
+    pub fn passes_joined(&self) -> Result<u64, OmError> {
+        let (mut joined, mut err) = (0, blank_error());
+        let status = sys::rows_joined_get(&self.handle, &mut joined, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("passes_joined", status, &err));
+        }
+        Ok(joined)
+    }
+
     /// Bounds the freed buffers MLX keeps for reuse on this engine's behalf
     /// (`rt_engine_set_cache_limit`, packet MEM-1). Before the first step.
     pub fn set_cache_limit(&mut self, bytes: u64) -> Result<(), OmError> {
@@ -1534,6 +1921,114 @@ impl Engine {
             return Err(engine_error("set_cache_limit", status, &err));
         }
         Ok(())
+    }
+
+    /// The step program's setting and counts (`rt_engine_step_program_get`).
+    pub fn step_program_stats(&self) -> Result<StepProgramStats, OmError> {
+        let (mut raw, mut err) = ((0u32, 0u64, 0u64, 0u64, 0u64), blank_error());
+        let status = sys::step_program_get(&self.handle, &mut raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("step_program_stats", status, &err));
+        }
+        let mode = match raw.0 {
+            abi::RT_STEP_PROGRAM_OFF => StepProgram::Off,
+            abi::RT_STEP_PROGRAM_COMPILED => StepProgram::Compiled,
+            abi::RT_STEP_PROGRAM_FUSED => StepProgram::Fused,
+            other => {
+                return Err(OmError::Refused(format!(
+                    "engine.step_program_stats: the engine reports a mode this crate does not know (mode={other})"
+                )))
+            }
+        };
+        Ok(StepProgramStats {
+            mode,
+            programs: raw.1,
+            steps: raw.2,
+            traces: raw.3,
+            stacked: raw.4,
+        })
+    }
+
+    /// Sets the math of the executor's transcendental ops
+    /// (`rt_engine_set_math`, packet T-S1c). The engine refuses with `BUSY`
+    /// once a step has been submitted, and with `UNSUPPORTED` on an executor
+    /// that has no pinned math.
+    pub fn set_math(&mut self, mode: Math) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let raw = match mode {
+            Math::Library => abi::RT_MATH_LIBRARY,
+            Math::Pinned => abi::RT_MATH_PINNED,
+            Math::Exact => abi::RT_MATH_EXACT,
+        };
+        let status = sys::set_math(&mut self.handle, raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_math", status, &err));
+        }
+        Ok(())
+    }
+
+    /// The math setting and the pinned ops built (`rt_engine_math_get`).
+    pub fn math_stats(&self) -> Result<MathStats, OmError> {
+        let (mut raw, mut err) = ((0u32, 0u64), blank_error());
+        let status = sys::math_get(&self.handle, &mut raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("math_stats", status, &err));
+        }
+        let mode = match raw.0 {
+            abi::RT_MATH_LIBRARY => Math::Library,
+            abi::RT_MATH_PINNED => Math::Pinned,
+            abi::RT_MATH_EXACT => Math::Exact,
+            other => {
+                return Err(OmError::Refused(format!(
+                    "engine.math_stats: the engine reports a math this crate does not know (mode={other})"
+                )))
+            }
+        };
+        Ok(MathStats {
+            mode,
+            pinned_nodes: raw.1,
+        })
+    }
+
+    /// How a verify pass keeps the gated-delta state of its rows
+    /// (`rt_engine_set_gdn_verify`, packet GDN-REPLAY): `Keep` keeps every
+    /// row's state, `Replay` keeps the inputs and replays the accepted rows at
+    /// commit. Both commit the same bits. `BUSY` while a step is in flight,
+    /// `UNSUPPORTED` for `Replay` on an executor with no verify pass.
+    pub fn set_gdn_verify(&mut self, mode: GdnVerify) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let raw = match mode {
+            GdnVerify::Keep => abi::RT_GDN_VERIFY_KEEP,
+            GdnVerify::Replay => abi::RT_GDN_VERIFY_REPLAY,
+        };
+        let status = sys::set_gdn_verify(&mut self.handle, raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_gdn_verify", status, &err));
+        }
+        Ok(())
+    }
+
+    /// The verify mode and the replays run (`rt_engine_gdn_verify_get`).
+    pub fn gdn_verify_stats(&self) -> Result<GdnVerifyStats, OmError> {
+        let (mut raw, mut err) = ((0u32, 0u64, 0u64), blank_error());
+        let status = sys::gdn_verify_get(&self.handle, &mut raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("gdn_verify_stats", status, &err));
+        }
+        let mode = match raw.0 {
+            abi::RT_GDN_VERIFY_KEEP => GdnVerify::Keep,
+            abi::RT_GDN_VERIFY_REPLAY => GdnVerify::Replay,
+            other => {
+                return Err(OmError::Refused(format!(
+                    "engine.gdn_verify_stats: the engine reports a verify mode this crate does not know (mode={other})"
+                )))
+            }
+        };
+        Ok(GdnVerifyStats {
+            mode,
+            replays: raw.1,
+            replayed_rows: raw.2,
+        })
     }
 
     /// What MLX's allocator holds, for the whole process
@@ -1704,13 +2199,43 @@ impl Engine {
 
     /// The pool's own bytes of one recurrent snapshot.
     pub fn read_snapshot(&mut self, snap: SnapshotId) -> Result<Vec<u8>, OmError> {
-        let mut out = vec![0u8; self.sized("snapshot_read", "snapshot", self.caps.snapshot_bytes)?];
+        let mut out = Vec::new();
+        self.read_snapshot_into(snap, &mut out)?;
+        Ok(out)
+    }
+
+    /// As [`Engine::read_snapshot`], into `out`, which ends exactly one
+    /// snapshot long. A buffer already that long is reused as it is: no new
+    /// allocation and no zero-fill, which on a 20 MB snapshot cost the
+    /// driver's thread about a third of the copy (throughput gap assessment
+    /// 2026-12-22). Every byte is then overwritten by the copy.
+    pub fn read_snapshot_into(
+        &mut self,
+        snap: SnapshotId,
+        out: &mut Vec<u8>,
+    ) -> Result<(), OmError> {
+        let n = self.sized("snapshot_read", "snapshot", self.caps.snapshot_bytes)?;
+        out.resize(n, 0);
         let mut err = blank_error();
-        let status = sys::snapshot_read_raw(&mut self.handle, snap.raw(), &mut out, &mut err);
+        let status = sys::snapshot_read_raw(&mut self.handle, snap.raw(), out, &mut err);
         if status != abi::RT_OK {
             return Err(engine_error("snapshot_read", status, &err));
         }
-        Ok(out)
+        Ok(())
+    }
+
+    /// The same bytes without a copy, for as long as the lease is kept and
+    /// whatever happens to the snapshot (packet RES). `None` when the
+    /// snapshot's contents are its pool row, which the next step may write:
+    /// then they are read with [`Engine::read_snapshot_into`].
+    pub fn lease_snapshot(&mut self, snap: SnapshotId) -> Result<Option<StateLease>, OmError> {
+        let bytes = self.sized("snapshot_lease", "snapshot", self.caps.snapshot_bytes)?;
+        let mut err = blank_error();
+        let (status, lease) = sys::snapshot_lease(&mut self.handle, snap.raw(), &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("snapshot_lease", status, &err));
+        }
+        Ok(lease.map(|lease| StateLease { lease, bytes }))
     }
 
     /// Overwrites a snapshot's bytes. `bytes` must be exactly one snapshot.

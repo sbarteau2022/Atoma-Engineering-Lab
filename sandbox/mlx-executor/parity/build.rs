@@ -22,7 +22,21 @@ fn main() {
             panic!("parity build: no include/mlx/mlx.h beside MLX's library (lib={lib})")
         });
     println!("cargo:rerun-if-changed=native/gpu_architecture.cpp");
-    cc::Build::new()
+    println!("cargo:rerun-if-env-changed=OM_MLX_DEVICE");
+    let mut build = cc::Build::new();
+    // Off macOS the `arch` line names the backend (om-engine-sys refuses any
+    // other OM_MLX_DEVICE value before this runs).
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        let backend = match std::env::var("OM_MLX_DEVICE").as_deref() {
+            Ok("cpu") => "\"mlx-cpu\"",
+            Ok("cuda") => "\"mlx-cuda\"",
+            other => {
+                panic!("parity build: OM_MLX_DEVICE must be cpu or cuda off macOS ({other:?})")
+            }
+        };
+        build.define("RT_PARITY_BACKEND", backend);
+    }
+    build
         .cpp(true)
         .std("c++20")
         .flag("-isystem")

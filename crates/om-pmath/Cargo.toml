@@ -1,0 +1,10 @@
+[package]
+name = "om-pmath"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Pinned float32 math: exp, log, log1p, recip, div, rsqrt, sigmoid, silu, softplus from correctly rounded IEEE operations only, so every machine gives the same bits; twin of native/rt/rt_pmath.h."
+
+[lints]
+workspace = true

@@ -1,0 +1,30 @@
+checkpoint 8bit, m1 arch applegpu_g13g, cpu arch mlx-cpu
+  chat-b02  first differs at id 29 (cpu 6498, m1 8806): cpu logit of its pick minus the m1 pick 0.0000, m1 pick's rank 0
+  chat-b04  first differs at id 13 (cpu 1421, m1 6065): cpu logit of its pick minus the m1 pick 0.3750, m1 pick's rank 1
+  p1-64     all 32 ids equal
+  p1-256    all 32 ids equal
+  p1-1024   all 32 ids equal
+  one       first differs at id 11 (cpu 440, m1 579): cpu logit of its pick minus the m1 pick 0.0000, m1 pick's rank 0
+  new-a     first differs at id 13 (cpu 16, m1 24): cpu logit of its pick minus the m1 pick 0.0000, m1 pick's rank 0
+  new-b     first differs at id 0 (cpu 6000, m1 2880): cpu logit of its pick minus the m1 pick 0.1250, m1 pick's rank 1
+  new-c     first differs at id 4 (cpu 9705, m1 5728): cpu logit of its pick minus the m1 pick 0.1250, m1 pick's rank 1
+  held-a    first differs at id 12 (cpu 28476, m1 381): cpu logit of its pick minus the m1 pick 0.1250, m1 pick's rank 1
+  held-b    all 32 ids equal
+  held-c    all 32 ids equal
+  held-d    first differs at id 19 (cpu 8320, m1 735): cpu logit of its pick minus the m1 pick 0.1250, m1 pick's rank 1
+5 of 13 cases equal in all ids
+checkpoint 4bit, m1 arch applegpu_g13g, cpu arch mlx-cpu
+  chat-b02  all 32 ids equal
+  chat-b04  first differs at id 15 (cpu 4199, m1 1919): cpu logit of its pick minus the m1 pick 0.7500, m1 pick's rank 1
+  p1-64     all 32 ids equal
+  p1-256    first differs at id 16 (cpu 498, m1 2793): cpu logit of its pick minus the m1 pick 0.0000, m1 pick's rank 0
+  p1-1024   all 32 ids equal
+  one       all 32 ids equal
+  new-a     all 32 ids equal
+  new-b     all 32 ids equal
+  new-c     first differs at id 15 (cpu 9705, m1 2923): cpu logit of its pick minus the m1 pick 0.2500, m1 pick's rank 1
+  held-a    first differs at id 16 (cpu 1908, m1 9071): cpu logit of its pick minus the m1 pick 0.0000, m1 pick's rank 0
+  held-b    all 32 ids equal
+  held-c    all 32 ids equal
+  held-d    first differs at id 0 (cpu 735, m1 11): cpu logit of its pick minus the m1 pick 0.1250, m1 pick's rank 1
+8 of 13 cases equal in all ids

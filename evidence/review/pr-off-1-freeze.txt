@@ -1,0 +1,28 @@
+PR-OFF-1 non-author read and freeze (audit thread, 2026-12-22). The audit thread wrote none of stage OFF, the runner
+scripts/bench/off_restore{.sh,_run.py,_read.py} or scripts/bench/tests/test_off_restore_read.sh.
+
+Read 1 at 9d790612 (PR 117, branch claude/project-thread-yebbp2)
+- Design held: one server per round and arm on a fresh restore dir; eviction, spill and restore read from each run's
+  own verified decision log; a hit mismatch between reply and log stops the reader; arm C tokens off the no-reuse run
+  are a G-DAG-1 finding, not an OFF failure; port reuse safe (tokio bind sets SO_REUSEADDR).
+- Self-test 15/15. Reader mutants, one at a time, all SURVIVED (5/5): H1[512] 0.5->0.6; H2_NS 15->16 ms;
+  VOID_SPREAD 1.25->1.5; MIN_CELLS 4->3; dropping `or h not in x["spilled"]`.
+- Wording: (a) sync_all on macOS is fsync, not F_FULLFSYNC: no durability claim, the read may come from the
+  controller's cache; (b) the block did not say whether the spread rule removes a cell from H-OFF-2.
+- Not blocking: a sitting is 240 server starts + 120 verify-runs; state an expected duration.
+
+Read 2 at beec07f2 (author's fixes)
+- Self-test 37/37 ok.
+- Reader mutants, one at a time (bash scripts/bench/tests/test_off_restore_read.sh after each, file restored between):
+  killed: 512 0.5->0.6; 1024 0.5->0.6; 128 1.0->1.1; H2_NS 15->16 ms; VOID_SPREAD 1.25->1.5; MIN_CELLS 4->3;
+          drop the spilled check; `t > H1` -> `>=`; `sp > H2_NS` -> `>=`; `timed < MIN_CELLS` -> `<=`;
+          `len(restored) != 1` -> `> 2`; `r > 0` -> `r >= 0` (warm-up read as timed).
+  SURVIVED: `q[arm][2] > VOID_SPREAD*q[arm][0]` -> `>=` (a tie at exactly 1.25 on continuous ns quartiles;
+          the block says "exceeds", the code matches it; recorded, not blocking).
+- Block: label "F_NOCACHE read, fsync (no F_FULLFSYNC: no durability claim)"; spread rule removes a cell from H-OFF-1
+  only, H-OFF-2 judged in every cell with >=4 timed rounds per arm (pinned by a test); Duration paragraph 1.5-3 h,
+  not measured.
+
+Verdict: FROZEN. The block is hashed by `om-freeze freeze PR-OFF-1` at the commit that sets its Status line.
+The M1 dry run (`off_restore.sh --dry-run`) runs at beec07f2 or later and needs no freeze; the sitting needs this one,
+a restart, swap <= 1 GB and Stewart's go for the timed hours.

@@ -58,9 +58,11 @@
 
 use crate::config::{EngineSpec, Executor};
 use crate::policy::refuse;
-use crate::writer::LogWriter;
+use crate::writer::{LogWriter, State};
 use om_core::{CoreLog, Identity, KernelBinding, RequestClose, StepDraft};
-use om_engine_sys::engine::{AttnRead, Engine, PageId, SnapshotId, StepReport, TestArm};
+use om_engine_sys::engine::{
+    AttnRead, Engine, PageId, SnapshotId, StepReport, TestArm, PAGED_DECODE_BUILT,
+};
 use om_ir::core::{
     NotReportedReason, PageRef, Phase, Reported, RequestMeasured, RowOutput, SamplingRule,
     StepMeasured, StopReason,
@@ -131,7 +133,7 @@ pub(crate) struct StepKernels {
 impl StepKernels {
     /// The kernels `spec` binds, if any. The pass rule is the executor's: the
     /// reference executor's, or the MLX executor's under the served settings
-    /// (the paged read, no test arm). Kernels bound under any other MLX
+    /// ([`rows_read`], no test arm). Kernels bound under any other MLX
     /// setting are refused by name: what that executor groups is not stated
     /// here. So is a draft lane with kernels bound under the MLX executor's
     /// row grouping: [`PassRule::joint`] keeps a drafted step out of every
@@ -144,7 +146,7 @@ impl StepKernels {
         let rule = match &spec.executor {
             Executor::Reference => PassRule::Alone,
             Executor::Mlx(src)
-                if src.settings.attn_read == AttnRead::PagedDecode
+                if src.settings.attn_read == rows_read()
                     && src.settings.test_arm == TestArm::Off =>
             {
                 if let Some(lane) = &spec.draft {
@@ -177,6 +179,17 @@ impl StepKernels {
             binding: binding.clone(),
             rule,
         }))
+    }
+}
+
+/// The attention read under which the MLX executor runs several sequences in
+/// one pass: the paged kernel where the build has it, else (off Metal, packet
+/// RES) the gather read. `rows_` in `rt_mlx_model_executor.cpp`.
+fn rows_read() -> AttnRead {
+    if PAGED_DECODE_BUILT {
+        AttnRead::PagedDecode
+    } else {
+        AttnRead::GatherSdpa
     }
 }
 
@@ -282,17 +295,6 @@ struct Live {
 pub(crate) struct PreRead {
     /// Per plan sequence: the context pages as they were before the step.
     pages: Vec<Option<Vec<PageRef>>>,
-}
-
-/// Borrowed inputs for recording one sequence of a step.
-struct RecordSeqContext<'a> {
-    plan: &'a StepPlan,
-    report: &'a StepReport,
-    pre: &'a PreRead,
-    dropped: &'a BTreeSet<u64>,
-    index: usize,
-    joint: Option<Band>,
-    fresh: &'a BTreeMap<u64, Digest32>,
 }
 
 pub(crate) struct Recorder {
@@ -624,301 +626,246 @@ impl Recorder {
         pre: PreRead,
         dropped: &BTreeSet<u64>,
     ) -> Result<Vec<(u64, u32)>, OmError> {
+        let pt = u64::from(self.page_tokens);
         let mut produced = Vec::new();
         // Packet ASYNC-1: with a capture, every page the step wrote is
         // digested from the copy the engine took as the step finished.
-        let fresh = self.capture_page_digests(report);
-        self.pages_hashed += fresh.len() as u64;
-        let joint = match self.rule {
-            Some(rule) => rule.joint(plan, report)?,
-            None => Vec::new(),
-        };
-        for (i, _) in plan.seqs().iter().zip(&report.seqs).enumerate() {
-            let ctx = RecordSeqContext {
-                plan,
-                report,
-                pre: &pre,
-                dropped,
-                index: i,
-                joint: joint.get(i).copied().flatten(),
-                fresh: &fresh,
-            };
-            let seq_produced = self.record_one_sequence(engine, &ctx)?;
-            produced.extend(seq_produced);
-        }
-        self.captured.extend(fresh);
-        Ok(produced)
-    }
-
-    /// Digests every page in the step's capture, if there is one.
-    fn capture_page_digests(&self, report: &StepReport) -> BTreeMap<u64, Digest32> {
-        match &report.capture {
+        let fresh: BTreeMap<u64, Digest32> = match &report.capture {
             Some(c) => c
                 .pages
                 .iter()
                 .map(|(p, bytes)| (p.packed(), self.identity.tag_page(bytes).digest()))
                 .collect(),
             None => BTreeMap::new(),
-        }
-    }
-
-    /// Records one sequence of the step, returning the tokens it produced.
-    fn record_one_sequence(
-        &mut self,
-        engine: &mut Engine,
-        ctx: &RecordSeqContext<'_>,
-    ) -> Result<Vec<(u64, u32)>, OmError> {
-        let pt = u64::from(self.page_tokens);
-        let plan = ctx.plan;
-        let report = ctx.report;
-        let pre = ctx.pre;
-        let i = ctx.index;
-        let s = &plan.seqs()[i];
-        let got = &report.seqs[i];
-        if got.status != RT_OK || ctx.dropped.contains(&s.seq_id) {
-            return Ok(Vec::new());
-        }
-        let id = s.seq_id;
-        let (core_id, prompt_len, known) = {
-            let o = self.open_of(id).ok_or_else(|| {
+        };
+        self.pages_hashed += fresh.len() as u64;
+        let joint = match self.rule {
+            Some(rule) => rule.joint(plan, report)?,
+            None => Vec::new(),
+        };
+        for (i, (s, got)) in plan.seqs().iter().zip(&report.seqs).enumerate() {
+            if got.status != RT_OK || dropped.contains(&s.seq_id) {
+                continue;
+            }
+            let id = s.seq_id;
+            let (core_id, prompt_len, known) = {
+                let o = self.open_of(id).ok_or_else(|| {
+                    refuse(
+                        "drive.record",
+                        "a step for a request with no open attempt",
+                        format!("plan_id={}, request={id}", plan.plan_id()),
+                    )
+                })?;
+                (o.core_id, o.prompt_len, o.known)
+            };
+            let query = plan.query_tokens(i).ok_or_else(|| {
                 refuse(
                     "drive.record",
-                    "a step for a request with no open attempt",
+                    "the plan's tokens do not cover a sequence",
                     format!("plan_id={}, request={id}", plan.plan_id()),
                 )
             })?;
-            (o.core_id, o.prompt_len, o.known)
-        };
-        let query = plan.query_tokens(i).ok_or_else(|| {
-            refuse(
-                "drive.record",
-                "the plan's tokens do not cover a sequence",
-                format!("plan_id={}, request={id}", plan.plan_id()),
-            )
-        })?;
-        let drafts = plan.drafts_of(i).ok_or_else(|| {
-            refuse(
-                "drive.record",
-                "the plan's draft tokens do not cover a sequence",
-                format!("plan_id={}, request={id}", plan.plan_id()),
-            )
-        })?;
-        let read = pre.pages.get(i).cloned().flatten().ok_or_else(|| {
-            refuse(
-                "drive.record",
-                "no context read for a sequence that has an open attempt",
-                format!("plan_id={}, request={id}", plan.plan_id()),
-            )
-        })?;
-        let accepted = got.accepted_drafts as usize;
-        if got.tokens.len() != accepted + 1 {
-            return Err(refuse(
-                "drive.record",
-                "the engine returned other than one token for a sequence",
-                format!(
-                    "plan_id={}, request={id}, tokens={}, accepted_drafts={accepted}",
-                    plan.plan_id(),
-                    got.tokens.len()
-                ),
-            ));
-        }
-        if drafts.get(..accepted) != Some(&got.tokens[..accepted]) {
-            return Err(refuse(
-                "drive.record",
-                "the engine's accepted drafts are not the plan's drafts",
-                format!(
-                    "plan_id={}, request={id}, accepted_drafts={accepted}, drafts={}",
-                    plan.plan_id(),
-                    drafts.len()
-                ),
-            ));
-        }
-        let rows = s.query_len + accepted as u32;
-        let mut tokens = query.to_vec();
-        tokens.extend_from_slice(&got.tokens[..accepted]);
-        let table = plan.pages_of(i).ok_or_else(|| {
-            refuse(
-                "drive.record",
-                "the plan's block table does not cover a sequence",
-                format!("plan_id={}, request={id}", plan.plan_id()),
-            )
-        })?;
-        let end = u64::from(s.context_len) + u64::from(rows);
-        let need = end.div_ceil(pt) as usize;
-        let from = (u64::from(s.context_len) / pt) as usize;
-        let mut appended = Vec::new();
-        for p in table.get(from..need).ok_or_else(|| {
-            refuse(
-                "drive.record",
-                "the block table is shorter than the step's positions",
-                format!(
-                    "plan_id={}, request={id}, pages={}, need={need}",
-                    plan.plan_id(),
-                    table.len()
-                ),
-            )
-        })? {
-            let page = PageId {
-                index: p.index,
-                generation: p.generation,
-            };
-            appended.push(self.step_page_ref(
-                engine,
-                report,
-                ctx.fresh,
-                plan.plan_id(),
-                id,
-                page,
-            )?);
-        }
-        let state = if s.snapshot_out.generation != 0 {
-            let snap = SnapshotId {
-                index: s.snapshot_out.index,
-                generation: s.snapshot_out.generation,
-            };
-            if got.snapshot_out != Some(snap) {
+            let drafts = plan.drafts_of(i).ok_or_else(|| {
+                refuse(
+                    "drive.record",
+                    "the plan's draft tokens do not cover a sequence",
+                    format!("plan_id={}, request={id}", plan.plan_id()),
+                )
+            })?;
+            let read = pre.pages.get(i).cloned().flatten().ok_or_else(|| {
+                refuse(
+                    "drive.record",
+                    "no context read for a sequence that has an open attempt",
+                    format!("plan_id={}, request={id}", plan.plan_id()),
+                )
+            })?;
+            let accepted = got.accepted_drafts as usize;
+            if got.tokens.len() != accepted + 1 {
                 return Err(refuse(
                     "drive.record",
-                    "the engine returned another snapshot than the plan's",
-                    format!("plan_id={}, request={id}", plan.plan_id()),
+                    "the engine returned other than one token for a sequence",
+                    format!(
+                        "plan_id={}, request={id}, tokens={}, accepted_drafts={accepted}",
+                        plan.plan_id(),
+                        got.tokens.len()
+                    ),
                 ));
             }
-            // Copied now, because the next step may reuse the snapshot;
-            // digested by the writer. With a capture, the copy the
-            // engine took as the step finished.
-            match &report.capture {
-                None => Some(engine.read_snapshot(snap)?),
-                Some(c) => Some(
-                    c.snapshot(snap)
-                        .ok_or_else(|| {
+            if drafts.get(..accepted) != Some(&got.tokens[..accepted]) {
+                return Err(refuse(
+                    "drive.record",
+                    "the engine's accepted drafts are not the plan's drafts",
+                    format!(
+                        "plan_id={}, request={id}, accepted_drafts={accepted}, drafts={}",
+                        plan.plan_id(),
+                        drafts.len()
+                    ),
+                ));
+            }
+            let rows = s.query_len + accepted as u32;
+            let mut tokens = query.to_vec();
+            tokens.extend_from_slice(&got.tokens[..accepted]);
+            let table = plan.pages_of(i).ok_or_else(|| {
+                refuse(
+                    "drive.record",
+                    "the plan's block table does not cover a sequence",
+                    format!("plan_id={}, request={id}", plan.plan_id()),
+                )
+            })?;
+            let end = u64::from(s.context_len) + u64::from(rows);
+            let need = end.div_ceil(pt) as usize;
+            let from = (u64::from(s.context_len) / pt) as usize;
+            let mut appended = Vec::new();
+            for p in table.get(from..need).ok_or_else(|| {
+                refuse(
+                    "drive.record",
+                    "the block table is shorter than the step's positions",
+                    format!(
+                        "plan_id={}, request={id}, pages={}, need={need}",
+                        plan.plan_id(),
+                        table.len()
+                    ),
+                )
+            })? {
+                let page = PageId {
+                    index: p.index,
+                    generation: p.generation,
+                };
+                appended.push(match &report.capture {
+                    None => self.page_ref(engine, page)?,
+                    Some(_) => PageRef {
+                        id: page.packed(),
+                        digest: *fresh.get(&page.packed()).ok_or_else(|| {
+                            refuse(
+                                "drive.record",
+                                "the step's capture holds no copy of a page it wrote",
+                                format!(
+                                    "plan_id={}, request={id}, index={}, generation={}",
+                                    plan.plan_id(),
+                                    page.index,
+                                    page.generation
+                                ),
+                            )
+                        })?,
+                    },
+                });
+            }
+            let state = if s.snapshot_out.generation != 0 {
+                let snap = SnapshotId {
+                    index: s.snapshot_out.index,
+                    generation: s.snapshot_out.generation,
+                };
+                if got.snapshot_out != Some(snap) {
+                    return Err(refuse(
+                        "drive.record",
+                        "the engine returned another snapshot than the plan's",
+                        format!("plan_id={}, request={id}", plan.plan_id()),
+                    ));
+                }
+                // Digested by the writer, from the step's own arrays where the
+                // engine still has them (packet RES). Else copied now, because
+                // the next step may reuse the snapshot. With a capture, the
+                // copy the engine took as the step finished.
+                let lease = match &report.capture {
+                    None => engine.lease_snapshot(snap)?,
+                    Some(_) => None,
+                };
+                let state = match (lease, &report.capture) {
+                    (Some(lease), _) => State::Leased(lease),
+                    (None, None) => {
+                        let mut bytes = self.log.buffer();
+                        engine.read_snapshot_into(snap, &mut bytes)?;
+                        State::Copied(bytes)
+                    }
+                    (None, Some(c)) => {
+                        let mut bytes = self.log.buffer();
+                        let copy = c.snapshot(snap).ok_or_else(|| {
                             refuse(
                                 "drive.record",
                                 "the step's capture holds no copy of its snapshot_out",
                                 format!("plan_id={}, request={id}", plan.plan_id()),
                             )
-                        })?
-                        .to_vec(),
-                ),
+                        })?;
+                        bytes.clear();
+                        bytes.extend_from_slice(copy);
+                        State::Copied(bytes)
+                    }
+                };
+                Some(state)
+            } else {
+                None
+            };
+            let produces = u64::from(s.context_len) + u64::from(s.query_len) == u64::from(known);
+            let mut outputs = vec![RowOutput::Unused; rows as usize];
+            if produces {
+                // The query's last row, then one row per accepted draft.
+                let first = s.query_len as usize - 1;
+                for (row, &t) in outputs[first..].iter_mut().zip(&got.tokens) {
+                    *row = RowOutput::Token(t);
+                }
             }
-        } else {
-            None
-        };
-        let produces = u64::from(s.context_len) + u64::from(s.query_len) == u64::from(known);
-        let outputs = Self::sequence_outputs(rows, produces, s.query_len, &got.tokens);
-        let phase = Self::sequence_phase(s.context_len, prompt_len);
-        // The band of the pass the rows ran in (K-R3), for a run that
-        // binds kernels: the joint decode pass, else the sequence alone
-        // (`alone_band`). The receipt's own phase and rows stay what was
-        // kept.
-        let band = match (self.rule, ctx.joint) {
-            (None, _) => Reported::NotReported(NotReportedReason::NoKernelRegistry),
-            (Some(_), Some(joint)) => Reported::Value(joint.id()),
-            (Some(_), None) => {
-                Reported::Value(alone_band(plan.plan_id(), id, phase, rows, s)?.id())
-            }
-        };
-        let draft = StepDraft {
-            phase,
-            position_start: s.context_len,
-            input_tokens: tokens,
-            outputs,
-            plan_id: plan.plan_id(),
-            engine_receipt: Digest32(report.receipt_sha256),
-            band,
-            launches: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
-            weight_bytes_read: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
-            pages_read: read,
-            pages_appended: appended,
-            state_after: Reported::Value(None),
-            logits: Reported::NotReported(NotReportedReason::LogitsNotRequested),
-            store_calls: Reported::NotReported(NotReportedReason::NoStoreCounter),
-            compiles: Reported::NotReported(NotReportedReason::NoBuildCounters),
-            graph_builds: Reported::NotReported(NotReportedReason::NoBuildCounters),
-            refusal: None,
-        };
-        let measured = StepMeasured {
-            wall_ns: report
-                .timeline
-                .done_ns
-                .saturating_sub(report.timeline.submit_ns),
-            encode_ns: report.encode_ns,
-            gpu_ns: Reported::NotReported(NotReportedReason::NoGpuTimer),
-            launch_times: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
-        };
-        self.log.step(core_id, draft, state, measured)?;
-        let mut seq_produced = Vec::new();
-        if produces {
-            let l = self.live.get_mut(&id).ok_or_else(|| {
-                refuse(
-                    "drive.record",
-                    "a live request vanished",
-                    format!("request={id}"),
-                )
-            })?;
-            l.generated.extend_from_slice(&got.tokens);
-            if let Some(o) = l.open.as_mut() {
-                o.known += got.tokens.len() as u32;
-            }
-            seq_produced.extend(got.tokens.iter().map(|&t| (id, t)));
-        }
-        Ok(seq_produced)
-    }
-
-    /// Resolves one page's digest for a step, from the capture or the engine.
-    fn step_page_ref(
-        &mut self,
-        engine: &mut Engine,
-        report: &StepReport,
-        fresh: &BTreeMap<u64, Digest32>,
-        plan_id: u64,
-        request_id: u64,
-        page: PageId,
-    ) -> Result<PageRef, OmError> {
-        match &report.capture {
-            None => self.page_ref(engine, page),
-            Some(_) => Ok(PageRef {
-                id: page.packed(),
-                digest: *fresh.get(&page.packed()).ok_or_else(|| {
+            let phase = if s.context_len >= prompt_len {
+                Phase::Decode
+            } else {
+                Phase::PrefillChunk
+            };
+            // The band of the pass the rows ran in (K-R3), for a run that
+            // binds kernels: the joint decode pass, else the sequence alone
+            // (`alone_band`). The receipt's own phase and rows stay what was
+            // kept.
+            let band = match (self.rule, joint.get(i).copied().flatten()) {
+                (None, _) => Reported::NotReported(NotReportedReason::NoKernelRegistry),
+                (Some(_), Some(joint)) => Reported::Value(joint.id()),
+                (Some(_), None) => {
+                    Reported::Value(alone_band(plan.plan_id(), id, phase, rows, s)?.id())
+                }
+            };
+            let draft = StepDraft {
+                phase,
+                position_start: s.context_len,
+                input_tokens: tokens,
+                outputs,
+                plan_id: plan.plan_id(),
+                engine_receipt: Digest32(report.receipt_sha256),
+                band,
+                launches: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
+                weight_bytes_read: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
+                pages_read: read,
+                pages_appended: appended,
+                state_after: Reported::Value(None),
+                logits: Reported::NotReported(NotReportedReason::LogitsNotRequested),
+                store_calls: Reported::NotReported(NotReportedReason::NoStoreCounter),
+                compiles: Reported::NotReported(NotReportedReason::NoBuildCounters),
+                graph_builds: Reported::NotReported(NotReportedReason::NoBuildCounters),
+                refusal: None,
+            };
+            let measured = StepMeasured {
+                wall_ns: report
+                    .timeline
+                    .done_ns
+                    .saturating_sub(report.timeline.submit_ns),
+                encode_ns: report.encode_ns,
+                gpu_ns: Reported::NotReported(NotReportedReason::NoGpuTimer),
+                launch_times: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
+            };
+            self.log.step(core_id, draft, state, measured)?;
+            if produces {
+                let l = self.live.get_mut(&id).ok_or_else(|| {
                     refuse(
                         "drive.record",
-                        "the step's capture holds no copy of a page it wrote",
-                        format!(
-                            "plan_id={}, request={request_id}, index={}, generation={}",
-                            plan_id, page.index, page.generation
-                        ),
+                        "a live request vanished",
+                        format!("request={id}"),
                     )
-                })?,
-            }),
-        }
-    }
-
-    /// Fills a step's row outputs: `Unused` unless the step produces, in
-    /// which case the query's last row and one row per accepted draft carry
-    /// the engine's tokens.
-    fn sequence_outputs(
-        rows: u32,
-        produces: bool,
-        query_len: u32,
-        tokens: &[u32],
-    ) -> Vec<RowOutput> {
-        let mut outputs = vec![RowOutput::Unused; rows as usize];
-        if produces {
-            // The query's last row, then one row per accepted draft.
-            let first = query_len as usize - 1;
-            for (row, &t) in outputs[first..].iter_mut().zip(tokens) {
-                *row = RowOutput::Token(t);
+                })?;
+                l.generated.extend_from_slice(&got.tokens);
+                if let Some(o) = l.open.as_mut() {
+                    o.known += got.tokens.len() as u32;
+                }
+                produced.extend(got.tokens.iter().map(|&t| (id, t)));
             }
         }
-        outputs
-    }
-
-    /// The phase of a sequence's step.
-    fn sequence_phase(context_len: u32, prompt_len: u32) -> Phase {
-        if context_len >= prompt_len {
-            Phase::Decode
-        } else {
-            Phase::PrefillChunk
-        }
+        self.captured.extend(fresh);
+        Ok(produced)
     }
 
     /// Closes the open attempt of `id`, if there is one, with `stop`.
@@ -1741,13 +1688,15 @@ mod tests {
     }
 
     /// Kernels are bound for the MLX executor only under the served settings
-    /// (the paged read, no test arm): what it groups under another setting
+    /// (`rows_read`, no test arm): what it groups under another setting
     /// is not stated here, so such a spec is refused by name.
     #[test]
     fn kernels_bound_to_the_mlx_executor_off_the_served_settings_are_refused() {
         use crate::config::MlxSource;
         use om_engine_sys::engine::{MlxSettings, MoePath};
-        use om_engine_sys::weights::{TensorNaming, WeightsDesc};
+        use om_engine_sys::weights::{
+            Activation, NormOffsets, TensorNaming, WeightConventions, WeightsDesc,
+        };
         use om_ir::model::Supplied;
         let f = crate::writer::common::Fixture::new(false);
         let one = KernelBinding::new(vec![(
@@ -1775,6 +1724,18 @@ mod tests {
                     moe: None,
                     gated_delta: None,
                     tie_embeddings: Supplied::stated(true),
+                    conventions: WeightConventions {
+                        ffn_activation: Activation::Silu,
+                        norm_offsets: NormOffsets::default(),
+                        gated_delta: None,
+                        source: "test".into(),
+                    },
+                },
+                stated_conventions: WeightConventions {
+                    ffn_activation: Activation::Silu,
+                    norm_offsets: NormOffsets::default(),
+                    gated_delta: None,
+                    source: "test".into(),
                 },
                 weights_digest: [0; 32],
                 kernel_answer: None,
@@ -1786,6 +1747,9 @@ mod tests {
                     ignored_prefixes: vec![],
                 },
                 overlap: false,
+                step_program: Default::default(),
+                math: Default::default(),
+                state_residency: false,
                 cache_limit_bytes: None,
             })),
             kernels: Some(one.clone()),
@@ -1793,13 +1757,16 @@ mod tests {
             kv_dtype: f.spec.kv_dtype,
             draft: None,
         };
-        let served = StepKernels::of(&spec(AttnRead::PagedDecode, TestArm::Off))
-            .unwrap()
-            .unwrap();
+        let (read, other) = if PAGED_DECODE_BUILT {
+            (AttnRead::PagedDecode, AttnRead::GatherSdpa)
+        } else {
+            (AttnRead::GatherSdpa, AttnRead::PagedDecode)
+        };
+        let served = StepKernels::of(&spec(read, TestArm::Off)).unwrap().unwrap();
         assert!(matches!(served.rule, PassRule::Rows { max } if max >= 2));
         // A draft lane beside that grouping is refused by name (review
         // B2-NET N4): no MLX verify arm states how a drafted step groups.
-        let mut drafting = spec(AttnRead::PagedDecode, TestArm::Off);
+        let mut drafting = spec(read, TestArm::Off);
         drafting.draft = Some(crate::lane::DraftLane {
             length: crate::lane::DraftLength::Fixed(2),
             source: crate::lane::DraftSource::Session,
@@ -1808,15 +1775,12 @@ mod tests {
         let e = StepKernels::of(&drafting).err().unwrap().to_string();
         assert!(
             e.starts_with("drive.kernels: a draft lane is refused")
-                && e.contains("attn_read=PagedDecode")
+                && e.contains(&format!("attn_read={read:?}"))
                 && e.contains("test_arm=Off")
                 && e.contains("draft=Fixed(2)"),
             "{e}"
         );
-        for (read, arm) in [
-            (AttnRead::PagedDecode, TestArm::Verify),
-            (AttnRead::GatherSdpa, TestArm::Off),
-        ] {
+        for (read, arm) in [(read, TestArm::Verify), (other, TestArm::Off)] {
             let e = StepKernels::of(&spec(read, arm)).err().unwrap().to_string();
             assert!(
                 e.contains("drive.kernels")

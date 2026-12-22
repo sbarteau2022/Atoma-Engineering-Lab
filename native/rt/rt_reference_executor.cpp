@@ -488,6 +488,80 @@ private:
 
 }  // namespace
 
+// Packet MC-1. Here, beside validate_model, because every build and every test that checks a model links this
+// file.
+namespace {
+
+const char* norm_role_name(uint32_t role) {
+    switch (role) {
+        case RT_NORM_ROLE_INPUT: return "input";
+        case RT_NORM_ROLE_POST_ATTENTION: return "post_attention";
+        case RT_NORM_ROLE_FINAL: return "final";
+        case RT_NORM_ROLE_Q: return "q";
+        case RT_NORM_ROLE_K: return "k";
+        case RT_NORM_ROLE_GATED: return "gated";
+        default: return "unknown";
+    }
+}
+
+void check_activation(const char* field, uint32_t code) {
+    if (code != RT_ACT_SILU)
+        fail(RT_INVALID_ARGUMENT, Diag(std::string("conventions.") + field + ": unknown activation code")
+                                      .kv("got", code)
+                                      .kv("known", "1=SILU"));
+}
+
+void check_absent(const char* field, uint32_t got) {
+    if (got != 0)
+        fail(RT_INVALID_ARGUMENT,
+             Diag(std::string("conventions.") + field + ": the weights state no gated-delta layer, so this must be 0")
+                 .kv("got", got)
+                 .kv("weights.gd_key_heads", 0));
+}
+
+}  // namespace
+
+void validate_weight_conventions(const rt_weights_desc& w, const rt_weight_conventions& c) {
+    if (c.abi_version != RT_ABI_VERSION)
+        fail(RT_INVALID_ARGUMENT, Diag("conventions.abi_version: not this header's version")
+                                      .kv("got", c.abi_version)
+                                      .kv("need", RT_ABI_VERSION));
+    check_activation("ffn_activation", c.ffn_activation);
+    if (w.gd_key_heads != 0) {
+        check_activation("gd_conv_activation", c.gd_conv_activation);
+        check_activation("gd_gate_activation", c.gd_gate_activation);
+        if (c.gd_conv_layout != RT_CONV_LAYOUT_CHANNEL_KERNEL && c.gd_conv_layout != RT_CONV_LAYOUT_CHANNEL_ONE_KERNEL)
+            fail(RT_INVALID_ARGUMENT, Diag("conventions.gd_conv_layout: unknown layout code")
+                                          .kv("got", c.gd_conv_layout)
+                                          .kv("known", "1=CHANNEL_KERNEL,2=CHANNEL_ONE_KERNEL"));
+        if (!(std::isfinite(c.gd_l2_eps) && c.gd_l2_eps > 0.0f))
+            fail(RT_INVALID_ARGUMENT,
+                 Diag("conventions.gd_l2_eps: not a positive finite number").kv("got", double(c.gd_l2_eps)));
+    } else {
+        check_absent("gd_conv_activation", c.gd_conv_activation);
+        check_absent("gd_gate_activation", c.gd_gate_activation);
+        check_absent("gd_conv_layout", c.gd_conv_layout);
+        if (c.gd_l2_eps != 0.0f)
+            fail(RT_INVALID_ARGUMENT, Diag("conventions.gd_l2_eps: the weights state no gated-delta layer, so this "
+                                           "must be 0")
+                                          .kv("got", double(c.gd_l2_eps)));
+    }
+    for (uint32_t r = 0; r < RT_NORM_ROLE_COUNT; ++r) {
+        const float off = c.norm_offset[r];
+        if (!std::isfinite(off))
+            fail(RT_INVALID_ARGUMENT, Diag("conventions.norm_offset: not a finite number")
+                                          .kv("role", norm_role_name(r))
+                                          .kv("got", double(off)));
+        const bool absent = (r == RT_NORM_ROLE_GATED && w.gd_key_heads == 0) ||
+                            ((r == RT_NORM_ROLE_Q || r == RT_NORM_ROLE_K) && w.attn_qk_norm == 0);
+        if (absent && off != 0.0f)
+            fail(RT_INVALID_ARGUMENT, Diag("conventions.norm_offset: the weights have no tensor of this role, so its "
+                                           "offset must be 0")
+                                          .kv("role", norm_role_name(r))
+                                          .kv("got", double(off)));
+    }
+}
+
 void validate_model(const rt_model_desc& m) {
     if (m.abi_version != RT_ABI_VERSION) fail(RT_INVALID_ARGUMENT, Diag("model.abi_version: built against a different ABI")
                                       .kv("got", m.abi_version)

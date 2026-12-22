@@ -1,0 +1,6 @@
+total = 4096.00M  used = 3253.69M  free = 842.31M  (encrypted)
+first pass: 76 of 100 equal R-033
+second pass: 76 of 100 equal R-033
+solo: 76 of 100 equal R-033
+r030: 10 of 13 equal R-033
+replies compared: 313; differing: 75 [('solo', 2), ('solo', 4), ('solo', 5), ('solo', 7), ('solo', 10), ('solo', 13), ('solo', 14), ('solo', 18), ('solo', 20), ('solo', 23), ('solo', 24), ('solo', 25), ('solo', 33), ('solo', 34), ('solo', 35), ('solo', 38), ('solo', 41), ('solo', 45), ('solo', 56), ('solo', 60)]

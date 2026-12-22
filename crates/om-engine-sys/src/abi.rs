@@ -86,12 +86,39 @@ pub const RT_SAMPLE_SEEDED: u32 = 1;
 /// Tensor naming: standard safetensors hybrid-MoE layout (`rt_abi.h`).
 pub const RT_TENSORS_SAFETENSORS_V1: u32 = 1;
 
+/// `rt_engine_set_step_program` modes (packet T-S1a).
+pub const RT_STEP_PROGRAM_OFF: u32 = 0;
+pub const RT_STEP_PROGRAM_COMPILED: u32 = 1;
+pub const RT_STEP_PROGRAM_FUSED: u32 = 2;
+
+/// `rt_engine_set_math` modes (packet T-S1c).
+pub const RT_MATH_LIBRARY: u32 = 0;
+pub const RT_MATH_PINNED: u32 = 1;
+/// Pinned math plus the exact quantized matrix-vector product (packet T-S1d).
+pub const RT_MATH_EXACT: u32 = 2;
+
+/// `rt_engine_set_gdn_verify` modes (packet GDN-REPLAY).
+pub const RT_GDN_VERIFY_KEEP: u32 = 0;
+pub const RT_GDN_VERIFY_REPLAY: u32 = 1;
+
 pub const RT_MLX_ATTN_GATHER_SDPA: u32 = 1;
 pub const RT_MLX_ATTN_PAGED_DECODE: u32 = 2;
 pub const RT_MLX_MOE_DECODE_FAST: u32 = 1;
 pub const RT_MLX_MOE_GENERAL: u32 = 2;
 pub const RT_MLX_ARM_NONE: u32 = 0;
 pub const RT_MLX_ARM_VERIFY: u32 = 4;
+
+/// Weight conventions (`rt_weight_conventions`, packet MC-1).
+pub const RT_ACT_SILU: u32 = 1;
+pub const RT_CONV_LAYOUT_CHANNEL_KERNEL: u32 = 1;
+pub const RT_CONV_LAYOUT_CHANNEL_ONE_KERNEL: u32 = 2;
+pub const RT_NORM_ROLE_INPUT: usize = 0;
+pub const RT_NORM_ROLE_POST_ATTENTION: usize = 1;
+pub const RT_NORM_ROLE_FINAL: usize = 2;
+pub const RT_NORM_ROLE_Q: usize = 3;
+pub const RT_NORM_ROLE_K: usize = 4;
+pub const RT_NORM_ROLE_GATED: usize = 5;
+pub const RT_NORM_ROLE_COUNT: usize = 6;
 
 /// Per-layer geometry; the rules are written above the struct in `rt_abi.h`.
 #[repr(C)]
@@ -193,6 +220,20 @@ pub struct rt_weights_desc {
     pub gd_value_dim: u32,
     pub gd_conv_kernel: u32,
     pub tie_embeddings: u32,
+}
+
+/// `rt_weight_conventions`: facts of a family's reference code the executor
+/// used to hold as literals (additive to ABI v3; packet MC-1).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct rt_weight_conventions {
+    pub abi_version: u32,
+    pub ffn_activation: u32,
+    pub gd_conv_activation: u32,
+    pub gd_gate_activation: u32,
+    pub gd_conv_layout: u32,
+    pub gd_l2_eps: f32,
+    pub norm_offset: [f32; RT_NORM_ROLE_COUNT],
 }
 
 /// `rt_mlx_settings`: the MLX executor's switches (additive to ABI v3).
@@ -464,6 +505,7 @@ const _: () = {
     assert!(size_of::<rt_model_desc>() == 104);
     assert!(size_of::<rt_quant_rule>() == 16);
     assert!(size_of::<rt_weights_desc>() == 104);
+    assert!(size_of::<rt_weight_conventions>() == 48);
     assert!(size_of::<rt_mlx_settings>() == 32);
     assert!(size_of::<rt_overlap_stats>() == 32);
     assert!(size_of::<rt_memory_stats>() == 32);
@@ -517,6 +559,10 @@ pub const LAYOUT: &[(&str, usize)] = layout! {
         quant_group_size, quant_bits, norm_eps, attn_output_gate, attn_qk_norm, moe_experts,
         moe_top_k, moe_intermediate, moe_shared_intermediate, moe_norm_topk_prob, gd_key_heads,
         gd_value_heads, gd_key_dim, gd_value_dim, gd_conv_kernel, tie_embeddings,
+    }
+    rt_weight_conventions {
+        abi_version, ffn_activation, gd_conv_activation, gd_gate_activation, gd_conv_layout,
+        gd_l2_eps, norm_offset,
     }
     rt_mlx_settings {
         abi_version, attn_read, moe_path, profile, ignored_prefix_count, test_arm,
@@ -612,7 +658,7 @@ mod tests {
         verify_layout().unwrap();
         let (_, header) = crate::ffi::abi_layout();
         assert_eq!(header.len(), LAYOUT.len());
-        assert_eq!(header.len(), 248, "219 fields and 29 struct sizes");
+        assert_eq!(header.len(), 256, "226 fields and 30 struct sizes");
     }
 
     /// Outside audit 2026-12-19 (ONE_MIND.md 8.4.21): `rt_substrate` and
@@ -659,7 +705,7 @@ mod tests {
         assert_eq!(
             compare(&header).unwrap_err().to_string(),
             "abi.layout: the Rust mirror and rt_abi.h list a different number of fields \
-             (rust=248, header=247)"
+             (rust=256, header=255)"
         );
     }
 }

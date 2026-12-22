@@ -103,29 +103,47 @@ pub fn identity_digest(record: &IdentityRecord) -> Digest32 {
 /// `scheme`, 0x00, `u64 length`, `bytes`: the preimage [`tagged`] and
 /// [`put_bytes`] write, hashed by the system's SHA-256 where one is bound.
 /// Pages and states are the only large buffers digested while serving.
-fn content_digest(scheme: &str, bytes: &[u8]) -> Digest32 {
-    let length = (bytes.len() as u64).to_le_bytes();
-    if let Some(d) = om_engine_sys::sha256::sha256_parts(&[scheme.as_bytes(), &[0], &length, bytes])
-    {
+/// `parts` end to end are the bytes; where they are cut does not count.
+fn content_digest(scheme: &str, parts: &[&[u8]]) -> Digest32 {
+    let length = length_of(parts);
+    let mut all: Vec<&[u8]> = vec![scheme.as_bytes(), &[0], &length];
+    all.extend(parts);
+    if let Some(d) = om_engine_sys::sha256::sha256_parts(&all) {
         return Digest32(d);
     }
-    content_digest_portable(scheme, bytes)
+    content_digest_portable(scheme, parts)
 }
 
-fn content_digest_portable(scheme: &str, bytes: &[u8]) -> Digest32 {
+fn length_of(parts: &[&[u8]]) -> [u8; 8] {
+    parts
+        .iter()
+        .map(|p| p.len() as u64)
+        .sum::<u64>()
+        .to_le_bytes()
+}
+
+fn content_digest_portable(scheme: &str, parts: &[&[u8]]) -> Digest32 {
     let mut h = tagged(scheme);
-    put_bytes(&mut h, bytes);
+    h.update(length_of(parts));
+    for part in parts {
+        h.update(part);
+    }
     finish(h)
 }
 
 /// The digest of a page's bytes alone.
 pub fn page_content_digest(bytes: &[u8]) -> Digest32 {
-    content_digest(PAGE_CONTENT_SCHEME, bytes)
+    content_digest(PAGE_CONTENT_SCHEME, &[bytes])
 }
 
 /// The digest of a recurrent-state snapshot's bytes alone.
 pub fn state_content_digest(bytes: &[u8]) -> Digest32 {
-    content_digest(STATE_CONTENT_SCHEME, bytes)
+    content_digest(STATE_CONTENT_SCHEME, &[bytes])
+}
+
+/// The same digest of a snapshot given as consecutive pieces.
+pub fn state_parts_content_digest(parts: &[&[u8]]) -> Digest32 {
+    content_digest(STATE_CONTENT_SCHEME, parts)
 }
 
 pub(crate) fn page_digest(identity: Digest32, content: Digest32) -> Digest32 {
@@ -265,10 +283,18 @@ mod tests {
         for n in (0..=130).chain([bytes.len()]) {
             for scheme in [PAGE_CONTENT_SCHEME, STATE_CONTENT_SCHEME] {
                 assert_eq!(
-                    content_digest(scheme, &bytes[..n]),
-                    content_digest_portable(scheme, &bytes[..n]),
+                    content_digest(scheme, &[&bytes[..n]]),
+                    content_digest_portable(scheme, &[&bytes[..n]]),
                     "{scheme}, {n} bytes"
                 );
+                // The preimage in one buffer, as any reader rebuilds it.
+                let mut whole = tagged(scheme);
+                put_bytes(&mut whole, &bytes[..n]);
+                let whole = finish(whole);
+                assert_eq!(content_digest(scheme, &[&bytes[..n]]), whole);
+                let (a, b) = bytes[..n].split_at(n / 3);
+                assert_eq!(content_digest(scheme, &[a, &[], b]), whole, "{n} cut");
+                assert_eq!(content_digest_portable(scheme, &[a, &[], b]), whole);
             }
         }
     }

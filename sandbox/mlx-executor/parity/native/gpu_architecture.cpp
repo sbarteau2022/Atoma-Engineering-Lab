@@ -16,9 +16,17 @@
 #include <mlx/mlx.h>
 
 extern "C" int64_t om_parity_gpu_architecture(char* out, uint64_t cap) noexcept {
+#if !defined(__APPLE__)
+    // PORT-0 and PORT-2: off macOS the line names the MLX backend (build.rs sets RT_PARITY_BACKEND from
+    // OM_MLX_DEVICE), the same string the executor's paged-kernel selection reads there (rt_mlx_device.h).
+    static const char kBackend[] = RT_PARITY_BACKEND;
+    if (!out || sizeof(kBackend) > cap) return -2;
+    std::memcpy(out, kBackend, sizeof(kBackend));
+    return static_cast<int64_t>(sizeof(kBackend) - 1);
+#endif
     try {
         namespace mx = mlx::core;
-        const auto& info = mx::device_info(mx::Device::gpu);
+        const auto info = mx::device_info(mx::Device::gpu);  // a copy: gcc's dangling-reference check
         const auto it = info.find("architecture");
         if (it == info.end()) return -1;
         const auto* text = std::get_if<std::string>(&it->second);
@@ -28,5 +36,21 @@ extern "C" int64_t om_parity_gpu_architecture(char* out, uint64_t cap) noexcept 
         return static_cast<int64_t>(text->size());
     } catch (...) {
         return -1;
+    }
+}
+
+// PR-GDN-REPLAY-1 (packet GDN-REPLAY): MLX's peak memory in this process, the engine's included (one libmlx), and
+// its reset. Measured around one verify pass; the record states the bytes, nothing is estimated.
+extern "C" uint64_t om_parity_peak_memory() noexcept {
+    try {
+        return static_cast<uint64_t>(mlx::core::get_peak_memory());
+    } catch (...) {
+        return UINT64_MAX;
+    }
+}
+extern "C" void om_parity_reset_peak_memory() noexcept {
+    try {
+        mlx::core::reset_peak_memory();
+    } catch (...) {
     }
 }

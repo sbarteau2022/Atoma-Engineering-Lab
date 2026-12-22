@@ -20,29 +20,12 @@
 //! 2026-12-13, "MLX executor: refusal tests, the gated MLX suites in the test
 //! script, and the identity-checked constructor with its real-model tests").
 
-use om_core::mlx::{mlx_engine, MlxCheckpoint};
-use om_core::{Attach, GeometryExtras, Identity, ModelSource};
-use om_discover::{discover, discover_weights, Checkpoint};
+use om_core::mlx::mlx_engine;
 use om_engine_sys::engine::{
-    AttnRead, Engine, MlxSettings, MoePath, PoolConfig, Sample, SeqPlan, StepPlan,
+    AttnRead, Engine, PoolConfig, Sample, SeqPlan, StepPlan, PAGED_DECODE_BUILT,
 };
-use om_engine_sys::weights::WeightsDesc;
-use om_ir::core::{
-    AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
-};
-use om_ir::model::Dtype;
 use std::path::PathBuf;
-
-const PROFILE: NumericProfile = NumericProfile {
-    kernel_family: KernelFamily::MlxGeneric,
-    math_class: MathClass::MlxLazyGraph,
-};
-
-const KERNELS: KernelTypes = KernelTypes {
-    store: Dtype::Bf16,
-    activation: Dtype::Bf16,
-    accumulation: Dtype::F32,
-};
+use support::{real, served_read, settings, Real};
 
 const POOL: PoolConfig = PoolConfig {
     page_tokens: 16,
@@ -50,75 +33,6 @@ const POOL: PoolConfig = PoolConfig {
     snapshot_count: 4,
     max_in_flight: 1,
 };
-
-/// The towers of these checkpoints the text executor does not run.
-fn settings(attn_read: AttnRead) -> MlxSettings {
-    MlxSettings {
-        attn_read,
-        moe_path: MoePath::DecodeFast,
-        profile: false,
-        test_arm: om_engine_sys::engine::TestArm::Off,
-        ignored_prefixes: vec!["vision_tower.".to_string()],
-    }
-}
-
-struct Real {
-    ck: Checkpoint,
-    weights: WeightsDesc,
-    digest: [u8; 32],
-    identity: Identity,
-}
-
-/// The folder a variable names, read and attached; `None` when it is unset.
-fn real(variable: &str) -> Option<Real> {
-    let Some(dir) = std::env::var_os(variable).map(PathBuf::from) else {
-        println!("not run ({variable} unset)");
-        return None;
-    };
-    let fail = |what: &str, e: &dyn std::fmt::Display| -> ! {
-        panic!(
-            "{variable}={} is not a usable checkpoint: {what}: {e}",
-            dir.display()
-        )
-    };
-    let ck = discover(&dir).unwrap_or_else(|e| fail("discovery", &e));
-    let weights = discover_weights(&dir).unwrap_or_else(|e| fail("the weights descriptor", &e));
-    let digest = ck
-        .weights_digest()
-        .unwrap_or_else(|e| fail("the weights digest", &e));
-    let vocabulary = om_discover::vocabulary(&dir).unwrap_or_else(|e| fail("the vocabulary", &e));
-    let template = om_discover::template(&dir).unwrap_or_else(|e| fail("the template", &e));
-    let facts = ck.description.facts();
-    let identity = Identity::attach(Attach {
-        weights_digest: digest,
-        vocabulary: &vocabulary,
-        template: &template,
-        model: ModelSource::Description(&ck.description),
-        extras: GeometryExtras::UNKNOWN,
-        elements: ElementTypes::for_model(&facts, KERNELS),
-        profile: PROFILE,
-        adapter: AdapterDigest::NONE,
-    })
-    .unwrap_or_else(|e| fail("the identity", &e));
-    Some(Real {
-        ck,
-        weights,
-        digest,
-        identity,
-    })
-}
-
-impl Real {
-    fn checkpoint(&self) -> MlxCheckpoint<'_> {
-        MlxCheckpoint {
-            dir: &self.ck.dir,
-            description: &self.ck.description,
-            weights: &self.weights,
-            weights_digest: self.digest,
-            kernel_answer: None,
-        }
-    }
-}
 
 fn refusal(r: Result<Engine, om_ir::OmError>) -> String {
     match r {
@@ -155,7 +69,28 @@ fn step(engine: &mut Engine, seq_id: u64, tokens: &[u32]) -> (Vec<f32>, u32) {
 fn runs_a_step(variable: &str) {
     let Some(real) = real(variable) else { return };
     let vocab = real.ck.description.vocab_size as usize;
-    for attn_read in [AttnRead::GatherSdpa, AttnRead::PagedDecode] {
+    if !PAGED_DECODE_BUILT {
+        // Off Metal the paged read is refused by name at construction, never
+        // replaced by the gather read in silence.
+        let text = refusal(mlx_engine(
+            &real.identity,
+            real.checkpoint(),
+            &settings(AttnRead::PagedDecode),
+            POOL,
+        ));
+        assert!(
+            text.contains("attn_read PAGED_DECODE has no kernel for this layer")
+                && (text.contains("gpu_architecture=mlx-cpu")
+                    || text.contains("gpu_architecture=mlx-cuda")),
+            "{text}"
+        );
+    }
+    let reads: &[AttnRead] = if PAGED_DECODE_BUILT {
+        &[AttnRead::GatherSdpa, AttnRead::PagedDecode]
+    } else {
+        &[AttnRead::GatherSdpa]
+    };
+    for &attn_read in reads {
         let mut engine = mlx_engine(
             &real.identity,
             real.checkpoint(),
@@ -455,7 +390,7 @@ fn phases_meet_only_in_the_pool(variable: &str) {
     let mut engine = mlx_engine(
         &real.identity,
         real.checkpoint(),
-        &settings(AttnRead::PagedDecode),
+        &settings(served_read()),
         pool,
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -495,7 +430,7 @@ fn an_engine_whose_known_answer_is_not_the_pinned_one_is_refused() {
         checkpoint.kernel_answer = pin;
         mlx_engine(&real.identity, checkpoint, &settings(read), POOL)
     };
-    let mut engine = open(None, AttnRead::PagedDecode).unwrap_or_else(|e| panic!("{e}"));
+    let mut engine = open(None, served_read()).unwrap_or_else(|e| panic!("{e}"));
     let answer = engine.kernel_answer().unwrap_or_else(|e| panic!("{e}"));
     step(&mut engine, 1, &[248_045]);
     drop(engine);
@@ -504,7 +439,7 @@ fn an_engine_whose_known_answer_is_not_the_pinned_one_is_refused() {
     drop(again);
     let mut other = answer;
     other[31] ^= 1;
-    let text = refusal(open(Some(other), AttnRead::PagedDecode));
+    let text = refusal(open(Some(other), served_read()));
     assert!(
         text.starts_with("core.mlx: H-KERNEL-PIN-01:")
             && text.contains("pinned=")
@@ -512,3 +447,8 @@ fn an_engine_whose_known_answer_is_not_the_pinned_one_is_refused() {
         "{text}"
     );
 }
+
+#[path = "mlx_real_model/residency.rs"]
+mod residency;
+#[path = "mlx_real_model/support.rs"]
+mod support;

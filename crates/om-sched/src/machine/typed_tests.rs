@@ -64,6 +64,7 @@ fn the_dag_index_needs_the_prefix_cache_and_no_persistence() {
         },
         SchedulerConfig {
             persist: true,
+            spill_snapshots: false,
             ..dag_cfg(false)
         },
     ] {

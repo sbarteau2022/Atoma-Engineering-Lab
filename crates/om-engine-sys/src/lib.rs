@@ -35,6 +35,7 @@
 
 pub mod abi;
 pub mod engine;
+pub mod file_cache;
 pub mod raw;
 pub mod sha256;
 #[cfg(feature = "torus-kernel")]

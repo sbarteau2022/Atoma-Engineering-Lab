@@ -59,6 +59,26 @@ const _: () = assert!(super::FED == FED);
 extern "C" {
     /// `native/gpu_architecture.cpp`: MLX's GPU architecture string.
     fn om_parity_gpu_architecture(out: *mut c_char, cap: u64) -> i64;
+    /// `native/gpu_architecture.cpp`: MLX's peak memory and its reset.
+    fn om_parity_peak_memory() -> u64;
+    fn om_parity_reset_peak_memory();
+}
+
+/// MLX's peak memory in bytes since the last reset, in this process (the
+/// engine shares the library). Refuses when MLX threw.
+pub(crate) fn peak_memory() -> u64 {
+    // SAFETY: a call with no arguments that catches every exception.
+    let n = unsafe { om_parity_peak_memory() };
+    if n == u64::MAX {
+        stop("MLX's peak memory call threw");
+    }
+    n
+}
+
+/// Resets MLX's peak memory to the memory in use now.
+pub(crate) fn reset_peak_memory() {
+    // SAFETY: a call with no arguments that catches every exception.
+    unsafe { om_parity_reset_peak_memory() }
 }
 
 /// The string the executor's paged-kernel selection reads, asked of MLX in
@@ -104,8 +124,11 @@ fn solo(run: &mut Runner, case: &Case, served: bool) -> Rows {
     let out = free_run(case, run.vocab, |tokens| {
         feed_then_step(run, &mut seq, tokens, served)
     });
+    // The step's own refusal first: a failed run can leave its ticket's pages pinned, and the free would then
+    // report the pin instead of the cause.
+    let out = out.unwrap_or_else(|e| stop(&e));
     seq.free(&mut run.engine);
-    out.unwrap_or_else(|e| stop(&e))
+    out
 }
 
 /// The two cases of gate 7, both in every plan, each on its own ids
@@ -140,10 +163,11 @@ fn joint(run: &mut Runner, a: &Case, b: &Case) -> [Rows; 2] {
             (step.logits[vocab..].to_vec(), step.seqs[1].tokens[0]),
         ])
     });
+    let out = out.unwrap_or_else(|e| stop(&e)); // the cause before the free (as `solo`)
     let [sa, sb] = seqs;
     sa.free(&mut run.engine);
     sb.free(&mut run.engine);
-    out.unwrap_or_else(|e| stop(&e))
+    out
 }
 
 pub fn main(args: &[String]) -> ! {

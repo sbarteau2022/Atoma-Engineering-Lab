@@ -1,0 +1,11 @@
+=== test_qmv_rows_emulated
+PASS the_emulation_uses_the_headers_row_block_and_group_blocks
+4-bit: rows {1..16, 17, 31, 32}: 0 float outputs differ from qmv_fast alone; the reversed sum changes 1011
+PASS at_4bit_each_row_of_the_served_body_has_qmv_fast_bits_alone
+8-bit: rows {1..16, 17, 31, 32}: 0 float outputs differ from qmv_fast alone; the reversed sum changes 346
+PASS at_8bit_each_row_of_the_served_body_has_qmv_fast_bits_alone
+3 tests, 0 failures
+
+=== summary: 1 passed, 0 failed
+  PASS test_qmv_rows_emulated
+  MLX suites not run (OM_MLX_ROOT unset): test_paged_decode test_qmv_rows test_mlx_model_executor

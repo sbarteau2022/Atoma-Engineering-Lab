@@ -7,9 +7,12 @@
 //! `src/rt/discover.rs`, restated as tables; intake record IR-A-ADAPT-01
 //! (ONE_MIND.md §4.6).
 //!
-//! Every entry is INHERITED from the source, which read mlx-lm 0.32.3 (as
-//! installed with vllm-metal 0.33.0, 2026-11-18). None has been re-verified
-//! in this repository. Where the source names the reference file it read,
+//! The description, numeric and weights-default tables are INHERITED from
+//! the source, which read mlx-lm 0.32.3 (as installed with vllm-metal 0.33.0,
+//! 2026-11-18); none of those has been re-verified in this repository. The
+//! weight-conventions table (packet MC-1, `CONVENTION_FAMILIES`) is not
+//! inherited: it was read here from the mlx-lm 0.32.2 wheel, with file
+//! hashes and lines in each `read_from`. Where the source names the reference file it read,
 //! `read_from` repeats it. Where the source states a value and names no file,
 //! `read_from` says so.
 
@@ -133,6 +136,145 @@ pub(crate) fn weights_defaults(
         attn_qk_norm: true,
         norm_topk_prob: !next,
         tie_embeddings: false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Weight conventions (packet MC-1): what the family's reference code does to
+// the stored weights at load, and the constants it holds in code. The MLX
+// executor used to hold these as literals (the shifted-norm suffix list, the
+// conv1d layout test, the gated-delta eps 1e-6, SiLU).
+// ---------------------------------------------------------------------------
+
+/// The reference's `mlx-lm` release and the wheel it was read from.
+pub(crate) const CONVENTIONS_READ_FROM: &str =
+    "mlx-lm 0.32.2 (wheel mlx_lm-0.32.2-py3-none-any.whl, sha256 \
+     5c0991248cfff5872503d74f466d2532dd8cb7fb3670cb9be7a06d7305dadc04, the release the PR-MLX \
+     reference figures were taken with)";
+
+/// When the reference's `sanitize` rewrites a checkpoint (moves the conv1d
+/// axes and adds 1 to the zero-centred norms). A checkpoint that `mlx_lm`
+/// itself wrote is already rewritten and is read as stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SanitizeWhen {
+    /// `qwen3_5.py` `TextModel.sanitize`: `has_unsanitized_conv1d = any(
+    /// "conv1d.weight" in k and v.shape[-1] != 1 ...)`; the conv1d axes are
+    /// moved per tensor on the same test and the norms take +1 when any
+    /// conv1d is unsanitized.
+    AnyConv1dUnsanitized,
+    /// `qwen3_next.py` `Model.sanitize`: returns the weights unchanged unless
+    /// a `model.layers.N.mlp.experts.0.up_proj.weight` is present (experts
+    /// not yet stacked); then the conv1d axes move on the shape test and the
+    /// norms take +1.
+    UnstackedExperts,
+}
+
+/// A norm role the reference stores zero-centred (`RT_NORM_ROLE_*` order,
+/// see `om_engine_sys::weights::NormOffsets`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NormRole {
+    Input,
+    PostAttention,
+    Final,
+    Q,
+    K,
+}
+
+/// One family's weight conventions, each with the line it was read at.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ConventionFamily {
+    /// `(root model_type, text_config.model_type)` pairs. mlx-lm picks the
+    /// module by the ROOT `model_type` (`utils.py` `_get_classes`, sha256
+    /// 2803ff8d2298b0854797d78b16387c394801d16c57bfb30cf42ac4efbdee2873; no
+    /// MODEL_REMAPPING entry for a `*_text` type), so only a root type selects
+    /// a family; the text type may be absent, equal to the root, or the
+    /// paired one.
+    pub model_types: &'static [(&'static str, &'static str)],
+    pub sanitize: SanitizeWhen,
+    /// Roles that take +1 when the reference sanitizes (its `norm_keys`).
+    /// The gated-delta output norm is not among them in any listed family.
+    pub zero_centred: &'static [NormRole],
+    /// The activation name of the feed-forward, the conv1d and the gated
+    /// output, as the configuration's `hidden_act` would spell it.
+    pub ffn_activation: &'static str,
+    pub gd_conv_activation: &'static str,
+    pub gd_gate_activation: &'static str,
+    /// The `eps` the reference passes to `normalize_qk` (added to sum(x^2)).
+    pub gd_l2_eps: f32,
+    pub read_from: &'static str,
+}
+
+const QWEN_NORM_KEYS: &[NormRole] = &[
+    NormRole::Input,
+    NormRole::PostAttention,
+    NormRole::Final,
+    NormRole::Q,
+    NormRole::K,
+];
+
+pub(crate) const CONVENTION_FAMILIES: &[ConventionFamily] = &[
+    ConventionFamily {
+        model_types: &[("qwen3_5", "qwen3_5_text"), ("qwen3_5_moe", "qwen3_5_moe_text")],
+        sanitize: SanitizeWhen::AnyConv1dUnsanitized,
+        zero_centred: QWEN_NORM_KEYS,
+        ffn_activation: "silu",
+        gd_conv_activation: "silu",
+        gd_gate_activation: "silu",
+        gd_l2_eps: 1e-6,
+        read_from: "models/qwen3_5.py (sha256 \
+                    851449fd9989d6bf4b3c4fed92ddc3be5f1e781eb2246f89c54d7eff2518d9c6): sanitize \
+                    lines 350-372 (norm_keys input_layernorm, post_attention_layernorm, model.norm, \
+                    q_norm, k_norm take +1 when has_unsanitized_conv1d; conv1d moveaxis(2, 1) when \
+                    shape[-1] != 1), line 169 `nn.silu(self.conv1d(...))`, line 181 \
+                    `normalize_qk(..., eps=1e-6)`, line 21 MLP = qwen3_next Qwen3NextMLP, line 22 \
+                    RMSNormGated = qwen3_next Qwen3NextRMSNormGated (weight not in norm_keys); \
+                    models/qwen3_5_moe.py (sha256 \
+                    ef9e8e1f6a5c097b29587c8330e8eb9c9cbdc52fbb4597fbc2362606c1996619) line 52 hands \
+                    its weights to the same sanitize; models/qwen3_next.py (sha256 \
+                    67ca08a4d08cb7be124965e95399735e556f1eaeb21a16bc23cb88d1ac035e11) line 162 \
+                    `swiglu(gate_proj(x), up_proj(x))`, line 69 `precise_swiglu(hidden, gate, x)`; \
+                    models/activations.py lines 10-18 (both are silu(gate) * x)",
+    },
+    ConventionFamily {
+        model_types: &[("qwen3_next", "qwen3_next")],
+        sanitize: SanitizeWhen::UnstackedExperts,
+        zero_centred: QWEN_NORM_KEYS,
+        ffn_activation: "silu",
+        gd_conv_activation: "silu",
+        gd_gate_activation: "silu",
+        gd_l2_eps: 1e-6,
+        read_from: "models/qwen3_next.py (sha256 \
+                    67ca08a4d08cb7be124965e95399735e556f1eaeb21a16bc23cb88d1ac035e11): sanitize \
+                    lines 480-516 (returns unchanged without mlp.experts.0.up_proj; otherwise \
+                    norm_keys take +1 and conv1d moveaxis(2, 1) when shape[-1] != 1), line 264 \
+                    `nn.silu(self.conv1d(...))`, line 276 `normalize_qk(..., eps=1e-6)`, line 162 \
+                    `swiglu(...)`, line 69 `precise_swiglu(...)`; models/activations.py lines 10-18",
+    },
+];
+
+/// The conventions entry of a configuration, chosen as mlx-lm chooses its
+/// module: by the root `model_type`. A missing root type, a root type with no
+/// entry (a bare `*_text` type among them: mlx-lm has no module for it) and a
+/// text type that is not the root's pair are refused with the reason.
+pub(crate) fn convention_family(
+    text_type: Option<&str>,
+    root_type: Option<&str>,
+) -> Result<&'static ConventionFamily, &'static str> {
+    let Some(root) = root_type else {
+        return Err("the root model_type is not stated; mlx-lm selects the module by it");
+    };
+    let Some((family, paired)) = CONVENTION_FAMILIES.iter().find_map(|f| {
+        f.model_types
+            .iter()
+            .find(|(r, _)| *r == root)
+            .map(|(_, text)| (f, *text))
+    }) else {
+        return Err("mlx-lm has no module for this root model_type");
+    };
+    match text_type {
+        None => Ok(family),
+        Some(t) if t == root || t == paired => Ok(family),
+        Some(_) => Err("text_config.model_type is not the one paired with the root model_type"),
     }
 }
 
@@ -382,6 +524,82 @@ mod tests {
             for t in f.model_types {
                 assert!(!seen.contains(t), "{t} is listed twice");
                 seen.push(t);
+            }
+        }
+    }
+
+    #[test]
+    fn every_weights_family_has_exactly_one_conventions_entry_with_its_lines() {
+        // Packet MC-1: a family the weights descriptor reads and no
+        // conventions entry would reach the executor with nothing to state.
+        for t in WEIGHTS_FAMILY_TYPES {
+            let n = CONVENTION_FAMILIES
+                .iter()
+                .flat_map(|f| f.model_types.iter())
+                .filter(|(root, text)| root == t || text == t)
+                .count();
+            assert!(n >= 1, "{t}");
+        }
+        let mut roots = Vec::new();
+        for f in CONVENTION_FAMILIES {
+            for (root, text) in f.model_types {
+                assert!(
+                    !root.ends_with("_text"),
+                    "{root}: mlx-lm has no *_text module"
+                );
+                assert!(!roots.contains(root), "{root} is listed twice");
+                roots.push(*root);
+                assert!(
+                    WEIGHTS_FAMILY_TYPES.contains(root),
+                    "{root} has no tensor naming"
+                );
+                assert!(
+                    WEIGHTS_FAMILY_TYPES.contains(text),
+                    "{text} has no tensor naming"
+                );
+            }
+            assert!(f.read_from.contains("sha256") && f.read_from.contains("line"));
+            assert!(f.gd_l2_eps.is_finite() && f.gd_l2_eps > 0.0);
+        }
+    }
+
+    #[test]
+    fn the_conventions_family_is_chosen_by_the_root_type_as_mlx_lm_chooses_its_module() {
+        // R15 (mc1-R15.txt finding 2): a text type never selects a family.
+        let ok = |t, r| convention_family(t, r).map(|f| f.sanitize);
+        assert_eq!(
+            ok(Some("qwen3_5_text"), Some("qwen3_5")),
+            Ok(SanitizeWhen::AnyConv1dUnsanitized)
+        );
+        assert_eq!(
+            ok(None, Some("qwen3_5_moe")),
+            Ok(SanitizeWhen::AnyConv1dUnsanitized)
+        );
+        assert_eq!(
+            ok(Some("qwen3_5_moe_text"), Some("qwen3_5_moe")),
+            Ok(SanitizeWhen::AnyConv1dUnsanitized)
+        );
+        assert_eq!(
+            ok(Some("qwen3_next"), Some("qwen3_next")),
+            Ok(SanitizeWhen::UnstackedExperts)
+        );
+        // Refused: no root, a bare *_text root, a text type from another family,
+        // a text type paired with the other root of the same entry.
+        assert!(convention_family(Some("qwen3_5_text"), None).is_err());
+        assert!(convention_family(None, Some("qwen3_5_text")).is_err());
+        assert!(convention_family(None, Some("qwen3_5_moe_text")).is_err());
+        assert!(convention_family(Some("qwen3_next"), Some("qwen3_5")).is_err());
+        assert!(convention_family(Some("qwen3_5_text"), Some("qwen3_next")).is_err());
+        assert!(convention_family(Some("qwen3_5_text"), Some("qwen3_5_moe")).is_err());
+        // weights_defaults agrees with the family wherever one is accepted.
+        for f in CONVENTION_FAMILIES {
+            for (root, text) in f.model_types {
+                let next = f.sanitize == SanitizeWhen::UnstackedExperts;
+                assert_eq!(
+                    weights_defaults(Some(text), Some(root)).norm_topk_prob,
+                    !next,
+                    "{root}"
+                );
             }
         }
     }

@@ -38,12 +38,26 @@
 //! whether the table carries over to the served path. The clock is
 //! CLOCK_UPTIME_RAW.
 //!
+//! With `--gdn-verify both` among the trailing arguments (it cannot be a
+//! prefix: prefixes never start with `-`), the record is PR-GDN-REPLAY-1's
+//! (packet GDN-REPLAY, ONE_MIND.md 3.4.5.6): the header says
+//! `gdn_verify both`, and every pass cell runs twice in the round, once with
+//! the gated-delta state of every row kept (`keep`, U-1) and once replayed
+//! at commit (`replay`), in an order that alternates by round. Each pass line
+//! then carries the mode, the MLX peak memory of the pass (bytes, the peak
+//! reset before it) and the whole SHA-256 (64 hex) of the committed
+//! snapshot; a cell whose two modes commit different snapshot bytes stops
+//! the process. Both modes' ids and accepted length are checked against
+//! the single steps above, so the record need not carry them. Pass lines read
+//!
+//!   pass <P> <round> <M> <full|k> <keep|replay> <ns> next <ns> peak <bytes> snap <hex64>
+//!
 //! Exit status: 0 when the record is written, 2 on any refusal.
 
 use super::{hex, mlx2, stop, Runner, Seq, PAGE_TOKENS};
 use om_discover::{discover, discover_weights};
 use om_engine_sys::engine::{
-    AttnRead, Engine, MlxSettings, MoePath, PoolConfig, StepPlan, TestArm,
+    AttnRead, Engine, GdnVerify, MlxSettings, MoePath, PoolConfig, StepPlan, TestArm,
 };
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
@@ -56,13 +70,26 @@ const WIDTHS: [usize; 4] = [2, 4, 8, 16];
 /// Single steps timed after each start, and ids the drafts are cut from.
 const SOLO: usize = 17;
 
+#[cfg(target_os = "macos")]
 extern "C" {
     fn clock_gettime_nsec_np(clock: u32) -> u64;
 }
 
+#[cfg(target_os = "macos")]
 fn now_ns() -> u64 {
     // SAFETY: a libc call with no pointers; 8 is CLOCK_UPTIME_RAW on macOS.
     unsafe { clock_gettime_nsec_np(8) }
+}
+
+/// Off macOS (packet PORT-0): a monotonic clock from the first call. Only
+/// differences of it are read.
+#[cfg(not(target_os = "macos"))]
+fn now_ns() -> u64 {
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    EPOCH
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_nanos() as u64
 }
 
 /// The bytes a prefill left: its pages, its snapshot, and the ids that follow.
@@ -91,6 +118,10 @@ struct Bench {
     dry: bool,
     text: String,
     passes: usize,
+    /// PR-GDN-REPLAY-1: run every cell in both modes and compare commits.
+    both: bool,
+    /// The committed snapshot digest of the cell's first mode this round.
+    first_snap: Option<(String, String)>,
 }
 
 impl Bench {
@@ -187,7 +218,21 @@ impl Bench {
     }
 
     /// One timed pass of `m` rows, then one timed single step.
-    fn pass(&mut self, start: &Start, round: usize, m: usize, k: Option<usize>) {
+    fn pass(
+        &mut self,
+        start: &Start,
+        round: usize,
+        m: usize,
+        k: Option<usize>,
+        mode: Option<GdnVerify>,
+    ) {
+        if let Some(mode) = mode {
+            self.run
+                .engine
+                .set_gdn_verify(mode)
+                .unwrap_or_else(|e| stop(&e.to_string()));
+            mlx2::reset_peak_memory();
+        }
         let vocab = self.run.vocab as u32;
         let chosen = &start.chosen;
         let mut draft = chosen[1..m].to_vec();
@@ -225,6 +270,15 @@ impl Bench {
             ));
         }
         seq.advance(got.tokens.len());
+        let peak = mlx2::peak_memory();
+        let snap = mode.map(|_| {
+            let bytes = self
+                .run
+                .engine
+                .read_snapshot(seq.snaps[seq.flip])
+                .unwrap_or_else(|e| stop(&e.to_string()));
+            hex(&Sha256::digest(&bytes))
+        });
         let next = want + 1;
         let t0 = now_ns();
         let id = self
@@ -237,7 +291,33 @@ impl Bench {
         }
         self.passes += 1;
         let (ns, after) = (self.time(ns), self.time(after));
-        let _ = writeln!(self.text, "pass {ctx} {round} {m} {what} {ns} next {after}");
+        match (mode, snap) {
+            (Some(mode), Some(snap)) => {
+                let name = match mode {
+                    GdnVerify::Keep => "keep",
+                    GdnVerify::Replay => "replay",
+                };
+                match self.first_snap.take() {
+                    None => self.first_snap = Some((name.to_string(), snap.clone())),
+                    Some((other, want)) if want != snap => stop(&format!(
+                        "the two verify modes committed different snapshot bytes ({site}, {other}={want}, {name}={snap})"
+                    )),
+                    Some(_) => {}
+                }
+                let peak = if self.dry {
+                    "-".to_string()
+                } else {
+                    peak.to_string()
+                };
+                let _ = writeln!(
+                    self.text,
+                    "pass {ctx} {round} {m} {what} {name} {ns} next {after} peak {peak} snap {snap}"
+                );
+            }
+            _ => {
+                let _ = writeln!(self.text, "pass {ctx} {round} {m} {what} {ns} next {after}");
+            }
+        }
         self.end(seq);
     }
 }
@@ -249,7 +329,18 @@ pub fn main(args: &[String]) -> ! {
              <out file> <label> <commit hex> <rounds|dry> [ignored prefix ...]",
         );
     }
-    let ignored: Vec<String> = args[7..].to_vec();
+    let mut rest: Vec<String> = args[7..].to_vec();
+    let both = match rest.iter().position(|a| a == "--gdn-verify") {
+        None => false,
+        Some(i) => {
+            if rest.get(i + 1).map(String::as_str) != Some("both") {
+                stop("--gdn-verify takes `both` (PR-GDN-REPLAY-1 runs every cell in keep and replay)");
+            }
+            rest.drain(i..i + 2);
+            true
+        }
+    };
+    let ignored = rest;
     if let Some(bad) = ignored
         .iter()
         .find(|p| p.is_empty() || p.starts_with('-') || p.contains(char::is_whitespace))
@@ -323,14 +414,16 @@ pub fn main(args: &[String]) -> ! {
     let mut text = String::new();
     let _ = write!(
         text,
-        "PR-SPEC-S1 {}\ncheckpoint_label {label}\nweights_digest {}\ncommit {commit}\n\
+        "{} {}\ncheckpoint_label {label}\nweights_digest {}\ncommit {commit}\n\
          ids_sha256 {}\nvocab {vocab}\narch {}\nattn_read paged-decode\noverlap on\n\
-         ignored_prefixes {}\npage_tokens {PAGE_TOKENS}\nrounds {rounds}\nkernel_answer verify {answer}\n",
+         ignored_prefixes {}\npage_tokens {PAGE_TOKENS}\nrounds {rounds}\nkernel_answer verify {answer}\n{}",
+        if both { "PR-GDN-REPLAY-1" } else { "PR-SPEC-S1" },
         if dry { "dry" } else { "run" },
         hex(&digest),
         hex(&Sha256::digest(&raw[..4 * longest])),
         mlx2::gpu_architecture(),
         ignored.join(" "),
+        if both { "gdn_verify both\n" } else { "" },
     );
     let mut bench = Bench {
         run: Runner {
@@ -342,6 +435,8 @@ pub fn main(args: &[String]) -> ! {
         dry,
         text,
         passes: 0,
+        both,
+        first_snap: None,
     };
     let starts: Vec<Start> = CONTEXTS.iter().map(|&p| bench.prefill(&ids[..p])).collect();
     // (context index, width, arm) of every cell; each round visits all of
@@ -359,7 +454,19 @@ pub fn main(args: &[String]) -> ! {
         }
         for at in 0..cells.len() {
             let (c, m, k) = cells[(at + round) % cells.len()];
-            bench.pass(&starts[c], round, m, k);
+            if bench.both {
+                // Both modes of the cell back to back, first mode alternating by round.
+                let order = if round % 2 == 0 {
+                    [GdnVerify::Keep, GdnVerify::Replay]
+                } else {
+                    [GdnVerify::Replay, GdnVerify::Keep]
+                };
+                for mode in order {
+                    bench.pass(&starts[c], round, m, k, Some(mode));
+                }
+            } else {
+                bench.pass(&starts[c], round, m, k, None);
+            }
         }
         eprintln!("parity verify-time: round {round} of {rounds} done");
     }
@@ -370,6 +477,7 @@ pub fn main(args: &[String]) -> ! {
         dry,
         mut text,
         passes,
+        ..
     } = bench;
     drop(run);
     let (engine, answer) = make(TestArm::Off);
@@ -384,6 +492,8 @@ pub fn main(args: &[String]) -> ! {
         dry,
         text,
         passes,
+        both: false,
+        first_snap: None,
     };
     for round in 0..=rounds {
         for start in &starts {

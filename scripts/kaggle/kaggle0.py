@@ -1,0 +1,177 @@
+"""KAGGLE-0, step 1: the MLX executor on a free Kaggle T4 (ONE_MIND.md §8.4.24).
+
+Provenance: written in this repository (2026-12-22, packets PORT-2 and KAGGLE-0). No source counterpart.
+
+A Kaggle "script" kernel (GPU T4, internet on). It checks correctness and that every part engages; it is not a
+timing run (a T4 is not the chip any baseline row was taken on). Steps, each logged to /kaggle/working/out:
+  0. the machine: nvidia-smi, glibc, cores, memory
+  1. Rust (rustup, stable) and MLX 0.32.5 for CUDA 12 (`mlx[cuda12]`, the version the PROVEN rows name)
+  2. the repository at REF, and the two PROVEN Qwen3.5-0.8B checkpoints from Hugging Face
+  3. the PR-MLX-3 parity runner built with OM_MLX_DEVICE=cuda; all 13 cases, gather read, both checkpoints,
+     twice (A and B: the same bits twice is the replay check); then port0_compare.py against the M1's committed
+     run and the cloud CPU run
+  4. the `mlx` tests of om-engine-sys, om-core and om-drive with both checkpoints present
+Every step runs even if an earlier one failed, so one run brings back as much as it can; the summary file lists
+each step's exit status. Nothing here passes or fails a gate: the outputs are read afterwards.
+
+With KAGGLE0_MODE=res steps 3 and 4 are replaced by packet RES (§8.4.25): its bit-equality tests, then the step
+times with it off and on. Those times compare our own arms on one T4; they are not a result against another server.
+A launcher sets a variable by putting `import os; os.environ["KAGGLE0_MODE"] = "res"` above this file's text (the
+`KAGGLE0_REF` line is read the same way).
+
+Not yet in this notebook (ONE_MIND §8.4.24): om-server with the regulator under an om-loop harness run needs
+PORT-1 (accelerator record and kernel-set key off Metal); until then attach refuses with hole Accel01. Our custom
+kernels (paged SDPA, qmv_rows, torus) are Metal only and are not exercised here.
+"""
+import os
+import subprocess
+import sys
+import time
+
+REPO = "https://github.com/sbarteau2022/Atoma-Engineering-Lab.git"
+REF = os.environ.get("KAGGLE0_REF", "claude/project-thread-xk6xsc")
+MODE = os.environ.get("KAGGLE0_MODE", "parity")
+OUT = "/kaggle/working/out"
+WORK = "/kaggle/temp" if os.path.isdir("/kaggle/temp") else "/tmp/k0"
+CHECKPOINTS = {
+    "8bit": ("mlx-community/Qwen3.5-0.8B-8bit",
+             "7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93"),
+    "4bit": ("mlx-community/Qwen3.5-0.8B-4bit",
+             "b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469"),
+}
+status = []
+
+
+def step(name, cmd, env=None, timeout=3 * 3600):
+    """Run one shell step, its output to OUT/<name>.log; record its exit status and wall time."""
+    t0 = time.time()
+    log = os.path.join(OUT, name + ".log")
+    with open(log, "w") as f:
+        try:
+            rc = subprocess.run(["bash", "-lc", cmd], stdout=f, stderr=subprocess.STDOUT,
+                                env=env, timeout=timeout).returncode
+        except subprocess.TimeoutExpired:
+            rc = "timeout"
+    status.append((name, rc, round(time.time() - t0)))
+    print(f"[kaggle0] {name}: exit {rc} in {status[-1][2]} s", flush=True)
+    if rc != 0:
+        # The console log is the one output Kaggle reliably hands back (run 1: the output listing answered 429
+        # for hours), so a failed step's tail goes there too.
+        with open(log) as f:
+            tail = f.read().splitlines()[-40:]
+        print(f"[kaggle0] {name}: last lines of {log}:\n" + "\n".join(tail), flush=True)
+    return rc == 0
+
+
+def need(*names):
+    """True when every named step ran and passed; else records why this one is skipped."""
+    bad = [n for n, rc, _ in status if n in names and rc != 0]
+    missing = [n for n in names if n not in [s[0] for s in status]]
+    return not bad and not missing
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    os.makedirs(WORK, exist_ok=True)
+    env = dict(os.environ)
+    env["PATH"] = os.path.expanduser("~/.cargo/bin") + ":" + env["PATH"]
+
+    step("0-machine", "nvidia-smi; ldd --version | head -1; nproc; free -g; python3 --version", env)
+    step("1-rust", "curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal && ~/.cargo/bin/rustc -V", env)
+    # MLX's CUDA kernels are compiled at run time by NVRTC. MLX 0.32.5 (backend/cuda/jit_module.cpp,
+    # include_path_args) takes the CUDA headers from <site-packages>/nvidia/cuda_runtime/include next to
+    # libmlx, and only without them from CUDA_HOME/CUDA_PATH or /usr/local/cuda. mlx-cuda-12 does not
+    # depend on the runtime wheel, so run 2 fell through to Kaggle's /usr/local/cuda, which is CUDA 13,
+    # and NVRTC 12.9 failed on its cuda_fp8.hpp. The CUDA 12.9 runtime wheel ships those headers.
+    # MLX goes into its own --target directory with the image's pip: no venv (run 1's `python3 -m venv` died in
+    # 0 s, most likely no ensurepip on Kaggle's image). PY runs Python with that directory first on the path.
+    pylib = f"{WORK}/pylib"
+    env["PYTHONPATH"] = pylib
+    py = "python3"
+    step("1-mlx", f"set -x; python3 --version; python3 -m pip --version; "
+         f"python3 -m pip install --quiet --target {pylib} 'mlx[cuda12]==0.32.5' "
+         f"'nvidia-cuda-runtime-cu12==12.9.*' huggingface_hub && "
+         f"ls {pylib}/nvidia/cuda_runtime/include/cuda_fp8.hpp && "
+         f"python3 -c 'import mlx.core as mx; print(mx.__version__, mx.default_device(), mx.is_available(mx.gpu))'",
+         env)
+    root = subprocess.run([py, "-c", "import mlx.core, os; print(os.path.dirname(mlx.core.__file__))"],
+                          capture_output=True, text=True, env=env).stdout.strip()
+    print(f"[kaggle0] OM_MLX_ROOT={root!r}", flush=True)
+    if not need("1-mlx", "1-rust") or not root:
+        print("[kaggle0] stopping: Rust or MLX is not installed, and every later step needs both", flush=True)
+        return finish("(not cloned)")
+    env.update(OM_MLX_ROOT=root, OM_MLX_DEVICE="cuda", OM_MLX_VERSION="0.32.5",
+               CARGO_TARGET_DIR=f"{WORK}/target")
+
+    lab = f"{WORK}/lab"
+    step("2-clone", f"git clone --quiet --branch {REF} {REPO} {lab} && git -C {lab} rev-parse HEAD", env)
+    for label, (repo, _) in CHECKPOINTS.items():
+        step(f"2-weights-{label}", f"{py} -c \"from huggingface_hub import snapshot_download; "
+             f"print(snapshot_download('{repo}', local_dir='{WORK}/models/{label}'))\"", env)
+        env[f"OM_MLX_MODEL_{label.upper()}"] = f"{WORK}/models/{label}"
+
+    if MODE == "res":
+        return packet_res(lab, env)
+    parity = f"{lab}/sandbox/mlx-executor/parity"
+    if not step("3-build-parity", f"cd {parity} && cargo build --release", env):
+        print("[kaggle0] stopping: the parity runner did not build", flush=True)
+        return finish(lab)
+    binary = f"{WORK}/target/release/sandbox-mlx-executor-parity"
+    commit = subprocess.run(["git", "-C", lab, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    for label, (_, digest) in CHECKPOINTS.items():
+        for run in ("A", "B"):
+            d = f"{WORK}/runs/{label}/{run}"
+            step(f"3-mlx2-{label}-{run}",
+                 f"mkdir -p {d} && cd {lab} && {binary} mlx2 {WORK}/models/{label} {digest} "
+                 f"evidence/m1/mlx3/cases-mlx3.txt {d} {label} gather-sdpa {commit} vision_tower. && "
+                 f"cp {d}/{label}-ours.txt {OUT}/{label}-ours-{run}.txt", env)
+        step(f"3-replay-{label}", f"cmp {OUT}/{label}-ours-A.txt {OUT}/{label}-ours-B.txt && echo identical", env)
+        step(f"3-compare-{label}",
+             f"cd {lab} && python3 -I -B scripts/verify/port0_compare.py "
+             f"evidence/m1/mlx3/run/gather-sdpa/{label}-ours-A.txt {OUT}/{label}-ours-A.txt {WORK}/runs/{label}/A "
+             f"&& echo '--- against the cloud CPU run' && python3 -I -B scripts/verify/port0_compare.py "
+             f"evidence/cloud/port0/{label}-ours-A.txt {OUT}/{label}-ours-A.txt {WORK}/runs/{label}/A", env)
+
+    step("4-tests", f"cd {lab} && cargo test --no-fail-fast -p om-engine-sys -p om-core -p om-drive "
+         f"--features om-engine-sys/mlx,om-core/mlx,om-drive/mlx -- --test-threads=1", env)
+    # The results themselves, into the console log as well (see `step`).
+    for label in CHECKPOINTS:
+        for name in (f"3-compare-{label}.log", f"{label}-ours-A.txt"):
+            path = os.path.join(OUT, name)
+            if os.path.exists(path):
+                print(f"[kaggle0] ==== {name}\n" + open(path).read(), flush=True)
+    tests = os.path.join(OUT, "4-tests.log")
+    if os.path.exists(tests):
+        lines = [l for l in open(tests) if "test result" in l or "FAILED" in l or "panicked" in l]
+        print("[kaggle0] ==== 4-tests summary\n" + "".join(lines[-80:]), flush=True)
+    return finish(lab)
+
+
+def packet_res(lab, env):
+    """Packet RES on this GPU: the same bits with it off and on, then the step times of each arm."""
+    core = "cargo test --release -p om-core --features om-core/mlx --test mlx_real_model"
+    drive = "cargo test --release -p om-drive --features om-drive/mlx --test mlx_residency"
+    tail = "-- --nocapture --test-threads=1"
+    for name, cmd in (("4-res-states", f"{core} residency {tail}"),
+                      ("4-res-records", f"{drive} {tail}"),
+                      ("5-res-times", f"{drive} step_rate {tail} --ignored")):
+        step(name, f"cd {lab} && {cmd}", env)
+        with open(os.path.join(OUT, name + ".log")) as f:
+            print(f"[kaggle0] ==== {name}\n" + "".join(f.readlines()[-60:]), flush=True)
+    return finish(lab)
+
+
+def finish(lab):
+    commit = "-"
+    if os.path.isdir(lab):
+        commit = subprocess.run(["git", "-C", lab, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    with open(os.path.join(OUT, "summary.txt"), "w") as f:
+        f.write(f"KAGGLE-0 step 1, ref {REF}, commit {commit}\n")
+        for name, rc, secs in status:
+            f.write(f"{name}\texit {rc}\t{secs} s\n")
+    print(open(os.path.join(OUT, "summary.txt")).read(), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
