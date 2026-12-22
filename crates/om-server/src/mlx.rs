@@ -82,6 +82,7 @@ use om_ir::core::{
     AdapterDigest, ElementTypes, Fact, KernelFamily, KernelTypes, MathClass, NumericProfile,
 };
 use om_ir::core::{BandId, KernelChoice, NotReportedReason, Phase, Reported};
+use om_ir::harness::Digest32;
 use om_ir::kernel::{Band, KernelVariant, Operation};
 use om_ir::model::{Dtype, ModelFacts};
 use om_ir::substrate::{Accelerator, AcceleratorArch, AcceleratorKind};
@@ -1283,11 +1284,7 @@ pub fn attached_entries(attached: &Attached) -> Result<Vec<AttachFact>, OmError>
     // The probe's free text, not one of its answers.
     arch.note = None;
     let bytes = |v: Option<u64>| v.map_or("not-reported".to_string(), |n| n.to_string());
-    let registry = Registry::shipped()?
-        .digest()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
+    let registry = Digest32(Registry::shipped()?.digest()).to_string();
     let mut out = engine_entries("mlx")?;
     let mut entry = |name: &str, value: String, source: &str| {
         out.push(AttachFact::new(name, value, source));

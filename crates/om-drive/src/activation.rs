@@ -8,7 +8,8 @@
 //! verifier computes it again and every entry must be equal
 //! ([`crate::run::verify_run_activated`]). `planned` is what the server's
 //! flags chose; a verifier cannot compute it, so it checks the entries a log
-//! of the run also states ([`logged_entries`]) and holds the rest by digest.
+//! of the run also states ([`logged_entries`], and `pipeline_depth` when the
+//! logs show a step planned ahead) and holds the rest by digest.
 //! Nothing that differs between two starts of one server on one machine
 //! belongs in either (no time, path, process id or free memory).
 //!

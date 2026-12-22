@@ -69,7 +69,8 @@
 //!    the caller states the same attached part entry for entry
 //!    ([`verify_run_activated`]; [`verify_run`] states that there is none);
 //!    and every entry a log also states agrees with it
-//!    ([`crate::activation::logged_entries`]);
+//!    ([`crate::activation::logged_entries`], and `pipeline_depth` 2 where
+//!    the logs hold a step planned ahead);
 //! 5. the core log the replay wrote must equal the one on disk under
 //!    `om_core::replay::compare` (measured parts are ignored by it).
 //!
@@ -1121,7 +1122,12 @@ fn verify_run_inner(
             cfg.sched_policy,
             cfg.width_seeds.as_ref(),
         );
-        for (name, want) in logged {
+        // The depth is in the record only when a step was planned ahead.
+        let depth = a.get("pipeline_depth").filter(|_| pipe.served().depth == 2);
+        for (name, want) in logged
+            .into_iter()
+            .chain(depth.map(|_| ("pipeline_depth", Some("2".to_string()))))
+        {
             let got = a.get(name).map(|e| e.value.as_str());
             if got != want.as_deref() {
                 return Err(refuse(

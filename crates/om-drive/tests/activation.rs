@@ -65,7 +65,7 @@ fn write(f: &Fixture, mut cfg: DriveConfig, stated: bool, name: &str) -> Written
     let activation = stated.then(|| Activation::new(attached(), planned(&cfg)).unwrap());
     cfg.activation = activation.clone();
     let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
-    for r in workload().into_iter().filter(|r| matches!(r.id, 1 | 2 | 3)) {
+    for r in workload().into_iter().filter(|r| matches!(r.id, 1..=3)) {
         d.submit(r).unwrap();
     }
     d.run_until_idle().unwrap();
@@ -403,10 +403,16 @@ fn a_version_2_manifest_is_refused_by_its_version() {
 
 /// Recording an activation moves no other digest: these are what base commit
 /// 5ff2275 wrote for this run (the core and regulator heads hold measured
-/// times and are not pinned).
+/// times and are not pinned). The forward log records what the build links,
+/// so base wrote another one with `mlx`.
 #[test]
 fn the_digests_of_what_did_not_change_are_the_base_commits() {
     let f = Fixture::new(false);
+    let forward = if cfg!(feature = "mlx") {
+        "d786ac7bcbf2816c967afb605d76aaebddb9930b5cd46b18f10b69b65ee5ebdf"
+    } else {
+        "cf33a7248c59971d27909ee10dff5b03cf875732f05399130354bc36de14b4dc"
+    };
     for stated in [false, true] {
         let m = write(&f, config(&f, 3), stated, "act-pins").record.manifest;
         for (got, base) in [
@@ -430,12 +436,31 @@ fn the_digests_of_what_did_not_change_are_the_base_commits() {
                 m.heads.decision,
                 "858823caa185b367096f99b56a4c5538b5ff2aa8493dd811e31aeccca98c0398",
             ),
-            (
-                m.heads.forward,
-                "cf33a7248c59971d27909ee10dff5b03cf875732f05399130354bc36de14b4dc",
-            ),
+            (m.heads.forward, forward),
         ] {
             assert_eq!(got.to_string(), base);
         }
     }
+}
+
+#[test]
+fn a_run_with_a_step_planned_ahead_is_held_to_depth_two() {
+    let f = Fixture::new(false);
+    let mut cfg = config(&f, 3);
+    cfg.pipeline_depth = 2;
+    let mut two = planned(&cfg);
+    two.push(entry("pipeline_depth", "2"));
+    let run = write(&f, cfg.clone(), true, "act-depth");
+    let rec = &run.record;
+    let v = verify_run_activated(&rec.dir, rec.digest, &f.spec, &attached()).unwrap();
+    assert_eq!(v.served.depth, 2, "no step of this run was planned ahead");
+    let under = |planned| {
+        let bytes = Activation::new(attached(), planned).unwrap().encode();
+        forged(&f, &run, &bytes)
+    };
+    under(two.clone()).unwrap();
+    refused(
+        under(with_value(two, "pipeline_depth", "1")),
+        &["entry=pipeline_depth", "activation=1", "record=2"],
+    );
 }
