@@ -145,6 +145,8 @@ fn run(
         panic!("the checkpoint is served by the MLX executor");
     };
     source.overlap = overlap;
+    // Packet RES: kept as arrays on one side, in the pool rows on the other.
+    source.state_residency = overlap;
     let cfg = DriveConfig {
         sched: sched.clone(),
         regulator: regulator_policy(Mode::Off, sched.max_running, unit_weights().unwrap()).unwrap(),

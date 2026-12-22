@@ -29,7 +29,7 @@
 
 use crate::digest::{
     geometry_digest, identity_digest, page_content_digest, page_digest, state_content_digest,
-    state_digest,
+    state_digest, state_parts_content_digest,
 };
 use om_ir::core::{
     AdapterDigest, Component, ElementTypes, Fact, Geometry, IdentityParts, IdentityRecord,
@@ -376,6 +376,14 @@ impl Identity {
         StateTag {
             identity: self.digest,
             content: state_content_digest(bytes),
+        }
+    }
+
+    /// The same tag of a snapshot given as consecutive pieces.
+    pub fn tag_state_parts(&self, parts: &[&[u8]]) -> StateTag {
+        StateTag {
+            identity: self.digest,
+            content: state_parts_content_digest(parts),
         }
     }
 

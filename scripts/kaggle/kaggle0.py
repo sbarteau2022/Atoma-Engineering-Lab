@@ -14,6 +14,11 @@ timing run (a T4 is not the chip any baseline row was taken on). Steps, each log
 Every step runs even if an earlier one failed, so one run brings back as much as it can; the summary file lists
 each step's exit status. Nothing here passes or fails a gate: the outputs are read afterwards.
 
+With KAGGLE0_MODE=res steps 3 and 4 are replaced by packet RES (§8.4.25): its bit-equality tests, then the step
+times with it off and on. Those times compare our own arms on one T4; they are not a result against another server.
+A launcher sets a variable by putting `import os; os.environ["KAGGLE0_MODE"] = "res"` above this file's text (the
+`KAGGLE0_REF` line is read the same way).
+
 Not yet in this notebook (ONE_MIND §8.4.24): om-server with the regulator under an om-loop harness run needs
 PORT-1 (accelerator record and kernel-set key off Metal); until then attach refuses with hole Accel01. Our custom
 kernels (paged SDPA, qmv_rows, torus) are Metal only and are not exercised here.
@@ -25,6 +30,7 @@ import time
 
 REPO = "https://github.com/sbarteau2022/Atoma-Engineering-Lab.git"
 REF = os.environ.get("KAGGLE0_REF", "claude/project-thread-xk6xsc")
+MODE = os.environ.get("KAGGLE0_MODE", "parity")
 OUT = "/kaggle/working/out"
 WORK = "/kaggle/temp" if os.path.isdir("/kaggle/temp") else "/tmp/k0"
 CHECKPOINTS = {
@@ -72,13 +78,20 @@ def main():
 
     step("0-machine", "nvidia-smi; ldd --version | head -1; nproc; free -g; python3 --version", env)
     step("1-rust", "curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal && ~/.cargo/bin/rustc -V", env)
+    # MLX's CUDA kernels are compiled at run time by NVRTC. MLX 0.32.5 (backend/cuda/jit_module.cpp,
+    # include_path_args) takes the CUDA headers from <site-packages>/nvidia/cuda_runtime/include next to
+    # libmlx, and only without them from CUDA_HOME/CUDA_PATH or /usr/local/cuda. mlx-cuda-12 does not
+    # depend on the runtime wheel, so run 2 fell through to Kaggle's /usr/local/cuda, which is CUDA 13,
+    # and NVRTC 12.9 failed on its cuda_fp8.hpp. The CUDA 12.9 runtime wheel ships those headers.
     # MLX goes into its own --target directory with the image's pip: no venv (run 1's `python3 -m venv` died in
     # 0 s, most likely no ensurepip on Kaggle's image). PY runs Python with that directory first on the path.
     pylib = f"{WORK}/pylib"
     env["PYTHONPATH"] = pylib
     py = "python3"
     step("1-mlx", f"set -x; python3 --version; python3 -m pip --version; "
-         f"python3 -m pip install --quiet --target {pylib} 'mlx[cuda12]==0.32.5' huggingface_hub && "
+         f"python3 -m pip install --quiet --target {pylib} 'mlx[cuda12]==0.32.5' "
+         f"'nvidia-cuda-runtime-cu12==12.9.*' huggingface_hub && "
+         f"ls {pylib}/nvidia/cuda_runtime/include/cuda_fp8.hpp && "
          f"python3 -c 'import mlx.core as mx; print(mx.__version__, mx.default_device(), mx.is_available(mx.gpu))'",
          env)
     root = subprocess.run([py, "-c", "import mlx.core, os; print(os.path.dirname(mlx.core.__file__))"],
@@ -97,6 +110,8 @@ def main():
              f"print(snapshot_download('{repo}', local_dir='{WORK}/models/{label}'))\"", env)
         env[f"OM_MLX_MODEL_{label.upper()}"] = f"{WORK}/models/{label}"
 
+    if MODE == "res":
+        return packet_res(lab, env)
     parity = f"{lab}/sandbox/mlx-executor/parity"
     if not step("3-build-parity", f"cd {parity} && cargo build --release", env):
         print("[kaggle0] stopping: the parity runner did not build", flush=True)
@@ -129,6 +144,20 @@ def main():
     if os.path.exists(tests):
         lines = [l for l in open(tests) if "test result" in l or "FAILED" in l or "panicked" in l]
         print("[kaggle0] ==== 4-tests summary\n" + "".join(lines[-80:]), flush=True)
+    return finish(lab)
+
+
+def packet_res(lab, env):
+    """Packet RES on this GPU: the same bits with it off and on, then the step times of each arm."""
+    core = "cargo test --release -p om-core --features om-core/mlx --test mlx_real_model"
+    drive = "cargo test --release -p om-drive --features om-drive/mlx --test mlx_residency"
+    tail = "-- --nocapture --test-threads=1"
+    for name, cmd in (("4-res-states", f"{core} residency {tail}"),
+                      ("4-res-records", f"{drive} {tail}"),
+                      ("5-res-times", f"{drive} step_rate {tail} --ignored")):
+        step(name, f"cd {lab} && {cmd}", env)
+        with open(os.path.join(OUT, name + ".log")) as f:
+            print(f"[kaggle0] ==== {name}\n" + "".join(f.readlines()[-60:]), flush=True)
     return finish(lab)
 
 
