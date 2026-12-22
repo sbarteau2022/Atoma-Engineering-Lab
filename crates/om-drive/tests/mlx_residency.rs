@@ -111,22 +111,29 @@ struct Record {
     rows: u64,
 }
 
-fn run(spec: &EngineSpec, identity: &Identity, on: bool) -> Record {
+fn open(
+    spec: &EngineSpec,
+    identity: &Identity,
+    (overlap, residency): (bool, bool),
+    page_count: u32,
+    snapshot_count: u32,
+    max_running: u32,
+) -> Driver {
     let mut spec = spec.clone();
     let Executor::Mlx(source) = &mut spec.executor else {
         unreachable!()
     };
-    (source.overlap, source.state_residency) = (on, on);
+    (source.overlap, source.state_residency) = (overlap, residency);
     let sched = SchedulerConfig {
         page_tokens: PAGE,
-        page_count: 9,
-        snapshot_count: 12,
+        page_count,
+        snapshot_count,
         vocab_size: spec.model.vocab_size,
         has_recurrent: true,
         mode: om_sched::determinism::Mode::Deterministic,
-        max_running: 3,
-        max_seqs_per_step: 3,
-        token_budget: 3 * PAGE,
+        max_running,
+        max_seqs_per_step: max_running,
+        token_budget: max_running * PAGE,
         prefill_chunk: PAGE,
         prefix_cache: false,
         max_waiting: 4,
@@ -143,17 +150,25 @@ fn run(spec: &EngineSpec, identity: &Identity, on: bool) -> Record {
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         step_cost: om_drive::StepCost::Reported,
     };
-    let mut driver = Driver::open(cfg, &spec, identity.clone()).unwrap();
-    let request = |i: usize| Request {
+    Driver::open(cfg, &spec, identity.clone()).unwrap()
+}
+
+fn request(i: usize, prompt: Vec<u32>, max_new_tokens: u32) -> Request {
+    Request {
         id: i as u64 + 1,
-        prompt: passage(i * 200, REQUESTS[i].0),
-        max_new_tokens: REQUESTS[i].1,
+        prompt,
+        max_new_tokens,
         sampling: RequestSampling::Greedy,
         stop_tokens: Vec::new(),
         cache_salt: Vec::new(),
         deadline: None,
         lane: Lane::interactive(),
-    };
+    }
+}
+
+fn run(spec: &EngineSpec, identity: &Identity, on: bool) -> Record {
+    let mut driver = open(spec, identity, (on, on), 9, 12, 3);
+    let request = |i: usize| request(i, passage(i * 200, REQUESTS[i].0), REQUESTS[i].1);
     driver.submit(request(0)).unwrap();
     driver.submit(request(1)).unwrap();
     let mut tokens = vec![Vec::new(); REQUESTS.len()];
@@ -244,4 +259,72 @@ fn the_8bit_record_is_the_same_from_leases_and_steps_ahead() {
 #[test]
 fn the_4bit_record_is_the_same_from_leases_and_steps_ahead() {
     the_records_agree("OM_MLX_MODEL_4BIT");
+}
+
+/// The driver's step at `streams` sequences: the median and the mean time, in
+/// milliseconds, of the steps in which every one of them gives a token.
+fn step_time(
+    spec: &EngineSpec,
+    identity: &Identity,
+    arm: (bool, bool),
+    streams: usize,
+) -> (f64, f64, Vec<Vec<u32>>) {
+    const PROMPT: usize = 112;
+    const NEW: u32 = 96;
+    let n = streams as u32;
+    let pages = (PROMPT as u32 + NEW).div_ceil(PAGE);
+    let mut driver = open(spec, identity, arm, n * pages, 6 * n, n);
+    for i in 0..streams {
+        let at = i * 128;
+        driver.submit(request(i, passage(at, PROMPT), NEW)).unwrap();
+    }
+    let mut tokens = vec![Vec::new(); streams];
+    let mut ms = Vec::new();
+    while !driver.core().is_idle() {
+        let clock = std::time::Instant::now();
+        driver.step().unwrap();
+        let took = clock.elapsed().as_secs_f64() * 1e3;
+        let produced = driver.take_produced();
+        if produced.len() == streams {
+            ms.push(took);
+        }
+        for (id, token) in produced {
+            tokens[id as usize - 1].push(token);
+        }
+    }
+    driver.run_until_idle().unwrap();
+    // The first steps fill the log writer's queue and warm the caches.
+    let mut steady = ms.split_off(16);
+    let mean = steady.iter().sum::<f64>() / steady.len() as f64;
+    steady.sort_by(f64::total_cmp);
+    (steady[steady.len() / 2], mean, tokens)
+}
+
+/// A diagnostic, not a gate and not a result: ms a step on the machine it runs
+/// on, with the run record written, for packet RES off, its states alone, and
+/// its states with the pass ahead. Each arm runs twice, in the order A B C C B
+/// A. Read it on a GPU; the CPU build's times say nothing about one.
+#[test]
+#[ignore = "prints times"]
+fn step_rate() {
+    for variable in ["OM_MLX_MODEL_8BIT", "OM_MLX_MODEL_4BIT"] {
+        let Some(dir) = std::env::var_os(variable).map(PathBuf::from) else {
+            println!("not run ({variable} unset)");
+            continue;
+        };
+        let (spec, identity) = attach(&dir);
+        for streams in [4, 1] {
+            let mut first = None;
+            let (off, states, both) = ((false, false), (false, true), (true, true));
+            for arm in [off, states, both, both, states, off] {
+                let (median, mean, tokens) = step_time(&spec, &identity, arm, streams);
+                println!(
+                    "{variable} streams={streams} overlap={} residency={} \
+                     median_ms={median:.2} mean_ms={mean:.2}",
+                    arm.0, arm.1
+                );
+                assert_eq!(first.get_or_insert_with(|| tokens.clone()), &tokens);
+            }
+        }
+    }
 }
