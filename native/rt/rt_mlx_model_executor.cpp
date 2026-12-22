@@ -39,6 +39,7 @@
 // branch in run_seq(). It is proven by the parity run PR-MLX-1 and by nothing
 // else.
 #include "rt_mlx_model_executor.h"
+#include "rt_mlx_copy.h"
 #include "rt_mlx_device.h"
 #include "rt_paged_sdpa.h"
 #include "rt_sampling.h"
@@ -55,12 +56,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#if defined(__APPLE__)
-#include <dispatch/dispatch.h>
-#else
-#include <thread>
-#endif
-#include <type_traits>
 #include <unordered_set>
 #include <time.h>
 #include <memory>
@@ -227,82 +222,6 @@ void rt_scatter_kv_rows(const mx::array& src, uint32_t Hkv, uint32_t D, uint32_t
             for (uint32_t d = 0; d < D; ++d) q[d] = p[int64_t(d) * sd];
         }
     }
-}
-
-// Fork-join over [0, n): GCD's global queue on macOS, plain threads elsewhere (PORT-0). Bodies must not throw
-// (callers validate first). Every index is run exactly once on either path; bodies write disjoint rows.
-template <class F>
-void rt_parallel_for(size_t n, F&& f) {
-    if (n <= 1) {
-        for (size_t i = 0; i < n; ++i) f(i);
-        return;
-    }
-#if defined(__APPLE__)
-    struct Ctx {
-        F* f;
-    } ctx{&f};
-    dispatch_apply_f(n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), &ctx,
-                     [](void* c, size_t i) { (*static_cast<Ctx*>(c)->f)(i); });
-#else
-    const size_t hw = std::max<size_t>(1, std::thread::hardware_concurrency());
-    const size_t workers = std::min(n, hw);
-    std::vector<std::thread> pool;
-    pool.reserve(workers - 1);
-    for (size_t w = 1; w < workers; ++w)
-        pool.emplace_back([&f, w, workers, n] {
-            for (size_t i = w; i < n; i += workers) f(i);
-        });
-    for (size_t i = 0; i < n; i += workers) f(i);
-    for (auto& t : pool) t.join();
-#endif
-}
-
-// Row-major bit copy of an evaluated bfloat16 array (any shape/strides) into a contiguous destination.
-inline float rt_to_f32(float v) { return v; }
-inline float rt_to_f32(uint16_t b) {  // bfloat16 bits: the high half of a float32
-    const uint32_t u = uint32_t(b) << 16;
-    float f;
-    std::memcpy(&f, &u, sizeof f);
-    return f;
-}
-
-// Row-major copy of an evaluated array (any shape/strides) of element type S (float32 or bfloat16 bits) into a
-// contiguous float32 destination. bfloat16 widens exactly.
-template <class S>
-void rt_copy_flat_f32_as(const mx::array& a, float* dst) {
-    const S* p = a.data<S>();
-    const int nd = int(a.ndim());
-    if (a.flags().row_contiguous) {
-        const size_t n = a.size();
-        if constexpr (std::is_same_v<S, float>) std::memcpy(dst, p, n * sizeof(float));
-        else for (size_t i = 0; i < n; ++i) dst[i] = rt_to_f32(p[i]);
-        return;
-    }
-    if (nd == 0) {
-        dst[0] = rt_to_f32(p[0]);
-        return;
-    }
-    const auto& sh = a.shape();
-    const auto& st = a.strides();
-    const int64_t inner = sh[size_t(nd - 1)], sti = st[size_t(nd - 1)];
-    const int64_t total = int64_t(a.size());
-    if (total == 0) return;
-    std::vector<int64_t> idx(size_t(nd), 0);
-    for (int64_t out = 0; out < total; out += inner) {
-        int64_t off = 0;
-        for (int k = 0; k < nd - 1; ++k) off += idx[size_t(k)] * st[size_t(k)];
-        for (int64_t j = 0; j < inner; ++j) dst[out + j] = rt_to_f32(p[off + j * sti]);
-        for (int k = nd - 2; k >= 0; --k) {
-            if (++idx[size_t(k)] < sh[size_t(k)]) break;
-            idx[size_t(k)] = 0;
-        }
-    }
-}
-
-// The caller has checked that `a` is float32 or bfloat16.
-void rt_copy_flat_f32(const mx::array& a, float* dst) {
-    if (a.dtype() == mx::float32) rt_copy_flat_f32_as<float>(a, dst);
-    else rt_copy_flat_f32_as<uint16_t>(a, dst);
 }
 
 bool ends_with(const std::string& s, const std::string& suffix) {
@@ -567,7 +486,10 @@ public:
         }
         // Packet S-7c. A model whose matrices the kernel does not have runs each sequence in its own pass.
         verify_arm_ = st.test_arm == RT_MLX_ARM_VERIFY;
-        rows_ = (st.test_arm == RT_MLX_ARM_NONE || verify_arm_) && attn_read_ == RT_MLX_ATTN_PAGED_DECODE && rows_take_every_matrix();
+        // Off Metal there is no paged read: the pass gathers each sequence's K/V as its own step does (packet RES).
+        const uint32_t rows_read = rt::kMlxMetal ? RT_MLX_ATTN_PAGED_DECODE : RT_MLX_ATTN_GATHER_SDPA;
+        rows_ = (st.test_arm == RT_MLX_ARM_NONE || (verify_arm_ && rt::kMlxMetal)) && attn_read_ == rows_read &&
+                rows_take_every_matrix();
         if (verify_arm_ && !rows_)
             fail(RT_UNSUPPORTED, Diag("mlx executor: the verify arm needs the paged read and the row kernel for every "
                                       "matrix of the model")
@@ -922,8 +844,13 @@ private:
     // x [N, 1, H], N rows of one or of several sequences: each row's result has the bits linear() gives it alone.
     mx::array linear_rows(const mx::array& x, const QLinear& q) const {
         const int N = x.shape(0), H = x.shape(-1);
-        auto flat = mx::reshape(x, {N, H}, *s_);
         std::vector<mx::array> y;
+        if (!rt::kMlxMetal) {
+            // No row kernel off Metal: each row is the call its own step makes.
+            for (int r = 0; r < N; ++r) y.push_back(linear(row_of(x, r), q));
+            return mx::concatenate(y, 0, *s_);
+        }
+        auto flat = mx::reshape(x, {N, H}, *s_);
         // kQmvRowsPerCall rows a launch (rt_qmv_rows.h, H-ROWS-SPILL); each row keeps the bits it has alone.
         for (int at = 0; at < N; at += kQmvRowsPerCall) {
             const int to = std::min(N, at + kQmvRowsPerCall);
@@ -932,9 +859,9 @@ private:
         }
         return mx::reshape(y.size() == 1 ? y[0] : mx::concatenate(y, 0, *s_), {N, 1, q.weight.shape(0)}, *s_);
     }
-    // Whether every matrix of the model's decode step has the kernel linear_rows uses.
+    // Whether linear_rows can run every matrix of the model's decode step: on Metal the row kernel must take it, off
+    // Metal linear() takes any. The feed-forward must be dense either way.
     bool rows_take_every_matrix() const {
-        if (!rt::kMlxMetal) return false;  // rt_qmv_rows is a Metal kernel; off Metal every row takes linear()
         std::vector<const QLinear*> all{&w_->embed_tokens};
         if (w_->lm_head) all.push_back(&*w_->lm_head);
         for (size_t i = 0; i < layers_.size(); ++i) {
@@ -946,7 +873,7 @@ private:
                 if (*q) all.push_back(&**q);
         }
         for (const QLinear* q : all)
-            if (!rt_qmv_rows_takes(q->scales, q->group, q->bits)) return false;
+            if (rt::kMlxMetal && !rt_qmv_rows_takes(q->scales, q->group, q->bits)) return false;
         return true;
     }
 
@@ -1073,6 +1000,14 @@ private:
         return linear(swiglu(linear(x, *lw.ff_gate_proj), linear(x, *lw.ff_up_proj)), *lw.ff_down_proj);
     }
 
+    mx::array sdpa(const mx::array& q, const mx::array& k, const mx::array& v, float scale, const char* mask) const {
+#if defined(MLX_VERSION_NUMERIC) && MLX_VERSION_NUMERIC >= 32005
+        return mx::fast::scaled_dot_product_attention(q, k, v, scale, -1, mask, std::nullopt, std::nullopt, false, *s_);
+#else
+        return mx::fast::scaled_dot_product_attention(q, k, v, scale, mask, std::nullopt, std::nullopt, false, *s_);
+#endif
+    }
+
     // Full attention. x [1, L, H]. Context is either past_k/past_v [1, Hkv, C, D] (gathered), or kv_pool with
     // block_table_u32 (paged kernel, single-token steps only).
     mx::array attention(const mx::array& x, uint32_t li, uint32_t ctx, const std::optional<mx::array>& past_k,
@@ -1140,13 +1075,7 @@ private:
         } else {
             auto keys = past_k ? mx::concatenate({*past_k, k}, 2, *s_) : k;
             auto vals = past_v ? mx::concatenate({*past_v, v}, 2, *s_) : v;
-#if defined(MLX_VERSION_NUMERIC) && MLX_VERSION_NUMERIC >= 32005
-            y = mx::fast::scaled_dot_product_attention(q, keys, vals, Ld.attn_scale, -1, L > 1 ? "causal" : "",
-                                                        std::nullopt, std::nullopt, false, *s_);
-#else
-            y = mx::fast::scaled_dot_product_attention(q, keys, vals, Ld.attn_scale, L > 1 ? "causal" : "",
-                                                        std::nullopt, std::nullopt, false, *s_);
-#endif
+            y = sdpa(q, keys, vals, Ld.attn_scale, L > 1 ? "causal" : "");
             y = mx::reshape(mx::transpose(y, {0, 2, 1, 3}, *s_), {1, L, Hq * D}, *s_);
         }
         if (cfg_.attn_output_gate) y = sig_mul(y, gate);
@@ -1355,12 +1284,27 @@ private:
         const int cd = 2 * Hk * Dk + Hv * Dv;
         if (!snap_in)
             return {mx::zeros({1, Hv, Dv, Dk}, mx::float32, *s_), mx::zeros({1, K - 1, cd}, mx::bfloat16, *s_)};
+        if (const HeldState* held = snapshots.held(*snap_in))
+            return {held->at(state_off_[li]), held->at(state_off_[li] + uint64_t(Hv) * Dv * Dk)};
         const int row = int(snap_in->index);
         const uint64_t st_at = state_off_[li], cv_at = st_at + uint64_t(Hv) * Dv * Dk, end = cv_at + uint64_t(K - 1) * cd;
         const mx::array& pool = snapshots.device_array();
         return {mx::reshape(mx::slice(pool, {row, int(st_at)}, {row + 1, int(cv_at)}, *s_), {1, Hv, Dv, Dk}, *s_),
                 mx::astype(mx::reshape(mx::slice(pool, {row, int(cv_at)}, {row + 1, int(end)}, *s_), {1, K - 1, cd}, *s_),
                            mx::bfloat16, *s_)};
+    }
+
+    // Rows [0, ctx) of one layer's K and V, [1, Hkv, ctx, D] each, gathered from the pages `table` (int32) names.
+    std::pair<mx::array, mx::array> gather_kv(const PagePool& pages, uint64_t base, const mx::array& table, uint32_t ctx,
+                                              int Hkv, int D) const {
+        const int P = int(layout_.page_tokens), count = int(pages.page_count()), blocks = int(table.size());
+        mx::array slot = mx::slice(pages.device_array(), {0, int(base)},
+                                   {count, int(base + 2ull * uint64_t(P) * uint64_t(Hkv) * uint64_t(D))}, *s_);
+        slot = mx::reshape(slot, {count, 2, P, Hkv, D}, *s_);
+        mx::array got = mx::transpose(mx::take(slot, table, 0, *s_), {1, 3, 0, 2, 4}, *s_);
+        got = mx::reshape(got, {2, Hkv, blocks * P, D}, *s_);
+        return {mx::slice(got, {0, 0, 0, 0}, {1, Hkv, int(ctx), D}, *s_),
+                mx::slice(got, {1, 0, 0, 0}, {2, Hkv, int(ctx), D}, *s_)};
     }
 
     // x [1, L, H] is the embedded input. `ctx` rows are in the pool. With `prev`, the step before this one is still
@@ -1402,21 +1346,9 @@ private:
                 std::optional<mx::array> pk, pv;
                 if (ctx > 0 && !paged_layer) {
                     const auto tg = clk::now();
-                    const mx::array& pool = pages.device_array();
-                    const uint32_t num_blocks = (ctx + P - 1) / P;
-                    if (!idx_arr) {
-                        std::vector<int32_t> b_idx(num_blocks);
-                        for (uint32_t b = 0; b < num_blocks; ++b) b_idx[b] = int32_t(blocks[b].index);
-                        idx_arr.emplace(b_idx.data(), mx::Shape{int(num_blocks)}, mx::int32);
-                    }
-                    mx::array slot_slice = mx::slice(pool, {0, int(kv_s.base)},
-                                                     {int(pages.page_count()), int(kv_s.base + 2ull * P * Hkv * D)}, *s_);
-                    slot_slice = mx::reshape(slot_slice, {int(pages.page_count()), 2, int(P), Hkv, D}, *s_);
-                    mx::array gathered = mx::take(slot_slice, *idx_arr, 0, *s_);
-                    gathered = mx::transpose(gathered, {1, 3, 0, 2, 4}, *s_);
-                    gathered = mx::reshape(gathered, {2, Hkv, int(num_blocks * P), D}, *s_);
-                    pk.emplace(mx::slice(gathered, {0, 0, 0, 0}, {1, Hkv, int(ctx), D}, *s_));
-                    pv.emplace(mx::slice(gathered, {1, 0, 0, 0}, {2, Hkv, int(ctx), D}, *s_));
+                    auto past = gather_kv(pages, kv_s.base, *idx_arr, ctx, Hkv, D);
+                    pk.emplace(std::move(past.first));
+                    pv.emplace(std::move(past.second));
                     so.gather_ms += ms(tg, clk::now());
                 }
                 if (paged_layer) ++so.attn_paged;
@@ -1467,7 +1399,7 @@ private:
             tokens.push_back(s.tokens[0]);
             std::vector<uint32_t> idx((s.ctx + P - 1) / P);
             for (size_t b = 0; b < idx.size(); ++b) idx[b] = s.blocks[b].index;
-            tables.emplace_back(idx.data(), mx::Shape{int(idx.size())}, mx::uint32);
+            tables.emplace_back(idx.data(), mx::Shape{int(idx.size())}, rt::kMlxMetal ? mx::uint32 : mx::int32);
         }
         auto picked = [&] {
             std::vector<mx::array> t;
@@ -1503,26 +1435,37 @@ private:
                     const int ctx = int(in[size_t(i)].ctx);
                     // Rows not in the pool: this step's own, after prev's when there is one.
                     const int fresh = prev ? 2 : 1, pos = ctx + fresh - 1;
-                    const auto sel = rt::paged_sdpa_select(arch_, pos + 1, Hq, Hkv, 1, D);
-                    if (sel.kind == rt::PagedSdpaSelect::kUnsupported)
-                        fail(RT_UNSUPPORTED, Diag("mlx executor: attn_read PAGED_DECODE has no kernel for this step")
-                                                 .kv("layer", li).kv("keys", uint32_t(pos + 1)).kv("q_heads", Hq)
-                                                 .kv("kv_heads", Hkv).kv("head_dim", D)
-                                                 .kv("gpu_architecture", arch_.empty() ? std::string("unknown") : arch_));
                     auto turn = [&](const mx::array& a) {
                         return mx::fast::rope(a, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
                     };
-                    auto qi = turn(mx::reshape(row_of(q, i), {Hq, 1, D}, *s_));
                     auto ki = turn(mx::transpose(row_of(k, i), {0, 2, 1, 3}, *s_));
                     auto vi = mx::transpose(row_of(v, i), {0, 2, 1, 3}, *s_);
-                    const rt::PagedKvView view{&pages.device_array(), &tables[size_t(i)], uint32_t(ctx), P,
-                                               uint32_t(layout_.page_floats()), uint32_t(kv_s.base)};
                     mx::array kr = ki, vr = vi;
                     if (prev) {
                         const KvOut& p = (*prev)[size_t(i)].kv_out[so[size_t(i)].kv_out.size()];
                         kr = mx::concatenate({p.k, ki}, 2, *s_);
                         vr = mx::concatenate({p.v, vi}, 2, *s_);
                     }
+                    if (!rt::kMlxMetal) {
+                        // As attention() reads a gathered past, one sequence a call.
+                        auto past = gather_kv(pages, kv_s.base, tables[size_t(i)], uint32_t(ctx), Hkv, D);
+                        auto o = sdpa(turn(mx::transpose(row_of(q, i), {0, 2, 1, 3}, *s_)),
+                                      mx::concatenate({past.first, kr}, 2, *s_),
+                                      mx::concatenate({past.second, vr}, 2, *s_), Ld.attn_scale, "");
+                        y.push_back(mx::reshape(mx::transpose(o, {0, 2, 1, 3}, *s_), {1, 1, Hq * D}, *s_));
+                        so[size_t(i)].kv_out.push_back({li, ki, vi});
+                        ++so[size_t(i)].attn_gather;
+                        continue;
+                    }
+                    const auto sel = rt::paged_sdpa_select(arch_, pos + 1, Hq, Hkv, 1, D);
+                    if (sel.kind == rt::PagedSdpaSelect::kUnsupported)
+                        fail(RT_UNSUPPORTED, Diag("mlx executor: attn_read PAGED_DECODE has no kernel for this step")
+                                                 .kv("layer", li).kv("keys", uint32_t(pos + 1)).kv("q_heads", Hq)
+                                                 .kv("kv_heads", Hkv).kv("head_dim", D)
+                                                 .kv("gpu_architecture", arch_.empty() ? std::string("unknown") : arch_));
+                    auto qi = turn(mx::reshape(row_of(q, i), {Hq, 1, D}, *s_));
+                    const rt::PagedKvView view{&pages.device_array(), &tables[size_t(i)], uint32_t(ctx), P,
+                                               uint32_t(layout_.page_floats()), uint32_t(kv_s.base)};
                     auto o = rt::paged_sdpa(qi, mx::reshape(kr, {Hkv, fresh, D}, *s_),
                                             mx::reshape(vr, {Hkv, fresh, D}, *s_), view, Ld.attn_scale, sel,
                                             *s_);
@@ -1743,7 +1686,7 @@ private:
         const StepIn in = prepare(plan, i, pages, snapshots);
         const rt_seq_plan& s = *in.plan;
         const std::vector<uint32_t>& tokens = in.tokens;
-        const uint32_t ctx = in.ctx, L = uint32_t(tokens.size()), P = layout_.page_tokens;
+        const uint32_t ctx = in.ctx, L = uint32_t(tokens.size());
         const rt_page_ref* blocks = in.blocks;
         const bool has_snap_in = in.has_snap_in, gpu_greedy = in.gpu_greedy;
         if (s.draft_count > 0) {
@@ -1957,7 +1900,6 @@ private:
             commits.reserve(st_out.size());
             for (const StOut& o : st_out) commits.emplace_back(o.state, o.conv);
             const int s_idx = int(s.snapshot_out.index);
-            // S1: host write into the persistent snapshot row (no take, concatenate, slice_update or re-eval).
             // The row is float32; bfloat16 values widen into it exactly, any other type is refused.
             for (size_t ci = 0; ci < commits.size(); ++ci)
                 for (const mx::array* c : {&commits[ci].first, &commits[ci].second})
@@ -1976,13 +1918,14 @@ private:
                 mx::eval(pend);
                 mx::synchronize(*s_);
             }
-            float* row = static_cast<float*>(snapshots.host_row(uint32_t(s_idx)));
-            rt_parallel_for(st_out.size(), [&](size_t ci) {
+            // Packet RES: the slot keeps the arrays themselves; the store writes its row only when something needs it.
+            HeldState held;
+            for (size_t ci = 0; ci < st_out.size(); ++ci) {
                 const uint64_t off = state_off_[st_out[ci].layer];
-                const uint64_t st_n = commits[ci].first.size();
-                rt_copy_flat_f32(commits[ci].first, row + off);
-                rt_copy_flat_f32(commits[ci].second, row + off + st_n);
-            });
+                held.parts.push_back({off, commits[ci].first});
+                held.parts.push_back({off + commits[ci].first.size(), commits[ci].second});
+            }
+            snapshots.hold(uint32_t(s_idx), std::move(held));
         }
         so.status = RT_OK;
     }

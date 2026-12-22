@@ -7,8 +7,9 @@
 //! A step's receipt holds the digest of the recurrent state after it, tens of
 //! megabytes on a hybrid model, and every receipt is chained to the one
 //! before. [`LogWriter`] takes that work off the thread that drives the
-//! engine: the driver copies the state's bytes out, since the next step may
-//! reuse the snapshot, and hands them over with the rest of the receipt.
+//! engine: the driver takes a lease on the state's arrays (packet RES) or,
+//! where the engine has only the snapshot's own memory, which the next step may
+//! reuse, a copy of its bytes, and hands that over with the rest of the receipt.
 //! [`DIGESTERS`] threads compute the digests, one state each, and one thread
 //! appends, in the order the driver sent, waiting for each step's digest. So
 //! the log holds the bytes it held when the driver wrote it itself: a digest
@@ -30,11 +31,12 @@
 //! - **State buffers come back.** Once a state is digested its buffer is
 //!   returned and [`LogWriter::buffer`] hands it out again, so the driver's
 //!   copy lands in memory that is already mapped (no allocation, zero-fill or
-//!   page faults on the driver's thread). At most `QUEUE + 2` spares are kept;
+//!   page faults on the driver's thread). A lease ends there instead. At most `QUEUE + 2` spares are kept;
 //!   one more is freed, so a driver that takes none back holds no more.
 
 use crate::policy::refuse;
 use om_core::{CoreLog, Identity, KernelBinding, RequestClose, RequestOpen, StepDraft};
+use om_engine_sys::engine::StateLease;
 use om_ir::core::{Reported, RequestMeasured, StepMeasured};
 use om_ir::harness::Digest32;
 use om_ir::OmError;
@@ -48,10 +50,16 @@ pub(crate) const QUEUE: usize = 4;
 /// Four is the queue: no more states than that wait at once for long.
 const DIGESTERS: usize = 4;
 
+/// The state after a step, in the driver's hands.
+pub(crate) enum State {
+    Copied(Vec<u8>),
+    Leased(StateLease),
+}
+
 /// A state to digest, and where its digest goes.
 struct Job {
-    bytes: Vec<u8>,
-    to: SyncSender<Digest32>,
+    state: State,
+    to: SyncSender<Result<Digest32, OmError>>,
 }
 
 enum Op {
@@ -61,7 +69,7 @@ enum Op {
         draft: Box<StepDraft>,
         /// The digest of the state after the step, once a digester has it;
         /// the writer puts it in the draft. `None` leaves the draft as it is.
-        state: Option<Receiver<Digest32>>,
+        state: Option<Receiver<Result<Digest32, OmError>>>,
         measured: StepMeasured,
     },
     Finish {
@@ -91,14 +99,22 @@ fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<V
     loop {
         // The lock is held while waiting for a job and not while digesting.
         // It cannot be poisoned by a digest, only by a panic in `recv`.
-        let Ok(Ok(Job { bytes, to })) = jobs.lock().map(|j| j.recv()) else {
+        let Ok(Ok(Job { state, to })) = jobs.lock().map(|j| j.recv()) else {
             return;
         };
-        let digest = identity.tag_state(&bytes).digest();
-        // Back before the digest is out, so a driver that has seen the step
-        // in the log finds the buffer. Freed when the spares are full or the
-        // driver has gone.
-        let _ = spare.try_send(bytes);
+        // The state goes back before its digest is out, so a driver that has
+        // seen the step in the log finds the buffer.
+        let digest = match state {
+            State::Copied(bytes) => {
+                let digest = identity.tag_state(&bytes).digest();
+                // Freed when the spares are full or the driver has gone.
+                let _ = spare.try_send(bytes);
+                Ok(digest)
+            }
+            State::Leased(mut lease) => lease
+                .parts()
+                .map(|parts| identity.tag_state_parts(&parts).digest()),
+        };
         // The writer has gone, or dropped the step after a refusal.
         let _ = to.send(digest);
     }
@@ -114,7 +130,7 @@ fn apply(log: &mut CoreLog, op: Op) -> Result<(), OmError> {
             measured,
         } => {
             if let Some(digest) = state {
-                let digest = digest.recv().map_err(|_| gone())?;
+                let digest = digest.recv().map_err(|_| gone())??;
                 draft.state_after = Reported::Value(Some(digest));
             }
             log.record_step(request, *draft, measured).map(drop)
@@ -227,16 +243,16 @@ impl LogWriter {
         &self,
         request: u64,
         draft: StepDraft,
-        state: Option<Vec<u8>>,
+        state: Option<State>,
         measured: StepMeasured,
     ) -> Result<(), OmError> {
         self.ok()?;
         // The digest starts now, while earlier steps are still queued.
         let state = match state {
-            Some(bytes) => {
+            Some(state) => {
                 let (to, digest) = sync_channel(1);
                 let jobs = self.jobs.as_ref().ok_or_else(gone)?;
-                jobs.send(Job { bytes, to }).map_err(|_| gone())?;
+                jobs.send(Job { state, to }).map_err(|_| gone())?;
                 Some(digest)
             }
             None => None,
@@ -384,7 +400,7 @@ mod tests {
             w.step(
                 r,
                 draft(k / 2, Reported::Value(None)),
-                Some(bytes),
+                Some(State::Copied(bytes)),
                 measured(),
             )
             .unwrap();
@@ -417,7 +433,8 @@ mod tests {
             plain
                 .record_step(1, draft(k, Reported::Value(Some(tag))), measured())
                 .unwrap();
-            w.step(1, draft(k, Reported::Value(None)), Some(bytes), measured())
+            let state = Some(State::Copied(bytes));
+            w.step(1, draft(k, Reported::Value(None)), state, measured())
                 .unwrap();
         };
         assert_eq!(w.buffer().capacity(), 0, "none before a state is sent");

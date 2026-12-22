@@ -171,6 +171,7 @@ pub(crate) fn build_engine(
         Executor::Mlx(source) => {
             let mut engine = mlx_engine(identity, spec, source, pool)?;
             engine.set_overlap(source.overlap)?;
+            engine.set_state_residency(source.state_residency)?;
             if let Some(bytes) = source.cache_limit_bytes {
                 engine.set_cache_limit(bytes)?;
             }

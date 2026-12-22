@@ -58,7 +58,7 @@
 
 use crate::config::{EngineSpec, Executor};
 use crate::policy::refuse;
-use crate::writer::LogWriter;
+use crate::writer::{LogWriter, State};
 use om_core::{CoreLog, Identity, KernelBinding, RequestClose, StepDraft};
 use om_engine_sys::engine::{AttnRead, Engine, PageId, SnapshotId, StepReport, TestArm};
 use om_ir::core::{
@@ -749,13 +749,23 @@ impl Recorder {
                         format!("plan_id={}, request={id}", plan.plan_id()),
                     ));
                 }
-                // Copied now, because the next step may reuse the snapshot;
-                // digested by the writer. With a capture, the copy the
-                // engine took as the step finished.
-                let mut bytes = self.log.buffer();
-                match &report.capture {
-                    None => engine.read_snapshot_into(snap, &mut bytes)?,
-                    Some(c) => {
+                // Digested by the writer, from the step's own arrays where the
+                // engine still has them (packet RES). Else copied now, because
+                // the next step may reuse the snapshot. With a capture, the
+                // copy the engine took as the step finished.
+                let lease = match &report.capture {
+                    None => engine.lease_snapshot(snap)?,
+                    Some(_) => None,
+                };
+                let state = match (lease, &report.capture) {
+                    (Some(lease), _) => State::Leased(lease),
+                    (None, None) => {
+                        let mut bytes = self.log.buffer();
+                        engine.read_snapshot_into(snap, &mut bytes)?;
+                        State::Copied(bytes)
+                    }
+                    (None, Some(c)) => {
+                        let mut bytes = self.log.buffer();
                         let copy = c.snapshot(snap).ok_or_else(|| {
                             refuse(
                                 "drive.record",
@@ -765,9 +775,10 @@ impl Recorder {
                         })?;
                         bytes.clear();
                         bytes.extend_from_slice(copy);
+                        State::Copied(bytes)
                     }
-                }
-                Some(bytes)
+                };
+                Some(state)
             } else {
                 None
             };
@@ -1709,6 +1720,7 @@ mod tests {
                     ignored_prefixes: vec![],
                 },
                 overlap: false,
+                state_residency: false,
                 cache_limit_bytes: None,
             })),
             kernels: Some(one.clone()),

@@ -350,9 +350,14 @@ pub struct MlxConfig {
     pub ingress: usize,
     pub queue: usize,
     pub regulator: RegulatorChoice,
-    /// The overlapped step (packet S-7b): with one sequence running, its next
-    /// step is enqueued before the token of this one is read.
+    /// The overlapped step (packets S-7b, RES): when every running sequence
+    /// is decoding, the next step of each is enqueued before the tokens of
+    /// this one are read.
     pub overlap: bool,
+    /// Whether a sequence's recurrent state stays the arrays its last step
+    /// made, instead of being copied to the snapshot pool every step (packet
+    /// RES, ONE_MIND.md 8.4.25). The bytes and the replies are the same.
+    pub state_residency: bool,
     /// Prefix reuse (`--prefix`, packet DAG-2b): `Off` (the default) or `Dag`.
     /// The page index is refused: it can hand a block that decode steps wrote
     /// to a prompt that would have prefilled it, and then the bytes differ.
@@ -388,6 +393,7 @@ impl Default for MlxConfig {
             queue: 128,
             regulator: RegulatorChoice::Shadow,
             overlap: true,
+            state_residency: true,
             prefix: PrefixChoice::Off,
             checkpoint_stride: None,
             pipeline_depth: 1,
@@ -750,8 +756,10 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                     ..settings(&facts)
                 },
                 // Serving sets this from its own flag. `verify-run` leaves it
-                // off, so a record is replayed without the overlapped step.
+                // off, so a record is replayed without the overlapped step
+                // and with every state in its pool row.
                 overlap: false,
+                state_residency: false,
                 // No bound is stated yet: that waits on H-MEM-1 (ONE_MIND.md
                 // 8.4.22). MLX's default stands.
                 cache_limit_bytes: None,
@@ -988,6 +996,7 @@ pub fn start(
     } = attached;
     if let Executor::Mlx(source) = &mut spec.executor {
         source.overlap = cfg.overlap;
+        source.state_residency = cfg.state_residency;
     }
     let planned = plan_sourced(
         &spec.model.facts(),
