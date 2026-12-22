@@ -350,6 +350,7 @@ mod live {
                 dir: &checkpoint.dir,
                 description: &checkpoint.description,
                 weights: &weights,
+                stated_conventions: &weights.conventions,
                 weights_digest,
                 kernel_answer: if args.unjudged {
                     None
