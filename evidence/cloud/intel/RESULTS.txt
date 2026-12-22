@@ -1,0 +1,56 @@
+AtomaIntelligence on a real checkpoint, cloud host, MLX CPU build (2026-12-22)
+CPU timings are not speed results, so none is given.
+
+model   mlx-community/Qwen3.5-0.8B-4bit, weights digest (om-weights-digest-v1)
+        b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469
+machine os=linux arch=x86_64 logical_cores=4 perf_cores=not-reported memory_bytes=16868519936 page_bytes=4096 backends=reference+mlx, MLX 0.32.5 CPU
+code    branch claude/project-thread-vsifyu, merge of INT-1 to INT-6
+
+commands
+  OM_MLX_ROOT=<mlx 0.32.5> OM_MLX_DEVICE=cpu OM_MLX_VERSION=0.32.5 \
+    cargo +1.100.1 build --release -p om-server --features mlx --bin om-server
+  om-server --listen 127.0.0.1:8199 --engine mlx --model MODEL --run-dir runN \
+    --context 1024 --sched-policy fcfs-lane+width --width-costs FILE
+  each run: 4 concurrent POST /v1/generate, prompt_tokens [9707,11,1879,101..104],
+  max_new_tokens 24; then SIGTERM
+  om-server verify-run --engine mlx --run-dir runN --manifest-digest HEX --model MODEL
+
+activation digest from GET /v1/engine
+  run 1, no width file      9ddb2c6ea9774eedd97a0704d12a676852b692eed3f9acd56706f6e0180c8b4d
+  start 3, another new file 9ddb2c6ea9774eedd97a0704d12a676852b692eed3f9acd56706f6e0180c8b4d
+  run 2, run 1's width file 5b6a3c1202b70e7d3cd160b0cbd5217d607e6e8879b796349e35890008e8dd9d
+entries: 3014 in run 1, 3015 in run 2; the one not in both is width_seeds.
+activation.bin: 934340 bytes in run 1.
+
+replies: the 4 token lists of run 1 equal those of run 2.
+
+  "tokens":[11,1879,40,11,1879,46,11,1879,36,11,1879,32,11,1879,57,11,1879,44,11,1879,50,11,1879,35]
+  "tokens":[11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879]
+  "tokens":[11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879]
+  "tokens":[11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879,11,1879]
+
+== run 1
+om-server: run verified (dir=run1, manifest=7b4a2d96b81dff5e9c1633c1ab895909dc052a63b090ea9154db6938a8c3720d)
+  inputs=163 plans_rerun=79 plans_failed_as_logged=0 decisions=254 core_entries=100 regulator_receipts=107
+  regulator_mode=Shadow identity=b7bab6a72cdd0de4689a33a7ec60e68a4c903e3f5191694172c98fd8c580c2e0
+  activation=9ddb2c6ea9774eedd97a0704d12a676852b692eed3f9acd56706f6e0180c8b4d
+  pipeline_depth=1 no_step_ahead=recurrent_layers
+  the replay ran every plan again on a fresh MLX engine over MODEL
+exit 0
+== run 2, seeded from run 1's width file
+om-server: run verified (dir=run2, manifest=ff36d363e36876c19cae42c5c515f9754406660907578a78c105c278f7e4773c)
+  inputs=139 plans_rerun=67 plans_failed_as_logged=0 decisions=218 core_entries=100 regulator_receipts=107
+  regulator_mode=Shadow identity=b7bab6a72cdd0de4689a33a7ec60e68a4c903e3f5191694172c98fd8c580c2e0
+  activation=5b6a3c1202b70e7d3cd160b0cbd5217d607e6e8879b796349e35890008e8dd9d
+  pipeline_depth=1 no_step_ahead=recurrent_layers
+  the replay ran every plan again on a fresh MLX engine over MODEL
+exit 0
+== run 2, one bit of activation.bin flipped
+om-server: run NOT verified (dir=t1): drive.verify: file=activation.bin: drive.activation: the activation's digest does not match its bytes (offset=934435, stored=5b6a3c1202b70e7d3cd160b0cbd5217d607e6e8879b796349e35890008e8dd9d, computed=cbadcab8b38914ca392d8616265b938722e00248e02ebbe3da70d0abd92b490b)
+exit 1
+== run 2 with run 1's activation.bin
+om-server: run NOT verified (dir=t2): drive.verify: the activation file is not the one the manifest binds (file=activation.bin, offset=0, file_digest=9ddb2c6ea9774eedd97a0704d12a676852b692eed3f9acd56706f6e0180c8b4d, manifest=5b6a3c1202b70e7d3cd160b0cbd5217d607e6e8879b796349e35890008e8dd9d)
+exit 1
+== run 2 without activation.bin
+om-server: run NOT verified (dir=t3): drive.verify: the activation file is not the one the manifest binds (file=activation.bin, offset=0, file_digest=none, manifest=5b6a3c1202b70e7d3cd160b0cbd5217d607e6e8879b796349e35890008e8dd9d)
+exit 1
