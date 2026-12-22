@@ -678,7 +678,7 @@ use om_harness::agent::{LibraryPort, TurnPort};
 use om_harness::{
     replay_loop, run_loop, run_loop_ports, run_loop_verified, sha256, CallLimits, DirStore, Engine,
     EnginePort, Executor, LoopFault, LoopLog, LoopPorts, ModelPort, ProcessConfig, ProcessExecutor,
-    ToolExecutor,
+    ToolExecutor, VerifierPort,
 };
 use om_harness_mcp::{
     file_sha256, split as mcp_split, tool_offer, EngineeringVerifier, McpConfig, McpShared,
@@ -687,6 +687,9 @@ use om_harness_mcp::{
 use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
 use om_harness_model::code_command::{code_command, graph_lines, linked_workspace};
 use om_harness_model::coord_run::{self, CoordFlags, CoordRun};
+use om_harness_model::gate::{
+    gate_line, parse_gate, ready, Gate, ReadyGate, TestCommandVerifier, TEST_COMMAND,
+};
 use om_harness_model::http::Url;
 use om_harness_model::slice_command::{
     canonical_exclusions, commit_hex, exclusion_flag, manifest_command, run_slice, slice_command,
@@ -735,6 +738,9 @@ struct Args {
     no_lane: bool,
     archive: Option<(u16, u32)>,
     verifier: Option<Vec<u8>>,
+    /// `--gate FILE` (packet COORD-4): the test command of the verifier
+    /// `test_command`, read and checked.
+    gate: Option<Gate>,
     mcp: Option<McpArgs>,
     judges: Vec<Judge>,
     campaign: Option<String>,
@@ -897,8 +903,9 @@ fn turn_port_name_ok(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-/// The one checker built (packet PH-2).
-const VERIFIERS: [&str; 1] = ["engineering_verify"];
+/// The checkers built: packet PH-2's, and the test command of packet
+/// COORD-4.
+const VERIFIERS: [&str; 2] = ["engineering_verify", TEST_COMMAND];
 
 fn digest_hex(name: &str, text: &str) -> Result<Digest32, String> {
     let bytes = text.as_bytes();
@@ -922,7 +929,7 @@ fn usage(why: &str) -> ExitCode {
          [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] \
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
-         [--verifier engineering_verify] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
+         [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
          [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
@@ -955,6 +962,7 @@ fn usage(why: &str) -> ExitCode {
          --symbol-pins              a reset pins the symbols the run read of each file it hands in, not the whole file (plan version 15; needs --code and --graph-depth)\n  \
          --library URL              the tool library_query asks the hosted research library at URL, read-only (plan version 16; https, or http to loopback; needs --library-collection)\n  \
          --key-env NAME             the variable holding the library's key; its value is never printed or recorded (needs --library)\n  \
+         --verifier test_command    the finish check runs the command of --gate FILE (om-loop gate v1: program, arg, wall-seconds, env, inherit, expect-output lines) in the workspace, by its argument list, never a shell; a pass is status 0 within its wall (needs --workspace)\n  \
          --coord-agent NAME         a coordinated run (plan version 19, the tool propose) on the spool bus of NAME under --coord-spool DIR; needs --coord-wait-ms and --stall-limit or --coord-nudges\n\
          \n\
          om-loop mind open|mint|withdraw|write-behind|show --dir DIR ...  the persistent embedded mind \
@@ -985,6 +993,7 @@ fn parse_args() -> Result<Args, String> {
     let mut archive_trigger: Option<u16> = None;
     let mut archive_keep: Option<u32> = None;
     let mut verifier = None;
+    let mut gate_file: Option<PathBuf> = None;
     let mut mcp_server: Option<PathBuf> = None;
     let mut mcp_sha256 = None;
     let mut mcp_tools: Vec<String> = Vec::new();
@@ -1080,11 +1089,12 @@ fn parse_args() -> Result<Args, String> {
                 let name = value("--verifier")?;
                 if !VERIFIERS.contains(&name.as_str()) {
                     return Err(format!(
-                        "no finish checker is called {name:?}; the one built is engineering_verify"
+                        "no finish checker is called {name:?}; the ones built are engineering_verify and test_command"
                     ));
                 }
                 verifier = Some(name.into_bytes());
             }
+            "--gate" => gate_file = Some(PathBuf::from(value("--gate")?)),
             "--mcp-server" => mcp_server = Some(PathBuf::from(value("--mcp-server")?)),
             "--mcp-server-sha256" => {
                 mcp_sha256 = Some(digest_hex(
@@ -1307,6 +1317,34 @@ fn parse_args() -> Result<Args, String> {
             )
         }
         (None, _) => return Err("--mcp-server-sha256 and --mcp-tool need --mcp-server".to_string()),
+    };
+    // Packet COORD-4: the test command needs its gate file and the
+    // workspace it runs in; a gate file needs that verifier.
+    let test_command = verifier.as_deref() == Some(TEST_COMMAND.as_bytes());
+    let gate = match (gate_file, test_command) {
+        (None, false) => None,
+        (Some(_), false) => {
+            return Err(
+                "--gate needs --verifier test_command: the gate is that verifier's command"
+                    .to_string(),
+            )
+        }
+        (None, true) => {
+            return Err(
+                "--verifier test_command needs --gate FILE, the command it runs".to_string(),
+            )
+        }
+        (Some(file), true) => {
+            if workspace_dir.is_none() {
+                return Err(
+                    "--verifier test_command needs --workspace: the gate runs in the run's workspace"
+                        .to_string(),
+                );
+            }
+            let bytes = fs::read(&file)
+                .map_err(|e| format!("cannot read the gate file {}: {e}", file.display()))?;
+            Some(parse_gate(&bytes)?)
+        }
     };
     if stall_limit.is_some() && verifier.is_none() {
         return Err(
@@ -1554,6 +1592,7 @@ fn parse_args() -> Result<Args, String> {
         no_lane,
         archive,
         verifier,
+        gate,
         mcp,
         judges,
         campaign,
@@ -1848,6 +1887,12 @@ fn plan_for(
         None => (
             b"End the task. Call it alone, after you have seen the results you need. Its summary is your claim about what you did; it is not checked here.",
             b"What you did and what you found.",
+        ),
+        // Packet COORD-4: the test command checks the workspace, not the
+        // summary.
+        Some(name) if name.as_slice() == TEST_COMMAND.as_bytes() => (
+            b"End the task. Call it alone, after you have changed the workspace as the task asks. Before the run ends the task's test command is run in the workspace; if it fails you are shown its exit status and the end of its output, and the task goes on.",
+            b"What you changed and why the test command should now pass. It is not what is checked: the test command is.",
         ),
         Some(_) => (
             b"End the task. Call it alone, after you have seen the results you need. Its summary is checked before the run ends; if the check finds faults you are shown them and the task goes on.",
@@ -2590,6 +2635,13 @@ fn run(args: Args) -> Result<(), String> {
         None => None,
         Some((dir, _, _)) => Some(DirWorkspace::open(dir).map_err(|e| e.to_string())?),
     };
+    // Packet COORD-4: the gate's program found and its environment read
+    // before anything is written; it runs in the workspace.
+    let gate: Option<ReadyGate> = match (&args.gate, &args.workspace) {
+        (None, _) => None,
+        (Some(g), Some((dir, _, _))) => Some(ready(g.clone(), dir, &|k| std::env::var_os(k))?),
+        (Some(_), None) => return Err("--verifier test_command needs --workspace".to_string()),
+    };
     // Packet COORD-3: the spool endpoint, whose queues must be empty, before
     // the run's own files are written.
     let mut bus = match &args.coord {
@@ -2808,16 +2860,21 @@ fn run(args: Args) -> Result<(), String> {
     let mut tools = EnginePort::new(&engine);
 
     let started = SystemTime::now();
+    // The checker the plan names: the test command when a gate is given,
+    // otherwise the one of packet PH-2.
+    let mut checker: Box<dyn VerifierPort> = match &gate {
+        Some(g) => Box::new(TestCommandVerifier { gate: g.clone() }),
+        None => Box::new(EngineeringVerifier),
+    };
     let ran = if memory.is_some()
         || workspace.is_some()
         || turn_port.is_some()
         || library.is_some()
         || bus.is_some()
     {
-        let mut checker = EngineeringVerifier;
         let ports = LoopPorts {
             verifier: if plan.parts().verifier.is_some() {
-                Some(&mut checker)
+                Some(checker.as_mut())
             } else {
                 None
             },
@@ -2830,15 +2887,15 @@ fn run(args: Args) -> Result<(), String> {
         };
         run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
     } else if plan.parts().verifier.is_some() {
-        // The one checker `--verifier` accepts.
-        let mut checker = EngineeringVerifier;
+        // A run with no workspace: the checker of packet PH-2 (the test
+        // command needs a workspace, which the argument check holds).
         run_loop_verified(
             &plan,
             &mut port,
             &mut tools,
             &mut clock,
             &mut store,
-            &mut checker,
+            checker.as_mut(),
         )
     } else {
         run_loop(&plan, &mut port, &mut tools, &mut clock, &mut store)
@@ -2888,6 +2945,7 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&mcp_lines(&args, turn_port.as_ref()));
             text.push_str(&library_lines(&plan, library.as_ref()));
             text.push_str(&executor_lines(&args));
+            text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
             text.push_str(&coord_lines(&args));
             text.push_str(&builtin_lines(&args, &plan, &engine));
             text.push_str(&model_end_lines(&plan));
@@ -2952,6 +3010,7 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&mcp_lines(&args, turn_port.as_ref()));
     text.push_str(&library_lines(&plan, library.as_ref()));
     text.push_str(&executor_lines(&args));
+    text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
     text.push_str(&coord_lines(&args));
     text.push_str(&builtin_lines(&args, &plan, &engine));
     text.push_str(&model_end_lines(&plan));
@@ -3067,6 +3126,11 @@ fn main() -> ExitCode {
         Some("arms") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return om_harness_model::arms::arms_command(&rest);
+        }
+        // Packet COORD-4: one run of a gate file, as the verifier runs it.
+        Some("gate") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_harness_model::gate::gate_command(&rest);
         }
         // Packet DISPATCH: the dispatcher of a decomposition's slices.
         Some("dispatch") => {
