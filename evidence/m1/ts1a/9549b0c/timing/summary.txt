@@ -1,0 +1,70 @@
+EXPLORATORY, not a ledger row: R-035's 4,000-byte one-stream cell, 256 new tokens
+run                  first token ms  decode tok/s  swap MB before/after
+r0-8bit-A               1411.32         50.76  1499.12/1499.12 therm 0
+r0-8bit-B               1399.79         47.10  1499.12/1499.12 therm 0
+r0-8bit-C               1398.52         45.76  1499.12/1499.12 therm 0
+r0-8bit-D               1329.18         45.72  1499.12/1499.12 therm 0
+r0-8bit-P               1469.28         45.15  1499.12/1499.12 therm 0
+r0-4bit-A               1377.84         73.53  1499.12/1499.12 therm 0
+r0-4bit-B               1378.88         65.98  1499.12/1499.12 therm 0
+r0-4bit-C               1390.25         61.90  1499.12/1499.12 therm 0
+r0-4bit-D               1304.05         60.88  1499.12/1499.12 therm 0
+r0-4bit-P               1445.67         59.77  1499.12/1499.12 therm 0
+r1-4bit-B               1390.33         66.09  1499.12/1499.12 therm 0
+r1-4bit-C               1377.88         64.08  1499.12/1499.12 therm 0
+r1-4bit-D               1297.35         64.44  1499.12/1499.12 therm 0
+r1-4bit-P               1431.52         62.63  1499.12/1499.12 therm 0
+r1-4bit-A               1375.70         76.12  1499.12/1499.12 therm 0
+r1-8bit-B               1400.58         47.20  1499.12/1499.12 therm 0
+r1-8bit-C               1399.16         45.79  1499.12/1499.12 therm 0
+r1-8bit-D               1324.92         45.97  1491.12/1491.12 therm 0
+r1-8bit-P               1450.84         45.34  1491.12/1491.12 therm 0
+r1-8bit-A               1403.26         50.96  1491.12/1491.12 therm 0
+r2-8bit-C               1401.03         45.84  1491.12/1491.12 therm 0
+r2-8bit-D               1327.92         45.95  1491.12/1491.12 therm 0
+r2-8bit-P               1458.18         44.51  1491.12/1491.12 therm 0
+r2-8bit-A               1403.63         51.55  1467.12/1467.12 therm 0
+r2-8bit-B               1409.02         47.80  1467.12/1467.12 therm 0
+r2-4bit-C               1376.77         64.71  1467.12/1467.12 therm 0
+r2-4bit-D               1287.24         65.30  1467.12/1467.12 therm 0
+r2-4bit-P               1448.72         63.71  1467.12/1467.12 therm 0
+r2-4bit-A               1381.03         76.81  1459.12/1459.12 therm 0
+r2-4bit-B               1416.42         65.26  1459.12/1459.12 therm 0
+4bit A        first token ms  median  1377.84  low  1375.70  high  1381.03  runs 3
+4bit A        decode tok/s    median    76.12  low    73.53  high    76.81  runs 3
+4bit B        first token ms  median  1390.33  low  1378.88  high  1416.42  runs 3
+4bit B        decode tok/s    median    65.98  low    65.26  high    66.09  runs 3
+4bit C        first token ms  median  1377.88  low  1376.77  high  1390.25  runs 3
+4bit C        decode tok/s    median    64.08  low    61.90  high    64.71  runs 3
+4bit D        first token ms  median  1297.35  low  1287.24  high  1304.05  runs 3
+4bit D        decode tok/s    median    64.44  low    60.88  high    65.30  runs 3
+4bit P        first token ms  median  1445.67  low  1431.52  high  1448.72  runs 3
+4bit P        decode tok/s    median    62.63  low    59.77  high    63.71  runs 3
+8bit A        first token ms  median  1403.63  low  1403.26  high  1411.32  runs 3
+8bit A        decode tok/s    median    50.96  low    50.76  high    51.55  runs 3
+8bit B        first token ms  median  1400.58  low  1399.79  high  1409.02  runs 3
+8bit B        decode tok/s    median    47.20  low    47.10  high    47.80  runs 3
+8bit C        first token ms  median  1399.16  low  1398.52  high  1401.03  runs 3
+8bit C        decode tok/s    median    45.79  low    45.76  high    45.84  runs 3
+8bit D        first token ms  median  1327.92  low  1324.92  high  1329.18  runs 3
+8bit D        decode tok/s    median    45.95  low    45.72  high    45.97  runs 3
+8bit P        first token ms  median  1458.18  low  1450.84  high  1469.28  runs 3
+8bit P        decode tok/s    median    45.15  low    44.51  high    45.34  runs 3
+8bit distinct reply texts over all runs: 3
+8bit decode tok/s C/A median paired ratio 0.8987  by round 0.9014 0.8987 0.8894
+8bit first token ms C/A median paired ratio 0.9971  by round 0.9909 0.9971 0.9981
+8bit decode tok/s C/B median paired ratio 0.9702  by round 0.9715 0.9702 0.9591
+8bit first token ms C/B median paired ratio 0.9990  by round 0.9991 0.9990 0.9943
+8bit decode tok/s D/C median paired ratio 1.0023  by round 0.9990 1.0039 1.0023
+8bit first token ms D/C median paired ratio 0.9478  by round 0.9504 0.9469 0.9478
+8bit decode tok/s P/C median paired ratio 0.9866  by round 0.9866 0.9900 0.9710
+8bit first token ms P/C median paired ratio 1.0408  by round 1.0506 1.0369 1.0408
+4bit distinct reply texts over all runs: 2
+4bit decode tok/s C/A median paired ratio 0.8419  by round 0.8418 0.8419 0.8424
+4bit first token ms C/A median paired ratio 1.0016  by round 1.0090 1.0016 0.9969
+4bit decode tok/s C/B median paired ratio 0.9697  by round 0.9381 0.9697 0.9915
+4bit first token ms C/B median paired ratio 0.9910  by round 1.0082 0.9910 0.9720
+4bit decode tok/s D/C median paired ratio 1.0055  by round 0.9835 1.0055 1.0092
+4bit first token ms D/C median paired ratio 0.9380  by round 0.9380 0.9416 0.9350
+4bit decode tok/s P/C median paired ratio 0.9774  by round 0.9656 0.9774 0.9846
+4bit first token ms P/C median paired ratio 1.0399  by round 1.0399 1.0389 1.0523

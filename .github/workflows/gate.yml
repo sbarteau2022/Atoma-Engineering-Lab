@@ -1,20 +1,27 @@
 # The CI gate (ONE_MIND.md §8.4.5, packet H-5 restated): format check, clippy
-# with warnings denied, the workspace tests, and the om-freeze checks that are
+# with warnings denied, the tests in scope, and the om-freeze checks that are
 # certified: verify, check holes, check boundary, check doc, check prov syn.
 # Linux only; nothing here needs the M1. A step that fails fails the job, and
 # the steps run in this order so the first red step names the cause.
 
 name: gate
 
-# Runs once for a commit: on main when it lands, on a branch through its pull
-# request, and by hand (`gh workflow run gate.yml --ref <branch>`) on a branch
-# that has none. A newer push to a pull request stops the run it replaces; runs
-# on main are never stopped.
+# What a run tests (scripts/ci/scope.py). On a pull request, and on main when a
+# merge lands, the tests are those of the crates the change touches and of their
+# direct dependents; format, clippy over the workspace and the om-freeze checks
+# always run. Every test of every crate runs once a night, before the 02:17
+# review (America/Chicago), and by hand when implementations do not integrate:
+# `gh workflow run gate.yml --ref <branch>`. Owner, 2026-12-22: "it should scope
+# to the implementations .. over night reviewer can run the suite e2e or if we
+# have issues with the implementations integrating". A newer push to a pull
+# request stops the run it replaces; other runs are never stopped.
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "0 7 * * *" # 01:00 CST, 02:00 CDT
 
 concurrency:
   group: gate-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'latest' || github.sha }}
@@ -24,8 +31,45 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    name: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      crates: ${{ steps.scope.outputs.crates }}
+      touched: ${{ steps.scope.outputs.touched }}
+      packages: ${{ steps.scope.outputs.packages }}
+      native: ${{ steps.scope.outputs.native }}
+      full: ${{ steps.scope.outputs.full }}
+    steps:
+      # SHA-256 repository: see the first step of the gate job. Full history: a
+      # push to main is compared with the main it replaced.
+      - name: Check out the full history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: scope.py tests
+        run: python3 -I -B scripts/ci/tests/test_scope.py
+
+      # A pull_request run checks out the merge ref, whose first parent is the
+      # main it was built on.
+      - name: Name the crates to test
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request) python3 -I -B scripts/ci/scope.py --base 'HEAD^1' ;;
+            push) python3 -I -B scripts/ci/scope.py --base "$BEFORE" ;;
+            *) python3 -I -B scripts/ci/scope.py --full ;;
+          esac | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${PIPESTATUS[0]}"
+
   gate:
     name: fmt / clippy / test / freeze
+    needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -99,6 +143,7 @@ jobs:
       # The relay's TLS client is behind a feature the workspace build leaves
       # off; a feature CI never compiles rots (packet RELAY-1).
       - name: Clippy and the relay tests with upstream-tls, warnings denied
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-server')
         run: |
           cargo clippy --package om-server --features upstream-tls --all-targets -- -D warnings
           cargo test --package om-server --features upstream-tls --test relay
@@ -122,6 +167,7 @@ jobs:
       # takes: an empty struct inside extern "C" passed every job here and
       # failed the M1 gate of packet RES (2026-12-22). Same warnings, no link.
       - name: The portable C++ runtime and its tests under clang, warnings denied
+        if: needs.scope.outputs.native == 'true'
         run: |
           set -euo pipefail
           # test_qmv_rows_emulated compiles the Metal body of rt_qmv_rows.h as C++; take the raw string out of the
@@ -141,8 +187,11 @@ jobs:
           done < <(git ls-files 'native/rt/*.cpp')
           echo "$n files"
 
-      - name: Workspace tests
-        run: cargo test --workspace
+      - name: Tests of the crates in scope
+        if: needs.scope.outputs.packages != ''
+        env:
+          PACKAGES: ${{ needs.scope.outputs.packages }}
+        run: cargo test $PACKAGES
 
       - name: om-freeze verify
         run: cargo run --quiet --package om-freeze -- verify
@@ -224,6 +273,8 @@ jobs:
   # (tests/latency.rs, ignored by default) is run by hand in release.
   memory:
     name: om-memory with the edge feature
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.crates), 'om-memory') || contains(fromJSON(needs.scope.outputs.touched), 'om-harness-model')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -247,9 +298,11 @@ jobs:
         run: cargo fetch --locked
 
       - name: Clippy om-memory with the edge feature, warnings denied
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-memory')
         run: cargo clippy -p om-memory --features edge --all-targets -- -D warnings
 
       - name: Test om-memory with the edge feature
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-memory')
         run: cargo test -p om-memory --features edge
 
       # LOOP-2: the memory port of om-loop over the shard (om-harness-model's
@@ -268,6 +321,8 @@ jobs:
   # release.
   mind:
     name: om-mind with the surreal feature
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind') || contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') || contains(fromJSON(needs.scope.outputs.touched), 'om-harness-model')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -284,9 +339,11 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Clippy om-mind with the surreal feature, warnings denied
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind')
         run: cargo clippy -p om-mind --features surreal --all-targets -- -D warnings
 
       - name: Test om-mind with the surreal feature
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind')
         run: cargo test -p om-mind --features surreal
 
       # `om-loop mind` with the engine on (om-harness-model's `mind` forwards
@@ -301,9 +358,11 @@ jobs:
       # a real OpenTelemetry Collector is #[ignore]d here (no server binaries
       # in CI): scripts/hosted/live.sh.
       - name: Clippy om-hosted with tls and edge, warnings denied
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-hosted')
         run: cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings
 
       - name: Test om-hosted with tls and edge
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-hosted')
         run: cargo test -p om-hosted --features tls,edge
 
   # The C-family unit facts of om-code (tree-sitter and its C++ grammar, four
@@ -314,6 +373,8 @@ jobs:
   # the mixed-language index, the ABI links and their seams.
   code-c-family:
     name: om-code with the c-family feature
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.crates), 'om-code') || contains(fromJSON(needs.scope.outputs.touched), 'om-harness-model')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -337,9 +398,11 @@ jobs:
         run: cargo fetch --locked
 
       - name: Clippy om-code with the c-family feature, warnings denied
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-code')
         run: cargo clippy -p om-code --features c-family --all-targets -- -D warnings
 
       - name: Test om-code with the c-family feature
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-code')
         run: cargo test -p om-code --features c-family
 
       # Packet CODE-4: `om-loop` passes the feature through to om-code, and
@@ -360,6 +423,8 @@ jobs:
   # M1 nightly pass still owns it.
   mlx-cpu:
     name: MLX executor on the CPU backend (PORT-0)
+    needs: scope
+    if: needs.scope.outputs.native == 'true' || contains(fromJSON(needs.scope.outputs.crates), 'om-engine-sys') || contains(fromJSON(needs.scope.outputs.crates), 'om-core') || contains(fromJSON(needs.scope.outputs.crates), 'om-drive') || contains(fromJSON(needs.scope.outputs.crates), 'om-server')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

@@ -960,6 +960,12 @@ int32_t rt_engine_set_gdn_verify(rt_engine* engine, uint32_t mode, rt_error* err
 int32_t rt_engine_gdn_verify_get(const rt_engine* engine, uint32_t* mode, uint64_t* replays, uint64_t* replayed_rows,
                                  rt_error* err);
 
+/* Packet GDB, ONE_MIND.md 8.4.26. How many of the passes above, those built
+ * ahead and discarded included, had to copy their sequences' recurrent states
+ * side by side, because they were not the states one pass left in the same
+ * order. Added without a struct change, so RT_ABI_VERSION stays 3. */
+int32_t rt_engine_rows_joined_get(const rt_engine* engine, uint64_t* joined, rt_error* err);
+
 /* Packet MEM-1, ONE_MIND.md 8.4.22. What MLX's allocator holds. MLX has one
  * allocator per process, so every field is the PROCESS's, not this engine's:
  * two engines in one process read the same numbers. `cache_bytes` is memory no

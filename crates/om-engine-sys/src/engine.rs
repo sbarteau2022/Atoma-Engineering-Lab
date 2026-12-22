@@ -1059,6 +1059,11 @@ mod sys {
             replayed_rows: *mut u64,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_engine_rows_joined_get(
+            engine: *const RtEngine,
+            joined: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_engine_memory_get(
             engine: *const RtEngine,
             out: *mut abi::rt_memory_stats,
@@ -1537,6 +1542,11 @@ mod sys {
         unsafe { rt_engine_gdn_verify_get(h.0.as_ptr(), &mut out.0, &mut out.1, &mut out.2, err) }
     }
 
+    pub fn rows_joined_get(h: &Handle, joined: &mut u64, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; the other two are exclusive references.
+        unsafe { rt_engine_rows_joined_get(h.0.as_ptr(), joined, err) }
+    }
+
     pub fn memory_get(h: &Handle, out: &mut abi::rt_memory_stats, err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live; `out` and `err` are exclusive references.
         unsafe { rt_engine_memory_get(h.0.as_ptr(), out, err) }
@@ -1888,6 +1898,18 @@ impl Engine {
             return Err(engine_error("set_step_program", status, &err));
         }
         Ok(())
+    }
+
+    /// How many of those passes, discarded ones included, had to copy their
+    /// sequences' recurrent states side by side
+    /// (`rt_engine_rows_joined_get`, packet GDB).
+    pub fn passes_joined(&self) -> Result<u64, OmError> {
+        let (mut joined, mut err) = (0, blank_error());
+        let status = sys::rows_joined_get(&self.handle, &mut joined, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("passes_joined", status, &err));
+        }
+        Ok(joined)
     }
 
     /// Bounds the freed buffers MLX keeps for reuse on this engine's behalf

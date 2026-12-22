@@ -1,0 +1,41 @@
+== 2026-12-19T19:56:33Z BEFORE
+vm.swapusage: total = 5120.00M  used = 3462.00M  free = 1658.00M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd /Users/alexbutkovich/dev/rows-notls head 7ef30e0a54b65de6c5b038be34847fd221bb148b
+== cmd: cargo test --release --offline --locked -p om-server --features mlx --test rows -- --nocapture --test-threads=1
+   Compiling om-engine-sys v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-engine-sys)
+   Compiling om-core v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-core)
+   Compiling om-drive v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-drive)
+   Compiling om-server v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-server)
+   Compiling om-discover v0.1.0 (/Users/alexbutkovich/dev/rows-notls/crates/om-discover)
+    Finished `release` profile [optimized] target(s) in 27.74s
+     Running tests/rows.rs (/Users/alexbutkovich/dev/targets/mtest/release/build/om-server/ad291b89e7803be7/out/rows-ad291b89e7803be7)
+
+running 2 tests
+test at_4bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... 
+thread 'at_4bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone' (320001) panicked at crates/om-server/tests/rows.rs:185:82:
+called `Result::unwrap()` on an `Err` value: Refused("abi.layout: the Rust mirror and rt_abi.h list a different number of fields (rust=243, header=251)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test at_8bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... 
+thread 'at_8bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone' (320017) panicked at crates/om-server/tests/rows.rs:185:82:
+called `Result::unwrap()` on an `Err` value: Refused("abi.layout: the Rust mirror and rt_abi.h list a different number of fields (rust=243, header=251)")
+FAILED
+
+failures:
+
+failures:
+    at_4bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone
+    at_8bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.63s
+
+error: test failed, to rerun pass `-p om-server --test rows`
+== exit 101
+== 2026-12-19T19:57:08Z AFTER
+vm.swapusage: total = 5120.00M  used = 3462.00M  free = 1658.00M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

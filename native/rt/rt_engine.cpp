@@ -1471,6 +1471,13 @@ int32_t rt_engine_rows_get(const rt_engine* engine, uint64_t* passes, uint64_t* 
     });
 }
 
+int32_t rt_engine_rows_joined_get(const rt_engine* engine, uint64_t* joined, rt_error* err) {
+    static const char kSite[] = "rt_engine_rows_joined_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!joined) return null_arg(err, kSite, "joined");
+    return guarded(err, kSite, [&] { *joined = engine->executor->row_counts().joined; });
+}
+
 int32_t rt_engine_memory_get(const rt_engine* engine, rt_memory_stats* out, rt_error* err) {
     static const char kSite[] = "rt_engine_memory_get";
     if (!engine) return null_arg(err, kSite, "engine");
