@@ -69,6 +69,7 @@ struct Run {
     left: Vec<Vec<Left>>,
     counts: StateCounts,
     rows: (u64, u64),
+    joined: u64,
     ahead: OverlapStats,
     /// Every lease given and the digest it must still have.
     leases: Vec<(StateLease, Digest32)>,
@@ -280,10 +281,12 @@ fn run(real: &Real, arm: Arm) -> Run {
     }
     out.counts = engine.state_counts().unwrap();
     out.rows = engine.rows_in_one_pass().unwrap();
+    out.joined = engine.passes_joined().unwrap();
     out.ahead = engine.overlap_stats().unwrap();
     println!(
-        "{arm:?}: rows={:?} {:?} {:?} in {:?}",
+        "{arm:?}: rows={:?} joined={} {:?} {:?} in {:?}",
         out.rows,
+        out.joined,
         out.counts,
         out.ahead,
         clock.elapsed()
@@ -321,7 +324,7 @@ fn the_arms_agree(variable: &str) {
     };
     // As before packet RES, a sequence a plan: what the others must equal.
     let base = run(&real, arm(false, false, false));
-    assert_eq!(base.rows, (0, 0));
+    assert_eq!((base.rows, base.joined), ((0, 0), 0));
     assert_eq!(
         base.counts,
         StateCounts::default(),
@@ -345,6 +348,16 @@ fn the_arms_agree(variable: &str) {
         // The arm ran what it names: 11 rounds, 24 decode steps, two of them
         // of a sequence alone.
         assert_eq!(got.rows, if together { (9, 22) } else { (0, 0) });
+        // H-GDB-2: states are copied side by side only in a pass whose
+        // sequences are not those of the pass before (rounds 0, 3, 5, 6 and
+        // 8), and, when no state is kept, in every pass not built ahead.
+        let joined = match (together, residency, overlap) {
+            (false, ..) => 0,
+            (true, true, _) => 5,
+            (true, false, true) => 7,
+            (true, false, false) => 9,
+        };
+        assert_eq!(got.joined, joined);
         let ahead = got.ahead;
         // A pass is claimed only by a plan of the sequences it was built for:
         // rounds 4 and 7 claim three steps and round 10 one. Dropped: rounds
