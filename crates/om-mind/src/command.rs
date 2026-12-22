@@ -1,0 +1,326 @@
+//! `om-loop mind`: the persistent mind from the harness command (PH-4).
+//!
+//! Provenance: written in this repository (packet MIND-1, 2026-12-22). No
+//! source file is carried.
+//!
+//! ```text
+//! om-loop mind open        --dir DIR [--home URL]
+//! om-loop mind mint        --dir DIR --run HEX --receipt HEX --class w|h|x
+//!                          [--trajectory] FILE...
+//! om-loop mind withdraw    --dir DIR --run HEX --receipt HEX
+//! om-loop mind write-behind --dir DIR --home URL
+//! om-loop mind show        --dir DIR --atom HEX
+//! ```
+//!
+//! `open` opens the mind (cloning from the home when one is given and
+//! reachable) and prints what it found, one `key value` per line. `mint`
+//! mints each FILE's bytes as one atom of the class, for the run under the
+//! receipt, unplaced (the origin of H³ at phase zero), and with
+//! `--trajectory` the trajectory through them in the order given; it prints
+//! each atom id. This is how a minting run (T-7, the distillation protocol)
+//! puts atoms in the mind until it calls [`crate::Mind::mint`] itself. Every
+//! digest is 64 lowercase hex characters. Output is text lines; no JSON.
+//!
+//! Without the `surreal` feature every subcommand fails with the error that
+//! names it, and nothing is created on disk.
+
+use om_ir::harness::Digest32;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: om-loop mind open --dir DIR [--home URL]\n\
+       om-loop mind mint --dir DIR --run HEX --receipt HEX --class w|h|x [--trajectory] FILE...\n\
+       om-loop mind withdraw --dir DIR --run HEX --receipt HEX\n\
+       om-loop mind write-behind --dir DIR --home URL\n\
+       om-loop mind show --dir DIR --atom HEX";
+
+/// Parses 64 lowercase hex characters.
+pub fn parse_digest(flag: &str, s: &str) -> Result<Digest32, String> {
+    if s.len() != 64
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(format!(
+            "{flag} must be 64 lowercase hex characters (got {} characters)",
+            s.len()
+        ));
+    }
+    let mut out = [0u8; 32];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).map_err(|e| format!("{flag}: {e}"))?;
+    }
+    Ok(Digest32(out))
+}
+
+/// The parsed flags of one subcommand.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Args {
+    pub dir: Option<std::path::PathBuf>,
+    pub home: Option<String>,
+    pub run: Option<Digest32>,
+    pub receipt: Option<Digest32>,
+    pub atom: Option<Digest32>,
+    pub class: Option<crate::AtomClass>,
+    pub trajectory: bool,
+    pub files: Vec<std::path::PathBuf>,
+}
+
+/// Parses the flags after the subcommand name.
+pub fn parse(rest: &[String]) -> Result<Args, String> {
+    let mut a = Args::default();
+    let mut it = rest.iter();
+    while let Some(f) = it.next() {
+        let mut val = |name: &str| {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{name} needs a value"))
+        };
+        match f.as_str() {
+            "--dir" => a.dir = Some(val("--dir")?.into()),
+            "--home" => a.home = Some(val("--home")?),
+            "--run" => a.run = Some(parse_digest("--run", &val("--run")?)?),
+            "--receipt" => a.receipt = Some(parse_digest("--receipt", &val("--receipt")?)?),
+            "--atom" => a.atom = Some(parse_digest("--atom", &val("--atom")?)?),
+            "--class" => {
+                a.class = Some(match val("--class")?.as_str() {
+                    "w" => crate::AtomClass::Weight,
+                    "h" => crate::AtomClass::Hidden,
+                    "x" => crate::AtomClass::Text,
+                    other => return Err(format!("--class is w, h or x (got {other})")),
+                })
+            }
+            "--trajectory" => a.trajectory = true,
+            s if s.starts_with("--") => return Err(format!("unknown flag {s}")),
+            file => a.files.push(file.into()),
+        }
+    }
+    Ok(a)
+}
+
+/// `om-loop mind ...`.
+pub fn mind(rest: &[String]) -> ExitCode {
+    let Some((sub, flags)) = rest.split_first() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let args = match parse(flags) {
+        Ok(a) => a,
+        Err(why) => {
+            eprintln!("om-loop mind: {why}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(sub, &args) {
+        Ok(lines) => {
+            for l in lines {
+                println!("{l}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("om-loop mind {sub}: {why}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn need<T: Clone>(v: &Option<T>, flag: &str) -> Result<T, String> {
+    v.clone().ok_or_else(|| format!("{flag} is required"))
+}
+
+/// Runs one subcommand and returns its output lines.
+#[cfg(not(feature = "surreal"))]
+pub fn run(sub: &str, args: &Args) -> Result<Vec<String>, String> {
+    let dir = need(&args.dir, "--dir")?;
+    match crate::Mind::open(&crate::MindConfig {
+        dir,
+        home: args.home.clone(),
+    }) {
+        Err(e) => Err(e.to_string()),
+        Ok((m, _)) => {
+            let _ = sub;
+            // No `Mind` value exists without the feature.
+            let _ = m.view();
+            Err("unreachable".to_string())
+        }
+    }
+}
+
+/// Runs one subcommand and returns its output lines.
+#[cfg(feature = "surreal")]
+pub fn run(sub: &str, args: &Args) -> Result<Vec<String>, String> {
+    use crate::{Address, HomeState, Mind, MindConfig, MintAtom, Withdrawal};
+    let dir = need(&args.dir, "--dir")?;
+    let cfg = MindConfig {
+        dir,
+        home: args.home.clone(),
+    };
+    let report_lines = |rep: &crate::OpenReport| {
+        let mut out = Vec::new();
+        out.push(match &rep.home {
+            HomeState::NotConfigured => "home none".to_string(),
+            HomeState::Unreachable(why) => format!("home unreachable {why}"),
+            HomeState::Cloned(s) => format!(
+                "home cloned equal={} merged={} written={} refused={} conflicts={} withdrawn_removed={}",
+                s.equal,
+                s.merged,
+                s.records_written,
+                s.refused.len(),
+                s.conflicts.len(),
+                s.withdrawn_removed
+            ),
+        });
+        if let HomeState::Cloned(s) = &rep.home {
+            for r in &s.refused {
+                out.push(format!(
+                    "refused clone {} {} {}",
+                    r.table.name(),
+                    r.bucket,
+                    r.reason
+                ));
+            }
+        }
+        for r in &rep.refused {
+            out.push(format!(
+                "refused local {} {} {}",
+                r.table.name(),
+                r.bucket,
+                r.reason
+            ));
+        }
+        out.push(format!("buckets_read {}", rep.buckets_read));
+        out.push(format!("atoms {}", rep.atoms));
+        out.push(format!("links {}", rep.links));
+        out.push(format!("trajectories {}", rep.trajectories));
+        out.push(format!("digest {}", rep.digest));
+        out
+    };
+    match sub {
+        "open" => {
+            let (m, rep) = Mind::open(&cfg).map_err(|e| e.to_string())?;
+            let mut out = report_lines(&rep);
+            let loose = m.view().loose();
+            out.push(format!("dangling_links {}", loose.dangling_links.len()));
+            out.push(format!(
+                "broken_trajectories {}",
+                loose.broken_trajectories.len()
+            ));
+            Ok(out)
+        }
+        "mint" => {
+            let run = need(&args.run, "--run")?;
+            let receipt = need(&args.receipt, "--receipt")?;
+            let class = need(&args.class, "--class")?;
+            if args.files.is_empty() {
+                return Err("mint needs at least one FILE".to_string());
+            }
+            let mut atoms = Vec::with_capacity(args.files.len());
+            for f in &args.files {
+                let payload =
+                    std::fs::read(f).map_err(|e| format!("{e} (file={})", f.display()))?;
+                atoms.push(MintAtom {
+                    class,
+                    payload,
+                    address: Address::UNPLACED,
+                });
+            }
+            let (mut m, _) = Mind::open(&cfg).map_err(|e| e.to_string())?;
+            let ids = m
+                .mint(run, receipt, &atoms, args.trajectory)
+                .map_err(|e| e.to_string())?;
+            Ok(ids.iter().map(|id| format!("atom {id}")).collect())
+        }
+        "withdraw" => {
+            let w = Withdrawal {
+                run: need(&args.run, "--run")?,
+                receipt: need(&args.receipt, "--receipt")?,
+            };
+            let (mut m, _) = Mind::open(&cfg).map_err(|e| e.to_string())?;
+            let n = m.withdraw(w).map_err(|e| e.to_string())?;
+            Ok(vec![format!("removed {n}")])
+        }
+        "write-behind" => {
+            need(&args.home, "--home")?;
+            // Open clones home to local first, so the write-behind merges
+            // both ways.
+            let (m, _) = Mind::open(&cfg).map_err(|e| e.to_string())?;
+            let s = m.write_behind().map_err(|e| e.to_string())?;
+            let mut out = vec![format!(
+                "home written equal={} merged={} written={} refused={} conflicts={} withdrawn_removed={}",
+                s.equal,
+                s.merged,
+                s.records_written,
+                s.refused.len(),
+                s.conflicts.len(),
+                s.withdrawn_removed
+            )];
+            for r in &s.refused {
+                out.push(format!(
+                    "refused {} {} {}",
+                    r.table.name(),
+                    r.bucket,
+                    r.reason
+                ));
+            }
+            Ok(out)
+        }
+        "show" => {
+            let id = need(&args.atom, "--atom")?;
+            let (m, _) = Mind::open(&cfg).map_err(|e| e.to_string())?;
+            let a = m
+                .view()
+                .atom(&id)
+                .ok_or_else(|| format!("atom {id} is not in the mind"))?;
+            let p = a.address.point.0;
+            Ok(vec![
+                format!("atom {id}"),
+                format!("class {:?}", a.class),
+                format!("payload {} {}", a.payload, a.payload_len),
+                format!("run {}", a.run),
+                format!("receipt {}", a.receipt),
+                format!(
+                    "address_q32_31 {} {} {} {} phase {} {} version {}",
+                    p[0].0,
+                    p[1].0,
+                    p[2].0,
+                    p[3].0,
+                    a.address.phase[0],
+                    a.address.phase[1],
+                    a.address.version
+                ),
+                format!("out_links {}", m.view().out_links(&id).len()),
+                format!("in_links {}", m.view().in_links(&id).len()),
+            ])
+        }
+        other => Err(format!("unknown subcommand {other}\n{USAGE}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flags_parse_and_bad_digests_are_refused() {
+        let hex = "ab".repeat(32);
+        let a = parse(&[
+            "--dir".into(),
+            "/tmp/m".into(),
+            "--run".into(),
+            hex.clone(),
+            "--class".into(),
+            "x".into(),
+            "--trajectory".into(),
+            "f1".into(),
+        ])
+        .unwrap();
+        assert_eq!(a.run, Some(Digest32([0xab; 32])));
+        assert_eq!(a.class, Some(crate::AtomClass::Text));
+        assert!(a.trajectory);
+        assert_eq!(a.files.len(), 1);
+        assert!(parse(&["--run".into(), "AB".repeat(32)]).is_err());
+        assert!(parse(&["--run".into(), "ab".into()]).is_err());
+        assert!(parse(&["--class".into(), "q".into()]).is_err());
+        assert!(parse(&["--nope".into()]).is_err());
+    }
+}

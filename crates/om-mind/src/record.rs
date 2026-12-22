@@ -1,0 +1,656 @@
+//! The records of the mind: atoms, links, trajectories, withdrawals, and the
+//! address an atom is placed at.
+//!
+//! Provenance: written in this repository (packet MIND-1, 2026-12-22; design
+//! ONE_MIND.md §3.5.4). The atom classes W, H and X are the distillation
+//! carry's (`evidence/intake/distillation/CARRY.txt`); the H³×T² address is
+//! the owner's (MetaHackathon `hypermind-nested-kv`, read as reference only).
+//! No source file is carried.
+//!
+//! Identity and placement are kept apart (§3.5.1 rule 4, "coordinates name,
+//! hashes authorize"): an atom's id is the SHA-256 of what it IS (class,
+//! payload digest and length, the run that minted it, the receipt that
+//! admitted it). Its address is where it is PLACED and can be re-fitted, with
+//! a new address version, without changing the id.
+
+use crate::canon::{sha256, Reader, Writer};
+use om_ir::harness::Digest32;
+use om_ir::regulator::Q32_31;
+use om_ir::OmError;
+
+/// The four tables of the mind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Table {
+    Atom,
+    Link,
+    Trajectory,
+    Withdrawal,
+}
+
+impl Table {
+    /// Every table, in the order a sync and a load walk them. Withdrawals come
+    /// last so a withdrawal arriving in the same sync removes what it names.
+    pub const ALL: [Table; 4] = [
+        Table::Atom,
+        Table::Link,
+        Table::Trajectory,
+        Table::Withdrawal,
+    ];
+
+    /// The table's name in the store.
+    pub fn name(self) -> &'static str {
+        match self {
+            Table::Atom => "atom",
+            Table::Link => "link",
+            Table::Trajectory => "trajectory",
+            Table::Withdrawal => "withdrawal",
+        }
+    }
+
+    pub fn code(self) -> u8 {
+        match self {
+            Table::Atom => 0,
+            Table::Link => 1,
+            Table::Trajectory => 2,
+            Table::Withdrawal => 3,
+        }
+    }
+}
+
+/// What kind of knowledge an atom holds (distillation carry, CARRY.txt).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AtomClass {
+    /// W: a weight-mode atom distilled from a teacher's weights.
+    Weight,
+    /// H: a hidden-state trajectory of a teacher's forward pass.
+    Hidden,
+    /// X: a text trajectory taken through an API model.
+    Text,
+}
+
+impl AtomClass {
+    fn code(self) -> u8 {
+        match self {
+            AtomClass::Weight => 1,
+            AtomClass::Hidden => 2,
+            AtomClass::Text => 3,
+        }
+    }
+
+    fn from_code(c: u8) -> Result<Self, OmError> {
+        match c {
+            1 => Ok(AtomClass::Weight),
+            2 => Ok(AtomClass::Hidden),
+            3 => Ok(AtomClass::Text),
+            other => Err(OmError::Refused(format!(
+                "om-mind decode: atom class {other} is not W(1), H(2) or X(3) (class={other})"
+            ))),
+        }
+    }
+}
+
+/// A point of the Lorentz model of H³: `(x0, x1, x2, x3)` in Q32.31 with
+/// `-x0² + x1² + x2² + x3² = -1` and `x0 >= 1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HyperPoint(pub [Q32_31; 4]);
+
+impl HyperPoint {
+    /// The origin of H³, `(1, 0, 0, 0)`.
+    pub const ORIGIN: HyperPoint =
+        HyperPoint([Q32_31::ONE, Q32_31::ZERO, Q32_31::ZERO, Q32_31::ZERO]);
+
+    /// Checks the point is on the hyperboloid within the rounding of Q32.31.
+    ///
+    /// The Lorentz form is computed exactly in `i128` (each square is Q62).
+    /// Rounding each coordinate to Q32.31 moves `xi²` by at most about
+    /// `2·|xi|·2^-31`, so the tolerance, in Q62 units, is `4·Σ|xi_raw|` plus
+    /// `2^22` (that is `2^-40`). A point whose squares overflow `i128` is
+    /// refused: it is beyond any radius this store places atoms at.
+    pub fn check(&self) -> Result<(), OmError> {
+        let x = self.0.map(|q| i128::from(q.0));
+        if x[0] < i128::from(Q32_31::ONE.0) {
+            return Err(OmError::Invalid(format!(
+                "om-mind address: x0 must be >= 1 on the upper sheet (x0_raw={})",
+                x[0]
+            )));
+        }
+        let sq = |v: i128| v.checked_mul(v);
+        let overflow = || {
+            OmError::Invalid(format!(
+                "om-mind address: the Lorentz form overflows i128 (x_raw={:?})",
+                self.0.map(|q| q.0)
+            ))
+        };
+        let mut form = sq(x[1]).ok_or_else(overflow)?;
+        for v in [x[2], x[3]] {
+            form = form
+                .checked_add(sq(v).ok_or_else(overflow)?)
+                .ok_or_else(overflow)?;
+        }
+        form = form
+            .checked_sub(sq(x[0]).ok_or_else(overflow)?)
+            .ok_or_else(overflow)?;
+        let minus_one: i128 = -(1i128 << 62);
+        let err = (form - minus_one).abs();
+        let tol: i128 = 4 * x.iter().map(|v| v.abs()).sum::<i128>() + (1i128 << 22);
+        if err > tol {
+            return Err(OmError::Invalid(format!(
+                "om-mind address: the point is off the hyperboloid \
+                 (form_minus_neg_one_q62={err}, tolerance_q62={tol}, x_raw={:?})",
+                self.0.map(|q| q.0)
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Where an atom is placed: a Lorentz point of H³ and a phase on T² (two
+/// angles, each in units of a whole turn as in `om-torus`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Address {
+    pub point: HyperPoint,
+    pub phase: [u32; 2],
+    /// Bumped each time the atom is re-placed.
+    pub version: u32,
+}
+
+impl Address {
+    /// The origin of H³ at phase zero, version 0: where an atom sits before it
+    /// is fitted.
+    pub const UNPLACED: Address = Address {
+        point: HyperPoint::ORIGIN,
+        phase: [0, 0],
+        version: 0,
+    };
+}
+
+/// An atom of knowledge. Its payload bytes live in a content-addressed file
+/// ([`crate::blob`]), never in the database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Atom {
+    pub class: AtomClass,
+    /// SHA-256 of the payload bytes.
+    pub payload: Digest32,
+    pub payload_len: u64,
+    /// The run that minted it (the digest that names the run).
+    pub run: Digest32,
+    /// The receipt that admitted it. Never zero.
+    pub receipt: Digest32,
+    pub address: Address,
+}
+
+const ATOM_MAGIC: &[u8; 4] = b"OMAT";
+const LINK_MAGIC: &[u8; 4] = b"OMLK";
+const TRAJ_MAGIC: &[u8; 4] = b"OMTR";
+const WDRAW_MAGIC: &[u8; 4] = b"OMWD";
+const V1: u8 = 1;
+
+/// The most atoms one trajectory may list.
+pub const MAX_TRAJECTORY: usize = 1 << 20;
+
+fn need_receipt(what: &str, receipt: &Digest32) -> Result<(), OmError> {
+    if *receipt == Digest32::ZERO {
+        return Err(OmError::Invalid(format!(
+            "om-mind {what}: a record without a receipt is refused (receipt=0)"
+        )));
+    }
+    Ok(())
+}
+
+impl Atom {
+    /// The atom's identity: SHA-256 over a domain tag and the fields that say
+    /// what it is. The address is not part of it.
+    pub fn id(&self) -> Digest32 {
+        let mut w = Writer::new(b"OMAI", V1);
+        w.u8(self.class.code());
+        w.digest(&self.payload);
+        w.u64(self.payload_len);
+        w.digest(&self.run);
+        w.digest(&self.receipt);
+        sha256(&w.finish())
+    }
+
+    /// Checks the rules every stored atom keeps.
+    pub fn check(&self) -> Result<(), OmError> {
+        need_receipt("atom", &self.receipt)?;
+        self.address.point.check()
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::new(ATOM_MAGIC, V1);
+        w.u8(self.class.code());
+        w.digest(&self.payload);
+        w.u64(self.payload_len);
+        w.digest(&self.run);
+        w.digest(&self.receipt);
+        for q in self.address.point.0 {
+            w.q(q);
+        }
+        w.u32(self.address.phase[0]);
+        w.u32(self.address.phase[1]);
+        w.u32(self.address.version);
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, OmError> {
+        let mut r = Reader::open("atom", bytes, ATOM_MAGIC, V1)?;
+        let class = AtomClass::from_code(r.u8()?)?;
+        let payload = r.digest()?;
+        let payload_len = r.u64()?;
+        let run = r.digest()?;
+        let receipt = r.digest()?;
+        let point = HyperPoint([r.q()?, r.q()?, r.q()?, r.q()?]);
+        let phase = [r.u32()?, r.u32()?];
+        let version = r.u32()?;
+        r.end()?;
+        let a = Atom {
+            class,
+            payload,
+            payload_len,
+            run,
+            receipt,
+            address: Address {
+                point,
+                phase,
+                version,
+            },
+        };
+        a.check()?;
+        Ok(a)
+    }
+}
+
+/// What a link says about its two atoms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LinkKind {
+    /// `to` came after `from` in a trajectory.
+    Follows,
+    /// `to` was derived from `from`.
+    Derives,
+    /// `from` supports `to`.
+    Supports,
+    /// `from` contradicts `to`.
+    Contradicts,
+    /// A proposed link not yet confirmed by waking evidence (the dream state's
+    /// links, PR-DREAM-1: it acts only as a verified draft).
+    Proposed,
+}
+
+impl LinkKind {
+    fn code(self) -> u8 {
+        match self {
+            LinkKind::Follows => 1,
+            LinkKind::Derives => 2,
+            LinkKind::Supports => 3,
+            LinkKind::Contradicts => 4,
+            LinkKind::Proposed => 5,
+        }
+    }
+
+    fn from_code(c: u8) -> Result<Self, OmError> {
+        match c {
+            1 => Ok(LinkKind::Follows),
+            2 => Ok(LinkKind::Derives),
+            3 => Ok(LinkKind::Supports),
+            4 => Ok(LinkKind::Contradicts),
+            5 => Ok(LinkKind::Proposed),
+            other => Err(OmError::Refused(format!(
+                "om-mind decode: link kind {other} is not 1 to 5 (kind={other})"
+            ))),
+        }
+    }
+}
+
+/// A link's confidence as the two counts of a Beta belief in Q32.31: the
+/// representation of `om_regulator::belief::AcceptanceBelief` (PR 160), whose
+/// prior is Beta(1, 1). Both counts are positive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BetaCounts {
+    pub alpha: Q32_31,
+    pub beta: Q32_31,
+}
+
+impl BetaCounts {
+    /// Beta(1, 1).
+    pub const PRIOR: BetaCounts = BetaCounts {
+        alpha: Q32_31::ONE,
+        beta: Q32_31::ONE,
+    };
+}
+
+/// A typed edge between two atoms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Link {
+    pub from: Digest32,
+    pub to: Digest32,
+    pub kind: LinkKind,
+    /// The run and receipt that made (or last changed) the link.
+    pub run: Digest32,
+    pub receipt: Digest32,
+    pub belief: BetaCounts,
+    /// Bumped on every change. Two copies with the same id merge to the higher
+    /// version; equal versions with different bytes are a conflict.
+    pub version: u64,
+}
+
+impl Link {
+    /// The link's identity: its two ends and its kind.
+    pub fn id(&self) -> Digest32 {
+        let mut w = Writer::new(b"OMLI", V1);
+        w.digest(&self.from);
+        w.digest(&self.to);
+        w.u8(self.kind.code());
+        sha256(&w.finish())
+    }
+
+    pub fn check(&self) -> Result<(), OmError> {
+        need_receipt("link", &self.receipt)?;
+        if self.from == self.to {
+            return Err(OmError::Invalid(format!(
+                "om-mind link: a link from an atom to itself is refused (atom={})",
+                self.from
+            )));
+        }
+        if self.belief.alpha.0 <= 0 || self.belief.beta.0 <= 0 {
+            return Err(OmError::Invalid(format!(
+                "om-mind link: Beta counts must be positive (alpha_raw={}, beta_raw={})",
+                self.belief.alpha.0, self.belief.beta.0
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::new(LINK_MAGIC, V1);
+        w.digest(&self.from);
+        w.digest(&self.to);
+        w.u8(self.kind.code());
+        w.digest(&self.run);
+        w.digest(&self.receipt);
+        w.q(self.belief.alpha);
+        w.q(self.belief.beta);
+        w.u64(self.version);
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, OmError> {
+        let mut r = Reader::open("link", bytes, LINK_MAGIC, V1)?;
+        let from = r.digest()?;
+        let to = r.digest()?;
+        let kind = LinkKind::from_code(r.u8()?)?;
+        let run = r.digest()?;
+        let receipt = r.digest()?;
+        let belief = BetaCounts {
+            alpha: r.q()?,
+            beta: r.q()?,
+        };
+        let version = r.u64()?;
+        r.end()?;
+        let l = Link {
+            from,
+            to,
+            kind,
+            run,
+            receipt,
+            belief,
+            version,
+        };
+        l.check()?;
+        Ok(l)
+    }
+}
+
+/// An ordered walk through atoms that one run took. Every field is identity.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Trajectory {
+    pub run: Digest32,
+    pub receipt: Digest32,
+    pub atoms: Vec<Digest32>,
+}
+
+impl Trajectory {
+    pub fn id(&self) -> Digest32 {
+        sha256(&self.encode())
+    }
+
+    pub fn check(&self) -> Result<(), OmError> {
+        need_receipt("trajectory", &self.receipt)?;
+        if self.atoms.is_empty() || self.atoms.len() > MAX_TRAJECTORY {
+            return Err(OmError::Invalid(format!(
+                "om-mind trajectory: it must list 1 to {MAX_TRAJECTORY} atoms (len={})",
+                self.atoms.len()
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::new(TRAJ_MAGIC, V1);
+        w.digest(&self.run);
+        w.digest(&self.receipt);
+        // The length is checked by `check` before any store write, and a
+        // decoded length is bounded below, so it fits a u32.
+        w.u32(u32::try_from(self.atoms.len()).unwrap_or(u32::MAX));
+        for a in &self.atoms {
+            w.digest(a);
+        }
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, OmError> {
+        let mut r = Reader::open("trajectory", bytes, TRAJ_MAGIC, V1)?;
+        let run = r.digest()?;
+        let receipt = r.digest()?;
+        let n = r.u32()? as usize;
+        if n == 0 || n > MAX_TRAJECTORY {
+            return Err(OmError::Refused(format!(
+                "om-mind decode: trajectory lists {n} atoms (bound=1..={MAX_TRAJECTORY})"
+            )));
+        }
+        let mut atoms = Vec::with_capacity(n);
+        for _ in 0..n {
+            atoms.push(r.digest()?);
+        }
+        r.end()?;
+        let t = Trajectory {
+            run,
+            receipt,
+            atoms,
+        };
+        t.check()?;
+        Ok(t)
+    }
+}
+
+/// The order that withdraws everything one run put in the mind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Withdrawal {
+    pub run: Digest32,
+    pub receipt: Digest32,
+}
+
+impl Withdrawal {
+    pub fn id(&self) -> Digest32 {
+        sha256(&self.encode())
+    }
+
+    pub fn check(&self) -> Result<(), OmError> {
+        need_receipt("withdrawal", &self.receipt)
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::new(WDRAW_MAGIC, V1);
+        w.digest(&self.run);
+        w.digest(&self.receipt);
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, OmError> {
+        let mut r = Reader::open("withdrawal", bytes, WDRAW_MAGIC, V1)?;
+        let run = r.digest()?;
+        let receipt = r.digest()?;
+        r.end()?;
+        let w = Withdrawal { run, receipt };
+        w.check()?;
+        Ok(w)
+    }
+}
+
+/// Any record, as it is stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Record {
+    Atom(Atom),
+    Link(Link),
+    Trajectory(Trajectory),
+    Withdrawal(Withdrawal),
+}
+
+impl Record {
+    pub fn table(&self) -> Table {
+        match self {
+            Record::Atom(_) => Table::Atom,
+            Record::Link(_) => Table::Link,
+            Record::Trajectory(_) => Table::Trajectory,
+            Record::Withdrawal(_) => Table::Withdrawal,
+        }
+    }
+
+    pub fn id(&self) -> Digest32 {
+        match self {
+            Record::Atom(a) => a.id(),
+            Record::Link(l) => l.id(),
+            Record::Trajectory(t) => t.id(),
+            Record::Withdrawal(w) => w.id(),
+        }
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        match self {
+            Record::Atom(a) => a.encode(),
+            Record::Link(l) => l.encode(),
+            Record::Trajectory(t) => t.encode(),
+            Record::Withdrawal(w) => w.encode(),
+        }
+    }
+
+    pub fn check(&self) -> Result<(), OmError> {
+        match self {
+            Record::Atom(a) => a.check(),
+            Record::Link(l) => l.check(),
+            Record::Trajectory(t) => t.check(),
+            Record::Withdrawal(w) => w.check(),
+        }
+    }
+
+    /// Decodes a stored row and checks it is what its key says: the bytes
+    /// decode as `table`'s record, and the id recomputed from them is `id`.
+    pub fn from_row(table: Table, id: &Digest32, bytes: &[u8]) -> Result<Self, OmError> {
+        let rec = match table {
+            Table::Atom => Record::Atom(Atom::decode(bytes)?),
+            Table::Link => Record::Link(Link::decode(bytes)?),
+            Table::Trajectory => Record::Trajectory(Trajectory::decode(bytes)?),
+            Table::Withdrawal => Record::Withdrawal(Withdrawal::decode(bytes)?),
+        };
+        let got = rec.id();
+        if got != *id {
+            return Err(OmError::Refused(format!(
+                "om-mind row: the bytes stored under {} {id} decode to id {got}",
+                table.name()
+            )));
+        }
+        Ok(rec)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(b: u8) -> Digest32 {
+        Digest32([b; 32])
+    }
+
+    pub(crate) fn atom(seed: u8) -> Atom {
+        Atom {
+            class: AtomClass::Text,
+            payload: d(seed),
+            payload_len: 10,
+            run: d(200),
+            receipt: d(201),
+            address: Address::UNPLACED,
+        }
+    }
+
+    #[test]
+    fn records_round_trip_and_their_ids_ignore_the_address() {
+        let a = atom(1);
+        let b = Atom::decode(&a.encode()).unwrap();
+        assert_eq!(a, b);
+        let mut moved = a;
+        moved.address.phase = [5, 6];
+        moved.address.version = 1;
+        assert_eq!(a.id(), moved.id());
+        assert_ne!(a.encode(), moved.encode());
+
+        let l = Link {
+            from: a.id(),
+            to: atom(2).id(),
+            kind: LinkKind::Follows,
+            run: d(200),
+            receipt: d(201),
+            belief: BetaCounts::PRIOR,
+            version: 0,
+        };
+        assert_eq!(Link::decode(&l.encode()).unwrap(), l);
+
+        let t = Trajectory {
+            run: d(200),
+            receipt: d(201),
+            atoms: vec![a.id(), atom(2).id()],
+        };
+        assert_eq!(Trajectory::decode(&t.encode()).unwrap(), t);
+        let w = Withdrawal {
+            run: d(200),
+            receipt: d(202),
+        };
+        assert_eq!(Withdrawal::decode(&w.encode()).unwrap(), w);
+    }
+
+    #[test]
+    fn records_without_receipts_or_off_the_hyperboloid_are_refused() {
+        let mut a = atom(1);
+        a.receipt = Digest32::ZERO;
+        assert!(a.check().is_err());
+
+        let mut a = atom(1);
+        a.address.point.0[1] = Q32_31::ONE;
+        let e = a.check().unwrap_err().to_string();
+        assert!(e.contains("off the hyperboloid"), "{e}");
+        assert!(Atom::decode(&a.encode()).is_err());
+    }
+
+    #[test]
+    fn a_point_rounded_to_q32_31_is_on_the_hyperboloid() {
+        // (cosh r, sinh r, 0, 0) for r = 3, rounded to Q32.31.
+        let r: f64 = 3.0;
+        let q = |v: f64| Q32_31((v * 2_147_483_648.0).round() as i64);
+        let p = HyperPoint([q(r.cosh()), q(r.sinh()), Q32_31::ZERO, Q32_31::ZERO]);
+        p.check().unwrap();
+        // A point on the lower sheet is refused.
+        let lower = HyperPoint([q(-r.cosh()), q(r.sinh()), Q32_31::ZERO, Q32_31::ZERO]);
+        assert!(lower.check().is_err());
+    }
+
+    #[test]
+    fn a_row_whose_bytes_name_another_id_is_refused() {
+        let a = atom(1);
+        let e = Record::from_row(Table::Atom, &atom(2).id(), &a.encode())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("decode to id"), "{e}");
+        let e = Record::from_row(Table::Link, &a.id(), &a.encode())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("wrong magic"), "{e}");
+    }
+}

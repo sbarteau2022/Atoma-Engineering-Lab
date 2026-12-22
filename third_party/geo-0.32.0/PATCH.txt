@@ -1,0 +1,30 @@
+# geo 0.32.0, patched for one lockfile with qdrant-edge 0.9.0
+
+Source: the crates.io package `geo-0.32.0.crate`
+(SHA-256 `3f3901269ec6d4f6068d3f09e5f02f995bd076398dcd1dfec407cd230b02d11b`),
+unpacked as published, minus cargo's `.cargo_vcs_info.json` and `.cargo-ok`.
+Licence: MIT OR Apache-2.0 (its `Cargo.toml`). Used through `[patch.crates-io]`
+in the workspace `Cargo.toml`.
+
+The only change, in `Cargo.toml`:
+
+    [dependencies.i_overlay]
+    -version = "4.0.0, < 4.1.0"
+    +version = ">=4.0.0, <4.6.0"
+
+Why: `surrealdb` 4.1.2 (om-mind, feature `surreal`) reaches geo 0.32 through
+`surrealdb-expr`, and `qdrant-edge` 0.9.0 (om-memory, feature `edge`) reaches
+geo 0.33, which needs `i_overlay` 4.5.x. A lockfile holds one 4.x version, so
+the two cannot resolve. `qdrant-edge` 0.10.0 moves to geo 0.34 but uses the
+unstable `allocator_api` on Linux, so it does not build on a stable compiler.
+
+Evidence: geo 0.32.0 builds against `i_overlay` 4.5.1 and 4.5.2, the locked
+version (2026-12-22, stable
+1.97.0). Its own test suite was not run here (its tests need the `jts-test-runner`
+crate from geo's repository). No code in this workspace calls geo; surrealdb's
+geometry functions are the only users and om-mind does not use them. With
+the patch, `cargo test -p om-mind --features surreal` and `cargo test -p
+om-memory --features edge` pass in one workspace.
+
+Remove this directory and the patch when surrealdb moves to geo 0.33 or later,
+or qdrant-edge publishes a release that builds on stable.
