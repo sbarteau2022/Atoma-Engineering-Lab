@@ -1,0 +1,4 @@
+A1: cargo test --release -p om-core --features mlx --test mlx_real_model -- --nocapture --test-threads=1
+A2: cargo test --release -p om-drive --features mlx --test mlx_residency -- --nocapture --test-threads=1
+A3: cargo test --release -p om-server --features mlx --test overlap --test rows -- --nocapture --test-threads=1
+A5: env OUT_DIR=/Users/alexbutkovich/dev/targets/res/rt-tests native/rt/tests/run_tests.sh

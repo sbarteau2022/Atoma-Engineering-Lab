@@ -1,0 +1,8 @@
+8bit-1-BASE start_s 6.07
+8bit-2-NEW start_s 6.15
+8bit-3-NEW start_s 6.09
+8bit-4-BASE start_s 6.59
+4bit-1-BASE start_s 5.39
+4bit-2-NEW start_s 5.69
+4bit-3-NEW start_s 5.64
+4bit-4-BASE start_s 5.65
