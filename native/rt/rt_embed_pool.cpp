@@ -53,9 +53,9 @@ void EmbedPool::reset(uint32_t slot_count, uint32_t max_rows, uint32_t hidden_si
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (slot_count > 0 && slot_floats_ > 0) {
         device_pool_ =
-            mlx::core::zeros({int(slot_count), int(slot_floats_)}, mlx::core::float32, rt::rt_mlx_device());
+            mlx::core::zeros({int(slot_count), int(slot_floats_)}, mlx::core::float32, rt::mlx_device());
         mlx::core::eval(device_pool_);
-        mlx::core::synchronize(mlx::core::default_stream(rt::rt_mlx_device()));
+        mlx::core::synchronize(mlx::core::default_stream(rt::mlx_device()));
     } else {
         device_pool_ = mlx::core::zeros({0}, mlx::core::float32);
     }

@@ -34,6 +34,8 @@ if [ -n "${OM_MLX_ROOT:-}" ]; then
         fi
     done
     MLX_FLAGS=(-DRT_HAVE_MLX_EXECUTOR -isystem "$OM_MLX_ROOT/include")
+    # Off macOS the build names its MLX device (rt_mlx_device.h, packet PORT-0): MLX's CPU library here.
+    if [ "$(uname -s)" != Darwin ]; then MLX_FLAGS+=(-DRT_MLX_DEVICE_CPU); fi
     if [ "$(uname -s)" = Darwin ]; then
         ALL_TESTS+=("${MLX_TESTS[@]}")
         MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -lobjc -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)" -framework Accelerate)

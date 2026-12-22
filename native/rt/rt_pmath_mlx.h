@@ -154,7 +154,18 @@ inline void need_bf16(const mx::array& a, PinnedOp op, const char* what) {
 inline mx::array bits(const mx::array& a, const mx::Stream& s) {
     return mx::view(mx::contiguous(a, false, s), mx::uint16, s);
 }
-inline bool on_gpu(const mx::Stream& s) { return s.device == mx::Device::gpu; }
+// The pinned, exact and fixed-point kernels are Metal source. Off Apple the GPU device is MLX's CUDA backend (packet
+// PORT-2), where they do not exist: a GPU stream there is refused by name rather than handed Metal text.
+inline bool on_gpu(const mx::Stream& s) {
+#if defined(__APPLE__)
+    return s.device == mx::Device::gpu;
+#else
+    if (s.device == mx::Device::gpu)
+        throw std::invalid_argument("rt pinned/exact/fixed math: its GPU kernels are Metal only; not on this build's "
+                                    "GPU (MLX CUDA, PORT-2). Use --math library there");
+    return false;
+#endif
+}
 inline std::tuple<int, int, int> launch(size_t n) {
     const int tg = n < 256 ? int(n) : 256;
     return {int(n), tg < 1 ? 1 : tg, 1};

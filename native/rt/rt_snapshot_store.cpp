@@ -67,9 +67,9 @@ SnapshotStore::SnapshotStore(uint32_t count, uint64_t floats_per_snapshot, bool 
         const auto dt = use_bf16_ ? mlx::core::bfloat16 : mlx::core::float32;
         device_pool_ = mlx::core::zeros({checked_int(count, "SnapshotStore: count"),
                                          checked_int(floats_per_snapshot, "SnapshotStore: floats_per_snapshot")},
-                                        dt, rt::rt_mlx_device());
+                                        dt, rt::mlx_device());
         mlx::core::eval(device_pool_);
-        mlx::core::synchronize(mlx::core::default_stream(rt::rt_mlx_device()));
+        mlx::core::synchronize(mlx::core::default_stream(rt::mlx_device()));
     } else if (use_bf16_) {
         device_pool_ = mlx::core::zeros({0}, mlx::core::bfloat16);
     }

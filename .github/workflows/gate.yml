@@ -326,3 +326,54 @@ jobs:
 
       - name: Test om-harness-model with the c-family feature
         run: cargo test -p om-harness-model --features c-family
+
+  # Packet PORT-0 (ONE_MIND.md §8.4.24): the MLX executor built on Linux over
+  # MLX's CPU backend, from the pip wheel of the version the PROVEN rows name
+  # (`mlx[cpu]==0.32.5` ships lib/libmlx.so and include/mlx/mlx.h). It checks
+  # that the executor, the pools and the crates above them compile, lint and
+  # pass their tests off the Mac. The real-weights tests skip here
+  # (OM_MLX_MODEL_8BIT and _4BIT unset); they ran in the cloud with the
+  # checkpoints on 2026-12-22. The Metal build is not touched by this job: the
+  # M1 nightly pass still owns it.
+  mlx-cpu:
+    name: MLX executor on the CPU backend (PORT-0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # SHA-256 repository: see the first step of the first job.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install the stable Rust toolchain with clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache the Cargo registry and the target directory
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install MLX 0.32.5 (CPU) and name its root
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mlx"
+          "$RUNNER_TEMP/mlx/bin/pip" install --quiet "mlx[cpu]==0.32.5"
+          root="$("$RUNNER_TEMP/mlx/bin/python" -I -c 'import mlx.core, os; print(os.path.dirname(mlx.core.__file__))')"
+          test -f "$root/include/mlx/mlx.h" && test -f "$root/lib/libmlx.so"
+          {
+            echo "OM_MLX_ROOT=$root"
+            echo "OM_MLX_DEVICE=cpu"
+            echo "OM_MLX_VERSION=0.32.5"
+          } >> "$GITHUB_ENV"
+
+      - name: Clippy the MLX feature crates on the CPU backend, warnings denied
+        run: >
+          cargo clippy -p om-engine-sys -p om-core -p om-drive -p om-server
+          --features om-engine-sys/mlx,om-core/mlx,om-drive/mlx,om-server/mlx
+          --all-targets -- -D warnings
+
+      - name: Test the MLX feature crates on the CPU backend
+        run: >
+          cargo test -p om-engine-sys -p om-core -p om-drive -p om-server
+          --features om-engine-sys/mlx,om-core/mlx,om-drive/mlx,om-server/mlx
+
+      - name: Build the PR-MLX-3 parity runner on the CPU backend
+        run: cargo build --release --manifest-path sandbox/mlx-executor/parity/Cargo.toml

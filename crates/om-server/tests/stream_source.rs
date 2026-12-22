@@ -100,7 +100,7 @@ fn the_engine_makes_its_streams_at_one_place() {
     assert!(
         made.len() == 1
             && made[0].starts_with("rt_mlx_model_executor.cpp: ")
-            && made[0].ends_with("free.push_back(mx::new_thread_unsafe_stream(rt_mlx_device()));"),
+            && made[0].ends_with("free.push_back(mx::new_thread_unsafe_stream(rt::mlx_device()));"),
         "streams are made only in the pool of rt_mlx_model_executor.cpp: {made:#?}"
     );
 }
