@@ -14,6 +14,11 @@ timing run (a T4 is not the chip any baseline row was taken on). Steps, each log
 Every step runs even if an earlier one failed, so one run brings back as much as it can; the summary file lists
 each step's exit status. Nothing here passes or fails a gate: the outputs are read afterwards.
 
+With KAGGLE0_MODE=mlx3 step 4 is replaced by PR-MLX-3 judged on this GPU (ONE_MIND §8.4.24, PORT-1): mlx-lm
+0.32.2's reference on run A's ids (sandbox/mlx-executor/parity/reference.py mlx3), the judge on A, B and the
+reference, the two-checkpoint verdict, and the recurrent kernel's known answer on this device (parity history,
+twice). That is the evidence a CUDA row needs before om-server serves on CUDA.
+
 With KAGGLE0_MODE=res steps 3 and 4 are replaced by packet RES (§8.4.25): its bit-equality tests, then the step
 times with it off and on. Those times compare our own arms on one T4; they are not a result against another server.
 A launcher sets a variable by putting `import os; os.environ["KAGGLE0_MODE"] = "res"` above this file's text (the
@@ -132,6 +137,8 @@ def main():
              f"&& echo '--- against the cloud CPU run' && python3 -I -B scripts/verify/port0_compare.py "
              f"evidence/cloud/port0/{label}-ours-A.txt {OUT}/{label}-ours-A.txt {WORK}/runs/{label}/A", env)
 
+    if MODE == "mlx3":
+        return judge_mlx3(lab, binary, env)
     step("4-tests", f"cd {lab} && cargo test --no-fail-fast -p om-engine-sys -p om-core -p om-drive "
          f"--features om-engine-sys/mlx,om-core/mlx,om-drive/mlx -- --test-threads=1", env)
     # The results themselves, into the console log as well (see `step`).
@@ -144,6 +151,38 @@ def main():
     if os.path.exists(tests):
         lines = [l for l in open(tests) if "test result" in l or "FAILED" in l or "panicked" in l]
         print("[kaggle0] ==== 4-tests summary\n" + "".join(lines[-80:]), flush=True)
+    return finish(lab)
+
+
+def judge_mlx3(lab, binary, env):
+    """PR-MLX-3 on this device: mlx-lm's reference on A's ids, the judge, the verdict, the known answer."""
+    pylib = env["PYTHONPATH"]
+    step("4-mlx-lm", f"python3 -m pip install --quiet --target {pylib} 'mlx-lm==0.32.2' 'mlx[cuda12]==0.32.5' "
+         f"&& python3 -c 'import mlx_lm, mlx.core as mx; print(mx.__version__, mx.default_device())'", env)
+    judgements = []
+    for label, (_, digest) in CHECKPOINTS.items():
+        runs, ref = f"{WORK}/runs/{label}", f"{WORK}/runs/{label}/ref"
+        step(f"4-ref-{label}", f"mkdir -p {ref} && cd {lab} && python3 -I -B sandbox/mlx-executor/parity/reference.py "
+             f"mlx3 {WORK}/models/{label} evidence/m1/mlx3/cases-mlx3.txt {runs}/A {ref} {label} && "
+             f"cp {ref}/{label}-reference3.txt {OUT}/", env)
+        out = f"{OUT}/{label}-judgement.txt"
+        judgements.append(out)
+        step(f"4-judge-{label}", f"cd {lab} && python3 -I -B scripts/verify/pr_mlx3_judge.py judge "
+             f"evidence/m1/mlx3/cases-mlx3.txt {ref}/{label}-reference3.txt {ref} {runs}/A {runs}/B {label} {out}", env)
+        # The recurrent kernel's known answer (H-KERNEL-PIN-01) on this device, twice: om-server pins it per device.
+        ids = f"{WORK}/one-token.u32"
+        with open(ids, "wb") as f:
+            f.write((248045).to_bytes(4, "little"))
+        for n in (1, 2):
+            step(f"4-answer-{label}-{n}", f"cd {lab} && {binary} history {WORK}/models/{label} {digest} gather-sdpa "
+                 f"vision_tower. {ids}:4 | head -1 | tee {OUT}/{label}-kernel-answer-{n}.txt", env)
+    step("4-verdict", f"cd {lab} && python3 -I -B scripts/verify/pr_mlx3_judge.py verdict {' '.join(judgements)} "
+         f"| tee {OUT}/verdict.txt", env)
+    for name in ["4-verdict.log"] + [f"{l}-kernel-answer-{n}.txt" for l in CHECKPOINTS for n in (1, 2)] + \
+            [f"4-judge-{l}.log" for l in CHECKPOINTS]:
+        path = os.path.join(OUT, name)
+        if os.path.exists(path):
+            print(f"[kaggle0] ==== {name}\n" + open(path).read()[-6000:], flush=True)
     return finish(lab)
 
 
