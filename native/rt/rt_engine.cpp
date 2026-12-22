@@ -1213,7 +1213,7 @@ int32_t rt_engine_overlap_get(const rt_engine* engine, rt_overlap_stats* out, rt
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
         const rt::OverlapCounts c = engine->executor->overlap_counts();
-        *out = rt_overlap_stats{engine->overlap ? 1u : 0u, c.held ? 1u : 0u, c.enqueued, c.used, c.dropped};
+        *out = rt_overlap_stats{engine->overlap ? 1u : 0u, c.held, c.enqueued, c.used, c.dropped};
     });
 }
 

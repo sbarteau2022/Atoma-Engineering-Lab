@@ -755,7 +755,7 @@ int32_t rt_engine_end_sequence(rt_engine* engine, uint64_t seq_id, rt_error* err
 
 typedef struct rt_overlap_stats {
     uint32_t on;
-    uint32_t held;     /* 1: a step is enqueued ahead now */
+    uint32_t held;     /* steps enqueued ahead now, one a sequence */
     uint64_t enqueued; /* == used + dropped + held */
     uint64_t used;
     uint64_t dropped;

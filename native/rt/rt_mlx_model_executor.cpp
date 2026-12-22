@@ -571,7 +571,7 @@ public:
         try {
             drop_ahead();
         } catch (...) {
-            ahead_.reset();
+            ahead_.clear();
         }
         w_.reset();
         t_.clear();
@@ -590,7 +590,14 @@ public:
     void end_sequence(uint64_t seq_id) override {
         if (!overlap_) return;
         std::lock_guard<std::mutex> lk(ahead_mu_);
-        if (ahead_ && ahead_->seq_id == seq_id) drop_ahead();
+        for (size_t i = 0; i < ahead_.size(); ++i) {
+            if (ahead_[i].seq_id != seq_id) continue;
+            // The other sequences' steps of the same pass stay: their arrays are their own.
+            mx::synchronize(*s_);
+            ahead_.erase(ahead_.begin() + ptrdiff_t(i));
+            ++counts_.dropped;
+            return;
+        }
     }
     void pools_changed() override {
         if (!overlap_) return;
@@ -600,7 +607,7 @@ public:
     OverlapCounts overlap_counts() const override {
         std::lock_guard<std::mutex> lk(ahead_mu_);
         OverlapCounts c = counts_;
-        c.held = ahead_.has_value();
+        c.held = uint32_t(ahead_.size());
         return c;
     }
 
@@ -1245,8 +1252,18 @@ private:
         }
     };
 
+    // What one sequence's step needs of the plan, checked.
+    struct StepIn {
+        const rt_seq_plan* plan;
+        std::vector<uint32_t> tokens;
+        uint32_t ctx;
+        const rt_page_ref* blocks;
+        bool has_snap_in, gpu_greedy;
+    };
+
     // K-11 arm (a): the step after the last one run, enqueued before that one's token was read. It reads pages
     // [0, ctx) of the pool before the plan that names them arrives; the plan must then name the same ones.
+    // One of these a sequence: a pass of several sequences enqueues the next pass the same way (rows ahead).
     struct Ahead {
         uint64_t seq_id;
         uint32_t ctx;
@@ -1258,20 +1275,51 @@ private:
     // Discards the step enqueued ahead. Its K/V rows and recurrent state are arrays of its own graph: nothing of it is
     // in a page or a snapshot. The wait is for its reads of the pages, which the caller may be about to reuse.
     void drop_ahead() const {
-        if (!ahead_) return;
+        if (ahead_.empty()) return;
         mx::synchronize(*s_);
-        ahead_.reset();
-        ++counts_.dropped;
+        counts_.dropped += ahead_.size();
+        ahead_.clear();
     }
-    bool ahead_is(const rt_seq_plan& s, uint32_t token, const rt_page_ref* blocks) const {
-        if (!ahead_ || ahead_->seq_id != s.seq_id || ahead_->ctx != s.context_len || ahead_->token != token ||
-            ahead_->blocks.size() > s.block_count || ahead_->snap.index != s.snapshot_in.index ||
-            ahead_->snap.generation != s.snapshot_in.generation)
+    static bool ahead_is(const Ahead& a, const StepIn& in) {
+        const rt_seq_plan& s = *in.plan;
+        if (a.seq_id != s.seq_id || a.ctx != s.context_len || a.token != in.tokens[0] ||
+            a.blocks.size() > s.block_count || a.snap.index != s.snapshot_in.index ||
+            a.snap.generation != s.snapshot_in.generation)
             return false;
-        for (size_t b = 0; b < ahead_->blocks.size(); ++b)
-            if (ahead_->blocks[b].index != blocks[b].index || ahead_->blocks[b].generation != blocks[b].generation)
+        for (size_t b = 0; b < a.blocks.size(); ++b)
+            if (a.blocks[b].index != in.blocks[b].index || a.blocks[b].generation != in.blocks[b].generation)
                 return false;
         return true;
+    }
+    // The steps enqueued ahead for exactly these sequences' plans, in `in`'s order; empty when any of them has none.
+    // Steps held for other sequences are discarded either way, so nothing is held on return. The caller waits for the
+    // graphs returned, which waits for the discarded ones too: a pass is one evaluation.
+    std::vector<StepGraph> take_ahead(const std::vector<StepIn>& in) const {
+        std::vector<size_t> at;
+        for (const StepIn& s : in)
+            for (size_t i = 0; i < ahead_.size(); ++i)
+                if (s.gpu_greedy && ahead_is(ahead_[i], s)) at.push_back(i);
+        std::vector<StepGraph> out;
+        if (at.size() != in.size()) {
+            drop_ahead();
+            return out;
+        }
+        for (size_t i : at) out.push_back(std::move(ahead_[i].graph));
+        counts_.used += at.size();
+        counts_.dropped += ahead_.size() - at.size();
+        ahead_.clear();
+        return out;
+    }
+    // Holds `next`, already enqueued, as the step after the one `in` plans.
+    void hold_ahead(const std::vector<StepIn>& in, std::vector<StepGraph> next) const {
+        const uint32_t P = layout_.page_tokens;
+        for (size_t i = 0; i < in.size(); ++i) {
+            const StepIn& s = in[i];
+            ahead_.push_back(Ahead{s.plan->seq_id, s.ctx + 1, std::nullopt,
+                                   {s.blocks, s.blocks + (s.ctx + 1 + P - 1) / P}, s.plan->snapshot_out,
+                                   std::move(next[i])});
+        }
+        counts_.enqueued += in.size();
     }
 
     // The recurrence runs in float32, as the reference's does (its state starts as float32 zeros and
@@ -1294,15 +1342,6 @@ private:
                 mx::astype(mx::reshape(mx::slice(pool, {row, int(cv_at)}, {row + 1, int(end)}, *s_), {1, K - 1, cd}, *s_),
                            mx::bfloat16, *s_)};
     }
-
-    // What one sequence's step needs of the plan, checked.
-    struct StepIn {
-        const rt_seq_plan* plan;
-        std::vector<uint32_t> tokens;
-        uint32_t ctx;
-        const rt_page_ref* blocks;
-        bool has_snap_in, gpu_greedy;
-    };
 
     // x [1, L, H] is the embedded input. `ctx` rows are in the pool. With `prev`, the step before this one is still
     // unevaluated: its K/V row is row `ctx`, its recurrent state is this step's, and the snapshot is not read.
@@ -1395,7 +1434,10 @@ private:
     // ---- one token of each of several sequences, in one pass (packet S-7c) --
     // Attention and the recurrence read each sequence's own pages and state, one call a sequence. The matrices, which
     // are what a step reads most of, are read once for all. Returns one graph a sequence, as build_step would.
-    std::vector<StepGraph> build_rows(const std::vector<StepIn>& in, PagePool& pages, SnapshotStore& snapshots) const {
+    // With `prev`, the pass this one follows, still unevaluated and in `in`'s order: each sequence's token is the one
+    // prev picks, its K/V row `ctx` and its recurrent state are prev's, and no snapshot is read (build_step's `prev`).
+    std::vector<StepGraph> build_rows(const std::vector<StepIn>& in, PagePool& pages, SnapshotStore& snapshots,
+                                      const std::vector<StepGraph>* prev) const {
         const int N = int(in.size());
         const uint32_t P = layout_.page_tokens;
         std::vector<StepGraph> so(in.size());
@@ -1407,7 +1449,12 @@ private:
             for (size_t b = 0; b < idx.size(); ++b) idx[b] = s.blocks[b].index;
             tables.emplace_back(idx.data(), mx::Shape{int(idx.size())}, mx::uint32);
         }
-        mx::array x = mx::reshape(embed(tokens), {N, 1, hidden_}, *s_);
+        auto picked = [&] {
+            std::vector<mx::array> t;
+            for (const StepGraph& g : *prev) t.push_back(mx::reshape(g.outs[0], {1}, *s_));
+            return mx::concatenate(t, 0, *s_);
+        };
+        mx::array x = mx::reshape(prev ? embed(picked()) : embed(tokens), {N, 1, hidden_}, *s_);
         for (uint32_t li = 0; li < layers_.size(); ++li) {
             const rt_layer_desc& Ld = layers_[li];
             const LayerWeights& lw = w_->layers[li];
@@ -1434,22 +1481,31 @@ private:
                 std::vector<mx::array> y;
                 for (int i = 0; i < N; ++i) {
                     const int ctx = int(in[size_t(i)].ctx);
-                    const auto sel = rt::paged_sdpa_select(arch_, ctx + 1, Hq, Hkv, 1, D);
+                    // Rows not in the pool: this step's own, after prev's when there is one.
+                    const int fresh = prev ? 2 : 1, pos = ctx + fresh - 1;
+                    const auto sel = rt::paged_sdpa_select(arch_, pos + 1, Hq, Hkv, 1, D);
                     if (sel.kind == rt::PagedSdpaSelect::kUnsupported)
                         fail(RT_UNSUPPORTED, Diag("mlx executor: attn_read PAGED_DECODE has no kernel for this step")
-                                                 .kv("layer", li).kv("keys", uint32_t(ctx + 1)).kv("q_heads", Hq)
+                                                 .kv("layer", li).kv("keys", uint32_t(pos + 1)).kv("q_heads", Hq)
                                                  .kv("kv_heads", Hkv).kv("head_dim", D)
                                                  .kv("gpu_architecture", arch_.empty() ? std::string("unknown") : arch_));
                     auto turn = [&](const mx::array& a) {
-                        return mx::fast::rope(a, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, ctx, std::nullopt, *s_);
+                        return mx::fast::rope(a, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
                     };
                     auto qi = turn(mx::reshape(row_of(q, i), {Hq, 1, D}, *s_));
                     auto ki = turn(mx::transpose(row_of(k, i), {0, 2, 1, 3}, *s_));
                     auto vi = mx::transpose(row_of(v, i), {0, 2, 1, 3}, *s_);
                     const rt::PagedKvView view{&pages.device_array(), &tables[size_t(i)], uint32_t(ctx), P,
                                                uint32_t(layout_.page_floats()), uint32_t(kv_s.base)};
-                    auto o = rt::paged_sdpa(qi, mx::reshape(ki, {Hkv, 1, D}, *s_), mx::reshape(vi, {Hkv, 1, D}, *s_),
-                                            view, Ld.attn_scale, sel, *s_);
+                    mx::array kr = ki, vr = vi;
+                    if (prev) {
+                        const KvOut& p = (*prev)[size_t(i)].kv_out[so[size_t(i)].kv_out.size()];
+                        kr = mx::concatenate({p.k, ki}, 2, *s_);
+                        vr = mx::concatenate({p.v, vi}, 2, *s_);
+                    }
+                    auto o = rt::paged_sdpa(qi, mx::reshape(kr, {Hkv, fresh, D}, *s_),
+                                            mx::reshape(vr, {Hkv, fresh, D}, *s_), view, Ld.attn_scale, sel,
+                                            *s_);
                     y.push_back(mx::reshape(o, {1, 1, Hq * D}, *s_));
                     so[size_t(i)].kv_out.push_back({li, ki, vi});
                     ++so[size_t(i)].attn_paged;
@@ -1459,7 +1515,14 @@ private:
                 r = linear_rows(r, *lw.o_proj);
             } else {
                 std::vector<mx::array> convs, states;
-                for (const StepIn& s : in) {
+                for (size_t i = 0; i < in.size(); ++i) {
+                    if (prev) {
+                        const StOut& p = (*prev)[i].st_out[so[i].st_out.size()];
+                        states.push_back(p.state);
+                        convs.push_back(p.conv);
+                        continue;
+                    }
+                    const StepIn& s = in[i];
                     auto [state, conv] = read_state(li, s.has_snap_in ? &s.plan->snapshot_in : nullptr, snapshots);
                     states.push_back(state);
                     convs.push_back(conv);
@@ -1579,13 +1642,31 @@ private:
         return rows_ && s.query_len == 1 && s.context_len > 0 && s.draft_count == 0 && s.embed_count == 0;
     }
 
-    std::vector<StepGraph> run_rows(const std::vector<StepIn>& in, PagePool& pages, SnapshotStore& snapshots) const {
-        if (overlap_) drop_ahead();
-        std::vector<StepGraph> graphs = build_rows(in, pages, snapshots);
-        std::vector<mx::array> outs;
-        for (const StepGraph& g : graphs) outs.insert(outs.end(), g.outs.begin(), g.outs.end());
-        mx::eval(outs);
-        mx::synchronize(*s_);
+    // `whole`: these sequences are the whole plan. Only then is the next pass enqueued ahead, as run_seq does for a
+    // plan of one sequence: another sequence's step in the plan would run after it and discard it.
+    std::vector<StepGraph> run_rows(const std::vector<StepIn>& in, PagePool& pages, SnapshotStore& snapshots,
+                                    bool whole) const {
+        auto outs_of = [](const std::vector<StepGraph>& graphs) {
+            std::vector<mx::array> outs;
+            for (const StepGraph& g : graphs) outs.insert(outs.end(), g.outs.begin(), g.outs.end());
+            return outs;
+        };
+        std::vector<StepGraph> graphs = take_ahead(in);
+        const bool hit = !graphs.empty();
+        if (!hit) graphs = build_rows(in, pages, snapshots, nullptr);
+        std::vector<mx::array> outs = outs_of(graphs);
+        const bool arm = overlap_ && whole &&
+                         std::all_of(in.begin(), in.end(), [](const StepIn& s) { return s.gpu_greedy; });
+        if (arm) {
+            if (!hit) mx::async_eval(outs);
+            std::vector<StepGraph> next = build_rows(in, pages, snapshots, &graphs);
+            mx::async_eval(outs_of(next));
+            hold_ahead(in, std::move(next));
+            for (mx::array& o : outs) o.wait();
+        } else {
+            mx::eval(outs);
+            mx::synchronize(*s_);
+        }
         ++row_passes_;
         row_rows_ += in.size();
         if (profile_) std::fprintf(stderr, "RT_PROFILE rows_in_one_pass=%zu\n", in.size());
@@ -1669,16 +1750,13 @@ private:
             }
         }
         const bool arm_step = gpu_greedy && L == 1 && s.embed_count == 0 && plan.seqs.size() == 1;
-        const bool hit = overlap_ && arm_step && ahead_is(s, tokens[0], blocks);
-        StepGraph g = hit ? std::move(ahead_->graph)
+        std::vector<StepGraph> held;
+        if (arm_step) held = take_ahead({in});
+        else drop_ahead();
+        const bool hit = !held.empty();
+        StepGraph g = hit ? std::move(held[0])
                           : build_step(x, ctx, L, gpu_greedy, blocks, has_snap_in ? &s.snapshot_in : nullptr,
                                        pages, snapshots, nullptr);
-        if (hit) {
-            ahead_.reset();
-            ++counts_.used;
-        } else {
-            drop_ahead();
-        }
         const std::vector<mx::array>& outs = g.outs;
         mx::array head_out = outs[0];
         const auto t_built = clk::now();
@@ -1689,12 +1767,11 @@ private:
         const double count_cpu_ms = (cnt1.tv_sec - cnt0.tv_sec) * 1e3 + (cnt1.tv_nsec - cnt0.tv_nsec) / 1e6;
         if (overlap_ && arm_step) {
             if (!hit) mx::async_eval(outs);
-            StepGraph next = build_step(embed(mx::reshape(head_out, {1}, *s_)), ctx, 1, true, blocks, nullptr, pages,
-                                        snapshots, &g);
-            mx::async_eval(next.outs);
-            ahead_.emplace(Ahead{s.seq_id, ctx + 1, std::nullopt, {blocks, blocks + (ctx + 1 + P - 1) / P}, s.snapshot_out,
-                                 std::move(next)});
-            ++counts_.enqueued;
+            std::vector<StepGraph> next;
+            next.push_back(build_step(embed(mx::reshape(head_out, {1}, *s_)), ctx, 1, true, blocks, nullptr, pages,
+                                        snapshots, &g));
+            mx::async_eval(next[0].outs);
+            hold_ahead({in}, std::move(next));
             for (mx::array o : outs) o.wait();
         } else {
             mx::eval(outs);
@@ -1768,7 +1845,8 @@ private:
             if (gpu_greedy) {
                 refuse_bad_gpu_rows(g, s, 1);
                 const uint32_t tok = head_out.item<uint32_t>();
-                if (ahead_) ahead_->token = tok;
+                for (Ahead& a : ahead_)
+                    if (a.seq_id == s.seq_id) a.token = tok;
                 bytes_out += sizeof(uint32_t);
                 so.tokens.assign(1, tok);
             } else {
@@ -2043,7 +2121,7 @@ private:
     // engine's worker, the end of a sequence comes from the caller's thread.
     bool overlap_ = false;
     mutable std::mutex ahead_mu_;
-    mutable std::optional<Ahead> ahead_;
+    mutable std::vector<Ahead> ahead_;  // of one pass, one a sequence
     mutable OverlapCounts counts_;
     // Packet S-7c: the passes that computed several sequences' rows, and those rows.
     bool rows_ = false;
@@ -2140,7 +2218,7 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
             continue;
         }
         std::vector<StepGraph> graphs;
-        if (!guard({}, who, [&] { graphs = run_rows(in, pages, snapshots); })) continue;
+        if (!guard({}, who, [&] { graphs = run_rows(in, pages, snapshots, who.size() == n); })) continue;
         for (size_t k = 0; k < who.size(); ++k)
             guard({who[k]}, {}, [&] {
                 uint64_t bytes_out = 0;

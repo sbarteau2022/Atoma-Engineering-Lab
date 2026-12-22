@@ -1507,7 +1507,7 @@ impl Engine {
         }
         Ok(OverlapStats {
             on: raw.on == 1,
-            held: raw.held == 1,
+            held: raw.held != 0,
             enqueued: raw.enqueued,
             used: raw.used,
             dropped: raw.dropped,
