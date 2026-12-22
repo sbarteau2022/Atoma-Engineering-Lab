@@ -16,7 +16,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
@@ -125,9 +124,11 @@ class Search(unittest.TestCase):
                 ai1_run.arguments(argv(mode, engine))
 
     def test_a_sitting_on_a_changed_tree_is_refused(self):
-        with mock.patch.object(ai1_read, "margin", return_value=10.0), \
-                mock.patch.object(ai1_run, "git", return_value=" M scripts/bench/ai1_run.py"), \
-                self.assertRaisesRegex(SystemExit, "the tree has changes"):
+        for module, name, answer in ((ai1_read, "margin", 10.0),
+                                     (ai1_run, "git", " M scripts/bench/ai1_run.py")):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, lambda *_, answer=answer: answer)
+        with self.assertRaisesRegex(SystemExit, "the tree has changes"):
             ai1_run.arguments(argv("sitting", "mlx"))
 
 

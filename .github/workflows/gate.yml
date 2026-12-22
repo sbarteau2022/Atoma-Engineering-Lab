@@ -101,6 +101,11 @@ jobs:
           python3 -I -B scripts/har1/tests/test_offer_table.py
           python3 -I -B scripts/har1/tests/test_relay_report.py
 
+      # PR-AI-1 runner and reader: rows made in the test drive the reader's rules.
+      # The case that starts a real om-server says so when it does not run.
+      - name: PR-AI-1 runner and reader tests
+        run: python3 -I -B scripts/bench/ai1_tests/test_ai1.py
+
       # §11 rows of a pull request arrive as files under adjustment-log/, never as
       # lines in ONE_MIND.md (two pull requests appending to one table always
       # conflicted). The rows are folded here, in the runner only, so every check

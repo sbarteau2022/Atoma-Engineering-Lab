@@ -178,3 +178,35 @@ INT-6 VERIFY COST READER, PR-AI-1 RUNNER
   1 PR-AI-1 frozen once the owner sets its margin. 2 SV-8-M1, the per-pass
   joint/alone switch, after PRs 117 and 175. 3 Free-memory clause and margin
   of AI-M0 once Q10 is ruled. 4 Working reserve measured at attach.
+
+9. RESULTS (coordinator's audit; the card above is as written before the build)
+  Every packet was built by one agent and audited by the coordinator with
+  faults of his own, planted after the agent's report. A fault that survives
+  sends the packet back for a test.
+  packet  faults planted  survived first  survived after  note
+  INT-1   arch, band      1               1               attach passing no
+          arch at all: fails closed, seen only with a device build
+  INT-3   audited by reading and by the packet's own faults
+  INT-6   18              7               1               scoring on the
+          tuning text: killed by the end-to-end case, which needs a server
+          and tokenizer files (AI1_SERVER, AI1_TOKENIZER_DIR)
+  INT-2   11              5               1               GET /v1/engine with
+          no arch: killed by the MLX CPU build of the same tests
+  INT-4   11              5               0
+  H-INT-1 holds on the recorded M1 figures and the MLX CPU record.
+  H-INT-2 holds on the recorded M1 figures (4 sequences, 512 pages,
+          8 snapshots before and after). Not run on the M1.
+  H-INT-3 not killed: seeded, the best width is held from ask 0; unseeded,
+          from ask 3. The cost: the last change of answer is at ask 67
+          against 18. Reference engine, stated costs; no speed claim.
+  Corrections to the card
+  - N4 and mutant D1 are in evidence/review/sv8-join-R15.txt, not
+    kernel-policy-R15.txt.
+  - INT-1 also needed main.rs, kernels.rs and a comment in pipeline.rs.
+    INT-2 also needed http.rs, and serve had no --device-budget to share.
+    INT-3 also needed kernel_network.rs, Cargo.toml and Cargo.lock.
+  - An entry's ledger rows carry no arch id, so INT-1 needed a small table
+    of the arch id each row was read on.
+  - INT-2 cut resolve() back to the verify plan: a serving plan is the
+    server's own, and one statement of it is enough.
+  - PR-AI-1's grid named five values om-server has no flag for.
