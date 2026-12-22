@@ -22,6 +22,7 @@ sys.path.insert(0, str(HERE))
 import ai1_client  # noqa: E402
 import ai1_read  # noqa: E402
 import ai1_run  # noqa: E402
+import ai1_sway  # noqa: E402
 
 BLOCK = """<!-- PREREG:PR-AI-1:BEGIN -->
 - **Arms.** G: a grid over the values (`max_running` from 1 to the fit; edge threads).
@@ -130,6 +131,29 @@ class Search(unittest.TestCase):
             setattr(module, name, lambda *_, answer=answer: answer)
         with self.assertRaisesRegex(SystemExit, "the tree has changes"):
             ai1_run.arguments(argv("sitting", "mlx"))
+
+
+class Sway(unittest.TestCase):
+    ENV = {"commit": "c", "machine": "m", "rounds": 2, "new_tokens": 256}
+
+    def test_the_settings_are_the_default_the_doubling_widths_and_the_learned_one(self):
+        self.assertEqual(ai1_sway.settings(5, "f"), {"default": {}, "w1": {"width": 1}, "w2": {"width": 2},
+                                                     "w4": {"width": 4}, "learned": {"width_costs": "f"}})
+        self.assertEqual(ai1_run.flags("mlx", {"width_costs": "f"}),
+                         ["--sched-policy", "fcfs-lane+width", "--width-costs", "f"])
+
+    def test_the_sway_is_best_over_worst_and_a_failed_run_is_named_not_counted(self):
+        runs, raw = [], []
+        for r in (0, 1):
+            for arm, gap in (("default", 2000000), ("w1", 4000000), ("w2", 1000000)):
+                name = "r%d-%s" % (r, arm)
+                runs.append(run_row(name, "tune", arm, {}, round=r, exit=1 if name == "r1-w2" else 0))
+                raw += requests(name, gap)
+        said = ai1_sway.read(self.ENV, runs, raw)
+        self.assertIn("sway: w2 is 300.0% over w1", said)
+        self.assertIn("LEFT OUT r1-w2: started True, exit 1", said)
+        self.assertIn("against default by round: -50.0% -50.0%", said)
+        self.assertIn("against default by round: +100.0%\n", said)
 
 
 class Margin(unittest.TestCase):

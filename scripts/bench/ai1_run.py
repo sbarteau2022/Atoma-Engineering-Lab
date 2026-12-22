@@ -28,7 +28,7 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # -I leaves the script's folder off the path
 import ai1_read  # noqa: E402
-from inf1_client import prompt  # noqa: E402
+from inf1_client import NEW_TOKENS, prompt  # noqa: E402
 
 SEEDS = (1, 2, 3, 4, 5)
 GRID = (1, 2, 4, 8, 16)  # PR-INF-1's concurrencies
@@ -54,6 +54,8 @@ def draws(grid, seed):
 def flags(engine, setting):
     """The server's own flags for a setting; a value the setting does not name is left to the server."""
     out = [WIDTH_FLAG[engine], str(setting["width"])] if "width" in setting else []
+    if "width_costs" in setting:
+        out += ["--sched-policy", "fcfs-lane+width", "--width-costs", setting["width_costs"]]
     return out + (["--edge-threads", str(setting["edge_threads"])] if "edge_threads" in setting else [])
 
 
@@ -98,7 +100,7 @@ class Runner:
     def ask(self, port, source, size, streams, label, into):
         """One cell through inf1_client's requests; returns why the client itself failed, if it did."""
         r = subprocess.run([sys.executable, "-I", "-B", str(HERE / "ai1_client.py"), self.a.engine, str(port),
-                            pathlib.Path(self.a.tokenizer_dir).name, source, str(size), str(streams), label],
+                            pathlib.Path(self.a.tokenizer_dir).name, source, str(size), str(streams), label, str(self.a.new_tokens)],
                            capture_output=True, text=True)
         with open(self.out / into, "a") as f:
             f.write(r.stdout)
@@ -174,6 +176,7 @@ def arguments(argv):
     for name in ("fit", "memory-budget", "rounds"):
         p.add_argument("--" + name, required=True, type=int)
     a = p.parse_args(argv)
+    a.new_tokens = NEW_TOKENS
     if (a.mode == "check") != (a.engine == "reference"):
         raise SystemExit("refused: check runs --engine reference and sitting runs --engine mlx")
     if a.mode == "sitting":

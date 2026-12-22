@@ -1,7 +1,7 @@
 # Provenance: written in this repository, packet INT-6, 2026-12-22. Consumer: scripts/bench/ai1_run.py.
 """One cell of the PR-AI-1 runner: inf1_client.py's requests and clock, unchanged, against an om-server.
 
-    python3 -I -B ai1_client.py <engine> <port> <model> <prompt source> <bytes> <streams|warmup> <label>
+    python3 -I -B ai1_client.py <engine> <port> <model> <prompt source> <bytes> <streams|warmup> <label> <new tokens>
 
 With --engine reference the server streams ids in its own event shape and no OpenAI chunks (it makes no text). The
 response lines are then read through `Translated`, which states the same ids, count and reason in the shape the client
@@ -48,4 +48,5 @@ class Reference(http.client.HTTPConnection):
 if __name__ == "__main__":
     if sys.argv[1] == "reference":
         http.client.HTTPConnection = Reference
-    inf1_client.main("now", *sys.argv[2:])
+    inf1_client.NEW_TOKENS = int(sys.argv[8])
+    inf1_client.main("now", *sys.argv[2:8])
