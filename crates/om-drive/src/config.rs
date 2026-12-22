@@ -83,6 +83,9 @@ pub struct MlxSource {
     /// The math of the executor's transcendental ops (`Engine::set_math`,
     /// packet T-S1c).
     pub math: Math,
+    /// Whether snapshots stay the step's arrays
+    /// (`Engine::set_state_residency`, packet RES).
+    pub state_residency: bool,
     /// Most bytes of freed buffers MLX keeps for this engine
     /// (`Engine::set_cache_limit`, packet MEM-1). `None` leaves MLX's
     /// default, which does not bound a process on a shared-memory machine.

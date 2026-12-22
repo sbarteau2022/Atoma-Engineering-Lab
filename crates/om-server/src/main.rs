@@ -43,7 +43,8 @@ const USAGE: &str =
                   [--context TOKENS] [--max-running N] [--max-waiting N]
                   [--working-reserve BYTES] [--overlap on|off]
                   [--step-program off|compiled|fused] [--math library|pinned|exact]
-                  [--step-profile] [--prefix off|dag [--checkpoint-stride PAGES]]
+                  [--step-profile] [--state-residency on|off]
+                  [--prefix off|dag [--checkpoint-stride PAGES]]
                   [--restore-points DIR] [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx] [--draft lookup|recall [--draft-len N] [--efe-beta B]
@@ -93,10 +94,16 @@ const USAGE: &str =
                   once (default: what the device's working set holds, at most
                   4; at least 2), requests that may wait (default 128) and
                   bytes kept free for activations (default 1GiB, not measured)
-  --overlap       with --engine mlx: on (default) or off. On, a sequence that
-                  runs alone has its next step enqueued before the token of
-                  this one is read. A step past a reply's end is discarded.
-                  The replies are the same either way.
+  --overlap       with --engine mlx: on (default) or off. On, when every
+                  running sequence is decoding and there are at most 8, the
+                  next step of each is enqueued before the tokens of this one
+                  are read. It is discarded when a reply ends. The replies are the same either
+                  way.
+  --state-residency
+                  with --engine mlx: on (default) or off. On, a recurrent
+                  state stays the arrays its step made, and is copied to the
+                  snapshot pool only when something needs it there. The
+                  replies and the run record are the same either way.
   --step-program  with --engine mlx: off (default), compiled or fused.
                   Compiled, a sequence's single-token step runs as a program
                   traced once per shape and replayed, not built again each
@@ -778,6 +785,18 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             "--step-profile" => {
                 mlx_config.step_profile = true;
                 engine_flags.push(("--step-profile", Some(EngineName::Mlx)));
+            }
+            "--state-residency" => {
+                mlx_config.state_residency = match args
+                    .next()
+                    .ok_or("--state-residency needs on or off")?
+                    .as_str()
+                {
+                    "on" => true,
+                    "off" => false,
+                    v => return Err(format!("--state-residency {v}: need on or off")),
+                };
+                engine_flags.push(("--state-residency", Some(EngineName::Mlx)));
             }
             "--pipeline-depth" => {
                 let v = args.next().ok_or("--pipeline-depth needs 1 or 2")?;
@@ -2327,6 +2346,11 @@ async fn run(
                         o.used,
                         o.dropped
                     );
+                    let s = end.states;
+                    eprintln!(
+                        "om-server: recurrent states: kept_as_arrays={} written_to_the_pool_later={} digested_in_place={}",
+                        s.kept, s.settled, s.leased
+                    );
                     eprintln!(
                         "om-server: several sequences in one pass: passes={} rows={}",
                         end.rows.0, end.rows.1
@@ -3000,6 +3024,8 @@ mod tests {
             "--step-program",
             "compiled",
             "--step-profile",
+            "--state-residency",
+            "off",
         ])
         else {
             panic!("the MLX engine is selected");
@@ -3015,6 +3041,7 @@ mod tests {
                 overlap: false,
                 step_program: StepProgram::Compiled,
                 step_profile: true,
+                state_residency: false,
                 ..MlxConfig::default()
             })
         );

@@ -35,6 +35,7 @@
 #include "rt_executor.h"
 #include "rt_internal.h"
 #ifdef RT_HAVE_MLX_EXECUTOR
+#include "rt_mlx_copy.h"
 #include "rt_mlx_model_executor.h"
 #endif
 #include "rt_embed_pool.h"
@@ -806,6 +807,9 @@ struct rt_engine {
         try {
             pages.commit_open_digests();
             snapshots.commit_open_digests();
+            // Packet RES: under the mutex, since it writes slots this step does not pin.
+            std::lock_guard<std::mutex> lk(mu);
+            snapshots.settle_unpinned();
         } catch (...) {
             if (t.status == RT_OK) {
                 t.status = current_exception_status();
@@ -962,6 +966,15 @@ void sort_unique(std::vector<Ref>& v) {
 }
 
 }  // namespace
+
+// Defined outside the extern "C" block: a build without the MLX executor leaves it empty, and an empty struct
+// inside that block is an error to clang (-Wextern-c-compat).
+struct rt_state_lease {
+#ifdef RT_HAVE_MLX_EXECUTOR
+    std::shared_ptr<const rt::HeldState> state;
+    std::vector<std::vector<float>> widened;  // the parts not lying in the row's own form
+#endif
+};
 
 extern "C" {
 
@@ -1275,6 +1288,90 @@ int32_t rt_engine_gdn_verify_get(const rt_engine* engine, uint32_t* mode, uint64
         *replayed_rows = c.replayed_rows;
     });
 }
+int32_t rt_engine_set_state_residency(rt_engine* engine, uint32_t on, rt_error* err) {
+    static const char kSite[] = "rt_engine_set_state_residency";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (on > 1u) rt::fail(RT_INVALID_ARGUMENT, Diag("on: need 0 or 1").kv("got", on));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", on));
+        if (engine->submitted != 0)
+            rt::fail(RT_BUSY, Diag("state residency is fixed once a plan has been submitted")
+                                  .kv("submitted", engine->submitted)
+                                  .kv("asked", on));
+        engine->snapshots.set_residency(on == 1u);
+    });
+}
+
+int32_t rt_engine_state_get(const rt_engine* engine, uint64_t* held, uint64_t* kept, uint64_t* settled,
+                            uint64_t* leased, rt_error* err) {
+    static const char kSite[] = "rt_engine_state_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!held || !kept || !settled || !leased) return null_arg(err, kSite, "held, kept, settled or leased");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        const auto c = engine->snapshots.state_counts();
+        *held = c.held;
+        *kept = c.kept;
+        *settled = c.settled;
+        *leased = c.leased;
+    });
+}
+
+int32_t rt_snapshot_lease(rt_engine* engine, rt_snapshot_ref snap, rt_state_lease** out, uint32_t* parts,
+                          rt_error* err) {
+    static const char kSite[] = "rt_snapshot_lease";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out || !parts) return null_arg(err, kSite, "out or parts");
+    *out = nullptr;
+    *parts = 0;
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->snapshots.check_unpinned(snap);
+#ifdef RT_HAVE_MLX_EXECUTOR
+        auto lease = std::make_unique<rt_state_lease>();
+        lease->state = engine->snapshots.lease(snap);
+        if (!lease->state) return;
+        *parts = uint32_t(lease->state->parts.size());
+        *out = lease.release();
+#endif
+    });
+}
+
+int32_t rt_state_lease_read(rt_state_lease* lease, const void** data, uint64_t* bytes, uint32_t count, rt_error* err) {
+    static const char kSite[] = "rt_state_lease_read";
+    if (!lease) return null_arg(err, kSite, "lease");
+    if (!data || !bytes) return null_arg(err, kSite, "data or bytes");
+    return guarded(err, kSite, [&] {
+#ifdef RT_HAVE_MLX_EXECUTOR
+        const auto& parts = lease->state->parts;
+        if (count != parts.size())
+            rt::fail(RT_INVALID_ARGUMENT, Diag("count is not the lease's number of parts")
+                                              .kv("got", count)
+                                              .kv("parts", uint64_t(parts.size())));
+        lease->widened.resize(parts.size());
+        for (uint32_t i = 0; i < count; ++i) {
+            const mlx::core::array& a = parts[i].array;
+            bytes[i] = uint64_t(a.size()) * sizeof(float);
+            if (a.dtype() == mlx::core::float32 && a.flags().row_contiguous) {
+                data[i] = a.data<float>();
+                continue;
+            }
+            if (lease->widened[i].size() != a.size()) {  // the first read, or one that failed before this part
+                std::vector<float> flat(a.size());
+                rt::rt_copy_flat_f32(a, flat.data());
+                lease->widened[i] = std::move(flat);
+            }
+            data[i] = lease->widened[i].data();
+        }
+#else
+        (void)count;
+        rt::fail(RT_INTERNAL, "a lease exists in a build that makes none");
+#endif
+    });
+}
+
+void rt_state_lease_free(rt_state_lease* lease) { delete lease; }
 
 int32_t rt_engine_end_sequence(rt_engine* engine, uint64_t seq_id, rt_error* err) {
     static const char kSite[] = "rt_engine_end_sequence";
@@ -1358,7 +1455,7 @@ int32_t rt_engine_overlap_get(const rt_engine* engine, rt_overlap_stats* out, rt
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
         const rt::OverlapCounts c = engine->executor->overlap_counts();
-        *out = rt_overlap_stats{engine->overlap ? 1u : 0u, c.held ? 1u : 0u, c.enqueued, c.used, c.dropped};
+        *out = rt_overlap_stats{engine->overlap ? 1u : 0u, c.held, c.enqueued, c.used, c.dropped};
     });
 }
 

@@ -23,6 +23,7 @@ use std::path::Path;
 const MLX_METAL: &[&str] = &["rt_mlx_model_executor.cpp", "rt_paged_sdpa.cpp"];
 const MLX_PORTABLE: &[&str] = &["rt_mlx_model_executor.cpp", "rt_paged_sdpa_portable.cpp"];
 const MLX_HEADERS: &[&str] = &[
+    "rt_mlx_copy.h",
     "rt_mlx_device.h",
     "rt_qmv_rows.h",
     "rt_mlx_model_executor.h",

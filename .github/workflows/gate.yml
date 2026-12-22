@@ -117,6 +117,22 @@ jobs:
           --package om-drive --package om-server
           --features om-engine-sys/mlx,om-core/mlx,om-drive/mlx,om-server/mlx
           --all-targets -- -D warnings
+      # The Mac builds the C++ suites (native/rt/tests/run_tests.sh) with clang,
+      # this runner builds the crates with gcc, and clang refuses things gcc
+      # takes: an empty struct inside extern "C" passed every job here and
+      # failed the M1 gate of packet RES (2026-12-22). Same warnings, no link.
+      - name: The portable C++ runtime and its tests under clang, warnings denied
+        run: |
+          set -euo pipefail
+          n=0
+          while IFS= read -r f; do
+            # The files that are MLX graph code, and their suites, need MLX's headers (the mlx-cpu job compiles them).
+            case "$(basename "$f")" in rt_mlx_model_executor.cpp|*paged_sdpa*.cpp|test_mlx_*|test_paged_decode.cpp|test_qmv_rows.cpp) continue ;; esac
+            echo "$f"
+            clang++ -std=c++20 -Wall -Wextra -Werror -fsyntax-only -pthread -DRT_TESTING -Inative/rt -Inative/rt/tests "$f" || { echo "FAILED $f"; exit 1; }
+            n=$((n + 1))
+          done < <(git ls-files 'native/rt/*.cpp')
+          echo "$n files"
 
       - name: Workspace tests
         run: cargo test --workspace

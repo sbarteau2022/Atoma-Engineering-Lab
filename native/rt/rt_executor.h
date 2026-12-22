@@ -31,9 +31,10 @@ struct ExecOutput {
     uint64_t gpu_ns = 0;           // 0 for CPU executors
 };
 
-// What happened to the steps an executor enqueued ahead (rt_overlap_stats).
+// What happened to the steps an executor enqueued ahead (rt_overlap_stats). One a sequence: a pass of several
+// sequences enqueued ahead is that many steps.
 struct OverlapCounts {
-    bool held = false;
+    uint32_t held = 0;
     uint64_t enqueued = 0, used = 0, dropped = 0;
 };
 

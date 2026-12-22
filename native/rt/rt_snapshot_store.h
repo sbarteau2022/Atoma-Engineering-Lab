@@ -12,10 +12,26 @@
 #ifdef RT_HAVE_MLX_EXECUTOR
 #include <mlx/mlx.h>
 #endif
+#include <atomic>
 #include <memory>
 #include <vector>
 
 namespace rt {
+
+#ifdef RT_HAVE_MLX_EXECUTOR
+// Packet RES, ONE_MIND.md 8.4.25. A snapshot's contents as the evaluated arrays of the step that made them, in the
+// order of the row and covering all of it: float32, or bfloat16 that widens to the row's float32 exactly. Arrays are
+// immutable, and MLX reuses a buffer only when nothing else holds it, so what is held here does not change.
+struct HeldState {
+    struct Part {
+        uint64_t at;  // first float of the row this part holds
+        mlx::core::array array;
+    };
+    std::vector<Part> parts;
+    const mlx::core::array& at(uint64_t first_float) const;
+    void copy_to(float* row) const;
+};
+#endif
 
 class SnapshotStore {
 public:
@@ -47,6 +63,21 @@ public:
     // enters the page `page_id`. `src` is then the checkpoint slab for that
     // page and a write to it refuses. `dst` stays mutable.
     void copy_forward(rt_snapshot_ref src, rt_snapshot_ref dst, uint32_t page_id);
+    // Packet RES. Writes the row of every slot that holds arrays and that no plan pins, so that what is held stays
+    // what the plans in flight name.
+    void settle_unpinned();
+    // Writes `snap`'s row if the slot holds arrays (nothing if it does not), for a reader that takes the row from
+    // the pool array itself: the step program, whose traced input is the pool and a row number (packet T-S1a).
+    void settle_row(rt_snapshot_ref snap);
+    void set_residency(bool on);
+    struct StateCounts {
+        uint64_t held = 0;     // slots holding arrays now
+        uint64_t kept = 0;     // states put in a slot as arrays
+        uint64_t settled = 0;  // of those, the ones whose row was written after all
+        uint64_t leased = 0;
+    };
+    // Any thread: the executor may be holding states meanwhile.
+    StateCounts state_counts() const { return {held_, kept_, settled_, leased_}; }
     // Packet SV-7, ONE_MIND.md §8.4.9. See PagePool::commit_open_digests.
     void commit_open_digests();
     // Content checking (packet SV-7, ONE_MIND.md §8.4.9) is off until the
@@ -78,8 +109,18 @@ public:
     void* host_row(uint32_t index);
     // Checks a slot the GPU is about to read through device_array() (packet SV-7b). A no-op when checking is off.
     void check_read(rt_snapshot_ref snap) const;
+    // Packet RES. The slot now holds `state` in place of its row's bytes, which are stale until the slot is settled.
+    // The same rules as host_row: the whole slot is replaced, pins are the caller's. With residency off or content
+    // checking on the row is written at once and nothing is held.
+    void hold(uint32_t index, HeldState state);
+    // The arrays a slot holds, null when its contents are its row. A reader of device_array() asks this first.
+    const HeldState* held(rt_snapshot_ref snap) const { return checked(snap).held.get(); }
+    // The same, kept alive by the caller past any change to the slot. Counted when not null.
+    std::shared_ptr<const HeldState> lease(rt_snapshot_ref snap);
+    // Rows only: a slot of which held() is not null has its contents elsewhere.
     const mlx::core::array& device_array() const { return device_pool_; }
     mlx::core::array take_device_array() {
+        for (uint32_t i = 0; i < slots_.size(); ++i) settle(i);
         mlx::core::array out = std::move(device_pool_);
         device_pool_ = mlx::core::zeros({0}, use_bf16_ ? mlx::core::bfloat16 : mlx::core::float32);
         return out;
@@ -112,12 +153,18 @@ private:
         bool digest_recorded = false;
         uint64_t tag_write = 0;  // number of the last tagged write; never falls, so no nonce repeats (SV-7b)
         ContentTag content_tag{};
-#ifndef RT_HAVE_MLX_EXECUTOR
+#ifdef RT_HAVE_MLX_EXECUTOR
+        std::shared_ptr<const HeldState> held;  // packet RES; not null: the row's bytes are stale
+#else
         std::vector<float> data;
 #endif
     };
     Slot& checked(rt_snapshot_ref snap);
     const Slot& checked(rt_snapshot_ref snap) const;
+    // Packet RES. Writes a held slot's row and lets its arrays go. Before anything that uses the row's bytes.
+    void settle(uint32_t index);
+    // The slot's contents are about to be replaced or given up.
+    void let_go(Slot& slot);
     // Packet SV-7, ONE_MIND.md §8.4.9.
     uint64_t slot_bytes_len() const;
     const uint8_t* slot_bytes(uint32_t index) const;
@@ -130,6 +177,8 @@ private:
     uint64_t floats_;
     bool use_bf16_ = false;
     bool content_check_ = false;
+    bool residency_ = true;
+    std::atomic<uint64_t> held_{0}, kept_{0}, settled_{0}, leased_{0};
     std::shared_ptr<const ContentKey> content_key_;
     uint64_t digests_computed_ = 0;
     std::vector<Slot> slots_;

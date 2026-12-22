@@ -10,6 +10,7 @@
 // On Linux this runs on MLX's CPU library with the gather attention read (the paged kernel is Metal-only); the
 // M1 runs it again with Metal and the paged read (MC-T-S1a step 1).
 #include "rt_abi.h"
+#include "rt_mlx_device.h"
 #include "rt_step_driver.h"
 #include "tests/rt_test.h"
 
@@ -21,6 +22,11 @@
 #include <unistd.h>
 #include <unordered_map>
 #include <vector>
+
+// The sequences of these tests that run their single-token steps alone, through the program. Sequences 3 and 4 share
+// a plan: on Metal (paged read for rows, gather read here) they run alone too; off Metal the rows pass takes the
+// gather read (packet RES), so they run as rows of one pass and the program serves sequences 1 and 2 only.
+static constexpr uint64_t kProgramSeqs = rt::kMlxMetal ? 4 : 2;
 
 namespace {
 
@@ -280,10 +286,10 @@ RT_TEST(the_program_replays_itself_and_keeps_the_lazy_tokens) {
     CHECK(varied);
     CHECK(a.emitted[0] != a.emitted[1]);
 
-    // Every sequence ran its 20 single-token steps through the program (the gather read has no rows pass). That
-    // read keys each context length, so sequence 1 traced 20 keys and sequences 2, 3 and 4 replayed all of them.
+    // Every sequence that ran alone ran its 20 single-token steps through the program (kProgramSeqs). The gather
+    // read keys each context length, so sequence 1 traced 20 keys and the others replayed all of them.
     for (const Counts* c : {&cb, &cc, &cd}) {
-        CHECK(c->steps == 4ull * steps);
+        CHECK(c->steps == kProgramSeqs * steps);
         CHECK(c->programs == steps);
         CHECK(c->traces == steps);
     }
@@ -314,7 +320,7 @@ RT_TEST(pinned_math_makes_the_program_and_the_lazy_step_bit_equal) {
     const Outcome f = run_mode(shard, RT_STEP_PROGRAM_FUSED, groups, prompt_len, steps, cf, RT_MATH_PINNED, &nf);
     CHECK(nl == 0);
     CHECK(na > 0 && nb > 0 && nf > 0);
-    CHECK(cb.steps == 4ull * steps && cf.steps == 4ull * steps);
+    CHECK(cb.steps == kProgramSeqs * steps && cf.steps == kProgramSeqs * steps);
     size_t lazy_diff = 0, tokens_vs_library = 0, state_vs_library = 0;
     CHECK(a.emitted.size() == 4 && b.emitted.size() == 4 && f.emitted.size() == 4 && lib.emitted.size() == 4);
     for (size_t i = 0; i < 4 && i < a.emitted.size() && i < b.emitted.size() && i < f.emitted.size() &&

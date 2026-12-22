@@ -386,8 +386,9 @@ pub struct MlxConfig {
     pub ingress: usize,
     pub queue: usize,
     pub regulator: RegulatorChoice,
-    /// The overlapped step (packet S-7b): with one sequence running, its next
-    /// step is enqueued before the token of this one is read.
+    /// The overlapped step (packets S-7b, RES): when every running sequence
+    /// is decoding, the next step of each is enqueued before the tokens of
+    /// this one are read.
     pub overlap: bool,
     /// The persistent step program (`--step-program`, packet T-S1a): `Off`
     /// (the default) builds every step; `Compiled` runs a single-token
@@ -407,6 +408,10 @@ pub struct MlxConfig {
     /// changes no token or byte. The M1's per-step profile reads it
     /// (ONE_MIND.md 3.4.5.5, H-FX-5).
     pub step_profile: bool,
+    /// Whether a sequence's recurrent state stays the arrays its last step
+    /// made, instead of being copied to the snapshot pool every step (packet
+    /// RES, ONE_MIND.md 8.4.25). The bytes and the replies are the same.
+    pub state_residency: bool,
     /// Prefix reuse (`--prefix`, packet DAG-2b): `Off` (the default) or `Dag`.
     /// The page index is refused: it can hand a block that decode steps wrote
     /// to a prompt that would have prefilled it, and then the bytes differ.
@@ -435,6 +440,15 @@ pub struct MlxConfig {
     pub restore_points: Option<PathBuf>,
 }
 
+impl MlxConfig {
+    /// Recurrent states of each running sequence in memory beside the
+    /// snapshot pool: its last two stay arrays, and a step enqueued ahead has
+    /// made one more (packet RES, ONE_MIND.md 8.4.25).
+    pub fn states_outside_pool(&self) -> u32 {
+        2 * u32::from(self.state_residency) + u32::from(self.overlap)
+    }
+}
+
 impl Default for MlxConfig {
     fn default() -> Self {
         Self {
@@ -449,6 +463,7 @@ impl Default for MlxConfig {
             step_program: StepProgram::Off,
             math: Math::Library,
             step_profile: false,
+            state_residency: true,
             prefix: PrefixChoice::Off,
             checkpoint_stride: None,
             pipeline_depth: 1,
@@ -813,12 +828,15 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                     ..settings(&facts)
                 },
                 // Serving sets these from its own flags. `verify-run` leaves
-                // the overlapped step off (it changes no bit) and sets the
-                // step program from its own --step-program: a record served
-                // through the program is replayed through it, since a program
-                // keeps the lazy step's tokens but not always the last bits of
-                // its state (test_mlx_step_program, CI 2026-12-19).
+                // the overlapped step off (it changes no bit) and residency
+                // off, so a record is replayed with every state in its pool
+                // row; it sets the step program from its own --step-program:
+                // a record served through the program is replayed through it,
+                // since a program keeps the lazy step's tokens but not always
+                // the last bits of its state (test_mlx_step_program, CI
+                // 2026-12-19).
                 overlap: false,
+                state_residency: false,
                 step_program: StepProgram::Off,
                 // and the math from its own --math: the pinned and the
                 // library ops are different computations.
@@ -935,6 +953,7 @@ pub fn plan_sourced(
             max_running: cfg.max_running,
             checkpoint_stride: has_recurrent
                 .then_some(intel_stride(reuse_stride.unwrap_or(context_pages))),
+            states_outside_pool: cfg.states_outside_pool(),
         },
     )?;
     let max_running = match cfg.max_running {
@@ -1117,6 +1136,7 @@ pub fn start(
         source.step_program = cfg.step_program;
         source.math = cfg.math;
         source.settings.profile = cfg.step_profile;
+        source.state_residency = cfg.state_residency;
     }
     let planned = plan_sourced(
         &spec.model.facts(),
@@ -1860,6 +1880,7 @@ mod tests {
     /// main's before the literals were moved, input for input, refusals
     /// included. The repository holds no configuration of the proven
     /// checkpoints, so the models are the real extracts of `om-discover`.
+    /// That plan counted no state outside the pool, so none is made here.
     #[test]
     fn each_proven_row_plans_as_main_did() {
         let want: Vec<&str> = include_str!("../testdata/mlx-plan-0b7998f.txt")
@@ -1893,6 +1914,8 @@ mod tests {
                                     context_tokens: ctx,
                                     prefix,
                                     checkpoint_stride: stride,
+                                    state_residency: false,
+                                    overlap: false,
                                     ..MlxConfig::default()
                                 };
                                 let r = plan(&model, &facts, 1 << 30, budget, &cfg);
@@ -1920,6 +1943,39 @@ mod tests {
                 assert_eq!(g, w, "{}", p.name);
             }
         }
+    }
+
+    /// Packet RES. As served, each sequence of a recurrent model needs room
+    /// for three more states than its pool rows.
+    #[test]
+    fn the_plan_counts_the_states_kept_as_arrays() {
+        let facts = read_facts(&proven_towers(), &PROVEN[0]).unwrap();
+        let json = include_str!("../../om-discover/testdata/qwen3_6_moe_text_config.json");
+        let model = om_discover::from_config_json(json).unwrap().facts();
+        let per_sequence = |state_residency, overlap| {
+            let cfg = MlxConfig {
+                context_tokens: 2048,
+                state_residency,
+                overlap,
+                ..MlxConfig::default()
+            };
+            // One sequence fits, so the refusal states the bytes it needs.
+            let e = plan(&model, &facts, 1 << 30, Some(2_500_000_000), &cfg)
+                .unwrap_err()
+                .to_string();
+            let tail = e.split_once("per_sequence_bytes=").expect(&e).1;
+            let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse::<u64>().unwrap()
+        };
+        let pool_only = per_sequence(false, false);
+        const STATE: u64 = 65_863_680;
+        assert_eq!(per_sequence(false, true), pool_only + STATE);
+        assert_eq!(per_sequence(true, false), pool_only + 2 * STATE);
+        let served = MlxConfig::default();
+        assert_eq!(
+            per_sequence(served.state_residency, served.overlap),
+            pool_only + 3 * STATE
+        );
     }
 
     /// Packet B1-FACTS. Each fact is reported with where it was read.

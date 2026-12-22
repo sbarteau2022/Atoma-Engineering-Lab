@@ -66,7 +66,7 @@ use crate::driver::{DriveError, DriveStats, Driver, Outcome, ShutdownMode};
 use crate::policy::refuse;
 use crate::run::RunRecord;
 use om_core::Identity;
-use om_engine_sys::engine::{OverlapStats, StepProgramStats};
+use om_engine_sys::engine::{OverlapStats, StateCounts, StepProgramStats};
 use om_ir::text::Span;
 use om_ir::OmError;
 use om_sched::types::{Lane, Request, RequestSampling};
@@ -627,6 +627,8 @@ pub struct ShutdownEnd {
     pub stats: DriveStats,
     /// The steps the engine enqueued ahead over the whole run.
     pub overlap: OverlapStats,
+    /// Where the recurrent states of the run were kept (packet RES).
+    pub states: StateCounts,
     /// Passes that computed several sequences' rows, and those rows
     /// (`Engine::rows_in_one_pass`).
     pub rows: (u64, u64),
@@ -787,6 +789,7 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
     })?;
     let stats = driver.stats();
     let overlap = driver.overlap()?;
+    let states = driver.engine_mut().state_counts()?;
     let rows = driver.engine_mut().rows_in_one_pass()?;
     let step_program = driver.step_program()?;
     let restore = driver.restore_stats().zip(driver.restore_times());
@@ -798,6 +801,7 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
         record,
         stats,
         overlap,
+        states,
         rows,
         step_program,
         restore,

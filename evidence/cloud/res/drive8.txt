@@ -1,0 +1,7 @@
+
+running 1 test
+test the_8bit_record_is_the_same_from_leases_and_steps_ahead ... OM_MLX_MODEL_8BIT: steps=17 rows=11 ahead=8 StateCounts { held: 2, kept: 17, settled: 4, leased: 17 }
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 135.99s
+
