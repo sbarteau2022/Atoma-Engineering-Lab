@@ -56,13 +56,26 @@ const WIDTHS: [usize; 4] = [2, 4, 8, 16];
 /// Single steps timed after each start, and ids the drafts are cut from.
 const SOLO: usize = 17;
 
+#[cfg(target_os = "macos")]
 extern "C" {
     fn clock_gettime_nsec_np(clock: u32) -> u64;
 }
 
+#[cfg(target_os = "macos")]
 fn now_ns() -> u64 {
     // SAFETY: a libc call with no pointers; 8 is CLOCK_UPTIME_RAW on macOS.
     unsafe { clock_gettime_nsec_np(8) }
+}
+
+/// Off macOS (packet PORT-0): a monotonic clock from the first call. Only
+/// differences of it are read.
+#[cfg(not(target_os = "macos"))]
+fn now_ns() -> u64 {
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    EPOCH
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_nanos() as u64
 }
 
 /// The bytes a prefill left: its pages, its snapshot, and the ids that follow.
