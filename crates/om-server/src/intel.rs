@@ -12,6 +12,7 @@ use om_intel::kernels::{
     bands_within, coverage, needs, Covered, Machine, Need, Registry, VARIANTS,
 };
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, SpeculationOptions};
+use om_intel::verify_cost::{self, m1_verify_cost, CostRefusal, DraftArm};
 use om_intel::{
     cert_key, network_rows, resolve, thread_plan, Evidence, Operator, Purpose, RuleId,
     SubstrateClass, ENGINE_COMPLETION, PREFILL_CHUNK, REGISTRY,
@@ -329,6 +330,17 @@ pub fn model_report(
     accelerator: &AcceleratorAnswer,
     request: &ModelRequest,
 ) -> Result<String, OmError> {
+    let arch = om_engine_sys::describe_accelerator_arch();
+    model_report_on(substrate, accelerator, &arch, request)
+}
+
+/// [`model_report`] for the architecture answer given.
+fn model_report_on(
+    substrate: &Substrate,
+    accelerator: &AcceleratorAnswer,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
+    request: &ModelRequest,
+) -> Result<String, OmError> {
     let checkpoint = om_discover::discover(&request.dir)?;
     let description = &checkpoint.description;
     let facts = description.facts();
@@ -468,15 +480,19 @@ pub fn model_report(
         "  manifest_fingerprint={} (config bytes, file names and sizes; not a hash of the weights)",
         hex(&checkpoint.manifest_fingerprint)
     );
-    if request.hash_weights {
-        let digest = checkpoint.weights_digest()?;
+    let digest = request
+        .hash_weights
+        .then(|| checkpoint.weights_digest())
+        .transpose()?;
+    if let Some(digest) = &digest {
         let _ = writeln!(
             out,
             "  weights_digest={} ({}: every tensor's name, element type, shape, length and data; read because --hash-weights)",
-            hex(&digest),
+            hex(digest),
             om_discover::WEIGHTS_DIGEST_SCHEME
         );
     }
+    write_verify_cost(&mut out, arch, digest.as_ref());
 
     let _ = writeln!(out, "\ntokenizer, as discovery read it from the checkpoint");
     match om_discover::vocabulary(&request.dir).and_then(|v| {
@@ -595,13 +611,7 @@ pub fn model_report(
         substrate,
         accelerator: device,
     };
-    write_activation(
-        &mut out,
-        &machine,
-        &om_engine_sys::describe_accelerator_arch(),
-        &facts,
-        &operator,
-    );
+    write_activation(&mut out, &machine, arch, &facts, &operator);
     write_kernel_network(&mut out, &machine, &facts, purpose, context_tokens);
     Ok(out)
 }
@@ -653,6 +663,77 @@ pub(crate) fn write_activation(
             }
         }
     }
+}
+
+/// The verify cost part of the model report: the PR-SPEC-S1 cells for this
+/// device architecture and these weights, or why none is answered. The
+/// architecture is compared first, so a machine the table is not about never
+/// asks for the digest, which reads every weight byte.
+fn write_verify_cost(
+    out: &mut String,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
+    weights_digest: Option<&[u8; 32]>,
+) {
+    let _ = writeln!(
+        out,
+        "\nverify cost, as measured (PR-SPEC-S1, ledger R-042; no decision reads it)"
+    );
+    let arch_id = match arch {
+        Ok(Some(a)) => a.arch_id.as_ref().map(|id| id.as_str()),
+        Ok(None) | Err(_) => None,
+    };
+    if let Err(e) = verify_cost::check_arch(arch_id) {
+        let _ = writeln!(out, "  not answered: {e}");
+        return;
+    }
+    let Some(digest) = weights_digest.map(hex) else {
+        let _ = writeln!(
+            out,
+            "  not looked up: the table is by weights digest, which reads every weight byte; \
+             state --hash-weights"
+        );
+        return;
+    };
+    let centi = |v: u32| format!("{}.{:02}", v / 100, v % 100);
+    let mut cells = String::new();
+    for context in verify_cost::CONTEXTS {
+        for rows in verify_cost::ROWS {
+            for arm in [
+                DraftArm::Full,
+                DraftArm::FirstRejected,
+                DraftArm::MiddleRejected,
+            ] {
+                match m1_verify_cost(&digest, context, rows, arm) {
+                    Ok(c) => {
+                        let _ = writeln!(
+                            cells,
+                            "  P={context} M={rows} {arm}: pass {} next {} cost {} pays above {}",
+                            centi(c.pass_centi),
+                            centi(c.next_centi),
+                            centi(c.cost_centi),
+                            centi(c.pays_above_centi)
+                        );
+                    }
+                    Err(CostRefusal::ArmNotSat { .. }) => {}
+                    Err(e) => {
+                        let _ = writeln!(out, "  not answered: {e}");
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    let _ = writeln!(
+        out,
+        "  arch={} commit_sat={}; values in single steps of the same context; `pays above` is \
+         accepted drafts",
+        verify_cost::SITTING_ARCH,
+        verify_cost::SITTING_COMMIT
+    );
+    for limit in verify_cost::STATED_LIMITS {
+        let _ = writeln!(out, "  limit: {limit}");
+    }
+    out.push_str(&cells);
 }
 
 /// The kernel network section of the model report (ONE_MIND.md §3.4.5,
@@ -1238,9 +1319,8 @@ mod tests {
             backends: om_ir::substrate::Backends::of(&[Backend::Reference, Backend::Mlx]),
             cpu_name: Some("Apple M1".into()),
         };
-        let kind = om_ir::substrate::AcceleratorKind::Metal;
         let metal = AcceleratorAnswer::Device(Accelerator {
-            kind,
+            kind: om_ir::substrate::AcceleratorKind::Metal,
             unified_memory: true,
             working_set_bytes: Some(5_726_633_984),
             max_buffer_bytes: Some(4_294_967_296),
@@ -1259,11 +1339,90 @@ mod tests {
                 "mlx-network  refused: kernel set mlx-network: no parity receipt",
             ),
         ] {
-            let id = om_ir::substrate::ArchId::new(id).unwrap();
-            let arch = AcceleratorArch::from_masks(kind, Some(id), 0, 0, 0, 0, None).map(Some);
-            let text = arch_report(&machine, &arch);
+            let text = arch_report(&machine, &metal_arch(id));
             assert!(text.contains(line), "{text}");
         }
+    }
+
+    /// The two R-034 weights digests the table holds, as bytes.
+    fn sat_digest() -> [u8; 32] {
+        om_discover::identity_bytes(
+            "7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93",
+        )
+        .unwrap()
+    }
+
+    fn metal_arch(id: &str) -> Result<Option<AcceleratorArch>, OmError> {
+        Ok(Some(
+            AcceleratorArch::from_masks(
+                om_ir::substrate::AcceleratorKind::Metal,
+                Some(om_ir::substrate::ArchId::new(id).unwrap()),
+                0,
+                0,
+                0,
+                0,
+                None,
+            )
+            .unwrap(),
+        ))
+    }
+
+    #[test]
+    fn the_verify_cost_part_prints_every_sat_cell_for_the_sat_checkpoint_and_arch() {
+        let mut out = String::new();
+        write_verify_cost(&mut out, &metal_arch("applegpu_g13g"), Some(&sat_digest()));
+        println!("{out}");
+        for line in [
+            "  P=128 M=8 full: pass 14.16 next 1.36 cost 14.52 pays above 13.52",
+            "  P=1024 M=16 full: pass 27.72 next 1.36 cost 28.07 pays above 27.07",
+        ] {
+            assert!(out.lines().any(|l| l == line), "{line}\n{out}");
+        }
+        assert_eq!(out.lines().filter(|l| l.starts_with("  P=")).count(), 33);
+        for limit in om_intel::verify_cost::STATED_LIMITS {
+            assert!(out.contains(limit), "{limit}");
+        }
+        assert!(out.contains("R-042"), "{out}");
+    }
+
+    #[test]
+    fn the_verify_cost_part_hashes_nothing_unasked_and_refuses_by_name() {
+        let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+        let dir = ConfigOnly::new("verify-cost");
+        let report = |arch: &Result<Option<AcceleratorArch>, OmError>, asked: &ModelRequest| {
+            model_report_on(&machine, &AcceleratorAnswer::NoDevice, arch, asked).unwrap()
+        };
+        // Another machine class: refused before any weight byte is wanted.
+        let text = report(&metal_arch("applegpu_g13s"), &dir.request());
+        assert!(
+            text.contains("not answered: intel.verify_cost: architecture applegpu_g13s"),
+            "{text}"
+        );
+        let text = report(&Ok(None), &dir.request());
+        assert!(
+            text.contains("not answered: intel.verify_cost: architecture not reported"),
+            "{text}"
+        );
+        // The sat machine class, and nothing hashed: the flag is named.
+        let text = report(&metal_arch("applegpu_g13g"), &dir.request());
+        assert!(
+            text.contains("not looked up: the table is by weights digest, which reads every weight byte; state --hash-weights"),
+            "{text}"
+        );
+        assert!(!text.contains("weights_digest="), "{text}");
+        // Hashed, and not one of the two checkpoints.
+        let header = r#"{"t":{"dtype":"U8","shape":[4],"data_offsets":[0,4]}}"#;
+        let mut file = (header.len() as u64).to_le_bytes().to_vec();
+        file.extend_from_slice(header.as_bytes());
+        file.extend_from_slice(&[1, 2, 3, 4]);
+        std::fs::write(dir.0.join("model.safetensors"), file).unwrap();
+        let asked = ModelRequest {
+            hash_weights: true,
+            ..dir.request()
+        };
+        let text = report(&metal_arch("applegpu_g13g"), &asked);
+        assert!(text.contains("were not sat under PR-SPEC-S1"), "{text}");
+        assert!(!text.lines().any(|l| l.starts_with("  P=")), "{text}");
     }
 
     #[test]
