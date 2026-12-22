@@ -8,10 +8,12 @@
 //! that exist only in a source repository are not rows here: selecting
 //! something that cannot be linked would be a guess.
 
+use crate::kernels::BoundBands;
 use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts};
 use om_ir::substrate::{AcceleratorArch, Arch, ArchId, Backend, CertKey, Os, Substrate};
 use om_ir::HoleId;
 use om_ir::OmError;
+use std::collections::BTreeSet;
 use std::fmt;
 
 /// Operating system and CPU architecture: the key certification is recorded
@@ -41,12 +43,17 @@ impl fmt::Display for SubstrateClass {
 pub enum KernelSetId {
     /// `native/rt/rt_reference_executor.cpp`: deterministic, scalar, CPU.
     ReferenceOracle,
+    /// The MLX kernels the kernel network binds per operation and band
+    /// (`crate::kernels::VARIANTS`). Not a [`REGISTRY`] row: what it holds is
+    /// read from the network's entries.
+    MlxNetwork,
 }
 
 impl KernelSetId {
     pub const fn name(self) -> &'static str {
         match self {
             KernelSetId::ReferenceOracle => "reference-oracle",
+            KernelSetId::MlxNetwork => "mlx-network",
         }
     }
 }
@@ -55,7 +62,7 @@ impl KernelSetId {
 pub enum KernelClass {
     /// Computes the true answer slowly. A correctness host, never a server.
     Oracle,
-    /// Built to serve. None is registered yet.
+    /// Built to serve.
     Throughput,
 }
 
@@ -211,9 +218,11 @@ pub const REGISTRY: &[KernelSet] = &[KernelSet {
 
 // ---------------------------------------------------------------------------
 // Rule AI-S2 (packet SV-1, 2026-12-15): the certification key is
-// (backend, arch id). Added beside AI-S1: selection (`usable_on`, AI-K1)
-// still reads the substrate class until the certifier moves it onto this key
-// (ONE_MIND.md §3.4.4 "Hardware-agnostic identification", item 1).
+// (backend, arch id). Added beside AI-S1 (ONE_MIND.md §3.4.4
+// "Hardware-agnostic identification", item 1). The serving activation reads
+// this key (`resolve`); the oracle's selection (`usable_on`, AI-K1) and the
+// network's own fit (`Entry::fit`, which the server binds through) still
+// read the substrate class.
 // ---------------------------------------------------------------------------
 
 /// A parity receipt recorded under a certification key.
@@ -230,6 +239,12 @@ pub struct ArchReceipt {
 /// AI-S1 receipts under the oracle key: R-001 was read on Linux x86_64 and
 /// R-003 on macOS arm64. The key keeps the operating system because the
 /// oracle's float32 traces differ by platform (see `ArchId`).
+///
+/// The network's entries name their ledger rows themselves; its receipts here
+/// say which arch id a row was read on, and only for rows whose run recorded
+/// it: R-030 (`evidence/m1/mlx3/run/`), R-036 (`evidence/m1/verify-m/`) and
+/// R-050 (the id `rt_accel_mlx.cpp` states on x86_64, pinned by
+/// om-engine-sys).
 pub const ARCH_RECEIPTS: &[ArchReceipt] = &[
     ArchReceipt {
         set: KernelSetId::ReferenceOracle,
@@ -240,6 +255,21 @@ pub const ARCH_RECEIPTS: &[ArchReceipt] = &[
         set: KernelSetId::ReferenceOracle,
         arch_id: "cpu:macos-arm64",
         row: "R-003",
+    },
+    ArchReceipt {
+        set: KernelSetId::MlxNetwork,
+        arch_id: "applegpu_g13g",
+        row: "R-030",
+    },
+    ArchReceipt {
+        set: KernelSetId::MlxNetwork,
+        arch_id: "applegpu_g13g",
+        row: "R-036",
+    },
+    ArchReceipt {
+        set: KernelSetId::MlxNetwork,
+        arch_id: "mlx-cpu:x86_64",
+        row: "R-050",
     },
 ];
 
@@ -286,36 +316,88 @@ impl KernelSet {
     /// The machine half of rule AI-S2: the ledger row certifying this set
     /// under `key`, or a refusal naming the key and the receipts it has.
     pub fn arch_receipt(&self, key: &CertKey) -> Result<&'static str, OmError> {
-        if key.backend != self.backend {
-            return Err(OmError::Refused(format!(
-                "kernel set {}: key {key} names backend {}, the set runs on {}",
-                self.id.name(),
-                key.backend.name(),
-                self.backend.name()
-            )));
-        }
-        let mine: Vec<&ArchReceipt> = ARCH_RECEIPTS.iter().filter(|r| r.set == self.id).collect();
-        match mine.iter().find(|r| r.arch_id == key.arch_id.as_str()) {
-            Some(r) => Ok(r.row),
-            None => Err(OmError::Refused(format!(
-                "kernel set {}: no parity receipt for {key} (receipts: {})",
-                self.id.name(),
-                if mine.is_empty() {
-                    "none".to_owned()
-                } else {
-                    mine.iter()
-                        .map(|r| format!("{}@{} {}", self.backend.name(), r.arch_id, r.row))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                }
-            ))),
+        rows_under(self.id, self.backend, key).map(|rows| rows[0])
+    }
+}
+
+/// The network's ledger rows read on `key`, or the AI-S2 refusal.
+pub fn network_rows(key: &CertKey) -> Result<Vec<&'static str>, OmError> {
+    rows_under(KernelSetId::MlxNetwork, Backend::Mlx, key)
+}
+
+/// The rows of `set` under `key`, never empty.
+fn rows_under(
+    set: KernelSetId,
+    backend: Backend,
+    key: &CertKey,
+) -> Result<Vec<&'static str>, OmError> {
+    if key.backend != backend {
+        return Err(OmError::Refused(format!(
+            "kernel set {}: key {key} names backend {}, the set runs on {}",
+            set.name(),
+            key.backend.name(),
+            backend.name()
+        )));
+    }
+    let mine: Vec<&ArchReceipt> = ARCH_RECEIPTS.iter().filter(|r| r.set == set).collect();
+    let rows: Vec<&'static str> = mine
+        .iter()
+        .filter(|r| r.arch_id == key.arch_id.as_str())
+        .map(|r| r.row)
+        .collect();
+    if rows.is_empty() {
+        return Err(OmError::Refused(format!(
+            "kernel set {}: no parity receipt for {key} (receipts: {})",
+            set.name(),
+            if mine.is_empty() {
+                "none".to_owned()
+            } else {
+                mine.iter()
+                    .map(|r| format!("{}@{} {}", backend.name(), r.arch_id, r.row))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        )));
+    }
+    Ok(rows)
+}
+
+/// Rule AI-S2 over a network binding: for every bound entry, the row the
+/// entry itself names for `class` that was read on `key`'s arch id. Returns
+/// those rows, or refuses naming the first entry that has none.
+pub(crate) fn network_receipts(
+    bound: &BoundBands<'_>,
+    class: SubstrateClass,
+    key: &CertKey,
+) -> Result<Vec<&'static str>, OmError> {
+    let read_here = network_rows(key)?;
+    let mut receipts = BTreeSet::new();
+    for (band, chosen) in bound {
+        for (operation, entry) in chosen {
+            let mine = entry.certified.iter().filter(|(c, _)| *c == class);
+            let row = mine
+                .clone()
+                .find(|(_, row)| read_here.contains(row))
+                .ok_or_else(|| {
+                    OmError::Refused(format!(
+                        "intel.kernels: {} has no parity receipt for {key} (operation={operation}, \
+                         band=[{band}], its rows on {class}: {})",
+                        entry.variant,
+                        mine.map(|(_, row)| *row).collect::<Vec<_>>().join(", ")
+                    ))
+                })?;
+            receipts.insert(row.1);
         }
     }
+    Ok(receipts.into_iter().collect())
 }
 
 #[cfg(test)]
 mod arch_key_tests {
     use super::*;
+    use crate::kernels::{Entry, VARIANTS};
+    use om_ir::core::Phase;
+    use om_ir::kernel::{Band, Operation};
     use om_ir::substrate::{AcceleratorKind, Backends};
     use om_ir::HoleId;
 
@@ -352,7 +434,14 @@ mod arch_key_tests {
             .flat_map(|os| [Arch::X86_64, Arch::Arm64].map(|a| ArchId::cpu(*os, a)))
             .collect();
         for r in ARCH_RECEIPTS {
-            assert!(REGISTRY.iter().any(|s| s.id == r.set), "{r:?}");
+            // A receipt of the network names a row one of its entries holds.
+            let held = match r.set {
+                KernelSetId::MlxNetwork => VARIANTS
+                    .iter()
+                    .any(|e| e.certified.iter().any(|(_, row)| *row == r.row)),
+                set => REGISTRY.iter().any(|s| s.id == set),
+            };
+            assert!(held, "{r:?}");
             if r.arch_id.starts_with("cpu:") {
                 assert!(oracle_keys.iter().any(|k| k.as_str() == r.arch_id), "{r:?}");
             } else {
@@ -429,5 +518,40 @@ mod arch_key_tests {
             "cert_key: backend mlx needs the accelerator's arch id and the metal device did not \
              report one (Metal reports it from macOS 14)"
         );
+    }
+
+    /// A key some rows were read on is not enough: each bound entry must hold
+    /// one of those rows itself.
+    #[test]
+    fn a_bound_entry_with_no_row_read_on_the_key_is_refused_naming_it() {
+        const PLANTED: Entry = Entry {
+            certified: &[(
+                SubstrateClass {
+                    os: Os::Macos,
+                    arch: Arch::Arm64,
+                },
+                "R-034",
+            )],
+            ..VARIANTS[2]
+        };
+        static ENTRY: Entry = PLANTED;
+        let band = Band::of(Phase::Decode, 1, 2).unwrap();
+        let bound = vec![(band, vec![(Operation::Embed, &ENTRY)])];
+        let class = SubstrateClass {
+            os: Os::Macos,
+            arch: Arch::Arm64,
+        };
+        let key = CertKey {
+            backend: Backend::Mlx,
+            arch_id: ArchId::new("applegpu_g13g").unwrap(),
+        };
+        let e = network_receipts(&bound, class, &key)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("has no parity receipt for mlx@applegpu_g13g (operation=embed"),
+            "{e}"
+        );
+        assert!(e.ends_with("its rows on macos/arm64: R-034)"), "{e}");
     }
 }

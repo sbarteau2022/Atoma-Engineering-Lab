@@ -68,13 +68,13 @@ use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, discover_towers, discover_weights, template, vocabulary, Towers};
 use om_drive::{EngineSpec, Executor, MlxSource};
 use om_engine_sys::engine::{AttnRead, MlxSettings, MoePath, TestArm};
-use om_intel::kernels::{bands_within, bind_bands, needs, BoundBands, Machine, Registry};
-use om_intel::{size_memory, Operator, Purpose};
+use om_intel::kernels::{bind_bands, needs, BoundBands, Machine, Registry};
+use om_intel::{served_bands, size_memory, Operator, Purpose};
 use om_ir::core::{
     AdapterDigest, ElementTypes, Fact, KernelFamily, KernelTypes, MathClass, NumericProfile,
 };
 use om_ir::core::{BandId, KernelChoice, NotReportedReason, Phase, Reported};
-use om_ir::kernel::{Band, ContextSpan, KernelVariant, Operation, RowSpan};
+use om_ir::kernel::{Band, KernelVariant, Operation};
 use om_ir::model::{Dtype, ModelFacts};
 use om_ir::substrate::AcceleratorKind;
 use om_ir::{HoleId, OmError};
@@ -551,33 +551,6 @@ pub fn check_build(linked: Option<&str>) -> Result<(), OmError> {
 }
 
 // ------------------------------------------------------------- kernels
-
-/// The bands a served step can fall in (K-R3): a prefill chunk of 1 to
-/// `page_tokens` rows at any context, and a decode pass of any number of
-/// one-token rows once a prompt is held (a context of two or more after the
-/// step). The scheduler's `prefill_chunk` is the page ([`plan`]).
-pub fn served_bands(page_tokens: u32) -> Vec<Band> {
-    let mut bands = bands_within(
-        Phase::PrefillChunk,
-        RowSpan {
-            min: 1,
-            max: page_tokens,
-        },
-        ContextSpan {
-            min: 1,
-            max: u32::MAX,
-        },
-    );
-    bands.extend(bands_within(
-        Phase::Decode,
-        RowSpan::ANY,
-        ContextSpan {
-            min: 2,
-            max: u32::MAX,
-        },
-    ));
-    bands
-}
 
 /// What `rt_mlx_model_executor.cpp` runs for `operation` in `band` under
 /// `read`, read from its code; `None` for an operation it does not run.
@@ -1499,6 +1472,7 @@ mod tests {
         let mut facts = hybrid();
         for l in &mut facts.layers {
             l.ffn = FfnKind::Dense;
+            l.experts = Fact::NotApplicable;
         }
         facts.numerics.weights = Fact::Known(WeightFormat::Affine {
             bits: 4,
@@ -1516,6 +1490,61 @@ mod tests {
     fn chosen(k: &ServedKernels, b: Band, op: Operation) -> KernelVariant {
         let (_, list) = k.bands.iter().find(|(x, _)| *x == b).unwrap();
         list.iter().find(|(o, _)| *o == op).unwrap().1
+    }
+
+    /// H-INT-1: `om-server intel` resolves a serving activation from the
+    /// network the server binds, with the same variant in every served band.
+    #[test]
+    fn intel_resolves_exactly_the_kernels_the_server_binds() {
+        let (m1, metal) = (m1_mlx(), m1_metal());
+        let (cloud, cpu) = cloud_mlx_cpu();
+        for (substrate, accelerator, id) in
+            [(m1, metal, "applegpu_g13g"), (cloud, cpu, "mlx-cpu:x86_64")]
+        {
+            let machine = Machine {
+                substrate: &substrate,
+                accelerator: Some(&accelerator),
+            };
+            let arch = om_ir::substrate::AcceleratorArch::from_masks(
+                accelerator.kind,
+                Some(om_ir::substrate::ArchId::new(id).unwrap()),
+                0,
+                0,
+                0,
+                0,
+                None,
+            )
+            .map(Some);
+            let operator = Operator {
+                purpose: Purpose::Serve,
+                context_tokens: 4096,
+                device_budget_bytes: accelerator.working_set_bytes,
+                working_reserve_bytes: Some(1 << 30),
+                weights_bytes: Some(625_000_000),
+                max_running: None,
+                checkpoint_stride: Some(256),
+                states_outside_pool: 0,
+            };
+            let mut text = String::new();
+            crate::intel::write_activation(&mut text, &machine, &arch, &dense_4bit(), &operator);
+            assert!(text.contains("  kernel_set=mlx-network ["), "{id}\n{text}");
+            assert!(
+                text.contains("  linear -> ") && text.contains("  parity_receipts=R-0"),
+                "{text}"
+            );
+            let resolved = om_intel::resolve(&machine, &arch, &dense_4bit(), &operator).unwrap();
+            let served = served_kernels(&machine, &dense_4bit(), page()).unwrap();
+            for (band, list) in &served.bands {
+                let (_, bound) = resolved
+                    .kernels
+                    .bound
+                    .iter()
+                    .find(|(b, _)| b == band)
+                    .unwrap_or_else(|| panic!("{id}: intel does not bind {band}"));
+                let bound: Vec<_> = bound.iter().map(|(o, e)| (*o, e.variant)).collect();
+                assert_eq!(&bound, list, "{id} {band}");
+            }
+        }
     }
 
     #[test]

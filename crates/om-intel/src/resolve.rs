@@ -3,10 +3,15 @@
 //! Provenance: written in this repository (AtomaIntelligence, 2026-12-12,
 //! ONE_MIND.md §3.4.4). No source file is carried.
 
-use crate::registry::{KernelClass, KernelSetId, SubstrateClass, REGISTRY};
+use crate::kernels::{bands_within, bind_bands, needs, BoundBands, Machine, Registry};
+use crate::registry::{
+    cert_key, network_receipts, KernelClass, KernelSetId, SubstrateClass, REGISTRY,
+};
 use crate::rule::{Evidence, RuleId};
+use om_ir::core::Phase;
+use om_ir::kernel::{Band, ContextSpan, RowSpan};
 use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts};
-use om_ir::substrate::Substrate;
+use om_ir::substrate::{AcceleratorArch, Backend, Substrate};
 use om_ir::{HoleId, OmError};
 use std::fmt;
 
@@ -120,62 +125,139 @@ impl fmt::Display for Style {
     }
 }
 
+/// The bands a served step can fall in (K-R3): a prefill chunk of 1 to
+/// `prefill_rows` rows at any context, and a decode pass of any number of
+/// one-token rows once a prompt is held (a context of two or more after the
+/// step). The server binds these at attach with its page as the chunk;
+/// [`resolve`] binds them with [`PREFILL_CHUNK`].
+pub fn served_bands(prefill_rows: u32) -> Vec<Band> {
+    let mut bands = bands_within(
+        Phase::PrefillChunk,
+        RowSpan {
+            min: 1,
+            max: prefill_rows,
+        },
+        ContextSpan {
+            min: 1,
+            max: u32::MAX,
+        },
+    );
+    bands.extend(bands_within(
+        Phase::Decode,
+        RowSpan::ANY,
+        ContextSpan {
+            min: 2,
+            max: u32::MAX,
+        },
+    ));
+    bands
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KernelPlan {
     pub set: KernelSetId,
     pub class: KernelClass,
+    /// The widest element type the kernels store rows, pages or state in.
     pub storage: Dtype,
-    /// The §9 ledger row that certifies the set on this substrate class.
-    pub receipt: &'static str,
+    /// The §9 ledger rows that certify the kernels on this machine.
+    pub receipts: Vec<&'static str>,
     /// One binding per layer kind the model uses, in `LayerKind::ALL` order.
     pub bindings: Vec<(LayerKind, KernelSetId)>,
+    /// Serving: the network's entry for every operation in every served band.
+    /// Empty for the oracle, which is one set for the whole model.
+    pub bound: BoundBands<'static>,
 }
 
-/// Rules AI-K1 to AI-K3.
+fn bindings(model: &ModelFacts, set: KernelSetId) -> Vec<(LayerKind, KernelSetId)> {
+    LayerKind::ALL
+        .iter()
+        .filter(|k| model.count(**k) > 0)
+        .map(|k| (*k, set))
+        .collect()
+}
+
+/// Rules AI-K1 to AI-K3 and AI-S2. Verifying takes a set of the coarse
+/// registry, keyed by substrate class; `arch` is not read. Serving binds the
+/// kernel network, the same one the server binds, keyed by the arch id.
 pub fn select_kernels(
-    substrate: &Substrate,
+    machine: &Machine<'_>,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
     model: &ModelFacts,
     purpose: Purpose,
 ) -> Result<KernelPlan, OmError> {
-    let wanted = match purpose {
-        Purpose::Verify => KernelClass::Oracle,
-        Purpose::Serve => KernelClass::Throughput,
-    };
+    match purpose {
+        Purpose::Verify => oracle(machine.substrate, model),
+        Purpose::Serve => served(machine, arch, model),
+    }
+}
+
+fn oracle(substrate: &Substrate, model: &ModelFacts) -> Result<KernelPlan, OmError> {
     let mut reasons = Vec::new();
-    for set in REGISTRY.iter().filter(|s| s.class == wanted) {
+    for set in REGISTRY.iter().filter(|s| s.class == KernelClass::Oracle) {
         match set.eligible(substrate, model) {
             Ok(receipt) => {
-                let bindings = LayerKind::ALL
-                    .iter()
-                    .filter(|k| model.count(**k) > 0)
-                    .map(|k| (*k, set.id))
-                    .collect();
                 return Ok(KernelPlan {
                     set: set.id,
                     class: set.class,
                     storage: set.storage,
-                    receipt,
-                    bindings,
+                    receipts: vec![receipt],
+                    bindings: bindings(model, set.id),
+                    bound: Vec::new(),
                 });
             }
             Err(why) => reasons.push(format!("{}: {why}", set.id.name())),
         }
     }
-    if reasons.is_empty() {
-        // No set of the wanted class is registered at all. For serving that is
-        // the state of this repository today, not a property of the request.
-        return match purpose {
-            Purpose::Serve => Err(OmError::hole(HoleId::Kernel01)),
-            Purpose::Verify => Err(OmError::Refused(
-                "intel.kernels: no oracle is registered in this build".into(),
-            )),
-        };
-    }
     Err(OmError::Refused(format!(
-        "intel.kernels: no {} kernel set is eligible ({})",
-        wanted.name(),
+        "intel.kernels: no oracle kernel set is eligible ({})",
         reasons.join("; ")
     )))
+}
+
+fn served(
+    machine: &Machine<'_>,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
+    model: &ModelFacts,
+) -> Result<KernelPlan, OmError> {
+    let refused = |hole: HoleId, why: &dyn fmt::Display| {
+        OmError::Refused(format!("intel.kernels: {}: {why}", hole.code()))
+    };
+    let model_needs = needs(model).map_err(|e| match e.hole() {
+        Some(hole) => refused(hole, &e),
+        None => OmError::Refused(format!("intel.kernels: {e}")),
+    })?;
+    let bound = bind_bands(
+        &Registry::shipped()?,
+        machine,
+        &model_needs,
+        Purpose::Serve,
+        &served_bands(PREFILL_CHUNK),
+    )
+    // With no device there is nothing to say about one operation: the answer
+    // is the bare hole.
+    .map_err(|e| match machine.accelerator {
+        None => OmError::hole(e.hole()),
+        Some(_) => refused(e.hole(), &e),
+    })?;
+    let key = cert_key(Backend::Mlx, machine.substrate, arch)?;
+    let receipts = network_receipts(&bound, SubstrateClass::of(machine.substrate), &key)?;
+    let storage = bound
+        .iter()
+        .flat_map(|(_, chosen)| chosen)
+        .flat_map(|(_, entry)| entry.elements)
+        .copied()
+        .max_by_key(|d| d.bytes())
+        .ok_or_else(|| {
+            OmError::Refused("intel.kernels: the bound entries state no element type".into())
+        })?;
+    Ok(KernelPlan {
+        set: KernelSetId::MlxNetwork,
+        class: KernelClass::Throughput,
+        storage,
+        receipts,
+        bindings: bindings(model, KernelSetId::MlxNetwork),
+        bound,
+    })
 }
 
 /// Which engine thread calls the completion callback (`rt_abi.h`,
@@ -734,17 +816,18 @@ impl Activation {
 
 /// Resolve one activation. Fails on the first rule that cannot be met.
 pub fn resolve(
-    substrate: &Substrate,
+    machine: &Machine<'_>,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
     model: &ModelFacts,
     op: &Operator,
 ) -> Result<Activation, OmError> {
     model.validate()?;
-    let kernels = select_kernels(substrate, model, op.purpose)?;
+    let kernels = select_kernels(machine, arch, model, op.purpose)?;
     let memory = size_memory(model, kernels.storage, op)?;
     Ok(Activation {
-        class: SubstrateClass::of(substrate),
+        class: SubstrateClass::of(machine.substrate),
         style: Style::of(model),
-        threads: thread_plan(substrate, ENGINE_COMPLETION),
+        threads: thread_plan(machine.substrate, ENGINE_COMPLETION),
         notes: notes(model, kernels.storage, op),
         kernels,
         memory,

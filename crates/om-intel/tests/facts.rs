@@ -15,6 +15,7 @@
 //! handed").
 
 use om_discover::from_config_json;
+use om_intel::kernels::Machine;
 use om_intel::{resolve, select_kernels, Operator, Purpose};
 use om_ir::core::Fact;
 use om_ir::model::{Dtype, ModelFacts, WeightFormat};
@@ -58,6 +59,13 @@ fn cloud_x86() -> Substrate {
     }
 }
 
+fn on(substrate: &Substrate) -> Machine<'_> {
+    Machine {
+        substrate,
+        accelerator: None,
+    }
+}
+
 fn facts_of(json: &str) -> ModelFacts {
     from_config_json(json)
         .unwrap_or_else(|e| panic!("{e}"))
@@ -81,7 +89,7 @@ fn every_real_architecture_states_what_a_kernel_is_handed_and_is_eligible() {
             .filter(|l| l.kind.is_attention())
             .count();
         assert!(attention > 0, "{name}");
-        select_kernels(&cloud_x86(), &facts, Purpose::Verify)
+        select_kernels(&on(&cloud_x86()), &Ok(None), &facts, Purpose::Verify)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }
@@ -108,7 +116,12 @@ fn an_attention_layer_that_leaves_one_of_the_three_open_is_refused_naming_layer_
                     "attention scale" => facts.layers[layer].attn_scale = Fact::Unknown,
                     _ => facts.layers[layer].position = Fact::Unknown,
                 }
-                let text = refusal(select_kernels(&cloud_x86(), &facts, Purpose::Verify));
+                let text = refusal(select_kernels(
+                    &on(&cloud_x86()),
+                    &Ok(None),
+                    &facts,
+                    Purpose::Verify,
+                ));
                 assert_eq!(
                     text,
                     format!(
@@ -129,7 +142,11 @@ fn an_attention_layer_that_leaves_one_of_the_three_open_is_refused_naming_layer_
                     checkpoint_stride: None,
                     states_outside_pool: 0,
                 };
-                assert_eq!(refusal(resolve(&cloud_x86(), &facts, &op)), text, "{name}");
+                assert_eq!(
+                    refusal(resolve(&on(&cloud_x86()), &Ok(None), &facts, &op)),
+                    text,
+                    "{name}"
+                );
             }
         }
     }
@@ -143,7 +160,12 @@ fn the_first_open_layer_is_the_one_named_and_a_layer_without_attention_is_never_
     assert!(facts.layers[0].q_heads.is_not_applicable());
     facts.layers[11].q_heads = Fact::Unknown;
     facts.layers[7].attn_scale = Fact::Unknown;
-    let text = refusal(select_kernels(&cloud_x86(), &facts, Purpose::Verify));
+    let text = refusal(select_kernels(
+        &on(&cloud_x86()),
+        &Ok(None),
+        &facts,
+        Purpose::Verify,
+    ));
     assert!(
         text.contains("layer 7 does not state its attention scale"),
         "{text}"
@@ -164,12 +186,12 @@ fn facts_a_kernel_is_not_handed_decide_nothing_in_kernel_eligibility() {
                 l.experts = Fact::Unknown;
             }
         }
-        let a = select_kernels(&cloud_x86(), &facts, Purpose::Verify)
+        let a = select_kernels(&on(&cloud_x86()), &Ok(None), &facts, Purpose::Verify)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         // Stating them changes nothing either.
         facts.numerics.weights = Fact::Known(WeightFormat::Dense(Dtype::Bf16));
         assert_eq!(
-            select_kernels(&cloud_x86(), &facts, Purpose::Verify).unwrap(),
+            select_kernels(&on(&cloud_x86()), &Ok(None), &facts, Purpose::Verify).unwrap(),
             a,
             "{name}"
         );
@@ -181,7 +203,12 @@ fn a_fact_marked_not_applicable_on_an_attention_layer_is_not_a_stated_fact() {
     // Validation refuses such a layer; the selection does not rely on it.
     let mut facts = facts_of(EXTRACTS[4].1);
     facts.layers[0].q_heads = Fact::NotApplicable;
-    let text = refusal(select_kernels(&cloud_x86(), &facts, Purpose::Verify));
+    let text = refusal(select_kernels(
+        &on(&cloud_x86()),
+        &Ok(None),
+        &facts,
+        Purpose::Verify,
+    ));
     assert!(
         text.contains("layer 0 does not state its query heads"),
         "{text}"
