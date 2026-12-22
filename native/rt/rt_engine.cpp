@@ -958,6 +958,15 @@ void sort_unique(std::vector<Ref>& v) {
 
 }  // namespace
 
+// Defined outside the extern "C" block: a build without the MLX executor leaves it empty, and an empty struct
+// inside that block is an error to clang (-Wextern-c-compat).
+struct rt_state_lease {
+#ifdef RT_HAVE_MLX_EXECUTOR
+    std::shared_ptr<const rt::HeldState> state;
+    std::vector<std::vector<float>> widened;  // the parts not lying in the row's own form
+#endif
+};
+
 extern "C" {
 
 uint32_t rt_abi_version(void) { return RT_ABI_VERSION; }
@@ -1164,13 +1173,6 @@ int32_t rt_engine_state_get(const rt_engine* engine, uint64_t* held, uint64_t* k
         *leased = c.leased;
     });
 }
-
-struct rt_state_lease {
-#ifdef RT_HAVE_MLX_EXECUTOR
-    std::shared_ptr<const rt::HeldState> state;
-    std::vector<std::vector<float>> widened;  // the parts not lying in the row's own form
-#endif
-};
 
 int32_t rt_snapshot_lease(rt_engine* engine, rt_snapshot_ref snap, rt_state_lease** out, uint32_t* parts,
                           rt_error* err) {
