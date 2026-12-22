@@ -51,8 +51,8 @@ pub mod verify_cost;
 
 pub use calibration::{
     in_motion, lossless_receipt, CalibrationRecord, CalibrationStore, DeviceFingerprint,
-    EngineVersion, InMotion, StoreKey, WeightsDigest, ENGINE_VERSION_MISMATCH, MODEL_MISMATCH,
-    REGISTRY_MISMATCH, STORE_MAGIC, STORE_VERSION,
+    EngineDigest, InMotion, StoreKey, WeightsDigest, WidthRecord, ENGINE_DIGEST_MISMATCH,
+    MODEL_MISMATCH, REGISTRY_MISMATCH, STORE_MAGIC, STORE_VERSION,
 };
 pub use registry::{
     cert_key, certify_bound, network_rows, ArchReceipt, Certified, KernelClass, KernelSet,
