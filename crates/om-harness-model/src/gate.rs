@@ -22,6 +22,10 @@
 //! inherit KEY           repeatable: the variable KEY of om-loop's own
 //!                       environment, which must be set
 //! expect-output TEXT    repeatable: text the combined output must hold
+//! protect PATH HEX      repeatable: a workspace file (relative, no `.` or
+//!                       `..`) whose SHA-256 must still be HEX when the gate
+//!                       runs; the task's tests, so a model cannot pass by
+//!                       weakening them (packet COORD-4 audit)
 //! ```
 //!
 //! The header is the first line; the other lines come in any order. A
@@ -136,6 +140,10 @@ pub struct Gate {
     pub inherit: Vec<String>,
     /// `expect-output` lines, in order.
     pub expect: Vec<String>,
+    /// `protect` lines, in order: a workspace file and the SHA-256 it must
+    /// still have when the gate runs (the task's tests, so that a model
+    /// cannot pass the gate by weakening them).
+    pub protect: Vec<(String, Digest32)>,
     /// SHA-256 of the file's bytes.
     pub digest: Digest32,
 }
@@ -224,6 +232,7 @@ pub fn parse_gate(bytes: &[u8]) -> Result<Gate, String> {
     let mut env: Vec<(String, String)> = Vec::new();
     let mut inherit: Vec<String> = Vec::new();
     let mut expect = Vec::new();
+    let mut protect: Vec<(String, Digest32)> = Vec::new();
     for (i, line) in text.lines().enumerate().skip(1) {
         let n = i + 1;
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -302,12 +311,31 @@ pub fn parse_gate(bytes: &[u8]) -> Result<Gate, String> {
                 }
                 expect.push(rest.to_string());
             }
-            _ => {
-                return Err(fault(
-                    "a line is not program, arg, wall-seconds, env, inherit or expect-output",
-                    n,
-                ))
+            "protect" => {
+                let (path, hex) = rest.rsplit_once(' ').unwrap_or((rest, ""));
+                let digest = crate::dispatch::digest_from_hex(hex).ok_or_else(|| {
+                    fault("a protect line is not a path and a 64-digit SHA-256", n)
+                })?;
+                if !plain(path)
+                    || path.starts_with('/')
+                    || path
+                        .split('/')
+                        .any(|c| c.is_empty() || c == "." || c == "..")
+                {
+                    return Err(fault(
+                        "a protected path is not relative inside the workspace",
+                        n,
+                    ));
+                }
+                if protect.iter().any(|(p, _)| p == path) {
+                    return Err(fault("a path is protected twice", n));
+                }
+                protect.push((path.to_string(), digest));
             }
+            _ => return Err(fault(
+                "a line is not program, arg, wall-seconds, env, inherit, expect-output or protect",
+                n,
+            )),
         }
     }
     let Some(program) = program else {
@@ -324,6 +352,7 @@ pub fn parse_gate(bytes: &[u8]) -> Result<Gate, String> {
         env,
         inherit,
         expect,
+        protect,
         digest: sha256(bytes),
     })
 }
@@ -349,13 +378,15 @@ pub struct GateRun {
     pub total: u64,
     /// `expect-output` texts the output does not hold.
     pub missing: Vec<String>,
+    /// Protected files that are missing or no longer hold their digest.
+    pub changed: Vec<String>,
 }
 
 impl GateRun {
     /// Whether the gate passed: status 0, within the wall, every expected
     /// text present.
     pub fn passed(&self) -> bool {
-        self.exit == GateExit::Code(0) && self.missing.is_empty()
+        self.exit == GateExit::Code(0) && self.missing.is_empty() && self.changed.is_empty()
     }
 }
 
@@ -465,6 +496,17 @@ impl ReadyGate {
     /// Runs the command once (the module text). `Err`: it could not be
     /// started or watched.
     pub fn run(&self) -> Result<GateRun, String> {
+        // The protected files are read before the command runs, so that
+        // nothing the command does can hide a change the model made.
+        let changed: Vec<String> = self
+            .gate
+            .protect
+            .iter()
+            .filter(|(path, want)| {
+                std::fs::read(self.dir.join(path)).ok().map(|b| sha256(&b)) != Some(*want)
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
         let (mut reader, writer) =
             std::io::pipe().map_err(|e| format!("the gate: cannot make the output pipe: {e}"))?;
         let writer2 = writer
@@ -560,6 +602,7 @@ impl ReadyGate {
             tail,
             total,
             missing,
+            changed,
         })
     }
 }
@@ -596,6 +639,11 @@ pub fn report(run: &GateRun, gate: &Gate) -> Vec<u8> {
     ));
     for m in &run.missing {
         text.push_str(&format!("expected output missing: {m}\n"));
+    }
+    for c in &run.changed {
+        text.push_str(&format!(
+            "protected file changed or missing: {c} (the task's tests may not be edited)\n"
+        ));
     }
     text.push_str(&format!(
         "output: the last {} of {} bytes, stdout and stderr together\n",
@@ -805,6 +853,36 @@ mod tests {
     fn run_in(dir: &Path, lines: &str) -> GateRun {
         let g = gate(lines).unwrap();
         ready(g, dir, &none).unwrap().run().unwrap()
+    }
+
+    #[test]
+    fn a_changed_or_missing_protected_file_fails_the_gate_even_at_status_zero() {
+        let dir = tmp("protect");
+        std::fs::write(dir.join("t.rs"), "assert!(x);").unwrap();
+        let want = sha256(b"assert!(x);").to_string();
+        let lines = format!("program ls\nwall-seconds 10\nprotect t.rs {want}\n");
+        assert!(run_in(&dir, &lines).passed());
+        std::fs::write(dir.join("t.rs"), "assert!(true);").unwrap();
+        let r = run_in(&dir, &lines);
+        assert_eq!(r.exit, GateExit::Code(0));
+        assert!(!r.passed());
+        assert_eq!(r.changed, ["t.rs"]);
+        let text = String::from_utf8(report(&r, &gate(&lines).unwrap())).unwrap();
+        assert!(
+            text.contains("protected file changed or missing: t.rs"),
+            "{text}"
+        );
+        std::fs::remove_file(dir.join("t.rs")).unwrap();
+        assert_eq!(run_in(&dir, &lines).changed, ["t.rs"]);
+        for bad in ["/abs", "../up", "a/./b", "a//b"] {
+            let e = gate(&format!(
+                "program ls\nwall-seconds 1\nprotect {bad} {want}\n"
+            ))
+            .unwrap_err();
+            assert!(e.contains("not relative"), "{bad}: {e}");
+        }
+        assert!(gate("program ls\nwall-seconds 1\nprotect t.rs nothex\n").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -20,3 +20,5 @@ expect-output test a_negative_information_gain_or_beta_is_refused ... ok
 expect-output test a_version_one_decision_with_an_information_gain_is_refused ... ok
 expect-output test a_verdict_whose_terms_are_not_of_the_decisions_version_is_refused ... ok
 expect-output test refusals_name_the_cause ... ok
+protect crates/om-regulator/tests/benefit.rs ff0807450a87981cafb2b62a3f86656940e1102deba5b9afab5d7f91fcf9b73c
+protect crates/om-regulator/tests/objective.rs b9b3e64781ea1761e70828fec2de4d765851962be3df62e6da870085dcef41e8

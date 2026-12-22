@@ -18,7 +18,7 @@ test.
 
 task freeze-claims-table
 source commit 467f90287eed39b96c04fbaff1e455cf1e64805ba19bad53d81a1b3b1556322b patches/freeze-claims-table.patch 994f664d3211ede11533b4d63793b2469e64325d4f969c0a71965dc6a03f5420
-gate gates/freeze-claims-table.txt 847aabd3d48b9db529606e9417b3fc2e93f90d7d9655d8ac35d4053ce661944c
+gate gates/freeze-claims-table.txt 435be44e38895e33975a490403227e42f89b568737407317ea82ea9ee507e2c6
 text 817
 om-freeze reads the claims table of a document wrongly in three ways.
 
@@ -38,7 +38,7 @@ fail today. Make them pass without changing them.
 
 task freeze-wiring-fixed-point
 source commit 543b4c37c89f577cdd3abf100d81e05cb5a830ed8f0be8230a69e3ad4302d95c patches/freeze-wiring-fixed-point.patch 54d6f730629b79a28558359634ac57546ad94fa4f3eb9fa727a4a0407677f4ef
-gate gates/freeze-wiring-fixed-point.txt 03809ae6d75b10b3f55f230127bbc0dd2151743dc3aa241ea2888dce1792abf3
+gate gates/freeze-wiring-fixed-point.txt 090169d0c514a5ec85f413448ddd98efb8a61dbee3aee88635903fc2f34a9e5c
 text 457
 The wiring check (G-WIRE) in om-freeze counts dead modules as wired.
 
@@ -53,7 +53,7 @@ the test.
 
 task harness-wall-cut-clock
 source commit a4b621c3a8c220496d17fc96d84d5d8f8a5d681c324b4bb7d018dbf5f6c0b435 patches/harness-wall-cut-clock.patch 8723c1d67219c2ab10ba0a0e5ecff5ce1c8513450c1249823e6035661da48b85
-gate gates/harness-wall-cut-clock.txt df115a22280c2c28111385910c144a2578373f99e0e8e2d36d7717904844cf0d
+gate gates/harness-wall-cut-clock.txt d889b8343b15b6bfa8fb087b914ef192d9edd5ce8060bf3572083aa2b1bfc41f
 text 780
 Live runs of the agent harness cannot be replayed against their recordings
 when a tool call is cut short by the run's own time limit.
@@ -71,7 +71,7 @@ expected text. Make it pass without changing the test.
 
 task intel-attention-facts
 source commit c386186101c56910955ad19200f4f858a71d39c10fc0d1732b670799824ae961 patches/intel-attention-facts.patch b774e9f83aa28afc49cfc6b77f17ac042fe139e18fcc77d885a60865608159e1
-gate gates/intel-attention-facts.txt c9361dc0839ffbc65e63a053669c0b3880933874e4834e0c9d37cbf1caf2303a
+gate gates/intel-attention-facts.txt 9332d32e3dc9b924f20469f7b2c738267edc7c7b7109866a55b552eb00ce65b8
 text 701
 om-intel binds a model to a kernel even when facts the kernel needs are
 missing.
@@ -90,7 +90,7 @@ without changing them.
 
 task regulator-negative-terms
 source commit 0ac3ed10d27b193bd0afdf357d4532cbb7e2931003d3f84abf7215c335670827 patches/regulator-negative-terms.patch 85e135eb4d6d1fd4b586b29805ac7182110882ffd1329f1eae62b569285882bb
-gate gates/regulator-negative-terms.txt f5d368b5d1db634263c27d1b85030fde9fc7829c74b40f1a5c59c73e7c6ee5e0
+gate gates/regulator-negative-terms.txt d1ecbd58233353c93a4337c0940fe6a4ef8c2554106e34420ccdc4aea1214a80
 text 995
 The regulator's benefit and objective code accepts inputs it should refuse.
 
@@ -113,7 +113,7 @@ refusals_name_the_cause) fail today. Make them pass without changing them.
 
 task regulator-out-of-plan-sizes
 source commit b98507b791566237a2b8ad736eec6620c5e45238a8149a4ca4c092a687ddbc26 patches/regulator-out-of-plan-sizes.patch 861ff2fccb67f4e94823d51de4973bdd95595c4d8829588e2f1ebfe5d6a6b716
-gate gates/regulator-out-of-plan-sizes.txt 68817d7b37ac92d3c974cbf679edc2349fb6340b46b59e612613dd7e79c2946d
+gate gates/regulator-out-of-plan-sizes.txt 104910210b8a91be6946bff33d0694297e04c4373b1308a7e82a7cfafaadaa9f
 text 715
 om-regulator hides two out-of-range values instead of refusing them.
 
@@ -131,7 +131,7 @@ today. Make them pass without changing the tests.
 
 task regulator-surprise-out-of-range
 source commit d8192a045f85b57c7844f9ce11cce52c40f0cf6abec64dfd92afec29dcded2f0 patches/regulator-surprise-out-of-range.patch 1587379541dc33b46d7d5069021ee0cd897ac5f42d9c163509fda50feb223620
-gate gates/regulator-surprise-out-of-range.txt f9b45b35814f2682ab349c0b16c143472bf949c0ea20a748bae58d03aeb92327
+gate gates/regulator-surprise-out-of-range.txt df1dde0bf68d2eaf31dbc03941e2ca624b253849893e3821b83ee8fa21e11303
 text 710
 The regulator stops working once it predicts well.
 

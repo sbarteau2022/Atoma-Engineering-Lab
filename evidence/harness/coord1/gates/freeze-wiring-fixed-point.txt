@@ -12,3 +12,4 @@ arg modules_that_call_only_each_other_are_not_wired
 wall-seconds 1800
 inherit PATH
 expect-output test modules_that_call_only_each_other_are_not_wired ... ok
+protect crates/om-freeze/tests/wiring.rs cfbc171e5dce32e53cde5edbdd938376fad32083edcce80974f8a2d9e196681c

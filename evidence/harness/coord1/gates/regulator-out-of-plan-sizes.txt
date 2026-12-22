@@ -16,3 +16,5 @@ wall-seconds 1800
 inherit PATH
 expect-output test a_distance_outside_q32_31_is_refused_by_name_not_clamped ... ok
 expect-output test hold_refusals_fail_closed ... ok
+protect crates/om-regulator/tests/hold.rs aa0be4a89f1cfc8d9bb4d2270ae81285b4ce62bf6a9e299ef0b084f90783fc34
+protect crates/om-regulator/tests/retired.rs b7c9341006c3d69f06534004cc1da914ed01a15d301ce1c270cad076937461cf

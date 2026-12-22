@@ -12,3 +12,4 @@ arg agent_live::f_l9_a_call_cut_by_the_wall_is_shown_no_clock_reading
 wall-seconds 1800
 inherit PATH
 expect-output test agent_live::f_l9_a_call_cut_by_the_wall_is_shown_no_clock_reading ... ok
+protect crates/om-harness/tests/suite/agent_live.rs acbb4530d73da212755b8fb22350c421c5c34a3d39f15537fcf277b56bf54fac
