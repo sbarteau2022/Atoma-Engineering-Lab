@@ -1,0 +1,60 @@
+=== before r0-8bit-now ===
+2026-12-22T07:57:52Z
+vm.loadavg: { 11.17 42.95 29.10 }
+vm.swapusage: total = 2048.00M  used = 422.44M  free = 1625.56M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24313955)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+ 15.8  23344 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  2.6 367856 /Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer)
+  2.1   1104 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdsync
+  1.6  50896 /Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper
+  0.9  12000 /usr/sbin/bluetoothd
+=== after r0-8bit-now ===
+2026-12-22T07:59:47Z
+vm.loadavg: { 3.61 29.95 25.71 }
+vm.swapusage: total = 4096.00M  used = 3286.88M  free = 809.12M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24313955)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+214.8 815488 ~/dev/atoma-fixtures/inf1b-bin/ed03e5644cbf3a8614171d4ad1ab818394cae17b2fc0fb693c9639490745dbab/om-server
+ 12.6  19312 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  4.5   9216 /System/Library/PrivateFrameworks/UVFSXPCService.framework/Versions/A/XPCServices/UVFSService.xpc/Contents/MacOS/UVFSService
+  3.1 266256 /Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer)
+  2.7   1184 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdsync
+=== before r0-4bit-now ===
+2026-12-22T07:59:48Z
+vm.loadavg: { 3.61 29.95 25.71 }
+vm.swapusage: total = 4096.00M  used = 3333.56M  free = 762.44M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24313955)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+ 29.2  37712 /System/Library/PrivateFrameworks/MediaAnalysis.framework/Versions/A/mediaanalysisd
+ 27.9  19264 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared
+ 27.2  19312 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared
+ 16.8  19360 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared
+ 13.3  19248 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+=== after r0-4bit-now ===
+2026-12-22T08:01:36Z
+vm.loadavg: { 2.10 21.62 22.94 }
+vm.swapusage: total = 4096.00M  used = 3507.69M  free = 588.31M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24313955)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+185.9 1207968 ~/dev/atoma-fixtures/inf1b-bin/ed03e5644cbf3a8614171d4ad1ab818394cae17b2fc0fb693c9639490745dbab/om-server
+ 12.4  19632 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  5.2   8720 /System/Library/PrivateFrameworks/UVFSXPCService.framework/Versions/A/XPCServices/UVFSService.xpc/Contents/MacOS/UVFSService
+  4.2   1408 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdsync
+  3.8  42448 /Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper
