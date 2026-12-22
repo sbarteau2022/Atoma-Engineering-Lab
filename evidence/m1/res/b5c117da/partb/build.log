@@ -1,0 +1,8 @@
+   Compiling om-engine-sys v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-engine-sys)
+   Compiling om-intel v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-intel)
+   Compiling hyper-util v0.1.22
+   Compiling om-core v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-core)
+   Compiling om-drive v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-drive)
+   Compiling om-server v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-server)
+   Compiling om-discover v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-discover)
+    Finished `release` profile [optimized] target(s) in 29.60s
