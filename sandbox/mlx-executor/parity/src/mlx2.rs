@@ -104,8 +104,11 @@ fn solo(run: &mut Runner, case: &Case, served: bool) -> Rows {
     let out = free_run(case, run.vocab, |tokens| {
         feed_then_step(run, &mut seq, tokens, served)
     });
+    // The step's own refusal first: a failed run can leave its ticket's pages pinned, and the free would then
+    // report the pin instead of the cause.
+    let out = out.unwrap_or_else(|e| stop(&e));
     seq.free(&mut run.engine);
-    out.unwrap_or_else(|e| stop(&e))
+    out
 }
 
 /// The two cases of gate 7, both in every plan, each on its own ids
@@ -140,10 +143,11 @@ fn joint(run: &mut Runner, a: &Case, b: &Case) -> [Rows; 2] {
             (step.logits[vocab..].to_vec(), step.seqs[1].tokens[0]),
         ])
     });
+    let out = out.unwrap_or_else(|e| stop(&e)); // the cause before the free (as `solo`)
     let [sa, sb] = seqs;
     sa.free(&mut run.engine);
     sb.free(&mut run.engine);
-    out.unwrap_or_else(|e| stop(&e))
+    out
 }
 
 pub fn main(args: &[String]) -> ! {

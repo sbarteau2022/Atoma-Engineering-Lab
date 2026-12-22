@@ -51,7 +51,21 @@ use std::time::{Duration, Instant};
 
 /// How long [`Engine::run`] waits for a step before it refuses. The reference
 /// executor takes microseconds per step; this bounds a hung engine.
+#[cfg(not(om_mlx_cpu))]
 pub const COLLECT_DEADLINE: Duration = Duration::from_secs(60);
+/// On MLX's CPU backend (`OM_MLX_DEVICE=cpu`, packet PORT-0) the bound is 30
+/// minutes. That backend's matmul is scalar and single-threaded on x86, so one
+/// 256-token prefill step of Qwen3.5-0.8B takes over 60 s in the cloud
+/// container (measured 2026-12-22, case p1-256 of PR-MLX-3). The bound still
+/// catches a hung engine; it is not a speed claim.
+#[cfg(om_mlx_cpu)]
+pub const COLLECT_DEADLINE: Duration = Duration::from_secs(30 * 60);
+
+/// Whether this build holds the paged decode kernel (`AttnRead::PagedDecode`).
+/// It is Metal only: on MLX's CPU or CUDA backend (packets PORT-0, PORT-2) the
+/// executor refuses that read by name at construction, and
+/// `AttnRead::GatherSdpa` is the read.
+pub const PAGED_DECODE_BUILT: bool = cfg!(not(any(om_mlx_cpu, om_mlx_cuda)));
 
 fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("engine.{site}: {what} ({detail})"))

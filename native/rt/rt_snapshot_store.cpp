@@ -5,6 +5,9 @@
 // alloc() bumps and hands out the generation; free() bumps again; a slot whose
 // next hand-out would wrap to 0 is retired permanently.
 #include "rt_snapshot_store.h"
+#ifdef RT_HAVE_MLX_EXECUTOR
+#include "rt_mlx_device.h"
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -64,9 +67,9 @@ SnapshotStore::SnapshotStore(uint32_t count, uint64_t floats_per_snapshot, bool 
         const auto dt = use_bf16_ ? mlx::core::bfloat16 : mlx::core::float32;
         device_pool_ = mlx::core::zeros({checked_int(count, "SnapshotStore: count"),
                                          checked_int(floats_per_snapshot, "SnapshotStore: floats_per_snapshot")},
-                                        dt, mlx::core::Device::gpu);
+                                        dt, rt::mlx_device());
         mlx::core::eval(device_pool_);
-        mlx::core::synchronize(mlx::core::default_stream(mlx::core::Device::gpu));
+        mlx::core::synchronize(mlx::core::default_stream(rt::mlx_device()));
     } else if (use_bf16_) {
         device_pool_ = mlx::core::zeros({0}, mlx::core::bfloat16);
     }
