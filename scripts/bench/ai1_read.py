@@ -143,7 +143,11 @@ def scored(env, runs, rows, cell):
 def read(env, runs, raw, one_mind):
     rows = by_run(raw)
     m = margin(one_mind)
-    searched = [word for word, _ in NOT_EXPOSED if word in block_of(one_mind)]
+    # A block that states an axis is not searched names it in that sentence, so the sentences are set aside first.
+    grid = block_of(one_mind)
+    for _, sentence in NOT_EXPOSED:
+        grid = grid.replace(sentence, "")
+    searched = [word for word, _ in NOT_EXPOSED if word in grid]
     breaches = checked(env, runs, rows)
     out = ["PR-AI-1 %s: engine %s, commit %s" % (env["mode"], env["engine"], env["commit"]),
            "machine: %s" % env["machine"]]

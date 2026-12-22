@@ -133,6 +133,11 @@ class Verdict(unittest.TestCase):
         out = ai1_read.read(*sitting(1_000_000, 1_000_000), block)
         self.assertIn("VERDICT REFUSED: PR-AI-1 still searches token_budget", out)
 
+    def test_the_block_amended_with_the_stated_sentences_is_judged(self):
+        sentences = " ".join(sentence for _, sentence in ai1_read.NOT_EXPOSED)
+        block = SET_10.replace("edge threads).", "edge threads). " + sentences)
+        self.assertIn("VERDICT: NOT FALSIFIED", ai1_read.read(*sitting(1_000_000, 1_000_000), block))
+
     def test_within_and_outside_the_margin(self):
         out = ai1_read.read(*sitting(1_000_000, 1_000_000), SET_10)
         self.assertIn("VERDICT: NOT FALSIFIED", out)
