@@ -38,7 +38,7 @@ use crate::record::StepKernels;
 use crate::record::MAX_REQUEST_ID;
 use crate::run::{write_run, RunRecord};
 use om_core::Identity;
-use om_engine_sys::engine::{Engine, OverlapStats};
+use om_engine_sys::engine::{Engine, OverlapStats, StepProgramStats};
 use om_ir::regulator::Mode;
 use om_ir::substrate::Backend;
 use om_ir::text::Span;
@@ -581,6 +581,31 @@ impl Driver {
         &mut self.pipe.engine
     }
 
+    /// Stage OFF (packet GDN-REPLAY, ONE_MIND.md §3.4.5.6). Opens the
+    /// store in `dir` that the scheduler's evicted checkpoints are spilled
+    /// to and restored from: page files and a SQLite index
+    /// ([`crate::restore::RestoreStore`]). A run whose scheduler has
+    /// `spill_snapshots` on must call this before its first step, or the
+    /// first eviction stops the driver by name; any other run is refused.
+    /// A refusal here leaves the driver as it was.
+    pub fn attach_restore_points(&mut self, dir: &std::path::Path) -> Result<(), OmError> {
+        if let Err(e) = self.alive() {
+            return Err(OmError::Refused(e.to_string()));
+        }
+        self.pipe.attach_restore_points(dir)
+    }
+
+    /// Stage OFF. What the restore store has done, when one is attached.
+    pub fn restore_stats(&self) -> Option<crate::restore::RestoreStats> {
+        self.pipe.restore_points().map(|r| r.stats)
+    }
+
+    /// Stage OFF. The wall time of each spill and restore so far, in order
+    /// (measurement only; see [`crate::restore::IoTime`]).
+    pub fn restore_times(&self) -> Option<Vec<crate::restore::IoTime>> {
+        self.pipe.restore_points().map(|r| r.times.clone())
+    }
+
     /// Context pages the receipt recorder read and digested, and digests it
     /// reused because the page was not written since (packet B1-REC).
     pub fn page_digest_counts(&self) -> (u64, u64) {
@@ -619,6 +644,11 @@ impl Driver {
     /// What became of the steps the engine enqueued ahead (packet S-7b).
     pub fn overlap(&self) -> Result<OverlapStats, OmError> {
         self.pipe.engine.overlap_stats()
+    }
+
+    /// The step program's setting and counts (packet T-S1a).
+    pub fn step_program(&self) -> Result<StepProgramStats, OmError> {
+        self.pipe.engine.step_program_stats()
     }
 
     /// The scheduler's input log so far.

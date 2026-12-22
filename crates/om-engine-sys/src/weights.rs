@@ -75,6 +75,161 @@ pub struct GatedDeltaGeometry {
     pub conv_kernel: u32,
 }
 
+/// An elementwise activation (`RT_ACT_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Activation {
+    /// `x * sigmoid(x)`.
+    Silu,
+}
+
+impl Activation {
+    pub const fn code(self) -> u32 {
+        match self {
+            Activation::Silu => abi::RT_ACT_SILU,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Activation::Silu => "silu",
+        }
+    }
+}
+
+/// How a gated-delta `conv1d.weight` is stored (`RT_CONV_LAYOUT_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ConvLayout {
+    /// `[channels, kernel, 1]`, read as stored.
+    ChannelKernel,
+    /// `[channels, 1, kernel]`, the axes moved at load.
+    ChannelOneKernel,
+}
+
+impl ConvLayout {
+    pub const fn code(self) -> u32 {
+        match self {
+            ConvLayout::ChannelKernel => abi::RT_CONV_LAYOUT_CHANNEL_KERNEL,
+            ConvLayout::ChannelOneKernel => abi::RT_CONV_LAYOUT_CHANNEL_ONE_KERNEL,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            ConvLayout::ChannelKernel => "channel_kernel",
+            ConvLayout::ChannelOneKernel => "channel_one_kernel",
+        }
+    }
+}
+
+/// What is added (in float32, once at load) to the stored weight of each
+/// norm role (`rt_weight_conventions.norm_offset`). A family that stores a
+/// norm zero-centred takes `1` on that role while its checkpoint is in the
+/// reference's unsanitized layout.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct NormOffsets {
+    pub input: f32,
+    pub post_attention: f32,
+    pub final_norm: f32,
+    pub q: f32,
+    pub k: f32,
+    pub gated: f32,
+}
+
+impl NormOffsets {
+    /// In `RT_NORM_ROLE_*` order.
+    pub const fn as_array(&self) -> [f32; abi::RT_NORM_ROLE_COUNT] {
+        [
+            self.input,
+            self.post_attention,
+            self.final_norm,
+            self.q,
+            self.k,
+            self.gated,
+        ]
+    }
+
+    /// Role names in `RT_NORM_ROLE_*` order.
+    pub const ROLES: [&'static str; abi::RT_NORM_ROLE_COUNT] =
+        ["input", "post_attention", "final", "q", "k", "gated"];
+}
+
+/// The gated-delta part of the conventions. Present exactly when the
+/// checkpoint has gated-delta layers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GatedDeltaConventions {
+    /// Added to `sum(x^2)` of the q and k L2 norm.
+    pub l2_eps: f32,
+    /// After the conv1d.
+    pub conv_activation: Activation,
+    /// `f` in `norm(o) * f(z)` of the output.
+    pub gate_activation: Activation,
+    pub conv_layout: ConvLayout,
+}
+
+/// Facts of a family's reference code that the configuration does not carry
+/// and the executor used to hold as literals (packet MC-1). Formed by
+/// discovery; `source` names where each came from, for the attach report.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeightConventions {
+    /// `f` in `down(f(gate(x)) * up(x))`.
+    pub ffn_activation: Activation,
+    pub norm_offsets: NormOffsets,
+    pub gated_delta: Option<GatedDeltaConventions>,
+    pub source: String,
+}
+
+impl WeightConventions {
+    /// The first convention (in `rt_weight_conventions` order) on which
+    /// `self` and `other` disagree, as `(field, self's value, other's value)`.
+    /// `source` is provenance text, not a convention, and is not compared.
+    /// Offsets compare by their bits, so `0` and `-0` differ.
+    pub fn first_difference(&self, other: &Self) -> Option<(String, String, String)> {
+        if self.ffn_activation != other.ffn_activation {
+            return Some((
+                "ffn_activation".into(),
+                self.ffn_activation.name().into(),
+                other.ffn_activation.name().into(),
+            ));
+        }
+        let (a, b) = (self.norm_offsets.as_array(), other.norm_offsets.as_array());
+        for (role, (x, y)) in NormOffsets::ROLES.iter().zip(a.iter().zip(b.iter())) {
+            if x.to_bits() != y.to_bits() {
+                return Some((
+                    format!("norm_offset[{role}]"),
+                    format!("{x}"),
+                    format!("{y}"),
+                ));
+            }
+        }
+        let gd = |g: &Option<GatedDeltaConventions>| match g {
+            None => vec![("gated_delta", "absent".to_string())],
+            Some(g) => vec![
+                ("gd_l2_eps", format!("{}", g.l2_eps)),
+                ("gd_conv_activation", g.conv_activation.name().to_string()),
+                ("gd_gate_activation", g.gate_activation.name().to_string()),
+                ("gd_conv_layout", g.conv_layout.name().to_string()),
+            ],
+        };
+        let (a, b) = (gd(&self.gated_delta), gd(&other.gated_delta));
+        if a.len() != b.len() {
+            let present = |g: &Option<GatedDeltaConventions>| {
+                if g.is_some() { "present" } else { "absent" }.to_string()
+            };
+            return Some((
+                "gated_delta".into(),
+                present(&self.gated_delta),
+                present(&other.gated_delta),
+            ));
+        }
+        for ((field, x), (_, y)) in a.into_iter().zip(b) {
+            if x != y {
+                return Some((field.into(), x, y));
+            }
+        }
+        None
+    }
+}
+
 /// The typed form of `rt_weights_desc`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WeightsDesc {
@@ -96,6 +251,8 @@ pub struct WeightsDesc {
     pub moe: Option<MoeGeometry>,
     pub gated_delta: Option<GatedDeltaGeometry>,
     pub tie_embeddings: Supplied<bool>,
+    /// Packet MC-1: passed beside the descriptor (`rt_weight_conventions`).
+    pub conventions: WeightConventions,
 }
 
 /// `rt_abi.h`: "quant bits in {2,3,4,5,6,8}, group in {32,64,128}".
@@ -179,6 +336,62 @@ impl WeightsDesc {
                     "weights.gated_delta: every geometry value must be above zero \
                      (key_heads={}, value_heads={}, key_dim={}, value_dim={}, conv_kernel={})",
                     g.key_heads, g.value_heads, g.key_dim, g.value_dim, g.conv_kernel
+                )));
+            }
+        }
+        self.check_conventions()
+    }
+
+    /// The conventions' own rules (packet MC-1; the engine checks the same,
+    /// `rt_abi.h`): the gated-delta part exists exactly when the geometry
+    /// does, its epsilon is positive and finite, every offset is finite, and
+    /// a role the checkpoint has no tensor for takes no offset.
+    fn check_conventions(&self) -> Result<(), OmError> {
+        let c = &self.conventions;
+        match (&self.gated_delta, &c.gated_delta) {
+            (Some(_), None) => {
+                return Err(OmError::Refused(format!(
+                    "weights.conventions.gated_delta: the checkpoint has gated-delta geometry \
+                     and no conventions for it (source={})",
+                    c.source
+                )))
+            }
+            (None, Some(_)) => {
+                return Err(OmError::Refused(format!(
+                    "weights.conventions.gated_delta: conventions for gated-delta layers the \
+                     checkpoint does not have (source={})",
+                    c.source
+                )))
+            }
+            (Some(_), Some(g)) if !(g.l2_eps.is_finite() && g.l2_eps > 0.0) => {
+                return Err(OmError::Refused(format!(
+                    "weights.conventions.gated_delta.l2_eps: not a positive finite number \
+                     (l2_eps={}, source={})",
+                    g.l2_eps, c.source
+                )))
+            }
+            _ => {}
+        }
+        for (role, offset) in NormOffsets::ROLES.iter().zip(c.norm_offsets.as_array()) {
+            if !offset.is_finite() {
+                return Err(OmError::Refused(format!(
+                    "weights.conventions.norm_offsets: not a finite number (role={role}, \
+                     offset={offset}, source={})",
+                    c.source
+                )));
+            }
+        }
+        let absent = [
+            ("gated", self.gated_delta.is_none(), c.norm_offsets.gated),
+            ("q", !self.attn_qk_norm.value, c.norm_offsets.q),
+            ("k", !self.attn_qk_norm.value, c.norm_offsets.k),
+        ];
+        for (role, missing, offset) in absent {
+            if missing && offset != 0.0 {
+                return Err(OmError::Refused(format!(
+                    "weights.conventions.norm_offsets: the checkpoint has no tensor of this role, \
+                     so its offset must be 0 (role={role}, offset={offset}, source={})",
+                    c.source
                 )));
             }
         }
@@ -278,11 +491,23 @@ impl WeightsDesc {
             gd_conv_kernel: gd.map_or(0, |g| g.conv_kernel),
             tie_embeddings: u32::from(self.tie_embeddings.value),
         };
+        let c = &self.conventions;
+        let cgd = c.gated_delta.as_ref();
+        let conventions = abi::rt_weight_conventions {
+            abi_version: abi::RT_ABI_VERSION,
+            ffn_activation: c.ffn_activation.code(),
+            gd_conv_activation: cgd.map_or(0, |g| g.conv_activation.code()),
+            gd_gate_activation: cgd.map_or(0, |g| g.gate_activation.code()),
+            gd_conv_layout: cgd.map_or(0, |g| g.conv_layout.code()),
+            gd_l2_eps: cgd.map_or(0.0, |g| g.l2_eps),
+            norm_offset: c.norm_offsets.as_array(),
+        };
         Ok(RawWeights {
             strings,
             shards,
             rules,
             desc,
+            conventions,
         })
     }
 }
@@ -295,12 +520,18 @@ pub struct RawWeights {
     shards: Vec<*const c_char>,
     rules: Vec<abi::rt_quant_rule>,
     desc: abi::rt_weights_desc,
+    conventions: abi::rt_weight_conventions,
 }
 
 impl RawWeights {
     /// The descriptor. Its pointers borrow `self`.
     pub fn raw(&self) -> &abi::rt_weights_desc {
         &self.desc
+    }
+
+    /// The weight conventions (packet MC-1). Holds no pointer.
+    pub fn conventions(&self) -> &abi::rt_weight_conventions {
+        &self.conventions
     }
 
     /// The texts the descriptor points at, in order: every shard path, every
@@ -323,6 +554,51 @@ impl RawWeights {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gd() -> GatedDeltaConventions {
+        GatedDeltaConventions {
+            l2_eps: 1e-6,
+            conv_activation: Activation::Silu,
+            gate_activation: Activation::Silu,
+            conv_layout: ConvLayout::ChannelKernel,
+        }
+    }
+
+    #[test]
+    fn the_first_convention_that_differs_is_named_with_both_values() {
+        let a = WeightConventions {
+            ffn_activation: Activation::Silu,
+            norm_offsets: NormOffsets::default(),
+            gated_delta: Some(gd()),
+            source: "a".into(),
+        };
+        let mut b = a.clone();
+        b.source = "b".into();
+        assert_eq!(a.first_difference(&b), None);
+        b.norm_offsets.k = 1.0;
+        b.norm_offsets.gated = 1.0;
+        assert_eq!(
+            a.first_difference(&b),
+            Some(("norm_offset[k]".into(), "0".into(), "1".into()))
+        );
+        let mut c = a.clone();
+        c.norm_offsets.input = -0.0;
+        assert_eq!(
+            a.first_difference(&c),
+            Some(("norm_offset[input]".into(), "0".into(), "-0".into()))
+        );
+        let mut d = a.clone();
+        d.gated_delta.as_mut().unwrap().l2_eps = 1e-5;
+        assert_eq!(
+            a.first_difference(&d),
+            Some(("gd_l2_eps".into(), "0.000001".into(), "0.00001".into()))
+        );
+        d.gated_delta = None;
+        assert_eq!(
+            a.first_difference(&d),
+            Some(("gated_delta".into(), "present".into(), "absent".into()))
+        );
+    }
     use om_ir::core::Fact;
     use om_ir::model::{FamilyStatus, LayerDescription, Mixer, ModelNumerics};
 
@@ -356,6 +632,24 @@ mod tests {
                 conv_kernel: 4,
             }),
             tie_embeddings: Supplied::stated(false),
+            conventions: WeightConventions {
+                ffn_activation: Activation::Silu,
+                norm_offsets: NormOffsets {
+                    input: 1.0,
+                    post_attention: 1.0,
+                    final_norm: 1.0,
+                    q: 1.0,
+                    k: 1.0,
+                    gated: 0.0,
+                },
+                gated_delta: Some(GatedDeltaConventions {
+                    l2_eps: 1e-6,
+                    conv_activation: Activation::Silu,
+                    gate_activation: Activation::Silu,
+                    conv_layout: ConvLayout::ChannelOneKernel,
+                }),
+                source: "test".into(),
+            },
         }
     }
 
@@ -430,6 +724,95 @@ mod tests {
         );
         assert_eq!(moved.shard_count(), 1);
         assert!(!d.shards.is_null() && !d.prefix.is_null());
+        let c = moved.conventions();
+        assert_eq!(
+            (
+                c.abi_version,
+                c.ffn_activation,
+                c.gd_conv_activation,
+                c.gd_gate_activation,
+                c.gd_conv_layout,
+                c.gd_l2_eps
+            ),
+            (3, 1, 1, 1, 2, 1e-6)
+        );
+        assert_eq!(c.norm_offset, [1.0, 1.0, 1.0, 1.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn the_conventions_rules_are_checked_with_the_descriptor() {
+        let model = hybrid_moe();
+        let refused = |w: WeightsDesc| w.check_against(&model).unwrap_err().to_string();
+
+        let mut w = desc();
+        w.conventions.gated_delta = None;
+        assert_eq!(
+            refused(w),
+            "weights.conventions.gated_delta: the checkpoint has gated-delta geometry and no \
+             conventions for it (source=test)"
+        );
+        for eps in [0.0, -1e-6, f32::NAN, f32::INFINITY] {
+            let mut w = desc();
+            w.conventions.gated_delta.as_mut().unwrap().l2_eps = eps;
+            assert_eq!(
+                refused(w),
+                format!(
+                    "weights.conventions.gated_delta.l2_eps: not a positive finite number \
+                     (l2_eps={eps}, source=test)"
+                )
+            );
+        }
+        let mut w = desc();
+        w.conventions.norm_offsets.final_norm = f32::NAN;
+        assert_eq!(
+            refused(w),
+            "weights.conventions.norm_offsets: not a finite number (role=final, offset=NaN, \
+             source=test)"
+        );
+        let mut w = desc();
+        w.attn_qk_norm = Supplied::stated(false);
+        assert_eq!(
+            refused(w),
+            "weights.conventions.norm_offsets: the checkpoint has no tensor of this role, so its \
+             offset must be 0 (role=q, offset=1, source=test)"
+        );
+        let mut w = desc();
+        w.conventions.norm_offsets.gated = 1.0;
+        w.gated_delta = None;
+        w.conventions.gated_delta = None;
+        // A model with no gated-delta layer, so only the conventions speak.
+        let mut ffn_only = hybrid_moe();
+        ffn_only.layers[0].mixer = Mixer::None;
+        let e = w.check_against(&ffn_only).map_err(|e| e.to_string());
+        assert_eq!(
+            e,
+            Err(
+                "weights.conventions.norm_offsets: the checkpoint has no tensor of this role, so \
+                 its offset must be 0 (role=gated, offset=1, source=test)"
+                    .to_string()
+            )
+        );
+        // R15 (mc1-R15.txt, F4): conventions for gated-delta layers the
+        // checkpoint does not have.
+        let mut w = desc();
+        w.gated_delta = None;
+        assert_eq!(
+            w.check_against(&ffn_only).map_err(|e| e.to_string()),
+            Err(
+                "weights.conventions.gated_delta: conventions for gated-delta layers the \
+                 checkpoint does not have (source=test)"
+                    .to_string()
+            )
+        );
+        // R15 (F6): role k, not only q, is held to the absent rule.
+        let mut w = desc();
+        w.attn_qk_norm = Supplied::stated(false);
+        w.conventions.norm_offsets.q = 0.0;
+        assert_eq!(
+            refused(w),
+            "weights.conventions.norm_offsets: the checkpoint has no tensor of this role, so its \
+             offset must be 0 (role=k, offset=1, source=test)"
+        );
     }
 
     #[test]
@@ -437,6 +820,7 @@ mod tests {
         let mut w = desc();
         w.moe = None;
         w.gated_delta = None;
+        w.conventions.gated_delta = None;
         w.quant_rules.clear();
         let raw = w.to_raw().unwrap();
         let d = raw.raw();
@@ -451,6 +835,16 @@ mod tests {
         );
         assert_eq!((d.gd_key_heads, d.gd_conv_kernel), (0, 0));
         assert!(d.quant_rules.is_null());
+        let c = raw.conventions();
+        assert_eq!(
+            (
+                c.gd_conv_activation,
+                c.gd_gate_activation,
+                c.gd_conv_layout,
+                c.gd_l2_eps
+            ),
+            (0, 0, 0, 0.0)
+        );
     }
 
     #[test]

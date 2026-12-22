@@ -54,6 +54,10 @@ pub(super) struct TypedIndex {
     chunk: u32,
     page_tokens: u32,
     ceiling_ids: u64,
+    /// Stage OFF, page runs: ids whose pages are on disk. The DAG indexes
+    /// them too, or a spilled run could never be found again (the ceiling
+    /// is the cache's ids, and without this the run's node went first).
+    disk_ids: u64,
     reqs: BTreeMap<u64, ReqPath>,
     /// For each node, the cached blocks that end inside it and that a planned
     /// prefill under this node's path wrote, by block index: hash and page.
@@ -79,6 +83,7 @@ impl TypedIndex {
             chunk,
             page_tokens,
             ceiling_ids,
+            disk_ids: 0,
             reqs: BTreeMap::new(),
             node_blocks: BTreeMap::new(),
             owner: BTreeMap::new(),
@@ -137,6 +142,22 @@ impl TypedIndex {
                 if list.is_empty() {
                     self.node_blocks.remove(&node);
                 }
+            }
+        }
+    }
+
+    /// Stage OFF, page runs. One more page is on disk: the DAG keeps a
+    /// page's ids more before it evicts.
+    pub(super) fn page_on_disk(&mut self) {
+        self.disk_ids = self.disk_ids.saturating_add(u64::from(self.page_tokens));
+    }
+
+    /// Stage OFF, page runs. A spilled block the index still lists came
+    /// back into the cache on `page`: its listing names that page now.
+    pub(super) fn relist(&mut self, hash: &BlockHash, page: PageRef) {
+        if let Some((node, b)) = self.owner.get(hash) {
+            if let Some(entry) = self.node_blocks.get_mut(node).and_then(|l| l.get_mut(b)) {
+                entry.1 = page;
             }
         }
     }
@@ -350,7 +371,8 @@ impl TypedIndex {
         }
         // An evicted node's block list stays: it names cached pages, and the
         // node may be inserted again while they are cached.
-        self.dag.evict(Policy::Lru, self.ceiling_ids)?;
+        self.dag
+            .evict(Policy::Lru, self.ceiling_ids.saturating_add(self.disk_ids))?;
         Ok(())
     }
 

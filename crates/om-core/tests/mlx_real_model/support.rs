@@ -91,6 +91,7 @@ impl Real {
             dir: &self.ck.dir,
             description: &self.ck.description,
             weights: &self.weights,
+            stated_conventions: &self.weights.conventions,
             weights_digest: self.digest,
             kernel_answer: None,
         }

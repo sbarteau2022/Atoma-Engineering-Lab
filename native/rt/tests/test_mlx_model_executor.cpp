@@ -75,8 +75,11 @@ struct Weights {
     std::vector<std::string> shard_text;
     std::vector<const char*> shards;
     rt_weights_desc w{};
+    rt_weight_conventions cv{};  // packet MC-1: no gated-delta layer, SiLU, no offsets
 
     explicit Weights(std::vector<std::string> paths) : shard_text(std::move(paths)) {
+        cv.abi_version = RT_ABI_VERSION;
+        cv.ffn_activation = RT_ACT_SILU;
         for (const std::string& s : shard_text) shards.push_back(s.c_str());
         w.abi_version = RT_ABI_VERSION;
         w.tensor_naming = RT_TENSORS_SAFETENSORS_V1;
@@ -276,12 +279,14 @@ RT_TEST(the_verify_arm_takes_only_the_gates_drafts) {
 
 // ---- construction: what is found in the shards ----------------------------------------------------------------
 
-std::function<void()> construct(const std::string& shard, const rt_mlx_settings& st, uint32_t page_tokens = 16) {
-    return [shard, st, page_tokens] {
+std::function<void()> construct(const std::string& shard, const rt_mlx_settings& st, uint32_t page_tokens = 16,
+                                float final_norm_offset = 0.0f) {
+    return [shard, st, page_tokens, final_norm_offset] {
         const Model model = small_model();
         const rt_model_desc m = with_manifest(model);
         Weights w({shard});
-        (void)rt::make_mlx_model_executor(m, w.w, st, page_tokens);
+        w.cv.norm_offset[RT_NORM_ROLE_FINAL] = final_norm_offset;
+        (void)rt::make_mlx_model_executor(m, w.w, w.cv, st, page_tokens);
     };
 }
 
@@ -310,6 +315,21 @@ RT_TEST(construction_refusals) {
     const std::string wrong = shard_with("language_model.model.norm.weight");
     REFUSES(construct(wrong, gather), RT_INVALID_ARGUMENT, "tensor=language_model.");
 
+    // Packet MC-1: a norm role with a stated offset whose tensor is not one-dimensional is refused by name, before
+    // the offset could be added to it.
+    REFUSES(construct(wrong, gather, 16, 1.0f), RT_INVALID_ARGUMENT, "not one-dimensional",
+            "tensor=language_model.model.norm.weight", "offset=1");
+    // An unknown activation code is refused before any shard is read.
+    REFUSES(([] {
+                // The model is held for the whole case: the descriptor points into its layer list.
+                const Model model = small_model();
+                const rt_model_desc m = with_manifest(model);
+                Weights w({"/nonexistent/x.safetensors"});
+                w.cv.ffn_activation = 7;
+                (void)rt::make_mlx_model_executor(m, w.w, w.cv, rt::default_mlx_settings(), 16);
+            }),
+            RT_INVALID_ARGUMENT, "conventions.ffn_activation", "got=7");
+
     // S5 at construction: PAGED_DECODE and a layer geometry the paged kernel does not have.
     REFUSES(([] {
                 Model model = small_model();
@@ -317,7 +337,7 @@ RT_TEST(construction_refusals) {
                 model.hidden = 18;
                 const rt_model_desc m = with_manifest(model);
                 Weights w({"/nonexistent/x.safetensors"});
-                (void)rt::make_mlx_model_executor(m, w.w, rt::default_mlx_settings(), 16);
+                (void)rt::make_mlx_model_executor(m, w.w, w.cv, rt::default_mlx_settings(), 16);
             }),
             RT_UNSUPPORTED, "PAGED_DECODE has no kernel", "layer=0");
 

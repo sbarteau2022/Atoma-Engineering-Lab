@@ -1,5 +1,6 @@
 // Provenance: written in this repository (2026-12-16, with packet S-7b) for finding F1 of
-// evidence/review/s7c-R15.txt; the RU cases (rt_qmv_rows_ru.h) added 2026-12-18 for the K-E4 rows sweep.
+// evidence/review/s7c-R15.txt; the RU cases (rt_qmv_rows_ru.h) added 2026-12-18 for the K-E4 rows sweep; the served
+// kernel's cases widened to 1 to 16 and 32 rows on three blocks 2026-12-21 (rebuild for H-ROWS-SPILL).
 // rt_qmv_rows.h and rt_qmv_rows_ru.h against MLX itself: each row of a pass has the bits MLX's own product gives that
 // row alone.
 //
@@ -17,7 +18,7 @@ namespace mx = mlx::core;
 
 namespace {
 
-constexpr int kCols = 512, kOut = 4096, kBatches = 8;
+constexpr int kCols = 512, kOut = 4096;
 
 int differing(const mx::array& a, const mx::array& b) {
     return mx::sum(mx::not_equal(mx::view(a, mx::uint16), mx::view(b, mx::uint16))).item<int>();
@@ -40,30 +41,38 @@ int order_dependent(const mx::array& x) {
     return n;
 }
 
+// The served kernel, 1 to 16 rows and 32 (one launch each; past 16 rows a simdgroup pair takes a second row block),
+// on a matrix of several blocks (cols 1,536: three blocks at 4 bits, six at 8). The gate of the rebuild for
+// H-ROWS-SPILL (2026-12-21): a launch takes any number of rows, and every row keeps the bits MLX gives it alone.
 void rows_equal_mlx_alone(int bits) {
+    constexpr int cols = 1536;
     const mx::Device gpu(mx::Device::gpu);
     const mx::Stream s = mx::default_stream(gpu);
     auto key = [](uint64_t n) { return mx::random::key(n); };
-    const auto q = mx::quantize(mx::astype(mx::random::normal({kOut, kCols}, mx::float32, key(1)), mx::bfloat16), 64, bits);
+    const auto q = mx::quantize(mx::astype(mx::random::normal({kOut, cols}, mx::float32, key(1)), mx::bfloat16), 64, bits);
     CHECK(rt::rt_qmv_rows_takes(q[1], 64, bits));
-    int dependent = 0, wrong = 0;
-    for (int b = 0; b < kBatches; ++b) {
-        const int rows = rt::kQmvRowsMax - b;  // 8 rows down to 1
-        const mx::Shape shape{rows, kCols};
+    int dependent = 0, wrong = 0, b = 0;
+    for (int rows : {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 32}) {
+        const mx::Shape shape{rows, cols};
         const mx::array x = mx::astype(
             mx::multiply(mx::random::normal(shape, mx::float32, key(10 + b)),
                          mx::power(mx::array(2.0f), mx::random::uniform(mx::array(-20.0f), mx::array(4.0f), shape,
                                                                         mx::float32, key(30 + b)))),
             mx::bfloat16);
+        ++b;
         const mx::array together = rt::rt_qmv_rows(x, q[0], q[1], q[2], bits, s);
         dependent += order_dependent(x);
+        int here = 0;
         for (int r = 0; r < rows; ++r) {
             const mx::array alone =
-                mx::quantized_matmul(mx::slice(x, {r, 0}, {r + 1, kCols}), q[0], q[1], q[2], true, 64, bits, "affine", s);
-            wrong += differing(mx::slice(together, {r, 0}, {r + 1, kOut}), alone);
+                mx::quantized_matmul(mx::slice(x, {r, 0}, {r + 1, cols}), q[0], q[1], q[2], true, 64, bits, "affine", s);
+            here += differing(mx::slice(together, {r, 0}, {r + 1, kOut}), alone);
         }
+        if (here != 0) std::fprintf(stderr, "  %d-bit, %d rows: %d outputs differ\n", bits, rows, here);
+        wrong += here;
     }
-    std::printf("%d-bit: %d outputs differ; %d sums of eight depend on the order\n", bits, wrong, dependent);
+    std::printf("%d-bit: rows 1 to 16 and 32: %d outputs differ; %d sums of eight depend on the order\n", bits, wrong,
+                dependent);
     CHECK(dependent > 0);
     CHECK(wrong == 0);
 }
@@ -124,8 +133,8 @@ void ru_refuses_before_launch(int bits) {
 
 }  // namespace
 
-RT_TEST(at_8bit_each_row_has_the_bits_mlx_gives_it_alone) { rows_equal_mlx_alone(8); }
-RT_TEST(at_4bit_each_row_has_the_bits_mlx_gives_it_alone) { rows_equal_mlx_alone(4); }
+RT_TEST(at_8bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone) { rows_equal_mlx_alone(8); }
+RT_TEST(at_4bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone) { rows_equal_mlx_alone(4); }
 RT_TEST(ru_at_8bit_each_row_of_32_has_the_bits_mlx_gives_it_alone) { ru_rows_equal_mlx_alone(8); }
 RT_TEST(ru_at_4bit_each_row_of_32_has_the_bits_mlx_gives_it_alone) { ru_rows_equal_mlx_alone(4); }
 RT_TEST(ru_refuses_the_planted_faults_before_launch) {

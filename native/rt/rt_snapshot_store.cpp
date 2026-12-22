@@ -459,6 +459,11 @@ void SnapshotStore::let_go(Slot& slot) {
 #endif
 }
 
+void SnapshotStore::settle_row(rt_snapshot_ref snap) {
+    checked(snap);
+    settle(snap.index);
+}
+
 void SnapshotStore::settle_unpinned() {
     for (uint32_t i = 0; i < slots_.size(); ++i)
         if (slots_[i].pins == 0) settle(i);
