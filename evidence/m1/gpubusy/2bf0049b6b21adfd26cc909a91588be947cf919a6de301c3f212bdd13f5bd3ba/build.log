@@ -1,0 +1,27 @@
+== 2026-12-22T17:08:03Z BEFORE
+vm.swapusage: total = 2048.00M  used = 1064.25M  free = 983.75M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-gb head 2bf0049b6b21adfd26cc909a91588be947cf919a6de301c3f212bdd13f5bd3ba
+== cmd: cargo build --release --offline -p om-server --features mlx
+   Compiling om-ir v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-gb/crates/om-ir)
+   Compiling om-engine-sys v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-gb/crates/om-engine-sys)
+   Compiling om-core v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-gb/crates/om-core)
+   Compiling om-drive v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-gb/crates/om-drive)
+   Compiling om-server v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-gb/crates/om-server)
+   Compiling om-transduce v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-gb/crates/om-transduce)
+   Compiling om-fixed v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-gb/crates/om-fixed)
+   Compiling om-regulator v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-gb/crates/om-regulator)
+   Compiling om-torus v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-gb/crates/om-torus)
+   Compiling om-dag v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-gb/crates/om-dag)
+   Compiling om-intel v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-gb/crates/om-intel)
+   Compiling om-sched v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-gb/crates/om-sched)
+   Compiling om-discover v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-gb/crates/om-discover)
+    Finished `release` profile [optimized] target(s) in 32.73s
+== exit 0
+== 2026-12-22T17:08:36Z AFTER
+vm.swapusage: total = 2048.00M  used = 1056.25M  free = 991.75M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

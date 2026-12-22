@@ -1,0 +1,6 @@
+== xcrun --find xctrace
+xcrun: error: unable to find utility "xctrace", not a developer tool or in PATH
+rc=72
+== sudo -n true
+sudo: a password is required
+rc=1

@@ -1,0 +1,14 @@
+== 8bit
+cell | width | steady steps | other groups | gap_ms | exec_ms | build_ms | encode_ms | wait_ms | writeback_ms | eval_ms(w1) | gpu_util% median (n)
+4000 xwarmup | 1 | 255 | 16 | 2.037 | 17.268 | 0.010 | 15.752 | 0.012 | 1.062 | 16.110 | 100 (12)
+4000 x1 | 1 | 255 | 18 | 2.039 | 17.298 | 0.010 | 15.778 | 0.011 | 1.060 | 16.137 | 100 (12)
+4000 x2 | 1 | 3 | 19 | 2.119 | 18.978 | 0.009 | 17.461 | 0.011 | 1.077 | 17.825 | 85 (19)
+4000 x2 | 2 | 252 | 19 | 2.990 | 25.221 | 0.689 | 13.354 | 9.587 | 1.336 | - | 85 (19)
+4000 x4 | 1 | 2 | 20 | 2.543 | 22.318 | 0.189 | 16.706 | 0.006 | 1.110 | 20.906 | 86 (32)
+4000 x4 | 2 | 1 | 20 | 4.455 | 25.779 | 0.742 | 13.534 | 9.872 | 1.363 | - | 86 (32)
+4000 x4 | 3 | 1 | 20 | 5.896 | 31.918 | 0.836 | 19.337 | 9.343 | 2.088 | - | 86 (32)
+4000 x4 | 4 | 251 | 20 | 5.911 | 38.256 | 0.912 | 23.148 | 11.061 | 2.784 | - | 86 (32)
+ALL width 1: steps 260; gap_ms median 2.043 (p10 1.991, p90 2.189); exec_ms 17.298; gap/(gap+exec) 0.106; build_ms 0.010; encode_ms 15.778; wait_ms 0.011; writeback_ms 1.060
+ALL width 2: steps 253; gap_ms median 2.990 (p10 2.922, p90 3.079); exec_ms 25.221; gap/(gap+exec) 0.106; build_ms 0.689; encode_ms 13.354; wait_ms 9.588; writeback_ms 1.336
+ALL width 3: steps 1; gap_ms median 5.896 (p10 5.896, p90 5.896); exec_ms 31.918; gap/(gap+exec) 0.156; build_ms 0.836; encode_ms 19.337; wait_ms 9.343; writeback_ms 2.088
+ALL width 4: steps 251; gap_ms median 5.911 (p10 5.848, p90 6.163); exec_ms 38.256; gap/(gap+exec) 0.134; build_ms 0.912; encode_ms 23.148; wait_ms 11.061; writeback_ms 2.784
