@@ -14,9 +14,7 @@ use om_intel::kernels::{
     NeedsRefusal, Registry, Unfit, VARIANTS,
 };
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, Why};
-use om_intel::{
-    resolve, Activation, KernelClass, KernelSetId, Operator, Purpose, SubstrateClass, PREFILL_CHUNK,
-};
+use om_intel::{select_kernels, KernelClass, KernelPlan, KernelSetId, Purpose, SubstrateClass};
 use om_ir::core::{Fact, Phase};
 use om_ir::kernel::{
     Band, Capability, ContextSpan, DequantForm, Device, Family, KernelVariant, KindSet, Operation,
@@ -1325,35 +1323,21 @@ fn cloud_mlx_cpu() -> (Substrate, Accelerator) {
     )
 }
 
-fn serving_operator() -> Operator {
-    Operator {
-        purpose: Purpose::Serve,
-        context_tokens: 4096,
-        device_budget_bytes: Some(5_726_633_984),
-        working_reserve_bytes: Some(1 << 30),
-        // The 4-bit checkpoint's weight files (R-008) are under this.
-        weights_bytes: Some(625_000_000),
-        max_running: None,
-        checkpoint_stride: Some(256),
-        states_outside_pool: 0,
-    }
-}
-
 fn serve_on(
     substrate: &Substrate,
     accelerator: &Accelerator,
     arch: &Result<Option<AcceleratorArch>, OmError>,
     model: &ModelFacts,
-) -> Result<Activation, OmError> {
+) -> Result<KernelPlan, OmError> {
     let machine = Machine {
         substrate,
         accelerator: Some(accelerator),
     };
-    resolve(&machine, arch, model, &serving_operator())
+    select_kernels(&machine, arch, model, Purpose::Serve)
 }
 
 #[test]
-fn serving_resolves_the_set_the_network_binds_on_each_certified_device() {
+fn serving_selects_the_network_set_on_each_certified_device() {
     let (cpu_substrate, cpu) = cloud_mlx_cpu();
     let cases = [
         (
@@ -1368,31 +1352,18 @@ fn serving_resolves_the_set_the_network_binds_on_each_certified_device() {
     for (substrate, accelerator, id, receipts) in cases {
         let record = arch(accelerator.kind, Some(id));
         let a = serve_on(&substrate, &accelerator, &record, &model).unwrap();
-        assert_eq!(a.kernels.set, KernelSetId::MlxNetwork, "{id}");
-        assert_eq!(a.kernels.class, KernelClass::Throughput);
-        // Gated-delta state is float32; the pools are sized by the widest.
-        assert_eq!(a.kernels.storage, Dtype::F32);
-        assert_eq!(a.kernels.receipts, receipts, "{id}");
+        assert_eq!(a.set, KernelSetId::MlxNetwork, "{id}");
+        assert_eq!(a.class, KernelClass::Throughput);
+        // Gated-delta state is float32; the plan states the widest.
+        assert_eq!(a.storage, Dtype::F32);
+        assert_eq!(a.receipts, receipts, "{id}");
         assert_eq!(
-            a.kernels.bindings,
+            a.bindings,
             vec![
                 (LayerKind::FullAttention, KernelSetId::MlxNetwork),
                 (LayerKind::GatedDelta, KernelSetId::MlxNetwork),
             ]
         );
-        let machine = Machine {
-            substrate: &substrate,
-            accelerator: Some(&accelerator),
-        };
-        let bound = bind_bands(
-            &shipped(),
-            &machine,
-            &needs(&model).unwrap(),
-            Purpose::Serve,
-            &om_intel::served_bands(PREFILL_CHUNK),
-        )
-        .unwrap();
-        assert_eq!(a.kernels.bound, bound, "{id}");
     }
 }
 

@@ -13,8 +13,8 @@
 //! - what the operator states ([`Operator`]: purpose, context length, memory
 //!   budget).
 //!
-//! One typed [`Activation`] comes out: the kernel set bound to each layer
-//! kind, the thread plan, and every engine value (page count, snapshot
+//! For verifying, one typed [`Activation`] comes out ([`resolve`]): the kernel
+//! set bound to each layer kind, the thread plan, and every engine value (page count, snapshot
 //! count, running sequences, step budget). Each value names the rule that
 //! produced it ([`RuleId`]) and where the rule's inputs came from
 //! ([`Evidence`]).
@@ -26,9 +26,10 @@
 //! - **Nothing guessed.** An input nobody has supplied is a hole or a
 //!   refusal that names it; no default is invented to keep going.
 //! - **No oracle in a serving seat.** The CPU reference oracle may verify.
-//!   Asked to serve, the resolver binds the kernel network the server binds,
-//!   or answers with the network's refusal (`H-KERNEL-01` where no device
-//!   kernel fits).
+//!   Asked to serve, [`select_kernels`] binds the kernel network the server
+//!   binds, or answers with the network's refusal (`H-KERNEL-01` where no
+//!   device kernel fits), and the pools are the server's, sized by
+//!   [`size_memory`].
 //!
 //! Below the kernel sets is the kernel network ([`kernels`]): per operation
 //! of a model's forward pass and per band of a step, the one registered

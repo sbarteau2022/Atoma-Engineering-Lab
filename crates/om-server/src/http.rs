@@ -887,6 +887,26 @@ mod tests {
         assert!(Failure::of_event(&Event::Token(1)).is_none());
     }
 
+    /// GET /v1/engine states each kernel set under the arch the device
+    /// probe answers. Only a build with a device backend tells that answer
+    /// from none: the MLX CPU build does, without a device.
+    #[tokio::test]
+    async fn the_engine_route_keys_the_kernel_sets_by_the_probed_arch() {
+        let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+        let arch = om_engine_sys::describe_accelerator_arch();
+        let listed = crate::intel::kernel_sets_json(&machine, &arch);
+        let state = State {
+            engine: EngineHandle::unlinked(),
+            cfg: ServerConfig {
+                machine: Some(machine),
+                ..ServerConfig::default()
+            },
+        };
+        let body = engine_info(&state).into_body().collect().await;
+        let info: serde_json::Value = serde_json::from_slice(&body.unwrap().to_bytes()).unwrap();
+        assert_eq!(info["kernel_sets"], listed);
+    }
+
     #[test]
     fn each_fault_count_is_reported_under_its_own_name() {
         let faults = Arc::new(crate::engine::Faults::default());

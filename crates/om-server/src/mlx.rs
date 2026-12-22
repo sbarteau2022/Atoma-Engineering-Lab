@@ -1032,21 +1032,10 @@ impl Planned {
     }
 }
 
-/// The scheduler's configuration: the width from the device budget, and the
-/// settings that make a reply independent of the load (module documentation).
-/// `model` is the checkpoint's description, `facts` what it was attached with,
-/// `working_set_bytes` a device's working set with no largest buffer stated.
-pub fn plan(
-    model: &ModelFacts,
-    facts: &MlxFacts,
-    weights_bytes: u64,
-    working_set_bytes: Option<u64>,
-    cfg: &MlxConfig,
-) -> Result<SchedulerConfig, OmError> {
-    planned(model, facts, weights_bytes, working_set_bytes, None, cfg).map(|p| p.sched)
-}
-
-/// The plan `serve` starts with on `device`, each figure with its source.
+/// The plan `serve` starts with on `device`: the width from the device
+/// budget, the settings that make a reply independent of the load (module
+/// documentation), and each figure with its source. `model` is the
+/// checkpoint's description, `facts` what it was attached with.
 /// `om-server intel --purpose serve` prints this same plan.
 pub fn plan_sourced(
     model: &ModelFacts,
@@ -1055,24 +1044,8 @@ pub fn plan_sourced(
     device: Option<&Accelerator>,
     cfg: &MlxConfig,
 ) -> Result<Planned, OmError> {
-    planned(
-        model,
-        facts,
-        weights_bytes,
-        device.and_then(|d| d.working_set_bytes),
-        device.and_then(|d| d.max_buffer_bytes),
-        cfg,
-    )
-}
-
-fn planned(
-    model: &ModelFacts,
-    facts: &MlxFacts,
-    weights_bytes: u64,
-    working_set_bytes: Option<u64>,
-    max_buffer_bytes: Option<u64>,
-    cfg: &MlxConfig,
-) -> Result<Planned, OmError> {
+    let working_set_bytes = device.and_then(|d| d.working_set_bytes);
+    let max_buffer_bytes = device.and_then(|d| d.max_buffer_bytes);
     let page_tokens = facts.page_tokens.value;
     if page_tokens == 0 || !page_tokens.is_multiple_of(om_intel::PAGE_TOKENS) {
         return Err(OmError::Refused(format!(
@@ -1440,6 +1413,19 @@ mod tests {
         mlx().page_tokens.value
     }
 
+    /// The scheduler settings planned on a device that reports `working_set`
+    /// and no largest buffer; with `None`, on a machine with no device.
+    fn sched_on(
+        model: &ModelFacts,
+        facts: &MlxFacts,
+        weights_bytes: u64,
+        working_set: Option<u64>,
+        cfg: &MlxConfig,
+    ) -> Result<SchedulerConfig, OmError> {
+        let device = working_set.map(|set| reports(set, None));
+        plan_sourced(model, facts, weights_bytes, device.as_ref(), cfg).map(|p| p.sched)
+    }
+
     fn budget(gib: u64) -> Option<u64> {
         Some(gib << 30)
     }
@@ -1458,7 +1444,7 @@ mod tests {
                     context_tokens,
                     ..MlxConfig::default()
                 };
-                let s = plan(&facts, &mlx(), 1 << 30, budget(1024), &cfg).unwrap();
+                let s = sched_on(&facts, &mlx(), 1 << 30, budget(1024), &cfg).unwrap();
                 assert_eq!((s.max_running, s.max_seqs_per_step), (n, n));
                 assert!(s.token_budget >= n * s.prefill_chunk);
                 assert_eq!((s.prefill_chunk, s.page_tokens), (page(), page()));
@@ -1481,7 +1467,7 @@ mod tests {
             ..MlxConfig::default()
         };
         assert!(two.overlap, "the overlapped step is on by default");
-        let recurrent = plan(&facts, &mlx(), 1 << 30, budget(1024), &two).unwrap();
+        let recurrent = sched_on(&facts, &mlx(), 1 << 30, budget(1024), &two).unwrap();
         assert!(recurrent.has_recurrent);
         // Gated-delta layers: served 1 whatever is asked, so it starts.
         check_overlap(&two, &recurrent, false).unwrap();
@@ -1521,9 +1507,9 @@ mod tests {
     fn the_width_is_what_the_device_holds_and_never_one() {
         let facts = hybrid();
         let cfg = MlxConfig::default();
-        let wide = plan(&facts, &mlx(), 1 << 30, budget(1024), &cfg).unwrap();
+        let wide = sched_on(&facts, &mlx(), 1 << 30, budget(1024), &cfg).unwrap();
         assert_eq!(wide.max_running, DEFAULT_MAX_RUNNING);
-        let memory = |bytes| plan(&facts, &mlx(), 1 << 30, Some(bytes), &cfg);
+        let memory = |bytes| sched_on(&facts, &mlx(), 1 << 30, Some(bytes), &cfg);
         // The first budget that starts is the one that holds two.
         let (mut none, mut some) = (2u64 << 30, 1024u64 << 30);
         while some - none > 1 {
@@ -1538,15 +1524,15 @@ mod tests {
             max_running: Some(1),
             ..cfg.clone()
         };
-        let e = plan(&facts, &mlx(), 1 << 30, budget(1024), &one).unwrap_err();
+        let e = sched_on(&facts, &mlx(), 1 << 30, budget(1024), &one).unwrap_err();
         assert!(e.to_string().contains("at least 2"), "{e}");
         // A width the memory does not hold, and a device that told no budget.
         let many = MlxConfig {
             max_running: Some(1000),
             ..cfg.clone()
         };
-        assert!(plan(&facts, &mlx(), 1 << 30, budget(8), &many).is_err());
-        assert!(plan(&facts, &mlx(), 1 << 30, None, &cfg).is_err());
+        assert!(sched_on(&facts, &mlx(), 1 << 30, budget(8), &many).is_err());
+        assert!(sched_on(&facts, &mlx(), 1 << 30, None, &cfg).is_err());
     }
 
     /// Packet DAG-2b. Reuse is the typed DAG or nothing; under it a recurrent
@@ -1564,7 +1550,7 @@ mod tests {
                 checkpoint_stride: Some(stride),
                 ..MlxConfig::default()
             };
-            let s = plan(&facts, &mlx(), 1 << 30, budget(1024), &dag).unwrap();
+            let s = sched_on(&facts, &mlx(), 1 << 30, budget(1024), &dag).unwrap();
             let pages = context_tokens / page();
             assert!(s.prefix_cache && !s.persist);
             assert_eq!(s.prefix_index, om_sched::PrefixIndex::Dag);
@@ -1580,8 +1566,9 @@ mod tests {
                 context_tokens,
                 ..MlxConfig::default()
             };
-            let roomy =
-                |c: &MlxConfig| plan(&facts, &mlx(), 1 << 30, budget(6), c).map(|s| s.max_running);
+            let roomy = |c: &MlxConfig| {
+                sched_on(&facts, &mlx(), 1 << 30, budget(6), c).map(|s| s.max_running)
+            };
             let with = MlxConfig {
                 max_running: None,
                 ..dag.clone()
@@ -1591,7 +1578,7 @@ mod tests {
             }
         }
         let refused = |c: MlxConfig, needle: &str| {
-            let e = plan(&facts, &mlx(), 1 << 30, budget(1024), &c)
+            let e = sched_on(&facts, &mlx(), 1 << 30, budget(1024), &c)
                 .unwrap_err()
                 .to_string();
             assert!(e.contains(needle), "{e}");
@@ -1623,7 +1610,7 @@ mod tests {
             "checkpoint_stride=1",
         );
         // Off is the default and plans as before.
-        let s = plan(&facts, &mlx(), 1 << 30, budget(1024), &base).unwrap();
+        let s = sched_on(&facts, &mlx(), 1 << 30, budget(1024), &base).unwrap();
         assert!(!s.prefix_cache);
         assert_eq!(s.snapshot_count, 4);
     }
@@ -1764,17 +1751,8 @@ mod tests {
             accelerator: Some(&metal),
         };
         let arch = arch_on(&metal, "applegpu_g15s");
-        let operator = Operator {
-            purpose: Purpose::Serve,
-            context_tokens: 4096,
-            device_budget_bytes: metal.working_set_bytes,
-            working_reserve_bytes: Some(1 << 30),
-            weights_bytes: Some(625_000_000),
-            max_running: None,
-            checkpoint_stride: Some(256),
-            states_outside_pool: 0,
-        };
-        let intel = om_intel::resolve(&machine, &arch, &dense_4bit(), &operator).unwrap_err();
+        let intel =
+            om_intel::select_kernels(&machine, &arch, &dense_4bit(), Purpose::Serve).unwrap_err();
         let server = served_kernels(&machine, &arch, &dense_4bit(), page())
             .expect_err("the server bound kernels on an architecture intel refuses");
         assert_eq!(server.to_string(), intel.to_string());
@@ -1795,10 +1773,11 @@ mod tests {
         list.iter().find(|(o, _)| *o == op).unwrap().1
     }
 
-    /// H-INT-1: `om-server intel` resolves a serving activation from the
-    /// network the server binds, with the same variant in every served band.
+    /// H-INT-1: `om-server intel` reports the network the server binds: the
+    /// rows of its serving report are the server's variants in the server's
+    /// bands, and the kernel plan beside them reads the same ledger rows.
     #[test]
-    fn intel_resolves_exactly_the_kernels_the_server_binds() {
+    fn intel_reports_exactly_the_kernels_the_server_binds() {
         let (m1, metal) = (m1_mlx(), m1_metal());
         let (cloud, cpu) = cloud_mlx_cpu();
         for (substrate, accelerator, id) in
@@ -1809,39 +1788,32 @@ mod tests {
                 accelerator: Some(&accelerator),
             };
             let arch = arch_on(&accelerator, id);
-            let operator = Operator {
-                purpose: Purpose::Serve,
-                context_tokens: 4096,
-                device_budget_bytes: accelerator.working_set_bytes,
-                working_reserve_bytes: Some(1 << 30),
-                weights_bytes: Some(625_000_000),
-                max_running: None,
-                checkpoint_stride: Some(256),
-                states_outside_pool: 0,
-            };
             let cfg = MlxConfig {
                 context_tokens: 4096,
                 ..MlxConfig::default()
             };
             let text = serving_report(&machine, &arch, &dense_4bit(), 625_000_000, &cfg);
             assert!(text.contains("  kernel_set=mlx-network ["), "{id}\n{text}");
-            assert!(
-                text.contains("  linear -> ") && text.contains("  parity_receipts=R-0"),
-                "{text}"
-            );
-            let resolved = om_intel::resolve(&machine, &arch, &dense_4bit(), &operator).unwrap();
-            let served =
-                served_kernels(&machine, &arch_of(&machine), &dense_4bit(), page()).unwrap();
-            for (band, list) in &served.bands {
-                let (_, bound) = resolved
-                    .kernels
-                    .bound
-                    .iter()
-                    .find(|(b, _)| b == band)
-                    .unwrap_or_else(|| panic!("{id}: intel does not bind {band}"));
-                let bound: Vec<_> = bound.iter().map(|(o, e)| (*o, e.variant)).collect();
-                assert_eq!(&bound, list, "{id} {band}");
+            assert!(text.contains("  parity_receipts=R-0"), "{text}");
+            let served = served_kernels(&machine, &arch, &dense_4bit(), page()).unwrap();
+            let mut rows: std::collections::BTreeMap<Operation, std::collections::BTreeSet<&str>> =
+                std::collections::BTreeMap::new();
+            for (operation, variant) in served.bands.iter().flat_map(|(_, list)| list) {
+                rows.entry(*operation).or_default().insert(variant.name());
             }
+            // On Metal, prefill above 16 rows has its own variant, so these
+            // rows are the 64-token page's and not a 16-token one's.
+            if id == "applegpu_g13g" {
+                assert!(rows[&Operation::Linear].contains("mlx-qmm"), "{rows:?}");
+            }
+            for (operation, variants) in rows {
+                let names: Vec<_> = variants.into_iter().collect();
+                let line = format!("  {operation} -> {}\n", names.join(", "));
+                assert!(text.contains(&line), "{id}: missing {line}in\n{text}");
+            }
+            let kernels =
+                om_intel::select_kernels(&machine, &arch, &dense_4bit(), Purpose::Serve).unwrap();
+            assert_eq!(kernels.receipts, served.certified.receipts, "{id}");
         }
     }
 
@@ -2336,7 +2308,7 @@ mod tests {
                                     overlap: false,
                                     ..MlxConfig::default()
                                 };
-                                let r = plan(&model, &facts, 1 << 30, budget, &cfg);
+                                let r = sched_on(&model, &facts, 1 << 30, budget, &cfg);
                                 got.push(format!(
                                     "{name} {budget:?} {mr:?} {ctx} {prefix:?} {stride:?} => {}",
                                     match r {
@@ -2371,7 +2343,7 @@ mod tests {
                 ..MlxConfig::default()
             };
             // One sequence fits, so the refusal states the bytes it needs.
-            let e = plan(&model, &facts, 1 << 30, Some(2_500_000_000), &cfg)
+            let e = sched_on(&model, &facts, 1 << 30, Some(2_500_000_000), &cfg)
                 .unwrap_err()
                 .to_string();
             let tail = e.split_once("per_sequence_bytes=").expect(&e).1;
@@ -2462,12 +2434,12 @@ mod tests {
         };
         let mut other = mlx();
         other.page_tokens.value = 32;
-        let s = plan(&facts, &other, 1 << 30, budget(1024), &cfg).unwrap();
+        let s = sched_on(&facts, &other, 1 << 30, budget(1024), &cfg).unwrap();
         assert_eq!((s.page_tokens, s.prefill_chunk), (32, 32));
         assert_eq!((s.page_count, s.token_budget), (2 * 64, 2 * 32));
         for bad in [0, 8, 24, 65] {
             other.page_tokens.value = bad;
-            let e = plan(&facts, &other, 1 << 30, budget(1024), &cfg)
+            let e = sched_on(&facts, &other, 1 << 30, budget(1024), &cfg)
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -2581,8 +2553,8 @@ mod tests {
         for (weights, fits) in BASELINE_WEIGHTS.into_iter().zip([12, 11]) {
             let cfg = MlxConfig::default();
             let p = plan_sourced(&baseline(), &mlx(), weights, Some(&m1_metal()), &cfg).unwrap();
-            let before = plan(&baseline(), &mlx(), weights, Some(5_726_633_984), &cfg).unwrap();
-            assert_eq!(p.sched, before);
+            let before = sched_on(&baseline(), &mlx(), weights, Some(5_726_633_984), &cfg);
+            assert_eq!(p.sched, before.unwrap());
             assert_eq!(
                 (
                     p.sched.max_running,
@@ -2674,6 +2646,9 @@ mod tests {
                 && e.ends_with("(max_buffer_bytes=5368709119)"),
             "{e}"
         );
+        // Room for exactly the fewest sequences the server batches: planned.
+        let fewest = plan_on(Some(2 * SEQUENCE), &cfg).unwrap();
+        assert_eq!(fewest.sched.max_running, MIN_RUNNING);
         // Fewer than the server batches: refused.
         let e = plan_on(Some(2 * SEQUENCE - 1), &cfg)
             .unwrap_err()
@@ -2689,6 +2664,27 @@ mod tests {
         assert!(lines
             .iter()
             .any(|f| f.name == "note" && f.value == Note::BufferLimitUnreported.to_string()));
+    }
+
+    /// The buffer clause counts the pages the scheduler reserves: a context
+    /// of one token more than 1,024 pages takes 1,025.
+    #[test]
+    fn the_page_pool_counts_whole_pages_of_a_context() {
+        const SEQUENCE: u64 = 1025 * 64 * 20_480;
+        let cfg = MlxConfig {
+            context_tokens: 65_537,
+            ..MlxConfig::default()
+        };
+        let plan_on = |max_buffer| {
+            let device = reports(1 << 40, Some(max_buffer));
+            plan_sourced(&hybrid(), &mlx(), 1 << 30, Some(&device), &cfg).unwrap()
+        };
+        let exact = plan_on(4 * SEQUENCE);
+        assert_eq!(
+            (exact.sched.max_running, exact.page_pool_bytes),
+            (4, 4 * SEQUENCE)
+        );
+        assert_eq!(plan_on(4 * SEQUENCE - 1).sched.max_running, 3);
     }
 
     /// The buffer clause, snapshot store: one array too, in f32. Under the

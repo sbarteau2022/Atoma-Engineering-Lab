@@ -59,13 +59,16 @@
 //! Provenance: written in this repository (2026-12-16, packet DAG-2b; live
 //! sequences and strides 2026-12-18, packet B1-DAG).
 
+#[path = "common/device.rs"]
+mod device;
+
 use om_drive::{regulator_policy, unit_weights, DriveConfig, Driver, Outcome};
 use om_engine_sys::engine::PageId;
 use om_ir::regulator::Mode;
 use om_ir::text::{Span, SpanKind};
 use om_sched::types::{Request, RequestSampling, SchedulerConfig};
 use om_server::backend::PrefixChoice;
-use om_server::mlx::{attach_checkpoint, plan, Attached, MlxConfig};
+use om_server::mlx::{attach_checkpoint, plan_sourced, Attached, MlxConfig};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -281,14 +284,15 @@ fn gate(variable: &str) {
         checkpoint_stride: Some(1),
         ..MlxConfig::default()
     };
-    let sched = plan(
+    let sched = plan_sourced(
         &attached.spec.model.facts(),
         &attached.facts,
         attached.weights_bytes,
-        Some(8 << 30),
+        Some(&device::stated(8 << 30)),
         &cfg,
     )
-    .unwrap();
+    .unwrap()
+    .sched;
     let tail = other(8);
     let (mut judged, mut pages) = (0, 0);
     for (name, ids) in cases() {
@@ -434,14 +438,15 @@ fn gate_live(variable: &str) {
             checkpoint_stride: stride,
             ..MlxConfig::default()
         };
-        let sched = plan(
+        let sched = plan_sourced(
             &facts,
             &attached.facts,
             attached.weights_bytes,
-            Some(8 << 30),
+            Some(&device::stated(8 << 30)),
             &cfg,
         )
-        .unwrap();
+        .unwrap()
+        .sched;
         // The attached page size (`MlxFacts::page_tokens`, packet B1-FACTS).
         let page = sched.page_tokens as usize;
         for (name, ids) in cases() {

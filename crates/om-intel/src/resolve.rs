@@ -3,7 +3,7 @@
 //! Provenance: written in this repository (AtomaIntelligence, 2026-12-12,
 //! ONE_MIND.md §3.4.4). No source file is carried.
 
-use crate::kernels::{bands_within, bind_bands, needs, BoundBands, Machine, Registry};
+use crate::kernels::{bands_within, bind_bands, needs, Machine, Registry};
 use crate::registry::{certify_bound, KernelClass, KernelSetId, SubstrateClass, REGISTRY};
 use crate::rule::{Evidence, RuleId};
 use om_ir::core::Phase;
@@ -127,7 +127,7 @@ impl fmt::Display for Style {
 /// `prefill_rows` rows at any context, and a decode pass of any number of
 /// one-token rows once a prompt is held (a context of two or more after the
 /// step). The server binds these at attach with its page as the chunk;
-/// [`resolve`] binds them with [`PREFILL_CHUNK`].
+/// [`select_kernels`] binds them with [`PREFILL_CHUNK`].
 pub fn served_bands(prefill_rows: u32) -> Vec<Band> {
     let mut bands = bands_within(
         Phase::PrefillChunk,
@@ -161,9 +161,6 @@ pub struct KernelPlan {
     pub receipts: Vec<&'static str>,
     /// One binding per layer kind the model uses, in `LayerKind::ALL` order.
     pub bindings: Vec<(LayerKind, KernelSetId)>,
-    /// Serving: the network's entry for every operation in every served band.
-    /// Empty for the oracle, which is one set for the whole model.
-    pub bound: BoundBands<'static>,
 }
 
 fn bindings(model: &ModelFacts, set: KernelSetId) -> Vec<(LayerKind, KernelSetId)> {
@@ -200,7 +197,6 @@ fn oracle(substrate: &Substrate, model: &ModelFacts) -> Result<KernelPlan, OmErr
                     storage: set.storage,
                     receipts: vec![receipt],
                     bindings: bindings(model, set.id),
-                    bound: Vec::new(),
                 });
             }
             Err(why) => reasons.push(format!("{}: {why}", set.id.name())),
@@ -253,7 +249,6 @@ fn served(
         storage,
         receipts,
         bindings: bindings(model, KernelSetId::MlxNetwork),
-        bound,
     })
 }
 
@@ -869,20 +864,26 @@ pub fn choice_values(
     ]
 }
 
-/// Resolve one activation. Fails on the first rule that cannot be met.
+/// Resolve one verify plan: the oracle's kernels and the pools they are
+/// checked in. A serving plan is the server's own, from [`select_kernels`]
+/// and [`size_memory`], and a serving statement is refused here.
 pub fn resolve(
-    machine: &Machine<'_>,
-    arch: &Result<Option<AcceleratorArch>, OmError>,
+    substrate: &Substrate,
     model: &ModelFacts,
     op: &Operator,
 ) -> Result<Activation, OmError> {
+    if op.purpose != Purpose::Verify {
+        return Err(refuse(
+            "intel.resolve: resolves verify plans only; a serving plan is the server's".into(),
+        ));
+    }
     model.validate()?;
-    let kernels = select_kernels(machine, arch, model, op.purpose)?;
+    let kernels = oracle(substrate, model)?;
     let memory = size_memory(model, kernels.storage, op)?;
     Ok(Activation {
-        class: SubstrateClass::of(machine.substrate),
+        class: SubstrateClass::of(substrate),
         style: Style::of(model),
-        threads: thread_plan(machine.substrate, ENGINE_COMPLETION),
+        threads: thread_plan(substrate, ENGINE_COMPLETION),
         notes: notes(model, kernels.storage, op),
         kernels,
         memory,

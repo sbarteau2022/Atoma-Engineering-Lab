@@ -625,7 +625,7 @@ fn model_report_on(
         accelerator: device,
     };
     match purpose {
-        Purpose::Verify => write_activation(&mut out, &machine, arch, &facts, &operator),
+        Purpose::Verify => write_activation(&mut out, &machine, &facts, &operator),
         Purpose::Serve => {
             let cfg = serve_config(request, context_tokens);
             let attach = || {
@@ -674,23 +674,12 @@ fn serve_config(request: &ModelRequest, context_tokens: u32) -> MlxConfig {
 fn write_activation(
     out: &mut String,
     machine: &Machine<'_>,
-    arch: &Result<Option<AcceleratorArch>, OmError>,
     facts: &ModelFacts,
     operator: &Operator,
 ) {
-    match resolve(machine, arch, facts, operator) {
+    match resolve(machine.substrate, facts, operator) {
         Ok(activation) => {
-            write_choices(
-                out,
-                &activation.values(),
-                &activation.kernels.bindings,
-                activation
-                    .kernels
-                    .bound
-                    .iter()
-                    .flat_map(|(_, chosen)| chosen)
-                    .map(|(operation, entry)| (*operation, entry.variant)),
-            );
+            write_choices(out, &activation.values(), &activation.kernels.bindings);
             let _ = writeln!(
                 out,
                 "  parity_receipts={}",
@@ -748,8 +737,8 @@ pub(crate) fn write_served(
                     &thread_plan(machine.substrate, ENGINE_COMPLETION),
                 ),
                 &kernels.bindings,
-                bound.bands.into_iter().flat_map(|(_, chosen)| chosen),
             );
+            write_variants(out, &bound);
             for f in lines {
                 let _ = writeln!(out, "  {}={} [{}]", f.name, f.value, f.source);
             }
@@ -763,23 +752,21 @@ pub(crate) fn write_served(
     }
 }
 
-/// The values of an activation, the set of each layer kind, and the variants
-/// of each operation across the bands bound.
-fn write_choices(
-    out: &mut String,
-    values: &[Value],
-    bindings: &[(LayerKind, KernelSetId)],
-    chosen: impl Iterator<Item = (Operation, KernelVariant)>,
-) {
+/// The values of an activation and the set of each layer kind.
+fn write_choices(out: &mut String, values: &[Value], bindings: &[(LayerKind, KernelSetId)]) {
     for value in values {
         let _ = writeln!(out, "  {value}");
     }
     for (kind, set) in bindings {
         let _ = writeln!(out, "  {} -> {}", kind.name(), set.name());
     }
+}
+
+/// The variants of each operation across the bands the server binds.
+fn write_variants(out: &mut String, served: &mlx::ServedKernels) {
     let mut bound: BTreeMap<Operation, BTreeSet<&str>> = BTreeMap::new();
-    for (operation, variant) in chosen {
-        bound.entry(operation).or_default().insert(variant.name());
+    for (operation, variant) in served.bands.iter().flat_map(|(_, chosen)| chosen) {
+        bound.entry(*operation).or_default().insert(variant.name());
     }
     for (operation, variants) in bound {
         let _ = writeln!(

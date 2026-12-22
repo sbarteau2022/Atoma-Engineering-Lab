@@ -2741,6 +2741,19 @@ mod tests {
             Err("--regulator acting: the server does not offer acting; need shadow or off".into())
         );
         assert_eq!(
+            parse(&[
+                "--engine",
+                "reference",
+                "--model",
+                "/m",
+                "--run-dir",
+                "/r",
+                "--device-budget",
+                "4GiB"
+            ]),
+            Err("--device-budget belongs to --engine mlx, not to --engine reference".into())
+        );
+        assert_eq!(
             parse(&["--regulator", "off"]),
             Err("--regulator belongs to --engine; without it no engine is linked (hole H-ENGINE-01)".into())
         );
