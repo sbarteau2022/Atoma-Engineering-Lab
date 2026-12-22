@@ -183,15 +183,22 @@ fn post(client: &Client, body: &[u8]) -> Result<u64, OmError> {
             ),
         ))
     })?;
-    let rejected = node
+    // An absent field means none rejected (OTLP omits a zero count); a field
+    // present but not a count is refused, never read as zero.
+    let Some(n) = node
         .get("partialSuccess")
         .and_then(|p| p.value.get("rejectedSpans"))
-        .map(|n| {
-            n.value
-                .as_i64()
-                .or_else(|| n.value.as_str().and_then(|s| s.parse().ok()))
-                .unwrap_or(0)
+    else {
+        return Ok(0);
+    };
+    n.value
+        .as_i64()
+        .or_else(|| n.value.as_str().and_then(|s| s.parse().ok()))
+        .and_then(|v| u64::try_from(v).ok())
+        .ok_or_else(|| {
+            refuse(
+                "the endpoint's rejectedSpans is not a count; the cursor did not move",
+                format!("endpoint={at}"),
+            )
         })
-        .unwrap_or(0);
-    Ok(u64::try_from(rejected).unwrap_or(0))
 }
