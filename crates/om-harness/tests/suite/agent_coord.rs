@@ -971,3 +971,46 @@ fn a_proposal_with_no_redesign_due_is_refused_and_nothing_is_sent() {
     assert!(desk.reads.is_empty());
     holds(&mut rig, &plan, &run, &desk);
 }
+
+/// Same-approach refusals trigger a redesign exactly at the plan's limit
+/// (2 here): the first refusal mints nothing, the second mints redesign 1
+/// with its count. Audit test (orchestrator, COORD-1 mutant survivor).
+#[test]
+fn same_approach_refusals_trigger_a_redesign_at_the_limit_and_not_before() {
+    let mut rig = Rig::new("coord-same-limit");
+    let mut p = with_attempts(parts(), 8);
+    p.tools.push(propose_tool());
+    p.policy.coord = Some(policy(OnSilence::Own, 2, false));
+    let plan = plan(p);
+    let mut model = HandBuilt::replies(vec![
+        calling(vec![attempt("a1", 0, "", "", "fixed")]),
+        calling(vec![attempt("a2", 1, "the bound", "nothing", "fixed")]),
+        calling(vec![attempt("a3", 1, "the bound", "nothing", "fixed")]),
+        calling(vec![propose("p1", "bisect the parser")]),
+        calling(vec![attempt("a4", 1, "finding one", "a new claim", "done")]),
+    ]);
+    let mut verifier = Scripted::passing_after(&["finding one"]);
+    let mut desk = Desk::new(&plan, vec![vec![Down::Approve]]);
+    let run = run_coord(&mut rig, &plan, &mut model, &mut verifier, None, &mut desk).unwrap();
+
+    let same = dispositions(&run)
+        .iter()
+        .filter(|d| matches!(d, Disposition::Refused(CallRefusal::SameApproach { .. })))
+        .count();
+    assert_eq!(same, 2);
+    assert_eq!(
+        kinds(&run),
+        [
+            "redesign 1 same 2",
+            "outbox 1",
+            "await 1",
+            "inbox 1 0x13",
+            "close Finished"
+        ]
+    );
+    // The redesign notice leads the request after the second refusal, not
+    // the one after the first.
+    assert!(notices(&model, 2).is_empty());
+    assert_eq!(notices(&model, 3)[0].0, NoticeRole::Redesign(1));
+    holds(&mut rig, &plan, &run, &desk);
+}
