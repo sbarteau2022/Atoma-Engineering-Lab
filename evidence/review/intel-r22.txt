@@ -193,13 +193,22 @@ INT-6 VERIFY COST READER, PR-AI-1 RUNNER
   INT-2   11              5               1               GET /v1/engine with
           no arch: killed by the MLX CPU build of the same tests
   INT-4   11              5               0
+  INT-5   17              4               0
   H-INT-1 holds on the recorded M1 figures and the MLX CPU record.
   H-INT-2 holds on the recorded M1 figures (4 sequences, 512 pages,
           8 snapshots before and after). Not run on the M1.
   H-INT-3 not killed: seeded, the best width is held from ask 0; unseeded,
           from ask 3. The cost: the last change of answer is at ask 67
           against 18. Reference engine, stated costs; no speed claim.
+  H-INT-5 holds per run: a changed attachment or logged value is refused by
+          name, two starts of one command give one digest. A value no log
+          states is held by digest only. Step receipts do not carry it.
+          Real 4-bit checkpoint, MLX CPU build: evidence/cloud/intel.
   Corrections to the card
+  - INT-5 came back with two verify functions, one used by tests alone; the
+    coordinator made them one (gates A3 and A7).
+  - INT-5: verify-run of a reference run takes its spec from
+    reference::engine_spec, not from an attached engine.
   - N4 and mutant D1 are in evidence/review/sv8-join-R15.txt, not
     kernel-policy-R15.txt.
   - INT-1 also needed main.rs, kernels.rs and a comment in pipeline.rs.

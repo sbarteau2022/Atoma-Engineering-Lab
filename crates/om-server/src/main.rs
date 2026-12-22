@@ -258,14 +258,19 @@ const USAGE: &str =
   verify-run      check a run directory with om_drive::verify_run: the manifest
                   against HEX, each log against its head, and a replay of the
                   inputs on a fresh engine built from the --model folder: the
-                  reference one unless --engine mlx is given
+                  reference one unless --engine mlx is given. The run must
+                  have been made on this machine with this engine build: what
+                  it was attached as is computed again and must be equal
   intel           identify this machine, print what AtomaIntelligence resolves
                   for it and the hole behind everything it cannot resolve yet
   intel --model   read the checkpoint in DIR (config.json and the safetensors
                   headers; no weights are loaded) and print the model as read
                   and the activation resolved for it on this machine. Nothing
                   is assumed: without --purpose and --context the activation
-                  is not resolved, and serving needs the two byte figures.
+                  is not resolved, and verifying needs the two byte figures. A
+                  serving plan takes the server's own values for the flags
+                  not given. Also prints the measured verify cost, where this
+                  machine and model have one
                   BYTES is a whole number, or one followed by MiB or GiB";
 
 /// What `om-server relay` was asked for, before anything is opened.
