@@ -31,6 +31,7 @@
 //!                [--no-builtin-tools [--pre-wall-read-plan]]
 //!                [--code [--code-max-seams N]]
 //!                [--summary-grace-seconds N] [--pre-live-plan]
+//!                [--pre-pipefail-shell]
 //!                [--library URL --library-collection NAME [--key-env NAME]
 //!                 [--ca FILE] [--library-hits N] [--library-bytes N]
 //!                 [--library-timeout-ms N]]
@@ -39,7 +40,8 @@
 //!
 //! `TASKFILE` is the task text (UTF-8), message 1 of the run. With no plan
 //! option the plan this recorder builds is fixed and small: the tool
-//! `finish` and one tool, `shell`, which runs `/bin/sh -c <script>` with an empty environment but
+//! `finish` and one tool, `shell`, which runs
+//! `/bin/bash -o pipefail -c <script>` (`om_harness_model::shell` says why) with an empty environment but
 //! `PATH` in a scratch directory (`DIR/work`). `shell` is declared
 //! **unconfined** (contract C102 a): it is a real shell, not a sandbox, so run
 //! the recorder only where a model with a shell is acceptable. The token
@@ -552,6 +554,11 @@
 //! - `--summary-grace-seconds N`: the limit of the summary call, default 30
 //!   (the summary is at most 512 tokens: 30 seconds is 512 tokens at 20
 //!   tokens a second with 4 seconds for the prompt). 1 to 86400.
+//! - `--pre-pipefail-shell`: the `shell` tool of before 2026-12-22,
+//!   `/bin/sh -c`, byte for byte, for a run that must repeat an older plan. A
+//!   check piped into another command then reads as a pass whatever it did.
+//!   The options below that ask for an older plan do not imply it; an older
+//!   plan's exact bytes need both. Refused beside `--no-builtin-tools`.
 //! - `--pre-live-plan`: the plan of before this policy (version 9, or 10
 //!   with `--code`), byte for byte, and the run of before: the reasoning
 //!   text ignored, the summary request without tools, the summary call and
@@ -652,7 +659,8 @@ use om_harness_model::slice_command::{
 };
 use om_harness_model::turns_file::parse_turns;
 use om_harness_model::{
-    run_lane, DirWorkspace, ExchangeOutcome, HttpConfig, HttpModelPort, ShardMemory, WallClock,
+    run_lane, shell, DirWorkspace, ExchangeOutcome, HttpConfig, HttpModelPort, ShardMemory,
+    WallClock,
 };
 use om_hosted::port::HostedLibrary;
 use om_ir::harness::{Capability, CapabilitySet, Digest32};
@@ -714,6 +722,8 @@ struct Args {
     /// `--no-builtin-tools` (packet HAR-SUITE-TOOLS): the plan declares
     /// neither `finish` nor `shell`.
     no_builtin_tools: bool,
+    /// `--pre-pipefail-shell`: the `shell` tool of before, `/bin/sh -c`.
+    pre_pipefail_shell: bool,
     /// Packet HAR-WALL-END: the plan's live policy reads the run control
     /// before a model failure closes the run (plan version 18). True under
     /// `--no-builtin-tools` without `--pre-wall-read-plan`.
@@ -886,7 +896,7 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
-         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] \
+         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] \
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] TASKFILE\n\
          \n\
@@ -898,7 +908,8 @@ fn usage(why: &str) -> ExitCode {
          the longest run is wall + 1 s + min(model-call limit, summary grace), plus the loop's own work and the \
          ports that take no limit from the wall (verifier, memory, workspace, code).\n  \
          --summary-grace-seconds N  the limit of the summary call after the wall (default 30, 1 to 86400)\n  \
-         --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte\n  \
+         --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte but for the shell tool\n  \
+         --pre-pipefail-shell       the shell tool of before, /bin/sh -c: a check piped into another command reads as a pass\n  \
          --text-yields              a reply with no tool call hands the turn back (plan version 12; needs --turns or --turns-tool)\n  \
          --no-builtin-tools         the plan offers neither finish nor shell, only the tools other options name; the run ends when the turn source does, and the run control is read before a model failure closes it, so the wall reached on the last model attempt closes the run at the wall with its summary (plan version 18; needs --text-yields and an --mcp-tool)\n  \
          --pre-wall-read-plan       the --no-builtin-tools plan of before that reading (version 17), byte for byte: a failed last model attempt closes the run model_failed whatever the wall (needs --no-builtin-tools)\n  \
@@ -954,6 +965,7 @@ fn parse_args() -> Result<Args, String> {
     let mut hooks = false;
     let mut legacy_history = false;
     let mut pre_live_plan = false;
+    let mut pre_pipefail_shell = false;
     let mut summary_grace_seconds: Option<u64> = None;
     let mut build_tools: Vec<String> = Vec::new();
     let mut stall_limit = None;
@@ -1100,6 +1112,7 @@ fn parse_args() -> Result<Args, String> {
             "--hooks" => hooks = true,
             "--legacy-history" => legacy_history = true,
             "--pre-live-plan" => pre_live_plan = true,
+            "--pre-pipefail-shell" => pre_pipefail_shell = true,
             "--summary-grace-seconds" => {
                 summary_grace_seconds = Some(num(
                     "--summary-grace-seconds",
@@ -1412,6 +1425,7 @@ fn parse_args() -> Result<Args, String> {
             build_shell: build_tools.iter().any(|n| n == "shell"),
             legacy_history,
             pre_live_plan,
+            pre_pipefail_shell,
         })?;
     }
     if text_yields && turn_flag.is_none() {
@@ -1512,6 +1526,7 @@ fn parse_args() -> Result<Args, String> {
         turns,
         text_yields,
         no_builtin_tools,
+        pre_pipefail_shell,
         read_before_end,
         legacy_history,
         code,
@@ -1548,6 +1563,7 @@ struct NoBuiltinFlags {
     build_shell: bool,
     legacy_history: bool,
     pre_live_plan: bool,
+    pre_pipefail_shell: bool,
 }
 
 /// Packet HAR-SUITE-TOOLS: `--no-builtin-tools` beside what it cannot stand
@@ -1580,6 +1596,12 @@ fn no_builtin_tools_refusal(f: &NoBuiltinFlags) -> Result<(), String> {
     if f.verifier {
         return Err(
             "--no-builtin-tools and --verifier: the verifier checks a finish, and the plan would offer none"
+                .to_string(),
+        );
+    }
+    if f.pre_pipefail_shell {
+        return Err(
+            "--no-builtin-tools and --pre-pipefail-shell: the option picks the shell tool, and the plan would offer none"
                 .to_string(),
         );
     }
@@ -1834,10 +1856,19 @@ fn plan_for(
         },
         target: ToolTarget::Finish,
     };
-    let shell = ToolDecl {
+    let (shell_description, shell_program, shell_args) = if args.pre_pipefail_shell {
+        (
+            shell::OLD_DESCRIPTION,
+            shell::OLD_PROGRAM,
+            &shell::OLD_FIXED_ARGS[..],
+        )
+    } else {
+        (shell::DESCRIPTION, shell::PROGRAM, &shell::FIXED_ARGS[..])
+    };
+    let shell_tool = ToolDecl {
         offer: ToolOffer {
             name: b"shell".to_vec(),
-            description: b"Run a shell script with /bin/sh -c in a scratch directory. The result starts with exit_code=N, then the script's standard output.".to_vec(),
+            description: shell_description.as_bytes().to_vec(),
             params: vec![ParamDecl {
                 name: b"script".to_vec(),
                 ty: ParamType::Str { max_bytes: 16384 },
@@ -1848,8 +1879,8 @@ fn plan_for(
             }],
         },
         target: ToolTarget::Process(ProcessTool {
-            program: b"/bin/sh".to_vec(),
-            fixed_args: vec![b"-c".to_vec()],
+            program: shell_program.as_bytes().to_vec(),
+            fixed_args: shell_args.iter().map(|a| a.as_bytes().to_vec()).collect(),
             confinement: Confinement::Unconfined,
             max_calls: args.max_tool_calls,
             wall_millis: (args.shell_seconds * 1000).min(wall),
@@ -1861,7 +1892,7 @@ fn plan_for(
     let mut tools = if args.no_builtin_tools {
         Vec::new()
     } else {
-        vec![finish, shell]
+        vec![finish, shell_tool]
     };
     let archive = args.archive.map(|(trigger_permille, keep_recent_turns)| {
         tools.push(ToolDecl {
@@ -2671,6 +2702,9 @@ fn run(args: Args) -> Result<(), String> {
             return Err("--turns-tool and --turns: give one turn source".to_string())
         }
     };
+    if !args.no_builtin_tools && !args.pre_pipefail_shell {
+        shell::check()?;
+    }
     let plan = plan_for(
         &args,
         task.clone(),
@@ -2979,6 +3013,11 @@ fn main() -> ExitCode {
         // Packet MIND-1: the persistent embedded mind (om-mind).
         Some("mind") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
+            // Packet DIST-4: a finished run's atoms. It reads the harness's
+            // chain, so it lives here and not in om-mind.
+            if rest.first().is_some_and(|s| s == "enrol") {
+                return om_harness_model::enrol::enrol_command(&rest[1..]);
+            }
             return om_mind::command::mind(&rest);
         }
         // Packet DISPATCH: the dispatcher of a decomposition's slices.

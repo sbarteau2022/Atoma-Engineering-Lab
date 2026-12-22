@@ -445,6 +445,10 @@ fn the_option_refuses_beside_what_needs_finish_or_the_shell() {
             "--no-builtin-tools and --legacy-history: a plan with no finish tool is of plan version 17, which --legacy-history does not build",
         ),
         (
+            good(&["--pre-pipefail-shell"]),
+            "--no-builtin-tools and --pre-pipefail-shell",
+        ),
+        (
             good(&["--pre-live-plan"]),
             "--no-builtin-tools and --pre-live-plan: a plan with no finish tool is of plan version 17, which --pre-live-plan does not build",
         ),
@@ -771,7 +775,9 @@ fn a_command_line_without_the_option_writes_the_plan_of_the_build_before() {
     for (name, flags, version, len, digest) in cases {
         let peer = Peer::start(&["finish-call"]);
         let out = dir.path().join(name);
-        ok(&om_loop(&peer, &out, &task, flags));
+        let mut old = flags.to_vec();
+        old.push("--pre-pipefail-shell");
+        ok(&om_loop(&peer, &out, &task, &old));
         let bytes = std::fs::read(out.join("plan.bin")).unwrap();
         assert_eq!(
             (bytes[12], bytes.len(), hex_sha256(&bytes).as_str()),

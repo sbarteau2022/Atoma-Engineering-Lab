@@ -1,0 +1,5 @@
+done
+714:// Attention geometry.
+775:// Feed-forward kinds.
+819:// Cross-layer K/V sharing (the source: gemma4_text.py `previous_kvs`): the
+849:    // Each state size is one number per model; it is computed when the first

@@ -1,0 +1,13 @@
+        && crate::family::numeric_family(model_type, root_type).is_some_and(|f| f.always_moe)
+    {
+        return Err(refuse(
+            "num_experts",
+            "the family's configuration class is a sparse-expert class and the configuration \
+             states no expert count, which would read every feed-forward layer as dense",
+            format!(
+                "model_type={named_type}, looked_for=num_experts|num_local_experts|n_routed_experts"
+            ),
+        ));
+    }
+    let mut mlp_only = vec![false; n];
+    if let Some(v) = c.get("mlp_only_layers") {

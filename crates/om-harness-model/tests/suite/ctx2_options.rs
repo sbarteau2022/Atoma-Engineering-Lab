@@ -349,6 +349,7 @@ fn without_exclusions_or_a_slice_the_plan_keeps_its_ctx2_bytes() {
     let dir = TempDir::new("ctx2-parity");
     let root = workspace(&dir);
     let flags = [
+        "--pre-pipefail-shell",
         "--reset-trigger-permille",
         "200",
         "--workspace",

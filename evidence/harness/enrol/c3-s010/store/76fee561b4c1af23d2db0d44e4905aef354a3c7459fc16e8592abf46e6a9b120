@@ -1,0 +1,21 @@
+        ));
+    }
+    Ok(())
+}
+
+
+/// Resolved attention geometry for a configuration.
+struct AttentionGeometry {
+    q_heads: u32,
+    stated_kv_heads: Option<u32>,
+    kv_heads: u32,
+    global_kv: Option<u32>,
+    stated_head_dim: Option<u32>,
+    head_dim: u32,
+    global_head_dim: Option<u32>,
+    window: u32,
+    q_scale: f64,
+    q_scale_origin: Option<(&'static str, Origin)>,
+}
+
+fn attention_geometry(

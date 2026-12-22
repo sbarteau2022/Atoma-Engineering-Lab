@@ -1,0 +1,24 @@
+crates/om-discover/tests/real_configs.rs:18:use om_discover::{family_of, from_config_json};
+crates/om-discover/tests/real_configs.rs:41:    from_config_json(json).unwrap_or_else(|e| panic!("{e}"))
+crates/om-discover/tests/real_configs.rs:347:        from_config_json(BGE_M3).unwrap_err().to_string(),
+crates/om-discover/tests/real_configs.rs:368:    let gemma = family_of(GEMMA4).unwrap();
+crates/om-discover/tests/real_configs.rs:373:    let qwen = family_of(QWEN36).unwrap();
+crates/om-discover/tests/real_configs.rs:383:    let qwq = family_of(QWQ).unwrap();
+crates/om-discover/tests/weights.rs:15:use om_discover::{from_config_json, weights_from_config};
+crates/om-discover/tests/weights.rs:121:    let model = from_config_json(&json).unwrap();
+crates/om-discover/tests/weights.rs:140:    let model = from_config_json(&json).unwrap();
+crates/om-discover/tests/real_facts.rs:22:use om_discover::from_config_json;
+crates/om-discover/tests/real_facts.rs:47:    from_config_json(json).unwrap_or_else(|e| panic!("{e}"))
+crates/om-discover/tests/real_facts.rs:51:    match from_config_json(json) {
+crates/om-discover/tests/real_facts.rs:1036:            let got = from_config_json(&mutated);
+crates/om-discover/tests/refusals.rs:14:use om_discover::from_config_json;
+crates/om-discover/tests/refusals.rs:31:    match from_config_json(&edited(json, edit)) {
+crates/om-discover/tests/refusals.rs:116:    let unstated = from_config_json(&edited(QWQ, |v| remove(v, "torch_dtype"))).unwrap();
+crates/om-discover/tests/refusals.rs:150:    let m = from_config_json(&edited(QWQ, |v| v["no_rope_layers"] = json!(marks))).unwrap();
+crates/om-discover/tests/refusals.rs:244:    let m = from_config_json(&edited(QWQ, |v| v["layer_rope_theta"] = json!(theta))).unwrap();
+crates/om-discover/tests/refusals.rs:245:    let plain = from_config_json(QWQ).unwrap();
+crates/om-discover/tests/refusals.rs:422:        from_config_json("[1, 2]").unwrap_err().to_string(),
+crates/om-discover/tests/refusals.rs:425:    let e = from_config_json("{\"architectures\": ")
+crates/om-discover/tests/checkpoint_dir.rs:20:    discover, discover_weights, family_of, from_config_json, identity_bytes, manifest_fingerprint,
+crates/om-discover/tests/checkpoint_dir.rs:136:    let mut expected = from_config_json(&config).unwrap();
+crates/om-discover/tests/checkpoint_dir.rs:152:    assert_eq!(ck.family, family_of(&config).unwrap());
