@@ -13,6 +13,8 @@
 #       the sitting, once: refused while the block is not frozen, on a tree with changes, when <out dir> holds a
 #       record, and above 1 GB of swap in use (SWAP_OWNER_OVERRIDE=1 only on the owner's word; env.txt records it).
 #       Then m1_gate.sh, 8 bit, 4 bit, therm_gate.sh, the reader. A thermal limit after the sitting makes it VOID.
+#   Off macOS (cloud MLX CPU after PORT-1, or Kaggle) only --dry-run runs: H-OFF-0 on real weights, untimed; build with
+#   OM_MLX_DEVICE=cpu and OM_MLX_ROOT naming the MLX wheel's package directory (cloud-testing-howto.md section 3).
 # Env: OM_MLX_ROOT (default ~/baselines/mlx-lm/.../mlx), MODELS (default ~/models).
 # Exit: 0 read; 1 VOID or the reader refused; 2 refused before anything ran.
 set -euo pipefail
@@ -34,6 +36,9 @@ digest() { case $1 in
 esac; }
 [ -z "$(find "$OUT" -maxdepth 1 -name '*bit.txt' 2>/dev/null)" ] || { echo "refused: $OUT holds a record; it is taken once" >&2; exit 2; }
 [ -f "$IDS" ] || { echo "refused: no ids file $IDS" >&2; exit 2; }
+if [ "$DRY" -eq 0 ] && [ "$(uname)" != Darwin ]; then
+    echo "refused: the timed sitting is M1 only (PR-OFF-1b); off macOS run --dry-run" >&2; exit 2
+fi
 if [ "$DRY" -eq 0 ]; then
     awk -v b="$BLOCK" '$0 ~ "PREREG:" b ":BEGIN"{on=1} $0 ~ "PREREG:" b ":END"{on=0} on && /^Status:/' ONE_MIND.md \
         | grep -q 'FROZEN' || { echo "refused: $BLOCK is not frozen" >&2; exit 2; }
@@ -53,10 +58,17 @@ COMMIT=$(git rev-parse HEAD)
 state() {
     echo "=== $1 ==="; date -u +%Y-%m-%dT%H:%M:%SZ
     echo "commit $COMMIT$([ -z "$(git status --porcelain -- crates native scripts/bench)" ] || echo ' and changes')"
-    shasum -a 256 "$BIN" "$IDS"
-    (cd "$OM_MLX_ROOT/lib" && shasum -a 256 libmlx.dylib mlx.metallib)
-    sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize; sysctl vm.loadavg vm.swapusage
-    pmset -g batt; pmset -g therm
+    if [ "$(uname)" = Darwin ]; then
+        shasum -a 256 "$BIN" "$IDS"
+        (cd "$OM_MLX_ROOT/lib" && shasum -a 256 libmlx.dylib mlx.metallib)
+        sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize; sysctl vm.loadavg vm.swapusage
+        pmset -g batt; pmset -g therm
+    else
+        # Cloud MLX CPU (PORT-1) or Kaggle: dry run only, untimed (PR-OFF-1b "Where each line is settled").
+        sha256sum "$BIN" "$IDS" "$OM_MLX_ROOT"/lib/libmlx.so
+        echo "OM_MLX_DEVICE=${OM_MLX_DEVICE:-unset}"; uname -srm
+        grep -m1 'model name' /proc/cpuinfo; nproc; grep -E 'MemTotal|SwapTotal|SwapFree' /proc/meminfo; cat /proc/loadavg
+    fi
     df -h "$TMPDIR" 2>/dev/null || df -h /tmp
     echo "SWAP_OWNER_OVERRIDE=${SWAP_OWNER_OVERRIDE:-0}"
 }
