@@ -31,6 +31,10 @@ const STREAMS: [(usize, usize, usize); 3] = [(14, 0, 11), (13, 0, 8), (13, 3, 5)
 /// (stream, round) it sits out without ending: the plan names fewer sequences
 /// than the pass held ahead was built for.
 const SITS_OUT: (usize, usize) = (2, 5);
+/// The round whose plan names its sequences in the other order. The pass held
+/// ahead is still theirs and is claimed; their states no longer lie in the
+/// plan's order, so the next pass copies them side by side.
+const TURNED: usize = 7;
 /// The round whose steps also return logits. They are not computed ahead, so
 /// what was enqueued for them is discarded.
 const LOGITS: usize = 1;
@@ -196,11 +200,14 @@ impl Drive<'_> {
                 }
             }
         }
-        let running: Vec<usize> = (0..STREAMS.len())
+        let mut running: Vec<usize> = (0..STREAMS.len())
             .filter(|&i| self.streams[i].is_some() && (i, round) != SITS_OUT)
             .collect();
         if running.is_empty() {
             return false;
+        }
+        if round == TURNED {
+            running.reverse();
         }
         let before = self.engine.state_counts().unwrap();
         if self.arm.together {
@@ -349,12 +356,14 @@ fn the_arms_agree(variable: &str) {
         // of a sequence alone.
         assert_eq!(got.rows, if together { (9, 22) } else { (0, 0) });
         // H-GDB-2: states are copied side by side only in a pass whose
-        // sequences are not those of the pass before (rounds 0, 3, 5, 6 and
-        // 8), and, when no state is kept, in every pass not built ahead.
+        // sequences are not those of the pass before in the same order
+        // (rounds 0, 3, 5, 6 and 8, and the turned round: its own pass, or
+        // with overlap the one built after it), and, when no state is kept,
+        // in every pass not built ahead.
         let joined = match (together, residency, overlap) {
             (false, ..) => 0,
-            (true, true, _) => 5,
-            (true, false, true) => 7,
+            (true, true, _) => 6,
+            (true, false, true) => 8,
             (true, false, false) => 9,
         };
         assert_eq!(got.joined, joined);

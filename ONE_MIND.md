@@ -4586,6 +4586,8 @@ This is B1-BATCH-M3 and K-REC.1's GD-H1, made cheap by packet RES (§8.4.25).
 | H-GDB-4 | Leases and digests are as in §8.4.25 (H-RES-2, H-RES-3, H-RES-5) | As there |
 | H-GDB-5 | On a GPU at 4 streams of 8 bit a decode step is faster than with a call a sequence, by more than the spread between repeats | Not faster. Not measured by the CPU build |
 
+**Amendment 1 (2026-12-22), before any arm of the pass had finished.** The schedule never named the same sequences in another order, so neither the order test of point 2 nor RES's claim of a pass in another order was exercised. Round 7 now turns the order. H-GDB-2 becomes 6 with residency on, overlap on or off, and with residency off 9, and 8 with overlap on. The first run was stopped after its reference arm, which has no passes.
+
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
 - **Phase 3.** SSD tier and disk blobs; embedded graph store adapter and the schema series; receipts store; typed DAG from the trie; trace recorder for PR-MEM-1; ORACLE and headroom tooling; crash-safe map and WAL ideas from atoma-rust-runtime.

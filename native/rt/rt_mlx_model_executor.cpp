@@ -1610,7 +1610,7 @@ private:
                 auto [state, conv] = read_state(li, in.has_snap_in ? &in.plan->snapshot_in : nullptr, snapshots);
                 std::vector<mx::array> convs, states;
                 r = gated_delta_verify(h, li, conv, state, convs, states);
-                for (int i = 0; i < M; ++i) so.st_rows[size_t(i)].push_back({li, convs[size_t(i)], states[size_t(i)]});
+                for (int i = 0; i < M; ++i) so.st_rows[size_t(i)].push_back({li, convs[size_t(i)], states[size_t(i)], std::nullopt});
             }
             x = mx::add(x, r, *s_);
             auto m = rms(x, lw.post_attn_norm);
