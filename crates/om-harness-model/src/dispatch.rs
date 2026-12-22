@@ -430,6 +430,7 @@ const REFUSED_OPTIONS: &[(&str, &str)] = &[
     ("--coord-max-redesigns", "the dispatcher gives each child its coordination from --coord"),
     ("--coord-same-approach", "the dispatcher gives each child its coordination from --coord"),
     ("--coord-nudges", "the dispatcher gives each child its coordination from --coord"),
+    ("--gate", "a gate is per task: `om-loop arms --task-set` gives each task its own, and a dispatch gives none"),
     ("--ca", "a trust root file is a path on this machine and a child's argument list names none; a dispatched run reaches a library the platform's roots cover, or a loopback one"),
 ];
 
@@ -521,6 +522,17 @@ pub fn check_template_args(args: &[String]) -> Result<(), String> {
 
 /// Reads a run template (the module docs).
 pub fn parse_template(bytes: &[u8]) -> Result<Template, String> {
+    parse_template_of(bytes, true)
+}
+
+/// Reads a run template whose tasks are given elsewhere (packet COORD-4:
+/// `om-loop arms --task-set`): the same grammar with no `task` line; one is
+/// refused.
+pub fn parse_template_settings(bytes: &[u8]) -> Result<Template, String> {
+    parse_template_of(bytes, false)
+}
+
+fn parse_template_of(bytes: &[u8], tasks_here: bool) -> Result<Template, String> {
     if !bytes.starts_with(TEMPLATE_HEADER) {
         return Err(template_fault(
             "the file does not begin with the line \"om-loop dispatch template v1\"",
@@ -538,6 +550,12 @@ pub fn parse_template(bytes: &[u8]) -> Result<Template, String> {
         let line = &bytes[at..at + len];
         let next = at + len + 1;
         if let Some(rest) = line.strip_prefix(b"task ") {
+            if !tasks_here {
+                return Err(template_fault(
+                    "a task line is given, and the task set gives the tasks",
+                    at,
+                ));
+            }
             let mut parts = rest.splitn(2, |b| *b == b' ');
             let (Some(name), Some(n)) = (parts.next(), parts.next()) else {
                 return Err(template_fault("a task line is not `task NAME LEN`", at));
@@ -614,7 +632,7 @@ pub fn parse_template(bytes: &[u8]) -> Result<Template, String> {
     let Some(wall_seconds) = wall else {
         return Err(template_fault("wall-seconds is not given", at));
     };
-    if tasks.is_empty() {
+    if tasks.is_empty() && tasks_here {
         return Err(template_fault("no task is given", at));
     }
     check_template_args(&args)?;
@@ -1540,6 +1558,18 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
     let d = Decomposition::parse(&start.decomposition_bytes).map_err(|e| e.to_string())?;
     let template = parse_template(&start.template_bytes)?;
+    // Packet COORD-4: the test command needs a gate per task, which a
+    // dispatch does not give.
+    if template
+        .args
+        .windows(2)
+        .any(|w| w[0] == "--verifier" && w[1] == crate::gate::TEST_COMMAND)
+    {
+        return Err(
+            "the run template gives --verifier test_command: its gate is per task, and a dispatch gives none (om-loop arms --task-set does)"
+                .to_string(),
+        );
+    }
     tasks_cover(&d, &template)?;
     empty_out(&req.out)?;
     // Packet COORD-3: the children's coordination is held to the rules a

@@ -9,6 +9,7 @@
 //!
 //! ```text
 //! om-loop arms --template FILE --coord FILE --out OUT [--parallel N]
+//!              [--task-set FILE [--repo DIR]]
 //! ```
 //!
 //! # The task set
@@ -21,6 +22,26 @@
 //! (section 7), and arm C0's stop is the stall limit. Every arm runs every
 //! task with exactly these arguments, so the tasks, the model and the
 //! budgets are the same in every arm.
+//!
+//! # A task set with gates (packet COORD-4)
+//!
+//! With `--task-set FILE` ([`crate::task_set`]) the tasks come from the set
+//! and the template gives only `wall-seconds` and `arg` lines (a `task`
+//! line is refused). Its arguments must give `--verifier test_command` and
+//! `--stall-limit`, and not `--gate` (the set gives each task its gate).
+//! `--repo DIR` is the repository of the set's commit sources. Before any
+//! run: every file the set names is checked against its digest, every gate
+//! file is read ([`crate::gate::parse_gate`]), and every task's start state
+//! is made once under OUT/start/NAME. Then every run of every cell works in
+//! its own fresh copy, OUT/CELL/NAME/work, proven equal to the start by its
+//! tree digest; it is the run's workspace and its shell's directory, and
+//! the run is started with `--workspace CELL/NAME/work --workspace-commit
+//! TREE --executor-label NAME/work --gate gates/NAME.txt` (TREE the start's
+//! tree digest, so the plan names the start state, and the label keeps OUT's
+//! path out of the executor's identity). OUT/task-set.txt and
+//! OUT/gates/NAME.txt are the set and the gates as read. The table gains a
+//! `task-set sha256=...` line after its header and one `start NAME tree=...
+//! gate=...` line per task at its end; every other line is as without a set.
 //!
 //! # The arms
 //!
@@ -73,9 +94,12 @@
 //! replay, 2 on a usage error.
 
 use crate::coord_run::{parse_dispatch_coord, DispatchCoord, DISPATCH_SPOOL};
-use crate::dispatch::parse_template;
+use crate::dispatch::{parse_template, parse_template_settings, Template};
+use crate::gate::{parse_gate, TEST_COMMAND};
+use crate::task_set::{copy_tree, materialize, parse_task_set, read_pinned, TaskSet};
 use om_harness::coord::{read_tap_chain, replay_coordinator, Coordinator, SpoolCoordinator};
 use om_harness::{replay_loop, DirStore, LoopLog};
+use om_ir::harness::Digest32;
 use om_ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan, OnSilence};
 use std::collections::VecDeque;
 use std::fs;
@@ -375,24 +399,113 @@ pub struct ArmsRequest {
     pub coord: Vec<u8>,
     pub out: PathBuf,
     pub parallel: usize,
+    /// `--task-set FILE`: the file's path and bytes (packet COORD-4).
+    pub task_set: Option<(PathBuf, Vec<u8>)>,
+    /// `--repo DIR`: the repository of the set's commit sources.
+    pub repo: Option<PathBuf>,
+}
+
+/// Whether `args` give `--verifier NAME`.
+fn gives_verifier(args: &[String], name: &str) -> bool {
+    args.windows(2)
+        .any(|w| w[0] == "--verifier" && w[1] == name)
+}
+
+/// One task of a set, made ready: its start state's tree digest.
+struct Started {
+    name: String,
+    tree: Digest32,
+    gate: Digest32,
+}
+
+/// What [`read_tasks`] reads: the template, the task names and texts, and
+/// the task set when one is given.
+type ReadTasks = (Template, Vec<(String, Vec<u8>)>, Option<TaskSet>);
+
+/// Reads the template and, with a task set, the set; checks the gate rule
+/// of each (the module text).
+fn read_tasks(req: &ArmsRequest) -> Result<ReadTasks, String> {
+    match &req.task_set {
+        None => {
+            let template = parse_template(&req.template)?;
+            let has = |o: &str| template.args.iter().any(|a| a == o);
+            if !has("--verifier") || !has("--stall-limit") {
+                return Err(
+                    "the task set's template must give --verifier and --stall-limit: PR-COORD-1 needs a gate, and arm C0's stop is the stall limit"
+                        .to_string(),
+                );
+            }
+            if gives_verifier(&template.args, TEST_COMMAND) {
+                return Err(
+                    "the template gives --verifier test_command and no --task-set: its gate and workspace are per task, which only a task set gives"
+                        .to_string(),
+                );
+            }
+            let tasks = template
+                .tasks
+                .iter()
+                .map(|(n, t)| (String::from_utf8_lossy(n).into_owned(), t.clone()))
+                .collect();
+            Ok((template, tasks, None))
+        }
+        Some((_, bytes)) => {
+            let template = parse_template_settings(&req.template)?;
+            if !gives_verifier(&template.args, TEST_COMMAND)
+                || !template.args.iter().any(|a| a == "--stall-limit")
+            {
+                return Err(
+                    "with --task-set the template must give --verifier test_command and --stall-limit: every task is checked by its gate, and arm C0's stop is the stall limit"
+                        .to_string(),
+                );
+            }
+            let set = parse_task_set(bytes)?;
+            let tasks = set
+                .tasks
+                .iter()
+                .map(|t| (t.name.clone(), t.text.clone()))
+                .collect();
+            Ok((template, tasks, Some(set)))
+        }
+    }
 }
 
 /// Runs every cell and writes OUT/results.txt; returns its text.
 pub fn arms(req: &ArmsRequest) -> Result<String, String> {
-    let template = parse_template(&req.template)?;
-    let has = |o: &str| template.args.iter().any(|a| a == o);
-    if !has("--verifier") || !has("--stall-limit") {
-        return Err(
-            "the task set's template must give --verifier and --stall-limit: PR-COORD-1 needs a gate, and arm C0's stop is the stall limit"
-                .to_string(),
-        );
-    }
+    let (template, tasks, set) = read_tasks(req)?;
     let dc = parse_dispatch_coord(&req.coord)?;
-    let names: Vec<String> = template
-        .tasks
-        .iter()
-        .map(|(n, _)| String::from_utf8_lossy(n).into_owned())
-        .collect();
+    let names: Vec<String> = tasks.iter().map(|(n, _)| n.clone()).collect();
+    // Packet COORD-4: every file the set names is checked against its
+    // digest and every gate read, before anything is written.
+    let set_dir = match &req.task_set {
+        Some((file, _)) => {
+            let file = fs::canonicalize(file)
+                .map_err(|e| format!("the task set {}: {e}", file.display()))?;
+            file.parent().map(Path::to_path_buf).unwrap_or_default()
+        }
+        None => PathBuf::new(),
+    };
+    let mut gates: Vec<Vec<u8>> = Vec::new();
+    if let Some(set) = &set {
+        for t in &set.tasks {
+            let bytes = read_pinned(&set_dir, &t.gate, t.gate_sha256, "gate file")?;
+            parse_gate(&bytes).map_err(|e| format!("task {}: {e}", t.name))?;
+            gates.push(bytes);
+            if let crate::task_set::Source::Commit {
+                patch,
+                patch_sha256,
+                ..
+            } = &t.source
+            {
+                read_pinned(&set_dir, patch, *patch_sha256, "patch file")?;
+                if req.repo.is_none() {
+                    return Err(format!(
+                        "task {} starts from a commit, and no --repo names the repository",
+                        t.name
+                    ));
+                }
+            }
+        }
+    }
     // Every cell's settings are held to the rules a run holds them to before
     // anything is written.
     for cell in CELLS {
@@ -417,18 +530,52 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
     fs::create_dir_all(req.out.join("tasks"))
         .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
     let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
-    for (n, t) in &template.tasks {
-        let path = out
-            .join("tasks")
-            .join(format!("{}.txt", String::from_utf8_lossy(n)));
+    for (n, t) in &tasks {
+        let path = out.join("tasks").join(format!("{n}.txt"));
         fs::write(&path, t).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
     fs::write(out.join("template.txt"), &req.template).map_err(|e| e.to_string())?;
     fs::write(out.join("coord.txt"), &req.coord).map_err(|e| e.to_string())?;
+    // Packet COORD-4: the set and its gates as read, and each task's start
+    // state, made once.
+    let mut started: Vec<Started> = Vec::new();
+    if let (Some(set), Some((_, bytes))) = (&set, &req.task_set) {
+        fs::write(out.join("task-set.txt"), bytes).map_err(|e| e.to_string())?;
+        fs::create_dir_all(out.join("gates")).map_err(|e| e.to_string())?;
+        fs::create_dir_all(out.join("start")).map_err(|e| e.to_string())?;
+        let repo = match &req.repo {
+            Some(r) => Some(
+                fs::canonicalize(r).map_err(|e| format!("the repository {}: {e}", r.display()))?,
+            ),
+            None => None,
+        };
+        for (t, g) in set.tasks.iter().zip(&gates) {
+            fs::write(out.join("gates").join(format!("{}.txt", t.name)), g)
+                .map_err(|e| e.to_string())?;
+            let tree = materialize(
+                t,
+                &set_dir,
+                repo.as_deref(),
+                &out.join("start").join(&t.name),
+            )?;
+            started.push(Started {
+                name: t.name.clone(),
+                tree,
+                gate: t.gate_sha256,
+            });
+        }
+    }
 
     let mut table = format!(
         "{RESULTS_HEADER}\ncell nudges coordinator tasks passed tokens passed_per_mtok tokens_per_task redesigns redesign_then_pass own_stop_failing no_record\n"
     );
+    if let Some(set) = &set {
+        table.push_str(&format!(
+            "task-set sha256={} tasks={}\n",
+            set.digest,
+            set.tasks.len()
+        ));
+    }
     let mut details = String::new();
     for cell in CELLS {
         let cname = cell.name();
@@ -436,11 +583,31 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
             table.push_str(&format!("{cname} on - {why}\n"));
             continue;
         }
+        // Packet COORD-4: each run's fresh copy of its task's start.
+        for st in &started {
+            copy_tree(
+                &out.join("start").join(&st.name),
+                &out.join(&cname).join(&st.name).join("work"),
+                st.tree,
+            )?;
+        }
         let runs: Vec<(String, Vec<String>)> = names
             .iter()
             .map(|n| {
                 let mut args = template.args.clone();
                 args.extend(["--out".to_string(), format!("{cname}/{n}")]);
+                if let Some(st) = started.iter().find(|st| &st.name == n) {
+                    args.extend([
+                        "--workspace".to_string(),
+                        format!("{cname}/{n}/work"),
+                        "--workspace-commit".to_string(),
+                        st.tree.to_string(),
+                        "--executor-label".to_string(),
+                        format!("{n}/work"),
+                        "--gate".to_string(),
+                        format!("gates/{n}.txt"),
+                    ]);
+                }
                 args.extend(cell_args(cell, &dc, n));
                 args.push(format!("tasks/{n}.txt"));
                 (n.clone(), args)
@@ -554,6 +721,12 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
             details.push_str(&format!("run {cname} {} exit={exit} {what}\n", r.task));
         }
     }
+    for st in &started {
+        details.push_str(&format!(
+            "start {} tree={} gate={}\n",
+            st.name, st.tree, st.gate
+        ));
+    }
     let text = format!("{table}{details}");
     fs::write(out.join("results.txt"), &text).map_err(|e| e.to_string())?;
     Ok(text)
@@ -561,7 +734,9 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
 
 fn usage(why: &str) -> ExitCode {
     eprintln!("om-loop arms: {why}");
-    eprintln!("usage: om-loop arms --template FILE --coord FILE --out OUT [--parallel N]");
+    eprintln!(
+        "usage: om-loop arms --template FILE --coord FILE --out OUT [--parallel N] [--task-set FILE [--repo DIR]]"
+    );
     ExitCode::from(2)
 }
 
@@ -571,6 +746,8 @@ pub fn arms_command(args: &[String]) -> ExitCode {
     let mut coord: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut parallel = 1usize;
+    let mut task_set: Option<PathBuf> = None;
+    let mut repo: Option<PathBuf> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let Some(v) = it.next() else {
@@ -580,6 +757,8 @@ pub fn arms_command(args: &[String]) -> ExitCode {
             "--template" => template = Some(v.into()),
             "--coord" => coord = Some(v.into()),
             "--out" => out = Some(v.into()),
+            "--task-set" => task_set = Some(v.into()),
+            "--repo" => repo = Some(v.into()),
             "--parallel" => match v.parse::<usize>() {
                 Ok(n) if (1..=crate::dispatch::MAX_PARALLEL).contains(&n) => parallel = n,
                 _ => {
@@ -595,20 +774,30 @@ pub fn arms_command(args: &[String]) -> ExitCode {
     let (Some(template), Some(coord), Some(out)) = (template, coord, out) else {
         return usage("--template, --coord and --out are required");
     };
+    if repo.is_some() && task_set.is_none() {
+        return usage("--repo needs --task-set: it is the repository of the set's commit sources");
+    }
     let read = |p: &Path, what: &str| {
         fs::read(p).map_err(|e| format!("cannot read the {what} {}: {e}", p.display()))
+    };
+    let set = match &task_set {
+        None => Ok(None),
+        Some(p) => read(p, "task set").map(|b| Some((p.clone(), b))),
     };
     let req = match (
         read(&template, "template"),
         read(&coord, "coordinator policy file"),
+        set,
     ) {
-        (Ok(t), Ok(c)) => ArmsRequest {
+        (Ok(t), Ok(c), Ok(set)) => ArmsRequest {
             template: t,
             coord: c,
             out,
             parallel,
+            task_set: set,
+            repo,
         },
-        (Err(e), _) | (_, Err(e)) => {
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
             eprintln!("om-loop arms: {e}");
             return ExitCode::from(1);
         }
