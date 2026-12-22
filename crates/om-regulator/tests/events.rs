@@ -61,6 +61,7 @@ fn speculate(draft_len: u8, lanes: u8, tokens: u64) -> PlanOption {
             pages: 0,
             predicted_error: Q32_31(0),
             info_gain: None,
+            expected_accepted: None,
         },
     )
     .unwrap()
@@ -790,6 +791,7 @@ fn acting_returns_the_lowest_f_option_and_ties_go_to_the_lowest_index() {
                 pages: 0,
                 predicted_error: Q32_31(0),
                 info_gain: None,
+                expected_accepted: None,
             },
         )
         .unwrap()
@@ -1072,6 +1074,7 @@ fn an_overflow_is_a_refusal_never_a_wrap() {
             pages: 1,
             predicted_error: Q32_31(0),
             info_gain: None,
+            expected_accepted: None,
         },
     )
     .unwrap();
@@ -1104,6 +1107,7 @@ fn an_overflow_is_a_refusal_never_a_wrap() {
             pages: 0,
             predicted_error: Q32_31(0),
             info_gain: None,
+            expected_accepted: None,
         },
     )
     .unwrap();
@@ -1123,6 +1127,7 @@ fn a_decision_only_names_an_option_it_was_given() {
             pages: 0,
             predicted_error: Q32_31(0),
             info_gain: None,
+            expected_accepted: None,
         },
     )
     .unwrap();

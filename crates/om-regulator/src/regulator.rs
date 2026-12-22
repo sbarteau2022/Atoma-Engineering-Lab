@@ -34,6 +34,7 @@
 //! other four events are receipted in every mode: state tracking does not
 //! depend on the mode.
 
+use crate::belief::AcceptanceBelief;
 use crate::benefit::{self, score, BenefitRefusal, DraftScores, Scored};
 use crate::drift::{compose, DriftEstimator, Throttle, Widening};
 use crate::free_energy::{argmin, argmin_g, terms_of};
@@ -204,6 +205,11 @@ pub struct Regulator {
     /// that stream with the cap [`MAX_DRAFTS`] and read by the throttle. A
     /// pure function of the stream's Observe events, so replay rebuilds it.
     governors: BTreeMap<(SeqId, ProposerKey), Governor>,
+    /// Packet J-10e. One acceptance belief per admitted (sequence, key),
+    /// updated by every Observe of that stream with the exact conjugate rule
+    /// (`belief.rs`). Like the governors, a pure function of the stream's
+    /// Observe events, so replay rebuilds it.
+    beliefs: BTreeMap<(SeqId, ProposerKey), AcceptanceBelief>,
     /// The governors' strain threshold: [`SERVED_THRESHOLD`] (unmeasured).
     holding_threshold: Option<Q32_31>,
 }
@@ -237,6 +243,7 @@ impl Regulator {
             next_seq: 0,
             predictors: [Accumulated::default(); MAX_PREDICTORS],
             governors: BTreeMap::new(),
+            beliefs: BTreeMap::new(),
             holding_threshold: SERVED_THRESHOLD,
         }
     }
@@ -246,6 +253,13 @@ impl Regulator {
     /// estimate. The readout PR-HOLD-θ measures the threshold from.
     pub fn holding(&self, seq: SeqId, key: ProposerKey) -> Option<&Governor> {
         self.governors.get(&(seq, key))
+    }
+
+    /// Packet J-10e. The acceptance belief of a live (sequence, key): the
+    /// Beta posterior the expected free energy of a speculation decision
+    /// reads (its mean for `E[N]`, its information gain for `I`).
+    pub fn belief(&self, seq: SeqId, key: ProposerKey) -> Option<&AcceptanceBelief> {
+        self.beliefs.get(&(seq, key))
     }
 
     /// The throttle of a live (sequence, key) as a speculation decision
@@ -433,6 +447,7 @@ impl Regulator {
                 )
             })?;
             self.governors.insert((seq, key), gov);
+            self.beliefs.insert((seq, key), AcceptanceBelief::prior());
         }
         Ok(self.seal_event(EventBody::Admit(AdmitBody { seq, keys: list })))
     }
@@ -472,6 +487,17 @@ impl Regulator {
                 format!("seq={}, refusal={r}", seq.0),
             )
         })?;
+        let mut belief = *self
+            .beliefs
+            .get(&(seq, key))
+            .ok_or_else(|| not_admitted("regulator.observe", seq, key))?;
+        belief.observe(drafted, accepted).map_err(|r| {
+            refuse(
+                "regulator.observe",
+                "the acceptance belief refused counts the source type already checked",
+                format!("seq={}, refusal={r}", seq.0),
+            )
+        })?;
         let body = ObserveBody {
             seq,
             key,
@@ -486,6 +512,7 @@ impl Regulator {
         };
         self.op.replace(seq, key, obs.state)?;
         self.governors.insert((seq, key), gov);
+        self.beliefs.insert((seq, key), belief);
         Ok(self.seal_event(EventBody::Observe(body)))
     }
 
@@ -577,6 +604,7 @@ impl Regulator {
         let (keys, n) = self.op.release_keys(seq)?;
         for key in &keys[..n] {
             self.governors.remove(&(seq, *key));
+            self.beliefs.remove(&(seq, *key));
         }
         let list = KeyList::new(&keys[..n])?;
         Ok(self.seal_event(EventBody::Release(ReleaseBody { seq, keys: list })))
@@ -1082,6 +1110,7 @@ mod holding_wiring {
             pages: 0,
             predicted_error: Q32_31::ZERO,
             info_gain: None,
+            expected_accepted: None,
         };
         let opts = [
             PlanOption::new(
@@ -1133,5 +1162,6 @@ mod holding_wiring {
         reg.release(SeqId(1)).unwrap();
         assert!(reg.holding(SeqId(1), K).is_none());
         assert!(reg.governors.is_empty());
+        assert!(reg.beliefs.is_empty());
     }
 }

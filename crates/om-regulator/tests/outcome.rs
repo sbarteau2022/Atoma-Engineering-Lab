@@ -226,6 +226,7 @@ fn cost(tokens: u64) -> PlanCost {
         pages: 2,
         predicted_error: Q32_31::ZERO,
         info_gain: None,
+        expected_accepted: None,
     }
 }
 
