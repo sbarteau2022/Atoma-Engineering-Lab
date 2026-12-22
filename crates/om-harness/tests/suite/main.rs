@@ -13,6 +13,7 @@ mod common;
 
 mod agent_archive;
 mod agent_code;
+mod agent_coord;
 mod agent_finish;
 mod agent_graph;
 mod agent_held;

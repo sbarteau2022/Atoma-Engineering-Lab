@@ -307,6 +307,9 @@ pub struct LoopPorts<'a> {
     /// The research library, for a plan whose policy names one (packet
     /// LIB-PORT). Its identity must be the plan's.
     pub library: Option<&'a mut dyn LibraryPort>,
+    /// The coordinator's bus, for a plan with a coordination policy (packet
+    /// COORD-1). Asked at the recorded read points only.
+    pub bus: Option<&'a mut dyn BusPort>,
 }
 
 /// The tools of an [`Engine`]: its process executor and its tool executors.

@@ -750,6 +750,9 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
             next: YieldNext::Delivered | YieldNext::Ended,
             ..
         } => OutcomeClass::Recalled,
+        // Packet COORD-1: a proposal is answered by the loop from the chain
+        // and stored by digest, as a recall is.
+        Disposition::Proposed { .. } => OutcomeClass::Recalled,
     }
 }
 

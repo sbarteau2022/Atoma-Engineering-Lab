@@ -2111,6 +2111,9 @@ fn plan_for(
                 summary_grace_millis,
                 read_before_end: args.read_before_end,
             }),
+        // Packet COORD-1: `om-loop` has no bus to attach, so it builds no
+        // coordinated plan.
+        coord: None,
     };
     // Packet HAR-SUITE-TOOLS: with neither `finish` nor `shell` the system
     // message names neither a scratch directory nor a call that ends the
@@ -2735,6 +2738,7 @@ fn run(args: Args) -> Result<(), String> {
             code: linked.as_ref().map(|c| c as &dyn CodePort),
             turns: turn_port.as_mut().map(|p| p as &mut dyn TurnPort),
             library: library.as_mut().map(|l| l as &mut dyn LibraryPort),
+            bus: None,
         };
         run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
     } else if plan.parts().verifier.is_some() {

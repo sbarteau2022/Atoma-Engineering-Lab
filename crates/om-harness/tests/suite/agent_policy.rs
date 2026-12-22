@@ -377,6 +377,7 @@ fn run_with(
 
         workspace: None,
         turns: None,
+        bus: None,
     };
     run_loop_ports(plan, model, &mut tools, clock, &mut rig.store, ports)
         .unwrap_or_else(|e| panic!("the run aborted: {e}"))

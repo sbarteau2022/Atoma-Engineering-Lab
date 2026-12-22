@@ -25,6 +25,12 @@
 //!   (packet HAR-YIELD) the end or the refusal it records in the same way;
 //!   its identity is the one the first such entry names. A listed plan needs no port: the turns are
 //!   in the plan.
+//! - a bus (packet COORD-1, only under a coordination policy) answers each
+//!   poll and each wait with the messages of the `Inbox` entries that
+//!   follow its reading, read from the store by digest: never from a bus.
+//!   The pause's reading is the `AwaitAnswer` entry. What the run sent is
+//!   taken and dropped: its bytes are rebuilt by the machine, stored, and
+//!   compared through the `Outbox` entries' digests.
 //!
 //! The machine mints a fresh log. Replay accepts only if that log is, entry by
 //! entry, the log it was given: every digest equal. Anything else is a refusal
@@ -50,8 +56,8 @@ use super::code::{
 };
 use super::log::LoopLog;
 use super::ports::{
-    Dispatched, LibraryError, LibraryPort, LoopPorts, MemoryPort, ModelError, ModelPort, Reading,
-    RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
+    BusPort, Dispatched, LibraryError, LibraryPort, LoopPorts, MemoryPort, ModelError, ModelPort,
+    Reading, RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
 };
 use super::run::{refuse, run_loop_ports, LoopRun};
 use super::workspace::{ListFault, Listing, WorkspaceFault, WorkspacePort};
@@ -487,6 +493,46 @@ impl TurnPort for RecordedTurns {
     }
 }
 
+/// The bus in replay (packet COORD-1): each read gives back the batch the
+/// chain recorded after that read's reading, in order. A read the log does
+/// not record is a departure.
+struct RecordedBus {
+    batches: VecDeque<Vec<Vec<u8>>>,
+    fault: Option<String>,
+}
+
+impl RecordedBus {
+    fn next(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+        match self.batches.pop_front() {
+            Some(batch) => Ok(batch),
+            None => {
+                self.fault.get_or_insert_with(|| {
+                    "the loop read the bus more often than the log records".to_string()
+                });
+                Err(refuse("no recorded bus read left", "replay"))
+            }
+        }
+    }
+}
+
+impl BusPort for RecordedBus {
+    fn identity(&self) -> Digest32 {
+        sha256(b"om-loop replay: the bus is the chain's Inbox entries")
+    }
+
+    fn send(&mut self, _: &[u8]) -> Result<(), OmError> {
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+        self.next()
+    }
+
+    fn wait(&mut self, _: u64) -> Result<Vec<Vec<u8>>, OmError> {
+        self.next()
+    }
+}
+
 fn refuse_replay(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.loop.replay: {what} ({detail})"))
 }
@@ -552,8 +598,61 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
     let mut turn_identity = None;
     let mut library_answers = VecDeque::new();
     let verified = plan.parts().verifier.is_some();
+    // Packet COORD-1: the bus is read right after the turn-start and
+    // after-tool readings of a plan that takes nudges, and at each pause;
+    // what each read gave is the run of `Inbox` entries after its reading.
+    let coord = plan.parts().policy.coord.as_ref();
+    let nudges = coord.is_some_and(|c| c.nudges);
+    let mut bus_batches: VecDeque<Vec<Vec<u8>>> = VecDeque::new();
+    let mut collecting = false;
     for (entry_index, entry) in entries.iter().enumerate() {
-        match &entry.body().kind {
+        let kind = &entry.body().kind;
+        if coord.is_none()
+            && matches!(
+                kind,
+                EntryKind::Redesign { .. }
+                    | EntryKind::Outbox { .. }
+                    | EntryKind::Inbox { .. }
+                    | EntryKind::Input {
+                        point: InputPoint::AwaitAnswer(_),
+                        ..
+                    }
+            )
+        {
+            return Err(refuse_replay(
+                "the log holds a coordination entry and the plan has no coordination policy",
+                format!("entry={entry_index}"),
+            ));
+        }
+        let reads_bus = match kind {
+            EntryKind::Input { point, .. } => match point {
+                InputPoint::AwaitAnswer(_) => true,
+                InputPoint::TurnStart | InputPoint::AfterTool(_) => nudges,
+                _ => false,
+            },
+            _ => false,
+        };
+        if reads_bus {
+            bus_batches.push_back(Vec::new());
+            collecting = true;
+        } else if let EntryKind::Inbox { message, .. } = kind {
+            let Some(batch) = bus_batches.back_mut().filter(|_| collecting) else {
+                return Err(refuse_replay(
+                    "an inbox entry follows no read of the bus",
+                    format!("entry={entry_index}"),
+                ));
+            };
+            let Some(bytes) = store.get(message)? else {
+                return Err(refuse_replay(
+                    "the store does not hold a bus message the log names, and replay asks no bus",
+                    format!("entry={entry_index}, message={message}"),
+                ));
+            };
+            batch.push(bytes);
+        } else {
+            collecting = false;
+        }
+        match kind {
             EntryKind::Input {
                 elapsed_millis,
                 cancelled,
@@ -786,7 +885,8 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                         | Disposition::Noted { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
-                        | Disposition::GraphWalked { .. } => {}
+                        | Disposition::GraphWalked { .. }
+                        | Disposition::Proposed { .. } => {}
                         // Packet HAR-TURN: a delivered turn is answered from
                         // its `UserTurn` entry, which comes before this
                         // receipt; the end and the failure are answered here.
@@ -880,7 +980,10 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
             | EntryKind::Archive { .. }
             | EntryKind::Attempt(_)
             | EntryKind::Close { .. }
-            | EntryKind::Handed(_) => {}
+            | EntryKind::Handed(_)
+            | EntryKind::Redesign { .. }
+            | EntryKind::Outbox { .. }
+            | EntryKind::Inbox { .. } => {}
         }
     }
 
@@ -941,7 +1044,12 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
             answers: library_answers,
             fault: None,
         });
+    let mut recorded_bus = RecordedBus {
+        batches: bus_batches,
+        fault: None,
+    };
     let ports = LoopPorts {
+        bus: coord.map(|_| &mut recorded_bus as &mut dyn BusPort),
         library: recorded_library.as_mut().map(|l| l as &mut dyn LibraryPort),
         code: recorded_code.as_ref().map(|c| c as &dyn CodePort),
         verifier: verified.then_some(&mut verifier as &mut dyn VerifierPort),
@@ -976,6 +1084,7 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         &memory.fault,
         &workspace.fault,
         &turn_port.fault,
+        &recorded_bus.fault,
     ]
     .into_iter()
     .flatten()
