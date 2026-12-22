@@ -2593,6 +2593,7 @@ private:
     mutable OverlapCounts counts_;
     // Packet S-7c: the passes that computed several sequences' rows, and those rows.
     bool rows_ = false;
+    std::chrono::steady_clock::time_point last_exec_exit_{};  // --step-profile gap_ms
     bool verify_arm_ = false;  // packet U-1: RT_MLX_ARM_VERIFY
     // Packet T-S1a. `program_` is fixed before the first step; the programs are made and run on the engine's worker.
     uint32_t program_ = RT_STEP_PROGRAM_OFF;
@@ -2642,6 +2643,27 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
     std::unique_lock<std::mutex> ahead_lk(ahead_mu_, std::defer_lock);
     if (overlap_) ahead_lk.lock();
     const size_t n = plan.seqs.size();
+    // --step-profile (throughput gap assessment 2026-12-22): one line per call, after the per-pass lines. exec_ms is
+    // this call's wall time; gap_ms the wall time since the previous call returned, which is time the executor did
+    // not have: the driver's planning, sampling and delivery between steps. The GPU is idle in it unless a step was
+    // enqueued ahead (overlap).
+    const auto t_exec0 = std::chrono::steady_clock::now();
+    struct ExecLine {
+        MlxModelExecutor& e;
+        std::chrono::steady_clock::time_point t0;
+        size_t seqs;
+        ~ExecLine() {
+            const auto t1 = std::chrono::steady_clock::now();
+            if (e.profile_) {
+                const double gap = e.last_exec_exit_.time_since_epoch().count() == 0
+                                       ? -1.0
+                                       : std::chrono::duration<double, std::milli>(t0 - e.last_exec_exit_).count();
+                std::fprintf(stderr, "RT_PROFILE exec seqs=%zu exec_ms=%.3f gap_ms=%.3f\n", seqs,
+                             std::chrono::duration<double, std::milli>(t1 - t0).count(), gap);
+            }
+            e.last_exec_exit_ = t1;
+        }
+    } exec_line{*this, t_exec0, n};
     if (plan.cu_seqlens.size() != n + 1)
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: cu_seqlens does not have seq_count + 1 entries")
                                       .kv("cu_seqlens", uint64_t(plan.cu_seqlens.size()))
