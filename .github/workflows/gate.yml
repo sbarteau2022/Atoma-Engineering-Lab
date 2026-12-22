@@ -44,6 +44,8 @@ jobs:
       # a row, the strict row check, and --check-pr's refusals.
       - name: fold_log.py tests
         run: python3 -I -B scripts/docs/tests/test_fold_log.py
+      - name: README block editor tests
+        run: python3 -I -B scripts/docs/tests/test_readme_block.py
 
       # PR-HAR-1 adapter: the tests that need no suite download and no network
       # (split vectors, the offer table, canonical JSON, the adapter log, the
