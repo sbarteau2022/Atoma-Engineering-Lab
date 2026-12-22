@@ -1,0 +1,40 @@
+Night review 2026-12-22, PR 167 (PR-INF-1-M1c and -M1d: draft blocks, runner and reader for certified throughput of main)
+Reviewer: the nightly review run (wrote none of this PR). Branch claude/project-thread-0xjo64.
+
+Main merged up to: ed03e564 (the PR head 7aa84ee3 already contained it; nothing to merge).
+Scope: no Rust and no native/ change, so no cargo test. Checks run at 7bef66b1aa6af12dd8e852829c2d4694f5baff755ff675c7d6c93f9e20e80455:
+  bash scripts/bench/tests/test_inf1_read.sh      exit 0  "test_inf1_read.sh: ok"
+  bash scripts/bench/tests/test_inf1b_order.sh    exit 0  "ok, 5 rounds equal to the frozen block"
+  bash scripts/bench/tests/test_inf1b_read.sh     exit 0  "test_inf1b_read.sh: ok"
+  bash scripts/bench/tests/test_inf1c.sh          exit 0  (6 parts, last line "each block resolves to its own prereg,
+                                                           arms and oMLX use; the sitting refuses a DRAFT block")
+  fold_log.py --check-pr origin/main and --check  0
+  om-freeze verify                                0  "20 entries ok"
+  om-freeze check holes|boundary|doc|prov syn|claims|wiring|intake parity   all 0, "ok"
+  check_readme.py                                 0  "README OK"
+Full suite: GitHub CI on the pushed head (gate.yml now also runs the four inf1 tests).
+
+Both blocks were already FROZEN by a non-author (audit thread; evidence/review/pr-inf-1-m1c-freeze.txt and
+-m1d-freeze.txt). Their text, thresholds and freeze records are untouched here.
+
+Mutants, planted one at a time in a scratch commit, test: test_inf1c.sh
+  1 inf1_read.py BANDED without m1c                         caught (before the fix)
+  2 inf1_read.py m1d seed 20261222 -> 20261221              caught (before the fix)
+  3 inf1_m1.sh m1d PREREG=PR-INF-1-M1d -> PR-INF-1-M1b      SURVIVED before the fix; caught after
+  4 inf1_m1.sh m1c PREREG=PR-INF-1-M1c -> PR-INF-1-M1b      SURVIVED before the fix; caught after
+  5 inf1_m1.sh dry-ours ORDER=("$OURS_ARMS") -> M1b arms    SURVIVED before the fix; caught after
+  6 inf1_m1.sh OMLX=0 default -> OMLX=1 (oMLX touched by m1d) SURVIVED before the fix; caught after
+  7 inf1_m1.sh m1d S7=ed03e56 -> dc507cc                     caught (before the fix)
+  8 inf1_m1.sh freeze check made to always pass             caught after the fix
+
+Findings and fixes
+  F1 scripts/bench/inf1_m1.sh l.29-46 and l.53-57: which block's Status the sitting checks, which arms dry-ours runs
+     and whether oMLX is touched were untested: a block could read PR-INF-1-M1b's FROZEN status and sit while its
+     own block was a DRAFT (mutants 3-6). Fixed in 7bef66b1: test_inf1c.sh part 6 cuts the runner's own config and
+     freeze lines and runs them as written, for m1b/m1c/m1d x sitting/dry/dry-ours, and against a copy of ONE_MIND.md
+     whose block under test is FROZEN (passes) or DRAFT (refused). No runner line changed.
+
+Not checked here: the sitting itself (M1, needs the Mac restarted; oMLX not installed, so M1c waits on it and M1d is
+the block that can sit). Nothing in this PR is a measurement.
+
+CERTIFIED: PR 167 at 7bef66b1aa6af12dd8e852829c2d4694f5baff755ff675c7d6c93f9e20e80455
