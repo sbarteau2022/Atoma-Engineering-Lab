@@ -1,0 +1,13 @@
+PR-INF-1-M1d non-author read and freeze (audit thread, 2026-12-22). Written after Stewart declined the oMLX reinstall
+(card, 08:00Z, "No, skip oMLX"); M1c stays frozen and unsat. The audit thread wrote none of M1d or its m1d changes.
+
+Read at 83ba8f46 (PR 167).
+- Arms N (om-server, engine = ed03e56's) and B (mlx_lm.server 0.32.2 on mlx 0.32.5); no oMLX started, read or recorded
+  (env.txt's oMLX lines guarded by a round naming omlx; ~/baselines/omlx_api_key still read for log scrubbing only).
+- 2 arms x 2 checkpoints x 5 rounds = 20 starts; 1 comparison x 12 cells x 3 metrics = 36 verdicts; seed 20261222.
+- Order N B / B N / N B / B N / N B, checkpoint first alternating. N first 3 times, B 2: the block says the band covers
+  the place effect; that is an assumption, not measured. The per-round ratios are published, so it can be read.
+- Tests: test_inf1_read, test_inf1b_order, test_inf1b_read, test_inf1c all exit 0.
+- Mutants one at a time, all killed (5/5): seed 20261222->20261216; "now" out of the client's OURS; "now" out of the
+  runner's ours() case; m1d out of BANDED; round 3 of the m1d table changed.
+Verdict: FROZEN.

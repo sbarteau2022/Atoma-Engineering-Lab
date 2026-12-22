@@ -16,8 +16,8 @@ import threading
 import time
 
 NEW_TOKENS = 256
-# Arms served by om-server: R-035's name, then A0, A1 and A2 of PR-INF-1-M1b.
-OURS = ("ours", "before", "after", "nooverlap")
+# Arms served by om-server: R-035's name, then A0, A1 and A2 of PR-INF-1-M1b, then N of PR-INF-1-M1c.
+OURS = ("ours", "before", "after", "nooverlap", "now")
 LIMIT_S = 900
 
 
