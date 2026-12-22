@@ -1,0 +1,4 @@
+134:fn pattern(c: &Cfg, n: usize) -> Result<Vec<Block>, OmError> {
+252:fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Position, f64), OmError> {
+447:enum Markers {
+455:fn markers(c: &Cfg, n: usize) -> Result<Markers, OmError> {

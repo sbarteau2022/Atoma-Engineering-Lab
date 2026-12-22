@@ -1,0 +1,9 @@
+Plan and implementation: split `describe` into named helpers without changing behaviour:
+
+- `AttentionGeometry` struct plus `attention_geometry(&Cfg, Option<&DescriptionFamily>, bool, u32) -> Result<AttentionGeometry, OmError>`: reads attention heads, K/V heads, head dims, sliding window, and query scale.
+- `feed_forward_setup(&Cfg, usize, Option<&str>, Option<&str>, &str) -> Result<(u32, Vec<bool>, bool), OmError>`: expert count, `mlp_only_layers`, hybrid flag.
+- `kv_sharing(&Cfg, usize) -> Result<(usize, usize), OmError>`: cross-layer K/V sharing validation.
+- `build_layers(...)` : the per-layer construction loop, including attention, gated-delta, Mamba2, and MLP layers.
+- `read_dtype(&Cfg) -> Result<Option<Dtype>, OmError>`: torch/dtype parsing.
+
+`describe` now orchestrates these helpers in the original order. All `om-discover` tests pass.

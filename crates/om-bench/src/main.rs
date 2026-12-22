@@ -18,13 +18,16 @@ usage: om-bench mem3 measure <edge file>
        om-bench mem3 run <graphs-dir> --out <dir>
        om-bench mem3 read <raw-dir>
        om-bench sig run <edge file> --out <dir>
-       om-bench sig read <dir>";
+       om-bench sig read <dir>
+       om-bench dim run <edge file> --out <dir>
+       om-bench dim read <raw file>...";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("mem3") => dispatch_mem3(&args[1..]),
         Some("sig") => dispatch_sig(&args[1..]),
+        Some("dim") => dispatch_dim(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -44,6 +47,55 @@ fn dispatch_mem3(rest: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// PR-DIM-1: `dim run` fits one graph and writes `<edge file stem>.raw.txt`;
+/// `dim read` prints the reading over every raw file given.
+fn dispatch_dim(rest: &[String]) -> ExitCode {
+    let done = match rest.first().map(String::as_str) {
+        Some("run") => match split_out(&rest[1..]) {
+            Some((pos, out)) if pos.len() == 1 => dim_run(&PathBuf::from(&pos[0]), &out),
+            _ => Err(USAGE.to_string()),
+        },
+        Some("read") if rest.len() > 1 => dim_read(&rest[1..]),
+        _ => Err(USAGE.to_string()),
+    };
+    match done {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("refused: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn dim_run(edges: &std::path::Path, out: &std::path::Path) -> Result<String, String> {
+    let bytes = std::fs::read(edges).map_err(|e| format!("{}: {e}", edges.display()))?;
+    let stem = edges
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("the edge file has no name")?;
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let raw = om_bench::dims::run(&bytes, threads).map_err(|e| e.to_string())?;
+    let to = out.join(format!("{stem}.raw.txt"));
+    std::fs::create_dir_all(out)
+        .and_then(|()| std::fs::write(&to, raw))
+        .map_err(|e| format!("{}: {e}", to.display()))?;
+    Ok(format!("{}\n", to.display()))
+}
+
+fn dim_read(files: &[String]) -> Result<String, String> {
+    let mut graphs = Vec::new();
+    for f in files {
+        let path = PathBuf::from(f);
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or(f);
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("{f}: {e}"))?;
+        graphs.push((name.trim_end_matches(".raw.txt").to_string(), text));
+    }
+    om_bench::dims::read(&graphs).map_err(|e| e.to_string())
 }
 
 /// PR-SIG-1 (packet M-9): `sig run` fits and writes `raw.txt`; `sig read` prints the reading.

@@ -1,0 +1,8 @@
+Trial mint of 2026-12-22 into a throwaway mind (deleted after), cloud container, om-loop built with --features mind.
+om-loop mind open --dir M                                  atoms 0
+om-loop mind mint --class x --trajectory (3 payloads)      exit 0; the atoms of c3 session s010 (evidence/harness/enrol/c3-s010), a held-out session: not to be kept
+om-loop mind mint --class h (80 payloads)                  exit 0; the kept rows of c1-dev-16-steps.receipt.txt
+om-loop mind mint --class h (the same 80 again)            the same atom ids, no new atom
+om-loop mind open --dir M                                  buckets_read 76, atoms 83, links 0, trajectories 1, dangling_links 0, broken_trajectories 0
+digest d542296bb00109e8349f59e37f46c3ced08f1130af45c1062a5786e240d358aa
+om-loop mind show, first H atom: class Hidden, payload 4156 bytes, address_q32_31 2147483648 0 0 0 phase 0 0 version 0 (unplaced)

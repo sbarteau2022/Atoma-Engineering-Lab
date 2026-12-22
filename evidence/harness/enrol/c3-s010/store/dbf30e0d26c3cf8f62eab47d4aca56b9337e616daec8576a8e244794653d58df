@@ -1,0 +1,6 @@
+pub(crate) struct ConfigNumerics {
+    pub numerics: ModelNumerics,
+    pub experts: Fact<ExpertGeometry>,
+    pub conventions: Vec<Convention>,
+    pub quantization: Option<Quantization>,
+}
