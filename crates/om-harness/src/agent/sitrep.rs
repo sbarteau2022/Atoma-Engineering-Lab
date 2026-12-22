@@ -151,6 +151,28 @@
 //!   cuts it, and lists the earlier ones, newest first, in the cuttable
 //!   section `user_turns`; `report_recall` recalls any of them by entry.
 //!
+//! And, for packet HAR-YIELD (facts version 6, used only when the plan's
+//! turns end with a text reply, so every other run keeps its version 3, 4
+//! or 5 bytes):
+//!
+//! - text yields: every `TextYield` entry in chain order, with its model
+//!   turn, the user turn it answered, the reply's digest and length (the
+//!   text checked against the stored reply of that turn's receipt, which
+//!   must hold no call and not be cut) and what the source answered. The
+//!   render lists them, newest first, in the cuttable section
+//!   `text_yields`; the turn policy fact names no yield tool.
+//!
+//! And, for packet HAR-LATE (facts version 7, used only when the plan
+//! offers a tool from a later user turn):
+//!
+//! - later tools: each tool and the user turn it is offered from, as the
+//!   plan states them. Verification checks each call against them: a call
+//!   of such a tool before its turn must be refused `not_yet_offered`
+//!   naming the plan's turn, and that refusal is wrong at or after it. The
+//!   report's fixed part says of each, under the current user turn, whether
+//!   it is offered now or not yet, so a reset's report states the tools as
+//!   offered at that point.
+//!
 //! # What the record cannot tell, and is therefore absent
 //!
 //! None of these is filled with a stand-in:
@@ -265,10 +287,10 @@ use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind, ToolId};
 use om_ir::harness_loop::{
     decode_note, decode_span, encode_note, note_fields, ArgFault, ArgValue, AttemptFault, CallArgs,
     CallRecord, CallRefusal, CodeFault, Disposition, EntryKind, GateResult, GraphFault, InputPoint,
-    LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply,
-    ModelRequest, NativeCall, NoteKind, ParamType, PathFault, ResetMemory, SchemaWhy, SkipCause,
-    SummaryLabel, TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnSource, YieldNext,
-    MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
+    LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message,
+    ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, ParamType, PathFault,
+    ResetMemory, SchemaWhy, SkipCause, SummaryLabel, TokenCeiling, ToolTarget, TurnBody, TurnFrom,
+    TurnShape, TurnSource, YieldNext, MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 use std::fs;
@@ -294,6 +316,33 @@ pub const SITREP_VERSION_SLICED: u16 = 4;
 /// the user turns. A run with no turn policy keeps its version 3 or 4
 /// bytes.
 pub const SITREP_VERSION_TURNS: u16 = 5;
+/// The facts encoding version of a run whose turns end with a text reply
+/// (packet HAR-YIELD): version 5 with an empty yield tool name (the plan
+/// has none), then the text yields. A run under a yield tool keeps its
+/// version 5 bytes.
+pub const SITREP_VERSION_TEXT_YIELDS: u16 = 6;
+/// The facts encoding version of a run whose plan offers a tool from a
+/// later user turn (packet HAR-LATE): version 6's layout with the text
+/// yields always written (an empty list under a yield tool), then the
+/// later tools (`count:u32 (name:bytes from_turn:u32)*`, the plan's
+/// order). A run with no later tool keeps its version 3 to 6 bytes.
+pub const SITREP_VERSION_LATER_TOOLS: u16 = 7;
+
+/// A user turn that a reply with no tool call yielded (packet HAR-YIELD),
+/// from its `TextYield` entry, checked against the turn's reply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextYieldFact {
+    /// The model turn whose reply yielded.
+    pub turn: u32,
+    /// The user turn it answered.
+    pub user_turn: u32,
+    /// SHA-256 of the reply's text (in the store) and its length.
+    pub reply: Digest32,
+    pub reply_len: u64,
+    pub next: YieldNext,
+    /// The `TextYield` entry.
+    pub at: At,
+}
 
 /// A user turn the session received (packet HAR-TURN), from its
 /// `UserTurn` entry, with its text read from the store.
@@ -313,11 +362,17 @@ pub struct UserTurnFact {
 /// The turn rule of the plan (packet HAR-TURN).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TurnsPolicyFact {
+    /// The plan's yield tool; empty under text yields, whose plan has none.
     pub yield_tool: Vec<u8>,
+    /// Packet HAR-YIELD: a reply with no tool call yields the turn.
+    pub text_yields: bool,
     /// `Some(n)`: n turns listed in the plan after the task; `None`: the
     /// turns come from the port named `port`.
     pub listed: Option<u32>,
     pub port: Option<Vec<u8>>,
+    /// Packet HAR-LATE: the tools the plan offers only from a later user
+    /// turn, with that turn, in the plan's order (by name).
+    pub later_tools: Vec<(Vec<u8>, u32)>,
 }
 
 /// The slice a run is scoped to (packet CTX-3), from its plan.
@@ -520,6 +575,23 @@ pub enum CallOutcome {
         reply: Digest32,
         next: YieldNext,
     },
+    /// The library answered a query (packet LIB-PORT): the library, the
+    /// query's digest (its bytes are in the store and are the reply's),
+    /// the answer in the store, and the counts.
+    LibraryQueried {
+        library: Digest32,
+        query: Digest32,
+        raw: Digest32,
+        answer: Digest32,
+        hits: u32,
+        shown: u32,
+    },
+    /// The library gave no usable answer (packet LIB-PORT).
+    LibraryFailed {
+        library: Digest32,
+        query: Digest32,
+        fault: LibraryFault,
+    },
 }
 
 /// The three ways a call is reported.
@@ -550,6 +622,7 @@ impl CallOutcome {
             },
             CallOutcome::ExecutorFailed
             | CallOutcome::MemoryFailed { .. }
+            | CallOutcome::LibraryFailed { .. }
             | CallOutcome::Yielded {
                 next: YieldNext::SourceFailed,
                 ..
@@ -567,6 +640,7 @@ impl CallOutcome {
             | CallOutcome::GraphWalked { .. }
             | CallOutcome::SymbolRead { .. }
             | CallOutcome::SeamWalked { .. }
+            | CallOutcome::LibraryQueried { .. }
             | CallOutcome::Yielded {
                 next: YieldNext::Delivered | YieldNext::Ended,
                 ..
@@ -657,7 +731,9 @@ pub struct GateRow {
 /// Every finish attempt of the run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GateTable {
-    /// The name of the plan's `finish` tool.
+    /// The name of the plan's `finish` tool; empty for a plan that declares
+    /// none (packet HAR-SUITE-TOOLS, plan version 17), which no tool's name
+    /// is, so the facts of such a run need no version of their own.
     pub finish_tool: Vec<u8>,
     /// The verifier the plan names, if any.
     pub verifier: Option<Vec<u8>>,
@@ -970,6 +1046,9 @@ pub struct SitrepFacts {
     /// Packet HAR-TURN (facts version 5): every user turn received, in
     /// order; empty under a plan with no turn policy.
     pub user_turns: Vec<UserTurnFact>,
+    /// Packet HAR-YIELD (facts version 6): every text yield, in order;
+    /// empty under a plan without text yields.
+    pub text_yields: Vec<TextYieldFact>,
 }
 
 // ------------------------------------------------------- reading the folder
@@ -1278,6 +1357,30 @@ fn outcome_of(d: &Disposition, path: Vec<u8>, name: Vec<u8>) -> CallOutcome {
             seams: *seams,
             listed: *listed,
         },
+        Disposition::LibraryQueried {
+            library,
+            query,
+            raw,
+            answer,
+            hits,
+            shown,
+        } => CallOutcome::LibraryQueried {
+            library: *library,
+            query: *query,
+            raw: *raw,
+            answer: *answer,
+            hits: *hits,
+            shown: *shown,
+        },
+        Disposition::LibraryFailed {
+            library,
+            query,
+            fault,
+        } => CallOutcome::LibraryFailed {
+            library: *library,
+            query: *query,
+            fault: *fault,
+        },
     }
 }
 
@@ -1498,6 +1601,8 @@ fn code_call_names<S: DeliverableStore + ?Sized>(
         | Disposition::Noted { .. }
         | Disposition::Memory { .. }
         | Disposition::MemoryFailed { .. }
+        | Disposition::LibraryQueried { .. }
+        | Disposition::LibraryFailed { .. }
         | Disposition::Restated { .. }
         | Disposition::ReportRecalled { .. }
         | Disposition::FileRead { .. }
@@ -1645,6 +1750,8 @@ fn file_read_path<S: DeliverableStore + ?Sized>(
         | Disposition::Noted { .. }
         | Disposition::Memory { .. }
         | Disposition::MemoryFailed { .. }
+        | Disposition::LibraryQueried { .. }
+        | Disposition::LibraryFailed { .. }
         | Disposition::Restated { .. }
         | Disposition::ReportRecalled { .. }
         | Disposition::GraphWalked { .. }
@@ -1655,7 +1762,7 @@ fn file_read_path<S: DeliverableStore + ?Sized>(
 }
 
 /// The string argument `name` of a parsed call, or `None`.
-fn text_value<'v>(call: &'v NativeCall, name: &[u8]) -> Option<&'v [u8]> {
+pub(crate) fn text_value<'v>(call: &'v NativeCall, name: &[u8]) -> Option<&'v [u8]> {
     match &call.args {
         CallArgs::Parsed { values, .. } => values.iter().find_map(|(n, v)| match v {
             ArgValue::Str(s) if n.as_slice() == name => Some(s.as_slice()),
@@ -1663,7 +1770,10 @@ fn text_value<'v>(call: &'v NativeCall, name: &[u8]) -> Option<&'v [u8]> {
             | ArgValue::Int(_)
             | ArgValue::Bool(_)
             | ArgValue::Null
-            | ArgValue::Other(_) => None,
+            | ArgValue::Other(_)
+            | ArgValue::Num(_)
+            | ArgValue::List(_)
+            | ArgValue::Map(_) => None,
         }),
         CallArgs::Malformed(_) => None,
     }
@@ -1678,7 +1788,10 @@ fn int_value(call: &NativeCall, name: &[u8]) -> Option<i64> {
             | ArgValue::Str(_)
             | ArgValue::Bool(_)
             | ArgValue::Null
-            | ArgValue::Other(_) => None,
+            | ArgValue::Other(_)
+            | ArgValue::Num(_)
+            | ArgValue::List(_)
+            | ArgValue::Map(_) => None,
         }),
         CallArgs::Malformed(_) => None,
     }
@@ -1741,7 +1854,12 @@ fn policy_fact(plan: &LoopPlan, at: At) -> Result<PolicyFact, OmError> {
     let turns = match &p.turns {
         None => None,
         Some(t) => Some(TurnsPolicyFact {
-            yield_tool: needed(|t| matches!(t, ToolTarget::Yield), "yield")?,
+            yield_tool: if t.text_yields {
+                Vec::new()
+            } else {
+                needed(|t| matches!(t, ToolTarget::Yield), "yield")?
+            },
+            text_yields: t.text_yields,
             listed: match &t.source {
                 TurnSource::Listed(list) => Some(list.len() as u32),
                 TurnSource::Port { .. } => None,
@@ -1750,6 +1868,11 @@ fn policy_fact(plan: &LoopPlan, at: At) -> Result<PolicyFact, OmError> {
                 TurnSource::Listed(_) => None,
                 TurnSource::Port { name } => Some(name.clone()),
             },
+            later_tools: t
+                .later_tools
+                .iter()
+                .map(|l| (l.name.clone(), l.from_turn))
+                .collect(),
         }),
     };
     Ok(PolicyFact {
@@ -1802,7 +1925,8 @@ fn latencies(readings: &[(u32, InputPoint, u64, At)]) -> (Vec<LatencyFact>, Vec<
             InputPoint::TurnStart
             | InputPoint::AfterWait(_)
             | InputPoint::BeforeCall(_)
-            | InputPoint::BeforeWait(_) => continue,
+            | InputPoint::BeforeWait(_)
+            | InputPoint::BeforeEnd(_) => continue,
         };
         if let Some((begin, from)) = reading(readings, *turn, start) {
             if let Some(millis) = end.checked_sub(begin) {
@@ -1873,7 +1997,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         | EntryKind::Served { .. }
         | EntryKind::Reset(_)
         | EntryKind::Handed(_)
-        | EntryKind::UserTurn(_) => {
+        | EntryKind::UserTurn(_)
+        | EntryKind::TextYield(_) => {
             return Err(refuse("the first entry is not an Open", "entry=0"));
         }
     };
@@ -1885,13 +2010,31 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         ));
     }
     let parts = plan.parts();
-    let finish_name = parts
+    // Packet HAR-SUITE-TOOLS: a plan whose turn policy says so declares no
+    // finish tool. Its gate table names none (the empty name, which no tool
+    // has) and no call is a finish, whatever the model named.
+    let no_finish = parts.policy.turns.as_ref().is_some_and(|t| t.no_finish);
+    let finish_name = match parts
         .tools
         .iter()
         .find(|t| matches!(t.target, ToolTarget::Finish))
-        .map(|t| t.offer.name.clone())
-        .ok_or_else(|| refuse("the plan has no finish tool", "the plan check rules it out"))?;
-    let finish_digest = sha256(&finish_name);
+    {
+        Some(t) if !no_finish => t.offer.name.clone(),
+        None if no_finish => Vec::new(),
+        Some(_) => {
+            return Err(refuse(
+                "the plan declares a finish tool and says it has none",
+                "the plan check rules it out",
+            ))
+        }
+        None => {
+            return Err(refuse(
+                "the plan has no finish tool",
+                "the plan check rules it out",
+            ))
+        }
+    };
+    let finish_digest = (!no_finish).then(|| sha256(&finish_name));
     let recall_name = parts
         .tools
         .iter()
@@ -1948,6 +2091,10 @@ fn facts_at<S: DeliverableStore + ?Sized>(
     let mut phase_mark: (usize, usize) = (0, 0);
     let mut port_id: Option<Digest32> = None;
     let mut session_over: Option<(LoopOutcome, u32)> = None;
+    // Packet HAR-YIELD: the text yields, and the one whose model turn's
+    // receipt is still to come.
+    let mut text_yields: Vec<TextYieldFact> = Vec::new();
+    let mut text_yield_due: Option<usize> = None;
 
     for entry in entries {
         let at = At::of(entry);
@@ -1963,7 +2110,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                 | EntryKind::Attempt(_)
                 | EntryKind::Served { .. }
                 | EntryKind::Reset(_)
-                | EntryKind::UserTurn(_) => false,
+                | EntryKind::UserTurn(_)
+                | EntryKind::TextYield(_) => false,
             };
             if !handed {
                 return Err(refuse(
@@ -1974,6 +2122,39 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         }
         match &entry.body().kind {
             EntryKind::Open { .. } => {}
+            EntryKind::TextYield(y) => {
+                let place = |what: &str| refuse(what, format!("entry={}, turn={}", at.seq, y.turn));
+                if !policy.turns.as_ref().is_some_and(|t| t.text_yields) {
+                    return Err(place(
+                        "a text yield entry under a plan whose turns do not end with a text reply",
+                    ));
+                }
+                let turns_so_far = last_turn.map_or(0, |(t, _)| t.turn);
+                if y.turn != turns_so_far + 1
+                    || text_yield_due.is_some()
+                    || turn_due.is_some()
+                    || y.user_turn != user_turns.len() as u32
+                {
+                    return Err(place(
+                        "a text yield entry is not in its place (once in the model turn being made, before the user turn it delivered, for the user turn received last)",
+                    ));
+                }
+                let reply = load(store, &y.reply, "text yield reply", &at)?;
+                if reply.len() as u64 != y.reply_len {
+                    return Err(place(
+                        "a text yield's reply in the store is not the length its entry recorded",
+                    ));
+                }
+                text_yield_due = Some(text_yields.len());
+                text_yields.push(TextYieldFact {
+                    turn: y.turn,
+                    user_turn: y.user_turn,
+                    reply: y.reply,
+                    reply_len: y.reply_len,
+                    next: y.next,
+                    at,
+                });
+            }
             EntryKind::UserTurn(u) => {
                 if policy.turns.is_none() {
                     return Err(refuse(
@@ -2063,6 +2244,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         || h.cut != want.cut
                         || h.file_bytes != want.file_bytes
                         || h.budget_bytes != want.budget_bytes
+                        || h.pins != want.pins
                     {
                         return Err(refuse(
                             "a handed entry is not the handing its reset's graph and file budget give",
@@ -2090,12 +2272,21 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             format!("entry={}, turn={turn}", at.seq),
                         ));
                     }
+                    InputPoint::BeforeEnd(_)
+                        if !plan.parts().policy.live.is_some_and(|l| l.read_before_end) =>
+                    {
+                        return Err(refuse(
+                            "a reading before a model failure closes the run under a plan whose live policy does not ask for it",
+                            format!("entry={}, turn={turn}", at.seq),
+                        ));
+                    }
                     InputPoint::AfterModel(_)
                     | InputPoint::AfterTool(_)
                     | InputPoint::TurnStart
                     | InputPoint::AfterWait(_)
                     | InputPoint::BeforeCall(_)
-                    | InputPoint::BeforeWait(_) => {}
+                    | InputPoint::BeforeWait(_)
+                    | InputPoint::BeforeEnd(_) => {}
                 }
                 last_reading = Some((*elapsed_millis, at));
                 readings.push((*turn, *point, *elapsed_millis, at));
@@ -2521,6 +2712,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Noted { .. }
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
+                        | Disposition::LibraryQueried { .. }
+                        | Disposition::LibraryFailed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -2529,7 +2722,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::GraphWalked { .. }
                         | Disposition::Yielded { .. } => {}
                     }
-                    if record.name == finish_digest {
+                    if Some(record.name) == finish_digest {
                         let detail = match &record.disposition {
                             Disposition::Finished {
                                 summary,
@@ -2554,6 +2747,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             | Disposition::Noted { .. }
                             | Disposition::Memory { .. }
                             | Disposition::MemoryFailed { .. }
+                            | Disposition::LibraryQueried { .. }
+                            | Disposition::LibraryFailed { .. }
                             | Disposition::Restated { .. }
                             | Disposition::ReportRecalled { .. }
                             | Disposition::FileRead { .. }
@@ -2585,6 +2780,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         Disposition::Noted { .. }
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
+                        | Disposition::LibraryQueried { .. }
+                        | Disposition::LibraryFailed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -2665,6 +2862,27 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                                 ));
                             }
                         }
+                    }
+                    // Packet HAR-LATE: a tool offered from a later user
+                    // turn is refused before that turn, and only then.
+                    let answering =
+                        (user_turns.len() as u32 - u32::from(turn_due.is_some())).max(1);
+                    let from_turn = plan.offered_from(&native.call.name);
+                    match &record.disposition {
+                        Disposition::Refused(CallRefusal::NotYetOffered { from_turn: said }) => {
+                            if *said != from_turn || from_turn <= answering {
+                                return Err(place(
+                                    "a not-yet-offered refusal of a tool the plan offers at this user turn, or naming another turn than the plan's",
+                                ));
+                            }
+                        }
+                        Disposition::Refused(_) => {}
+                        _ if from_turn > answering => {
+                            return Err(place(
+                                "a call of a tool before the user turn the plan offers it from that the loop did not refuse",
+                            ));
+                        }
+                        _ => {}
                     }
                     // Packet HAR-TURN: a yield, and the refusal of a yield
                     // beside other calls.
@@ -2748,6 +2966,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Noted { .. }
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
+                        | Disposition::LibraryQueried { .. }
+                        | Disposition::LibraryFailed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -2824,6 +3044,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::SymbolRead { .. }
                         | Disposition::SeamWalked { .. }
                         | Disposition::GraphWalked { .. }
+                        | Disposition::LibraryQueried { .. }
+                        | Disposition::LibraryFailed { .. }
                         | Disposition::Yielded { .. } => None,
                     };
                     if let Some((op, m, answer)) = memory_call {
@@ -2890,6 +3112,86 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             at,
                         });
                     }
+                    // Packet LIB-PORT: a library call. Nothing of it is
+                    // taken on trust: the tool, the library, the query and
+                    // the answer are each checked against the plan and the
+                    // store, and the count shown is rebuilt.
+                    let library_call = match &record.disposition {
+                        Disposition::LibraryQueried {
+                            library,
+                            query,
+                            raw,
+                            answer,
+                            hits,
+                            shown,
+                        } => Some((*library, *query, Some((*answer, *raw, *hits, *shown)))),
+                        Disposition::LibraryFailed { library, query, .. } => {
+                            Some((*library, *query, None))
+                        }
+                        Disposition::Refused(_)
+                        | Disposition::Gated { .. }
+                        | Disposition::Ran { .. }
+                        | Disposition::ExecutorFailed { .. }
+                        | Disposition::Finished { .. }
+                        | Disposition::FinishRefused { .. }
+                        | Disposition::Recalled { .. }
+                        | Disposition::Noted { .. }
+                        | Disposition::Memory { .. }
+                        | Disposition::MemoryFailed { .. }
+                        | Disposition::Restated { .. }
+                        | Disposition::ReportRecalled { .. }
+                        | Disposition::FileRead { .. }
+                        | Disposition::SymbolRead { .. }
+                        | Disposition::SeamWalked { .. }
+                        | Disposition::GraphWalked { .. }
+                        | Disposition::Yielded { .. } => None,
+                    };
+                    if let Some((library, query, answer)) = library_call {
+                        let Some(lp) = &plan.parts().policy.library else {
+                            return Err(place("a library call under a plan that names no library"));
+                        };
+                        let is_tool = plan.parts().tools.iter().any(|t| {
+                            matches!(t.target, ToolTarget::LibraryQuery)
+                                && t.offer.name == native.call.name
+                        });
+                        if !is_tool {
+                            return Err(place(
+                                "a library call's tool is not the plan's library tool",
+                            ));
+                        }
+                        if library != lp.library {
+                            return Err(place(
+                                "a library call names another library than the plan's",
+                            ));
+                        }
+                        let asked = load(store, &query, "library query", &at)?;
+                        if text_value(native, b"query") != Some(asked.as_slice()) {
+                            return Err(place(
+                                "a library call's stored query is not the reply's query argument",
+                            ));
+                        }
+                        if let Some((digest, raw, hits, shown)) = answer {
+                            let bytes = load(store, &digest, "library answer", &at)?;
+                            let decoded = LibraryAnswer::decode(&bytes)?;
+                            if decoded.encode()? != bytes {
+                                return Err(place(
+                                    "a library answer in the store is not in its one encoding",
+                                ));
+                            }
+                            let (_, again) =
+                                shown::library_text(&decoded, &digest, lp.max_shown_bytes as usize);
+                            if decoded.library != lp.library
+                                || decoded.raw != raw
+                                || decoded.hits.len() > lp.max_hits as usize
+                                || decoded.hits.len() != hits as usize
+                                || again != shown
+                            {
+                                return Err(place(
+                                    "a library answer does not fit its call (another library or raw reply, more hits than the plan's bound, or other counts than the record's)",
+                                ));
+                            }
+                        }
+                    }
                     // The attempt at the gate.
                     let measured = match &record.disposition {
                         Disposition::Finished { pass: Some(p), .. } => Some(GateResult::Passed(*p)),
@@ -2905,6 +3207,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Noted { .. }
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
+                        | Disposition::LibraryQueried { .. }
+                        | Disposition::LibraryFailed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -2987,6 +3291,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::Noted { .. }
                         | Disposition::Memory { .. }
                         | Disposition::MemoryFailed { .. }
+                        | Disposition::LibraryQueried { .. }
+                        | Disposition::LibraryFailed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -3005,6 +3311,60 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         outcome,
                         at,
                     });
+                }
+                // Packet HAR-YIELD: the text yield of this model turn, if
+                // any, against its reply and the user turn it delivered.
+                if let Some(i) = text_yield_due.take() {
+                    let y = &text_yields[i];
+                    let place = |what: &str| {
+                        refuse(
+                            what,
+                            format!("entry={}, turn={}, text_yield={}", at.seq, t.turn, y.at.seq),
+                        )
+                    };
+                    let Some(reply) = &reply else {
+                        return Err(place("a text yield in a model turn with no reply"));
+                    };
+                    if y.turn != t.turn
+                        || t.shape != TurnShape::Normal
+                        || !reply.calls.is_empty()
+                        || reply.truncated
+                        || sha256(&reply.text) != y.reply
+                    {
+                        return Err(place(
+                            "a text yield whose model turn is not a normal turn with an uncut reply that holds no call, or whose reply text is not the one stored",
+                        ));
+                    }
+                    let Some(tp) = &policy.turns else {
+                        return Err(place("a text yield under a plan with no turn policy"));
+                    };
+                    let current = y.user_turn;
+                    let delivered = turn_due.take();
+                    match y.next {
+                        YieldNext::Delivered => {
+                            if delivered != Some(current + 1) {
+                                return Err(place(
+                                    "a delivered text yield with no user turn entry in its model turn",
+                                ));
+                            }
+                        }
+                        YieldNext::Ended => {
+                            if delivered.is_some() || tp.listed.is_some_and(|n| n + 1 != current) {
+                                return Err(place(
+                                    "a text yield ended the session with a turn received, or with listed turns left",
+                                ));
+                            }
+                            session_over = Some((LoopOutcome::TurnsDone, t.turn));
+                        }
+                        YieldNext::SourceFailed => {
+                            if delivered.is_some() || tp.listed.is_some() {
+                                return Err(place(
+                                    "a text yield's source failed with a turn received, or under listed turns (which cannot fail)",
+                                ));
+                            }
+                            session_over = Some((LoopOutcome::TurnSourceFailed, t.turn));
+                        }
+                    }
                 }
                 if let Some(due) = turn_due {
                     return Err(refuse(
@@ -3237,6 +3597,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
             new: sl.new.clone(),
         }),
         user_turns,
+        text_yields,
     })
 }
 
@@ -3385,6 +3746,8 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
         | Disposition::Noted { .. }
         | Disposition::Memory { .. }
         | Disposition::MemoryFailed { .. }
+        | Disposition::LibraryQueried { .. }
+        | Disposition::LibraryFailed { .. }
         | Disposition::FileRead { .. }
         | Disposition::SymbolRead { .. }
         | Disposition::SeamWalked { .. }
@@ -3432,6 +3795,8 @@ fn check_graph_call<S: DeliverableStore + ?Sized>(
         | Disposition::Noted { .. }
         | Disposition::Memory { .. }
         | Disposition::MemoryFailed { .. }
+        | Disposition::LibraryQueried { .. }
+        | Disposition::LibraryFailed { .. }
         | Disposition::Restated { .. }
         | Disposition::ReportRecalled { .. }
         | Disposition::FileRead { .. }
@@ -3497,6 +3862,8 @@ fn check_graph_call<S: DeliverableStore + ?Sized>(
             | Disposition::Noted { .. }
             | Disposition::Memory { .. }
             | Disposition::MemoryFailed { .. }
+            | Disposition::LibraryQueried { .. }
+            | Disposition::LibraryFailed { .. }
             | Disposition::Restated { .. }
             | Disposition::ReportRecalled { .. }
             | Disposition::FileRead { .. }
@@ -3670,6 +4037,11 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
                 SchemaWhy::TooLong => 0x05,
                 SchemaWhy::NotText => 0x06,
                 SchemaWhy::Empty => 0x07,
+                SchemaWhy::NotListed => 0x08,
+                SchemaWhy::TooFew => 0x09,
+                SchemaWhy::TooMany => 0x0a,
+                SchemaWhy::TooDeep => 0x0b,
+                SchemaWhy::NumberForm => 0x0c,
             });
         }
         CallRefusal::FinishBesideOthers => e.u8(0x04),
@@ -3735,6 +4107,10 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
             e.u64(*entries);
         }
         CallRefusal::YieldBesideOthers => e.u8(0x14),
+        CallRefusal::NotYetOffered { from_turn } => {
+            e.u8(0x16);
+            e.u32(*from_turn);
+        }
         CallRefusal::CodeRefused { fault, graph } => {
             e.u8(0x15);
             match fault {
@@ -3970,6 +4346,40 @@ fn put_call_outcome(e: &mut Enc, o: &CallOutcome) {
             e.digest(reply);
             e.u8(yield_next_tag(*next));
         }
+        // Packet LIB-PORT: tags 0x12 and 0x13, which only a run under a
+        // library policy writes.
+        CallOutcome::LibraryQueried {
+            library,
+            query,
+            raw,
+            answer,
+            hits,
+            shown,
+        } => {
+            e.u8(0x12);
+            e.digest(library);
+            e.digest(query);
+            e.digest(raw);
+            e.digest(answer);
+            e.u32(*hits);
+            e.u32(*shown);
+        }
+        CallOutcome::LibraryFailed {
+            library,
+            query,
+            fault,
+        } => {
+            e.u8(0x13);
+            e.digest(library);
+            e.digest(query);
+            e.u8(match fault {
+                LibraryFault::Unreachable => 0x01,
+                LibraryFault::TlsRefused => 0x02,
+                LibraryFault::Refused => 0x03,
+                LibraryFault::BadReply => 0x04,
+                LibraryFault::NotAsked => 0x05,
+            });
+        }
     }
 }
 
@@ -4079,7 +4489,17 @@ impl SitrepFacts {
         let mut e = Enc(Vec::new());
         e.0.extend_from_slice(SITREP_MAGIC);
         let turned = self.policy.turns.is_some();
-        e.u16(if turned {
+        let later = self
+            .policy
+            .turns
+            .as_ref()
+            .is_some_and(|t| !t.later_tools.is_empty());
+        let text_yields = self.policy.turns.as_ref().is_some_and(|t| t.text_yields);
+        e.u16(if later {
+            SITREP_VERSION_LATER_TOOLS
+        } else if text_yields {
+            SITREP_VERSION_TEXT_YIELDS
+        } else if turned {
             SITREP_VERSION_TURNS
         } else if self.slice.is_some() {
             SITREP_VERSION_SLICED
@@ -4417,6 +4837,26 @@ impl SitrepFacts {
                 e.at(&u.at);
             }
         }
+        // Packet HAR-YIELD (version 6, and 7 as written).
+        if text_yields || later {
+            e.count(self.text_yields.len());
+            for y in &self.text_yields {
+                e.u32(y.turn);
+                e.u32(y.user_turn);
+                e.digest(&y.reply);
+                e.u64(y.reply_len);
+                e.u8(yield_next_tag(y.next));
+                e.at(&y.at);
+            }
+        }
+        // Packet HAR-LATE (version 7 only).
+        if let (true, Some(t)) = (later, &self.policy.turns) {
+            e.count(t.later_tools.len());
+            for (name, from_turn) in &t.later_tools {
+                e.bytes(name);
+                e.u32(*from_turn);
+            }
+        }
         e.0
     }
 
@@ -4593,6 +5033,15 @@ pub fn verify<S: DeliverableStore + ?Sized>(
         same!(n, h, d, index, after_turn, text, digest, from, at);
         Ok(())
     })?;
+    same_list(
+        "text_yields",
+        &held.text_yields,
+        &d.text_yields,
+        |n, h, d| {
+            same!(n, h, d, turn, user_turn, reply, reply_len, next, at);
+            Ok(())
+        },
+    )?;
     for (name, h, r) in [
         ("phases.research", &held.phases.research, &d.phases.research),
         (
@@ -4728,17 +5177,20 @@ fn quote(bytes: &[u8]) -> String {
 /// where it came from, and its text quoted (a turn is not injected
 /// unquoted, so no line of it can pass for the report's structure).
 fn current_turn_text(facts: &SitrepFacts, tp: &TurnsPolicyFact) -> String {
+    // Packet HAR-YIELD: under text yields the plan has no yield tool; the
+    // line says what ends a turn instead.
+    let ends = if tp.text_yields {
+        "a reply with no tool call ends it".to_string()
+    } else {
+        format!("yield tool {}", quote(&tp.yield_tool))
+    };
     let Some(u) = facts.user_turns.last() else {
-        return format!(
-            "== current user turn: none received (yield tool {})\n",
-            quote(&tp.yield_tool)
-        );
+        return format!("== current user turn: none received ({ends})\n");
     };
     let mut text = format!(
-        "== current user turn {} of {} received (yield tool {}; {}; sha256={}, {} bytes; {})\n",
+        "== current user turn {} of {} received ({ends}; {}; sha256={}, {} bytes; {})\n",
         u.index,
         facts.user_turns.len(),
-        quote(&tp.yield_tool),
         turn_source_text(tp),
         u.digest,
         u.text.len(),
@@ -4748,6 +5200,19 @@ fn current_turn_text(facts: &SitrepFacts, tp: &TurnsPolicyFact) -> String {
         text.push_str("  the goal above (the task) is the current user turn\n");
     } else {
         text.push_str(&format!("  {}\n", quote(&u.text)));
+    }
+    // Packet HAR-LATE: the tools as offered at this point, so a report
+    // after a reset says which tools the next request carries.
+    for (name, from_turn) in &tp.later_tools {
+        let now = if u.index >= *from_turn {
+            "offered now"
+        } else {
+            "not offered yet"
+        };
+        text.push_str(&format!(
+            "  tool {} is offered from user turn {from_turn}: {now}\n",
+            quote(name)
+        ));
     }
     text
 }
@@ -4780,6 +5245,25 @@ fn user_turn_line(u: &UserTurnFact) -> String {
         u.digest,
         quote(&u.text),
         at_text(&u.at)
+    )
+}
+
+/// A text yield's line (packet HAR-YIELD): the same facts a yield call's
+/// line states (the user turn, the reply's digest, what the source
+/// answered), with the reply's length and the model turn.
+fn text_yield_line(y: &TextYieldFact) -> String {
+    format!(
+        "  model turn {} yielded user turn {} with a reply holding no tool call; reply sha256={}, {} bytes; {}; {}\n",
+        y.turn,
+        y.user_turn,
+        y.reply,
+        y.reply_len,
+        match y.next {
+            YieldNext::Delivered => "the next user turn arrived",
+            YieldNext::Ended => "no user turn was left",
+            YieldNext::SourceFailed => "the turn source failed",
+        },
+        at_text(&y.at)
     )
 }
 
@@ -4840,6 +5324,11 @@ fn refusal_name(r: &CallRefusal) -> String {
                 SchemaWhy::TooLong => "too_long",
                 SchemaWhy::NotText => "not_text",
                 SchemaWhy::Empty => "empty",
+                SchemaWhy::NotListed => "not_listed",
+                SchemaWhy::TooFew => "too_few",
+                SchemaWhy::TooMany => "too_many",
+                SchemaWhy::TooDeep => "too_deep",
+                SchemaWhy::NumberForm => "number_form",
             }
         ),
         CallRefusal::FinishBesideOthers => "finish_beside_others".to_string(),
@@ -4888,6 +5377,9 @@ fn refusal_name(r: &CallRefusal) -> String {
             }
         ),
         CallRefusal::YieldBesideOthers => "yield_beside_others".to_string(),
+        CallRefusal::NotYetOffered { from_turn } => {
+            format!("not_yet_offered from_user_turn={from_turn}")
+        }
         CallRefusal::CodeRefused { fault, graph } => format!(
             "code_refused {} (code graph sha256={graph})",
             match fault {
@@ -5071,6 +5563,24 @@ fn call_line(c: &CallFact) -> String {
                 YieldNext::Ended => "no user turn was left",
                 YieldNext::SourceFailed => "the turn source failed",
             }
+        ),
+        CallOutcome::LibraryQueried {
+            library,
+            query,
+            raw,
+            answer,
+            hits,
+            shown,
+        } => format!(
+            "library queried; {shown} of {hits} hits shown; library sha256={library}; query sha256={query}; raw reply sha256={raw}; answer sha256={answer}"
+        ),
+        CallOutcome::LibraryFailed {
+            library,
+            query,
+            fault,
+        } => format!(
+            "the library gave no answer ({}); library sha256={library}; query sha256={query}",
+            fault.word()
         ),
     };
     format!(
@@ -5657,6 +6167,20 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
                 .collect(),
         });
     }
+    // Packet HAR-YIELD: the replies that yielded, newest first.
+    if facts.policy.turns.as_ref().is_some_and(|t| t.text_yields) {
+        sections.push(Section {
+            name: "text_yields",
+            title: "replies with no tool call that yielded a user turn, newest first".to_string(),
+            items: facts
+                .text_yields
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, y)| (i, text_yield_line(y), y.at))
+                .collect(),
+        });
+    }
     let failures = facts.failures();
     sections.push(Section {
         name: "failures",
@@ -5951,15 +6475,24 @@ pub fn render_with(
             }
         }
     }
-    fixed.push_str(&format!(
-        "== gate table: finish tool {}, {} ({} attempts)\n",
-        quote(&facts.gates.finish_tool),
-        match &facts.gates.verifier {
-            Some(v) => format!("verifier {}", quote(v)),
-            None => "no verifier: a finish is a claim, not judged".to_string(),
-        },
-        facts.gates.rows.len()
-    ));
+    if facts.gates.finish_tool.is_empty() {
+        // Packet HAR-SUITE-TOOLS: the plan declares no finish tool, and the
+        // line names none.
+        fixed.push_str(&format!(
+            "== gate table: no gate: the session ends when the user's turns end ({} attempts)\n",
+            facts.gates.rows.len()
+        ));
+    } else {
+        fixed.push_str(&format!(
+            "== gate table: finish tool {}, {} ({} attempts)\n",
+            quote(&facts.gates.finish_tool),
+            match &facts.gates.verifier {
+                Some(v) => format!("verifier {}", quote(v)),
+                None => "no verifier: a finish is a claim, not judged".to_string(),
+            },
+            facts.gates.rows.len()
+        ));
+    }
     for r in &facts.gates.rows {
         fixed.push_str(&gate_line(r));
     }

@@ -5,7 +5,8 @@
 
 use crate::common::*;
 use om_harness::{
-    Executor, ProcessConfig, ProcessExecutor, MAX_OUTPUT_LIMIT, PROCESS_EXECUTOR_SCHEME,
+    check_label, Executor, ProcessConfig, ProcessExecutor, MAX_OUTPUT_LIMIT,
+    PROCESS_EXECUTOR_LABEL_SCHEME, PROCESS_EXECUTOR_SCHEME,
 };
 use om_ir::harness::{Budget, Command, Digest32, Ended, MAX_WALL_MILLIS};
 use om_ir::OmError;
@@ -369,4 +370,123 @@ fn a_bad_configuration_is_refused_with_the_reason() {
         (b"A".to_vec(), b"3".to_vec()),
     ];
     assert!(new(twice).contains("entry=2, key=\"A\", why=the key occurs twice"));
+}
+
+/// Packet DISPATCH-ID: the label scheme. The identity is the documented
+/// hash, with the label where the first scheme has the working directory;
+/// the same label under two directories is one identity, another label is
+/// another, and none is the identity `new` gives the same configuration.
+#[test]
+fn a_labelled_identity_binds_the_label_and_not_the_directory() {
+    let a = TempDir::new("label-a");
+    let b = TempDir::new("label-b");
+    let mut cfg = config(a.path());
+    cfg.env = vec![(b"A".to_vec(), b"1".to_vec())];
+    cfg.max_output_bytes = 4096;
+    let mut elsewhere = cfg.clone();
+    elsewhere.working_dir = b.path().to_path_buf();
+    let label = b"slices/packet-a/run/work";
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"om-harness-process-executor-v2");
+    hasher.update([0u8]);
+    hasher.update((label.len() as u32).to_le_bytes());
+    hasher.update(label);
+    hasher.update(1u32.to_le_bytes());
+    for part in [&b"A"[..], &b"1"[..]] {
+        hasher.update((part.len() as u32).to_le_bytes());
+        hasher.update(part);
+    }
+    hasher.update(4096u64.to_le_bytes());
+    let expected = Digest32(hasher.finalize().into());
+    assert_eq!(
+        PROCESS_EXECUTOR_LABEL_SCHEME,
+        "om-harness-process-executor-v2"
+    );
+
+    let here = ProcessExecutor::labelled(cfg.clone(), label).unwrap();
+    let there = ProcessExecutor::labelled(elsewhere.clone(), label).unwrap();
+    assert_eq!(here.identity(), expected);
+    assert_eq!(there.identity(), expected);
+    let other = ProcessExecutor::labelled(cfg.clone(), b"slices/packet-b/run/work").unwrap();
+    assert_ne!(other.identity(), expected);
+    // The first scheme is untouched: it still binds the directory, and a
+    // label that is the directory's own text gives another identity.
+    let plain = ProcessExecutor::new(cfg.clone()).unwrap();
+    assert_ne!(plain.identity(), expected);
+    assert_ne!(
+        plain.identity(),
+        ProcessExecutor::new(elsewhere).unwrap().identity()
+    );
+    let relative = a.path().to_str().unwrap().trim_start_matches('/');
+    assert_ne!(
+        ProcessExecutor::labelled(cfg.clone(), relative.as_bytes())
+            .unwrap()
+            .identity(),
+        plain.identity()
+    );
+    // The rest of the configuration is bound as before.
+    let mut other_limit = cfg.clone();
+    other_limit.max_output_bytes += 1;
+    let mut other_env = cfg;
+    other_env.env[0].1 = b"2".to_vec();
+    for changed in [other_limit, other_env] {
+        assert_ne!(
+            ProcessExecutor::labelled(changed, label)
+                .unwrap()
+                .identity(),
+            expected
+        );
+    }
+}
+
+/// The label names the directory in the identity only: the commands run in
+/// the real working directory.
+#[test]
+fn a_labelled_executor_runs_in_the_real_directory() {
+    let dir = TempDir::new("label-runs");
+    let exec = ProcessExecutor::labelled(config(dir.path()), b"a/stable/name").unwrap();
+    let (ended, out) = run(&exec, &sh("pwd -P; printf x > made-here"));
+    assert_eq!(ended, Ended::Exited(0));
+    let real = std::fs::canonicalize(dir.path()).unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap().trim_end(),
+        real.to_str().unwrap()
+    );
+    assert!(dir.path().join("made-here").is_file());
+}
+
+/// A label that is empty, absolute, holds a `..` component or a NUL is
+/// refused naming the cause, by the check and by the constructor; names
+/// that only look like those are taken. A configuration `new` refuses is
+/// refused under a good label too.
+#[test]
+fn a_label_that_is_empty_absolute_dotdot_or_nul_is_refused() {
+    let dir = TempDir::new("label-refused");
+    let cases: [(&[u8], &str); 7] = [
+        (b"", "why=it is empty"),
+        (b"/abs/work", "why=it is absolute"),
+        (b"/", "why=it is absolute"),
+        (b"a/../b", "why=it holds a `..` component"),
+        (b"..", "why=it holds a `..` component"),
+        (b"a/b/..", "why=it holds a `..` component"),
+        (b"a\0b", "why=it holds NUL"),
+    ];
+    for (label, why) in cases {
+        let checked = refusal(check_label(label).unwrap_err());
+        assert!(
+            checked.contains("the executor label is not usable") && checked.contains(why),
+            "{label:?}: {checked}"
+        );
+        let made = refusal(ProcessExecutor::labelled(config(dir.path()), label).unwrap_err());
+        assert_eq!(made, checked, "{label:?}");
+    }
+    for label in [&b"a..b/c"[..], b"...", b"a/..b", b"b../c", b".", b"a b/c"] {
+        check_label(label).unwrap();
+        ProcessExecutor::labelled(config(dir.path()), label).unwrap();
+    }
+    let mut bad = config(dir.path());
+    bad.max_output_bytes = 0;
+    let e = refusal(ProcessExecutor::labelled(bad, b"good").unwrap_err());
+    assert!(e.contains("the output limit is outside its range"), "{e}");
 }

@@ -4,7 +4,8 @@
 Checks: the readme-facts counts (ledger rows, frozen preregistrations, crates),
 every ledger row id and PR id the README cites exists in ONE_MIND.md, every
 relative link and backticked crates/ path resolves, every evidence/review file
-named exists. Provenance: written for the README-condense task; consumer is
+named exists, the block markers read by
+scripts/docs/readme_block.py are well formed. Provenance: written for the README-condense task; consumer is
 the scheduled docs agent and CI.
 """
 import re, sys, pathlib
@@ -38,6 +39,12 @@ for link in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", readme):
 for rev in set(re.findall(r"\b([a-z0-9-]+-R15)\b", readme)):
     if not (root / "evidence/review" / f"{rev}.txt").exists():
         bad.append(f"review file missing: evidence/review/{rev}.txt")
+sys.path.insert(0, str(root / "scripts/docs"))
+import readme_block
+try:
+    readme_block.parse(readme.split("\n"))
+except readme_block.BlockError as e:
+    bad.append(f"block markers: {e}")
 import subprocess
 if subprocess.run([sys.executable, str(root / "scripts/docs/gen_index.py"), "--check"]).returncode:
     bad.append("ONE_MIND.md contents index is stale: run scripts/docs/gen_index.py")

@@ -636,6 +636,143 @@ fn an_mcp_server_that_is_not_the_pinned_one_or_lacks_the_tool_is_refused_before_
     assert!(String::from_utf8_lossy(&result.stderr).contains("needs --mcp-server-sha256"));
 }
 
+/// Packet HAR-OFFER: a tool whose schema has a bounded number with a
+/// default, an array of numbers and an object, offered through the command
+/// from the real test server and called by the scripted peer, once correctly
+/// and four times wrongly. The correct call reaches the server with its
+/// arguments in the canonical form; each wrong one is refused by the loop
+/// with the reason and path of its first fault and never reaches the server.
+#[test]
+fn a_typed_mcp_tool_is_offered_checked_and_called_through_the_command() {
+    use om_ir::harness_loop::{CallRefusal, ParamType, SchemaWhy};
+    use sha2::{Digest as _, Sha256};
+    let server = mcp_server_path();
+    let digest = file_sha256(&server).unwrap().to_string();
+    let wrong = [
+        ("m2", r#"{"points":[1],"box":{"w":1,"h":2},"scale":10.5}"#),
+        ("m3", r#"{"points":[1,"2"],"box":{"w":1,"h":2}}"#),
+        ("m4", r#"{"points":[1],"box":{"w":1}}"#),
+        ("m5", r#"{"points":[],"box":{"w":1,"h":2}}"#),
+    ];
+    let mut second = String::from("calls");
+    for (id, args) in wrong {
+        second.push_str(&format!("\t{id}\tmeasure\t{args}"));
+    }
+    let peer = Peer::start(&[
+        "call\tm1\tmeasure\t{\"points\": [0.5, 2e0], \"box\": {\"w\": 1, \"h\": 2}}",
+        &second,
+        "finish-call",
+    ]);
+    let dir = TempDir::new("har-offer-mcp");
+    let out = dir.path().join("run");
+    let result = om_loop(
+        &peer,
+        &out,
+        &task_file(&dir, "Measure the points."),
+        &[
+            "--context-window",
+            "8192",
+            "--tokens-unlimited",
+            "--mcp-server",
+            server.to_str().unwrap(),
+            "--mcp-server-sha256",
+            &digest,
+            "--mcp-arg",
+            "--typed-tools",
+            "--mcp-tool",
+            "measure",
+        ],
+    );
+    ok(&result);
+    let text = run_txt(&out);
+    assert!(text.contains("outcome: Finished"), "{text}");
+    assert!(text.contains("replay: the same chain"), "{text}");
+
+    // The plan is version 13 and carries the types and the default.
+    let plan_bytes = std::fs::read(out.join("plan.bin")).unwrap();
+    assert_eq!(&plan_bytes[12..14], &[13, 0]);
+    let (plan, log) = read_run(&out);
+    let measure = plan
+        .parts()
+        .tools
+        .iter()
+        .find(|t| t.offer.name == b"measure")
+        .expect("measure is offered");
+    let names: Vec<&[u8]> = measure.offer.params.iter().map(|p| &p.name[..]).collect();
+    assert_eq!(names, [&b"box"[..], b"points", b"scale"]);
+    assert!(matches!(
+        measure.offer.params[0].ty,
+        ParamType::Object { .. }
+    ));
+    assert!(matches!(
+        &measure.offer.params[1].ty,
+        ParamType::Array { items, min_items: 1, max_items: 8, .. }
+            if **items == ParamType::Number { min: None, max: None }
+    ));
+    assert_eq!(
+        measure.offer.params[2].ty,
+        ParamType::Number {
+            min: Some(b"0".to_vec()),
+            max: Some(b"10".to_vec())
+        }
+    );
+    assert_eq!(
+        measure.offer.params[2].default,
+        Some(om_ir::harness_loop::ArgValue::Num(b"1.5".to_vec()))
+    );
+    // The model was shown the schema, the default included.
+    let first = String::from_utf8(peer.request_body(1)).unwrap();
+    assert!(
+        first.contains(r#""scale":{"type":"number","minimum":0,"maximum":10,"default":1.5,"description":"a factor"}"#),
+        "{first}"
+    );
+
+    let t = turns(&log);
+    // The correct call ran; the server got the canonical arguments and used
+    // its own default for the absent scale.
+    let Disposition::Ran { ended, output, .. } = &t[0].calls[0].disposition else {
+        panic!("{:?}", t[0].calls[0].disposition);
+    };
+    assert_eq!(*ended, Ended::ToolReturned);
+    let stored =
+        String::from_utf8(std::fs::read(out.join("store").join(output.to_string())).unwrap())
+            .unwrap();
+    assert!(
+        stored.contains(
+            r#"measure got {\"box\":{\"h\":2,\"w\":1},\"points\":[0.5,2e0]}; scale 1.5 (the default)"#
+        ),
+        "{stored}"
+    );
+    // Each wrong call is refused by the loop, naming its path and reason.
+    let field = |path: &str| Digest32(Sha256::digest(path.as_bytes()).into());
+    let expected = [
+        ("scale", SchemaWhy::OutOfRange),
+        ("points[1]", SchemaWhy::WrongType),
+        ("box.h", SchemaWhy::Missing),
+        ("points", SchemaWhy::TooFew),
+    ];
+    assert_eq!(t[1].calls.len(), 4);
+    for (call, (path, why)) in t[1].calls.iter().zip(expected) {
+        assert_eq!(
+            call.disposition,
+            Disposition::Refused(CallRefusal::Schema {
+                field: field(path),
+                why
+            }),
+            "{path}"
+        );
+    }
+    let third = String::from_utf8(peer.request_body(3)).unwrap();
+    for shown in [
+        r#"field=\"scale\", why=outside its range"#,
+        r#"field=\"points[1]\", why=of the wrong type"#,
+        r#"field=\"box.h\", why=required and absent"#,
+        r#"field=\"points\", why=a list with fewer items than its least"#,
+    ] {
+        assert!(third.contains(shown), "{shown}: {third}");
+    }
+}
+
 // ------------------------------------------------------------------ judges
 
 #[test]

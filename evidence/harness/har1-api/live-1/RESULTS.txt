@@ -1,0 +1,61 @@
+PR-HAR-1-API, first live pass: results (2026-12-21 02:41Z to 03:47Z)
+
+Preregistered in ../PREREG.txt (5cdd46e, addendum e62ce5c), pushed before any call to
+each model. Labelled track; it decides nothing under PR-HAR-1. Arm OM-A only; set M,
+PILOT bucket 0, 61 entries; no DEV or HELD-OUT entry was read.
+Build: submit/har1-pilot 85bb24f, om-server (upstream-tls) and om-loop --release.
+Runner: scripts/bench/har1_api_pass.sh (one relay record per entry; adapter as rlrun).
+
+Files here
+  <model>-report.txt   adapter.py report
+  <model>-entries.txt  one line per entry from its record.txt
+  <model>-pass.out     the runner's log (start, end, exit per entry)
+  <model>-join.txt     relay-report harness join per entry
+  <model>-raw.tar.xz   the adapter's results tree and every relay record (ARCHIVES.sha256)
+  Unpack: tar -xJf <model>-raw.tar.xz  ->  <model>/results/PR-HAR-1-API/OM-A/<entry>/, <model>/relay/<entry>/
+
+1. Scores (adapter.py report)
+   model                                   pass     CP upper 95%  own stop, checker fails
+   Beam-1.0-501B-A23B                      17/61    0.4083        35/61
+   nvidia/nemotron-3.5-super-vl-120b-a12b  22/61    0.4937        28/61
+   By category, passes: Beam base 5/21, miss_param 7/15, long_context 5/25;
+                        Nemotron base 10/21, miss_param 5/15, long_context 7/25.
+   FLOORED: no (best arm's CP upper bound above 5%).
+   Endpoint tokens: Beam 3,550,443, Nemotron 5,409,409. Tool calls 582 and 548.
+   Wall per entry: Beam median 12.5 s (max 37.3), Nemotron median 38.9 s (max 150.4).
+   Replies over 512 tokens: 0 and 0.
+
+2. End reasons
+   end                 Beam  Nemotron
+   turns done           41     45      (the turn source's end; checker then decides)
+   context_cap           9     11      (all multi_turn_long_context)
+   Finished (finish)    10      2      (only 1 of these passed, Beam)
+   IdleLimit             1      3
+   step limit, wall      0      0
+
+3. Hypotheses
+   H-API-1 HOLDS. 122 of 122 runs: replay pass, audit complete.
+   H-API-2 HOLDS. 122 of 122 relay records verify; the harness join finds every
+           request (Beam 685 of 685, Nemotron 712 of 712); relay faults: none.
+   H-API-3 HOLDS. Beam 17 of 61 (band 6 to 40).
+   H-API-4 KILLED. context_cap ended 9 of 25 (Beam) and 11 of 25 (Nemotron)
+           long-context entries; predicted at most 3. Beam's largest prompts in those
+           runs were 18,385 to 72,918 endpoint tokens. See F-H1.
+   H-API-5 HOLDS. Nemotron 3.5 Super VL 22 of 61 (band 6 to 40).
+
+4. Findings (harness; sent to the harness thread)
+   F-H1 The 16,384-token cap is binding on live tokens. In multi_turn_long_context the
+        long context arrives as tool results, so the prompt passes om-loop's stop
+        (900/1000 of 16,384) within 1 to 3 user turns: 9 and 11 of 25 entries end at
+        context_cap and all fail. The adapter README expected the cap's removal rule
+        to remove little of this category; on live tokens it removes about 40%. The
+        amendment must either apply its context-cap removal with the run's tokenizer
+        or set the window per model; until then long_context scores measure the cap.
+   F-H2 OM-A's `finish` ends a session before the last user turn. Beam called finish
+        in 10 entries and 9 of those failed with force_terminated; Nemotron in 2.
+        The suite's own runner offers no such tool. (README "OM-A offers shell and
+        finish" names the effect; this is its size.) Beam also called `shell` 8 times.
+   F-H3 IdleLimit ended 1 (Beam) and 3 (Nemotron) entries, all failed. Not yet
+        traced; the raw runs are in the archives.
+   Relay: no finding. Model failures (instance_state_mismatch and the rest) are the
+   checker's verdicts on what the model did, per entry in <model>-entries.txt.

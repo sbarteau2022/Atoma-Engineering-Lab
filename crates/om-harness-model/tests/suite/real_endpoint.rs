@@ -72,6 +72,8 @@ fn tool(name: &str, param: &str, required: bool, target: ToolTarget) -> ToolDecl
                 ty: ParamType::Str { max_bytes: 2000 },
                 description: format!("the {param}").into_bytes(),
                 required,
+                default: None,
+                format: None,
             }],
         },
         target,

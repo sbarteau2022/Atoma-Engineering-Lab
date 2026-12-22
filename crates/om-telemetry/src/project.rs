@@ -40,15 +40,19 @@
 //! Reset entry    reset              TurnStart         (packet CTX-1b)
 //! Handed entry   files_handed                         (packet CTX-2)
 //! UserTurn entry user_turn                            (packet HAR-TURN)
+//! TextYield entry text_yielded                        (packet HAR-YIELD)
 //! Intent entry   intent             BeforeCall(call)
 //! Attempt entry  attempt            AfterTool(call)   (packet LOOP-2)
 //! Turn entry     turn_shape         TurnStart
+//!                tools_offered      TurnStart         (packet HAR-LATE: the first request
+//!                                                      to offer a tool from a later user turn)
 //!                notice_lead        TurnStart         (if a lead notice was added)
 //!                model_retry        AfterWait(k)      (each failed attempt k that another followed)
 //!                model_gave_up                        (a last failed attempt with no reply after it)
 //!                call_refused | call_gated | call_ran | call_executor_failed
 //!                finish_accepted | finish_refused | recall_served
 //!                note_kept | memory_answered | memory_failed
+//!                library_answered | library_failed  (packet LIB-PORT)
 //!                readback_ok | readback_refused  (packet CTX-1b)
 //!                file_read | graph_walked  (packet CTX-2)
 //!                yielded  (packet HAR-TURN)
@@ -210,6 +214,11 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
                 SchemaWhy::TooLong => "schema_too_long",
                 SchemaWhy::NotText => "schema_not_text",
                 SchemaWhy::Empty => "schema_empty",
+                SchemaWhy::NotListed => "schema_not_listed",
+                SchemaWhy::TooFew => "schema_too_few",
+                SchemaWhy::TooMany => "schema_too_many",
+                SchemaWhy::TooDeep => "schema_too_deep",
+                SchemaWhy::NumberForm => "schema_number_form",
             }
             .to_string(),
             None,
@@ -275,6 +284,12 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
             None,
         ),
         CallRefusal::YieldBesideOthers => ("yield_beside_others".to_string(), None, None),
+        // Packet HAR-LATE: `arg` is the user turn the tool is offered from.
+        CallRefusal::NotYetOffered { from_turn } => (
+            "not_yet_offered".to_string(),
+            Some(i64::from(*from_turn)),
+            None,
+        ),
         // Packet CODE-4. The code graph the refusal names is the plan's,
         // which the run row holds; the fault's own number or digest is the
         // row's.
@@ -430,7 +445,18 @@ pub fn project_folder(folder: &Path) -> Result<Projection, OmError> {
         })?;
         tool_names.insert(sha256(&tool.offer.name), name);
     }
-    Builder::new(log.head(), &tool_names).build(&log, *window, *model, *plan_digest)
+    let mut builder = Builder::new(log.head(), &tool_names);
+    // Packet HAR-LATE: the tools the plan offers only from a later user
+    // turn, and whether the request after a summary keeps the tool list.
+    if let Some(turns) = &plan.parts().policy.turns {
+        builder.later = turns
+            .later_tools
+            .iter()
+            .map(|l| (l.name.clone(), l.from_turn))
+            .collect();
+    }
+    builder.summary_offers = plan.parts().policy.live.is_some();
+    builder.build(&log, *window, *model, *plan_digest)
 }
 
 struct Builder<'a> {
@@ -444,6 +470,13 @@ struct Builder<'a> {
     served: BTreeMap<(u32, u32), u64>,
     /// Packet CTX-2: the file keys handed in by the resets read so far.
     handed: BTreeSet<Digest32>,
+    /// Packet HAR-LATE: the plan's tools offered from a later user turn,
+    /// with that turn; the user turn whose arrival added tools that no
+    /// request has carried yet; and whether a summary request offers tools
+    /// (a live policy).
+    later: Vec<(Vec<u8>, u32)>,
+    offer_due: Option<(u32, u32)>,
+    summary_offers: bool,
 }
 
 fn point_key(turn: u32, point: InputPoint) -> (u32, u8, u32) {
@@ -454,6 +487,7 @@ fn point_key(turn: u32, point: InputPoint) -> (u32, u8, u32) {
         InputPoint::AfterModel(a) => (turn, 4, a),
         InputPoint::AfterTool(i) => (turn, 5, i),
         InputPoint::BeforeWait(a) => (turn, 6, a),
+        InputPoint::BeforeEnd(a) => (turn, 7, a),
     }
 }
 
@@ -473,6 +507,9 @@ impl<'a> Builder<'a> {
             inputs: BTreeMap::new(),
             served: BTreeMap::new(),
             handed: BTreeSet::new(),
+            later: Vec::new(),
+            offer_due: None,
+            summary_offers: false,
         }
     }
 
@@ -559,6 +596,7 @@ impl<'a> Builder<'a> {
                     InputPoint::AfterModel(a) => ("after_model", Some(*a)),
                     InputPoint::AfterTool(i) => ("after_tool", Some(*i)),
                     InputPoint::BeforeWait(a) => ("before_wait", Some(*a)),
+                    InputPoint::BeforeEnd(a) => ("before_end", Some(*a)),
                 };
                 self.inputs.insert(
                     point_key(*turn, *point),
@@ -714,6 +752,9 @@ impl<'a> Builder<'a> {
                     );
                 }
                 EntryKind::UserTurn(u) => {
+                    if self.later.iter().any(|(_, t)| *t == u.index) {
+                        self.offer_due = Some((u.index, u.after_turn));
+                    }
                     let mut from = vec![("text", u.text)];
                     let choice = match u.from {
                         TurnFrom::Plan if u.index == 1 => "task",
@@ -730,6 +771,25 @@ impl<'a> Builder<'a> {
                         None,
                         (DecisionKind::UserTurn, choice, Some(i64::from(u.index))),
                         &from,
+                    );
+                }
+                EntryKind::TextYield(y) => {
+                    let choice = match y.next {
+                        YieldNext::Delivered => "delivered",
+                        YieldNext::Ended => "ended",
+                        YieldNext::SourceFailed => "source_failed",
+                    };
+                    self.decide(
+                        entry,
+                        &mut ordinal,
+                        Some(y.turn),
+                        None,
+                        (
+                            DecisionKind::TextYielded,
+                            choice,
+                            Some(i64::from(y.user_turn)),
+                        ),
+                        &[("reply", y.reply)],
                     );
                 }
                 EntryKind::Turn(t) => {
@@ -829,6 +889,34 @@ impl<'a> Builder<'a> {
             (DecisionKind::TurnShape, shape_name(t.shape), None),
             &[("request", t.request)],
         );
+        // Packet HAR-LATE: the first request after a user turn that adds
+        // tools carries them (a summary request carries a tool list only
+        // under a live policy, and the run ends after it).
+        // The `UserTurn` entry is minted before the receipt of the turn
+        // whose yield received it: that turn's request did not offer the
+        // tool; the first one after it does.
+        let due = self.offer_due.filter(|(_, after)| t.turn > *after);
+        if let Some((user_turn, _)) = due {
+            self.offer_due = None;
+            if t.shape == TurnShape::Normal || self.summary_offers {
+                let mut from = vec![("request", t.request)];
+                let mut added = 0i64;
+                for (name, from_turn) in &self.later {
+                    if *from_turn == user_turn {
+                        from.push(("tool", sha256(name)));
+                        added += 1;
+                    }
+                }
+                self.decide(
+                    entry,
+                    ordinal,
+                    Some(t.turn),
+                    start,
+                    (DecisionKind::ToolsOffered, "added", Some(added)),
+                    &from,
+                );
+            }
+        }
         if let Some(role) = t.lead_notice {
             let (name, arg) = notice_name(role);
             self.decide(
@@ -985,7 +1073,8 @@ impl<'a> Builder<'a> {
                     | CallRefusal::PathRefused(_)
                     | CallRefusal::GraphRefused { .. }
                     | CallRefusal::CodeRefused { .. }
-                    | CallRefusal::YieldBesideOthers => DecisionKind::CallRefused,
+                    | CallRefusal::YieldBesideOthers
+                    | CallRefusal::NotYetOffered { .. } => DecisionKind::CallRefused,
                 };
                 (kind, choice, arg) = (decided, word, n);
             }
@@ -1088,6 +1177,41 @@ impl<'a> Builder<'a> {
                 row.executor = Some(*memory);
                 from.push(("memory", *memory));
                 (kind, choice, arg) = (DecisionKind::MemoryFailed, op_name(*op).to_string(), None);
+            }
+            Disposition::LibraryQueried {
+                library,
+                query,
+                raw,
+                answer,
+                hits,
+                shown: _,
+            } => {
+                row.disposition = "library_queried".to_string();
+                row.detail = Some("queried".to_string());
+                row.detail_arg = Some(i64::from(*hits));
+                row.executor = Some(*library);
+                row.result = Some(*answer);
+                from.push(("library", *library));
+                from.push(("query", *query));
+                from.push(("raw", *raw));
+                from.push(("answer", *answer));
+                (kind, choice, arg) = (
+                    DecisionKind::LibraryAnswered,
+                    "queried".to_string(),
+                    Some(i64::from(*hits)),
+                );
+            }
+            Disposition::LibraryFailed {
+                library,
+                query,
+                fault,
+            } => {
+                row.disposition = "library_failed".to_string();
+                row.detail = Some(fault.word().to_string());
+                row.executor = Some(*library);
+                from.push(("library", *library));
+                from.push(("query", *query));
+                (kind, choice, arg) = (DecisionKind::LibraryFailed, fault.word().to_string(), None);
             }
             Disposition::Restated { reset, next_step } => {
                 row.disposition = "restated".to_string();
@@ -1236,6 +1360,24 @@ impl<'a> Builder<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Packet HAR-WALL-END: each kind of reading has its own key, so two
+    /// readings of one turn with the same argument never share a row slot.
+    #[test]
+    fn every_kind_of_reading_has_its_own_key() {
+        let points = [
+            InputPoint::TurnStart,
+            InputPoint::BeforeCall(1),
+            InputPoint::AfterWait(1),
+            InputPoint::AfterModel(1),
+            InputPoint::AfterTool(1),
+            InputPoint::BeforeWait(1),
+            InputPoint::BeforeEnd(1),
+        ];
+        let keys: std::collections::BTreeSet<_> =
+            points.iter().map(|p| point_key(3, *p).1).collect();
+        assert_eq!(keys.len(), points.len());
+    }
 
     /// Every notice role has its own word, and a numbered role keeps its
     /// number.

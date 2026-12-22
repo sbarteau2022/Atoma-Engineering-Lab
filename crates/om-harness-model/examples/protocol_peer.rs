@@ -25,7 +25,7 @@
 //! the full bytes of the nth request are written to `request-N.bin`.
 //!
 //! Fixtures: `text`, `call`, `calls`, `finish-call`, `length`, `filtered`,
-//! `other-finish`, `slow`, `malformed-json`, `trailing-garbage`,
+//! `other-finish`, `slow`, `slow-http`, `malformed-json`, `trailing-garbage`,
 //! `duplicate-member`, `cut-body`, `http`, `http-400-context`, `http-302`,
 //! `wrong-content-type`, `chunked`, `chunked-bad`, `chunked-cut`,
 //! `close-delimited`, `te-and-cl`, `no-usage`, `two-choices`,
@@ -34,6 +34,15 @@
 //! `models-none`, `huge-header`, `status-garbage`, `content-encoding`,
 //! `reset`, `stall`, `hold`, `served`, `reasoned-call`, `reasoned-text`,
 //! `reasoning-not-text`, `needs`. See `fixture` below for each.
+//!
+//! `--route MARKER=FILE` (repeatable, packet DISPATCH) gives a second
+//! script, kept by itself: a connection whose request holds the bytes
+//! MARKER is served the next line of FILE instead of the next line of
+//! `--script`, and each route counts its own lines. It is how one peer
+//! serves several runs at once (the dispatcher's children) with each run's
+//! replies fixed whatever order their connections arrive in. The marker is
+//! the test's (a word of each run's task), and the first route whose
+//! marker the request holds is the one used.
 //!
 //! One line reads the request (packet HAR-LIVE): `needs<TAB>BYTES<TAB>
 //! FIXTURE...` serves the inner fixture when the request holds `BYTES`
@@ -201,6 +210,24 @@ fn fixture(fields: &[&str]) -> Serve {
             arg(1).parse().unwrap_or(1000),
             json_ok(&ok_text()),
         ),
+        // `slow-http<TAB>MILLIS<TAB>STATUS`: the `http` fixture's response
+        // for STATUS, sent after MILLIS (packet HAR-WALL-END: a failure that
+        // arrives after the run's wall).
+        "slow-http" => {
+            let status = arg(2);
+            let body = format!("{{\"error\":{{\"message\":\"fixture {status}\"}}}}");
+            Serve::After(
+                arg(1).parse().unwrap_or(1000),
+                http(
+                    &format!("{status} Fixture"),
+                    &[
+                        ("Content-Type", "application/json".to_string()),
+                        ("Content-Length", body.len().to_string()),
+                    ],
+                    body.as_bytes(),
+                ),
+            )
+        }
         "malformed-json" => Serve::Bytes(json_ok("{\"choices\":[{\"message\"")),
         "trailing-garbage" => Serve::Bytes(json_ok(&format!("{} x", ok_text()))),
         "duplicate-member" => Serve::Bytes(json_ok("{\"choices\":[],\"choices\":[]}")),
@@ -466,6 +493,7 @@ fn main() {
     let mut script = None;
     let mut log_dir = None;
     let mut port = 0u16;
+    let mut routes: Vec<(String, String)> = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut value = |name: &str| {
@@ -475,6 +503,13 @@ fn main() {
         match a.as_str() {
             "--script" => script = Some(value("--script")),
             "--log-dir" => log_dir = Some(value("--log-dir")),
+            "--route" => {
+                let v = value("--route");
+                let (marker, file) = v
+                    .split_once('=')
+                    .unwrap_or_else(|| panic!("om-protocol-peer: --route needs MARKER=FILE"));
+                routes.push((marker.to_string(), file.to_string()));
+            }
             "--port" => {
                 port = value("--port")
                     .parse()
@@ -486,11 +521,23 @@ fn main() {
     let script = script.expect("om-protocol-peer: --script FILE is required");
     let text = std::fs::read_to_string(&script)
         .unwrap_or_else(|e| panic!("om-protocol-peer: cannot read {script}: {e}"));
-    let lines: Vec<String> = text
-        .lines()
-        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
-        .map(str::to_string)
+    let script_lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+            .map(str::to_string)
+            .collect()
+    };
+    let lines = script_lines(&text);
+    // Each route: its marker, its lines and how many it has served.
+    let mut routed: Vec<(Vec<u8>, Vec<String>, usize)> = routes
+        .iter()
+        .map(|(marker, file)| {
+            let text = std::fs::read_to_string(file)
+                .unwrap_or_else(|e| panic!("om-protocol-peer: cannot read {file}: {e}"));
+            (marker.as_bytes().to_vec(), script_lines(&text), 0)
+        })
         .collect();
+    let mut unrouted = 0usize;
 
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("om-protocol-peer: bind");
     let addr = listener.local_addr().expect("local addr");
@@ -504,7 +551,20 @@ fn main() {
             std::fs::write(format!("{dir}/request-{}.bin", n + 1), &request)
                 .expect("om-protocol-peer: write request log");
         }
-        let serve = match lines.get(n) {
+        let line = match routed
+            .iter_mut()
+            .find(|(m, _, _)| request.windows(m.len()).any(|w| w == m.as_slice()))
+        {
+            Some((_, route, served)) => {
+                *served += 1;
+                route.get(*served - 1)
+            }
+            None => {
+                unrouted += 1;
+                lines.get(unrouted - 1)
+            }
+        };
+        let serve = match line {
             Some(line) => {
                 let fields: Vec<&str> = line.split('\t').collect();
                 if fields[0] == "needs" && fields.len() > 2 {

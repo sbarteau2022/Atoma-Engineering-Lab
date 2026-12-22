@@ -64,6 +64,13 @@ pub enum DecisionKind {
     MemoryAnswered,
     /// The memory port could not answer. `choice` is `commit` or `recall`.
     MemoryFailed,
+    /// The library port answered a query (packet LIB-PORT). `choice` is
+    /// `queried`; `arg` is the hits of the answer.
+    LibraryAnswered,
+    /// The library port gave no usable answer. `choice` is the fault's
+    /// word: `unreachable`, `tls_refused`, `refused`, `bad_reply` or
+    /// `not_asked`.
+    LibraryFailed,
     /// An attempt at the gate was measured (packet LOOP-2, the `Attempt`
     /// entry). `choice` is `passed`, `moved`, `not_moved` or `stalled`;
     /// `arg` is the attempt's number.
@@ -108,13 +115,23 @@ pub enum DecisionKind {
     /// `delivered` (the next user turn followed), `ended` (no turn was left)
     /// or `source_failed`; `arg` is the user turn the yield answered.
     Yielded,
+    /// A reply with no tool call yielded the user turn (packet HAR-YIELD,
+    /// the `TextYield` entry). `choice` and `arg` as for [`Self::Yielded`];
+    /// there is no call, so no `tool_call` row.
+    TextYielded,
+    /// The request of this model turn is the first to offer a tool the
+    /// plan offers only from a later user turn (packet HAR-LATE): the tool
+    /// list changed here, and with it the prompt's prefix. `choice` is
+    /// `added`; `arg` is the number of tools added; inputs are the request
+    /// and the SHA-256 of each added tool's name.
+    ToolsOffered,
     /// The run closed. `choice` is the outcome.
     Close,
 }
 
 impl DecisionKind {
     /// Every kind, in the order of the table in the module docs.
-    pub const ALL: [DecisionKind; 30] = [
+    pub const ALL: [DecisionKind; 34] = [
         DecisionKind::Open,
         DecisionKind::Archive,
         DecisionKind::Intent,
@@ -133,6 +150,8 @@ impl DecisionKind {
         DecisionKind::NoteKept,
         DecisionKind::MemoryAnswered,
         DecisionKind::MemoryFailed,
+        DecisionKind::LibraryAnswered,
+        DecisionKind::LibraryFailed,
         DecisionKind::Attempt,
         DecisionKind::Reset,
         DecisionKind::ReadbackOk,
@@ -144,6 +163,8 @@ impl DecisionKind {
         DecisionKind::SeamWalked,
         DecisionKind::UserTurn,
         DecisionKind::Yielded,
+        DecisionKind::TextYielded,
+        DecisionKind::ToolsOffered,
         DecisionKind::Close,
     ];
 
@@ -168,6 +189,8 @@ impl DecisionKind {
             DecisionKind::NoteKept => "note_kept",
             DecisionKind::MemoryAnswered => "memory_answered",
             DecisionKind::MemoryFailed => "memory_failed",
+            DecisionKind::LibraryAnswered => "library_answered",
+            DecisionKind::LibraryFailed => "library_failed",
             DecisionKind::Attempt => "attempt",
             DecisionKind::Reset => "reset",
             DecisionKind::ReadbackOk => "readback_ok",
@@ -179,6 +202,8 @@ impl DecisionKind {
             DecisionKind::SeamWalked => "seam_walked",
             DecisionKind::UserTurn => "user_turn",
             DecisionKind::Yielded => "yielded",
+            DecisionKind::TextYielded => "text_yielded",
+            DecisionKind::ToolsOffered => "tools_offered",
             DecisionKind::Close => "close",
         }
     }
@@ -222,8 +247,10 @@ pub struct InputRow {
     pub entry_seq: u64,
     pub receipt: Digest32,
     pub turn: u32,
-    /// `turn_start`, `before_call`, `after_wait`, `after_model`, `after_tool`
-    /// or `before_wait` (packet HAR-LIVE, the failed attempt as its argument).
+    /// `turn_start`, `before_call`, `after_wait`, `after_model`, `after_tool`,
+    /// `before_wait` (packet HAR-LIVE, the failed attempt as its argument)
+    /// or `before_end` (packet HAR-WALL-END, the last failed attempt as its
+    /// argument).
     pub point: String,
     /// The call index of `before_call`, the attempt of `after_wait`.
     pub point_arg: Option<u32>,

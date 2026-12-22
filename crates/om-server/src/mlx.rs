@@ -752,6 +752,9 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                 // Serving sets this from its own flag. `verify-run` leaves it
                 // off, so a record is replayed without the overlapped step.
                 overlap: false,
+                // No bound is stated yet: that waits on H-MEM-1 (ONE_MIND.md
+                // 8.4.22). MLX's default stands.
+                cache_limit_bytes: None,
             })),
             model: checkpoint.description,
             kv_dtype: facts.kv_dtype.value,

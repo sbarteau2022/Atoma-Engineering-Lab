@@ -1207,6 +1207,48 @@ fn the_report_names_the_request_that_rewrites_earlier_context() {
     }
 }
 
+/// Packet HAR-LATE: a rewrite whose request offers other tools than the
+/// request before it is marked with that cause. The test template renders
+/// no tool list, so the two requests differ in `tools` by an empty list
+/// against none: what the mark compares is the request's `tools` value.
+#[test]
+fn a_rewrite_whose_tool_list_changed_is_marked() {
+    let ask_1 = r#"{"messages":[{"role":"user","content":"abc"}],"temperature":0,"max_tokens":4}"#;
+    let ask_2 = r#"{"messages":[{"role":"user","content":"ab"}],"tools":[],"temperature":0,"max_tokens":4}"#;
+    let ask_3 =
+        r#"{"messages":[{"role":"user","content":"a"}],"tools":[],"temperature":0,"max_tokens":4}"#;
+    let upstream = Upstream::start(vec![
+        Reply::Json(200, completion("ab", 8, 1)),
+        Reply::Json(200, completion("ab", 8, 1)),
+        Reply::Json(200, completion("ab", 8, 1)),
+    ]);
+    let run = Dir::new("relay-report-tools");
+    let (srv, addr) = live(&upstream, &run.0, &[]);
+    for ask in [ask_1, ask_2, ask_3] {
+        let (status, _, _) = http(addr, "POST", "/v1/chat/completions", ask);
+        assert_eq!(status, "HTTP/1.1 200 OK");
+    }
+    assert_eq!(srv.terminate().0, 0);
+    let edge = text_edge();
+    let limits = om_server::ServerConfig::default();
+    let text = report(
+        &run.0,
+        &Inputs {
+            text: Some(&edge),
+            recall: None,
+            harness_run: None,
+            max_prompt_tokens: limits.max_prompt_tokens,
+            max_new_tokens: limits.max_new_tokens,
+        },
+    )
+    .unwrap();
+    println!("{text}");
+    // Request 2 rewrites request 1's context and offers another tool list;
+    // request 3 rewrites request 2's with the same list, and is not marked.
+    let line = "  requests that rewrite earlier context (exchange: tokens kept of the context of the prepared request before it): 2: 3 of 5 (tool list changed), 3: 3 of 5\n";
+    assert!(text.contains(line), "no line {line:?} in:\n{text}");
+}
+
 /// Card 4.9 a (finding F-L8 of the re-run): the generation prompt is the
 /// server opening the reply, not context the client sent. A later request
 /// that keeps every earlier message and puts something else where the
