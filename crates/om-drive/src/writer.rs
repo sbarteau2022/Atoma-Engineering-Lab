@@ -23,6 +23,11 @@
 //!   writer falls behind, the driver waits for it, so the states in memory
 //!   are at most `QUEUE + 2`: those queued, one in the writer's hands and one
 //!   in the driver's.
+//! - **State buffers come back.** Once a state is digested its buffer is
+//!   returned and [`LogWriter::buffer`] hands it out again, so the driver's
+//!   copy lands in memory that is already mapped (no allocation, zero-fill or
+//!   page faults on the engine's thread). No more buffers exist than states
+//!   in flight, so the spares are bounded the same way.
 
 use crate::policy::refuse;
 use om_core::{CoreLog, Identity, KernelBinding, RequestClose, RequestOpen, StepDraft};
@@ -60,9 +65,16 @@ pub(crate) struct LogWriter {
     thread: Option<JoinHandle<CoreLog>>,
     /// The first refusal of the log.
     refused: Arc<OnceLock<OmError>>,
+    /// State buffers the writer has digested and handed back.
+    spare: Receiver<Vec<u8>>,
 }
 
-fn apply(log: &mut CoreLog, identity: &Identity, op: Op) -> Result<(), OmError> {
+fn apply(
+    log: &mut CoreLog,
+    identity: &Identity,
+    op: Op,
+    spare: &Sender<Vec<u8>>,
+) -> Result<(), OmError> {
     match op {
         Op::Begin(open) => log.begin(open).map(drop),
         Op::Step {
@@ -73,6 +85,8 @@ fn apply(log: &mut CoreLog, identity: &Identity, op: Op) -> Result<(), OmError> 
         } => {
             if let Some(bytes) = state {
                 draft.state_after = Reported::Value(Some(identity.tag_state(&bytes).digest()));
+                // The driver may have gone; then the buffer is simply freed.
+                let _ = spare.send(bytes);
             }
             log.record_step(request, *draft, measured).map(drop)
         }
@@ -94,6 +108,7 @@ fn write(
     kernels: Option<KernelBinding>,
     ops: Receiver<Op>,
     refused: Arc<OnceLock<OmError>>,
+    spare: Sender<Vec<u8>>,
 ) -> CoreLog {
     let mut log = CoreLog::new(&identity);
     // Bound before anything is recorded (the log refuses it after), so every
@@ -107,7 +122,7 @@ fn write(
     // room gets it and reads the refusal at its next call.
     for op in ops {
         if refused.get().is_none() {
-            if let Err(e) = apply(&mut log, &identity, op) {
+            if let Err(e) = apply(&mut log, &identity, op, &spare) {
                 let _ = refused.set(e);
             }
         }
@@ -123,11 +138,12 @@ impl LogWriter {
     /// Opens the writer of a log that binds `kernels`, if any.
     pub fn open(identity: Identity, kernels: Option<KernelBinding>) -> Result<LogWriter, OmError> {
         let (ops, rx) = sync_channel(QUEUE);
+        let (give_back, spare) = channel();
         let refused = Arc::new(OnceLock::new());
         let theirs = Arc::clone(&refused);
         let thread = std::thread::Builder::new()
             .name("om-drive-log".to_string())
-            .spawn(move || write(identity, kernels, rx, theirs))
+            .spawn(move || write(identity, kernels, rx, theirs, give_back))
             .map_err(|e| {
                 refuse(
                     "drive.record",
@@ -139,7 +155,14 @@ impl LogWriter {
             ops: Some(ops),
             thread: Some(thread),
             refused,
+            spare,
         })
+    }
+
+    /// A buffer for the next state to send: one the writer has finished
+    /// with, else a new empty one.
+    pub fn buffer(&self) -> Vec<u8> {
+        self.spare.try_recv().unwrap_or_default()
     }
 
     fn ok(&self) -> Result<(), OmError> {

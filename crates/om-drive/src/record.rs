@@ -753,7 +753,11 @@ impl Recorder {
                 // digested by the writer. With a capture, the copy the
                 // engine took as the step finished.
                 match &report.capture {
-                    None => Some(engine.read_snapshot(snap)?),
+                    None => {
+                        let mut bytes = self.log.buffer();
+                        engine.read_snapshot_into(snap, &mut bytes)?;
+                        Some(bytes)
+                    }
                     Some(c) => Some(
                         c.snapshot(snap)
                             .ok_or_else(|| {

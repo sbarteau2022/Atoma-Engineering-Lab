@@ -1704,13 +1704,29 @@ impl Engine {
 
     /// The pool's own bytes of one recurrent snapshot.
     pub fn read_snapshot(&mut self, snap: SnapshotId) -> Result<Vec<u8>, OmError> {
-        let mut out = vec![0u8; self.sized("snapshot_read", "snapshot", self.caps.snapshot_bytes)?];
+        let mut out = Vec::new();
+        self.read_snapshot_into(snap, &mut out)?;
+        Ok(out)
+    }
+
+    /// As [`Engine::read_snapshot`], into `out`, which ends exactly one
+    /// snapshot long. A buffer already that long is reused as it is: no new
+    /// allocation and no zero-fill, which on a 20 MB snapshot cost the
+    /// driver's thread about a third of the copy (throughput gap assessment
+    /// 2026-12-22). Every byte is then overwritten by the copy.
+    pub fn read_snapshot_into(
+        &mut self,
+        snap: SnapshotId,
+        out: &mut Vec<u8>,
+    ) -> Result<(), OmError> {
+        let n = self.sized("snapshot_read", "snapshot", self.caps.snapshot_bytes)?;
+        out.resize(n, 0);
         let mut err = blank_error();
-        let status = sys::snapshot_read_raw(&mut self.handle, snap.raw(), &mut out, &mut err);
+        let status = sys::snapshot_read_raw(&mut self.handle, snap.raw(), out, &mut err);
         if status != abi::RT_OK {
             return Err(engine_error("snapshot_read", status, &err));
         }
-        Ok(out)
+        Ok(())
     }
 
     /// Overwrites a snapshot's bytes. `bytes` must be exactly one snapshot.
