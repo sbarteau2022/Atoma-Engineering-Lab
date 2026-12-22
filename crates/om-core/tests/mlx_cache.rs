@@ -2,10 +2,18 @@
 //! of the wider passes' states go too. MLX cannot reuse them for a narrower
 //! pass and would keep them all.
 //!
+//! A test binary of its own, with this one test: MLX counts its memory for the
+//! whole process, so an engine of another test running beside it would be
+//! counted here.
+//!
 //! Provenance: written in this repository (2026-12-22, packet GDB).
 
-use super::{mlx_engine, real, served_read, settings, Real};
+use om_core::mlx::mlx_engine;
 use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, SnapshotId, StepPlan};
+use support::{real, served_read, settings, Real};
+
+#[path = "mlx_real_model/support.rs"]
+mod support;
 
 const PAGE: usize = 16;
 

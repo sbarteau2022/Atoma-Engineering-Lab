@@ -1,0 +1,32 @@
+=== test_qmv_rows
+8-bit: rows 1 to 16 and 32: 0 outputs differ; 7336 sums of eight depend on the order
+PASS at_8bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone
+4-bit: rows 1 to 16 and 32: 0 outputs differ; 7336 sums of eight depend on the order
+PASS at_4bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone
+RU 8-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_8bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+RU 4-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_4bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+PASS ru_refuses_the_planted_faults_before_launch
+5 tests, 0 failures
+=== test_qmv_rows_emulated
+PASS the_emulation_uses_the_headers_row_block_and_group_blocks
+4-bit: rows {1..16, 17, 31, 32}: 0 float outputs differ from qmv_fast alone; the reversed sum changes 962
+PASS at_4bit_each_row_of_the_served_body_has_qmv_fast_bits_alone
+8-bit: rows {1..16, 17, 31, 32}: 0 float outputs differ from qmv_fast alone; the reversed sum changes 340
+PASS at_8bit_each_row_of_the_served_body_has_qmv_fast_bits_alone
+3 tests, 0 failures
+=== test_mlx_model_executor
+PASS settings_default_is_valid
+PASS settings_refusals
+PASS weights_descriptor_refusals
+PASS unimplemented_shapes_are_refused_by_name
+PASS unproven_steps_are_refused_by_name
+PASS the_verify_arm_takes_only_the_gates_drafts
+PASS construction_refusals
+7 tests, 0 failures
+
+=== summary: 3 passed, 0 failed
+  PASS test_qmv_rows
+  PASS test_qmv_rows_emulated
+  PASS test_mlx_model_executor
