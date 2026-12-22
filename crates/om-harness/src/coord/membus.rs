@@ -117,6 +117,11 @@ impl MemBus {
         *self.pump.borrow_mut() = Some(Box::new(pump));
     }
 
+    /// Removes the pump, dropping what it holds.
+    pub fn clear_pump(&self) {
+        *self.pump.borrow_mut() = None;
+    }
+
     fn with<T>(&self, agent: &[u8], f: impl FnOnce(&mut Queues) -> T) -> Result<T, OmError> {
         let mut queues = self.queues.borrow_mut();
         let q = queues.get_mut(agent).ok_or_else(|| {

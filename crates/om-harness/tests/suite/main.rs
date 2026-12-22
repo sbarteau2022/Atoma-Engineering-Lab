@@ -33,6 +33,7 @@ mod agent_turns;
 mod agent_wall_end;
 mod campaign_judges;
 mod code_kit;
+mod coord;
 mod digests;
 mod encoding;
 mod executor;
