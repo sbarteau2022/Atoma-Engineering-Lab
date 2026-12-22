@@ -232,6 +232,8 @@ use crate::text::SpanKind;
 use crate::OmError;
 use std::fmt;
 
+pub mod bus;
+
 /// First bytes of a loop plan encoding.
 pub const LOOP_PLAN_MAGIC: &[u8; 12] = b"om-loop-plan";
 /// The loop plan encoding version this build writes for a plan with no
