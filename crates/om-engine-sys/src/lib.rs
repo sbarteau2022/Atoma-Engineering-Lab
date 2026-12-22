@@ -47,8 +47,9 @@ use om_ir::substrate::{
 use om_ir::{HoleId, OmError};
 
 /// What `build.rs` compiled the native engine from, as named byte strings:
-/// every compiled file and header (paths from the repository root), MLX's
-/// version header when MLX is linked, and the compile switches (`switch/`).
+/// the SHA-256 of every compiled file and header (paths from the repository
+/// root) and of MLX's version header when MLX is linked, and the text of the
+/// compile switches (`switch/`).
 /// The calibration store is filed under a digest of it
 /// (`om_intel::EngineDigest::of`; packet INT-3).
 pub const ENGINE_BUILD: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/engine_build.rs"));
@@ -724,6 +725,7 @@ mod tests {
 #[cfg(test)]
 mod engine_build_tests {
     use super::ENGINE_BUILD;
+    use sha2::{Digest, Sha256};
     use std::path::Path;
 
     fn part(name: &str) -> Option<&'static [u8]> {
@@ -734,19 +736,21 @@ mod engine_build_tests {
         std::str::from_utf8(part(name).unwrap_or_else(|| panic!("no part {name}"))).unwrap()
     }
 
-    /// Every file of the manifest holds the bytes on disk, and every file a
-    /// listed file includes by quotes is listed, so no header can change the
-    /// engine and keep its digest.
+    /// Every file of the manifest holds the digest of the bytes on disk, every
+    /// source `build.rs` lists for the engine is listed, and so is every file
+    /// a listed file includes by quotes, so none can change the engine and
+    /// keep its digest.
     #[test]
     fn the_engine_build_holds_every_file_it_compiles_and_every_header_of_them() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let files = ENGINE_BUILD
             .iter()
             .filter(|(n, _)| n.starts_with("native/") || n.starts_with("crates/"));
-        for (name, bytes) in files {
-            assert_eq!(std::fs::read(repo.join(name)).unwrap(), *bytes, "{name}");
+        for (name, digest) in files {
+            let bytes = std::fs::read(repo.join(name)).unwrap();
+            assert_eq!(Sha256::digest(&bytes).as_slice(), *digest, "{name}");
             let dir = name.rsplit_once('/').unwrap().0;
-            for line in std::str::from_utf8(bytes).unwrap().lines() {
+            for line in std::str::from_utf8(&bytes).unwrap().lines() {
                 if !name.ends_with(".rs") && line.starts_with("#include \"rt_") {
                     let header = line.split('"').nth(1).unwrap();
                     assert!(
@@ -757,13 +761,19 @@ mod engine_build_tests {
                 }
             }
         }
+        // The engine's sources, as `build.rs` lists them.
+        let build = std::str::from_utf8(include_bytes!("../build.rs")).unwrap();
+        let (_, list) = build.split_once("const ENGINE: &[&str] = &[").unwrap();
+        let (list, _) = list.split_once("];").unwrap();
+        let engine: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        assert!(engine.contains(&"rt_engine.cpp"), "{engine:?}");
+        for source in engine.iter().chain(&["rt_substrate.cpp"]) {
+            let name = format!("native/rt/{source}");
+            assert!(part(&name).is_some(), "{name}");
+        }
         for compiled in [
             "crates/om-engine-sys/build.rs",
             "crates/om-engine-sys/native/abi_layout.cpp",
-            "native/rt/rt_substrate.cpp",
-            "native/rt/rt_engine.cpp",
-            "native/rt/rt_reference_executor.cpp",
-            "native/rt/rt_page_pool.h",
         ] {
             assert!(part(compiled).is_some(), "{compiled}");
         }

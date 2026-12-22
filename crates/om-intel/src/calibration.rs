@@ -139,8 +139,9 @@ impl DeviceFingerprint {
 pub struct EngineDigest([u8; 32]);
 
 impl EngineDigest {
-    /// SHA-256 over named byte strings, in name order: the native sources and
-    /// build switches `om-engine-sys` states (`ENGINE_BUILD`). Refused: an
+    /// SHA-256 over named byte strings, in name order: the digests of the
+    /// native sources and the build switches `om-engine-sys` states
+    /// (`ENGINE_BUILD`). Refused: an
     /// empty list, and a name listed twice.
     pub fn of(parts: &[(&str, &[u8])]) -> Result<EngineDigest, OmError> {
         let refuse = |what: String| {

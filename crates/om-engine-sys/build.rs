@@ -7,9 +7,9 @@
 //! linked from `OM_MLX_ROOT`; a missing or wrong `OM_MLX_ROOT` stops the build
 //! with the path it looked at. `RT_TESTING` is never defined.
 //!
-//! It also states what it compiled (`ENGINE_BUILD`, packet INT-3): every
-//! file handed to the compiler with every header those include, and the
-//! switches. A calibration store is filed under a digest of it, and cargo
+//! It also states what it compiled (`ENGINE_BUILD`, packet INT-3): a digest
+//! of every file handed to the compiler and of every header those include,
+//! and the switches. A calibration store is filed under a digest of it, and cargo
 //! reruns this script when one of those files changes.
 //!
 //! Provenance: written in this repository: the hardware probe binding of
@@ -18,6 +18,7 @@
 //! `native/rt`, which is carried under record IR-A-ENG-01 (§4.6) and has its
 //! own provenance there. No Rust source file is carried.
 
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -157,8 +158,8 @@ fn with_headers(compiled: Vec<PathBuf>, rt: &Path) -> BTreeSet<PathBuf> {
 }
 
 /// Writes `$OUT_DIR/engine_build.rs`, the value of `ENGINE_BUILD`: the named
-/// bytes of `compiled` and their headers (paths from the repository root), of
-/// MLX's version header when MLX is linked, and of the switches: the target,
+/// SHA-256 of each of `compiled` and their headers (paths from the repository
+/// root) and of MLX's version header when MLX is linked, and the switches: the target,
 /// the compiler's own version text, and the arguments every C++ file gets.
 /// The arguments name no directory of this checkout.
 fn write_engine_build(compiled: Vec<PathBuf>, mlx: Option<&Path>, compiler: &cc::Tool) {
@@ -171,8 +172,12 @@ fn write_engine_build(compiled: Vec<PathBuf>, mlx: Option<&Path>, compiler: &cc:
     let mut parts = Vec::new();
     let mut file = |name: String, path: &Path| {
         println!("cargo:rerun-if-changed={}", path.display());
-        let path = path.to_str().expect("a UTF-8 source path");
-        parts.push(format!("({name:?}, include_bytes!({path:?}))"));
+        let bytes = std::fs::read(path)
+            .unwrap_or_else(|e| panic!("om-engine-sys build: {} ({e})", path.display()));
+        parts.push(format!(
+            "({name:?}, &{:?})",
+            Sha256::digest(bytes).as_slice()
+        ));
     };
     for path in with_headers(compiled, &rt) {
         let name = path.strip_prefix(&repo).expect("inside the repository");
