@@ -4498,7 +4498,7 @@ Owner, 2026-12-19 15:41Z: testing on the 8 GB M1 is the bottleneck; build the ba
 
 ### 8.4.25 Packet RES: recurrent state stays where the step left it, and the pass of several sequences runs ahead (2026-12-22)
 
-State: built and measured in the cloud on the CPU build; the bits also hold on Metal (M1, at `a7f3f1b5`); no speed measured.
+State: built and measured in the cloud on the CPU build; the Metal gate passed on the M1 (`b5c117da`), with an untimed first look at speed; no timed sitting yet.
 
 Owner, 2026-12-22 17:41Z: "dsign state residency with the. r22 research and agentic loop. as a standing order we dont wait for the mac, we are able to run testing in the cloud per your fix and implementation, and that will be the go to, second will be the kaggle notebooks".
 
@@ -4547,17 +4547,28 @@ The matrix is six arms a checkpoint: residency, overlap and passes of several se
 | H-RES-3 | holds | holds | No state settled in a round whose sequences are those of the round before; two for each stream a plan leaves out; one lease a sequence a step |
 | H-RES-4 | holds | holds | 9 passes of 2 or 3 sequences, 22 rows, equal to the same steps run alone |
 | H-RES-5 | holds | holds | Every lease unchanged after its slot was reused and freed and the engine destroyed; nothing held at the end |
-| H-RES-6 | not measured | not measured | Needs Metal |
+| H-RES-6 | -11.8 ms, untimed | -13.5 ms, untimed | On the M1, below. More than the 3 ms predicted, but not a timed sitting, so not judged. It is the whole step's change; the two parts the prediction names were not timed apart |
 
 With overlap on, 22 steps were enqueued ahead, 7 used and 15 discarded. The schedule is made of the cases that discard, so this is not a serving rate. In the driver check, 8 were used over 17 steps.
 
 **Faults put in by hand, 8 bit; the tests caught all six.** Reading the row instead of the held state: the token changes at step 11. Writing the row after every step: no lease is given. The K/V of a pass joined in the wrong order: the state changes at the first decode step. Claiming part of a pass: only the counts change (9 steps used instead of 7), not the bits, since the CPU build has one kernel for every row count. On the first version of the code: a state released without writing its row, and a host write that leaves the old state held.
 
-**Results, M1, Metal, code of commit `a7f3f1b5`** (`evidence/m1/res/a7f3f1b5/` on branch `submit/m1-res-2026-12-22`, commit `53443b66`). H-RES-1 to H-RES-5 hold on both checkpoints with our row and paged kernels: the six arms equal, the same counts as in the cloud, the driver check equal, and the overlap, rows and MLX executor suites pass. The gate as a whole failed on its last step: four portable C++ suites did not build, because clang refuses the lease struct, which is empty in a build without MLX and lay inside `extern "C"`. The struct now lies outside that block. The step is to be run again, and with it the untimed first look at speed.
+**Results, M1, Metal, code of commit `a7f3f1b5`** (`evidence/m1/res/a7f3f1b5/` on branch `submit/m1-res-2026-12-22`, commit `53443b66`). H-RES-1 to H-RES-5 hold on both checkpoints with our row and paged kernels: the six arms equal, the same counts as in the cloud, the driver check equal, and the overlap, rows and MLX executor suites pass. The gate as a whole failed on its last step: four portable C++ suites did not build, because clang refuses the lease struct, which is empty in a build without MLX and lay inside `extern "C"`. The struct now lies outside that block, and at `b5c117da` all 18 suites pass (`evidence/m1/res/b5c117da/`, commit `333dbe5b` of the same branch).
+
+**First look at speed, M1, `b5c117da`. Untimed: swap stood at 1.2 to 1.3 GB, over the 1 GB bar, and the timing gate was not checked, so this is no ledger row.** `om-server`, prompts of 4,000 tokens, 256 tokens out, arms in the order OFF, ON, ON, OFF (OFF is `--overlap off --state-residency off`). Median ms a step in steady decode:
+
+| Checkpoint | Streams | OFF | ON | ON | OFF | Mean change |
+|---|---|---|---|---|---|---|
+| 8 bit | 1 | 22.23 | 19.35 | 19.60 | 22.82 | -3.1 ms |
+| 8 bit | 4 | 44.42 | 33.62 | 34.37 | 47.12 | -11.8 ms (26%) |
+| 4 bit | 1 | 16.47 | 13.26 | 13.74 | 17.96 | -3.7 ms |
+| 4 bit | 4 | 47.66 | 34.85 | 35.16 | 49.40 | -13.5 ms (28%) |
+
+The one-stream change is mostly not this packet's: the overlap of one sequence was already on by default, and OFF turns it off. At 4 streams the step before this packet did not run ahead. All 12 replies are the same in the four arms, `verify-run --engine mlx` replays one ON run of each checkpoint (818 and 820 plans, none failed), and 1515 of 1525 and 1507 of 1517 enqueued steps were used. Peak memory rises by about 0.3 GB. mlx-lm's step in R-049 was 25.4 ms (8 bit) and 21.6 ms (4 bit) at 4 streams, on another day, so a gap remains.
 
 **What we learned.** The harness could not see the receipt fault, because no bit on the CPU build depends on which kernel ran; reading the code found it. A test that frees its slots early measures the discard path, not serving. CI compiled the C++ runtime with gcc only, so a clang error reached the M1; CI now reads the portable runtime and its tests with clang under the suites' warnings, and that step refuses the old source.
 
-**Next.** The failed Metal step again, then H-RES-6 on the M1; the served path in the cloud (`om-server`, `tests/overlap.rs`) after PORT-1; a CUDA run on Kaggle.
+**Next.** H-RES-6 in a timed sitting on the M1; the served path in the cloud (`om-server`, `tests/overlap.rs`) after PORT-1; a CUDA run on Kaggle.
 
 ### 8.4.26 Packet GDB: one recurrence call for all the sequences of a pass (2026-12-22)
 
@@ -4694,7 +4705,7 @@ Taken 2026-12-17 at main `3b735b7` by three scoped read-only subagents (engine a
 | Paged attention, decode read | `native/rt/rt_paged_sdpa.*` | yes, served at 64-token pages | R-021 T: killed at 16-token pages (1.06 times MLX at 1k tokens up to 1.59 at 16k; kill line 1.25); R-027 Tm; R-038 T (page sweep); R-039 T (runs); R-040 Tm (gap diagnostic) | bf16 pages, D in {64, 96, 128, 256} | CLOSED on the M1 by PR-PAGED-3 (R-038, R-039). J-3 (R-040) found the cause: not pages, but reading the new token's key from a separate buffer after the cached keys (layout alone matches the flat read). Next: PR-PAGED-5 (write the new token into its page first, one loop through the block table), frozen 2026-12-17 (`preregistrations.freeze`); arm W built in PR 98 (open, not merged); M1 sitting owed. Served while closed: R22 flag |
 | Row-invariant multi-row matvec (S-7c) | `native/rt/rt_qmv_rows.h` | yes, 2 or more rows | none | MLX 0.32.5 `qmv_fast` port; group 64, 4/8-bit, at most 8 rows a pass, launched 4 at a time on the served path since 2026-12-19 (`kQmvRowsPerCall`, H-ROWS-SPILL, MLX-unverified); unpacks the nibbles per row and reads each matrix twice at 16 rows (K-LIN-3) | Timed under PR-INF-1-M1b (B1-BATCH-M1), then PR-BATCH-1 (draft) |
 | Row-invariant multi-row matvec, unpack once (RU, K-LIN-3) | `native/rt/rt_qmv_rows_ru.h`; refusals `native/rt/rt_qmv_rows_check.h` | no: the K-E4 sweep and `test_qmv_rows` only | none (bitwise gate owed on the M1: `test_qmv_rows`, `qmv_rows_sweep.sh --gates-only`) | S-7c's kernel with each word unpacked once a lane and block for all rows, and rows streamed (one row of x held at a time); a thread holds result[M][4], the unpacked block wf[4][vpt], s[4], b[4] and one row of x, 216 floats at 32 rows and 4-bit (R15 F11); group 64, 4/8-bit, 1 to 32 rows; refuses rows 0, rows above 32 and K not a multiple of 512 by name before launch | The M1 gates, then K-E4's sitting (`scripts/bench/qmv_rows_sweep.sh`) once a non-author freezes PR-LIN-3 (revision 3, not frozen); a pass registers RU for rows 2 to 32 only, one row staying on `qmv_fast` (N7) |
-| Overlapped step (S-7b, RES) | engine shell, `--overlap` on | yes | R-031 Tm (-4.7% / -8.2% step, one sequence); several sequences C on MLX CPU and on Metal (§8.4.25), untimed | Greedy, up to 8 sequences in one pass; a pass is used whole or discarded, so each change of the running set costs one | PR-INF-1-M1b |
+| Overlapped step (S-7b, RES) | engine shell, `--overlap` on | yes | R-031 Tm (-4.7% / -8.2% step, one sequence); several sequences C on MLX CPU and on Metal, first look -26% / -28% a step at 4 streams, untimed (§8.4.25) | Greedy, up to 8 sequences in one pass; a pass is used whole or discarded, so each change of the running set costs one | PR-INF-1-M1b |
 | Engine shell, pools, snapshots | `rt_engine.cpp`, `rt_page_pool.cpp`, `rt_snapshot_store.cpp` | yes | R-001..R-004, R-013, R-018 (oracle shell cost) | Pool allocated at start (4.3 to 4.7 GB flat); sizes checked at construction and refusals run before the executor is told a pool changes (AUD-1, §8.4.21); a snapshot slot holds the step's arrays and its row is written on need (RES, §8.4.25; `--state-residency off` is the control) | Size the pool to the working set |
 | Transducer (text to typed ids and back) | `om-transduce` | yes | R-019 C (ids equal the reference tokenizer) | Integer tables, CPU; one pre-tokenizer family (`SplitPattern`), images and thinking refused | Time it against first-token latency |
 | Discovery | `om-discover` | yes | R-007, R-008, R-012, R-016, R-017 C | Family tables list Gemma4, Nemotron-H, Glimmer that the executor cannot run | Executor coverage, or say "described, not runnable" in the report |
