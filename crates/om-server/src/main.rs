@@ -1931,7 +1931,7 @@ fn start(
         AttachedEngine::Mlx(attached, config) => (
             format!(
                 "MLX executor, {} (weights_digest={}, proven by {})",
-                attached.proof.name, attached.proof.weights_digest, attached.proof.row
+                attached.proof.name, attached.proof.weights_digest, attached.device_proof.row
             ),
             mlx::start(*attached, device_budget_bytes, &config, run_dir),
         ),

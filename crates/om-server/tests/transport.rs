@@ -214,8 +214,12 @@ async fn engine_info_reports_the_machine_and_its_kernel_sets() {
         info["accelerator"],
         om_server::intel::accelerator_json(&accelerator)
     );
-    // Only macOS has an accelerator probe in this build.
-    assert_eq!(info["accelerator"]["probed"], cfg!(target_os = "macos"));
+    // macOS probes Metal; elsewhere a build with the MLX executor probes
+    // the device MLX was built for (PORT-1). Others have no probe.
+    assert_eq!(
+        info["accelerator"]["probed"],
+        cfg!(any(target_os = "macos", feature = "mlx"))
+    );
     assert_eq!(info["kernel_sets"][0]["name"], "reference-oracle");
     assert_eq!(info["kernel_sets"][0]["class"], "oracle");
     let usable = om_intel::REGISTRY[0].usable_on(&machine).is_ok();

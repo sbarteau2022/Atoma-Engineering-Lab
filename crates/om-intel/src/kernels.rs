@@ -265,6 +265,36 @@ const MLX: Entry = Entry {
     costs: &[],
 };
 
+/// The parity receipt of the MLX CPU device (packet PORT-1): PR-MLX-3's
+/// judge on both checkpoints, runs A and B of ours and mlx-lm's reference all
+/// on the cloud container's MLX 0.32.5 CPU backend (Linux x86-64), at a pin
+/// holding every CPU entry's code (`rt_mlx_model_executor.cpp`,
+/// `rt_paged_sdpa_portable.cpp`, `rt_accel_mlx.cpp`).
+const MLX_CPU_SERVED: &[(SubstrateClass, &str)] = &[(LINUX_X86_64, "R-050")];
+
+/// Row invariance on the MLX CPU device. Off Metal the executor joins no
+/// rows: it sets `rows_` only under the paged read (`rt_mlx_model_executor.cpp`
+/// constructor, `rows_take_every_matrix`), and a non-Metal build refuses the
+/// paged read (`rt_paged_sdpa_portable.cpp`, `PAGED_DECODE_BUILT` in
+/// om-engine-sys `engine.rs`). Every sequence of a pass is its own pass.
+const CPU_OWN_PASS: &str = "off Metal a joint gather pass runs each row as its own call: \
+                            linear_rows calls linear() once per row and the gather read reads \
+                            each sequence's own pages (rt_mlx_model_executor.cpp, PR 172); \
+                            packet RES (om-core tests/mlx_real_model/residency.rs, H-RES-4) \
+                            finds every token, state digest and page byte of the joint passes \
+                            equal to the same step run alone on both PROVEN checkpoints";
+
+/// The MLX CPU device's entries' common fields: MLX's operations as on
+/// Metal, run by MLX's CPU backend, certified by [`MLX_CPU_SERVED`].
+const MLX_CPU: Entry = Entry {
+    device: Device::Accelerator(AcceleratorKind::MlxCpu),
+    certified: MLX_CPU_SERVED,
+    row_invariance: RowInvariance::Proven {
+        evidence: CPU_OWN_PASS,
+    },
+    ..MLX
+};
+
 /// The paged read's row invariance on the served path: in a joint pass the
 /// executor calls it once per row, each on its own pages
 /// (`rt_mlx_model_executor.cpp` `build_rows`).
@@ -540,6 +570,87 @@ pub const VARIANTS: &[Entry] = &[
         certified: SERVED_UNDER_LOAD,
         ..MLX
     },
+    // ---- The MLX CPU device (packet PORT-1): what the executor runs when
+    // built with OM_MLX_DEVICE=cpu, read from its code. The same MLX
+    // operations, run by MLX's CPU backend; every linear is one kernel
+    // there, and every attention the gather read (the paged read is a Metal
+    // kernel and refused).
+    Entry {
+        variant: KernelVariant::MlxEmbed,
+        operations: &[Operation::Embed],
+        layer_kinds: KindSet::NONE,
+        weights: WeightAccept::AffineOneOf(SERVED_AFFINE),
+        form: Some(DequantForm::PerWeight),
+        ..MLX_CPU
+    },
+    Entry {
+        variant: KernelVariant::MlxRmsNorm,
+        operations: &[Operation::Norm],
+        layer_kinds: ATTN_AND_GD,
+        weights: WeightAccept::DenseCheckedAtLoad {
+            types: &[Dtype::F32, Dtype::F16, Dtype::Bf16],
+            check: "native/rt/rt_mlx_model_executor.cpp: the constructor runs load() then \
+                    check_tensors(); load() converts every float32 or float16 tensor but A_log \
+                    and dt_bias to bfloat16; check_tensors() calls expect(name, bfloat16, shape) \
+                    on every norm weight; expect() fails RT_INVALID_ARGUMENT on a missing tensor \
+                    or another element type or shape (the same code on every device)",
+        },
+        ..MLX_CPU
+    },
+    // Every linear and the head, at any rows: `mx::quantized_matmul` on
+    // MLX's CPU backend, per weight, each row alone.
+    Entry {
+        variant: KernelVariant::MlxQmmCpu,
+        operations: &[Operation::Linear, Operation::Head],
+        layer_kinds: ATTN_AND_GD,
+        weights: WeightAccept::AffineOneOf(SERVED_AFFINE),
+        form: Some(DequantForm::PerWeight),
+        row_invariance: RowInvariance::Proven {
+            evidence: "MLX 0.32.5 backend/cpu/quantized.cpp _qmm_t_simd and _qmm_t compute \
+                       output row m from row m of x alone, in one k order for every m; and off \
+                       Metal every sequence is its own pass",
+        },
+        ..MLX_CPU
+    },
+    Entry {
+        variant: KernelVariant::MlxRope,
+        ..MLX_CPU
+    },
+    // The gather read in every band: prefill chunks, and every decode step.
+    Entry {
+        variant: KernelVariant::MlxSdpa,
+        operations: &[Operation::AttentionPaged],
+        capability: Capability::UnifiedMemory,
+        phases: &[Phase::PrefillChunk],
+        row_invariance: RowInvariance::NotShown,
+        ..MLX_CPU
+    },
+    Entry {
+        variant: KernelVariant::MlxSdpa,
+        operations: &[Operation::AttentionPaged],
+        capability: Capability::UnifiedMemory,
+        phases: &[Phase::Decode],
+        ..MLX_CPU
+    },
+    Entry {
+        variant: KernelVariant::MlxGatedDelta,
+        operations: &[Operation::GatedDeltaUpdate],
+        layer_kinds: KindSet::of(&[LayerKind::GatedDelta]),
+        elements: &[Dtype::Bf16, Dtype::F32],
+        ..MLX_CPU
+    },
+    Entry {
+        variant: KernelVariant::MlxSwiglu,
+        operations: &[Operation::Activation],
+        layer_kinds: ATTN_AND_GD,
+        ..MLX_CPU
+    },
+    Entry {
+        variant: KernelVariant::MlxArgmax,
+        operations: &[Operation::Sample],
+        layer_kinds: KindSet::NONE,
+        ..MLX_CPU
+    },
 ];
 
 /// The machine a choice is made for: the two halves of the hardware record.
@@ -807,6 +918,20 @@ impl NoVariant {
                 )
             })
             .collect();
+        // An entry of another device than the machine's says nothing about
+        // what is missing here: when some entry got past the device check,
+        // the device reasons are left out (PORT-1 put MLX entries on two
+        // devices). With no entry past it, the missing device is the hole.
+        let past_device: Vec<&Unfit> = in_band
+            .iter()
+            .copied()
+            .filter(|why| !matches!(why, Unfit::NoDevice(_)))
+            .collect();
+        let in_band = if past_device.is_empty() {
+            in_band
+        } else {
+            past_device
+        };
         if !self.unranked.is_empty() || !self.tied.is_empty() {
             HoleId::Calib01
         } else if !in_band.is_empty() && in_band.iter().all(|why| **why == Unfit::WeightsUnknown) {
@@ -1314,7 +1439,10 @@ pub fn check(registry: &[Entry]) -> Result<(), OmError> {
                     "two entries of one variant state two dequantization forms",
                 ));
             }
-            let overlap = other.operations.iter().any(|o| e.operations.contains(o))
+            // Entries on two devices never tie: `fit` keeps only the
+            // machine's own device (PORT-1 put MLX entries on two devices).
+            let overlap = other.device == e.device
+                && other.operations.iter().any(|o| e.operations.contains(o))
                 && other.phases.iter().any(|p| e.phases.contains(p))
                 && rows_overlap(other.rows, e.rows)
                 && contexts_overlap(other.context, e.context);
@@ -1774,9 +1902,29 @@ mod tests {
                 // R-034, which hold no joint pass.
                 assert_eq!(e.class, KernelClass::Throughput, "{}", e.variant);
                 assert_eq!(e.backend, Backend::Mlx, "{}", e.variant);
-                assert_eq!(e.device, Device::Accelerator(AcceleratorKind::Metal));
                 assert!(!e.phases.contains(&Phase::Verify), "{}", e.variant);
                 let rows: Vec<&str> = e.certified.iter().map(|(_, r)| *r).collect();
+                // PORT-1: the MLX CPU device's entries, certified on the
+                // cloud container's class by R-050 alone, and none of the
+                // Metal kernels among them.
+                if e.device == Device::Accelerator(AcceleratorKind::MlxCpu) {
+                    assert_eq!(e.certified, &[(LINUX_X86_64, "R-050")], "{}", e.variant);
+                    assert!(
+                        ![
+                            KernelVariant::MlxQmv,
+                            KernelVariant::MlxQmm,
+                            KernelVariant::MlxQmatmulDispatch,
+                            KernelVariant::RtQmvRows,
+                            KernelVariant::RtPagedSdpa
+                        ]
+                        .contains(&e.variant),
+                        "{}",
+                        e.variant
+                    );
+                    continue;
+                }
+                assert_eq!(e.device, Device::Accelerator(AcceleratorKind::Metal));
+                assert_ne!(e.variant, KernelVariant::MlxQmmCpu);
                 assert!(e.certified.iter().all(|(c, _)| *c == MACOS_ARM64));
                 if e.variant == KernelVariant::RtQmvRows {
                     assert_eq!(rows, ["R-036"], "{}", e.variant);
@@ -1868,7 +2016,8 @@ mod tests {
              throughput, and the purpose needs class oracle; mlx-qmm: it is of class throughput, \
              and the purpose needs class oracle; rt-qmv-rows: it is of class throughput, and the \
              purpose needs class oracle; mlx-qmatmul-dispatch: it is of class throughput, and the \
-             purpose needs class oracle)"
+             purpose needs class oracle; mlx-qmm-cpu: it is of class throughput, and the purpose \
+             needs class oracle)"
         );
     }
 

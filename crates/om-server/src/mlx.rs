@@ -76,6 +76,7 @@ use om_ir::core::{
 use om_ir::core::{BandId, KernelChoice, NotReportedReason, Phase, Reported};
 use om_ir::kernel::{Band, ContextSpan, KernelVariant, Operation, RowSpan};
 use om_ir::model::{Dtype, ModelFacts};
+use om_ir::substrate::AcceleratorKind;
 use om_ir::{HoleId, OmError};
 use om_sched::determinism::Mode as DetMode;
 use om_sched::types::SchedulerConfig;
@@ -92,6 +93,10 @@ pub struct Proven {
     /// kernel the row judged, taken on [`PROVEN_MLX_VERSION`] and the M1. Any
     /// other answer is refused at start with `H-KERNEL-PIN-01`.
     pub kernel_answer: &'static str,
+    /// The PR-MLX-3 rows of this checkpoint on devices other than Metal,
+    /// each with the known answer its device gives (packet PORT-1). `row`
+    /// and `kernel_answer` above are Metal's.
+    pub off_metal: &'static [DeviceProof],
     /// Tokens in a page, and in a prefill chunk, when the row was taken
     /// (`page_tokens` in its run files). A reply's bytes depend on where a
     /// prompt is cut, so the checkpoint is served at this size only.
@@ -101,6 +106,22 @@ pub struct Proven {
     /// be these, or the executor would run otherwise than the row proved.
     pub ran_without: &'static [&'static str],
 }
+
+/// A checkpoint's PR-MLX-3 row on one MLX device, and the known answer of
+/// the recurrent kernel on that device. MLX's backends compute the
+/// gated-delta update differently, so each device has its own pin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceProof {
+    pub device: AcceleratorKind,
+    pub row: &'static str,
+    pub kernel_answer: &'static str,
+    /// Where the row's run files are; they state the page size it ran at,
+    /// which must be [`Proven::page_tokens`] (a test reads them back).
+    pub run_files: &'static str,
+}
+
+/// Where the run files of the Metal rows (R-030) are.
+pub const METAL_RUN_FILES: &str = "evidence/m1/mlx3/run/";
 
 /// Every checkpoint that may be served. A line is added only with a ledger row
 /// (ONE_MIND.md §9) that passed PR-MLX-3 on that digest. `page_tokens` and
@@ -112,6 +133,12 @@ pub const PROVEN: &[Proven] = &[
         name: "Qwen3.5-0.8B 8-bit",
         row: "R-030",
         kernel_answer: "77223f953303d476708f7c401634dda11691987ec37439d398f298fc82bd2cb9",
+        off_metal: &[DeviceProof {
+            device: AcceleratorKind::MlxCpu,
+            row: "R-050",
+            kernel_answer: "ea73ebddd3eb0c560bdc2b961d636cbe36cdf5d504c90b7da4b6c29c1725ab6d",
+            run_files: "evidence/cloud/port1/",
+        }],
         page_tokens: 64,
         ran_without: &["vision_tower."],
     },
@@ -120,6 +147,12 @@ pub const PROVEN: &[Proven] = &[
         name: "Qwen3.5-0.8B 4-bit",
         row: "R-030",
         kernel_answer: "efc9f28742677c91d9aea111ba2a178d8580616aaf665adc0a6d76780635b68b",
+        off_metal: &[DeviceProof {
+            device: AcceleratorKind::MlxCpu,
+            row: "R-050",
+            kernel_answer: "7126bb5c0ce8835d55049e46da57472a51aa89de670436111c8083765c00e641",
+            run_files: "evidence/cloud/port1/",
+        }],
         page_tokens: 64,
         ran_without: &["vision_tower."],
     },
@@ -172,6 +205,8 @@ pub enum Source {
     Proof {
         row: &'static str,
         field: &'static str,
+        /// Where the row's run files are.
+        files: &'static str,
     },
     /// A requirement of the executor, refused by it when not met.
     Executor { site: &'static str },
@@ -185,10 +220,9 @@ impl std::fmt::Display for Source {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Source::Checkpoint { file, field } => write!(f, "checkpoint {file}: {field}"),
-            Source::Proof { row, field } => write!(
-                f,
-                "PR-MLX-3 row {row}: {field} in its run files (evidence/m1/mlx3/run/)"
-            ),
+            Source::Proof { row, field, files } => {
+                write!(f, "PR-MLX-3 row {row}: {field} in its run files ({files})")
+            }
             Source::Executor { site } => write!(f, "executor requirement: {site}"),
             Source::Operator { flag } => write!(f, "operator: {flag}"),
             Source::Plan { rule } => write!(f, "memory plan: {rule}"),
@@ -314,6 +348,7 @@ pub fn read_facts(towers: &Towers, proof: &Proven) -> Result<MlxFacts, OmError> 
             source: Source::Proof {
                 row: proof.row,
                 field: "page_tokens",
+                files: METAL_RUN_FILES,
             },
         },
         kv_dtype: Sourced {
@@ -424,6 +459,47 @@ fn hex(bytes: &[u8; 32]) -> String {
 
 impl Proven {
     /// The pinned known answer as bytes.
+    /// This checkpoint's row and known answer on `device`, or the refusal
+    /// that names the device and the devices it has rows on.
+    pub fn on(&self, device: AcceleratorKind) -> Result<DeviceProof, OmError> {
+        if device == AcceleratorKind::Metal {
+            return Ok(DeviceProof {
+                device,
+                row: self.row,
+                kernel_answer: self.kernel_answer,
+                run_files: METAL_RUN_FILES,
+            });
+        }
+        self.off_metal
+            .iter()
+            .find(|p| p.device == device)
+            .copied()
+            .ok_or_else(|| {
+                let has: Vec<&str> = std::iter::once("metal")
+                    .chain(self.off_metal.iter().map(|p| p.device.name()))
+                    .collect();
+                unproven(
+                    "this checkpoint has no passing PR-MLX-3 row on this build's device, so it is \
+                     not served there",
+                    format!(
+                        "checkpoint={}, device={}, rows_on={}",
+                        self.name,
+                        device.name(),
+                        has.join("|")
+                    ),
+                )
+            })
+    }
+
+    /// The known answer pinned for `device` ([`Proven::on`]).
+    pub fn pinned_answer_on(&self, device: AcceleratorKind) -> Result<[u8; 32], OmError> {
+        Proven {
+            kernel_answer: self.on(device)?.kernel_answer,
+            ..*self
+        }
+        .pinned_answer()
+    }
+
     pub fn pinned_answer(&self) -> Result<[u8; 32], OmError> {
         let text = self.kernel_answer;
         let mut out = [0u8; 32];
@@ -523,8 +599,39 @@ pub fn served_bands(page_tokens: u32) -> Vec<Band> {
 ///
 /// [`served_kernels`] refuses a selection that is not this: the registry
 /// and the executor must name the same kernel for every band served.
-pub fn executor_runs(read: AttnRead, operation: Operation, band: Band) -> Option<KernelVariant> {
+///
+/// On the MLX CPU device (a build with `OM_MLX_DEVICE=cpu`, packet PORT-1)
+/// every `linear` and the head are `mx::quantized_matmul` on MLX's CPU
+/// backend at any rows ([`KernelVariant::MlxQmmCpu`]), and every attention
+/// is the gather read: the paged read and `rt_qmv_rows` are Metal kernels a
+/// non-Metal build refuses. On the CUDA device no variant names what MLX's
+/// CUDA backend runs for `linear` yet, so it has none here and serving is
+/// refused (H-KERNEL-01) until a CUDA parity row certifies one.
+pub fn executor_runs(
+    device: AcceleratorKind,
+    read: AttnRead,
+    operation: Operation,
+    band: Band,
+) -> Option<KernelVariant> {
     use KernelVariant::*;
+    if device != AcceleratorKind::Metal {
+        return Some(match operation {
+            Operation::Linear | Operation::Head if device == AcceleratorKind::MlxCpu => MlxQmmCpu,
+            Operation::Linear | Operation::Head => return None,
+            Operation::AttentionPaged if read == AttnRead::GatherSdpa => MlxSdpa,
+            Operation::AttentionPaged => return None,
+            Operation::Embed => MlxEmbed,
+            Operation::Norm => MlxRmsNorm,
+            Operation::Position => MlxRope,
+            Operation::GatedDeltaUpdate => MlxGatedDelta,
+            Operation::Activation => MlxSwiglu,
+            Operation::Sample => MlxArgmax,
+            Operation::AttentionSliding
+            | Operation::Mamba2Update
+            | Operation::MoeRoute
+            | Operation::MoeExperts => return None,
+        });
+    }
     let one_row = band.rows().range() == (1, 1);
     let decode = band.phase() == Phase::Decode;
     let held_before = band.context().range().0 >= 2;
@@ -644,25 +751,38 @@ pub fn served_kernels(
         Some((_, e)) if e.variant == KernelVariant::RtPagedSdpa => AttnRead::PagedDecode,
         Some(_) => AttnRead::GatherSdpa,
     };
-    agree(&bound, attn_read)
+    // Every served entry runs on a device, so a binding exists only with one.
+    let device = machine.accelerator.map(|a| a.kind).ok_or_else(|| {
+        OmError::Refused(
+            "server.mlx: the registry bound MLX kernels on a machine whose record holds no \
+             device"
+                .to_owned(),
+        )
+    })?;
+    agree(&bound, device, attn_read)
 }
 
 /// The kernels `bound` names, once each is what the executor runs under
 /// `attn_read` ([`executor_runs`]); otherwise refused naming the band, the
 /// operation, both variants and the read.
-fn agree(bound: &BoundBands<'_>, attn_read: AttnRead) -> Result<ServedKernels, OmError> {
+fn agree(
+    bound: &BoundBands<'_>,
+    device: AcceleratorKind,
+    attn_read: AttnRead,
+) -> Result<ServedKernels, OmError> {
     let mut out = Vec::with_capacity(bound.len());
     for (band, chosen) in bound {
         let mut list = Vec::with_capacity(chosen.len());
         for (operation, entry) in chosen {
-            let runs = executor_runs(attn_read, *operation, *band);
+            let runs = executor_runs(device, attn_read, *operation, *band);
             if runs != Some(entry.variant) {
                 return Err(OmError::Refused(format!(
                     "server.mlx: the registry chose a kernel the executor does not run in this \
                      band (band=[{band}], operation={operation}, chosen={}, executor={}, \
-                     attn_read={attn_read:?})",
+                     device={}, attn_read={attn_read:?})",
                     entry.variant,
-                    runs.map_or("none", KernelVariant::name)
+                    runs.map_or("none", KernelVariant::name),
+                    device.name()
                 )));
             }
             list.push((*operation, entry.variant));
@@ -681,6 +801,8 @@ pub struct Attached {
     pub identity: Identity,
     pub spec: EngineSpec,
     pub proof: &'static Proven,
+    /// The checkpoint's row on the device this build runs on.
+    pub device_proof: DeviceProof,
     /// Bytes of the tensors in the weight files.
     pub weights_bytes: u64,
     /// The kernels bound for every served band ([`served_kernels`]).
@@ -724,6 +846,19 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
         &checkpoint.description.facts(),
         facts.page_tokens.value,
     )?;
+    // The row and the known answer of the device this build runs on.
+    let device = accelerator.as_ref().map(|a| a.kind).ok_or_else(|| {
+        OmError::Refused("server.mlx: kernels were bound with no device in the record".to_owned())
+    })?;
+    let device_proof = proof.on(device)?;
+    // The page size is the same in every row of a checkpoint; its source is
+    // the row of the device served.
+    let mut facts = facts;
+    facts.page_tokens.source = Source::Proof {
+        row: device_proof.row,
+        field: "page_tokens",
+        files: device_proof.run_files,
+    };
     let mut elements = ElementTypes::for_model(
         &checkpoint.description.facts(),
         KernelTypes {
@@ -757,7 +892,7 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                 dir: checkpoint.dir,
                 weights,
                 weights_digest,
-                kernel_answer: Some(proof.pinned_answer()?),
+                kernel_answer: Some(proof.pinned_answer_on(device)?),
                 // The read follows the kernels bound through the registry
                 // (`served_kernels`); the rest is what the facts give.
                 settings: MlxSettings {
@@ -781,6 +916,7 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
             draft: None,
         },
         proof,
+        device_proof,
         weights_bytes,
         kernels,
         facts,
@@ -1000,6 +1136,7 @@ pub fn start(
         identity,
         mut spec,
         proof,
+        device_proof,
         weights_bytes,
         facts,
         kernels: _,
@@ -1029,7 +1166,7 @@ pub fn start(
     };
     let kind = EngineKind::Mlx {
         weights_digest: proof.weights_digest.to_string(),
-        row: proof.row,
+        row: device_proof.row,
         mlx_version: LINKED_MLX_VERSION.unwrap_or("none"),
         facts: lines,
     };
@@ -1065,6 +1202,37 @@ mod tests {
             };
             let e = bad.pinned_answer().unwrap_err().to_string();
             assert!(e.contains("H-KERNEL-PIN-01"), "{e}");
+        }
+    }
+
+    /// PORT-1: each device has its own row and known answer; a device with
+    /// no row is refused by name, and Metal keeps the M1's pin.
+    #[test]
+    fn each_device_has_its_own_row_and_known_answer() {
+        for p in PROVEN {
+            let metal = p.on(AcceleratorKind::Metal).unwrap();
+            assert_eq!((metal.row, metal.kernel_answer), (p.row, p.kernel_answer));
+            assert_eq!(
+                p.pinned_answer_on(AcceleratorKind::Metal),
+                p.pinned_answer()
+            );
+            let cpu = p.on(AcceleratorKind::MlxCpu).unwrap();
+            assert_eq!(cpu.row, "R-050");
+            assert_ne!(
+                cpu.kernel_answer, p.kernel_answer,
+                "MLX's CPU backend rounds otherwise"
+            );
+            assert_eq!(
+                hex(&p.pinned_answer_on(AcceleratorKind::MlxCpu).unwrap()),
+                cpu.kernel_answer
+            );
+            let e = p.on(AcceleratorKind::Cuda).unwrap_err().to_string();
+            assert!(
+                e.contains("H-ENGINE-01")
+                    && e.contains("device=cuda")
+                    && e.contains("rows_on=metal|mlx-cpu"),
+                "{e}"
+            );
         }
     }
 
@@ -1401,6 +1569,135 @@ mod tests {
         );
     }
 
+    /// The cloud container of R-050 with the MLX CPU build: Linux x86-64,
+    /// both backends compiled in. Its accelerator record is what
+    /// `rt_accel_mlx.cpp` stated there (`OM_MLX_DEVICE=cpu`, MLX 0.32.5).
+    fn cloud_mlx_cpu() -> (Substrate, Accelerator) {
+        (
+            Substrate {
+                os: Os::Linux,
+                arch: Arch::X86_64,
+                logical_cores: 4,
+                perf_cores: None,
+                memory_bytes: 16_868_519_936,
+                page_bytes: 4096,
+                backends: Backends::of(&[Backend::Reference, Backend::Mlx]),
+                cpu_name: Some("Intel(R) Xeon(R) Processor @ 2.80GHz".into()),
+            },
+            Accelerator {
+                kind: AcceleratorKind::MlxCpu,
+                unified_memory: true,
+                working_set_bytes: Some(13_494_815_948),
+                max_buffer_bytes: None,
+                name: Some("Intel(R) Xeon(R) Processor @ 2.80GHz".into()),
+            },
+        )
+    }
+
+    /// PORT-1: on the MLX CPU device every band binds the CPU entries, the
+    /// read is the gather read, and no Metal kernel is named anywhere.
+    #[test]
+    fn the_mlx_cpu_device_binds_the_cpu_kernels_and_the_gather_read() {
+        let (substrate, cpu) = cloud_mlx_cpu();
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&cpu),
+        };
+        let k = served_kernels(&machine, &dense_4bit(), page()).unwrap();
+        assert_eq!(k.attn_read, AttnRead::GatherSdpa);
+        assert_eq!(k.bands.len(), served_bands(page()).len());
+        use KernelVariant::*;
+        for (b, list) in &k.bands {
+            for (op, v) in list {
+                assert!(
+                    ![MlxQmv, MlxQmm, MlxQmatmulDispatch, RtQmvRows, RtPagedSdpa].contains(v),
+                    "{b} {op}: {v}"
+                );
+                if matches!(op, Operation::Linear | Operation::Head) {
+                    assert_eq!(*v, MlxQmmCpu, "{b} {op}");
+                }
+                if *op == Operation::AttentionPaged {
+                    assert_eq!(*v, MlxSdpa, "{b}");
+                }
+            }
+        }
+        // The same machine on Metal's record binds Metal's kernels: the
+        // device, not the substrate class, picks the set. On Linux they are
+        // not certified, so the Metal record is refused there by name.
+        let metal = m1_metal();
+        let e = served_kernels(
+            &Machine {
+                substrate: &substrate,
+                accelerator: Some(&metal),
+            },
+            &dense_4bit(),
+            page(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("H-KERNEL-01"), "{e}");
+        // And the CPU record on the M1's class is not certified there.
+        let m1 = m1_mlx();
+        let e = served_kernels(
+            &Machine {
+                substrate: &m1,
+                accelerator: Some(&cpu),
+            },
+            &dense_4bit(),
+            page(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("H-KERNEL-01"), "{e}");
+    }
+
+    /// PORT-1: the CUDA device has an accelerator record and no kernel
+    /// entries; serving on it is refused by name until a CUDA parity row
+    /// certifies some.
+    #[test]
+    fn the_cuda_device_is_refused_until_a_cuda_row_certifies_its_kernels() {
+        let (substrate, cpu) = cloud_mlx_cpu();
+        let cuda = Accelerator {
+            kind: AcceleratorKind::Cuda,
+            unified_memory: false,
+            name: Some("Tesla T4".into()),
+            working_set_bytes: Some(15_000_000_000),
+            ..cpu
+        };
+        let e = served_kernels(
+            &Machine {
+                substrate: &substrate,
+                accelerator: Some(&cuda),
+            },
+            &dense_4bit(),
+            page(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("H-KERNEL-01"), "{e}");
+        // The executor check names no CUDA linear either.
+        let b = band(Phase::Decode, 1, 300);
+        assert_eq!(
+            executor_runs(
+                AcceleratorKind::Cuda,
+                AttnRead::GatherSdpa,
+                Operation::Linear,
+                b
+            ),
+            None
+        );
+        assert_eq!(
+            executor_runs(
+                AcceleratorKind::MlxCpu,
+                AttnRead::PagedDecode,
+                Operation::AttentionPaged,
+                b
+            ),
+            None,
+            "the paged read is a Metal kernel"
+        );
+    }
+
     #[test]
     fn a_band_with_no_served_kernel_is_refused_by_name() {
         let (substrate, metal) = (m1_mlx(), m1_metal());
@@ -1494,8 +1791,10 @@ mod tests {
             &served_bands(page()),
         )
         .unwrap();
-        assert!(agree(&bound, AttnRead::PagedDecode).is_ok());
-        let e = agree(&bound, AttnRead::GatherSdpa).unwrap_err().to_string();
+        assert!(agree(&bound, AcceleratorKind::Metal, AttnRead::PagedDecode).is_ok());
+        let e = agree(&bound, AcceleratorKind::Metal, AttnRead::GatherSdpa)
+            .unwrap_err()
+            .to_string();
         assert!(
             e.contains("executor does not run")
                 && e.contains("chosen=rt-paged-sdpa")
@@ -1550,7 +1849,7 @@ mod tests {
             &served_bands(page()),
         )
         .unwrap();
-        let e = agree(&bound, AttnRead::PagedDecode)
+        let e = agree(&bound, AcceleratorKind::Metal, AttnRead::PagedDecode)
             .unwrap_err()
             .to_string();
         assert!(
@@ -1589,7 +1888,7 @@ mod tests {
             .filter(|b| b.phase() == Phase::PrefillChunk && b.rows().range().0 >= 17)
             .collect();
         let bound = bind_bands(&registry, &machine, &needs_head, Purpose::Serve, &bands).unwrap();
-        let e = agree(&bound, AttnRead::PagedDecode)
+        let e = agree(&bound, AcceleratorKind::Metal, AttnRead::PagedDecode)
             .unwrap_err()
             .to_string();
         assert!(

@@ -160,9 +160,11 @@ extern "C" int32_t rt_substrate_describe(rt_substrate* out, rt_error* err) {
     return RT_OK;
 }
 
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(RT_HAVE_MLX_EXECUTOR)
 // No accelerator probe is written for this platform. Saying "no device" here
 // would be a guess: a CUDA machine has one and this code has not looked.
+// A non-Apple build holding the MLX executor states the device it was
+// compiled for instead (rt_accel_mlx.cpp, packet PORT-1).
 extern "C" int32_t rt_accel_describe(rt_accel* out, rt_error* err) {
     if (!out) {
         rt::write_error(err, RT_INVALID_ARGUMENT, "rt_accel_describe: out is NULL");
