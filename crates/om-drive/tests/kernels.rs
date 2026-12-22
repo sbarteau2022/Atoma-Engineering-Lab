@@ -399,6 +399,7 @@ fn a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows() {
                 draft: Some(DraftLane {
                     length,
                     source: om_drive::DraftSource::Session,
+                    efe_beta: None,
                 }),
                 ..f.spec.clone()
             };

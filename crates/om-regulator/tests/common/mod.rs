@@ -88,6 +88,7 @@ pub fn cost(rng: &mut Rng) -> PlanCost {
         pages: rng.below(64) as u32,
         predicted_error: Q32_31(rng.below(1 << 31) as i64),
         info_gain: None,
+        expected_accepted: None,
     }
 }
 

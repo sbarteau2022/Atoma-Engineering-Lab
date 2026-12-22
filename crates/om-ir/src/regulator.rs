@@ -94,6 +94,10 @@
 //!            0x01 absent | 0x02 raw:i64. Each term is admissible, cost:i64,
 //!            info_gain:i64, numer:i128, denom:i128. Absent info_gain is null,
 //!            not zero.
+//! decide v2 with E[N] (receipt version 4, packet J-10f): the version-3
+//!            production, and each cost gains expected_accepted after
+//!            info_gain. Written only when an option carries it; a version-4
+//!            body whose options carry none is refused as non-canonical.
 //! source   = 0x01 drafted:u8 accepted:u8 engine_receipt:digest
 //!          | 0x02 receipt:digest verdict:u8
 //! state    = z:u64  step:u64  dev_scale:u64  mu:opt<u64>
@@ -106,7 +110,8 @@
 //!            (packet SC-1b, as kind 6: read in versions 2 and 3, refused in
 //!            a version-1 body; a reader before it refuses the tag by name)
 //! cost     = tokens:u64  micros:u64  pages:u32  predicted_error:i64
-//!            (version 3 only) info_gain: 0x01 absent | 0x02 raw:i64
+//!            (version 3 and 4) info_gain: 0x01 absent | 0x02 raw:i64
+//!            (version 4 only) expected_accepted: 0x01 absent | 0x02 raw:i64
 //! caps     = draft:u8 lanes:u8
 //!
 //! policy   = "om-regulator-policy" (19 bytes) version:u16 (=1)
@@ -141,6 +146,10 @@ pub const RECEIPT_VERSION: u16 = 2;
 /// Receipt version of a DecideBody v2: cost and information gain are signed
 /// fields, and `g` is the rational in the body.
 pub const RECEIPT_VERSION_V3: u16 = 3;
+/// Receipt version of a DecideBody v2 whose options carry the posterior
+/// expected accepted count (packet J-10f). Version 3 is still written when
+/// no option carries it, so its bytes do not change.
+pub const RECEIPT_VERSION_V4: u16 = 4;
 /// The receipt body encoding that predates the surprise field.
 pub const RECEIPT_VERSION_V1: u16 = 1;
 /// First bytes of a policy encoding.
@@ -1031,6 +1040,11 @@ pub struct PlanCost {
     /// Information gain in Q32.31 nats. `None` is null and is not zero.
     /// A version-1 decision leaves it `None` and does not write the field.
     pub info_gain: Option<Q32_31>,
+    /// Packet J-10f. The posterior expected accepted count `E[N] = Σ E[a^i]`
+    /// of this option under the caller's belief, Q32.31. `None`: the
+    /// objective reads the plug-in `Σ â^i` from the decision's acceptance.
+    /// Only a version-2 decision may carry it (receipt version 4).
+    pub expected_accepted: Option<Q32_31>,
 }
 
 /// One option of a decision.
@@ -1050,6 +1064,19 @@ impl PlanOption {
                 "the predicted error is negative",
                 format!("predicted_error_raw={}", cost.predicted_error.0),
             ));
+        }
+        if let Some(e) = cost.expected_accepted {
+            let draft = match action {
+                PlanAction::Speculate { draft_len, .. } => i64::from(draft_len),
+                _ => 0,
+            };
+            if e.0 < 0 || e.0 > draft * Q32_31::ONE.0 {
+                return Err(refuse(
+                    "regulator.option",
+                    "the expected accepted count is outside 0 to the draft length",
+                    format!("expected_raw={}, draft_len={draft}", e.0),
+                ));
+            }
         }
         Ok(PlanOption { action, cost })
     }
@@ -1159,6 +1186,12 @@ impl Decision {
     }
     pub fn acceptance(&self) -> Option<Q32_31> {
         self.acceptance
+    }
+    /// Packet J-10f. Whether any option carries the posterior `E[N]`.
+    pub fn carries_expected(&self) -> bool {
+        self.options()
+            .iter()
+            .any(|o| o.cost().expected_accepted.is_some())
     }
 }
 
@@ -1319,6 +1352,17 @@ impl Verdict {
                 return Err(refuse(
                     site,
                     "a version-1 decision carries an information gain it cannot record",
+                    format!("option={i}"),
+                ));
+            }
+            if let Some(i) = decision
+                .options()
+                .iter()
+                .position(|o| o.cost().expected_accepted.is_some())
+            {
+                return Err(refuse(
+                    site,
+                    "a version-1 decision carries an expected accepted count it cannot record",
                     format!("option={i}"),
                 ));
             }
@@ -1954,7 +1998,13 @@ impl ReceiptBody {
     pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
         s.put(RECEIPT_MAGIC);
         let version = match &self.event {
-            EventBody::Decide(b) if b.decision().beta().is_some() => RECEIPT_VERSION_V3,
+            EventBody::Decide(b) if b.decision().beta().is_some() => {
+                if b.decision().carries_expected() {
+                    RECEIPT_VERSION_V4
+                } else {
+                    RECEIPT_VERSION_V3
+                }
+            }
             _ => RECEIPT_VERSION,
         };
         p16(s, version);
@@ -2124,6 +2174,15 @@ impl ReceiptBody {
                                 pi64(s, g.0);
                             }
                         }
+                        if b.decision().carries_expected() {
+                            match o.cost.expected_accepted {
+                                None => p8(s, 0x01),
+                                Some(e) => {
+                                    p8(s, 0x02);
+                                    pi64(s, e.0);
+                                }
+                            }
+                        }
                     }
                 }
                 p8(s, b.decision.default);
@@ -2190,9 +2249,15 @@ impl ReceiptBody {
     /// holds it, added to every offset a refusal reports.
     pub fn decode(bytes: &[u8], base: usize) -> Result<ReceiptBody, OmError> {
         let mut r = Reader::new(bytes, base);
+        let version_at = r.at() + RECEIPT_MAGIC.len();
         let version = r.header_one_of(
             RECEIPT_MAGIC,
-            &[RECEIPT_VERSION_V1, RECEIPT_VERSION, RECEIPT_VERSION_V3],
+            &[
+                RECEIPT_VERSION_V1,
+                RECEIPT_VERSION,
+                RECEIPT_VERSION_V3,
+                RECEIPT_VERSION_V4,
+            ],
             "receipt",
         )?;
         let kind_at = r.at();
@@ -2409,6 +2474,15 @@ impl ReceiptBody {
             }
             tag => return Err(r.unknown_tag("event kind", kind_at, tag)),
         };
+        if version >= RECEIPT_VERSION_V3 && !matches!(event, EventBody::Decide(_)) {
+            // Versions 3 and 4 are written only for a decision that carries
+            // beta; any other event's canonical bytes are version 2.
+            return Err(r.refuse_at(
+                version_at,
+                "only a decision that carries beta is written at version 3 or 4",
+                format!("version={version}, kind={kind}"),
+            ));
+        }
         r.finish("receipt")?;
         Ok(ReceiptBody {
             conv_def,
@@ -3477,12 +3551,22 @@ impl<'a> Reader<'a> {
             let expected_micros = self.u64("expected microseconds")?;
             let pages = self.u32("pages")?;
             let predicted_error = Q32_31(self.i64("predicted error")?);
-            let info_gain = if version == RECEIPT_VERSION_V3 {
+            let info_gain = if version >= RECEIPT_VERSION_V3 {
                 let at = self.at();
                 match self.u8("info_gain tag")? {
                     0x01 => None,
                     0x02 => Some(Q32_31(self.i64("info_gain")?)),
                     tag => return Err(self.unknown_tag("info_gain tag", at, tag)),
+                }
+            } else {
+                None
+            };
+            let expected_accepted = if version == RECEIPT_VERSION_V4 {
+                let at = self.at();
+                match self.u8("expected accepted tag")? {
+                    0x01 => None,
+                    0x02 => Some(Q32_31(self.i64("expected accepted")?)),
+                    tag => return Err(self.unknown_tag("expected accepted tag", at, tag)),
                 }
             } else {
                 None
@@ -3493,6 +3577,7 @@ impl<'a> Reader<'a> {
                 pages,
                 predicted_error,
                 info_gain,
+                expected_accepted,
             };
             options.push(PlanOption::new(action, cost).map_err(|e| self.wrap(at, e))?);
         }
@@ -3504,7 +3589,18 @@ impl<'a> Reader<'a> {
             0x02 => Some(self.u8("proposed")? as usize),
             tag => return Err(self.unknown_tag("proposed flag", at, tag)),
         };
-        let (beta, acceptance) = if version == RECEIPT_VERSION_V3 {
+        if version == RECEIPT_VERSION_V4
+            && !options.iter().any(|o| o.cost().expected_accepted.is_some())
+        {
+            // Version 4 is written only when an option carries the count;
+            // without one the canonical bytes are version 3.
+            return Err(self.refuse_at(
+                at,
+                "a version-4 decision carries no expected accepted count",
+                format!("options={n}"),
+            ));
+        }
+        let (beta, acceptance) = if version >= RECEIPT_VERSION_V3 {
             let at = self.at();
             let beta = match self.u8("beta calibration")? {
                 0x01 => Calibration::Uncalibrated {
@@ -3535,7 +3631,7 @@ impl<'a> Reader<'a> {
                 0x02 => true,
                 tag => return Err(self.unknown_tag("admissible", at, tag)),
             };
-            let decoded = if version == RECEIPT_VERSION_V3 {
+            let decoded = if version >= RECEIPT_VERSION_V3 {
                 FreeEnergyTerms {
                     surprise: 0,
                     tokens: 0,
@@ -3626,6 +3722,7 @@ mod tests {
             pages: 1,
             predicted_error: Q32_31(1 << 20),
             info_gain: None,
+            expected_accepted: None,
         }
     }
 
@@ -3914,9 +4011,14 @@ mod tests {
         bad[0] = b'x';
         assert!(message(ReceiptBody::decode(&bad, 0).unwrap_err()).contains("offset=0"));
         let mut bad = bytes.clone();
-        // 3 is receipt version of a DecideBody v2. 4 is not a version.
-        bad[20] = 4;
-        assert!(message(ReceiptBody::decode(&bad, 0).unwrap_err()).contains("offset=20"));
+        // 3 and 4 are decision versions only; 5 is not a version.
+        for v in [3u8, 4, 5] {
+            bad[20] = v;
+            assert!(
+                message(ReceiptBody::decode(&bad, 0).unwrap_err()).contains("offset=20"),
+                "version {v} on a non-decision"
+            );
+        }
         let mut bad = bytes.clone();
         bad[22] = 9;
         assert!(message(ReceiptBody::decode(&bad, 0).unwrap_err()).contains("offset=22"));

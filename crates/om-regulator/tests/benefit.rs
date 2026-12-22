@@ -31,6 +31,7 @@ fn cost(tokens: u64, micros: u64) -> PlanCost {
         pages: 0,
         predicted_error: Q32_31(0),
         info_gain: None,
+        expected_accepted: None,
     }
 }
 

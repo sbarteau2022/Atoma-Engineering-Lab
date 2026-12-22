@@ -570,12 +570,40 @@ impl RegSide {
         point: DecisionPoint,
         options: &[(PlanAction, PlanCost)],
     ) -> Result<Verdict, OmError> {
+        self.decide_with(subject, point, options, None)
+    }
+
+    /// Packet J-10e. A decision by the expected free energy (version 2,
+    /// `g = (β·c̄ − I) / (1 + E[N])`): `beta` and the acceptance level are
+    /// the decision's, each option's `info_gain` is in its cost. Replay reads
+    /// the logged costs and must rebuild the same `beta` and level.
+    pub fn decide_objective(
+        &mut self,
+        subject: Subject,
+        point: DecisionPoint,
+        options: &[(PlanAction, PlanCost)],
+        beta: om_ir::regulator::Calibration<Q32_31>,
+        acceptance: Option<Q32_31>,
+    ) -> Result<Verdict, OmError> {
+        self.decide_with(subject, point, options, Some((beta, acceptance)))
+    }
+
+    fn decide_with(
+        &mut self,
+        subject: Subject,
+        point: DecisionPoint,
+        options: &[(PlanAction, PlanCost)],
+        objective: Option<(om_ir::regulator::Calibration<Q32_31>, Option<Q32_31>)>,
+    ) -> Result<Verdict, OmError> {
         let build = |costs: &[(PlanAction, PlanCost)]| -> Result<Decision, OmError> {
             let opts = costs
                 .iter()
                 .map(|(a, c)| PlanOption::new(*a, *c))
                 .collect::<Result<Vec<_>, _>>()?;
-            Decision::new(point, &opts, 0)
+            match objective {
+                None => Decision::new(point, &opts, 0),
+                Some((beta, acceptance)) => Decision::objective(point, &opts, 0, beta, acceptance),
+            }
         };
         match self {
             RegSide::Live { reg, log } => {
@@ -649,6 +677,19 @@ impl RegSide {
     pub fn selected_predictor(&self) -> Predictor {
         match self {
             RegSide::Live { reg, .. } | RegSide::Replay { reg, .. } => reg.selected_predictor(),
+        }
+    }
+
+    /// Packet J-10e. The acceptance belief of `(seq, key)`.
+    pub fn belief(
+        &self,
+        seq: SeqId,
+        key: om_ir::regulator::ProposerKey,
+    ) -> Option<om_regulator::belief::AcceptanceBelief> {
+        match self {
+            RegSide::Live { reg, .. } | RegSide::Replay { reg, .. } => {
+                reg.belief(seq, key).copied()
+            }
         }
     }
 
@@ -855,6 +896,7 @@ pub(crate) fn cost(tokens: u64, micros: u64, pages: u32) -> PlanCost {
         pages,
         predicted_error: Q32_31::ZERO,
         info_gain: None,
+        expected_accepted: None,
     }
 }
 
@@ -1443,6 +1485,7 @@ impl RegulatedPolicy {
                         pages: victims.len() as u32,
                         predicted_error: error,
                         info_gain: None,
+                        expected_accepted: None,
                     },
                 ));
             }
