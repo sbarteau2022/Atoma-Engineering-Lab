@@ -198,14 +198,19 @@ def torus_frozen(lab, env):
     eight, four = f"{WORK}/models/8bit", f"{WORK}/models/4bit"
     # The file's own checks on this GPU first: an operation MLX's CUDA backend lacks or computes otherwise shows here.
     step("3-self-test", f"{fa} --self-test --device gpu", env, timeout=900)
-    for arm in ("rope", "rope_f", "tppe", "tppe_a", "none"):
-        step(f"4-tppe-{arm}", f"python3 {lab}/scripts/verify/tppe_swap.py {eight} {arm} {all_texts}", env, timeout=600)
-    runs = (("5-frozen-1024", eight, 1024, 16, "small", 2400), ("5-probe-1024-4bit", four, 1024, 16, "probe", 600),
-            ("6-frozen-4096", eight, 4096, 64, "small", 3600))
-    for name, model, tokens, page, preset, limit in runs:
-        step(name, f"{fa} --model {model} --device gpu --tokens {tokens} --page {page} --preset {preset} "
+    # TPPE at the lengths its predictions were written for, then at 4096 tokens with a 1536-token passage given twice.
+    for name, lengths, limit in (("4-tppe", "", 600), ("4-tppe4096", "TPPE_WINDOW=4096 TPPE_COPY=1536 ", 1800)):
+        for arm in ("rope", "rope_f", "tppe", "tppe_a", "none"):
+            step(f"{name}-{arm}", f"{lengths}TPPE_TOP_OUT={OUT}/{name}-{arm}.top.jsonl "
+                 f"python3 {lab}/scripts/verify/tppe_swap.py {eight} {arm} {all_texts}", env, timeout=limit)
+    # The last step has no mlx-lm reference pass: mlx-lm's attention holds every row at once, 4.3 GB a matrix there.
+    runs = (("5-frozen-1024", eight, 1024, 16, "small", 2400, ""), ("5-probe-1024-4bit", four, 1024, 16, "probe", 600, ""),
+            ("6-frozen-4096", eight, 4096, 64, "small", 5400, ""),
+            ("7-probe-16384", eight, 16384, 64, "probe", 2400, " --no-reference"))
+    for name, model, tokens, page, preset, limit, more_args in runs:
+        step(name, f"{fa} --model {model} --device gpu --tokens {tokens} --page {page} --preset {preset}{more_args} "
              f"--out {OUT}/{name}.jsonl {all_texts}", env, timeout=limit)
-    for name in ["3-self-test"] + [s[0] for s in status if s[0].startswith(("4-tppe", "5-", "6-"))]:
+    for name in ["3-self-test"] + [s[0] for s in status if s[0].startswith(("4-tppe", "5-", "6-", "7-"))]:
         with open(os.path.join(OUT, name + ".log")) as f:
             print(f"[kaggle0] ==== {name}\n" + f.read()[-12000:], flush=True)
     return finish(lab)

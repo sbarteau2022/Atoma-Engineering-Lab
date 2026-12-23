@@ -22,16 +22,24 @@ Written before any run:
 If P2 or P3 fails, the swap costs this checkpoint less than thought and a longer test is worth running.
 
     tppe_swap.py <model dir> <arm> <text file>... (each text: its first WINDOW tokens; and COPY tokens given twice)
+
+WINDOW and COPY are 1024 and 384, the lengths P1 to P4 were written for. TPPE_WINDOW and TPPE_COPY in the environment
+set other lengths (added after the first run, for the 4096-token run; its predictions are in
+evidence/review/toroidal-frozen-r22.txt). Each line also carries the loss by quarter of the window; with TPPE_TOP_OUT
+set to a file, the model's top token at every position is appended there, one JSON line a text, so that two arms can be
+compared token by token.
 """
 import json
 import math
+import os
 import sys
 
 import mlx.core as mx
 import mlx.nn as nn
 from mlx_lm import load
 
-WINDOW, COPY = 1024, 384
+WINDOW, COPY = int(os.environ.get("TPPE_WINDOW", 1024)), int(os.environ.get("TPPE_COPY", 384))
+HEAD_ROWS = 512  # rows of logits held at once: the vocabulary is wide, and 4096 rows of it do not fit a 15 GB GPU
 
 
 def tppe_points(n):
@@ -76,10 +84,21 @@ class Position(nn.Module):
 
 
 def loss(model, ids):
-    logits = model(mx.array([ids[:-1]]))[0].astype(mx.float32)
-    l = nn.losses.cross_entropy(logits, mx.array(ids[1:]))
-    mx.eval(l)
-    return l.tolist()
+    """Per position: the loss of the next token, and the model's top token. The same numbers as model(ids)."""
+    lm = model.language_model
+    if lm.sharding_group is not None:
+        raise SystemExit("tppe_swap does not run a sharded model")
+    h = lm.model(mx.array([ids[:-1]]))[0]
+    mx.eval(h)
+    gold, out, top = mx.array(ids[1:]), [], []
+    for r in range(0, h.shape[0], HEAD_ROWS):
+        x = h[r : r + HEAD_ROWS]
+        logits = (lm.model.embed_tokens.as_linear(x) if lm.args.tie_word_embeddings else lm.lm_head(x)).astype(mx.float32)
+        l, t = nn.losses.cross_entropy(logits, gold[r : r + HEAD_ROWS]), mx.argmax(logits, axis=-1)
+        mx.eval(l, t)
+        out += l.tolist()
+        top += t.tolist()
+    return out, top
 
 
 def main():
@@ -92,16 +111,23 @@ def main():
             r = layer.self_attn.rope
             assert isinstance(r, nn.RoPE) and not r.traditional and r.scale == 1.0
             if arm != "rope":
-                layer.self_attn.rope = Position(r.dims, r.base, arm, WINDOW)
+                layer.self_attn.rope = Position(r.dims, r.base, arm, max(WINDOW, 2 * COPY))
             swapped += 1
     for t in texts:
         ids = tok.encode(open(t, encoding="utf-8").read(200_000))
         assert len(ids) >= WINDOW
-        a = loss(model, ids[:WINDOW])
-        b = loss(model, ids[:COPY] * 2)
+        a, top = loss(model, ids[:WINDOW])
+        b, _ = loss(model, ids[:COPY] * 2)
+        q = len(a) // 4
+        right = sum(x == y for x, y in zip(top, ids[1:WINDOW]))
         print(json.dumps({"arm": arm, "text": t.split("/")[-1], "layers": swapped, "tokens": len(a),
                           "loss": sum(a) / len(a), "first": sum(b[: COPY - 1]) / (COPY - 1),
-                          "second": sum(b[COPY:]) / len(b[COPY:])}), flush=True)
+                          "second": sum(b[COPY:]) / len(b[COPY:]),
+                          "loss_by_quarter": [sum(a[i * q : (i + 1) * q]) / q for i in range(4)],
+                          "top_token_right": right / len(a), "window": WINDOW, "copy": COPY}), flush=True)
+        if os.environ.get("TPPE_TOP_OUT"):
+            with open(os.environ["TPPE_TOP_OUT"], "a", encoding="utf-8") as f:
+                f.write(json.dumps({"arm": arm, "text": t.split("/")[-1], "window": WINDOW, "top": top}) + "\n")
 
 
 if __name__ == "__main__":

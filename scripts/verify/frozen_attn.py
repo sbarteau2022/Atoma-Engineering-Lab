@@ -7,8 +7,8 @@ equations 1 and 2 of Hooper et al. 2025 (arXiv 2506.13059), both written here fr
 (1 + cos D)^n and its harmonic coefficients are ONE_MIND 3.7.9 (crates/om-torus/src/kernel.rs `coeffs`).
 
 The checkpoint is not changed and nothing is trained or fitted. The six full-attention layers of the served Qwen3.5
-are run through this file's attention, in mlx-lm, on whole sequences, and the rows from --sparse-from on are computed
-under one arm. Rows before it are always the model's own softmax, so the arm sees a prefix the dense model wrote.
+are run through this file's attention, in mlx-lm, on whole sequences (in blocks of rows, so memory does not grow with
+the square of the length), and the rows from --sparse-from on are computed under one arm. Rows before it are always the model's own softmax, so the arm sees a prefix the dense model wrote.
 
 Arms (--arms, or a preset):
   dense                      this file's attention with nothing changed (must equal mlx-lm: checked on every run)
@@ -95,6 +95,11 @@ def preset(name, n_attn):
         arms = [f"pick:{s}:{f}" for s in ("oracle", "quest", "centroid", "meanvar", "torus2", "recency") for f in ("1/8", "1/4", "1/2")]
         arms += ["pick:centroid:1/8:far", "pick:torus2:1/8:far", "pick:centroid:1/1"]
         arms += [f"swap:{f}:{l}" for f in ("angle", "pairs4", "pairs32") for l in ("0", "all")]
+        # Added after the first real-weights run (card part 8), after the 27 arms it ran, so their order is kept: the
+        # floor for token agreement (random pages), the 1/16 end of the share curve, and the far field from the
+        # published statistic, to tell it from the toroidal one.
+        arms += [f"pick:random:{f}" for f in ("1/8", "1/4", "1/2")]
+        arms += ["pick:oracle:1/16", "pick:centroid:1/16", "pick:meanvar:1/8:far"]
     elif name == "full":
         arms = [f"pick:{s}:{f}" for s in SELECTORS + ("oraclehead",) for f in SHARES]
         arms += [f"pick:{s}:{f}:far" for s in ("oracle", "centroid", "meanvar", "torus2") for f in SHARES[:3]]
@@ -112,6 +117,7 @@ class Plan:
 
     def __init__(self, page, sparse_from):
         self.page, self.sparse_from = page, sparse_from
+        self.block = None  # rows computed at once; None: block_rows
         self.arm = ("dense",)
         self.probe = None  # a list: the dense pass fills it with one record per layer
         self.read = []  # per layer, the share of visible keys read in the rows of the arm
@@ -127,24 +133,33 @@ def pair_index(dims, rotary):
     return mx.array(a), mx.array(b)
 
 
-def page_tables(L, P):
-    c = mx.arange(L) // P  # the page each row is writing
+def block_rows(heads, L):
+    """Rows per block, so that one [heads, rows, keys] float32 matrix is about 128 MB."""
+    return max(1, (1 << 25) // (heads * L))
+
+
+def page_tables(rows, L, P):
+    """For the rows given (their indices, 1-D) of a sequence of L tokens in pages of P."""
+    c = rows // P  # the page each row is writing
     pid = mx.arange(L // P)[None, :]
     pinned = (pid == 0) | (pid == c[:, None]) | (pid == c[:, None] - 1)
     cand = (pid >= 1) & (pid <= c[:, None] - 2)
     return c, pinned, cand, pid <= c[:, None] - 1
 
 
-def page_scores(selector, q, k, logits_masked, scale, P, ia, ib, layer):
-    """[Hq or 1, L, pages]: each page's score for each row, in the units of a log mass (constants dropped)."""
-    Hq, L, D = q.shape
+def page_scores(selector, q, k, logits_masked, scale, P, ia, ib, layer, r0=0):
+    """[Hq or 1, R, pages]: each page's score for each row, in the units of a log mass (constants dropped).
+
+    q holds R rows starting at row r0 of the sequence; k holds every key."""
+    Hq, R, D = q.shape
+    L = k.shape[1]
     rep, n = Hq // k.shape[0], L // P
     if selector in ("oracle", "oraclehead"):
-        return mx.logsumexp(logits_masked.reshape(Hq, L, n, P), axis=-1)
+        return mx.logsumexp(logits_masked.reshape(Hq, R, n, P), axis=-1)
     if selector == "recency":
-        return mx.broadcast_to(mx.arange(n).astype(F32)[None, None, :], (1, L, n))
-    if selector == "random":
-        return mx.random.uniform(shape=(1, L, n), key=mx.random.key(1000 + layer))
+        return mx.broadcast_to(mx.arange(n).astype(F32)[None, None, :], (1, R, n))
+    if selector == "random":  # drawn for every row of the sequence, so a row's draw does not depend on the blocks
+        return mx.random.uniform(shape=(1, L, n), key=mx.random.key(1000 + layer))[:, r0 : r0 + R]
     kp = mx.repeat(k, rep, axis=0).reshape(Hq, n, P, D)
     if selector == "quest":
         return scale * (mx.maximum(q, 0) @ kp.max(2).swapaxes(-1, -2) - mx.maximum(-q, 0) @ kp.min(2).swapaxes(-1, -2))
@@ -182,11 +197,17 @@ def pick_pages(scores, share, selector, tables, logz):
     return ((rank < picks[None]) & cand[None]) | pinned[None]
 
 
-def swap_weights(form, q, kq, scale, causal, ia, ib):
+def degree(q, kq, scale):
+    """Per head, the kernel degree that matches softmax at this layer's mean norms: 2 * scale * mean|q| * mean|k|."""
+    return 2 * scale * mx.linalg.norm(q, axis=-1).mean(-1) * mx.linalg.norm(kq, axis=-1).mean(-1)
+
+
+def swap_weights(form, q, kq, scale, causal, ia, ib, n=None):
+    """Kernel weights of the rows in q over the keys in kq. n: the angle form's degree per head (default: from q)."""
     if form == "angle":
         qn, kn = mx.linalg.norm(q, axis=-1, keepdims=True), mx.linalg.norm(kq, axis=-1, keepdims=True)
         cos = mx.clip((q / qn) @ (kq / kn).swapaxes(-1, -2), -1 + 1e-6, 1)
-        n = 2 * scale * qn.mean(axis=(1, 2)) * kn.mean(axis=(1, 2))
+        n = degree(q, kq, scale) if n is None else n
         return mx.softmax(mx.where(causal[None], n[:, None, None] * mx.log1p(cos), NEG), axis=-1), n
     n = int(form[5:])
     qa, qb, ka, kb = q[..., ia], q[..., ib], kq[..., ia], kq[..., ib]
@@ -198,63 +219,95 @@ def swap_weights(form, q, kq, scale, causal, ia, ib):
             (qr * mx.cos(m * qp)) @ (kr * mx.cos(m * kp)).swapaxes(-1, -2)
             + (qr * mx.sin(m * qp)) @ (kr * mx.sin(m * kp)).swapaxes(-1, -2)
         )
+        mx.eval(w)  # one harmonic at a time: the sum is never held as a graph of 2N+1 matrices
     w = mx.where(causal[None], mx.maximum(w, 0), 0)
     return w / w.sum(-1, keepdims=True), None
 
 
 def attend(q, k, v, scale, rotary, layer, plan):
-    """q [Hq, L, D], k and v [Hkv, L, D], after norm and rotation, in float32. Returns [Hq, L, D]."""
+    """q [Hq, L, D], k and v [Hkv, L, D], after norm and rotation, in float32. Returns [Hq, L, D].
+
+    Rows are computed in blocks and each block is evaluated before the next, so no matrix over every row and every
+    key is held. Rows before --sparse-from are the model's own softmax and never reach the arm's code.
+    """
     Hq, L, D = q.shape
-    P, rep = plan.page, Hq // k.shape[0]
+    P, rep, sf = plan.page, Hq // k.shape[0], plan.sparse_from
     kq, vq = mx.repeat(k, rep, axis=0), mx.repeat(v, rep, axis=0)
-    rows, cols = mx.arange(L)[:, None], mx.arange(L)[None, :]
-    causal = cols <= rows
-    late = rows >= plan.sparse_from  # [L, 1]
-    masked = mx.where(causal[None], (q * scale) @ kq.swapaxes(-1, -2), NEG)
-    dense = mx.softmax(masked, axis=-1)
-    logz = mx.logsumexp(masked, axis=-1, keepdims=True)
+    B = plan.block or block_rows(Hq, L)
+    cols = mx.arange(L)[None, :]
     kind = plan.arm[0]
     ia, ib = pair_index(D, rotary)
+    out = []
+    for r0 in range(0, sf, B):  # a row here sees keys 0..row only, so the block reads keys 0..r1-1
+        r1 = min(r0 + B, sf)
+        causal = cols[:, :r1] <= mx.arange(r0, r1)[:, None]
+        scores = mx.where(causal[None], (q[:, r0:r1] * scale) @ kq[:, :r1].swapaxes(-1, -2), NEG)
+        out.append(mx.softmax(scores, axis=-1) @ vq[:, :r1])
+        mx.eval(out[-1])
 
-    if plan.probe is not None:
-        tables = page_tables(L, P)
-        pinned = tables[1]
-        n_late = Hq * (L - plan.sparse_from)
+    n_late = Hq * (L - sf)
+    probe = plan.probe is not None
+    if probe:
+        acc = {"mass": {}, "ge": {}, "pinned": 0.0, "keys": 0.0}
+    swapped = kind == "swap" and layer in plan.arm[2]
+    deg = degree(q, kq, scale) if probe or swapped else None
+    far = kind == "pick" and plan.arm[3]
+    page_values = vq.reshape(Hq, L // P, P, -1).mean(2) if far else None
+    read = 0.0
+    for r0 in range(sf, L, B):
+        r1 = min(r0 + B, L)
+        rows = mx.arange(r0, r1)
+        causal = cols <= rows[:, None]  # [R, L]
+        qb = q[:, r0:r1]
+        masked = mx.where(causal[None], (qb * scale) @ kq.swapaxes(-1, -2), NEG)
+        logz = mx.logsumexp(masked, axis=-1, keepdims=True)
+        if probe or kind == "pick":
+            tables = page_tables(rows, L, P)
+        if probe:
+            dense = mx.softmax(masked, axis=-1)
+            ent = -(dense * mx.log(mx.maximum(dense, 1e-30))).sum(-1)
+            acc["keys"] += mx.exp(ent).sum().item()
+            for sel in SELECTORS + ("oraclehead",):
+                sc = page_scores(sel, qb, k, masked, scale, P, ia, ib, layer, r0)
+                for sh in SHARES:
+                    pm = pick_pages(sc, frac(sh), sel, tables, logz)
+                    got = (dense * (mx.repeat(pm, P, axis=-1) & causal[None])).sum(-1)  # [Hq, R]
+                    acc["mass"][f"{sel}:{sh}"] = acc["mass"].get(f"{sel}:{sh}", 0.0) + got.sum().item()
+                    acc["ge"][f"{sel}:{sh}"] = acc["ge"].get(f"{sel}:{sh}", 0.0) + (got >= 0.9).sum().item()
+            acc["pinned"] += (dense * (mx.repeat(tables[1], P, axis=-1) & causal)[None]).sum().item()
+
+        if kind == "dense" or (kind == "swap" and not swapped):
+            o = mx.softmax(masked, axis=-1) @ vq
+        elif kind == "swap":
+            o = swap_weights(plan.arm[1], qb, kq, scale, causal, ia, ib, deg)[0] @ vq
+        else:
+            _, sel, share, _ = plan.arm
+            sc = page_scores(sel, qb, k, masked, scale, P, ia, ib, layer, r0)
+            pm = pick_pages(sc, share, sel, tables, logz)  # [1 or Hq, R, pages]
+            keep = mx.repeat(pm, P, axis=-1) & causal[None]
+            read += (keep.sum(-1) / (rows + 1)).sum().item() / keep.shape[0]
+            if not far:
+                o = mx.softmax(mx.where(keep, masked, NEG), axis=-1) @ vq
+            else:
+                unread = tables[2][None] & ~pm
+                est = sc if sel == "oracle" else sc + math.log(P)
+                w = mx.softmax(mx.concatenate([mx.where(keep, masked, NEG), mx.where(unread, est, NEG)], axis=-1), axis=-1)
+                o = w[..., :L] @ vq + w[..., L:] @ page_values
+        out.append(o)
+        mx.eval(o)
+
+    if probe:
         rec = {"layer": layer, "mass": {}, "mass_ge_0.9": {}}
-        qn, kn = mx.linalg.norm(q, axis=-1), mx.linalg.norm(kq, axis=-1)
-        rec["degree_per_head"] = [round(x, 2) for x in (2 * scale * qn.mean(-1) * kn.mean(-1)).tolist()]
-        ent = -(dense * mx.log(mx.maximum(dense, 1e-30))).sum(-1)
-        rec["effective_keys"] = round((mx.exp(ent) * late.T).sum().item() / n_late, 2)
-        for sel in SELECTORS + ("oraclehead",):
-            sc = page_scores(sel, q, k, masked, scale, P, ia, ib, layer)
-            for sh in SHARES:
-                pm = pick_pages(sc, frac(sh), sel, tables, logz)
-                got = (dense * (mx.repeat(pm, P, axis=-1) & causal[None])).sum(-1)  # [Hq, L]
-                rec["mass"][f"{sel}:{sh}"] = round((got * late.T).sum().item() / n_late, 5)
-                rec["mass_ge_0.9"][f"{sel}:{sh}"] = round(((got >= 0.9) * late.T).sum().item() / n_late, 5)
-        got = (dense * (mx.repeat(pinned, P, axis=-1) & causal)[None]).sum(-1)
-        rec["mass"]["pinned only"] = round((got * late.T).sum().item() / n_late, 5)
+        rec["degree_per_head"] = [round(x, 2) for x in deg.tolist()]
+        rec["effective_keys"] = round(acc["keys"] / n_late, 2)
+        for key, total in acc["mass"].items():
+            rec["mass"][key] = round(total / n_late, 5)
+            rec["mass_ge_0.9"][key] = round(acc["ge"][key] / n_late, 5)
+        rec["mass"]["pinned only"] = round(acc["pinned"] / n_late, 5)
         plan.probe.append(rec)
-
-    if kind == "dense" or (kind == "swap" and layer not in plan.arm[2]):
-        return dense @ vq
-    if kind == "swap":
-        w, _ = swap_weights(plan.arm[1], q, kq, scale, causal, ia, ib)
-        return mx.where(late[None], w, dense) @ vq
-    _, sel, share, far = plan.arm
-    tables = page_tables(L, P)
-    cand = tables[2]
-    sc = page_scores(sel, q, k, masked, scale, P, ia, ib, layer)
-    pm = pick_pages(sc, share, sel, tables, logz)  # [1 or Hq, L, pages]
-    keep = (mx.repeat(pm, P, axis=-1) | ~late[None]) & causal[None]
-    plan.read.append(((keep.sum(-1) / (rows.T + 1)) * late.T).sum().item() / (keep.shape[0] * (L - plan.sparse_from)))
-    if not far:
-        return mx.softmax(mx.where(keep, masked, NEG), axis=-1) @ vq
-    unread = cand[None] & ~pm & late[None]
-    est = sc if sel == "oracle" else sc + math.log(P)
-    both = mx.concatenate([mx.where(keep, masked, NEG), mx.where(unread, est, NEG)], axis=-1)
-    w = mx.softmax(both, axis=-1)
-    return w[..., :L] @ vq + w[..., L:] @ vq.reshape(Hq, L // P, P, -1).mean(2)
+    if kind == "pick":
+        plan.read.append(read / (L - sf))
+    return mx.concatenate(out, axis=1)
 
 
 class Attn(nn.Module):
@@ -269,6 +322,8 @@ class Attn(nn.Module):
         if cache is not None:
             raise RuntimeError("frozen_attn runs whole sequences: it has no cache path")
         a = self.inner
+        if self._plan.arm[0] == "untouched":  # mlx-lm's own layer, as published: the reference pass
+            return a(x, mask, cache)
         B, L, _ = x.shape
         if B != 1:
             raise RuntimeError("frozen_attn runs one sequence at a time")
@@ -324,21 +379,34 @@ def run_text(model, plan, ids, arms, n_attn, emit, name, untouched=None):
     gold = mx.array(ids[plan.sparse_from + 1 :])
     plan.arm, plan.probe = ("dense",), []
     t0 = time.time()
+    mx.reset_peak_memory()
     ref = log_probs(model, ids, plan.sparse_from)
     seconds = round(time.time() - t0, 1)
     for rec in plan.probe:
         emit({"kind": "layer", "text": name, **rec})
     plan.probe = None
-    dense = {"kind": "arm", "text": name, "arm": "dense", "read": 1.0, **score(ref, ref, gold), "seconds": seconds}
+    dense = {"kind": "arm", "text": name, "arm": "dense", "read": 1.0, **score(ref, ref, gold), "seconds": seconds,
+             "peak_gb": round(mx.get_peak_memory() / 2**30, 2)}
     if untouched is not None:
+        # mlx-lm computes attention in the checkpoint's own precision (half, for the quantized ones) and this file
+        # in float32, so the two differ by rounding. How much, in the units the arms are judged in:
+        gap = score(ref, untouched, gold)
         dense["max_abs_diff_from_mlx_lm"] = float(mx.abs(ref - untouched).max().item())
+        dense["kl_from_mlx_lm"] = gap["kl_from_dense"]
+        dense["same_top_token_as_mlx_lm"] = gap["same_top_token"]
+        dense["loss_mlx_lm"] = score(untouched, untouched, gold)["loss"]
     emit(dense)
+    mx.clear_cache()  # the probe's buffers: the first sitting ran out of GPU memory in the arm after this pass
     for s in arms:
         plan.arm, plan.read = parse_arm(s, n_attn), []
         t0 = time.time()
+        mx.reset_peak_memory()
         lp = log_probs(model, ids, plan.sparse_from)
         read = round(sum(plan.read) / len(plan.read), 5) if plan.read else 1.0
-        emit({"kind": "arm", "text": name, "arm": s, "read": read, **score(lp, ref, gold), "seconds": round(time.time() - t0, 1)})
+        emit({"kind": "arm", "text": name, "arm": s, "read": read, **score(lp, ref, gold), "seconds": round(time.time() - t0, 1),
+              "peak_gb": round(mx.get_peak_memory() / 2**30, 2)})
+        del lp
+        mx.clear_cache()
     return ref
 
 
@@ -363,7 +431,10 @@ def self_test():
     whole = model(mx.array([ids]))[0, start:-1].astype(F32)
     head_gap = mx.abs(untouched - (whole - mx.logsumexp(whole, axis=-1, keepdims=True))).max().item()
     plan = Plan(P, start)
+    plan.block = 20  # blocks that split pages and the early rows: 0-20, 20-40, 40-60, 60-64, then 64-84, 84-96
     n_attn = wrap(model, plan)
+    plan.arm = ("untouched",)
+    passed_through = mx.abs(log_probs(model, ids, start) - untouched).max().item()
     out = []
     arms = preset("full", n_attn)
     ref = run_text(model, plan, ids, arms, n_attn, out.append, "self-test", untouched)
@@ -377,7 +448,10 @@ def self_test():
     check(n_attn == 2, f"attention layers found: {n_attn}")
     check(head_gap < 1e-5, f"the head on the late rows alone differs from the model's own output by {head_gap}")
     check(preset("probe", n_attn) == [], "preset probe runs an arm")
+    check(passed_through <= 1e-6, f"the wrapped layer's reference pass differs from mlx-lm's own by {passed_through}")
     check(by["dense"]["max_abs_diff_from_mlx_lm"] < 1e-4, f"dense differs from mlx-lm by {by['dense']['max_abs_diff_from_mlx_lm']}")
+    check(by["dense"]["kl_from_mlx_lm"] < 1e-9 and by["dense"]["same_top_token_as_mlx_lm"] == 1.0
+          and abs(by["dense"]["loss_mlx_lm"] - by["dense"]["loss"]) < 1e-5, "dense against mlx-lm, in the arms' units")
     check(by["pick:centroid:1/1"]["kl_from_dense"] < 1e-9 and by["pick:centroid:1/1"]["read"] == 1.0, "reading every page is not the dense run")
     for n in (1, 4, 32):
         for d in (0.0, 0.7, 2.9, math.pi):
@@ -399,7 +473,10 @@ def self_test():
     q2 = mx.random.normal((4, 32, 8), key=mx.random.key(6))
     tp = Plan(4, 16)
     want = attend(q2, k2, v2, 0.5, 4, 0, tp)
-    for s in ("pick:centroid:1/8:far", "pick:meanvar:1/8:far", "pick:torus2:1/8:far", "pick:oracle:1/8:far"):
+    # At 1/8 a row reads its pinned pages only; at 1/2 it also reads picked pages, which must not be counted again
+    # as unread ones.
+    for s in ("pick:centroid:1/8:far", "pick:meanvar:1/8:far", "pick:torus2:1/8:far", "pick:oracle:1/8:far",
+              "pick:centroid:1/2:far", "pick:torus2:1/2:far", "pick:oracle:1/2:far"):
         tp.arm = parse_arm(s, 1)
         check(mx.abs(attend(q2, k2, v2, 0.5, 4, 0, tp) - want).max().item() < 1e-5, f"{s}: not exact on page-constant keys")
     tp.arm = parse_arm("pick:centroid:1/8", 1)
@@ -426,12 +503,22 @@ def self_test():
     m4 = mx.where(mx.arange(32)[None, :] <= mx.arange(32)[:, None], (q4 * 0.5) @ mx.repeat(k4, 2, axis=0).swapaxes(-1, -2), NEG)
     z4 = mx.logsumexp(m4, axis=-1, keepdims=True)
     mass = mx.exp(page_scores("oracle", q4, k4, m4, 0.5, 4, ia8, ib8, 0) - z4)[:, 31, :].sum(0).tolist()
-    got = pick_pages(page_scores("oracle", q4, k4, m4, 0.5, 4, ia8, ib8, 0), (5, 8), "oracle", page_tables(32, 4), z4)[0, 31].tolist()
+    got = pick_pages(page_scores("oracle", q4, k4, m4, 0.5, 4, ia8, ib8, 0), (5, 8), "oracle", page_tables(mx.arange(32), 32, 4), z4)[0, 31].tolist()
     check(sorted(i for i, x in enumerate(got) if x) [:1] == [0] and sum(got) == 5 and got[6] and got[7], f"oracle row: {got}")
     best = max(mass[i] + mass[j] for i, j in itertools.combinations(range(1, 6), 2))
     check(abs(sum(mass[i] for i in range(1, 6) if got[i]) - best) < 1e-6, "the oracle's shared set is not the set with the most mass")
+    # Queries whose norms differ by row (the model's are normed): the block size still changes nothing, so the angle
+    # form's degree is the whole layer's and not a block's.
+    qv = q4 * (1 + mx.arange(32)[None, :, None] / 8)
+    v4 = mx.random.normal((2, 32, 8), key=mx.random.key(14))
+    for s in ("swap:angle:all", "swap:pairs4:all", "pick:torus2:1/4:far", "pick:random:1/4"):
+        tq = Plan(4, 16)
+        tq.arm = parse_arm(s, 1)
+        whole = attend(qv, k4, v4, 0.5, 4, 0, tq)
+        tq.block = 5
+        check(mx.abs(attend(qv, k4, v4, 0.5, 4, 0, tq) - whole).max().item() < 1e-4, f"{s}: the block size changes attend on unnormed queries")
     # No selector may be moved by a page its row cannot see whole (its own page or a later one).
-    t4 = page_tables(32, 4)
+    t4 = page_tables(mx.arange(32), 32, 4)
     noise = mx.where(t4[3][None], 0, 5 * mx.random.normal((4, 32, 8), key=mx.random.key(13)))
     for sel in ("centroid", "quest", "meanvar", "torus2", "oracle", "oraclehead"):
         sc4 = page_scores(sel, q4, k4, m4, 0.5, 4, ia8, ib8, 0)
@@ -463,6 +550,29 @@ def self_test():
     for s in ("pick:random:1/8", "pick:centroid:1/8:far", "swap:pairs4:all"):
         plan.arm = parse_arm(s, n_attn)
         check(mx.abs(early - model(mx.array([ids]))[0, :start].astype(F32)).max().item() < 1e-5, f"{s}: rows before --sparse-from changed")
+    # Blocks of rows are bookkeeping: the same output, read share and masses whatever the block size.
+    for s in ("dense", "pick:random:1/8", "pick:torus2:1/8:far", "pick:oraclehead:1/4", "swap:angle:all", "swap:pairs4:all"):
+        got = []
+        for b in (None, 20, 7):
+            plan.block, plan.arm, plan.read = b, parse_arm(s, n_attn), []
+            got.append((log_probs(model, ids, start), list(plan.read)))
+        for lp_b, read_b in got[1:]:
+            check(mx.abs(lp_b - got[0][0]).max().item() < 1e-4, f"{s}: the block size changes the output")
+            check(len(read_b) == len(got[0][1]) and all(abs(x - y) < 1e-5 for x, y in zip(read_b, got[0][1])),
+                  f"{s}: the block size changes the read share")
+    plan.block, plan.arm, plan.read = 20, parse_arm("pick:centroid:1/1:far", n_attn), []
+    check(mx.abs(log_probs(model, ids, start) - ref).max().item() < 1e-4, "far field with every page read is not the dense run")
+    probes = []
+    for b in (None, 7):
+        plan.block, plan.arm, plan.probe = b, ("dense",), []
+        log_probs(model, ids, start)
+        probes.append(plan.probe)
+    plan.probe = None
+    for one, small in zip(*probes):
+        gap = max(abs(one["mass"][key] - small["mass"][key]) for key in one["mass"])
+        check(gap < 3e-5 and abs(one["effective_keys"] - small["effective_keys"]) < 0.02
+              and one["degree_per_head"] == small["degree_per_head"], f"layer {one['layer']}: the block size changes the probe")
+    check(block_rows(8, 4096) == 1024 and block_rows(8, 16384) == 256 and block_rows(4, 96) > 96, "block_rows")
     del ref
     if fails:
         print("\n".join("FAIL " + f for f in fails))
@@ -481,10 +591,16 @@ def main():
     ap.add_argument("--preset", default="small")
     ap.add_argument("--arms", help="comma-free list: arms separated by spaces, in place of the preset")
     ap.add_argument("--device", default="cpu", choices=("cpu", "gpu"))
+    ap.add_argument("--block", type=int, help="rows computed at once (default: about 128 MB a matrix)")
+    ap.add_argument("--no-reference", action="store_true",
+                    help="skip the untouched mlx-lm pass (its attention holds every row at once, which a long text does not fit)")
     ap.add_argument("--out")
     ap.add_argument("texts", nargs="*")
     a = ap.parse_args()
     mx.set_default_device(mx.cpu if a.device == "cpu" else mx.gpu)
+    was = mx.set_cache_limit(2 << 30)  # freed buffers kept for reuse: bounded, so a long run does not sit on the GPU's memory
+    if was < 2 << 30:
+        mx.set_cache_limit(was)
     if a.self_test:
         return self_test()
     if not a.model or not a.texts:
@@ -513,8 +629,9 @@ def main():
         ids = tok.encode(raw.decode("utf-8", errors="strict"))[a.offset : a.offset + a.tokens]
         if len(ids) < a.tokens:
             raise SystemExit(f"{path}: {len(ids)} tokens from offset {a.offset}, want {a.tokens}")
-        runs.append((path, hashlib.sha256(raw).hexdigest(), ids, log_probs(model, ids, start)))
+        runs.append((path, hashlib.sha256(raw).hexdigest(), ids))
     plan = Plan(a.page, start)
+    plan.block = a.block
     n_attn = wrap(model, plan)
     arms = a.arms.split() if a.arms else preset(a.preset, n_attn)
     for s in arms:
@@ -523,10 +640,16 @@ def main():
     emit({"kind": "run", "model": a.model, "mlx": mx.__version__, "mlx_lm": mlx_lm.__version__, "device": a.device,
           "tokens": a.tokens, "page": a.page, "sparse_from": start, "attention_layers": n_attn,
           "query_heads": att.num_attention_heads, "kv_heads": att.num_key_value_heads, "head_dim": att.head_dim,
-          "rotary_dims": att.rope.dims, "rotary_base": att.rope.base, "scale": att.scale, "arms": arms})
-    for path, digest, ids, untouched in runs:
+          "rotary_dims": att.rope.dims, "rotary_base": att.rope.base, "scale": att.scale,
+          "block_rows": a.block or block_rows(att.num_attention_heads, a.tokens),
+          "reference": "none" if a.no_reference else "mlx-lm", "arms": arms})
+    for path, digest, ids in runs:
         emit({"kind": "text", "text": path.split("/")[-1], "sha256_of_bytes_read": digest, "offset": a.offset})
+        plan.arm = ("untouched",)  # one text's reference at a time: a text's log probabilities are about 1 GB at 4096 tokens
+        untouched = None if a.no_reference else log_probs(model, ids, start)
         run_text(model, plan, ids, arms, n_attn, emit, path.split("/")[-1], untouched)
+        del untouched
+        mx.clear_cache()
 
 
 if __name__ == "__main__":

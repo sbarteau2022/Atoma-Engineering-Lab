@@ -1,0 +1,4 @@
+Device(gpu, 0)
+{"arm": "tppe", "text": "ONE_MIND.md", "layers": 6, "tokens": 1023, "loss": 2.4536692162984863, "first": 3.2686255744931363, "second": 0.09214777175099023}
+{"arm": "tppe", "text": "harness_loop.rs", "layers": 6, "tokens": 1023, "loss": 3.409915691884246, "first": 4.174011908495673, "second": 0.03321231819249655}
+{"arm": "tppe", "text": "raw.jsonl", "layers": 6, "tokens": 1023, "loss": 0.6557467197383007, "first": 0.8447441826497716, "second": 0.017978313594098252}
