@@ -1,0 +1,25 @@
+om-loop dispatch template v1
+wall-seconds 1800
+arg --endpoint
+arg http://127.0.0.1:18080
+arg --model
+arg Beam-1.0-501B-A23B
+arg --context-window
+arg 1048576
+arg --tokens-unlimited
+arg --max-turns
+arg 60
+arg --model-call-seconds
+arg 300
+arg --max-output-tokens
+arg 4096
+arg --temperature-milli
+arg 0
+arg --verifier
+arg test_command
+arg --stall-limit
+arg 3
+arg --shell-read
+arg /opt/rust-tc
+arg --shell-write
+arg /home/rlrun/.cargo

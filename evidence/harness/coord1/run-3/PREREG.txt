@@ -1,0 +1,28 @@
+PR-COORD-1, run 3: run settings (2026-12-23, written and pushed BEFORE any model call)
+
+Runs 1 and 2 are void (../run-1/PREREG.txt sections 8 and 9). The test itself is
+frozen in ONE_MIND §6 and is not restated or changed. Same as run 1's PREREG
+sections 2 to 6 except:
+
+1. Build: main d46c4cc7 (PR 186, om-loop's Landlock-jailed shell, merged 05:22Z on
+   the owner's decision), merged into this branch; om-loop and om-server
+   (upstream-tls) --release. Every arm runs on this one build.
+2. template.txt = run 1's template plus two jail grants, the same in every arm:
+   --shell-read /opt/rust-tc (the toolchain cargo and rustc resolve to) and
+   --shell-write /home/rlrun/.cargo (the offline registry; cargo takes its lock
+   there). No --unjailed-shell. The write grant is shared by every run (stated:
+   it is the one place two runs' shells can both write; it holds the registry
+   only, and is listed after the run for any file a run added).
+   template.txt sha256 de446e0d06ac0320e2388f2b66a326551cd2de9a2748b58143682c41334514f7
+   coord.txt    sha256 badaaf90604723099ab2e1c8307d5d7d89a6d6cfdb566b48ec8bdb5759f5d6b4 (unchanged)
+3. Checked before this file, with no model: under a Landlock ruleset with the same
+   grants (system directories, /opt/rust-tc read, /home/rlrun/.cargo and the work
+   copy write), cargo test --offline builds and runs as the run user, and /tmp and
+   /opt/coord1 are unreachable. Each run's own "shell jail: landlock abi=..." line
+   is checked in its output after the run.
+4. Host locks of run 1 section 8 a to c stay on as well.
+5. Audit and void rules: as run 1 sections 6 and 8 (paths outside the run's own
+   work directory are listed; exposed runs reported and the primary measure stated
+   with and without their tasks). If the container restarts mid-run, run 3 is void
+   and reported; whether a run 4 follows is decided then and preregistered first.
+6. Results: evidence/harness/coord1/run-3/RESULTS.txt.
