@@ -21,7 +21,13 @@ use std::path::Path;
 /// Metal; off macOS `rt_paged_sdpa_portable.cpp` answers the same header and
 /// refuses every shape by name (packet PORT-0).
 const MLX_METAL: &[&str] = &["rt_mlx_model_executor.cpp", "rt_paged_sdpa.cpp"];
-const MLX_PORTABLE: &[&str] = &["rt_mlx_model_executor.cpp", "rt_paged_sdpa_portable.cpp"];
+/// Off macOS: the executor, the paged read's refusal, and the accelerator
+/// record of the build's MLX device (packet PORT-1).
+const MLX_PORTABLE: &[&str] = &[
+    "rt_mlx_model_executor.cpp",
+    "rt_paged_sdpa_portable.cpp",
+    "rt_accel_mlx.cpp",
+];
 const MLX_HEADERS: &[&str] = &[
     "rt_mlx_copy.h",
     "rt_mlx_device.h",
@@ -253,7 +259,9 @@ fn main() {
     native().file(layout).compile("om_abi_layout");
     // On macOS the accelerator half of the hardware record is Objective-C++
     // over Metal, compiled on its own so its flag reaches no C++ file.
-    // Everywhere else rt_substrate.cpp answers RT_UNSUPPORTED.
+    // Off macOS a build with the MLX executor states its MLX device
+    // (rt_accel_mlx.cpp, in MLX_PORTABLE); any other build answers
+    // RT_UNSUPPORTED from rt_substrate.cpp.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         native()
             .file(rt.join("rt_accel_metal.mm"))

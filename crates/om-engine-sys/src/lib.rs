@@ -270,16 +270,25 @@ mod ffi {
     }
 }
 
+/// `RT_ACCEL_*` in `rt_abi.h`, 0 (`RT_ACCEL_NONE`) excepted.
+fn accel_kind(kind: u32) -> Option<AcceleratorKind> {
+    match kind {
+        1 => Some(AcceleratorKind::Metal),
+        2 => Some(AcceleratorKind::MlxCpu),
+        3 => Some(AcceleratorKind::Cuda),
+        _ => None,
+    }
+}
+
 fn typed_accel(raw: &RawAccel) -> Result<Option<Accelerator>, OmError> {
     let kind = match raw.kind {
         0 => return Ok(None),
-        1 => AcceleratorKind::Metal,
-        other => {
-            return Err(OmError::Refused(format!(
+        other => accel_kind(other).ok_or_else(|| {
+            OmError::Refused(format!(
                 "accelerator: the probe named a kind this crate does not know (kind={other}, known={:#x})",
                 raw.known
-            )))
-        }
+            ))
+        })?,
     };
     Ok(Some(Accelerator {
         kind,
@@ -329,12 +338,11 @@ fn typed_accel_arch(raw: &RawAccelArch) -> Result<Option<AcceleratorArch>, OmErr
             }
             return Ok(None);
         }
-        1 => AcceleratorKind::Metal,
-        other => {
-            return Err(OmError::Refused(format!(
+        other => accel_kind(other).ok_or_else(|| {
+            OmError::Refused(format!(
                 "accelerator_arch: the probe named a kind this crate does not know (kind={other})"
-            )))
-        }
+            ))
+        })?,
     };
     let arch_id = if raw.known & ACCEL_ARCH_KNOWN_ID != 0 {
         // The probe said it read one; text that is not an identifier is
@@ -481,7 +489,27 @@ mod tests {
                 }
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        // PORT-1: a build with the MLX executor off macOS states the device
+        // it was compiled for, its working set the bound MLX holds it to.
+        #[cfg(any(om_mlx_cpu, om_mlx_cuda))]
+        {
+            let a = found
+                .expect("an MLX build states its device")
+                .expect("an MLX build has its device");
+            #[cfg(om_mlx_cpu)]
+            {
+                assert_eq!(a.kind, AcceleratorKind::MlxCpu);
+                assert!(a.unified_memory, "MLX's CPU arrays are host memory");
+            }
+            #[cfg(om_mlx_cuda)]
+            assert_eq!(a.kind, AcceleratorKind::Cuda);
+            assert!(a.working_set_bytes.is_some_and(|w| w >= 1 << 28), "{a}");
+            assert_eq!(
+                a.max_buffer_bytes, None,
+                "MLX reports no buffer bound off Metal"
+            );
+        }
+        #[cfg(not(any(target_os = "macos", om_mlx_cpu, om_mlx_cuda)))]
         assert_eq!(found, Err(OmError::hole(HoleId::Accel01)));
     }
 
@@ -539,7 +567,30 @@ mod tests {
             #[cfg(not(target_arch = "aarch64"))]
             let _ = found;
         }
-        #[cfg(not(target_os = "macos"))]
+        // PORT-1: the key is the MLX device and the architecture MLX states.
+        #[cfg(om_mlx_cpu)]
+        {
+            let a = found
+                .expect("an MLX build states its device")
+                .expect("has one");
+            assert_eq!(a.kind, AcceleratorKind::MlxCpu);
+            assert_eq!(
+                a.arch_id.as_ref().map(|id| id.as_str().to_owned()),
+                Some(format!("mlx-cpu:{}", std::env::consts::ARCH))
+            );
+        }
+        #[cfg(om_mlx_cuda)]
+        {
+            let a = found
+                .expect("an MLX build states its device")
+                .expect("has one");
+            assert_eq!(a.kind, AcceleratorKind::Cuda);
+            assert!(a
+                .arch_id
+                .as_ref()
+                .is_some_and(|id| id.as_str().starts_with("mlx-cuda:")));
+        }
+        #[cfg(not(any(target_os = "macos", om_mlx_cpu, om_mlx_cuda)))]
         assert_eq!(found, Err(OmError::hole(HoleId::Accel01)));
     }
 
