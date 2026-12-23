@@ -159,7 +159,8 @@ fn observe_skip_and_decide_allocate_nothing_after_admit_in_every_mode() {
                 policy(mode, rule),
                 learning,
                 &std::collections::BTreeMap::new(),
-            );
+            )
+            .unwrap();
             let keys = [key(1), key(2), key(3)];
             // Admit is where entries are allocated, and it does allocate.
             let before_admit = allocations();
