@@ -286,7 +286,7 @@ fn replies_run_records_and_verify_run_agree_in_off_shadow_and_acting_on_the_s2_s
             (&shadow, Mode::Shadow),
             (&acting, Mode::Acting),
         ] {
-            let v = verify_run(&s.run.record.dir, s.run.record.digest, &f.spec).unwrap();
+            let v = verify_run(&s.run.record.dir, s.run.record.digest, &f.spec, None).unwrap();
             assert_eq!(v.manifest.regulator_mode, mode, "{tag}");
             assert_eq!(v.plans_rerun as u64, s.run.steps, "{tag} {mode:?}");
             assert_eq!(v.plans_failed_as_logged, 0, "{tag} {mode:?}");

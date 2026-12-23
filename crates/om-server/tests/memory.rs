@@ -14,10 +14,13 @@
 //!
 //! Provenance: written in this repository (2026-12-19, packet MEM-1).
 
+#[path = "common/device.rs"]
+mod device;
+
 use om_drive::{regulator_policy, unit_weights, DriveConfig, Driver, Executor};
 use om_engine_sys::engine::{MemoryStats, PageId, Sample, SeqPlan, SnapshotId, StepPlan};
 use om_ir::regulator::Mode;
-use om_server::mlx::{attach_checkpoint, plan, MlxConfig};
+use om_server::mlx::{attach_checkpoint, plan_sourced, MlxConfig};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -68,14 +71,15 @@ fn run(dir: &Path, limit: Option<u64>) -> Ran {
         ..MlxConfig::default()
     };
     let facts = attached.spec.model.facts();
-    let sched = plan(
+    let sched = plan_sourced(
         &facts,
         &attached.facts,
         attached.weights_bytes,
-        Some(8 << 30),
+        Some(&device::stated(8 << 30)),
         &cfg,
     )
-    .unwrap();
+    .unwrap()
+    .sched;
     let page = sched.page_tokens;
     let drive = DriveConfig {
         regulator: regulator_policy(Mode::Off, sched.max_running, unit_weights().unwrap()).unwrap(),
@@ -85,6 +89,8 @@ fn run(dir: &Path, limit: Option<u64>) -> Ran {
         length_history: om_drive::LengthHistory::Withheld,
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         step_cost: om_drive::StepCost::Reported,
+        width_seeds: None,
+        activation: None,
     };
     let mut driver = Driver::open(drive, &attached.spec, attached.identity.clone()).unwrap();
     let per = CONTEXT.div_ceil(page);

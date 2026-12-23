@@ -2373,6 +2373,8 @@ mod record_faults {
             length_history: crate::LengthHistory::Withheld,
             sched_policy: crate::SchedPolicy::FcfsLazyLru,
             step_cost: crate::StepCost::Reported,
+            width_seeds: None,
+            activation: None,
         };
         let spec = crate::EngineSpec {
             model: f.spec.model.clone(),
@@ -2566,6 +2568,8 @@ mod open_faults {
             length_history: crate::LengthHistory::Withheld,
             sched_policy: crate::SchedPolicy::FcfsLazyLru,
             step_cost: crate::StepCost::Reported,
+            width_seeds: None,
+            activation: None,
         };
         let lane = super::DraftLane {
             length: super::DraftLength::MatchLength,

@@ -6,7 +6,7 @@
 // the vector's largest exponent by a max reduction, which is exact, then the windowed integers and each group's
 // integer sum of x) and the product kernel (one thread a (row, group) pair: the group's integer dot product and its
 // one rounded value, then the row's groups added in the fixed pairwise tree in threadgroup memory, one barrier a
-// level). On a CPU stream the primitive ExactQmvCpu runs the C++ twin. Neither is fused by mx::compile.
+// level). The same text runs on CUDA through rt_mlx_kernel.h. On a CPU stream the primitive ExactQmvCpu runs the C++ twin. Neither is fused by mx::compile.
 //
 // A vector's result is a function of that vector and the matrix alone: no sum depends on how many vectors a launch
 // takes, how a threadgroup is shaped, or the order of the integer adds. So a row computed alone, in a batch or in a
@@ -200,10 +200,11 @@ inline mlx::core::array exact_qmv(const mlx::core::array& x, const mlx::core::ar
     mx::array y = mx::array(0.0f);
     if (pinned_detail::on_gpu(s)) {
         static const std::string header = std::string(rtpm_metal_header()) + rtex_metal_header();
-        static const auto prep = mx::fast::metal_kernel("rt_exact_prep", {"x"}, {"xp", "xs", "info"},
-                                                        exact_prep_metal_body(), header);
-        static const auto qmv = mx::fast::metal_kernel("rt_exact_qmv", {"w", "scales", "biases", "xp", "xs", "info"},
-                                                       {"y"}, exact_qmv_metal_body(), header);
+        static const std::string cuda_header = std::string(rtpm_cuda_header()) + rtex_cuda_header();
+        static const auto prep = rt::gpu_kernel("rt_exact_prep", {"x"}, {"xp", "xs", "info"},
+                                                exact_prep_metal_body(), header, cuda_header);
+        static const auto qmv = rt::gpu_kernel("rt_exact_qmv", {"w", "scales", "biases", "xp", "xs", "info"},
+                                               {"y"}, exact_qmv_metal_body(), header, cuda_header);
         const int g = k / 64;
         auto p = prep({xb}, {mx::Shape{m, k}, mx::Shape{m, g}, mx::Shape{m, 2}}, {mx::int32, mx::int64, mx::int32},
                       {256, m, 1}, {256, 1, 1}, {{"K", k}, {"G", g}}, std::nullopt, false, s);

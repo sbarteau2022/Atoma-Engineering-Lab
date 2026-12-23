@@ -1174,7 +1174,7 @@ fn the_table_holds_one_controller_per_site_and_refuses_an_unknown_site() {
 #[test]
 fn a_width_controller_selects_and_replays_and_kernel_headers_are_unchanged() {
     use om_regulator::{Vocabulary, WIDTH_SITE};
-    let mut c = Controller::new_widths(&policy(), &[1, 2, 4], tuning(0), 1).unwrap();
+    let mut c = Controller::new_widths(&policy(), &[1, 2, 4], None, tuning(0), 1).unwrap();
     assert_eq!(c.site(), WIDTH_SITE);
     assert_eq!(c.ledger().header().vocabulary, Vocabulary::Width);
     assert!(c
@@ -1208,11 +1208,11 @@ fn a_width_controller_selects_and_replays_and_kernel_headers_are_unchanged() {
 
 #[test]
 fn widths_and_kernel_ids_do_not_mix() {
-    let e = Controller::new_widths(&policy(), &[0, 2], tuning(0), 1)
+    let e = Controller::new_widths(&policy(), &[0, 2], None, tuning(0), 1)
         .unwrap_err()
         .to_string();
     assert!(e.contains("width outside 1..=65535"), "{e}");
-    let e = Controller::new_widths(&policy(), &[70_000], tuning(0), 1)
+    let e = Controller::new_widths(&policy(), &[70_000], None, tuning(0), 1)
         .unwrap_err()
         .to_string();
     assert!(e.contains("width outside 1..=65535"), "{e}");
@@ -1222,4 +1222,41 @@ fn widths_and_kernel_ids_do_not_mix() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("row-invariant receipt names a width"), "{e}");
+}
+
+/// Packet INT-4. The widths' controller: a seeded width that the lead keeps
+/// from running is run once past `stale_after`, and not before. A seed for a
+/// width that is no candidate is refused.
+#[test]
+fn a_seeded_width_never_run_is_run_once_after_it_is_stale() {
+    let widths = [1, 2, 4];
+    let costs = std::collections::BTreeMap::from([(1, 500), (2, 900), (4, 900)]);
+    let mut c =
+        Controller::new_widths(&policy(), &widths, Some((SOURCE, &costs)), tuning(0), 1).unwrap();
+    let steps = run(&mut c, 100, |_, v| if v.0 == 1 { 500 } else { 900 });
+    let others: Vec<(u64, u16)> = (0..)
+        .zip(&steps)
+        .filter(|(_, s)| s.decision.variant.0 != 1)
+        .map(|(i, s)| (i, s.decision.variant.0))
+        .collect();
+    let after = u64::from(STALE_AFTER) + 1;
+    assert_eq!(others, [(after, 2), (after + 1, 4)]);
+
+    let stray = std::collections::BTreeMap::from([(3, 500)]);
+    let e = Controller::new_widths(&policy(), &widths, Some((SOURCE, &stray)), tuning(0), 1)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("a seed cost for a width that is no candidate"),
+        "{e}"
+    );
+}
+
+/// The kernels' controller is as before: a seeded variant behind the lead is
+/// not run for being old.
+#[test]
+fn a_seeded_kernel_variant_behind_the_lead_is_not_run_for_its_age() {
+    let mut c = controller(Some(500), Some(900), 0, 1);
+    let steps = run(&mut c, 200, |_, _| 500);
+    assert!(steps.iter().all(|s| s.decision.variant == a()));
 }

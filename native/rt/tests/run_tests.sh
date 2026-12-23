@@ -35,7 +35,11 @@ if [ -n "${OM_MLX_ROOT:-}" ]; then
     done
     MLX_FLAGS=(-DRT_HAVE_MLX_EXECUTOR -isystem "$OM_MLX_ROOT/include")
     # Off macOS the build names its MLX device (rt_mlx_device.h, packet PORT-0): MLX's CPU library here.
-    if [ "$(uname -s)" != Darwin ]; then MLX_FLAGS+=(-DRT_MLX_DEVICE_CPU); fi
+    # OM_MLX_DEVICE=cuda (packet PORT-2): MLX's CUDA library, where the math kernel suites run their kernels on the GPU
+    # through rt_mlx_kernel.h and compare them with the C++ twin.
+    if [ "$(uname -s)" != Darwin ]; then
+        if [ "${OM_MLX_DEVICE:-cpu}" = cuda ]; then MLX_FLAGS+=(-DRT_MLX_DEVICE_CUDA); else MLX_FLAGS+=(-DRT_MLX_DEVICE_CPU); fi
+    fi
     if [ "$(uname -s)" = Darwin ]; then
         ALL_TESTS+=("${MLX_TESTS[@]}")
         MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -lobjc -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)" -framework Accelerate)
@@ -131,6 +135,12 @@ for t in "${TESTS[@]}"; do
         fi
         extra=("${MLX_LINK[@]}")
         flags+=("${MLX_FLAGS[@]}")
+        # MLX's CUDA backend allocates with cudaMallocManaged, which fails under AddressSanitizer's shadow mapping
+        # (KAGGLE0_MODE=math run 1: "cudaMallocManaged ... out of memory" on the first array). Those builds keep
+        # UndefinedBehaviorSanitizer and drop ASan.
+        if [ "$(uname -s)" != Darwin ] && [ "${OM_MLX_DEVICE:-cpu}" = cuda ]; then
+            flags=("${flags[@]/-fsanitize=address,undefined/-fsanitize=undefined}")
+        fi
         # The paged-decode comparison is the source's own build: optimized, no sanitizers, its quick shape set.
         if [ "$t" = test_paged_decode ]; then
             flags=(-std=c++20 -O2 -g -Wall -Wextra -Werror -Inative/rt -isystem "$OM_MLX_ROOT/include")

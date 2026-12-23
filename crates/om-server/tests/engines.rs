@@ -14,12 +14,15 @@
 //!
 //! Provenance: written in this repository (2026-12-17).
 
+#[path = "common/device.rs"]
+mod device;
+
 use om_drive::{
     regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec, Executor, Outcome,
 };
 use om_ir::regulator::Mode;
 use om_sched::types::{FinishReason, Request, RequestSampling, SchedulerConfig};
-use om_server::mlx::{attach_checkpoint, plan, Attached, MlxConfig};
+use om_server::mlx::{attach_checkpoint, plan_sourced, Attached, MlxConfig};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
@@ -52,14 +55,15 @@ fn served(dir: &Path) -> (Attached, SchedulerConfig) {
         max_running: Some(2),
         ..MlxConfig::default()
     };
-    let sched = plan(
+    let sched = plan_sourced(
         &attached.spec.model.facts(),
         &attached.facts,
         attached.weights_bytes,
-        Some(8 << 30),
+        Some(&device::stated(8 << 30)),
         &cfg,
     )
-    .unwrap();
+    .unwrap()
+    .sched;
     (attached, sched)
 }
 
@@ -81,6 +85,8 @@ fn open(spec: &EngineSpec, identity: &om_core::Identity, sched: &SchedulerConfig
         length_history: om_drive::LengthHistory::Withheld,
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         step_cost: om_drive::StepCost::Reported,
+        width_seeds: None,
+        activation: None,
     };
     Driver::open(cfg, spec, identity.clone()).unwrap()
 }
