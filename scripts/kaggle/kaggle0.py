@@ -80,7 +80,7 @@ def main():
     env = dict(os.environ)
     env["PATH"] = os.path.expanduser("~/.cargo/bin") + ":" + env["PATH"]
 
-    step("0-machine", "nvidia-smi; ldd --version | head -1; nproc; free -g; python3 --version", env)
+    step("0-machine", "nvidia-smi; ldd --version | head -1; nproc; free -g; python3 --version; lscpu", env)
     step("1-rust", "curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal && ~/.cargo/bin/rustc -V", env)
     # MLX's CUDA kernels are compiled at run time by NVRTC. MLX 0.32.5 (backend/cuda/jit_module.cpp,
     # include_path_args) takes the CUDA headers from <site-packages>/nvidia/cuda_runtime/include next to
