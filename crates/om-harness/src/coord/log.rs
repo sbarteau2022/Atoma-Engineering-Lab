@@ -100,6 +100,10 @@ struct Order {
     sent_total: u32,
     took_total: u32,
     closed: bool,
+    /// Epochs accepted so far, and the messages of the open one not yet
+    /// taken (finding H-02).
+    epochs: u64,
+    pending: std::collections::VecDeque<(Vec<u8>, Digest32)>,
 }
 
 impl Order {
@@ -114,6 +118,18 @@ impl Order {
             return Err(out("an entry follows the close", String::new()));
         }
         let known = |agents: &[Vec<u8>], a: &[u8]| agents.iter().any(|x| x.as_slice() == a);
+        let open_epoch = !self.pending.is_empty();
+        if open_epoch
+            && matches!(
+                body.kind,
+                CoordKind::Read { .. } | CoordKind::Accept { .. } | CoordKind::Close { .. }
+            )
+        {
+            return Err(out(
+                "an entry other than a take, a send or an asked comes inside an epoch",
+                format!("left={}", self.pending.len()),
+            ));
+        }
         match &body.kind {
             CoordKind::Open { agents, .. } => {
                 if index != 0 {
@@ -158,6 +174,19 @@ impl Order {
                     ));
                 }
                 *last = *seq;
+                if !sent {
+                    if let (Some((a, m)), CoordKind::Took { message, .. }) =
+                        (self.pending.front(), &body.kind)
+                    {
+                        if a != agent || m != message {
+                            return Err(out(
+                                "a take is not the next message its epoch accepted",
+                                String::new(),
+                            ));
+                        }
+                        self.pending.pop_front();
+                    }
+                }
                 if sent {
                     self.sent_total += 1;
                 } else {
@@ -180,6 +209,22 @@ impl Order {
                     ))
                 }
             },
+            CoordKind::Accept { epoch, members } => {
+                if *epoch != self.epochs + 1 {
+                    return Err(out(
+                        "an accept entry's epoch is not the next",
+                        format!("epoch={epoch}, expected={}", self.epochs + 1),
+                    ));
+                }
+                if let Some((a, _)) = members.iter().find(|(a, _)| !known(&self.agents, a)) {
+                    return Err(out(
+                        "an accept entry names an agent the open did not",
+                        format!("agent={}", String::from_utf8_lossy(a)),
+                    ));
+                }
+                self.epochs = *epoch;
+                self.pending = members.iter().cloned().collect();
+            }
             CoordKind::Close { sent, took } => {
                 if *sent != self.sent_total || *took != self.took_total {
                     return Err(out(

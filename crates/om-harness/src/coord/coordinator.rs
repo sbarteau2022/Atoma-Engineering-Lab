@@ -47,6 +47,25 @@
 //! Every byte the replay would store must already be in the store, equal.
 //! The first difference is refused, naming the entry.
 //!
+//! # Epochs of concurrent arrivals (finding H-02, 2026-12-23)
+//!
+//! [`Coordinator::pump`] collects every agent's up messages, stores them
+//! and mints one `Accept` entry naming them all, agents in name order: an
+//! epoch. It then takes them in that order. Each decision of the epoch (the
+//! precedent and the redesign count) reads only the proposals of earlier
+//! epochs and the closes read before it, and the count is the earlier total
+//! plus the whole epoch's proposals. So whether an agent's name sorts first
+//! changes the order of the entries, never a verdict: two proposals that
+//! arrive in one pump are concurrent, and neither is the other's precedent.
+//! When several earlier proposals qualify as a precedent, the one of the
+//! earliest epoch, then the smallest message digest, is named. An epoch is
+//! one operation: nothing is read, accepted or closed until its messages
+//! are taken, a verified chain refuses any other order, replay refuses a
+//! record that ends inside one, and recovery finishes it. A chain with no
+//! `Accept` entry (made before this, or by [`Coordinator::take`] alone)
+//! treats each take as its own epoch, which is the rule it was made under,
+//! and replays unchanged.
+//!
 //! # Delivery and recovery (findings H-01 and H-03, 2026-12-23)
 //!
 //! A down message passes through these states, each one a fact on disk:
@@ -91,12 +110,13 @@ use crate::agent::LoopReceipt;
 use crate::digest::sha256;
 use crate::ir::harness_loop::bus::{
     AnswererPolicy, BusBody, BusMessage, CoordKind, CoordinatorPolicy, Verdict, MAX_AGENTS,
+    MAX_EPOCH_MEMBERS,
 };
 use crate::ir::harness_loop::{EntryKind, LoopEntryBody, ModelReply, ENTRY_MAGIC};
 use crate::store::DeliverableStore;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
@@ -320,9 +340,26 @@ pub struct Coordinator<'m, S: DeliverableStore> {
     answers: Answers<'m>,
     agents: BTreeMap<Vec<u8>, Agent>,
     history: Vec<ProposalSeen>,
+    /// Epochs accepted so far (`Accept` entries).
+    epochs: u64,
+    /// The last arrival rank given (finding H-02).
+    rank: u64,
+    /// The epoch whose messages are being taken, if any.
+    epoch: Option<Epoch>,
     faults: Vec<String>,
     sent: u32,
     took: u32,
+}
+
+/// An epoch of concurrent arrivals being taken (finding H-02).
+struct Epoch {
+    /// The messages not taken yet, in the accepted order.
+    left: VecDeque<(Vec<u8>, Digest32)>,
+    /// What every decision of the epoch reads: `history[..base]`.
+    base: usize,
+    /// The proposals of the whole epoch.
+    proposals: u64,
+    rank: u64,
 }
 
 impl<'m, S: DeliverableStore> Coordinator<'m, S> {
@@ -415,6 +452,9 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             answers,
             agents: names.iter().cloned().map(|n| (n, Agent::new())).collect(),
             history: Vec::new(),
+            epochs: 0,
+            rank: 0,
+            epoch: None,
             faults: Vec::new(),
             sent: 0,
             took: 0,
@@ -523,6 +563,9 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             answers,
             agents: names.iter().cloned().map(|n| (n, Agent::new())).collect(),
             history: Vec::new(),
+            epochs: 0,
+            rank: 0,
+            epoch: None,
             faults: Vec::new(),
             sent: 0,
             took: 0,
@@ -710,6 +753,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         agent: &[u8],
         frames: &[Vec<u8>],
     ) -> Result<Vec<Digest32>, OmError> {
+        self.no_open_epoch("step")?;
         let a = self.agent(agent)?;
         if frames.is_empty() {
             return Ok(Vec::new());
@@ -909,6 +953,38 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                 ),
             ));
         }
+        // Finding H-02: inside an epoch, the message must be the next one
+        // the `Accept` entry named, and the decision reads only what
+        // earlier epochs made; outside one, the take is an epoch of its own.
+        let (base, rank, total) = match &mut self.epoch {
+            Some(e) => {
+                let next = e
+                    .left
+                    .front()
+                    .ok_or_else(|| refuse("an epoch with no message left is still open", ""))?;
+                if next.0 != agent || next.1 != sha256(bytes) {
+                    return Err(refuse(
+                        "a take is not the next message its epoch accepted",
+                        format!(
+                            "agent={}, expected_agent={}, expected_message={}",
+                            name(agent),
+                            name(&next.0),
+                            next.1
+                        ),
+                    ));
+                }
+                e.left.pop_front();
+                (e.base, e.rank, e.base as u64 + e.proposals)
+            }
+            None => {
+                self.rank += 1;
+                let base = self.history.len();
+                (base, self.rank, base as u64 + 1)
+            }
+        };
+        if self.epoch.as_ref().is_some_and(|e| e.left.is_empty()) {
+            self.epoch = None;
+        }
         let digest = self.store.put(bytes)?;
         self.commit(CoordKind::Took {
             agent: agent.to_vec(),
@@ -929,9 +1005,8 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         };
         a.grace.redesigned();
         let approach = sha256(&proposal.approach);
-        let total = self.history.len() as u64 + 1;
         let found = precedent(
-            &self.history,
+            &self.history[..base],
             &self.closes(),
             agent,
             proposal.goal,
@@ -947,6 +1022,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             self.ask(agent, digest, user)?
         };
         self.history.push(ProposalSeen {
+            rank,
             agent: agent.to_vec(),
             message: digest,
             goal: proposal.goal,
@@ -1061,9 +1137,12 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         })
     }
 
-    /// Reads every agent's tap and steps it, then takes every agent's up
-    /// messages, agents in name order. The driver of a brigade calls this
-    /// between the subagents' steps.
+    /// Reads every agent's tap and steps it, then accepts every agent's up
+    /// messages as one epoch of concurrent arrivals (an `Accept` entry,
+    /// finding H-02) and takes them, agents in name order. Every decision of
+    /// the epoch reads only what earlier epochs made, so which agent's name
+    /// sorts first changes the order of the entries, never a verdict. The
+    /// driver of a brigade calls this between the subagents' steps.
     pub fn pump(&mut self, bus: &mut dyn CoordinatorBus) -> Result<Pumped, OmError> {
         let names: Vec<Vec<u8>> = self.agents.keys().cloned().collect();
         let mut done = Pumped::default();
@@ -1074,18 +1153,77 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                 done.read += 1;
             }
         }
+        let mut batch: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
         for agent in &names {
             for message in bus.take_up(agent)? {
-                done.took += 1;
-                if self.take(bus, agent, &message)?.is_some() {
-                    done.sent += 1;
-                }
+                batch.push((agent.clone(), message));
+            }
+        }
+        if batch.is_empty() {
+            return Ok(done);
+        }
+        self.accept(&batch)?;
+        for (agent, message) in &batch {
+            done.took += 1;
+            if self.take(bus, agent, message)?.is_some() {
+                done.sent += 1;
             }
         }
         Ok(done)
     }
 
+    /// Opens an epoch over `batch` (agents in name order, each agent's
+    /// messages in sequence order): stores every message, then mints
+    /// `Accept` naming them. Each must then be taken, in this order, before
+    /// anything else is read, accepted or closed.
+    fn accept(&mut self, batch: &[(Vec<u8>, Vec<u8>)]) -> Result<(), OmError> {
+        if let Some(e) = &self.epoch {
+            return Err(refuse(
+                "an epoch is accepted while another still has messages to take",
+                format!("left={}", e.left.len()),
+            ));
+        }
+        if batch.len() > MAX_EPOCH_MEMBERS {
+            return Err(refuse(
+                "more up messages arrived at once than one epoch may hold",
+                format!("count={}, max={MAX_EPOCH_MEMBERS}", batch.len()),
+            ));
+        }
+        let mut members = Vec::with_capacity(batch.len());
+        let mut proposals = 0u64;
+        for (agent, bytes) in batch {
+            members.push((agent.clone(), self.store.put(bytes)?));
+            if BusMessage::decode(bytes).is_ok_and(|m| matches!(m.body, BusBody::Proposal(_))) {
+                proposals += 1;
+            }
+        }
+        self.commit(CoordKind::Accept {
+            epoch: self.epochs + 1,
+            members: members.clone(),
+        })?;
+        self.epochs += 1;
+        self.rank += 1;
+        self.epoch = Some(Epoch {
+            left: members.into(),
+            base: self.history.len(),
+            proposals,
+            rank: self.rank,
+        });
+        Ok(())
+    }
+
+    fn no_open_epoch(&self, doing: &str) -> Result<(), OmError> {
+        match &self.epoch {
+            Some(e) => Err(refuse(
+                "the coordinator was asked to act while an epoch still has messages to take",
+                format!("doing={doing}, left={}", e.left.len()),
+            )),
+            None => Ok(()),
+        }
+    }
+
     fn mint_close(&mut self) -> Result<(), OmError> {
+        self.no_open_epoch("close")?;
         self.commit(CoordKind::Close {
             sent: self.sent,
             took: self.took,
@@ -1269,6 +1407,19 @@ fn drive<S: DeliverableStore>(
                 })?;
                 coord.take_inner(None, agent, &bytes).map_err(at)?;
             }
+            CoordKind::Accept { members, .. } => {
+                let mut batch = Vec::with_capacity(members.len());
+                for (agent, message) in members {
+                    let bytes = coord.store.get(message)?.ok_or_else(|| {
+                        refuse(
+                            "the store does not hold a message the record accepted",
+                            format!("entry={i}, message={message}"),
+                        )
+                    })?;
+                    batch.push((agent.clone(), bytes));
+                }
+                coord.accept(&batch).map_err(at)?;
+            }
             CoordKind::Close { .. } => coord.mint_close().map_err(at)?,
             other => {
                 return Err(refuse(
@@ -1285,6 +1436,28 @@ fn drive<S: DeliverableStore>(
         }
         compare(log, &coord.log, before, finish)?;
         i = coord.log.len();
+    }
+    // An epoch is one operation: a record that ends inside one is finished
+    // in recovery (its messages are in the store since `Accept`) and
+    // refused in replay.
+    if let Some(e) = &coord.epoch {
+        if !finish {
+            return Err(refuse(
+                "the record ends inside an epoch",
+                format!("left={}", e.left.len()),
+            ));
+        }
+    }
+    while let Some((agent, message)) = coord.epoch.as_ref().and_then(|e| e.left.front().cloned()) {
+        let before = coord.log.len();
+        let bytes = coord.store.get(&message)?.ok_or_else(|| {
+            refuse(
+                "the store does not hold a message the record accepted",
+                format!("message={message}"),
+            )
+        })?;
+        coord.take_inner(None, &agent, &bytes)?;
+        compare(log, &coord.log, before, finish)?;
     }
     Ok(())
 }
@@ -1667,6 +1840,185 @@ mod tests {
             &[(b"a", &la), (b"b", &lb)],
         )
         .unwrap();
+    }
+
+    /// Finding H-02: one race, run with the failing agent named `failer`
+    /// and the copying agent `copier`. Epoch 1: the failer proposes X.
+    /// Epoch 2, together: the failer proposes Y (so X failed) and the copier
+    /// proposes X. `pumped` takes each epoch through `pump`; otherwise the
+    /// messages are taken one by one in name order, the rule before
+    /// 2026-12-23. Gives the copier's verdict and the accepted epochs.
+    fn race(failer: &[u8], copier: &[u8], bound: u32, pumped: bool) -> (Verdict, Vec<u64>) {
+        let (_dir, s) = store(&format!(
+            "race-{}-{bound}-{pumped}",
+            String::from_utf8_lossy(failer)
+        ));
+        let policy = CoordinatorPolicy::with_defaults(bound);
+        let mut bus = MemBus::new(&agents()).unwrap();
+        let mut ef = bus.endpoint(failer).unwrap();
+        let mut ek = bus.endpoint(copier).unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
+        let lf = loop_log(vec![opened(1)]);
+        let lk = loop_log(vec![opened(2)]);
+        c.step(&mut bus, failer, &frames(&lf, 0..)).unwrap();
+        c.step(&mut bus, copier, &frames(&lk, 0..)).unwrap();
+        let (rf, rk) = (lf.entries()[0].digest(), lk.entries()[0].digest());
+        let msg = |who: &[u8], run, seq, approach: &str| {
+            up(
+                who,
+                run,
+                seq,
+                BusBody::Proposal(Box::new(proposal(9, seq, approach))),
+            )
+        };
+        let p1 = msg(failer, rf, 1, "approach X");
+        let p2 = msg(failer, rf, 2, "approach Y");
+        let q1 = msg(copier, rk, 1, "approach X");
+        if pumped {
+            ef.send(&p1).unwrap();
+            c.pump(&mut bus).unwrap();
+            ef.send(&p2).unwrap();
+            ek.send(&q1).unwrap();
+            c.pump(&mut bus).unwrap();
+        } else {
+            c.take(&mut bus, failer, &p1).unwrap();
+            let mut second = [(failer, &p2), (copier, &q1)];
+            second.sort_by_key(|(who, _)| who.to_vec());
+            for (who, m) in second {
+                c.take(&mut bus, who, m).unwrap();
+            }
+        }
+        ef.poll().unwrap();
+        let got = ek.poll().unwrap();
+        assert_eq!(got.len(), 1);
+        let verdict = verdict_of(&got[0], crate::digest::sha256(&q1));
+        let closed = c.close().unwrap();
+        let epochs = closed
+            .log
+            .entries()
+            .iter()
+            .filter_map(|e| match &e.body().kind {
+                CoordKind::Accept { epoch, .. } => Some(*epoch),
+                _ => None,
+            })
+            .collect();
+        let (fa, ca): (&[u8], &[u8]) = (failer, copier);
+        replay_coordinator(&closed.log, &policy, &closed.store, &[(fa, &lf), (ca, &lk)]).unwrap();
+        (verdict, epochs)
+    }
+
+    #[test]
+    fn a_verdict_does_not_depend_on_which_agent_is_named_first() {
+        // The finding, shown: taken one by one in name order, the copier's
+        // X is amended when the failer's name sorts first (its redesign is
+        // taken first) and approved when it sorts second.
+        let (first, _) = race(b"a", b"b", 8, false);
+        let (second, _) = race(b"b", b"a", 8, false);
+        assert!(matches!(first, Verdict::Amend(_)), "{first:?}");
+        assert_eq!(second, Verdict::Approve);
+
+        // Through pump: both arrive in epoch 2 and each reads only epoch 1,
+        // where X had not failed. Approved under both namings.
+        for (failer, copier) in [(b"a", b"b"), (b"b", b"a")] {
+            let (v, epochs) = race(failer, copier, 8, true);
+            assert_eq!(v, Verdict::Approve);
+            assert_eq!(epochs, [1, 2]);
+        }
+
+        // The redesign bound counts an epoch whole: with a bound of 2, the
+        // second epoch's two proposals make 3, so each is stopped under both
+        // namings (one by one in name order, the first of them was
+        // answered as if alone).
+        for (failer, copier) in [(b"a", b"b"), (b"b", b"a")] {
+            let (v, _) = race(failer, copier, 2, true);
+            assert!(matches!(v, Verdict::Stop(_)), "{v:?}");
+        }
+        let (alone, _) = race(b"b", b"a", 2, false);
+        assert_eq!(alone, Verdict::Approve);
+    }
+
+    #[test]
+    fn an_epoch_is_taken_whole_and_in_its_accepted_order() {
+        let (_dir, s) = store("epoch-order");
+        let policy = CoordinatorPolicy::with_defaults(8);
+        let mut bus = MemBus::new(&agents()).unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
+        let la = loop_log(vec![opened(1)]);
+        let lb = loop_log(vec![opened(2)]);
+        c.step(&mut bus, b"a", &frames(&la, 0..)).unwrap();
+        c.step(&mut bus, b"b", &frames(&lb, 0..)).unwrap();
+        let (ra, rb) = (la.entries()[0].digest(), lb.entries()[0].digest());
+        let pa = up(
+            b"a",
+            ra,
+            1,
+            BusBody::Proposal(Box::new(proposal(9, 1, "approach X"))),
+        );
+        let pb = up(
+            b"b",
+            rb,
+            1,
+            BusBody::Proposal(Box::new(proposal(9, 1, "approach Z"))),
+        );
+        c.accept(&[(b"a".to_vec(), pa.clone()), (b"b".to_vec(), pb.clone())])
+            .unwrap();
+        // Out of order, a read, another epoch and a close are refused while
+        // the epoch has messages left.
+        let e = c.take(&mut bus, b"b", &pb).unwrap_err().to_string();
+        assert!(e.contains("not the next message its epoch accepted"), "{e}");
+        let e = c
+            .step(&mut bus, b"a", &frames(&la, 0..))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("while an epoch still has messages"), "{e}");
+        assert!(c.accept(&[(b"a".to_vec(), pa.clone())]).is_err());
+        c.take(&mut bus, b"a", &pa).unwrap();
+        let e = c.mint_close().unwrap_err().to_string();
+        assert!(e.contains("while an epoch still has messages"), "{e}");
+        c.take(&mut bus, b"b", &pb).unwrap();
+        let closed = c.close().unwrap();
+
+        // The verified log refuses the same disorder in a chain: the takes
+        // of the epoch swapped.
+        let entries = closed.log.entries();
+        let kinds: Vec<CoordKind> = entries.iter().map(|e| e.body().kind.clone()).collect();
+        let at = |want: &[u8]| {
+            kinds
+                .iter()
+                .position(|k| matches!(k, CoordKind::Took { agent, .. } if agent == want))
+                .unwrap()
+        };
+        let (ta, tb) = (at(b"a"), at(b"b"));
+        let mut swapped = CoordLog::default();
+        let mut refused = None;
+        for (j, k) in kinds.iter().enumerate() {
+            let k = if j == ta {
+                kinds[tb].clone()
+            } else if j == tb {
+                kinds[ta].clone()
+            } else {
+                k.clone()
+            };
+            if let Err(e) = swapped.mint(k) {
+                refused = Some(e.to_string());
+                break;
+            }
+        }
+        let refused = refused.expect("a swapped epoch is refused");
+        assert!(
+            refused.contains("not the next message its epoch accepted"),
+            "{refused}"
+        );
+
+        // A record that ends inside an epoch: replay refuses it.
+        let mut cut = CoordLog::default();
+        for k in kinds.iter().take(ta) {
+            cut.mint(k.clone()).unwrap();
+        }
+        let e = replay_coordinator(&cut, &policy, &closed.store, &[(b"a", &la), (b"b", &lb)])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("the record ends inside an epoch"), "{e}");
     }
 
     #[test]
