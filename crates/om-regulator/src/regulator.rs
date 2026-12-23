@@ -40,6 +40,7 @@ use crate::drift::{compose, DriftEstimator, Throttle, Widening};
 use crate::free_energy::{argmin, argmin_g, terms_of};
 use crate::holding::{Governor, HoldingRefusal, SERVED_THRESHOLD};
 use crate::law::Status;
+use crate::learning::{Candidate, KeyLearning, Learning, StreamLearning};
 use crate::observe::{observe_spec, SpecObservation};
 use crate::operator::{caps_for, not_admitted, reading_of, PredictionOperator};
 use crate::proposal::admission;
@@ -53,7 +54,7 @@ use om_ir::regulator::{
     ObserveBody, OpDef, OptionTerms, OutcomeBody, OutcomeSurprise, PlanAction, Policy, Predictor,
     PredictorScore, ProposeBody, ProposerKey, Reading, ReceiptBody, ReleaseBody, ScoredBody, SeqId,
     SkipBody, SkipReason, SpecState, Subject, Surprise, ThrottleRecord, ThrottleRule, Verdict,
-    MAX_DRAFTS, MAX_OPTIONS, MAX_PREDICTORS, Q32_31,
+    MAX_DRAFTS, MAX_KEYS_PER_SEQ, MAX_OPTIONS, MAX_PREDICTORS, Q32_31,
 };
 use om_ir::{HoleId, OmError};
 use std::collections::BTreeMap;
@@ -205,11 +206,19 @@ pub struct Regulator {
     /// that stream with the cap [`MAX_DRAFTS`] and read by the throttle. A
     /// pure function of the stream's Observe events, so replay rebuilds it.
     governors: BTreeMap<(SeqId, ProposerKey), Governor>,
-    /// Packet J-10e. One acceptance belief per admitted (sequence, key),
-    /// updated by every Observe of that stream with the exact conjugate rule
-    /// (`belief.rs`). Like the governors, a pure function of the stream's
-    /// Observe events, so replay rebuilds it.
-    beliefs: BTreeMap<(SeqId, ProposerKey), AcceptanceBelief>,
+    /// Packets J-10e and J-11. Per admitted (sequence, key), the acceptance
+    /// belief of the stream under each candidate in force, updated by every
+    /// Observe with the exact conjugate rule (`belief.rs`, `learning.rs`).
+    /// Dropped at Release.
+    streams: BTreeMap<(SeqId, ProposerKey), StreamLearning>,
+    /// Packet J-11. Per proposer key, what Release does not drop: the
+    /// population belief and each candidate's accumulated surprise. A pure
+    /// function of the seed and the Admit, Observe and Release events, so
+    /// replay rebuilds it.
+    learned: BTreeMap<ProposerKey, KeyLearning>,
+    /// Packet J-11. Whether history is used. Withheld is the regulator
+    /// before the packet.
+    learning: Learning,
     /// The governors' strain threshold: [`SERVED_THRESHOLD`] (unmeasured).
     holding_threshold: Option<Q32_31>,
 }
@@ -228,13 +237,24 @@ pub struct Accumulated {
 impl Accumulated {
     /// The order of two accumulations: more infinite surprises is worse,
     /// then a larger finite sum.
-    fn key(&self) -> (u64, i128) {
+    pub(crate) fn key(&self) -> (u64, i128) {
         (self.out_of_range, self.nats_raw)
     }
 }
 
 impl Regulator {
     pub fn new(policy: Policy) -> Regulator {
+        Regulator::with_learning(policy, Learning::Withheld, &BTreeMap::new())
+    }
+
+    /// Packet J-11. A regulator that uses history as `learning` says, and
+    /// starts from `seed`: what an earlier run's regulator had
+    /// [`Regulator::learned`]. An empty seed is a first run.
+    pub fn with_learning(
+        policy: Policy,
+        learning: Learning,
+        seed: &BTreeMap<ProposerKey, KeyLearning>,
+    ) -> Regulator {
         Regulator {
             policy_digest: policy_digest(&policy),
             op: PredictionOperator::new(policy.bases(), policy.version()),
@@ -243,7 +263,9 @@ impl Regulator {
             next_seq: 0,
             predictors: [Accumulated::default(); MAX_PREDICTORS],
             governors: BTreeMap::new(),
-            beliefs: BTreeMap::new(),
+            streams: BTreeMap::new(),
+            learned: seed.clone(),
+            learning,
             holding_threshold: SERVED_THRESHOLD,
         }
     }
@@ -258,8 +280,36 @@ impl Regulator {
     /// Packet J-10e. The acceptance belief of a live (sequence, key): the
     /// Beta posterior the expected free energy of a speculation decision
     /// reads (its mean for `E[N]`, its information gain for `I`).
+    ///
+    /// Packet J-11: of the candidates in force it is the belief of the one
+    /// with the least accumulated surprise for this key now.
     pub fn belief(&self, seq: SeqId, key: ProposerKey) -> Option<&AcceptanceBelief> {
-        self.beliefs.get(&(seq, key))
+        let stream = self.streams.get(&(seq, key))?;
+        Some(stream.belief(self.acting_index(key)))
+    }
+
+    fn acting_index(&self, key: ProposerKey) -> usize {
+        self.learned
+            .get(&key)
+            .map_or(0, |k| k.acting(self.learning.candidates()))
+    }
+
+    /// Packet J-11. Whether history is used.
+    pub fn learning(&self) -> Learning {
+        self.learning
+    }
+
+    /// Packet J-11. The candidate whose belief a decision for `key` reads
+    /// now. Before anything is scored, and always when history is withheld,
+    /// it is [`crate::learning::TODAY`].
+    pub fn acting(&self, key: ProposerKey) -> Candidate {
+        self.learning.candidates()[self.acting_index(key)]
+    }
+
+    /// Packet J-11. What each proposer key has learned: the seed of the
+    /// next run.
+    pub fn learned(&self) -> &BTreeMap<ProposerKey, KeyLearning> {
+        &self.learned
     }
 
     /// The throttle of a live (sequence, key) as a speculation decision
@@ -437,8 +487,9 @@ impl Regulator {
                 ),
             ));
         }
+        // Checked for every key before any state changes.
+        let mut opened = Vec::with_capacity(keys.len());
         for &key in keys {
-            self.op.reserve(seq, key);
             let gov = Governor::new(self.holding_threshold).map_err(|r| {
                 refuse(
                     "regulator.admit",
@@ -446,8 +497,24 @@ impl Regulator {
                     r,
                 )
             })?;
+            let stream = StreamLearning::open(
+                self.learned.get(&key).unwrap_or(&KeyLearning::default()),
+                self.learning.candidates(),
+            )
+            .map_err(|r| {
+                refuse(
+                    "regulator.admit",
+                    "the learned belief of the key is not a belief",
+                    r,
+                )
+            })?;
+            opened.push((key, gov, stream));
+        }
+        for (key, gov, stream) in opened {
+            self.op.reserve(seq, key);
             self.governors.insert((seq, key), gov);
-            self.beliefs.insert((seq, key), AcceptanceBelief::prior());
+            self.streams.insert((seq, key), stream);
+            self.learned.entry(key).or_default();
         }
         Ok(self.seal_event(EventBody::Admit(AdmitBody { seq, keys: list })))
     }
@@ -487,17 +554,23 @@ impl Regulator {
                 format!("seq={}, refusal={r}", seq.0),
             )
         })?;
-        let mut belief = *self
-            .beliefs
+        let mut stream = *self
+            .streams
             .get(&(seq, key))
             .ok_or_else(|| not_admitted("regulator.observe", seq, key))?;
-        belief.observe(drafted, accepted).map_err(|r| {
-            refuse(
-                "regulator.observe",
-                "the acceptance belief refused counts the source type already checked",
-                format!("seq={}, refusal={r}", seq.0),
-            )
-        })?;
+        let mut learned = *self
+            .learned
+            .get(&key)
+            .ok_or_else(|| not_admitted("regulator.observe", seq, key))?;
+        stream
+            .observe(&mut learned, self.learning.candidates(), drafted, accepted)
+            .map_err(|r| {
+                refuse(
+                    "regulator.observe",
+                    "the acceptance belief refused counts the source type already checked",
+                    format!("seq={}, refusal={r}", seq.0),
+                )
+            })?;
         let body = ObserveBody {
             seq,
             key,
@@ -512,7 +585,8 @@ impl Regulator {
         };
         self.op.replace(seq, key, obs.state)?;
         self.governors.insert((seq, key), gov);
-        self.beliefs.insert((seq, key), belief);
+        self.streams.insert((seq, key), stream);
+        self.learned.insert(key, learned);
         Ok(self.seal_event(EventBody::Observe(body)))
     }
 
@@ -601,10 +675,30 @@ impl Regulator {
     /// for its k keys. Refuses a sequence that is not live.
     pub fn release(&mut self, seq: SeqId) -> Result<Receipt, OmError> {
         self.ensure_seq()?;
+        // Packet J-11 (U1): each key's stream goes to its population. Worked
+        // out for every key before any state changes.
+        let mut closed = [None; MAX_KEYS_PER_SEQ];
+        let live = self
+            .streams
+            .range((seq, ProposerKey([0; 32]))..=(seq, ProposerKey([0xff; 32])));
+        for (slot, (&(_, key), stream)) in closed.iter_mut().zip(live) {
+            let mut learned = self.learned.get(&key).copied().unwrap_or_default();
+            stream.close(&mut learned).map_err(|r| {
+                refuse(
+                    "regulator.release",
+                    "the stream's counts do not fit the population belief",
+                    format!("seq={}, refusal={r}", seq.0),
+                )
+            })?;
+            *slot = Some((key, learned));
+        }
         let (keys, n) = self.op.release_keys(seq)?;
+        for (key, learned) in closed.into_iter().flatten() {
+            self.learned.insert(key, learned);
+        }
         for key in &keys[..n] {
             self.governors.remove(&(seq, *key));
-            self.beliefs.remove(&(seq, *key));
+            self.streams.remove(&(seq, *key));
         }
         let list = KeyList::new(&keys[..n])?;
         Ok(self.seal_event(EventBody::Release(ReleaseBody { seq, keys: list })))
@@ -986,7 +1080,18 @@ fn uncalibrated(
 /// the logged one. The result is bit-identical to the regulator that wrote the
 /// log (gate G-REG-1). The first divergence is a refusal naming the receipt.
 pub fn replay(log: &RegulatorLog) -> Result<Regulator, OmError> {
-    let mut regulator = Regulator::new(*log.policy());
+    replay_with(log, Learning::Withheld, &BTreeMap::new())
+}
+
+/// [`replay`] for a regulator made by [`Regulator::with_learning`]: the same
+/// `learning` and the same `seed` the run started from. The events do not
+/// say which they were; the run's manifest has to.
+pub fn replay_with(
+    log: &RegulatorLog,
+    learning: Learning,
+    seed: &BTreeMap<ProposerKey, KeyLearning>,
+) -> Result<Regulator, OmError> {
+    let mut regulator = Regulator::with_learning(*log.policy(), learning, seed);
     for (index, logged) in log.receipts().iter().enumerate() {
         if let om_ir::regulator::EventBody::Observe(b) = &logged.body().event {
             if b.surprise == om_ir::regulator::Surprise::Absent {
@@ -1162,6 +1267,6 @@ mod holding_wiring {
         reg.release(SeqId(1)).unwrap();
         assert!(reg.holding(SeqId(1), K).is_none());
         assert!(reg.governors.is_empty());
-        assert!(reg.beliefs.is_empty());
+        assert!(reg.streams.is_empty());
     }
 }

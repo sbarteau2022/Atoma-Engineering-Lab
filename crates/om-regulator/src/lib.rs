@@ -81,6 +81,7 @@ pub mod free_energy;
 pub mod hold;
 pub mod holding;
 pub mod law;
+pub mod learning;
 pub mod observe;
 pub mod operator;
 pub mod proposal;
@@ -91,7 +92,7 @@ pub mod select;
 pub mod selection;
 
 pub use receipt::{body_digest, policy_digest, Receipt, RegulatorLog, LOG_MAGIC, LOG_VERSION};
-pub use regulator::{replay, Decided, Proposed, Regulator};
+pub use regulator::{replay, replay_with, Decided, Proposed, Regulator};
 pub use selection::{
     require_receipt, selection_body_digest, Candidate, Controller, Decision, ExplorationShare,
     InitialRule, LosslessReceipt, Reason, SelectionHeader, SelectionLedger, SelectionReceipt,

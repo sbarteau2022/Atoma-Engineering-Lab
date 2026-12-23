@@ -59,6 +59,8 @@ pub enum BeliefRefusal {
     Ln { raw: i64 },
     /// A value does not fit. Not clamped.
     Overflow { term: &'static str },
+    /// A starting belief with a parameter below one.
+    BelowPrior { alpha: i64, beta: i64 },
 }
 
 impl std::fmt::Display for BeliefRefusal {
@@ -75,6 +77,10 @@ impl std::fmt::Display for BeliefRefusal {
                 write!(f, "{site}: the argument of ln is not positive (raw={raw})")
             }
             BeliefRefusal::Overflow { term } => write!(f, "{site}: the {term} term overflows"),
+            BeliefRefusal::BelowPrior { alpha, beta } => write!(
+                f,
+                "{site}: a starting belief is below Beta(1, 1) (alpha_raw={alpha}, beta_raw={beta})"
+            ),
         }
     }
 }
@@ -217,24 +223,55 @@ impl AcceptanceBelief {
         Ok(())
     }
 
+    /// `Beta(α, β)` with no step observed: a stream's starting belief when
+    /// it is not the uniform prior (packet J-11, `learning.rs`). Refuses a
+    /// parameter below one, where the digamma recurrence is not defined.
+    pub fn starting_at(alpha: Q32_31, beta: Q32_31) -> Result<AcceptanceBelief, BeliefRefusal> {
+        if alpha < PRIOR || beta < PRIOR {
+            return Err(BeliefRefusal::BelowPrior {
+                alpha: alpha.0,
+                beta: beta.0,
+            });
+        }
+        Ok(AcceptanceBelief {
+            alpha,
+            beta,
+            steps: 0,
+        })
+    }
+
     /// One drafted step: forget toward the prior, then the exact Bayes
     /// update. A step that drafts nothing observes no trial and leaves the
     /// belief as it was. Refuses before any state changes.
     pub fn observe(&mut self, drafted: u8, accepted: u8) -> Result<(), BeliefRefusal> {
+        self.observe_toward((PRIOR, PRIOR), KEEP, drafted, accepted)
+    }
+
+    /// [`AcceptanceBelief::observe`] with the point the forgetting pulls
+    /// toward and the share kept stated by the caller (packet J-11): the
+    /// same geometric mixture, `α ← a₀ + λ(α − a₀)`, then the same Bayes
+    /// step. `anchor = (1, 1)` and `keep = KEEP` is `observe` exactly.
+    pub fn observe_toward(
+        &mut self,
+        anchor: (Q32_31, Q32_31),
+        keep: Q32_31,
+        drafted: u8,
+        accepted: u8,
+    ) -> Result<(), BeliefRefusal> {
         Self::check(drafted, accepted)?;
         if drafted == 0 {
             return Ok(());
         }
-        let keep = |x: Q32_31| -> i64 {
-            let gap = i128::from(x.0 - PRIOR.0) * i128::from(KEEP.0);
-            PRIOR.0 + round_shift(gap, 31) as i64
+        let kept = |x: Q32_31, x0: Q32_31| -> i64 {
+            let gap = i128::from(x.0 - x0.0) * i128::from(keep.0);
+            x0.0 + round_shift(gap, 31) as i64
         };
         let success = i64::from(accepted) << 31;
         let failure = if accepted < drafted { Q32_31::ONE.0 } else { 0 };
-        let alpha = keep(self.alpha)
+        let alpha = kept(self.alpha, anchor.0)
             .checked_add(success)
             .ok_or(BeliefRefusal::Overflow { term: "alpha" })?;
-        let beta = keep(self.beta)
+        let beta = kept(self.beta, anchor.1)
             .checked_add(failure)
             .ok_or(BeliefRefusal::Overflow { term: "beta" })?;
         self.alpha = Q32_31(alpha);
