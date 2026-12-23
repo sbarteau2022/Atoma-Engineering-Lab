@@ -10,41 +10,41 @@ second_winding_sessions 4
 occupancy reads 397 0 0 0 419 0 0 0 145 0 0 0 27 0 0 0
 occupancy lookups 166 0 0 0 239 0 0 0 98 0 0 0 4 0 0 0
 cells_in_use 2725
-session s001 held lookups 0
-session s002 held lookups 0
-session s003 held lookups 0
-session s004 held lookups 0
-session s005 held lookups 0
-session s006 held lookups 0
-session s007 held lookups 0
-session s008 held lookups 0
-session s009 held lookups 0
-session s010 held lookups 0
-session s011 held lookups 0
-session s012 held lookups 0
-session s013 held lookups 0
-session s014 held lookups 0
+session s001 held lookups 0 of 0 scored
+session s002 held lookups 0 of 0 scored
+session s003 held lookups 0 of 0 scored
+session s004 held lookups 0 of 0 scored
+session s005 held lookups 0 of 0 scored
+session s006 held lookups 0 of 0 scored
+session s007 held lookups 0 of 0 scored
+session s008 held lookups 0 of 0 scored
+session s009 held lookups 0 of 0 scored
+session s010 held lookups 0 of 1 scored
+session s011 held lookups 0 of 0 scored
+session s012 held lookups 0 of 0 scored
+session s013 held lookups 0 of 1 scored
+session s014 held lookups 0 of 0 scored
 session s015 held lookups 4 positives 4 aligned 3 contrast 852.0 pop_near_bp 10000
 session s016 held lookups 6 positives 12 aligned 4 contrast -17.9 pop_near_bp 5000
-session s017 held lookups 0
+session s017 held lookups 0 of 0 scored
 session s018 held lookups 7 positives 7 aligned 1 contrast -809.7 pop_near_bp 8571
-session s019 held lookups 0
+session s019 held lookups 0 of 0 scored
 session s020 held lookups 12 positives 12 aligned 9 contrast 386.4 pop_near_bp 0
 session s021 held lookups 8 positives 8 aligned 1 contrast -904.6 pop_near_bp 0
 session s022 held lookups 8 positives 8 aligned 2 contrast -446.5 pop_near_bp 8750
 session s023 held lookups 12 positives 21 aligned 13 contrast 253.5 pop_near_bp 10000
 session s024 held lookups 6 positives 9 aligned 5 contrast 116.4 pop_near_bp 3333
-session s025 held lookups 0
+session s025 held lookups 0 of 0 scored
 session s026 held lookups 8 positives 8 aligned 3 contrast 20.4 pop_near_bp 10000
 session s027 held lookups 7 positives 7 aligned 3 contrast 134.3 pop_near_bp 10000
-session s028 held lookups 0
-session s029 held lookups 0
+session s028 held lookups 0 of 0 scored
+session s029 held lookups 0 of 0 scored
 session s030 held lookups 7 positives 16 aligned 7 contrast 108.6 pop_near_bp 7500
-session s031 held lookups 0
+session s031 held lookups 0 of 0 scored
 session s032 held lookups 4 positives 4 aligned 3 contrast 859.8 pop_near_bp 10000
 session s033 held lookups 10 positives 18 aligned 11 contrast -285.6 pop_near_bp 10000
 session s034 held lookups 13 positives 18 aligned 6 contrast -475.4 pop_near_bp 8333
-session s035 held lookups 0
+session s035 held lookups 0 of 1 scored
 session s036 held lookups 9 positives 9 aligned 4 contrast 201.2 pop_near_bp 0
 session s037 held lookups 15 positives 15 aligned 11 contrast -65.6 pop_near_bp 10000
 session s038 held lookups 5 positives 8 aligned 3 contrast -11.8 pop_near_bp 8750
@@ -53,19 +53,19 @@ session s040 held lookups 7 positives 7 aligned 3 contrast 300.5 pop_near_bp 857
 session s041 held lookups 13 positives 25 aligned 11 contrast 312.2 pop_near_bp 9200
 session s042 held lookups 12 positives 28 aligned 14 contrast 361.6 pop_near_bp 7143
 session s043 held lookups 11 positives 11 aligned 11 contrast -87.5 pop_near_bp 10000
-session s044 held lookups 0
+session s044 held lookups 0 of 1 scored
 session s045 held lookups 8 positives 18 aligned 8 contrast 81.0 pop_near_bp 5556
 session s046 held lookups 8 positives 16 aligned 8 contrast -354.3 pop_near_bp 9375
-session s047 held lookups 0
-session s048 held lookups 0
+session s047 held lookups 0 of 0 scored
+session s048 held lookups 0 of 0 scored
 session s049 held lookups 8 positives 8 aligned 2 contrast -217.2 pop_near_bp 0
-session s050 held lookups 0
+session s050 held lookups 0 of 0 scored
 session s051 held lookups 10 positives 23 aligned 12 contrast 38.0 pop_near_bp 6087
-session s052 held lookups 0
+session s052 held lookups 0 of 1 scored
 session s053 held lookups 5 positives 5 aligned 2 contrast -862.1 pop_near_bp 10000
 session s054 held lookups 6 positives 14 aligned 11 contrast 727.1 pop_near_bp 10000
 session s055 held lookups 14 positives 23 aligned 8 contrast 67.7 pop_near_bp 5652
-session s056 held lookups 0
+session s056 held lookups 0 of 0 scored
 session s057 held lookups 14 positives 14 aligned 7 contrast -573.1 pop_near_bp 10000
 session s058 held lookups 13 positives 13 aligned 13 contrast -28.9 pop_near_bp 10000
 session s059 held lookups 8 positives 17 aligned 11 contrast 92.5 pop_near_bp 6471
@@ -73,39 +73,39 @@ session s060 held lookups 10 positives 16 aligned 10 contrast 477.4 pop_near_bp 
 session s061 held lookups 9 positives 16 aligned 8 contrast -57.9 pop_near_bp 8125
 session s062 held lookups 11 positives 21 aligned 10 contrast -587.9 pop_near_bp 10000
 session s063 held lookups 8 positives 18 aligned 10 contrast 357.5 pop_near_bp 5556
-session s064 held lookups 0
+session s064 held lookups 0 of 1 scored
 session s065 held lookups 10 positives 17 aligned 7 contrast 255.2 pop_near_bp 8824
 session s066 held lookups 7 positives 7 aligned 7 contrast -263.1 pop_near_bp 10000
 session s067 held lookups 6 positives 6 aligned 2 contrast -885.3 pop_near_bp 10000
 session s068 held lookups 12 positives 22 aligned 22 contrast 873.2 pop_near_bp 10000
-session s069 held lookups 0
-session s070 held lookups 0
-session s071 held lookups 0
+session s069 held lookups 0 of 0 scored
+session s070 held lookups 0 of 1 scored
+session s071 held lookups 0 of 1 scored
 session s072 held lookups 8 positives 19 aligned 7 contrast 126.5 pop_near_bp 2105
 session s073 held lookups 7 positives 15 aligned 8 contrast -74.7 pop_near_bp 9333
-session s074 held lookups 0
-session s075 held lookups 0
+session s074 held lookups 0 of 0 scored
+session s075 held lookups 0 of 0 scored
 session s076 held lookups 11 positives 17 aligned 14 contrast -118.9 pop_near_bp 10000
-session s077 held lookups 0
+session s077 held lookups 0 of 1 scored
 session s078 held lookups 7 positives 7 aligned 7 contrast 732.1 pop_near_bp 10000
 session s079 held lookups 17 positives 44 aligned 24 contrast 157.8 pop_near_bp 6136
-session s080 held lookups 0
-session s081 held lookups 0
-session s082 held lookups 0
+session s080 held lookups 0 of 1 scored
+session s081 held lookups 0 of 1 scored
+session s082 held lookups 0 of 1 scored
 session s083 held lookups 10 positives 25 aligned 11 contrast 59.1 pop_near_bp 2400
-session s084 held lookups 0
+session s084 held lookups 0 of 1 scored
 session s085 held lookups 9 positives 9 aligned 9 contrast 709.8 pop_near_bp 10000
 session s086 held lookups 9 positives 9 aligned 3 contrast -888.5 pop_near_bp 10000
 session s087 held lookups 8 positives 14 aligned 3 contrast -318.9 pop_near_bp 7143
-session s088 held lookups 0
-session s089 held lookups 0
+session s088 held lookups 0 of 1 scored
+session s089 held lookups 0 of 0 scored
 session s090 held lookups 12 positives 29 aligned 11 contrast 46.2 pop_near_bp 8621
 session s091 held lookups 10 positives 25 aligned 19 contrast 329.3 pop_near_bp 10000
 session s092 held lookups 12 positives 20 aligned 20 contrast -316.6 pop_near_bp 10000
 session s093 held lookups 11 positives 11 aligned 6 contrast 403.4 pop_near_bp 10000
 session s094 held lookups 13 positives 29 aligned 17 contrast 174.4 pop_near_bp 10000
 session s095 held lookups 6 positives 14 aligned 7 contrast 372.3 pop_near_bp 9286
-session s096 held lookups 0
+session s096 held lookups 0 of 0 scored
 offset 0 0 T 454 U 477.988
 offset 0 1 T 0 U 0.000
 offset 0 2 T 0 U 0.000
@@ -133,10 +133,10 @@ exclusive POP cell held n=55 mean 4790.1bp ci95 [4041.8, 5541.4]
 exclusive POP near held n=55 mean 7730.8bp ci95 [6871.4, 8500.8]
 exclusive BM25 cell held n=55 mean 4544.2bp ci95 [3840.0, 5263.3]
 exclusive BM25 near held n=55 mean 7807.3bp ci95 [7006.9, 8544.8]
-contrast held n=55 of 55 mean 24.0 ci95 [-95.8, 140.0] CONTAINS_0
+contrast held n=55 of 55 (69 held sessions scored) mean 24.0 ci95 [-95.8, 140.0] CONTAINS_0
 off_bin_milli 966 favoured_degree -
 pass_gap median 20 p90 70
 held_positives 955 cost_over_budget 0
 phase_is_real NOT_SHOWN
 headroom_over_popularity OPEN
-stage_a NO-GO phase_is_real
+stage_a NO-DECISION contrast_biased_by_read_density draft_rule NO-GO phase_is_real
