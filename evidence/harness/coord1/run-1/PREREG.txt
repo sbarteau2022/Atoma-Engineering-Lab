@@ -84,3 +84,20 @@ result is seen.
    run that reached another run's files or a host copy is reported as exposed, and
    the primary measure is stated twice: all runs, and with exposed runs' tasks
    dropped from every arm (pairing kept).
+
+9. ADDENDUM (2026-12-23 ~03:25Z): run 2 is VOID too; no run 3 on this build
+   Run 2 started 01:40Z with the isolation of section 8 and closed C0-off, C1-off and
+   C1-on (30 runs). The container restarted at about 03:16Z during C2-off (8 of 10
+   closed) and every process ended; the arms runner cannot resume a cell, and
+   section 6 allows no cell to be re-run alone. Not scored, not pooled.
+   The section 8 audit, run on those 38 runs before any further call, finds two more
+   ways out that section 8 did not close: (a) /tmp is shared by every run's shell,
+   and runs left edited copies there (e.g. /tmp/wiring.rs.bak, /tmp/scratchpad/...);
+   (b) the arms runner makes every work copy of a cell at the cell's start, so a run
+   could read and write the fresh copies of the cell's other tasks (seen: C1-off
+   freeze-wiring-fixed-point read three other tasks' copies of wiring.rs). Host
+   locks on my side cannot close (b) without racing the runner.
+   The harness fix is om-loop's Landlock-jailed shell (PR 186: each command reaches
+   only its own DIR/work and DIR/shell-tmp, plus named read paths). The next run
+   (run 3) waits for it on main, on a new build, with its own preregistration
+   before any call. Runs 1 and 2 stay archived as void.
