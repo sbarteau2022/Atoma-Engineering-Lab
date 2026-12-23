@@ -17,9 +17,9 @@
 //! naming the component, because equal or unequal tokens from them say
 //! nothing about replay.
 
+use crate::ir::{RequestField, StepField};
 use crate::log::CoreLog;
 use crate::receipt::{Entry, EntryKind};
-use om_ir::core::{RequestField, StepField};
 use om_ir::OmError;
 use std::fmt;
 

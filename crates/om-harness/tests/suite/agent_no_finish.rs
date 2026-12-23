@@ -14,11 +14,11 @@ use super::agent_kit::replays;
 use super::agent_kit::*;
 use super::agent_reset::{big, get, resets_of, restate, with_reset, GOAL};
 use om_harness::agent::sitrep::{self, facts};
-use om_harness::{run_loop_ports, EnginePort, LoopPorts, LoopRun};
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     CallRefusal, Disposition, EntryKind, LoopOutcome, LoopPlan, LoopPlanParts, Message, NoticeRole,
     ToolTarget, TurnPolicy, TurnSource,
 };
+use om_harness::{run_loop_ports, EnginePort, LoopPorts, LoopRun};
 
 /// The parts with text yields over `later` and neither `finish` nor
 /// `shell` declared: the tools left are `echo`, `guarded` and `counter`.

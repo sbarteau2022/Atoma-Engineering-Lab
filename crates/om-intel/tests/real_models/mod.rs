@@ -23,12 +23,12 @@
 
 #![allow(dead_code)] // each test crate that mounts this file uses its own subset
 
-use om_ir::core::Fact;
-use om_ir::model::{
+use om_engine_ir::fact::Fact;
+use om_engine_ir::model::{
     Dtype, ExpertGeometry, F32Bits, FfnKind, LayerFacts, LogitSoftcap, ModelFacts, ModelNumerics,
     PositionFacts, RopeFacts, RopeKind, RopeLayout, RopeScaling, RotaryPairs,
 };
-use om_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
+use om_engine_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
 
 /// An `f32` by its bit pattern.
 pub const fn f(bits: u32) -> F32Bits {

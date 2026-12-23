@@ -19,19 +19,19 @@
 //! om-ir").
 
 use super::common::{executor, store, TempDir};
+use om_harness::ir::harness::{
+    Budget, Capability, CapabilitySet, Command, Digest32, Ended, RefusalKind, ToolCall,
+};
+use om_harness::ir::harness_loop::{
+    ArgFault, ArgValue, CallArgs, CallRef, Confinement, LoopBudget, LoopPlan, LoopPlanParts,
+    LoopTexts, ModelReply, ModelRequest, NativeCall, ParamDecl, ParamType, ProcessTool,
+    RetryPolicy, Sampling, StopReason, TokenCeiling, ToolDecl, ToolOffer, ToolTarget, Usage,
+};
 use om_harness::{
     replay_loop, run_loop, DirStore, Dispatched, Engine, EnginePort, Execution, LoopRun,
     ModelError, ModelPort, Reading, RunControl, ToolPort,
 };
 use om_harness::{CallLimits, Executor};
-use om_ir::harness::{
-    Budget, Capability, CapabilitySet, Command, Digest32, Ended, RefusalKind, ToolCall,
-};
-use om_ir::harness_loop::{
-    ArgFault, ArgValue, CallArgs, CallRef, Confinement, LoopBudget, LoopPlan, LoopPlanParts,
-    LoopTexts, ModelReply, ModelRequest, NativeCall, ParamDecl, ParamType, ProcessTool,
-    RetryPolicy, Sampling, StopReason, TokenCeiling, ToolDecl, ToolOffer, ToolTarget, Usage,
-};
 use std::collections::VecDeque;
 
 // ------------------------------------------------------- the hand-built model
@@ -66,7 +66,7 @@ impl HandBuilt {
     pub fn shown(&self, id: &str) -> String {
         let last = self.requests.last().expect("no request was made");
         for message in last.messages.iter().rev() {
-            if let om_ir::harness_loop::Message::ToolResult { call_id, text } = message {
+            if let om_harness::ir::harness_loop::Message::ToolResult { call_id, text } = message {
                 if call_id == id.as_bytes() {
                     return String::from_utf8(text.clone()).unwrap();
                 }

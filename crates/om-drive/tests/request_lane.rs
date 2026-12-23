@@ -10,7 +10,7 @@
 mod common;
 use common::*;
 use om_drive::verify_run;
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::record::InputEvent;
 use om_sched::types::{Lane, LaneClass, Request};
 use std::num::NonZeroU64;

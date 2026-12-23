@@ -7,7 +7,7 @@
 //!
 //! `om-ir` and `om-harness` have no JSON and no network in them. This crate
 //! is where an OpenAI-compatible `/v1/chat/completions` endpoint's bytes
-//! become a typed [`om_ir::harness_loop::ModelReply`] (or a typed failure),
+//! become a typed [`om_harness::ir::harness_loop::ModelReply`] (or a typed failure),
 //! and where a typed request becomes bytes. Strict hand-written JSON (the
 //! reader and writer of `om-harness-mcp`), no retries here (the loop retries,
 //! by policy, contract C54), a wall budget on every call.

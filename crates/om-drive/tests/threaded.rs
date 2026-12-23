@@ -12,7 +12,7 @@ use common::*;
 use om_drive::{
     DriveError, Outcome, Service, ServiceHandle, ShutdownMode, SubmitError, SubmitSpec, TokenStream,
 };
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::record::{Decision, InputEvent};
 use om_sched::types::{FinishReason, RequestSampling};
 use om_sched::{FcfsLazyLru, RefusalKind};

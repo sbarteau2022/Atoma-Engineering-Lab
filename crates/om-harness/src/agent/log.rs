@@ -37,10 +37,10 @@
 //! caller holds, and nothing more.
 
 use crate::digest::{frame_bytes, sha256};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use crate::ir::harness_loop::{
     Disposition, EntryKind, InputPoint, LoopEntryBody, LoopOutcome, ENTRY_MAGIC,
 };
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -62,8 +62,8 @@ fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
 ///
 /// ```compile_fail,E0451
 /// use om_harness::LoopReceipt;
-/// use om_ir::harness::Digest32;
-/// use om_ir::harness_loop::LoopEntryBody;
+/// use om_ir::digest::Digest32;
+/// use crate::ir::harness_loop::LoopEntryBody;
 /// fn forge(body: LoopEntryBody, digest: Digest32) -> LoopReceipt {
 ///     LoopReceipt { body, digest }
 /// }
@@ -73,8 +73,8 @@ fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
 ///
 /// ```compile_fail,E0599
 /// use om_harness::LoopReceipt;
-/// use om_ir::harness::Digest32;
-/// use om_ir::harness_loop::LoopEntryBody;
+/// use om_ir::digest::Digest32;
+/// use crate::ir::harness_loop::LoopEntryBody;
 /// fn forge(body: LoopEntryBody, digest: Digest32) -> LoopReceipt {
 ///     LoopReceipt::new(body, digest)
 /// }
@@ -84,8 +84,8 @@ fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
 ///
 /// ```compile_fail,E0594
 /// use om_harness::LoopReceipt;
-/// use om_ir::harness_loop::LoopOutcome;
-/// use om_ir::harness_loop::EntryKind;
+/// use crate::ir::harness_loop::LoopOutcome;
+/// use crate::ir::harness_loop::EntryKind;
 /// fn promote(receipt: &LoopReceipt) {
 ///     receipt.body().seq = 7;
 /// }
@@ -114,7 +114,7 @@ impl LoopReceipt {
 ///
 /// ```compile_fail,E0624
 /// use om_harness::LoopLog;
-/// use om_ir::harness_loop::EntryKind;
+/// use crate::ir::harness_loop::EntryKind;
 /// fn append(log: &mut LoopLog, kind: EntryKind) {
 ///     log.mint(kind);
 /// }

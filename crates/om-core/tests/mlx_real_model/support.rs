@@ -6,15 +6,15 @@
 //! `mlx_cache.rs` became a binary of its own).
 #![allow(dead_code)]
 
+use om_core::ir::{
+    AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
+};
 use om_core::mlx::MlxCheckpoint;
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, discover_weights, Checkpoint};
+use om_engine_ir::model::Dtype;
 use om_engine_sys::engine::{AttnRead, MlxSettings, MoePath, PAGED_DECODE_BUILT};
 use om_engine_sys::weights::WeightsDesc;
-use om_ir::core::{
-    AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
-};
-use om_ir::model::Dtype;
 use std::path::PathBuf;
 
 const PROFILE: NumericProfile = NumericProfile {

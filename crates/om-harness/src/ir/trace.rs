@@ -102,8 +102,8 @@
 //! Version 1 is refused by name, as before; this build never fills tokens in
 //! for a step that did not record them.
 
-use crate::harness::{Digest32, Ended, Reader, RefusalKind};
-use crate::OmError;
+use crate::ir::harness::{Digest32, Ended, Reader, RefusalKind};
+use om_ir::OmError;
 
 /// First bytes of a step encoding.
 pub const STEP_MAGIC: &[u8; 13] = b"om-trace-step";
@@ -604,7 +604,7 @@ fn read_outcome(r: &mut Reader<'_>) -> Result<OutcomeClass, OmError> {
     })
 }
 
-/// The tags [`crate::harness_loop`] writes for a gate refusal.
+/// The tags [`crate::ir::harness_loop`] writes for a gate refusal.
 fn gate_tag(kind: RefusalKind) -> u8 {
     match kind {
         RefusalKind::NoGrant => 0x01,
@@ -626,7 +626,7 @@ fn read_gate(r: &Reader<'_>, at: usize, tag: u8) -> Result<RefusalKind, OmError>
     })
 }
 
-/// The tags [`crate::harness_loop`] writes for [`Ended`].
+/// The tags [`crate::ir::harness_loop`] writes for [`Ended`].
 fn put_ended(out: &mut Vec<u8>, ended: Ended) {
     match ended {
         Ended::Exited(code) => {

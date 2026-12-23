@@ -17,8 +17,8 @@
 use om_drive::{DraftLane, DraftLength};
 use om_engine_sys::engine::{Math, StepProgram};
 use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
-use om_ir::harness::Digest32;
-use om_ir::regulator::MAX_DRAFTS;
+use om_ir::digest::Digest32;
+use om_regulator::ir::regulator::MAX_DRAFTS;
 use om_server::backend::{Backend, PrefixChoice, RegulatorChoice};
 use om_server::mlx::{self, MlxConfig};
 use om_server::reference::{self, ReferenceConfig};
@@ -462,7 +462,7 @@ struct DraftFlags {
     len: Option<u8>,
     store: Option<PathBuf>,
     rule: Option<String>,
-    efe_beta: Option<om_ir::regulator::Q32_31>,
+    efe_beta: Option<om_ir::q32::Q32_31>,
 }
 
 /// Lane R's read rule when `--recall-rule` is not given: the rule with the
@@ -506,9 +506,7 @@ impl DraftFlags {
             .ok()
             .filter(|b| b.is_finite() && *b >= 0.0 && *b < 1.0e9)
             .ok_or_else(|| format!("--efe-beta {v}: need a decimal from 0 to below 1e9"))?;
-        self.efe_beta = Some(om_ir::regulator::Q32_31(
-            (b * 2_147_483_648.0).round() as i64
-        ));
+        self.efe_beta = Some(om_ir::q32::Q32_31((b * 2_147_483_648.0).round() as i64));
         Ok(())
     }
 
@@ -1583,7 +1581,7 @@ fn readout(
     let (log, manifest) = read_regulator_log(run_dir).map_err(|e| e.to_string())?;
     let rows = holding_series(&log).map_err(|e| e.to_string())?;
     let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
-    let opt = |q: Option<om_ir::regulator::Q32_31>| q.map_or("-".to_string(), |q| q.0.to_string());
+    let opt = |q: Option<om_ir::q32::Q32_31>| q.map_or("-".to_string(), |q| q.0.to_string());
     let mut out = String::new();
     let _ = writeln!(out, "manifest={manifest}");
     let _ = writeln!(
@@ -2216,7 +2214,7 @@ fn verify(
 /// Starts the backend of an attached engine. The words say what it is.
 fn start(
     attached: AttachedEngine,
-    device: Option<&om_ir::substrate::Accelerator>,
+    device: Option<&om_engine_ir::substrate::Accelerator>,
     run_dir: &std::path::Path,
 ) -> (String, Result<(Backend, EngineHandle), om_ir::OmError>) {
     match attached {
@@ -2299,7 +2297,7 @@ fn start_lines(bound: SocketAddr, label: &str, i: &om_server::BackendInfo) -> Ve
 
 async fn run(
     listen: SocketAddr,
-    machine: om_ir::substrate::Substrate,
+    machine: om_engine_ir::substrate::Substrate,
     accelerator: intel::AcceleratorAnswer,
     text: Option<Arc<TextEdge>>,
     engine: Option<(PathBuf, AttachedEngine)>,
@@ -2697,7 +2695,7 @@ mod tests {
             Ok(Some(DraftLane {
                 length: DraftLength::MatchLength,
                 source: om_drive::DraftSource::Session,
-                efe_beta: Some(om_ir::regulator::Q32_31::HALF),
+                efe_beta: Some(om_ir::q32::Q32_31::HALF),
             }))
         );
         assert_eq!(

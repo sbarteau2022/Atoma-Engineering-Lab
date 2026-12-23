@@ -45,7 +45,7 @@
 use crate::entry::{hex, PointId, Reader, ResearchEntry};
 use crate::library::Library;
 use om_harness::sha256;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeSet;
 use std::io::Write;

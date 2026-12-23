@@ -8,7 +8,7 @@
 //! Nothing here is measured on a real proposer.
 
 use om_fixed::cordic::mul;
-use om_ir::regulator::Q32_31;
+use om_ir::q32::Q32_31;
 use om_ir::{HoleId, OmError};
 use om_regulator::holding::{
     estimate_rho, kalman_gain, replay, Event, Governor, HoldingRefusal, NotEstimable, RhoEstimate,

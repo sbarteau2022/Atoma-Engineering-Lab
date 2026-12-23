@@ -31,13 +31,14 @@ use crate::digest::{
     geometry_digest, identity_digest, page_content_digest, page_digest, state_content_digest,
     state_digest, StateScheme,
 };
-use om_ir::core::{
-    AdapterDigest, Component, ElementTypes, Fact, Geometry, IdentityParts, IdentityRecord,
-    KernelFamily, NumericProfile, RopeScaling,
+use crate::ir::{
+    AdapterDigest, Component, ElementTypes, Geometry, IdentityParts, IdentityRecord, KernelFamily,
+    NumericProfile, RopeScaling,
 };
-use om_ir::harness::Digest32;
-use om_ir::model::{F32Bits, LogitSoftcap};
-use om_ir::model::{ModelDescription, ModelFacts};
+use om_engine_ir::fact::Fact;
+use om_engine_ir::model::{F32Bits, LogitSoftcap};
+use om_engine_ir::model::{ModelDescription, ModelFacts};
+use om_ir::digest::Digest32;
 use om_ir::text::{Template, Vocabulary};
 use om_ir::OmError;
 
@@ -56,7 +57,7 @@ pub enum ModelSource<'a> {
 /// What the caller states about the model-level numeric facts, beside what
 /// the model's own files state.
 ///
-/// The files state the facts now ([`om_ir::model::ModelNumerics`], read by
+/// The files state the facts now ([`om_engine_ir::model::ModelNumerics`], read by
 /// `om-discover` from `config.json`, the family's named rules and the weight
 /// files' headers), so an attach with [`GeometryExtras::UNKNOWN`] takes every
 /// one of them from the model. What a caller can still do, each in the open
@@ -149,8 +150,8 @@ pub struct Attach<'a> {
 ///
 /// ```compile_fail,E0451
 /// use om_core::Identity;
-/// use om_ir::core::IdentityRecord;
-/// use om_ir::harness::Digest32;
+/// use om_core::ir::IdentityRecord;
+/// use om_ir::digest::Digest32;
 /// fn forge(record: IdentityRecord, digest: Digest32) -> Identity {
 ///     Identity { record, digest }
 /// }
@@ -158,7 +159,7 @@ pub struct Attach<'a> {
 ///
 /// ```compile_fail,E0599
 /// use om_core::Identity;
-/// use om_ir::harness::Digest32;
+/// use om_ir::digest::Digest32;
 /// fn forge(digest: Digest32) -> Identity {
 ///     Identity::from_digest(digest)
 /// }

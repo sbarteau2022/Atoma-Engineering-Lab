@@ -20,7 +20,7 @@
 mod common;
 use common::*;
 use om_drive::Driver;
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::record::Decision;
 use om_sched::types::Request;
 use std::collections::BTreeMap;

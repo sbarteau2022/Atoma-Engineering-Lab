@@ -13,17 +13,17 @@
 use super::agent_kit::*;
 use super::agent_policy::{attempt, with_attempts, with_memory, Notebook, Scripted};
 use om_harness::agent::sitrep::{facts, recall_section};
-use om_harness::{
-    replay_loop, run_loop_ports, sha256, DeliverableStore, EnginePort, LoopLog, LoopPorts, LoopRun,
-    MemoryPort, ModelPort, VerifierPort,
-};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     decode_span, CallRefusal, Disposition, EntryKind, LoopEntryBody, LoopOutcome, LoopPlan,
     LoopPlanParts, MemoryAnswer, Message, ModelRequest, NativeCall, NoticeRole, ParamDecl,
     ParamType, ResetBody, ResetMemory, ResetPolicy, ToolOffer, ToolTarget, TurnBody,
     REPORT_BYTES_PER_TOKEN,
 };
+use om_harness::{
+    replay_loop, run_loop_ports, sha256, DeliverableStore, EnginePort, LoopLog, LoopPorts, LoopRun,
+    MemoryPort, ModelPort, VerifierPort,
+};
+use om_ir::digest::Digest32;
 
 // ------------------------------------------------------------------- plans
 
@@ -92,7 +92,7 @@ fn report_recall(id: &str, cut: &str) -> NativeCall {
 
 /// A reply whose usage puts the next turn past a trigger of 500 permille of
 /// the hand-built window (100 000 tokens).
-pub(super) fn big(calls: Vec<NativeCall>) -> om_ir::harness_loop::ModelReply {
+pub(super) fn big(calls: Vec<NativeCall>) -> om_harness::ir::harness_loop::ModelReply {
     calling_with(calls, usage(60_000, 10))
 }
 
@@ -500,7 +500,7 @@ fn h_ctx_3_no_second_reset_while_a_readback_is_due_or_just_matched() {
 /// The script of a run with two resets: a reset after turn 1, its readback
 /// in turn 2, work in turn 3, a second reset at turn 4 and its readback,
 /// then a finish.
-fn two_resets() -> Vec<om_ir::harness_loop::ModelReply> {
+fn two_resets() -> Vec<om_harness::ir::harness_loop::ModelReply> {
     vec![
         big(vec![echo("e1", "one")]),
         calling(vec![restate("r1", GOAL, "", "")]),

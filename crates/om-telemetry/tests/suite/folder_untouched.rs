@@ -7,7 +7,7 @@
 
 use super::kit::*;
 use om_harness::sha256;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_telemetry::{index, index_all, verify, Database};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

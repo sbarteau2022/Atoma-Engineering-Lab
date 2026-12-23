@@ -28,7 +28,7 @@
 //! - The text [`TURN_HEADER`] (`om-loop turn v1` and a line feed) followed by
 //!   at least one byte is the turn: the bytes after the header, exactly.
 //!   Their length bound and their UTF-8 are checked by the loop
-//!   (`om_ir::harness_loop::MAX_USER_TURN_BYTES`, 1 MiB).
+//!   (`om_harness::ir::harness_loop::MAX_USER_TURN_BYTES`, 1 MiB).
 //! - Anything else is a fault: the header with nothing after it, another
 //!   header, a call that failed (`isError: true` or a JSON-RPC error), a
 //!   timeout and an output overrun. The port answers `Err` with words that
@@ -63,8 +63,8 @@
 use crate::json::{self, Value};
 use crate::stdio::McpStdio;
 use om_harness::agent::{TurnAnswer, TurnPort};
+use om_harness::ir::harness::{Digest32, ToolId};
 use om_harness::{CallLimits, ToolTransport, TransportReply};
-use om_ir::harness::{Digest32, ToolId};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};

@@ -74,10 +74,10 @@
 
 use super::workspace::file_key;
 use crate::digest::sha256;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use om_ir::code_graph::SymbolKind;
+pub use crate::ir::code_graph::SymbolKind;
 
 /// The domain of [`outside_digest_of`].
 pub const OUTSIDE_DOMAIN: &[u8] = b"om-code-outside-v1";

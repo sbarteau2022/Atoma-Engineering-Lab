@@ -60,7 +60,7 @@
 
 use core::cmp::Ordering;
 use om_fixed::cordic::exp_neg;
-use om_ir::regulator::Q32_31;
+use om_ir::q32::Q32_31;
 
 /// Why a call was refused. The name is the cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

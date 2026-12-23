@@ -10,14 +10,14 @@ mod common;
 
 use common::{answer, capture, point_json, query_bodies};
 use om_harness::agent::LibraryPort;
+use om_harness::ir::harness_loop::{LibraryFault, LibraryItem};
 use om_harness::sha256;
 use om_hosted::endpoint::Endpoint;
 use om_hosted::entry::ResearchEntry;
 use om_hosted::http::{Client, Fault};
 use om_hosted::library::Library;
 use om_hosted::port::HostedLibrary;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{LibraryFault, LibraryItem};
+use om_ir::digest::Digest32;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 

@@ -42,10 +42,10 @@
 //! says which version its states were digested with ([`StateScheme`]), and a
 //! replay digests with the version of the log it is compared to.
 
+use crate::ir::Geometry;
+use crate::ir::{IdentityRecord, PageRef, RequestDeterministic, SamplingRule, StepDeterministic};
 use om_engine_sys::sha256_lanes;
-use om_ir::core::Geometry;
-use om_ir::core::{IdentityRecord, PageRef, RequestDeterministic, SamplingRule, StepDeterministic};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;

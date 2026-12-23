@@ -22,11 +22,11 @@
 //! here only for a checkpoint with a passing PR-MLX-3 row (R-030; the list is
 //! `om_server::mlx::PROVEN`).
 
+use crate::ir::Geometry;
 use crate::Identity;
+use om_engine_ir::model::ModelDescription;
 use om_engine_sys::engine::{Engine, MlxSettings, PoolConfig};
 use om_engine_sys::weights::{WeightConventions, WeightsDesc};
-use om_ir::core::Geometry;
-use om_ir::model::ModelDescription;
 use om_ir::{HoleId, OmError};
 use std::fmt::Write as _;
 use std::path::Path;

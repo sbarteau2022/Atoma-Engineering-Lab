@@ -4,13 +4,13 @@
 //! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 use crate::common::*;
+use om_harness::ir::harness::{
+    JudgeKind, ATTEMPT_MAGIC, ATTEMPT_VERSION, PLAN_MAGIC, PLAN_VERSION, RECEIPT_MAGIC,
+    RECEIPT_VERSION,
+};
 use om_harness::{
     empty_output_digest, judge_digest, plan_digest, sha256, JUDGE_DIGEST_SCHEME, LOG_MAGIC,
     LOG_VERSION,
-};
-use om_ir::harness::{
-    JudgeKind, ATTEMPT_MAGIC, ATTEMPT_VERSION, PLAN_MAGIC, PLAN_VERSION, RECEIPT_MAGIC,
-    RECEIPT_VERSION,
 };
 
 #[test]

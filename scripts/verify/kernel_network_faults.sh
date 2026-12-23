@@ -2,7 +2,7 @@
 # Provenance: written in this repository for the kernel network of ONE_MIND.md 3.4.5;
 # first commit 25f83f6. No source repository.
 # Reproducible planted-fault (mutation) verification for the kernel network
-# (crates/om-ir/src/kernel.rs, crates/om-ir/src/core.rs (the step receipt's
+# (crates/om-engine-ir/src/kernel.rs, crates/om-core/src/ir.rs (the step receipt's
 # kernels), crates/om-core/src/log.rs (the kernel binding),
 # crates/om-intel/src/kernels.rs, crates/om-intel/src/speculation.rs,
 # crates/om-server/src/intel.rs, crates/om-server/src/mlx.rs, and the step
@@ -85,36 +85,36 @@ echo "Planted-fault run at $(git rev-parse --short HEAD) on $(uname -s)/$(uname 
 echo "ID   STATUS   FILE                                   MUTATION"
 echo "---- -------- -------------------------------------- --------"
 
-run_fault M01 crates/om-ir/src/kernel.rs om-ir \
+run_fault M01 crates/om-engine-ir/src/kernel.rs om-engine-ir \
     "Phase::Verify => true," \
     "Phase::Verify => self.rows.range().1 <= ROW_INVARIANT_MAX_ROWS," \
     "Cap Verify row invariance at <= 32 rows (Gate 2)"
 
-run_fault M02 crates/om-ir/src/kernel.rs om-ir \
+run_fault M02 crates/om-engine-ir/src/kernel.rs om-engine-ir \
     "Phase::Decode => self.rows.range().1 <= ROW_INVARIANT_MAX_ROWS," \
     "Phase::Decode => false," \
     "Skip Decode row invariance check"
 
-run_fault M03 crates/om-ir/src/kernel.rs om-ir \
+run_fault M03 crates/om-engine-ir/src/kernel.rs om-engine-ir \
     "0 => return Err(bad(\"the id carries no band version\"))," \
     "0 => {}," \
     "Accept band id with version 0"
 
-run_fault M04 crates/om-ir/src/kernel.rs om-ir \
+run_fault M04 crates/om-engine-ir/src/kernel.rs om-engine-ir \
     "let (lo, hi) = band.range();
         self.min <= lo && hi <= self.max" \
     "let (lo, hi) = band.range();
         let _ = lo; hi <= self.max" \
     "Drop RowSpan lower bound check"
 
-run_fault M05 crates/om-ir/src/kernel.rs om-ir \
+run_fault M05 crates/om-engine-ir/src/kernel.rs om-engine-ir \
     "let (lo, hi) = band.range();
         self.min <= lo && hi <= self.max" \
     "let (lo, hi) = band.range();
         let _ = hi; self.min <= lo" \
     "Drop RowSpan upper bound check"
 
-run_fault M06 crates/om-ir/src/kernel.rs om-ir \
+run_fault M06 crates/om-engine-ir/src/kernel.rs om-engine-ir \
     "let (lo, hi) = octave.range();
         self.min <= lo && hi <= self.max" \
     "let (lo, hi) = octave.range();
@@ -311,27 +311,27 @@ run_fault M43 crates/om-intel/src/kernels.rs om-intel \
 
 # ---- K-R3: the step receipt names the variant of each operation.
 
-run_fault M44 crates/om-ir/src/core.rs om-ir \
+run_fault M44 crates/om-core/src/ir.rs om-core \
     "return Err(StepFault::KernelsWithoutBand);" \
     "{}" \
     "Accept kernels reported without their band"
 
-run_fault M45 crates/om-ir/src/core.rs om-ir \
+run_fault M45 crates/om-core/src/ir.rs om-core \
     "return Err(StepFault::KernelsEmpty);" \
     "{}" \
     "Accept an empty kernel list"
 
-run_fault M46 crates/om-ir/src/core.rs om-ir \
+run_fault M46 crates/om-core/src/ir.rs om-core \
     "find(|&i| list[i - 1].operation >= list[i].operation)" \
     "find(|&i| list[i - 1].operation > list[i].operation)" \
     "Accept one operation named twice in a step"
 
-run_fault M47 crates/om-ir/src/core.rs om-ir \
+run_fault M47 crates/om-core/src/ir.rs om-core \
     "if kernels == Reported::NotReported(NotReportedReason::NoKernelRegistry) {" \
     "if false && kernels == Reported::NotReported(NotReportedReason::NoKernelRegistry) {" \
     "Decode a non-canonical version 2 step that names no registry"
 
-run_fault M48 crates/om-ir/src/core.rs om-ir \
+run_fault M48 crates/om-core/src/ir.rs om-core \
     "if self.is_version_1() {
             CORE_VERSION" \
     "if false {

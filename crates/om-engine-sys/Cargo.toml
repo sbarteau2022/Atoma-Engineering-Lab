@@ -29,6 +29,7 @@ torus-kernel = []
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+om-engine-ir = { path = "../om-engine-ir" }
 
 [build-dependencies]
 cc = "1"

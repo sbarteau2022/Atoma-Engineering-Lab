@@ -5,10 +5,10 @@
 //! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 use crate::common::*;
+use om_harness::ir::harness::{Action, Digest32, Outcome, Plan, Verdict};
 use om_harness::{
     replay, DeliverableStore, DirStore, Engine, Escalation, NotCarried, PacketReport, ReceiptLog,
 };
-use om_ir::harness::{Action, Digest32, Outcome, Plan, Verdict};
 use om_ir::HoleId;
 use std::fs;
 use std::path::Path;

@@ -22,7 +22,7 @@
 //! one checked way to make it.
 
 use crate::abi;
-use om_ir::model::{FfnKind, LayerKind, ModelDescription, Supplied};
+use om_engine_ir::model::{FfnKind, LayerKind, ModelDescription, Supplied};
 use om_ir::OmError;
 use std::ffi::{c_char, CString};
 use std::path::PathBuf;
@@ -599,8 +599,8 @@ mod tests {
             Some(("gated_delta".into(), "present".into(), "absent".into()))
         );
     }
-    use om_ir::core::Fact;
-    use om_ir::model::{FamilyStatus, LayerDescription, Mixer, ModelNumerics};
+    use om_engine_ir::fact::Fact;
+    use om_engine_ir::model::{FamilyStatus, LayerDescription, Mixer, ModelNumerics};
 
     fn desc() -> WeightsDesc {
         WeightsDesc {

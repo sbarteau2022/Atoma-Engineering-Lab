@@ -8,8 +8,8 @@
 //! magic, a wrong version, a short read and any trailing byte, each by name, so
 //! a record that decodes has exactly one encoding and its SHA-256 names it.
 
-use om_ir::harness::Digest32;
-use om_ir::regulator::Q32_31;
+use om_ir::digest::Digest32;
+use om_ir::q32::Q32_31;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 

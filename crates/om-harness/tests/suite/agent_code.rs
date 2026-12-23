@@ -19,16 +19,16 @@ use om_harness::agent::code::{
 };
 use om_harness::agent::sitrep::facts;
 use om_harness::agent::slice::{dispatch_check_code, Decomposition};
-use om_harness::{
-    replay_loop, run_loop_ports, sha256, EnginePort, LoopAbort, LoopLog, LoopPorts, LoopRun,
-    ModelPort, WorkspacePort,
-};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     ArchivePolicy, CallRefusal, CodeFault, CodePolicy, Disposition, EntryKind, Exclusion,
     FinishVerifier, LoopOutcome, LoopPlan, LoopPlanParts, Message, NativeCall, ParamDecl,
     ParamType, PathFault, SliceRef, ToolDecl, ToolOffer, ToolTarget, MAX_SYMBOL_READ_BYTES,
 };
+use om_harness::{
+    replay_loop, run_loop_ports, sha256, EnginePort, LoopAbort, LoopLog, LoopPorts, LoopRun,
+    ModelPort, WorkspacePort,
+};
+use om_ir::digest::Digest32;
 
 // ------------------------------------------------------------------- plans
 
@@ -848,7 +848,7 @@ fn a_forged_symbol_receipt_is_refused_by_the_facts() {
         .iter()
         .position(|k| matches!(k, EntryKind::Turn(t) if !t.calls.is_empty()))
         .unwrap();
-    let forge = |edit: &dyn Fn(&mut Vec<om_ir::harness_loop::CallRecord>)| -> String {
+    let forge = |edit: &dyn Fn(&mut Vec<om_harness::ir::harness_loop::CallRecord>)| -> String {
         let mut altered = kinds.clone();
         let EntryKind::Turn(t) = &mut altered[at] else {
             unreachable!()

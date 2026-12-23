@@ -6,12 +6,12 @@
 //! 2026-12-13, "P2-37: identity record, sealed step and request receipts,
 //! chained log, replay, engine binding").
 
-use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, StepPlan, StepProgram};
-use om_ir::core::Fact;
-use om_ir::model::{
+use om_engine_ir::fact::Fact;
+use om_engine_ir::model::{
     Attention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription,
     ModelNumerics, Origin, Position, RopeKind, RopeLayout, RopeOrigin, RotaryPairs, Span,
 };
+use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, StepPlan, StepProgram};
 
 fn attention() -> LayerDescription {
     LayerDescription {

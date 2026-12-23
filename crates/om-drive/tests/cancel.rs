@@ -7,9 +7,9 @@
 
 mod common;
 use common::*;
+use om_core::ir::StopReason;
 use om_drive::{DriveError, Driver, Outcome};
-use om_ir::core::StopReason;
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::types::FinishReason;
 use om_sched::RefusalKind;
 use std::collections::BTreeMap;

@@ -105,9 +105,9 @@ use om_core::replay::compare;
 #[cfg(feature = "test-seam")]
 use om_core::Identity;
 use om_core::{CoreLog, Entry};
-use om_ir::harness::Digest32;
-use om_ir::regulator::Mode;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
+use om_regulator::ir::regulator::Mode;
 use om_regulator::RegulatorLog;
 use om_sched::abi::StepResult;
 use om_sched::policy::{RowCost, RowKind, WidthCost};

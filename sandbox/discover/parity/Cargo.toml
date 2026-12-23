@@ -21,6 +21,7 @@ rt-engine = []
 
 [dependencies]
 om-ir = { path = "../../../crates/om-ir" }
+om-engine-ir = { path = "../../../crates/om-engine-ir" }
 om-engine-sys = { path = "../../../crates/om-engine-sys" }
 om-discover = { path = "../../../crates/om-discover" }
 serde_json = "1"

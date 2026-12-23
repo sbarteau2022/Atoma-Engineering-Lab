@@ -123,3 +123,36 @@ fn the_kernel_handles_every_right_it_knows() {
         assert_eq!(rights & !jail.handled(), 0);
     }
 }
+
+/// Night review 2026-12-23: three holds no test checked. A read grant may
+/// not be truncated by path (`truncate(2)`, handled from Landlock version
+/// 3); `/dev` keeps the devices it has and takes no new entry; and the
+/// command runs with no-new-privileges set, which Landlock needs from a
+/// process without CAP_SYS_ADMIN (as root it would work without, so only
+/// the flag shows it).
+#[test]
+fn truncation_new_device_entries_and_new_privileges_are_held() {
+    let root = fresh("rights");
+    let fix = root.join("host").join("fix.txt");
+    let read = Jail::new(vec![root.join("host")], vec![]).unwrap();
+    if read.abi() >= 3 {
+        let (code, _) = run(
+            &read,
+            &root,
+            &format!(
+                "python3 -c 'import os,sys; os.truncate(sys.argv[1], 0)' {}",
+                fix.display()
+            ),
+        );
+        assert_ne!(code, 0, "truncated a read grant by path");
+        assert_eq!(fs::read_to_string(&fix).unwrap(), "the answer\n");
+    }
+    let name = format!("/dev/om-jail-{}", std::process::id());
+    let (code, _) = run(&read, &root, &format!("touch {name}"));
+    let made = Path::new(&name).exists();
+    let _ = fs::remove_file(&name);
+    assert!(code != 0 && !made, "made {name} in /dev");
+    let (code, out) = run(&read, &root, "grep NoNewPrivs /proc/self/status");
+    assert_eq!((code, out.trim()), (0, "NoNewPrivs:\t1"));
+    fs::remove_dir_all(&root).unwrap();
+}

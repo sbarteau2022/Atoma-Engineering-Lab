@@ -25,16 +25,16 @@ use om_harness::agent::sitrep::{
     CommandBytes, GateDetail, GateVerdict, MissingPhase, OpenItem, Restated, RestatedAttempt,
     RestatedGate, RestatedGoal, SitrepFacts,
 };
-use om_harness::{
-    run_loop, run_loop_ports, run_loop_verified, sha256, DirStore, Engine, EnginePort, LoopLog,
-    LoopPorts, MemoryPort, ModelError, VerifierPort, VerifyAnswer,
-};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     ArchivePolicy, ArgValue, AttemptFault, CallRefusal, Disposition, EntryKind, FinishVerifier,
     InputPoint, LoopEntryBody, LoopOutcome, LoopPlan, LoopPlanParts, MemoryAnswer, MemoryOp,
     ModelFailureKind, ModelReply, NoteKind, ParamDecl, ParamType, ToolDecl, ToolOffer, ToolTarget,
 };
+use om_harness::{
+    run_loop, run_loop_ports, run_loop_verified, sha256, DirStore, Engine, EnginePort, LoopLog,
+    LoopPorts, MemoryPort, ModelError, VerifierPort, VerifyAnswer,
+};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::VecDeque;
 use std::fs;
@@ -622,7 +622,7 @@ fn refused_and_failed_calls_are_classed_and_the_failures_listed() {
     assert!(matches!(
         f.calls[2].outcome,
         CallOutcome::Ran {
-            ended: om_ir::harness::Ended::Exited(3),
+            ended: om_harness::ir::harness::Ended::Exited(3),
             ..
         }
     ));
@@ -1251,14 +1251,15 @@ fn a_tool_server_call_gives_its_forward_bytes_as_its_command() {
         },
         target: ToolTarget::Tool(remote),
     });
-    p.capabilities = om_ir::harness::CapabilitySet::new(vec![om_ir::harness::Capability {
-        executor: exec,
-        tool: remote,
-        max_calls: 2,
-        max_wall_millis: 5000,
-        max_output_bytes: 1000,
-    }])
-    .unwrap();
+    p.capabilities =
+        om_harness::ir::harness::CapabilitySet::new(vec![om_harness::ir::harness::Capability {
+            executor: exec,
+            tool: remote,
+            max_calls: 2,
+            max_wall_millis: 5000,
+            max_output_bytes: 1000,
+        }])
+        .unwrap();
     let plan = LoopPlan::new(p).unwrap();
     let mut store = DirStore::open(folder.join("store")).unwrap();
     let mut model = HandBuilt::new(vec![
@@ -1688,7 +1689,7 @@ fn rechain(folder: &Path, edit: impl FnOnce(&mut Vec<LoopEntryBody>)) {
     fs::write(folder.join("loop.head"), format!("{prev}\n")).unwrap();
 }
 
-fn turn_mut(bodies: &mut [LoopEntryBody], n: u32) -> &mut om_ir::harness_loop::TurnBody {
+fn turn_mut(bodies: &mut [LoopEntryBody], n: u32) -> &mut om_harness::ir::harness_loop::TurnBody {
     bodies
         .iter_mut()
         .find_map(|b| match &mut b.kind {
@@ -1762,8 +1763,8 @@ fn a_rechained_record_that_breaks_a_cross_check_builds_nothing() {
 
     // The first request names a stored request that does not hold the task.
     let folder = clean(&dir.path().join("request"));
-    let other = om_ir::harness_loop::ModelRequest {
-        messages: vec![om_ir::harness_loop::Message::User(
+    let other = om_harness::ir::harness_loop::ModelRequest {
+        messages: vec![om_harness::ir::harness_loop::Message::User(
             b"Do something else.".to_vec(),
         )],
         tools: Vec::new(),
@@ -1785,7 +1786,7 @@ fn a_rechained_record_that_breaks_a_cross_check_builds_nothing() {
     let folder = clean(&dir.path().join("finish"));
     rechain(&folder, |b| {
         let t = turn_mut(b, 2);
-        t.calls[0].disposition = om_ir::harness_loop::Disposition::Recalled {
+        t.calls[0].disposition = om_harness::ir::harness_loop::Disposition::Recalled {
             span: Digest32([1; 32]),
             message: 0,
         };

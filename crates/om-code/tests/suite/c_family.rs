@@ -14,7 +14,7 @@ use om_code::bounds::{
     angle_depth, bracket_depth, MAX_C_ANGLE_DEPTH, MAX_C_BRACKET_DEPTH, MAX_C_SYMBOL_DEPTH,
     MAX_C_TREE_DEPTH, MAX_C_UNIT_BYTES,
 };
-use om_ir::code_graph::{
+use om_harness::ir::code_graph::{
     AbiRole, FloorReason, HoleKind, IncludeForm, Language, ParseStatus, Place, UnitFacts,
 };
 use std::collections::BTreeSet;

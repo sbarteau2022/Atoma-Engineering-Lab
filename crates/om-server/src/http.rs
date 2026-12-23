@@ -49,7 +49,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::GracefulShutdown;
-use om_ir::substrate::Substrate;
+use om_engine_ir::substrate::Substrate;
 use om_ir::{HoleId, OmError};
 use serde::Deserialize;
 use std::convert::Infallible;

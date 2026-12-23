@@ -14,14 +14,14 @@
 //! 2026-12-12, "Add AtomaIntelligence: resolve machine and model into an
 //! activation").
 
+use om_engine_ir::model::{Dtype, LayerKind};
+use om_engine_ir::substrate::{Arch, Substrate};
 use om_intel::kernels::Machine;
 use om_intel::{
     device_budget, fit, page_bytes, per_sequence_bytes, resolve, reuse_checkpoints, select_kernels,
     size_memory, thread_plan, Completion, DeviceBudget, Evidence, KernelClass, KernelSetId, Note,
     Operator, Purpose, RuleId, Style, PAGE_TOKENS,
 };
-use om_ir::model::{Dtype, LayerKind};
-use om_ir::substrate::{Arch, Substrate};
 use om_ir::{HoleId, OmError};
 
 const GIB: u64 = 1 << 30;

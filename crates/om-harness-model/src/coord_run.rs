@@ -16,7 +16,7 @@
 //!
 //! `--coord-agent` and `--coord-spool` come together; every other
 //! `--coord-*` option needs them. The plan then carries a coordination
-//! policy (plan version 19, `om_ir::harness_loop::CoordPolicy`) and declares
+//! policy (plan version 19, `om_harness::ir::harness_loop::CoordPolicy`) and declares
 //! the tool `propose` ([`propose_tool`]); the run's bus is the spool
 //! endpoint of NAME under DIR (`om_harness::coord::SpoolEndpoint`), which
 //! must be empty. `--coord-wait-ms` (0 ..= 86400000) is how long the pause
@@ -39,8 +39,8 @@
 //! cannot be one).
 
 use om_harness::coord::SpoolEndpoint;
-use om_ir::harness_loop::bus::{AnswererPolicy, CoordinatorPolicy};
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::bus::{AnswererPolicy, CoordinatorPolicy};
+use om_harness::ir::harness_loop::{
     CoordPolicy, OnSilence, ParamDecl, ParamType, ToolDecl, ToolOffer, ToolTarget, MAX_REDESIGNS,
     MAX_STALL_LIMIT,
 };
@@ -53,7 +53,7 @@ pub const DEFAULT_SAME_APPROACH: u32 = 2;
 /// The longest answer wait, in milliseconds (one day).
 pub const MAX_WAIT_MILLIS: u64 = 86_400_000;
 /// The longest text of a proposal's field.
-const PROPOSE_TEXT_BYTES: u32 = om_ir::harness_loop::bus::MAX_BUS_TEXT_BYTES as u32;
+const PROPOSE_TEXT_BYTES: u32 = om_harness::ir::harness_loop::bus::MAX_BUS_TEXT_BYTES as u32;
 
 /// The run options this module reads, with or without a value.
 pub const VALUE_OPTIONS: &[&str] = &[

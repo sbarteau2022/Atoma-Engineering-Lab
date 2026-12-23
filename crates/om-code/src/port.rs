@@ -39,9 +39,9 @@ use om_harness::agent::code::{
     SeamClass, SymbolFact,
 };
 use om_harness::agent::workspace::file_key;
-use om_ir::code_graph::{ParseStatus, SymbolKind};
-use om_ir::code_link::{CodeGraph, UnitStanding};
-use om_ir::harness::Digest32;
+use om_harness::ir::code_graph::{ParseStatus, SymbolKind};
+use om_harness::ir::code_link::{CodeGraph, UnitStanding};
+use om_ir::digest::Digest32;
 use std::collections::{BTreeMap, BTreeSet};
 
 struct LinkedFile {

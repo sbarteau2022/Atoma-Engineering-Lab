@@ -47,7 +47,7 @@
 //! has none.
 
 use om_harness::sha256;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use om_telemetry::{DecisionRow, InputRow, ModelCallRow, Projection, RunRow, ToolCallRow};
 use std::collections::BTreeMap;

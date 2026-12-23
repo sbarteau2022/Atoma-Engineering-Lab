@@ -12,10 +12,10 @@ use om_drive::run::{
     FILE_MANIFEST, FILE_REGULATOR,
 };
 use om_drive::verify_run;
+use om_ir::digest::Digest32;
 use om_ir::error::OmError;
-use om_ir::harness::Digest32;
-use om_ir::regulator::Mode;
 use om_ir::HoleId;
+use om_regulator::ir::regulator::Mode;
 use std::fs;
 
 const FILES: [&str; 6] = [
@@ -151,45 +151,67 @@ fn names_file_and_position(e: &str, file: &str) -> bool {
 /// how many flips were tried per file.
 fn sweep(f: &Fixture, run: &Run, stride: usize) -> Vec<(String, usize)> {
     let scratch = Dir::new("v-sweep");
-    let work = scratch.file("run");
-    fs::create_dir_all(&work).unwrap();
-    for name in FILES {
-        fs::copy(run.record.dir.join(name), work.join(name)).unwrap();
-    }
+    let copy = |folder: &str| {
+        let work = scratch.file(folder);
+        fs::create_dir_all(&work).unwrap();
+        for name in FILES {
+            fs::copy(run.record.dir.join(name), work.join(name)).unwrap();
+        }
+        work
+    };
+    // One copy of the run a thread, every `threads`-th flip each.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let copies: Vec<_> = (0..threads).map(|t| copy(&format!("run{t}"))).collect();
+    let (digest, spec) = (run.record.digest, &f.spec);
     let mut tried = Vec::new();
     for name in FILES {
-        let path = work.join(name);
-        let original = fs::read(&path).unwrap();
-        let mut n = 0;
-        let mut bad: Vec<String> = Vec::new();
-        let mut at = 0;
-        while at < original.len() {
-            let mut flipped = original.clone();
-            flipped[at] ^= 1 << (at % 8);
-            fs::write(&path, &flipped).unwrap();
-            match verify_run(&work, run.record.digest, &f.spec, None) {
-                Ok(_) => bad.push(format!("{name}@{at}: verified a flipped bit")),
-                Err(e) => {
-                    let e = e.to_string();
-                    if !names_file_and_position(&e, name) {
-                        bad.push(format!("{name}@{at}: {e}"));
-                    }
-                }
-            }
-            n += 1;
-            at += stride;
-        }
-        fs::write(&path, &original).unwrap();
+        let original = fs::read(run.record.dir.join(name)).unwrap();
+        let flips: Vec<usize> = (0..original.len()).step_by(stride).collect();
+        let bad: Vec<String> = std::thread::scope(|scope| {
+            let handles: Vec<_> = copies
+                .iter()
+                .enumerate()
+                .map(|(t, work)| {
+                    let (original, flips) = (&original, &flips);
+                    scope.spawn(move || {
+                        let path = work.join(name);
+                        let mut bad = Vec::new();
+                        for &at in flips.iter().skip(t).step_by(threads) {
+                            let mut flipped = original.clone();
+                            flipped[at] ^= 1 << (at % 8);
+                            fs::write(&path, &flipped).unwrap();
+                            match verify_run(work, digest, spec, None) {
+                                Ok(_) => bad.push(format!("{name}@{at}: verified a flipped bit")),
+                                Err(e) => {
+                                    let e = e.to_string();
+                                    if !names_file_and_position(&e, name) {
+                                        bad.push(format!("{name}@{at}: {e}"));
+                                    }
+                                }
+                            }
+                        }
+                        fs::write(&path, original).unwrap();
+                        bad
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().expect("a flip panicked"))
+                .collect()
+        });
         assert!(
             bad.is_empty(),
             "{} failures, first: {:?}",
             bad.len(),
             &bad[..bad.len().min(3)]
         );
-        tried.push((name.to_string(), n));
+        tried.push((name.to_string(), flips.len()));
     }
     // Restored, it verifies again.
-    verify_run(&work, run.record.digest, &f.spec, None).unwrap();
+    for work in &copies {
+        verify_run(work, digest, spec, None).unwrap();
+    }
     tried
 }
 
@@ -417,7 +439,7 @@ fn relog(
 /// can tell.
 #[test]
 fn a_planted_state_digest_is_refused_by_the_replay_at_every_step() {
-    use om_ir::core::Reported;
+    use om_core::ir::Reported;
     let f = Fixture::new(true);
     let reqs: Vec<_> = workload()
         .into_iter()
