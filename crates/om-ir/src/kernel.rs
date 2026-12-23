@@ -249,15 +249,6 @@ pub enum KernelVariant {
     /// matrix's vector limit, where `qmm` takes it. The variant is that
     /// rule, not one kernel: its form is [`DequantForm::ByMatrix`].
     MlxQmatmulDispatch,
-    /// The executor's `linear` on MLX's CPU backend (packet PORT-1), at any
-    /// number of rows: `mx::quantized_matmul`, affine, which MLX 0.32.5 gives
-    /// to `_qmm_t_simd`, or to `_qmm_t` where the SIMD width does not hold a
-    /// whole word of codes (`backend/cpu/quantized.cpp`
-    /// `_qmm_dispatch_transpose`). Both dequantize each weight before its
-    /// multiply (`scale * q + bias`, then `x *`), accumulate in float32 in k
-    /// order, and compute row m of the output from row m of x alone. A kernel
-    /// of its own: it rounds unlike every Metal kernel above.
-    MlxQmmCpu,
 }
 
 impl KernelVariant {
@@ -276,7 +267,6 @@ impl KernelVariant {
         KernelVariant::MlxSwiglu,
         KernelVariant::MlxArgmax,
         KernelVariant::MlxQmatmulDispatch,
-        KernelVariant::MlxQmmCpu,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -295,7 +285,6 @@ impl KernelVariant {
             KernelVariant::MlxSwiglu => "mlx-swiglu",
             KernelVariant::MlxArgmax => "mlx-argmax",
             KernelVariant::MlxQmatmulDispatch => "mlx-qmatmul-dispatch",
-            KernelVariant::MlxQmmCpu => "mlx-qmm-cpu",
         }
     }
 
@@ -316,7 +305,6 @@ impl KernelVariant {
             KernelVariant::MlxSwiglu => 12,
             KernelVariant::MlxArgmax => 13,
             KernelVariant::MlxQmatmulDispatch => 14,
-            KernelVariant::MlxQmmCpu => 15,
         })
     }
 

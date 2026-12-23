@@ -1178,12 +1178,6 @@ fn the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows() {
     // rows their parity runs are recorded in.
     for e in VARIANTS {
         let rows: Vec<&str> = e.certified.iter().map(|(_, row)| *row).collect();
-        // PORT-1: every entry on the MLX CPU device is certified by R-052,
-        // PR-MLX-3 judged on that device.
-        if e.device == Device::Accelerator(AcceleratorKind::MlxCpu) {
-            assert_eq!(rows, ["R-052"], "{}", e.variant);
-            continue;
-        }
         let expected: &[&str] = match e.variant {
             KernelVariant::ReferenceAttention | KernelVariant::ReferencePosition => {
                 &["R-001", "R-003"]
@@ -1220,9 +1214,7 @@ fn the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows() {
 fn the_shipped_entries_state_the_dequantization_form_of_the_kernels_they_name() {
     for e in VARIANTS {
         let expected = match e.variant {
-            KernelVariant::MlxEmbed | KernelVariant::MlxQmm | KernelVariant::MlxQmmCpu => {
-                Some(DequantForm::PerWeight)
-            }
+            KernelVariant::MlxEmbed | KernelVariant::MlxQmm => Some(DequantForm::PerWeight),
             KernelVariant::MlxQmv | KernelVariant::RtQmvRows => Some(DequantForm::Factored),
             KernelVariant::MlxQmatmulDispatch => Some(DequantForm::ByMatrix),
             _ => None,
@@ -1312,16 +1304,12 @@ fn serve_on(
 
 #[test]
 fn serving_selects_the_network_set_on_each_certified_device() {
-    let (cpu_substrate, cpu) = cloud_mlx_cpu();
-    let cases = [
-        (
-            m1_mlx(),
-            m1_metal(),
-            "applegpu_g13g",
-            &["R-030", "R-036"][..],
-        ),
-        (cpu_substrate, cpu, "mlx-cpu:x86_64", &["R-052"][..]),
-    ];
+    let cases = [(
+        m1_mlx(),
+        m1_metal(),
+        "applegpu_g13g",
+        &["R-030", "R-036"][..],
+    )];
     let model = dense_hybrid();
     for (substrate, accelerator, id, receipts) in cases {
         let record = arch(accelerator.kind, Some(id));
@@ -1339,6 +1327,13 @@ fn serving_selects_the_network_set_on_each_certified_device() {
             ]
         );
     }
+    // R-052 (PR-MLX-3 on the MLX CPU build) failed: the registry holds no
+    // entry on the MLX CPU device and its key no receipt, so serving there
+    // is refused by name.
+    let (cpu_substrate, cpu) = cloud_mlx_cpu();
+    let record = arch(cpu.kind, Some("mlx-cpu:x86_64"));
+    let e = serve_on(&cpu_substrate, &cpu, &record, &model).unwrap_err();
+    assert!(e.to_string().contains("H-KERNEL-01"), "{e}");
 }
 
 #[test]
@@ -1350,7 +1345,7 @@ fn a_device_no_certifying_row_was_read_on_is_refused_by_its_arch_id() {
     assert_eq!(
         e.to_string(),
         "kernel set mlx-network: no parity receipt for mlx@applegpu_g15s (receipts: \
-         mlx@applegpu_g13g R-030, mlx@applegpu_g13g R-036, mlx@mlx-cpu:x86_64 R-052)"
+         mlx@applegpu_g13g R-030, mlx@applegpu_g13g R-036)"
     );
     // A device that states no arch id gives no key.
     let unstated = arch(AcceleratorKind::Metal, None);
@@ -1543,21 +1538,14 @@ fn serving_binds_every_band_or_names_what_is_missing() {
     )
     .unwrap_err();
     assert_eq!(e.operation, Operation::Norm);
-    // The MLX CPU device's norm is set aside first, for its device (PORT-1).
     assert_eq!(
         e.set_aside,
-        vec![
-            (
-                KernelVariant::MlxRmsNorm,
-                Unfit::NoDevice(Device::Accelerator(AcceleratorKind::MlxCpu))
-            ),
-            (
-                KernelVariant::MlxRmsNorm,
-                Unfit::LayerKinds {
-                    missing: KindSet::of(&[LayerKind::MlpOnly])
-                }
-            )
-        ]
+        vec![(
+            KernelVariant::MlxRmsNorm,
+            Unfit::LayerKinds {
+                missing: KindSet::of(&[LayerKind::MlpOnly])
+            }
+        )]
     );
     assert!(e
         .to_string()
@@ -1581,12 +1569,10 @@ fn the_served_kernels_need_the_device_its_shared_memory_and_a_format_they_read()
     };
     // No accelerator in the record.
     let e = select(&shipped(), &on(&substrate), &ask(Operation::Linear)).unwrap_err();
-    assert!(e.set_aside.iter().all(|(_, why)| matches!(
-        why,
-        Unfit::NoDevice(Device::Accelerator(
-            AcceleratorKind::Metal | AcceleratorKind::MlxCpu
-        ))
-    )));
+    assert!(e
+        .set_aside
+        .iter()
+        .all(|(_, why)| *why == Unfit::NoDevice(Device::Accelerator(AcceleratorKind::Metal))));
     // A device that does not share memory with the host: the attention
     // kernels read pages the host wrote, so they are refused by name.
     let mut discrete = m1_metal();
@@ -1635,13 +1621,7 @@ fn the_served_kernels_need_the_device_its_shared_memory_and_a_format_they_read()
     let e = select(&shipped(), &machine, &quantized_norm).unwrap_err();
     assert_eq!(
         e.set_aside,
-        vec![
-            (
-                KernelVariant::MlxRmsNorm,
-                Unfit::NoDevice(Device::Accelerator(AcceleratorKind::MlxCpu))
-            ),
-            (KernelVariant::MlxRmsNorm, Unfit::Weights)
-        ]
+        vec![(KernelVariant::MlxRmsNorm, Unfit::Weights)]
     );
 }
 
