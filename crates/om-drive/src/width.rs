@@ -16,7 +16,8 @@
 //! `max_running`. Tuning: SV-8's own test tuning (hysteresis 5 %, cool-down
 //! 16, stale after 64, window 8, no exploration, rng seed 1), stated, not
 //! fitted. Cost: the core's [`om_sched::policy::WidthObservation`], the
-//! logged `encode_ns` of a step over its rows, in nanoseconds per row. At
+//! logged `encode_ns` of a decode step over its rows, in nanoseconds per
+//! row (packet INT-7: a prompt chunk and a verify pass are filed apart). At
 //! each ask: each observation made under the width the controller last
 //! answered is recorded against that answer (one per answer; others are not
 //! the answer's cost and are passed over); then, with no answer pending,
@@ -60,7 +61,10 @@ pub const WIDTH_POLICY_NAME: &str = "fcfs-lane+width";
 /// Its version.
 /// Version 2 (packet SC-8): the controller is selection version 4, whose
 /// dwell stops at its ceiling (`stale_after`, 64).
-pub const WIDTH_POLICY_VERSION: u32 = 2;
+/// Version 3 (packet INT-7): the cost is read from decode steps only.
+/// Version 2 filed a prompt chunk under the same rows as a decode token,
+/// which on the T4 put 488 to 534 ms a row beside 46 (sway-run1).
+pub const WIDTH_POLICY_VERSION: u32 = 3;
 
 /// SV-8's tuning, as its own tests state it (`om-regulator/tests/selection.rs`).
 pub const WIDTH_HYSTERESIS: u16 = 50;
@@ -78,7 +82,7 @@ pub const WIDTH_OWN_RULES: &str = "\
 width: the most sequences that may run and be in one step, asked once per step request before admission; \
 it is SV-8's selection controller (om-regulator selection version 4, width vocabulary, dwell ceiling max(stale_after, cool-down)) over the candidates 1, 2, 4, ... below max_running and max_running, \
 tuning hysteresis 50/1000, cool-down 16, stale after 64, window 8, exploration none, rng seed 1, no seed costs; \
-a candidate's cost is a measured step's logged encode_ns over its rows, in nanoseconds per row, recorded against the width the controller last answered when the step was planned under it, one per answer; \
+a candidate's cost is a measured decode step's logged encode_ns over its rows, in nanoseconds per row (a decode step holds one query token a sequence and no draft; a prompt chunk or a verify pass is not read), recorded against the width the controller last answered when the step was planned under it, one per answer; \
 until a step is measured the answer stays; \
 every other point is the wrapped policy's, whose rules are: ";
 
