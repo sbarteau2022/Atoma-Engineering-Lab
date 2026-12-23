@@ -389,6 +389,53 @@ mod tests {
     }
 
     #[test]
+    fn before_anything_is_scored_and_on_every_tie_today_acts() {
+        let set = Learning::Select.candidates();
+        let key = KeyLearning::default();
+        assert_eq!(set[key.acting(set)], TODAY);
+        // A full accept under Beta(1, 1) surprises the three carry-0
+        // candidates equally: the tie keeps index 0.
+        let mut key = KeyLearning::default();
+        let mut s = StreamLearning::open(&key, set).unwrap();
+        s.observe(&mut key, set, 2, 2).unwrap();
+        assert_eq!(key.accumulated(0), key.accumulated(1));
+        assert_eq!(key.acting(set), 0);
+    }
+
+    #[test]
+    fn each_candidate_is_scored_before_its_step_and_leaks_toward_its_own_start() {
+        let set = Learning::Select.candidates();
+        let mut key = KeyLearning::default();
+        key.population.absorb(30, 10).unwrap();
+        let mut s = StreamLearning::open(&key, set).unwrap();
+        // Index 5 is (carry 4, leak 0.10): it starts at Beta(4, 2).
+        assert_eq!(
+            SET[5],
+            Candidate {
+                carry: 4,
+                leak: RHO_FAST
+            }
+        );
+        assert_eq!((s.belief(5).alpha(), s.belief(5).beta()), (q(4.0), q(2.0)));
+        s.observe(&mut key, set, 3, 1).unwrap();
+        // TODAY scored the step under Beta(1, 1): P(N = 1) = B(2, 2) = 1/6.
+        let nats = key.accumulated(0).nats_raw as f64 / 2f64.powi(31);
+        assert!((nats - 6f64.ln()).abs() < 1e-6, "nats={nats}");
+        assert_eq!(key.accumulated(0).scored, 1);
+        // No gap to the start yet, so the leak moves nothing: Beta(5, 3).
+        assert_eq!((s.belief(5).alpha(), s.belief(5).beta()), (q(5.0), q(3.0)));
+        s.observe(&mut key, set, 3, 3).unwrap();
+        // 4 + 0.9·(5 − 4) + 3 and 2 + 0.9·(3 − 2) + 0.
+        let (a, b) = (s.belief(5).alpha().to_f64(), s.belief(5).beta().to_f64());
+        assert!(
+            (a - 7.9).abs() < 1e-8 && (b - 2.9).abs() < 1e-8,
+            "({a}, {b})"
+        );
+        // Index 4 is (carry 4, no leak): plain counting from Beta(4, 2).
+        assert_eq!((s.belief(4).alpha(), s.belief(4).beta()), (q(8.0), q(3.0)));
+    }
+
+    #[test]
     fn a_step_that_drafts_nothing_changes_nothing() {
         let set = Learning::Select.candidates();
         let mut key = KeyLearning::default();

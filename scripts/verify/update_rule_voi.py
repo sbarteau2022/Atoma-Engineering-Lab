@@ -35,7 +35,7 @@ from beta_voi import read_table  # noqa: E402
 
 BETA = 0.148
 OPTIONS = [0, 1, 3, 7, 15]
-CANDIDATES = [(n, r) for n in (0, 4, 16, 64) for r in (0.0, 0.02, 0.10)]
+CANDIDATES = [(n, r) for n in (0, 4, 16, 64) for r in (0.02, 0.0, 0.10)]
 WITHHELD = CANDIDATES.index((0, 0.02))
 POPULATION_KEEP = 0.98
 

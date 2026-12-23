@@ -167,7 +167,29 @@ fn keys_learn_apart_and_a_stream_that_never_drafted_teaches_nothing() {
     for i in 0..10u64 {
         reg.observe_engine(SeqId(0), a, 4, 4, dig(i)).unwrap();
     }
+    // A later sequence is live and has drafted when the first is released.
+    reg.admit(SeqId(1), &[a]).unwrap();
+    reg.observe_engine(SeqId(1), a, 4, 0, dig(50)).unwrap();
+    let live = *reg.belief(SeqId(1), a).unwrap();
     reg.release(SeqId(0)).unwrap();
     assert_eq!(reg.learned()[&a].population().streams(), 1);
     assert_eq!(reg.learned()[&b], KeyLearning::default());
+    assert_eq!(
+        reg.belief(SeqId(1), a),
+        Some(&live),
+        "the live stream is untouched"
+    );
+    // What the release wrote is the first sequence's stream and no other's.
+    let mut alone = Regulator::with_learning(p, Learning::Select, &BTreeMap::new());
+    alone.admit(SeqId(0), &[a, b]).unwrap();
+    for i in 0..10u64 {
+        alone.observe_engine(SeqId(0), a, 4, 4, dig(i)).unwrap();
+    }
+    alone.release(SeqId(0)).unwrap();
+    assert_eq!(
+        reg.learned()[&a].population(),
+        alone.learned()[&a].population()
+    );
+    reg.release(SeqId(1)).unwrap();
+    assert_eq!(reg.learned()[&a].population().streams(), 2);
 }
