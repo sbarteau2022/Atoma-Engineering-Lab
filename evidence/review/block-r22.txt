@@ -24,7 +24,7 @@ Labels as ONE_MIND 0.2. Nothing here is MEASURED on a model.
   2.1 Already in FRONTIER.md: linear and gated-delta recurrences (LIT-A-ATTN, among them
       Kimi Delta Attention, Gated DeltaNet-2, Log-Linear Attention). None scores a
       product over feature groups; all keep a fixed or logarithmic state. EXTERNAL.
-  2.2 New, LIT-A-ATTN-37: PolySketchFormer (Kacham, Mirrokni, Zhong; ICML 2024). Softmax
+  2.2 New, LIT-A-ATTN-38: PolySketchFormer (Kacham, Mirrokni, Zhong; ICML 2024). Softmax
       replaced by a normalised polynomial of the whole-head inner product; degree 4 or
       more reported comparable to softmax on GPT-2-small style models; linear time by
       sketching. EXTERNAL. Relevance: its kernel keeps cross-terms between dimensions,

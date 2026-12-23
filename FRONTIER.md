@@ -1878,7 +1878,7 @@ These are observations about the literature. They are inputs to the novelty deci
 10. Headline numbers need their baselines read. Three sources here quote a large factor against a weak baseline or a theoretical estimate (09, 29, 32), and several contain internal inconsistencies, noted in their `conflicts` lines.
 
 ```text
-id            LIT-A-ATTN-37
+id            LIT-A-ATTN-38
 aspect        A-ATTN, D-ARCH
 title         PolySketchFormer: Fast Transformers via Sketching Polynomial Kernels
 authors       Praneeth Kacham, Vahab Mirrokni, Peilin Zhong
