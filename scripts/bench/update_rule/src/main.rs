@@ -195,7 +195,7 @@ fn regulator_run(
     seed: &BTreeMap<ProposerKey, KeyLearning>,
 ) -> RegRun {
     let policy = policy();
-    let reg = std::cell::RefCell::new(Regulator::with_learning(policy, learning, seed));
+    let reg = std::cell::RefCell::new(Regulator::with_learning(policy, learning, seed).expect("seed"));
     let log = std::cell::RefCell::new(RegulatorLog::new(policy));
     let mut costs = Vec::with_capacity(replies.len());
     for (i, r) in replies.iter().enumerate() {

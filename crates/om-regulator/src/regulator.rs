@@ -246,16 +246,41 @@ impl Accumulated {
 
 impl Regulator {
     pub fn new(policy: Policy) -> Regulator {
-        Regulator::with_learning(policy, Learning::Withheld, &BTreeMap::new())
+        Regulator::build(policy, Learning::Withheld, BTreeMap::new())
     }
 
     /// Packet J-11. A regulator that uses history as `learning` says, and
     /// starts from `seed`: what an earlier run's regulator had
     /// [`Regulator::learned`]. An empty seed is a first run.
+    ///
+    /// Audit R15, finding F1: refuses a seed in which the candidates
+    /// `learning` puts in force have not all scored the same steps (a seed
+    /// learned with history withheld, carried into a run that selects).
+    /// Their sums could not be compared, and an unscored candidate's sum of
+    /// zero would win on no evidence.
     pub fn with_learning(
         policy: Policy,
         learning: Learning,
         seed: &BTreeMap<ProposerKey, KeyLearning>,
+    ) -> Result<Regulator, OmError> {
+        for (key, learned) in seed {
+            if let Some((index, scored, today)) = learned.uneven(learning) {
+                return Err(refuse(
+                    "regulator.seed",
+                    "the seed's candidates have not scored the same steps, so their sums cannot be compared",
+                    format!(
+                        "key={key:?}, learning={learning:?}, candidate={index}, scored={scored}, today_scored={today}"
+                    ),
+                ));
+            }
+        }
+        Ok(Regulator::build(policy, learning, seed.clone()))
+    }
+
+    fn build(
+        policy: Policy,
+        learning: Learning,
+        learned: BTreeMap<ProposerKey, KeyLearning>,
     ) -> Regulator {
         Regulator {
             policy_digest: policy_digest(&policy),
@@ -266,7 +291,7 @@ impl Regulator {
             predictors: [Accumulated::default(); MAX_PREDICTORS],
             governors: BTreeMap::new(),
             streams: BTreeMap::new(),
-            learned: seed.clone(),
+            learned,
             learning,
             holding_threshold: SERVED_THRESHOLD,
         }
@@ -293,7 +318,7 @@ impl Regulator {
     fn acting_index(&self, key: ProposerKey) -> usize {
         self.learned
             .get(&key)
-            .map_or(0, |k| k.acting(self.learning.candidates()))
+            .map_or(0, |k| k.acting(self.learning))
     }
 
     /// Packet J-11. Whether history is used.
@@ -501,7 +526,7 @@ impl Regulator {
             })?;
             let stream = StreamLearning::open(
                 self.learned.get(&key).unwrap_or(&KeyLearning::default()),
-                self.learning.candidates(),
+                self.learning,
             )
             .map_err(|r| {
                 refuse(
@@ -565,7 +590,7 @@ impl Regulator {
             .get(&key)
             .ok_or_else(|| not_admitted("regulator.observe", seq, key))?;
         stream
-            .observe(&mut learned, self.learning.candidates(), drafted, accepted)
+            .observe(&mut learned, drafted, accepted)
             .map_err(|r| {
                 refuse(
                     "regulator.observe",
@@ -811,6 +836,7 @@ impl Regulator {
             *slot = OptionTerms { admissible, terms };
         }
         let terms = &terms[..options.len()];
+        self.bind_to_belief(subject, decision)?;
         let mode = self.policy.mode();
         if mode == Mode::Acting
             && decision.beta().is_some()
@@ -863,6 +889,76 @@ impl Regulator {
             verdict,
             receipt: Some(receipt),
         })
+    }
+
+    /// Audit R15, finding F2. A free-energy speculation decision about one
+    /// stream must have read this regulator's belief of that stream: each
+    /// draft option's `I` and posterior `E[N]`, where given, equal what the
+    /// belief the regulator holds now gives for that length. Without this
+    /// a Decide receipt does not show that the decision read the (possibly
+    /// learned) belief, and replay under another learning or seed would
+    /// reproduce the receipts while rebuilding other beliefs. A version-1
+    /// decision carries neither term and is not checked.
+    fn bind_to_belief(&self, subject: Subject, decision: &Decision) -> Result<(), OmError> {
+        let (Some(_), Subject::Stream { seq, key }) = (decision.beta(), subject) else {
+            return Ok(());
+        };
+        if decision.point() != crate::ir::regulator::DecisionPoint::Speculation {
+            return Ok(());
+        }
+        let belief = self
+            .belief(seq, key)
+            .ok_or_else(|| not_admitted("regulator.decide", seq, key))?;
+        for (index, option) in decision.options().iter().enumerate() {
+            let PlanAction::Speculate { draft_len, .. } = option.action() else {
+                continue;
+            };
+            let cost = option.cost();
+            let held = |what: &str, r: crate::belief::BeliefRefusal| {
+                refuse(
+                    "regulator.decide",
+                    "the stream's belief refused a term of a draft option",
+                    format!("option={index}, draft_len={draft_len}, term={what}, refusal={r}"),
+                )
+            };
+            if let Some(given) = cost.info_gain {
+                let own = belief
+                    .information_gain(draft_len)
+                    .map_err(|r| held("info_gain", r))?;
+                if given != own {
+                    return Err(refuse(
+                        "regulator.decide",
+                        "a draft option's information gain is not the stream's belief's",
+                        format!(
+                            "seq={}, option={index}, draft_len={draft_len}, given_raw={}, belief_raw={}, acting={:?}",
+                            seq.0,
+                            given.0,
+                            own.0,
+                            self.acting(key)
+                        ),
+                    ));
+                }
+            }
+            if let Some(given) = cost.expected_accepted {
+                let own = belief
+                    .expected_accepted(draft_len)
+                    .map_err(|r| held("expected_accepted", r))?;
+                if given != own {
+                    return Err(refuse(
+                        "regulator.decide",
+                        "a draft option's expected accepted count is not the stream's belief's",
+                        format!(
+                            "seq={}, option={index}, draft_len={draft_len}, given_raw={}, belief_raw={}, acting={:?}",
+                            seq.0,
+                            given.0,
+                            own.0,
+                            self.acting(key)
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The Shadow benefit report of a speculation decision (§3.6, packet
@@ -1092,7 +1188,7 @@ pub fn replay_with(
     learning: Learning,
     seed: &BTreeMap<ProposerKey, KeyLearning>,
 ) -> Result<Regulator, OmError> {
-    let mut regulator = Regulator::with_learning(*log.policy(), learning, seed);
+    let mut regulator = Regulator::with_learning(*log.policy(), learning, seed)?;
     for (index, logged) in log.receipts().iter().enumerate() {
         if let crate::ir::regulator::EventBody::Observe(b) = &logged.body().event {
             if b.surprise == om_ir::surprise::Surprise::Absent {

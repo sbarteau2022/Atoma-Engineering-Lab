@@ -114,13 +114,17 @@ fn emitted_tokens_are_not_a_cost_and_acceptance_is_the_governors() {
         seq: om_regulator::ir::regulator::SeqId(1),
         key: key(1),
     };
+    // Audit R15, F2: a draft option's I is the stream's belief's.
+    let belief = *reg
+        .belief(om_regulator::ir::regulator::SeqId(1), key(1))
+        .unwrap();
     let short = rows(
         PlanAction::Speculate {
             draft_len: 1,
             lanes: 0,
         },
         3,
-        Some(Q32_31::ZERO),
+        Some(belief.information_gain(1).unwrap()),
     );
     let long = rows(
         PlanAction::Speculate {
@@ -128,7 +132,7 @@ fn emitted_tokens_are_not_a_cost_and_acceptance_is_the_governors() {
             lanes: 0,
         },
         3,
-        Some(Q32_31::ZERO),
+        Some(belief.information_gain(8).unwrap()),
     );
     let d = Decision::objective(
         DecisionPoint::Speculation,
@@ -284,6 +288,9 @@ fn the_posterior_expected_count_is_scored_recorded_and_replayed() {
         seq: SeqId(1),
         key: key(1),
     };
+    // Audit R15, F2: a draft option's I and E[N] are the stream's belief's,
+    // here Beta(1, 1), whose posterior E[N] at L = 4 is 1/2 + 1/3 + 1/4 + 1/5.
+    let belief = *reg.belief(SeqId(1), key(1)).unwrap();
     let spec = |draft_len: u8, expected: Option<Q32_31>| {
         PlanOption::new(
             PlanAction::Speculate {
@@ -295,18 +302,19 @@ fn the_posterior_expected_count_is_scored_recorded_and_replayed() {
                 expected_micros: 0,
                 pages: 0,
                 predicted_error: Q32_31::ZERO,
-                info_gain: Some(Q32_31::ZERO),
+                info_gain: Some(belief.information_gain(draft_len).unwrap()),
                 expected_accepted: expected,
             },
         )
     };
-    let five_halves = Q32_31(5 * (Q32_31::ONE.0 / 2));
+    let five_halves = belief.expected_accepted(4).unwrap();
+    assert!((five_halves.to_f64() - (0.5 + 1.0 / 3.0 + 0.25 + 0.2)).abs() < 1e-8);
     let level = Q32_31::HALF;
     let d = Decision::objective(
         DecisionPoint::Speculation,
         &[
             spec(4, Some(five_halves)).unwrap(),
-            spec(0, Some(Q32_31::ZERO)).unwrap(),
+            spec(0, Some(belief.expected_accepted(0).unwrap())).unwrap(),
         ],
         0,
         beta(),
@@ -388,7 +396,7 @@ fn the_posterior_expected_count_is_scored_recorded_and_replayed() {
     // "absent" is not canonical (those bytes are version 3) and is refused by
     // name. One option carries a distinctive count; its tag and value are
     // replaced by the absent tag and the result is decoded.
-    let marked = Q32_31(2 * Q32_31::ONE.0 + 12_345);
+    let marked = five_halves;
     let d4 = Decision::objective(
         DecisionPoint::Speculation,
         &[spec(4, Some(marked)).unwrap(), spec(0, None).unwrap()],

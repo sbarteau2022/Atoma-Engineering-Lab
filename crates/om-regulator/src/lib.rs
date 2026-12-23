@@ -48,6 +48,14 @@
 //!   type ([`crate::ir::regulator::Calibration`]); the costs of an option are the
 //!   caller's measurements and cannot be checked here. Rho is recorded and
 //!   never read by the law; there is no rho estimator (PR-REG-1).
+//! - **A free-energy speculation decision reads this regulator's belief.**
+//!   Each draft option's `I` and posterior `E[N]` must equal what the
+//!   stream's belief (the acting candidate's, [`learning`]) gives for that
+//!   length, or `decide` refuses (audit R15, F2). So a Decide receipt shows
+//!   the decision read the belief, and replay under another learning or seed
+//!   refuses at the first such receipt. A log with no such decision still
+//!   replays under any learning: the run's manifest has to bind it.
+//!   Other costs (tokens, time, pages) remain the caller's.
 //! - **The drift estimator's θ is unmeasured** (`H-REGULATOR-01`, [`drift`]).
 //!   The formula is built (J-10c). Without θ, `estimate` refuses and decision
 //!   receipts record a widening of zero.
