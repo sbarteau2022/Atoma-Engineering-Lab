@@ -1178,10 +1178,10 @@ fn the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows() {
     // rows their parity runs are recorded in.
     for e in VARIANTS {
         let rows: Vec<&str> = e.certified.iter().map(|(_, row)| *row).collect();
-        // PORT-1: every entry on the MLX CPU device is certified by R-050,
+        // PORT-1: every entry on the MLX CPU device is certified by R-052,
         // PR-MLX-3 judged on that device.
         if e.device == Device::Accelerator(AcceleratorKind::MlxCpu) {
-            assert_eq!(rows, ["R-050"], "{}", e.variant);
+            assert_eq!(rows, ["R-052"], "{}", e.variant);
             continue;
         }
         let expected: &[&str] = match e.variant {
@@ -1279,7 +1279,7 @@ fn arch(kind: AcceleratorKind, id: Option<&str>) -> Result<Option<AcceleratorArc
     AcceleratorArch::from_masks(kind, id, 0, 0, 0, 0, None).map(Some)
 }
 
-/// The cloud container of R-050 with the MLX CPU build, as
+/// The cloud container of R-052 with the MLX CPU build, as
 /// `rt_accel_mlx.cpp` stated its device there (`OM_MLX_DEVICE=cpu`).
 fn cloud_mlx_cpu() -> (Substrate, Accelerator) {
     (
@@ -1320,7 +1320,7 @@ fn serving_selects_the_network_set_on_each_certified_device() {
             "applegpu_g13g",
             &["R-030", "R-036"][..],
         ),
-        (cpu_substrate, cpu, "mlx-cpu:x86_64", &["R-050"][..]),
+        (cpu_substrate, cpu, "mlx-cpu:x86_64", &["R-052"][..]),
     ];
     let model = dense_hybrid();
     for (substrate, accelerator, id, receipts) in cases {
@@ -1350,7 +1350,7 @@ fn a_device_no_certifying_row_was_read_on_is_refused_by_its_arch_id() {
     assert_eq!(
         e.to_string(),
         "kernel set mlx-network: no parity receipt for mlx@applegpu_g15s (receipts: \
-         mlx@applegpu_g13g R-030, mlx@applegpu_g13g R-036, mlx@mlx-cpu:x86_64 R-050)"
+         mlx@applegpu_g13g R-030, mlx@applegpu_g13g R-036, mlx@mlx-cpu:x86_64 R-052)"
     );
     // A device that states no arch id gives no key.
     let unstated = arch(AcceleratorKind::Metal, None);

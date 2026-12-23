@@ -243,7 +243,7 @@ pub struct ArchReceipt {
 /// The network's entries name their ledger rows themselves; its receipts here
 /// say which arch id a row was read on, and only for rows whose run recorded
 /// it: R-030 (`evidence/m1/mlx3/run/`), R-036 (`evidence/m1/verify-m/`) and
-/// R-050 (the id `rt_accel_mlx.cpp` states on x86_64, pinned by
+/// R-052 (the id `rt_accel_mlx.cpp` states on x86_64, pinned by
 /// om-engine-sys).
 pub const ARCH_RECEIPTS: &[ArchReceipt] = &[
     ArchReceipt {
@@ -269,7 +269,7 @@ pub const ARCH_RECEIPTS: &[ArchReceipt] = &[
     ArchReceipt {
         set: KernelSetId::MlxNetwork,
         arch_id: "mlx-cpu:x86_64",
-        row: "R-050",
+        row: "R-052",
     },
 ];
 

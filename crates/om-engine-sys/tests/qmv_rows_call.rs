@@ -164,6 +164,20 @@ fn one_launch(exec: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The split into calls of up to 7 rows (`library_rows`) is for MLX's own
+/// product off Metal, and `linear_rows` reaches it there only.
+fn split_is_off_metal(exec: &str) -> Result<(), String> {
+    let gate = "if (!rt::kMlxMetal) return library_rows(x, q);";
+    if linear_rows(exec)?.matches(gate).count() != 1 {
+        return Err("linear_rows does not keep library_rows off Metal".into());
+    }
+    // Its definition and that one call.
+    if exec.matches("library_rows(").count() != 2 {
+        return Err("library_rows is called from somewhere other than linear_rows".into());
+    }
+    Ok(())
+}
+
 #[test]
 fn the_thread_state_does_not_grow_with_the_rows() {
     let header = read("native/rt/rt_qmv_rows.h");
@@ -181,7 +195,9 @@ fn a_launch_takes_any_rows_and_a_pass_groups_eight() {
 
 #[test]
 fn linear_rows_launches_once() {
-    one_launch(&read("native/rt/rt_mlx_model_executor.cpp")).unwrap();
+    let exec = read("native/rt/rt_mlx_model_executor.cpp");
+    one_launch(&exec).unwrap();
+    split_is_off_metal(&exec).unwrap();
 }
 
 #[test]
@@ -230,4 +246,13 @@ fn planted_faults_are_refused() {
         "        for (int at = 0; at < N; at += 4) {}\n        return mx::reshape(rt_qmv_rows(",
     );
     assert!(one_launch(&fault).unwrap_err().contains("splits the rows"));
+    // The off-Metal split taken on Metal too.
+    let fault = plant(
+        &exec,
+        "if (!rt::kMlxMetal) return library_rows(x, q);",
+        "return library_rows(x, q);",
+    );
+    assert!(split_is_off_metal(&fault)
+        .unwrap_err()
+        .contains("off Metal"));
 }

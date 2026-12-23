@@ -67,6 +67,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -552,6 +553,8 @@ public:
         warm_compiled();
         take_kernel_answer();
         if (rows_ && !verify_arm_) {
+            // The products first: the recurrent layer is made of them, and a refusal should name the smallest part.
+            if (!rt::kMlxMetal) check_linear_widths();
             check_gated_delta_widths();
             if (rt::kMlxMetal) check_attention_widths();
             mx::clear_cache();  // the check's buffers, of every width
@@ -1073,20 +1076,28 @@ private:
         return mx::split(y, at, -1, *s_);
     }
 
-    // Off Metal there is no row kernel: each row of x [N, 1, H] is the call its own step makes (packet RES).
-    mx::array linear_each_row(const mx::array& x, const QLinear& q) const {
+    // linear_rows off Metal. MLX's own product takes the rows together and gives each the bits it has alone (scripts/
+    // kaggle/row_ops.py on a T4, every product of both checkpoints at 2 to 4 rows); check_linear_widths() holds it to
+    // that. Under 8 rows only: from 8 on, MLX's CUDA product leaves the kernel a row alone runs in (qmv) for one with
+    // another order of sums (0.32.5, backend/cuda/quantized/quantized.cpp, `M * B < 8`; seen on a T4, 2026-12-23). So
+    // 8 rows are two calls of 4, each in the kernel of one row.
+    mx::array library_rows(const mx::array& x, const QLinear& q) const {
+        constexpr int most = 7;
+        const int N = x.shape(0), H = x.shape(-1);
+        if (N <= most) return linear(x, q);
+        const int calls = (N + most - 1) / most;
         std::vector<mx::array> y;
-        for (int r = 0; r < x.shape(0); ++r) y.push_back(linear(row_of(x, r), q));
+        for (int c = 0; c < calls; ++c)
+            y.push_back(linear(mx::slice(x, {N * c / calls, 0, 0}, {N * (c + 1) / calls, 1, H}, *s_), q));
         return mx::concatenate(y, 0, *s_);
     }
-
     // x [N, 1, H], N rows of one or of several sequences: each row's result has the bits linear() gives it alone.
     mx::array linear_rows(const mx::array& x, const QLinear& q) const {
         const int N = x.shape(0), H = x.shape(-1);
         auto flat = mx::reshape(x, {N, H}, *s_);
         // The exact product takes each row on its own already, at any count of rows.
         if (exact_) return mx::reshape(linear(flat, q), {N, 1, q.weight.shape(0)}, *s_);
-        if (!rt::kMlxMetal) return linear_each_row(x, q);  // no row kernel off Metal (packet RES)
+        if (!rt::kMlxMetal) return library_rows(x, q);
         // One launch takes every row: a thread of rt_qmv_rows holds the same state at any row count (rt_qmv_rows.h,
         // rebuilt 2026-12-21 for H-ROWS-SPILL), and each row keeps the bits it has alone. Splitting the rows over
         // several launches would be chosen from a measured cost of this kernel by launch width; no such cell exists
@@ -1465,7 +1476,7 @@ private:
     }
     // The depthwise convolution of N windows [N, K, cd] of one token each. MLX's CUDA convolution leaves other bits in
     // a row when rows share the call (scripts/kaggle/row_ops.py on a T4: 1 to 4 values a run, every other operation of
-    // the pass equal), so off Metal each row is the call its own step makes, as in linear_each_row.
+    // the pass equal), so off Metal each row is the call its own step makes.
     mx::array conv_rows(const mx::array& conv_in, const mx::array& weight, int groups) const {
         auto one = [&](const mx::array& w) { return mx::conv1d(w, weight, 1, 0, 1, groups, *s_); };
         if (rt::kMlxMetal || conv_in.shape(0) == 1) return one(conv_in);
@@ -2513,6 +2524,13 @@ private:
     // and snapshot.
     void commit(const OwnedPlan& plan, const StepIn& in, const StepGraph& g, PagePool& pages, SnapshotStore& snapshots,
                 SeqOutput& so, uint64_t& bytes_out) const {
+#if defined(RT_MLX_DEVICE_CUDA)
+        // Before any host read below. On CUDA a buffer's first host read copies it to managed memory and frees the
+        // device copy (cuda/allocator.cpp, Buffer::raw_ptr), and a pass ahead that is still running reads this step's
+        // token, K/V and states there. 4ccce40b waited before the states only; the token and the K/V were read earlier
+        // (code audit 2026-12-23, B2 item 1).
+        if (!ahead_.empty()) mx::synchronize(*s_);
+#endif
         const rt_seq_plan& s = *in.plan;
         const uint32_t ctx = in.ctx, Q_len = s.query_len, D_draft = s.draft_count, P = layout_.page_tokens;
         const rt_page_ref* blocks = in.blocks;
@@ -2640,11 +2658,6 @@ private:
                 mx::eval(pend);
                 mx::synchronize(*s_);
             }
-#if defined(RT_MLX_DEVICE_CUDA)
-            // hold() makes the states readable by the host, which on CUDA frees their device buffers; a pass ahead that
-            // is still running reads them there.
-            if (!ahead_.empty()) mx::synchronize(*s_);
-#endif
             // Packet RES: the slot keeps the arrays themselves; the store writes its row only when something needs it.
             HeldState held;
             for (size_t ci = 0; ci < st_out.size(); ++ci) {
@@ -3205,6 +3218,40 @@ private:
                                               "the row has alone")
                                              .kv("layer", li).kv("rows", n).kv("row", r)
                                              .kv("cached", ctxs[size_t(r)]).kv("mlx", mx::version()));
+            }
+        }
+    }
+
+    // Off Metal: linear_rows over 2 to kQmvRowsMax rows gives each row the bits it has alone, for every shape and
+    // width of matrix the step has. Refused by name otherwise.
+    void check_linear_widths() {
+        std::vector<const QLinear*> all{w_->lm_head ? &*w_->lm_head : &w_->embed_tokens};
+        for (const LayerWeights& l : w_->layers)
+            for (const std::optional<QLinear>* q :
+                 {&l.q_proj, &l.k_proj, &l.v_proj, &l.o_proj, &l.in_proj_qkv, &l.in_proj_z, &l.in_proj_a, &l.in_proj_b,
+                  &l.out_proj, &l.ff_gate_proj, &l.ff_up_proj, &l.ff_down_proj})
+                if (*q) all.push_back(&**q);
+        std::set<std::vector<int>> seen;
+        uint32_t at = 0;
+        for (const QLinear* q : all) {
+            const int out = q->weight.shape(0), H = q->scales.shape(1) * q->group;
+            if (!seen.insert({out, H, q->bits, q->group}).second) continue;
+            const mx::array x = fixed_input(at, {kQmvRowsMax, 1, H}, mx::bfloat16);
+            std::vector<mx::array> alone;
+            for (int r = 0; r < kQmvRowsMax; ++r) alone.push_back(linear(row_of(x, r), *q));
+            mx::eval(alone);
+            for (int n = 2; n <= kQmvRowsMax; ++n) {
+                mx::array got = mx::contiguous(linear_rows(mx::slice(x, {0, 0, 0}, {n, 1, H}, *s_), *q), false, *s_);
+                mx::eval(got);
+                mx::synchronize(*s_);
+                for (int r = 0; r < n; ++r) {
+                    const size_t len = alone[size_t(r)].nbytes();
+                    if (std::memcmp(got.data<uint8_t>() + size_t(r) * len, alone[size_t(r)].data<uint8_t>(), len))
+                        fail(RT_UNSUPPORTED, Diag("mlx executor: a product over several rows gives a row other bits than "
+                                                  "the row has alone")
+                                                 .kv("rows", n).kv("row", r).kv("outputs", out).kv("inputs", H)
+                                                 .kv("bits", q->bits).kv("mlx", mx::version()));
+                }
             }
         }
     }
