@@ -553,9 +553,10 @@ public:
         warm_compiled();
         take_kernel_answer();
         if (rows_ && !verify_arm_) {
+            // The products first: the recurrent layer is made of them, and a refusal should name the smallest part.
+            if (!rt::kMlxMetal) check_linear_widths();
             check_gated_delta_widths();
             if (rt::kMlxMetal) check_attention_widths();
-            else check_linear_widths();
             mx::clear_cache();  // the check's buffers, of every width
         }
         if (fixed_) fx_freeze();
@@ -1083,7 +1084,18 @@ private:
         if (exact_) return mx::reshape(linear(flat, q), {N, 1, q.weight.shape(0)}, *s_);
         // Off Metal MLX's own product takes the rows together and gives each the bits it has alone (scripts/kaggle/
         // row_ops.py on a T4, every product of both checkpoints at 2 to 4 rows); check_linear_widths() holds it to that.
-        if (!rt::kMlxMetal) return linear(x, q);
+        // Under 8 rows only: from 8 on, MLX's CUDA product leaves the kernel a row alone runs in (qmv) for another
+        // with another order of sums (0.32.5, backend/cuda/quantized/quantized.cpp, `M * B < 8`; seen on a T4,
+        // 2026-12-23). So 8 rows are two calls of 4, each in the kernel of one row.
+        if (!rt::kMlxMetal) {
+            constexpr int most = 7;
+            if (N <= most) return linear(x, q);
+            const int calls = (N + most - 1) / most;
+            std::vector<mx::array> y;
+            for (int c = 0; c < calls; ++c)
+                y.push_back(linear(mx::slice(x, {N * c / calls, 0, 0}, {N * (c + 1) / calls, 1, H}, *s_), q));
+            return mx::concatenate(y, 0, *s_);
+        }
         // One launch takes every row: a thread of rt_qmv_rows holds the same state at any row count (rt_qmv_rows.h,
         // rebuilt 2026-12-21 for H-ROWS-SPILL), and each row keeps the bits it has alone. Splitting the rows over
         // several launches would be chosen from a measured cost of this kernel by launch width; no such cell exists
@@ -3206,7 +3218,7 @@ private:
         }
     }
 
-    // Off Metal: one product over 2 to kQmvRowsMax rows gives each row the bits it has alone, for every shape and
+    // Off Metal: linear_rows over 2 to kQmvRowsMax rows gives each row the bits it has alone, for every shape and
     // width of matrix the step has. Refused by name otherwise.
     void check_linear_widths() {
         std::vector<const QLinear*> all{w_->lm_head ? &*w_->lm_head : &w_->embed_tokens};
@@ -3225,7 +3237,7 @@ private:
             for (int r = 0; r < kQmvRowsMax; ++r) alone.push_back(linear(row_of(x, r), *q));
             mx::eval(alone);
             for (int n = 2; n <= kQmvRowsMax; ++n) {
-                mx::array got = linear(mx::slice(x, {0, 0, 0}, {n, 1, H}, *s_), *q);
+                mx::array got = mx::contiguous(linear_rows(mx::slice(x, {0, 0, 0}, {n, 1, H}, *s_), *q), false, *s_);
                 mx::eval(got);
                 mx::synchronize(*s_);
                 for (int r = 0; r < n; ++r) {

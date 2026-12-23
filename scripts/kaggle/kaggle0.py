@@ -195,8 +195,12 @@ def share(lab, env):
                          dict(env, OM_STEP_PROMPTS=ids, OM_STEP_MODEL=model)),
                         ("mlxlm", f"python3 {bench}/rows_share_inproc.py {model} {ids}", lm)):
                     name = f"{label}-{engine}-r{repeat}-{part}"
-                    step(f"6-{name}", f"set -o pipefail; {run} 2> {d}/{name}.stderr | grep status > {d}/{name}.jsonl "
-                         f"&& grep 'RT_SHARE part={part} ' {d}/{name}.stderr", dict(e, RT_SHARE=part))
+                    ok = step(f"6-{name}", f"set -o pipefail; {run} 2> {d}/{name}.stderr | grep status > {d}/{name}.jsonl"
+                              f" && grep 'RT_SHARE part={part} ' {d}/{name}.stderr", dict(e, RT_SHARE=part))
+                    if not ok:  # run 1 spent an hour of GPU time on one engine alone: a split needs both
+                        print("[kaggle0] SHARE stops: a split needs every part of both engines\n"
+                              + open(f"{d}/{name}.stderr").read()[-3000:], flush=True)
+                        return finish(lab)
         step(f"7-share-{label}", f"python3 -I {bench}/rows_share.py {d}", env)
         with open(os.path.join(OUT, f"7-share-{label}.log")) as f:
             print(f"[kaggle0] ==== share {label}\n" + f.read(), flush=True)

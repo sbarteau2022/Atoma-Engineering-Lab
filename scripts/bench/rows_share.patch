@@ -1,7 +1,7 @@
 diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_executor.cpp
 --- a/native/rt/rt_mlx_model_executor.cpp
 +++ b/native/rt/rt_mlx_model_executor.cpp
-@@ -65,6 +65,7 @@
+@@ -69,6 +69,7 @@
  #include <optional>
  #include <set>
  #include <string>
@@ -9,7 +9,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
  #include <unordered_map>
  #include <utility>
  #include <variant>
-@@ -997,13 +998,42 @@
+@@ -1035,13 +1036,42 @@
          }
      }
  
@@ -53,7 +53,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
      }
      // The first matrix of the checkpoint the exact kernel cannot take, named, or empty. A stacked group's weights are
      // row views of its members, so the members' check covers it.
-@@ -1052,7 +1082,7 @@
+@@ -1101,7 +1131,7 @@
          // several launches would be chosen from a measured cost of this kernel by launch width; no such cell exists
          // (om_intel::verify_cost holds whole passes of the kernel at 659464b, which this one replaced), so the
          // default is one launch.
@@ -62,7 +62,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
                             {N, 1, q.weight.shape(0)}, *s_);
      }
      // Whether linear_rows can run every matrix of the model's decode step: on Metal the row kernel must take it, off
-@@ -1223,9 +1253,9 @@
+@@ -1272,9 +1302,9 @@
  
      mx::array sdpa(const mx::array& q, const mx::array& k, const mx::array& v, float scale, const char* mask) const {
  #if defined(MLX_VERSION_NUMERIC) && MLX_VERSION_NUMERIC >= 32005
@@ -74,7 +74,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
  #endif
      }
  
-@@ -1274,8 +1304,8 @@
+@@ -1323,8 +1353,8 @@
              q = mx::fast::rope(q, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, *pos_in, std::nullopt, *s_);
              k = mx::fast::rope(k, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, *pos_in, std::nullopt, *s_);
          } else {
@@ -85,7 +85,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
          }
          new_k = k;
          new_v = v;
-@@ -1301,11 +1331,11 @@
+@@ -1350,11 +1380,11 @@
                                         uint32_t(layout_.page_floats()), uint32_t(kv_base)};
              auto kr = mx::reshape(k, {Hkv, n_new, D}, *s_);
              auto vr = mx::reshape(v, {Hkv, n_new, D}, *s_);
@@ -100,7 +100,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
              y = sdpa(q, keys, vals, Ld.attn_scale, L > 1 ? "causal" : "");
              y = mx::reshape(mx::transpose(y, {0, 2, 1, 3}, *s_), {1, L, Hq * D}, *s_);
          }
-@@ -1328,7 +1358,7 @@
+@@ -1377,7 +1407,7 @@
          auto a = st ? (*st)[3] : linear(x, *lw.in_proj_a);
          auto conv_in = mx::concatenate({conv, qkv}, 1, *s_);
          conv = mx::slice(conv_in, {0, L, 0}, {1, L + K - 1, cd}, *s_);
@@ -109,7 +109,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
          auto parts = mx::split(conv_out, mx::Shape{kd, 2 * kd}, -1, *s_);
          auto q = mx::reshape(parts[0], {1, L, Hk, Dk}, *s_);
          auto k = mx::reshape(parts[1], {1, L, Hk, Dk}, *s_);
-@@ -1336,7 +1366,7 @@
+@@ -1385,7 +1415,7 @@
          q = c_scale_({mx::fast::rms_norm(q, std::nullopt, gd_rms_eps_, *s_), *gd_q_scale_})[0];
          k = c_scale_({mx::fast::rms_norm(k, std::nullopt, gd_rms_eps_, *s_), *gd_inv_scale_})[0];
          auto gb = gd_gates(a, b, lw);
@@ -118,7 +118,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
          state = res[1];
          auto o = swiglu(z, mx::reshape(rms(res[0], *lw.gd_norm), {1, L, Hv * Dv}, *s_));
          return linear(o, *lw.out_proj);
-@@ -1360,7 +1390,7 @@
+@@ -1409,7 +1439,7 @@
          auto conv_in = mx::concatenate({conv, linear_rows(x, *w_->layers[li].in_proj_qkv)}, 1, *s_);
          conv = mx::slice(conv_in, {0, 1, 0}, {N, K, conv_in.shape(2)}, *s_);
          return gated_delta_windows(x, li, conv_in, [&](const GdInputs& in) {
@@ -127,7 +127,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
              state = res[1];
              return res[0];
          });
-@@ -1427,7 +1457,7 @@
+@@ -1476,7 +1506,7 @@
      // a row when rows share the call (scripts/kaggle/row_ops.py on a T4: 1 to 4 values a run, every other operation of
      // the pass equal), so off Metal each row is the call its own step makes.
      mx::array conv_rows(const mx::array& conv_in, const mx::array& weight, int groups) const {
@@ -136,7 +136,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
          if (rt::kMlxMetal || conv_in.shape(0) == 1) return one(conv_in);
          std::vector<mx::array> y;
          for (int r = 0; r < conv_in.shape(0); ++r) y.push_back(one(row_of(conv_in, r)));
-@@ -1563,8 +1593,8 @@
+@@ -1612,8 +1642,8 @@
          streams.page_tokens = layout_.page_tokens;
          streams.page_floats = uint32_t(layout_.page_floats());
          streams.slot_base = uint32_t(slot.base);
@@ -147,7 +147,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
          for (int i = 0; i < N; ++i) {
              so[size_t(i)].kv_out.push_back({li, row_of(kn, i), row_of(vn, i), StateRow{kn, i}, StateRow{vn, i}});
              ++so[size_t(i)].attn_paged;
-@@ -1573,8 +1603,8 @@
+@@ -1622,8 +1652,8 @@
      }
      // a [N, H, 1, D], row i turned by position pos[i].
      mx::array turn_rows(const mx::array& a, const rt_layer_desc& Ld, const std::vector<int32_t>& pos) const {
@@ -158,7 +158,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
      }
  
      // What one sequence's step needs of the plan, checked.
-@@ -1702,8 +1732,9 @@
+@@ -1751,8 +1781,9 @@
          mx::array slot = mx::slice(pages.device_array(), {0, int(base)},
                                     {count, int(base + 2ull * uint64_t(P) * uint64_t(Hkv) * uint64_t(D))}, *s_);
          slot = mx::reshape(slot, {count, 2, P, Hkv, D}, *s_);
@@ -170,7 +170,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
          return {mx::slice(got, {0, 0, 0, 0}, {1, Hkv, int(ctx), D}, *s_),
                  mx::slice(got, {1, 0, 0, 0}, {2, Hkv, int(ctx), D}, *s_)};
      }
-@@ -1718,6 +1749,7 @@
+@@ -1767,6 +1798,7 @@
          auto ms = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
          const uint32_t P = layout_.page_tokens;
          StepGraph so;
@@ -178,7 +178,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
          // S2: the read of past K/V is the setting's rule and nothing else decides it.
          const bool paged_step = attn_read_ == RT_MLX_ATTN_PAGED_DECODE && ctx > 0 && L == 1;
          std::optional<mx::array> idx_arr;
-@@ -1762,9 +1794,10 @@
+@@ -1811,9 +1843,10 @@
                      mx::array slot_slice = mx::slice(pool, {0, int(kv_s.base)},
                                                       {pool.shape(0), int(kv_s.base + 2ull * P * Hkv * D)}, *s_);
                      slot_slice = mx::reshape(slot_slice, {pool.shape(0), 2, int(P), Hkv, D}, *s_);
@@ -192,7 +192,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
                      pk.emplace(mx::slice(gathered, {0, 0, 0, 0}, {1, Hkv, int(ctx), D}, *s_));
                      pv.emplace(mx::slice(gathered, {1, 0, 0, 0}, {2, Hkv, int(ctx), D}, *s_));
                      so.gather_ms += ms(tg, clk::now());
-@@ -1794,7 +1827,7 @@
+@@ -1843,7 +1876,7 @@
              else x = mx::add(x, moe(rms(x, lw.post_attn_norm), lw), *s_);
          }
          auto last = mx::slice(rms(x, w_->final_norm), {0, int(L) - 1, 0}, {1, int(L), hidden_}, *s_);
@@ -201,7 +201,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
          mx::array flat_logits = mx::reshape(logits, {1, int(vocab_)}, *s_);
          if (gpu_greedy) so.finite = rows_finite(flat_logits);
          so.outs.push_back(gpu_greedy
-@@ -1816,6 +1849,7 @@
+@@ -1865,6 +1898,7 @@
      std::vector<StepGraph> build_rows(const std::vector<StepIn>& in, PagePool& pages, SnapshotStore& snapshots,
                                        const std::vector<StepGraph>* prev) const {
          const int N = int(in.size());
@@ -209,7 +209,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
          const uint32_t P = layout_.page_tokens;
          std::vector<StepGraph> so(in.size());
          std::vector<uint32_t> tokens;
-@@ -1869,8 +1903,8 @@
+@@ -1918,8 +1952,8 @@
                      for (int i = 0; i < N; ++i) {
                          const int ctx = int(in[size_t(i)].ctx);
                          auto turn = [&](const mx::array& a) {
@@ -220,7 +220,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
                          };
                          auto ki = turn(k), vi = mx::transpose(row_of(v, i), {0, 2, 1, 3}, *s_);
                          auto past = gather_kv(pages, kv_s.base, tables[size_t(i)], uint32_t(ctx), Hkv, D);
-@@ -1882,7 +1916,9 @@
+@@ -1931,7 +1965,9 @@
                          }
                          ks.push_back(ki);
                          vs.push_back(vi);
@@ -231,7 +231,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
                          y.push_back(mx::reshape(mx::transpose(o, {0, 2, 1, 3}, *s_), {1, 1, Hq * D}, *s_));
                          so[size_t(i)].kv_out.push_back({li, ki, vi});
                          ++so[size_t(i)].attn_gather;
-@@ -1923,6 +1959,7 @@
+@@ -1972,6 +2008,7 @@
          }
          auto logits = mx::reshape(linear_rows(rms(x, w_->final_norm), w_->lm_head ? *w_->lm_head : w_->embed_tokens),
                                    {N, int(vocab_)}, *s_);
@@ -239,7 +239,7 @@ diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_execut
          auto top = mx::argmax(logits, -1, false, *s_);
          const mx::array fin = rows_finite(logits);
          for (int i = 0; i < N; ++i) {
-@@ -1944,6 +1981,7 @@
+@@ -1993,6 +2030,7 @@
      // state row i - 1 left. The state after every row is kept, so a rejection picks one and computes nothing.
      StepGraph build_verify(const StepIn& in, PagePool& pages, SnapshotStore& snapshots) const {
          const int M = int(in.tokens.size());
