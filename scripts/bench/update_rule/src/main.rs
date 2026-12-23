@@ -1,0 +1,581 @@
+//! Stage 1 of PR-REG-LEARN-1 (ONE_MIND.md §6): does the regulator with its
+//! history choose draft lengths better than the same build with history
+//! withheld? Real Qwen3.5-0.8B token streams, the served drafter's store
+//! rule (`om_torus::recall_store`, rule freq), the real `om-regulator`.
+//!
+//! Text as its own model, as in `scripts/bench/recall_store`: a drafted
+//! token is accepted while it equals the next token of the text. A step that
+//! drafts `L` tokens costs `T(L)` decode steps, read from the frozen reader's
+//! output of PR-SPEC-S1 (ledger R-042); the outcome is steps per token. No
+//! model runs here and nothing is timed: this is a count, not a speed.
+//!
+//! The regulator arms make the calls `om-drive`'s lane makes from the
+//! throttle on (`throttle`, `belief`, a version-2 speculation decision,
+//! `observe_engine`, `release`); Propose is not made (no proposal header
+//! exists without a served run). The regulator runs in Shadow and the walk
+//! takes the option it proposes: Acting refuses the decision while beta and
+//! the weights carry the label uncalibrated, so this is what the regulator
+//! would choose, applied here, and not a served acting run. Arms C and B
+//! are baselines written here.
+//!
+//! Usage: update-rule-bench <tokenizer dir> <R-042 summary.txt> <checkpoint>
+//!        <context> <beta> NAME=home.list:held.list ...
+//!
+//! Provenance: written in this repository for packet J-11, 2026-12-23.
+
+use om_ir::harness::Digest32;
+use om_ir::regulator::{
+    Bases, Calibration, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, Policy,
+    PolicyVersion, ProposerKey, SeqId, Subject, ThrottleRule, Weights, MAX_DRAFTS, Q32_31,
+};
+use om_regulator::learning::{Candidate, KeyLearning, Learning};
+use om_regulator::{replay_with, Regulator, RegulatorLog};
+use om_torus::recall_store::{Rule, Store, Verdict, CARD_PARAMS};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+/// The draft lengths R-042 sat (rows 2, 4, 8, 16), longest first: the
+/// longest that fits the proposal is the default, as the lane's default is
+/// the proposal.
+const LENGTHS: [u8; 4] = [15, 7, 3, 1];
+/// Cost is carried as hundredths of a decode step (R-042 prints two
+/// decimals) at a weight of one hundredth.
+const CENTI: f64 = 100.0;
+/// Reply lengths, in tokens.
+const REPLIES: [usize; 2] = [32, 128];
+const BOOT: usize = 10_000;
+const BOOT_SEED: u64 = 0x5EED_0C01;
+
+struct Rng(u64);
+impl Rng {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut x = self.0;
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (x ^ (x >> 31)) % n
+    }
+}
+
+/// `T(L)` in hundredths of a step, `L` in 0, 1, 3, 7, 15.
+type Table = BTreeMap<u8, u64>;
+
+/// A decimal to Q32.31 as `om-server --efe-beta` converts it.
+fn q(x: f64) -> Q32_31 {
+    Q32_31((x * 2_147_483_648.0).round() as i64)
+}
+
+fn read_table(path: &str, checkpoint: &str, context: &str) -> Table {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let mut table = Table::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("checkpoint ") {
+            inside = rest.split(':').next() == Some(checkpoint);
+            continue;
+        }
+        let w: Vec<&str> = line.split_whitespace().collect();
+        if !inside || w.len() < 4 || w[0] != format!("P={context}") || w[2] != "full:" {
+            continue;
+        }
+        let rows: u8 = w[1].strip_prefix("M=").and_then(|m| m.parse().ok()).expect("M=");
+        let at = w.iter().position(|x| *x == "cost").expect("cost column");
+        let cost: f64 = w[at + 1].parse().expect("cost");
+        table.insert(rows - 1, (cost * CENTI).round() as u64);
+    }
+    table.insert(0, CENTI as u64);
+    let have: Vec<u8> = table.keys().copied().collect();
+    assert_eq!(have, [0, 1, 3, 7, 15], "{path}: {checkpoint} P={context} has lengths {have:?}");
+    table
+}
+
+/// One reply: `len` tokens of stream `file` from `start`, on lane `key`.
+#[derive(Clone, Copy)]
+struct Reply {
+    key: u8,
+    file: usize,
+    start: usize,
+    len: usize,
+}
+
+struct Lane<'a> {
+    store: &'a Store,
+    files: &'a [Vec<u32>],
+}
+
+/// What the drafter proposes at `p`, and the options that fit it.
+fn proposal(lane: &Lane, r: &Reply, p: usize) -> Vec<u32> {
+    match lane.store.read(&lane.files[r.file][..p], Rule::Freq, None) {
+        Verdict::Recall { mut tokens, .. } => {
+            tokens.truncate(usize::from(MAX_DRAFTS));
+            tokens
+        }
+        Verdict::Hold | Verdict::Miss => Vec::new(),
+    }
+}
+
+fn accepted(lane: &Lane, r: &Reply, p: usize, draft: &[u32]) -> usize {
+    let text = &lane.files[r.file][p..r.start + r.len];
+    draft.iter().zip(text).take_while(|(d, y)| d == y).count()
+}
+
+/// Walks one reply. `choose(position, lengths that fit)` returns the draft
+/// length taken; `seen(length, accepted)` is told the outcome of a draft.
+/// Returns the reply's cost in hundredths of a step.
+fn walk(
+    lane: &Lane,
+    r: &Reply,
+    table: &Table,
+    mut choose: impl FnMut(&[u8]) -> u8,
+    mut seen: impl FnMut(u8, u8),
+) -> u64 {
+    let (mut p, end, mut cost) = (r.start, r.start + r.len, 0u64);
+    while p < end {
+        let draft = proposal(lane, r, p);
+        let fit: Vec<u8> = LENGTHS
+            .into_iter()
+            .filter(|l| usize::from(*l) <= draft.len())
+            .collect();
+        let len = if fit.is_empty() { 0 } else { choose(&fit) };
+        let n = accepted(lane, r, p, &draft[..usize::from(len)]);
+        if len > 0 {
+            seen(len, n as u8);
+        }
+        cost += table[&len];
+        p += (n + 1).min(end - p);
+    }
+    cost
+}
+
+fn policy() -> Policy {
+    // om-drive's lane policy (`lane_regulator_policy`): base 16, the
+    // proportional rule, rho one half uncalibrated. Weights: cost only, in
+    // hundredths of a step.
+    let weights = Weights::new(
+        Q32_31::ZERO,
+        Q32_31::ZERO,
+        q(1.0 / CENTI),
+        Q32_31::ZERO,
+    )
+    .expect("weights");
+    Policy::new(
+        PolicyVersion(1),
+        Bases::new(MAX_DRAFTS, 1).expect("bases"),
+        // Shadow: Acting refuses an uncalibrated weight or beta
+        // (`regulator.decide`), and `Calibration` has no other label yet.
+        // The walk takes the verdict's `proposed` option, which is the
+        // option Acting would choose.
+        Mode::Shadow,
+        ThrottleRule::Proportional,
+        1,
+        Calibration::Uncalibrated { value: Q32_31::HALF },
+        Calibration::Uncalibrated { value: weights },
+    )
+    .expect("policy")
+}
+
+fn key(n: u8) -> ProposerKey {
+    ProposerKey([n; 32])
+}
+
+struct RegRun {
+    /// Cost of each reply, hundredths of a step.
+    costs: Vec<u64>,
+    learned: BTreeMap<ProposerKey, KeyLearning>,
+    acting: BTreeMap<u8, Candidate>,
+    replays: bool,
+}
+
+/// One run of the real regulator over `replies`, in order.
+fn regulator_run(
+    lanes: &BTreeMap<u8, Lane>,
+    replies: &[Reply],
+    table: &Table,
+    beta: Q32_31,
+    learning: Learning,
+    seed: &BTreeMap<ProposerKey, KeyLearning>,
+) -> RegRun {
+    let policy = policy();
+    let reg = std::cell::RefCell::new(Regulator::with_learning(policy, learning, seed));
+    let log = std::cell::RefCell::new(RegulatorLog::new(policy));
+    let mut costs = Vec::with_capacity(replies.len());
+    for (i, r) in replies.iter().enumerate() {
+        let (seq, k) = (SeqId(i as u64), key(r.key));
+        let receipt = reg.borrow_mut().admit(seq, &[k]).expect("admit");
+        log.borrow_mut().append(receipt).expect("log");
+        let mut step = 0u64;
+        let cost = walk(
+            &lanes[&r.key],
+            r,
+            table,
+            |fit| {
+                let mut reg = reg.borrow_mut();
+                let cap = reg.throttle(seq, k).expect("throttle").caps_used.draft;
+                let mut lengths: Vec<u8> = fit.iter().copied().filter(|l| *l <= cap).collect();
+                lengths.push(0);
+                let belief = *reg.belief(seq, k).expect("belief");
+                let options: Vec<PlanOption> = lengths
+                    .iter()
+                    .map(|&len| {
+                        let cost = PlanCost {
+                            expected_tokens: 1 + u64::from(len),
+                            expected_micros: table[&len],
+                            pages: 0,
+                            predicted_error: Q32_31::ZERO,
+                            info_gain: Some(belief.information_gain(len).expect("gain")),
+                            expected_accepted: Some(belief.expected_accepted(len).expect("E[N]")),
+                        };
+                        PlanOption::new(PlanAction::Speculate { draft_len: len, lanes: 0 }, cost)
+                            .expect("option")
+                    })
+                    .collect();
+                let decision = Decision::objective(
+                    DecisionPoint::Speculation,
+                    &options,
+                    0,
+                    Calibration::Uncalibrated { value: beta },
+                    Some(belief.mean()),
+                )
+                .expect("decision");
+                let decided = reg
+                    .decide(Subject::Stream { seq, key: k }, &decision)
+                    .expect("decide");
+                if let Some(receipt) = decided.receipt {
+                    log.borrow_mut().append(receipt).expect("log");
+                }
+                lengths[decided.verdict.proposed().expect("an option is admissible")]
+            },
+            |len, n| {
+                step += 1;
+                let mut d = [0u8; 32];
+                d[..8].copy_from_slice(&(i as u64).to_le_bytes());
+                d[8..16].copy_from_slice(&step.to_le_bytes());
+                let receipt = reg
+                    .borrow_mut()
+                    .observe_engine(seq, k, u32::from(len), u32::from(n), Digest32(d))
+                    .expect("observe");
+                log.borrow_mut().append(receipt).expect("log");
+            },
+        );
+        let receipt = reg.borrow_mut().release(seq).expect("release");
+        log.borrow_mut().append(receipt).expect("log");
+        costs.push(cost);
+    }
+    let reg = reg.into_inner();
+    let replays = replay_with(&log.into_inner(), learning, seed).expect("replay") == reg;
+    RegRun {
+        costs,
+        learned: reg.learned().clone(),
+        acting: lanes.keys().map(|k| (*k, reg.acting(key(*k)))).collect(),
+        replays,
+    }
+}
+
+/// Arm C: one acceptance curve per lane, fitted on the fit replies drafted
+/// at full length and never updated (Cadence's rule, arXiv 2612.04294).
+/// `curve[i]` is the share of drafts whose token `i + 1` was accepted, of
+/// those that reached it.
+fn fit_curve(lanes: &BTreeMap<u8, Lane>, fit: &[Reply], table: &Table) -> BTreeMap<u8, [f64; 15]> {
+    let mut counts: BTreeMap<u8, [(u64, u64); 15]> = BTreeMap::new();
+    for r in fit {
+        let c = counts.entry(r.key).or_insert([(0, 0); 15]);
+        walk(&lanes[&r.key], r, table, |fit| fit[0], |len, n| {
+            for i in 0..usize::from(len) {
+                if i <= usize::from(n) {
+                    c[i].1 += 1;
+                    c[i].0 += u64::from(i < usize::from(n));
+                }
+            }
+        });
+    }
+    counts
+        .into_iter()
+        .map(|(k, c)| {
+            let mut curve = [0.0; 15];
+            for i in 0..15 {
+                if c[i].1 > 0 {
+                    curve[i] = c[i].0 as f64 / c[i].1 as f64;
+                }
+            }
+            (k, curve)
+        })
+        .collect()
+}
+
+fn curve_choice(curve: &[f64; 15], table: &Table, fit: &[u8]) -> u8 {
+    let rate = |len: u8| {
+        let (mut reach, mut expected) = (1.0, 0.0);
+        for s in &curve[..usize::from(len)] {
+            reach *= s;
+            expected += reach;
+        }
+        table[&len] as f64 / (1.0 + expected)
+    };
+    let mut best = 0u8;
+    for &len in fit.iter().rev() {
+        if rate(len) < rate(best) {
+            best = len;
+        }
+    }
+    best
+}
+
+/// Arm B: UCB1 over the lengths that can pay (`(1 + L) / T(L) > 1`), its
+/// counts emptied at every reply (UCBSpec's setting, arXiv 2505.15141: no
+/// history between prompts). The reward is tokens per step over the best
+/// any length can reach. Written here from the paper's rule, not its code.
+fn ucb_run(lanes: &BTreeMap<u8, Lane>, replies: &[Reply], table: &Table) -> Vec<u64> {
+    let top = [0u8, 1, 3, 7, 15]
+        .iter()
+        .map(|l| (1.0 + f64::from(*l)) * CENTI / table[l] as f64)
+        .fold(0.0, f64::max);
+    replies
+        .iter()
+        .map(|r| {
+            let arms = std::cell::RefCell::new(BTreeMap::<u8, (f64, f64)>::new());
+            let reward = |len: u8, n: u8| (1.0 + f64::from(n)) * CENTI / table[&len] as f64 / top;
+            let play = |len: u8, n: u8| {
+                let mut arms = arms.borrow_mut();
+                let a = arms.entry(len).or_insert((0.0, 0.0));
+                a.0 += reward(len, n);
+                a.1 += 1.0;
+            };
+            walk(
+                &lanes[&r.key],
+                r,
+                table,
+                |fit| {
+                    // Shortest first, so an unplayed arm is tried in that
+                    // order. A length that cannot pay with every token
+                    // accepted is not an arm.
+                    let mut options: Vec<u8> = vec![0];
+                    options.extend(fit.iter().rev().filter(|l| reward(**l, **l) > reward(0, 0)));
+                    let best = {
+                        let arms = arms.borrow();
+                        let plays: f64 = arms.values().map(|a| a.1).sum::<f64>().max(1.0);
+                        let mut best = (f64::NEG_INFINITY, 0u8);
+                        for len in options {
+                            let index = match arms.get(&len) {
+                                Some((sum, n)) => sum / n + (2.0 * plays.ln() / n).sqrt(),
+                                None => f64::INFINITY,
+                            };
+                            if index > best.0 {
+                                best = (index, len);
+                            }
+                        }
+                        best.1
+                    };
+                    // Not drafting is one token for one step, told here:
+                    // `walk` reports only drafts.
+                    if best == 0 {
+                        play(0, 0);
+                    }
+                    best
+                },
+                |len, n| play(len, n),
+            )
+        })
+        .collect()
+}
+
+fn fixed_run(lanes: &BTreeMap<u8, Lane>, replies: &[Reply], table: &Table, len: u8) -> Vec<u64> {
+    replies
+        .iter()
+        .map(|r| {
+            walk(
+                &lanes[&r.key],
+                r,
+                table,
+                |fit| fit.iter().copied().find(|l| *l <= len).unwrap_or(0),
+                |_, _| {},
+            )
+        })
+        .collect()
+}
+
+fn per_token(costs: &[u64], replies: &[Reply]) -> f64 {
+    let tokens: usize = replies.iter().map(|r| r.len).sum();
+    costs.iter().sum::<u64>() as f64 / CENTI / tokens as f64
+}
+
+/// Relative change of `a` against `b` in steps per token, with a paired
+/// bootstrap over replies (percentile 95 %).
+fn change(a: &[u64], b: &[u64]) -> (f64, f64, f64) {
+    let ratio = |idx: &mut dyn Iterator<Item = usize>| {
+        let (mut sa, mut sb) = (0u64, 0u64);
+        for i in idx {
+            sa += a[i];
+            sb += b[i];
+        }
+        sa as f64 / sb as f64 - 1.0
+    };
+    let point = ratio(&mut (0..a.len()));
+    let mut rng = Rng(BOOT_SEED);
+    let mut draws: Vec<f64> = (0..BOOT)
+        .map(|_| ratio(&mut (0..a.len()).map(|_| rng.below(a.len() as u64) as usize)))
+        .collect();
+    draws.sort_by(f64::total_cmp);
+    (point, draws[BOOT * 25 / 1000], draws[BOOT * 975 / 1000 - 1])
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() < 6 {
+        eprintln!("usage: update-rule-bench <tokenizer dir> <R-042 summary.txt> <checkpoint> <context> <beta> NAME=home.list:held.list ...");
+        return ExitCode::FAILURE;
+    }
+    let dir = PathBuf::from(&args[0]);
+    let program = match om_discover::vocabulary(&dir).and_then(|v| om_transduce::compile(&v)) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("tokenizer in {}: {e:?}", dir.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let table = read_table(&args[1], &args[2], &args[3]);
+    let beta_f: f64 = args[4].parse().expect("beta");
+    let beta = q(beta_f);
+    let load = |list: &str| -> Vec<Vec<u32>> {
+        std::fs::read_to_string(list)
+            .unwrap_or_else(|e| panic!("{list}: {e}"))
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|f| {
+                let data = std::fs::read(f).unwrap_or_else(|e| panic!("{f}: {e}"));
+                program.ingress(&data).unwrap_or_else(|e| panic!("{f}: {e:?}")).ids
+            })
+            .collect()
+    };
+    println!(
+        "table {} P={} (hundredths of a step): {:?}  beta {}  bootstrap {} seed {:#x}",
+        args[2], args[3], table, beta_f, BOOT, BOOT_SEED
+    );
+    // Corpus i (from 1) is lane key i. The mixed lane is key 0: one store
+    // of every HOME stream, the held-out streams of all corpora together.
+    let mut names = vec!["MIXED".to_string()];
+    let mut stores: Vec<Store> = Vec::new();
+    let mut held: Vec<Vec<Vec<u32>>> = Vec::new();
+    let mut all_home: Vec<Vec<u32>> = Vec::new();
+    for spec in &args[5..] {
+        let (name, lists) = spec.split_once('=').expect("NAME=home:held");
+        let (home_list, held_list) = lists.split_once(':').expect("home:held");
+        let home = load(home_list);
+        stores.push(Store::build(CARD_PARAMS, &home).expect("store"));
+        all_home.extend(home);
+        held.push(load(held_list));
+        names.push(name.to_string());
+    }
+    let mixed_store = Store::build(CARD_PARAMS, &all_home).expect("store");
+    let mixed_files: Vec<Vec<u32>> = held.iter().flatten().cloned().collect();
+    for reply_len in REPLIES {
+        // A held-out stream is cut into replies of `reply_len` tokens from
+        // its second token on; a shorter tail is dropped.
+        let cut = |key: u8, files: &[Vec<u32>], base: usize| -> Vec<Reply> {
+            let mut out = Vec::new();
+            for (f, x) in files.iter().enumerate() {
+                let mut start = 1;
+                while start + reply_len <= x.len() {
+                    out.push(Reply { key, file: base + f, start, len: reply_len });
+                    start += reply_len;
+                }
+            }
+            out
+        };
+        let per_corpus: Vec<Vec<Reply>> = (0..held.len())
+            .map(|c| cut(c as u8 + 1, &held[c], 0))
+            .collect();
+        // The mixed lane takes the corpora's replies in turn until all are spent.
+        let mut mixed = Vec::new();
+        let mut base = vec![0usize];
+        for h in &held {
+            base.push(base.last().unwrap() + h.len());
+        }
+        let longest = per_corpus.iter().map(Vec::len).max().unwrap_or(0);
+        for i in 0..longest {
+            for (c, replies) in per_corpus.iter().enumerate() {
+                if let Some(r) = replies.get(i) {
+                    mixed.push(Reply { key: 0, file: base[c] + r.file, ..*r });
+                }
+            }
+        }
+        let mut cells: Vec<(usize, Vec<Reply>)> = vec![(0, mixed)];
+        cells.extend(per_corpus.into_iter().enumerate().map(|(c, r)| (c + 1, r)));
+        for (lane_no, replies) in cells {
+            let name = &names[lane_no];
+            let mut lanes = BTreeMap::new();
+            if lane_no == 0 {
+                lanes.insert(0u8, Lane { store: &mixed_store, files: &mixed_files });
+            } else {
+                lanes.insert(
+                    lane_no as u8,
+                    Lane { store: &stores[lane_no - 1], files: &held[lane_no - 1] },
+                );
+            }
+            // The first third of the replies, in order, is the earlier run
+            // (FIT); the rest is the run that is scored (TEST).
+            let (fit, test) = replies.split_at(replies.len() / 3);
+            if fit.is_empty() || test.is_empty() {
+                println!("{name} reply={reply_len}: REFUSED, {} replies cannot be split", replies.len());
+                continue;
+            }
+            let none = BTreeMap::new();
+            let w = regulator_run(&lanes, test, &table, beta, Learning::Withheld, &none);
+            let h0 = regulator_run(&lanes, test, &table, beta, Learning::Select, &none);
+            let earlier = regulator_run(&lanes, fit, &table, beta, Learning::Select, &none);
+            let h = regulator_run(&lanes, test, &table, beta, Learning::Select, &earlier.learned);
+            let curves = fit_curve(&lanes, fit, &table);
+            let c: Vec<u64> = test
+                .iter()
+                .map(|r| {
+                    walk(&lanes[&r.key], r, &table, |f| curve_choice(&curves[&r.key], &table, f), |_, _| {})
+                })
+                .collect();
+            let b = ucb_run(&lanes, test, &table);
+            let fixed: Vec<(u8, f64)> = [0u8, 1, 3, 7, 15]
+                .iter()
+                .map(|l| (*l, per_token(&fixed_run(&lanes, test, &table, *l), test)))
+                .collect();
+            println!(
+                "{name} reply={reply_len} fit={} test={} test_tokens={}",
+                fit.len(),
+                test.len(),
+                test.iter().map(|r| r.len).sum::<usize>()
+            );
+            for (arm, costs) in [("W", &w.costs), ("H0", &h0.costs), ("H", &h.costs), ("C", &c), ("B", &b)] {
+                println!("  {arm:<3} steps/token {:.4}", per_token(costs, test));
+            }
+            for (label, a, bb) in [
+                ("H vs W ", &h.costs, &w.costs),
+                ("H0 vs W", &h0.costs, &w.costs),
+                ("H vs H0", &h.costs, &h0.costs),
+                ("H vs C ", &h.costs, &c),
+                ("H vs B ", &h.costs, &b),
+            ] {
+                let (p, lo, hi) = change(a, bb);
+                println!("  {label} {:+.2}% [{:+.2}%, {:+.2}%]", p * 100.0, lo * 100.0, hi * 100.0);
+            }
+            println!(
+                "  fixed lengths (not arms): {}",
+                fixed.iter().map(|(l, v)| format!("L={l}: {v:.4}")).collect::<Vec<_>>().join("  ")
+            );
+            let show = |c: &Candidate| format!("(carry {}, leak {:.2})", c.carry, c.leak.to_f64());
+            println!(
+                "  acting at the end: H0 {}  H {}  seed from FIT {}",
+                show(&h0.acting[&(lane_no as u8)]),
+                show(&h.acting[&(lane_no as u8)]),
+                show(&earlier.acting[&(lane_no as u8)])
+            );
+            let pop = h.learned[&key(lane_no as u8)].population();
+            println!(
+                "  population after H: mean {:.4} streams {}  replay W {} H0 {} H {}",
+                pop.alpha().to_f64() / (pop.alpha().to_f64() + pop.beta().to_f64()),
+                pop.streams(),
+                w.replays,
+                h0.replays,
+                h.replays
+            );
+        }
+    }
+    ExitCode::SUCCESS
+}

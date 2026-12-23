@@ -605,8 +605,10 @@ fn width_one_serialises_and_is_recorded() {
     }
 }
 
-/// A step's logged `encode_ns` over its rows reaches the next ask of the
-/// width, with the width that planned it; a step with `encode_ns` 0 does not.
+/// A decode step's logged `encode_ns` over its rows reaches the next ask of
+/// the width, with the width that planned it; a prompt step's does not
+/// (packet INT-7: it is filed under its own kind), and a step with
+/// `encode_ns` 0 is no measurement of any kind.
 #[test]
 fn the_width_rule_reads_measured_steps_from_the_log_only() {
     let mut k = cfg(false, false);
@@ -643,23 +645,35 @@ fn the_width_rule_reads_measured_steps_from_the_log_only() {
     for id in 1..=3u64 {
         s.submit(req(id, vec![id as u32; 4], 3)).unwrap();
     }
-    let p = s.next_step().unwrap().unwrap();
-    let mut r = result_of(&p, &scripted_answers(&p));
-    r.encode_ns = 1_001;
-    s.complete_step(r).unwrap();
-    let p = s.next_step().unwrap().unwrap();
-    let r = result_of(&p, &scripted_answers(&p));
-    s.complete_step(r).unwrap();
+    // Two prompts of four tokens, then two decode steps of two rows.
+    for encode_ns in [8_001, 1_001, 0] {
+        let p = s.next_step().unwrap().unwrap();
+        let mut r = result_of(&p, &scripted_answers(&p));
+        r.encode_ns = encode_ns;
+        s.complete_step(r).unwrap();
+    }
     let _ = s.next_step().unwrap();
     let seen = fixed.seen.borrow();
     assert!(seen[0].1.is_empty());
+    assert!(seen[1].1.is_empty(), "a prompt step is not a width's cost");
     assert_eq!(
-        seen[1].1,
+        seen[2].1,
         vec![crate::policy::WidthObservation {
             plan_width: 2,
             rows: 2,
             ns_per_row: 500,
         }]
     );
-    assert!(seen[2].1.is_empty(), "encode_ns 0 is no measurement");
+    assert!(seen[3].1.is_empty(), "encode_ns 0 is no measurement");
+    use crate::policy::{RowCost, RowKind};
+    let cost = |kind, mean_ns_per_row| RowCost {
+        kind,
+        rows: 2,
+        count: 1,
+        mean_ns_per_row,
+    };
+    assert_eq!(
+        s.core().row_costs(),
+        vec![cost(RowKind::Decode, 500), cost(RowKind::Prompt, 4_000)]
+    );
 }

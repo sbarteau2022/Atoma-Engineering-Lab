@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <iostream>
 #include <cstring>
@@ -1375,6 +1376,28 @@ PagedPipelineMax pipeline_maximum(
     row.maximum = static_cast<int>(pso_thread_maximum(pso));
     cache.emplace(key, row);
     return row;
+}
+
+#elif defined(RT_METAL_TEXT)
+
+// The Metal text capture (rt_mlx_device.h) has no pipeline to ask. Every kernel is given the 1,024 threads a
+// threadgroup can hold; RT_METAL_TEXT_PASS1_THREADS lowers it for the first pass, whose tiled kernels are launched
+// only when the plain one does not fit.
+PagedPipelineMax pipeline_maximum(
+    const char* site, const mx::fast::CustomKernelFunction&, const std::vector<mx::array>&,
+    const std::vector<mx::Shape>&, const std::vector<mx::Dtype>&,
+    const std::vector<std::pair<std::string, mx::fast::TemplateArg>>&) {
+    const std::string at(site);
+    const char* set = std::getenv("RT_METAL_TEXT_PASS1_THREADS");
+    const bool first_pass = at.rfind("vec2p1", 0) == 0 || at.rfind("rows", 0) == 0;
+    if (!set || !first_pass) return {at, 1024};
+    // A value that is not a whole number from 1 to 1,024 is refused by name, never read as 0 (atoi).
+    char* end = nullptr;
+    const long threads = std::strtol(set, &end, 10);
+    if (end == set || *end != '\0' || threads < 1 || threads > 1024)
+        throw std::invalid_argument("pipeline_maximum: RT_METAL_TEXT_PASS1_THREADS is not a whole number from 1 to 1024 (value=" +
+                                    std::string(set) + ")");
+    return {at, static_cast<int>(threads)};
 }
 
 #else

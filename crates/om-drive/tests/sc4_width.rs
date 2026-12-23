@@ -323,7 +323,12 @@ fn with_r035_quoted_costs_the_width_settles_low() {
     assert_eq!((from, at), PIN_R035, "the measured settling moved");
 }
 
-const PIN_R035: (usize, u32) = (3, 1);
+/// INT-7 (2026-12-23, width policy version 3): the cost is read from decode
+/// steps only, so each first answer stays until a decode step is measured
+/// under it. MEASURED: answers 1, 1, 2, 2, 4, 4, 4, then 1 from ask 7 to the
+/// end of 86 asks; priced 4.084 s over 86 steps against `fcfs-lane`'s
+/// 3.966 s. Version 2 read the prompt steps as well and settled from ask 3.
+const PIN_R035: (usize, u32) = (7, 1);
 
 // ------------------------------------------------- P1 and mixed lanes
 
@@ -435,7 +440,14 @@ fn p1_and_mixed_lanes_under_the_width_policy() {
     );
 }
 
-const PIN_WIDTH: (u64, u64, u64, u64, u64, u64, u64) = (86, 2, 1, 33, 79, 1, 1);
+/// INT-7 (2026-12-23, width policy version 3, decode steps only; the traces
+/// and the table are unchanged). MEASURED: P1 91 steps, 2 preemptions, worst
+/// victim 1, 28 computed tokens thrown away, the width settled at 1 from ask
+/// 15. Mixed: 32 steps (version 2: 79), interactive TTFT 1, 2 preemptions
+/// (`fcfs-lane`'s own 2), settled at 1 from ask 28. Every prediction above
+/// still holds: more steps than `fcfs-lane` on both, at most 5 preemptions
+/// on P1, TTFT at most 3. Version 2 measured (86, 2, 1, 33, 79, 1, 1).
+const PIN_WIDTH: (u64, u64, u64, u64, u64, u64, u64) = (91, 2, 1, 28, 32, 1, 2);
 
 // ------------------------------------------- INT-4: learned width costs
 
@@ -542,7 +554,13 @@ fn h_int_3_a_seeded_run_holds_the_best_width_sooner_and_replays() {
 fn a_wrong_seed_is_corrected_by_measurement() {
     let f = Fixture::new(false);
     let wrong = seeds(&[(1, 1_000), (2, 5_000), (4, 700)]);
-    let m = drive_width(&f, long_load(), Some(wrong), "int4-wrong");
+    // Prompts of one token: every step is a decode step, so every ask
+    // follows a measured step and the bound below counts asks (packet INT-7:
+    // a prompt chunk is no cost of a width).
+    let load = at0((1..=40u64)
+        .map(|id| request(id, prompt(id as u32, 1), 16))
+        .collect());
+    let m = drive_width(&f, load, Some(wrong), "int4-wrong");
     let at = holds(&m.widths);
     println!(
         "wrong seed: width {BEST} held from ask {at} of {}",
@@ -621,9 +639,11 @@ fn altered_or_removed_seeds_are_refused_by_name() {
     assert!(e.contains("are not the ones"), "{e}");
 }
 
-/// Without seeds the policy is the one of before: its text and its digest.
+/// Without seeds the policy is its own rules before the wrapped policy's:
+/// its text and its digest, version 3 since packet INT-7 (version 2 was
+/// 04987cf5...8e25).
 #[test]
-fn the_unseeded_width_policy_digest_is_unchanged() {
+fn the_unseeded_width_policy_has_its_pinned_digest() {
     let inner = om_sched::Policy::rules(&om_sched::FcfsLane);
     let text = om_drive::width::width_rules(inner, None);
     assert_eq!(text, format!("{}{inner}", om_drive::width::WIDTH_OWN_RULES));
@@ -637,7 +657,7 @@ fn the_unseeded_width_policy_digest_is_unchanged() {
     println!("unseeded width policy digest {digest}");
     assert_eq!(
         digest.to_string(),
-        "04987cf51de1ffe2207bc9f76beef22c4174a1fb35b38013992cc7634db98e25"
+        "eaacaaa6823f4f26bd1b46cd6606fd7ff1bc3a425161a7c305fdffe2d96abeaa"
     );
     let seeded = om_drive::width::width_rules(inner, Some(&seeds(&[(2, 400)])));
     assert!(
@@ -694,6 +714,27 @@ fn width_costs_are_per_row_and_skip_unmeasured_steps() {
         (Some(&400), None),
         "{costs:?}"
     );
+    // Packet INT-7: the prompt steps of the same run are filed apart, at the
+    // same table's price for their rows, and are no cost of a width.
+    use om_sched::policy::RowKind;
+    let all = om_drive::run::row_costs(&m.record.dir, &m.record.manifest).unwrap();
+    let prompt_at_2 = all
+        .iter()
+        .find(|c| c.kind == RowKind::Prompt && c.rows == 2)
+        .expect("a prompt step of two rows");
+    assert_eq!(prompt_at_2.mean_ns_per_row, 400);
+    let decode_steps: u64 = all
+        .iter()
+        .filter(|c| c.kind == RowKind::Decode)
+        .map(|c| c.count)
+        .sum();
+    let width_steps: u64 = om_drive::run::width_costs(&m.record.dir, &m.record.manifest)
+        .unwrap()
+        .iter()
+        .map(|c| c.count)
+        .sum();
+    assert_eq!(width_steps, decode_steps);
+    assert!(all.iter().all(|c| c.kind != RowKind::Verify), "{all:?}");
 }
 
 #[test]

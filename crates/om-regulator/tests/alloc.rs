@@ -20,6 +20,7 @@ use om_ir::regulator::{
     Decision, DecisionPoint, Mode, ObservationSource, PlanAction, PlanCost, PlanOption, SeqId,
     SkipReason, Subject, ThrottleRule, VerifierReceipt, VerifierVerdict, Q32_31,
 };
+use om_regulator::learning::Learning;
 use om_regulator::Regulator;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -147,8 +148,18 @@ fn the_counter_counts() {
 #[test]
 fn observe_skip_and_decide_allocate_nothing_after_admit_in_every_mode() {
     for mode in [Mode::Off, Mode::Shadow, Mode::Acting] {
-        for rule in [ThrottleRule::StrainedBand, ThrottleRule::Proportional] {
-            let mut reg = Regulator::new(policy(mode, rule));
+        // Packet J-11: with history too (the fourth pass), where every
+        // candidate is stepped and Release writes the population.
+        for (rule, learning) in [
+            (ThrottleRule::StrainedBand, Learning::Withheld),
+            (ThrottleRule::Proportional, Learning::Withheld),
+            (ThrottleRule::Proportional, Learning::Select),
+        ] {
+            let mut reg = Regulator::with_learning(
+                policy(mode, rule),
+                learning,
+                &std::collections::BTreeMap::new(),
+            );
             let keys = [key(1), key(2), key(3)];
             // Admit is where entries are allocated, and it does allocate.
             let before_admit = allocations();
@@ -210,7 +221,7 @@ fn observe_skip_and_decide_allocate_nothing_after_admit_in_every_mode() {
             let used = allocations() - before;
             assert_eq!(
                 used, 0,
-                "{mode:?}/{rule:?}: {used} heap allocations in 20,000 event pairs (sink {sink})"
+                "{mode:?}/{rule:?}/{learning:?}: {used} heap allocations in 20,000 event pairs (sink {sink})"
             );
             // The calls did work.
             if mode == Mode::Off {
