@@ -90,6 +90,48 @@ fn unjailed_the_shell_and_the_plan_text_are_those_of_before() {
     );
 }
 
+/// PR-COORD-1 run 2's audit (2026-12-23): runs shared `/tmp`, and `om-loop
+/// arms` lays out every task's fresh copy of a cell at the cell's start, so a
+/// run could read and write the copy of a task beside it. Laid out the same
+/// way (`CELL/a` beside `CELL/b/work`), the jailed run reaches neither the
+/// other copy nor `/tmp`, and its `$TMPDIR` is its own.
+#[test]
+fn a_jailed_run_reaches_neither_the_copy_beside_it_nor_the_shared_tmp() {
+    let dir = TempDir::new("jail-cell");
+    let cell = dir.path().join("cell");
+    let other = cell.join("b/work");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("wiring.rs"), "fresh\n").unwrap();
+    let shared_tmp = std::env::temp_dir().join(format!(
+        "om-jail-shared-{}-{}",
+        std::process::id(),
+        dir.path().file_name().unwrap().to_string_lossy()
+    ));
+    let _ = std::fs::remove_file(&shared_tmp);
+    let script = format!(
+        "call\tc1\tshell\t{{\"script\":\"cat ../../b/work/wiring.rs > got; echo x >> ../../b/work/wiring.rs; echo t > {}; echo t > $TMPDIR/own\"}}",
+        shared_tmp.display()
+    );
+    let peer = Peer::start(&[&script, "finish-call"]);
+    let out = cell.join("a");
+    ok(&record(
+        &peer,
+        &out,
+        &task_file(&dir),
+        &["--context-window", "8192", "--tokens-unlimited"],
+    ));
+    assert_eq!(std::fs::read_to_string(out.join("work/got")).unwrap(), "");
+    assert_eq!(
+        std::fs::read_to_string(other.join("wiring.rs")).unwrap(),
+        "fresh\n"
+    );
+    assert!(!shared_tmp.exists(), "{}", shared_tmp.display());
+    assert_eq!(
+        std::fs::read_to_string(out.join("shell-tmp/own")).unwrap(),
+        "t\n"
+    );
+}
+
 #[test]
 fn a_shell_write_grant_reaches_its_path_and_no_other() {
     let dir = TempDir::new("jail-grant");
