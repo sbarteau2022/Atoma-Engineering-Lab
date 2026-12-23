@@ -149,14 +149,24 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
         v
     };
     assert_eq!(names(&out), names(&before));
-    // run.txt: the same lines but the log head.
+    // run.txt: the same lines but the log head, and the `shell-confinement:`
+    // line (finding H-05, 2026-12-23), which states what the build before
+    // did not record: both layers of the shell's confinement. Since then a
+    // call also ends its process tree (finding H-04), so the line is checked
+    // here rather than compared.
     let strip = |t: String| -> Vec<String> {
         t.lines()
-            .filter(|l| !l.starts_with("log_head: "))
+            .filter(|l| !l.starts_with("log_head: ") && !l.starts_with("shell-confinement: "))
             .map(str::to_string)
             .collect()
     };
-    assert_eq!(strip(run_txt(&out)), strip(run_txt(&before)));
+    let now = run_txt(&out);
+    assert_eq!(strip(now.clone()), strip(run_txt(&before)));
+    assert!(
+        now.lines().any(|l| l
+            == "shell-confinement: plan-arguments=unconfined os=none (--unjailed-shell) process-tree=ended-with-each-call"),
+        "{now}"
+    );
 
     // The log of the build before replays to its own head with this build's
     // loop, so its chain is still what this code mints for those inputs.
@@ -178,6 +188,10 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
         env: vec![(b"PATH".to_vec(), b"/usr/bin:/bin:/usr/local/bin".to_vec())],
         max_output_bytes: 1 << 20,
     })
+    .unwrap()
+    // Finding H-04: om-loop's shell ends each call's process tree, and the
+    // executor's identity says so (scheme `-tree-v1`).
+    .supervised()
     .unwrap()
     .identity();
     for e in log_now.entries() {

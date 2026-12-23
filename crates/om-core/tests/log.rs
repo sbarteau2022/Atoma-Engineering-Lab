@@ -555,7 +555,7 @@ fn forged_frame_structure_is_refused() {
         "{m}"
     );
     let mut v = bytes.clone();
-    v[11] = 2;
+    v[11] = 3;
     let m = CoreLog::decode_verified(&v, l.head())
         .unwrap_err()
         .to_string();

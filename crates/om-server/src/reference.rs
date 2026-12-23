@@ -102,6 +102,11 @@ pub struct ReferenceConfig {
     /// and restore them from (`--restore-points`, stage OFF, ONE_MIND.md
     /// §3.4.5.6). Off (`None`) by default: evicted checkpoints are dropped.
     pub restore_points: Option<PathBuf>,
+    /// Steps between run-journal checkpoints (packet WAL-1,
+    /// `--checkpoint-every`, default 1). The run record is written into the
+    /// run directory as the run goes; a run that dies keeps its record up to
+    /// the last checkpoint, which `verify-run --unclosed` checks.
+    pub checkpoint_every: u32,
 }
 
 impl Default for ReferenceConfig {
@@ -120,6 +125,7 @@ impl Default for ReferenceConfig {
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
             width_costs: None,
             restore_points: None,
+            checkpoint_every: 1,
         }
     }
 }
@@ -268,6 +274,7 @@ pub fn start(
         attached: attached_entries()?,
         planned: Vec::new(),
         restore_points: cfg.restore_points.clone(),
+        checkpoint_every: cfg.checkpoint_every,
     };
     Backend::start(EngineKind::Reference, identity, spec, backend, run_dir)
 }

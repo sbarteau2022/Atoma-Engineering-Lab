@@ -24,7 +24,9 @@
 //! # The manifest's encoding
 //!
 //! Integers are little endian. Version 2 added the forward log and
-//! version 3 the activation. A manifest of another version is refused by name.
+//! version 3 the activation. A manifest of version 2, from a run made before
+//! activations were recorded, is still read: it states none, so nothing is
+//! compared with the one the caller states. Version 1 is refused by name.
 //!
 //! ```text
 //! manifest = "om-drive-run-manifest" (21 bytes)  version:u16 (=3)
@@ -81,6 +83,7 @@
 
 use crate::activation::{logged_entries, Activation, ActivationEntry};
 use crate::config::{DriveConfig, EngineSpec, LengthHistory, SchedPolicy};
+use crate::journal::{read_checkpoints, Checkpoint, FILE_CHECKPOINTS, FILE_FAULT, LOG_FILES};
 // `ForwardEnv` lets a caller inject a substrate, an accelerator, a kernel
 // registry or model needs. It is reachable from outside the crate only
 // under the `test-seam` feature (off by default; see Cargo.toml).
@@ -126,6 +129,8 @@ use std::path::{Path, PathBuf};
 
 pub const MANIFEST_MAGIC: &[u8; 21] = b"om-drive-run-manifest";
 pub const MANIFEST_VERSION: u16 = 3;
+/// The version before the activation; still read.
+pub const MANIFEST_VERSION_2: u16 = 2;
 const MANIFEST_DIGEST_DOMAIN: &[u8] = b"om-drive-run-manifest-digest-v1";
 
 pub const FILE_INPUTS: &str = "inputs.log";
@@ -162,6 +167,9 @@ pub struct RunCounts {
 /// What binds the four logs of a run together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunManifest {
+    /// [`MANIFEST_VERSION`] in a run this build writes; [`MANIFEST_VERSION_2`]
+    /// in an older one, which has no `activation` field.
+    pub version: u16,
     pub heads: RunHeads,
     /// The digest of the identity the core log was written under.
     pub identity: Digest32,
@@ -192,12 +200,21 @@ const BODY_LEN: usize = 21 + 2 + 8 * 32 + 1 + 4 + 5 * 8 + 1 + 32;
 /// The whole encoding.
 pub const MANIFEST_LEN: usize = BODY_LEN + 32;
 
+/// Bytes before the digest in a manifest of `version`.
+const fn body_len(version: u16) -> usize {
+    if version == MANIFEST_VERSION_2 {
+        BODY_LEN - 33
+    } else {
+        BODY_LEN
+    }
+}
+
 impl RunManifest {
     /// The canonical encoding, the digest last.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(MANIFEST_LEN);
         out.extend_from_slice(MANIFEST_MAGIC);
-        out.extend_from_slice(&MANIFEST_VERSION.to_le_bytes());
+        out.extend_from_slice(&self.version.to_le_bytes());
         for d in [
             self.heads.input,
             self.heads.decision,
@@ -221,8 +238,10 @@ impl RunManifest {
         ] {
             out.extend_from_slice(&n.to_le_bytes());
         }
-        out.push(u8::from(self.activation.is_some()));
-        out.extend_from_slice(&self.activation.map_or([0u8; 32], |d| d.0));
+        if self.version != MANIFEST_VERSION_2 {
+            out.push(u8::from(self.activation.is_some()));
+            out.extend_from_slice(&self.activation.map_or([0u8; 32], |d| d.0));
+        }
         let digest = manifest_digest(&out);
         out.extend_from_slice(&digest.0);
         out
@@ -232,19 +251,19 @@ impl RunManifest {
     pub fn digest(&self) -> Digest32 {
         let bytes = self.encode();
         let mut d = [0u8; 32];
-        d.copy_from_slice(&bytes[BODY_LEN..]);
+        d.copy_from_slice(&bytes[body_len(self.version)..]);
         Digest32(d)
     }
 
     /// Reads a manifest and checks its own digest. Returns the manifest.
     pub fn decode(bytes: &[u8]) -> Result<RunManifest, OmError> {
         let site = "drive.manifest";
-        let not_the_length = || {
+        let not_the_length = |expected: usize| {
             refuse(
                 site,
                 "the manifest is not the length of the encoding",
                 format!(
-                    "file={FILE_MANIFEST}, offset=0, length={}, expected={MANIFEST_LEN}",
+                    "file={FILE_MANIFEST}, offset=0, length={}, expected={expected}",
                     bytes.len()
                 ),
             )
@@ -252,7 +271,7 @@ impl RunManifest {
         // The magic and the version come first: an older manifest is shorter,
         // and is refused as what it is.
         if bytes.len() < 23 {
-            return Err(not_the_length());
+            return Err(not_the_length(MANIFEST_LEN));
         }
         if &bytes[..21] != MANIFEST_MAGIC {
             return Err(refuse(
@@ -262,24 +281,25 @@ impl RunManifest {
             ));
         }
         let version = u16::from_le_bytes([bytes[21], bytes[22]]);
-        if version != MANIFEST_VERSION {
+        if version != MANIFEST_VERSION && version != MANIFEST_VERSION_2 {
             return Err(refuse(
                 site,
                 "the manifest is another version",
                 format!("file={FILE_MANIFEST}, offset=21, version={version}, expected={MANIFEST_VERSION}"),
             ));
         }
-        if bytes.len() != MANIFEST_LEN {
-            return Err(not_the_length());
+        let body = body_len(version);
+        if bytes.len() != body + 32 {
+            return Err(not_the_length(body + 32));
         }
-        let stored = &bytes[BODY_LEN..];
-        let computed = manifest_digest(&bytes[..BODY_LEN]);
+        let stored = &bytes[body..];
+        let computed = manifest_digest(&bytes[..body]);
         if stored != computed.0 {
             return Err(refuse(
                 site,
                 "the manifest's own digest does not match its bytes",
                 format!(
-                    "file={FILE_MANIFEST}, offset={BODY_LEN}, stored={}, computed={computed}",
+                    "file={FILE_MANIFEST}, offset={body}, stored={}, computed={computed}",
                     Digest32(
                         stored
                             .try_into()
@@ -319,8 +339,13 @@ impl RunManifest {
             at += 8;
         }
         let mut activation = [0u8; 32];
-        activation.copy_from_slice(&bytes[at + 1..at + 33]);
-        let activation = match bytes[at] {
+        let tag = if version == MANIFEST_VERSION_2 {
+            0
+        } else {
+            activation.copy_from_slice(&bytes[at + 1..at + 33]);
+            bytes[at]
+        };
+        let activation = match tag {
             0 if activation == [0; 32] => None,
             1 => Some(Digest32(activation)),
             tag => {
@@ -332,6 +357,7 @@ impl RunManifest {
             }
         };
         Ok(RunManifest {
+            version,
             heads: RunHeads {
                 input: digest_at(0),
                 decision: digest_at(1),
@@ -385,19 +411,10 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), OmError> {
         .map_err(|e| io("cannot write the file", e))
 }
 
-pub(crate) fn write_run(logs: Logs, ms_per_tick: u32, dir: &Path) -> Result<RunRecord, OmError> {
-    fs::create_dir_all(dir).map_err(|e| {
-        refuse(
-            "drive.run",
-            "cannot create the run directory",
-            format!("path={}, error=\"{e}\"", dir.display()),
-        )
-    })?;
-    let inputs = logs.inputs.encode();
-    let decisions = logs.decisions.encode();
-    let regulator = logs.regulator.encode();
-    let forward = logs.forward.encode();
-    let manifest = RunManifest {
+/// The manifest of a run's logs as they stand.
+pub(crate) fn manifest_of(logs: &Logs, ms_per_tick: u32) -> RunManifest {
+    RunManifest {
+        version: MANIFEST_VERSION,
         heads: RunHeads {
             input: logs.inputs.head(),
             decision: logs.decisions.head(),
@@ -418,7 +435,22 @@ pub(crate) fn write_run(logs: Logs, ms_per_tick: u32, dir: &Path) -> Result<RunR
             forward_records: logs.forward.len() as u64,
         },
         activation: logs.activation.as_ref().map(Activation::digest),
-    };
+    }
+}
+
+pub(crate) fn write_run(logs: Logs, ms_per_tick: u32, dir: &Path) -> Result<RunRecord, OmError> {
+    fs::create_dir_all(dir).map_err(|e| {
+        refuse(
+            "drive.run",
+            "cannot create the run directory",
+            format!("path={}, error=\"{e}\"", dir.display()),
+        )
+    })?;
+    let inputs = logs.inputs.encode();
+    let decisions = logs.decisions.encode();
+    let regulator = logs.regulator.encode();
+    let forward = logs.forward.encode();
+    let manifest = manifest_of(&logs, ms_per_tick);
     write_new(&dir.join(FILE_INPUTS), &inputs)?;
     write_new(&dir.join(FILE_DECISIONS), &decisions)?;
     let head = logs.core.write_new(&dir.join(FILE_CORE))?;
@@ -508,6 +540,8 @@ fn check_activation(
     }
     match (&recorded, now) {
         (None, None) => Ok(None),
+        // The run was made before activations were recorded.
+        (None, Some(_)) if manifest.version == MANIFEST_VERSION_2 => Ok(None),
         (Some(a), None) => at(
             "the run records an activation and the caller states none",
             format!("offset=0, recorded={}", a.digest()),
@@ -834,14 +868,15 @@ pub fn run_with_env(
 /// when it was not the one. `attached` is the attached part of the run's
 /// activation as the caller computes it now, from the engine it attached:
 /// any entry that differs is refused, and so is `None` for a run that
-/// records an activation.
+/// records an activation. A run of manifest version 2 predates activations:
+/// it verifies whatever the caller states, and records none.
 pub fn verify_run(
     dir: &Path,
     expected_manifest_digest: Digest32,
     spec: &EngineSpec,
     attached: Option<&[ActivationEntry]>,
 ) -> Result<Verified, OmError> {
-    verify_run_inner(dir, expected_manifest_digest, spec, attached, None)
+    verify_run_inner(dir, expected_manifest_digest, spec, attached, None, None)
 }
 
 /// As [`verify_run`], using `env` for the forward-pass enumerator (machine
@@ -854,24 +889,165 @@ pub fn verify_run_with(
     spec: &EngineSpec,
     env: &ForwardEnv,
 ) -> Result<Verified, OmError> {
-    verify_run_inner(dir, expected_manifest_digest, spec, None, Some(env))
+    verify_run_inner(dir, expected_manifest_digest, spec, None, Some(env), None)
 }
 
+/// What [`verify_unclosed`] found and checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedUnclosed {
+    /// The replay up to the last whole checkpoint, as [`verify_run`] reports
+    /// it; its manifest is the checkpoint's.
+    pub verified: Verified,
+    /// The last whole checkpoint, and its digest.
+    pub checkpoint: Checkpoint,
+    pub checkpoint_digest: Digest32,
+    /// Whole checkpoints in the file.
+    pub checkpoints: usize,
+    /// Bytes of a checkpoint the run was writing when it stopped (dropped).
+    pub torn_checkpoint_bytes: usize,
+    /// Bytes each log file holds past the checkpoint (inputs, decisions,
+    /// core, regulator, forward): frames written after it, not verified.
+    pub bytes_past_checkpoint: [u64; 5],
+    /// The text of `fault.txt` when the run stopped on a fault; `None` when
+    /// it ended with no word (a kill, a power loss).
+    pub fault: Option<String>,
+}
+
+/// Packet WAL-1. Verifies a run that did not close (no `manifest.bin`): one
+/// that stopped on a fault, or was killed. Reads `checkpoints.log` (see
+/// [`crate::journal`]), takes the last whole checkpoint, cuts each log at the
+/// length it states, and checks the record as [`verify_run`] does against
+/// that checkpoint's manifest, with two differences an unclosed run needs: a
+/// request may have steps and no request receipt yet, and plans may be in
+/// flight at the end (each is handed to the replay's engine where the run
+/// handed it over, and not finished).
+///
+/// There is no digest the caller holds: this proves the record consistent
+/// and its replay equal, not that it is the record the server wrote. The
+/// caller can compare [`VerifiedUnclosed::checkpoint_digest`] with one it
+/// kept. A closed run is refused: verify it with its manifest digest.
+pub fn verify_unclosed(
+    dir: &Path,
+    spec: &EngineSpec,
+    attached: Option<&[ActivationEntry]>,
+) -> Result<VerifiedUnclosed, OmError> {
+    verify_unclosed_inner(dir, spec, attached, None)
+}
+
+/// As [`verify_unclosed`] with `env` for the forward-pass enumerator. Only
+/// under the `test-seam` feature.
+#[cfg(feature = "test-seam")]
+pub fn verify_unclosed_with(
+    dir: &Path,
+    spec: &EngineSpec,
+    env: &ForwardEnv,
+) -> Result<VerifiedUnclosed, OmError> {
+    verify_unclosed_inner(dir, spec, None, Some(env))
+}
+
+fn verify_unclosed_inner(
+    dir: &Path,
+    spec: &EngineSpec,
+    attached: Option<&[ActivationEntry]>,
+    env: Option<&ForwardEnv>,
+) -> Result<VerifiedUnclosed, OmError> {
+    if dir.join(FILE_MANIFEST).exists() {
+        return Err(refuse(
+            "drive.verify",
+            "the run closed: verify it with the manifest digest it was given",
+            format!("file={FILE_MANIFEST}"),
+        ));
+    }
+    let found = read_checkpoints(dir)?;
+    let Some(last) = found.all.last().copied() else {
+        return Err(refuse(
+            "drive.verify",
+            "the run has no whole checkpoint",
+            format!("file={FILE_CHECKPOINTS}, torn_bytes={}", found.torn_bytes),
+        ));
+    };
+    let mut past = [0u64; 5];
+    for (k, file) in LOG_FILES.iter().enumerate() {
+        let len = fs::metadata(dir.join(file)).map(|m| m.len()).map_err(|e| {
+            refuse(
+                "drive.verify",
+                "cannot read the file",
+                format!("file={file}, error=\"{e}\""),
+            )
+        })?;
+        if len < last.lengths[k] {
+            return Err(refuse(
+                "drive.verify",
+                "a log holds fewer bytes than its last checkpoint states",
+                format!("file={file}, bytes={len}, checkpoint={}", last.lengths[k]),
+            ));
+        }
+        past[k] = len - last.lengths[k];
+    }
+    let fault = match fs::read_to_string(dir.join(FILE_FAULT)) {
+        Ok(t) => Some(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(refuse(
+                "drive.verify",
+                "cannot read the file",
+                format!("file={FILE_FAULT}, error=\"{e}\""),
+            ))
+        }
+    };
+    let digest = last.manifest.digest();
+    let verified = verify_run_inner(dir, digest, spec, attached, env, Some(&last))?;
+    Ok(VerifiedUnclosed {
+        verified,
+        checkpoint_digest: last.digest(),
+        checkpoint: last,
+        checkpoints: found.all.len(),
+        torn_checkpoint_bytes: found.torn_bytes,
+        bytes_past_checkpoint: past,
+        fault,
+    })
+}
+
+/// `unclosed`: the checkpoint an unclosed run is verified up to (packet
+/// WAL-1); its manifest stands for `manifest.bin` and each log is cut at the
+/// length it states.
 fn verify_run_inner(
     dir: &Path,
     expected_manifest_digest: Digest32,
     spec: &EngineSpec,
     attached: Option<&[ActivationEntry]>,
     env: Option<&ForwardEnv>,
+    unclosed: Option<&Checkpoint>,
 ) -> Result<Verified, OmError> {
-    let manifest_bytes = read(dir, FILE_MANIFEST)?;
-    let manifest = RunManifest::decode(&manifest_bytes)?;
+    let manifest = match unclosed {
+        None => RunManifest::decode(&read(dir, FILE_MANIFEST)?)?,
+        Some(c) => c.manifest,
+    };
+    // A closed run's logs are read whole; an unclosed one's up to its
+    // checkpoint.
+    let read = |dir: &Path, file: &str| -> Result<Vec<u8>, OmError> {
+        let mut bytes = read(dir, file)?;
+        if let Some(c) = unclosed {
+            let k = LOG_FILES.iter().position(|f| *f == file).unwrap_or(0);
+            let len = usize::try_from(c.lengths[k]).unwrap_or(usize::MAX);
+            if bytes.len() < len {
+                return Err(refuse(
+                    "drive.verify",
+                    "a log holds fewer bytes than its last checkpoint states",
+                    format!("file={file}, bytes={}, checkpoint={len}", bytes.len()),
+                ));
+            }
+            bytes.truncate(len);
+        }
+        Ok(bytes)
+    };
     if manifest.digest() != expected_manifest_digest {
         return Err(refuse(
             "drive.verify",
             "the manifest is not the one the caller holds",
             format!(
-                "file={FILE_MANIFEST}, offset={BODY_LEN}, held={expected_manifest_digest}, found={}",
+                "file={FILE_MANIFEST}, offset={}, held={expected_manifest_digest}, found={}",
+                body_len(manifest.version),
                 manifest.digest()
             ),
         ));
@@ -882,8 +1058,12 @@ fn verify_run_inner(
     let decisions =
         DecisionLog::decode_verified(&read(dir, FILE_DECISIONS)?, manifest.heads.decision)
             .map_err(|e| named(FILE_DECISIONS, e))?;
-    let recorded = CoreLog::decode_verified(&read(dir, FILE_CORE)?, manifest.heads.core)
-        .map_err(|e| named(FILE_CORE, e))?;
+    let core_bytes = read(dir, FILE_CORE)?;
+    let recorded = match unclosed {
+        None => CoreLog::decode_verified(&core_bytes, manifest.heads.core),
+        Some(_) => CoreLog::decode_verified_unclosed(&core_bytes, manifest.heads.core),
+    }
+    .map_err(|e| named(FILE_CORE, e))?;
     let reg_log =
         RegulatorLog::decode_verified(&read(dir, FILE_REGULATOR)?, manifest.heads.regulator)
             .map_err(|e| named(FILE_REGULATOR, e))?;
@@ -1142,6 +1322,8 @@ fn verify_run_inner(
         spec.draft.clone(),
     )
     .map_err(|e| named(FILE_INPUTS, e))?;
+    pipe.record_states_as(recorded.states())
+        .map_err(|e| named(FILE_CORE, e))?;
     // The scheduler policy's digest hashes the draft rule (packet B1-LANE):
     // a replay without the run's draft lane, or with another length, is
     // another policy, and is named as that before the Open is compared.
@@ -1264,6 +1446,12 @@ fn verify_run_inner(
                 check(&pipe, i)?;
                 if let Output::Plan { plan, .. } = out {
                     match outcome_of(plan.plan_id(), i + 1) {
+                        // Packet WAL-1. The run stopped with this plan in
+                        // flight: it was handed over, as here, and never
+                        // finished.
+                        None if unclosed.is_some() => {
+                            pipe.submit(&plan).map_err(|e| named("engine", e))?
+                        }
                         None => {
                             return Err(refuse(
                                 "drive.verify",
@@ -1370,7 +1558,7 @@ fn verify_run_inner(
             }
         }
     }
-    if let Some(p) = in_flight.front() {
+    if let Some(p) = in_flight.front().filter(|_| unclosed.is_none()) {
         return Err(refuse(
             "drive.verify",
             "the log ends with a plan whose result was never logged",

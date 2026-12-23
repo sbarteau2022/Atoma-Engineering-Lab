@@ -632,7 +632,15 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
                 let err = |e: om_ir::OmError| format!("{cname}: the coordinator: {e}");
                 let mut side = SpoolCoordinator::open(&spool, &agents).map_err(err)?;
                 let store = DirStore::open(out.join(&cname).join("coord/store")).map_err(err)?;
-                let mut c = Coordinator::open(dc.coordinator, &agents, store, None).map_err(err)?;
+                // Findings H-01/H-03: the chain is journaled as it is minted.
+                let mut c = Coordinator::open_journaled(
+                    dc.coordinator,
+                    &agents,
+                    store,
+                    None,
+                    &out.join(&cname).join("coord/coord.log"),
+                )
+                .map_err(err)?;
                 let exits = {
                     let mut pump =
                         || -> Result<(), String> { c.pump(&mut side).map(|_| ()).map_err(err) };
@@ -647,10 +655,7 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
                 };
                 c.pump(&mut side).map_err(err)?;
                 let closed = c.close().map_err(err)?;
-                let head = closed
-                    .log
-                    .write_new(&out.join(&cname).join("coord/coord.log"))
-                    .map_err(err)?;
+                let head = closed.log.head();
                 fs::write(
                     out.join(&cname).join("coord/coord.head"),
                     format!("{head}\n"),

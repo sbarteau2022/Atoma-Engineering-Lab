@@ -1,0 +1,32 @@
+PR-COORD-1 live run 4: settings fixed BEFORE any model call (2026-12-23, after 12:47Z)
+
+1. Why a new run. Run 3 (run-3/PREREG.txt) is void: Beam's daily output allowance (1M tokens)
+   was used up and stays used up until 2026-12-24 00:00Z (re-checked 12:47Z: HTTP 429
+   daily_allowance_exhausted). Stewart asked at 12:47Z to rerun now. The frozen block lets the
+   live-runs thread pick the model, provided every arm uses the same one. Run 4 therefore uses
+   NVIDIA nvidia/nemotron-3.5-super-vl-120b-a12b (Stewart's pick for NVIDIA runs, 2026-12-21),
+   which answered 200 at 12:48Z. Section 7 of run-3/PREREG.txt (Beam after 00:00Z) is
+   superseded by this file; a Beam run, if wanted, is a later run with its own preregistration.
+2. Build: om-loop and om-server from main d46c4cc7 (PR 186 jailed shell), the same binaries
+   as run 3 (/opt/coord1/bin, om-loop sha256 46e0df4f...). Nothing is rebuilt.
+3. Template: run-4/template.txt = run-3/template.txt with only the model id and
+   --context-window 262144 (the hosted window recorded in har1-api/PREREG-pass2.txt 1d)
+   changed. Coordinator: run-4/coord.txt = run-3/coord.txt, unchanged.
+4. Relay: om-server relay to https://integrate.api.nvidia.com/v1, record kept, timeout 1800 s.
+   The key is injected by the environment proxy; no key is in any file.
+5. Task set, arms, order, confinement (iptables owner rules + Landlock jail + root guard),
+   measures and the void rules are those of run-3/PREREG.txt sections 1 to 6, unchanged.
+6. Upstream errors (NVIDIA answered 429 in pass 2). Fixed now, before any call: every run
+   whose relay record holds an upstream 429 or 5xx is listed by name. The primary measure is
+   reported twice, over all tasks and over the tasks with no upstream error in any arm; no
+   run is re-run. If NVIDIA answers 401 or 403, the run stops with no retry.
+7. Void if the container restarts during the run, or if the audit finds a run that read or
+   wrote outside its own work copy (other than the granted toolchain and cargo paths).
+
+8. ADDENDUM (2026-12-23 13:40Z, BEFORE any run-5 call). Run 4 is VOID: the container stopped
+   at about 12:55Z, a few minutes after the session's turn ended (exchange 28, C0-off 1 of 10
+   closed; record kept at /opt/coord1/relay4, not used). Lesson: a detached job does not keep
+   this container alive; it lives only while the session is in a turn. Run 5 = this file's
+   settings unchanged (same template, coord, build, task set, rules), new folders
+   /opt/coord1/run5 and relay5, started at once, with the session held in a turn (foreground
+   waits) until the arms runner exits. Void again on any container restart.
