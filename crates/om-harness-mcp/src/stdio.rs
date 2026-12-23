@@ -14,8 +14,8 @@
 
 use crate::json::{self, Node, Value};
 use crate::rpc::{self, Message};
+use om_harness::ir::harness::{Digest32, ToolId};
 use om_harness::{tool_id, CallLimits, ToolTransport, TransportReply};
-use om_ir::harness::{Digest32, ToolId};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;

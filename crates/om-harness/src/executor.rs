@@ -86,8 +86,8 @@
 //! A process of the tree still alive after the check's bound is an error
 //! naming it, never a silent success.
 
+use crate::ir::harness::{Budget, Command, Digest32, Ended, ToolCall, ToolId, MAX_WALL_MILLIS};
 use crate::sealed::Sealed;
-use om_ir::harness::{Budget, Command, Digest32, Ended, ToolCall, ToolId, MAX_WALL_MILLIS};
 use om_ir::OmError;
 use om_jail::{Jail, Ruleset};
 use sha2::{Digest, Sha256};

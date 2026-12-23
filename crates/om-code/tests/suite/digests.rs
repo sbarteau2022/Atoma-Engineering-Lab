@@ -5,8 +5,8 @@
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19.
 
 use crate::common::{facts_of, parsed, read};
-use om_ir::code_graph::{SymbolKind, UnitFacts};
-use om_ir::harness::Digest32;
+use om_harness::ir::code_graph::{SymbolKind, UnitFacts};
+use om_ir::digest::Digest32;
 
 type Digest32Pair = (Digest32, Digest32);
 
@@ -35,7 +35,7 @@ fn get(f: &UnitFacts, path: &str) -> Digest32Pair {
 fn digests_survive_a_full_reformat_of_a_real_file() {
     for path in [
         "crates/om-harness/src/agent/sitrep.rs",
-        "crates/om-ir/src/harness_loop.rs",
+        "crates/om-harness/src/ir/harness_loop.rs",
         "crates/om-code/src/rust.rs",
     ] {
         let bytes = read(path);

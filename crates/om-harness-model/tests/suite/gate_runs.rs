@@ -10,11 +10,11 @@
 
 use super::common::*;
 use super::dispatch::{code, s, shown, RoutedPeer, ALPHA, A_SCRIPT, BRAVO, B_SCRIPT};
+use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan};
 use om_harness::{replay_loop, DeliverableStore, DirStore, LoopLog};
 use om_harness_model::dispatch::digest_from_hex;
 use om_harness_model::task_set::tree_digest;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan};
+use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 

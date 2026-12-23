@@ -11,15 +11,15 @@
 //! [`observe_return`] `:35`, [`observe_return_detail`] `:40`, [`observe_spec`]
 //! `:91`, [`SpecObservation`] `:77`, [`AdapterSkip`] `:68`. The arithmetic and
 //! its order are the source's. Three differences, each a finding of the audit:
-//! the state types are `om_ir::regulator::{ConvState, SpecState}` with private
+//! the state types are `crate::ir::regulator::{ConvState, SpecState}` with private
 //! fields and checked constructors (audit L1), so the functions return the new
 //! state through those constructors and refuse if the law ever left the open
 //! interval (`AdapterSkip::StateRefused`, never seen in any sweep); a
 //! non-finite return is refused instead of poisoning the scale (audit O5); the
 //! step counter refuses to wrap.
 
+use crate::ir::regulator::{ConvState, LawStep, SpecState};
 use crate::law::{step_asymmetric_z, Dir};
-use om_ir::regulator::{ConvState, LawStep, SpecState};
 use om_ir::OmError;
 
 /// The Wilder window of the deviation scale and of the acceptance level
@@ -28,7 +28,7 @@ use om_ir::OmError;
 pub const WILDER_WINDOW: f64 = 22.0;
 
 /// Largest draft chain one verify step may carry (`draft_count <= 16`).
-pub const MAX_DRAFTS: u32 = om_ir::regulator::MAX_DRAFTS as u32;
+pub const MAX_DRAFTS: u32 = crate::ir::regulator::MAX_DRAFTS as u32;
 
 /// What one law step used: the weight, direction and prior z (for receipts).
 pub type StepDetail = LawStep;

@@ -11,9 +11,9 @@
 
 mod common;
 use common::*;
+use om_core::ir::{NotReportedReason, Reported};
 use om_drive::DriveError;
-use om_ir::core::{NotReportedReason, Reported};
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::record::{CancelState, Decision, InputEvent};
 use om_sched::types::FinishReason;
 use om_sched::RefusalKind;

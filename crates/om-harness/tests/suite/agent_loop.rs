@@ -9,14 +9,16 @@
 
 use super::agent_kit::*;
 use super::common::sha;
-use om_harness::{
-    replay_loop, run_loop, Engine, EnginePort, FaultSite, LoopFault, LoopRun, ModelError, ModelPort,
+use om_harness::ir::harness::{
+    Capability, CapabilitySet, Digest32, Dispatch, Ended, RefusalKind, ToolId,
 };
-use om_ir::harness::{Capability, CapabilitySet, Digest32, Dispatch, Ended, RefusalKind, ToolId};
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     ArgFault, ArgValue, CallRefusal, Disposition, EntryKind, InputPoint, LoopOutcome, Message,
     ModelFailureKind, NoticeRole, NoticeRule, NoticeWhen, OtherKind, SchemaWhy, SkipCause,
     StopReason, SummaryLabel, TokenCeiling, TurnBody, TurnShape,
+};
+use om_harness::{
+    replay_loop, run_loop, Engine, EnginePort, FaultSite, LoopFault, LoopRun, ModelError, ModelPort,
 };
 
 fn turns(run: &LoopRun) -> Vec<&TurnBody> {
@@ -167,7 +169,7 @@ fn a_tool_with_typed_parameters_gets_one_argument_each_in_declared_order() {
 
 // ---------------------------------------------------------------- refusals
 
-fn one_refusal(call: om_ir::harness_loop::NativeCall) -> (HandBuilt, LoopRun, Rig) {
+fn one_refusal(call: om_harness::ir::harness_loop::NativeCall) -> (HandBuilt, LoopRun, Rig) {
     let mut rig = Rig::new("refusal");
     let plan = plan(parts());
     let mut model = HandBuilt::replies(vec![calling(vec![call]), finish_reply()]);
@@ -179,7 +181,13 @@ fn one_refusal(call: om_ir::harness_loop::NativeCall) -> (HandBuilt, LoopRun, Ri
 fn schema_refusals_name_the_field_and_the_reason() {
     // Hand-built protocol cases: one call each, broken in one way.
     let long = "a".repeat(201);
-    let cases: Vec<(om_ir::harness_loop::NativeCall, &str, &str, SchemaWhy, &str)> = vec![
+    let cases: Vec<(
+        om_harness::ir::harness_loop::NativeCall,
+        &str,
+        &str,
+        SchemaWhy,
+        &str,
+    )> = vec![
         (
             native("c1", "echo", &[]),
             "echo",
@@ -240,7 +248,7 @@ fn schema_refusals_name_the_field_and_the_reason() {
         (
             {
                 let mut c = native("c1", "echo", &[("text", s("x"))]);
-                if let om_ir::harness_loop::CallArgs::Parsed { values, .. } = &mut c.args {
+                if let om_harness::ir::harness_loop::CallArgs::Parsed { values, .. } = &mut c.args {
                     values[0].1 = ArgValue::Str(vec![0xff, 0xfe]);
                 }
                 c
@@ -535,7 +543,7 @@ fn the_tool_call_budget_refuses_the_surplus_call_and_then_stops_the_run() {
 fn a_tools_own_call_limit_is_enforced() {
     let mut rig = Rig::new("tool-limit");
     let mut p = parts();
-    if let om_ir::harness_loop::ToolTarget::Process(pt) = &mut p.tools[1].target {
+    if let om_harness::ir::harness_loop::ToolTarget::Process(pt) = &mut p.tools[1].target {
         pt.max_calls = 1;
     }
     let plan = plan(p);
@@ -762,7 +770,7 @@ fn the_run_stops_before_a_call_that_could_pass_its_share_of_the_window() {
 
 // ------------------------------------------------------------------- retries
 
-fn failure(kind: ModelFailureKind) -> Result<om_ir::harness_loop::ModelReply, ModelError> {
+fn failure(kind: ModelFailureKind) -> Result<om_harness::ir::harness_loop::ModelReply, ModelError> {
     Err(ModelError::new(kind, "hand-built failure"))
 }
 
@@ -959,7 +967,7 @@ fn a_result_that_is_not_text_is_described_not_repaired() {
 fn a_call_that_outlives_its_wall_budget_is_killed_and_reported_as_timed_out() {
     let mut rig = Rig::new("timeout");
     let mut p = parts();
-    if let om_ir::harness_loop::ToolTarget::Process(pt) = &mut p.tools[2].target {
+    if let om_harness::ir::harness_loop::ToolTarget::Process(pt) = &mut p.tools[2].target {
         pt.wall_millis = 150;
     }
     let plan = plan(p);
@@ -1077,9 +1085,9 @@ impl ModelPort for StoreGoes {
 
     fn complete(
         &mut self,
-        request: &om_ir::harness_loop::ModelRequest,
+        request: &om_harness::ir::harness_loop::ModelRequest,
         wall_millis: u64,
-    ) -> Result<om_ir::harness_loop::ModelReply, ModelError> {
+    ) -> Result<om_harness::ir::harness_loop::ModelReply, ModelError> {
         self.calls += 1;
         if self.calls == self.at {
             std::fs::remove_dir_all(&self.dir).unwrap();
@@ -1193,27 +1201,29 @@ fn a_long_result_is_shown_clipped_by_head_and_tail_and_stored_whole() {
 
 // ------------------------------------------------------------- the capability gate
 
-fn remote_plan(grants: Vec<Capability>) -> om_ir::harness_loop::LoopPlan {
+fn remote_plan(grants: Vec<Capability>) -> om_harness::ir::harness_loop::LoopPlan {
     let mut p = remote_parts(parts());
     p.capabilities = CapabilitySet::new(grants).unwrap();
     plan(p)
 }
 
-fn remote_parts(mut p: om_ir::harness_loop::LoopPlanParts) -> om_ir::harness_loop::LoopPlanParts {
-    p.tools.push(om_ir::harness_loop::ToolDecl {
-        offer: om_ir::harness_loop::ToolOffer {
+fn remote_parts(
+    mut p: om_harness::ir::harness_loop::LoopPlanParts,
+) -> om_harness::ir::harness_loop::LoopPlanParts {
+    p.tools.push(om_harness::ir::harness_loop::ToolDecl {
+        offer: om_harness::ir::harness_loop::ToolOffer {
             name: b"remote".to_vec(),
             description: b"a tool behind an executor".to_vec(),
-            params: vec![om_ir::harness_loop::ParamDecl {
+            params: vec![om_harness::ir::harness_loop::ParamDecl {
                 name: b"q".to_vec(),
-                ty: om_ir::harness_loop::ParamType::Str { max_bytes: 100 },
+                ty: om_harness::ir::harness_loop::ParamType::Str { max_bytes: 100 },
                 description: b"the query".to_vec(),
                 required: true,
                 default: None,
                 format: None,
             }],
         },
-        target: om_ir::harness_loop::ToolTarget::Tool(remote_id()),
+        target: om_harness::ir::harness_loop::ToolTarget::Tool(remote_id()),
     });
     p
 }
@@ -1232,7 +1242,7 @@ fn grant(executor: Digest32, max_calls: u32) -> Capability {
     }
 }
 
-fn remote_call(id: &str) -> om_ir::harness_loop::NativeCall {
+fn remote_call(id: &str) -> om_harness::ir::harness_loop::NativeCall {
     native(id, "remote", &[("q", s("ask"))])
 }
 
@@ -1404,7 +1414,8 @@ fn grant_use_is_numbered_and_exhausted_in_the_chain() {
             .iter()
             .rev()
             .find_map(|m| match m {
-                om_ir::harness_loop::Message::ToolResult { text, .. } => Some(text.clone()),
+                om_harness::ir::harness_loop::Message::ToolResult { text, .. } =>
+                    Some(text.clone()),
                 _ => None,
             })
             .unwrap(),

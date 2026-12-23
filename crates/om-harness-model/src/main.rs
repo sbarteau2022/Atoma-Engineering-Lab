@@ -188,7 +188,7 @@
 //!   `--archive-trigger-permille`: one run replaces its history one way.
 //! - `--reset-budget-permille N` (default 100, 1 ..< the trigger): the share
 //!   of the window the report may take, in tokens; the report's bytes are at
-//!   most 4 per token of it (`om_ir::harness_loop::REPORT_BYTES_PER_TOKEN`).
+//!   most 4 per token of it (`om_harness::ir::harness_loop::REPORT_BYTES_PER_TOKEN`).
 //!   A report that cannot be rendered within it closes the run as
 //!   `ReportUnrenderable`.
 //! - `--readback-limit N` (default 3, 1 ..= 8): wrong readbacks of one reset
@@ -224,7 +224,7 @@
 //!   whole component name; `--workspace-no-default-excludes` drops the
 //!   default set (with no other exclusion the plan is version 6 again). The
 //!   match is exact, per `/`-separated component, with no globbing
-//!   (`om_ir::harness_loop::Exclusion`). The loop refuses an excluded path
+//!   (`om_harness::ir::harness_loop::Exclusion`). The loop refuses an excluded path
 //!   before DIR is asked, so its bytes never enter the record, a pinned
 //!   file or a manifest.
 //! - `--slice DECOMP --slice-name NAME` (packet CTX-3; each needs the
@@ -589,7 +589,7 @@
 //!
 //! - `--coord-agent NAME --coord-spool DIR` (each needs the other) and
 //!   `--coord-wait-ms N` (required with them, 0 ..= 86400000): the plan is
-//!   version 19 (`om_ir::harness_loop::CoordPolicy`) and declares the tool
+//!   version 19 (`om_harness::ir::harness_loop::CoordPolicy`) and declares the tool
 //!   `propose` (`approach`, `why`, optional `ask_kind` and `ask_text`). The
 //!   run's bus is the spool endpoint of NAME under DIR
 //!   (`om_harness::coord::SpoolEndpoint`: `DIR/NAME/up`, `down` and `tap`,
@@ -683,6 +683,15 @@ use om_frontier::{entry_reason, EntryReason};
 use om_harness::agent::code::CodePort;
 use om_harness::agent::ports::BusPort;
 use om_harness::agent::{LibraryPort, TurnPort};
+use om_harness::ir::harness::{Capability, CapabilitySet, Digest32};
+use om_harness::ir::harness_loop::{
+    ArchivePolicy, AttemptPolicy, CodePolicy, Confinement, EntryKind, Exclusion, FinishVerifier,
+    GraphPolicy, LaterTool, LibraryPolicy, LivePolicy, LoopBudget, LoopPlan, LoopPlanParts,
+    LoopTexts, MemoryRef, ParamDecl, ParamType, PhasePolicy, PinRule, ProcessTool, ResetPolicy,
+    RetryPolicy, RunPolicy, Sampling, SliceRef, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
+    TurnPolicy, TurnSource, WholeWhy, WorkspaceRef, MAX_LIBRARY_HITS, MAX_LIBRARY_QUERY_BYTES,
+    MAX_LIBRARY_SHOWN_BYTES, MIN_LIBRARY_SHOWN_BYTES, MIN_MODEL_CALL_MILLIS,
+};
 use om_harness::{
     replay_loop, run_loop, run_loop_ports, run_loop_verified, sha256, CallLimits, DirStore, Engine,
     EnginePort, Executor, LoopFault, LoopLog, LoopPorts, ModelPort, ProcessConfig, ProcessExecutor,
@@ -709,15 +718,6 @@ use om_harness_model::{
     WallClock,
 };
 use om_hosted::port::HostedLibrary;
-use om_ir::harness::{Capability, CapabilitySet, Digest32};
-use om_ir::harness_loop::{
-    ArchivePolicy, AttemptPolicy, CodePolicy, Confinement, EntryKind, Exclusion, FinishVerifier,
-    GraphPolicy, LaterTool, LibraryPolicy, LivePolicy, LoopBudget, LoopPlan, LoopPlanParts,
-    LoopTexts, MemoryRef, ParamDecl, ParamType, PhasePolicy, PinRule, ProcessTool, ResetPolicy,
-    RetryPolicy, RunPolicy, Sampling, SliceRef, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
-    TurnPolicy, TurnSource, WholeWhy, WorkspaceRef, MAX_LIBRARY_HITS, MAX_LIBRARY_QUERY_BYTES,
-    MAX_LIBRARY_SHOWN_BYTES, MIN_LIBRARY_SHOWN_BYTES, MIN_MODEL_CALL_MILLIS,
-};
 use om_ir::lane::Lane;
 use std::fs;
 use std::path::{Path, PathBuf};

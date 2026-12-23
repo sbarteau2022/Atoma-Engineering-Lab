@@ -65,7 +65,7 @@ use super::coordinator::{tap_frame, CoordinatorBus, Delivery};
 use crate::agent::ports::BusPort;
 use crate::agent::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION};
 use crate::digest::sha256;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeMap;
 use std::fs;

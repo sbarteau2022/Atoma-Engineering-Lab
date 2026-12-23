@@ -49,7 +49,7 @@
 //! `doc` and the rest name nothing here), nor is a `pub(in path)`
 //! restriction, nor a format string's implicit captures (`"{x}"`).
 //!
-//! ABI names (packet CODE-3; [`om_ir::code_graph::UnitFacts::abi`]): a
+//! ABI names (packet CODE-3; [`om_harness::ir::code_graph::UnitFacts::abi`]): a
 //! function of an `extern` block whose ABI is `"C"`, `"C-unwind"` or not
 //! written is an import, under its `link_name` when that is one string
 //! literal and under its identifier otherwise; a function item (free or in
@@ -84,13 +84,13 @@
 use crate::bounds;
 use crate::line_of;
 use crate::render::{self, Surface};
-use om_ir::code_graph::{
+use om_harness::ir::code_graph::{
     AbiItem, AbiRole, ClaimedRef, CodePath, Hole, HoleKind, Language, MatchFact, ModDecl,
     ParseStatus, PathAttr, Place, Reference, Span, Symbol, SymbolKind, UnitFacts, Visibility,
     MAX_ABI_NAME_BYTES, MAX_ELEMENTS, MAX_SEGMENTS, MAX_SEGMENT_BYTES, MAX_SYMBOL_NAME_BYTES,
     MAX_UNIT_BYTES,
 };
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use proc_macro2::{LineColumn, TokenStream, TokenTree};
 use quote::ToTokens;
 use std::str::FromStr;
@@ -221,11 +221,15 @@ pub fn mask(text: &str) -> String {
 }
 
 /// Byte offsets from the lexer's line and column. Columns count
-/// characters, so a line that is not ASCII is walked by character.
+/// characters, so a line that is not ASCII carries the byte offset of each
+/// of its characters: walking the line for every span is quadratic, and one
+/// `§` in a file printed on one line cost minutes.
 struct Lines<'a> {
     text: &'a str,
     starts: Vec<usize>,
-    ascii: Vec<bool>,
+    /// `None` for an ASCII line; else each character's byte offset within the
+    /// line, and the line's length last.
+    wide: Vec<Option<Vec<usize>>>,
 }
 
 impl<'a> Lines<'a> {
@@ -236,32 +240,27 @@ impl<'a> Lines<'a> {
                 starts.push(i + 1);
             }
         }
-        let ascii = (0..starts.len())
+        let wide = (0..starts.len())
             .map(|i| {
                 let end = starts.get(i + 1).copied().unwrap_or(text.len());
-                text.as_bytes()[starts[i]..end].is_ascii()
+                let line = &text[starts[i]..end];
+                (!line.is_ascii()).then(|| {
+                    let mut at: Vec<usize> = line.char_indices().map(|(b, _)| b).collect();
+                    at.push(line.len());
+                    at
+                })
             })
             .collect();
-        Lines {
-            text,
-            starts,
-            ascii,
-        }
+        Lines { text, starts, wide }
     }
 
     fn offset(&self, lc: LineColumn) -> Option<u32> {
         let idx = lc.line.checked_sub(1)?;
         let start = *self.starts.get(idx)?;
         let end = self.starts.get(idx + 1).copied().unwrap_or(self.text.len());
-        let line = self.text.get(start..end)?;
-        let within = if *self.ascii.get(idx)? {
-            (lc.column <= line.len()).then_some(lc.column)?
-        } else {
-            match line.char_indices().nth(lc.column) {
-                Some((b, _)) => b,
-                None if line.chars().count() == lc.column => line.len(),
-                None => return None,
-            }
+        let within = match self.wide.get(idx)? {
+            None => (lc.column <= end - start).then_some(lc.column)?,
+            Some(at) => *at.get(lc.column)?,
         };
         u32::try_from(start + within).ok()
     }
@@ -1283,7 +1282,7 @@ impl<'a> Collector<'a> {
                 )
             })
             .collect();
-        with_old.sort_by(|a, b| om_ir::code_graph::reference_cmp(&a.1, &b.1));
+        with_old.sort_by(|a, b| om_harness::ir::code_graph::reference_cmp(&a.1, &b.1));
         let mut ref_new = vec![0u32; with_old.len()];
         for (new, (old, _)) in with_old.iter().enumerate() {
             ref_new[*old] = new as u32;
@@ -1758,6 +1757,44 @@ impl<'ast> Visit<'ast> for Collector<'_> {
                     arms,
                     catch_all: true,
                 });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LineColumn, Lines};
+
+    /// The definition: the column counts characters, and one past the last
+    /// character is the line's end.
+    fn walked(text: &str, line: usize, column: usize) -> Option<u32> {
+        let mut start = 0;
+        let mut lines = text.split_inclusive('\n').collect::<Vec<_>>();
+        if text.is_empty() || text.ends_with('\n') {
+            lines.push("");
+        }
+        for l in &lines[..line.checked_sub(1)?.min(lines.len())] {
+            start += l.len();
+        }
+        let l = lines.get(line - 1)?;
+        let mut at: Vec<usize> = l.char_indices().map(|(b, _)| b).collect();
+        at.push(l.len());
+        at.get(column).map(|b| (start + b) as u32)
+    }
+
+    #[test]
+    fn offsets_are_the_walked_ones_on_ascii_and_wide_lines() {
+        for text in ["", "ab\ncd", "a§b\n\nplain\n€𝔸 x\n", "§"] {
+            let lines = Lines::new(text);
+            for line in 0..8 {
+                for column in 0..12 {
+                    assert_eq!(
+                        lines.offset(LineColumn { line, column }),
+                        walked(text, line, column),
+                        "{text:?} {line}:{column}"
+                    );
+                }
             }
         }
     }

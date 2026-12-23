@@ -6,10 +6,12 @@
 //! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 use crate::common::*;
+use om_harness::ir::harness::{
+    Action, Digest32, Ended, Outcome, Plan, ReceiptBody, Termination, Verdict,
+};
 use om_harness::{
     re_execute, replay, DeliverableStore, Difference, DirStore, Engine, Mismatch, ReceiptLog,
 };
-use om_ir::harness::{Action, Digest32, Ended, Outcome, Plan, ReceiptBody, Termination, Verdict};
 use std::fs;
 
 struct Fixture {

@@ -13,7 +13,7 @@ mod common;
 
 use common::*;
 use om_drive::Driver;
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 
 fn step_clean(d: &mut Driver) {
     let r = d.step();

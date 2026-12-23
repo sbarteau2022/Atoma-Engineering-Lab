@@ -23,16 +23,16 @@ use super::agent_reset::{
 };
 use om_harness::agent::graph::{self, LinkKind, Node, WorkGraph};
 use om_harness::agent::sitrep::{facts, graph_from_folder};
-use om_harness::{
-    replay_loop, run_loop_ports, sha256, DeliverableStore, EnginePort, Listing, LoopLog, LoopPorts,
-    LoopRun, MemoryPort, ModelPort, VerifierPort, WorkspaceFault, WorkspacePort,
-};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     ArgValue, CallRefusal, Disposition, EntryKind, Exclusion, GraphFault, GraphPolicy, HandedBody,
     LoopOutcome, LoopPlan, LoopPlanParts, Message, NativeCall, NoticeRole, ParamDecl, ParamType,
     PathFault, ToolTarget, WorkspaceRef,
 };
+use om_harness::{
+    replay_loop, run_loop_ports, sha256, DeliverableStore, EnginePort, Listing, LoopLog, LoopPorts,
+    LoopRun, MemoryPort, ModelPort, VerifierPort, WorkspaceFault, WorkspacePort,
+};
+use om_ir::digest::Digest32;
 use std::collections::BTreeSet;
 
 // ------------------------------------------------------------------- plans

@@ -3,8 +3,9 @@
 //! Provenance: written in this repository (first added in commit cea9e56,
 //! 2026-12-14, "P7-01: the regulator retires surprise under postulate P-S").
 
-use om_ir::harness::Digest32;
-use om_ir::regulator::{EventBody, NoSurprise, ReceiptBody, SeqId, Surprise, RECEIPT_VERSION_V1};
+use om_ir::digest::Digest32;
+use om_ir::surprise::{NoSurprise, Surprise};
+use om_regulator::ir::regulator::{EventBody, ReceiptBody, SeqId, RECEIPT_VERSION_V1};
 use om_regulator::{body_digest, replay, Regulator, RegulatorLog, LOG_MAGIC, LOG_VERSION};
 use om_torus::ledger::LedgerQ;
 use sha2::{Digest, Sha256};
@@ -12,10 +13,10 @@ use sha2::{Digest, Sha256};
 mod common;
 use common::{dig, key, policy};
 
-fn shadow() -> om_ir::regulator::Policy {
+fn shadow() -> om_regulator::ir::regulator::Policy {
     policy(
-        om_ir::regulator::Mode::Shadow,
-        om_ir::regulator::ThrottleRule::StrainedBand,
+        om_regulator::ir::regulator::Mode::Shadow,
+        om_regulator::ir::regulator::ThrottleRule::StrainedBand,
     )
 }
 

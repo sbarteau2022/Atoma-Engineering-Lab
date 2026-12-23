@@ -25,8 +25,8 @@ use super::{
     Dtype, ExpertGeometry, F32Bits, FfnKind, LayerFacts, LayerKind, ModelFacts, ModelNumerics,
     PositionFacts, RopeFacts, RopeKind,
 };
-use crate::core::Fact;
-use crate::OmError;
+use crate::fact::Fact;
+use om_ir::OmError;
 
 /// Where a parameter came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

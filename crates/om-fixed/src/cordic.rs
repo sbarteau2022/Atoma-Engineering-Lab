@@ -7,7 +7,7 @@
 //! `src/cordic_tables.rs` (the `ATANH` table); [`from_f64`] is
 //! `src/cordic.rs:38`, [`saturating_add`] `:53`, [`mul`] `:61`, [`div`] `:66`,
 //! `sat_i64` `:75`, [`cosh_sinh`] `:198`, [`exp_neg`] `:232`. Those bodies are
-//! the source's, as free functions over `om_ir::regulator::Q32_31`.
+//! the source's, as free functions over `om_ir::q32::Q32_31`.
 //! [`ln`] is not in the source: packet J-10b, `ln x = 2·atanh((x−1)/(x+1))`
 //! on the same hyperbolic table.
 //!
@@ -17,7 +17,7 @@
 //! radians by dividing or multiplying by `from_f64(π)`. No constant of the
 //! torus is stored here.
 
-use om_ir::regulator::Q32_31;
+use om_ir::q32::Q32_31;
 
 const LIFT: i128 = 1i128 << 29;
 pub const HYP_GAIN_60: i128 = 1_392_149_336_173_756_979;

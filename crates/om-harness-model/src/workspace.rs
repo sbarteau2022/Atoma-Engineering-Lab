@@ -49,8 +49,8 @@
 //! 2026-12-19). No code from other repositories.
 
 use om_harness::agent::workspace::listable;
+use om_harness::ir::harness_loop::{check_workspace_path, Exclusion, PathFault};
 use om_harness::{ListFault, Listing, WorkspaceFault, WorkspacePort};
-use om_ir::harness_loop::{check_workspace_path, Exclusion, PathFault};
 use std::fs::{self, Metadata};
 use std::io::{ErrorKind, Read};
 use std::os::unix::ffi::OsStrExt;

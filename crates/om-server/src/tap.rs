@@ -262,16 +262,16 @@ pub fn run(args: &TapArgs) -> Result<String, String> {
 mod live {
     use super::*;
     use crate::mlx::{check_build, proven, read_facts, settings, LINKED_MLX_VERSION};
+    use om_core::ir::{
+        AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
+    };
     use om_core::mlx::{mlx_engine, MlxCheckpoint};
     use om_core::{Attach, GeometryExtras, Identity, ModelSource};
     use om_discover::{discover, discover_towers, discover_weights, template, vocabulary};
+    use om_engine_ir::model::Dtype;
     use om_engine_sys::engine::{
         AttnRead, Engine, MlxSettings, PoolConfig, Sample, SeqPlan, StepPlan, PAGED_DECODE_BUILT,
     };
-    use om_ir::core::{
-        AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
-    };
-    use om_ir::model::Dtype;
     use om_ir::text::{ChatMessage, ChatRequest, Role};
     use om_ir::OmError;
 
@@ -318,8 +318,8 @@ mod live {
                 accumulation: Dtype::F32,
             },
         );
-        if elements.state != om_ir::core::Fact::NotApplicable {
-            elements.state = om_ir::core::Fact::Known(facts.state_dtype.value);
+        if elements.state != om_engine_ir::fact::Fact::NotApplicable {
+            elements.state = om_engine_ir::fact::Fact::Known(facts.state_dtype.value);
         }
         let identity = Identity::attach(Attach {
             weights_digest,

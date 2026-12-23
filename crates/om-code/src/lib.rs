@@ -1,7 +1,7 @@
 //! Unit facts of the parsed code graph (R22 card section 22, design D1, D2,
 //! D5, D7, D9; packets CODE-1 to CODE-3): one file's bytes in, its symbols,
 //! the paths it writes, its matches and its holes out, as
-//! [`om_ir::code_graph::UnitFacts`]. Rust files always; C-family files
+//! [`om_harness::ir::code_graph::UnitFacts`]. Rust files always; C-family files
 //! ([`c_family_unit`]) when the cargo feature `c-family` is on.
 //!
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19; no
@@ -29,7 +29,7 @@
 //!    its line: this build states no facts for tokens nobody parsed, and
 //!    the file falls to the file level (D7).
 //! 7. The facts are collected ([`rust`]), sorted into the canonical order
-//!    and checked against the rules of [`om_ir::code_graph`].
+//!    and checked against the rules of [`om_harness::ir::code_graph`].
 //!
 //! Steps 3 to 7 run on a thread of their own with a stack of
 //! [`PARSE_STACK_BYTES`]; the bounds of step 5 keep the parser's recursion
@@ -56,11 +56,13 @@ pub mod render;
 pub mod rust;
 pub mod seams;
 
-use om_ir::code_graph::{facts_digest_preimage, symbol_id_preimage, SymbolKind, UnitFacts};
-use om_ir::harness::Digest32;
+use om_harness::ir::code_graph::{
+    facts_digest_preimage, symbol_id_preimage, SymbolKind, UnitFacts,
+};
+use om_ir::digest::Digest32;
 use std::fmt;
 
-pub use om_ir::code_graph::MAX_UNIT_BYTES;
+pub use om_harness::ir::code_graph::MAX_UNIT_BYTES;
 
 /// Stack of the parse thread. Virtual memory: only the pages a parse
 /// touches are committed.
@@ -236,8 +238,8 @@ pub fn unit(path: &str, file_key: Digest32, bytes: &[u8]) -> Result<UnitFacts, C
 }
 
 /// A symbol's identity (D5): SHA-256 of
-/// [`om_ir::code_graph::symbol_id_preimage`]. `root` and `qualified_path`
-/// are stated in [`om_ir::code_graph`]; a unit supplies only the in-file
+/// [`om_harness::ir::code_graph::symbol_id_preimage`]. `root` and `qualified_path`
+/// are stated in [`om_harness::ir::code_graph`]; a unit supplies only the in-file
 /// part ([`UnitFacts::in_file_path`]).
 pub fn symbol_id(root: &[u8], qualified_path: &[u8], kind: SymbolKind) -> Digest32 {
     render::sha256(&symbol_id_preimage(root, qualified_path, kind))

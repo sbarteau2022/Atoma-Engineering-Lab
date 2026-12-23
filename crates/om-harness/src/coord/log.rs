@@ -44,8 +44,8 @@
 //! to a head the caller holds.
 
 use crate::digest::sha256;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::bus::{CoordEntryBody, CoordKind, COORD_ENTRY_MAGIC};
+use crate::ir::harness_loop::bus::{CoordEntryBody, CoordKind, COORD_ENTRY_MAGIC};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};

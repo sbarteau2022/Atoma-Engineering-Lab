@@ -25,10 +25,10 @@ mod common;
 use common::*;
 use om_drive::lane::prefix_digest;
 use om_drive::{DraftLane, DraftLength, Driver, EngineSpec, LaneTables};
+use om_engine_ir::model::Dtype;
 use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, SnapshotId, StepPlan};
-use om_ir::model::Dtype;
-use om_ir::proposal::ProposalVerdict;
-use om_ir::regulator::{EventBody, Mode};
+use om_regulator::ir::proposal::ProposalVerdict;
+use om_regulator::ir::regulator::{EventBody, Mode};
 use om_sched::types::Request;
 use std::collections::BTreeMap;
 
@@ -330,7 +330,10 @@ fn a_lane_the_configuration_cannot_hold_is_refused_by_name() {
     // one under the lane's longest draft is refused by name, the base of
     // exactly MAX_DRAFTS opens.
     let policy_with_base = |l_base: u8| {
-        use om_ir::regulator::{Bases, Calibration, Policy, PolicyVersion, ThrottleRule, Q32_31};
+        use om_ir::q32::Q32_31;
+        use om_regulator::ir::regulator::{
+            Bases, Calibration, Policy, PolicyVersion, ThrottleRule,
+        };
         Policy::new(
             PolicyVersion(1),
             Bases::new(l_base, 1).unwrap(),
@@ -346,7 +349,7 @@ fn a_lane_the_configuration_cannot_hold_is_refused_by_name() {
         )
         .unwrap()
     };
-    let max = om_ir::regulator::MAX_DRAFTS;
+    let max = om_regulator::ir::regulator::MAX_DRAFTS;
     let mut under = drive_config(&f, Shape::small(), Mode::Shadow);
     under.regulator = policy_with_base(max - 1);
     let e = Driver::open(under, &spec, f.identity.clone())
@@ -561,8 +564,8 @@ fn the_prefix_digest_is_the_page_chain_hash() {
 fn a_decode_row_sharing_a_pass_with_a_longer_context_is_banded_by_it() {
     use om_drive::record::{ForwardLog, ForwardRecordClass};
     use om_drive::run::{run_with_env, ForwardEnv, FILE_FORWARD};
-    use om_ir::core::Phase;
-    use om_ir::kernel::Band;
+    use om_engine_ir::ids::Phase;
+    use om_engine_ir::kernel::Band;
     use std::num::NonZeroU32;
 
     let f = Fixture::new(false);
@@ -655,11 +658,11 @@ fn a_verify_step_whose_band_binds_is_recorded_as_the_one_action_its_plan_carries
     use om_drive::policy::option_set_digest;
     use om_drive::record::{ForwardLog, ForwardRecordClass};
     use om_drive::run::{run_with_env, verify_run_with, ForwardEnv, FILE_FORWARD};
+    use om_engine_ir::ids::Phase;
+    use om_engine_ir::kernel::Operation;
+    use om_engine_ir::substrate::Backend;
     use om_intel::kernels::{needs, Entry, Registry, VARIANTS};
-    use om_ir::core::Phase;
-    use om_ir::kernel::Operation;
-    use om_ir::regulator::PlanAction;
-    use om_ir::substrate::Backend;
+    use om_regulator::ir::regulator::PlanAction;
 
     let f = Fixture::new(false);
     let spec = lane_spec(&f, DraftLength::Fixed(2));

@@ -8,11 +8,12 @@
 mod common;
 
 use common::{dig, key, policy, policy_with, weights};
-use om_ir::regulator::{
-    Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, SeqId, Subject, ThrottleRule,
-    Weights, Q32_31,
-};
+use om_ir::q32::Q32_31;
 use om_regulator::benefit::{benefit, expected_accepted, per_token, score, BenefitRefusal, Scored};
+use om_regulator::ir::regulator::{
+    Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, SeqId, Subject, ThrottleRule,
+    Weights,
+};
 use om_regulator::{replay, Regulator, RegulatorLog};
 
 const ONE: i64 = Q32_31::ONE.0;

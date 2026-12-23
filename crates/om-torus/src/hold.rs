@@ -12,9 +12,9 @@
 //! refusal names both versions (§3.7.6 X-d). Nothing here retrieves, ranks,
 //! or trains.
 
+use crate::memory::{Fingerprint, PredictorVersion, Record};
 use om_fixed::cordic::{exp_neg, from_f64, mul};
-use om_ir::memory::{Fingerprint, PredictorVersion, Record};
-use om_ir::regulator::Q32_31;
+use om_ir::q32::Q32_31;
 use std::fmt;
 
 /// Why a call was refused.

@@ -15,8 +15,8 @@
 //! files into the model identity").
 
 use om_discover::{discover, overrides_digest, QUANT_OVERRIDES_SCHEME};
-use om_ir::core::Fact::{Known, Unknown};
-use om_ir::model::{Convention, Dtype, WeightFormat};
+use om_engine_ir::fact::Fact::{Known, Unknown};
+use om_engine_ir::model::{Convention, Dtype, WeightFormat};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::fs;
@@ -458,7 +458,7 @@ fn tying_follows_the_configuration_then_the_headers_then_the_family_rule() {
     let matrix = |name: &str| (name.to_string(), "BF16", vec![4u64, 8]);
     let embed = || matrix("model.embed_tokens.weight");
     let head = || matrix("lm_head.weight");
-    let tied = |d: &om_ir::model::ModelDescription| d.numerics.tied_embeddings;
+    let tied = |d: &om_engine_ir::model::ModelDescription| d.numerics.tied_embeddings;
     let llama = |extra: Option<bool>| {
         let c = with_key(QWQ, "model_type", json!("llama"));
         match extra {

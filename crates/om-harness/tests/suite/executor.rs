@@ -4,11 +4,11 @@
 //! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 use crate::common::*;
+use om_harness::ir::harness::{Budget, Command, Digest32, Ended, MAX_WALL_MILLIS};
 use om_harness::{
     check_label, Executor, ProcessConfig, ProcessExecutor, MAX_OUTPUT_LIMIT,
     PROCESS_EXECUTOR_LABEL_SCHEME, PROCESS_EXECUTOR_SCHEME,
 };
-use om_ir::harness::{Budget, Command, Digest32, Ended, MAX_WALL_MILLIS};
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 

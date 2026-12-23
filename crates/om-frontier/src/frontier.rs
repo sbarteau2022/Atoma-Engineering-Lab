@@ -44,7 +44,7 @@ use crate::log::{Blobs, FrontierLog};
 use crate::skills::SkillSet;
 use crate::tree::{self, LOOP_DIR};
 use crate::types::*;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::fs;
 use std::path::{Path, PathBuf};

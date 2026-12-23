@@ -21,13 +21,13 @@ use super::common::*;
 use super::dispatch as d;
 use super::text_yield::{indexed, ok, read_run, refused, run_txt, task_file};
 use hosted::{answer, capture, point_json, query_bodies, snapshot};
+use om_harness::ir::harness_loop::{
+    Disposition, EntryKind, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, ToolTarget,
+};
 use om_harness::{replay_loop, DirStore};
 use om_harness_model::dispatch::check_template_args;
 use om_hosted::entry::ResearchEntry;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
-    Disposition, EntryKind, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, ToolTarget,
-};
+use om_ir::digest::Digest32;
 use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::mpsc::Receiver;

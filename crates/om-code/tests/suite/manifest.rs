@@ -5,7 +5,7 @@
 //! Provenance: written in this repository, packet CODE-2, 2026-12-19.
 
 use om_code::manifest::{read_toml, read_workspace, Extern, Value};
-use om_ir::code_link::TargetKind;
+use om_harness::ir::code_link::TargetKind;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn refused(text: &str) -> (u32, String) {

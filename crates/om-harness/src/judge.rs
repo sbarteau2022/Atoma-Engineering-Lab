@@ -7,12 +7,12 @@
 //! `evidence/intake/harness/AUDIT.txt`) met neither G-HAR-1 nor G-HAR-2, and
 //! no code of it is carried.
 //!
-//! A judge is data (`om_ir::harness::JudgeKind`); this is the one place that
+//! A judge is data (`crate::ir::harness::JudgeKind`); this is the one place that
 //! gives it meaning. Both the engine and replay call these two functions, so a
 //! replay re-derives a decision with the same code that made it.
 
 use crate::digest::sha256;
-use om_ir::harness::{Ended, JudgeKind, Outcome, Termination, Verdict};
+use crate::ir::harness::{Ended, JudgeKind, Outcome, Termination, Verdict};
 
 fn verdict(passed: bool) -> Verdict {
     if passed {

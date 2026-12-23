@@ -29,7 +29,7 @@ use crate::bucket::{bucket_of, Summary, BUCKETS};
 use crate::record::{Record, Table};
 use crate::store::Store;
 use crate::withdraw::enforce_withdrawals;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeMap;
 

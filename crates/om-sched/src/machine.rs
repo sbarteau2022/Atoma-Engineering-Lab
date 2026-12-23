@@ -92,7 +92,7 @@ use crate::types::{
     SchedStats, SchedulerConfig, MAX_POOL_ENTRIES, MAX_PROMPT_TOKENS, MAX_SALT_BYTES,
     MAX_STOP_TOKENS,
 };
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::text::Span;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

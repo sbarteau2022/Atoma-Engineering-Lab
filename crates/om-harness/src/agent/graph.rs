@@ -69,13 +69,13 @@ use super::log::LoopLog;
 use super::sitrep::{self, At, CallOutcome, OpenItem, SitrepFacts};
 use super::workspace;
 use crate::digest::sha256;
-use crate::store::DeliverableStore;
-use om_ir::harness::{put_bytes, Digest32};
-use om_ir::harness_loop::{
+use crate::ir::harness::{put_bytes, Digest32};
+use crate::ir::harness_loop::{
     CallRefusal, CodeFault, Disposition, EntryKind, FilePin, GraphPolicy, LoopPlan, MemoryAnswer,
     ModelReply, PinRule, ResetMemory, SliceRole, SymbolPin, ToolTarget, WholeWhy,
     MAX_SLICE_SYMBOLS, REPORT_BYTES_PER_TOKEN,
 };
+use crate::store::DeliverableStore;
 use om_ir::OmError;
 
 /// The graph encoding's magic and version.

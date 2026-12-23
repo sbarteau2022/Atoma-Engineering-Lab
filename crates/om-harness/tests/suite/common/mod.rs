@@ -3,11 +3,11 @@
 //! Provenance: written in this repository (first added in commit dfa1b77,
 //! 2026-12-13, "om-harness: tests on real processes and real stores").
 
-use om_harness::{DirStore, Engine, ProcessConfig, ProcessExecutor, RunReport};
-use om_ir::harness::{
+use om_harness::ir::harness::{
     Action, Budget, Command, Digest32, Dispatch, Ended, JudgeKind, Outcome, Packet, Plan,
     ReceiptBody, Termination, Verdict,
 };
+use om_harness::{DirStore, Engine, ProcessConfig, ProcessExecutor, RunReport};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -188,7 +188,7 @@ pub fn forged_pass(plan: &Plan, packet: usize, output: &[u8]) -> ReceiptBody {
         output_len: output.len() as u64,
         judges: judges
             .iter()
-            .map(|j| om_ir::harness::JudgeVerdict {
+            .map(|j| om_harness::ir::harness::JudgeVerdict {
                 definition: judge_definition(j),
                 verdict: Verdict::Pass,
             })

@@ -24,8 +24,8 @@
 //! are the caller's measurements; this crate cannot tell a measured figure
 //! from an invented one.
 
+use crate::ir::regulator::{FreeEnergyTerms, OptionTerms, PlanCost, Weights};
 use crate::select::{self, Candidate, Request, SelectRefusal};
-use om_ir::regulator::{FreeEnergyTerms, OptionTerms, PlanCost, Weights};
 use om_ir::OmError;
 
 fn refuse(term: &str, detail: impl std::fmt::Display) -> OmError {

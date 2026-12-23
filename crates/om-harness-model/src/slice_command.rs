@@ -56,7 +56,7 @@ use om_harness::agent::slice::{
     submission_check_code, ChangeSet, CodeSubmission, Decomposition, Dispatch, Manifest, Merged,
 };
 use om_harness::agent::workspace::{WorkspacePort, READ_LIMIT};
-use om_ir::harness_loop::{Exclusion, SliceRef, MAX_EXCLUSIONS};
+use om_harness::ir::harness_loop::{Exclusion, SliceRef, MAX_EXCLUSIONS};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};

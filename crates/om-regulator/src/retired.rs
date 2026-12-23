@@ -20,7 +20,7 @@
 //! [`distribution`] refuses by name with the inputs. Nothing is clamped.
 
 use om_fixed::cordic::{div, exp_neg, from_f64, LN2_60};
-use om_ir::regulator::Q32_31;
+use om_ir::q32::Q32_31;
 use om_ir::OmError;
 
 /// The law's level and scale, as f64, before they enter fixed point.

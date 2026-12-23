@@ -16,11 +16,11 @@
 //! first that fails is the verdict, so a proposal wrong in two ways has one
 //! recorded reason and the same one on every replay.
 
-use om_ir::harness::Digest32;
-use om_ir::proposal::{
+use crate::ir::proposal::{
     Proposal, ProposalBinding, ProposalHeader, ProposalRefusal, ProposalVerdict,
 };
-use om_ir::regulator::ProposerKey;
+use crate::ir::regulator::ProposerKey;
+use om_ir::digest::Digest32;
 use sha2::{Digest, Sha256};
 
 /// Domain of a lane's proposer key, so a lane key cannot equal the pooled
@@ -71,7 +71,7 @@ pub fn admission(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_ir::proposal::{ProposalFields, ProposalKind};
+    use crate::ir::proposal::{ProposalFields, ProposalKind};
 
     fn d(b: u8) -> Digest32 {
         Digest32([b; 32])

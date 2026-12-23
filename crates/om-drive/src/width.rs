@@ -43,9 +43,9 @@
 //! Provenance: written in this repository (2026-12-19, packet SC-4).
 
 use crate::policy::Shared;
-use om_ir::harness::Digest32;
-use om_ir::regulator::Policy as RegPolicy;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
+use om_regulator::ir::regulator::Policy as RegPolicy;
 use om_regulator::selection::{Controller, ExplorationShare, Tuning};
 use om_sched::policy::{
     AdmissionPreemptView, AdmissionView, DraftView, EvictionView, PolicyId, PreemptView, SeqView,
@@ -381,7 +381,7 @@ mod tests {
 
     fn state(max_running: u32) -> State {
         let reg = crate::config::regulator_policy(
-            om_ir::regulator::Mode::Off,
+            om_regulator::ir::regulator::Mode::Off,
             max_running,
             crate::config::unit_weights().unwrap(),
         )
@@ -444,7 +444,7 @@ mod tests {
     fn a_controller_refusal_is_the_runs_fault() {
         use om_regulator::selection::MAX_COST;
         let reg = crate::config::regulator_policy(
-            om_ir::regulator::Mode::Off,
+            om_regulator::ir::regulator::Mode::Off,
             4,
             crate::config::unit_weights().unwrap(),
         )
@@ -453,7 +453,7 @@ mod tests {
             reg: crate::policy::RegSide::live(reg),
             know: crate::policy::Knowledge::new(),
             fault: None,
-            backend: om_ir::substrate::Backend::Reference,
+            backend: om_engine_ir::substrate::Backend::Reference,
             lane: None,
         }));
         let p = WidthPolicy::over(

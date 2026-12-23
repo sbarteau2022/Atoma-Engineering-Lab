@@ -21,8 +21,8 @@
 
 use crate::codec::{refuse, sha};
 use crate::types::{Gate, GateEnd, GateReading};
+use om_harness::ir::harness::{Budget, Command, Ended};
 use om_harness::{Executor, ProcessConfig, ProcessExecutor};
-use om_ir::harness::{Budget, Command, Ended};
 use om_ir::OmError;
 use std::path::Path;
 

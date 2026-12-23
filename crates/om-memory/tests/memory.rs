@@ -7,7 +7,7 @@
 mod common;
 
 use common::{corpus_query, corpus_text, digest_of, TempDir};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use om_memory::{open, Entry, EntryId, Memory, IDENTITY_FILE, SCHEMA_VERSION, SHARD_DIR};
 use qdrant_edge::external::serde_json::Value;
@@ -241,7 +241,7 @@ fn score_bit_stability_across_optimize_and_build_order_is_measured() {
 }
 
 mod common_digest {
-    use om_ir::harness::Digest32;
+    use om_ir::digest::Digest32;
     #[derive(PartialEq)]
     pub struct D(pub Digest32);
 }

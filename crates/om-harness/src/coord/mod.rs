@@ -12,7 +12,7 @@
 //!   message is known taken in from the chain's own `Inbox` entries
 //!   (packet COORD-3).
 //! - [`log`]: the coordinator's own sealed chain (`om-coord-log` v1) of
-//!   `om_ir::harness_loop::bus::CoordEntryBody` entries, and its journal:
+//!   `crate::ir::harness_loop::bus::CoordEntryBody` entries, and its journal:
 //!   the same file appended and synced entry by entry (findings H-01, H-03).
 //! - [`answer`]: the rule answerer (default) and the model answerer (opt-in).
 //! - [`coordinator`]: [`Coordinator`] (open, step, take, pump, close; and
@@ -27,7 +27,7 @@
 //!   each sealed chain entry to the tap) and [`SpoolCoordinator`] (the
 //!   coordinator's side).
 //!
-//! The policy and the messages are `om_ir::harness_loop::bus`
+//! The policy and the messages are `crate::ir::harness_loop::bus`
 //! (`CoordinatorPolicy`, `BusMessage`).
 //!
 //! # Stated limits

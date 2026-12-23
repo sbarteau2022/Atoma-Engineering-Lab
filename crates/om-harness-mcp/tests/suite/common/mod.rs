@@ -4,9 +4,9 @@
 //! 2026-12-13, "Harness: capability gate at dispatch, tool packets, MCP stdio
 //! executor").
 
+use om_harness::ir::harness::{Digest32, ToolId};
 use om_harness::{CallLimits, ToolExecutor, ToolTransport, TransportReply};
 use om_harness_mcp::{file_sha256, McpConfig, McpStdio};
-use om_ir::harness::{Digest32, ToolId};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -292,10 +292,10 @@ pub fn executor_of(transport: McpStdio) -> (ToolExecutor<McpStdio>, Digest32) {
 
 // ---- Engine-level fixtures -------------------------------------------------
 
-use om_harness::{DirStore, Engine, ProcessConfig, ProcessExecutor, RunReport};
-use om_ir::harness::{
+use om_harness::ir::harness::{
     Action, Budget, Capability, CapabilitySet, Command, JudgeKind, Packet, Plan, ToolCall,
 };
+use om_harness::{DirStore, Engine, ProcessConfig, ProcessExecutor, RunReport};
 use std::collections::HashMap;
 
 /// A started server, its identity inside a [`ToolExecutor`], and the tool ids

@@ -8,14 +8,14 @@
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19.
 
 use crate::common::{facts_of, parsed, read, slice};
-use om_ir::code_graph::{Place, SymbolKind, UnitFacts};
+use om_harness::ir::code_graph::{Place, SymbolKind, UnitFacts};
 use std::collections::BTreeSet;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
 const FILES: [&str; 4] = [
     "crates/om-harness/src/agent/sitrep.rs",
-    "crates/om-ir/src/harness_loop.rs",
+    "crates/om-harness/src/ir/harness_loop.rs",
     // Holds non-ASCII text in comments and strings.
     "crates/om-bench/src/graph.rs",
     "crates/om-code/src/rust.rs",
@@ -174,16 +174,16 @@ trait HoleLast {
     fn kind_path_last(&self) -> &[u8];
 }
 
-impl HoleLast for om_ir::code_graph::Hole {
+impl HoleLast for om_harness::ir::code_graph::Hole {
     fn kind_path_last(&self) -> &[u8] {
         match &self.kind {
-            om_ir::code_graph::HoleKind::MacroCall { path } => {
+            om_harness::ir::code_graph::HoleKind::MacroCall { path } => {
                 path.segments.last().map_or(&[][..], |s| &s[..])
             }
-            om_ir::code_graph::HoleKind::FileFloor { .. } => {
+            om_harness::ir::code_graph::HoleKind::FileFloor { .. } => {
                 panic!("a Rust unit has no file-floor hole")
             }
-            om_ir::code_graph::HoleKind::LinkageGuard => {
+            om_harness::ir::code_graph::HoleKind::LinkageGuard => {
                 panic!("a Rust unit has no linkage-guard hole")
             }
         }

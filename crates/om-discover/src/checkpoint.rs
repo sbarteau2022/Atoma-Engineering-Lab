@@ -23,7 +23,7 @@
 use crate::cfg::refuse;
 use crate::describe::{describe, FamilyNote};
 use crate::safetensors::{read_header, Header};
-use om_ir::model::ModelDescription;
+use om_engine_ir::model::ModelDescription;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;

@@ -9,11 +9,11 @@
 
 use super::common::om_loop_unlimited as om_loop;
 use super::common::*;
-#[cfg(feature = "edge")]
-use om_harness::DirStore;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     CallRefusal, Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, NoteKind,
 };
+#[cfg(feature = "edge")]
+use om_harness::DirStore;
 use std::path::{Path, PathBuf};
 
 fn task_file(dir: &TempDir) -> PathBuf {
@@ -266,8 +266,8 @@ fn without_the_edge_feature_a_memory_run_is_refused_at_start_naming_the_feature(
 #[cfg(feature = "edge")]
 #[test]
 fn with_the_edge_feature_the_run_commits_and_recalls_and_replays_with_the_shard_deleted() {
+    use om_harness::ir::harness_loop::{MemoryAnswer, MemoryOp};
     use om_harness::DeliverableStore;
-    use om_ir::harness_loop::{MemoryAnswer, MemoryOp};
     let peer = Peer::start(&[
         &json_call(
             "m1",

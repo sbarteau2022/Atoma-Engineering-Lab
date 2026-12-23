@@ -7,9 +7,10 @@
 //! reference by exhaustive enumeration on bounded raw-integer grids. Every
 //! value is a hand-written raw Q32.31 integer; nothing here is measured.
 
-use om_ir::regulator::{FreeEnergyTerms, OptionTerms, Q32_31};
+use om_ir::q32::Q32_31;
 use om_ir::OmError;
 use om_regulator::free_energy::{argmin, argmin_bounded};
+use om_regulator::ir::regulator::{FreeEnergyTerms, OptionTerms};
 use om_regulator::select::{
     admissible, key, select, validate, Candidate, CandidateId, KeyField, Request, ResourceUnit,
     SelectRefusal,

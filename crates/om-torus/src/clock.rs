@@ -22,7 +22,7 @@
 //! This packet trains nothing and measures no quality.
 
 use om_fixed::cordic::{atan2, from_f64, mul, sin};
-use om_ir::regulator::Q32_31;
+use om_ir::q32::Q32_31;
 
 /// The lock this packet names: `ψ = θ_f − LOCK · θ_s`.
 pub const LOCK: u32 = 2;

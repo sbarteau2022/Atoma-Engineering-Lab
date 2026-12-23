@@ -65,10 +65,10 @@
 
 use crate::kernels::{bind, Entry, Machine, Need, NoVariant, Registry};
 use crate::resolve::Purpose;
-use om_ir::core::Phase;
-use om_ir::kernel::{Band, KernelVariant, Operation};
-use om_ir::regulator::{PlanAction, MAX_DRAFTS};
+use om_engine_ir::ids::Phase;
+use om_engine_ir::kernel::{Band, KernelVariant, Operation};
 use om_ir::HoleId;
+use om_regulator::ir::regulator::{PlanAction, MAX_DRAFTS};
 use std::fmt;
 use std::num::NonZeroU32;
 

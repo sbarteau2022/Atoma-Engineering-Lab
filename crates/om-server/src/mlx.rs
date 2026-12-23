@@ -68,9 +68,18 @@
 use crate::backend::engine_entries;
 use crate::backend::{Backend, BackendConfig, PrefixChoice, RegulatorChoice};
 use crate::engine::{AttachFact, EngineHandle, EngineKind};
+use om_core::ir::{
+    AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
+};
+use om_core::ir::{KernelChoice, NotReportedReason, Reported};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, discover_towers, discover_weights, template, vocabulary, Towers};
 use om_drive::{EngineSpec, Executor, MlxSource};
+use om_engine_ir::fact::Fact;
+use om_engine_ir::ids::{BandId, Phase};
+use om_engine_ir::kernel::{Band, KernelVariant, Operation};
+use om_engine_ir::model::{Dtype, ModelFacts};
+use om_engine_ir::substrate::{Accelerator, AcceleratorArch, AcceleratorKind};
 use om_engine_sys::engine::{AttnRead, Math, MlxSettings, MoePath, StepProgram, TestArm};
 use om_engine_sys::weights::{NormOffsets, WeightConventions, WeightsDesc};
 use om_intel::kernels::{bind_bands, needs, BoundBands, Machine, Registry};
@@ -78,14 +87,7 @@ use om_intel::{
     certify_bound, device_budget, fit, per_sequence_bytes, served_bands, size_memory, Certified,
     DeviceBudget, Evidence, Note, Operator, Purpose, RuleId,
 };
-use om_ir::core::{
-    AdapterDigest, ElementTypes, Fact, KernelFamily, KernelTypes, MathClass, NumericProfile,
-};
-use om_ir::core::{BandId, KernelChoice, NotReportedReason, Phase, Reported};
-use om_ir::harness::Digest32;
-use om_ir::kernel::{Band, KernelVariant, Operation};
-use om_ir::model::{Dtype, ModelFacts};
-use om_ir::substrate::{Accelerator, AcceleratorArch, AcceleratorKind};
+use om_ir::digest::Digest32;
 use om_ir::{HoleId, OmError};
 use om_sched::determinism::Mode as DetMode;
 use om_sched::types::SchedulerConfig;
@@ -1971,9 +1973,9 @@ mod tests {
 
     // ------------------------------------------------------------ kernels
 
-    use om_ir::core::Fact;
-    use om_ir::model::{FfnKind, LayerKind, WeightFormat};
-    use om_ir::substrate::{
+    use om_engine_ir::fact::Fact;
+    use om_engine_ir::model::{FfnKind, LayerKind, WeightFormat};
+    use om_engine_ir::substrate::{
         AcceleratorArch, AcceleratorKind, Arch, ArchId, Backend, Backends, Os, Substrate,
     };
 
@@ -2263,9 +2265,9 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("H-KERNEL-01"), "{e}");
-        assert!(om_intel::kernels::VARIANTS
-            .iter()
-            .all(|v| v.device != om_ir::kernel::Device::Accelerator(AcceleratorKind::MlxCpu)));
+        assert!(om_intel::kernels::VARIANTS.iter().all(
+            |v| v.device != om_engine_ir::kernel::Device::Accelerator(AcceleratorKind::MlxCpu)
+        ));
         // The same machine on Metal's record binds Metal's kernels: the
         // device, not the substrate class, picks the set. On Linux they are
         // not certified, so the Metal record is refused there by name.
@@ -2491,8 +2493,8 @@ mod tests {
     /// executor, not the registry.
     #[test]
     fn the_registry_reading_qmm_for_the_head_and_short_pieces_is_refused() {
+        use om_engine_ir::kernel::RowSpan;
         use om_intel::kernels::{Entry, VARIANTS};
-        use om_ir::kernel::RowSpan;
         let (substrate, metal) = (m1_mlx(), m1_metal());
         let machine = Machine {
             substrate: &substrate,

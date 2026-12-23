@@ -33,7 +33,7 @@
 use crate::entry::{hex, identity_of, LibraryHit, PointId, Reader};
 use crate::library::LibraryAnswer;
 use om_harness::sha256;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::path::{Path, PathBuf};
 

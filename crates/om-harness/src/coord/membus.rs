@@ -34,7 +34,7 @@ use super::coordinator::{tap_frame, CoordinatorBus, Delivery};
 use crate::agent::ports::BusPort;
 use crate::agent::{LoopLog, LoopReceipt};
 use crate::digest::sha256;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};

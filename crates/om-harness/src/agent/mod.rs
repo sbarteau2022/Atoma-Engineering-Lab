@@ -15,7 +15,7 @@
 //!   port is the edge crate `om-harness-model`.
 //! - [`LoopReceipt`] and [`LoopLog`] are the chain the loop writes ([`log`]).
 //!   The typed records and their canonical encodings are in
-//!   `om_ir::harness_loop`.
+//!   `crate::ir::harness_loop`.
 //!
 //! The wording the model is shown for each refusal is in [`shown`]; the
 //! rules of the loop and what it deliberately does not do are on [`run`] and
@@ -24,7 +24,7 @@
 //! # Not built here
 //!
 //! The context archive and recall (C60 to C70) are built as packet PH-1
-//! (2026-12-15) for a plan that carries an [`om_ir::harness_loop::ArchivePolicy`]:
+//! (2026-12-15) for a plan that carries an [`crate::ir::harness_loop::ArchivePolicy`]:
 //! the history is archived, unchanged, into the content-addressed store and
 //! recalled by pointer, and a plan without a policy still stops at a share
 //! of the window (outcome `ContextWindow`). Items a model asks to pin are
@@ -32,7 +32,7 @@
 //! for a plan that names one: `finish` is then a request, the verifier port
 //! must pass before the run ends, a failure is shown to the model and the
 //! loop continues within budget, and that failure is receipted as not
-//! [`om_ir::harness_loop::Disposition::Finished`]. A plan that names no
+//! [`crate::ir::harness_loop::Disposition::Finished`]. A plan that names no
 //! verifier keeps today's stop and today's receipt bytes. The nine campaign
 //! judges are [`judges`]. The outer loop, stages and brigade (C85 to C99)
 //! and skills (C105) are not built. Nothing in this module edits code

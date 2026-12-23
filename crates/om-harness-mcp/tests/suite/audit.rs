@@ -6,8 +6,8 @@
 //! executor").
 
 use crate::common::*;
+use om_harness::ir::harness::{Outcome, Plan, RefusalKind};
 use om_harness::{replay, AuditFile, DirStore, PacketReport, ReceiptLog};
-use om_ir::harness::{Outcome, Plan, RefusalKind};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 

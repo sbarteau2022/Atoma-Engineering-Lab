@@ -89,12 +89,12 @@ use super::monitor::{fired, nudge_text, read_chain, Grace, Planned};
 use crate::agent::LoopLog;
 use crate::agent::LoopReceipt;
 use crate::digest::sha256;
-use crate::store::DeliverableStore;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::bus::{
+use crate::ir::harness_loop::bus::{
     AnswererPolicy, BusBody, BusMessage, CoordKind, CoordinatorPolicy, Verdict, MAX_AGENTS,
 };
-use om_ir::harness_loop::{EntryKind, LoopEntryBody, ModelReply, ENTRY_MAGIC};
+use crate::ir::harness_loop::{EntryKind, LoopEntryBody, ModelReply, ENTRY_MAGIC};
+use crate::store::DeliverableStore;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -1004,7 +1004,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             }
             (_, Some(rec)) => {
                 let sampling = match self.store.get(&rec.request)? {
-                    Some(bytes) => om_ir::harness_loop::ModelRequest::decode(&bytes)?.sampling,
+                    Some(bytes) => crate::ir::harness_loop::ModelRequest::decode(&bytes)?.sampling,
                     None => {
                         return Err(refuse(
                             "the store does not hold a recorded model request",
@@ -1328,11 +1328,11 @@ mod tests {
     use super::*;
     use crate::agent::ports::{BusPort, ModelError};
     use crate::agent::ModelPort;
-    use crate::store::DirStore;
-    use om_ir::harness_loop::bus::{Proposal, Signal, Trigger};
-    use om_ir::harness_loop::{
+    use crate::ir::harness_loop::bus::{Proposal, Signal, Trigger};
+    use crate::ir::harness_loop::{
         Message, ModelFailureKind, ModelRequest, Sampling, StopReason, Usage,
     };
+    use crate::store::DirStore;
     use std::collections::VecDeque;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1993,7 +1993,7 @@ mod tests {
             start(1),
             turn(1, &[C(1, 1, false), C(1, 1, false), C(1, 1, false)], 10),
             EntryKind::Close {
-                outcome: om_ir::harness_loop::LoopOutcome::Stalled,
+                outcome: crate::ir::harness_loop::LoopOutcome::Stalled,
                 turns: 1,
                 tool_calls: 3,
                 tokens: 10,

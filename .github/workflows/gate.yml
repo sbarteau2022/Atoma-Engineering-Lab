@@ -41,6 +41,9 @@ jobs:
       touched: ${{ steps.scope.outputs.touched }}
       packages: ${{ steps.scope.outputs.packages }}
       native: ${{ steps.scope.outputs.native }}
+      native_suites: ${{ steps.scope.outputs.native_suites }}
+      mlx_packages: ${{ steps.scope.outputs.mlx_packages }}
+      mlx_features: ${{ steps.scope.outputs.mlx_features }}
       full: ${{ steps.scope.outputs.full }}
     steps:
       # SHA-256 repository: see the first step of the gate job. Full history: a
@@ -52,6 +55,11 @@ jobs:
 
       - name: scope.py tests
         run: python3 -I -B scripts/ci/tests/test_scope.py
+
+      # A crate many crates depend on stays small, and gains a dependent only
+      # where the change says so (ONE_MIND.md §3.3, owner's rule of 2026-12-23).
+      - name: Base crates keep to their size and dependents
+        run: python3 -I -B scripts/checks/check_crate_limits.py
 
       # A pull_request run checks out the merge ref, whose first parent is the
       # main it was built on.
@@ -255,8 +263,16 @@ jobs:
     # MLX executor suites against MLX's Linux CPU library at the version the server proves against (the mlx-cpu
     # wheel, scripts/verify/mlx_cpu_root.sh). The CPU library has no Metal kernels: the paged read and the qmv rows
     # kernel stay the M1's, and the script names them as not run. Packet T-S1a's bit-equality test
-    # (test_mlx_step_program) runs here on every change (ONE_MIND.md 3.4.5.2).
-    name: native engine suites (portable + MLX CPU)
+    # (test_mlx_step_program) is among them (ONE_MIND.md 3.4.5.2). The job runs when something these suites read
+    # changed (scope.py, native_suites) and in every full run: it was the longest job of most pull requests, the ones
+    # that touched documents alone included. The two halves share nothing, so each has its runner.
+    name: native engine suites (${{ matrix.half }})
+    needs: scope
+    if: needs.scope.outputs.native_suites == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [portable, MLX CPU]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -264,16 +280,19 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Fixed-point tables are what their generator writes
+        if: matrix.half == 'portable'
         run: python3 scripts/fx/gen_fx_tables.py --check
 
       - name: Portable suites
+        if: matrix.half == 'portable'
         run: OUT_DIR="$RUNNER_TEMP/rt-tests" native/rt/tests/run_tests.sh
 
       - name: MLX executor suites on MLX's CPU library
+        if: matrix.half == 'MLX CPU'
         run: |
           root=$(scripts/verify/mlx_cpu_root.sh "$RUNNER_TEMP/mlx-cpu")
           OM_MLX_ROOT="$root" OUT_DIR="$RUNNER_TEMP/rt-mlx-tests" \
-            native/rt/tests/run_tests.sh test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn
+            native/rt/tests/run_tests.sh test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn test_mlx_fx_step
 
   # The short-term memory's engine (qdrant-edge, ~310 packages) sits behind the
   # non-default `edge` feature of om-memory (R22 card ruling R-2), so the job
@@ -461,16 +480,21 @@ jobs:
             echo "OM_MLX_VERSION=0.32.5"
           } >> "$GITHUB_ENV"
 
-      - name: Clippy the MLX feature crates on the CPU backend, warnings denied
-        run: >
-          cargo clippy -p om-engine-sys -p om-core -p om-drive -p om-server
-          --features om-engine-sys/mlx,om-core/mlx,om-drive/mlx,om-server/mlx
-          --all-targets -- -D warnings
+      # The crates in scope that have an `mlx` feature: each turns the feature
+      # on in the ones below it. None when only the parity runner changed.
+      - name: Clippy the MLX feature crates in scope on the CPU backend, warnings denied
+        if: needs.scope.outputs.mlx_packages != ''
+        env:
+          PACKAGES: ${{ needs.scope.outputs.mlx_packages }}
+          FEATURES: ${{ needs.scope.outputs.mlx_features }}
+        run: cargo clippy $PACKAGES --features "$FEATURES" --all-targets -- -D warnings
 
-      - name: Test the MLX feature crates on the CPU backend
-        run: >
-          cargo test -p om-engine-sys -p om-core -p om-drive -p om-server
-          --features om-engine-sys/mlx,om-core/mlx,om-drive/mlx,om-server/mlx
+      - name: Test the MLX feature crates in scope on the CPU backend
+        if: needs.scope.outputs.mlx_packages != ''
+        env:
+          PACKAGES: ${{ needs.scope.outputs.mlx_packages }}
+          FEATURES: ${{ needs.scope.outputs.mlx_features }}
+        run: cargo test $PACKAGES --features "$FEATURES"
 
       - name: Build the PR-MLX-3 parity runner on the CPU backend
         run: cargo build --release --manifest-path sandbox/mlx-executor/parity/Cargo.toml
