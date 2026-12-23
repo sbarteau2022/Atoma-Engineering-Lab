@@ -2344,6 +2344,23 @@ mod tests {
             None,
             "the paged read is a Metal kernel"
         );
+        // R-052 failed: off Metal no band names a kernel for `linear` or the
+        // head, on either device and either read (night review 2026-12-23;
+        // a CPU arm put back here passed every other test).
+        for device in [AcceleratorKind::MlxCpu, AcceleratorKind::Cuda] {
+            for read in [AttnRead::GatherSdpa, AttnRead::PagedDecode] {
+                for b in served_bands(page()) {
+                    for op in [Operation::Linear, Operation::Head] {
+                        assert_eq!(
+                            executor_runs(device, read, op, b),
+                            None,
+                            "{} {op} {b}",
+                            device.name()
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
