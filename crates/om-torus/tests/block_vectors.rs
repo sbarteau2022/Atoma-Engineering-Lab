@@ -81,7 +81,7 @@ fn render() -> String {
     for (degree, order, pairs) in cases() {
         for leak in [0.0_f64, 2f64.powi(-10)] {
             let kernel = BlockKernel::new(degree, order, pairs, eps, leak).unwrap();
-            let mut state = kernel.start_q();
+            let mut state = kernel.start_q().unwrap();
             out.push_str(&format!(
                 "case degree {degree} order {order} pairs {pairs} slots {} leak_raw {}\n",
                 kernel.slots(),
@@ -108,7 +108,7 @@ fn render() -> String {
         }
     }
     let kernel = BlockKernel::new(2, 2, 2, eps, 0.0).unwrap();
-    let mut state = kernel.start_q();
+    let mut state = kernel.start_q().unwrap();
     out.push_str("case degree 2 order 2 pairs 2 leak_raw 0 overflow\n");
     let big = 1.5e9;
     let at = [0.1, 0.2];
@@ -202,7 +202,7 @@ fn order_one_words_are_the_pair_kernels_words() {
     for degree in [1u32, 2, 4, 8] {
         let bk = BlockKernel::new(degree, 1, 1, 1e-3, 0.0).unwrap();
         let pk = Kernel::new(degree, 1e-3, 0.0).unwrap();
-        let (mut b, mut p) = (bk.start_q(), pk.start_q());
+        let (mut b, mut p) = (bk.start_q().unwrap(), pk.start_q());
         for (weight, base, _step, value) in pushes() {
             b.push(bk, weight, &[base], value).unwrap();
             p.push(pk, weight, base, value).unwrap();
