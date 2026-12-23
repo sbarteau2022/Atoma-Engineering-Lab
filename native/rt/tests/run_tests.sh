@@ -135,6 +135,12 @@ for t in "${TESTS[@]}"; do
         fi
         extra=("${MLX_LINK[@]}")
         flags+=("${MLX_FLAGS[@]}")
+        # MLX's CUDA backend allocates with cudaMallocManaged, which fails under AddressSanitizer's shadow mapping
+        # (KAGGLE0_MODE=math run 1: "cudaMallocManaged ... out of memory" on the first array). Those builds keep
+        # UndefinedBehaviorSanitizer and drop ASan.
+        if [ "$(uname -s)" != Darwin ] && [ "${OM_MLX_DEVICE:-cpu}" = cuda ]; then
+            flags=("${flags[@]/-fsanitize=address,undefined/-fsanitize=undefined}")
+        fi
         # The paged-decode comparison is the source's own build: optimized, no sanitizers, its quick shape set.
         if [ "$t" = test_paged_decode ]; then
             flags=(-std=c++20 -O2 -g -Wall -Wextra -Werror -Inative/rt -isystem "$OM_MLX_ROOT/include")
