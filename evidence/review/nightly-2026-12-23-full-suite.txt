@@ -1,0 +1,35 @@
+Night run 2026-12-23, step g: the full suite on main.
+
+1. Scheduled run. gate.yml's 07:00 UTC run did not fire tonight. Dispatched by hand on main
+   a45568b2ac0b6a2bf888b377cf3d41b478c04b5853dd525d03820260497a8f25:
+   https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/51285631217 : success.
+   Jobs: scope, fmt / clippy / test / freeze (workspace tests: 192 test binaries, 3199 passed, 0 failed),
+   native engine suites (portable + MLX CPU), om-memory edge, om-mind surreal, om-code c-family,
+   MLX executor on the CPU backend (PORT-0): all success. (The Metal text and compile jobs came with PR 190,
+   merged later.)
+
+2. The night's merges, in order, each after green CI on its head and a green main check after the one before:
+   PR 192 -> 35e2b243, PR 190 -> ef4a6fd3, PR 185 -> 1af9383e, PR 195 -> 31263350 (PR 196 was merged by day at
+   08:29Z as 63927721). Main after the fold-log commit: 7e4c1b2039c35ce35fb9eec94bbc2744a3f593ee8c71b7bb96d86e51984cce1e.
+
+3. Final run, dispatched on main 7e4c1b20 after the last merge:
+   https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/51305233871 : success.
+   - native engine suites (portable + MLX CPU): success (10:06-10:24Z)
+   - scope: success (10:06-10:06Z)
+   - om-memory with the edge feature: success (10:06-10:12Z)
+   - fmt / clippy / test / freeze: success (10:06-10:22Z)
+   - om-mind with the surreal feature: success (10:06-10:25Z)
+   - om-code with the c-family feature: success (10:06-10:12Z)
+   - MLX executor on the CPU backend (PORT-0): success (10:06-10:13Z)
+   - Metal kernel text (captured on Linux): success (10:06-10:09Z)
+   - Metal kernels compile (Apple's compiler): success (10:09-10:11Z)
+   Workspace tests in the fmt / clippy / test / freeze job: 193 test binaries, 3217 passed, 0 failed.
+   The native job runs run_tests.sh plain and then 8 listed MLX suites on MLX CPU: 8 passed, 0 failed.
+
+4. In session, what the workflow skips: native/rt/tests/run_tests.sh in full on MLX CPU (Linux MLX CPU build from
+   scripts/verify/mlx_cpu_root.sh, OM_MLX_DEVICE=cpu) at main 1d89a794 (after PR 190; PRs 185 and 195 change no
+   native file). Result: 33 suites passed, 0 failed; 343 tests, 0 failures. Among them test_mlx_fx_step, which the
+   workflow does not list. Not run here: test_paged_decode and test_qmv_rows (Metal only) and the GPU suite
+   (MC-T-S1b step 1). Not measured on Metal.
+
+5. Integration failures: none, so no bisect was needed.
