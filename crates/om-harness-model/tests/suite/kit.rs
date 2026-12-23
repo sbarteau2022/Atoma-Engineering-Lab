@@ -1,15 +1,23 @@
-//! Packet KIT-1 through the `om-loop` binary and the protocol peer: an agent
-//! writes a tool into its kit's draft during a run, the change is proposed,
-//! refused when its author or its model reviews it, applied on an
-//! independent accept, offered and run in the jail by the next run, and
+//! Packets KIT-1 and KIT-2 through the `om-loop` binary and the protocol
+//! peer: an agent writes a tool into its kit's draft during a run, the
+//! change is proposed, refused when its author or its model reviews it,
+//! tried against the baseline kit in a dedicated workspace (an unexercised
+//! trial is unworthy, a trial where the tool passes a gate the baseline
+//! fails is worthy), applied only on an independent accept that cites the
+//! worthy trial's receipt, offered and run in the jail by the next run, and
 //! reverted from the ledger.
 //!
 //! Provenance: written in this repository (2026-12-23). No source file is
 //! carried.
 
 use super::common::*;
+use super::dispatch::{code, shown, RoutedPeer};
 use om_harness::ir::harness_loop::LoopPlan;
-use std::path::Path;
+use om_harness_model::task_set::tree_digest;
+use std::path::{Path, PathBuf};
+
+/// The trial task's marker: the peer finds the trial's replies by it.
+const GREET: &str = "MARKER-GREET";
 
 /// The agent asks for a skill that is not there, then writes a tool
 /// `greet` and its proposal into the draft with the shell, and tries to
@@ -72,6 +80,125 @@ fn run_with_kit(peer: &Peer, out: &Path, dir: &TempDir, kit_dir: &Path) -> std::
             kit_dir.to_str().unwrap(),
         ],
     )
+}
+
+fn call(id: &str, tool: &str, args: serde_json::Value) -> String {
+    format!("call\t{id}\t{tool}\t{args}")
+}
+
+fn attempt(id: &str, answers: u32) -> String {
+    call(
+        id,
+        "finish",
+        serde_json::json!({
+            "answers": answers,
+            "cause": format!("the gate of attempt {answers}"),
+            "changes": format!("change {answers}"),
+            "summary": "the file the gate reads holds the greeting",
+        }),
+    )
+}
+
+/// A run that never greets: a failing attempt, a look, a failing attempt;
+/// the stall limit closes it.
+fn no_greet() -> Vec<String> {
+    vec![
+        attempt("f0", 0),
+        call("c1", "shell", serde_json::json!({"script": "echo look"})),
+        attempt("f1", 1),
+    ]
+}
+
+/// A run that calls the kit's `greet`, then passes its gate.
+fn with_greet() -> Vec<String> {
+    vec![
+        call("g1", "greet", serde_json::json!({"input": "world"})),
+        attempt("f0", 0),
+    ]
+}
+
+/// The trial's workspace: a task set of one task whose gate passes when the
+/// file `greeted` says hello to the world, and a template on `peer`.
+fn trial_inputs(dir: &Path, peer: &RoutedPeer) -> (PathBuf, PathBuf) {
+    let d = dir.join("trial-inputs");
+    std::fs::create_dir_all(d.join("ws/greet")).unwrap();
+    std::fs::write(d.join("ws/greet/README.md"), "a workspace to greet in\n").unwrap();
+    let gate = "om-loop gate v1\nprogram grep\narg -n\narg world\narg greeted\nwall-seconds 30\nexpect-output hello world\n";
+    std::fs::write(d.join("gate.txt"), gate).unwrap();
+    let task = format!("{GREET}: the file greeted must say hello to the world.");
+    let set = format!(
+        "om-loop task set v1\ntask t1\nsource dir ws/greet {}\ngate gate.txt {}\ntext {}\n{task}\n",
+        tree_digest(&d.join("ws/greet")).unwrap(),
+        sha(gate.as_bytes()),
+        task.len()
+    );
+    std::fs::write(d.join("set.txt"), set).unwrap();
+    let mut t = "om-loop dispatch template v1\nwall-seconds 120\n".to_string();
+    for a in [
+        "--endpoint",
+        &peer.base(),
+        "--model",
+        "peer-model",
+        "--context-window",
+        "8192",
+        "--tokens-unlimited",
+        "--verifier",
+        "test_command",
+        "--stall-limit",
+        "1",
+    ] {
+        t.push_str(&format!("arg {a}\n"));
+    }
+    std::fs::write(d.join("template.txt"), t).unwrap();
+    (d.join("template.txt"), d.join("set.txt"))
+}
+
+fn trial(
+    k: &Path,
+    p: &str,
+    runner: &str,
+    tpl: &Path,
+    set: &Path,
+    out: &Path,
+) -> std::process::Output {
+    kit(&[
+        "trial",
+        k.to_str().unwrap(),
+        p,
+        "--runner",
+        runner,
+        "--template",
+        tpl.to_str().unwrap(),
+        "--task-set",
+        set.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ])
+}
+
+/// A worthy trial of `p`: the baseline never greets, the candidate calls
+/// `greet` and passes. Returns the receipt, copied beside the reviews.
+fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str) -> PathBuf {
+    let mut lines = no_greet();
+    lines.extend(with_greet());
+    let peer = RoutedPeer::start(&[(GREET, lines)]);
+    let (tpl, set) = trial_inputs(dir, &peer);
+    let out = dir.join(name);
+    let o = trial(k, p, "brigade-tester", &tpl, &set, &out);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    let receipt = dir.join(format!("{name}.txt"));
+    std::fs::copy(out.join("trial.txt"), &receipt).unwrap();
+    receipt
+}
+
+/// A review whose prediction cites the trial's receipt.
+fn review_citing(dir: &Path, name: &str, proposal: &str, receipt: &str) -> String {
+    let text = format!(
+        "om-govern review v1\nreviewer reviewer-b\nreviewer-model other-model\ndispatch-head {proposal}\nverdict accept\nprediction P1 held {receipt}\nattempt evidence.txt ran greet with an input holding spaces and a quote\n"
+    );
+    let path = dir.join(name);
+    std::fs::write(&path, text).unwrap();
+    path.to_string_lossy().into_owned()
 }
 
 #[test]
@@ -158,7 +285,7 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
     ok(&kit(&["review", k.to_str().unwrap(), &p, &f]));
     let e = refused(&kit(&["apply", k.to_str().unwrap(), &p]), 1);
     assert!(e.contains("is a reject"), "{e}");
-    // An independent accept lands it.
+    // An accept with no trial is refused.
     let f = review_file(
         dir.path(),
         "accept.txt",
@@ -167,13 +294,82 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
         &p,
         "accept",
     );
+    let e = refused(&kit(&["review", k.to_str().unwrap(), &p, &f]), 1);
+    assert!(e.contains("has no trial"), "{e}");
+
+    // The author may not run the trial.
+    let mut lines = no_greet();
+    lines.extend(no_greet());
+    let peer = RoutedPeer::start(&[(GREET, lines)]);
+    let (tpl, set) = trial_inputs(dir.path(), &peer);
+    let o = trial(
+        &k,
+        &p,
+        "agent-a",
+        &tpl,
+        &set,
+        &dir.path().join("trial-self"),
+    );
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(shown(&o).contains("wrote this change"), "{}", shown(&o));
+    // A trial where the candidate never calls greet: both arms fail their
+    // gate, and the change was not exercised. Unworthy, recorded, exit 3.
+    let lazy = dir.path().join("trial-lazy");
+    let o = trial(&k, &p, "brigade-tester", &tpl, &set, &lazy);
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+    let receipt = std::fs::read_to_string(lazy.join("trial.txt")).unwrap();
+    assert!(
+        receipt.contains("verdict unworthy: no candidate run called"),
+        "{receipt}"
+    );
+    assert!(receipt.contains("\nchanged greet\n"), "{receipt}");
+    // Each arm ran in its own copy with its own kit: only the candidate's
+    // offered greet.
+    assert!(plan_of(&lazy.join("baseline/t1-1"))
+        .tool(b"greet")
+        .is_none());
+    assert!(plan_of(&lazy.join("candidate/t1-1"))
+        .tool(b"greet")
+        .is_some());
+    std::fs::copy(lazy.join("trial.txt"), dir.path().join("lazy.txt")).unwrap();
+    let f = review_citing(dir.path(), "accept-lazy.txt", &p, "lazy.txt");
+    let e = refused(&kit(&["review", k.to_str().unwrap(), &p, &f]), 1);
+    assert!(e.contains("did not show it worthy"), "{e}");
+
+    // The worthy trial: the candidate calls greet and passes the gate the
+    // baseline fails.
+    let receipt = worthy_trial(dir.path(), &k, &p, "trial-worthy");
+    let text = std::fs::read_to_string(&receipt).unwrap();
+    assert!(
+        text.contains("arm baseline runs=1 passed=0")
+            && text.contains("arm candidate runs=1 passed=1")
+            && text.contains("verdict worthy: the candidate passed 1 gates, the baseline 0"),
+        "{text}"
+    );
+    let run = dir.path().join("trial-worthy/candidate/t1-1");
+    assert_eq!(
+        std::fs::read_to_string(run.join("work/greeted")).unwrap(),
+        "hello world\n"
+    );
+    // Its head in the receipt is the run's chain.
+    let head = std::fs::read_to_string(run.join("loop.head")).unwrap();
+    assert!(
+        text.contains(&format!("run candidate t1 1 exit=0 head={}", head.trim())),
+        "{text}"
+    );
+    // An accept that does not cite the receipt is refused; one that does lands.
+    let e = refused(&kit(&["review", k.to_str().unwrap(), &p, &f]), 1);
+    assert!(e.contains("does not cite the trial's receipt"), "{e}");
+    let f = review_citing(dir.path(), "accept-trial.txt", &p, "trial-worthy.txt");
     ok(&kit(&["review", k.to_str().unwrap(), &p, &f]));
     let applied = ok_stdout(&kit(&["apply", k.to_str().unwrap(), &p]));
     let greet = applied.trim().rsplit(' ').next().unwrap().to_string();
     assert!(k.join("live/tools/greet/run").is_file());
     let verified = ok_stdout(&kit(&["verify", k.to_str().unwrap()]));
     assert!(
-        verified.contains("skills=0 tools=1") && verified.contains("reviews: 2"),
+        verified.contains("skills=0 tools=1")
+            && verified.contains("reviews: 2")
+            && verified.contains("trials: 2"),
         "{verified}"
     );
 
@@ -218,7 +414,7 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
     ok(&kit(&["verify", k.to_str().unwrap()]));
 
     // A proposal from run 2 rests on the greet version, which is no longer
-    // live: accepted, it is still refused.
+    // live: its trial is refused, so it can never be accepted.
     std::fs::write(
         run2.join("kit-draft/tools/greet/run"),
         "echo \"hi $1\" > greeted\n",
@@ -239,17 +435,22 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
         ])),
         "proposal: ",
     );
-    let f = review_file(
-        dir.path(),
-        "stale.txt",
-        "reviewer-b",
-        "other-model",
+    let o = trial(
+        &k,
         &stale,
-        "accept",
+        "brigade-tester",
+        &tpl,
+        &set,
+        &dir.path().join("trial-stale"),
     );
-    ok(&kit(&["review", k.to_str().unwrap(), &stale, &f]));
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(
+        shown(&o).contains("the kit moved since the proposal"),
+        "{}",
+        shown(&o)
+    );
     let e = refused(&kit(&["apply", k.to_str().unwrap(), &stale]), 1);
-    assert!(e.contains("the kit moved since the proposal"), "{e}");
+    assert!(e.contains("has no review"), "{e}");
 
     // A file put into live/ by hand is found by verify, and refused by a run.
     std::fs::create_dir_all(k.join("live/skills/sneak")).unwrap();
@@ -284,14 +485,33 @@ fn an_apply_killed_midway_is_finished_by_the_next_command_and_never_applied_twic
         ])),
         "proposal: ",
     );
-    let f = review_file(
-        dir.path(),
-        "accept.txt",
-        "reviewer-b",
-        "other-model",
+    std::fs::write(dir.path().join("evidence.txt"), "ran greet\n").unwrap();
+    worthy_trial(dir.path(), &k, &p, "trial-1");
+    let f = review_citing(dir.path(), "accept.txt", &p, "trial-1.txt");
+    ok(&kit(&["review", k.to_str().unwrap(), &p, &f]));
+    // A later trial that is not worthy holds the apply, though the accept
+    // stands.
+    let mut lines = no_greet();
+    lines.extend(no_greet());
+    let peer = RoutedPeer::start(&[(GREET, lines)]);
+    let (tpl, set) = trial_inputs(dir.path(), &peer);
+    let o = trial(
+        &k,
         &p,
-        "accept",
+        "brigade-tester",
+        &tpl,
+        &set,
+        &dir.path().join("trial-2"),
     );
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+    let e = refused(&kit(&["apply", k.to_str().unwrap(), &p]), 1);
+    assert!(e.contains("did not show it worthy"), "{e}");
+    // A worthy trial after it: the accept was written before it, so it is
+    // reviewed again.
+    worthy_trial(dir.path(), &k, &p, "trial-3");
+    let e = refused(&kit(&["apply", k.to_str().unwrap(), &p]), 1);
+    assert!(e.contains("written before its latest trial"), "{e}");
+    let f = review_citing(dir.path(), "accept-3.txt", &p, "trial-3.txt");
     ok(&kit(&["review", k.to_str().unwrap(), &p, &f]));
 
     om_harness_model::kit::apply_killed_midway(&k, &p).unwrap();

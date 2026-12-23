@@ -7,6 +7,7 @@
 //! om-loop kit check DIR
 //! om-loop ... --kit KIT                      a run offers the kit, and a draft of it
 //! om-loop kit propose KIT RUN_OUT --author NAME
+//! om-loop kit trial KIT PROPOSAL --runner NAME --template FILE --task-set FILE --out OUT ...
 //! om-loop kit review KIT PROPOSAL FILE
 //! om-loop kit apply KIT PROPOSAL
 //! om-loop kit revert KIT --to DIGEST --by NAME --reason TEXT
@@ -41,17 +42,24 @@
 //! 2. **Propose.** `kit propose` binds the draft, its base, the author and
 //!    the run's model in the ledger, and keeps the files under
 //!    `proposals/DIGEST/`.
-//! 3. **Review.** `kit review` takes a review file of the §8.4.36 format
+//! 3. **Trial** (packet KIT-2, [`crate::kit_trial`]). `kit trial` runs the
+//!    proposal's kit against the live kit in a dedicated workspace: the
+//!    same task set, model, budgets and gates, every run in its own fresh
+//!    copy, and writes a receipt of every run's chain head and gate. The
+//!    verdict is fixed in code; the runner may not be the author.
+//! 4. **Review.** `kit review` takes a review file of the §8.4.36 format
 //!    (its `dispatch-head` line names the proposal). A reviewer that is the
 //!    author, or runs on the author's model, is refused as self-approval;
 //!    an accept needs every prediction decided, an attempt to break the
 //!    change, and no blocking finding open. The file and its evidence are
-//!    kept by digest.
-//! 4. **Apply.** `kit apply` needs the latest review of the proposal to be
-//!    an accept and the live kit to still be the proposal's base. It writes
+//!    kept by digest. An accept also needs the proposal's latest trial to
+//!    have run on the live kit and been worthy, and must cite its receipt.
+//! 5. **Apply.** `kit apply` needs the latest review of the proposal to be
+//!    an accept written after its latest trial, that trial worthy and on
+//!    the live kit, and the live kit to still be the proposal's base. It writes
 //!    its intent, swaps `live/` for the new version and writes `applied`;
 //!    killed in between, the next `kit` command finishes it.
-//! 5. **Revert.** `kit revert` puts back any version that was live before,
+//! 6. **Revert.** `kit revert` puts back any version that was live before,
 //!    with who and why in the ledger (G-HAR-5).
 //!
 //! # What the agent cannot change
@@ -79,8 +87,8 @@
 //!   `description` front matter. Taken as the file format.
 //!
 //! Left out, and stated: identities are declared names (as in §8.4.36);
-//! evidence is bound by digest, not judged; whether a change helps is the
-//! reviewer's evidence, not measured here.
+//! evidence is bound by digest, not judged; whether a change helps is
+//! measured by the trial's gates and tokens, with no statistics.
 //!
 //! Provenance: written in this repository (packet KIT-1, 2026-12-23). No
 //! code from other repositories.
@@ -377,7 +385,7 @@ pub fn entries(tree: &Tree) -> (Vec<Entry>, Vec<Entry>) {
     (skills, tools)
 }
 
-fn write_tree(dir: &Path, tree: &Tree) -> Result<(), String> {
+pub(crate) fn write_tree(dir: &Path, tree: &Tree) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     for (rel, bytes) in &tree.files {
         let path = dir.join(rel);
@@ -394,7 +402,7 @@ fn write_tree(dir: &Path, tree: &Tree) -> Result<(), String> {
     Ok(())
 }
 
-fn remove_dir(dir: &Path) -> Result<(), String> {
+pub(crate) fn remove_dir(dir: &Path) -> Result<(), String> {
     match fs::remove_dir_all(dir) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -426,7 +434,7 @@ fn read_bodies(kit: &Path) -> Result<Vec<String>, String> {
     Ok(bodies)
 }
 
-fn append(kit: &Path, body: String) -> Result<Digest32, String> {
+pub(crate) fn append(kit: &Path, body: String) -> Result<Digest32, String> {
     let mut bodies = if record_path(kit).exists() {
         read_bodies(kit)?
     } else {
@@ -439,13 +447,13 @@ fn append(kit: &Path, body: String) -> Result<Digest32, String> {
     Ok(head)
 }
 
-fn lines<'a>(body: &'a str, key: &str) -> Vec<&'a str> {
+pub(crate) fn lines<'a>(body: &'a str, key: &str) -> Vec<&'a str> {
     body.lines()
         .filter_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix(' ')))
         .collect()
 }
 
-fn one<'a>(body: &'a str, key: &str) -> Result<&'a str, String> {
+pub(crate) fn one<'a>(body: &'a str, key: &str) -> Result<&'a str, String> {
     match lines(body, key).as_slice() {
         [v] => Ok(v),
         [] => Err(format!("a kit ledger entry holds no `{key}` line")),
@@ -453,7 +461,7 @@ fn one<'a>(body: &'a str, key: &str) -> Result<&'a str, String> {
     }
 }
 
-fn digest_line(body: &str, key: &str) -> Result<Digest32, String> {
+pub(crate) fn digest_line(body: &str, key: &str) -> Result<Digest32, String> {
     let v = one(body, key)?;
     digest_from_hex(v).ok_or_else(|| format!("the ledger's `{key}` {v:?} is not a digest"))
 }
@@ -498,13 +506,80 @@ pub struct Ledger {
     /// Every version that was ever live, in order.
     pub history: Vec<Digest32>,
     pub proposals: Vec<Proposal>,
-    /// (proposal, accept, review-file digest), in order.
-    pub reviews: Vec<(Digest32, bool, Digest32)>,
+    /// Every review, in order.
+    pub reviews: Vec<ReviewEntry>,
+    /// Every trial (`kit trial`), in order.
+    pub trials: Vec<TrialEntry>,
     /// An intent with no done entry: (from, to, proposal or none).
     pub pending: Option<(Digest32, Digest32, Option<Digest32>)>,
 }
 
-fn kind(body: &str) -> Result<&str, String> {
+/// A review in the ledger.
+#[derive(Clone, Debug)]
+pub struct ReviewEntry {
+    pub proposal: Digest32,
+    pub accept: bool,
+    pub file: Digest32,
+    /// The ledger entry's index.
+    pub at: usize,
+    /// Every evidence digest the review cites.
+    pub cites: Vec<Digest32>,
+}
+
+/// A trial in the ledger (`kit trial`, [`crate::kit_trial`]).
+#[derive(Clone, Debug)]
+pub struct TrialEntry {
+    pub proposal: Digest32,
+    /// The live kit the trial's baseline arm ran.
+    pub base: Digest32,
+    /// The digest of the trial's receipt, kept under `evidence/`.
+    pub file: Digest32,
+    pub runner: String,
+    pub worthy: bool,
+    pub at: usize,
+}
+
+/// Whether proposal `p` may become live on top of `live`: its latest trial
+/// ran against `live` and was worthy, and its latest review is an accept
+/// recorded after that trial that cites the trial's receipt.
+pub fn cleared(
+    l_trials: &[TrialEntry],
+    l_reviews: &[ReviewEntry],
+    p: Digest32,
+    live: Digest32,
+) -> Result<(), String> {
+    let Some(t) = l_trials.iter().rev().find(|t| t.proposal == p) else {
+        return Err(format!(
+            "the proposal {p} has no trial: run `om-loop kit trial` against the baseline first"
+        ));
+    };
+    if t.base != live {
+        return Err(format!(
+            "the proposal {p}'s latest trial ran against {}, and {live} is live: run the trial again",
+            t.base
+        ));
+    }
+    if !t.worthy {
+        return Err(format!(
+            "the proposal {p}'s latest trial ({}) did not show it worthy",
+            t.file
+        ));
+    }
+    match l_reviews.iter().rev().find(|r| r.proposal == p) {
+        None => Err(format!("the proposal {p} has no review")),
+        Some(r) if !r.accept => Err(format!("the latest review of {p} is a reject")),
+        Some(r) if r.at < t.at => Err(format!(
+            "the latest accept of {p} was written before its latest trial; review the trial's receipt"
+        )),
+        Some(r) if !r.cites.contains(&t.file) => Err(format!(
+            "the accept of {p} does not cite the trial's receipt {}",
+            t.file
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
+pub(crate) fn kind(body: &str) -> Result<&str, String> {
     one(body, "kind")
 }
 
@@ -517,7 +592,8 @@ pub fn ledger(kit: &Path) -> Result<Ledger, String> {
     let mut live = digest_line(&bodies[0], "kit")?;
     let mut history = vec![live];
     let mut proposals: Vec<Proposal> = Vec::new();
-    let mut reviews = Vec::new();
+    let mut reviews: Vec<ReviewEntry> = Vec::new();
+    let mut trials: Vec<TrialEntry> = Vec::new();
     let mut pending: Option<(Digest32, Digest32, Option<Digest32>)> = None;
     for (i, b) in bodies.iter().enumerate().skip(1) {
         let at = |why: String| format!("the kit's ledger entry {}: {why}", i + 1);
@@ -590,7 +666,49 @@ pub fn ledger(kit: &Path) -> Result<Ledger, String> {
                     "reject" => false,
                     v => return Err(at(format!("the verdict {v:?}"))),
                 };
-                reviews.push((p, accept, digest_line(b, "review-file").map_err(at)?));
+                let mut cites = Vec::new();
+                for l in lines(b, "prediction")
+                    .into_iter()
+                    .chain(lines(b, "attempt"))
+                    .chain(lines(b, "finding"))
+                {
+                    let hex = l.rsplit(' ').next().unwrap_or("");
+                    cites.push(digest_from_hex(hex).ok_or_else(|| {
+                        at("a review's evidence is not named by digest".to_string())
+                    })?);
+                }
+                reviews.push(ReviewEntry {
+                    proposal: p,
+                    accept,
+                    file: digest_line(b, "review-file").map_err(at)?,
+                    at: i,
+                    cites,
+                });
+            }
+            "trial" => {
+                let p = digest_line(b, "proposal").map_err(at)?;
+                if !proposals.iter().any(|q| q.digest == p) {
+                    return Err(at(
+                        "a trial of a proposal the ledger does not hold".to_string()
+                    ));
+                }
+                let base = digest_line(b, "base").map_err(at)?;
+                if base != live {
+                    return Err(at("a trial against a kit that was not live".to_string()));
+                }
+                let worthy = match one(b, "verdict").map_err(at)? {
+                    "worthy" => true,
+                    "unworthy" | "void" => false,
+                    v => return Err(at(format!("the verdict {v:?}"))),
+                };
+                trials.push(TrialEntry {
+                    proposal: p,
+                    base,
+                    file: digest_line(b, "trial-file").map_err(at)?,
+                    runner: one(b, "runner").map_err(at)?.to_string(),
+                    worthy,
+                    at: i,
+                });
             }
             "applying" => {
                 let from = digest_line(b, "from").map_err(at)?;
@@ -607,11 +725,8 @@ pub fn ledger(kit: &Path) -> Result<Ledger, String> {
                 if q.kit != to || q.base != from {
                     return Err(at("an apply that is not its proposal's change".to_string()));
                 }
-                if !reviews.iter().rev().find(|r| r.0 == p).is_some_and(|r| r.1) {
-                    return Err(at(
-                        "an apply whose proposal's latest review is not an accept".to_string(),
-                    ));
-                }
+                cleared(&trials, &reviews, p, from)
+                    .map_err(|why| at(format!("an apply that was not cleared: {why}")))?;
                 pending = Some((from, to, Some(p)));
             }
             "reverting" => {
@@ -650,6 +765,7 @@ pub fn ledger(kit: &Path) -> Result<Ledger, String> {
         history,
         proposals,
         reviews,
+        trials,
         pending,
     })
 }
@@ -662,7 +778,7 @@ fn version_dir(kit: &Path, d: Digest32) -> PathBuf {
 
 /// The kit of `version`, read from `versions/` and checked against its
 /// digest.
-fn version(kit: &Path, d: Digest32) -> Result<Tree, String> {
+pub(crate) fn version(kit: &Path, d: Digest32) -> Result<Tree, String> {
     let tree =
         read_tree(&version_dir(kit, d), false).map_err(|e| format!("the kept version {d}: {e}"))?;
     if manifest_digest(&tree) != d {
@@ -742,15 +858,25 @@ pub fn init(kit: &Path) -> Result<String, String> {
     {
         return Err(format!("{} is not empty", kit.display()));
     }
-    let tree = Tree {
-        files: Vec::new(),
-        proposal: None,
-    };
-    let d = manifest_digest(&tree);
-    write_tree(&version_dir(kit, d), &tree)?;
-    write_tree(&kit.join("live"), &tree)?;
-    append(kit, format!("kind init\nkit {d}"))?;
+    let d = init_tree(
+        kit,
+        &Tree {
+            files: Vec::new(),
+            proposal: None,
+        },
+    )?;
     Ok(format!("kit: {d} (empty)"))
+}
+
+/// A new kit at `kit` (which must not hold files) whose first version is
+/// `tree`. `kit init` uses it with the empty tree; `kit trial` lays out each
+/// arm's kit with it.
+pub(crate) fn init_tree(kit: &Path, tree: &Tree) -> Result<Digest32, String> {
+    let d = manifest_digest(tree);
+    write_tree(&version_dir(kit, d), tree)?;
+    write_tree(&kit.join("live"), tree)?;
+    append(kit, format!("kind init\nkit {d}"))?;
+    Ok(d)
 }
 
 fn run_file(run_out: &Path) -> Result<(Digest32, String), String> {
@@ -837,7 +963,7 @@ pub fn propose(kit: &Path, run_out: &Path, author: &str) -> Result<String, Strin
 }
 
 /// The stored proposal's tree and PROPOSAL.md, checked against the ledger.
-fn stored_proposal(kit: &Path, p: &Proposal) -> Result<(Tree, Governed), String> {
+pub(crate) fn stored_proposal(kit: &Path, p: &Proposal) -> Result<(Tree, Governed), String> {
     let dir = kit.join("proposals").join(p.digest.to_string());
     let tree =
         read_tree(&dir, true).map_err(|e| format!("the stored proposal {}: {e}", p.digest))?;
@@ -933,7 +1059,7 @@ pub fn judge(review: &Review, p: &Proposal, governed: &Governed) -> Result<(), S
     Ok(())
 }
 
-fn find<'a>(l: &'a Ledger, text: &str) -> Result<&'a Proposal, String> {
+pub(crate) fn find<'a>(l: &'a Ledger, text: &str) -> Result<&'a Proposal, String> {
     let d = digest_from_hex(text).ok_or_else(|| format!("{text:?} is not a proposal digest"))?;
     l.proposals
         .iter()
@@ -961,12 +1087,30 @@ pub fn review(kit: &Path, proposal: &str, file: &Path) -> Result<String, String>
     let r = parse_review(&text)?;
     judge(&r, p, &governed)?;
     let base = file.parent().unwrap_or(Path::new("."));
-    let mut stored = Vec::new();
+    let mut read = Vec::new();
     for e in evidence_paths(&r) {
         let b = read_bounded(&base.join(e)).map_err(|err| format!("the evidence {e}: {err}"))?;
-        let d = sha256(&b);
+        read.push((e.to_string(), sha256(&b), b));
+    }
+    if r.accept {
+        // An accept is of the trial's receipts: the latest trial must have
+        // run on the live kit and shown the change worthy, and the review
+        // must cite its receipt.
+        let probe = ReviewEntry {
+            proposal: p.digest,
+            accept: true,
+            file: Digest32::ZERO,
+            at: l.bodies.len(),
+            cites: read.iter().map(|(_, d, _)| *d).collect(),
+        };
+        let mut all = l.reviews.clone();
+        all.push(probe);
+        cleared(&l.trials, &all, p.digest, l.live).map_err(|e| format!("accept refused: {e}"))?;
+    }
+    let mut stored = Vec::new();
+    for (e, d, b) in read {
         write_durable(&kit.join("evidence").join(d.to_string()), &b)?;
-        stored.push((e.to_string(), d));
+        stored.push((e, d));
     }
     let fd = sha256(&bytes);
     write_durable(&kit.join("reviews").join(format!("{fd}.txt")), &bytes)?;
@@ -1010,9 +1154,9 @@ fn review_body(r: &Review, p: Digest32, file: Digest32, ev: &[(String, Digest32)
 
 /// The checks before an apply; returns the proposal's kit tree.
 fn ready_to_apply(kit: &Path, l: &Ledger, p: &Proposal) -> Result<Tree, String> {
-    match l.reviews.iter().rev().find(|r| r.0 == p.digest) {
+    match l.reviews.iter().rev().find(|r| r.proposal == p.digest) {
         None => return Err(format!("the proposal {} has no review", p.digest)),
-        Some((_, false, _)) => {
+        Some(r) if !r.accept => {
             return Err(format!("the latest review of {} is a reject", p.digest))
         }
         Some(_) => {}
@@ -1026,6 +1170,7 @@ fn ready_to_apply(kit: &Path, l: &Ledger, p: &Proposal) -> Result<Tree, String> 
             p.base, l.live
         ));
     }
+    cleared(&l.trials, &l.reviews, p.digest, l.live)?;
     open_live(kit)?;
     let (mut tree, _) = stored_proposal(kit, p)?;
     tree.proposal = None;
@@ -1177,13 +1322,36 @@ pub fn verify(kit: &Path) -> Result<String, String> {
         }
         n += 1;
     }
+    for (t, b) in l.trials.iter().map(|t| (t, &l.bodies[t.at])) {
+        let bytes = fs::read(kit.join("evidence").join(t.file.to_string()))
+            .map_err(|e| format!("the trial receipt {}: {e}", t.file))?;
+        if sha256(&bytes) != t.file {
+            return Err(format!(
+                "the stored trial receipt {} is not the bytes it is named after",
+                t.file
+            ));
+        }
+        let r = crate::kit_trial::parse_receipt(&String::from_utf8_lossy(&bytes))
+            .map_err(|e| format!("the trial receipt {}: {e}", t.file))?;
+        if r.proposal != t.proposal
+            || r.base != t.base
+            || r.runner != t.runner
+            || one(b, "verdict")? != r.verdict
+        {
+            return Err(format!(
+                "the ledger's trial entry is not what its receipt {} says",
+                t.file
+            ));
+        }
+    }
     let (skills, tools) = entries(&tree);
     Ok(format!(
-        "kit: verified\nlive: {live} (skills={} tools={})\nversions: {}\nproposals: {}\nreviews: {n}\nentries: {}",
+        "kit: verified\nlive: {live} (skills={} tools={})\nversions: {}\nproposals: {}\nreviews: {n}\ntrials: {}\nentries: {}",
         skills.len(),
         tools.len(),
         l.history.len(),
         l.proposals.len(),
+        l.trials.len(),
         l.bodies.len()
     ))
 }
@@ -1327,7 +1495,7 @@ pub const SKILL_SCRIPT: &str = "case \"$1\" in ''|.|..|*[!A-Za-z0-9._-]*) echo \
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: om-loop kit init KIT\n       om-loop kit check DIR\n       om-loop kit propose KIT RUN_OUT --author NAME\n       om-loop kit review KIT PROPOSAL FILE\n       om-loop kit apply KIT PROPOSAL\n       om-loop kit revert KIT --to DIGEST --by NAME --reason TEXT\n       om-loop kit verify KIT"
+        "usage: om-loop kit init KIT\n       om-loop kit check DIR\n       om-loop kit propose KIT RUN_OUT --author NAME\n       om-loop kit trial KIT PROPOSAL --runner NAME --template FILE --task-set FILE --out OUT [--repo DIR] [--repeats N] [--parallel N]\n       om-loop kit review KIT PROPOSAL FILE\n       om-loop kit apply KIT PROPOSAL\n       om-loop kit revert KIT --to DIGEST --by NAME --reason TEXT\n       om-loop kit verify KIT"
     );
     ExitCode::from(2)
 }
@@ -1377,6 +1545,7 @@ pub fn kit_command(args: &[String]) -> ExitCode {
             done(revert(Path::new(kit), to, by, reason))
         }
         ["verify", kit] => done(verify(Path::new(kit))),
+        ["trial", kit, p, rest @ ..] => crate::kit_trial::trial_command(kit, p, rest),
         _ => usage(),
     }
 }

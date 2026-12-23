@@ -1,0 +1,776 @@
+//! `om-loop kit trial` (packet KIT-2, ONE_MIND.md §8.4.37): a proposed kit
+//! change proves itself against the baseline before it can land.
+//!
+//! ```text
+//! om-loop kit trial KIT PROPOSAL --runner NAME --template FILE --task-set FILE
+//!                   --out OUT [--repo DIR] [--repeats N] [--parallel N]
+//! ```
+//!
+//! Owner's direction (2026-12-23 22:41Z): a change to the kit is used by a
+//! subagent in a dedicated workspace, against the baseline, under exact
+//! conditions and constraints, and proves its worth with receipts.
+//!
+//! # The trial
+//!
+//! `OUT` is the dedicated workspace; it must be new or empty. Two arms:
+//!
+//! - **baseline**: the live kit, which must still be the proposal's base;
+//! - **candidate**: the proposal's kit.
+//!
+//! Each arm's kit is laid out as a kit of its own (`OUT/kits/ARM`, a ledger
+//! with one entry), so a run opens it with the same `--kit` checks as any
+//! run. The tasks are a task set ([`crate::task_set`]): each task starts
+//! from a pinned state and is checked by its own pinned gate. The template
+//! gives the model, the endpoint, the budgets and the sampling, and must
+//! give `--verifier test_command` and `--stall-limit`; it may not give
+//! `--unjailed-shell` or `--no-builtin-tools`. Every run of both arms is
+//! started with exactly the template's arguments plus its own `--out`,
+//! workspace, gate and arm's `--kit`, and works in its own fresh copy of its
+//! task's start, proven equal to it by tree digest. The arms alternate
+//! (baseline then candidate, repeat after repeat), so drift in the endpoint
+//! falls on both. The only difference between the arms is the kit.
+//!
+//! # The receipt (OUT/trial.txt)
+//!
+//! Every run's chain is read against its head and replayed from its store
+//! with no model ([`crate::arms`]); a run that does not replay has no
+//! record. One line per run: its arm, task, repeat, exit, chain head,
+//! whether it passed its gate, its tokens, its tool calls, and its calls to
+//! an entry the change adds or changes. Then each arm's totals and the
+//! verdict. The receipt is kept in the kit's `evidence/` by digest and the
+//! ledger gets a `trial` entry; `kit verify` reads the receipt back and
+//! derives the verdict again.
+//!
+//! # The verdict (fixed here, not chosen per trial)
+//!
+//! - **void**: no run, or a run of either arm has no record.
+//! - **unworthy**: the change adds or changes an entry and no candidate run
+//!   called one ("changed calls" 0): the change was never exercised.
+//! - **worthy**: the candidate arm passed more gates than the baseline, or
+//!   as many (at least one) on fewer tokens.
+//! - **unworthy** otherwise.
+//!
+//! A change to a skill is counted as exercised by any call of `skill` (the
+//! call's argument is kept only as a digest).
+//!
+//! # What it gates
+//!
+//! `kit review` refuses an accept unless the proposal's latest trial ran on
+//! the live kit, was worthy, and the review cites its receipt; `kit apply`
+//! and the ledger's replay hold the same rule ([`crate::kit::cleared`]),
+//! and the runner may not be the change's author.
+//!
+//! Left out, and stated: the verdict counts gates passed and tokens, with
+//! no statistics; a few repeats against a sampling model are a small
+//! sample, and the receipt says how many there were.
+//!
+//! Provenance: written in this repository (packet KIT-2, 2026-12-23). No
+//! code from other repositories.
+
+use crate::arms::{
+    check_set, gives_verifier, lay_out_set, measure, read_run, run_cell, set_dir_of,
+};
+use crate::dispatch::{digest_from_hex, parse_template_settings};
+use crate::gate::TEST_COMMAND;
+use crate::govern::{check_name, write_durable};
+use crate::kit::{
+    append, entries, find, init_tree, ledger, manifest_digest, open_live, stored_proposal, Tree,
+};
+use crate::task_set::{copy_tree, parse_task_set};
+use om_harness::ir::harness_loop::{Disposition, EntryKind};
+use om_harness::{sha256, LoopLog};
+use om_ir::digest::Digest32;
+use std::fs;
+use std::path::PathBuf;
+
+/// The first line of a receipt.
+pub const RECEIPT_HEADER: &str = "om-kit trial v1";
+
+/// The two arms, in the order they run.
+pub const ARMS: [&str; 2] = ["baseline", "candidate"];
+
+/// At most this many repeats.
+pub const MAX_REPEATS: u32 = 64;
+
+/// What `kit trial` is asked.
+pub struct TrialRequest {
+    pub kit: PathBuf,
+    pub proposal: String,
+    pub runner: String,
+    pub template: Vec<u8>,
+    pub task_set: (PathBuf, Vec<u8>),
+    pub repo: Option<PathBuf>,
+    pub out: PathBuf,
+    pub repeats: u32,
+    pub parallel: usize,
+}
+
+/// One run's line of the receipt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunLine {
+    pub arm: String,
+    pub task: String,
+    pub repeat: u32,
+    /// `None`: no record (the reason).
+    pub measured: Result<Measured, String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Measured {
+    pub head: Digest32,
+    pub passed: bool,
+    pub tokens: u64,
+    pub calls: u32,
+    pub changed_calls: u32,
+}
+
+/// One arm's totals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Totals {
+    pub runs: u32,
+    pub passed: u32,
+    pub tokens: u64,
+    pub changed_calls: u32,
+    pub no_record: u32,
+}
+
+/// A receipt as read back.
+#[derive(Clone, Debug)]
+pub struct Receipt {
+    pub proposal: Digest32,
+    pub base: Digest32,
+    pub candidate: Digest32,
+    pub runner: String,
+    /// Whether the change adds or changes an entry (else it only removes).
+    pub exercisable: bool,
+    pub runs: Vec<RunLine>,
+    pub totals: [Totals; 2],
+    pub verdict: &'static str,
+    pub reason: String,
+}
+
+/// The entries the candidate adds or changes, as the names a call of them
+/// carries: each changed tool's name, and `skill` when a skill changed.
+pub fn changed_names(base: &Tree, cand: &Tree) -> Vec<String> {
+    let folder = |path: &str| {
+        let mut it = path.splitn(3, '/');
+        match (it.next(), it.next()) {
+            (Some(top), Some(name)) => Some((top.to_string(), name.to_string())),
+            _ => None,
+        }
+    };
+    let mut names: Vec<String> = Vec::new();
+    for (path, bytes) in &cand.files {
+        let same = base.files.iter().any(|(p, b)| p == path && b == bytes);
+        if same {
+            continue;
+        }
+        if let Some((top, name)) = folder(path) {
+            let call = if top == "skills" {
+                "skill".to_string()
+            } else {
+                name
+            };
+            if !names.contains(&call) {
+                names.push(call);
+            }
+        }
+    }
+    // A file the candidate dropped from an entry it keeps changes it too.
+    for (path, _) in &base.files {
+        if cand.files.iter().any(|(p, _)| p == path) {
+            continue;
+        }
+        if let Some((top, name)) = folder(path) {
+            let kept = cand
+                .files
+                .iter()
+                .any(|(p, _)| p.starts_with(&format!("{top}/{name}/")));
+            let call = if top == "skills" {
+                "skill".to_string()
+            } else {
+                name
+            };
+            if kept && !names.contains(&call) {
+                names.push(call);
+            }
+        }
+    }
+    names.sort();
+    names
+}
+
+/// The calls of a run that an executor ran, and how many of them were to
+/// one of `names`.
+fn calls_of(log: &LoopLog, names: &[String]) -> (u32, u32) {
+    let digests: Vec<Digest32> = names.iter().map(|n| sha256(n.as_bytes())).collect();
+    let (mut all, mut changed) = (0, 0);
+    for e in log.entries() {
+        if let EntryKind::Turn(t) = &e.body().kind {
+            for c in &t.calls {
+                if matches!(c.disposition, Disposition::Ran { .. }) {
+                    all += 1;
+                    if digests.contains(&c.name) {
+                        changed += 1;
+                    }
+                }
+            }
+        }
+    }
+    (all, changed)
+}
+
+fn totals(runs: &[RunLine], arm: &str) -> Totals {
+    let mut t = Totals::default();
+    for r in runs.iter().filter(|r| r.arm == arm) {
+        t.runs += 1;
+        match &r.measured {
+            Ok(m) => {
+                t.passed += u32::from(m.passed);
+                t.tokens += m.tokens;
+                t.changed_calls += m.changed_calls;
+            }
+            Err(_) => t.no_record += 1,
+        }
+    }
+    t
+}
+
+/// The verdict of the module text, and its reason.
+pub fn verdict(base: Totals, cand: Totals, exercisable: bool) -> (&'static str, String) {
+    if base.runs == 0 || cand.runs == 0 {
+        return ("void", "no run in an arm".to_string());
+    }
+    if base.no_record + cand.no_record > 0 {
+        return (
+            "void",
+            format!(
+                "{} baseline and {} candidate runs left no record that replays",
+                base.no_record, cand.no_record
+            ),
+        );
+    }
+    if exercisable && cand.changed_calls == 0 {
+        return (
+            "unworthy",
+            "no candidate run called an entry the change adds or changes".to_string(),
+        );
+    }
+    if cand.passed > base.passed {
+        return (
+            "worthy",
+            format!(
+                "the candidate passed {} gates, the baseline {}",
+                cand.passed, base.passed
+            ),
+        );
+    }
+    if cand.passed == base.passed && cand.passed > 0 && cand.tokens < base.tokens {
+        return (
+            "worthy",
+            format!(
+                "both passed {} gates; the candidate used {} tokens, the baseline {}",
+                cand.passed, cand.tokens, base.tokens
+            ),
+        );
+    }
+    (
+        "unworthy",
+        format!(
+            "the candidate passed {} gates on {} tokens, the baseline {} on {}",
+            cand.passed, cand.tokens, base.passed, base.tokens
+        ),
+    )
+}
+
+fn totals_line(arm: &str, t: Totals) -> String {
+    format!(
+        "arm {arm} runs={} passed={} tokens={} changed_calls={} no_record={}",
+        t.runs, t.passed, t.tokens, t.changed_calls, t.no_record
+    )
+}
+
+fn run_line(r: &RunLine, exit: Option<i32>) -> String {
+    let head = format!("run {} {} {}", r.arm, r.task, r.repeat);
+    let exit = exit.map_or("none".to_string(), |c| c.to_string());
+    match &r.measured {
+        Ok(m) => format!(
+            "{head} exit={exit} head={} passed={} tokens={} calls={} changed_calls={}",
+            m.head,
+            if m.passed { "yes" } else { "no" },
+            m.tokens,
+            m.calls,
+            m.changed_calls
+        ),
+        Err(why) => format!("{head} exit={exit} no_record: {}", why.replace('\n', " ")),
+    }
+}
+
+fn field<'a>(word: &'a str, key: &str) -> Result<&'a str, String> {
+    word.strip_prefix(key)
+        .and_then(|r| r.strip_prefix('='))
+        .ok_or_else(|| format!("{word:?} is not {key}=..."))
+}
+
+fn number<T: std::str::FromStr>(word: &str, key: &str) -> Result<T, String> {
+    field(word, key)?
+        .parse()
+        .map_err(|_| format!("{key} is not a number"))
+}
+
+/// Reads a receipt back, derives its totals and verdict from its run lines,
+/// and refuses it when its own totals or verdict lines say otherwise.
+pub fn parse_receipt(text: &str) -> Result<Receipt, String> {
+    let mut it = text.lines();
+    if it.next() != Some(RECEIPT_HEADER) {
+        return Err(format!("a receipt starts `{RECEIPT_HEADER}`"));
+    }
+    let mut key = |k: &str| -> Result<String, String> {
+        it.next()
+            .and_then(|l| l.strip_prefix(k))
+            .and_then(|r| r.strip_prefix(' '))
+            .map(str::to_string)
+            .ok_or_else(|| format!("the receipt has no `{k}` line where it should"))
+    };
+    let dig = |t: String| digest_from_hex(&t).ok_or_else(|| format!("{t:?} is not a digest"));
+    let proposal = dig(key("proposal")?)?;
+    let base = dig(key("base")?)?;
+    let candidate = dig(key("candidate")?)?;
+    let runner = key("runner")?;
+    for k in ["model", "template", "task-set", "repeats"] {
+        key(k)?;
+    }
+    let changed = key("changed")?;
+    let exercisable = changed != "none";
+    let mut runs = Vec::new();
+    let mut arm_lines = Vec::new();
+    let mut verdict_line = None;
+    for l in it {
+        if let Some(r) = l.strip_prefix("run ") {
+            let w: Vec<&str> = r.split(' ').collect();
+            if w.len() < 5 || !ARMS.contains(&w[0]) {
+                return Err(format!("the run line {l:?}"));
+            }
+            let measured = if w[4].starts_with("no_record:") {
+                Err(w[5..].join(" "))
+            } else {
+                if w.len() != 9 {
+                    return Err(format!("the run line {l:?}"));
+                }
+                Ok(Measured {
+                    head: dig(field(w[4], "head")?.to_string())?,
+                    passed: match field(w[5], "passed")? {
+                        "yes" => true,
+                        "no" => false,
+                        _ => return Err(format!("the run line {l:?}")),
+                    },
+                    tokens: number(w[6], "tokens")?,
+                    calls: number(w[7], "calls")?,
+                    changed_calls: number(w[8], "changed_calls")?,
+                })
+            };
+            runs.push(RunLine {
+                arm: w[0].to_string(),
+                task: w[1].to_string(),
+                repeat: w[2].parse().map_err(|_| format!("the run line {l:?}"))?,
+                measured,
+            });
+        } else if l.starts_with("arm ") {
+            arm_lines.push(l.to_string());
+        } else if let Some(v) = l.strip_prefix("verdict ") {
+            verdict_line = Some(v.to_string());
+        } else {
+            return Err(format!("the receipt line {l:?}"));
+        }
+    }
+    let t = [totals(&runs, ARMS[0]), totals(&runs, ARMS[1])];
+    let want: Vec<String> = ARMS.iter().zip(t).map(|(a, t)| totals_line(a, t)).collect();
+    if arm_lines != want {
+        return Err("the receipt's totals are not the sums of its runs".to_string());
+    }
+    let (v, reason) = verdict(t[0], t[1], exercisable);
+    if verdict_line.as_deref() != Some(&format!("{v}: {reason}")) {
+        return Err(format!(
+            "the receipt's verdict is not the one its runs give ({v}: {reason})"
+        ));
+    }
+    Ok(Receipt {
+        proposal,
+        base,
+        candidate,
+        runner,
+        exercisable,
+        runs,
+        totals: t,
+        verdict: v,
+        reason,
+    })
+}
+
+fn template_model(args: &[String]) -> String {
+    args.windows(2)
+        .find(|w| w[0] == "--model")
+        .map_or("none".to_string(), |w| w[1].clone())
+}
+
+/// `kit trial`: runs both arms in OUT, writes OUT/trial.txt, keeps it in
+/// the kit and records the trial. Returns the receipt's verdict line.
+pub fn trial(req: &TrialRequest) -> Result<(bool, String), String> {
+    check_name("--runner", &req.runner)?;
+    if req.repeats == 0 || req.repeats > MAX_REPEATS {
+        return Err(format!("--repeats is 1 to {MAX_REPEATS}"));
+    }
+    let l = ledger(&req.kit)?;
+    let p = find(&l, &req.proposal)?.clone();
+    if req.runner == p.author {
+        return Err(format!(
+            "the runner {} wrote this change; its trial is run by someone else",
+            req.runner
+        ));
+    }
+    if p.base != l.live {
+        return Err(format!(
+            "the kit moved since the proposal: its base is {}, and {} is live; a trial runs against the live kit",
+            p.base, l.live
+        ));
+    }
+    let (base_tree, base) = open_live(&req.kit)?;
+    let (mut cand_tree, _) = stored_proposal(&req.kit, &p)?;
+    cand_tree.proposal = None;
+    let candidate = manifest_digest(&cand_tree);
+
+    let template = parse_template_settings(&req.template)?;
+    if !gives_verifier(&template.args, TEST_COMMAND)
+        || !template.args.iter().any(|a| a == "--stall-limit")
+    {
+        return Err(
+            "the template must give --verifier test_command and --stall-limit: every run is judged by its task's gate"
+                .to_string(),
+        );
+    }
+    for refused in ["--unjailed-shell", "--no-builtin-tools"] {
+        if template.args.iter().any(|a| a == refused) {
+            return Err(format!(
+                "the template gives {refused}: a trial runs the kit in the jail with the built-in tools"
+            ));
+        }
+    }
+    let set = parse_task_set(&req.task_set.1)?;
+    let set_dir = set_dir_of(&req.task_set.0)?;
+    let gates = check_set(&set, &set_dir, req.repo.as_deref())?;
+    if let Ok(mut e) = fs::read_dir(&req.out) {
+        if e.next().is_some() {
+            return Err(format!(
+                "{} already holds files; a trial writes to a new or empty directory",
+                req.out.display()
+            ));
+        }
+    }
+    fs::create_dir_all(req.out.join("tasks"))
+        .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
+    let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
+    for t in &set.tasks {
+        fs::write(out.join("tasks").join(format!("{}.txt", t.name)), &t.text)
+            .map_err(|e| e.to_string())?;
+    }
+    fs::write(out.join("template.txt"), &req.template).map_err(|e| e.to_string())?;
+    let started = lay_out_set(
+        &out,
+        &set,
+        &req.task_set.1,
+        &gates,
+        &set_dir,
+        req.repo.as_deref(),
+    )?;
+    for (arm, tree, want) in [
+        (ARMS[0], &base_tree, base),
+        (ARMS[1], &cand_tree, candidate),
+    ] {
+        if init_tree(&out.join("kits").join(arm), tree)? != want {
+            return Err(format!("the {arm} kit was not laid out as {want}"));
+        }
+    }
+    let changed = changed_names(&base_tree, &cand_tree);
+
+    let mut runs = Vec::new();
+    let mut lines = Vec::new();
+    for r in 1..=req.repeats {
+        for arm in ARMS {
+            let mut batch = Vec::new();
+            for st in &started {
+                let name = format!("{}-{r}", st.name);
+                copy_tree(
+                    &out.join("start").join(&st.name),
+                    &out.join(arm).join(&name).join("work"),
+                    st.tree,
+                )?;
+                let mut args = template.args.clone();
+                args.extend([
+                    "--out".to_string(),
+                    format!("{arm}/{name}"),
+                    "--workspace".to_string(),
+                    format!("{arm}/{name}/work"),
+                    "--workspace-commit".to_string(),
+                    st.tree.to_string(),
+                    "--executor-label".to_string(),
+                    format!("{}/work", st.name),
+                    "--gate".to_string(),
+                    format!("gates/{}.txt", st.name),
+                    "--kit".to_string(),
+                    format!("kits/{arm}"),
+                    format!("tasks/{}.txt", st.name),
+                ]);
+                batch.push((name, args));
+            }
+            let exits = run_cell(&out, &batch, arm, req.parallel, template.wall_seconds, None)?;
+            for ((name, _), (st, exit)) in batch.iter().zip(started.iter().zip(exits)) {
+                let measured = read_run(&out.join(arm).join(name)).and_then(|log| {
+                    let m = measure(&log)?;
+                    let (calls, changed_calls) = calls_of(&log, &changed);
+                    Ok(Measured {
+                        head: log.head(),
+                        passed: m.passed,
+                        tokens: m.tokens,
+                        calls,
+                        changed_calls,
+                    })
+                });
+                let line = RunLine {
+                    arm: arm.to_string(),
+                    task: st.name.clone(),
+                    repeat: r,
+                    measured,
+                };
+                lines.push(run_line(&line, exit));
+                runs.push(line);
+            }
+        }
+    }
+    let t = [totals(&runs, ARMS[0]), totals(&runs, ARMS[1])];
+    let (v, reason) = verdict(t[0], t[1], !changed.is_empty());
+    let mut text = format!(
+        "{RECEIPT_HEADER}\nproposal {}\nbase {base}\ncandidate {candidate}\nrunner {}\nmodel {}\ntemplate sha256={}\ntask-set sha256={} tasks={}\nrepeats {}\nchanged {}\n",
+        p.digest,
+        req.runner,
+        template_model(&template.args),
+        sha256(&req.template),
+        set.digest,
+        set.tasks.len(),
+        req.repeats,
+        if changed.is_empty() {
+            "none".to_string()
+        } else {
+            changed.join(" ")
+        },
+    );
+    for l in &lines {
+        text.push_str(l);
+        text.push('\n');
+    }
+    for (a, t) in ARMS.iter().zip(t) {
+        text.push_str(&totals_line(a, t));
+        text.push('\n');
+    }
+    text.push_str(&format!("verdict {v}: {reason}\n"));
+    // The receipt is read back by the same rules `kit verify` uses.
+    let read = parse_receipt(&text)?;
+    debug_assert_eq!(read.verdict, v);
+    write_durable(&out.join("trial.txt"), text.as_bytes())?;
+    let d = sha256(text.as_bytes());
+    write_durable(
+        &req.kit.join("evidence").join(d.to_string()),
+        text.as_bytes(),
+    )?;
+    // The ledger may have moved while the arms ran.
+    let now = ledger(&req.kit)?;
+    if now.live != base {
+        return Err(format!(
+            "the kit's live version moved from {base} to {} during the trial; the receipt is at {} and is not recorded",
+            now.live,
+            out.join("trial.txt").display()
+        ));
+    }
+    append(
+        &req.kit,
+        format!(
+            "kind trial\nproposal {}\nbase {base}\nrunner {}\ntrial-file {d}\nverdict {v}",
+            p.digest, req.runner
+        ),
+    )?;
+    let (s, tl) = entries(&cand_tree);
+    Ok((
+        v == "worthy",
+        format!(
+            "trial: {d}\ncandidate: {candidate} (skills={} tools={})\n{}\n{}\nverdict {v}: {reason}",
+            s.len(),
+            tl.len(),
+            totals_line(ARMS[0], t[0]),
+            totals_line(ARMS[1], t[1])
+        ),
+    ))
+}
+
+/// `kit trial KIT PROPOSAL OPTIONS...`; exit 0 when worthy, 3 when the
+/// receipt was recorded and is not, 1 when refused, 2 on a usage error.
+pub fn trial_command(kit: &str, proposal: &str, rest: &[&str]) -> std::process::ExitCode {
+    use std::process::ExitCode;
+    let usage = |why: &str| {
+        eprintln!("om-loop kit trial: {why}\nusage: om-loop kit trial KIT PROPOSAL --runner NAME --template FILE --task-set FILE --out OUT [--repo DIR] [--repeats N] [--parallel N]");
+        ExitCode::from(2)
+    };
+    let (mut runner, mut template, mut set, mut out, mut repo) = (None, None, None, None, None);
+    let (mut repeats, mut parallel) = (1u32, 1usize);
+    let mut i = 0;
+    while i < rest.len() {
+        let Some(v) = rest.get(i + 1) else {
+            return usage(&format!("{} needs a value", rest[i]));
+        };
+        match rest[i] {
+            "--runner" => runner = Some(v.to_string()),
+            "--template" => template = Some(PathBuf::from(v)),
+            "--task-set" => set = Some(PathBuf::from(v)),
+            "--out" => out = Some(PathBuf::from(v)),
+            "--repo" => repo = Some(PathBuf::from(v)),
+            "--repeats" => match v.parse() {
+                Ok(n) => repeats = n,
+                Err(_) => return usage("--repeats is a number"),
+            },
+            "--parallel" => match v.parse() {
+                Ok(n) if n >= 1 => parallel = n,
+                _ => return usage("--parallel is a number from 1"),
+            },
+            o => return usage(&format!("unknown option {o}")),
+        }
+        i += 2;
+    }
+    let (Some(runner), Some(template), Some(set), Some(out)) = (runner, template, set, out) else {
+        return usage("--runner, --template, --task-set and --out are required");
+    };
+    let read = |p: &PathBuf, what: &str| {
+        fs::read(p).map_err(|e| format!("cannot read the {what} {}: {e}", p.display()))
+    };
+    let req = match (read(&template, "template"), read(&set, "task set")) {
+        (Ok(t), Ok(s)) => TrialRequest {
+            kit: PathBuf::from(kit),
+            proposal: proposal.to_string(),
+            runner,
+            template: t,
+            task_set: (set, s),
+            repo,
+            out,
+            repeats,
+            parallel,
+        },
+        (Err(e), _) | (_, Err(e)) => {
+            eprintln!("om-loop kit trial: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    match trial(&req) {
+        Ok((worthy, text)) => {
+            println!("{text}");
+            if worthy {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(3)
+            }
+        }
+        Err(e) => {
+            eprintln!("om-loop kit trial: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(passed: u32, tokens: u64, changed_calls: u32, no_record: u32) -> Totals {
+        Totals {
+            runs: 2,
+            passed,
+            tokens,
+            changed_calls,
+            no_record,
+        }
+    }
+
+    #[test]
+    fn the_verdict_needs_records_an_exercised_change_and_a_measured_gain() {
+        assert_eq!(verdict(t(0, 10, 0, 0), t(1, 10, 1, 0), true).0, "worthy");
+        assert_eq!(verdict(t(1, 100, 0, 0), t(1, 90, 1, 0), true).0, "worthy");
+        // Equal and no cheaper, worse, or none passed on fewer tokens.
+        assert_eq!(verdict(t(1, 90, 0, 0), t(1, 90, 1, 0), true).0, "unworthy");
+        assert_eq!(verdict(t(2, 90, 0, 0), t(1, 10, 1, 0), true).0, "unworthy");
+        assert_eq!(verdict(t(0, 90, 0, 0), t(0, 10, 1, 0), true).0, "unworthy");
+        // Never called: unworthy whatever the gates say.
+        assert_eq!(verdict(t(0, 10, 0, 0), t(2, 10, 0, 0), true).0, "unworthy");
+        // A removal has nothing to call.
+        assert_eq!(verdict(t(0, 10, 0, 0), t(1, 10, 0, 0), false).0, "worthy");
+        // A run with no record voids the trial.
+        assert_eq!(verdict(t(0, 10, 0, 1), t(2, 10, 2, 0), true).0, "void");
+        let none = Totals::default();
+        assert_eq!(verdict(none, none, true).0, "void");
+    }
+
+    fn tree(files: &[(&str, &str)]) -> Tree {
+        Tree {
+            files: files
+                .iter()
+                .map(|(p, b)| (p.to_string(), b.as_bytes().to_vec()))
+                .collect(),
+            proposal: None,
+        }
+    }
+
+    #[test]
+    fn the_changed_entries_are_named_as_their_calls_are() {
+        let base = tree(&[
+            ("skills/a/SKILL.md", "x"),
+            ("tools/keep/TOOL.md", "k"),
+            ("tools/keep/run", "k"),
+            ("tools/gone/TOOL.md", "g"),
+            ("tools/gone/run", "g"),
+        ]);
+        let cand = tree(&[
+            ("skills/a/SKILL.md", "y"),
+            ("tools/keep/TOOL.md", "k"),
+            ("tools/keep/run", "k"),
+            ("tools/new/TOOL.md", "n"),
+            ("tools/new/run", "n"),
+        ]);
+        assert_eq!(changed_names(&base, &cand), ["new", "skill"]);
+        // Removing a tool only: nothing to call.
+        let only_removed = tree(&[
+            ("skills/a/SKILL.md", "x"),
+            ("tools/keep/TOOL.md", "k"),
+            ("tools/keep/run", "k"),
+        ]);
+        assert!(changed_names(&base, &only_removed).is_empty());
+    }
+
+    #[test]
+    fn a_receipt_whose_lines_disagree_with_its_runs_is_refused() {
+        let d = Digest32([5; 32]);
+        let mut text = format!(
+            "{RECEIPT_HEADER}\nproposal {d}\nbase {d}\ncandidate {d}\nrunner r\nmodel m\ntemplate sha256={d}\ntask-set sha256={d} tasks=1\nrepeats 1\nchanged greet\n"
+        );
+        text.push_str(&format!(
+            "run baseline t1 1 exit=3 head={d} passed=no tokens=30 calls=1 changed_calls=0\n"
+        ));
+        text.push_str(&format!(
+            "run candidate t1 1 exit=0 head={d} passed=yes tokens=20 calls=1 changed_calls=1\n"
+        ));
+        text.push_str("arm baseline runs=1 passed=0 tokens=30 changed_calls=0 no_record=0\n");
+        text.push_str("arm candidate runs=1 passed=1 tokens=20 changed_calls=1 no_record=0\n");
+        let good = format!("{text}verdict worthy: the candidate passed 1 gates, the baseline 0\n");
+        assert_eq!(parse_receipt(&good).unwrap().verdict, "worthy");
+        // A verdict line that its runs do not give.
+        let bad = format!("{text}verdict worthy: because\n");
+        assert!(parse_receipt(&bad).unwrap_err().contains("verdict"));
+        // A run line edited to pass: the totals no longer sum.
+        let edited = good.replace("passed=no tokens=30", "passed=yes tokens=30");
+        assert!(parse_receipt(&edited).unwrap_err().contains("sums"));
+    }
+}

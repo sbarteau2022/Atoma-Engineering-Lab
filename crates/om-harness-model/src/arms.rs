@@ -252,7 +252,7 @@ pub fn measure(log: &LoopLog) -> Result<RunMeasures, String> {
 }
 
 /// A run's chain read against its head and replayed from its store.
-fn read_run(dir: &Path) -> Result<LoopLog, String> {
+pub(crate) fn read_run(dir: &Path) -> Result<LoopLog, String> {
     let head_text =
         fs::read_to_string(dir.join("loop.head")).map_err(|e| format!("no loop.head: {e}"))?;
     let head = crate::dispatch::digest_from_hex(head_text.trim())
@@ -333,7 +333,7 @@ fn spawn(exe: &Path, out: &Path, args: &[String], name: &str, dir: &Path) -> Res
 /// Runs one cell: every task, at most `parallel` at once, each stopped at
 /// `wall`, pumping `pump` at every look. Returns each task's exit code
 /// (`None`: stopped at the wall or never started) in task order.
-fn run_cell(
+pub(crate) fn run_cell(
     out: &Path,
     runs: &[(String, Vec<String>)],
     cell: &str,
@@ -406,16 +406,92 @@ pub struct ArmsRequest {
 }
 
 /// Whether `args` give `--verifier NAME`.
-fn gives_verifier(args: &[String], name: &str) -> bool {
+pub(crate) fn gives_verifier(args: &[String], name: &str) -> bool {
     args.windows(2)
         .any(|w| w[0] == "--verifier" && w[1] == name)
 }
 
 /// One task of a set, made ready: its start state's tree digest.
-struct Started {
-    name: String,
-    tree: Digest32,
-    gate: Digest32,
+pub(crate) struct Started {
+    pub(crate) name: String,
+    pub(crate) tree: Digest32,
+    pub(crate) gate: Digest32,
+}
+
+/// Checks every file a task set names against its digest and reads every
+/// gate, before anything is written; returns the gates' bytes in task
+/// order. `set_dir` is the set file's directory.
+pub(crate) fn check_set(
+    set: &TaskSet,
+    set_dir: &Path,
+    repo: Option<&Path>,
+) -> Result<Vec<Vec<u8>>, String> {
+    let mut gates = Vec::new();
+    for t in &set.tasks {
+        let bytes = read_pinned(set_dir, &t.gate, t.gate_sha256, "gate file")?;
+        parse_gate(&bytes).map_err(|e| format!("task {}: {e}", t.name))?;
+        gates.push(bytes);
+        if let crate::task_set::Source::Commit {
+            patch,
+            patch_sha256,
+            ..
+        } = &t.source
+        {
+            read_pinned(set_dir, patch, *patch_sha256, "patch file")?;
+            if repo.is_none() {
+                return Err(format!(
+                    "task {} starts from a commit, and no --repo names the repository",
+                    t.name
+                ));
+            }
+        }
+    }
+    Ok(gates)
+}
+
+/// Writes OUT/task-set.txt and OUT/gates/NAME.txt, and makes each task's
+/// start state once under OUT/start/NAME.
+pub(crate) fn lay_out_set(
+    out: &Path,
+    set: &TaskSet,
+    set_bytes: &[u8],
+    gates: &[Vec<u8>],
+    set_dir: &Path,
+    repo: Option<&Path>,
+) -> Result<Vec<Started>, String> {
+    fs::write(out.join("task-set.txt"), set_bytes).map_err(|e| e.to_string())?;
+    fs::create_dir_all(out.join("gates")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(out.join("start")).map_err(|e| e.to_string())?;
+    let repo = match repo {
+        Some(r) => {
+            Some(fs::canonicalize(r).map_err(|e| format!("the repository {}: {e}", r.display()))?)
+        }
+        None => None,
+    };
+    let mut started = Vec::new();
+    for (t, g) in set.tasks.iter().zip(gates) {
+        fs::write(out.join("gates").join(format!("{}.txt", t.name)), g)
+            .map_err(|e| e.to_string())?;
+        let tree = materialize(
+            t,
+            set_dir,
+            repo.as_deref(),
+            &out.join("start").join(&t.name),
+        )?;
+        started.push(Started {
+            name: t.name.clone(),
+            tree,
+            gate: t.gate_sha256,
+        });
+    }
+    Ok(started)
+}
+
+/// The set file's directory, resolved.
+pub(crate) fn set_dir_of(file: &Path) -> Result<PathBuf, String> {
+    let file =
+        fs::canonicalize(file).map_err(|e| format!("the task set {}: {e}", file.display()))?;
+    Ok(file.parent().map(Path::to_path_buf).unwrap_or_default())
 }
 
 /// What [`read_tasks`] reads: the template, the task names and texts, and
@@ -477,35 +553,13 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
     // Packet COORD-4: every file the set names is checked against its
     // digest and every gate read, before anything is written.
     let set_dir = match &req.task_set {
-        Some((file, _)) => {
-            let file = fs::canonicalize(file)
-                .map_err(|e| format!("the task set {}: {e}", file.display()))?;
-            file.parent().map(Path::to_path_buf).unwrap_or_default()
-        }
+        Some((file, _)) => set_dir_of(file)?,
         None => PathBuf::new(),
     };
-    let mut gates: Vec<Vec<u8>> = Vec::new();
-    if let Some(set) = &set {
-        for t in &set.tasks {
-            let bytes = read_pinned(&set_dir, &t.gate, t.gate_sha256, "gate file")?;
-            parse_gate(&bytes).map_err(|e| format!("task {}: {e}", t.name))?;
-            gates.push(bytes);
-            if let crate::task_set::Source::Commit {
-                patch,
-                patch_sha256,
-                ..
-            } = &t.source
-            {
-                read_pinned(&set_dir, patch, *patch_sha256, "patch file")?;
-                if req.repo.is_none() {
-                    return Err(format!(
-                        "task {} starts from a commit, and no --repo names the repository",
-                        t.name
-                    ));
-                }
-            }
-        }
-    }
+    let gates = match &set {
+        Some(set) => check_set(set, &set_dir, req.repo.as_deref())?,
+        None => Vec::new(),
+    };
     // Every cell's settings are held to the rules a run holds them to before
     // anything is written.
     for cell in CELLS {
@@ -538,33 +592,12 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
     fs::write(out.join("coord.txt"), &req.coord).map_err(|e| e.to_string())?;
     // Packet COORD-4: the set and its gates as read, and each task's start
     // state, made once.
-    let mut started: Vec<Started> = Vec::new();
-    if let (Some(set), Some((_, bytes))) = (&set, &req.task_set) {
-        fs::write(out.join("task-set.txt"), bytes).map_err(|e| e.to_string())?;
-        fs::create_dir_all(out.join("gates")).map_err(|e| e.to_string())?;
-        fs::create_dir_all(out.join("start")).map_err(|e| e.to_string())?;
-        let repo = match &req.repo {
-            Some(r) => Some(
-                fs::canonicalize(r).map_err(|e| format!("the repository {}: {e}", r.display()))?,
-            ),
-            None => None,
-        };
-        for (t, g) in set.tasks.iter().zip(&gates) {
-            fs::write(out.join("gates").join(format!("{}.txt", t.name)), g)
-                .map_err(|e| e.to_string())?;
-            let tree = materialize(
-                t,
-                &set_dir,
-                repo.as_deref(),
-                &out.join("start").join(&t.name),
-            )?;
-            started.push(Started {
-                name: t.name.clone(),
-                tree,
-                gate: t.gate_sha256,
-            });
+    let started = match (&set, &req.task_set) {
+        (Some(set), Some((_, bytes))) => {
+            lay_out_set(&out, set, bytes, &gates, &set_dir, req.repo.as_deref())?
         }
-    }
+        _ => Vec::new(),
+    };
 
     let mut table = format!(
         "{RESULTS_HEADER}\ncell nudges coordinator tasks passed tokens passed_per_mtok tokens_per_task redesigns redesign_then_pass own_stop_failing no_record\n"
