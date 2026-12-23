@@ -157,6 +157,21 @@ struct KvLayout {
         const KvSlot& s = slots[slot];
         return s.base + ((uint64_t(kv) * page_tokens + page_slot) * s.kv_heads + head) * s.head_dim;
     }
+    // Packet FX-5a (ONE_MIND.md 3.4.5.5). Under RT_MATH_FIXED a K/V row is head_dim int32 mantissas and one int32
+    // exponent (rt_fx_attn.h's FxKvLayout), so a slot is 2 P Hkv (D + 1) words, the slots in the order above.
+    uint64_t fx_slot_words(uint32_t slot) const {
+        const KvSlot& s = slots[slot];
+        return 2ull * page_tokens * s.kv_heads * (uint64_t(s.head_dim) + 1);
+    }
+    uint64_t fx_base(uint32_t slot) const {  // the slot's first word inside an FX page
+        uint64_t n = 0;
+        for (uint32_t i = 0; i < slot; ++i) n += fx_slot_words(i);
+        return n;
+    }
+    uint64_t fx_page_words() const { return fx_base(uint32_t(slots.size())); }
+    // The page in the pool's elements: the pool stays a bfloat16 (two-byte) array of opaque storage under every math,
+    // so an FX page of W words is 2 W elements. The engine and the executor both size the pool with this.
+    uint64_t page_elements(uint32_t math) const { return math == RT_MATH_FIXED ? 2 * fx_page_words() : page_floats(); }
 };
 
 }  // namespace rt

@@ -678,7 +678,7 @@ mod tests {
         let raw = desc().to_raw().unwrap();
         let moved = raw; // heap buffers survive a move
         let d = moved.raw();
-        assert_eq!((d.abi_version, d.tensor_naming), (3, 1));
+        assert_eq!((d.abi_version, d.tensor_naming), (4, 1));
         assert_eq!((d.shard_count, d.quant_rule_count), (1, 1));
         assert_eq!(
             (d.quant_group_size, d.quant_bits, d.norm_eps),
@@ -734,7 +734,7 @@ mod tests {
                 c.gd_conv_layout,
                 c.gd_l2_eps
             ),
-            (3, 1, 1, 1, 2, 1e-6)
+            (4, 1, 1, 1, 2, 1e-6)
         );
         assert_eq!(c.norm_offset, [1.0, 1.0, 1.0, 1.0, 1.0, 0.0]);
     }
