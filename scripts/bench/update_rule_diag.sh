@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Provenance: written in this repository after R-053 (ONE_MIND.md section 3.6.3, diagnosis), 2026-12-23.
 # Diagnosis after R-053, EXPLORATORY: the corpora of scripts/bench/update_rule.sh, built by the
 # same lines, through scripts/bench/update_rule_diag (counters and three variants of the choice).
 # About 14 minutes on 4 cores. Needs full git history and branch fixtures/qwen35-tokenizer.

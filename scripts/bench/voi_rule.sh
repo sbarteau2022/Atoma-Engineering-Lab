@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Provenance: written in this repository for packet J-12 (ONE_MIND.md section 6, PR-REG-VOI-1), 2026-12-23.
 # PR-REG-VOI-1 (ONE_MIND.md section 6, packet J-12): the count of scripts/bench/update_rule_diag on a
 # workload no count has read. Not to be run before a non-author freezes the block, except with
 # --lists, which builds the stream lists, prints their sizes and digests, and runs no count.
