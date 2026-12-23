@@ -2183,8 +2183,12 @@ fn verify(
                 "  regulator_mode={:?} identity={}",
                 v.manifest.regulator_mode, v.manifest.identity
             );
-            if let Some(a) = v.manifest.activation {
-                println!("  activation={a}");
+            match v.manifest.activation {
+                Some(a) => println!("  activation={a}"),
+                None => println!(
+                    "  activation=none (manifest version {}: what the run ran under was not recorded, so it was not checked)",
+                    v.manifest.version
+                ),
             }
             println!(
                 "  pipeline_depth={} no_step_ahead={}",
