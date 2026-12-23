@@ -1,8 +1,9 @@
 # The CI gate (ONE_MIND.md §8.4.5, packet H-5 restated): format check, clippy
 # with warnings denied, the tests in scope, and the om-freeze checks that are
 # certified: verify, check holes, check boundary, check doc, check prov syn.
-# Linux only; nothing here needs the M1. A step that fails fails the job, and
-# the steps run in this order so the first red step names the cause.
+# Linux, but for the job that compiles the Metal kernels with Apple's compiler;
+# nothing here needs the M1. A step that fails fails the job, and the steps run
+# in this order so the first red step names the cause.
 
 name: gate
 
@@ -180,7 +181,7 @@ jobs:
           n=0
           while IFS= read -r f; do
             # The files that are MLX graph code, and their suites, need MLX's headers (the mlx-cpu job compiles them).
-            case "$(basename "$f")" in rt_mlx_model_executor.cpp|*paged_sdpa*.cpp|test_mlx_*|test_paged_decode.cpp|test_qmv_rows.cpp) continue ;; esac
+            case "$(basename "$f")" in rt_mlx_model_executor.cpp|*paged_sdpa*.cpp|metal_text_*|test_mlx_*|test_paged_decode.cpp|test_qmv_rows.cpp) continue ;; esac
             echo "$f"
             clang++ -std=c++20 -Wall -Wextra -Werror -fsyntax-only -pthread -DRT_TESTING -Inative/rt -Inative/rt/tests -I"$gen" "$f" || { echo "FAILED $f"; exit 1; }
             n=$((n + 1))
@@ -465,3 +466,57 @@ jobs:
 
       - name: Build the PR-MLX-3 parity runner on the CPU backend
         run: cargo build --release --manifest-path sandbox/mlx-executor/parity/Cargo.toml
+
+  # The Metal kernels, compiled (2026-12-23). Linux captures the exact text the runtime hands to Metal; a Mac compiles
+  # it with Apple's compiler. No kernel runs and nothing is timed. macos-15-intel because GitHub's M1 runners were not
+  # given out when this was built, and the compiler needs no Apple GPU. Public repositories are not billed for either
+  # runner; a private one would be, so both jobs are skipped there.
+  metal-text:
+    name: Metal kernel text (captured on Linux)
+    needs: scope
+    if: ${{ needs.scope.outputs.native == 'true' && !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # SHA-256 repository: see the first step of the first job.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install MLX 0.32.5 (CPU)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mlx"
+          "$RUNNER_TEMP/mlx/bin/pip" install --quiet "mlx[cpu]==0.32.5"
+          echo "OM_MLX_ROOT=$("$RUNNER_TEMP/mlx/bin/python" -I -c 'import mlx.core, os; print(os.path.dirname(mlx.core.__file__))')" >> "$GITHUB_ENV"
+
+      - name: Capture every kernel's text
+        run: native/rt/tests/run_metal_text.sh "$RUNNER_TEMP/metal-text"
+
+      - name: Hand the texts to the Mac
+        uses: actions/upload-artifact@v7
+        with:
+          name: metal-text
+          path: ${{ runner.temp }}/metal-text
+          if-no-files-found: error
+          retention-days: 7
+
+  metal-compile:
+    name: Metal kernels compile (Apple's compiler)
+    needs: metal-text
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      # SHA-256 repository: see the first step of the first job.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Fetch the kernel texts
+        uses: actions/download-artifact@v8
+        with:
+          name: metal-text
+          path: ${{ runner.temp }}/metal-text
+
+      - name: Fetch MLX 0.32.5's source
+        run: git clone --quiet --depth 1 --branch v0.32.5 https://github.com/ml-explore/mlx.git "$RUNNER_TEMP/mlx"
+
+      - name: Compile every kernel text
+        run: scripts/ci/metal_compile.sh "$RUNNER_TEMP/metal-text" "$RUNNER_TEMP/mlx"

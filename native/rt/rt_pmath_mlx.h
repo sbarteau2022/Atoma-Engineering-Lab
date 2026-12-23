@@ -157,7 +157,10 @@ inline mx::array bits(const mx::array& a, const mx::Stream& s) {
 // The pinned, exact and fixed-point kernels are Metal source. Off Apple the GPU device is MLX's CUDA backend (packet
 // PORT-2), where they do not exist: a GPU stream there is refused by name rather than handed Metal text.
 inline bool on_gpu(const mx::Stream& s) {
-#if defined(__APPLE__)
+#if defined(RT_METAL_TEXT)
+    (void)s;  // the Metal text capture records the kernel call (rt_mlx_device.h)
+    return true;
+#elif defined(__APPLE__)
     return s.device == mx::Device::gpu;
 #else
     if (s.device == mx::Device::gpu)
