@@ -30,6 +30,9 @@ With KAGGLE0_MODE=rowops they are replaced by row_ops.py: which MLX operation gi
 alone (run 2 of packet RES found that a pass of several sequences does on this GPU). It also installs mlx-lm.
 With KAGGLE0_MODE=share they are packet RES's steps, then probe SHARE (§8.4.28) with both servers' engines in process:
 where a decode step's time goes, part by part, ours against mlx-lm on this GPU, at 1 and 4 streams.
+With KAGGLE0_MODE=fixed steps 3 and 4 are the 13 PR-MLX-3 cases in fixed-point math (`parity fixed`, packet FX-5a,
+"same output on every device"): both checkpoints, twice (A and B), on this GPU through the FX kernels. The files
+name no device, so the thread compares them byte for byte with the cloud CPU's run of the same commit.
 A launcher sets a variable by putting `import os; os.environ["KAGGLE0_MODE"] = "res"` above this file's text (the
 `KAGGLE0_REF` line is read the same way).
 
@@ -37,6 +40,7 @@ Not yet in this notebook (ONE_MIND §8.4.24): om-server with the regulator under
 PORT-1 (accelerator record and kernel-set key off Metal); until then attach refuses with hole Accel01. Our custom
 kernels (paged SDPA, qmv_rows, torus) are Metal only and are not exercised here.
 """
+import hashlib
 import os
 import subprocess
 import sys
@@ -134,6 +138,8 @@ def main():
         return share(lab, env)
     if MODE == "rowops":
         return row_ops(lab, env)
+    if MODE == "fixed":
+        return fixed_parity(lab, env)
     parity = f"{lab}/sandbox/mlx-executor/parity"
     if not step("3-build-parity", f"cd {parity} && cargo build --release", env):
         print("[kaggle0] stopping: the parity runner did not build", flush=True)
@@ -291,6 +297,33 @@ def row_ops(lab, env):
         step(f"4-rowops-{label}", f"python3 {lab}/scripts/kaggle/row_ops.py {WORK}/models/{label} {text}", env)
         with open(os.path.join(OUT, f"4-rowops-{label}.log")) as f:
             print(f"[kaggle0] ==== {label}\n" + f.read()[-6000:], flush=True)
+    return finish(lab)
+
+
+def fixed_parity(lab, env):
+    """The 13 cases in `--math fixed` on this GPU, A and B per checkpoint; each file printed to the console log
+    in full (the output listing is rate-limited), with its SHA-256."""
+    parity = f"{lab}/sandbox/mlx-executor/parity"
+    if not step("3-build-parity", f"cd {parity} && cargo build --release", env):
+        print("[kaggle0] stopping: the parity runner did not build", flush=True)
+        return finish(lab)
+    binary = f"{WORK}/target/release/sandbox-mlx-executor-parity"
+    commit = subprocess.run(["git", "-C", lab, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    for label, (_, digest) in CHECKPOINTS.items():
+        for run in ("A", "B"):
+            out = f"{OUT}/{label}-fixed-{run}.txt"
+            step(f"3-fixed-{label}-{run}",
+                 f"cd {lab} && {binary} fixed {WORK}/models/{label} {digest} evidence/m1/mlx3/cases-mlx3.txt "
+                 f"{out} {commit} vision_tower.", env)
+        step(f"3-fixed-replay-{label}",
+             f"cmp {OUT}/{label}-fixed-A.txt {OUT}/{label}-fixed-B.txt && echo identical", env)
+    for label in CHECKPOINTS:
+        for run in ("A", "B"):
+            path = os.path.join(OUT, f"{label}-fixed-{run}.txt")
+            if os.path.exists(path):
+                data = open(path, "rb").read()
+                print(f"[kaggle0] ==== {label}-fixed-{run}.txt sha256 {hashlib.sha256(data).hexdigest()}\n"
+                      + data.decode(errors="replace"), flush=True)
     return finish(lab)
 
 
