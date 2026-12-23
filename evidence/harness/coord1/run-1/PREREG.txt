@@ -1,0 +1,56 @@
+PR-COORD-1, run 1: run settings (2026-12-23 ~00:45Z, written and pushed BEFORE any model call)
+
+The test is frozen in ONE_MIND §6 (PR-COORD-1, frozen 2026-12-22 on the owner's
+approval; evidence/review/pr-coord-1-freeze.txt). Its arms, task set, measures,
+predictions, falsifier and statistics are not restated or changed here. This file
+fixes only what the block leaves to the runner ("model and endpoint are the
+runner's call, the same for every arm"), so that nothing below is chosen after a
+result is seen.
+
+1. Build and runner
+   main 0c3e381 (holds PR 179, merge e1d3f3fd, and PR 178's /bin/bash -o pipefail
+   shell). om-loop and om-server (upstream-tls) --release from that tree.
+   om-loop arms --template run-1/template.txt --coord run-1/coord.txt --out OUT
+     --task-set evidence/harness/coord1/task-set.txt --repo REPO   (--parallel 1)
+   template.txt sha256 3cebf46571285d93f6e47448abe41118b11f9d4e7d823e58952a90d173007683
+   coord.txt    sha256 badaaf90604723099ab2e1c8307d5d7d89a6d6cfdb566b48ec8bdb5759f5d6b4
+   REPO: a bare clone of this repository holding the ten source commits.
+
+2. Model and endpoint (every arm, every task)
+   Beam-1.0-501B-A23B (Reflection AI), https://api.reflection.ai/openai/v1, through
+   om-server relay on 127.0.0.1:18080 (one relay record for the whole run,
+   --context-window 1048576, --timeout-seconds 1800). Not the NVIDIA endpoint: the
+   harness thread's ruling of 2026-12-21 bars a pass there while it answers 429.
+   The key is held by the environment proxy only; om-loop holds none.
+
+3. Budgets (template.txt; the same in every arm)
+   wall 1800 s per run; --max-turns 60; --max-tool-calls 200 (default);
+   --model-call-seconds 300; --max-output-tokens 4096; --temperature-milli 0;
+   --tokens-unlimited (tokens are the measure, not a stop); --context-window 1048576;
+   --verifier test_command; --stall-limit 3.
+
+4. Coordinator policy (coord.txt)
+   Thresholds at the plan's defaults (repeat 3 in 8, failing streak 4, grace 3
+   turns), envelope none, answerer rule, redesign-bound 4, wait-ms 30000,
+   on-silence own, max-redesigns 2, same-approach 2. The nudges line is not used by
+   the runner (each cell sets it).
+
+5. Host
+   The whole arms runner and every child run as an unprivileged user whose only
+   network is loopback, not the environment proxy's port. Its toolchain is rustc and
+   cargo 1.97.0 (the stable toolchain on the host), with an offline cargo registry
+   copied from the host's. Checked before this file: each of the ten start states,
+   made as VERIFY.txt makes them, builds offline as that user and its gate exits 1.
+   A dry run against a closed port made every start state and ran every C0 run to
+   ModelFailed(Connection); none of it is pooled. After a run has closed (its
+   run.txt exists), its work/target directory may be deleted for disk; nothing
+   measured or replayed reads it.
+
+6. What voids the run
+   A setup fault on my side (relay, confinement, toolchain, disk) that ends runs
+   before their own stop voids the whole run: it is reported, kept, and run 1 is
+   repeated once from the start under a new folder; no cell is re-run alone. A run
+   that does not replay bit-exact is void as the block says, and reported.
+   Provider faults (429, timeouts) are reported per run and not re-run.
+
+7. Results: evidence/harness/coord1/run-1/RESULTS.txt.
