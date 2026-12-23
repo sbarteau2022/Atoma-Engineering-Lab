@@ -1969,7 +1969,7 @@ Read plainly: on this cost table the gain is small. The belief inside a request 
 
 **Found while building the test: the regulator's free-energy choice of draft length is never taken today.** `Calibration` has one label, `Uncalibrated`, and `regulator.decide` refuses a version-2 (expected free energy) decision in `Mode::Acting` while β or the weights carry it. So on the served lane with `--efe-beta`, Shadow records the proposed length and plans the operator's proposal, and Acting refuses. The β of PR-REG-ACT-1's amendment is frozen (0.148 at 8 bit) and still enters as uncalibrated. Until a calibrated label exists and a run earns it, no belief, with or without history, changes a draft length on the served path. G-SHIP part 2 therefore needs that gate opened as well as this rule; stage 1 of the preregistration applies the proposed option in a counted replay and says so. What would earn the calibrated label on a cloud or Kaggle machine is drafted as PR-REG-BETA-1 (§6); the refusal stays until it passes.
 
-**PR-REG-LEARN-1** is in §6 (DRAFT until a non-author freezes it; nothing of it has been run on its workload).
+**PR-REG-LEARN-1** is in §6 (FROZEN 2026-12-23 by the night review, a non-author; nothing of it has been run on its workload).
 
 **Ownership, agreed with the AtomaIntelligence thread (2026-12-23).** Every measured cost and its file: AtomaIntelligence. Beliefs about outcomes, the population belief per key, the leak, the candidates and the seed of beliefs: the regulator. Width: SV-8's controller. Draft length: the regulator; on a shared pass it reads the cost for the total rows. The belief seed is a separate file under the same rules as the width seeds (digest bound into the policy digest, `verify-run` refuses another seed) and becomes a logged entry of `activation.bin`. Neither writes the other's file. On Kaggle the server refuses CUDA today (4-bit fails PR-MLX-3 gate 2 on the T4), so stage 2 drives `om-drive`'s `Driver` directly.
 
@@ -3817,6 +3817,9 @@ Status: **FROZEN 2026-12-14** on the owner’s word ("freeze the what needs froz
 
 <!-- PREREG:PR-REG-LEARN-1:BEGIN -->
 ### PR-REG-LEARN-1 — Does the regulator with its history choose draft lengths better than the same build with history withheld? (packet J-11, §3.6.3; G-SHIP part 2, stage 1)
+
+Status: **FROZEN 2026-12-23** by the night review, which wrote none of this block above its last bullet ("Reading, fixed at the freeze", added by the same review), at the commit that introduced this line and before any run of its workload (`evidence/review/pr-reg-learn-1-freeze.txt`). Read: the runner's source, the five FRONTIER entries it cites (LIT-A-SPEC-62 to 66, present), the corpus pin `846f244` and the tokenizer branch (both present), and the disclosure of the check outside the workload, weighed and accepted as disclosed.
+
 
 - **Question.** At identical replies, does `Learning::Select` (U1 to U3 of §3.6.3) spend fewer decode steps per token than `Learning::Withheld`, the build as it is, on the draft-length decision? And does carrying the seed from an earlier run add to that?
 - **What this stage is and is not.** A counted replay on the Linux CPU build. No model runs and nothing is timed. The real `om-regulator` is called as `om-drive`'s lane calls it from the throttle on (`throttle`, `belief`, a version-2 speculation decision with `I` and the posterior `E[N]` of the acting belief, `observe_engine`, `release`); Propose is not called. The regulator runs in Shadow and the replay takes the option it proposes, because Acting refuses an uncalibrated β (§3.6.3). It is therefore what the regulator would choose, applied in a count: it can kill the rule or clear it for wiring, and **it cannot close G-SHIP part 2**, which needs a served acting run (stage 2).
