@@ -13,6 +13,19 @@
 //! SIGPIPE, and the pipeline says 141 where it used to say 0. That errs toward
 //! a visible failure, never toward a false pass.
 //!
+//! # The jail (finding F-C1, PR-COORD-1, 2026-12-23)
+//!
+//! `om-loop` runs this tool's commands in a jail (om-jail, Landlock): they
+//! can change files only in `DIR/work` and `DIR/shell-tmp` (`$TMPDIR`), read
+//! the system directories, and reach nothing else, so a run cannot read a
+//! host checkout or write a shared start state. The system message
+//! ([`JAILED_SYSTEM_OPENING`]) and the description ([`JAIL_NOTE`]) say so. A
+//! machine without Landlock is refused at start. `--shell-read PATH` and
+//! `--shell-write PATH` (each repeatable, absolute) grant more, e.g. a
+//! toolchain. `--unjailed-shell` runs as before, with the system message and
+//! description of before, byte for byte. All three are refused beside
+//! `--no-builtin-tools`, and the paths beside `--unjailed-shell`.
+//!
 //! Provenance: written in this repository (2026-12-22, packet DIST). No source
 //! file is carried.
 

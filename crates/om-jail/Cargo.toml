@@ -13,5 +13,7 @@ description = "Confines a child process to its working directory and named paths
 [lints.rust]
 unsafe_code = "deny"
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[dependencies]
+# Used on Linux only (the Landlock system calls); a plain dependency so
+# om-code's manifest reader, which reads no target tables, can read this file.
 libc = "0.2.191"

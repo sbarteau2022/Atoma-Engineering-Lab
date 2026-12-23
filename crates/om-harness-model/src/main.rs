@@ -562,17 +562,6 @@
 //!   check piped into another command then reads as a pass whatever it did.
 //!   The options below that ask for an older plan do not imply it; an older
 //!   plan's exact bytes need both. Refused beside `--no-builtin-tools`.
-//! - Finding F-C1 (PR-COORD-1, 2026-12-23): the `shell` tool's commands
-//!   run in a jail (om-jail, Landlock): they can change files only in
-//!   `DIR/work` and `DIR/shell-tmp` (`$TMPDIR`), read the system directories,
-//!   and reach nothing else, so a run cannot read a host checkout or write a
-//!   shared start state. The system message and the tool's description say
-//!   so. A machine without Landlock is refused at start.
-//!   `--shell-read PATH` and `--shell-write PATH` (each repeatable, absolute)
-//!   grant more, e.g. a toolchain. `--unjailed-shell` runs as before, with the
-//!   system message and description of before, byte for byte. All three are
-//!   refused beside `--no-builtin-tools`, and the paths beside
-//!   `--unjailed-shell`.
 //! - `--pre-live-plan`: the plan of before this policy (version 9, or 10
 //!   with `--code`), byte for byte, and the run of before: the reasoning
 //!   text ignored, the summary request without tools, the summary call and
