@@ -26,3 +26,14 @@ sections 2 to 6 except:
    with and without their tasks). If the container restarts mid-run, run 3 is void
    and reported; whether a run 4 follows is decided then and preregistered first.
 6. Results: evidence/harness/coord1/run-3/RESULTS.txt.
+
+7. ADDENDUM (2026-12-23 05:35Z): run 3 is VOID; run 4 fixed now
+   Run 3 started 05:26Z. Its first two runs ended ModelFailed(RateLimited): Beam
+   answered 429 daily_allowance_exhausted ("daily output token allowance of 1000000
+   tokens ... renews at 00:00 UTC (2026-12-24T00:00:00Z)"). Stopped at once; no
+   run reached the model. Runs 1 and 2 used about 600,000 output tokens between
+   them (relay records: 220,166 and 379,521); run 2's 38 runs used 379,521, so a
+   full run of 50 needs about 500,000.
+   Run 4: this run-3 folder's template.txt and coord.txt, the same build, started
+   after 2026-12-24 00:00Z under a new output folder. If the allowance runs out
+   during run 4, or the container restarts, run 4 is void and reported.
