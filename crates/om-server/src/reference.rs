@@ -52,7 +52,7 @@ use om_ir::text::{Template, Vocabulary};
 use om_ir::OmError;
 use om_sched::determinism::Mode as DetMode;
 use om_sched::types::SchedulerConfig;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Tokens per page of the reference pool.
 pub const PAGE_TOKENS: u32 = 16;
@@ -98,6 +98,10 @@ pub struct ReferenceConfig {
     pub sched_policy: om_drive::SchedPolicy,
     /// The file of measured width costs (`--width-costs`, packet INT-4).
     pub width_costs: Option<std::path::PathBuf>,
+    /// A new or empty directory to spill evicted recurrent checkpoints to
+    /// and restore them from (`--restore-points`, stage OFF, ONE_MIND.md
+    /// §3.4.5.6). Off (`None`) by default: evicted checkpoints are dropped.
+    pub restore_points: Option<PathBuf>,
 }
 
 impl Default for ReferenceConfig {
@@ -115,6 +119,7 @@ impl Default for ReferenceConfig {
             pipeline_depth: 2,
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
             width_costs: None,
+            restore_points: None,
         }
     }
 }
@@ -228,6 +233,7 @@ pub fn scheduler_config(spec: &EngineSpec, cfg: &ReferenceConfig) -> SchedulerCo
         prefix_cache,
         max_waiting: cfg.max_waiting,
         persist: false,
+        spill_snapshots: cfg.restore_points.is_some(),
         prefix_index,
         checkpoint_stride: if has_recurrent {
             cfg.checkpoint_stride
@@ -261,6 +267,7 @@ pub fn start(
         width_costs: cfg.width_costs.clone(),
         attached: attached_entries()?,
         planned: Vec::new(),
+        restore_points: cfg.restore_points.clone(),
     };
     Backend::start(EngineKind::Reference, identity, spec, backend, run_dir)
 }

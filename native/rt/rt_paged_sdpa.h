@@ -65,9 +65,13 @@ struct PagedKvView {
 // Causal over the L new rows when L > 1 (MLX's vector rule). Throws
 // std::invalid_argument naming the offending field when sel.kind == kUnsupported
 // or inputs disagree.
+// `n_ctx` (packet T-S1a): when given, a uint32 [2] array {N, ctx} that the kernel's meta takes in
+// place of kv.ctx + n_new and kv.ctx, so a traced step program holds no context length. The
+// selection `sel` must still be the one for that N; kv.ctx is then read only by the checks.
 mlx::core::array paged_sdpa(const mlx::core::array& q, const mlx::core::array& new_k,
                             const mlx::core::array& new_v, const PagedKvView& kv, float scale,
-                            const PagedSdpaSelect& sel, mlx::core::StreamOrDevice s = {});
+                            const PagedSdpaSelect& sel, mlx::core::StreamOrDevice s = {},
+                            const mlx::core::array* n_ctx = nullptr);
 
 // PR-PAGED-3 arm R2 (extents). A run is `length` tokens starting at token `first`, held in
 // physically adjacent pages starting at pool page `first_page`. Runs cover [0, ctx) in order,

@@ -24,7 +24,7 @@ use crate::record::{
     alone_band, check_record, ForwardLog, ForwardRecord, PreRead, Recorder, StepKernels,
 };
 use om_core::{CoreLog, Identity};
-use om_engine_sys::engine::{Engine, Pending, PoolConfig, StepReport};
+use om_engine_sys::engine::{Engine, PageId, Pending, PoolConfig, SnapshotId, StepReport};
 use om_intel::kernels::{bind, needs, Machine, Need, Registry};
 use om_intel::resolve::Purpose;
 use om_intel::speculation::{speculation_options, Candidate, Pass};
@@ -148,6 +148,9 @@ pub(crate) struct Pipeline {
     /// Failures that fell out of `failures`.
     pub failures_lost: u64,
     dead: Option<String>,
+    /// Stage OFF. Where evicted checkpoints are spilled and restored from,
+    /// once attached ([`Pipeline::attach_restore_points`]).
+    restore: Option<crate::restore::RestoreStore>,
 }
 
 /// Builds the engine a configuration describes and checks it against the
@@ -175,6 +178,8 @@ pub(crate) fn build_engine(
         Executor::Mlx(source) => {
             let mut engine = mlx_engine(identity, spec, source, pool)?;
             engine.set_overlap(source.overlap)?;
+            engine.set_step_program(source.step_program)?;
+            engine.set_math(source.math)?;
             engine.set_state_residency(source.state_residency)?;
             if let Some(bytes) = source.cache_limit_bytes {
                 engine.set_cache_limit(bytes)?;
@@ -253,6 +258,7 @@ fn mlx_engine(
             dir: &source.dir,
             description: &spec.model,
             weights: &source.weights,
+            stated_conventions: &source.stated_conventions,
             weights_digest: source.weights_digest,
             kernel_answer: source.kernel_answer,
         },
@@ -571,6 +577,7 @@ impl Pipeline {
             failures: VecDeque::new(),
             failures_lost: 0,
             dead: None,
+            restore: None,
         };
         p.keep(&applied)?;
         Ok(p)
@@ -634,13 +641,7 @@ impl Pipeline {
             return Err(fault);
         }
         if !applied.io.is_empty() {
-            // `check_config` refuses `persist`, so the core asks for none. If
-            // it did, work would be dropped without a word: stop instead.
-            return Err(refuse(
-                "drive.apply",
-                "the scheduler asked for persistence work and the driver has no store",
-                format!("actions={}", applied.io.len()),
-            ));
+            self.do_io(&applied.io)?;
         }
         if let Some(f) = self.core.fault() {
             // The index's own text, when it gave one (review B1-DAG F4).
@@ -706,6 +707,117 @@ impl Pipeline {
             self.completions.push(c);
         }
         Ok(applied.output)
+    }
+
+    /// Stage OFF. Opens the store evicted checkpoints are spilled to and
+    /// restored from. Needed before the first step of a run whose scheduler
+    /// has `spill_snapshots` on; refused on any other.
+    pub fn attach_restore_points(&mut self, dir: &std::path::Path) -> Result<(), OmError> {
+        if !self.core.config().spill_snapshots {
+            return Err(refuse(
+                "drive.restore",
+                "restore points are attached to a run whose scheduler does not spill",
+                "spill_snapshots=false",
+            ));
+        }
+        self.restore = Some(crate::restore::RestoreStore::open(dir)?);
+        Ok(())
+    }
+
+    /// Stage OFF. The store, when one is attached.
+    pub fn restore_points(&self) -> Option<&crate::restore::RestoreStore> {
+        self.restore.as_ref()
+    }
+
+    /// The scheduler's persistence work for one input, in the order it was
+    /// asked: before any step that input planned is submitted, because a
+    /// spilled slot is free from that input on and a restored one is a
+    /// planned step's state. A spill the store wrote is confirmed to the
+    /// scheduler (`InputEvent::Spilled`) at once, so the logs hold the
+    /// confirmation right after the input that asked for it. Restart
+    /// persistence (`persist`) is refused at open, so its actions never come.
+    fn do_io(&mut self, io: &[om_sched::types::IoAction]) -> Result<(), OmError> {
+        use crate::restore::Kind;
+        use om_sched::types::IoAction;
+        let mut confirmed: Vec<(Kind, [u8; 32])> = Vec::new();
+        let persist = || {
+            refuse(
+                "drive.apply",
+                "the scheduler asked for restart persistence work and the driver has no store for it",
+                format!("actions={}", io.len()),
+            )
+        };
+        for a in io {
+            if matches!(
+                a,
+                IoAction::PersistBlock { .. } | IoAction::PersistSnapshot { .. }
+            ) {
+                return Err(persist());
+            }
+            let Some(store) = self.restore.as_mut() else {
+                return Err(refuse(
+                    "drive.apply",
+                    "the scheduler spills checkpoints and no restore store is attached",
+                    "attach_restore_points was not called",
+                ));
+            };
+            let started = std::time::Instant::now();
+            let (spill, kind) = match a {
+                IoAction::SpillSnapshot { hash, snap } => {
+                    let bytes = self.engine.read_snapshot(snap_id(snap))?;
+                    store.spill(hash, &bytes)?;
+                    confirmed.push((Kind::Snapshot, *hash));
+                    (true, Kind::Snapshot)
+                }
+                IoAction::RestoreSnapshot { hash, snap } => {
+                    let len = self.engine.caps().snapshot_bytes as usize;
+                    let bytes = store.restore(hash, len)?;
+                    self.engine.write_snapshot(snap_id(snap), &bytes)?;
+                    (false, Kind::Snapshot)
+                }
+                // Revision 3 (page runs): an evicted page goes out as the
+                // pool's own bytes, and comes back into a fresh page.
+                IoAction::SpillPage { hash, page } => {
+                    let bytes = self.engine.read_page(page_id(page))?;
+                    store.spill_page(hash, &bytes)?;
+                    confirmed.push((Kind::Page, *hash));
+                    (true, Kind::Page)
+                }
+                IoAction::RestorePage { hash, page } => {
+                    let len = self.engine.caps().page_bytes as usize;
+                    let bytes = store.restore_page(hash, len)?;
+                    self.engine.write_page(page_id(page), &bytes)?;
+                    (false, Kind::Page)
+                }
+                IoAction::PersistBlock { .. } | IoAction::PersistSnapshot { .. } => {
+                    return Err(persist());
+                }
+            };
+            // Measurement only (PR-OFF-1, H-OFF-2): never part of the record.
+            let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            store
+                .times
+                .push(crate::restore::IoTime { spill, kind, nanos });
+        }
+        for (kind, hash) in confirmed {
+            let applied = match kind {
+                Kind::Snapshot => self.core.apply(InputEvent::Spilled { hash }),
+                Kind::Page => self.core.apply(InputEvent::PageSpilled { hash }),
+            };
+            self.keep(&applied)?;
+            let ok = match kind {
+                Kind::Snapshot => matches!(applied.output, Output::Spilled),
+                Kind::Page => matches!(applied.output, Output::PageSpilled),
+            };
+            if !ok || !applied.io.is_empty() {
+                return Err(refuse(
+                    "drive.apply",
+                    "the scheduler did not take a spill it asked for",
+                    format!("output={:?}", applied.output),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// A request gave up its pages: it ended, for whatever cause, or it was
@@ -1682,4 +1794,20 @@ fn pass_of(plan: &StepPlan, index: usize) -> Result<Pass, OmError> {
         other_rows,
         other_context_tokens: other_context,
     })
+}
+
+/// The engine's name for a scheduler snapshot slot.
+fn snap_id(s: &SnapRef) -> SnapshotId {
+    SnapshotId {
+        index: s.index,
+        generation: s.generation,
+    }
+}
+
+/// The engine's name for a scheduler page.
+fn page_id(p: &PageRef) -> PageId {
+    PageId {
+        index: p.index,
+        generation: p.generation,
+    }
 }

@@ -18,34 +18,48 @@ OUT_DIR=${OUT_DIR:-${TMPDIR:-/tmp}/rt-tests}
 mkdir -p "$OUT_DIR"
 FLAGS=(-std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -pthread -DRT_TESTING -Inative/rt -Inative/rt/tests)
 
-ALL_TESTS=(test_plan_validator test_pools test_sha256 test_content_tag test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_completion test_fault test_substrate test_qmv_rows_check test_sampling)
+ALL_TESTS=(test_plan_validator test_pools test_sha256 test_content_tag test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_completion test_fault test_substrate test_qmv_rows_check test_sampling test_pmath test_exact_qmv test_fx test_fx_qmv test_fx_kernels test_fx_ops test_fx_attn test_fx_gdn test_qmv_rows_emulated)
 
-MLX_TESTS=(test_paged_decode test_qmv_rows test_mlx_model_executor)
+MLX_TESTS=(test_paged_decode test_qmv_rows test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn)
 MLX_NOTE=""
 if [ -n "${OM_MLX_ROOT:-}" ]; then
-    for part in include/mlx/mlx.h lib/libmlx.dylib; do
+    # macOS: MLX with Metal (libmlx.dylib), every MLX suite. Linux: MLX's CPU library (libmlx.so, the mlx-cpu wheel
+    # of the pinned version), which has no Metal kernels: only the executor suite runs there, on the CPU, and the
+    # two kernel suites are named as not run (packet T-S1a, ONE_MIND.md 3.4.5.2).
+    if [ "$(uname -s)" = Darwin ]; then MLX_LIB=lib/libmlx.dylib; else MLX_LIB=lib/libmlx.so; fi
+    for part in include/mlx/mlx.h "$MLX_LIB"; do
         if [ ! -f "$OM_MLX_ROOT/$part" ]; then
             echo "OM_MLX_ROOT does not hold MLX's C++ library (missing=$OM_MLX_ROOT/$part)" >&2
             exit 1
         fi
     done
-    ALL_TESTS+=("${MLX_TESTS[@]}")
     MLX_FLAGS=(-DRT_HAVE_MLX_EXECUTOR -isystem "$OM_MLX_ROOT/include")
-    MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -lobjc -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)" -framework Accelerate)
+    # Off macOS the build names its MLX device (rt_mlx_device.h, packet PORT-0): MLX's CPU library here.
+    if [ "$(uname -s)" != Darwin ]; then MLX_FLAGS+=(-DRT_MLX_DEVICE_CPU); fi
+    if [ "$(uname -s)" = Darwin ]; then
+        ALL_TESTS+=("${MLX_TESTS[@]}")
+        MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -lobjc -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)" -framework Accelerate)
+    else
+        ALL_TESTS+=(test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn)
+        MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)")
+        MLX_NOTE="MLX kernel suites not run (no Metal on this machine): test_paged_decode test_qmv_rows"
+    fi
 else
     MLX_NOTE="MLX suites not run (OM_MLX_ROOT unset): ${MLX_TESTS[*]}"
 fi
 
 is_mlx_test() {
-    case "$1" in test_paged_decode | test_qmv_rows | test_mlx_model_executor) return 0 ;; *) return 1 ;; esac
+    case "$1" in test_paged_decode | test_qmv_rows | test_mlx_model_executor | test_mlx_step_program | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn) return 0 ;; *) return 1 ;; esac
 }
 
 sources_for() {
     case "$1" in
         test_paged_decode) echo "rt_paged_sdpa.cpp" ;;
-        test_qmv_rows | test_qmv_rows_check | test_sampling) echo "" ;;
+        test_qmv_rows | test_qmv_rows_check | test_qmv_rows_emulated | test_sampling | test_pmath | test_exact_qmv | test_fx | test_fx_qmv | test_fx_kernels | test_fx_ops | test_fx_attn | test_fx_gdn | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn) echo "" ;;
         test_mlx_model_executor)
             echo "rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
+        test_mlx_step_program)
+            echo "rt_engine.cpp rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_plan_validator) echo "rt_plan_validator.cpp" ;;
         test_pools) echo "rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_sha256.cpp" ;;
         test_sha256) echo "rt_sha256.cpp" ;;
@@ -87,6 +101,28 @@ for t in "${TESTS[@]}"; do
     fi
     args=()
     flags=("${FLAGS[@]}")
+    # test_fx_gdn's H-FX-3 run steps a 2-head, 128 x 128 state 4,096 times beside a long double recurrence: built
+    # optimized (sanitizers kept), it takes about a minute and a half; at -O0 under ASan it would take several.
+    # test_fx_kernels' FX-4 simulations step 128 x 128 heads and a 96-token prefill with 256 host threads a
+    # threadgroup: optimized (sanitizers kept) for the same reason.
+    if [ "$t" = test_fx_gdn ] || [ "$t" = test_fx_kernels ]; then flags+=(-O2); fi
+    # The emulated row kernel compiles the Metal body of rt_qmv_rows.h as C++: take the raw string out of the header.
+    if [ "$t" = test_qmv_rows_emulated ]; then
+        gen="$OUT_DIR/gen"
+        mkdir -p "$gen"
+        awk '/^    return R"METAL\($/ { on = 1; n++; next } /^\)METAL";$/ { on = 0 } on { print } END { if (n != 1) exit 1 }' \
+            native/rt/rt_qmv_rows.h >"$gen/rt_qmv_rows_body.inc" || {
+            echo "rt_qmv_rows.h does not hold exactly one METAL raw string (file=native/rt/rt_qmv_rows.h)"
+            failed+=("$t (body)")
+            continue
+        }
+        if [ ! -s "$gen/rt_qmv_rows_body.inc" ]; then
+            echo "the METAL raw string of rt_qmv_rows.h is empty (file=native/rt/rt_qmv_rows.h)"
+            failed+=("$t (body)")
+            continue
+        fi
+        flags+=(-I"$gen")
+    fi
     if is_mlx_test "$t"; then
         if [ -z "${OM_MLX_ROOT:-}" ]; then
             echo "needs OM_MLX_ROOT (unset)"

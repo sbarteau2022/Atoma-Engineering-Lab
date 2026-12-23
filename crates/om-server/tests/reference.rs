@@ -1333,3 +1333,29 @@ fn pump_live_load_measure() {
         status("VmHWM:")
     );
 }
+
+/// `--restore-points` reaches the scheduler: on a model with no recurrent
+/// layer there is no checkpoint to spill, and the start is refused by name.
+#[test]
+fn restore_points_on_a_model_without_recurrent_layers_are_refused_at_start() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let checkpoint = checkpoint("restore-dense", 260);
+        let (identity, spec) = attached(&checkpoint);
+        let run_dir = Dir::new("restore-dense-run");
+        std::fs::remove_dir_all(&run_dir.0).unwrap();
+        let points = Dir::new("restore-dense-points");
+        let cfg = ReferenceConfig {
+            restore_points: Some(points.file("points")),
+            ..ReferenceConfig::default()
+        };
+        let Err(e) = om_server::reference::start(identity, spec, cfg, &run_dir.0) else {
+            panic!("a dense model took restore points");
+        };
+        let e = e.to_string();
+        assert!(
+            e.contains("spilling checkpoints needs a recurrent model"),
+            "{e}"
+        );
+    });
+}

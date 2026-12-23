@@ -153,6 +153,20 @@ jobs:
           cargo clippy --package om-server --features upstream-tls --all-targets -- -D warnings
           cargo test --package om-server --features upstream-tls --test relay
 
+      # The `mlx` feature's Rust is type-checked here although this runner
+      # has no MLX (OM_MLX_RUST_CHECK_ONLY, om-engine-sys build.rs): MC-1's
+      # fix at 02dc7cb used a crate that only the tests depend on, inside an
+      # mlx-only function, and this gate never compiled it. Any build of this
+      # kind that links stops at the linker by name; the MLX C++ and the
+      # tests that run it are the M1's (ONE_MIND.md §8.4.19).
+      - name: Clippy on the mlx feature's Rust (type check only, no MLX here)
+        env:
+          OM_MLX_RUST_CHECK_ONLY: "1"
+        run: >-
+          cargo clippy --package om-engine-sys --package om-core
+          --package om-drive --package om-server
+          --features om-engine-sys/mlx,om-core/mlx,om-drive/mlx,om-server/mlx
+          --all-targets -- -D warnings
       # The Mac builds the C++ suites (native/rt/tests/run_tests.sh) with clang,
       # this runner builds the crates with gcc, and clang refuses things gcc
       # takes: an empty struct inside extern "C" passed every job here and
@@ -161,12 +175,19 @@ jobs:
         if: needs.scope.outputs.native == 'true'
         run: |
           set -euo pipefail
+          # test_qmv_rows_emulated compiles the Metal body of rt_qmv_rows.h as C++; take the raw string out of the
+          # header the same way native/rt/tests/run_tests.sh does, so that suite is checked here too.
+          gen="$RUNNER_TEMP/rt-gen"
+          mkdir -p "$gen"
+          awk '/^    return R"METAL\($/ { on = 1; n++; next } /^\)METAL";$/ { on = 0 } on { print } END { if (n != 1) exit 1 }' \
+            native/rt/rt_qmv_rows.h > "$gen/rt_qmv_rows_body.inc"
+          test -s "$gen/rt_qmv_rows_body.inc"
           n=0
           while IFS= read -r f; do
             # The files that are MLX graph code, and their suites, need MLX's headers (the mlx-cpu job compiles them).
             case "$(basename "$f")" in rt_mlx_model_executor.cpp|*paged_sdpa*.cpp|test_mlx_*|test_paged_decode.cpp|test_qmv_rows.cpp) continue ;; esac
             echo "$f"
-            clang++ -std=c++20 -Wall -Wextra -Werror -fsyntax-only -pthread -DRT_TESTING -Inative/rt -Inative/rt/tests "$f" || { echo "FAILED $f"; exit 1; }
+            clang++ -std=c++20 -Wall -Wextra -Werror -fsyntax-only -pthread -DRT_TESTING -Inative/rt -Inative/rt/tests -I"$gen" "$f" || { echo "FAILED $f"; exit 1; }
             n=$((n + 1))
           done < <(git ls-files 'native/rt/*.cpp')
           echo "$n files"
@@ -209,6 +230,12 @@ jobs:
           bash scripts/bench/tests/test_spec_s1_read.sh
           bash scripts/bench/tests/spec_s1_reader_mutants.sh
 
+      - name: "GDN-REPLAY reader: tests"
+        run: bash scripts/bench/tests/test_gdn_replay_read.sh
+
+      - name: "OFF reader (PR-OFF-1): tests"
+        run: bash scripts/bench/tests/test_off_restore_read.sh
+
       - name: "PR-INF-1-M1, -M1b and -M1c runner order and reader tests"
         run: |
           bash scripts/bench/tests/test_inf1_read.sh
@@ -218,6 +245,31 @@ jobs:
 
       - name: Reproduction kit (rows that need no M1)
         run: bash scripts/repro/all.sh
+
+  native:
+    # The C++ engine's own suites under ASan + UBSan (native/rt/tests/run_tests.sh): every portable suite, then the
+    # MLX executor suites against MLX's Linux CPU library at the version the server proves against (the mlx-cpu
+    # wheel, scripts/verify/mlx_cpu_root.sh). The CPU library has no Metal kernels: the paged read and the qmv rows
+    # kernel stay the M1's, and the script names them as not run. Packet T-S1a's bit-equality test
+    # (test_mlx_step_program) runs here on every change (ONE_MIND.md 3.4.5.2).
+    name: native engine suites (portable + MLX CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Fixed-point tables are what their generator writes
+        run: python3 scripts/fx/gen_fx_tables.py --check
+
+      - name: Portable suites
+        run: OUT_DIR="$RUNNER_TEMP/rt-tests" native/rt/tests/run_tests.sh
+
+      - name: MLX executor suites on MLX's CPU library
+        run: |
+          root=$(scripts/verify/mlx_cpu_root.sh "$RUNNER_TEMP/mlx-cpu")
+          OM_MLX_ROOT="$root" OUT_DIR="$RUNNER_TEMP/rt-mlx-tests" \
+            native/rt/tests/run_tests.sh test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn
 
   # The short-term memory's engine (qdrant-edge, ~310 packages) sits behind the
   # non-default `edge` feature of om-memory (R22 card ruling R-2), so the job

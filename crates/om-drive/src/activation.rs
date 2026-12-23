@@ -324,7 +324,7 @@ pub fn logged_entries(
     mode: Mode,
     policy: SchedPolicy,
     seeds: Option<&WidthSeeds>,
-) -> [(&'static str, Option<String>); 13] {
+) -> [(&'static str, Option<String>); 14] {
     let mode = match mode {
         Mode::Off => "off",
         Mode::Shadow => "shadow",
@@ -349,6 +349,7 @@ pub fn logged_entries(
                     .map_or("none".to_string(), |s| s.to_string()),
             ),
         ),
+        ("spill_snapshots", Some(sched.spill_snapshots.to_string())),
         ("regulator", Some(mode.to_string())),
         ("sched_policy", Some(policy.name().to_string())),
         ("width_seeds", seeds.map(seeds_digest)),

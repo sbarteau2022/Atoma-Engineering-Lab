@@ -1,0 +1,29 @@
+Probe SHARE, cloud, MLX 0.32.5 CPU build, Qwen3.5-0.8B 4 bit, 2026-12-22. Which part is computed again; do the outputs change?
+
+Engine: rows_share.patch on main c17964f6, crates/om-drive/tests/mlx_residency.rs (4 bit) under RT_SHARE=<part>.
+Third column: SHA-256 (first 16) over every request's tokens, last receipt and state digest, printed by one line added to the test in the probe's tree. Fourth: requests.
+none rc=0 ac8b3a79c4ba2342 3 RT_SHARE part=none arrays computed again in the first decode step: 0
+all rc=0 ac8b3a79c4ba2342 3 RT_SHARE part=all arrays computed again in the first decode step: 464
+matrices rc=0 ac8b3a79c4ba2342 3 RT_SHARE part=matrices arrays computed again in the first decode step: 372
+head rc=0 ac8b3a79c4ba2342 3 RT_SHARE part=head arrays computed again in the first decode step: 2
+attention rc=0 ac8b3a79c4ba2342 3 RT_SHARE part=attention arrays computed again in the first decode step: 12
+recurrence rc=0 ac8b3a79c4ba2342 3 RT_SHARE part=recurrence arrays computed again in the first decode step: 36
+rotation rc=0 ac8b3a79c4ba2342 3 RT_SHARE part=rotation arrays computed again in the first decode step: 24
+convolution rc=0 ac8b3a79c4ba2342 3 RT_SHARE part=convolution arrays computed again in the first decode step: 18
+
+mlx-lm 0.32.2: rows_share_mlxlm.py, four requests at once, 8 tokens each: seconds, replies, products computed again.
+none ['Paris, and the capital of the United', 'five six seven eight nine ten\n1', '100°C, and the', '\n    return a + b\n\ndef']
+all 103.7 ['Paris, and the capital of the United', 'five six seven eight nine ten\n1', '100°C, and the', '\n    return a + b\n\ndef']
+RT_SHARE part=all computed_again=2169
+matrices 89.6 ['Paris, and the capital of the United', 'five six seven eight nine ten\n1', '100°C, and the', '\n    return a + b\n\ndef']
+RT_SHARE part=matrices computed_again=1674
+head 75.4 ['Paris, and the capital of the United', 'five six seven eight nine ten\n1', '100°C, and the', '\n    return a + b\n\ndef']
+RT_SHARE part=head computed_again=9
+attention 60.9 ['Paris, and the capital of the United', 'five six seven eight nine ten\n1', '100°C, and the', '\n    return a + b\n\ndef']
+RT_SHARE part=attention computed_again=54
+recurrence 61.2 ['Paris, and the capital of the United', 'five six seven eight nine ten\n1', '100°C, and the', '\n    return a + b\n\ndef']
+RT_SHARE part=recurrence computed_again=162
+rotation 59.7 ['Paris, and the capital of the United', 'five six seven eight nine ten\n1', '100°C, and the', '\n    return a + b\n\ndef']
+RT_SHARE part=rotation computed_again=108
+convolution 60.2 ['Paris, and the capital of the United', 'five six seven eight nine ten\n1', '100°C, and the', '\n    return a + b\n\ndef']
+RT_SHARE part=convolution computed_again=162

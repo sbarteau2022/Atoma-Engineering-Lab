@@ -71,8 +71,8 @@ use crate::engine::{AttachFact, EngineHandle, EngineKind};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, discover_towers, discover_weights, template, vocabulary, Towers};
 use om_drive::{EngineSpec, Executor, MlxSource};
-use om_engine_sys::engine::{AttnRead, MlxSettings, MoePath, TestArm};
-use om_engine_sys::weights::WeightsDesc;
+use om_engine_sys::engine::{AttnRead, Math, MlxSettings, MoePath, StepProgram, TestArm};
+use om_engine_sys::weights::{NormOffsets, WeightConventions, WeightsDesc};
 use om_intel::kernels::{bind_bands, needs, BoundBands, Machine, Registry};
 use om_intel::{
     certify_bound, device_budget, fit, per_sequence_bytes, served_bands, size_memory, Certified,
@@ -89,7 +89,7 @@ use om_ir::substrate::{Accelerator, AcceleratorArch, AcceleratorKind};
 use om_ir::{HoleId, OmError};
 use om_sched::determinism::Mode as DetMode;
 use om_sched::types::SchedulerConfig;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A checkpoint with a passing PR-MLX-3 row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -296,6 +296,36 @@ impl MlxFacts {
     }
 }
 
+/// The weight conventions the executor was handed (packet MC-1), one line
+/// each, with where discovery read them. These used to be literals in the
+/// executor; the attach report now shows what it runs with.
+pub fn convention_lines(conventions: &WeightConventions) -> Vec<AttachFact> {
+    let line = |name: &str, value: String| AttachFact::new(name, value, conventions.source.clone());
+    let offsets = NormOffsets::ROLES
+        .iter()
+        .zip(conventions.norm_offsets.as_array())
+        .map(|(role, offset)| format!("{role}={offset}"))
+        .collect::<Vec<_>>()
+        .join("|");
+    let mut lines = vec![
+        line(
+            "ffn_activation",
+            conventions.ffn_activation.name().to_string(),
+        ),
+        line("norm_offsets", offsets),
+    ];
+    match &conventions.gated_delta {
+        Some(g) => lines.extend([
+            line("gd_conv_layout", g.conv_layout.name().to_string()),
+            line("gd_conv_activation", g.conv_activation.name().to_string()),
+            line("gd_gate_activation", g.gate_activation.name().to_string()),
+            line("gd_l2_eps", g.l2_eps.to_string()),
+        ]),
+        None => lines.push(line("gated_delta", "none".to_string())),
+    }
+    lines
+}
+
 /// The facts of a checkpoint whose towers are read and whose row is found.
 ///
 /// Refuses, naming the row and the values: a row that states no page size,
@@ -399,6 +429,24 @@ pub struct MlxConfig {
     /// is decoding, the next step of each is enqueued before the tokens of
     /// this one are read.
     pub overlap: bool,
+    /// The persistent step program (`--step-program`, packet T-S1a): `Off`
+    /// (the default) builds every step; `Compiled` runs a single-token
+    /// greedy step of one sequence as a program traced once per key and
+    /// replayed. Refused with the overlapped step ([`check_step_program`]):
+    /// nothing has measured the two together. Off by default until the M1
+    /// measures it (MC-T-S1a).
+    pub step_program: StepProgram,
+    /// The math of the transcendental ops (`--math`, packet T-S1c): `Library`
+    /// (the default, MLX's own) or `Pinned` (rt_pmath: the same bits on the
+    /// CPU and the GPU, compiled or not). Library by default until the M1
+    /// measures the pinned kernels (MC-T-S1b).
+    pub math: Math,
+    /// One `RT_PROFILE` timing line per sequence step on stderr
+    /// (`--step-profile`): build, encode (Metal commands recorded on the host),
+    /// GPU wait, write-back and the graph's node count. Off by default; it
+    /// changes no token or byte. The M1's per-step profile reads it
+    /// (ONE_MIND.md 3.4.5.5, H-FX-5).
+    pub step_profile: bool,
     /// Whether a sequence's recurrent state stays the arrays its last step
     /// made, instead of being copied to the snapshot pool every step (packet
     /// RES, ONE_MIND.md 8.4.25). The bytes and the replies are the same.
@@ -427,6 +475,10 @@ pub struct MlxConfig {
     pub sched_policy: om_drive::SchedPolicy,
     /// The file of measured width costs (`--width-costs`, packet INT-4).
     pub width_costs: Option<std::path::PathBuf>,
+    /// A new or empty directory to spill evicted recurrent checkpoints to
+    /// and restore them from (`--restore-points`, stage OFF, ONE_MIND.md
+    /// §3.4.5.6). Off (`None`) by default.
+    pub restore_points: Option<PathBuf>,
 }
 
 impl MlxConfig {
@@ -450,12 +502,16 @@ impl Default for MlxConfig {
             queue: 128,
             regulator: RegulatorChoice::Shadow,
             overlap: true,
+            step_program: StepProgram::Off,
+            math: Math::Library,
+            step_profile: false,
             state_residency: true,
             prefix: PrefixChoice::Off,
             checkpoint_stride: None,
             pipeline_depth: 1,
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
             width_costs: None,
+            restore_points: None,
         }
     }
 }
@@ -912,6 +968,7 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
         spec: EngineSpec {
             executor: Executor::Mlx(Box::new(MlxSource {
                 dir: checkpoint.dir,
+                stated_conventions: weights.conventions.clone(),
                 weights,
                 weights_digest,
                 kernel_answer: Some(proof.pinned_answer_on(device)?),
@@ -921,11 +978,20 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                     attn_read: kernels.attn_read,
                     ..settings(&facts)
                 },
-                // Serving sets this from its own flag. `verify-run` leaves it
-                // off, so a record is replayed without the overlapped step
-                // and with every state in its pool row.
+                // Serving sets these from its own flags. `verify-run` leaves
+                // the overlapped step off (it changes no bit) and residency
+                // off, so a record is replayed with every state in its pool
+                // row; it sets the step program from its own --step-program:
+                // a record served through the program is replayed through it,
+                // since a program keeps the lazy step's tokens but not always
+                // the last bits of its state (test_mlx_step_program, CI
+                // 2026-12-19).
                 overlap: false,
                 state_residency: false,
+                step_program: StepProgram::Off,
+                // and the math from its own --math: the pinned and the
+                // library ops are different computations.
+                math: Math::Library,
                 // No bound is stated yet: that waits on H-MEM-1 (ONE_MIND.md
                 // 8.4.22). MLX's default stands.
                 cache_limit_bytes: None,
@@ -1225,6 +1291,7 @@ pub fn plan_sourced(
         prefix_cache,
         max_waiting: cfg.max_waiting,
         persist: false,
+        spill_snapshots: cfg.restore_points.is_some(),
         prefix_index,
         checkpoint_stride: has_recurrent.then_some(reuse_stride.unwrap_or(context_pages)),
     };
@@ -1335,8 +1402,65 @@ pub fn attached_entries(attached: &Attached) -> Result<Vec<AttachFact>, OmError>
         );
     }
     out.extend(attached.facts.lines());
+    if let Executor::Mlx(source) = &attached.spec.executor {
+        out.extend(convention_lines(&source.weights.conventions));
+    }
     out.push(attached.kernels.line());
     Ok(out)
+}
+
+/// Refuses the step program (T-S1a) with the overlapped step on: the
+/// executor runs a step ahead from the graph of the one before, and the
+/// program reads its state from the pools, so the two are not built
+/// together, and nothing has measured them together.
+pub fn check_step_program(cfg: &MlxConfig) -> Result<(), OmError> {
+    if cfg.step_program != StepProgram::Off && cfg.overlap {
+        return Err(OmError::Refused(format!(
+            "server.mlx: --step-program {} with --overlap on: the step program is not built \
+             for the overlapped step, and nothing has measured the two together (packet T-S1a); \
+             pass --overlap off",
+            step_program_name(cfg.step_program)
+        )));
+    }
+    Ok(())
+}
+
+/// The `--step-program` value of a mode.
+pub fn step_program_name(p: StepProgram) -> &'static str {
+    match p {
+        StepProgram::Off => "off",
+        StepProgram::Compiled => "compiled",
+        StepProgram::Fused => "fused",
+    }
+}
+
+/// A `--step-program` value (`serve` and `verify-run`).
+pub fn parse_step_program(v: &str) -> Result<StepProgram, String> {
+    match v {
+        "off" => Ok(StepProgram::Off),
+        "compiled" => Ok(StepProgram::Compiled),
+        "fused" => Ok(StepProgram::Fused),
+        v => Err(format!("--step-program {v}: need off, compiled or fused")),
+    }
+}
+
+/// The `--math` value of a mode.
+pub fn math_name(m: Math) -> &'static str {
+    match m {
+        Math::Library => "library",
+        Math::Pinned => "pinned",
+        Math::Exact => "exact",
+    }
+}
+
+/// A `--math` value (`serve` and `verify-run`).
+pub fn parse_math(v: &str) -> Result<Math, String> {
+    match v {
+        "library" => Ok(Math::Library),
+        "pinned" => Ok(Math::Pinned),
+        "exact" => Ok(Math::Exact),
+        v => Err(format!("--math {v}: need library, pinned or exact")),
+    }
 }
 
 /// Starts the MLX backend for an attached checkpoint ([`Backend::start`]).
@@ -1359,17 +1483,39 @@ pub fn start(
     } = attached;
     if let Executor::Mlx(source) = &mut spec.executor {
         source.overlap = cfg.overlap;
+        source.step_program = cfg.step_program;
+        source.math = cfg.math;
+        source.settings.profile = cfg.step_profile;
         source.state_residency = cfg.state_residency;
     }
     let planned = plan_sourced(&spec.model.facts(), &facts, weights_bytes, device, cfg)?;
     check_overlap(cfg, &planned.sched, spec.draft.is_some())?;
-    let lines = attach_lines(&facts, &planned, &kernels);
+    check_step_program(cfg)?;
+    let mut lines = attach_lines(&facts, &planned, &kernels);
+    if let Executor::Mlx(source) = &spec.executor {
+        lines.extend(convention_lines(&source.weights.conventions));
+    }
     let mut chosen = planned.lines();
     for (name, value, flag) in [
         ("overlap", cfg.overlap, "--overlap"),
         ("state_residency", cfg.state_residency, "--state-residency"),
     ] {
         chosen.push(AttachFact::new(name, value.to_string(), flag));
+    }
+    // Packets T-S1a and T-S1c: GET /v1/engine and the activation say which way
+    // each single-token step is built and with which math, so a timing read
+    // names them.
+    for (name, value, flag) in [
+        (
+            "step_program",
+            step_program_name(cfg.step_program),
+            "--step-program",
+        ),
+        ("math", math_name(cfg.math), "--math"),
+    ] {
+        let fact = AttachFact::new(name, value.to_string(), flag);
+        lines.push(fact.clone());
+        chosen.push(fact);
     }
     let backend = BackendConfig {
         sched: planned.sched,
@@ -1382,6 +1528,7 @@ pub fn start(
         width_costs: cfg.width_costs.clone(),
         attached: entries,
         planned: chosen,
+        restore_points: cfg.restore_points.clone(),
     };
     let kind = EngineKind::Mlx {
         weights_digest: proof.weights_digest.to_string(),
@@ -1395,6 +1542,94 @@ pub fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Packet T-S1a: the step program is off by default and refused with the
+    /// overlapped step on, by name.
+    #[test]
+    fn the_step_program_is_off_by_default_and_refused_with_the_overlap() {
+        let d = MlxConfig::default();
+        assert_eq!(d.step_program, StepProgram::Off);
+        check_step_program(&d).unwrap();
+        let on = MlxConfig {
+            step_program: StepProgram::Compiled,
+            ..MlxConfig::default()
+        };
+        let e = check_step_program(&on).unwrap_err().to_string();
+        assert!(
+            e.starts_with("server.mlx: --step-program compiled with --overlap on")
+                && e.ends_with("pass --overlap off"),
+            "{e}"
+        );
+        check_step_program(&MlxConfig {
+            overlap: false,
+            ..on
+        })
+        .unwrap();
+        let fused = MlxConfig {
+            step_program: StepProgram::Fused,
+            ..MlxConfig::default()
+        };
+        let e = check_step_program(&fused).unwrap_err().to_string();
+        assert!(
+            e.starts_with("server.mlx: --step-program fused with --overlap on"),
+            "{e}"
+        );
+        for p in [StepProgram::Off, StepProgram::Compiled, StepProgram::Fused] {
+            assert_eq!(parse_step_program(step_program_name(p)), Ok(p));
+        }
+        assert!(parse_step_program("lazy").is_err());
+    }
+
+    #[test]
+    fn the_math_is_the_library_by_default_and_parses_both_names() {
+        assert_eq!(MlxConfig::default().math, Math::Library);
+        for m in [Math::Library, Math::Pinned, Math::Exact] {
+            assert_eq!(parse_math(math_name(m)), Ok(m));
+        }
+        assert!(parse_math("fast").is_err());
+    }
+
+    #[test]
+    fn the_weight_conventions_are_reported_with_their_source() {
+        use om_engine_sys::weights::{Activation, ConvLayout, GatedDeltaConventions};
+        let mut c = WeightConventions {
+            ffn_activation: Activation::Silu,
+            norm_offsets: NormOffsets {
+                input: 1.0,
+                ..NormOffsets::default()
+            },
+            gated_delta: Some(GatedDeltaConventions {
+                l2_eps: 1e-6,
+                conv_activation: Activation::Silu,
+                gate_activation: Activation::Silu,
+                conv_layout: ConvLayout::ChannelKernel,
+            }),
+            source: "cited".into(),
+        };
+        let shown = |c: &WeightConventions| -> Vec<(String, String, String)> {
+            convention_lines(c)
+                .into_iter()
+                .map(|l| (l.name.to_string(), l.value, l.source))
+                .collect()
+        };
+        let row = |n: &str, v: &str| (n.to_string(), v.to_string(), "cited".to_string());
+        assert_eq!(
+            shown(&c),
+            [
+                row("ffn_activation", "silu"),
+                row(
+                    "norm_offsets",
+                    "input=1|post_attention=0|final=0|q=0|k=0|gated=0"
+                ),
+                row("gd_conv_layout", "channel_kernel"),
+                row("gd_conv_activation", "silu"),
+                row("gd_gate_activation", "silu"),
+                row("gd_l2_eps", "0.000001"),
+            ]
+        );
+        c.gated_delta = None;
+        assert_eq!(shown(&c)[2], row("gated_delta", "none"));
+    }
 
     #[test]
     fn only_a_digest_with_a_row_is_served_and_the_refusal_names_the_hole() {
@@ -2390,10 +2625,17 @@ mod tests {
                                     ..MlxConfig::default()
                                 };
                                 let r = sched_on(&model, &facts, 1 << 30, budget, &cfg);
+                                // Stage OFF added `spill_snapshots`, after the
+                                // pin; with no `--restore-points` it is off,
+                                // and the rest must still be main's.
+                                let r = r.map(|s| {
+                                    assert!(!s.spill_snapshots);
+                                    format!("{s:?}").replace(", spill_snapshots: false", "")
+                                });
                                 got.push(format!(
                                     "{name} {budget:?} {mr:?} {ctx} {prefix:?} {stride:?} => {}",
                                     match r {
-                                        Ok(s) => format!("{s:?}"),
+                                        Ok(s) => s,
                                         Err(e) => format!("ERR {e}"),
                                     }
                                 ));

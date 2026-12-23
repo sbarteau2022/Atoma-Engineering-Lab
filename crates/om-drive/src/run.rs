@@ -1134,6 +1134,25 @@ fn verify_run_inner(
             }
         }
     }
+    // Stage OFF. A run that spilled checkpoints is replayed with a store of
+    // its own, empty, in a temporary directory: the replay's spills read its
+    // own engine's slots and its restores write them back, so the replayed
+    // steps resume from bytes the replay computed, never from the run's
+    // files. The directory is removed when the replay ends.
+    let _restore_dir = if config.spill_snapshots {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let d = std::env::temp_dir().join(format!(
+            "om-verify-restore-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        pipe.attach_restore_points(&d)
+            .map_err(|e| named("restore", e))?;
+        Some(TempDir(d))
+    } else {
+        None
+    };
     let receipts = inputs.receipts();
     let mut in_flight: std::collections::VecDeque<om_sched::abi::StepPlan> =
         std::collections::VecDeque::new();
@@ -1277,6 +1296,13 @@ fn verify_run_inner(
                 pipe.conclude(&ran, ex).map_err(|e| named(FILE_CORE, e))?;
                 pipe.apply(event).map_err(|e| named(FILE_INPUTS, e))?;
                 plans_failed += 1;
+                check(&pipe, i)?;
+                i += 1;
+            }
+            // Stage OFF. The pipeline confirms a spill itself, right after
+            // the input that asked for it, as the live run did: here it has
+            // already been applied, and must be the logged one.
+            InputEvent::Spilled { .. } | InputEvent::PageSpilled { .. } => {
                 check(&pipe, i)?;
                 i += 1;
             }
@@ -1471,4 +1497,13 @@ fn check_forward(replayed: &ForwardLog, logged: &ForwardLog) -> Result<(), OmErr
         ));
     }
     Ok(())
+}
+
+/// A directory removed when dropped (stage OFF's replay store).
+struct TempDir(std::path::PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }

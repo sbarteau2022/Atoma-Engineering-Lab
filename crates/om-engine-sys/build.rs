@@ -36,6 +36,10 @@ const MLX_PORTABLE: &[&str] = &[
     "rt_accel_mlx.cpp",
 ];
 
+/// The name of a library that does not exist: linked under
+/// `OM_MLX_RUST_CHECK_ONLY` so that only a type check can finish.
+const CHECK_ONLY_LIB: &str = "om_mlx_rust_check_only_cannot_link";
+
 fn target_is_macos() -> bool {
     std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
 }
@@ -83,9 +87,31 @@ fn mlx_device() -> MlxDevice {
 }
 
 /// Where MLX's headers and library are, when the `mlx` feature is on.
+///
+/// `OM_MLX_RUST_CHECK_ONLY=1` (with `OM_MLX_ROOT` unset) is for a machine
+/// without MLX that must still type-check the Rust behind the `mlx` feature
+/// (`cargo check`/`clippy`; the cloud gate). The MLX C++ is then not
+/// compiled, and the crate is told to link a library that does not exist,
+/// so any build that links (a test binary, `om-server`) stops at the linker
+/// naming it. A build holding the feature without the executor can never
+/// run.
 fn mlx_root() -> Option<PathBuf> {
     println!("cargo:rerun-if-env-changed=OM_MLX_ROOT");
+    println!("cargo:rerun-if-env-changed=OM_MLX_RUST_CHECK_ONLY");
     std::env::var_os("CARGO_FEATURE_MLX")?;
+    if std::env::var_os("OM_MLX_ROOT").is_none()
+        && std::env::var("OM_MLX_RUST_CHECK_ONLY").as_deref() == Ok("1")
+    {
+        println!(
+            "cargo:warning=om-engine-sys: OM_MLX_RUST_CHECK_ONLY=1: the MLX executor is not \
+             compiled and this build cannot link (lib{CHECK_ONLY_LIB}); type check only"
+        );
+        println!("cargo:rustc-link-lib=dylib={CHECK_ONLY_LIB}");
+        // Read by the dependents' build scripts (DEP_OM_RT_MLX_CHECK_ONLY),
+        // which then set no run path to a library there is none of.
+        println!("cargo:mlx_check_only=1");
+        return None;
+    }
     let Some(root) = std::env::var_os("OM_MLX_ROOT") else {
         panic!(
             "om-engine-sys build: the `mlx` feature needs OM_MLX_ROOT, a directory holding \

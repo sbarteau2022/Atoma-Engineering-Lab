@@ -145,6 +145,10 @@ pub struct BackendConfig {
     /// is always the executor's own (`StepCost::Reported`): a stated table
     /// is a simulation input and is not served.
     pub sched_policy: om_drive::SchedPolicy,
+    /// Where evicted recurrent checkpoints are spilled and restored from
+    /// (`--restore-points`, stage OFF, ONE_MIND.md §3.4.5.6). `Some` only
+    /// with `sched.spill_snapshots` on; the driver refuses any other pair.
+    pub restore_points: Option<PathBuf>,
     /// The file of measured width costs (packet INT-4, `--width-costs`).
     /// `None` reads and writes nothing.
     pub width_costs: Option<PathBuf>,
@@ -232,6 +236,7 @@ impl Backend {
             width_costs,
             attached,
             mut planned,
+            restore_points,
         } = cfg;
         // Read and refused, if it must be, before anything is started.
         let width_file = match width_costs {
@@ -300,6 +305,7 @@ impl Backend {
             let source = match name {
                 "regulator" => "--regulator",
                 "sched_policy" => "--sched-policy",
+                "spill_snapshots" => "--restore-points",
                 "width_seeds" => "--width-costs: the file as read at start",
                 _ => "the scheduler configuration",
             };
@@ -354,7 +360,7 @@ impl Backend {
         };
         let typed = sched.prefix_cache && sched.prefix_index == PrefixIndex::Dag;
         let salt = identity.digest().0.to_vec();
-        let service = Service::spawn(drive, spec, identity, ingress)?;
+        let service = Service::spawn_with_restore(drive, spec, identity, ingress, restore_points)?;
         let (engine, submissions) = EngineHandle::driven_channel(queue, info);
         let (stop, stopped) = oneshot::channel();
         let bridge = tokio::spawn(bridge(

@@ -16,6 +16,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <set>
 #include <string>
@@ -393,6 +394,95 @@ RT_TEST(mlx_executor_unsupported) {
     CHECK(err.status == RT_UNSUPPORTED);
     CHECK(std::string(err.message).find("MLX") != std::string::npos);
     rt_engine_destroy(e);
+}
+
+// Packet MC-1: the call that states no weight conventions is refused in every build; the conventions of the
+// call that states them are checked before the pool, so every build checks them.
+RT_TEST(weight_conventions_are_stated_and_checked) {
+    rt_model_desc m = make_model();
+    rt_pool_desc p = make_pool();
+    rt_weights_desc w{};
+    w.abi_version = RT_ABI_VERSION;
+    rt_mlx_settings st{};
+    st.abi_version = RT_ABI_VERSION;
+    {
+        rt_error err{};
+        CHECK(rt_engine_create_mlx(&m, &w, &st, &p, nullptr, nullptr, &err) == nullptr);
+        CHECK(err.status == RT_UNSUPPORTED);
+        CHECK(std::string(err.message).find("rt_engine_create_mlx_conv") != std::string::npos);
+    }
+    auto refused = [&](const rt_weights_desc& wd, const rt_weight_conventions& cv, int32_t status,
+                       std::initializer_list<const char*> needles) {
+        rt_error err{};
+        CHECK(rt_engine_create_mlx_conv(&m, &wd, &cv, &st, &p, nullptr, nullptr, &err) == nullptr);
+        CHECK(err.status == status);
+        for (const char* n : needles) {
+            if (std::string(err.message).find(n) == std::string::npos) {
+                std::fprintf(stderr, "  missing \"%s\" in: %s\n", n, err.message);
+                CHECK(false);
+            }
+        }
+    };
+    rt_weight_conventions ok{};
+    ok.abi_version = RT_ABI_VERSION;
+    ok.ffn_activation = RT_ACT_SILU;
+    // Valid conventions reach the pool check, which a build without MLX refuses.
+    {
+        rt_error err{};
+        CHECK(rt_engine_create_mlx_conv(&m, &w, &ok, &st, &p, nullptr, nullptr, &err) == nullptr);
+        CHECK(err.status == RT_UNSUPPORTED || err.status == RT_INVALID_ARGUMENT);
+        CHECK(std::string(err.message).find("conventions.") == std::string::npos);
+    }
+    rt_weight_conventions c = ok;
+    c.abi_version = RT_ABI_VERSION + 1;
+    refused(w, c, RT_INVALID_ARGUMENT, {"conventions.abi_version"});
+    c = ok;
+    c.ffn_activation = 0;
+    refused(w, c, RT_INVALID_ARGUMENT, {"conventions.ffn_activation", "got=0"});
+    c = ok;
+    c.gd_conv_activation = RT_ACT_SILU;
+    refused(w, c, RT_INVALID_ARGUMENT, {"conventions.gd_conv_activation", "no gated-delta layer"});
+    c = ok;
+    c.gd_gate_activation = RT_ACT_SILU;
+    refused(w, c, RT_INVALID_ARGUMENT, {"conventions.gd_gate_activation", "no gated-delta layer"});
+    c = ok;
+    c.gd_conv_layout = RT_CONV_LAYOUT_CHANNEL_KERNEL;
+    refused(w, c, RT_INVALID_ARGUMENT, {"conventions.gd_conv_layout", "no gated-delta layer"});
+    c = ok;
+    c.gd_l2_eps = 1e-6f;
+    refused(w, c, RT_INVALID_ARGUMENT, {"conventions.gd_l2_eps", "no gated-delta layer"});
+    c = ok;
+    c.norm_offset[RT_NORM_ROLE_GATED] = 1.0f;
+    refused(w, c, RT_INVALID_ARGUMENT, {"conventions.norm_offset", "role=gated"});
+    c = ok;
+    c.norm_offset[RT_NORM_ROLE_Q] = 1.0f;  // w.attn_qk_norm is 0
+    refused(w, c, RT_INVALID_ARGUMENT, {"conventions.norm_offset", "role=q"});
+    c = ok;
+    c.norm_offset[RT_NORM_ROLE_K] = 1.0f;  // R15 F6: role k alone, q at 0
+    refused(w, c, RT_INVALID_ARGUMENT, {"conventions.norm_offset", "role=k"});
+    c = ok;
+    c.norm_offset[RT_NORM_ROLE_INPUT] = std::numeric_limits<float>::quiet_NaN();
+    refused(w, c, RT_INVALID_ARGUMENT, {"conventions.norm_offset", "role=input", "not a finite"});
+
+    rt_weights_desc gd = w;
+    gd.gd_key_heads = 2;
+    c = ok;
+    refused(gd, c, RT_INVALID_ARGUMENT, {"conventions.gd_conv_activation", "got=0"});
+    c.gd_conv_activation = RT_ACT_SILU;
+    // R15 F3: the gate activation is checked on its own, with the conv one stated.
+    refused(gd, c, RT_INVALID_ARGUMENT, {"conventions.gd_gate_activation", "got=0"});
+    c.gd_gate_activation = 7;
+    refused(gd, c, RT_INVALID_ARGUMENT, {"conventions.gd_gate_activation", "got=7"});
+    c.gd_gate_activation = RT_ACT_SILU;
+    refused(gd, c, RT_INVALID_ARGUMENT, {"conventions.gd_conv_layout", "got=0"});
+    c.gd_conv_layout = RT_CONV_LAYOUT_CHANNEL_ONE_KERNEL;
+    refused(gd, c, RT_INVALID_ARGUMENT, {"conventions.gd_l2_eps", "positive finite"});
+    c.gd_l2_eps = -1.0f;
+    refused(gd, c, RT_INVALID_ARGUMENT, {"conventions.gd_l2_eps", "positive finite"});
+
+    rt_error err{};
+    CHECK(rt_engine_create_mlx_conv(&m, &w, nullptr, &st, &p, nullptr, nullptr, &err) == nullptr);
+    CHECK(std::string(err.message).find("conventions") != std::string::npos);
 }
 
 RT_TEST(null_arguments) {

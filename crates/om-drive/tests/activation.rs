@@ -430,7 +430,7 @@ fn each_logged_entry_states_its_own_field() {
     (s.page_tokens, s.page_count, s.snapshot_count) = (1, 2, 3);
     (s.max_running, s.max_seqs_per_step, s.token_budget) = (4, 5, 6);
     (s.prefill_chunk, s.max_waiting, s.checkpoint_stride) = (7, 8, Some(9));
-    s.prefix_cache = false;
+    (s.prefix_cache, s.spill_snapshots) = (false, true);
     let got: Vec<_> = logged_entries(&s, Mode::Acting, SchedPolicy::FcfsLaneWidth, None)
         .into_iter()
         .map(|(name, value)| format!("{name}={}", value.as_deref().unwrap_or("absent")))
@@ -448,6 +448,7 @@ fn each_logged_entry_states_its_own_field() {
             "max_waiting=8",
             "prefix=off",
             "checkpoint_stride=9",
+            "spill_snapshots=true",
             "regulator=acting",
             "sched_policy=fcfs-lane+width",
             "width_seeds=absent",

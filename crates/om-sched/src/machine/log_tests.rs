@@ -1153,6 +1153,24 @@ fn every_decision() -> Vec<Decision> {
             snapshots_released: 2,
         });
     }
+    v.push(Decision::SnapshotSpilled { hash: [0x22; 32] });
+    v.push(Decision::PageSpilled { hash: [0x24; 32] });
+    v.push(Decision::PageRestored {
+        request: 5,
+        hash: [0x25; 32],
+        page: PageRef {
+            index: 3,
+            generation: 6,
+        },
+    });
+    v.push(Decision::SnapshotRestored {
+        request: 4,
+        hash: [0x23; 32],
+        snap: SnapRef {
+            index: 2,
+            generation: 5,
+        },
+    });
     for &kind in RefusalKind::ALL {
         v.push(Decision::Refused {
             refusal: Refusal::new(kind, 3, [1, 2, 3]),
@@ -1221,6 +1239,16 @@ fn every_event() -> Vec<InputEvent> {
             with_snapshot: true,
         },
     ];
+    e.push(InputEvent::Spilled { hash: [0x0b; 32] });
+    e.push(InputEvent::PageSpilled { hash: [0x0c; 32] });
+    let mut spill = cfg(true, true);
+    spill.spill_snapshots = true;
+    let (pages, snapshots) = pool(&spill);
+    e.push(InputEvent::Open {
+        config: spill,
+        pages,
+        snapshots,
+    });
     let mut fast = cfg(false, false);
     fast.mode = crate::determinism::Mode::Fast;
     let (pages, snapshots) = pool(&fast);
@@ -1253,7 +1281,7 @@ fn every_record_round_trips_canonically() {
         assert_eq!(back, body);
         assert_eq!(back.encode(), bytes);
     }
-    assert_eq!(tags.len(), 21, "every decision tag was written: {tags:?}");
+    assert_eq!(tags.len(), 25, "every decision tag was written: {tags:?}");
     let mut etags = BTreeSet::new();
     for (i, e) in every_event().into_iter().enumerate() {
         let body = InputBody {
@@ -1268,7 +1296,7 @@ fn every_record_round_trips_canonically() {
         assert_eq!(back, body);
         assert_eq!(back.encode(), bytes);
     }
-    assert_eq!(etags.len(), 8, "every input tag was written: {etags:?}");
+    assert_eq!(etags.len(), 10, "every input tag was written: {etags:?}");
 }
 
 // Packet SC-3. The lane is part of the submit's canonical bytes, so the input
