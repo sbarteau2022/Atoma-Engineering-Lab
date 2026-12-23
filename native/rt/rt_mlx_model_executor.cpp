@@ -537,6 +537,7 @@ public:
         take_kernel_answer();
         if (rows_ && !verify_arm_) {
             check_gated_delta_widths();
+            if (rt::kMlxMetal) check_attention_widths();
             mx::clear_cache();  // the check's buffers, of every width
         }
     }
@@ -1458,7 +1459,7 @@ private:
         return linear_rows(o, *lw.out_proj);
     }
 
-    // [N, Hv, Dv, Dk] of N sequences' states. When they are the rows of one pass, all of them and in order, that is the
+    // N sequences' arrays of one kind ([1, ..] each, their recurrent states for one) as one [N, ..]. When they are the rows of one pass, all of them and in order, that is the
     // pass's own output and nothing is copied: so in steady decode. Else they are copied side by side, once.
     // Sets `joined` in that case.
     mx::array states_of_pass(const std::vector<mx::array>& states, const std::vector<const StateRow*>& at,
@@ -1482,7 +1483,9 @@ private:
         return mx::slice(a, from, to, *s_);
     }
 
-    struct KvOut { uint32_t layer; mx::array k, v; };
+    // `k_in`, `v_in`: the rows of the pass that made k and v, which are one of them each (packet ATT); unset for a
+    // sequence's own step.
+    struct KvOut { uint32_t layer; mx::array k, v; std::optional<StateRow> k_in = {}, v_in = {}; };
     // `in`: the states of the pass that made `state`, which is its row (packet GDB); unset for a sequence's own step.
     struct StOut { uint32_t layer; mx::array conv, state; std::optional<StateRow> in; };
     // The graph of one step, built and not evaluated. outs[0] is the token (greedy on the GPU) or the logits.
@@ -1501,7 +1504,12 @@ private:
         double gather_ms = 0.0, state_ms = 0.0;
         uint32_t attn_paged = 0, attn_gather = 0;  // attention read counts
         void push_state() {
-            for (auto& o : kv_out) { outs.push_back(o.k); outs.push_back(o.v); }
+            for (auto& o : kv_out) {
+                outs.push_back(o.k);
+                outs.push_back(o.v);
+                for (const auto* in : {&o.k_in, &o.v_in})
+                    if (*in && (*in)->row == 0) outs.push_back((*in)->pass);
+            }
             for (auto& o : st_out) {
                 outs.push_back(o.conv);
                 outs.push_back(o.state);
@@ -1518,6 +1526,59 @@ private:
             if (finite) outs.push_back(*finite);
         }
     };
+
+    // The attention of a rows pass on Metal (packet ATT): one rotation of q, one of k and one read of the pages for all N
+    // sequences. q [N, 1, Hq, D]; k, v [N, 1, Hkv, D]. Row i has the bits of sequence i's own call:
+    // check_attention_widths(). Returns [N, 1, Hq * D].
+    mx::array attention_streams(const rt_layer_desc& Ld, uint32_t li, const KvSlot& slot, const mx::array& q,
+                                const mx::array& k, const mx::array& v, const std::vector<StepGraph>* prev,
+                                PagePool& pages, rt::PagedKvStreams& streams, std::vector<StepGraph>& so) const {
+        const int N = q.shape(0), Hq = q.shape(2), D = q.shape(3), Hkv = k.shape(2), fresh = prev ? 2 : 1;
+        std::vector<int32_t> pos;
+        for (const uint32_t ctx : streams.ctx) {
+            pos.push_back(int32_t(ctx) + fresh - 1);
+            const auto sel = rt::paged_sdpa_select(arch_, pos.back() + 1, Hq, Hkv, 1, D);
+            if (sel.kind == rt::PagedSdpaSelect::kUnsupported)
+                fail(RT_UNSUPPORTED, Diag("mlx executor: attn_read PAGED_DECODE has no kernel for this step")
+                                         .kv("layer", li).kv("keys", uint32_t(pos.back() + 1)).kv("q_heads", Hq)
+                                         .kv("kv_heads", Hkv).kv("head_dim", D)
+                                         .kv("gpu_architecture", arch_.empty() ? std::string("unknown") : arch_));
+        }
+        // One token a row: swapping its axis with the heads' moves nothing in memory.
+        const auto kn = turn_rows(mx::reshape(k, {N, Hkv, 1, D}, *s_), Ld, pos), vn = mx::reshape(v, {N, Hkv, 1, D}, *s_);
+        mx::array kr = kn, vr = vn;
+        if (prev) {
+            const size_t at = so[0].kv_out.size();
+            std::vector<mx::array> ks, vs;
+            std::vector<const StateRow*> k_at, v_at;
+            for (const StepGraph& g : *prev) {
+                const KvOut& p = g.kv_out[at];
+                ks.push_back(p.k);
+                vs.push_back(p.v);
+                k_at.push_back(p.k_in ? &*p.k_in : nullptr);
+                v_at.push_back(p.v_in ? &*p.v_in : nullptr);
+            }
+            bool copied = false;
+            kr = mx::concatenate({states_of_pass(ks, k_at, copied), kn}, 2, *s_);
+            vr = mx::concatenate({states_of_pass(vs, v_at, copied), vn}, 2, *s_);
+        }
+        streams.pool = &pages.device_array();
+        streams.page_tokens = layout_.page_tokens;
+        streams.page_floats = uint32_t(layout_.page_floats());
+        streams.slot_base = uint32_t(slot.base);
+        const auto o = rt::paged_sdpa_streams(turn_rows(mx::reshape(q, {N, Hq, 1, D}, *s_), Ld, pos), kr, vr, streams,
+                                              Ld.attn_scale, arch_, *s_);
+        for (int i = 0; i < N; ++i) {
+            so[size_t(i)].kv_out.push_back({li, row_of(kn, i), row_of(vn, i), StateRow{kn, i}, StateRow{vn, i}});
+            ++so[size_t(i)].attn_paged;
+        }
+        return mx::reshape(o, {N, 1, Hq * D}, *s_);
+    }
+    // a [N, H, 1, D], row i turned by position pos[i].
+    mx::array turn_rows(const mx::array& a, const rt_layer_desc& Ld, const std::vector<int32_t>& pos) const {
+        return mx::fast::rope(a, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f,
+                              mx::array(pos.data(), mx::Shape{int(pos.size())}, mx::int32), std::nullopt, *s_);
+    }
 
     // What one sequence's step needs of the plan, checked.
     struct StepIn {
@@ -1761,12 +1822,15 @@ private:
         const uint32_t P = layout_.page_tokens;
         std::vector<StepGraph> so(in.size());
         std::vector<uint32_t> tokens;
-        std::vector<mx::array> tables;
+        std::vector<mx::array> tables;  // off Metal: the pages each sequence's gather reads
+        rt::PagedKvStreams streams;     // on Metal: the same for the one launch
         for (const StepIn& s : in) {
             tokens.push_back(s.tokens[0]);
             std::vector<uint32_t> idx((s.ctx + P - 1) / P);
             for (size_t b = 0; b < idx.size(); ++b) idx[b] = s.blocks[b].index;
-            tables.emplace_back(idx.data(), mx::Shape{int(idx.size())}, rt::kMlxMetal ? mx::uint32 : mx::int32);
+            if (!rt::kMlxMetal) tables.emplace_back(idx.data(), mx::Shape{int(idx.size())}, mx::int32);
+            streams.block_tables.push_back(std::move(idx));
+            streams.ctx.push_back(s.ctx);
         }
         bool joined = false;
         auto picked = [&] {
@@ -1798,50 +1862,36 @@ private:
                     q = rms(q, *lw.q_norm);
                     k = rms(k, *lw.k_norm);
                 }
-                std::vector<mx::array> y;
-                for (int i = 0; i < N; ++i) {
-                    const int ctx = int(in[size_t(i)].ctx);
-                    // Rows not in the pool: this step's own, after prev's when there is one.
-                    const int fresh = prev ? 2 : 1, pos = ctx + fresh - 1;
-                    auto turn = [&](const mx::array& a) {
-                        return mx::fast::rope(a, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
-                    };
-                    auto ki = turn(mx::transpose(row_of(k, i), {0, 2, 1, 3}, *s_));
-                    auto vi = mx::transpose(row_of(v, i), {0, 2, 1, 3}, *s_);
-                    mx::array kr = ki, vr = vi;
-                    if (prev) {
-                        const KvOut& p = (*prev)[size_t(i)].kv_out[so[size_t(i)].kv_out.size()];
-                        kr = mx::concatenate({p.k, ki}, 2, *s_);
-                        vr = mx::concatenate({p.v, vi}, 2, *s_);
-                    }
-                    if (!rt::kMlxMetal) {
-                        // As attention() reads a gathered past, one sequence a call.
+                // Rows not in the pool: this step's own, after prev's when there is one.
+                const int fresh = prev ? 2 : 1;
+                if (rt::kMlxMetal) {
+                    r = attention_streams(Ld, li, kv_s, q, k, v, prev, pages, streams, so);
+                } else {
+                    // As attention() reads a gathered past, one sequence a call.
+                    std::vector<mx::array> y;
+                    for (int i = 0; i < N; ++i) {
+                        const int ctx = int(in[size_t(i)].ctx);
+                        auto turn = [&](const mx::array& a) {
+                            return mx::fast::rope(mx::transpose(row_of(a, i), {0, 2, 1, 3}, *s_), int(Ld.rope_dims), false,
+                                                  Ld.rope_theta, 1.0f, ctx + fresh - 1, std::nullopt, *s_);
+                        };
+                        auto ki = turn(k), vi = mx::transpose(row_of(v, i), {0, 2, 1, 3}, *s_);
                         auto past = gather_kv(pages, kv_s.base, tables[size_t(i)], uint32_t(ctx), Hkv, D);
-                        auto o = sdpa(turn(mx::transpose(row_of(q, i), {0, 2, 1, 3}, *s_)),
-                                      mx::concatenate({past.first, kr}, 2, *s_),
-                                      mx::concatenate({past.second, vr}, 2, *s_), Ld.attn_scale, "");
+                        std::vector<mx::array> ks{past.first}, vs{past.second};
+                        if (prev) {
+                            const KvOut& p = (*prev)[size_t(i)].kv_out[so[size_t(i)].kv_out.size()];
+                            ks.push_back(p.k);
+                            vs.push_back(p.v);
+                        }
+                        ks.push_back(ki);
+                        vs.push_back(vi);
+                        auto o = sdpa(turn(q), mx::concatenate(ks, 2, *s_), mx::concatenate(vs, 2, *s_), Ld.attn_scale, "");
                         y.push_back(mx::reshape(mx::transpose(o, {0, 2, 1, 3}, *s_), {1, 1, Hq * D}, *s_));
                         so[size_t(i)].kv_out.push_back({li, ki, vi});
                         ++so[size_t(i)].attn_gather;
-                        continue;
                     }
-                    const auto sel = rt::paged_sdpa_select(arch_, pos + 1, Hq, Hkv, 1, D);
-                    if (sel.kind == rt::PagedSdpaSelect::kUnsupported)
-                        fail(RT_UNSUPPORTED, Diag("mlx executor: attn_read PAGED_DECODE has no kernel for this step")
-                                                 .kv("layer", li).kv("keys", uint32_t(pos + 1)).kv("q_heads", Hq)
-                                                 .kv("kv_heads", Hkv).kv("head_dim", D)
-                                                 .kv("gpu_architecture", arch_.empty() ? std::string("unknown") : arch_));
-                    auto qi = turn(mx::reshape(row_of(q, i), {Hq, 1, D}, *s_));
-                    const rt::PagedKvView view{&pages.device_array(), &tables[size_t(i)], uint32_t(ctx), P,
-                                               uint32_t(layout_.page_floats()), uint32_t(kv_s.base)};
-                    auto o = rt::paged_sdpa(qi, mx::reshape(kr, {Hkv, fresh, D}, *s_),
-                                            mx::reshape(vr, {Hkv, fresh, D}, *s_), view, Ld.attn_scale, sel,
-                                            *s_);
-                    y.push_back(mx::reshape(o, {1, 1, Hq * D}, *s_));
-                    so[size_t(i)].kv_out.push_back({li, ki, vi});
-                    ++so[size_t(i)].attn_paged;
+                    r = mx::concatenate(y, 0, *s_);
                 }
-                r = mx::concatenate(y, 0, *s_);
                 if (cfg_.attn_output_gate) r = sig_mul(r, gate);
                 r = linear_rows(r, *lw.o_proj);
             } else {
@@ -2720,6 +2770,70 @@ private:
         kernel_answer_ = h.finish();
     }
     std::optional<std::array<uint8_t, 32>> kernel_answer_;
+
+    // Packet ATT: at every width a pass may have, the shared rotation and the shared read give each row the bits
+    // rope and paged_sdpa give its sequence alone, or the engine does not start. The lengths lie on both sides of a
+    // page's end and of the key counts where MLX changes kernel (1,024 and 4,096); all read the same pages, each in
+    // an order of its own.
+    void check_attention_widths() {
+        uint32_t li = 0;
+        while (li < layers_.size() && layers_[li].kind != RT_LAYER_FULL_ATTENTION) ++li;
+        if (li == layers_.size()) return;
+        const rt_layer_desc& Ld = layers_[li];
+        const int Hq = int(Ld.q_heads), Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
+        const uint32_t P = layout_.page_tokens;
+        const std::vector<uint32_t> ctxs{4100, P, 4095, 1023, P + 1, 4096, 1024, 0};
+        static_assert(kQmvRowsMax == 8);
+        const uint32_t pages = (4100 + P - 1) / P, slot = 2 * P * uint32_t(Hkv * D);
+        uint32_t at = 0;
+        const mx::array pool = fixed_input(at, {int(pages), int(slot)}, mx::bfloat16),
+                        q = fixed_input(at, {kQmvRowsMax, Hq, 1, D}, mx::bfloat16),
+                        k = fixed_input(at, {kQmvRowsMax, Hkv, 1, D}, mx::bfloat16),
+                        v = fixed_input(at, {kQmvRowsMax, Hkv, 1, D}, mx::bfloat16);
+        std::vector<std::vector<uint32_t>> tables;
+        std::vector<mx::array> alone;
+        for (int r = 0; r < kQmvRowsMax; ++r) {
+            const uint32_t ctx = ctxs[size_t(r)];
+            const auto sel = rt::paged_sdpa_select(arch_, int(ctx) + 1, Hq, Hkv, 1, D);
+            if (sel.kind == rt::PagedSdpaSelect::kUnsupported) return;  // a step of that length is refused by name
+            std::vector<uint32_t> bt((ctx + P - 1) / P);
+            for (size_t b = 0; b < bt.size(); ++b) bt[b] = uint32_t((b + size_t(r)) % pages);
+            const uint32_t none = 0;
+            const mx::array table(bt.empty() ? &none : bt.data(), mx::Shape{std::max(int(bt.size()), 1)}, mx::uint32);
+            const auto turn = [&](const mx::array& a) {
+                return mx::fast::rope(mx::contiguous(row_of(a, r), false, *s_), int(Ld.rope_dims), false, Ld.rope_theta,
+                                      1.0f, int(ctx), std::nullopt, *s_);
+            };
+            alone.push_back(rt::paged_sdpa(mx::reshape(turn(q), {Hq, 1, D}, *s_), mx::reshape(turn(k), {Hkv, 1, D}, *s_),
+                                           mx::reshape(row_of(v, r), {Hkv, 1, D}, *s_),
+                                           rt::PagedKvView{&pool, &table, ctx, P, slot, 0}, Ld.attn_scale, sel, *s_));
+            mx::eval(alone.back());
+            tables.push_back(std::move(bt));
+        }
+        for (int n = 2; n <= kQmvRowsMax; ++n) {
+            const auto first = [&](const mx::array& a) {
+                mx::Shape to = a.shape();
+                to[0] = n;
+                return mx::slice(a, mx::Shape(a.ndim(), 0), to, *s_);
+            };
+            const std::vector<int32_t> pos(ctxs.begin(), ctxs.begin() + n);
+            auto got = rt::paged_sdpa_streams(
+                turn_rows(first(q), Ld, pos), turn_rows(first(k), Ld, pos), first(v),
+                rt::PagedKvStreams{&pool, {tables.begin(), tables.begin() + n}, {ctxs.begin(), ctxs.begin() + n}, P, slot, 0},
+                Ld.attn_scale, arch_, *s_);
+            got = mx::contiguous(got, false, *s_);
+            mx::eval(got);
+            mx::synchronize(*s_);
+            for (int r = 0; r < n; ++r) {
+                const size_t len = alone[size_t(r)].nbytes();
+                if (std::memcmp(got.data<uint8_t>() + size_t(r) * len, alone[size_t(r)].data<uint8_t>(), len))
+                    fail(RT_UNSUPPORTED, Diag("mlx executor: the attention layer gives a row of a pass other bits than "
+                                              "the row has alone")
+                                             .kv("layer", li).kv("rows", n).kv("row", r)
+                                             .kv("cached", ctxs[size_t(r)]).kv("mlx", mx::version()));
+            }
+        }
+    }
 
     // Packet GDB, H-KERNEL-PIN-01. The answer above pins the recurrent layer at one row. Here every width a pass may
     // have must give each row the bits it has alone, on the loaded weights, or the engine does not start.
