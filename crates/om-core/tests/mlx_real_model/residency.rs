@@ -255,7 +255,7 @@ impl Drive<'_> {
 
 fn digest(real: &Real, lease: &mut StateLease) -> Digest32 {
     real.identity
-        .tag_state_parts(&lease.parts().unwrap())
+        .tag_state_parts(om_core::StateScheme::default(), &lease.parts().unwrap())
         .digest()
 }
 

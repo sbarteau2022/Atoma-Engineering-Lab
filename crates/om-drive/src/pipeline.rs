@@ -25,7 +25,7 @@ use crate::record::{
     alone_band, check_record, ForwardLog, ForwardRecord, PreRead, Recorder, StepKernels,
 };
 use om_core::ir::{LayerGeometry, PairLayout, PositionGeometry};
-use om_core::{CoreLog, Identity};
+use om_core::{CoreLog, Identity, StateScheme};
 use om_engine_ir::fact::Fact;
 use om_engine_ir::ids::Phase;
 use om_engine_ir::model::{
@@ -1199,6 +1199,12 @@ impl Pipeline {
 
     /// Runs `plan` on the engine and derives the scheduler's result. Nothing
     /// is recorded yet. An `Err` is a broken engine contract. Depth 1 only:
+    /// A replay digests states as the recorded core log did, whatever new
+    /// logs use. Refused once a request has begun.
+    pub(crate) fn record_states_as(&mut self, states: StateScheme) -> Result<(), OmError> {
+        self.rec.record_states_as(states)
+    }
+
     /// [`Pipeline::submit`] then [`Pipeline::finish`]. The test seam's
     /// fault-injected runs use it.
     #[cfg(feature = "test-seam")]
