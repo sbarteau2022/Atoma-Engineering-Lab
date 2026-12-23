@@ -1,0 +1,1 @@
+Stopped by hand after about ten minutes (2026-12-21 19:31Z to 19:41Z): the sandbox then confined the session by a host firewall rule that also refused the local sockets om-harness-model's tests open, so cargo test could not pass. The record is in records.tar.xz under p6-attempt1/.

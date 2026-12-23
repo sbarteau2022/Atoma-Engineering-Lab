@@ -15,16 +15,8 @@
 
 use super::support::*;
 use super::*;
-use crate::types::PrefixIndex;
 use om_ir::text::SpanKind;
 use std::collections::BTreeSet;
-
-fn dag_cfg(recurrent: bool) -> SchedulerConfig {
-    SchedulerConfig {
-        prefix_index: PrefixIndex::Dag,
-        ..cfg(recurrent, true)
-    }
-}
 
 fn sp(kind: SpanKind, start: u32, end: u32) -> Span {
     Span { kind, start, end }

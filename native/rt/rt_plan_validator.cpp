@@ -311,9 +311,13 @@ void validate_plan(const OwnedPlan& plan, const ModelShape& model, const PoolSha
                     ", +" + std::to_string(s.draft_count) + ") exceeds draft_token_count " +
                     std::to_string(draft_len));
         }
-        if (s.emit_logits > 1) {
+        if (s.emit_logits > 2) {
             invalid(seq_field(i, "emit_logits") + ": " + std::to_string(s.emit_logits) +
-                    " must be 0 or 1");
+                    " must be 0, 1 or 2");
+        }
+        if (s.emit_logits == 2 && (s.draft_count != 0 || (s.flags & RT_SEQ_RELAY) != 0)) {
+            invalid(seq_field(i, "emit_logits") +
+                    ": 2 (logits and hidden state) takes no drafts and no relayed token");
         }
         if (uint64_t(s.embed_offset) + s.embed_count > plan.embed_spans.size()) {
             invalid(seq_field(i, "embed_offset") + ": range [" + std::to_string(s.embed_offset) +

@@ -331,7 +331,7 @@ enum Class {
     },
 }
 
-fn read_one(dir: &Path, raw_path: &Path) -> Result<GraphRead, ReadFail> {
+fn parse_raw_file(raw_path: &Path) -> Result<(String, Parsed), ReadFail> {
     let stem = raw_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -345,6 +345,131 @@ fn read_one(dir: &Path, raw_path: &Path) -> Result<GraphRead, ReadFail> {
             detail: "graph line does not match the raw file name".to_string(),
         });
     }
+    Ok((stem, parsed))
+}
+
+fn read_tree_measure(dir: &Path, stem: &str, tree: &SectionBody) -> Result<Measure, ReadFail> {
+    let tree_m = match tree {
+        SectionBody::Measured(m) => m.clone(),
+        SectionBody::Refused(reason) => {
+            return Err(ReadFail::Malformed {
+                graph: stem.to_string(),
+                detail: format!("tree control was refused: {reason}"),
+            });
+        }
+        SectionBody::NoMatch { .. } => {
+            return Err(ReadFail::Malformed {
+                graph: stem.to_string(),
+                detail: "tree control is not a measurement".to_string(),
+            });
+        }
+    };
+    check_measure(dir, stem, "tree", &format!("{stem}.tree.edges"), &tree_m)?;
+    if tree_m.batches.len() != 20 || tree_m.batches.iter().any(|h| *h != 0.0) {
+        // Batch count is reported first when it is the thing that is wrong.
+        if tree_m.batches.len() != 20 {
+            return Err(ReadFail::BatchCount {
+                graph: stem.to_string(),
+                which: "tree".to_string(),
+                found: tree_m.batches.len(),
+            });
+        }
+        return Err(ReadFail::TreeNotZero {
+            graph: stem.to_string(),
+        });
+    }
+    Ok(tree_m)
+}
+
+fn collect_random_measures(
+    dir: &Path,
+    stem: &str,
+    randoms: &[SectionBody],
+) -> Result<(bool, Vec<f64>), ReadFail> {
+    if randoms.len() != 20 {
+        return Err(ReadFail::RealisationCount {
+            graph: stem.to_string(),
+            found: randoms.len(),
+        });
+    }
+    let mut undetermined = false;
+    let mut hs: Vec<f64> = Vec::new();
+    for (idx, body) in randoms.iter().enumerate() {
+        let r = idx as u64 + 1;
+        let which = format!("random {r}");
+        match body {
+            SectionBody::NoMatch { attempts } => {
+                let _ = attempts;
+                undetermined = true;
+            }
+            SectionBody::Refused(_) => undetermined = true,
+            SectionBody::Measured(m) => {
+                check_measure(dir, stem, &which, &format!("{stem}.random-{r:02}.edges"), m)?;
+                if m.batches.len() != 20 {
+                    return Err(ReadFail::BatchCount {
+                        graph: stem.to_string(),
+                        which,
+                        found: m.batches.len(),
+                    });
+                }
+                let mean = m.batches.iter().sum::<f64>() / (m.batches.len() as f64);
+                hs.push(mean);
+            }
+        }
+    }
+    Ok((undetermined, hs))
+}
+
+fn check_flat_measures(dir: &Path, stem: &str, flats: &[SectionBody]) -> Result<(), ReadFail> {
+    for (idx, body) in flats.iter().enumerate() {
+        let r = idx as u64 + 1;
+        if let SectionBody::Measured(m) = body {
+            check_measure(
+                dir,
+                stem,
+                &format!("flat {r}"),
+                &format!("{stem}.flat-{r:02}.edges"),
+                m,
+            )?;
+            if m.batches.len() != 20 {
+                return Err(ReadFail::BatchCount {
+                    graph: stem.to_string(),
+                    which: format!("flat {r}"),
+                    found: m.batches.len(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn determine_reading(
+    undetermined: bool,
+    hs: &[f64],
+    corpus: &Measure,
+) -> (&'static str, bool, bool) {
+    if undetermined {
+        return ("UNDETERMINED", false, false);
+    }
+    let band_lo = hs.iter().copied().fold(f64::INFINITY, f64::min);
+    let band_hi = hs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let below = corpus.batches.iter().all(|h| *h < band_lo);
+    let above = corpus.batches.iter().all(|h| *h > band_hi);
+    if below {
+        ("TREE-LIKE", true, false)
+    } else if above {
+        ("FLATTER", false, true)
+    } else {
+        ("AS-RANDOM", false, false)
+    }
+}
+
+fn is_semantic_graph(stem: &str) -> bool {
+    stem == "mind-semantic" || kind_of(stem) == "OTHER"
+}
+
+fn read_one(dir: &Path, raw_path: &Path) -> Result<GraphRead, ReadFail> {
+    let (stem, parsed) = parse_raw_file(raw_path)?;
     if let Corpus::Refused(reason) = &parsed.corpus {
         return Ok(GraphRead {
             name: stem.clone(),
@@ -361,92 +486,12 @@ fn read_one(dir: &Path, raw_path: &Path) -> Result<GraphRead, ReadFail> {
         graph: stem.clone(),
         detail: "tree control is absent".to_string(),
     })?;
-    let tree_m = match tree {
-        SectionBody::Measured(m) => m,
-        SectionBody::Refused(reason) => {
-            return Err(ReadFail::Malformed {
-                graph: stem,
-                detail: format!("tree control was refused: {reason}"),
-            });
-        }
-        SectionBody::NoMatch { .. } => {
-            return Err(ReadFail::Malformed {
-                graph: stem,
-                detail: "tree control is not a measurement".to_string(),
-            });
-        }
-    };
-    check_measure(dir, &stem, "tree", &format!("{stem}.tree.edges"), tree_m)?;
-    if tree_m.batches.len() != 20 || tree_m.batches.iter().any(|h| *h != 0.0) {
-        // Batch count is reported first when it is the thing that is wrong.
-        if tree_m.batches.len() != 20 {
-            return Err(ReadFail::BatchCount {
-                graph: stem,
-                which: "tree".to_string(),
-                found: tree_m.batches.len(),
-            });
-        }
-        return Err(ReadFail::TreeNotZero { graph: stem });
-    }
-    if parsed.random.len() != 20 {
-        return Err(ReadFail::RealisationCount {
-            graph: stem,
-            found: parsed.random.len(),
-        });
-    }
-    let mut undetermined = false;
-    let mut hs: Vec<f64> = Vec::new();
-    for (idx, body) in parsed.random.iter().enumerate() {
-        let r = idx as u64 + 1;
-        let which = format!("random {r}");
-        match body {
-            SectionBody::NoMatch { attempts } => {
-                let _ = attempts;
-                undetermined = true;
-            }
-            SectionBody::Refused(_) => undetermined = true,
-            SectionBody::Measured(m) => {
-                check_measure(
-                    dir,
-                    &stem,
-                    &which,
-                    &format!("{stem}.random-{r:02}.edges"),
-                    m,
-                )?;
-                if m.batches.len() != 20 {
-                    return Err(ReadFail::BatchCount {
-                        graph: stem,
-                        which,
-                        found: m.batches.len(),
-                    });
-                }
-                let mean = m.batches.iter().sum::<f64>() / (m.batches.len() as f64);
-                hs.push(mean);
-            }
-        }
-    }
-    for (idx, body) in parsed.flat.iter().enumerate() {
-        let r = idx as u64 + 1;
-        if let SectionBody::Measured(m) = body {
-            check_measure(
-                dir,
-                &stem,
-                &format!("flat {r}"),
-                &format!("{stem}.flat-{r:02}.edges"),
-                m,
-            )?;
-            if m.batches.len() != 20 {
-                return Err(ReadFail::BatchCount {
-                    graph: stem,
-                    which: format!("flat {r}"),
-                    found: m.batches.len(),
-                });
-            }
-        }
-    }
+    read_tree_measure(dir, &stem, tree)?;
+    let (undetermined, hs) = collect_random_measures(dir, &stem, &parsed.random)?;
+    check_flat_measures(dir, &stem, &parsed.flat)?;
     if corpus.batches.len() != 20 {
         return Err(ReadFail::BatchCount {
-            graph: stem,
+            graph: stem.clone(),
             which: "corpus".to_string(),
             found: corpus.batches.len(),
         });
@@ -459,22 +504,8 @@ fn read_one(dir: &Path, raw_path: &Path) -> Result<GraphRead, ReadFail> {
             class: Class::Excluded,
         });
     }
-    let (reading, tree_like, flatter) = if undetermined {
-        ("UNDETERMINED", false, false)
-    } else {
-        let band_lo = hs.iter().copied().fold(f64::INFINITY, f64::min);
-        let band_hi = hs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let below = corpus.batches.iter().all(|h| *h < band_lo);
-        let above = corpus.batches.iter().all(|h| *h > band_hi);
-        if below {
-            ("TREE-LIKE", true, false)
-        } else if above {
-            ("FLATTER", false, true)
-        } else {
-            ("AS-RANDOM", false, false)
-        }
-    };
-    let semantic = stem == "mind-semantic" || kind_of(&stem) == "OTHER";
+    let (reading, tree_like, flatter) = determine_reading(undetermined, &hs, corpus);
+    let semantic = is_semantic_graph(&stem);
     Ok(GraphRead {
         name: stem.clone(),
         line: format!("graph {stem} component_nodes {n} reading {reading}"),
@@ -526,6 +557,7 @@ enum SectionBody {
     Refused(String),
 }
 
+#[derive(Clone)]
 struct Measure {
     sha: String,
     component_nodes: usize,

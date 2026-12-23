@@ -41,6 +41,9 @@
 //! Handed entry   files_handed                         (packet CTX-2)
 //! UserTurn entry user_turn                            (packet HAR-TURN)
 //! TextYield entry text_yielded                        (packet HAR-YIELD)
+//! Redesign entry redesign                             (packet COORD-1)
+//! Outbox entry   bus_sent                             (packet COORD-1)
+//! Inbox entry    bus_taken                            (packet COORD-1)
 //! Intent entry   intent             BeforeCall(call)
 //! Attempt entry  attempt            AfterTool(call)   (packet LOOP-2)
 //! Turn entry     turn_shape         TurnStart
@@ -56,6 +59,7 @@
 //!                readback_ok | readback_refused  (packet CTX-1b)
 //!                file_read | graph_walked  (packet CTX-2)
 //!                yielded  (packet HAR-TURN)
+//!                proposed  (packet COORD-1)
 //!                                   BeforeCall(i)     (one for each call i)
 //!                notice_tail                          (if a tail notice was added)
 //! Close entry    close
@@ -78,6 +82,7 @@ use crate::rows::{
 use crate::schema::refuse;
 use om_harness::{sha256, LoopLog, LoopReceipt};
 use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind};
+use om_ir::harness_loop::bus::Trigger;
 use om_ir::harness_loop::{
     ArgFault, AttemptFault, CallRecord, CallRefusal, CodeFault, Disposition, EntryKind, GateResult,
     GraphFault, InputPoint, LoopOutcome, LoopPlan, MemoryOp, ModelFailureKind, NoteKind,
@@ -120,6 +125,7 @@ fn outcome_name(outcome: LoopOutcome) -> String {
         LoopOutcome::ReadbackFailed => "readback_failed".to_string(),
         LoopOutcome::TurnsDone => "turns_done".to_string(),
         LoopOutcome::TurnSourceFailed => "turn_source_failed".to_string(),
+        LoopOutcome::Halted => "halted".to_string(),
     }
 }
 
@@ -159,6 +165,9 @@ fn notice_name(role: NoticeRole) -> (&'static str, Option<i64>) {
         NoticeRole::Archived(i) => ("archived", Some(i64::from(i))),
         NoticeRole::Reset(i) => ("reset", Some(i64::from(i))),
         NoticeRole::Pinned(i) => ("pinned", Some(i64::from(i))),
+        NoticeRole::Nudge(i) => ("nudge", Some(i64::from(i))),
+        NoticeRole::Redesign(i) => ("redesign", Some(i64::from(i))),
+        NoticeRole::Answer(i) => ("answer", Some(i64::from(i))),
     }
 }
 
@@ -314,6 +323,14 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
                 (format!("code_{word}"), n, field)
             }
         },
+        // Packet COORD-1.
+        CallRefusal::RedesignDue { redesign } => {
+            ("redesign_due".to_string(), Some(i64::from(*redesign)), None)
+        }
+        CallRefusal::SameProposal { earlier } => {
+            ("same_proposal".to_string(), None, Some(*earlier))
+        }
+        CallRefusal::ProposalNotDue => ("proposal_not_due".to_string(), None, None),
     }
 }
 
@@ -488,6 +505,7 @@ fn point_key(turn: u32, point: InputPoint) -> (u32, u8, u32) {
         InputPoint::AfterTool(i) => (turn, 5, i),
         InputPoint::BeforeWait(a) => (turn, 6, a),
         InputPoint::BeforeEnd(a) => (turn, 7, a),
+        InputPoint::AwaitAnswer(n) => (turn, 8, n),
     }
 }
 
@@ -597,6 +615,7 @@ impl<'a> Builder<'a> {
                     InputPoint::AfterTool(i) => ("after_tool", Some(*i)),
                     InputPoint::BeforeWait(a) => ("before_wait", Some(*a)),
                     InputPoint::BeforeEnd(a) => ("before_end", Some(*a)),
+                    InputPoint::AwaitAnswer(n) => ("await_answer", Some(*n)),
                 };
                 self.inputs.insert(
                     point_key(*turn, *point),
@@ -790,6 +809,52 @@ impl<'a> Builder<'a> {
                             Some(i64::from(y.user_turn)),
                         ),
                         &[("reply", y.reply)],
+                    );
+                }
+                // Packet COORD-1.
+                EntryKind::Redesign { number, trigger } => {
+                    let (choice, from): (&str, Vec<(&str, Digest32)>) = match trigger {
+                        Trigger::StallLimit { .. } => ("stall_limit", Vec::new()),
+                        Trigger::SameApproach { .. } => ("same_approach", Vec::new()),
+                        Trigger::Ordered { order } => ("ordered", vec![("order", *order)]),
+                    };
+                    self.decide(
+                        entry,
+                        &mut ordinal,
+                        None,
+                        None,
+                        (DecisionKind::Redesign, choice, Some(i64::from(*number))),
+                        &from,
+                    );
+                }
+                EntryKind::Outbox { message, seq, .. } => self.decide(
+                    entry,
+                    &mut ordinal,
+                    None,
+                    None,
+                    (DecisionKind::BusSent, "proposal", Some(i64::from(*seq))),
+                    &[("message", *message)],
+                ),
+                EntryKind::Inbox { message, body, seq } => {
+                    let choice = match body {
+                        0x11 => "nudge",
+                        0x12 => "order",
+                        0x13 => "answer",
+                        0x14 => "cancel",
+                        other => {
+                            return Err(refuse(
+                                "an inbox entry names a body that is not a down message",
+                                format!("entry={}, body=0x{other:02x}", entry.body().seq),
+                            ))
+                        }
+                    };
+                    self.decide(
+                        entry,
+                        &mut ordinal,
+                        None,
+                        None,
+                        (DecisionKind::BusTaken, choice, Some(i64::from(*seq))),
+                        &[("message", *message)],
                     );
                 }
                 EntryKind::Turn(t) => {
@@ -1074,7 +1139,10 @@ impl<'a> Builder<'a> {
                     | CallRefusal::GraphRefused { .. }
                     | CallRefusal::CodeRefused { .. }
                     | CallRefusal::YieldBesideOthers
-                    | CallRefusal::NotYetOffered { .. } => DecisionKind::CallRefused,
+                    | CallRefusal::NotYetOffered { .. }
+                    | CallRefusal::RedesignDue { .. }
+                    | CallRefusal::SameProposal { .. }
+                    | CallRefusal::ProposalNotDue => DecisionKind::CallRefused,
                 };
                 (kind, choice, arg) = (decided, word, n);
             }
@@ -1212,6 +1280,18 @@ impl<'a> Builder<'a> {
                 from.push(("library", *library));
                 from.push(("query", *query));
                 (kind, choice, arg) = (DecisionKind::LibraryFailed, fault.word().to_string(), None);
+            }
+            Disposition::Proposed { number, message } => {
+                row.disposition = "proposed".to_string();
+                row.detail = Some("proposed".to_string());
+                row.detail_arg = Some(i64::from(*number));
+                row.result = Some(*message);
+                from.push(("message", *message));
+                (kind, choice, arg) = (
+                    DecisionKind::Proposed,
+                    "proposed".to_string(),
+                    Some(i64::from(*number)),
+                );
             }
             Disposition::Restated { reset, next_step } => {
                 row.disposition = "restated".to_string();

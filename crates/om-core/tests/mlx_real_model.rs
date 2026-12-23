@@ -20,30 +20,12 @@
 //! 2026-12-13, "MLX executor: refusal tests, the gated MLX suites in the test
 //! script, and the identity-checked constructor with its real-model tests").
 
-use om_core::mlx::{mlx_engine, MlxCheckpoint};
-use om_core::{Attach, GeometryExtras, Identity, ModelSource};
-use om_discover::{discover, discover_weights, Checkpoint};
+use om_core::mlx::mlx_engine;
 use om_engine_sys::engine::{
-    AttnRead, Engine, MlxSettings, MoePath, PoolConfig, Sample, SeqPlan, StepPlan,
-    PAGED_DECODE_BUILT,
+    AttnRead, Engine, PoolConfig, Sample, SeqPlan, StepPlan, PAGED_DECODE_BUILT,
 };
-use om_engine_sys::weights::WeightsDesc;
-use om_ir::core::{
-    AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
-};
-use om_ir::model::Dtype;
 use std::path::PathBuf;
-
-const PROFILE: NumericProfile = NumericProfile {
-    kernel_family: KernelFamily::MlxGeneric,
-    math_class: MathClass::MlxLazyGraph,
-};
-
-const KERNELS: KernelTypes = KernelTypes {
-    store: Dtype::Bf16,
-    activation: Dtype::Bf16,
-    accumulation: Dtype::F32,
-};
+use support::{real, served_read, settings, Real};
 
 const POOL: PoolConfig = PoolConfig {
     page_tokens: 16,
@@ -51,75 +33,6 @@ const POOL: PoolConfig = PoolConfig {
     snapshot_count: 4,
     max_in_flight: 1,
 };
-
-/// The towers of these checkpoints the text executor does not run.
-fn settings(attn_read: AttnRead) -> MlxSettings {
-    MlxSettings {
-        attn_read,
-        moe_path: MoePath::DecodeFast,
-        profile: false,
-        test_arm: om_engine_sys::engine::TestArm::Off,
-        ignored_prefixes: vec!["vision_tower.".to_string()],
-    }
-}
-
-struct Real {
-    ck: Checkpoint,
-    weights: WeightsDesc,
-    digest: [u8; 32],
-    identity: Identity,
-}
-
-/// The folder a variable names, read and attached; `None` when it is unset.
-fn real(variable: &str) -> Option<Real> {
-    let Some(dir) = std::env::var_os(variable).map(PathBuf::from) else {
-        println!("not run ({variable} unset)");
-        return None;
-    };
-    let fail = |what: &str, e: &dyn std::fmt::Display| -> ! {
-        panic!(
-            "{variable}={} is not a usable checkpoint: {what}: {e}",
-            dir.display()
-        )
-    };
-    let ck = discover(&dir).unwrap_or_else(|e| fail("discovery", &e));
-    let weights = discover_weights(&dir).unwrap_or_else(|e| fail("the weights descriptor", &e));
-    let digest = ck
-        .weights_digest()
-        .unwrap_or_else(|e| fail("the weights digest", &e));
-    let vocabulary = om_discover::vocabulary(&dir).unwrap_or_else(|e| fail("the vocabulary", &e));
-    let template = om_discover::template(&dir).unwrap_or_else(|e| fail("the template", &e));
-    let facts = ck.description.facts();
-    let identity = Identity::attach(Attach {
-        weights_digest: digest,
-        vocabulary: &vocabulary,
-        template: &template,
-        model: ModelSource::Description(&ck.description),
-        extras: GeometryExtras::UNKNOWN,
-        elements: ElementTypes::for_model(&facts, KERNELS),
-        profile: PROFILE,
-        adapter: AdapterDigest::NONE,
-    })
-    .unwrap_or_else(|e| fail("the identity", &e));
-    Some(Real {
-        ck,
-        weights,
-        digest,
-        identity,
-    })
-}
-
-impl Real {
-    fn checkpoint(&self) -> MlxCheckpoint<'_> {
-        MlxCheckpoint {
-            dir: &self.ck.dir,
-            description: &self.ck.description,
-            weights: &self.weights,
-            weights_digest: self.digest,
-            kernel_answer: None,
-        }
-    }
-}
 
 fn refusal(r: Result<Engine, om_ir::OmError>) -> String {
     match r {
@@ -153,14 +66,53 @@ fn step(engine: &mut Engine, seq_id: u64, tokens: &[u32]) -> (Vec<f32>, u32) {
     (out.logits, out.seqs[0].tokens[0])
 }
 
-/// The read a test that needs one of them takes: the paged kernel where the
-/// build holds it (Metal), else the gather read (packet PORT-0).
-fn served_read() -> AttnRead {
-    if PAGED_DECODE_BUILT {
-        AttnRead::PagedDecode
-    } else {
-        AttnRead::GatherSdpa
+/// The tap of packet DIST-5: the hidden row is `hidden_size` finite values,
+/// the same bits on a new sequence, and asking for it changes no logit.
+#[test]
+fn a_tapped_step_gives_the_plain_steps_logits_and_a_repeatable_hidden_row() {
+    let Some(real) = real("OM_MLX_MODEL_8BIT") else {
+        return;
+    };
+    let mut engine = mlx_engine(
+        &real.identity,
+        real.checkpoint(),
+        &settings(served_read()),
+        POOL,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let tokens = [248_045, 846, 198];
+    let (plain, chose) = step(&mut engine, 1, &tokens);
+    let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    let mut rows = Vec::new();
+    for seq_id in [2, 3] {
+        let pages = engine.alloc_pages(1).unwrap_or_else(|e| panic!("{e}"));
+        let snaps = engine.alloc_snapshots(1).unwrap_or_else(|e| panic!("{e}"));
+        let plan = StepPlan {
+            plan_id: seq_id,
+            seqs: vec![SeqPlan {
+                seq_id,
+                context_len: 0,
+                tokens: tokens.to_vec(),
+                pages: pages.clone(),
+                snapshot_in: None,
+                snapshot_out: Some(snaps[0]),
+                sample: Sample::Greedy,
+                emit_logits: true,
+            }],
+        };
+        let (report, hidden) = engine.run_tapped(&plan).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(report.status, 0, "{}", report.failure);
+        assert_eq!(report.seqs[0].tokens, [chose]);
+        assert_eq!(bits(&report.logits), bits(&plain));
+        assert_eq!(hidden.len(), real.ck.description.hidden_size as usize);
+        assert!(hidden.iter().all(|v| v.is_finite()) && hidden.iter().any(|v| *v != 0.0));
+        engine.free_pages(&pages).unwrap_or_else(|e| panic!("{e}"));
+        engine
+            .free_snapshots(&snaps)
+            .unwrap_or_else(|e| panic!("{e}"));
+        rows.push(bits(&hidden));
     }
+    assert_eq!(rows[0], rows[1]);
 }
 
 fn runs_a_step(variable: &str) {
@@ -547,3 +499,5 @@ fn an_engine_whose_known_answer_is_not_the_pinned_one_is_refused() {
 
 #[path = "mlx_real_model/residency.rs"]
 mod residency;
+#[path = "mlx_real_model/support.rs"]
+mod support;

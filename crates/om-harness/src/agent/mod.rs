@@ -51,10 +51,11 @@ pub mod sitrep;
 pub mod slice;
 pub mod workspace;
 
+pub use crate::digest::argv_digest;
 pub use library::ShelfLibrary;
 pub use log::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION, MAX_ENTRY_BYTES};
 pub use ports::{
-    Dispatched, EnginePort, LibraryError, LibraryPort, LoopPorts, MemoryPort, ModelError,
+    BusPort, Dispatched, EnginePort, LibraryError, LibraryPort, LoopPorts, MemoryPort, ModelError,
     ModelPort, Reading, RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
 };
 pub use replay::replay_loop;

@@ -9,12 +9,12 @@
 //! Provenance: written in this repository (packet CODE-4, 2026-12-19). No
 //! code from other repositories; every file below is written by the test.
 
+use super::common::om_loop_args as om_loop;
 use super::common::*;
 use om_harness::{replay_loop, DirStore, LoopLog};
-use om_ir::harness::Digest32;
 use om_ir::harness_loop::{CallRefusal, CodeFault, Disposition, EntryKind, LoopPlan};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -56,43 +56,8 @@ pub fn is_a(k: &Kind) -> bool {
 }
 ";
 
-fn om_loop(args: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(args)
-        .output()
-        .expect("om-loop did not start")
-}
-
-fn ok(result: &Output) -> String {
-    assert!(
-        result.status.success(),
-        "status={} stdout={} stderr={}",
-        result.status,
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-    String::from_utf8(result.stdout.clone()).unwrap()
-}
-
-fn refused(result: &Output, code: i32) -> String {
-    assert_eq!(
-        result.status.code(),
-        Some(code),
-        "stdout={} stderr={}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-    String::from_utf8(result.stderr.clone()).unwrap()
-}
-
 fn s(p: &Path) -> &str {
     p.to_str().unwrap()
-}
-
-fn write(root: &Path, path: &str, text: &str) {
-    let full = root.join(path);
-    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-    std::fs::write(full, text).unwrap();
 }
 
 /// One cargo workspace of one member: an enum, a match over it with no
@@ -146,15 +111,6 @@ fn graph_digest(printed: &str) -> String {
     rest[..64].to_string()
 }
 
-fn hex(text: &str) -> Digest32 {
-    let text = text.trim();
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
-    }
-    Digest32(out)
-}
-
 /// The line a build states about C-family files: the feature decides it.
 fn c_family_line() -> &'static str {
     if cfg!(feature = "c-family") {
@@ -172,8 +128,8 @@ fn c_family_line() -> &'static str {
 fn the_code_commands_are_a_function_of_the_bytes_and_name_their_holes() {
     let dir = TempDir::new("code4-cli");
     let root = repo(&dir, "repo");
-    let first = ok(&om_loop(&code_args("digest", &root)));
-    let again = ok(&om_loop(&code_args("digest", &root)));
+    let first = ok_stdout(&om_loop(&code_args("digest", &root)));
+    let again = ok_stdout(&om_loop(&code_args("digest", &root)));
     assert_eq!(first, again);
     let floored = if cfg!(feature = "c-family") { 0 } else { 1 };
     assert!(
@@ -191,8 +147,8 @@ fn the_code_commands_are_a_function_of_the_bytes_and_name_their_holes() {
 
     let mut seams = code_args("seams", &root);
     seams.push("k/src/kind.rs::Kind");
-    let listed = ok(&om_loop(&seams));
-    assert_eq!(listed, ok(&om_loop(&seams)));
+    let listed = ok_stdout(&om_loop(&seams));
+    assert_eq!(listed, ok_stdout(&om_loop(&seams)));
     assert!(
         listed.starts_with(&format!("code sha256={}\n", graph_digest(&first))),
         "{listed}"
@@ -257,7 +213,7 @@ fn the_code_commands_are_a_function_of_the_bytes_and_name_their_holes() {
 
     // One changed byte of one listed file is another graph.
     write(&root, "k/src/soft.rs", &SOFT_RS.replace("true", "!false"));
-    let moved = ok(&om_loop(&code_args("digest", &root)));
+    let moved = ok_stdout(&om_loop(&code_args("digest", &root)));
     assert_ne!(graph_digest(&moved), graph_digest(&first));
 }
 
@@ -274,7 +230,7 @@ fn a_symbol_slice_is_checked_submitted_and_merged_with_computed_seams() {
     let root = repo(&dir, "base");
     let base_path = dir.path().join("base.manifest");
     let manifest = |root: &Path, out: &Path| {
-        ok(&om_loop(&[
+        ok_stdout(&om_loop(&[
             "manifest",
             "--workspace",
             s(root),
@@ -285,7 +241,7 @@ fn a_symbol_slice_is_checked_submitted_and_merged_with_computed_seams() {
         std::fs::read(out).unwrap()
     };
     let base = manifest(&root, &base_path);
-    let code = graph_digest(&ok(&om_loop(&code_args("digest", &root))));
+    let code = graph_digest(&ok_stdout(&om_loop(&code_args("digest", &root))));
     let decomp = dir.path().join("symbols.decomp");
     std::fs::write(
         &decomp,
@@ -303,7 +259,7 @@ fn a_symbol_slice_is_checked_submitted_and_merged_with_computed_seams() {
         e.starts_with("om-loop: the decomposition names symbols (version 2): give --workspace DIR"),
         "{e}"
     );
-    let check = ok(&om_loop(&[
+    let check = ok_stdout(&om_loop(&[
         "slice",
         "check",
         s(&decomp),
@@ -313,7 +269,7 @@ fn a_symbol_slice_is_checked_submitted_and_merged_with_computed_seams() {
     ]));
     assert_eq!(
         check,
-        ok(&om_loop(&[
+        ok_stdout(&om_loop(&[
             "slice",
             "check",
             s(&decomp),
@@ -338,7 +294,7 @@ fn a_symbol_slice_is_checked_submitted_and_merged_with_computed_seams() {
     );
     let sub_manifest = dir.path().join("sub.manifest");
     manifest(&sub, &sub_manifest);
-    let submitted = ok(&om_loop(&[
+    let submitted = ok_stdout(&om_loop(&[
         "slice",
         "submit",
         s(&decomp),
@@ -399,8 +355,8 @@ fn a_symbol_slice_is_checked_submitted_and_merged_with_computed_seams() {
         "--workspace",
         s(&root),
     ];
-    let merged = ok(&om_loop(&merge_args));
-    assert_eq!(merged, ok(&om_loop(&merge_args)));
+    let merged = ok_stdout(&om_loop(&merge_args));
+    assert_eq!(merged, ok_stdout(&om_loop(&merge_args)));
     for line in [
         "moved seams 0\n",
         "computed seams 13\n  soft 1\n  hard 2\n  file 0\n  abi 0\n  use 10\n",
@@ -439,7 +395,7 @@ fn a_file_two_slices_changed_is_spliced_proven_and_its_seams_bounded() {
     let dir = TempDir::new("code4-splice");
     let root = repo(&dir, "base");
     let manifest = |root: &Path, out: &Path| {
-        ok(&om_loop(&[
+        ok_stdout(&om_loop(&[
             "manifest",
             "--workspace",
             s(root),
@@ -451,7 +407,7 @@ fn a_file_two_slices_changed_is_spliced_proven_and_its_seams_bounded() {
     };
     let base_path = dir.path().join("base.manifest");
     let base = manifest(&root, &base_path);
-    let code = graph_digest(&ok(&om_loop(&code_args("digest", &root))));
+    let code = graph_digest(&ok_stdout(&om_loop(&code_args("digest", &root))));
     let decomp = dir.path().join("two.decomp");
     std::fs::write(
         &decomp,
@@ -491,8 +447,8 @@ fn a_file_two_slices_changed_is_spliced_proven_and_its_seams_bounded() {
         "--seams-out",
         s(&seams_out),
     ];
-    let merged = ok(&om_loop(&args));
-    assert_eq!(merged, ok(&om_loop(&args)));
+    let merged = ok_stdout(&om_loop(&args));
+    assert_eq!(merged, ok_stdout(&om_loop(&args)));
     // The spliced file holds both changes and is proven: the enum and its
     // three variants are the slice enum's, the method and the block around
     // it the slice meth's; nothing is the base's and nothing is uncompared.
@@ -612,7 +568,7 @@ fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
 fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
     let dir = TempDir::new("code4-run");
     let root = repo(&dir, "repo");
-    let code = graph_digest(&ok(&om_loop(&code_args("digest", &root))));
+    let code = graph_digest(&ok_stdout(&om_loop(&code_args("digest", &root))));
     let peer = Peer::start(&[
         &json_call(
             "c1",
@@ -683,7 +639,7 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
     }
 
     let out = dir.path().join("run");
-    ok(&run(
+    ok_stdout(&run(
         &[
             "--workspace",
             s(&root),
@@ -713,11 +669,11 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
     assert_eq!(&plan.encode()[12..14], &[11, 0]);
     assert!(plan.parts().policy.live.is_some());
     let policy = plan.parts().policy.code.as_ref().unwrap();
-    assert_eq!(policy.graph, hex(&code));
+    assert_eq!(policy.graph, hex_unchecked(&code));
     assert_eq!(policy.c_family, cfg!(feature = "c-family"));
     assert_eq!(policy.max_seams, 8);
 
-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+    let head = hex_unchecked(&std::fs::read_to_string(out.join("loop.head")).unwrap());
     let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
     // Replay asks no code port and no workspace: the store alone.
     let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
@@ -736,7 +692,7 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
         Disposition::SymbolRead {
             graph, start, end, ..
         } => {
-            assert_eq!(*graph, hex(&code));
+            assert_eq!(*graph, hex_unchecked(&code));
             assert_eq!((*start, *end), (0, 31));
         }
         other => panic!("{other:?}"),
@@ -748,7 +704,7 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
             listed,
             ..
         } => {
-            assert_eq!(*graph, hex(&code));
+            assert_eq!(*graph, hex_unchecked(&code));
             // Thirteen seams, the plan's bound of eight listed.
             assert_eq!((*seams, *listed), (13, 8));
         }
@@ -758,7 +714,7 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
         dispositions[2],
         Disposition::Refused(CallRefusal::CodeRefused {
             fault: CodeFault::NoSuchSymbol,
-            graph: hex(&code),
+            graph: hex_unchecked(&code),
         })
     );
 
@@ -784,7 +740,7 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
         ])
         .output()
         .unwrap();
-    ok(&result);
+    ok_stdout(&result);
     let plan = LoopPlan::decode(&std::fs::read(plain.join("plan.bin")).unwrap()).unwrap();
     assert_eq!(&plan.encode()[12..14], &[11, 0]);
     assert!(plan.parts().policy.code.is_none());

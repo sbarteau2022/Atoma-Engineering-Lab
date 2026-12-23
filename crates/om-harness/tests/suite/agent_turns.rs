@@ -16,8 +16,8 @@ use super::agent_policy::{
     attempt, hypothesis, research, with_attempts, with_hooks, with_phases, Scripted,
 };
 use super::agent_reset::{
-    big, dispositions, get, kinds_of, rechain, replays, resets_of, restate, shown_in, turns_of,
-    with_reset, GOAL,
+    big, dispositions, get, kinds_of, rechain, resets_of, restate, shown_in, turns_of, with_reset,
+    GOAL,
 };
 use super::agent_slice::{sliced_plan, sliced_workspace};
 use om_harness::agent::graph::{self, LinkKind, Node};
@@ -156,6 +156,7 @@ fn try_run(
         memory: None,
         workspace: None,
         turns: turns.map(|t| t as &mut dyn TurnPort),
+        bus: None,
     };
     run_loop_ports(
         plan,
@@ -1267,6 +1268,7 @@ fn run_turns_ws(
         memory: None,
         workspace: Some(files as &mut dyn WorkspacePort),
         turns: None,
+        bus: None,
     };
     run_loop_ports(
         plan,

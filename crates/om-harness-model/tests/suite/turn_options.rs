@@ -11,64 +11,20 @@
 //! Provenance: written in this repository (packet HAR-TURN, 2026-12-19). No
 //! code from other repositories.
 
+use super::common::om_loop_unlimited as om_loop;
 use super::common::*;
-use om_harness::{replay_loop, DirStore, LoopLog};
 use om_harness_model::turns_file::write_turns;
-use om_ir::harness::Digest32;
 use om_ir::harness_loop::{
-    Disposition, EntryKind, LoopOutcome, LoopPlan, ToolTarget, TurnFrom, TurnSource, YieldNext,
+    Disposition, EntryKind, LoopOutcome, ToolTarget, TurnFrom, TurnSource, YieldNext,
 };
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::PathBuf;
 
 const TASK: &str = "Say what the pump does.";
 const SECOND: &str = "Now say what the valve does.";
 const THIRD: &str = "And last, the gauge.\nOne line is enough.";
 
-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
-        .arg(out)
-        .args(["--context-window", "8192", "--tokens-unlimited"])
-        .args(extra)
-        .arg(task)
-        .output()
-        .expect("om-loop did not start")
-}
-
-fn ok(result: &Output) {
-    assert!(
-        result.status.success(),
-        "status={} stdout={} stderr={}",
-        result.status,
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-}
-
-fn refused(result: &Output, code: i32) -> String {
-    assert_eq!(
-        result.status.code(),
-        Some(code),
-        "stdout={} stderr={}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-    String::from_utf8(result.stderr.clone()).unwrap()
-}
-
 fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
     format!("call\t{id}\t{tool}\t{args}")
-}
-
-fn hex(text: &str) -> Digest32 {
-    let text = text.trim();
-    assert_eq!(text.len(), 64, "{text}");
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
-    }
-    Digest32(out)
 }
 
 fn files(dir: &TempDir) -> (PathBuf, PathBuf) {
@@ -81,29 +37,6 @@ fn files(dir: &TempDir) -> (PathBuf, PathBuf) {
     )
     .unwrap();
     (task, turns)
-}
-
-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
-    assert_eq!(again.log.head(), head, "replay gave another chain");
-    (plan, log)
-}
-
-fn indexed(dir: &TempDir, out: &Path) {
-    let db = dir.path().join("telemetry.db");
-    for flags in [&[][..], &["--verify"][..]] {
-        let done = Command::new(recorder_path())
-            .arg("index")
-            .args(flags)
-            .arg(&db)
-            .arg(out)
-            .output()
-            .unwrap();
-        ok(&done);
-    }
 }
 
 /// H-TURN-9: the session through the command. Three yields: the first two

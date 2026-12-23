@@ -1,0 +1,29 @@
+diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_executor.cpp
+index 99e55897..7e617c0b 100644
+--- a/native/rt/rt_mlx_model_executor.cpp
++++ b/native/rt/rt_mlx_model_executor.cpp
+@@ -1111,7 +1111,7 @@ private:
+         auto conv_in = mx::concatenate({conv, linear_rows(x, *w_->layers[li].in_proj_qkv)}, 1, *s_);
+         conv = mx::slice(conv_in, {0, 1, 0}, {N, K, conv_in.shape(2)}, *s_);
+         return gated_delta_windows(x, li, conv_in, [&](const GdInputs& in) {
+-            auto res = mx::fast::gated_delta_update(in.q, in.k, in.v, in.g, in.beta, state, std::nullopt, *s_);
++            auto res = mx::fast::gated_delta_update(in.q, in.k, in.v, in.g, in.beta, mx::roll(state, 1, 0, *s_), std::nullopt, *s_);
+             state = res[1];
+             return res[0];
+         });
+
+
+running 1 test
+
+thread 'residency::a_held_state_is_the_snapshots_contents_until_they_are_replaced' (27495) panicked at crates/om-core/tests/mlx_real_model/residency.rs:89:25:
+engine.create_mlx: the engine refused (status=6 (UNSUPPORTED), message="rt_engine_create_mlx: mlx executor: the recurrent layer gives a row of a pass other bits than the row has alone (layer=0, rows=2, row=0, of=output, mlx=0.32.5)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test residency::a_held_state_is_the_snapshots_contents_until_they_are_replaced ... FAILED
+
+failures:
+
+failures:
+    residency::a_held_state_is_the_snapshots_contents_until_they_are_replaced
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 4.02s
+

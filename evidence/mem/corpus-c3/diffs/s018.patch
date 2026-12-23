@@ -1,0 +1,341 @@
+diff --git a/crates/om-harness/src/agent/sitrep.rs b/crates/om-harness/src/agent/sitrep.rs
+index 8d25475..430495f 100644
+--- a/crates/om-harness/src/agent/sitrep.rs
++++ b/crates/om-harness/src/agent/sitrep.rs
+@@ -5631,9 +5631,8 @@ fn cut_line(
+ 
+ /// The sections of the report after its fixed part, in the order they are
+ /// rendered, each item with its index in the facts' list for that section.
+-fn sections(facts: &SitrepFacts) -> Vec<Section> {
+-    let mut sections = Vec::new();
+-    sections.push(Section {
++fn open_section(facts: &SitrepFacts) -> Section {
++    Section {
+         name: "open",
+         title: "open items".to_string(),
+         items: facts
+@@ -5642,11 +5641,14 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
+             .enumerate()
+             .map(|(i, o)| (i, open_line(o), open_at(o)))
+             .collect(),
+-    });
++    }
++}
++
++fn user_turns_section(facts: &SitrepFacts) -> Option<Section> {
+     // Packet HAR-TURN: the user turns before the current one, newest first.
+     if facts.policy.turns.is_some() {
+         let earlier = facts.user_turns.len().saturating_sub(1);
+-        sections.push(Section {
++        Some(Section {
+             name: "user_turns",
+             title: "earlier user turns of the session, newest first".to_string(),
+             items: facts.user_turns[..earlier]
+@@ -5655,10 +5657,15 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
+                 .rev()
+                 .map(|(i, u)| (i, user_turn_line(u), u.at))
+                 .collect(),
+-        });
++        })
++    } else {
++        None
+     }
++}
++
++fn failures_section(facts: &SitrepFacts) -> Section {
+     let failures = facts.failures();
+-    sections.push(Section {
++    Section {
+         name: "failures",
+         title: "most recent failures, newest first".to_string(),
+         items: failures
+@@ -5676,9 +5683,12 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
+                 }
+             })
+             .collect(),
+-    });
++    }
++}
++
++fn attempts_section(facts: &SitrepFacts) -> Option<Section> {
+     if facts.policy.stall_limit.is_some() {
+-        sections.push(Section {
++        Some(Section {
+             name: "attempts",
+             title: "attempts at the gate, what each answers and changes, newest first".to_string(),
+             items: facts
+@@ -5688,36 +5698,48 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
+                 .rev()
+                 .map(|(i, a)| (i, attempt_detail_line(a), a.at))
+                 .collect(),
+-        });
++        })
++    } else {
++        None
+     }
++}
++
++fn phases_sections(facts: &SitrepFacts) -> Vec<Section> {
+     if facts.policy.phases.is_some() {
+-        sections.push(Section {
+-            name: "phases.hypotheses",
+-            title: "hypothesis records, newest first".to_string(),
+-            items: facts
+-                .phases
+-                .hypotheses
+-                .iter()
+-                .enumerate()
+-                .rev()
+-                .map(|(i, n)| (i, note_line(n), n.at))
+-                .collect(),
+-        });
+-        sections.push(Section {
+-            name: "phases.research",
+-            title: "research records, newest first".to_string(),
+-            items: facts
+-                .phases
+-                .research
+-                .iter()
+-                .enumerate()
+-                .rev()
+-                .map(|(i, n)| (i, note_line(n), n.at))
+-                .collect(),
+-        });
++        vec![
++            Section {
++                name: "phases.hypotheses",
++                title: "hypothesis records, newest first".to_string(),
++                items: facts
++                    .phases
++                    .hypotheses
++                    .iter()
++                    .enumerate()
++                    .rev()
++                    .map(|(i, n)| (i, note_line(n), n.at))
++                    .collect(),
++            },
++            Section {
++                name: "phases.research",
++                title: "research records, newest first".to_string(),
++                items: facts
++                    .phases
++                    .research
++                    .iter()
++                    .enumerate()
++                    .rev()
++                    .map(|(i, n)| (i, note_line(n), n.at))
++                    .collect(),
++            },
++        ]
++    } else {
++        Vec::new()
+     }
++}
++
++fn memory_section(facts: &SitrepFacts) -> Option<Section> {
+     if facts.policy.memory.is_some() {
+-        sections.push(Section {
++        Some(Section {
+             name: "memory",
+             title: "memory calls, newest first".to_string(),
+             items: facts
+@@ -5727,9 +5749,14 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
+                 .rev()
+                 .map(|(i, m)| (i, memory_line(m), m.at))
+                 .collect(),
+-        });
++        })
++    } else {
++        None
+     }
+-    sections.push(Section {
++}
++
++fn gates_rows_section(facts: &SitrepFacts) -> Section {
++    Section {
+         name: "gates.rows",
+         title: "verifier findings, newest first".to_string(),
+         items: facts
+@@ -5753,8 +5780,11 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
+                 | GateDetail::NotReached(_) => None,
+             })
+             .collect(),
+-    });
+-    sections.push(Section {
++    }
++}
++
++fn standing_section(facts: &SitrepFacts) -> Section {
++    Section {
+         name: "standing",
+         title: "standing".to_string(),
+         items: standing_lines(facts)
+@@ -5762,8 +5792,11 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
+             .enumerate()
+             .map(|(i, (line, at))| (i, line, at))
+             .collect(),
+-    });
+-    sections.push(Section {
++    }
++}
++
++fn archives_section(facts: &SitrepFacts) -> Section {
++    Section {
+         name: "archives",
+         title: "archives, newest first".to_string(),
+         items: facts
+@@ -5773,8 +5806,11 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
+             .rev()
+             .map(|(i, a)| (i, archive_line(a), a.at))
+             .collect(),
+-    });
+-    sections.push(Section {
++    }
++}
++
++fn commands_section(facts: &SitrepFacts) -> Section {
++    Section {
+         name: "commands",
+         title: "commands an executor was asked to make, newest first (bytes as recorded, not parsed; no file list: the record names no file)".to_string(),
+         items: facts
+@@ -5784,8 +5820,11 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
+             .rev()
+             .map(|(i, c)| (i, command_line(c), c.at))
+             .collect(),
+-    });
+-    sections.push(Section {
++    }
++}
++
++fn calls_section(facts: &SitrepFacts) -> Section {
++    Section {
+         name: "calls",
+         title: "tool calls, newest first".to_string(),
+         items: facts
+@@ -5795,8 +5834,11 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
+             .rev()
+             .map(|(i, c)| (i, call_line(c), c.at))
+             .collect(),
+-    });
+-    sections.push(Section {
++    }
++}
++
++fn model_failures_section(facts: &SitrepFacts) -> Section {
++    Section {
+         name: "model_failures",
+         title: "failed model attempts, newest first".to_string(),
+         items: facts
+@@ -5806,46 +5848,75 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
+             .rev()
+             .map(|(i, f)| (i, model_failure_line(f), f.at))
+             .collect(),
+-    });
++    }
++}
++
++fn hooks_sections(facts: &SitrepFacts) -> Vec<Section> {
+     if facts.policy.hooks {
+-        sections.push(Section {
+-            name: "hooks.served",
+-            title: "request ids the server gave, newest first".to_string(),
+-            items: facts
+-                .hooks
+-                .served
+-                .iter()
+-                .enumerate()
+-                .rev()
+-                .map(|(i, s)| (i, served_line(s), s.at))
+-                .collect(),
+-        });
+-        sections.push(Section {
+-            name: "hooks.model",
+-            title: "model attempt latencies, newest first".to_string(),
+-            items: facts
+-                .hooks
+-                .model
+-                .iter()
+-                .enumerate()
+-                .rev()
+-                .map(|(i, l)| (i, latency_line("model attempt", l), l.to))
+-                .collect(),
+-        });
+-        sections.push(Section {
+-            name: "hooks.tools",
+-            title: "call latencies, newest first".to_string(),
+-            items: facts
+-                .hooks
+-                .tools
+-                .iter()
+-                .enumerate()
+-                .rev()
+-                .map(|(i, l)| (i, latency_line("call", l), l.to))
+-                .collect(),
+-        });
++        vec![
++            Section {
++                name: "hooks.served",
++                title: "request ids the server gave, newest first".to_string(),
++                items: facts
++                    .hooks
++                    .served
++                    .iter()
++                    .enumerate()
++                    .rev()
++                    .map(|(i, s)| (i, served_line(s), s.at))
++                    .collect(),
++            },
++            Section {
++                name: "hooks.model",
++                title: "model attempt latencies, newest first".to_string(),
++                items: facts
++                    .hooks
++                    .model
++                    .iter()
++                    .enumerate()
++                    .rev()
++                    .map(|(i, l)| (i, latency_line("model attempt", l), l.to))
++                    .collect(),
++            },
++            Section {
++                name: "hooks.tools",
++                title: "call latencies, newest first".to_string(),
++                items: facts
++                    .hooks
++                    .tools
++                    .iter()
++                    .enumerate()
++                    .rev()
++                    .map(|(i, l)| (i, latency_line("call", l), l.to))
++                    .collect(),
++            },
++        ]
++    } else {
++        Vec::new()
+     }
++}
+ 
++fn sections(facts: &SitrepFacts) -> Vec<Section> {
++    let mut sections = Vec::new();
++    sections.push(open_section(facts));
++    if let Some(s) = user_turns_section(facts) {
++        sections.push(s);
++    }
++    sections.push(failures_section(facts));
++    if let Some(s) = attempts_section(facts) {
++        sections.push(s);
++    }
++    sections.extend(phases_sections(facts));
++    if let Some(s) = memory_section(facts) {
++        sections.push(s);
++    }
++    sections.push(gates_rows_section(facts));
++    sections.push(standing_section(facts));
++    sections.push(archives_section(facts));
++    sections.push(commands_section(facts));
++    sections.push(calls_section(facts));
++    sections.push(model_failures_section(facts));
++    sections.extend(hooks_sections(facts));
+     sections
+ }
+ 

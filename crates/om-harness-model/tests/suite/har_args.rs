@@ -10,46 +10,11 @@
 //! found by RELAY-1 result 1; rewritten for packet HAR-NOTICE, found by
 //! RELAY-1 result 3).
 
+use super::common::om_loop_ceiling as om_loop;
 use super::common::*;
-use om_harness::{replay_loop, DirStore, LoopLog};
 use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
-    ArgFault, CallRefusal, Disposition, EntryKind, LoopPlan, NoticeRole, TurnBody,
-    LOOP_PLAN_VERSION_LIVE,
-};
+use om_ir::harness_loop::{ArgFault, CallRefusal, Disposition, NoticeRole, LOOP_PLAN_VERSION_LIVE};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
-        .arg(out)
-        .args(["--context-window", "8192", "--token-ceiling", "200000"])
-        .args(extra)
-        .arg(task)
-        .output()
-        .expect("om-loop did not start")
-}
-
-fn ok(result: &Output) {
-    assert!(
-        result.status.success(),
-        "status={} stdout={} stderr={}",
-        result.status,
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-}
-
-fn hex(text: &str) -> Digest32 {
-    let text = text.trim();
-    assert_eq!(text.len(), 64, "{text}");
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
-    }
-    Digest32(out)
-}
 
 fn task(dir: &TempDir) -> PathBuf {
     let path = dir.path().join("task.txt");
@@ -59,26 +24,6 @@ fn task(dir: &TempDir) -> PathBuf {
     )
     .unwrap();
     path
-}
-
-/// The plan and the verified log of a run folder, replayed from its store.
-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
-    assert_eq!(again.log.head(), head, "replay gave another chain");
-    (plan, log)
-}
-
-fn turns(log: &LoopLog) -> Vec<TurnBody> {
-    log.entries()
-        .iter()
-        .filter_map(|e| match &e.body().kind {
-            EntryKind::Turn(t) => Some(t.clone()),
-            _ => None,
-        })
-        .collect()
 }
 
 /// A disposition without the executor's identity, which names the run
@@ -117,11 +62,6 @@ fn edge_reads(out: &Path) -> Vec<Option<String>> {
                 .map(|e| e.to_string())
         })
         .collect()
-}
-
-fn messages(body: &[u8]) -> Vec<serde_json::Value> {
-    let v: serde_json::Value = serde_json::from_slice(body).unwrap();
-    v["messages"].as_array().unwrap().clone()
 }
 
 /// Packet HAR-NOTICE, on the wire: for each request after the first, `None`

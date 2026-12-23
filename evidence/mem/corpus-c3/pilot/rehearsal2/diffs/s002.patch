@@ -1,0 +1,271 @@
+diff --git a/crates/om-harness-model/src/wire.rs b/crates/om-harness-model/src/wire.rs
+index f8de177..71329de 100644
+--- a/crates/om-harness-model/src/wire.rs
++++ b/crates/om-harness-model/src/wire.rs
+@@ -80,7 +80,7 @@ use om_harness::ModelError;
+ use om_harness_mcp::json::{self, Node, Value};
+ use om_ir::harness_loop::{
+     ArgFault, ArgValue, CallArgs, CallRef, Message, ModelFailureKind, ModelReply, ModelRequest,
+-    NativeCall, OtherKind, ParamType, StopReason, ToolOffer, Usage, MAX_REASONING_BYTES,
++    NativeCall, OtherKind, ParamType, Sampling, StopReason, ToolOffer, Usage, MAX_REASONING_BYTES,
+ };
+ use om_ir::lane::Lane;
+ 
+@@ -199,127 +199,142 @@ pub fn render_request(
+         if i > 0 {
+             out.push(b',');
+         }
+-        out.push(b'{');
+-        match m {
+-            Message::System(t) => {
+-                put_role(&mut out, "system");
+-                put_key(&mut out, "content");
++        render_message(&mut out, m, i)?;
++    }
++    out.push(b']');
++    if !request.tools.is_empty() {
++        render_tools(&mut out, &request.tools)?;
++    }
++    render_sampling_and_lane(&mut out, &request.sampling, lane);
++    Ok(out)
++}
++
++/// Renders one message object, including its surrounding braces.
++fn render_message(out: &mut Vec<u8>, m: &Message, i: usize) -> Result<(), ModelError> {
++    out.push(b'{');
++    match m {
++        Message::System(t) => {
++            put_role(out, "system");
++            put_key(out, "content");
++            put_str(out, utf8(t, "a system message", format!("message={i}"))?);
++        }
++        Message::User(t) => {
++            put_role(out, "user");
++            put_key(out, "content");
++            put_str(out, utf8(t, "a user message", format!("message={i}"))?);
++        }
++        Message::Notice { text, .. } => {
++            put_role(out, "user");
++            put_key(out, "content");
++            put_str(out, utf8(text, "a notice", format!("message={i}"))?);
++        }
++        Message::Assistant {
++            text,
++            calls,
++            reasoning,
++        } => {
++            put_role(out, "assistant");
++            put_key(out, "content");
++            put_str(
++                out,
++                utf8(text, "an assistant message", format!("message={i}"))?,
++            );
++            if let Some(reasoning) = reasoning {
++                out.push(b',');
++                put_key(out, "reasoning_content");
+                 put_str(
+-                    &mut out,
+-                    utf8(t, "a system message", format!("message={i}"))?,
++                    out,
++                    utf8(
++                        reasoning,
++                        "an assistant message's reasoning",
++                        format!("message={i}"),
++                    )?,
+                 );
+             }
+-            Message::User(t) => {
+-                put_role(&mut out, "user");
+-                put_key(&mut out, "content");
+-                put_str(&mut out, utf8(t, "a user message", format!("message={i}"))?);
+-            }
+-            Message::Notice { text, .. } => {
+-                put_role(&mut out, "user");
+-                put_key(&mut out, "content");
+-                put_str(&mut out, utf8(text, "a notice", format!("message={i}"))?);
+-            }
+-            Message::Assistant {
+-                text,
+-                calls,
+-                reasoning,
+-            } => {
+-                put_role(&mut out, "assistant");
+-                put_key(&mut out, "content");
+-                put_str(
+-                    &mut out,
+-                    utf8(text, "an assistant message", format!("message={i}"))?,
+-                );
+-                if let Some(reasoning) = reasoning {
+-                    out.push(b',');
+-                    put_key(&mut out, "reasoning_content");
+-                    put_str(
+-                        &mut out,
+-                        utf8(
+-                            reasoning,
+-                            "an assistant message's reasoning",
+-                            format!("message={i}"),
+-                        )?,
+-                    );
+-                }
+-                if !calls.is_empty() {
+-                    out.push(b',');
+-                    put_key(&mut out, "tool_calls");
+-                    out.push(b'[');
+-                    for (k, c) in calls.iter().enumerate() {
+-                        if k > 0 {
+-                            out.push(b',');
+-                        }
+-                        let at = format!("message={i}, call={k}");
+-                        out.push(b'{');
+-                        put_key(&mut out, "id");
+-                        put_str(&mut out, utf8(&c.id, "a call id", &at)?);
+-                        out.push(b',');
+-                        put_key(&mut out, "type");
+-                        put_str(&mut out, "function");
+-                        out.push(b',');
+-                        put_key(&mut out, "function");
+-                        out.push(b'{');
+-                        put_key(&mut out, "name");
+-                        put_str(&mut out, utf8(&c.name, "a call name", &at)?);
++            if !calls.is_empty() {
++                out.push(b',');
++                put_key(out, "tool_calls");
++                out.push(b'[');
++                for (k, c) in calls.iter().enumerate() {
++                    if k > 0 {
+                         out.push(b',');
+-                        put_key(&mut out, "arguments");
+-                        put_str(&mut out, utf8(&c.raw_arguments, "call arguments", &at)?);
+-                        out.extend_from_slice(b"}}");
+                     }
+-                    out.push(b']');
++                    let at = format!("message={i}, call={k}");
++                    render_tool_call(out, c, &at)?;
+                 }
+-            }
+-            Message::ToolResult { call_id, text } => {
+-                put_role(&mut out, "tool");
+-                put_key(&mut out, "tool_call_id");
+-                put_str(
+-                    &mut out,
+-                    utf8(call_id, "a tool call id", format!("message={i}"))?,
+-                );
+-                out.push(b',');
+-                put_key(&mut out, "content");
+-                put_str(
+-                    &mut out,
+-                    utf8(text, "a tool result", format!("message={i}"))?,
+-                );
++                out.push(b']');
+             }
+         }
+-        out.push(b'}');
+-    }
+-    out.push(b']');
+-    if !request.tools.is_empty() {
+-        out.push(b',');
+-        put_key(&mut out, "tools");
+-        out.push(b'[');
+-        for (i, offer) in request.tools.iter().enumerate() {
+-            if i > 0 {
+-                out.push(b',');
+-            }
+-            out.extend_from_slice(b"{\"type\":\"function\",\"function\":{");
+-            put_key(&mut out, "name");
++        Message::ToolResult { call_id, text } => {
++            put_role(out, "tool");
++            put_key(out, "tool_call_id");
+             put_str(
+-                &mut out,
+-                utf8(&offer.name, "a tool name", format!("tool={i}"))?,
++                out,
++                utf8(call_id, "a tool call id", format!("message={i}"))?,
+             );
+             out.push(b',');
+-            put_key(&mut out, "description");
+-            put_str(
+-                &mut out,
+-                utf8(
+-                    &offer.description,
+-                    "a tool description",
+-                    format!("tool={i}"),
+-                )?,
+-            );
++            put_key(out, "content");
++            put_str(out, utf8(text, "a tool result", format!("message={i}"))?);
++        }
++    }
++    out.push(b'}');
++    Ok(())
++}
++
++/// Renders one tool call object, including its surrounding braces.
++fn render_tool_call(out: &mut Vec<u8>, c: &CallRef, at: &str) -> Result<(), ModelError> {
++    out.push(b'{');
++    put_key(out, "id");
++    put_str(out, utf8(&c.id, "a call id", at)?);
++    out.push(b',');
++    put_key(out, "type");
++    put_str(out, "function");
++    out.push(b',');
++    put_key(out, "function");
++    out.push(b'{');
++    put_key(out, "name");
++    put_str(out, utf8(&c.name, "a call name", at)?);
++    out.push(b',');
++    put_key(out, "arguments");
++    put_str(out, utf8(&c.raw_arguments, "call arguments", at)?);
++    out.extend_from_slice(b"}}");
++    Ok(())
++}
++
++/// Renders the `tools` member, including its leading comma.
++fn render_tools(out: &mut Vec<u8>, tools: &[ToolOffer]) -> Result<(), ModelError> {
++    out.push(b',');
++    put_key(out, "tools");
++    out.push(b'[');
++    for (i, offer) in tools.iter().enumerate() {
++        if i > 0 {
+             out.push(b',');
+-            put_key(&mut out, "parameters");
+-            put_param_schema(&mut out, offer, i)?;
+-            out.extend_from_slice(b"}}");
+         }
+-        out.push(b']');
++        out.extend_from_slice(b"{\"type\":\"function\",\"function\":{");
++        put_key(out, "name");
++        put_str(out, utf8(&offer.name, "a tool name", format!("tool={i}"))?);
++        out.push(b',');
++        put_key(out, "description");
++        put_str(
++            out,
++            utf8(
++                &offer.description,
++                "a tool description",
++                format!("tool={i}"),
++            )?,
++        );
++        out.push(b',');
++        put_key(out, "parameters");
++        put_param_schema(out, offer, i)?;
++        out.extend_from_slice(b"}}");
+     }
+-    let s = &request.sampling;
++    out.push(b']');
++    Ok(())
++}
++
++/// Renders the sampling, lane and stream tail, closing the root object.
++fn render_sampling_and_lane(out: &mut Vec<u8>, sampling: &Sampling, lane: Option<&Lane>) {
++    let s = sampling;
+     out.extend_from_slice(
+         format!(
+             ",\"temperature\":{},\"top_p\":{},\"max_tokens\":{}",
+@@ -343,7 +358,6 @@ pub fn render_request(
+         out.push(b'}');
+     }
+     out.extend_from_slice(b",\"stream\":false}");
+-    Ok(out)
+ }
+ 
+ fn field<'a>(node: &'a Node, key: &str, at: &str) -> Result<&'a Node, ModelError> {

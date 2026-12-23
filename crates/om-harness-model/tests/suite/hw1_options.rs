@@ -9,13 +9,11 @@
 //! Provenance: written in this repository (packet HW-1, 2026-12-18).
 
 use super::common::*;
-use om_harness::{
-    replay_loop, DirStore, Executor, LoopLog, ModelPort, ProcessConfig, ProcessExecutor,
-};
+use om_harness::{Executor, LoopLog, ModelPort, ProcessConfig, ProcessExecutor};
 use om_harness_mcp::{file_sha256, verify_manifest_json};
 use om_harness_model::{HttpConfig, HttpModelPort};
 use om_ir::harness::{Digest32, Dispatch, Ended};
-use om_ir::harness_loop::{Disposition, EntryKind, LoopPlan, ToolTarget, TurnBody};
+use om_ir::harness_loop::{Disposition, EntryKind, LoopPlan, ToolTarget};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -29,51 +27,10 @@ fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
         .expect("om-loop did not start")
 }
 
-fn ok(result: &Output) {
-    assert!(
-        result.status.success(),
-        "status={} stdout={} stderr={}",
-        result.status,
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-}
-
 fn task_file(dir: &TempDir, text: &str) -> PathBuf {
     let path = dir.path().join("task.txt");
     std::fs::write(&path, text).unwrap();
     path
-}
-
-fn hex(text: &str) -> Digest32 {
-    let text = text.trim();
-    assert_eq!(text.len(), 64, "{text}");
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
-    }
-    Digest32(out)
-}
-
-/// The plan and the verified log of a run directory, and the replay of the
-/// one from the other with the store the run left.
-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
-    assert_eq!(again.log.head(), head, "replay gave another chain");
-    (plan, log)
-}
-
-fn turns(log: &LoopLog) -> Vec<TurnBody> {
-    log.entries()
-        .iter()
-        .filter_map(|e| match &e.body().kind {
-            EntryKind::Turn(t) => Some(t.clone()),
-            _ => None,
-        })
-        .collect()
 }
 
 fn run_txt(out: &Path) -> String {
@@ -156,6 +113,7 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
             "--legacy-history",
             // The build before sent no lane (packet SC-3 added it).
             "--no-lane",
+            "--pre-pipefail-shell",
         ],
     );
     ok(&result);
@@ -262,6 +220,7 @@ fn with_no_option_the_plan_is_prefix_stable_and_the_requests_are_the_build_befor
             "--token-ceiling",
             "100000",
             "--no-lane",
+            "--pre-pipefail-shell",
         ],
     ));
     let (plan_before, log_before) = read_run(&before);

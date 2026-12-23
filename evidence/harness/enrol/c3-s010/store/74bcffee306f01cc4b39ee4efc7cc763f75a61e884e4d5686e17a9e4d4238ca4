@@ -1,0 +1,11 @@
+/// The numeric entry that applies to a configuration. The text
+/// configuration's type is tried first, then the root's (the order of
+/// [`description_family`]).
+pub(crate) fn numeric_family(
+    text_type: Option<&str>,
+    root_type: Option<&str>,
+) -> Option<&'static NumericFamily> {
+    text_type
+        .and_then(numeric_listed)
+        .or_else(|| root_type.and_then(numeric_listed))
+}

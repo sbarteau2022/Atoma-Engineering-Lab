@@ -15,6 +15,7 @@
 //! shutdown path are real.
 
 use om_drive::{DraftLane, DraftLength};
+use om_engine_sys::engine::{Math, StepProgram};
 use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
 use om_ir::harness::Digest32;
 use om_ir::regulator::MAX_DRAFTS;
@@ -22,6 +23,7 @@ use om_server::backend::{Backend, PrefixChoice, RegulatorChoice};
 use om_server::mlx::{self, MlxConfig};
 use om_server::reference::{self, ReferenceConfig};
 use om_server::relay::{Mode as RelayMode, Relay, RelayConfig, UpstreamUrl};
+use om_server::tap::{self, TapArgs};
 use om_server::{intel, serve, EngineHandle, ServerConfig, TextEdge, REFERENCE_LABEL};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -34,18 +36,21 @@ const USAGE: &str =
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
+                  [--restore-points DIR]
                   [--draft lookup|recall [--draft-len N] [--efe-beta B]
                    [--recall-store FILE] [--recall-rule recent|freq|torus|flat|scope]]
                   [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
                   [--working-reserve BYTES] [--overlap on|off]
-                  [--state-residency on|off]
+                  [--step-program off|compiled|fused] [--math library|pinned|exact]
+                  [--step-profile] [--state-residency on|off]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
-                  [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
+                  [--restore-points DIR] [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx] [--draft lookup|recall [--draft-len N] [--efe-beta B]
                   [--recall-store FILE] [--recall-rule R]]
+                 [--step-program off|compiled|fused] [--math library|pinned|exact]
        om-server relay --upstream-url URL | --replay DIR
                  --upstream-model ID --context-window TOKENS --run-dir DIR
                  [--api-key-env VAR] [--timeout-seconds S]
@@ -56,7 +61,9 @@ const USAGE: &str =
        om-server recall-store --out FILE [--tokenizer-dir DIR] IDS_FILE...
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
        om-server readout --run-dir DIR [--ledger RHO,DRIVE,THRESHOLD,OCTAVE,AMPLITUDE]
+       om-server decisions --run-dir DIR
        om-server ids --tokenizer-dir DIR --text FILE --max-bytes N --count N --out FILE
+       om-server tap --model DIR --steps N --out DIR [--unjudged-backend] PROMPT_FILE...
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
                        [--device-budget BYTES] [--working-reserve BYTES]
                        [--max-running N] [--checkpoint-stride PAGES] [--hash-weights]]
@@ -99,6 +106,19 @@ const USAGE: &str =
                   state stays the arrays its step made, and is copied to the
                   snapshot pool only when something needs it there. The
                   replies and the run record are the same either way.
+  --step-program  with --engine mlx: off (default), compiled or fused.
+                  Compiled, a sequence's single-token step runs as a program
+                  traced once per shape and replayed, not built again each
+                  step (packet T-S1a). Fused is compiled with each layer's
+                  projections that read one input (q|k|v, gate|up, the
+                  gated-delta input projections) stacked into one launch. The
+                  tokens are the same in every mode; the last bits of the
+                  state may not be, so verify-run of such a run needs the same
+                  --step-program. Refused with --overlap on. Not yet measured
+                  on the M1.
+  --step-profile  with --engine mlx: one RT_PROFILE line per sequence step
+                  on stderr (build, encode, GPU wait, write-back, node count).
+                  Changes no token or byte.
   --pipeline-depth
                   with --engine: steps in flight, 1 or 2 (packet ASYNC-1). At
                   2 the scheduler plans step N+1 while the engine runs step N,
@@ -123,6 +143,14 @@ const USAGE: &str =
                   sequence). --engine mlx needs it with --prefix dag and
                   refuses it otherwise; the reference engine uses it for any
                   reuse.
+  --restore-points DIR
+                  with --engine, on a model with recurrent layers and prefix
+                  reuse on: a recurrent checkpoint evicted from the snapshot
+                  pool is written to DIR (one file each, indexed in
+                  DIR/index.sqlite) instead of dropped, and read back when a
+                  later prompt reuses it. A file whose bytes differ from what
+                  was written stops the run by name. Never inside --run-dir.
+                  Off by default.
   --model DIR     with --engine: the checkpoint folder whose shape, weights
                   digest (every weight file is read once to hash it),
                   vocabulary and chat template the run stands for
@@ -194,6 +222,11 @@ const USAGE: &str =
                   (default evidence/d2-attention/<os>-<arch>/d2-verify.txt).
                   --replay PATH also writes the replay lines, to find where
                   two machines part.
+  decisions       read a run directory's decision log (verified against its
+                  manifest) and print one line per opening, queued and
+                  admitted request (with its prefix hit), snapshot eviction,
+                  spill, restore and finished request, in log order (stage
+                  OFF's runner, scripts/bench/off_restore.sh, reads it).
   readout         read a run directory's regulator log (verified against its
                   manifest) and print each stream's holding governor after
                   every observation, one TSV row each. --ledger
@@ -310,6 +343,10 @@ enum Command {
         model: PathBuf,
         /// The draft lane the run was served with (`--draft`).
         draft: Option<DraftLane>,
+        /// The step program the run was served with (`--step-program`).
+        step_program: StepProgram,
+        /// The math the run was served with (`--math`).
+        math: Math,
     },
     /// `ids`: token ids of the head of a text file, for a measurement input.
     Ids {
@@ -319,6 +356,8 @@ enum Command {
         count: usize,
         out: PathBuf,
     },
+    /// `tap`: hidden-state atoms from a local checkpoint (packet DIST-5).
+    Tap(TapArgs),
     /// `recall-store`: a toroidal recall store from token-id files (lane R).
     RecallStore {
         out: PathBuf,
@@ -347,6 +386,10 @@ enum Command {
     Readout {
         run_dir: PathBuf,
         ledger: Option<om_drive::ledger::LedgerParams>,
+    },
+    /// `decisions`: the snapshot and request lines of a run's decision log.
+    Decisions {
+        run_dir: PathBuf,
     },
     /// `d2 verify`: the four D-2 modules against the check script's vectors.
     D2Verify {
@@ -597,6 +640,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
         args.next();
         return parse_ids(args);
     }
+    if args.peek().map(String::as_str) == Some("tap") {
+        args.next();
+        return parse_tap(args);
+    }
     if args.peek().map(String::as_str) == Some("d2") {
         args.next();
         return parse_d2(args);
@@ -608,6 +655,23 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     if args.peek().map(String::as_str) == Some("readout") {
         args.next();
         return parse_readout(args);
+    }
+    if args.peek().map(String::as_str) == Some("decisions") {
+        args.next();
+        let (mut run_dir, mut args) = (None, args);
+        while let Some(a) = args.next() {
+            match a.as_str() {
+                "--run-dir" => {
+                    run_dir = Some(PathBuf::from(
+                        args.next().ok_or("--run-dir needs a directory")?,
+                    ))
+                }
+                other => return Err(format!("decisions: unknown argument {other}")),
+            }
+        }
+        return Ok(Command::Decisions {
+            run_dir: run_dir.ok_or("decisions needs --run-dir DIR")?,
+        });
     }
     if args.peek().map(String::as_str) == Some("relay") {
         args.next();
@@ -713,6 +777,23 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 };
                 engine_flags.push(("--overlap", Some(EngineName::Mlx)));
             }
+            "--step-program" => {
+                mlx_config.step_program = mlx::parse_step_program(
+                    &args
+                        .next()
+                        .ok_or("--step-program needs off, compiled or fused")?,
+                )?;
+                engine_flags.push(("--step-program", Some(EngineName::Mlx)));
+            }
+            "--math" => {
+                mlx_config.math =
+                    mlx::parse_math(&args.next().ok_or("--math needs library, pinned or exact")?)?;
+                engine_flags.push(("--math", Some(EngineName::Mlx)));
+            }
+            "--step-profile" => {
+                mlx_config.step_profile = true;
+                engine_flags.push(("--step-profile", Some(EngineName::Mlx)));
+            }
             "--state-residency" => {
                 mlx_config.state_residency = match args
                     .next()
@@ -772,6 +853,13 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 mlx_config.checkpoint_stride = Some(n);
                 engine_flags.push(("--checkpoint-stride", None));
             }
+            "--restore-points" => {
+                let v = args.next().ok_or("--restore-points needs a directory")?;
+                let dir = PathBuf::from(v);
+                config.restore_points = Some(dir.clone());
+                mlx_config.restore_points = Some(dir);
+                engine_flags.push(("--restore-points", None));
+            }
             "--draft" => {
                 let v = args.next().ok_or("--draft needs lookup or recall")?;
                 draft.draft(&v)?;
@@ -828,9 +916,22 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                     owner.name()
                 ));
             }
+            let model = model.ok_or(format!("--engine {named} needs --model DIR"))?;
+            let run_dir = run_dir.ok_or(format!("--engine {named} needs --run-dir DIR"))?;
+            // The run record is written once into its own directory; restore
+            // points live beside it, never inside it.
+            if let Some(dir) = &config.restore_points {
+                if dir.starts_with(&run_dir) {
+                    return Err(format!(
+                        "--restore-points {}: inside --run-dir {}; the run record's directory holds only the record",
+                        dir.display(),
+                        run_dir.display()
+                    ));
+                }
+            }
             Some(EngineArgs {
-                model: model.ok_or(format!("--engine {named} needs --model DIR"))?,
-                run_dir: run_dir.ok_or(format!("--engine {named} needs --run-dir DIR"))?,
+                model,
+                run_dir,
                 config: match chosen {
                     EngineName::Reference => EngineConfig::Reference(config),
                     EngineName::Mlx => EngineConfig::Mlx(mlx_config),
@@ -862,6 +963,8 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
     let mut model = None;
     let mut engine = EngineName::Reference;
     let mut draft = DraftFlags::default();
+    let mut step_program = StepProgram::Off;
+    let mut math = Math::Library;
     while let Some(a) = args.next() {
         let mut value = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
         match a.as_str() {
@@ -879,6 +982,10 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             "--draft-len" => draft.len(&value("a count")?)?,
             "--recall-store" => draft.store(&value("a file")?),
             "--recall-rule" => draft.rule(&value("recent, freq, torus, flat or scope")?),
+            "--step-program" => {
+                step_program = mlx::parse_step_program(&value("off, compiled or fused")?)?
+            }
+            "--math" => math = mlx::parse_math(&value("library, pinned or exact")?)?,
             other => return Err(format!("verify-run: unknown argument {other}")),
         }
     }
@@ -889,8 +996,22 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             engine.name()
         ));
     }
+    if step_program != StepProgram::Off && engine != EngineName::Mlx {
+        return Err(format!(
+            "verify-run: --step-program belongs to --engine mlx, not to --engine {}",
+            engine.name()
+        ));
+    }
+    if math != Math::Library && engine != EngineName::Mlx {
+        return Err(format!(
+            "verify-run: --math belongs to --engine mlx, not to --engine {}",
+            engine.name()
+        ));
+    }
     Ok(Command::VerifyRun {
         draft,
+        step_program,
+        math,
         engine,
         run_dir: run_dir.ok_or("verify-run needs --run-dir DIR")?,
         manifest_digest: digest.ok_or("verify-run needs --manifest-digest HEX")?,
@@ -920,6 +1041,36 @@ fn parse_ids(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
         count: count.ok_or("ids needs --count N")?,
         out: out.ok_or("ids needs --out FILE")?,
     })
+}
+
+/// The arguments after `tap`: `--model DIR --steps N --out DIR` and one or
+/// more prompt files.
+fn parse_tap(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let (mut model, mut out, mut steps, mut prompts) = (None, None, None, Vec::new());
+    let mut unjudged = false;
+    while let Some(a) = args.next() {
+        let mut value = || args.next().ok_or(format!("{a} needs a value"));
+        match a.as_str() {
+            "--model" => model = Some(PathBuf::from(value()?)),
+            "--out" => out = Some(PathBuf::from(value()?)),
+            "--unjudged-backend" => unjudged = true,
+            "--steps" => steps = Some(parse_count("--steps", &value()?)?),
+            other if other.starts_with("--") => {
+                return Err(format!("tap: unknown argument {other}"))
+            }
+            other => prompts.push(PathBuf::from(other)),
+        }
+    }
+    if prompts.is_empty() {
+        return Err("tap needs one or more prompt files".into());
+    }
+    Ok(Command::Tap(TapArgs {
+        model: model.ok_or("tap needs --model DIR")?,
+        out: out.ok_or("tap needs --out DIR")?,
+        steps: steps.ok_or("tap needs --steps N")?,
+        unjudged,
+        prompts,
+    }))
 }
 
 /// The arguments after `recall-store`: `--out FILE` and one or more id files.
@@ -1315,6 +1466,74 @@ fn parse_readout(mut args: impl Iterator<Item = String>) -> Result<Command, Stri
     })
 }
 
+/// The text `om-server decisions` prints: `manifest=<hex>`, then one line per
+/// decision of the kinds stage OFF's reader needs, in log order, each led by
+/// its kind. Hashes are lowercase hex.
+fn decisions_text(run_dir: &std::path::Path) -> Result<String, String> {
+    use om_sched::record::Decision;
+    use std::fmt::Write as _;
+    let (log, manifest) =
+        om_drive::ledger::read_decision_log(run_dir).map_err(|e| e.to_string())?;
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let mut out = String::new();
+    let _ = writeln!(out, "manifest={manifest}");
+    for r in log.receipts() {
+        let line = match &r.body().decision {
+            Decision::Opened { pages, snapshots } => {
+                format!("opened pages={pages} snapshots={snapshots}")
+            }
+            Decision::Queued {
+                request,
+                prompt_len,
+                ..
+            } => format!("queued request={request} prompt_len={prompt_len}"),
+            Decision::Admitted {
+                request,
+                hit_tokens,
+                ..
+            } => {
+                format!("admitted request={request} hit_tokens={hit_tokens}")
+            }
+            Decision::SnapshotsEvicted { evicted, .. } => format!(
+                "evicted_snapshots {}",
+                evicted.iter().map(|h| hex(h)).collect::<Vec<_>>().join(",")
+            ),
+            Decision::SnapshotSpilled { hash } => format!("spilled hash={}", hex(hash)),
+            Decision::SnapshotRestored { request, hash, .. } => {
+                format!("restored request={request} hash={}", hex(hash))
+            }
+            // Revision 3 of stage OFF: page runs, and the page evictions
+            // that spill them (the 6cd7de00 dry run had none to show).
+            Decision::Evicted {
+                need,
+                candidates,
+                victims,
+                ..
+            } => format!(
+                "evicted_pages need={need} candidates={candidates} victims={}",
+                victims
+                    .iter()
+                    .filter(|v| v.outcome == om_sched::record::VictimOutcome::Evicted)
+                    .map(|v| hex(&v.hash))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            Decision::PageSpilled { hash } => format!("page_spilled hash={}", hex(hash)),
+            Decision::PageRestored { request, hash, .. } => {
+                format!("page_restored request={request} hash={}", hex(hash))
+            }
+            Decision::Finished {
+                request, generated, ..
+            } => {
+                format!("finished request={request} generated={generated}")
+            }
+            _ => continue,
+        };
+        let _ = writeln!(out, "{line}");
+    }
+    Ok(out)
+}
+
 /// The text `om-server readout` prints: the manifest digest, one TSV row
 /// per stream and observation of the holding governor (Q32.31 raw
 /// integers, `-` for a null), and with a ledger one line per stream and the
@@ -1562,9 +1781,19 @@ fn main() -> ExitCode {
         manifest_digest,
         model,
         draft,
+        step_program,
+        math,
     } = &command
     {
-        return verify(*engine, run_dir, *manifest_digest, model, draft.clone());
+        return verify(
+            *engine,
+            run_dir,
+            *manifest_digest,
+            model,
+            draft.clone(),
+            *step_program,
+            *math,
+        );
     }
     if let Command::D2Verify {
         vectors,
@@ -1599,6 +1828,18 @@ fn main() -> ExitCode {
             }
             Err(e) => {
                 eprintln!("om-server: readout {}: {e}", run_dir.display());
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Command::Decisions { run_dir } = &command {
+        return match decisions_text(run_dir) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("om-server: decisions {}: {e}", run_dir.display());
                 ExitCode::FAILURE
             }
         };
@@ -1657,6 +1898,18 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::Tap(args) = &command {
+        return match tap::run(args) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("om-server: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // Everything past this point runs on an identified machine or not at all.
     let machine = match om_engine_sys::describe() {
         Ok(m) => m,
@@ -1676,9 +1929,11 @@ fn main() -> ExitCode {
         | Command::D2Verify { .. }
         | Command::RecallStore { .. }
         | Command::Readout { .. }
+        | Command::Decisions { .. }
         | Command::RelayVerify { .. }
         | Command::RelayReport { .. }
-        | Command::Ids { .. } => {
+        | Command::Ids { .. }
+        | Command::Tap(_) => {
             unreachable!("handled above")
         }
         // The records are opened before anything listens: a relay that cannot
@@ -1842,12 +2097,21 @@ fn verify(
     digest: [u8; 32],
     model: &std::path::Path,
     draft: Option<DraftLane>,
+    step_program: StepProgram,
+    math: Math,
 ) -> ExitCode {
     let spec = match engine {
         EngineName::Reference => {
             reference::engine_spec(model).map(|spec| om_drive::EngineSpec { draft, ..spec })
         }
-        EngineName::Mlx => mlx::attach_checkpoint(model).map(|a| a.spec),
+        EngineName::Mlx => mlx::attach_checkpoint(model).map(|a| {
+            let mut spec = a.spec;
+            if let om_drive::Executor::Mlx(source) = &mut spec.executor {
+                source.step_program = step_program;
+                source.math = math;
+            }
+            spec
+        }),
     };
     let spec = match spec {
         Ok(s) => s,
@@ -2142,6 +2406,35 @@ async fn run(
                         "om-server: several sequences in one pass: passes={} rows={}",
                         end.rows.0, end.rows.1
                     );
+                    let p = end.step_program;
+                    eprintln!(
+                        "om-server: step program: mode={} programs={} steps={} traces={} stacked={}",
+                        mlx::step_program_name(p.mode),
+                        p.programs,
+                        p.steps,
+                        p.traces,
+                        p.stacked
+                    );
+                    if let Some((st, times)) = &end.restore {
+                        eprintln!(
+                            "om-server: restore points: spilled={} spilled_bytes={} restored={} restored_bytes={} dropped_rows={} spilled_pages={} spilled_page_bytes={} restored_pages={} restored_page_bytes={}",
+                            st.spilled, st.spilled_bytes, st.restored, st.restored_bytes, st.dropped_rows,
+                            st.spilled_pages, st.spilled_page_bytes, st.restored_pages, st.restored_page_bytes
+                        );
+                        // PR-OFF-1 H-OFF-2: one line per checkpoint spill and
+                        // restore, in order (`io=spill|restore`); revision 3
+                        // adds the page files as `io=page-spill|page-restore`,
+                        // which the H-OFF-2 lines never match.
+                        for t in times {
+                            let io = match (t.kind, t.spill) {
+                                (om_drive::restore::Kind::Snapshot, true) => "spill",
+                                (om_drive::restore::Kind::Snapshot, false) => "restore",
+                                (om_drive::restore::Kind::Page, true) => "page-spill",
+                                (om_drive::restore::Kind::Page, false) => "page-restore",
+                            };
+                            eprintln!("om-server: restore point io={io} ns={}", t.nanos);
+                        }
+                    }
                 }
             }
             Err(e) => {
@@ -2159,6 +2452,20 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Command, String> {
         parse_args(args.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn decisions_parses_and_needs_a_run_dir() {
+        assert_eq!(
+            parse(&["decisions", "--run-dir", "/r"]),
+            Ok(Command::Decisions {
+                run_dir: "/r".into()
+            })
+        );
+        assert!(parse(&["decisions"]).unwrap_err().contains("--run-dir"));
+        assert!(parse(&["decisions", "--run-dir", "/r", "--x"])
+            .unwrap_err()
+            .contains("unknown argument"));
     }
 
     #[test]
@@ -2256,6 +2563,20 @@ mod tests {
         assert_eq!(
             parse(&["ids", "--count", "0"]),
             Err("--count 0: need a count >= 1".to_string())
+        );
+        assert_eq!(
+            parse(&["tap", "--model", "/m", "--steps", "8", "--out", "o", "p1", "p2"]),
+            Ok(Command::Tap(TapArgs {
+                model: PathBuf::from("/m"),
+                out: PathBuf::from("o"),
+                steps: 8,
+                unjudged: false,
+                prompts: vec![PathBuf::from("p1"), PathBuf::from("p2")],
+            }))
+        );
+        assert_eq!(
+            parse(&["tap", "--model", "/m", "--steps", "8", "--out", "o"]),
+            Err("tap needs one or more prompt files".to_string())
         );
         assert_eq!(parse(&["intel"]), Ok(Command::Intel(None)));
         assert_eq!(parse(&["--help"]), Ok(Command::Help));
@@ -2716,6 +3037,7 @@ mod tests {
                 draft: None,
                 pipeline_depth: 2,
                 sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+                restore_points: None,
             })
         );
         // Acting is not offered, and a reference-only flag alone is refused.
@@ -2764,6 +3086,9 @@ mod tests {
             "off",
             "--overlap",
             "off",
+            "--step-program",
+            "compiled",
+            "--step-profile",
             "--state-residency",
             "off",
         ])
@@ -2779,6 +3104,8 @@ mod tests {
                 max_waiting: 9,
                 regulator: RegulatorChoice::Off,
                 overlap: false,
+                step_program: StepProgram::Compiled,
+                step_profile: true,
                 state_residency: false,
                 ..MlxConfig::default()
             })
@@ -2836,6 +3163,8 @@ mod tests {
                 manifest_digest: [0xab; 32],
                 model: "/m".into(),
                 draft: None,
+                step_program: StepProgram::Off,
+                math: Math::Library,
             })
         );
     }
@@ -3108,5 +3437,48 @@ mod tests {
         ] {
             assert_eq!(parse(&args), Err(message.to_string()), "{args:?}");
         }
+    }
+
+    #[test]
+    fn restore_points_reach_both_engines_and_never_sit_inside_the_run_dir() {
+        for engine in ["reference", "mlx"] {
+            let Ok(Command::Serve {
+                engine: Some(args), ..
+            }) = parse(&[
+                "--engine",
+                engine,
+                "--model",
+                "/m",
+                "--run-dir",
+                "/r",
+                "--restore-points",
+                "/points",
+            ])
+            else {
+                panic!("--engine {engine} is selected");
+            };
+            let points = match args.config {
+                EngineConfig::Reference(c) => c.restore_points,
+                EngineConfig::Mlx(c) => c.restore_points,
+            };
+            assert_eq!(points, Some(PathBuf::from("/points")), "{engine}");
+        }
+        assert_eq!(
+            parse(&[
+                "--engine",
+                "reference",
+                "--model",
+                "/m",
+                "--run-dir",
+                "/r",
+                "--restore-points",
+                "/r/points",
+            ]),
+            Err("--restore-points /r/points: inside --run-dir /r; the run record's directory holds only the record".to_string())
+        );
+        assert_eq!(
+            parse(&["--restore-points", "/points"]),
+            Err("--restore-points belongs to --engine; without it no engine is linked (hole H-ENGINE-01)".to_string())
+        );
     }
 }

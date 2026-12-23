@@ -13,8 +13,9 @@
 
 use super::agent_code::with_code;
 use super::agent_graph::{handed_of, key_of, pinned_of, with_work, Files};
+use super::agent_kit::replays;
 use super::agent_kit::*;
-use super::agent_reset::{big, get, kinds_of, rechain, replays, restate, with_reset, GOAL};
+use super::agent_reset::{big, get, kinds_of, rechain, restate, with_reset, GOAL};
 use super::code_kit::{tree, Tree};
 use super::slice_code::{CALLS_RS, FREE_RS, KIND_RS, USE_RS};
 use om_harness::agent::code::CodePort;
@@ -125,6 +126,7 @@ fn run(
         memory: None,
         workspace: Some(files as &mut dyn WorkspacePort),
         turns: None,
+        bus: None,
     };
     let run = run_loop_ports(
         plan,

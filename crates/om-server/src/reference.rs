@@ -52,7 +52,7 @@ use om_ir::text::{Template, Vocabulary};
 use om_ir::OmError;
 use om_sched::determinism::Mode as DetMode;
 use om_sched::types::SchedulerConfig;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Tokens per page of the reference pool.
 pub const PAGE_TOKENS: u32 = 16;
@@ -96,6 +96,10 @@ pub struct ReferenceConfig {
     /// The scheduler policy (packet SC-7, `--sched-policy`). `fcfs-lazy-lru`
     /// by default, the path every run before the packet took.
     pub sched_policy: om_drive::SchedPolicy,
+    /// A new or empty directory to spill evicted recurrent checkpoints to
+    /// and restore them from (`--restore-points`, stage OFF, ONE_MIND.md
+    /// §3.4.5.6). Off (`None`) by default: evicted checkpoints are dropped.
+    pub restore_points: Option<PathBuf>,
 }
 
 impl Default for ReferenceConfig {
@@ -112,6 +116,7 @@ impl Default for ReferenceConfig {
             draft: None,
             pipeline_depth: 2,
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+            restore_points: None,
         }
     }
 }
@@ -218,6 +223,7 @@ pub fn scheduler_config(spec: &EngineSpec, cfg: &ReferenceConfig) -> SchedulerCo
         prefix_cache,
         max_waiting: cfg.max_waiting,
         persist: false,
+        spill_snapshots: cfg.restore_points.is_some(),
         prefix_index,
         checkpoint_stride: if has_recurrent {
             cfg.checkpoint_stride
@@ -248,6 +254,7 @@ pub fn start(
         max_positions: None,
         pipeline_depth: cfg.pipeline_depth,
         sched_policy: cfg.sched_policy,
+        restore_points: cfg.restore_points.clone(),
     };
     Backend::start(EngineKind::Reference, identity, spec, backend, run_dir)
 }

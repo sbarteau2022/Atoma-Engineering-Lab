@@ -1,0 +1,48 @@
+PR-OFF-1b freeze guide (engine thread, author of stage OFF and of PR-OFF-1b, 2026-12-22). For the non-author reader.
+
+What to freeze
+  ONE_MIND.md, the block between <!-- PREREG:PR-OFF-1b:BEGIN --> and <!-- PREREG:PR-OFF-1b:END --> (section 6, right
+  after PR-OFF-1). Freeze with `om-freeze freeze PR-OFF-1b` at the commit that sets its Status line to FROZEN.
+  PR-OFF-1 is NOT to be edited: it stays frozen at 517606b4 and unsat. scripts/bench/off_restore.sh refuses the
+  sitting until PR-OFF-1b is frozen and in preregistrations.freeze.
+
+Why the old block cannot measure the code
+  The M1 dry run of PR-OFF-1 at 6cd7de00 voided all 12 rounds: no spill, B's hit 0 in both arms. On the served MLX
+  sizing (40 pages, 44 snapshot slots) page pressure always evicts first, and evict_one dropped a block's page and its
+  checkpoint together without spilling either; evict_snapshots, the only spill path PR-OFF-1 was written against,
+  never ran. A hybrid model also needs the K/V pages of the chain, not the checkpoint alone.
+
+What changed (stage OFF revision 3, ONE_MIND 3.4.5.6)
+  Code: an evicted page of a block in a restore point is spilled with its checkpoint (IoAction::SpillPage, input
+  PageSpilled 0x0c, decision 24 PageSpilled); a lookup runs through confirmed on-disk blocks and admission restores
+  them (IoAction::RestorePage, decision 25 PageRestored); RestoreStore keeps .snap and .page apart (tables
+  restore_points, restore_pages); the typed DAG keeps a spilled block's listing, relists it on restore, and grows its
+  node ceiling by a page of tokens per page on disk.
+  Block, against PR-OFF-1 (items 1-6 of the block): eviction read from evicted_pages victims as well as
+  evicted_snapshots; H-OFF-0 also fails on a page restored for B that the run never spilled; zero read rounds is
+  INCONCLUSIVE, never HOLDS; H-OFF-2 unchanged (checkpoint spills, 15 ms), page spill times reported only; disk bound
+  counts page files; the runner gates on PR-OFF-1b. Everything else is PR-OFF-1 word for word.
+  Reader: scripts/bench/off_restore_read.py; self-test scripts/bench/tests/test_off_restore_read.sh, 42 checks
+  (new faults pageevict, pagelost, noevictall). Please re-run one-at-a-time mutants on the new reader lines.
+
+The four bugs the oracle fuzz caught (om-sched fuzz_with_page_runs_on_disk, 3,000 seeds, a third of spill
+confirms held back a step; about 40,000 page spills, 1,400 page restores, 3,300 checkpoint restores; bad 0,
+stalls 0 after the fixes)
+  1. Stale disk copy: a block's page or checkpoint on disk can come from another writer (decode steps, a prefill cut
+     short, adopted blocks). Fix: a block registered again drops both disk copies and its old listing (also on
+     adopt, and at a step-end checkpoint insert).
+  2. Stall: restoring a checkpoint needs a third free slot; prompt-end checkpoints are never evicted for admission,
+     so the request waited forever. Fix: fall back to a lookup without the disk.
+  3. Hidden runs: typed-DAG node eviction at the old ceiling made spilled runs unfindable. Fix: ceiling grows per
+     page on disk.
+  4. Late confirm: a spill confirmed after the block was computed and registered again listed a stale copy as on
+     disk (and broke the DAG listing). Fix: such a confirm is accepted and dropped; the resident copy is spilled on
+     its own eviction.
+
+Where each line is settled (added 2026-12-22 after the owner's standing order: cloud first, Kaggle second, no work
+waits for the Mac): see the block's section of that name. Cloud reference engine now (new test
+under_page_pressure_a_spilled_run_and_its_checkpoint_come_back_for_a_hit, mechanism only); cloud MLX CPU, then Kaggle,
+for H-OFF-0 on real weights once PORT-1 lifts Accel01; M1 only for H-OFF-1, H-OFF-2 and the Decision (SSD against
+Metal prefill times).
+
+Unmeasured: no restore has ever run on MLX. The M1 dry run after the freeze is the first.

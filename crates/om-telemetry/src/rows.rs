@@ -125,13 +125,29 @@ pub enum DecisionKind {
     /// `added`; `arg` is the number of tools added; inputs are the request
     /// and the SHA-256 of each added tool's name.
     ToolsOffered,
+    /// A redesign began (packet COORD-1, the `Redesign` entry). `choice` is
+    /// its trigger, `stall_limit`, `same_approach` or `ordered`; `arg` is
+    /// the redesign's number; an order's message digest is its input.
+    Redesign,
+    /// A call of the propose tool sent a proposal (packet COORD-1).
+    /// `choice` is `proposed`; `arg` is the redesign's number; the input is
+    /// the message's digest.
+    Proposed,
+    /// A message went up the bus (packet COORD-1, the `Outbox` entry).
+    /// `choice` is `proposal`; `arg` is its sequence number; the input is
+    /// the message's digest.
+    BusSent,
+    /// A message was taken in from the bus (packet COORD-1, the `Inbox`
+    /// entry). `choice` is `answer`, `nudge`, `order` or `cancel`; `arg` is
+    /// its sequence number; the input is the message's digest.
+    BusTaken,
     /// The run closed. `choice` is the outcome.
     Close,
 }
 
 impl DecisionKind {
     /// Every kind, in the order of the table in the module docs.
-    pub const ALL: [DecisionKind; 34] = [
+    pub const ALL: [DecisionKind; 38] = [
         DecisionKind::Open,
         DecisionKind::Archive,
         DecisionKind::Intent,
@@ -165,6 +181,10 @@ impl DecisionKind {
         DecisionKind::Yielded,
         DecisionKind::TextYielded,
         DecisionKind::ToolsOffered,
+        DecisionKind::Redesign,
+        DecisionKind::Proposed,
+        DecisionKind::BusSent,
+        DecisionKind::BusTaken,
         DecisionKind::Close,
     ];
 
@@ -204,6 +224,10 @@ impl DecisionKind {
             DecisionKind::Yielded => "yielded",
             DecisionKind::TextYielded => "text_yielded",
             DecisionKind::ToolsOffered => "tools_offered",
+            DecisionKind::Redesign => "redesign",
+            DecisionKind::Proposed => "proposed",
+            DecisionKind::BusSent => "bus_sent",
+            DecisionKind::BusTaken => "bus_taken",
             DecisionKind::Close => "close",
         }
     }

@@ -1,0 +1,8 @@
+max depth Lorentz Q32.31: 22.873856958478193  ball rim: 22.18070977791825
+5 lorentz as stored 1.0e-08 | lorentz x0 rederived 1.2e-10 | ball 1.1e-08 ball off-rim 0
+8 lorentz as stored 2.1e-07 | lorentz x0 rederived 9.1e-11 | ball 2.4e-07 ball off-rim 0
+11 lorentz as stored 9.4e-06 | lorentz x0 rederived 9.2e-11 | ball 4.8e-06 ball off-rim 0
+15 lorentz as stored 2.4e-04 | lorentz x0 rederived 1.3e-10 | ball 2.5e-04 ball off-rim 0
+18 lorentz as stored 4.0e-03 | lorentz x0 rederived 1.0e-10 | ball 4.9e-03 ball off-rim 0
+20 lorentz as stored 2.8e-02 | lorentz x0 rederived 1.2e-10 | ball 3.5e-02 ball off-rim 0
+21 lorentz as stored 8.2e-02 | lorentz x0 rederived 9.9e-11 | ball 9.0e-02 ball off-rim 0

@@ -18,6 +18,23 @@
 //! an older file's content is to delete it and index the run folders again.
 //! A file that has tables but no version is refused too.
 //!
+//! # Version 10
+//!
+//! Version 10 (packet COORD-1) adds the decision kinds `redesign` (one for
+//! each `Redesign` entry; `choice` `stall_limit`, `same_approach` or
+//! `ordered`, `arg` the redesign's number, input the order's message for
+//! `ordered`), `proposed` (a call of the propose tool that sent a proposal;
+//! `choice` `proposed`, `arg` the redesign's number, input the message),
+//! `bus_sent` (one for each `Outbox` entry; `choice` `proposal`, `arg` the
+//! sequence number, input the message) and `bus_taken` (one for each
+//! `Inbox` entry; `choice` `nudge`, `order`, `answer` or `cancel`, `arg`
+//! the sequence number, input the message); the refusal words
+//! `redesign_due`, `same_proposal` and `proposal_not_due`; the notice
+//! words `nudge`, `redesign` and `answer`; the input point `await_answer`;
+//! the disposition word `proposed`; and the outcome word `halted`. No
+//! column is added or changed. A version 9 file is refused like any other
+//! version.
+//!
 //! # Version 9
 //!
 //! Version 9 (packet LIB-PORT) adds the decision kinds `library_answered`
@@ -131,7 +148,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
 /// The schema version this build writes and reads.
-pub const SCHEMA_VERSION: u32 = 9;
+pub const SCHEMA_VERSION: u32 = 10;
 
 /// `application_id` of a telemetry file: "OMT1" as a big-endian integer.
 pub const APPLICATION_ID: i32 = 0x4F4D_5431;

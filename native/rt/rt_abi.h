@@ -38,7 +38,8 @@
  *    sequence's status in plan order; per-sequence statuses in out->seqs).
  *  - A capacity error (RT_INVALID_ARGUMENT) does not consume the ticket.
  *  - logits_capacity and logits_count are counted in floats; each sequence
- *    with emit_logits contributes exactly vocab_size floats, in plan order;
+ *    with emit_logits contributes exactly vocab_size floats (vocab_size +
+ *    hidden_size when it is 2), in plan order;
  *    with drafts, (1 + draft_count) * vocab_size, one row a position, the
  *    rows after the first rejected draft included.
  *  - in_flight counts a ticket from submit until it is collected.
@@ -310,7 +311,10 @@ typedef struct rt_seq_plan {
     rt_sample_spec sample;
     uint32_t draft_offset; /* into plan.draft_tokens */
     uint32_t draft_count;
-    uint32_t emit_logits;  /* 0 or 1: copy final-row logits (with drafts, every row's) into the result */
+    uint32_t emit_logits;  /* 0, 1 or 2. 1: copy final-row logits (with drafts, every row's) into the result.
+                              2 (One Mind addition): the final-row logits followed by that row's hidden state
+                              after the final norm, widened to float32: vocab_size + hidden_size floats. Refused
+                              with drafts and with RT_SEQ_RELAY. */
     uint32_t reserved;     /* must be 0 */
     uint32_t embed_offset; /* into plan.embed_spans (ABI v3) */
     uint32_t embed_count;
@@ -494,8 +498,9 @@ typedef struct rt_weights_desc {
     uint32_t tie_embeddings;          /* 0/1 */
 } rt_weights_desc; /* 104 bytes */
 
-/* Real weights are opened by rt_engine_create_mlx, which states the
- * executor's settings. The older rt_engine_create_weighted, which stated none
+/* Real weights are opened by rt_engine_create_mlx_conv, which states the
+ * executor's settings and the weight conventions (rt_engine_create_mlx,
+ * which states no conventions, is refused since packet MC-1). The older rt_engine_create_weighted, which stated none
  * and was always refused, was removed (DEL-4). */
 
 /* ---- MLX executor settings (additive to ABI v3; intake IR-A-MLX-01) -----
@@ -534,7 +539,13 @@ typedef struct rt_mlx_settings {
     const char* const* ignored_prefixes;
 } rt_mlx_settings; /* 32 bytes */
 
-/* Like rt_engine_create, with real weights and the executor's settings
+/* Always refused (RT_UNSUPPORTED, after the model and pool descriptors are
+ * checked; the weights and settings are only required non-NULL) since
+ * packet MC-1: this call states no weight conventions and the engine assumes
+ * none. Real weights are opened by rt_engine_create_mlx_conv, which takes the
+ * rules below. The symbol stays because ABI v3 has it.
+ *
+ * Like rt_engine_create, with real weights and the executor's settings
  * stated. Requires pool.executor == RT_EXECUTOR_MLX, model.weights_manifest
  * != NULL and an engine built with rt-mlx (else RT_UNSUPPORTED). Loads and
  * checks every tensor before returning; a missing or mis-shaped tensor is
@@ -546,6 +557,56 @@ typedef struct rt_mlx_settings {
 rt_engine* rt_engine_create_mlx(const rt_model_desc* model, const rt_weights_desc* weights,
                                 const rt_mlx_settings* settings, const rt_pool_desc* pool,
                                 rt_complete_fn on_complete, void* ctx, rt_error* err);
+
+/* ---- Weight conventions (additive to ABI v3; packet MC-1) ---------------
+ * Facts of a model family's reference code that the checkpoint's
+ * configuration does not carry and the executor used to hold as literals:
+ * which norm weights are stored zero-centred (and so take +1 at load), how a
+ * gated-delta conv1d weight is laid out, the gated-delta q/k L2-norm epsilon,
+ * and the activation of each part. Rust discovery (om-discover) forms them
+ * from the family's reference code and the checkpoint's own tensor shapes and
+ * names its source in the attach report; the engine holds no model fact.
+ *
+ * rt_engine_create_mlx states none of these and is refused (RT_UNSUPPORTED)
+ * since this entry exists; real weights are opened here. Every value is
+ * checked before the executor is built (RT_INVALID_ARGUMENT naming the field):
+ * the gated-delta fields are 0 exactly when weights.gd_key_heads is 0, codes
+ * are from the lists below, eps and offsets are finite, eps > 0. Every code
+ * in the activation list has a kernel today, so an unknown code is always
+ * RT_INVALID_ARGUMENT; the executor's own RT_UNSUPPORTED check is reached only
+ * if a code is listed here before its kernel exists. */
+#define RT_ACT_SILU 1u                      /* x * sigmoid(x) */
+#define RT_CONV_LAYOUT_CHANNEL_KERNEL 1u    /* conv1d.weight stored [channels, kernel, 1]: read as stored */
+#define RT_CONV_LAYOUT_CHANNEL_ONE_KERNEL 2u /* stored [channels, 1, kernel]: axis 2 moved to 1 at load */
+
+/* Norm roles, by tensor name under RT_TENSORS_SAFETENSORS_V1. */
+#define RT_NORM_ROLE_INPUT 0u          /* model.layers.N.input_layernorm */
+#define RT_NORM_ROLE_POST_ATTENTION 1u /* model.layers.N.post_attention_layernorm */
+#define RT_NORM_ROLE_FINAL 2u          /* model.norm */
+#define RT_NORM_ROLE_Q 3u              /* model.layers.N.self_attn.q_norm */
+#define RT_NORM_ROLE_K 4u              /* model.layers.N.self_attn.k_norm */
+#define RT_NORM_ROLE_GATED 5u          /* model.layers.N.linear_attn.norm */
+#define RT_NORM_ROLE_COUNT 6u
+
+typedef struct rt_weight_conventions {
+    uint32_t abi_version;        /* RT_ABI_VERSION */
+    uint32_t ffn_activation;     /* RT_ACT_*: f in down(f(gate(x)) * up(x)) */
+    uint32_t gd_conv_activation; /* RT_ACT_*: after the gated-delta conv1d; 0 iff no gated-delta layer */
+    uint32_t gd_gate_activation; /* RT_ACT_*: f in norm(o) * f(z) of the gated-delta output; 0 iff none */
+    uint32_t gd_conv_layout;     /* RT_CONV_LAYOUT_*; 0 iff none */
+    float gd_l2_eps;             /* added to sum(x^2) of the q and k L2 norm; 0 iff none */
+    /* Added in float32 to the stored weight of the role once at load, before
+     * the bfloat16 rounding; 0 leaves the stored bytes as they are. A role
+     * tensor that is not one-dimensional while its offset is not 0 is
+     * RT_INVALID_ARGUMENT naming it. */
+    float norm_offset[6];              /* indexed by RT_NORM_ROLE_*; 6 == RT_NORM_ROLE_COUNT */
+} rt_weight_conventions; /* 48 bytes */
+
+/* Like rt_engine_create_mlx, with the weight conventions stated. */
+rt_engine* rt_engine_create_mlx_conv(const rt_model_desc* model, const rt_weights_desc* weights,
+                                     const rt_weight_conventions* conventions,
+                                     const rt_mlx_settings* settings, const rt_pool_desc* pool,
+                                     rt_complete_fn on_complete, void* ctx, rt_error* err);
 
 /* ---- GPU-resident embedding pool (additive; VisionFeatureCache) --------
  * rt_embed_ref follows the same pinning and stale-reference rules as
@@ -835,6 +896,80 @@ int32_t rt_engine_kernel_answer(const rt_engine* engine, uint8_t out[32], rt_err
  * struct change, so RT_ABI_VERSION stays 3. */
 int32_t rt_engine_rows_get(const rt_engine* engine, uint64_t* passes, uint64_t* rows, rt_error* err);
 
+/* Packet T-S1a (ONE_MIND.md 3.4.5.2): the persistent step program. With
+ * RT_STEP_PROGRAM_COMPILED the MLX executor runs a single-token greedy step of
+ * one sequence as a traced program, built once per key (whether the state is
+ * read from a snapshot, the attention read, and for the paged read the block
+ * table's band and the kernel's selection) and replayed for every later step
+ * with that key: the position, block table, snapshot row and pools are its
+ * inputs, the weights are held in it. Every other step is built as before.
+ * Set before the first plan is submitted (RT_BUSY after), refused with the
+ * overlapped step on (RT_BUSY: nothing has measured the two together), and
+ * RT_UNSUPPORTED from an executor that has none. Added without a struct
+ * change, so RT_ABI_VERSION stays 3. */
+#define RT_STEP_PROGRAM_OFF 0u
+#define RT_STEP_PROGRAM_COMPILED 1u
+/* COMPILED, and each layer's projections that read one input (q|k|v,
+ * gate|up, the gated-delta input projections) stacked into one weight so a
+ * single-sequence step computes them in one launch each. The stacking is done
+ * once, here, and is not undone; the separate projections become views of the
+ * stacked weight, so no memory is added. */
+#define RT_STEP_PROGRAM_FUSED 2u
+int32_t rt_engine_set_step_program(rt_engine* engine, uint32_t mode, rt_error* err);
+/* `programs` is the number of keys traced so far, `steps` the steps that ran
+ * through a program and `traces` the traces MLX made for them (a trace past
+ * the first of a key means an input changed shape: the pool grew). `stacked`
+ * is the number of projection groups RT_STEP_PROGRAM_FUSED stacked (0 before
+ * FUSED is first set, or for a checkpoint whose groups differ in quantization). */
+int32_t rt_engine_step_program_get(const rt_engine* engine, uint32_t* mode, uint64_t* programs, uint64_t* steps,
+                                   uint64_t* traces, uint64_t* stacked, rt_error* err);
+
+/* Packet T-S1c (ONE_MIND.md 3.4.5.3): pinned math. With RT_MATH_PINNED the
+ * MLX executor computes silu, swiglu, x * sigmoid(gate) and the gated-delta
+ * gates of its bfloat16 graphs with rt_pmath's functions (rt_pmath_mlx.h):
+ * built from IEEE add, multiply and fma alone, the same code on the CPU and
+ * on the GPU, and not fused by a compiled step, so the bits of those ops do
+ * not depend on the host's libm, the device or whether the step was
+ * compiled. RT_MATH_LIBRARY keeps MLX's own ops. Set before the first plan is
+ * submitted (RT_BUSY after); RT_UNSUPPORTED from an executor that has none.
+ * Added without a struct change, so RT_ABI_VERSION stays 3. */
+#define RT_MATH_LIBRARY 0u
+#define RT_MATH_PINNED 1u
+/* Packet T-S1d (ONE_MIND.md 3.4.5.4): RT_MATH_EXACT is RT_MATH_PINNED plus the
+ * exact quantized matrix-vector product (rt_exact_qmv.h) in every quantized
+ * product of the step: integer sums, so a vector's result is the same on
+ * every device, alone or batched. RT_UNSUPPORTED, naming the matrix, for a
+ * checkpoint with a matrix the exact kernel cannot take. */
+#define RT_MATH_EXACT 2u
+int32_t rt_engine_set_math(rt_engine* engine, uint32_t mode, rt_error* err);
+/* `pinned_nodes` counts the pinned ops the executor has put in its graphs
+ * (a compiled step's ops count once, when traced). */
+int32_t rt_engine_math_get(const rt_engine* engine, uint32_t* mode, uint64_t* pinned_nodes, rt_error* err);
+
+/* Packet GDN-REPLAY (ONE_MIND.md 3.4.5.6): how a verify pass (draft_count > 0)
+ * keeps the gated-delta state of its rows. RT_GDN_VERIFY_KEEP keeps the state
+ * after every row and commits the accepted row's (U-1). RT_GDN_VERIFY_REPLAY
+ * keeps no row's state: it keeps the state before the pass and each row's
+ * update inputs, and at commit runs the same single-step updates over the
+ * accepted rows only (the replay of llama.cpp d35dc4d, #31669). Both commit
+ * the same bits; REPLAY holds one state a layer during the pass instead of
+ * one a row, and runs accepted + 1 more updates. Settable whenever no step is
+ * in flight (RT_BUSY otherwise); RT_UNSUPPORTED from an executor with no
+ * verify pass. Added without a struct change, so RT_ABI_VERSION stays 3. */
+#define RT_GDN_VERIFY_KEEP 0u
+#define RT_GDN_VERIFY_REPLAY 1u
+int32_t rt_engine_set_gdn_verify(rt_engine* engine, uint32_t mode, rt_error* err);
+/* `replays` counts the verify passes committed by replay, `replayed_rows` the
+ * row updates those replays ran (accepted + 1 a pass). */
+int32_t rt_engine_gdn_verify_get(const rt_engine* engine, uint32_t* mode, uint64_t* replays, uint64_t* replayed_rows,
+                                 rt_error* err);
+
+/* Packet GDB, ONE_MIND.md 8.4.26. How many of the passes above, those built
+ * ahead and discarded included, had to copy their sequences' recurrent states
+ * side by side, because they were not the states one pass left in the same
+ * order. Added without a struct change, so RT_ABI_VERSION stays 3. */
+int32_t rt_engine_rows_joined_get(const rt_engine* engine, uint64_t* joined, rt_error* err);
+
 /* Packet MEM-1, ONE_MIND.md 8.4.22. What MLX's allocator holds. MLX has one
  * allocator per process, so every field is the PROCESS's, not this engine's:
  * two engines in one process read the same numbers. `cache_bytes` is memory no
@@ -1000,6 +1135,8 @@ RT_STATIC_ASSERT(sizeof(rt_step_result) == 120, "rt_step_result layout");
 RT_STATIC_ASSERT(sizeof(rt_engine_stats) == 48, "rt_engine_stats layout");
 RT_STATIC_ASSERT(sizeof(rt_quant_rule) == 16, "rt_quant_rule layout");
 RT_STATIC_ASSERT(sizeof(rt_weights_desc) == 104, "rt_weights_desc layout");
+RT_STATIC_ASSERT(sizeof(rt_weight_conventions) == 48, "rt_weight_conventions layout");
+RT_STATIC_ASSERT(RT_NORM_ROLE_COUNT == 6u, "rt_weight_conventions.norm_offset holds one entry per norm role");
 RT_STATIC_ASSERT(sizeof(rt_mlx_settings) == 32, "rt_mlx_settings layout");
 RT_STATIC_ASSERT(sizeof(rt_overlap_stats) == 32, "rt_overlap_stats layout");
 RT_STATIC_ASSERT(sizeof(rt_memory_stats) == 32, "rt_memory_stats layout");

@@ -13,7 +13,8 @@
 //! a chain head written here is the same on every machine. Every run is a
 //! real run of the loop and every replay a real replay.
 
-use super::agent_held::{replays, turns};
+use super::agent_held::turns;
+use super::agent_kit::replays;
 use super::agent_kit::*;
 use super::agent_live::run_fixed;
 use om_harness::agent::sitrep::{self, facts};

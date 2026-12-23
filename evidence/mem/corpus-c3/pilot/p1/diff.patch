@@ -1,0 +1,525 @@
+diff --git a/crates/om-ir/src/regulator.rs b/crates/om-ir/src/regulator.rs
+index 663ce98e..26620f92 100644
+--- a/crates/om-ir/src/regulator.rs
++++ b/crates/om-ir/src/regulator.rs
+@@ -1476,6 +1476,13 @@ pub struct AdmitBody {
+     pub keys: KeyList,
+ }
+ 
++impl AdmitBody {
++    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
++        p64(s, self.seq.0);
++        put_keys(s, &self.keys);
++    }
++}
++
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ pub struct ObserveBody {
+     pub seq: SeqId,
+@@ -1497,6 +1504,48 @@ pub struct ObserveBody {
+     pub surprise: Surprise,
+ }
+ 
++impl ObserveBody {
++    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
++        p64(s, self.seq.0);
++        s.put(&self.key.0);
++        put_source(s, &self.source);
++        put_state(s, &self.state);
++        p64(s, self.q.to_bits());
++        popt(s, self.mu_prev.map(f64::to_bits));
++        popt(s, self.e.map(f64::to_bits));
++        match &self.law {
++            None => p8(s, 0x01),
++            Some(l) => {
++                p8(s, 0x02);
++                p64(s, l.w.to_bits());
++                p8(s, l.dir.tag());
++                p64(s, l.z_prev.to_bits());
++            }
++        }
++        put_reading(s, &self.reading);
++        match self.surprise {
++            Surprise::Absent => {}
++            Surprise::None(NoSurprise::First) => {
++                p8(s, 0x01);
++                p8(s, 0x01);
++            }
++            Surprise::None(NoSurprise::ScaleZero) => {
++                p8(s, 0x01);
++                p8(s, 0x02);
++            }
++            Surprise::None(NoSurprise::OutOfRange) => {
++                p8(s, 0x01);
++                p8(s, 0x03);
++            }
++            Surprise::Ratio { before, after } => {
++                p8(s, 0x02);
++                pi64(s, before.0);
++                pi64(s, after.0);
++            }
++        }
++    }
++}
++
+ /// Why an observation carries no probability. Not a retired value of zero.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum NoSurprise {
+@@ -1621,6 +1670,24 @@ impl OutcomeBody {
+     pub fn surprise(&self) -> OutcomeSurprise {
+         self.surprise
+     }
++    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
++        p8(s, self.point.tag());
++        pdig(s, &self.block);
++        p8(s, self.hits_bucket);
++        p8(s, self.age_bucket);
++        pi64(s, self.predicted.0);
++        p8(s, self.happened.tag());
++        match self.surprise {
++            OutcomeSurprise::OutOfRange => {
++                p8(s, 0x01);
++                p8(s, 0x03);
++            }
++            OutcomeSurprise::Nats(n) => {
++                p8(s, 0x02);
++                pi64(s, n.0);
++            }
++        }
++    }
+ }
+ 
+ /// Packet SC-1c. Most candidate predictors one scored outcome carries.
+@@ -1720,6 +1787,19 @@ impl ScoredBody {
+     pub fn scores(&self) -> &[PredictorScore] {
+         &self.scores[..self.len as usize]
+     }
++    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
++        p8(s, self.point.tag());
++        pdig(s, &self.block);
++        p8(s, self.hits_bucket);
++        p8(s, self.age_bucket);
++        p8(s, self.happened.tag());
++        p8(s, self.len);
++        for sc in self.scores() {
++            p8(s, sc.predictor.tag());
++            pi64(s, sc.predicted.0);
++            put_outcome_surprise(s, sc.surprise);
++        }
++    }
+ }
+ 
+ #[derive(Clone, Copy, Debug, PartialEq)]
+@@ -1735,6 +1815,19 @@ pub struct SkipBody {
+     pub lanes_cap: u8,
+ }
+ 
++impl SkipBody {
++    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
++        p64(s, self.seq.0);
++        s.put(&self.key.0);
++        p8(s, self.why.tag());
++        p32(s, self.drafted);
++        p32(s, self.accepted);
++        put_state(s, &self.state);
++        p8(s, self.l_cap);
++        p8(s, self.lanes_cap);
++    }
++}
++
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct ReleaseBody {
+     pub seq: SeqId,
+@@ -1742,6 +1835,13 @@ pub struct ReleaseBody {
+     pub keys: KeyList,
+ }
+ 
++impl ReleaseBody {
++    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
++        p64(s, self.seq.0);
++        put_keys(s, &self.keys);
++    }
++}
++
+ /// One draft proposal put to the admission rule (packet B1-LANE): the
+ /// proposal's header, the state the sequence was in when it was to be
+ /// verified, and the verdict. The policy compared is the receipt's own.
+@@ -1755,6 +1855,28 @@ pub struct ProposeBody {
+     pub verdict: ProposalVerdict,
+ }
+ 
++impl ProposeBody {
++    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
++        let f = self.header.fields();
++        p64(s, self.seq.0);
++        s.put(&self.key.0);
++        p8(s, f.kind.tag());
++        pdig(s, &f.model);
++        pdig(s, &f.prefix);
++        p32(s, f.prefix_len);
++        pdig(s, &f.policy);
++        p64(s, f.made_at_step);
++        p64(s, f.expires_after_steps);
++        p8(s, self.header.len());
++        pdig(s, &self.header.digest());
++        pdig(s, &self.at.model);
++        pdig(s, &self.at.prefix);
++        p32(s, self.at.prefix_len);
++        p64(s, self.at.step);
++        p8(s, self.verdict.tag());
++    }
++}
++
+ /// One decision as recorded: the decision, what the verdict returned and
+ /// would have chosen, F by option, and the throttle's reading for a
+ /// speculation decision.
+@@ -1837,6 +1959,108 @@ impl DecideBody {
+     pub fn throttle(&self) -> Option<&ThrottleRecord> {
+         self.throttle.as_ref()
+     }
++    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
++        p8(s, self.verdict.mode().tag());
++        p8(s, self.decision.point().tag());
++        match self.subject {
++            Subject::Engine => p8(s, 0x01),
++            Subject::Stream { seq, key } => {
++                p8(s, 0x02);
++                p64(s, seq.0);
++                s.put(&key.0);
++            }
++        }
++        p8(s, self.decision.len);
++        for o in self.decision.options() {
++            match o.action {
++                PlanAction::Admit { requests } => {
++                    p8(s, 0x01);
++                    p16(s, requests);
++                }
++                PlanAction::StepBudget { tokens } => {
++                    p8(s, 0x02);
++                    p32(s, tokens);
++                }
++                PlanAction::Pages { keep, spill } => {
++                    p8(s, 0x03);
++                    p32(s, keep);
++                    p32(s, spill);
++                }
++                PlanAction::Speculate { draft_len, lanes } => {
++                    p8(s, 0x04);
++                    p8(s, draft_len);
++                    p8(s, lanes);
++                }
++                PlanAction::Evict { rule, count } => {
++                    p8(s, 0x05);
++                    p8(s, rule.tag());
++                    p32(s, count);
++                }
++            }
++            p64(s, o.cost.expected_tokens);
++            p64(s, o.cost.expected_micros);
++            p32(s, o.cost.pages);
++            pi64(s, o.cost.predicted_error.0);
++            if self.decision.beta().is_some() {
++                match o.cost.info_gain {
++                    None => p8(s, 0x01),
++                    Some(g) => {
++                        p8(s, 0x02);
++                        pi64(s, g.0);
++                    }
++                }
++            }
++        }
++        p8(s, self.decision.default);
++        p8(s, self.verdict.chosen);
++        match self.verdict.proposed {
++            None => p8(s, 0x01),
++            Some(p) => {
++                p8(s, 0x02);
++                p8(s, p);
++            }
++        }
++        if let Some(beta) = self.decision.beta() {
++            let Calibration::Uncalibrated { value } = beta;
++            p8(s, 0x01);
++            pi64(s, value.0);
++            match self.decision.acceptance() {
++                None => p8(s, 0x01),
++                Some(a) => {
++                    p8(s, 0x02);
++                    pi64(s, a.0);
++                }
++            }
++        }
++        for t in self.verdict.terms() {
++            p8(s, if t.admissible { 0x02 } else { 0x01 });
++            if t.terms.is_objective() {
++                pi64(s, t.terms.cost);
++                pi64(s, t.terms.info_gain);
++                s.put(&t.terms.numer.to_le_bytes());
++                s.put(&t.terms.denom.to_le_bytes());
++            } else {
++                pi64(s, t.terms.surprise);
++                pi64(s, t.terms.tokens);
++                pi64(s, t.terms.micros);
++                pi64(s, t.terms.pages);
++                pi64(s, t.terms.total);
++            }
++        }
++        match &self.throttle {
++            None => p8(s, 0x01),
++            Some(t) => {
++                p8(s, 0x02);
++                put_state(s, &t.state);
++                put_reading(s, &t.reading);
++                p8(s, t.rule.tag());
++                put_caps(s, &t.caps_band);
++                put_caps(s, &t.caps_proportional);
++                put_caps(s, &t.caps_used);
++                put_caps(s, &t.widening);
++            }
++        }
++    }
+ }
+ 
+ /// The event a receipt records.
+@@ -1870,6 +2094,21 @@ impl EventBody {
+             EventBody::Scored(_) => EventKind::Scored,
+         }
+     }
++
++    /// The canonical encoding of the event body (the per-event production).
++    /// Writes into any sink and allocates nothing itself.
++    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
++        match self {
++            EventBody::Admit(b) => b.encode_into(s),
++            EventBody::Observe(b) => b.encode_into(s),
++            EventBody::Skip(b) => b.encode_into(s),
++            EventBody::Release(b) => b.encode_into(s),
++            EventBody::Propose(b) => b.encode_into(s),
++            EventBody::Scored(b) => b.encode_into(s),
++            EventBody::Outcome(b) => b.encode_into(s),
++            EventBody::Decide(b) => b.encode_into(s),
++        }
++    }
+ }
+ 
+ /// Everything a receipt says. Plain data; the sealed `Receipt` that wraps it
+@@ -1966,217 +2205,7 @@ impl ReceiptBody {
+         pdig(s, &self.policy);
+         pdig(s, &self.prev);
+         p64(s, self.seq);
+-        match &self.event {
+-            EventBody::Admit(b) => {
+-                p64(s, b.seq.0);
+-                put_keys(s, &b.keys);
+-            }
+-            EventBody::Observe(b) => {
+-                p64(s, b.seq.0);
+-                s.put(&b.key.0);
+-                put_source(s, &b.source);
+-                put_state(s, &b.state);
+-                p64(s, b.q.to_bits());
+-                popt(s, b.mu_prev.map(f64::to_bits));
+-                popt(s, b.e.map(f64::to_bits));
+-                match &b.law {
+-                    None => p8(s, 0x01),
+-                    Some(l) => {
+-                        p8(s, 0x02);
+-                        p64(s, l.w.to_bits());
+-                        p8(s, l.dir.tag());
+-                        p64(s, l.z_prev.to_bits());
+-                    }
+-                }
+-                put_reading(s, &b.reading);
+-                match b.surprise {
+-                    Surprise::Absent => {}
+-                    Surprise::None(NoSurprise::First) => {
+-                        p8(s, 0x01);
+-                        p8(s, 0x01);
+-                    }
+-                    Surprise::None(NoSurprise::ScaleZero) => {
+-                        p8(s, 0x01);
+-                        p8(s, 0x02);
+-                    }
+-                    Surprise::None(NoSurprise::OutOfRange) => {
+-                        p8(s, 0x01);
+-                        p8(s, 0x03);
+-                    }
+-                    Surprise::Ratio { before, after } => {
+-                        p8(s, 0x02);
+-                        pi64(s, before.0);
+-                        pi64(s, after.0);
+-                    }
+-                }
+-            }
+-            EventBody::Skip(b) => {
+-                p64(s, b.seq.0);
+-                s.put(&b.key.0);
+-                p8(s, b.why.tag());
+-                p32(s, b.drafted);
+-                p32(s, b.accepted);
+-                put_state(s, &b.state);
+-                p8(s, b.l_cap);
+-                p8(s, b.lanes_cap);
+-            }
+-            EventBody::Release(b) => {
+-                p64(s, b.seq.0);
+-                put_keys(s, &b.keys);
+-            }
+-            EventBody::Propose(b) => {
+-                let f = b.header.fields();
+-                p64(s, b.seq.0);
+-                s.put(&b.key.0);
+-                p8(s, f.kind.tag());
+-                pdig(s, &f.model);
+-                pdig(s, &f.prefix);
+-                p32(s, f.prefix_len);
+-                pdig(s, &f.policy);
+-                p64(s, f.made_at_step);
+-                p64(s, f.expires_after_steps);
+-                p8(s, b.header.len());
+-                pdig(s, &b.header.digest());
+-                pdig(s, &b.at.model);
+-                pdig(s, &b.at.prefix);
+-                p32(s, b.at.prefix_len);
+-                p64(s, b.at.step);
+-                p8(s, b.verdict.tag());
+-            }
+-            EventBody::Scored(b) => {
+-                p8(s, b.point.tag());
+-                pdig(s, &b.block);
+-                p8(s, b.hits_bucket);
+-                p8(s, b.age_bucket);
+-                p8(s, b.happened.tag());
+-                p8(s, b.len);
+-                for sc in b.scores() {
+-                    p8(s, sc.predictor.tag());
+-                    pi64(s, sc.predicted.0);
+-                    put_outcome_surprise(s, sc.surprise);
+-                }
+-            }
+-            EventBody::Outcome(b) => {
+-                p8(s, b.point.tag());
+-                pdig(s, &b.block);
+-                p8(s, b.hits_bucket);
+-                p8(s, b.age_bucket);
+-                pi64(s, b.predicted.0);
+-                p8(s, b.happened.tag());
+-                match b.surprise {
+-                    OutcomeSurprise::OutOfRange => {
+-                        p8(s, 0x01);
+-                        p8(s, 0x03);
+-                    }
+-                    OutcomeSurprise::Nats(n) => {
+-                        p8(s, 0x02);
+-                        pi64(s, n.0);
+-                    }
+-                }
+-            }
+-            EventBody::Decide(b) => {
+-                p8(s, b.verdict.mode().tag());
+-                p8(s, b.decision.point().tag());
+-                match b.subject {
+-                    Subject::Engine => p8(s, 0x01),
+-                    Subject::Stream { seq, key } => {
+-                        p8(s, 0x02);
+-                        p64(s, seq.0);
+-                        s.put(&key.0);
+-                    }
+-                }
+-                p8(s, b.decision.len);
+-                for o in b.decision.options() {
+-                    match o.action {
+-                        PlanAction::Admit { requests } => {
+-                            p8(s, 0x01);
+-                            p16(s, requests);
+-                        }
+-                        PlanAction::StepBudget { tokens } => {
+-                            p8(s, 0x02);
+-                            p32(s, tokens);
+-                        }
+-                        PlanAction::Pages { keep, spill } => {
+-                            p8(s, 0x03);
+-                            p32(s, keep);
+-                            p32(s, spill);
+-                        }
+-                        PlanAction::Speculate { draft_len, lanes } => {
+-                            p8(s, 0x04);
+-                            p8(s, draft_len);
+-                            p8(s, lanes);
+-                        }
+-                        PlanAction::Evict { rule, count } => {
+-                            p8(s, 0x05);
+-                            p8(s, rule.tag());
+-                            p32(s, count);
+-                        }
+-                    }
+-                    p64(s, o.cost.expected_tokens);
+-                    p64(s, o.cost.expected_micros);
+-                    p32(s, o.cost.pages);
+-                    pi64(s, o.cost.predicted_error.0);
+-                    if b.decision().beta().is_some() {
+-                        match o.cost.info_gain {
+-                            None => p8(s, 0x01),
+-                            Some(g) => {
+-                                p8(s, 0x02);
+-                                pi64(s, g.0);
+-                            }
+-                        }
+-                    }
+-                }
+-                p8(s, b.decision.default);
+-                p8(s, b.verdict.chosen);
+-                match b.verdict.proposed {
+-                    None => p8(s, 0x01),
+-                    Some(p) => {
+-                        p8(s, 0x02);
+-                        p8(s, p);
+-                    }
+-                }
+-                if let Some(beta) = b.decision().beta() {
+-                    let Calibration::Uncalibrated { value } = beta;
+-                    p8(s, 0x01);
+-                    pi64(s, value.0);
+-                    match b.decision().acceptance() {
+-                        None => p8(s, 0x01),
+-                        Some(a) => {
+-                            p8(s, 0x02);
+-                            pi64(s, a.0);
+-                        }
+-                    }
+-                }
+-                for t in b.verdict.terms() {
+-                    p8(s, if t.admissible { 0x02 } else { 0x01 });
+-                    if t.terms.is_objective() {
+-                        pi64(s, t.terms.cost);
+-                        pi64(s, t.terms.info_gain);
+-                        s.put(&t.terms.numer.to_le_bytes());
+-                        s.put(&t.terms.denom.to_le_bytes());
+-                    } else {
+-                        pi64(s, t.terms.surprise);
+-                        pi64(s, t.terms.tokens);
+-                        pi64(s, t.terms.micros);
+-                        pi64(s, t.terms.pages);
+-                        pi64(s, t.terms.total);
+-                    }
+-                }
+-                match &b.throttle {
+-                    None => p8(s, 0x01),
+-                    Some(t) => {
+-                        p8(s, 0x02);
+-                        put_state(s, &t.state);
+-                        put_reading(s, &t.reading);
+-                        p8(s, t.rule.tag());
+-                        put_caps(s, &t.caps_band);
+-                        put_caps(s, &t.caps_proportional);
+-                        put_caps(s, &t.caps_used);
+-                        put_caps(s, &t.widening);
+-                    }
+-                }
+-            }
+-        }
++        self.event.encode_into(s);
+     }
+ 
+     pub fn encode(&self) -> Vec<u8> {

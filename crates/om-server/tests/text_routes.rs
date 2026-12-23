@@ -16,6 +16,7 @@
 //! 2026-12-13, "P2-31: typed spans, typed chat template, chat rendering, and
 //! the text routes up to the engine hole").
 
+mod common;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Method, Request, StatusCode, Version};
@@ -29,50 +30,21 @@ use om_ir::text::{
 use om_ir::OmError;
 use om_server::engine::{AttachFact, BackendInfo, EngineKind};
 use om_server::{
-    serve, EngineHandle, Event, FinishReason, GenerateRequest, ServerConfig, Submission, TextEdge,
+    EngineHandle, Event, FinishReason, GenerateRequest, ServerConfig, Submission, TextEdge,
     TextRoute,
 };
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpListener;
-use tokio::sync::oneshot;
-use tokio::task::JoinHandle;
 
 type HttpClient = Client<HttpConnector, Full<Bytes>>;
 
+use common::post;
+
 const WAIT: Duration = Duration::from_secs(10);
 
-struct Running {
-    addr: SocketAddr,
-    stop: Option<oneshot::Sender<()>>,
-    task: JoinHandle<std::io::Result<()>>,
-}
-
-impl Running {
-    async fn shutdown(mut self) {
-        let _ = self.stop.take().expect("shutdown once").send(());
-        tokio::time::timeout(WAIT, self.task)
-            .await
-            .expect("serve returns after shutdown")
-            .expect("serve task")
-            .expect("serve result");
-    }
-}
-
-async fn start(engine: EngineHandle, cfg: ServerConfig) -> Running {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let (stop, stopped) = oneshot::channel::<()>();
-    let task = tokio::spawn(serve(listener, engine, cfg, async move {
-        let _ = stopped.await;
-    }));
-    Running {
-        addr,
-        stop: Some(stop),
-        task,
-    }
-}
+// `Running` and `start` are shared with `transport.rs` via `tests/common`.
+type Running = common::serve::Running;
+use common::serve::start;
 
 fn client(version: Version) -> HttpClient {
     let mut b = Client::builder(TokioExecutor::new());
@@ -80,15 +52,6 @@ fn client(version: Version) -> HttpClient {
         b.http2_only(true);
     }
     b.build_http()
-}
-
-fn post(addr: SocketAddr, path: &str, body: &str) -> Request<Full<Bytes>> {
-    Request::builder()
-        .method(Method::POST)
-        .uri(format!("http://{addr}{path}"))
-        .header("content-type", "application/json")
-        .body(Full::new(Bytes::from(body.to_owned())))
-        .unwrap()
 }
 
 /// Status and parsed JSON body of the answer to one POST.
@@ -551,7 +514,7 @@ async fn both_text_routes_answer_the_engine_hole_with_no_engine_linked_over_both
             );
         }
     }
-    srv.shutdown().await;
+    srv.shutdown().await.expect("serve result");
 }
 
 #[tokio::test]
@@ -583,7 +546,7 @@ async fn a_request_refused_by_the_renderer_gets_422_with_the_feature_and_never_r
             "message": "invalid request: message role is not one the chat template knows (role=developer, known=system|user|assistant|tool)"
         }})
     );
-    srv.shutdown().await;
+    srv.shutdown().await.expect("serve result");
 }
 
 // ---- the reply half: the test sits in the engine's place ------------------------------------------
@@ -706,7 +669,7 @@ async fn a_completion_reply_is_the_text_of_the_ids_without_the_stop_id_and_count
             "{v:?}"
         );
     }
-    srv.shutdown().await;
+    srv.shutdown().await.expect("serve result");
 }
 
 #[tokio::test]
@@ -761,7 +724,7 @@ async fn a_chat_reply_is_an_assistant_message_and_a_length_end_inside_a_characte
             },
         })
     );
-    srv.shutdown().await;
+    srv.shutdown().await.expect("serve result");
 }
 
 #[tokio::test]
@@ -875,7 +838,7 @@ async fn ids_that_cannot_be_written_or_an_end_that_contradicts_them_fail_with_a_
         parse(&bytes)["error"]["message"],
         "sched.submit: the waiting queue is full (waiting=1)"
     );
-    srv.shutdown().await;
+    srv.shutdown().await.expect("serve result");
 }
 
 #[tokio::test]
@@ -940,7 +903,7 @@ async fn a_streamed_chat_reply_is_role_then_text_then_the_end_with_usage_then_do
         }
         assert_eq!(text, "aéabc", "{v:?}");
     }
-    srv.shutdown().await;
+    srv.shutdown().await.expect("serve result");
 }
 
 /// As [`play`], with every event sent only after the edge has taken the one
@@ -999,7 +962,7 @@ async fn a_character_sent_one_byte_at_a_time_is_one_chunk_and_an_id_with_no_text
         })
         .collect();
     assert_eq!(pieces, [("a", None), ("é", None), ("", Some("stop"))]);
-    srv.shutdown().await;
+    srv.shutdown().await.expect("serve result");
 }
 
 #[tokio::test]
@@ -1134,7 +1097,7 @@ async fn a_streamed_completion_has_no_role_chunk_and_a_failure_ends_it_without_d
     let events = data_events(&bytes);
     let last: serde_json::Value = serde_json::from_str(events.last().unwrap()).unwrap();
     assert_eq!(last["error"]["code"], "engine_gone");
-    srv.shutdown().await;
+    srv.shutdown().await.expect("serve result");
 }
 
 #[tokio::test]
@@ -1162,7 +1125,7 @@ async fn a_client_that_leaves_a_text_stream_closes_the_engines_event_channel() {
     tokio::time::timeout(WAIT, sub.events.closed())
         .await
         .expect("the edge dropped the receiver when the client left");
-    srv.shutdown().await;
+    srv.shutdown().await.expect("serve result");
 }
 
 #[tokio::test]
@@ -1199,7 +1162,7 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(resp.headers()["allow"], "GET");
-    srv.shutdown().await;
+    srv.shutdown().await.expect("serve result");
     // An engine that states the most positions a request may take: the entry
     // carries it, under the name the harness reads. One that states none
     // adds nothing.
@@ -1254,7 +1217,7 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
             parse(&bytes)["engine"]["facts"],
             serde_json::json!([{"name": "page_tokens", "value": "64", "source": "a source"}])
         );
-        srv.shutdown().await;
+        srv.shutdown().await.expect("serve result");
     }
     for cfg in [cfg_with(small_edge()), ServerConfig::default()] {
         let srv = start(EngineHandle::unlinked(), cfg).await;
@@ -1265,7 +1228,7 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
                 serde_json::json!({"object": "list", "data": []})
             )
         );
-        srv.shutdown().await;
+        srv.shutdown().await.expect("serve result");
     }
 }
 
@@ -1339,7 +1302,7 @@ async fn the_real_files_served_answer_the_engine_hole_on_both_text_routes() {
         assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{path}");
         assert_eq!(json["error"]["hole"], "H-ENGINE-01", "{path}");
     }
-    srv.shutdown().await;
+    srv.shutdown().await.expect("serve result");
 }
 
 /// mlx-lm's own greedy continuation of conversation b02 (user "Hello") on
@@ -1397,7 +1360,7 @@ async fn the_real_files_write_mlx_lms_recorded_ids_as_the_reply_a_person_would_r
         j["om"]["egress"],
         serde_json::json!({"ids": 9, "bytes": 32, "special_ids": 0, "bytes_held": 0})
     );
-    srv.shutdown().await;
+    srv.shutdown().await.expect("serve result");
 }
 
 // ---- packet SC-3: the request's lane --------------------------------------------------------------
@@ -1500,5 +1463,5 @@ async fn the_generate_route_submits_the_lane_defaults_to_interactive_and_refuses
         }
         assert!(rx.try_recv().is_err(), "a refused lane is never submitted");
     }
-    srv.shutdown().await;
+    srv.shutdown().await.expect("serve result");
 }

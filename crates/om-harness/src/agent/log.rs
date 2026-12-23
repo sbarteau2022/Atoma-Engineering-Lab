@@ -36,7 +36,7 @@
 //! plan chain: an edit, a truncation or a reordering relative to a head the
 //! caller holds, and nothing more.
 
-use crate::digest::sha256;
+use crate::digest::{frame_bytes, sha256};
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{
     Disposition, EntryKind, InputPoint, LoopEntryBody, LoopOutcome, ENTRY_MAGIC,
@@ -122,14 +122,6 @@ impl LoopReceipt {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoopLog {
     entries: Vec<LoopReceipt>,
-}
-
-fn frame_bytes(body: &[u8], digest: &Digest32) -> Vec<u8> {
-    let mut out = Vec::with_capacity(body.len() + 36);
-    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
-    out.extend_from_slice(body);
-    out.extend_from_slice(&digest.0);
-    out
 }
 
 fn header_bytes() -> Vec<u8> {
@@ -290,6 +282,11 @@ impl LoopLog {
         let mut user_turns_seen: u32 = 0;
         // Packet HAR-YIELD: the model turn of the last text yield entry.
         let mut text_yield_seen: Option<u32> = None;
+        // Packet COORD-1: the last redesign and the last bus message each
+        // way.
+        let mut redesigns_seen: u32 = 0;
+        let mut sent_seen: u32 = 0;
+        let mut taken_seen: u32 = 0;
         while pos < bytes.len() {
             let index = log.entries.len();
             let frame_at = pos;
@@ -472,6 +469,27 @@ impl LoopLog {
                         ));
                     }
                     text_yield_seen = Some(y.turn);
+                }
+                // Packet COORD-1: redesigns numbered in order; each
+                // direction of the bus counts its messages from 1 without
+                // a gap.
+                EntryKind::Redesign { number, .. } => {
+                    if *number != redesigns_seen + 1 {
+                        return Err(place("a redesign that is not the next redesign"));
+                    }
+                    redesigns_seen = *number;
+                }
+                EntryKind::Outbox { seq, .. } => {
+                    if *seq != sent_seen + 1 {
+                        return Err(place("an outbox entry that is not the next sent message"));
+                    }
+                    sent_seen = *seq;
+                }
+                EntryKind::Inbox { seq, .. } => {
+                    if *seq != taken_seen + 1 {
+                        return Err(place("an inbox entry that is not the next taken message"));
+                    }
+                    taken_seen = *seq;
                 }
                 EntryKind::Close { .. } => {}
             }

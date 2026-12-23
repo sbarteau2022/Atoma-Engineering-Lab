@@ -1,0 +1,34 @@
+   Compiling om-engine-sys v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-engine-sys)
+   Compiling om-intel v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-intel)
+   Compiling om-core v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-core)
+   Compiling om-drive v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-drive)
+   Compiling om-server v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-server)
+   Compiling om-discover v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-discover)
+    Finished `release` profile [optimized] target(s) in 33.89s
+     Running tests/overlap.rs (/Users/alexbutkovich/dev/targets/res/release/build/om-server/329c0ca9cbfe05ac/out/overlap-329c0ca9cbfe05ac)
+
+running 3 tests
+test at_4bit_a_sequence_that_ends_leaves_what_it_leaves_without_the_overlap ... OM_MLX_MODEL_4BIT Length: 12 tokens, OverlapStats { on: true, held: false, enqueued: 22, used: 20, dropped: 2 }
+OM_MLX_MODEL_4BIT StopToken(23): 5 tokens, OverlapStats { on: true, held: false, enqueued: 15, used: 13, dropped: 2 }
+OM_MLX_MODEL_4BIT Cancel(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+OM_MLX_MODEL_4BIT Deadline(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+ok
+test at_8bit_a_sequence_that_ends_leaves_what_it_leaves_without_the_overlap ... OM_MLX_MODEL_8BIT Length: 12 tokens, OverlapStats { on: true, held: false, enqueued: 22, used: 20, dropped: 2 }
+OM_MLX_MODEL_8BIT StopToken(198): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+OM_MLX_MODEL_8BIT Cancel(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+OM_MLX_MODEL_8BIT Deadline(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+ok
+test the_overlap_and_the_content_check_refuse_each_other_and_a_late_change ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.70s
+
+     Running tests/rows.rs (/Users/alexbutkovich/dev/targets/res/release/build/om-server/ad291b89e7803be7/out/rows-ad291b89e7803be7)
+
+running 2 tests
+test at_4bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... OM_MLX_MODEL_4BIT: 200 sequence steps in 42 passes equal the same steps alone
+ok
+test at_8bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... OM_MLX_MODEL_8BIT: 200 sequence steps in 42 passes equal the same steps alone
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 38.46s
+

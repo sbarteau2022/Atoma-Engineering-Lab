@@ -1,0 +1,181 @@
+om-loop task set v1
+task dag-chunk-page-edges
+source commit 64b7806ad1c00c93dd04bcb1574abe4c0645f627ebb1ae68174541f054dffd25 patches/dag-chunk-page-edges.patch 3a8e3c8c65d7b5606112d3f387bcac628f9440ad1d63a6401e91dd5b84e7559d
+gate gates/dag-chunk-page-edges.txt 95d3e0ffd7500cd2be9f4309a3e7285619d500ce2c8406060c8876e6a3fc9ac6
+text 640
+om-dag's prefill chunk plan does not cut at page edges.
+
+chunk_ends cuts a prompt at every span start and then every `chunk` ids
+inside a span, so once a span starts off a page boundary none of the
+following cuts land on a page edge. Page-aligned reuse and recurrent
+checkpoints need a cut at every multiple of `chunk` (the page edges), and
+every span end must stay a cut too. The plan must stay prefix-local: the
+cuts up to a span's end depend only on that span and those before it.
+
+The test chunk::tests::cuts_fall_at_every_chunk_edge_and_every_span_end in
+crates/om-dag/src/chunk.rs fails today. Make it pass without changing the
+test.
+
+task freeze-claims-table
+source commit 467f90287eed39b96c04fbaff1e455cf1e64805ba19bad53d81a1b3b1556322b patches/freeze-claims-table.patch 994f664d3211ede11533b4d63793b2469e64325d4f969c0a71965dc6a03f5420
+gate gates/freeze-claims-table.txt 435be44e38895e33975a490403227e42f89b568737407317ea82ea9ee507e2c6
+text 817
+om-freeze reads the claims table of a document wrongly in three ways.
+
+- A claim row whose Row cell is not a ledger id (R-###) is skipped, so a
+  claim that cites no ledger row passes the check instead of failing.
+- The claims subsection (§9.1) is supposed to end at the next heading, but
+  a ### heading that comes before a later ## heading is not seen as its end.
+- The ledger reader (doc.rs, check G-DOC-3) can pick up rows of the claims
+  table as ledger rows, or drop malformed ledger rows silently.
+
+The tests in crates/om-freeze/tests/claims.rs and tests/doc.rs
+(a_claim_citing_no_row_id_fails_by_name,
+a_later_subsection_ends_the_claims_table,
+the_claims_table_is_never_read_as_ledger,
+k5_the_claims_table_is_not_ledger_and_a_malformed_row_is_still_checked)
+fail today. Make them pass without changing them.
+
+task freeze-wiring-fixed-point
+source commit 543b4c37c89f577cdd3abf100d81e05cb5a830ed8f0be8230a69e3ad4302d95c patches/freeze-wiring-fixed-point.patch 54d6f730629b79a28558359634ac57546ad94fa4f3eb9fa727a4a0407677f4ef
+gate gates/freeze-wiring-fixed-point.txt 090169d0c514a5ec85f413448ddd98efb8a61dbee3aee88635903fc2f34a9e5c
+text 457
+The wiring check (G-WIRE) in om-freeze counts dead modules as wired.
+
+Two modules that call only each other, and that nothing reachable from the
+crate root calls, are both reported as wired, because each has a caller.
+Only a caller that is itself live (the root, or a module already found
+wired) should count.
+
+The test modules_that_call_only_each_other_are_not_wired in
+crates/om-freeze/tests/wiring.rs fails today. Make it pass without changing
+the test.
+
+task harness-wall-cut-clock
+source commit a4b621c3a8c220496d17fc96d84d5d8f8a5d681c324b4bb7d018dbf5f6c0b435 patches/harness-wall-cut-clock.patch 8723c1d67219c2ab10ba0a0e5ecff5ce1c8513450c1249823e6035661da48b85
+gate gates/harness-wall-cut-clock.txt d889b8343b15b6bfa8fb087b914ef192d9edd5ce8060bf3572083aa2b1bfc41f
+text 780
+Live runs of the agent harness cannot be replayed against their recordings
+when a tool call is cut short by the run's own time limit.
+
+When the run's wall stops a tool call, the result shown to the model says
+the call timed out and gives the time that was left, which is a clock
+reading. Under the live policy that number differs from run to run, so the
+next request never matches a recording of an earlier run. A call stopped by
+the run's wall should be shown the run's wall (a constant of the plan), not
+the time left; a call that hits its own per-call limit is unchanged.
+
+The test agent_live::f_l9_a_call_cut_by_the_wall_is_shown_no_clock_reading
+in crates/om-harness/tests/suite/agent_live.rs fails today and states the
+expected text. Make it pass without changing the test.
+
+task intel-attention-facts
+source commit c386186101c56910955ad19200f4f858a71d39c10fc0d1732b670799824ae961 patches/intel-attention-facts.patch b774e9f83aa28afc49cfc6b77f17ac042fe139e18fcc77d885a60865608159e1
+gate gates/intel-attention-facts.txt 9332d32e3dc9b924f20469f7b2c738267edc7c7b7109866a55b552eb00ce65b8
+text 701
+om-intel binds a model to a kernel even when facts the kernel needs are
+missing.
+
+Rule AI-K1 decides whether a model may run on a kernel. A kernel is handed,
+for every attention layer, its query head count, attention scale and
+position scheme, and has no value for "unknown" in any of them. Today a
+layer that leaves one of these open (or marks it not applicable) passes
+AI-K1, so a hand-built or partly read model is treated as complete. It
+should be a refusal that names the first such layer and the fact. Layers
+without attention are not asked; the other optional facts must not change
+AI-K1's outcome.
+
+The tests in crates/om-intel/tests/facts.rs fail today. Make them pass
+without changing them.
+
+task regulator-negative-terms
+source commit 0ac3ed10d27b193bd0afdf357d4532cbb7e2931003d3f84abf7215c335670827 patches/regulator-negative-terms.patch 85e135eb4d6d1fd4b586b29805ac7182110882ffd1329f1eae62b569285882bb
+gate gates/regulator-negative-terms.txt d1ecbd58233353c93a4337c0940fe6a4ef8c2554106e34420ccdc4aea1214a80
+text 995
+The regulator's benefit and objective code accepts inputs it should refuse.
+
+- information_gain accepts a negative P- (a variance), and with it a
+  negative information gain.
+- objective accepts a negative information gain I and a negative beta.
+- A Verdict can be built whose terms are not all of the decision's receipt
+  version, which encodes to bytes that decode to a different verdict; and a
+  version-1 decision can carry an information gain its receipt has no
+  field for, so the value silently disappears.
+- per_token is documented as a floor but rounds toward zero, which is
+  wrong for a negative value.
+
+Each of these should be a refusal that names its cause. The tests in
+crates/om-regulator/tests/objective.rs and tests/benefit.rs
+(a_negative_information_gain_or_beta_is_refused,
+a_version_one_decision_with_an_information_gain_is_refused,
+a_verdict_whose_terms_are_not_of_the_decisions_version_is_refused,
+refusals_name_the_cause) fail today. Make them pass without changing them.
+
+task regulator-out-of-plan-sizes
+source commit b98507b791566237a2b8ad736eec6620c5e45238a8149a4ca4c092a687ddbc26 patches/regulator-out-of-plan-sizes.patch 861ff2fccb67f4e94823d51de4973bdd95595c4d8829588e2f1ebfe5d6a6b716
+gate gates/regulator-out-of-plan-sizes.txt 104910210b8a91be6946bff33d0694297e04c4373b1308a7e82a7cfafaadaa9f
+text 715
+om-regulator hides two out-of-range values instead of refusing them.
+
+1. In retired.rs, a distance that does not fit in Q32.31 is quietly clamped
+   to the largest value, so a caller cannot tell a huge distance from a
+   real one. It should be refused, by name.
+2. In hold.rs, the RoundOutOfPlan refusal cannot report the true width and
+   length of a round when they are larger than its fields hold, and the
+   chosen index is narrowed without a check.
+
+The tests a_distance_outside_q32_31_is_refused_by_name_not_clamped
+(tests/retired.rs) and hold_refusals_fail_closed (tests/hold.rs) in
+crates/om-regulator say what is expected; they do not build or do not pass
+today. Make them pass without changing the tests.
+
+task regulator-surprise-out-of-range
+source commit d8192a045f85b57c7844f9ce11cce52c40f0cf6abec64dfd92afec29dcded2f0 patches/regulator-surprise-out-of-range.patch 1587379541dc33b46d7d5069021ee0cd897ac5f42d9c163509fda50feb223620
+gate gates/regulator-surprise-out-of-range.txt df1dde0bf68d2eaf31dbc03941e2ca624b253849893e3821b83ee8fa21e11303
+text 710
+The regulator stops working once it predicts well.
+
+After a run of correctly predicted outcomes the scale tightens, and
+observe() starts returning an error when the probability of an outcome is
+below what Q32.31 can hold. That is the steady state of a regulator that
+predicts well, so the run dies exactly when things are going right. Such an
+outcome should be recorded as having no surprise value, for its own stated
+reason, and the regulator should go on; nothing may be clamped.
+
+The tests a_surprising_outcome_lifts_and_a_predicted_one_reads_flat and
+the_two_no_value_cases_emit_none_and_do_not_step in
+crates/om-regulator/tests/retired.rs do not build or pass today. Make them
+pass without changing them.
+
+task sched-admit-after-preempt
+source commit 165ae1815fece51360fff740a3544d6f4a6c72051c09ea2751518beed65d3e51 patches/sched-admit-after-preempt.patch 335911d5f4e3034f91600f9739a3bc86ece9447f284c76b044b8c0036e5c92da
+gate gates/sched-admit-after-preempt.txt 8b92e6167cd548f92b516dd1c7e31d98e2e6ae4dca40d38e607e34204db7baf0
+text 612
+The om-sched core sometimes answers "stalled" while requests are waiting.
+
+Under a random workload (several live requests, restarts, cancels, adopted
+blocks), a step that preempts the last running request to free pages
+answers no step at all although other requests are waiting to be admitted.
+The run loop that drives the core treats that answer as a fault. A step
+must never come back empty while there is work waiting.
+
+The test machine::fuzz_tests::fuzz in crates/om-sched/src/machine/fuzz_tests.rs
+fails today with "the core answered no step while work was waiting". Make
+it pass without changing the test.
+
+task torus-hold-q32-range
+source commit d7801acfd24eb93f686b3196a5a3288eb771762ecf01408b0281e471188113ff patches/torus-hold-q32-range.patch 3cd9d5acabb1bc093a9a99e4cbfcb59a02484ac5a035a96a04956344723bfe4b
+gate gates/torus-hold-q32-range.txt 0d6345a26f926c41bb2cddc507f5cbc3ec1fc880697252f82c7116d850ded64e
+text 506
+om-torus's hold clamps an amplitude that is out of range instead of
+refusing it.
+
+An amplitude past the Q32.31 fixed-point range is accepted by the hold and
+only clamped, silently, when it is read back. It should be refused when it
+enters the hold, and at recall, by name.
+
+The tests hold::tests::an_amplitude_past_the_fixed_point_range_is_refused_at_entry
+and hold::tests::x6_absorbed_is_evicted_and_unabsorbed_is_held in
+crates/om-torus/src/hold.rs fail today. Make them pass without changing the
+tests.
+

@@ -312,6 +312,76 @@ pub struct OverlapStats {
     pub dropped: u64,
 }
 
+/// The persistent step program (`rt_engine_set_step_program`, packet
+/// T-S1a): `Compiled` runs a single-token greedy step of one sequence as a
+/// program traced once per key and replayed after; `Fused` is `Compiled`
+/// with each layer's projections that read one input (q|k|v, gate|up, the
+/// gated-delta input projections) stacked into one launch; `Off` builds every
+/// step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StepProgram {
+    #[default]
+    Off,
+    Compiled,
+    Fused,
+}
+
+/// The step program's setting and counts: `programs` keys traced, `steps`
+/// steps that ran through one, `traces` traces MLX made for them, `stacked`
+/// projection groups `Fused` stacked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StepProgramStats {
+    pub mode: StepProgram,
+    pub programs: u64,
+    pub steps: u64,
+    pub traces: u64,
+    pub stacked: u64,
+}
+
+/// The math of the executor's transcendental ops (`rt_engine_set_math`,
+/// packet T-S1c): `Library` is MLX's own; `Pinned` computes silu, swiglu,
+/// x * sigmoid(gate) and the gated-delta gates with the pinned functions of
+/// `native/rt/rt_pmath.h` (IEEE add, multiply and fma only), the same code
+/// on the CPU and the GPU and not fused by a compiled step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Math {
+    #[default]
+    Library,
+    Pinned,
+    /// Pinned math plus the exact quantized matrix-vector product in every
+    /// quantized product of the step (packet T-S1d, ONE_MIND 3.4.5.4).
+    Exact,
+}
+
+/// How a verify pass keeps the gated-delta state of its rows (packet
+/// GDN-REPLAY, ONE_MIND 3.4.5.6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GdnVerify {
+    /// The state after every row is kept; the accepted row's is committed (U-1).
+    #[default]
+    Keep,
+    /// No row's state is kept: the accepted rows are replayed from the state
+    /// before the pass at commit (llama.cpp d35dc4d, #31669).
+    Replay,
+}
+
+/// The verify mode and what replay has run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GdnVerifyStats {
+    pub mode: GdnVerify,
+    /// Verify passes committed by replay.
+    pub replays: u64,
+    /// Row updates those replays ran (accepted + 1 a pass).
+    pub replayed_rows: u64,
+}
+
+/// The math setting and the pinned ops the executor has put in its graphs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MathStats {
+    pub mode: Math,
+    pub pinned_nodes: u64,
+}
+
 /// A snapshot's bytes, kept by the arrays they were computed into
 /// ([`Engine::lease_snapshot`]). Does not depend on the engine and may be read
 /// on another thread.
@@ -820,9 +890,10 @@ mod sys {
             ctx: *mut c_void,
             err: *mut abi::rt_error,
         ) -> *mut RtEngine;
-        fn rt_engine_create_mlx(
+        fn rt_engine_create_mlx_conv(
             model: *const abi::rt_model_desc,
             weights: *const abi::rt_weights_desc,
+            conventions: *const abi::rt_weight_conventions,
             settings: *const abi::rt_mlx_settings,
             pool: *const abi::rt_pool_desc,
             on_complete: Option<CompleteFn>,
@@ -955,6 +1026,44 @@ mod sys {
             rows: *mut u64,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_engine_set_step_program(
+            engine: *mut RtEngine,
+            mode: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_step_program_get(
+            engine: *const RtEngine,
+            mode: *mut u32,
+            programs: *mut u64,
+            steps: *mut u64,
+            traces: *mut u64,
+            stacked: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_set_math(engine: *mut RtEngine, mode: u32, err: *mut abi::rt_error) -> i32;
+        fn rt_engine_math_get(
+            engine: *const RtEngine,
+            mode: *mut u32,
+            pinned_nodes: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_set_gdn_verify(
+            engine: *mut RtEngine,
+            mode: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_gdn_verify_get(
+            engine: *const RtEngine,
+            mode: *mut u32,
+            replays: *mut u64,
+            replayed_rows: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_rows_joined_get(
+            engine: *const RtEngine,
+            joined: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_engine_memory_get(
             engine: *const RtEngine,
             out: *mut abi::rt_memory_stats,
@@ -1072,20 +1181,23 @@ mod sys {
     pub fn create_mlx(
         model: &abi::rt_model_desc,
         weights: &abi::rt_weights_desc,
+        conventions: &abi::rt_weight_conventions,
         settings: &abi::rt_mlx_settings,
         pool: &abi::rt_pool_desc,
         err: &mut abi::rt_error,
     ) -> Option<Handle> {
         // SAFETY: every argument is a reference, so valid and aligned for the
-        // call. The pointer fields of `model`, `weights` and `settings` point
+        // call; `conventions` holds no pointer. The pointer fields of `model`,
+        // `weights` and `settings` point
         // into a `RawModel`, a `RawWeights` and a vector of C strings that
         // the caller holds across the call; the header states that the engine
         // reads them during this call only and copies what it keeps. No
         // callback and a null context, as in `create`.
         let p = unsafe {
-            rt_engine_create_mlx(
+            rt_engine_create_mlx_conv(
                 model,
                 weights,
+                conventions,
                 settings,
                 pool,
                 None,
@@ -1383,6 +1495,58 @@ mod sys {
         unsafe { rt_engine_rows_get(h.0.as_ptr(), passes, rows, err) }
     }
 
+    pub fn set_step_program(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_step_program(h.0.as_ptr(), mode, err) }
+    }
+
+    pub fn step_program_get(
+        h: &Handle,
+        out: &mut (u32, u64, u64, u64, u64),
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: `h` is live; the five counters and `err` are exclusive
+        // references, each written once by the callee.
+        unsafe {
+            rt_engine_step_program_get(
+                h.0.as_ptr(),
+                &mut out.0,
+                &mut out.1,
+                &mut out.2,
+                &mut out.3,
+                &mut out.4,
+                err,
+            )
+        }
+    }
+
+    pub fn set_math(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_math(h.0.as_ptr(), mode, err) }
+    }
+
+    pub fn math_get(h: &Handle, out: &mut (u32, u64), err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; the two outputs and `err` are exclusive
+        // references, each written once by the callee.
+        unsafe { rt_engine_math_get(h.0.as_ptr(), &mut out.0, &mut out.1, err) }
+    }
+
+    pub fn set_gdn_verify(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_gdn_verify(h.0.as_ptr(), mode, err) }
+    }
+
+    pub fn gdn_verify_get(h: &Handle, out: &mut (u32, u64, u64), err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; the three outputs and `err` are exclusive
+        // references, each written once by the callee.
+        unsafe { rt_engine_gdn_verify_get(h.0.as_ptr(), &mut out.0, &mut out.1, &mut out.2, err) }
+    }
+
+    pub fn rows_joined_get(h: &Handle, joined: &mut u64, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; the other two are exclusive references.
+        unsafe { rt_engine_rows_joined_get(h.0.as_ptr(), joined, err) }
+    }
+
     pub fn memory_get(h: &Handle, out: &mut abi::rt_memory_stats, err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live; `out` and `err` are exclusive references.
         unsafe { rt_engine_memory_get(h.0.as_ptr(), out, err) }
@@ -1438,6 +1602,7 @@ pub struct Engine {
     /// Kept alive for the engine's life although the engine copies it.
     _model: RawModel,
     vocab: u32,
+    hidden: u32,
     caps: Caps,
     /// One stamp per page slot, changed every time this binding lets the
     /// engine write the slot: an allocation, a free, [`Engine::write_page`], or a
@@ -1478,7 +1643,7 @@ impl Engine {
         let mut err = blank_error();
         let handle = sys::create(raw.raw(), &pool_desc, &mut err)
             .ok_or_else(|| engine_error("create", err.status, &err))?;
-        Engine::opened(handle, raw, model.vocab_size)
+        Engine::opened(handle, raw, (model.vocab_size, model.hidden_size))
     }
 
     /// Creates an engine that runs `model` with real weights on the MLX
@@ -1557,16 +1722,21 @@ impl Engine {
         let handle = sys::create_mlx(
             raw.raw(),
             raw_weights.raw(),
+            raw_weights.conventions(),
             &raw_settings,
             &pool_desc,
             &mut err,
         )
         .ok_or_else(|| engine_error("create_mlx", err.status, &err))?;
-        Engine::opened(handle, raw, model.vocab_size)
+        Engine::opened(handle, raw, (model.vocab_size, model.hidden_size))
     }
 
     /// Reads the capabilities of a new engine and wraps it.
-    fn opened(handle: sys::Handle, raw: RawModel, vocab: u32) -> Result<Engine, OmError> {
+    fn opened(
+        handle: sys::Handle,
+        raw: RawModel,
+        (vocab, hidden): (u32, u32),
+    ) -> Result<Engine, OmError> {
         let mut err = blank_error();
         let mut caps = abi::rt_engine_caps {
             abi_version: 0,
@@ -1617,6 +1787,7 @@ impl Engine {
         Ok(Engine {
             handle,
             vocab,
+            hidden,
             _model: raw,
             write_stamps: vec![0; caps.page_count as usize],
             capture: false,
@@ -1717,6 +1888,36 @@ impl Engine {
         Ok((passes, rows))
     }
 
+    /// Turns the persistent step program on or off
+    /// (`rt_engine_set_step_program`, packet T-S1a). The engine refuses with
+    /// `BUSY` once a step has been submitted or with the overlapped step on,
+    /// and with `UNSUPPORTED` on an executor that has no step program.
+    pub fn set_step_program(&mut self, mode: StepProgram) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let raw = match mode {
+            StepProgram::Off => abi::RT_STEP_PROGRAM_OFF,
+            StepProgram::Compiled => abi::RT_STEP_PROGRAM_COMPILED,
+            StepProgram::Fused => abi::RT_STEP_PROGRAM_FUSED,
+        };
+        let status = sys::set_step_program(&mut self.handle, raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_step_program", status, &err));
+        }
+        Ok(())
+    }
+
+    /// How many of those passes, discarded ones included, had to copy their
+    /// sequences' recurrent states side by side
+    /// (`rt_engine_rows_joined_get`, packet GDB).
+    pub fn passes_joined(&self) -> Result<u64, OmError> {
+        let (mut joined, mut err) = (0, blank_error());
+        let status = sys::rows_joined_get(&self.handle, &mut joined, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("passes_joined", status, &err));
+        }
+        Ok(joined)
+    }
+
     /// Bounds the freed buffers MLX keeps for reuse on this engine's behalf
     /// (`rt_engine_set_cache_limit`, packet MEM-1). Before the first step.
     pub fn set_cache_limit(&mut self, bytes: u64) -> Result<(), OmError> {
@@ -1726,6 +1927,114 @@ impl Engine {
             return Err(engine_error("set_cache_limit", status, &err));
         }
         Ok(())
+    }
+
+    /// The step program's setting and counts (`rt_engine_step_program_get`).
+    pub fn step_program_stats(&self) -> Result<StepProgramStats, OmError> {
+        let (mut raw, mut err) = ((0u32, 0u64, 0u64, 0u64, 0u64), blank_error());
+        let status = sys::step_program_get(&self.handle, &mut raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("step_program_stats", status, &err));
+        }
+        let mode = match raw.0 {
+            abi::RT_STEP_PROGRAM_OFF => StepProgram::Off,
+            abi::RT_STEP_PROGRAM_COMPILED => StepProgram::Compiled,
+            abi::RT_STEP_PROGRAM_FUSED => StepProgram::Fused,
+            other => {
+                return Err(OmError::Refused(format!(
+                    "engine.step_program_stats: the engine reports a mode this crate does not know (mode={other})"
+                )))
+            }
+        };
+        Ok(StepProgramStats {
+            mode,
+            programs: raw.1,
+            steps: raw.2,
+            traces: raw.3,
+            stacked: raw.4,
+        })
+    }
+
+    /// Sets the math of the executor's transcendental ops
+    /// (`rt_engine_set_math`, packet T-S1c). The engine refuses with `BUSY`
+    /// once a step has been submitted, and with `UNSUPPORTED` on an executor
+    /// that has no pinned math.
+    pub fn set_math(&mut self, mode: Math) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let raw = match mode {
+            Math::Library => abi::RT_MATH_LIBRARY,
+            Math::Pinned => abi::RT_MATH_PINNED,
+            Math::Exact => abi::RT_MATH_EXACT,
+        };
+        let status = sys::set_math(&mut self.handle, raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_math", status, &err));
+        }
+        Ok(())
+    }
+
+    /// The math setting and the pinned ops built (`rt_engine_math_get`).
+    pub fn math_stats(&self) -> Result<MathStats, OmError> {
+        let (mut raw, mut err) = ((0u32, 0u64), blank_error());
+        let status = sys::math_get(&self.handle, &mut raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("math_stats", status, &err));
+        }
+        let mode = match raw.0 {
+            abi::RT_MATH_LIBRARY => Math::Library,
+            abi::RT_MATH_PINNED => Math::Pinned,
+            abi::RT_MATH_EXACT => Math::Exact,
+            other => {
+                return Err(OmError::Refused(format!(
+                    "engine.math_stats: the engine reports a math this crate does not know (mode={other})"
+                )))
+            }
+        };
+        Ok(MathStats {
+            mode,
+            pinned_nodes: raw.1,
+        })
+    }
+
+    /// How a verify pass keeps the gated-delta state of its rows
+    /// (`rt_engine_set_gdn_verify`, packet GDN-REPLAY): `Keep` keeps every
+    /// row's state, `Replay` keeps the inputs and replays the accepted rows at
+    /// commit. Both commit the same bits. `BUSY` while a step is in flight,
+    /// `UNSUPPORTED` for `Replay` on an executor with no verify pass.
+    pub fn set_gdn_verify(&mut self, mode: GdnVerify) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let raw = match mode {
+            GdnVerify::Keep => abi::RT_GDN_VERIFY_KEEP,
+            GdnVerify::Replay => abi::RT_GDN_VERIFY_REPLAY,
+        };
+        let status = sys::set_gdn_verify(&mut self.handle, raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_gdn_verify", status, &err));
+        }
+        Ok(())
+    }
+
+    /// The verify mode and the replays run (`rt_engine_gdn_verify_get`).
+    pub fn gdn_verify_stats(&self) -> Result<GdnVerifyStats, OmError> {
+        let (mut raw, mut err) = ((0u32, 0u64, 0u64), blank_error());
+        let status = sys::gdn_verify_get(&self.handle, &mut raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("gdn_verify_stats", status, &err));
+        }
+        let mode = match raw.0 {
+            abi::RT_GDN_VERIFY_KEEP => GdnVerify::Keep,
+            abi::RT_GDN_VERIFY_REPLAY => GdnVerify::Replay,
+            other => {
+                return Err(OmError::Refused(format!(
+                    "engine.gdn_verify_stats: the engine reports a verify mode this crate does not know (mode={other})"
+                )))
+            }
+        };
+        Ok(GdnVerifyStats {
+            mode,
+            replays: raw.1,
+            replayed_rows: raw.2,
+        })
     }
 
     /// What MLX's allocator holds, for the whole process
@@ -2041,6 +2350,34 @@ impl Engine {
         self.collect(pending)
     }
 
+    /// [`Engine::run_detailed`] for a plan of one sequence that asks for its
+    /// logits, with that row's hidden state after the final norm beside the
+    /// report (`emit_logits` 2, packet DIST-5): `hidden_size` float32 values,
+    /// from which the logits were read. The step is otherwise the one
+    /// `emit_logits` runs. The reference executor has no hidden state and
+    /// fails the sequence by name.
+    pub fn run_tapped(&mut self, plan: &StepPlan) -> Result<(StepReport, Vec<f32>), RunFailure> {
+        if plan.seqs.len() != 1 || !plan.seqs[0].emit_logits {
+            return Err(RunFailure::Binding(refuse(
+                "run_tapped",
+                "the hidden state is read for one sequence that asks for its logits",
+                format!("plan_id={}, seqs={}", plan.plan_id, plan.seqs.len()),
+            )));
+        }
+        let mut buf = PlanBuf::relayed(plan, &[], &[]).map_err(RunFailure::Binding)?;
+        buf.seqs[0].emit_logits = 2;
+        let floats = self.vocab as usize + self.hidden as usize;
+        let pending = self.submit_buf(plan, &buf, 0, floats)?;
+        let mut report = self.collect(pending)?;
+        // A failed step returns no logits, and so no hidden state.
+        let hidden = if report.logits.is_empty() {
+            Vec::new()
+        } else {
+            report.logits.split_off(self.vocab as usize)
+        };
+        Ok((report, hidden))
+    }
+
     /// Whether step capture is on ([`Engine::set_capture`]).
     pub fn capture(&self) -> bool {
         self.capture
@@ -2072,17 +2409,6 @@ impl Engine {
         relay: &[u64],
     ) -> Result<Pending, RunFailure> {
         let buf = PlanBuf::relayed(plan, drafts, relay).map_err(RunFailure::Binding)?;
-        // The step may write rows at [context_len, context_len + rows), drafts
-        // included, whether or not it succeeds.
-        let pt = u64::from(self.caps.page_tokens.max(1));
-        for s in &plan.seqs {
-            let first = u64::from(s.context_len) / pt;
-            let end = u64::from(s.context_len) + (s.tokens.len() + drafts.len()) as u64;
-            let last = end.div_ceil(pt);
-            for p in s.pages.iter().take(last as usize).skip(first as usize) {
-                self.touch(p.index);
-            }
-        }
         let emitting = plan.seqs.iter().filter(|s| s.emit_logits).count() * (1 + drafts.len());
         let logits_floats = emitting.checked_mul(self.vocab as usize).ok_or_else(|| {
             RunFailure::Binding(refuse(
@@ -2091,9 +2417,32 @@ impl Engine {
                 format!("rows={emitting}"),
             ))
         })?;
+        self.submit_buf(plan, &buf, drafts.len(), logits_floats)
+    }
+
+    /// Hands `buf`, the buffers of `plan` with `drafts` draft tokens, to the
+    /// engine; the answer is to carry `logits_floats` floats.
+    fn submit_buf(
+        &mut self,
+        plan: &StepPlan,
+        buf: &PlanBuf,
+        drafts: usize,
+        logits_floats: usize,
+    ) -> Result<Pending, RunFailure> {
+        // The step may write rows at [context_len, context_len + rows), drafts
+        // included, whether or not it succeeds.
+        let pt = u64::from(self.caps.page_tokens.max(1));
+        for s in &plan.seqs {
+            let first = u64::from(s.context_len) / pt;
+            let end = u64::from(s.context_len) + (s.tokens.len() + drafts) as u64;
+            let last = end.div_ceil(pt);
+            for p in s.pages.iter().take(last as usize).skip(first as usize) {
+                self.touch(p.index);
+            }
+        }
         let mut ticket = 0u64;
         let mut err = blank_error();
-        let status = sys::submit(&mut self.handle, &buf, &mut ticket, &mut err);
+        let status = sys::submit(&mut self.handle, buf, &mut ticket, &mut err);
         if status != abi::RT_OK {
             return Err(RunFailure::Engine(EngineRefusal {
                 site: "submit",
@@ -2106,7 +2455,7 @@ impl Engine {
             .iter()
             .map(|s| {
                 let first = u64::from(s.context_len) / pt;
-                let end = u64::from(s.context_len) + (s.tokens.len() + drafts.len()) as u64;
+                let end = u64::from(s.context_len) + (s.tokens.len() + drafts) as u64;
                 let last = end.div_ceil(pt);
                 let mut pages: Vec<PageId> = Vec::new();
                 for p in s.pages.iter().take(last as usize).skip(first as usize) {
@@ -2122,7 +2471,7 @@ impl Engine {
             plan_id: plan.plan_id,
             seq_ids: plan.seqs.iter().map(|s| s.seq_id).collect(),
             writes,
-            drafts: drafts.len(),
+            drafts,
             logits_floats,
         })
     }
@@ -2138,10 +2487,58 @@ impl Engine {
             pending.seq_ids.len() + pending.drafts,
             pending.logits_floats,
         );
+        self.await_collect_detail(&pending, &mut result, &mut err)?;
+        let logits_floats = pending.logits_floats;
+        let capture = if self.capture {
+            Some(self.take_capture(&pending).map_err(RunFailure::Binding)?)
+        } else {
+            None
+        };
+        let r = &result.result;
+        self.check_result_identity(&pending, &result)?;
+        let failed_step = r.status != abi::RT_OK;
+        // A failed step may return fewer logits than it was asked for; the
+        // count is checked only for a step that succeeded.
+        if !failed_step {
+            self.check_logits_count(&pending, &result, logits_floats)?;
+        }
+        let seqs = self.build_seqs(&pending, &result)?;
+        let logits = if failed_step {
+            Vec::new()
+        } else {
+            result.logits[..logits_floats].to_vec()
+        };
+        Ok(StepReport {
+            plan_id: r.plan_id,
+            status: r.status,
+            failure: message(&result.detail.failure),
+            seqs,
+            logits,
+            receipt_sha256: r.receipt_sha256,
+            encode_ns: r.encode_ns,
+            gpu_ns: r.gpu_ns,
+            timeline: Timeline {
+                submit_ns: result.detail.submit_ns,
+                start_ns: result.detail.start_ns,
+                exec_end_ns: result.detail.exec_end_ns,
+                done_ns: result.detail.done_ns,
+            },
+            capture,
+        })
+    }
+
+    /// Waits for `sys::collect_detail` to report the step finished, polling
+    /// with the collect deadline. Returns `RunFailure::Binding` on timeout and
+    /// `RunFailure::Engine` on any other non-OK status.
+    fn await_collect_detail(
+        &mut self,
+        pending: &Pending,
+        result: &mut ResultBuf,
+        err: &mut abi::rt_error,
+    ) -> Result<(), RunFailure> {
         let started = Instant::now();
         loop {
-            let status =
-                sys::collect_detail(&mut self.handle, pending.ticket, &mut result, &mut err);
+            let status = sys::collect_detail(&mut self.handle, pending.ticket, result, err);
             match status {
                 abi::RT_OK => break,
                 abi::RT_NOT_READY => {
@@ -2163,17 +2560,21 @@ impl Engine {
                     return Err(RunFailure::Engine(EngineRefusal {
                         site: "collect",
                         status: other,
-                        message: message(&err),
+                        message: message(err),
                     }))
                 }
             }
         }
-        let logits_floats = pending.logits_floats;
-        let capture = if self.capture {
-            Some(self.take_capture(&pending).map_err(RunFailure::Binding)?)
-        } else {
-            None
-        };
+        Ok(())
+    }
+
+    /// Checks that the collected result belongs to the submitted plan: same
+    /// plan id and the same number of sequences.
+    fn check_result_identity(
+        &self,
+        pending: &Pending,
+        result: &ResultBuf,
+    ) -> Result<(), RunFailure> {
         let r = &result.result;
         if r.plan_id != pending.plan_id || r.seq_count as usize != pending.seq_ids.len() {
             return Err(RunFailure::Binding(refuse(
@@ -2188,10 +2589,19 @@ impl Engine {
                 ),
             )));
         }
-        let failed_step = r.status != abi::RT_OK;
-        // A failed step may return fewer logits than it was asked for; the
-        // count is checked only for a step that succeeded.
-        if !failed_step && r.logits_count != logits_floats as u64 {
+        Ok(())
+    }
+
+    /// Checks that a successful step returned the number of logits the plan
+    /// asked for.
+    fn check_logits_count(
+        &self,
+        pending: &Pending,
+        result: &ResultBuf,
+        logits_floats: usize,
+    ) -> Result<(), RunFailure> {
+        let r = &result.result;
+        if r.logits_count != logits_floats as u64 {
             return Err(RunFailure::Binding(refuse(
                 "run",
                 "the engine returned another number of logits than the plan asked for",
@@ -2201,6 +2611,17 @@ impl Engine {
                 ),
             )));
         }
+        Ok(())
+    }
+
+    /// Builds the per-sequence reports, slicing each sequence's tokens out of
+    /// the returned token buffer and validating their range.
+    fn build_seqs(
+        &self,
+        pending: &Pending,
+        result: &ResultBuf,
+    ) -> Result<Vec<SeqReport>, RunFailure> {
+        let r = &result.result;
         let mut seqs = Vec::with_capacity(pending.seq_ids.len());
         for (planned, got) in pending.seq_ids.iter().zip(&result.seqs) {
             if got.seq_id != *planned {
@@ -2244,28 +2665,7 @@ impl Engine {
                 snapshot_out: SnapshotId::from_raw(got.snapshot_out),
             });
         }
-        let logits = if failed_step {
-            Vec::new()
-        } else {
-            result.logits[..logits_floats].to_vec()
-        };
-        Ok(StepReport {
-            plan_id: r.plan_id,
-            status: r.status,
-            failure: message(&result.detail.failure),
-            seqs,
-            logits,
-            receipt_sha256: r.receipt_sha256,
-            encode_ns: r.encode_ns,
-            gpu_ns: r.gpu_ns,
-            timeline: Timeline {
-                submit_ns: result.detail.submit_ns,
-                start_ns: result.detail.start_ns,
-                exec_end_ns: result.detail.exec_end_ns,
-                done_ns: result.detail.done_ns,
-            },
-            capture,
-        })
+        Ok(seqs)
     }
 
     /// Reads every page and snapshot `pending` may have written from the

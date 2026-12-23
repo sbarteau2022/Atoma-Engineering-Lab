@@ -30,6 +30,28 @@ pub fn sha256(bytes: &[u8]) -> Digest32 {
     Digest32(Sha256::digest(bytes).into())
 }
 
+/// The bytes of one log frame: `body_len:u32` (little-endian), then `body`,
+/// then the 32-byte `digest`.
+pub(crate) fn frame_bytes(body: &[u8], digest: &Digest32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(body.len() + 36);
+    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    out.extend_from_slice(body);
+    out.extend_from_slice(&digest.0);
+    out
+}
+
+/// The digest of an argument vector as the loop computes it: the count,
+/// then each argument as `u32` length and bytes.
+pub fn argv_digest(argv: &[Vec<u8>]) -> Digest32 {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&(argv.len() as u32).to_le_bytes());
+    for a in argv {
+        bytes.extend_from_slice(&(a.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(a);
+    }
+    sha256(&bytes)
+}
+
 /// The digest of a plan's canonical encoding.
 pub fn plan_digest(plan: &Plan) -> Digest32 {
     sha256(&plan.encode())

@@ -11,17 +11,17 @@
 //! `om-harness-model` under the `edge` feature.
 
 use super::agent_kit::*;
+use super::agent_reset::dispositions;
 use om_harness::{
-    replay_loop, run_loop, run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun,
-    MemoryPort, ModelError, ModelPort, VerifierPort, VerifyAnswer,
+    run_loop, run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun, MemoryPort,
+    ModelError, ModelPort, VerifierPort, VerifyAnswer,
 };
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{
     decode_note, ArgValue, AttemptBody, AttemptFault, AttemptPolicy, CallRefusal, Disposition,
     EntryKind, FinishVerifier, GateResult, InputPoint, LoopOutcome, LoopPlan, LoopPlanParts,
     MemoryAnswer, MemoryHit, MemoryOp, MemoryRef, ModelFailureKind, ModelReply, ModelRequest,
-    NativeCall, NoteKind, ParamDecl, ParamType, PhasePolicy, SchemaWhy, ToolDecl, ToolOffer,
-    ToolTarget, TurnBody,
+    NativeCall, NoteKind, ParamDecl, ParamType, PhasePolicy, SchemaWhy, ToolTarget,
 };
 use om_ir::OmError;
 use std::collections::VecDeque;
@@ -36,17 +36,6 @@ fn text_param(name: &str, required: bool) -> ParamDecl {
         required,
         default: None,
         format: None,
-    }
-}
-
-fn decl(name: &str, params: Vec<ParamDecl>, target: ToolTarget) -> ToolDecl {
-    ToolDecl {
-        offer: ToolOffer {
-            name: name.as_bytes().to_vec(),
-            description: format!("the {name} tool").into_bytes(),
-            params,
-        },
-        target,
     }
 }
 
@@ -315,24 +304,6 @@ impl ModelPort for Served {
 
 // ----------------------------------------------------------------- reading
 
-fn turns_of(run: &LoopRun) -> Vec<&TurnBody> {
-    run.log
-        .entries()
-        .iter()
-        .filter_map(|e| match &e.body().kind {
-            EntryKind::Turn(t) => Some(t),
-            _ => None,
-        })
-        .collect()
-}
-
-fn dispositions(run: &LoopRun) -> Vec<Disposition> {
-    turns_of(run)
-        .iter()
-        .flat_map(|t| t.calls.iter().map(|c| c.disposition.clone()))
-        .collect()
-}
-
 fn attempts_of(run: &LoopRun) -> Vec<(Digest32, AttemptBody)> {
     run.log
         .entries()
@@ -377,16 +348,10 @@ fn run_with(
 
         workspace: None,
         turns: None,
+        bus: None,
     };
     run_loop_ports(plan, model, &mut tools, clock, &mut rig.store, ports)
         .unwrap_or_else(|e| panic!("the run aborted: {e}"))
-}
-
-fn replays(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun) {
-    let again = replay_loop(plan, &run.log, &mut rig.store)
-        .unwrap_or_else(|e| panic!("the run does not replay: {e}"));
-    assert_eq!(again.log.encode(), run.log.encode());
-    assert_eq!(again.log.head(), run.log.head());
 }
 
 // ------------------------------------------------------------- H-LOOP-5

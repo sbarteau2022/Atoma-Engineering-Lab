@@ -1,0 +1,458 @@
+diff --git a/crates/om-harness/src/agent/slice.rs b/crates/om-harness/src/agent/slice.rs
+index a5a5302..44d4809 100644
+--- a/crates/om-harness/src/agent/slice.rs
++++ b/crates/om-harness/src/agent/slice.rs
+@@ -598,205 +598,224 @@ pub struct Decomposition {
+     pub slices: Vec<SliceSpec>,
+ }
+ 
+-impl Decomposition {
+-    /// Reads the text format of the module docs.
+-    pub fn parse(text: &[u8]) -> Result<Decomposition, OmError> {
+-        let text = std::str::from_utf8(text).map_err(|e| {
+-            refuse(
+-                "a decomposition is not UTF-8",
+-                format!("at={}", e.valid_up_to()),
+-            )
+-        })?;
+-        let bad = |n: usize, what: &str, detail: String| {
+-            refuse(
+-                what,
+-                if detail.is_empty() {
+-                    format!("line={n}")
+-                } else {
+-                    format!("line={n}, {detail}")
+-                },
++// ------------------------------------------------------------------ decomposition parsing
++
++/// Mutable state while reading a decomposition's text form. Extracted from
++/// [`Decomposition::parse`] so each line kind is handled by a named method.
++struct DecompositionParseState {
++    header: bool,
++    // Version 2 (packet CODE-4): the `code` line and the symbol rules
++    // are words of it alone; under a version 1 header they are unknown
++    // lines, as before.
++    v2: bool,
++    code: Option<Digest32>,
++    base: Option<Digest32>,
++    slices: Vec<SliceSpec>,
++}
++
++impl DecompositionParseState {
++    fn new() -> Self {
++        Self {
++            header: false,
++            v2: false,
++            code: None,
++            base: None,
++            slices: Vec::new(),
++        }
++    }
++
++    fn read_header(&mut self, n: usize, line: &str) -> Result<(), OmError> {
++        if line == DECOMPOSITION_HEADER_CODE {
++            self.v2 = true;
++        } else if line != DECOMPOSITION_HEADER {
++            return Err(decomposition_bad(
++                n,
++                "a decomposition does not begin with `om-decomposition v1`",
++                String::new(),
++            ));
++        }
++        self.header = true;
++        Ok(())
++    }
++
++    fn read_line(&mut self, n: usize, line: &str) -> Result<(), OmError> {
++        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
++        match word {
++            "code" if self.v2 => self.handle_code(n, rest),
++            "interior-symbol" | "boundary-symbol" if self.v2 => {
++                self.handle_symbol_rule(n, word, rest)
++            }
++            "base" => self.handle_base(n, rest),
++            "slice" => self.handle_slice(n, rest),
++            "interior" | "boundary" | "new" => self.handle_file_rule(n, word, rest),
++            other => Err(decomposition_bad(
++                n,
++                "an unknown decomposition line",
++                format!("word={}", shown(other.as_bytes())),
++            )),
++        }
++    }
++
++    fn handle_code(&mut self, n: usize, rest: &str) -> Result<(), OmError> {
++        if self.code.is_some() || self.base.is_none() || !self.slices.is_empty() {
++            return Err(decomposition_bad(
++                n,
++                "a decomposition states its code graph twice, before its base, or after a slice",
++                String::new(),
++            ));
++        }
++        self.code = Some(digest_of(rest).ok_or_else(|| {
++            decomposition_bad(
++                n,
++                "a code graph digest is not 64 lowercase hex digits",
++                String::new(),
+             )
++        })?);
++        Ok(())
++    }
++
++    fn handle_symbol_rule(&mut self, n: usize, word: &str, rest: &str) -> Result<(), OmError> {
++        let Some(slice) = self.slices.last_mut() else {
++            return Err(decomposition_bad(
++                n,
++                "a rule comes before any slice",
++                format!("kind={word}"),
++            ));
+         };
+-        let mut header = false;
+-        // Version 2 (packet CODE-4): the `code` line and the symbol rules
+-        // are words of it alone; under a version 1 header they are unknown
+-        // lines, as before.
+-        let mut v2 = false;
+-        let mut code: Option<Digest32> = None;
+-        let mut base: Option<Digest32> = None;
+-        let mut slices: Vec<SliceSpec> = Vec::new();
+-        for (n, line) in lines_of(text, "decomposition")? {
+-            if line.is_empty() || line.starts_with('#') {
+-                continue;
+-            }
+-            if !header {
+-                if line == DECOMPOSITION_HEADER_CODE {
+-                    v2 = true;
+-                } else if line != DECOMPOSITION_HEADER {
+-                    return Err(bad(
+-                        n,
+-                        "a decomposition does not begin with `om-decomposition v1`",
+-                        String::new(),
+-                    ));
+-                }
+-                header = true;
+-                continue;
+-            }
+-            let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+-            match word {
+-                "code" if v2 => {
+-                    if code.is_some() || base.is_none() || !slices.is_empty() {
+-                        return Err(bad(
+-                            n,
+-                            "a decomposition states its code graph twice, before its base, or after a slice",
+-                            String::new(),
+-                        ));
+-                    }
+-                    code = Some(digest_of(rest).ok_or_else(|| {
+-                        bad(
+-                            n,
+-                            "a code graph digest is not 64 lowercase hex digits",
+-                            String::new(),
+-                        )
+-                    })?);
+-                }
+-                "interior-symbol" | "boundary-symbol" if v2 => {
+-                    let Some(slice) = slices.last_mut() else {
+-                        return Err(bad(
+-                            n,
+-                            "a rule comes before any slice",
+-                            format!("kind={word}"),
+-                        ));
+-                    };
+-                    let rule = SymbolRule::parse(rest.as_bytes())
+-                        .map_err(|why| bad(n, why, format!("rule={}", shown(rest.as_bytes()))))?;
+-                    let list = if word == "interior-symbol" {
+-                        &mut slice.interior_symbols
+-                    } else {
+-                        &mut slice.boundary_symbols
+-                    };
+-                    if list.contains(&rule) {
+-                        return Err(bad(
+-                            n,
+-                            "a rule is stated twice in one list",
+-                            format!("kind={word}, rule={}", shown(rest.as_bytes())),
+-                        ));
+-                    }
+-                    if list.len() >= MAX_SLICE_SYMBOLS {
+-                        return Err(bad(
+-                            n,
+-                            "a slice states more symbol rules than the limit",
+-                            format!("kind={word}, max={MAX_SLICE_SYMBOLS}"),
+-                        ));
+-                    }
+-                    list.push(rule);
+-                }
+-                "base" => {
+-                    if base.is_some() || !slices.is_empty() {
+-                        return Err(bad(
+-                            n,
+-                            "a decomposition states its base twice, or after a slice",
+-                            String::new(),
+-                        ));
+-                    }
+-                    base = Some(digest_of(rest).ok_or_else(|| {
+-                        bad(n, "a base is not 64 lowercase hex digits", String::new())
+-                    })?);
+-                }
+-                "slice" => {
+-                    if base.is_none() {
+-                        return Err(bad(n, "a slice comes before the base", String::new()));
+-                    }
+-                    if v2 && code.is_none() {
+-                        return Err(bad(
+-                            n,
+-                            "a slice comes before the code graph digest",
+-                            String::new(),
+-                        ));
+-                    }
+-                    if !valid_name(rest.as_bytes()) {
+-                        return Err(bad(
+-                            n,
+-                            "a slice name is not 1 to 64 bytes of [A-Za-z0-9_-]",
+-                            format!("name={}", shown(rest.as_bytes())),
+-                        ));
+-                    }
+-                    if slices.iter().any(|s| s.name == rest.as_bytes()) {
+-                        return Err(bad(
+-                            n,
+-                            "a slice name is used twice",
+-                            format!("name={}", shown(rest.as_bytes())),
+-                        ));
+-                    }
+-                    slices.push(SliceSpec {
+-                        name: rest.as_bytes().to_vec(),
+-                        interior: Vec::new(),
+-                        boundary: Vec::new(),
+-                        new: Vec::new(),
+-                        interior_symbols: Vec::new(),
+-                        boundary_symbols: Vec::new(),
+-                    });
+-                }
+-                "interior" | "boundary" | "new" => {
+-                    let Some(slice) = slices.last_mut() else {
+-                        return Err(bad(
+-                            n,
+-                            "a rule comes before any slice",
+-                            format!("kind={word}"),
+-                        ));
+-                    };
+-                    let rule = rest.as_bytes().to_vec();
+-                    if let Some(why) = slice_rule_fault(&rule, word == "new") {
+-                        return Err(bad(n, why, format!("rule={}", shown(&rule))));
+-                    }
+-                    let list = match word {
+-                        "interior" => &mut slice.interior,
+-                        "boundary" => &mut slice.boundary,
+-                        "new" => &mut slice.new,
+-                        other => {
+-                            return Err(bad(
+-                                n,
+-                                "an unknown rule kind",
+-                                format!("kind={}", shown(other.as_bytes())),
+-                            ))
+-                        }
+-                    };
+-                    if list.contains(&rule) {
+-                        return Err(bad(
+-                            n,
+-                            "a rule is stated twice in one list",
+-                            format!("kind={word}, rule={}", shown(&rule)),
+-                        ));
+-                    }
+-                    list.push(rule);
+-                }
+-                other => {
+-                    return Err(bad(
+-                        n,
+-                        "an unknown decomposition line",
+-                        format!("word={}", shown(other.as_bytes())),
+-                    ))
+-                }
++        let rule = SymbolRule::parse(rest.as_bytes())
++            .map_err(|why| decomposition_bad(n, why, format!("rule={}", shown(rest.as_bytes()))))?;
++        let list = if word == "interior-symbol" {
++            &mut slice.interior_symbols
++        } else {
++            &mut slice.boundary_symbols
++        };
++        if list.contains(&rule) {
++            return Err(decomposition_bad(
++                n,
++                "a rule is stated twice in one list",
++                format!("kind={word}, rule={}", shown(rest.as_bytes())),
++            ));
++        }
++        if list.len() >= MAX_SLICE_SYMBOLS {
++            return Err(decomposition_bad(
++                n,
++                "a slice states more symbol rules than the limit",
++                format!("kind={word}, max={MAX_SLICE_SYMBOLS}"),
++            ));
++        }
++        list.push(rule);
++        Ok(())
++    }
++
++    fn handle_base(&mut self, n: usize, rest: &str) -> Result<(), OmError> {
++        if self.base.is_some() || !self.slices.is_empty() {
++            return Err(decomposition_bad(
++                n,
++                "a decomposition states its base twice, or after a slice",
++                String::new(),
++            ));
++        }
++        self.base = Some(digest_of(rest).ok_or_else(|| {
++            decomposition_bad(n, "a base is not 64 lowercase hex digits", String::new())
++        })?);
++        Ok(())
++    }
++
++    fn handle_slice(&mut self, n: usize, rest: &str) -> Result<(), OmError> {
++        if self.base.is_none() {
++            return Err(decomposition_bad(
++                n,
++                "a slice comes before the base",
++                String::new(),
++            ));
++        }
++        if self.v2 && self.code.is_none() {
++            return Err(decomposition_bad(
++                n,
++                "a slice comes before the code graph digest",
++                String::new(),
++            ));
++        }
++        if !valid_name(rest.as_bytes()) {
++            return Err(decomposition_bad(
++                n,
++                "a slice name is not 1 to 64 bytes of [A-Za-z0-9_-]",
++                format!("name={}", shown(rest.as_bytes())),
++            ));
++        }
++        if self.slices.iter().any(|s| s.name == rest.as_bytes()) {
++            return Err(decomposition_bad(
++                n,
++                "a slice name is used twice",
++                format!("name={}", shown(rest.as_bytes())),
++            ));
++        }
++        self.slices.push(SliceSpec {
++            name: rest.as_bytes().to_vec(),
++            interior: Vec::new(),
++            boundary: Vec::new(),
++            new: Vec::new(),
++            interior_symbols: Vec::new(),
++            boundary_symbols: Vec::new(),
++        });
++        Ok(())
++    }
++
++    fn handle_file_rule(&mut self, n: usize, word: &str, rest: &str) -> Result<(), OmError> {
++        let Some(slice) = self.slices.last_mut() else {
++            return Err(decomposition_bad(
++                n,
++                "a rule comes before any slice",
++                format!("kind={word}"),
++            ));
++        };
++        let rule = rest.as_bytes().to_vec();
++        if let Some(why) = slice_rule_fault(&rule, word == "new") {
++            return Err(decomposition_bad(n, why, format!("rule={}", shown(&rule))));
++        }
++        let list = match word {
++            "interior" => &mut slice.interior,
++            "boundary" => &mut slice.boundary,
++            "new" => &mut slice.new,
++            other => {
++                return Err(decomposition_bad(
++                    n,
++                    "an unknown rule kind",
++                    format!("kind={}", shown(other.as_bytes())),
++                ))
+             }
++        };
++        if list.contains(&rule) {
++            return Err(decomposition_bad(
++                n,
++                "a rule is stated twice in one list",
++                format!("kind={word}, rule={}", shown(&rule)),
++            ));
+         }
+-        if !header {
++        list.push(rule);
++        Ok(())
++    }
++
++    fn finish(self) -> Result<Decomposition, OmError> {
++        if !self.header {
+             return Err(refuse(
+                 "a decomposition has no header line",
+                 "lines=blank_or_comment",
+             ));
+         }
+-        let Some(base) = base else {
++        let Some(base) = self.base else {
+             return Err(refuse("a decomposition states no base", "base=none"));
+         };
+-        if v2 && code.is_none() {
++        if self.v2 && self.code.is_none() {
+             return Err(refuse(
+                 "a version 2 decomposition states no code graph digest",
+                 "code=none",
+             ));
+         }
+-        if slices.is_empty() {
++        if self.slices.is_empty() {
+             return Err(refuse("a decomposition states no slice", "slices=0"));
+         }
++        let mut slices = self.slices;
+         for s in &mut slices {
+             s.interior.sort();
+             s.boundary.sort();
+@@ -805,7 +824,46 @@ impl Decomposition {
+             s.boundary_symbols.sort();
+         }
+         slices.sort_by(|a, b| a.name.cmp(&b.name));
+-        Ok(Decomposition { base, code, slices })
++        Ok(Decomposition {
++            base,
++            code: self.code,
++            slices,
++        })
++    }
++}
++
++fn decomposition_bad(n: usize, what: &str, detail: String) -> OmError {
++    refuse(
++        what,
++        if detail.is_empty() {
++            format!("line={n}")
++        } else {
++            format!("line={n}, {detail}")
++        },
++    )
++}
++
++impl Decomposition {
++    /// Reads the text format of the module docs.
++    pub fn parse(text: &[u8]) -> Result<Decomposition, OmError> {
++        let text = std::str::from_utf8(text).map_err(|e| {
++            refuse(
++                "a decomposition is not UTF-8",
++                format!("at={}", e.valid_up_to()),
++            )
++        })?;
++        let mut state = DecompositionParseState::new();
++        for (n, line) in lines_of(text, "decomposition")? {
++            if line.is_empty() || line.starts_with('#') {
++                continue;
++            }
++            if !state.header {
++                state.read_header(n, line)?;
++                continue;
++            }
++            state.read_line(n, line)?;
++        }
++        state.finish()
+     }
+ 
+     /// The canonical encoding (the module docs): version 1 without a code

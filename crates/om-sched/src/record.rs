@@ -38,6 +38,8 @@
 //!          | 0x08 parent:opt_digest tokens:u32s salt:bytes with_snapshot:bool   Adopt
 //!          | 0x09 request spans                 SubmitTyped
 //!          | 0x0a                             RequestStepAhead
+//!          | 0x0b hash:digest                 Spilled (stage OFF)
+//!          | 0x0c hash:digest                 PageSpilled (stage OFF, page runs)
 //! spans    = count:u32 (kind:u8 start:u32 end:u32)*   kind = index in SpanKind::ALL
 //! request  = id:u64 prompt:u32s max_new:u32 sampling stop:u32s salt:bytes deadline lane
 //! sampling = 0x01 | 0x02 seed:u64 temperature:f32 top_p:f32 top_k:u32
@@ -53,7 +55,11 @@
 //! added without a version change: only a policy with an admission order
 //! writes it, so every log of another policy is byte for byte what it was,
 //! and a reader older than the tag refuses it by name. Tag 21 (`Width`, packet
-//! SC-4) likewise: only a policy that answers a width writes it. `decode(encode(x)) == x` and
+//! SC-4) likewise: only a policy that answers a width writes it. Event 0x0b and
+//! tags 22 and 23 (stage OFF) likewise: only a run with `spill_snapshots`
+//! writes them; event 0x0c and tags 24 and 25 (page runs, §3.4.5.6
+//! revision 3) likewise, and the config's `persist` byte (once a bool) reads 0x03 for
+//! spill. `decode(encode(x)) == x` and
 //! `encode(decode(b)) == b` for every accepted `b`: one value has one byte
 //! string. The record and log sealing is in [`crate::log`].
 //!
@@ -295,6 +301,14 @@ pub enum InputEvent {
     /// A request arrives with the typed spans that tile its prompt (packet
     /// DAG-2). Only under `PrefixIndex::Dag`.
     SubmitTyped { request: Request, spans: Vec<Span> },
+    /// Stage OFF (ONE_MIND.md §3.4.5.6). The driver confirms that the
+    /// evicted checkpoint of block `hash`, which the core asked it to spill,
+    /// is on disk. Only under `spill_snapshots`.
+    Spilled { hash: [u8; 32] },
+    /// Stage OFF, page runs. The driver confirms that the evicted page of
+    /// block `hash`, which the core asked it to spill, is on disk. Only
+    /// under `spill_snapshots`.
+    PageSpilled { hash: [u8; 32] },
 }
 
 /// One thing the core decided because of an input.
@@ -417,6 +431,26 @@ pub enum Decision {
     /// from 1 to `max_running`. Written only when a policy answers one: a
     /// log made under a policy that does not holds no tag 21.
     Width { width: u32 },
+    /// Stage OFF. The checkpoint of block `hash` is on disk (tag 22). Only a
+    /// run with `spill_snapshots` writes tags 22 and 23.
+    SnapshotSpilled { hash: [u8; 32] },
+    /// Stage OFF. `request` was admitted on a spilled checkpoint, which goes
+    /// back into slot `snap` (tag 23).
+    SnapshotRestored {
+        request: u64,
+        hash: [u8; 32],
+        snap: SnapRef,
+    },
+    /// Stage OFF, page runs. The page of block `hash` is on disk (tag 24).
+    PageSpilled { hash: [u8; 32] },
+    /// Stage OFF, page runs. `request` was admitted on a prefix that runs
+    /// through spilled block `hash`, whose bytes go back into `page`
+    /// (tag 25).
+    PageRestored {
+        request: u64,
+        hash: [u8; 32],
+        page: PageRef,
+    },
 }
 
 // ------------------------------------------------------------------ writing
@@ -472,7 +506,16 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
     w.u32(c.prefill_chunk);
     w.bool(c.prefix_cache);
     w.u32(c.max_waiting);
-    w.bool(c.persist);
+    // One byte for restart persistence and stage OFF's spill: 0x01 neither
+    // and 0x02 persist are the bool this byte was, so every log before
+    // stage OFF reads the same; 0x03 is spill. Both on is refused at open
+    // and has no byte.
+    w.u8(match (c.persist, c.spill_snapshots) {
+        (false, false) => 0x01,
+        (true, false) => 0x02,
+        (false, true) => 0x03,
+        (true, true) => 0x04,
+    });
     // Packet SV-2, ONE_MIND.md §8.4.9. Absent is not a default stride.
     match c.checkpoint_stride {
         None => w.u8(0x01),
@@ -650,6 +693,14 @@ impl InputEvent {
                 put_request(w, request);
                 put_spans(w, spans);
             }
+            InputEvent::Spilled { hash } => {
+                w.u8(0x0b);
+                w.raw(hash);
+            }
+            InputEvent::PageSpilled { hash } => {
+                w.u8(0x0c);
+                w.raw(hash);
+            }
         }
     }
 }
@@ -659,13 +710,10 @@ impl Decision {
     pub(crate) fn encode_into(&self, w: &mut Writer) {
         match self {
             Decision::Opened { pages, snapshots } => {
-                w.u8(1);
-                w.u32(*pages);
-                w.u32(*snapshots);
+                put_opened(w, *pages, *snapshots);
             }
             Decision::Refused { refusal } => {
-                w.u8(2);
-                put_refusal(w, refusal);
+                put_refused(w, refusal);
             }
             Decision::Queued {
                 request,
@@ -673,11 +721,7 @@ impl Decision {
                 prompt_len,
                 max_new,
             } => {
-                w.u8(3);
-                w.u64(*request);
-                w.u32(*position);
-                w.u32(*prompt_len);
-                w.u32(*max_new);
+                put_queued(w, *request, *position, *prompt_len, *max_new);
             }
             Decision::Admitted {
                 request,
@@ -689,15 +733,17 @@ impl Decision {
                 snapshots_needed,
                 snapshots_free,
             } => {
-                w.u8(4);
-                w.u64(*request);
-                w.bool(*requeued);
-                w.u32(*hit_tokens);
-                w.u32(*hit_blocks);
-                w.u32(*pages_needed);
-                w.u32(*pages_free);
-                w.u32(*snapshots_needed);
-                w.u32(*snapshots_free);
+                put_admitted(
+                    w,
+                    *request,
+                    *requeued,
+                    *hit_tokens,
+                    *hit_blocks,
+                    *pages_needed,
+                    *pages_free,
+                    *snapshots_needed,
+                    *snapshots_free,
+                );
             }
             Decision::Held {
                 request,
@@ -706,12 +752,14 @@ impl Decision {
                 snapshots_needed,
                 snapshots_free,
             } => {
-                w.u8(5);
-                w.u64(*request);
-                w.u32(*pages_needed);
-                w.u32(*pages_free);
-                w.u32(*snapshots_needed);
-                w.u32(*snapshots_free);
+                put_held(
+                    w,
+                    *request,
+                    *pages_needed,
+                    *pages_free,
+                    *snapshots_needed,
+                    *snapshots_free,
+                );
             }
             Decision::Evicted {
                 need,
@@ -719,34 +767,13 @@ impl Decision {
                 victims,
                 stop,
             } => {
-                w.u8(6);
-                w.u32(*need);
-                w.u32(*candidates);
-                w.len(victims.len());
-                for v in victims {
-                    put_page(w, &v.page);
-                    w.raw(&v.hash);
-                    w.u8(v.requested.tag());
-                    w.bool(v.honoured);
-                    w.u8(v.outcome.tag());
-                }
-                w.u8(stop.tag());
+                put_evicted(w, *need, *candidates, victims, *stop);
             }
             Decision::SnapshotsEvicted { need, evicted } => {
-                w.u8(7);
-                w.u32(*need);
-                w.len(evicted.len());
-                for h in evicted {
-                    w.raw(h);
-                }
+                put_snapshots_evicted(w, *need, evicted);
             }
             Decision::Granted { seq, pages } => {
-                w.u8(8);
-                w.u64(*seq);
-                w.len(pages.len());
-                for p in pages {
-                    put_page(w, p);
-                }
+                put_granted(w, *seq, pages);
             }
             Decision::Preempted {
                 victim,
@@ -756,18 +783,18 @@ impl Decision {
                 generated,
                 times,
             } => {
-                w.u8(9);
-                w.u64(*victim);
-                w.u64(*for_seq);
-                w.u32(*pages_freed);
-                w.u32(*snapshots_freed);
-                w.u32(*generated);
-                w.u32(*times);
+                put_preempted(
+                    w,
+                    *victim,
+                    *for_seq,
+                    *pages_freed,
+                    *snapshots_freed,
+                    *generated,
+                    *times,
+                );
             }
             Decision::Skipped { seq, reason } => {
-                w.u8(10);
-                w.u64(*seq);
-                w.u8(reason.tag());
+                put_skipped(w, *seq, *reason);
             }
             Decision::Planned {
                 plan_id,
@@ -777,21 +804,10 @@ impl Decision {
                 limit,
                 digest,
             } => {
-                w.u8(11);
-                w.u64(*plan_id);
-                w.len(entries.len());
-                for e in entries {
-                    w.u64(e.seq_id);
-                    w.u32(e.query_len);
-                }
-                w.u32(*token_budget);
-                w.u32(*tokens);
-                w.u8(limit.tag());
-                w.digest(digest);
+                put_planned(w, *plan_id, entries, *token_budget, *tokens, *limit, digest);
             }
             Decision::NoPlan { reason } => {
-                w.u8(12);
-                w.u8(reason.tag());
+                put_no_plan(w, *reason);
             }
             Decision::StepApplied {
                 plan_id,
@@ -801,33 +817,29 @@ impl Decision {
                 snapshots_cached,
                 finished,
             } => {
-                w.u8(13);
-                w.u64(*plan_id);
-                w.u32(*sequences);
-                w.u32(*tokens_out);
-                w.u32(*blocks_cached);
-                w.u32(*snapshots_cached);
-                w.u32(*finished);
+                put_step_applied(
+                    w,
+                    *plan_id,
+                    *sequences,
+                    *tokens_out,
+                    *blocks_cached,
+                    *snapshots_cached,
+                    *finished,
+                );
             }
             Decision::StepFailed {
                 plan_id,
                 status,
                 sequences,
             } => {
-                w.u8(14);
-                w.u64(*plan_id);
-                w.i32(*status);
-                w.u32(*sequences);
+                put_step_failed(w, *plan_id, *status, *sequences);
             }
             Decision::Cancelling {
                 request,
                 state,
                 release,
             } => {
-                w.u8(15);
-                w.u64(*request);
-                w.u8(state.tag());
-                w.u8(release.tag());
+                put_cancelling(w, *request, *state, *release);
             }
             Decision::Finished {
                 request,
@@ -837,49 +849,297 @@ impl Decision {
                 pages_released,
                 snapshots_released,
             } => {
-                w.u8(16);
-                w.u64(*request);
-                put_reason(w, reason);
-                w.u32(*generated);
-                w.u32(*steps);
-                w.u32(*pages_released);
-                w.u32(*snapshots_released);
+                put_finished(
+                    w,
+                    *request,
+                    reason,
+                    *generated,
+                    *steps,
+                    *pages_released,
+                    *snapshots_released,
+                );
             }
             Decision::Ticked { now, expired } => {
-                w.u8(17);
-                w.u64(*now);
-                w.u32(*expired);
+                put_ticked(w, *now, *expired);
             }
             Decision::Adopted {
                 hash,
                 page,
                 snapshot,
             } => {
-                w.u8(18);
-                w.raw(hash);
-                put_page(w, page);
-                put_snap(w, snapshot);
+                put_adopted(w, hash, page, snapshot);
             }
             Decision::AdmittedAhead {
                 request,
                 index,
                 class,
             } => {
-                w.u8(20);
-                w.u64(*request);
-                w.u32(*index);
-                w.u8(*class);
+                put_admitted_ahead(w, *request, *index, *class);
             }
             Decision::Width { width } => {
-                w.u8(21);
-                w.u32(*width);
+                put_width(w, *width);
+            }
+            Decision::SnapshotSpilled { hash } => {
+                w.u8(22);
+                w.raw(hash);
+            }
+            Decision::SnapshotRestored {
+                request,
+                hash,
+                snap,
+            } => {
+                w.u8(23);
+                w.u64(*request);
+                w.raw(hash);
+                put_snap(w, snap);
+            }
+            Decision::PageSpilled { hash } => {
+                w.u8(24);
+                w.raw(hash);
+            }
+            Decision::PageRestored {
+                request,
+                hash,
+                page,
+            } => {
+                w.u8(25);
+                w.u64(*request);
+                w.raw(hash);
+                put_page(w, page);
             }
             Decision::Faulted { refusal } => {
-                w.u8(19);
-                put_refusal(w, refusal);
+                put_faulted(w, refusal);
             }
         }
     }
+}
+
+fn put_opened(w: &mut Writer, pages: u32, snapshots: u32) {
+    w.u8(1);
+    w.u32(pages);
+    w.u32(snapshots);
+}
+
+fn put_refused(w: &mut Writer, refusal: &Refusal) {
+    w.u8(2);
+    put_refusal(w, refusal);
+}
+
+fn put_queued(w: &mut Writer, request: u64, position: u32, prompt_len: u32, max_new: u32) {
+    w.u8(3);
+    w.u64(request);
+    w.u32(position);
+    w.u32(prompt_len);
+    w.u32(max_new);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn put_admitted(
+    w: &mut Writer,
+    request: u64,
+    requeued: bool,
+    hit_tokens: u32,
+    hit_blocks: u32,
+    pages_needed: u32,
+    pages_free: u32,
+    snapshots_needed: u32,
+    snapshots_free: u32,
+) {
+    w.u8(4);
+    w.u64(request);
+    w.bool(requeued);
+    w.u32(hit_tokens);
+    w.u32(hit_blocks);
+    w.u32(pages_needed);
+    w.u32(pages_free);
+    w.u32(snapshots_needed);
+    w.u32(snapshots_free);
+}
+
+fn put_held(
+    w: &mut Writer,
+    request: u64,
+    pages_needed: u32,
+    pages_free: u32,
+    snapshots_needed: u32,
+    snapshots_free: u32,
+) {
+    w.u8(5);
+    w.u64(request);
+    w.u32(pages_needed);
+    w.u32(pages_free);
+    w.u32(snapshots_needed);
+    w.u32(snapshots_free);
+}
+
+fn put_evicted(
+    w: &mut Writer,
+    need: u32,
+    candidates: u32,
+    victims: &[VictimRecord],
+    stop: EvictStop,
+) {
+    w.u8(6);
+    w.u32(need);
+    w.u32(candidates);
+    w.len(victims.len());
+    for v in victims {
+        put_page(w, &v.page);
+        w.raw(&v.hash);
+        w.u8(v.requested.tag());
+        w.bool(v.honoured);
+        w.u8(v.outcome.tag());
+    }
+    w.u8(stop.tag());
+}
+
+fn put_snapshots_evicted(w: &mut Writer, need: u32, evicted: &[[u8; 32]]) {
+    w.u8(7);
+    w.u32(need);
+    w.len(evicted.len());
+    for h in evicted {
+        w.raw(h);
+    }
+}
+
+fn put_granted(w: &mut Writer, seq: u64, pages: &[PageRef]) {
+    w.u8(8);
+    w.u64(seq);
+    w.len(pages.len());
+    for p in pages {
+        put_page(w, p);
+    }
+}
+
+fn put_preempted(
+    w: &mut Writer,
+    victim: u64,
+    for_seq: u64,
+    pages_freed: u32,
+    snapshots_freed: u32,
+    generated: u32,
+    times: u32,
+) {
+    w.u8(9);
+    w.u64(victim);
+    w.u64(for_seq);
+    w.u32(pages_freed);
+    w.u32(snapshots_freed);
+    w.u32(generated);
+    w.u32(times);
+}
+
+fn put_skipped(w: &mut Writer, seq: u64, reason: SkipReason) {
+    w.u8(10);
+    w.u64(seq);
+    w.u8(reason.tag());
+}
+
+fn put_planned(
+    w: &mut Writer,
+    plan_id: u64,
+    entries: &[PlanEntry],
+    token_budget: u32,
+    tokens: u32,
+    limit: PlanLimit,
+    digest: &Digest32,
+) {
+    w.u8(11);
+    w.u64(plan_id);
+    w.len(entries.len());
+    for e in entries {
+        w.u64(e.seq_id);
+        w.u32(e.query_len);
+    }
+    w.u32(token_budget);
+    w.u32(tokens);
+    w.u8(limit.tag());
+    w.digest(digest);
+}
+
+fn put_no_plan(w: &mut Writer, reason: NoPlanReason) {
+    w.u8(12);
+    w.u8(reason.tag());
+}
+
+fn put_step_applied(
+    w: &mut Writer,
+    plan_id: u64,
+    sequences: u32,
+    tokens_out: u32,
+    blocks_cached: u32,
+    snapshots_cached: u32,
+    finished: u32,
+) {
+    w.u8(13);
+    w.u64(plan_id);
+    w.u32(sequences);
+    w.u32(tokens_out);
+    w.u32(blocks_cached);
+    w.u32(snapshots_cached);
+    w.u32(finished);
+}
+
+fn put_step_failed(w: &mut Writer, plan_id: u64, status: i32, sequences: u32) {
+    w.u8(14);
+    w.u64(plan_id);
+    w.i32(status);
+    w.u32(sequences);
+}
+
+fn put_cancelling(w: &mut Writer, request: u64, state: CancelState, release: Release) {
+    w.u8(15);
+    w.u64(request);
+    w.u8(state.tag());
+    w.u8(release.tag());
+}
+
+fn put_finished(
+    w: &mut Writer,
+    request: u64,
+    reason: &FinishReason,
+    generated: u32,
+    steps: u32,
+    pages_released: u32,
+    snapshots_released: u32,
+) {
+    w.u8(16);
+    w.u64(request);
+    put_reason(w, reason);
+    w.u32(generated);
+    w.u32(steps);
+    w.u32(pages_released);
+    w.u32(snapshots_released);
+}
+
+fn put_ticked(w: &mut Writer, now: u64, expired: u32) {
+    w.u8(17);
+    w.u64(now);
+    w.u32(expired);
+}
+
+fn put_adopted(w: &mut Writer, hash: &[u8; 32], page: &PageRef, snapshot: &SnapRef) {
+    w.u8(18);
+    w.raw(hash);
+    put_page(w, page);
+    put_snap(w, snapshot);
+}
+
+fn put_admitted_ahead(w: &mut Writer, request: u64, index: u32, class: u8) {
+    w.u8(20);
+    w.u64(request);
+    w.u32(index);
+    w.u8(class);
+}
+
+fn put_width(w: &mut Writer, width: u32) {
+    w.u8(21);
+    w.u32(width);
+}
+
+fn put_faulted(w: &mut Writer, refusal: &Refusal) {
+    w.u8(19);
+    put_refusal(w, refusal);
 }
 
 impl StepPlan {
@@ -976,6 +1236,19 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
     let raw = r.u32("mode")?;
     let mode = Mode::from_raw(raw)
         .ok_or_else(|| r.refuse_at(at, "unknown mode", format!("mode={raw}")))?;
+    let max_running = r.u32("max_running")?;
+    let max_seqs_per_step = r.u32("max_seqs_per_step")?;
+    let token_budget = r.u32("token_budget")?;
+    let prefill_chunk = r.u32("prefill_chunk")?;
+    let prefix_cache = r.bool("prefix_cache")?;
+    let max_waiting = r.u32("max_waiting")?;
+    let at = r.at();
+    let (persist, spill_snapshots) = match r.u8("persistence")? {
+        0x01 => (false, false),
+        0x02 => (true, false),
+        0x03 => (false, true),
+        tag => return Err(r.unknown_tag("persistence", at, tag)),
+    };
     Ok(SchedulerConfig {
         page_tokens,
         page_count,
@@ -983,13 +1256,14 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         vocab_size,
         has_recurrent,
         mode,
-        max_running: r.u32("max_running")?,
-        max_seqs_per_step: r.u32("max_seqs_per_step")?,
-        token_budget: r.u32("token_budget")?,
-        prefill_chunk: r.u32("prefill_chunk")?,
-        prefix_cache: r.bool("prefix_cache")?,
-        max_waiting: r.u32("max_waiting")?,
-        persist: r.bool("persist")?,
+        max_running,
+        max_seqs_per_step,
+        token_budget,
+        prefill_chunk,
+        prefix_cache,
+        max_waiting,
+        persist,
+        spill_snapshots,
         checkpoint_stride: {
             let at = r.at();
             match r.u8("checkpoint_stride")? {
@@ -1140,6 +1414,12 @@ impl InputEvent {
             0x09 => InputEvent::SubmitTyped {
                 request: get_request(r)?,
                 spans: get_spans(r)?,
+            },
+            0x0b => InputEvent::Spilled {
+                hash: get_hash(r, "block hash")?,
+            },
+            0x0c => InputEvent::PageSpilled {
+                hash: get_hash(r, "block hash")?,
             },
             tag => return Err(r.unknown_tag("event", at, tag)),
         })
@@ -1332,6 +1612,22 @@ impl Decision {
                 }
                 Decision::Width { width }
             }
+            22 => Decision::SnapshotSpilled {
+                hash: get_hash(r, "block hash")?,
+            },
+            23 => Decision::SnapshotRestored {
+                request: r.u64("request")?,
+                hash: get_hash(r, "block hash")?,
+                snap: get_snap(r)?,
+            },
+            24 => Decision::PageSpilled {
+                hash: get_hash(r, "block hash")?,
+            },
+            25 => Decision::PageRestored {
+                request: r.u64("request")?,
+                hash: get_hash(r, "block hash")?,
+                page: get_page(r)?,
+            },
             tag => return Err(r.unknown_tag("decision", at, tag)),
         })
     }

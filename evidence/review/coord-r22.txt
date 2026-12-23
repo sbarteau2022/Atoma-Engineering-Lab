@@ -1,0 +1,281 @@
+coord-r22: the active brigade coordinator (nudge, stop and redesign, the
+pause while waiting, the two-way bus) built into the harness. R22 card.
+
+Date: 2026-12-22. Branch: claude/project-thread-psstyb, from main ed2ec9d.
+Author: the thread "Build the active brigade coordinator". Under R15 the
+author does not certify this; it waits for the nightly review.
+
+Asked by the owner, 2026-12-22 18:50Z (project chat), in his words:
+"coordinator doesn't act at every step, it is active in the monitoring of the
+subagents and having the ability to 'nudge' then in motion, or when
+thrashing. and there is also the requirement of the subagent to resubmit a
+proposal of approach after trying to accomplish a goal and getting stuck,
+instead of thrashing , it stops, reassess the task, what failed and why, and
+'redesigns' the approach, with active input from the coordinator through the
+2-way bus". 18:55Z, in this thread: "no mlir programs , fresh build. and this
+would be a substantial improvement to the already highly engineered subagent
+(brigade ) protocol". The first design text is the coordinator section of
+/mnt/project-files/reports/distillation-dhng-proposal-2026-12-22.md; this card
+replaces it where they differ and says where.
+
+Labels: READ = read in this repository at the commit named. CITED = read
+outside this repository on 2026-12-22, not re-measured. INFERRED = reasoning
+from READ or CITED facts. MEASURED = run for this card.
+
+
+1. WHAT THE HARNESS ALREADY HAS (READ at ed2ec9d)
+
+  need                               built                       where
+  progress measured by the gate      Attempt entry: verifier     om-harness agent/run.rs,
+                                     result, moved, stalled,     om-ir harness_loop
+                                     stalled_total               AttemptBody
+  never retry the same thing         same-approach refusal       run::approach_digest,
+                                     (approach digest equal to   CallRefusal::SameApproach
+                                     an earlier attempt's)
+  reassess before building           phase rule: build tools     PhasePolicy
+                                     refused until a research
+                                     and a hypothesis record
+  a stop backed by evidence          stall limit, then close     AttemptPolicy,
+                                     Stalled                     LoopOutcome::Stalled
+  an in-loop warning on repetition   RepeatWarning notice (C56)  LoopBudget::repeat_limit
+  a replay-safe way in from outside  run control read at fixed   RunControl, InputPoint,
+                                     points, each reading an     EntryKind::Input
+                                     Input entry before it acts
+  an orchestrator of child runs      om-loop dispatch: one child om-harness-model
+                                     om-loop per slice, chained  dispatch.rs
+                                     dispatch record, verify
+  notices that keep the prefix       a notice rides the last     RunPolicy::prefix_stable
+                                     tool result (HAR-NOTICE)
+
+What is missing: a channel between the dispatcher and a running child in
+either direction (a child's chain is handed back only when it ends; the only
+live input is the cancel file), a redesign outcome in place of the stalled
+close, a typed proposal, a pause that spends nothing, and a monitor.
+
+
+2. FRONTIER: WHO ELSE DOES THIS, AND WHAT THEY LEARNED (CITED)
+
+2.1 OpenHands agent SDK, StuckDetector (openhands-sdk,
+    openhands/sdk/conversation/stuck_detector.py and types.py, main,
+    read 2026-12-22). Four rules over the last events, thresholds by default:
+    the same action with the same observation 4 times; the same action with
+    an error 3 times; 3 agent messages in a row with no user message (a
+    monologue); an alternating pattern over 6 steps. For the action-error rule
+    it now nudges once at the threshold (get_action_error_nudge: "Repeating
+    the exact same call again will not work") and calls the agent stuck one
+    repeat past it, once per streak. That is the nearest neighbour of the
+    nudge-then-stop rule, and it arrived at the same shape. What it does not
+    do: the stuck verdict ends or pauses the conversation; it asks for no
+    plan of a different approach, keeps no typed record of why, and nothing
+    replays.
+
+2.2 Magentic-One (AutoGen, autogen-agentchat _magentic_one_orchestrator.py,
+    main, read 2026-12-22). The orchestrator asks its model a five-question
+    progress ledger AT EVERY STEP (request satisfied, in a loop, progress
+    made, next speaker, instruction); no progress or a loop adds one to a
+    stall counter, progress takes one away; at max_stalls (default 3) it
+    updates its task ledger and re-plans itself. Two differences the owner's
+    words require: our coordinator does not act at every step (it costs no
+    model call while the chain shows no signal), and the stuck agent
+    redesigns its own approach, with the coordinator answering, rather than
+    the coordinator re-planning over its head.
+
+2.3 Dubey 2026, "Real-Time Detection and Repair of LLM Agent Failures",
+    arXiv 2608.02464 (summary read, 2026-12-22). Monitors from telemetry the
+    run already emits (action metadata, embeddings, token uncertainty) rather
+    than a second model; deterministic verification of a flag before acting
+    removed false positives; repair by rolling a flagged run back raised
+    success. Supports: signals read from the chain, not judged by a model.
+
+2.4 "Loop-Back Authority in LLM Agent Teams", arXiv 2609.14767 (summary
+    read, 2026-12-22). A paired experiment: a manager that could impose
+    revisions (hierarchical) against one that could only comment (flat). The
+    hierarchical arm spent 51.5% more tokens and scored no better, and worse
+    on clarity; the authors trace it to sycophancy in revision loops. This is
+    the competing prediction for our arm "redesign with the coordinator": an
+    answering coordinator may cost tokens and buy nothing. It is in the
+    preregistration as a way the result can come out (section 7), and it is
+    why the coordinator's default answer is to approve the agent's own
+    proposal, and why every nudge is backed by evidence ids from the chain.
+
+2.5 Cemri et al. 2025, "Why Do Multi-Agent LLM Systems Fail?" (MAST), arXiv
+    2503.13657: step repetition, unawareness of termination, and
+    task derailment are among the most frequent failure modes. The signals
+    below map to them: repeated call, failing calls, spend without movement.
+
+INFERRED from 2.1 to 2.5: published systems either nudge (OpenHands) or
+re-plan centrally (Magentic-One); none makes the stuck agent stop, submit a
+typed redesign and wait at no cost for an answer, and none records the
+exchange so a multi-agent run replays. The next steps the frontier points at
+are (a) learned rather than declared thresholds and (b) failure memory reused
+across agents; both are named in section 6 as later work, not built here.
+
+
+3. THE DESIGN
+
+3.1 Two kinds of trigger, two owners.
+
+  HARD (the subagent's own loop, declared in its plan; deterministic from its
+  own chain):
+    - stall limit reached at the gate (the existing AttemptPolicy): today the
+      run closes Stalled; under a coordination policy it becomes a redesign;
+    - the same-approach refusal reached N times (default 2) in the run;
+    - an ORDER from the coordinator (below).
+
+  SOFT (the coordinator's monitor, reading the subagent's chain as it is
+  minted; deterministic from the chain prefix read):
+    - repeated call: the same tool name digest and argument digest k times
+      within the last w calls (defaults k 3, w 8);
+    - failing calls: f calls in a row refused, failed at the executor, or run
+      and ended non-zero (default f 4);
+    - spend without movement: tokens since the last attempt that moved (or
+      since the run began) above an envelope; the envelope is the 75th
+      percentile of the spend of earlier finished runs of the same task kind
+      times a margin, computed in integers; no envelope, no signal.
+  A soft signal sends a NUDGE and never stops the agent. The same signal
+  firing again within the plan's grace (default 3 turns) after its nudge was
+  taken in is a nudge ignored: the coordinator sends an ORDER, and the
+  subagent's loop treats it as a hard trigger.
+  Drift (distance from a well's centre) is in the first design and is NOT
+  built: there are no wells yet (PR-WELL-1 is locked until T-7).
+
+3.2 Stop and redesign (the subagent).
+  When a hard trigger fires, the loop mints a Redesign entry (its number and
+  the trigger with its evidence) and shows one notice that says why. From
+  then until the proposal is taken: build tools, process tools, tool calls
+  and finish are refused RedesignDue; reading and thinking tools stay open
+  (research, hypothesis, file and symbol reads, graph walk, recall, memory
+  recall, library query). The model calls the propose tool with its words
+  for why it failed and its new approach, and optionally what it asks of the
+  coordinator. The loop builds the typed proposal from the chain, not from
+  the model's claims:
+    goal       SHA-256 of the task;
+    tried      every attempt at the gate so far: number and approach digest;
+    failed     findings digests of the failed attempts, and up to 16 failed
+               call references (turn, call) since the last attempt that moved;
+    known      memory commit answer digests and research/hypothesis record
+               digests minted in the run;
+    why        the model's words (1 to 16 KiB);
+    approach   the model's words for the new approach (1 to 16 KiB). Its
+               digest must differ from every earlier proposal's in the run,
+               or the call is refused SameProposal;
+    research,  digests of a research and a hypothesis record minted since
+    hypothesis the Redesign entry, required when the plan is phased;
+    ask        none, or a kind (question, tools, slice, well, budget) and text.
+  The proposal is stored by its digest, an Outbox entry names it, and it is
+  sent up the bus.
+
+3.3 The pause.
+  The loop stops minting calls and asks the bus for an answer to that
+  proposal, up to the plan's wait. No model call is made while it waits, so
+  no tokens are spent. A reading follows the wait (Input entry, new point
+  AwaitAnswer), then one Inbox entry per message taken in. The workspace is
+  not touched while it waits; the chain and the store hold everything the
+  run had (the snapshot the first design asked for is the store itself:
+  every result is there by digest).
+  The answer:
+    approve        the redesign is accepted; a fresh stall allowance at the
+                   gate; under a phased plan the phases start over;
+    amend (text)   as approve, and the coordinator's text is shown;
+    stop (text)    the run closes Halted, a new outcome;
+  silence (the wait passed with no answer) follows the plan's rule:
+    own            proceed with the agent's own proposal, as if approved
+                   (the default, as the first design proposed);
+    close          close Stalled.
+  A redesign beyond the plan's limit (default 2) closes Stalled: the bound
+  that stops redesign from being an endless retry with extra steps.
+
+3.4 The two-way bus.
+  Up:   Proposal, Done (the outcome, totals and chain head, sent after Close).
+  Down: Nudge (signal, evidence references, text), Order (signal, the
+        ignored nudge's digest, evidence), Answer (to a proposal digest:
+        approve, amend, stop), Cancel.
+  Every message is one canonical encoding (om-ir harness_loop::bus, no
+  JSON), stored by its SHA-256. The receiver takes messages in only at
+  recorded read points (each turn start; after each tool when hooks are on;
+  during the pause), and each one taken in is an Inbox entry naming its
+  digest right after the reading. Replay feeds the same bytes at the same
+  points from the store and never asks a bus. The coordinator keeps its own
+  chain (what it read of whom up to which entry, what it sent, what it took
+  in), so a whole brigade replays from its logs: each subagent from its
+  chain, the coordinator from its chain plus the subagents' chain prefixes
+  it read, re-deriving every rule decision.
+  Transport: an in-process bus for one-process brigades and tests, and a
+  spool directory for om-loop processes (the dispatcher and its children):
+  each message a file named by its sequence and digest, written then
+  renamed, so a reader never sees half a message. The child also writes
+  each sealed entry of its chain to the spool as it is minted (the tap),
+  which is what the coordinator monitors; this closes, for coordinated
+  runs, the stated limit that a child's log is only handed back at its end.
+
+3.5 The coordinator's answers.
+  Rule answerer (default): approve, unless another agent of the same
+  brigade already proposed the same approach digest for the same goal and
+  failed with it, in which case amend with the evidence of that failure; or
+  stop when the brigade's redesign total passes its bound.
+  Model answerer (opt-in): the coordinator asks its own model with the
+  rendered proposal and the evidence, and sends its text as an amend; its
+  request and reply are stored, so replay needs no model.
+  Why rule-first: 2.4 above.
+
+3.6 Where the regulator and learning come in (NOT built here).
+  Later the regulator can decide nudge or leave alone by expected free
+  energy (information value of letting the agent go on against its spend),
+  and every proposal with its outcome becomes a failure or invariant atom
+  (DIST-4) so the next agent recalls what failed. Both need this record to
+  exist first; this build writes it.
+
+
+4. PLAN VERSION AND COMPATIBILITY
+
+A coordination policy makes the plan version 19. Every plan without one keeps
+its bytes and digest. New entry kinds (Redesign, Outbox, Inbox), a new input
+point (AwaitAnswer), a new notice role (Nudge, Redesign, Answer), a new tool
+target (Propose), a new refusal (RedesignDue, SameProposal) and a new outcome
+(Halted) appear only in chains of version 19 plans.
+
+
+5. PACKETS (brigade)
+
+  COORD-0  orchestrator (this thread): this card; the message contract
+           om_ir::harness_loop::bus with its tests.
+  COORD-1  loop side: plan v19 CoordPolicy, propose tool, Redesign / Outbox /
+           Inbox entries, AwaitAnswer point, BusPort, nudge and answer
+           notices, Halted outcome, replay; om-harness only.
+  COORD-2  coordinator side: monitor (signals from a chain prefix), the
+           coordinator's chain and its replay, rule and model answerers, the
+           in-process bus; new files in om-harness only.
+  COORD-3  om-loop: --coord flags, the spool bus with the tap, the
+           dispatcher as coordinator, an end-to-end test of every arm with a
+           scripted model, the arms runner for PR-COORD-1.
+  Audit by the orchestrator after each (own mutants), then the nightly R15.
+
+
+6. WHAT IS NOT BUILT, SAID NOW
+  - drift (needs wells);
+  - re-scope, re-route and budget answers: the ask is carried and recorded,
+    the answer can only approve, amend or stop. Granting tools or a slice
+    mid-run changes the plan, whose digest is the run's identity;
+  - thresholds learned from history and the regulator's choice (3.6);
+  - Finding and Question messages beyond the proposal's ask.
+
+
+7. TEST: PR-COORD-1 (DRAFT here; frozen in ONE_MIND before any run)
+
+Arms, same tasks, same model, same budgets:
+  C0  today: stall limit closes Stalled; no bus;
+  C1  redesign, no coordinator: silence rule own, wait 0;
+  C2  redesign with the coordinator (rule answerer);
+  each of C0..C2 with nudges off and on (C0 with nudges on: nudges, but an
+  ignored nudge cannot order a redesign).
+Measures: tasks passed per million tokens (primary), task success, tokens
+per task, the share of redesigns followed by a passing attempt, and per arm
+the rate of ending by the arm's own stop while the checker fails.
+Predictions (stated before any run):
+  H-CO-1  C1 beats C0 on tasks passed per million tokens.
+  H-CO-2  nudges on beats nudges off within each of C1 and C2.
+  H-CO-3  C2 ties or beats C1 on success; the competing prediction from
+          2.4 is that C2 costs more tokens for no gain. Both are reported.
+Task set: needs a gate (a verifier), or no attempt is ever made and only
+the nudge path is tested. The PR-HAR-1-API sets M and S have none. The set
+is pinned in the frozen text before any run.

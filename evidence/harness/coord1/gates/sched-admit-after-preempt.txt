@@ -1,0 +1,13 @@
+om-loop gate v1
+program cargo
+arg test
+arg --offline
+arg -p
+arg om-sched
+arg --lib
+arg --
+arg --exact
+arg machine::fuzz_tests::fuzz
+wall-seconds 1800
+inherit PATH
+expect-output test machine::fuzz_tests::fuzz ... ok

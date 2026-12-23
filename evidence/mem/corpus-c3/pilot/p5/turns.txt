@@ -1,0 +1,10 @@
+om-loop turns v1
+turn 2 320
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-freeze --all-targets` until it is clean. Reply with what you changed in each file.
+
+turn 3 316
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-freeze`, then `/opt/c3tool/bin/cargo clippy -p om-freeze --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-freeze`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+
+turn 4 265
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+

@@ -1,0 +1,291 @@
+diff --git a/crates/om-ir/src/harness_loop.rs b/crates/om-ir/src/harness_loop.rs
+index 7feb357..a5577ca 100644
+--- a/crates/om-ir/src/harness_loop.rs
++++ b/crates/om-ir/src/harness_loop.rs
+@@ -1349,60 +1349,8 @@ impl LoopPlan {
+     pub fn encode(&self) -> Vec<u8> {
+         let p = &self.parts;
+         let mut out = Vec::new();
+-        out.extend_from_slice(LOOP_PLAN_MAGIC);
+-        let version = match (&p.archive, &p.verifier) {
+-            _ if p.policy.live.is_some() => LOOP_PLAN_VERSION_LIVE,
+-            _ if p.policy.code.is_some() => LOOP_PLAN_VERSION_CODE,
+-            _ if p.policy.prefix_stable => LOOP_PLAN_VERSION_PREFIX,
+-            _ if p.policy.turns.is_some() => LOOP_PLAN_VERSION_TURNS,
+-            _ if p.policy.has_scope() => LOOP_PLAN_VERSION_SCOPE,
+-            _ if p.policy.workspace.is_some() || p.policy.graph.is_some() => LOOP_PLAN_VERSION_WORK,
+-            _ if p.policy.reset.is_some() => LOOP_PLAN_VERSION_RESET,
+-            _ if !p.policy.is_empty() => LOOP_PLAN_VERSION_POLICY,
+-            (_, Some(_)) => LOOP_PLAN_VERSION_VERIFIER,
+-            (Some(_), None) => LOOP_PLAN_VERSION_ARCHIVE,
+-            (None, None) => LOOP_PLAN_VERSION,
+-        };
+-        out.extend_from_slice(&version.to_le_bytes());
+-        put_bytes(&mut out, &p.system);
+-        put_bytes(&mut out, &p.task);
+-        put_u32(&mut out, p.tools.len());
+-        for tool in &p.tools {
+-            put_tool_decl(&mut out, tool);
+-        }
+-        put_sampling(&mut out, &p.sampling);
+-        put_budget(&mut out, &p.budget);
+-        put_u32(&mut out, p.retry.max_attempts as usize);
+-        out.extend_from_slice(&p.retry.first_wait_millis.to_le_bytes());
+-        out.extend_from_slice(&p.retry.max_wait_millis.to_le_bytes());
+-        for text in [
+-            &p.texts.time_warning,
+-            &p.texts.time_up,
+-            &p.texts.idle_continue,
+-            &p.texts.repeat_warning,
+-            &p.texts.truncated,
+-        ] {
+-            put_bytes(&mut out, text);
+-        }
+-        put_u32(&mut out, p.notices.len());
+-        for rule in &p.notices {
+-            match rule.when {
+-                NoticeWhen::TurnsRemaining(n) => {
+-                    put_u8(&mut out, 0x01);
+-                    out.extend_from_slice(&n.to_le_bytes());
+-                }
+-                NoticeWhen::TurnsUsedPermille(m) => {
+-                    put_u8(&mut out, 0x02);
+-                    out.extend_from_slice(&m.to_le_bytes());
+-                }
+-            }
+-            put_bytes(&mut out, &rule.text);
+-        }
+-        out.extend_from_slice(&p.result_clip_bytes.to_le_bytes());
+-        put_u32(&mut out, p.capabilities.grants().len());
+-        for grant in p.capabilities.grants() {
+-            out.extend_from_slice(&grant.encode());
+-        }
++        let version = plan_version(p);
++        put_plan_header(&mut out, p, version);
+         if version == LOOP_PLAN_VERSION_POLICY
+             || version == LOOP_PLAN_VERSION_RESET
+             || version == LOOP_PLAN_VERSION_WORK
+@@ -1412,77 +1360,9 @@ impl LoopPlan {
+             || version == LOOP_PLAN_VERSION_CODE
+             || version == LOOP_PLAN_VERSION_LIVE
+         {
+-            match &p.archive {
+-                None => put_u8(&mut out, 0x01),
+-                Some(a) => {
+-                    put_u8(&mut out, 0x02);
+-                    put_archive(&mut out, a);
+-                }
+-            }
+-            match &p.verifier {
+-                None => put_u8(&mut out, 0x01),
+-                Some(v) => {
+-                    put_u8(&mut out, 0x02);
+-                    put_bytes(&mut out, &v.name);
+-                }
+-            }
+-            put_policy(&mut out, &p.policy);
+-            if version == LOOP_PLAN_VERSION_WORK
+-                || version == LOOP_PLAN_VERSION_SCOPE
+-                || version == LOOP_PLAN_VERSION_TURNS
+-                || version == LOOP_PLAN_VERSION_PREFIX
+-                || version == LOOP_PLAN_VERSION_CODE
+-                || version == LOOP_PLAN_VERSION_LIVE
+-            {
+-                put_work(&mut out, &p.policy);
+-                if version != LOOP_PLAN_VERSION_WORK {
+-                    put_scope(&mut out, &p.policy);
+-                }
+-                if version == LOOP_PLAN_VERSION_PREFIX
+-                    || version == LOOP_PLAN_VERSION_CODE
+-                    || version == LOOP_PLAN_VERSION_LIVE
+-                {
+-                    match &p.policy.turns {
+-                        None => put_u8(&mut out, 0x01),
+-                        Some(turns) => {
+-                            put_u8(&mut out, 0x02);
+-                            put_turns(&mut out, turns);
+-                        }
+-                    }
+-                    if version == LOOP_PLAN_VERSION_CODE {
+-                        put_code(&mut out, &p.policy);
+-                    }
+-                    if let (LOOP_PLAN_VERSION_LIVE, Some(live)) = (version, &p.policy.live) {
+-                        match &p.policy.code {
+-                            None => put_u8(&mut out, 0x01),
+-                            Some(_) => {
+-                                put_u8(&mut out, 0x02);
+-                                put_code(&mut out, &p.policy);
+-                            }
+-                        }
+-                        out.extend_from_slice(&live.summary_grace_millis.to_le_bytes());
+-                    }
+-                } else if let Some(turns) = &p.policy.turns {
+-                    put_turns(&mut out, turns);
+-                }
+-            } else if let Some(reset) = &p.policy.reset {
+-                put_reset(&mut out, reset);
+-            }
+-            return out;
+-        }
+-        match (&p.archive, &p.verifier) {
+-            (Some(a), None) => put_archive(&mut out, a),
+-            (archive, Some(v)) => {
+-                match archive {
+-                    None => put_u8(&mut out, 0x01),
+-                    Some(a) => {
+-                        put_u8(&mut out, 0x02);
+-                        put_archive(&mut out, a);
+-                    }
+-                }
+-                put_bytes(&mut out, &v.name);
+-            }
+-            (None, None) => {}
++            put_policy_tail(&mut out, p, version);
++        } else {
++            put_legacy_tail(&mut out, p);
+         }
+         out
+     }
+@@ -1714,6 +1594,142 @@ impl LoopPlan {
+     }
+ }
+ 
++fn plan_version(p: &LoopPlanParts) -> u16 {
++    match (&p.archive, &p.verifier) {
++        _ if p.policy.live.is_some() => LOOP_PLAN_VERSION_LIVE,
++        _ if p.policy.code.is_some() => LOOP_PLAN_VERSION_CODE,
++        _ if p.policy.prefix_stable => LOOP_PLAN_VERSION_PREFIX,
++        _ if p.policy.turns.is_some() => LOOP_PLAN_VERSION_TURNS,
++        _ if p.policy.has_scope() => LOOP_PLAN_VERSION_SCOPE,
++        _ if p.policy.workspace.is_some() || p.policy.graph.is_some() => LOOP_PLAN_VERSION_WORK,
++        _ if p.policy.reset.is_some() => LOOP_PLAN_VERSION_RESET,
++        _ if !p.policy.is_empty() => LOOP_PLAN_VERSION_POLICY,
++        (_, Some(_)) => LOOP_PLAN_VERSION_VERIFIER,
++        (Some(_), None) => LOOP_PLAN_VERSION_ARCHIVE,
++        (None, None) => LOOP_PLAN_VERSION,
++    }
++}
++
++fn put_plan_header(out: &mut Vec<u8>, p: &LoopPlanParts, version: u16) {
++    out.extend_from_slice(LOOP_PLAN_MAGIC);
++    out.extend_from_slice(&version.to_le_bytes());
++    put_bytes(out, &p.system);
++    put_bytes(out, &p.task);
++    put_u32(out, p.tools.len());
++    for tool in &p.tools {
++        put_tool_decl(out, tool);
++    }
++    put_sampling(out, &p.sampling);
++    put_budget(out, &p.budget);
++    put_u32(out, p.retry.max_attempts as usize);
++    out.extend_from_slice(&p.retry.first_wait_millis.to_le_bytes());
++    out.extend_from_slice(&p.retry.max_wait_millis.to_le_bytes());
++    for text in [
++        &p.texts.time_warning,
++        &p.texts.time_up,
++        &p.texts.idle_continue,
++        &p.texts.repeat_warning,
++        &p.texts.truncated,
++    ] {
++        put_bytes(out, text);
++    }
++    put_u32(out, p.notices.len());
++    for rule in &p.notices {
++        match rule.when {
++            NoticeWhen::TurnsRemaining(n) => {
++                put_u8(out, 0x01);
++                out.extend_from_slice(&n.to_le_bytes());
++            }
++            NoticeWhen::TurnsUsedPermille(m) => {
++                put_u8(out, 0x02);
++                out.extend_from_slice(&m.to_le_bytes());
++            }
++        }
++        put_bytes(out, &rule.text);
++    }
++    out.extend_from_slice(&p.result_clip_bytes.to_le_bytes());
++    put_u32(out, p.capabilities.grants().len());
++    for grant in p.capabilities.grants() {
++        out.extend_from_slice(&grant.encode());
++    }
++}
++
++fn put_policy_tail(out: &mut Vec<u8>, p: &LoopPlanParts, version: u16) {
++    match &p.archive {
++        None => put_u8(out, 0x01),
++        Some(a) => {
++            put_u8(out, 0x02);
++            put_archive(out, a);
++        }
++    }
++    match &p.verifier {
++        None => put_u8(out, 0x01),
++        Some(v) => {
++            put_u8(out, 0x02);
++            put_bytes(out, &v.name);
++        }
++    }
++    put_policy(out, &p.policy);
++    if version == LOOP_PLAN_VERSION_WORK
++        || version == LOOP_PLAN_VERSION_SCOPE
++        || version == LOOP_PLAN_VERSION_TURNS
++        || version == LOOP_PLAN_VERSION_PREFIX
++        || version == LOOP_PLAN_VERSION_CODE
++        || version == LOOP_PLAN_VERSION_LIVE
++    {
++        put_work(out, &p.policy);
++        if version != LOOP_PLAN_VERSION_WORK {
++            put_scope(out, &p.policy);
++        }
++        if version == LOOP_PLAN_VERSION_PREFIX
++            || version == LOOP_PLAN_VERSION_CODE
++            || version == LOOP_PLAN_VERSION_LIVE
++        {
++            match &p.policy.turns {
++                None => put_u8(out, 0x01),
++                Some(turns) => {
++                    put_u8(out, 0x02);
++                    put_turns(out, turns);
++                }
++            }
++            if version == LOOP_PLAN_VERSION_CODE {
++                put_code(out, &p.policy);
++            }
++            if let (LOOP_PLAN_VERSION_LIVE, Some(live)) = (version, &p.policy.live) {
++                match &p.policy.code {
++                    None => put_u8(out, 0x01),
++                    Some(_) => {
++                        put_u8(out, 0x02);
++                        put_code(out, &p.policy);
++                    }
++                }
++                out.extend_from_slice(&live.summary_grace_millis.to_le_bytes());
++            }
++        } else if let Some(turns) = &p.policy.turns {
++            put_turns(out, turns);
++        }
++    } else if let Some(reset) = &p.policy.reset {
++        put_reset(out, reset);
++    }
++}
++
++fn put_legacy_tail(out: &mut Vec<u8>, p: &LoopPlanParts) {
++    match (&p.archive, &p.verifier) {
++        (Some(a), None) => put_archive(out, a),
++        (archive, Some(v)) => {
++            match archive {
++                None => put_u8(out, 0x01),
++                Some(a) => {
++                    put_u8(out, 0x02);
++                    put_archive(out, a);
++                }
++            }
++            put_bytes(out, &v.name);
++        }
++        (None, None) => {}
++    }
++}
++
+ fn put_archive(out: &mut Vec<u8>, a: &ArchivePolicy) {
+     out.extend_from_slice(&a.trigger_permille.to_le_bytes());
+     out.extend_from_slice(&a.keep_recent_turns.to_le_bytes());

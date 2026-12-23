@@ -20,8 +20,8 @@
 
 use super::common::{executor, store, TempDir};
 use om_harness::{
-    run_loop, DirStore, Dispatched, Engine, EnginePort, Execution, LoopRun, ModelError, ModelPort,
-    Reading, RunControl, ToolPort,
+    replay_loop, run_loop, DirStore, Dispatched, Engine, EnginePort, Execution, LoopRun,
+    ModelError, ModelPort, Reading, RunControl, ToolPort,
 };
 use om_harness::{CallLimits, Executor};
 use om_ir::harness::{
@@ -280,6 +280,17 @@ fn offer(name: &str, params: Vec<ParamDecl>) -> ToolOffer {
     }
 }
 
+pub fn decl(name: &str, params: Vec<ParamDecl>, target: ToolTarget) -> ToolDecl {
+    ToolDecl {
+        offer: ToolOffer {
+            name: name.as_bytes().to_vec(),
+            description: format!("the {name} tool").into_bytes(),
+            params,
+        },
+        target,
+    }
+}
+
 fn process(
     program: &str,
     fixed: &[&str],
@@ -427,6 +438,13 @@ impl Rig {
         let mut tools = EnginePort::new(&self.engine);
         run_loop(plan, model, &mut tools, clock, &mut self.store).unwrap()
     }
+}
+
+pub fn replays(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun) {
+    let again = replay_loop(plan, &run.log, &mut rig.store)
+        .unwrap_or_else(|e| panic!("the run does not replay: {e}"));
+    assert_eq!(again.log.encode(), run.log.encode());
+    assert_eq!(again.log.head(), run.log.head());
 }
 
 // ------------------------------------------------------------- hand-built tools

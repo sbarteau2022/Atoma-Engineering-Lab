@@ -7,7 +7,7 @@
 //! every replay a real replay.
 
 use super::agent_code::with_code;
-use super::agent_held::{replays, stable_parts, turns};
+use super::agent_held::{stable_parts, turns};
 use super::agent_kit::*;
 use super::agent_reset::{big, get, resets_of, restate, with_reset, GOAL};
 use super::code_kit::tree;
@@ -91,6 +91,7 @@ fn run_over(
             None
         },
         turns: None,
+        bus: None,
     };
     run_loop_ports(p, model, tools, clock, &mut rig.store, ports)
         .unwrap_or_else(|e| panic!("the run aborted: {e}"))

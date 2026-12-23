@@ -26,15 +26,6 @@ fn looping(seed: u32, block: u32, times: u32) -> Vec<u32> {
     (0..times).flat_map(|_| b.clone()).collect()
 }
 
-fn tokens_of(j: &serde_json::Value) -> Vec<u32> {
-    j["tokens"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t.as_u64().unwrap() as u32)
-        .collect()
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record_verifies() {
     // Packet J-10e: the third run states β, so every admitted proposal is a

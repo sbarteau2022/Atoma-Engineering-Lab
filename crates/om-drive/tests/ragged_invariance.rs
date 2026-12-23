@@ -48,7 +48,7 @@ use common::*;
 use om_drive::{Driver, Outcome};
 use om_engine_sys::engine::{PageId, SnapshotId};
 use om_ir::regulator::Mode;
-use om_sched::abi::{PageRef, SnapRef};
+use om_sched::abi::SnapRef;
 use om_sched::record::{Decision, InputEvent};
 use om_sched::types::{FinishReason, Request};
 use std::collections::BTreeMap;
@@ -119,18 +119,6 @@ fn plans(d: &Driver) -> Plans {
             }
             _ => None,
         })
-        .collect()
-}
-
-fn granted(d: &Driver, seq: u64) -> Vec<PageRef> {
-    d.decision_log()
-        .receipts()
-        .iter()
-        .filter_map(|r| match &r.body().decision {
-            Decision::Granted { seq: s, pages } if *s == seq => Some(pages.clone()),
-            _ => None,
-        })
-        .flatten()
         .collect()
 }
 

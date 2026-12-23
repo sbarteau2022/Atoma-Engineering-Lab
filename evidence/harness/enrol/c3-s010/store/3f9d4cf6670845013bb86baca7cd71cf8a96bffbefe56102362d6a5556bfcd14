@@ -1,0 +1,7 @@
+ crates/om-discover/src/describe.rs | 326 ++++++++++++++++++++++++-------------
+ 1 file changed, 214 insertions(+), 112 deletions(-)
+---callers---
+crates/om-discover/src/checkpoint.rs:163:    let described = describe(&config_text)?;
+crates/om-discover/src/describe.rs:1029:pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
+crates/om-discover/src/describe.rs:1158:    describe(json).map(|d| d.description)
+crates/om-discover/src/describe.rs:1163:    describe(json).map(|d| d.family)

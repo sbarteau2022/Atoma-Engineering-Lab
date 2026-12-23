@@ -1,0 +1,3 @@
+A1: native/rt/tests/run_tests.sh test_qmv_rows test_qmv_rows_emulated test_mlx_model_executor
+A2: cargo test --release -p om-server --features mlx --test rows --test overlap -- --nocapture --test-threads=1
+A3: cargo test --release -p om-core --features mlx --test mlx_real_model -- --nocapture --test-threads=1

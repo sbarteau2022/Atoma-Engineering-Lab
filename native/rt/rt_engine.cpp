@@ -179,20 +179,25 @@ struct ModelCopy {
 
 // Builds the executor from already-validated descriptors (rt_engine_create
 // validates first); the executor may still reject the model (RT_UNSUPPORTED).
-// `weights` non-NULL selects the real-weight MLX executor, whose settings
-// must be stated (rt_engine_create_mlx has already checked executor == MLX).
+// `weights` non-NULL selects the real-weight MLX executor, whose conventions
+// and settings must be stated (rt_engine_create_mlx_conv has already checked
+// executor == MLX and the conventions).
 std::unique_ptr<rt::Executor> build_executor(const rt_model_desc& model, const rt_pool_desc& pool,
-                                             const rt_weights_desc* weights, const rt_mlx_settings* settings) {
+                                             const rt_weights_desc* weights, const rt_weight_conventions* conventions,
+                                             const rt_mlx_settings* settings) {
 #ifdef RT_HAVE_MLX_EXECUTOR
-    if (weights && !settings)
-        rt::fail(RT_INTERNAL, "real weights reached the executor factory with no stated settings");
+    if (weights && (!settings || !conventions))
+        rt::fail(RT_INTERNAL, Diag("real weights reached the executor factory without what must be stated with them")
+                                  .kv("settings", settings ? "stated" : "NULL")
+                                  .kv("conventions", conventions ? "stated" : "NULL"));
     if (!weights && pool.executor == RT_EXECUTOR_MLX)
-        rt::fail(RT_UNSUPPORTED, "pool.executor: RT_EXECUTOR_MLX needs real weights (rt_engine_create_mlx); "
+        rt::fail(RT_UNSUPPORTED, "pool.executor: RT_EXECUTOR_MLX needs real weights (rt_engine_create_mlx_conv); "
                                  "the weightless MLX executor was removed (DEL-1)");
-    auto exec = weights ? rt::make_mlx_model_executor(model, *weights, *settings, pool.page_tokens)
+    auto exec = weights ? rt::make_mlx_model_executor(model, *weights, *conventions, *settings, pool.page_tokens)
                         : rt::make_reference_executor(model, pool.page_tokens);
 #else
     (void)settings;
+    (void)conventions;
     if (weights) rt::fail(RT_UNSUPPORTED, "real-weight executor not compiled into this engine (build with rt-mlx)");
     auto exec = rt::make_reference_executor(model, pool.page_tokens);
 #endif
@@ -268,6 +273,9 @@ struct rt_engine {
     uint64_t rejected = 0;
     bool shutting_down = false;
     bool overlap = false;  // rt_engine_set_overlap
+    uint32_t step_program = RT_STEP_PROGRAM_OFF;  // rt_engine_set_step_program
+    uint32_t math = RT_MATH_LIBRARY;              // rt_engine_set_math
+    uint32_t gdn_verify = RT_GDN_VERIFY_KEEP;     // rt_engine_set_gdn_verify (packet GDN-REPLAY)
     bool capture = false;  // rt_engine_set_capture (packet ASYNC-1)
     // Collected tickets' captures, kept until rt_capture_release.
     std::unordered_map<uint64_t, std::vector<Captured>> captures;
@@ -300,12 +308,13 @@ struct rt_engine {
     std::thread completer;  // runs only in RT_COMPLETION_DETACHED
 
     rt_engine(const rt_model_desc& m, const rt_pool_desc& p, rt_complete_fn cb, void* c,
-              const rt_weights_desc* weights = nullptr, const rt_mlx_settings* settings = nullptr)
+              const rt_weights_desc* weights = nullptr, const rt_weight_conventions* conventions = nullptr,
+              const rt_mlx_settings* settings = nullptr)
         : model(m),
           pool_desc(p),
           shape(),
           layout(),
-          executor(build_executor(model.desc, pool_desc, weights, settings)),
+          executor(build_executor(model.desc, pool_desc, weights, conventions, settings)),
           pages(p.page_count, p.host_page_count, executor->page_floats(), weights != nullptr),
           // Snapshots are float32 for every executor: the recurrent state is computed in float32 and
           // rt_model_desc.recurrent_state_bytes counts four bytes an element. K/V pages are bfloat16
@@ -1004,15 +1013,41 @@ rt_engine* rt_engine_create_mlx(const rt_model_desc* model, const rt_weights_des
     if (!weights) { null_arg(err, kSite, "weights"); return nullptr; }
     if (!settings) { null_arg(err, kSite, "settings"); return nullptr; }
     if (!pool) { null_arg(err, kSite, "pool"); return nullptr; }
+    (void)on_complete;
+    (void)ctx;
+    // Packet MC-1: this call states no weight conventions, and the engine assumes none.
+    guarded(err, kSite, [&] {
+        validate_model_desc(*model);
+        validate_pool_desc(*pool);
+        rt::fail(RT_UNSUPPORTED,
+                 "real weights are opened by rt_engine_create_mlx_conv, which states the weight conventions "
+                 "(norm offsets, conv layout, gated-delta eps, activations); this call states none and is refused");
+    });
+    return nullptr;
+}
+
+rt_engine* rt_engine_create_mlx_conv(const rt_model_desc* model, const rt_weights_desc* weights,
+                                     const rt_weight_conventions* conventions, const rt_mlx_settings* settings,
+                                     const rt_pool_desc* pool, rt_complete_fn on_complete, void* ctx,
+                                     rt_error* err) {
+    static const char kSite[] = "rt_engine_create_mlx_conv";
+    if (!model) { null_arg(err, kSite, "model"); return nullptr; }
+    if (!weights) { null_arg(err, kSite, "weights"); return nullptr; }
+    if (!conventions) { null_arg(err, kSite, "conventions"); return nullptr; }
+    if (!settings) { null_arg(err, kSite, "settings"); return nullptr; }
+    if (!pool) { null_arg(err, kSite, "pool"); return nullptr; }
     rt_engine* engine = nullptr;
     const int32_t st = guarded(err, kSite, [&] {
         validate_model_desc(*model);
+        // Before the pool: an engine without MLX refuses the pool, and these
+        // checks hold for every engine.
+        rt::validate_weight_conventions(*weights, *conventions);
         validate_pool_desc(*pool);
         if (pool->executor != RT_EXECUTOR_MLX)
             rt::fail(RT_UNSUPPORTED, Diag("pool.executor: real weights need RT_EXECUTOR_MLX")
                                          .kv("got", pool->executor)
                                          .kv("need", RT_EXECUTOR_MLX));
-        engine = new rt_engine(*model, *pool, on_complete, ctx, weights, settings);
+        engine = new rt_engine(*model, *pool, on_complete, ctx, weights, conventions, settings);
     });
     return st == RT_OK ? engine : nullptr;
 }
@@ -1139,11 +1174,120 @@ int32_t rt_engine_set_overlap(rt_engine* engine, uint32_t on, rt_error* err) {
                                   .kv("asked", on));
         if (on == 1u && engine->pages.content_check())
             rt::fail(RT_BUSY, "the overlapped step and content checking exclude each other, and checking is on");
+        if (on == 1u && engine->step_program != RT_STEP_PROGRAM_OFF)
+            rt::fail(RT_BUSY, Diag("the overlapped step and the step program are not measured together, and the "
+                                   "program is on")
+                                  .kv("step_program", engine->step_program));
         engine->executor->set_overlap(on == 1u);
         engine->overlap = on == 1u;
     });
 }
 
+int32_t rt_engine_set_step_program(rt_engine* engine, uint32_t mode, rt_error* err) {
+    static const char kSite[] = "rt_engine_set_step_program";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (mode != RT_STEP_PROGRAM_OFF && mode != RT_STEP_PROGRAM_COMPILED && mode != RT_STEP_PROGRAM_FUSED)
+            rt::fail(RT_INVALID_ARGUMENT,
+                     Diag("mode: need RT_STEP_PROGRAM_OFF, RT_STEP_PROGRAM_COMPILED or RT_STEP_PROGRAM_FUSED").kv("got", mode));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", mode));
+        if (engine->submitted != 0)
+            rt::fail(RT_BUSY, Diag("the step program is fixed once a plan has been submitted")
+                                  .kv("submitted", engine->submitted)
+                                  .kv("asked", mode));
+        if (mode != RT_STEP_PROGRAM_OFF && engine->overlap)
+            rt::fail(RT_BUSY, "the step program and the overlapped step are not measured together, and overlap is on");
+        engine->executor->set_step_program(mode);
+        engine->step_program = mode;
+    });
+}
+
+int32_t rt_engine_step_program_get(const rt_engine* engine, uint32_t* mode, uint64_t* programs, uint64_t* steps,
+                                   uint64_t* traces, uint64_t* stacked, rt_error* err) {
+    static const char kSite[] = "rt_engine_step_program_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!mode) return null_arg(err, kSite, "mode");
+    if (!programs) return null_arg(err, kSite, "programs");
+    if (!steps) return null_arg(err, kSite, "steps");
+    if (!traces) return null_arg(err, kSite, "traces");
+    if (!stacked) return null_arg(err, kSite, "stacked");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        const rt::StepProgramCounts c = engine->executor->step_program_counts();
+        *mode = engine->step_program;
+        *programs = c.programs;
+        *steps = c.steps;
+        *traces = c.traces;
+        *stacked = c.stacked;
+    });
+}
+
+int32_t rt_engine_set_math(rt_engine* engine, uint32_t mode, rt_error* err) {
+    static const char kSite[] = "rt_engine_set_math";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (mode != RT_MATH_LIBRARY && mode != RT_MATH_PINNED && mode != RT_MATH_EXACT)
+            rt::fail(RT_INVALID_ARGUMENT,
+                     Diag("mode: need RT_MATH_LIBRARY, RT_MATH_PINNED or RT_MATH_EXACT").kv("got", mode));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", mode));
+        if (engine->submitted != 0)
+            rt::fail(RT_BUSY, Diag("the math is fixed once a plan has been submitted")
+                                  .kv("submitted", engine->submitted)
+                                  .kv("asked", mode));
+        engine->executor->set_math(mode);
+        engine->math = mode;
+    });
+}
+
+int32_t rt_engine_math_get(const rt_engine* engine, uint32_t* mode, uint64_t* pinned_nodes, rt_error* err) {
+    static const char kSite[] = "rt_engine_math_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!mode) return null_arg(err, kSite, "mode");
+    if (!pinned_nodes) return null_arg(err, kSite, "pinned_nodes");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        *mode = engine->math;
+        *pinned_nodes = engine->executor->pinned_nodes();
+    });
+}
+
+int32_t rt_engine_set_gdn_verify(rt_engine* engine, uint32_t mode, rt_error* err) {
+    static const char kSite[] = "rt_engine_set_gdn_verify";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (mode != RT_GDN_VERIFY_KEEP && mode != RT_GDN_VERIFY_REPLAY)
+            rt::fail(RT_INVALID_ARGUMENT,
+                     Diag("mode: need RT_GDN_VERIFY_KEEP or RT_GDN_VERIFY_REPLAY").kv("got", mode));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", mode));
+        // The worker reads the mode when it builds a verify pass: a change while a step is in flight could land
+        // between that pass's build and its commit.
+        if (engine->in_flight != 0)
+            rt::fail(RT_BUSY, Diag("a step is in flight; the verify mode changes between steps")
+                                  .kv("in_flight", engine->in_flight)
+                                  .kv("asked", mode));
+        engine->executor->set_gdn_verify(mode);
+        engine->gdn_verify = mode;
+    });
+}
+
+int32_t rt_engine_gdn_verify_get(const rt_engine* engine, uint32_t* mode, uint64_t* replays, uint64_t* replayed_rows,
+                                 rt_error* err) {
+    static const char kSite[] = "rt_engine_gdn_verify_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!mode) return null_arg(err, kSite, "mode");
+    if (!replays) return null_arg(err, kSite, "replays");
+    if (!replayed_rows) return null_arg(err, kSite, "replayed_rows");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        const rt::GdnVerifyCounts c = engine->executor->gdn_verify_counts();
+        *mode = engine->gdn_verify;
+        *replays = c.replays;
+        *replayed_rows = c.replayed_rows;
+    });
+}
 int32_t rt_engine_set_state_residency(rt_engine* engine, uint32_t on, rt_error* err) {
     static const char kSite[] = "rt_engine_set_state_residency";
     if (!engine) return null_arg(err, kSite, "engine");
@@ -1325,6 +1469,13 @@ int32_t rt_engine_rows_get(const rt_engine* engine, uint64_t* passes, uint64_t* 
         *passes = c.passes;
         *rows = c.rows;
     });
+}
+
+int32_t rt_engine_rows_joined_get(const rt_engine* engine, uint64_t* joined, rt_error* err) {
+    static const char kSite[] = "rt_engine_rows_joined_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!joined) return null_arg(err, kSite, "joined");
+    return guarded(err, kSite, [&] { *joined = engine->executor->row_counts().joined; });
 }
 
 int32_t rt_engine_memory_get(const rt_engine* engine, rt_memory_stats* out, rt_error* err) {

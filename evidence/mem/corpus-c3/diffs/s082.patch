@@ -1,0 +1,116 @@
+diff --git a/crates/om-harness/tests/suite/agent_graph.rs b/crates/om-harness/tests/suite/agent_graph.rs
+index 420ae60..17d8eb3 100644
+--- a/crates/om-harness/tests/suite/agent_graph.rs
++++ b/crates/om-harness/tests/suite/agent_graph.rs
+@@ -31,7 +31,7 @@ use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+     ArgValue, CallRefusal, Disposition, EntryKind, Exclusion, GraphFault, GraphPolicy, HandedBody,
+     LoopOutcome, LoopPlan, LoopPlanParts, Message, NativeCall, NoticeRole, ParamDecl, ParamType,
+-    PathFault, ToolDecl, ToolOffer, ToolTarget, WorkspaceRef,
++    PathFault, ToolTarget, WorkspaceRef,
+ };
+ use std::collections::BTreeSet;
+ 
+@@ -40,17 +40,6 @@ use std::collections::BTreeSet;
+ /// The declared commit: 20 bytes, as a SHA-1 commit is.
+ pub(super) const COMMIT: [u8; 20] = [0xab; 20];
+ 
+-fn decl(name: &str, params: Vec<ParamDecl>, target: ToolTarget) -> ToolDecl {
+-    ToolDecl {
+-        offer: ToolOffer {
+-            name: name.as_bytes().to_vec(),
+-            description: format!("the {name} tool").into_bytes(),
+-            params,
+-        },
+-        target,
+-    }
+-}
+-
+ fn line_param(name: &str) -> ParamDecl {
+     ParamDecl {
+         name: name.as_bytes().to_vec(),
+diff --git a/crates/om-harness/tests/suite/agent_kit.rs b/crates/om-harness/tests/suite/agent_kit.rs
+index 571e944..55e34a0 100644
+--- a/crates/om-harness/tests/suite/agent_kit.rs
++++ b/crates/om-harness/tests/suite/agent_kit.rs
+@@ -274,6 +274,17 @@ fn offer(name: &str, params: Vec<ParamDecl>) -> ToolOffer {
+     }
+ }
+ 
++pub fn decl(name: &str, params: Vec<ParamDecl>, target: ToolTarget) -> ToolDecl {
++    ToolDecl {
++        offer: ToolOffer {
++            name: name.as_bytes().to_vec(),
++            description: format!("the {name} tool").into_bytes(),
++            params,
++        },
++        target,
++    }
++}
++
+ fn process(
+     program: &str,
+     fixed: &[&str],
+diff --git a/crates/om-harness/tests/suite/agent_policy.rs b/crates/om-harness/tests/suite/agent_policy.rs
+index 952a195..339d1c2 100644
+--- a/crates/om-harness/tests/suite/agent_policy.rs
++++ b/crates/om-harness/tests/suite/agent_policy.rs
+@@ -20,8 +20,7 @@ use om_ir::harness_loop::{
+     decode_note, ArgValue, AttemptBody, AttemptFault, AttemptPolicy, CallRefusal, Disposition,
+     EntryKind, FinishVerifier, GateResult, InputPoint, LoopOutcome, LoopPlan, LoopPlanParts,
+     MemoryAnswer, MemoryHit, MemoryOp, MemoryRef, ModelFailureKind, ModelReply, ModelRequest,
+-    NativeCall, NoteKind, ParamDecl, ParamType, PhasePolicy, SchemaWhy, ToolDecl, ToolOffer,
+-    ToolTarget, TurnBody,
++    NativeCall, NoteKind, ParamDecl, ParamType, PhasePolicy, SchemaWhy, ToolTarget, TurnBody,
+ };
+ use om_ir::OmError;
+ use std::collections::VecDeque;
+@@ -37,17 +36,6 @@ fn text_param(name: &str, required: bool) -> ParamDecl {
+     }
+ }
+ 
+-fn decl(name: &str, params: Vec<ParamDecl>, target: ToolTarget) -> ToolDecl {
+-    ToolDecl {
+-        offer: ToolOffer {
+-            name: name.as_bytes().to_vec(),
+-            description: format!("the {name} tool").into_bytes(),
+-            params,
+-        },
+-        target,
+-    }
+-}
+-
+ pub(super) fn with_hooks(mut p: LoopPlanParts) -> LoopPlanParts {
+     p.policy.hooks = true;
+     p
+diff --git a/crates/om-harness/tests/suite/agent_reset.rs b/crates/om-harness/tests/suite/agent_reset.rs
+index d886702..2d2cf53 100644
+--- a/crates/om-harness/tests/suite/agent_reset.rs
++++ b/crates/om-harness/tests/suite/agent_reset.rs
+@@ -21,7 +21,7 @@ use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+     decode_span, CallRefusal, Disposition, EntryKind, LoopEntryBody, LoopOutcome, LoopPlan,
+     LoopPlanParts, MemoryAnswer, Message, ModelRequest, NativeCall, NoticeRole, ParamDecl,
+-    ParamType, ResetBody, ResetMemory, ResetPolicy, ToolDecl, ToolOffer, ToolTarget, TurnBody,
++    ParamType, ResetBody, ResetMemory, ResetPolicy, ToolOffer, ToolTarget, TurnBody,
+     REPORT_BYTES_PER_TOKEN,
+ };
+ 
+@@ -36,17 +36,6 @@ fn text_param(name: &str, max_bytes: u32) -> ParamDecl {
+     }
+ }
+ 
+-fn decl(name: &str, params: Vec<ParamDecl>, target: ToolTarget) -> ToolDecl {
+-    ToolDecl {
+-        offer: ToolOffer {
+-            name: name.as_bytes().to_vec(),
+-            description: format!("the {name} tool").into_bytes(),
+-            params,
+-        },
+-        target,
+-    }
+-}
+-
+ /// The reset policy with its two tools.
+ pub(super) fn with_reset(
+     mut p: LoopPlanParts,

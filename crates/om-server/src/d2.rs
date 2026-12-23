@@ -177,178 +177,16 @@ pub fn verify_text(text: &str, ops: Ops) -> Result<Report, String> {
         let mut w = line.split_whitespace();
         let kind = w.next().ok_or_else(|| format!("line {}: empty", n + 1))?;
         match kind {
-            "K1" => {
-                let degree = hex_u32(need(&mut w, n, "n")?)?;
-                let delta = hex_f64(need(&mut w, n, "delta")?)?;
-                let want = hex_f64(need(&mut w, n, "kernel")?)?;
-                let direct = (ops.kernel)(degree, delta);
-                let feature = dot(&phi(degree, 0.0), &phi(degree, delta));
-                // Two notes, not `a.max(b)`: `f64::max` returns the other
-                // operand when one is NaN, which would hide a NaN result.
-                k1.note((direct - want).abs());
-                k1.note((feature - want).abs());
-                k1.line();
-            }
-            "CLK" => {
-                let step = hex_f64(need(&mut w, n, "step")?)?;
-                let coupling = hex_f64(need(&mut w, n, "K")?)?;
-                let detune = hex_f64(need(&mut w, n, "D")?)?;
-                let sigma = hex_f64(need(&mut w, n, "sigma")?)?;
-                let steps = hex_u32(need(&mut w, n, "steps")?)?;
-                let offset = hex_f64(need(&mut w, n, "offset")?)?;
-                let width = hex_f64(need(&mut w, n, "width")?)?;
-                let got = (ops.clock_offset)(step, coupling, detune, sigma, steps)?;
-                let hover = (ops.clock_width)(step, coupling, detune, sigma)?;
-                clk.note((got - offset).abs());
-                clk.note((hover - width).abs());
-                clk.line();
-            }
-            "LED" => {
-                let rho = hex_f64(need(&mut w, n, "rho")?)?;
-                let drive = hex_f64(need(&mut w, n, "c")?)?;
-                let threshold = hex_f64(need(&mut w, n, "threshold")?)?;
-                let octave = hex_f64(need(&mut w, n, "U")?)?;
-                let gain = hex_f64(need(&mut w, n, "g")?)?;
-                let amplitude = hex_f64(need(&mut w, n, "amplitude")?)?;
-                let turns = hex_u32(need(&mut w, n, "turns")?)?;
-                let want = hex_f64(need(&mut w, n, "final")?)?;
-                let got = (ops.ledger)(rho, drive, threshold, octave, gain, amplitude, turns)?;
-                led.note((got - want).abs());
-                led.line();
-            }
-            "HLD" => {
-                let rho = hex_f64(need(&mut w, n, "rho")?)?;
-                let theta = hex_f64(need(&mut w, n, "theta")?)?;
-                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
-                let dt = hex_u32(need(&mut w, n, "dt")?)?;
-                let present = hex_u32(need(&mut w, n, "present")?)?;
-                let want = hex_f64(need(&mut w, n, "amplitude")?)?;
-                let got = (ops.hold)(rho, theta, a0, dt)?;
-                match (present, got) {
-                    (1, Some(a)) => hld.note((a - want).abs()),
-                    (0, None) => hld.note(0.0),
-                    (1, None) | (0, Some(_)) => hld.note(f64::INFINITY),
-                    _ => return Err(format!("line {}: present is 0 or 1", n + 1)),
-                }
-                hld.line();
-            }
-            "KRUN" => {
-                let degree = hex_u32(need(&mut w, n, "n")?)?;
-                let eps = hex_f64(need(&mut w, n, "eps")?)?;
-                let leak = hex_f64(need(&mut w, n, "leak")?)?;
-                let phase = hex_f64(need(&mut w, n, "phase")?)?;
-                let weight = hex_f64(need(&mut w, n, "weight")?)?;
-                let value = hex_f64(need(&mut w, n, "value")?)?;
-                let query = hex_f64(need(&mut w, n, "query")?)?;
-                let want = hex_f64(need(&mut w, n, "readout")?)?;
-                let q_bound = hex_f64(need(&mut w, n, "q bound")?)?;
-                let fresh = match &kernel_run {
-                    Some((k, _, _)) => k.degree() != degree || k.floor() != eps || k.leak() != leak,
-                    None => true,
-                };
-                if fresh {
-                    let k = Kernel::new(degree, eps, leak).map_err(|e| format!("kernel: {e:?}"))?;
-                    kernel_run = Some((k, k.start(), k.start_q()));
-                }
-                let (k, state, state_q) = kernel_run.as_mut().expect("run");
-                state
-                    .push(*k, weight, phase, value)
-                    .map_err(|e| format!("kernel: {e:?}"))?;
-                state_q
-                    .push(*k, weight, phase, value)
-                    .map_err(|e| format!("kernel: {e:?}"))?;
-                let got = state
-                    .readout(*k, query)
-                    .map_err(|e| format!("kernel: {e:?}"))?;
-                let got_q = state_q
-                    .readout(*k, query)
-                    .map_err(|e| format!("kernel: {e:?}"))?;
-                k1.note((got - want).abs());
-                if (got_q - want).abs() > q_bound {
-                    k1.note(f64::INFINITY);
-                }
-                k1.line();
-            }
-            "CSL" => {
-                let step = hex_f64(need(&mut w, n, "step")?)?;
-                let coupling = hex_f64(need(&mut w, n, "K")?)?;
-                let detune = hex_f64(need(&mut w, n, "D")?)?;
-                let sigma = hex_f64(need(&mut w, n, "sigma")?)?;
-                let steps = hex_u32(need(&mut w, n, "steps")?)?;
-                let kick_from = hex_u32(need(&mut w, n, "kick from")?)?;
-                let kick_to = hex_u32(need(&mut w, n, "kick to")?)?;
-                let kick = hex_f64(need(&mut w, n, "kick")?)?;
-                let want_slips = hex_u32(need(&mut w, n, "slips")?)?;
-                let want_at = hex_u32(need(&mut w, n, "position")?)?;
-                let want_slow = hex_f64(need(&mut w, n, "slow step")?)?;
-                let (slips, at, slow0) = clock_lock_slip(
-                    step,
-                    coupling,
-                    detune,
-                    sigma,
-                    steps,
-                    (kick_from, kick_to, kick),
-                )?;
-                let slip_ok =
-                    slips == u64::from(want_slips) && (want_slips == 0 || at == u64::from(want_at));
-                let slow_ok = (slow0 - want_slow).abs() <= BOUND;
-                if slip_ok && slow_ok {
-                    clk.note((slow0 - want_slow).abs());
-                } else {
-                    clk.note(f64::INFINITY);
-                }
-                clk.line();
-            }
-            "LXN" => {
-                let rho = hex_f64(need(&mut w, n, "rho")?)?;
-                let drive = hex_f64(need(&mut w, n, "c")?)?;
-                let threshold = hex_f64(need(&mut w, n, "threshold")?)?;
-                let octave = hex_f64(need(&mut w, n, "U")?)?;
-                let gain = hex_f64(need(&mut w, n, "g")?)?;
-                let amplitude = hex_f64(need(&mut w, n, "amplitude")?)?;
-                let turns = hex_u32(need(&mut w, n, "turns")?)?;
-                let want = hex_f64(need(&mut w, n, "final")?)?;
-                let want_cross = hex_u32(need(&mut w, n, "crossings")?)?;
-                let (got, crossings) =
-                    ledger_cross(rho, drive, threshold, octave, gain, amplitude, turns)?;
-                led.note((got - want).abs());
-                if crossings != u64::from(want_cross) {
-                    led.note(f64::INFINITY);
-                }
-                led.line();
-            }
-            "HRC" => {
-                let rho = hex_f64(need(&mut w, n, "rho")?)?;
-                let theta = hex_f64(need(&mut w, n, "theta")?)?;
-                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
-                let recall_at = hex_u32(need(&mut w, n, "recall")?)?;
-                let surprise = hex_f64(need(&mut w, n, "s")?)?;
-                let query_at = hex_u32(need(&mut w, n, "query")?)?;
-                let want = hex_f64(need(&mut w, n, "amplitude")?)?;
-                let got = hold_recall(rho, theta, a0, recall_at, surprise, query_at)?;
-                hld.note((got - want).abs());
-                hld.line();
-            }
-            "HMM" => {
-                let rho = hex_f64(need(&mut w, n, "rho")?)?;
-                let theta = hex_f64(need(&mut w, n, "theta")?)?;
-                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
-                hld.note(if hold_mismatch(rho, theta, a0)? {
-                    0.0
-                } else {
-                    f64::INFINITY
-                });
-                hld.line();
-            }
-            "HRM" => {
-                let rho = hex_f64(need(&mut w, n, "rho")?)?;
-                let theta = hex_f64(need(&mut w, n, "theta")?)?;
-                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
-                let fresh = hex_f64(need(&mut w, n, "remeasured")?)?;
-                let got = hold_remeasure(rho, theta, a0, fresh)?;
-                hld.note((got - fresh).abs());
-                hld.line();
-            }
+            "K1" => handle_k1(&mut w, n, ops, &mut k1)?,
+            "CLK" => handle_clk(&mut w, n, ops, &mut clk)?,
+            "LED" => handle_led(&mut w, n, ops, &mut led)?,
+            "HLD" => handle_hld(&mut w, n, ops, &mut hld)?,
+            "KRUN" => handle_krun(&mut w, n, ops, &mut k1, &mut kernel_run)?,
+            "CSL" => handle_csl(&mut w, n, ops, &mut clk)?,
+            "LXN" => handle_lxn(&mut w, n, ops, &mut led)?,
+            "HRC" => handle_hrc(&mut w, n, ops, &mut hld)?,
+            "HMM" => handle_hmm(&mut w, n, ops, &mut hld)?,
+            "HRM" => handle_hrm(&mut w, n, ops, &mut hld)?,
             other => return Err(format!("line {}: unknown gate {other}", n + 1)),
         }
     }
@@ -362,6 +200,251 @@ pub fn verify_text(text: &str, ops: Ops) -> Result<Report, String> {
         replay_lines: lines.len(),
         replay_pin: None,
     })
+}
+
+fn handle_k1(
+    w: &mut std::str::SplitWhitespace<'_>,
+    n: usize,
+    ops: Ops,
+    k1: &mut Acc,
+) -> Result<(), String> {
+    let degree = hex_u32(need(w, n, "n")?)?;
+    let delta = hex_f64(need(w, n, "delta")?)?;
+    let want = hex_f64(need(w, n, "kernel")?)?;
+    let direct = (ops.kernel)(degree, delta);
+    let feature = dot(&phi(degree, 0.0), &phi(degree, delta));
+    // Two notes, not `a.max(b)`: `f64::max` returns the other
+    // operand when one is NaN, which would hide a NaN result.
+    k1.note((direct - want).abs());
+    k1.note((feature - want).abs());
+    k1.line();
+    Ok(())
+}
+
+fn handle_clk(
+    w: &mut std::str::SplitWhitespace<'_>,
+    n: usize,
+    ops: Ops,
+    clk: &mut Acc,
+) -> Result<(), String> {
+    let step = hex_f64(need(w, n, "step")?)?;
+    let coupling = hex_f64(need(w, n, "K")?)?;
+    let detune = hex_f64(need(w, n, "D")?)?;
+    let sigma = hex_f64(need(w, n, "sigma")?)?;
+    let steps = hex_u32(need(w, n, "steps")?)?;
+    let offset = hex_f64(need(w, n, "offset")?)?;
+    let width = hex_f64(need(w, n, "width")?)?;
+    let got = (ops.clock_offset)(step, coupling, detune, sigma, steps)?;
+    let hover = (ops.clock_width)(step, coupling, detune, sigma)?;
+    clk.note((got - offset).abs());
+    clk.note((hover - width).abs());
+    clk.line();
+    Ok(())
+}
+
+fn handle_led(
+    w: &mut std::str::SplitWhitespace<'_>,
+    n: usize,
+    ops: Ops,
+    led: &mut Acc,
+) -> Result<(), String> {
+    let rho = hex_f64(need(w, n, "rho")?)?;
+    let drive = hex_f64(need(w, n, "c")?)?;
+    let threshold = hex_f64(need(w, n, "threshold")?)?;
+    let octave = hex_f64(need(w, n, "U")?)?;
+    let gain = hex_f64(need(w, n, "g")?)?;
+    let amplitude = hex_f64(need(w, n, "amplitude")?)?;
+    let turns = hex_u32(need(w, n, "turns")?)?;
+    let want = hex_f64(need(w, n, "final")?)?;
+    let got = (ops.ledger)(rho, drive, threshold, octave, gain, amplitude, turns)?;
+    led.note((got - want).abs());
+    led.line();
+    Ok(())
+}
+
+fn handle_hld(
+    w: &mut std::str::SplitWhitespace<'_>,
+    n: usize,
+    ops: Ops,
+    hld: &mut Acc,
+) -> Result<(), String> {
+    let rho = hex_f64(need(w, n, "rho")?)?;
+    let theta = hex_f64(need(w, n, "theta")?)?;
+    let a0 = hex_f64(need(w, n, "a0")?)?;
+    let dt = hex_u32(need(w, n, "dt")?)?;
+    let present = hex_u32(need(w, n, "present")?)?;
+    let want = hex_f64(need(w, n, "amplitude")?)?;
+    let got = (ops.hold)(rho, theta, a0, dt)?;
+    match (present, got) {
+        (1, Some(a)) => hld.note((a - want).abs()),
+        (0, None) => hld.note(0.0),
+        (1, None) | (0, Some(_)) => hld.note(f64::INFINITY),
+        _ => return Err(format!("line {}: present is 0 or 1", n + 1)),
+    }
+    hld.line();
+    Ok(())
+}
+
+fn handle_krun(
+    w: &mut std::str::SplitWhitespace<'_>,
+    n: usize,
+    _ops: Ops,
+    k1: &mut Acc,
+    kernel_run: &mut Option<(
+        Kernel,
+        om_torus::kernel::Running,
+        om_torus::kernel::RunningQ,
+    )>,
+) -> Result<(), String> {
+    let degree = hex_u32(need(w, n, "n")?)?;
+    let eps = hex_f64(need(w, n, "eps")?)?;
+    let leak = hex_f64(need(w, n, "leak")?)?;
+    let phase = hex_f64(need(w, n, "phase")?)?;
+    let weight = hex_f64(need(w, n, "weight")?)?;
+    let value = hex_f64(need(w, n, "value")?)?;
+    let query = hex_f64(need(w, n, "query")?)?;
+    let want = hex_f64(need(w, n, "readout")?)?;
+    let q_bound = hex_f64(need(w, n, "q bound")?)?;
+    let fresh = match kernel_run {
+        Some((k, _, _)) => k.degree() != degree || k.floor() != eps || k.leak() != leak,
+        None => true,
+    };
+    if fresh {
+        let k = Kernel::new(degree, eps, leak).map_err(|e| format!("kernel: {e:?}"))?;
+        *kernel_run = Some((k, k.start(), k.start_q()));
+    }
+    let (k, state, state_q) = kernel_run.as_mut().expect("run");
+    state
+        .push(*k, weight, phase, value)
+        .map_err(|e| format!("kernel: {e:?}"))?;
+    state_q
+        .push(*k, weight, phase, value)
+        .map_err(|e| format!("kernel: {e:?}"))?;
+    let got = state
+        .readout(*k, query)
+        .map_err(|e| format!("kernel: {e:?}"))?;
+    let got_q = state_q
+        .readout(*k, query)
+        .map_err(|e| format!("kernel: {e:?}"))?;
+    k1.note((got - want).abs());
+    if (got_q - want).abs() > q_bound {
+        k1.note(f64::INFINITY);
+    }
+    k1.line();
+    Ok(())
+}
+
+fn handle_csl(
+    w: &mut std::str::SplitWhitespace<'_>,
+    n: usize,
+    _ops: Ops,
+    clk: &mut Acc,
+) -> Result<(), String> {
+    let step = hex_f64(need(w, n, "step")?)?;
+    let coupling = hex_f64(need(w, n, "K")?)?;
+    let detune = hex_f64(need(w, n, "D")?)?;
+    let sigma = hex_f64(need(w, n, "sigma")?)?;
+    let steps = hex_u32(need(w, n, "steps")?)?;
+    let kick_from = hex_u32(need(w, n, "kick from")?)?;
+    let kick_to = hex_u32(need(w, n, "kick to")?)?;
+    let kick = hex_f64(need(w, n, "kick")?)?;
+    let want_slips = hex_u32(need(w, n, "slips")?)?;
+    let want_at = hex_u32(need(w, n, "position")?)?;
+    let want_slow = hex_f64(need(w, n, "slow step")?)?;
+    let (slips, at, slow0) = clock_lock_slip(
+        step,
+        coupling,
+        detune,
+        sigma,
+        steps,
+        (kick_from, kick_to, kick),
+    )?;
+    let slip_ok = slips == u64::from(want_slips) && (want_slips == 0 || at == u64::from(want_at));
+    let slow_ok = (slow0 - want_slow).abs() <= BOUND;
+    if slip_ok && slow_ok {
+        clk.note((slow0 - want_slow).abs());
+    } else {
+        clk.note(f64::INFINITY);
+    }
+    clk.line();
+    Ok(())
+}
+
+fn handle_lxn(
+    w: &mut std::str::SplitWhitespace<'_>,
+    n: usize,
+    _ops: Ops,
+    led: &mut Acc,
+) -> Result<(), String> {
+    let rho = hex_f64(need(w, n, "rho")?)?;
+    let drive = hex_f64(need(w, n, "c")?)?;
+    let threshold = hex_f64(need(w, n, "threshold")?)?;
+    let octave = hex_f64(need(w, n, "U")?)?;
+    let gain = hex_f64(need(w, n, "g")?)?;
+    let amplitude = hex_f64(need(w, n, "amplitude")?)?;
+    let turns = hex_u32(need(w, n, "turns")?)?;
+    let want = hex_f64(need(w, n, "final")?)?;
+    let want_cross = hex_u32(need(w, n, "crossings")?)?;
+    let (got, crossings) = ledger_cross(rho, drive, threshold, octave, gain, amplitude, turns)?;
+    led.note((got - want).abs());
+    if crossings != u64::from(want_cross) {
+        led.note(f64::INFINITY);
+    }
+    led.line();
+    Ok(())
+}
+
+fn handle_hrc(
+    w: &mut std::str::SplitWhitespace<'_>,
+    n: usize,
+    _ops: Ops,
+    hld: &mut Acc,
+) -> Result<(), String> {
+    let rho = hex_f64(need(w, n, "rho")?)?;
+    let theta = hex_f64(need(w, n, "theta")?)?;
+    let a0 = hex_f64(need(w, n, "a0")?)?;
+    let recall_at = hex_u32(need(w, n, "recall")?)?;
+    let surprise = hex_f64(need(w, n, "s")?)?;
+    let query_at = hex_u32(need(w, n, "query")?)?;
+    let want = hex_f64(need(w, n, "amplitude")?)?;
+    let got = hold_recall(rho, theta, a0, recall_at, surprise, query_at)?;
+    hld.note((got - want).abs());
+    hld.line();
+    Ok(())
+}
+
+fn handle_hmm(
+    w: &mut std::str::SplitWhitespace<'_>,
+    n: usize,
+    _ops: Ops,
+    hld: &mut Acc,
+) -> Result<(), String> {
+    let rho = hex_f64(need(w, n, "rho")?)?;
+    let theta = hex_f64(need(w, n, "theta")?)?;
+    let a0 = hex_f64(need(w, n, "a0")?)?;
+    hld.note(if hold_mismatch(rho, theta, a0)? {
+        0.0
+    } else {
+        f64::INFINITY
+    });
+    hld.line();
+    Ok(())
+}
+
+fn handle_hrm(
+    w: &mut std::str::SplitWhitespace<'_>,
+    n: usize,
+    _ops: Ops,
+    hld: &mut Acc,
+) -> Result<(), String> {
+    let rho = hex_f64(need(w, n, "rho")?)?;
+    let theta = hex_f64(need(w, n, "theta")?)?;
+    let a0 = hex_f64(need(w, n, "a0")?)?;
+    let fresh = hex_f64(need(w, n, "remeasured")?)?;
+    let got = hold_remeasure(rho, theta, a0, fresh)?;
+    hld.note((got - fresh).abs());
+    hld.line();
+    Ok(())
 }
 
 /// The fixed-point replay. One line per vector line that has a Q32.31 path,
@@ -378,133 +461,178 @@ pub fn replay_lines(text: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut run: Option<(Kernel, om_torus::kernel::RunningQ)> = None;
     for (n, raw) in text.lines().enumerate() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
+        if let Some(line) = replay_one_line(raw, n, &mut run)? {
+            out.push(line);
         }
-        let mut w = line.split_whitespace();
-        let kind = w.next().ok_or_else(|| format!("line {}: empty", n + 1))?;
-        let body = match kind {
-            "K1" => {
-                let degree = hex_u32(need(&mut w, n, "n")?)?;
-                let delta = hex_f64(need(&mut w, n, "delta")?)?;
-                kernel_replay(degree, delta)
-            }
-            "KRUN" => {
-                let degree = hex_u32(need(&mut w, n, "n")?)?;
-                let eps = hex_f64(need(&mut w, n, "eps")?)?;
-                let leak = hex_f64(need(&mut w, n, "leak")?)?;
-                let phase = hex_f64(need(&mut w, n, "phase")?)?;
-                let weight = hex_f64(need(&mut w, n, "weight")?)?;
-                let value = hex_f64(need(&mut w, n, "value")?)?;
-                let query = hex_f64(need(&mut w, n, "query")?)?;
-                let fresh = match &run {
-                    Some((k, _)) => k.degree() != degree || k.floor() != eps || k.leak() != leak,
-                    None => true,
-                };
-                if fresh {
-                    let k = Kernel::new(degree, eps, leak).map_err(|e| format!("kernel: {e:?}"))?;
-                    run = Some((k, k.start_q()));
-                }
-                let (k, state) = run.as_mut().expect("run");
-                match state
-                    .push(*k, weight, phase, value)
-                    .and_then(|()| state.readout(*k, query))
-                {
-                    Ok(readout) => bits(readout),
-                    Err(refusal) => format!("refused {refusal:?}"),
-                }
-            }
-            "CLK" => {
-                let step = hex_f64(need(&mut w, n, "step")?)?;
-                let coupling = hex_f64(need(&mut w, n, "K")?)?;
-                let detune = hex_f64(need(&mut w, n, "D")?)?;
-                let sigma = hex_f64(need(&mut w, n, "sigma")?)?;
-                let steps = hex_u32(need(&mut w, n, "steps")?)?;
-                clock_replay(step, coupling, detune, sigma, steps, (0, 0, 0.0))
-            }
-            "CSL" => {
-                let step = hex_f64(need(&mut w, n, "step")?)?;
-                let coupling = hex_f64(need(&mut w, n, "K")?)?;
-                let detune = hex_f64(need(&mut w, n, "D")?)?;
-                let sigma = hex_f64(need(&mut w, n, "sigma")?)?;
-                let steps = hex_u32(need(&mut w, n, "steps")?)?;
-                let kick_from = hex_u32(need(&mut w, n, "kick from")?)?;
-                let kick_to = hex_u32(need(&mut w, n, "kick to")?)?;
-                let kick = hex_f64(need(&mut w, n, "kick")?)?;
-                clock_replay(
-                    step,
-                    coupling,
-                    detune,
-                    sigma,
-                    steps,
-                    (kick_from, kick_to, kick),
-                )
-            }
-            "LED" | "LXN" => {
-                let rho = hex_f64(need(&mut w, n, "rho")?)?;
-                let drive = hex_f64(need(&mut w, n, "c")?)?;
-                let threshold = hex_f64(need(&mut w, n, "threshold")?)?;
-                let octave = hex_f64(need(&mut w, n, "U")?)?;
-                let gain = hex_f64(need(&mut w, n, "g")?)?;
-                let amplitude = hex_f64(need(&mut w, n, "amplitude")?)?;
-                let turns = hex_u32(need(&mut w, n, "turns")?)?;
-                ledger_replay(rho, drive, threshold, octave, gain, amplitude, turns)
-            }
-            "HLD" => {
-                let rho = hex_f64(need(&mut w, n, "rho")?)?;
-                let theta = hex_f64(need(&mut w, n, "theta")?)?;
-                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
-                let dt = hex_u32(need(&mut w, n, "dt")?)?;
-                let tail = hold_q_tail(rho, theta, a0, u64::from(dt));
-                match hold_amplitude(rho, theta, a0, dt) {
-                    Ok(Some(a)) => format!("{} {tail}", bits(a)),
-                    Ok(None) => format!("forgotten {tail}"),
-                    Err(refusal) => format!("refused {refusal}"),
-                }
-            }
-            "HRC" => {
-                let rho = hex_f64(need(&mut w, n, "rho")?)?;
-                let theta = hex_f64(need(&mut w, n, "theta")?)?;
-                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
-                let recall_at = hex_u32(need(&mut w, n, "recall")?)?;
-                let surprise = hex_f64(need(&mut w, n, "s")?)?;
-                let query_at = hex_u32(need(&mut w, n, "query")?)?;
-                let tail = hold_q_tail(rho, theta, a0, u64::from(query_at));
-                match hold_recall(rho, theta, a0, recall_at, surprise, query_at) {
-                    Ok(a) => format!("{} {tail}", bits(a)),
-                    Err(refusal) => format!("refused {refusal}"),
-                }
-            }
-            "HMM" => {
-                let rho = hex_f64(need(&mut w, n, "rho")?)?;
-                let theta = hex_f64(need(&mut w, n, "theta")?)?;
-                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
-                let tail = hold_q_tail(rho, theta, a0, 4);
-                match hold_mismatch(rho, theta, a0) {
-                    Ok(refused) => format!("mismatch_refused {refused} {tail}"),
-                    Err(refusal) => format!("refused {refusal}"),
-                }
-            }
-            "HRM" => {
-                let rho = hex_f64(need(&mut w, n, "rho")?)?;
-                let theta = hex_f64(need(&mut w, n, "theta")?)?;
-                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
-                let fresh = hex_f64(need(&mut w, n, "remeasured")?)?;
-                let tail = hold_q_tail(rho, theta, a0, 4);
-                match hold_remeasure(rho, theta, a0, fresh) {
-                    Ok(a) => format!("{} {tail}", bits(a)),
-                    Err(refusal) => format!("refused {refusal}"),
-                }
-            }
-            other => return Err(format!("line {}: unknown gate {other}", n + 1)),
-        };
-        out.push(format!("{kind} {body}"));
     }
     if out.is_empty() {
         return Err("vectors have no line with a fixed-point path".into());
     }
     Ok(out)
+}
+
+/// Parse and replay one vector line, returning `None` for blank or comment lines.
+fn replay_one_line(
+    raw: &str,
+    n: usize,
+    run: &mut Option<(Kernel, om_torus::kernel::RunningQ)>,
+) -> Result<Option<String>, String> {
+    let line = raw.trim();
+    if line.is_empty() || line.starts_with('#') {
+        return Ok(None);
+    }
+    let mut w = line.split_whitespace();
+    let kind = w.next().ok_or_else(|| format!("line {}: empty", n + 1))?;
+    let body = match kind {
+        "K1" => replay_k1_line(&mut w, n)?,
+        "KRUN" => replay_krun_line(&mut w, n, run)?,
+        "CLK" => replay_clock_line(&mut w, n)?,
+        "CSL" => replay_csl_line(&mut w, n)?,
+        "LED" | "LXN" => replay_ledger_line(&mut w, n)?,
+        "HLD" => replay_hold_line(&mut w, n)?,
+        "HRC" => replay_recall_line(&mut w, n)?,
+        "HMM" => replay_mismatch_line(&mut w, n)?,
+        "HRM" => replay_remeasure_line(&mut w, n)?,
+        other => return Err(format!("line {}: unknown gate {other}", n + 1)),
+    };
+    Ok(Some(format!("{kind} {body}")))
+}
+
+fn replay_k1_line(w: &mut std::str::SplitWhitespace<'_>, n: usize) -> Result<String, String> {
+    let degree = hex_u32(need(w, n, "n")?)?;
+    let delta = hex_f64(need(w, n, "delta")?)?;
+    Ok(kernel_replay(degree, delta))
+}
+
+fn replay_krun_line(
+    w: &mut std::str::SplitWhitespace<'_>,
+    n: usize,
+    run: &mut Option<(Kernel, om_torus::kernel::RunningQ)>,
+) -> Result<String, String> {
+    let degree = hex_u32(need(w, n, "n")?)?;
+    let eps = hex_f64(need(w, n, "eps")?)?;
+    let leak = hex_f64(need(w, n, "leak")?)?;
+    let phase = hex_f64(need(w, n, "phase")?)?;
+    let weight = hex_f64(need(w, n, "weight")?)?;
+    let value = hex_f64(need(w, n, "value")?)?;
+    let query = hex_f64(need(w, n, "query")?)?;
+    let fresh = match run {
+        Some((k, _)) => k.degree() != degree || k.floor() != eps || k.leak() != leak,
+        None => true,
+    };
+    if fresh {
+        let k = Kernel::new(degree, eps, leak).map_err(|e| format!("kernel: {e:?}"))?;
+        *run = Some((k, k.start_q()));
+    }
+    let (k, state) = run.as_mut().expect("run");
+    match state
+        .push(*k, weight, phase, value)
+        .and_then(|()| state.readout(*k, query))
+    {
+        Ok(readout) => Ok(bits(readout)),
+        Err(refusal) => Ok(format!("refused {refusal:?}")),
+    }
+}
+
+fn replay_clock_line(w: &mut std::str::SplitWhitespace<'_>, n: usize) -> Result<String, String> {
+    let step = hex_f64(need(w, n, "step")?)?;
+    let coupling = hex_f64(need(w, n, "K")?)?;
+    let detune = hex_f64(need(w, n, "D")?)?;
+    let sigma = hex_f64(need(w, n, "sigma")?)?;
+    let steps = hex_u32(need(w, n, "steps")?)?;
+    Ok(clock_replay(
+        step,
+        coupling,
+        detune,
+        sigma,
+        steps,
+        (0, 0, 0.0),
+    ))
+}
+
+fn replay_csl_line(w: &mut std::str::SplitWhitespace<'_>, n: usize) -> Result<String, String> {
+    let step = hex_f64(need(w, n, "step")?)?;
+    let coupling = hex_f64(need(w, n, "K")?)?;
+    let detune = hex_f64(need(w, n, "D")?)?;
+    let sigma = hex_f64(need(w, n, "sigma")?)?;
+    let steps = hex_u32(need(w, n, "steps")?)?;
+    let kick_from = hex_u32(need(w, n, "kick from")?)?;
+    let kick_to = hex_u32(need(w, n, "kick to")?)?;
+    let kick = hex_f64(need(w, n, "kick")?)?;
+    Ok(clock_replay(
+        step,
+        coupling,
+        detune,
+        sigma,
+        steps,
+        (kick_from, kick_to, kick),
+    ))
+}
+
+fn replay_ledger_line(w: &mut std::str::SplitWhitespace<'_>, n: usize) -> Result<String, String> {
+    let rho = hex_f64(need(w, n, "rho")?)?;
+    let drive = hex_f64(need(w, n, "c")?)?;
+    let threshold = hex_f64(need(w, n, "threshold")?)?;
+    let octave = hex_f64(need(w, n, "U")?)?;
+    let gain = hex_f64(need(w, n, "g")?)?;
+    let amplitude = hex_f64(need(w, n, "amplitude")?)?;
+    let turns = hex_u32(need(w, n, "turns")?)?;
+    Ok(ledger_replay(
+        rho, drive, threshold, octave, gain, amplitude, turns,
+    ))
+}
+
+fn replay_hold_line(w: &mut std::str::SplitWhitespace<'_>, n: usize) -> Result<String, String> {
+    let rho = hex_f64(need(w, n, "rho")?)?;
+    let theta = hex_f64(need(w, n, "theta")?)?;
+    let a0 = hex_f64(need(w, n, "a0")?)?;
+    let dt = hex_u32(need(w, n, "dt")?)?;
+    let tail = hold_q_tail(rho, theta, a0, u64::from(dt));
+    match hold_amplitude(rho, theta, a0, dt) {
+        Ok(Some(a)) => Ok(format!("{} {tail}", bits(a))),
+        Ok(None) => Ok(format!("forgotten {tail}")),
+        Err(refusal) => Ok(format!("refused {refusal}")),
+    }
+}
+
+fn replay_recall_line(w: &mut std::str::SplitWhitespace<'_>, n: usize) -> Result<String, String> {
+    let rho = hex_f64(need(w, n, "rho")?)?;
+    let theta = hex_f64(need(w, n, "theta")?)?;
+    let a0 = hex_f64(need(w, n, "a0")?)?;
+    let recall_at = hex_u32(need(w, n, "recall")?)?;
+    let surprise = hex_f64(need(w, n, "s")?)?;
+    let query_at = hex_u32(need(w, n, "query")?)?;
+    let tail = hold_q_tail(rho, theta, a0, u64::from(query_at));
+    match hold_recall(rho, theta, a0, recall_at, surprise, query_at) {
+        Ok(a) => Ok(format!("{} {tail}", bits(a))),
+        Err(refusal) => Ok(format!("refused {refusal}")),
+    }
+}
+
+fn replay_mismatch_line(w: &mut std::str::SplitWhitespace<'_>, n: usize) -> Result<String, String> {
+    let rho = hex_f64(need(w, n, "rho")?)?;
+    let theta = hex_f64(need(w, n, "theta")?)?;
+    let a0 = hex_f64(need(w, n, "a0")?)?;
+    let tail = hold_q_tail(rho, theta, a0, 4);
+    match hold_mismatch(rho, theta, a0) {
+        Ok(refused) => Ok(format!("mismatch_refused {refused} {tail}")),
+        Err(refusal) => Ok(format!("refused {refusal}")),
+    }
+}
+
+fn replay_remeasure_line(
+    w: &mut std::str::SplitWhitespace<'_>,
+    n: usize,
+) -> Result<String, String> {
+    let rho = hex_f64(need(w, n, "rho")?)?;
+    let theta = hex_f64(need(w, n, "theta")?)?;
+    let a0 = hex_f64(need(w, n, "a0")?)?;
+    let fresh = hex_f64(need(w, n, "remeasured")?)?;
+    let tail = hold_q_tail(rho, theta, a0, 4);
+    match hold_remeasure(rho, theta, a0, fresh) {
+        Ok(a) => Ok(format!("{} {tail}", bits(a))),
+        Err(refusal) => Ok(format!("refused {refusal}")),
+    }
 }
 
 /// Floor of the replay's two-key kernel: `2^-20`, exact in Q32.31.

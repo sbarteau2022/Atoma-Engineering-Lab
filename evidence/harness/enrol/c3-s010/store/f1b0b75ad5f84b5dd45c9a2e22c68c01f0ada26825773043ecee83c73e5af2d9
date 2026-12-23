@@ -1,0 +1,1 @@
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-discover`, then `/opt/c3tool/bin/cargo clippy -p om-discover --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-discover`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.

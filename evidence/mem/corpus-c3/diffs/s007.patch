@@ -1,0 +1,77 @@
+diff --git a/crates/om-harness/tests/suite/agent_archive.rs b/crates/om-harness/tests/suite/agent_archive.rs
+index 5ef39af..9aadb01 100644
+--- a/crates/om-harness/tests/suite/agent_archive.rs
++++ b/crates/om-harness/tests/suite/agent_archive.rs
+@@ -8,6 +8,7 @@
+ //! Provenance: written in this repository (packet PH-1, 2026-12-15).
+ 
+ use super::agent_kit::*;
++use super::agent_reset::dispositions;
+ use om_harness::{replay_loop, sha256, DeliverableStore, LoopLog, LoopRun};
+ use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+@@ -87,18 +88,6 @@ fn archives(run: &LoopRun) -> Vec<(u32, u32, Digest32, u32, Digest32)> {
+         .collect()
+ }
+ 
+-fn dispositions(run: &LoopRun) -> Vec<Disposition> {
+-    run.log
+-        .entries()
+-        .iter()
+-        .filter_map(|e| match &e.body().kind {
+-            EntryKind::Turn(t) => Some(t.calls.iter().map(|c| c.disposition.clone())),
+-            _ => None,
+-        })
+-        .flatten()
+-        .collect()
+-}
+-
+ /// Four echo turns, the last one reporting a large prompt: the fifth turn
+ /// starts past the trigger, archives the first two turns, recalls one of
+ /// their results, and finishes.
+diff --git a/crates/om-harness/tests/suite/agent_policy.rs b/crates/om-harness/tests/suite/agent_policy.rs
+index 952a195..eeb8c33 100644
+--- a/crates/om-harness/tests/suite/agent_policy.rs
++++ b/crates/om-harness/tests/suite/agent_policy.rs
+@@ -11,6 +11,7 @@
+ //! `om-harness-model` under the `edge` feature.
+ 
+ use super::agent_kit::*;
++use super::agent_reset::dispositions;
+ use om_harness::{
+     replay_loop, run_loop, run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun,
+     MemoryPort, ModelError, ModelPort, VerifierPort, VerifyAnswer,
+@@ -21,7 +22,7 @@ use om_ir::harness_loop::{
+     EntryKind, FinishVerifier, GateResult, InputPoint, LoopOutcome, LoopPlan, LoopPlanParts,
+     MemoryAnswer, MemoryHit, MemoryOp, MemoryRef, ModelFailureKind, ModelReply, ModelRequest,
+     NativeCall, NoteKind, ParamDecl, ParamType, PhasePolicy, SchemaWhy, ToolDecl, ToolOffer,
+-    ToolTarget, TurnBody,
++    ToolTarget,
+ };
+ use om_ir::OmError;
+ use std::collections::VecDeque;
+@@ -311,24 +312,6 @@ impl ModelPort for Served {
+ 
+ // ----------------------------------------------------------------- reading
+ 
+-fn turns_of(run: &LoopRun) -> Vec<&TurnBody> {
+-    run.log
+-        .entries()
+-        .iter()
+-        .filter_map(|e| match &e.body().kind {
+-            EntryKind::Turn(t) => Some(t),
+-            _ => None,
+-        })
+-        .collect()
+-}
+-
+-fn dispositions(run: &LoopRun) -> Vec<Disposition> {
+-    turns_of(run)
+-        .iter()
+-        .flat_map(|t| t.calls.iter().map(|c| c.disposition.clone()))
+-        .collect()
+-}
+-
+ fn attempts_of(run: &LoopRun) -> Vec<(Digest32, AttemptBody)> {
+     run.log
+         .entries()

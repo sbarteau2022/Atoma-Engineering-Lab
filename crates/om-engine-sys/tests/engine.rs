@@ -6,7 +6,7 @@
 //! 2026-12-13, "P2-37: identity record, sealed step and request receipts,
 //! chained log, replay, engine binding").
 
-use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, StepPlan};
+use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, StepPlan, StepProgram};
 use om_ir::core::Fact;
 use om_ir::model::{
     Attention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription,
@@ -121,6 +121,27 @@ fn caps_are_what_the_header_computes() {
     assert_eq!(c.snapshot_bytes, 256);
     assert_eq!((c.page_dtype, c.snapshot_dtype), (Dtype::F32, Dtype::F32));
     assert_eq!(e.vocab(), 256);
+}
+
+/// The reference executor hashes tokens and has no hidden state: it says so,
+/// and the engine runs the plain step afterwards.
+#[test]
+fn a_tapped_step_is_refused_by_name_without_a_hidden_state() {
+    let mut e = engine(true);
+    let (mut plan, _) = prefill(&mut e, Sample::Greedy);
+    let (report, hidden) = e.run_tapped(&plan).unwrap_or_else(|_| panic!("submit"));
+    assert_ne!(report.status, 0);
+    assert!(
+        report
+            .failure
+            .contains("it has no hidden state to return (emit_logits 2)"),
+        "{}",
+        report.failure
+    );
+    assert!(hidden.is_empty() && report.logits.is_empty());
+    assert_eq!(e.run(&plan).unwrap().logits.len(), 256);
+    plan.seqs[0].emit_logits = false;
+    assert!(e.run_tapped(&plan).is_err());
 }
 
 #[test]
@@ -339,4 +360,50 @@ fn the_reference_executor_refuses_the_overlapped_step() {
     assert_eq!(e.overlap_stats().unwrap(), Default::default());
     let m = e.set_overlap(false).unwrap_err().to_string();
     assert!(m.contains("BUSY"), "{m}");
+}
+
+/// Packet T-S1a. The reference executor has no step program: turning it on
+/// is refused by name, turning it off is not, it counts nothing, and the
+/// setting is fixed once a plan has been submitted.
+#[test]
+fn the_reference_executor_refuses_the_step_program() {
+    let mut e = engine(true);
+    let m = e
+        .set_step_program(StepProgram::Compiled)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        m.contains("UNSUPPORTED") && m.contains("no step program"),
+        "{m}"
+    );
+    e.set_step_program(StepProgram::Off).unwrap();
+    let (plan, _) = prefill(&mut e, Sample::Greedy);
+    e.run(&plan).unwrap();
+    assert_eq!(e.step_program_stats().unwrap(), Default::default());
+    let m = e
+        .set_step_program(StepProgram::Off)
+        .unwrap_err()
+        .to_string();
+    assert!(m.contains("BUSY"), "{m}");
+}
+
+/// Packet GDN-REPLAY: the reference executor has no verify pass, so it takes
+/// `Keep` (which changes nothing) and refuses `Replay` by name; the engine
+/// reports the mode it holds and no replays.
+#[test]
+fn the_gdn_verify_mode_is_kept_and_replay_is_refused_without_a_verify_pass() {
+    use om_engine_sys::engine::GdnVerify;
+    let mut e = engine(true);
+    let st = e.gdn_verify_stats().expect("stats");
+    assert_eq!(
+        (st.mode, st.replays, st.replayed_rows),
+        (GdnVerify::Keep, 0, 0)
+    );
+    e.set_gdn_verify(GdnVerify::Keep).expect("keep");
+    let err = e.set_gdn_verify(GdnVerify::Replay).unwrap_err().to_string();
+    assert!(
+        err.contains("set_gdn_verify") && err.contains("no verify pass to replay"),
+        "{err}"
+    );
+    assert_eq!(e.gdn_verify_stats().expect("stats").mode, GdnVerify::Keep);
 }

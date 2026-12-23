@@ -1,0 +1,213 @@
+diff --git a/crates/om-ir/src/core.rs b/crates/om-ir/src/core.rs
+index ed97f9d..c29d527 100644
+--- a/crates/om-ir/src/core.rs
++++ b/crates/om-ir/src/core.rs
+@@ -498,6 +498,19 @@ impl Geometry {
+     }
+ 
+     fn build(&self, keyed: bool) -> Result<Vec<(GeometryField, Vec<u8>)>, GeometryField> {
++        let mut out: Vec<(GeometryField, Vec<u8>)> = Vec::new();
++        self.build_model_fields(keyed, &mut out)?;
++        for (i, layer) in self.layers.iter().enumerate() {
++            Self::build_layer_fields(layer, i, keyed, &mut out)?;
++        }
++        Ok(out)
++    }
++
++    fn build_model_fields(
++        &self,
++        keyed: bool,
++        out: &mut Vec<(GeometryField, Vec<u8>)>,
++    ) -> Result<(), GeometryField> {
+         let Geometry {
+             layers,
+             vocab_size,
+@@ -508,7 +521,6 @@ impl Geometry {
+             tied_embeddings,
+             rope_scaling,
+         } = self;
+-        let mut out: Vec<(GeometryField, Vec<u8>)> = Vec::new();
+         out.push((
+             GeometryField::LayerCount,
+             (layers.len() as u32).to_le_bytes().to_vec(),
+@@ -559,91 +571,98 @@ impl Geometry {
+                 })
+             }),
+         )?;
+-        for (i, layer) in layers.iter().enumerate() {
+-            let LayerGeometry {
+-                kind,
+-                ffn,
+-                kv_heads,
+-                head_dim,
+-                window,
+-                kv_source,
+-                state_elems,
+-                q_heads,
+-                attn_scale,
+-                position,
+-                experts,
+-            } = layer;
+-            let at = |f: LayerField| GeometryField::Layer(i, f);
+-            out.push((at(LayerField::Kind), vec![layer_kind_tag(*kind)]));
+-            out.push((at(LayerField::Ffn), vec![ffn_tag(*ffn)]));
+-            out.push((at(LayerField::KvHeads), kv_heads.to_le_bytes().to_vec()));
+-            out.push((at(LayerField::HeadDim), head_dim.to_le_bytes().to_vec()));
+-            out.push((at(LayerField::Window), window.to_le_bytes().to_vec()));
+-            let mut source = Vec::new();
+-            match kv_source {
+-                None => source.push(0x00),
+-                Some(s) => {
+-                    source.push(0x01);
+-                    source.extend_from_slice(&s.to_le_bytes());
+-                }
++        Ok(())
++    }
++
++    fn build_layer_fields(
++        layer: &LayerGeometry,
++        index: usize,
++        keyed: bool,
++        out: &mut Vec<(GeometryField, Vec<u8>)>,
++    ) -> Result<(), GeometryField> {
++        let LayerGeometry {
++            kind,
++            ffn,
++            kv_heads,
++            head_dim,
++            window,
++            kv_source,
++            state_elems,
++            q_heads,
++            attn_scale,
++            position,
++            experts,
++        } = layer;
++        let at = |f: LayerField| GeometryField::Layer(index, f);
++        out.push((at(LayerField::Kind), vec![layer_kind_tag(*kind)]));
++        out.push((at(LayerField::Ffn), vec![ffn_tag(*ffn)]));
++        out.push((at(LayerField::KvHeads), kv_heads.to_le_bytes().to_vec()));
++        out.push((at(LayerField::HeadDim), head_dim.to_le_bytes().to_vec()));
++        out.push((at(LayerField::Window), window.to_le_bytes().to_vec()));
++        let mut source = Vec::new();
++        match kv_source {
++            None => source.push(0x00),
++            Some(s) => {
++                source.push(0x01);
++                source.extend_from_slice(&s.to_le_bytes());
+             }
+-            out.push((at(LayerField::KvSource), source));
+-            out.push((
+-                at(LayerField::StateElems),
+-                state_elems.to_le_bytes().to_vec(),
+-            ));
+-            let mut layer_fact = |f: LayerField, bytes: Option<Vec<u8>>| match bytes {
+-                Some(b) => {
+-                    out.push((at(f), b));
+-                    Ok(())
+-                }
+-                None => Err(at(f)),
+-            };
+-            layer_fact(
+-                LayerField::QHeads,
+-                fact_bytes(q_heads, keyed, |o, v| o.extend_from_slice(&v.to_le_bytes())),
+-            )?;
+-            layer_fact(
+-                LayerField::AttnScale,
+-                fact_bytes(attn_scale, keyed, |o, v| {
+-                    o.extend_from_slice(&v.to_le_bytes())
+-                }),
+-            )?;
+-            layer_fact(
+-                LayerField::Position,
+-                fact_bytes(position, keyed, |o, p| match p {
+-                    PositionGeometry::None => o.push(0x01),
+-                    PositionGeometry::Rope {
+-                        kind,
+-                        pairs,
+-                        theta_bits,
+-                        fraction_bits,
+-                    } => {
+-                        o.push(0x02);
+-                        o.push(rope_kind_tag(*kind));
+-                        o.extend_from_slice(&pairs.dims.to_le_bytes());
+-                        o.extend_from_slice(&pairs.freq_dims.to_le_bytes());
+-                        match pairs.layout {
+-                            PairLayout::HalfSplit { partner_offset } => {
+-                                o.push(0x01);
+-                                o.extend_from_slice(&partner_offset.to_le_bytes());
+-                            }
+-                            PairLayout::Interleaved => o.push(0x02),
++        }
++        out.push((at(LayerField::KvSource), source));
++        out.push((
++            at(LayerField::StateElems),
++            state_elems.to_le_bytes().to_vec(),
++        ));
++        let mut layer_fact = |f: LayerField, bytes: Option<Vec<u8>>| match bytes {
++            Some(b) => {
++                out.push((at(f), b));
++                Ok(())
++            }
++            None => Err(at(f)),
++        };
++        layer_fact(
++            LayerField::QHeads,
++            fact_bytes(q_heads, keyed, |o, v| o.extend_from_slice(&v.to_le_bytes())),
++        )?;
++        layer_fact(
++            LayerField::AttnScale,
++            fact_bytes(attn_scale, keyed, |o, v| {
++                o.extend_from_slice(&v.to_le_bytes())
++            }),
++        )?;
++        layer_fact(
++            LayerField::Position,
++            fact_bytes(position, keyed, |o, p| match p {
++                PositionGeometry::None => o.push(0x01),
++                PositionGeometry::Rope {
++                    kind,
++                    pairs,
++                    theta_bits,
++                    fraction_bits,
++                } => {
++                    o.push(0x02);
++                    o.push(rope_kind_tag(*kind));
++                    o.extend_from_slice(&pairs.dims.to_le_bytes());
++                    o.extend_from_slice(&pairs.freq_dims.to_le_bytes());
++                    match pairs.layout {
++                        PairLayout::HalfSplit { partner_offset } => {
++                            o.push(0x01);
++                            o.extend_from_slice(&partner_offset.to_le_bytes());
+                         }
+-                        o.extend_from_slice(&theta_bits.to_le_bytes());
+-                        o.extend_from_slice(&fraction_bits.to_le_bytes());
++                        PairLayout::Interleaved => o.push(0x02),
+                     }
+-                }),
+-            )?;
+-            layer_fact(
+-                LayerField::Experts,
+-                fact_bytes(experts, keyed, |o, e| {
+-                    o.extend_from_slice(&e.count.to_le_bytes());
+-                    o.extend_from_slice(&e.top_k.to_le_bytes());
+-                }),
+-            )?;
+-        }
+-        Ok(out)
++                    o.extend_from_slice(&theta_bits.to_le_bytes());
++                    o.extend_from_slice(&fraction_bits.to_le_bytes());
++                }
++            }),
++        )?;
++        layer_fact(
++            LayerField::Experts,
++            fact_bytes(experts, keyed, |o, e| {
++                o.extend_from_slice(&e.count.to_le_bytes());
++                o.extend_from_slice(&e.top_k.to_le_bytes());
++            }),
++        )?;
++        Ok(())
+     }
+ 
+     /// The first field that is [`Fact::Unknown`], in encoding order.

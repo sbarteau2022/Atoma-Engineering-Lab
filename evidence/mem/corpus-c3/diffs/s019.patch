@@ -1,0 +1,45 @@
+diff --git a/crates/om-harness-model/tests/suite/common/mod.rs b/crates/om-harness-model/tests/suite/common/mod.rs
+index 6ce31e1..9d19427 100644
+--- a/crates/om-harness-model/tests/suite/common/mod.rs
++++ b/crates/om-harness-model/tests/suite/common/mod.rs
+@@ -212,3 +212,8 @@ pub fn dead_base() -> String {
+     drop(listener);
+     format!("http://{addr}")
+ }
++
++pub fn messages(body: &[u8]) -> Vec<serde_json::Value> {
++    let v: serde_json::Value = serde_json::from_slice(body).unwrap();
++    v["messages"].as_array().unwrap().clone()
++}
+diff --git a/crates/om-harness-model/tests/suite/har_args.rs b/crates/om-harness-model/tests/suite/har_args.rs
+index e678743..a59a971 100644
+--- a/crates/om-harness-model/tests/suite/har_args.rs
++++ b/crates/om-harness-model/tests/suite/har_args.rs
+@@ -119,11 +119,6 @@ fn edge_reads(out: &Path) -> Vec<Option<String>> {
+         .collect()
+ }
+ 
+-fn messages(body: &[u8]) -> Vec<serde_json::Value> {
+-    let v: serde_json::Value = serde_json::from_slice(body).unwrap();
+-    v["messages"].as_array().unwrap().clone()
+-}
+-
+ /// Packet HAR-NOTICE, on the wire: for each request after the first, `None`
+ /// when its messages are the request before it's, member for member, with
+ /// messages added at the end and none of them a user message; otherwise
+diff --git a/crates/om-harness-model/tests/suite/har_live.rs b/crates/om-harness-model/tests/suite/har_live.rs
+index b5f6369..d6745c0 100644
+--- a/crates/om-harness-model/tests/suite/har_live.rs
++++ b/crates/om-harness-model/tests/suite/har_live.rs
+@@ -79,11 +79,6 @@ fn count(hay: &[u8], needle: &[u8]) -> usize {
+     hay.windows(needle.len()).filter(|w| *w == needle).count()
+ }
+ 
+-fn messages(body: &[u8]) -> Vec<serde_json::Value> {
+-    let v: serde_json::Value = serde_json::from_slice(body).unwrap();
+-    v["messages"].as_array().unwrap().clone()
+-}
+-
+ /// The reasoning text of the fixture: a quote, a backslash, a character
+ /// outside ASCII and spaces at both ends, so "verbatim" has something to
+ /// lose.

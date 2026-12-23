@@ -1,0 +1,63 @@
+--- a/crates/om-dag/src/chunk.rs
++++ b/crates/om-dag/src/chunk.rs
+@@ -1,14 +1,12 @@
+-//! The one prefill chunk plan: a cut at every multiple of `chunk` (the page
+-//! edges when `chunk` is the page length) and at every span end.
++//! The one prefill chunk plan: cut at every span start, then every `chunk`
++//! ids inside a span.
+ //!
+ //! Float prefill is not invariant under the chunk plan: feeding the same
+ //! prompt in pieces of 64 instead of whole changed 5 of 13 greedy replies at
+ //! 8 bits (S-2b, review `evidence/review/s2b-R15.txt`). So stored state can
+ //! stand in for a fresh prefill only if both used the same cuts. Under this
+ //! plan the cuts inside a prompt's first `k` spans are a function of those
+-//! `k` spans alone, whatever follows. Every page edge is a cut (today's
+-//! page-aligned reuse stays exact) and every node end is a cut (reuse can
+-//! also end at a span).
++//! `k` spans alone, whatever follows; a node's end is always a cut.
+ //!
+ //! Provenance: written in this repository (§3.5.2).
+ 
+@@ -16,7 +14,7 @@
+ use om_ir::OmError;
+ 
+ /// The end of every prefill chunk of a prompt tiled by `spans` over
+-/// `id_count` ids, in order: every multiple of `chunk` and every span end. Refuses a chunk of 0 and spans that do not tile
++/// `id_count` ids, in order. Refuses a chunk of 0 and spans that do not tile
+ /// the prompt.
+ pub fn chunk_ends(spans: &[Span], id_count: usize, chunk: u32) -> Result<Vec<u32>, OmError> {
+     if chunk == 0 {
+@@ -28,11 +26,11 @@
+     let mut ends = Vec::new();
+     for s in spans {
+         let mut at = s.start;
+-        while at < s.end {
+-            let edge = (at / chunk + 1).saturating_mul(chunk);
+-            at = edge.min(s.end);
++        while s.end - at > chunk {
++            at += chunk;
+             ends.push(at);
+         }
++        ends.push(s.end);
+     }
+     Ok(ends)
+ }
+--- a/crates/om-dag/src/lib.rs
++++ b/crates/om-dag/src/lib.rs
+@@ -21,11 +21,11 @@
+ //!   prefix stops at the first decode-written node even when later nodes are
+ //!   found. A decode-written node becomes reusable once a request has
+ //!   prefilled it ([`Dag::insert_prompt`]).
+-//! - **One chunk plan.** [`chunk_ends`] cuts a prompt at every multiple of
+-//!   `chunk` (the page edges) and at every span end. The cuts up to a span's
+-//!   end depend on that span and those before it only, so the state stored
+-//!   at a node's end, or at any page edge inside it, is the state a fresh
+-//!   prefill of any prompt through that node writes.
++//! - **One chunk plan.** [`chunk_ends`] cuts a prompt at every span start and
++//!   then every `chunk` ids inside a span. The cuts up to a span's end depend
++//!   on that span and those before it only, so the state stored at a node's
++//!   end is the state a fresh prefill of any prompt through that node writes.
++//!   Recurrent state is saved at span ends for that reason.
+ //! - **Eviction.** Leaf-first, under a token ceiling, by one of two policies
+ //!   ([`Policy`]): `Lru` (arm H0 of PR-MEM-1) and `Value` (arm R1: the chance
+ //!   that a node of this kind is reused, counted online, times the ids it

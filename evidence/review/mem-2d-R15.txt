@@ -1,0 +1,396 @@
+PR-MEM-2D, independent R15 read of the draft (revision 1, uncommitted tree on 1d4fddea, 2026-12-21; reader's report, verbatim)
+
+R15 read of PR-MEM-2D draft (ONE_MIND.md 2331-2375). Read-only; nothing edited. `cargo test --release -p om-reuse mem2d`: 6 pass. No corpus tool run. The mem2c.rs/mem2.rs diffs against HEAD are visibility/refactor only, so "by the same code" holds. Generator counts confirmed by import: 47 dedupe, 111 split pool.
+
+1. BLOCKER. `guided_search` cannot separate guidance from ranking. mem2d.rs:225-248: every touched node's neighbours are evaluated first, in node-id order (ids are first-seen order, `graph()` mem2x.rs:99-101, so oldest first), before any best-first step. `ball` (257-271) uses the same order. Whenever the touched set's neighbourhood reaches B, or the reachable graph is under B (early sessions), GH, GR and SB evaluate the identical set and GH64 - SB64 is only address rank against hop ties. In addition, every unevaluated candidate is appended in MRU order and kept while budget lasts (`order_found` 182-203, `keep` at 511), so recall mixes in candidates no search read. The expansion tie rule (lowest id = oldest, the opposite of the ranking tie) is not in the block and decides which 64 nodes SB reads. Fix: state the expansion order and tie; add a control that ranks SB's evaluated set by TH's address (GH64 must beat it), or score the bounded arms on evaluated nodes only; print per session how often evaluated sets coincide.
+
+2. BLOCKER. `low_dimension` licence overreaches (line 2368): "may store 2 or 4 coordinates ... where a flat one needs more". H2 > E2 and H4 > E4 show neither; both may sit far below TH/TE. The gaps that would show it (H2 - TE, H4 - TE, H2 - E4) are "claiming nothing". "2 or 4" is also an open choice. Fix: licence only "hyperbolic beats flat at equal low dimension", or add a stated H - TE condition and name the dimension.
+
+3. SHOULD. `guided_search HOLDS` licenses "the packet's lookup is the bounded guided search" and "spares a traversal" with no condition on GH64 - TH (printed only) or on cost. TH's printed cost is addressed candidates (mem2d.rs:498-504), which can be under 64; GH/SB edge ends read are not counted, while W's and SP's are. Fix: condition the wording on printed nodes read GH64 < TH, print GH/SB edge ends, call GH a candidate tested against TH.
+
+4. SHOULD. A non-binding budget reads NEGATIVE. Shared cost (reads.rs:229) makes a file last "read" by an edit cost about 1-3 ids (`exit_code=0`). If most candidates fit in 8,192, arms tie, zero gaps read AT_OR_BELOW_0, and "closed for lookup on this workload" follows from ties. Never measured on pilots. Also `scored` (mem2x.rs:346) aborts the whole tool if median candidate cost is under 1,024; unstated. The "quarter of the served window" rationale no longer holds at window 131,072. Fix: state both, or a pre-set pressure floor giving UNDETERMINED.
+
+5. SHOULD. BM25 is weakened by the shell rule: its document is the latest result text (mem2x.rs:273-274), identical for every file named in one script and empty of content after an edit. TH - BM25 becomes easier than on c2. Disclose, or use the pin's file text.
+
+6. SHOULD. "so no session exists before the freeze" is false for half the corpus. All 47 dedupe sessions are the whole pool (gen.py:308-313), fixed by pin and thresholds, which were set after counting pools. Only the split draw and the order use the seed. Undisclosed structure: 16 of 47 in om-harness-model tests, 10 in om-drive; six test files each sit in 6 sessions; 47 of 59 dedupe files are tests. `om_loop` has three body groups (2, 2, 4 copies), giving two sessions with byte-identical task text; `hex`, `ok`, `turns` have two groups, so "defined with the same body in N files" is ambiguous to the agent. 2C's "freeze commit is made once" is missing. Fix: disclose, disambiguate or merge.
+
+7. SHOULD. Pilot disclosure cannot be reproduced. `evidence/mem/corpus-c3/pilot/p*` hold no `record/` and no ktrace2 output, so "reads through the shell" and "27 nodes, 18 files" are unverifiable. p1-p4 `focus.txt` are in an older format than gen.py/session.sh now read; only p5 matches, so the split path as written was never run end to end. Fix: commit records or ktrace2 output; say the scripts changed after p1-p4.
+
+8. SHOULD. Line 2342: "most of the graph's symbol nodes come from the pin's code graph" contradicts the code. `graph()` makes symbol nodes only from typed results; code pairs add file-file edges only (mem2x.rs:126-131).
+
+9. SHOULD. GH/SB asymmetry not named: with no space or no addressed query point GH reads nothing and is MRU (mem2d.rs:216-222) while SB still searches; such sessions are not "unfit" (mem2c.rs:380). Unaddressed evaluated candidates drop to the MRU tail (196) and are expanded last; the block is silent. This works against GH, but a NEGATIVE may come from it.
+
+10. SHOULD. Recording isolation and guards. `c3ns` unshares only the mount namespace: /tmp is shared by the three concurrent and all later sessions, and the preface invites python edit scripts. The recorder checks tag and freeze but not `family corpus`, 96 sessions, COMMIT equal to gen's PIN, or that WORKSPACE is the pin's export; limits are env-overridable (C3_WALL, C3_TOKENS, MEM_WINDOW) and only the window is recorded. Verification cannot enter the record (relay is killed first): confirmed.
+
+11. NOTE. mem2d does not require or print `--shell-root`/`--code-commit`; omitting the root silently changes what a read is. Rerun line omits setup's PIN argument; no script builds the archive or `diffs/`; archive contents unstated. Timing lumps the three bounds under one name and W's includes a graph rebuild. `sweep_unfit` counts H8, which is in no reading. Cost floor of 1 id is unstated. Root `Cargo.toml` is credited when a script names it after `cd`.
+
+FREEZE: no
+
+## What was done with each finding (the thread's words, revision 2)
+
+1. Taken whole. The bounded arms are scored on the nodes they evaluated only (`order_found`); the expansion order and tie are in the block; the arm SBA (SB's nodes ranked by TH's address) and the reading `search_direction` (GH64 - SBA64) were added; `GH_same_as_SB` is printed per session.
+2. Taken. `low_dimension` HOLDS licenses only that a hyperbolic space beats a flat one of equal low dimension; the packet's dimension stays 8.
+3. Taken. GH is licensed as a candidate lookup to be tested against TH in the packet's own test; "spares a traversal" is said only beside the printed counts; edge ends of the bounded arms are counted and printed.
+4. Taken, by a different fix than proposed, because the proposed disclosure would have left the tool aborting on c3: under shell reads a file's cost is the whole pinned file's ids (checked against the pin's blob id), the budget is a quarter of the corpus's window (32,768), PR-MEM-2B's 1,024 guard is stated, and the four ranked readings read UNDETERMINED when more than half of the held lookups fit every candidate in the budget.
+5. Taken. BM25's document under shell reads is the pinned file's text.
+6. Taken. The block says the dedupe sessions follow from the pin and the threshold, with the seed deciding only order, and discloses their concentration; a duplicated name is one session (42, not 47), told how many bodies its copies fall into; "the freeze commit is made once" is in.
+7. Taken. The pilots' records and ktrace2 output are committed; p6 was recorded through the scripts as they now are; the block says what changed after p1 to p4.
+8. Taken. The sentence is corrected.
+9. Taken. A guided search with nothing to guide it is the unguided search; unaddressed evaluated nodes are expanded and ranked last; both are in the block, with the remark that such sessions count as ties.
+10. Taken. Each session has its own /tmp; the recorder checks the family, the count, the pin and the export, refuses limits from the environment, and every limit is written to RUN.txt.
+11. Taken: the tool prints the commit, root and export and refuses one of `--shell-root`/`--pin-tree` without the other; `mem_corpus_c3_pack.sh` builds the archive, manifest and `diffs/`; clock names carry their bound and the block says what W's timing includes; `sweep_unfit` counts H2, E2, H4 and E4 only; the cost floor and the `Cargo.toml` case are in the block. Not taken: `--shell-root` is not made mandatory, because the development corpus c2 has no shell reads and is run without it.
+
+
+================================================================
+SECOND READ (independent reader, 2026-12-21, of revision 2), verbatim
+================================================================
+
+R15 second read of PR-MEM-2D revision 2 (ONE_MIND.md 2331-2381). Read-only; nothing edited or committed. `cargo test --release -p om-reuse -- mem2d reads`: 10 pass. No corpus tool run. Generator imported (no bytecode written): 42 dedupe, pool 110 (115 less 5), 54 drawn, 4 multi-body names, 11/10/7/7 by crate, 47 of 59 test files, six om-harness-model test files named six times. All confirmed.
+
+## First-read findings
+
+| # | Status | Why |
+|---|---|---|
+| 1 | PARTLY | Eval-only scoring, SBA, `search_direction` and the stated order are all in (mem2d.rs:221-239, 326-335). A forced tie still reads FAILS (new 3). |
+| 2 | FIXED | Licence cut to equal-dimension; dimension stays 8. |
+| 3 | FIXED | GH is a candidate; edge ends counted (mem2d.rs:277, 305, 575, 589). |
+| 4 | FIXED | Whole-file cost (reads.rs:286-289), 32,768 (mem2d.rs:155, 430), 1,024 guard stated, slack rule (mem2d.rs:447-451, 185). Side effect: new 1. |
+| 5 | FIXED | BM25 document is the pin text (reads.rs:307, mem2x.rs:274). |
+| 6 | FIXED | Block text is right. gen.py:30 still says "So no session exists before the freeze". |
+| 7 | FIXED | records.tar.xz and ktrace2/ are present; 33 nodes confirmed. |
+| 8 | NOT FIXED | The replacement sentence is also contradicted by the code (new 1). |
+| 9 | FIXED | mem2d.rs:258-261, tests. |
+| 10 | PARTLY | Private /tmp, netns, family/count/pin/env guards and RUN.txt limits are in. The export check is a file count only (record.sh:32); isolation gaps remain (new 4). |
+| 11 | PARTLY | All done, but the pack script has a bug (new 2). |
+
+## New findings
+
+1. **BLOCKER. Under `--shell-root` no symbol node or seam edge can exist, and the block says otherwise.**
+   - reads.rs:286-289 and 302-308 replace every read's text, typed ones too, with the pinned file's text. mem2x.rs:74 derives symbol and seams from that text, so `names()` never sees `symbol …` or `seams of …`.
+   - The pilots show it: p3, p5 and p6 hold six successful `symbol_read`/`seam_walk` results, yet ktrace2 has 0 symbols.
+   - Line 2342 ("Symbol nodes come only from typed tool results, so if sessions read by shell…") and disclosure (3)/(5) blame the model's behaviour; the cause is the code. The pilots also made 54 successful typed reads against 178 shell calls, so "not through the typed read tools" is overstated.
+   - "Graph… PR-MEM-2C's, unchanged" and "repeats PR-MEM-2C's lookup unchanged" are therefore false, and c2's dev run (with symbols) does not exercise c3's graph.
+   - Fix: either parse symbol and seams from the result text at load and keep them, or state that the c3 graph is sessions and files only by rule, and correct (3), (5) and line 2342.
+
+2. **SHOULD. `mem_corpus_c3_pack.sh:17` aborts silently when no `failed-*` exists.** Tested on a mock: rc=1, nothing packed, because `find` fails on the unmatched glob under `pipefail` with stderr discarded. That is the clean-recording case. Also the pass count (line 27) counts a session with `diff_files 0` as passing all four. Fix: `find sessions $(ls -d failed-* 2>/dev/null)`, and require `diff_files` above 0.
+
+3. **SHOULD. `search_direction` FAILS can be forced.** Touched nodes are expanded first, unguided. Once they have 64 or more neighbours (late lookups, late sessions) GH and SBA read the same set, the gap is 0, and [0,0] reads FAILS, licensing "the packet needs no guided expansion". The budget rule shuts the same kind of forced tie for the ranked readings. Fix: UNDETERMINED (`the search had no choice`) when `GH_same_as_SB` holds in more than half of held lookups. Also mem2d.rs:600/635 print a one-decimal fraction, not "the number of lookups".
+
+4. **SHOULD. The sandbox shares the host filesystem and process table.** c3ns:11 unshares mount and net only.
+   - Pilot p2 ran `find / -name "run_tests*"`.
+   - rlrun owns the overlay's lower layer (setup.sh:61) and every session's `upper/`, so one session can read or write another's work or the base.
+   - The loop's cwd is `SESSION/scratch` (session.sh:53), so `../focus.txt` lists the dedupe files the task withholds, and `../../sessions.txt` lists every task.
+   - With no PID namespace and three sessions under one uid, a `pkill cargo` crosses sessions.
+   - Fix: `unshare -m -n -p -f --mount-proc`; root-owned 0700 on /srv/c3 and on a parent of upper/ovwork; cwd in the private /tmp; focus.txt and sessions.txt 0600.
+   - I found no network leak: netns loopback only, bridge socket 0600 root.
+
+5. **SHOULD. Undisclosed blind spot: a pinned path inside text the script writes counts as a read.** In p5, `ONE_MIND.md` became a node from a doc comment in a python heredoc. It is 1.39 MB at the pin, so it is an unkeepable positive wherever it recurs, and provenance comments name it widely. `find -name "Cargo.toml"` credits the root file the same way. Fix: add it to the blind spots and print the top positives by file.
+
+6. **SHOULD. A wrong `--pin-tree` becomes exclusions, not a stop.** A blob mismatch (reads.rs:104-109) is swallowed by the tolerant loader (mem2.rs:557-560) as `left_out … loader`. Fix: make it fatal.
+
+7. **NOTE.**
+   - A typed read of a path outside the pin keeps the result's cost and text (reads.rs:284-288); the text says "every file read".
+   - "It reads no edge" for TH: `query_rows` reads the adjacency of unaddressed touched nodes.
+   - The session's own node costs one of B.
+   - "2 to 9 minutes": p6 took 1 min 43 s.
+   - setup.sh:11-12 still describes iptables.
+   - c3ns:17 `sleep 0.3` races the bridge under load, and unquoted `$C3_BRIDGE` breaks on a path with spaces.
+   - `mem_corpus_c3_session.sh` alone can re-record a session.
+   - No test covers `pin_file` or whole-file loading.
+
+## Checked and sound
+- No leak from the scored session through cost or text: both come from the pin, blob-checked (the repository is sha256).
+- Budget rule: no free parameter; it counts held lookups at the budget in use.
+- Gates, words and the 15 printed gaps match the code.
+- GH64 − TH and GH64 − W are described as printed only.
+- Recorder guards, as named, are enforced.
+
+FREEZE: no
+
+DISPOSITION OF THE SECOND READ (engine thread, 2026-12-21, revision 3)
+
+First-read rows. 1, 10, 11 PARTLY and 8 NOT FIXED are closed by the new findings below. 6: the generator's docstring now says what is not known before the freeze.
+
+1. Taken, by the first fix offered. `ReadEv` keeps the typed tool's returned text (`result`) beside the pinned file's; symbol and seams are parsed from it (`mem2x.rs`, `names(x.result())`). `ktrace2` on p1 to p6 now gives 43 nodes: 6 sessions, 32 files, 5 symbols (`pilot/ktrace2/`, regenerated). Disclosures (3) and (5) and the sentence on symbol nodes are corrected: 178 shell calls and 54 successful typed reads; the missing symbols were the code's fault. "Graph unchanged" is true again.
+2. Taken. `find sessions $(ls -d failed-* 2>/dev/null)`; a session with `diff_files 0` is not counted as passing. Run on a one-session recording (p7): 299 files packed, 1 with a diff, 1 passing.
+3. Taken. The bounded readings are UNDETERMINED (`the search had no choice`) when GH64 evaluated exactly SB64's nodes in more than half of the held lookups; `GH_same_as_SB N of L` per session and `guided_search_read_the_unguided_nodes N of M` are integers.
+4. Taken. c3ns is `unshare -m -n -p -f --mount-proc`; the session sees its folder as /c3s and an empty tmpfs over the base's parent, the corpus folder and the lab checkout; focus.txt is root 0600; sessions.txt and split.txt are 0600 and under a hidden folder; the loop's cwd is /c3s/scratch, whose parent holds only the session's own files. The recorder's preflight checks all of it. Pilot p7 was recorded through this form (its first try found a fault: a mask inside an already hidden folder; c3ns now skips a path that is no longer there).
+5. Taken. Both blind spots are in the block; the ten files most often a positive are printed with their cost (`positive_file`).
+6. Taken. A pin-tree fault stops the tool even where the loader is tolerant.
+7. Notes. Outside-the-pin typed read: stated. TH's count: the block says what it leaves out. B: the block says which nodes count. Pilot time: "under 2 to 9 minutes". setup.sh's header describes the namespace. c3ns waits on a probe of the bridge, not a sleep, and takes no path from an unquoted variable. The session script alone records a pilot: said in the block and in the script; the recorder holds the once-only guard. A test covers `pin_file` (blob id match and mismatch).
+
+
+================================================================
+THIRD READ (independent reader, 2026-12-21, of revision 3), verbatim
+================================================================
+
+R15 third read of PR-MEM-2D revision 3. Read-only; nothing edited. `cargo test --release -p om-reuse -- mem2d reads`: 11 pass, no rebuild. No corpus tool run, so 42 / 110 / 54 are not re-derived (gen.py logic read only; the second read's counts stand).
+
+## Second read's findings
+
+| # | Status | Why |
+|---|---|---|
+| 1 symbols lost | FIXED | `ReadEv.result` kept (reads.rs:315, 335); `names(x.result())` (mem2x.rs:74). ktrace2 = 6 sessions + 32 files + 5 symbols. |
+| 2 pack abort | FIXED | pack.sh:17, 30. Read, not run. |
+| 3 forced `search_direction` | FIXED | mem2d.rs:193-195, 632, 744-748; integers at 660, 747. Floor ties remain (new 2). |
+| 4 sandbox | PARTLY | Process namespace, masks, focus 0600, cwd and preflight are in (c3ns:13-18, session.sh:38-42, record.sh:43-53); installed c3ns equals setup's. Open: new 1 and new 4. |
+| 5 blind spots | FIXED | Block text; `positive_file` (mem2d.rs:507-518). |
+| 6 pin-tree fatal | FIXED | mem2.rs:558, reads.rs:114-121. |
+| 7 notes | PARTLY | session.sh:35 still wipes a record unguarded (new 3c). First-read row 10 was never closed: record.sh:32 is still a file count (new 5). |
+
+## New findings
+
+1. **BLOCKER (leak). The session's clone carries the lab's refs past the pin.**
+   - setup.sh:62-63 is `git clone "$root"` then a checkout; nothing prunes.
+   - On disk now, `/srv/c3/base/repo` has `claude/project-thread-j39gwa` and `origin/HEAD` at 1d4fddea and `origin/main` at 846f2448: 1,286 commits against the pin's 1,280.
+   - The rerun line puts setup first. Run after the freeze, the clone holds the freeze commit, gen.py and `preregistrations.freeze`, so a session can `git show` the generator and derive every task and its own dedupe file list.
+   - record.sh:38 checks HEAD only, and the preflight does not look. "Empty directories where the lab checkout is" is false in substance.
+   - Fix: in setup, remove `origin` and every ref but `c3-work`, expire the reflog, `gc --prune=now`. In the preflight, require one ref and `rev-list --all --count` equal to the pin's.
+
+2. **SHOULD. A tie at the floor reads NEGATIVE or FAILS and can close the address arm.**
+   - `verdict` (mem2c.rs:392-398) has the six-untied floor for ABOVE_0 only.
+   - Under whole-file cost some likely positives fit no arm: my estimates at 3.6 bytes per id are regulator.rs 46k, agent/sitrep.rs 68k, harness_loop.rs 107k. A lookup whose positives are all such is 0 for every arm by construction.
+   - Fix: all seven readings UNDETERMINED (`the positives do not fit`) when `cost_over_budget` is over half of positives (mem2d.rs:500-505), and "closed" only where the deciding gap has at least six sessions below 0.
+
+3. **SHOULD. The recording can be spent silently or partly repeated.**
+   - a. record.sh:55 writes `excluded.txt` before any session and there is no upstream probe. A dead upstream fails every session twice (20 s apart), the corpus is void and a rerun is refused. Fix: one relay call through the bridge in the preflight.
+   - b. session.sh:28-29 use the live `target/release` binaries, a directory shared with other jobs. A relink mid-recording makes later sessions exit 2 and be excluded. Fix: the recorder copies both binaries once and writes their hashes to RUN.txt.
+   - c. session.sh:35 `rm -rf`s a recorded session when run by hand before the pack commit. Fix: refuse where RUN.txt or the corpus's `excluded.txt` exists unless the recorder calls.
+   - d. No rule for an interrupted recorder: the rerun is refused and mem2d stops on a missing record (mem2.rs:550). State one before the data.
+   - e. The recorder has never run end to end, and three at a time was never piloted (p3 and p4 were two, in the old sandbox; the machine has 4 cores). Rehearse on throwaway sessions.
+
+4. **SHOULD. `/dev/shm`, `/var/tmp` and `/run/lock` are world-writable and shared by all sessions.** Fix: tmpfs over them in c3ns and a preflight check.
+
+5. **SHOULD. The export check is a count (record.sh:32); the block says the workspace "is that commit's export".** Fix: compare blob ids with `ls-tree`.
+
+6. **SHOULD. TOK is not named in this block.** Every file's cost and both budget guards depend on it; the dev run reads a copy under `/tmp`. Name it with a hash, as PR-MEM-2B did (`fixtures/qwen35-tokenizer`).
+
+7. **NOTE.**
+   - The held session's own node, unaddressed, costs one of B (mem2c.rs:250-255); the block names only earlier sessions' nodes.
+   - `/srv/c3/gt`, `pilot` and `pilot2` still hold listings drawn with freeze 000…0 under tag `corpus-c3-pilot`; the block says `a` or `b` and "deleted".
+   - p2's first attempt has no record in `records.tar.xz`.
+   - I count 55 successful typed reads by prefix, not 54; 178 shell calls confirmed.
+   - Symbol `log.rs::<impl` is a truncated name.
+   - Unquoted `$C3_MASK` with a silent `continue` (c3ns:18) hides nothing for a path with a space.
+   - Ports 18080-18082 are not checked free.
+
+## What @@DEV@@ must say
+- The file, commit and dirty tree it ran on, and how many dev runs were seen before it.
+- Each of the seven words on c2 with its deciding gaps and n.
+- Both gate counts, the unfit and sweep-unfit counts, and nodes read by GH64 against TH, W and SP.
+- Whether TH, TE, W and the baselines reproduce R-047's numbers.
+- Which rules were written after seeing c2 output: SBA, both "more than half" gates, the expansion order.
+- That c2 has no shell reads, whole-file cost or 32,768 budget, so it tests none of them and is not new evidence for `address_lookup`.
+- If the run is unfinished at the freeze: "not finished, not seen".
+
+## Checked and sound
+- READINGS, RANKED, BOUNDED, the 15 SHOWN gaps, both UNDETERMINED gates, the 1,024 guard, 32,768 only with `--shell-root`, and the search order, ties and what counts against B all match mem2d.rs:88-177, 265-343, 461-466, 490-494.
+- No held-session leak into a ranking: spaces fit on earlier sessions only (mem2c.rs:203), the known graph stops at request i (243-255), cost and text are the pin's.
+- Network: a private loopback only; bridge socket 0600 root; no git attributes or symlinks at the pin to break the blob check.
+- Pilots: seven diffs pass 4 of 4; line counts, times and 0.42 to 1.74 M tokens as stated.
+- Licences of `low_dimension`, `search_direction` and `guided_search` are no wider than their gaps, apart from new 2.
+
+FREEZE: no
+
+DISPOSITION OF THE THIRD READ (engine thread, 2026-12-21, revision 4)
+
+1. Taken (leak). The base clone is pruned to one branch and the pin's history (setup.sh, and done on the existing base: 1 ref, 1,280 commits, the lab's later commit is not an object in it); the recorder refuses a base with another ref, a remote, or more commits than the pin has. No freeze existed while the pilots ran, so no pilot could have read one.
+2. Taken, both parts. All seven readings are UNDETERMINED (`the positives do not fit`) when more than half of the held positives cost more than the budget (`held_positives N cost_over_budget M`). AT_OR_BELOW_0 needs six untied sessions too (`verdict2`), so a tie in nearly every session is a word for neither side; "equal recalls read FAILS" is struck. By size, 8 of 470 .rs files exceed the budget and 35 of the 110 pool functions are in them: disclosed in the block.
+3. a. Taken: one small call through the relay before `excluded.txt` is written. b. Taken: both binaries are copied to /opt/c3tool/bin once; sessions run the copies; hashes in RUN.txt. c. Taken: the session script refuses a folder with RUN.txt. d. Taken: `C3_RESUME=1` and the rule for a lost folder are in the block and the recorder. e. Taken: the recorder was rehearsed end to end, three at a time, on three pilot tasks (`C3_REHEARSAL=1`, which refuses a corpus listing); the rehearsal found one fault (a `grep -q` under pipefail refused the loop binary) and it is fixed. Result in the block.
+4. Taken: a tmpfs over each in c3ns; the preflight checks them empty.
+5. Taken: paths and blob ids are compared with the pin's tree.
+6. Taken: the tokenizer is named with its SHA-256 (the dev copy is the branch's file, same hash).
+7. Notes. The held session's own node: stated. The listings with made-up freezes: /srv/c3/gt deleted, text corrected (zeros too; pilot tags). p2's first attempt: logs only, stated. 54 or 55 typed reads: both counts stated. The truncated symbol name `log.rs::<impl` is the code parser's naming of an impl method (PR-MEM-2B's rule, unchanged; left). Spaces in paths: the recorder refuses them. Ports: checked free before the start.
+
+
+================================================================
+FOURTH READ (independent reader, 2026-12-21, of revision 4), verbatim
+================================================================
+
+R15 fourth read of PR-MEM-2D revision 4. `cargo test --release -p om-reuse -- mem2d reads`: 12 pass. No corpus or recording script run; the generator was imported only.
+
+One deviation from read-only: to test writability I created and at once removed an empty file `/mnt/project-files/.wtest` as `rlrun`. It is gone.
+
+## Third read's findings
+
+| # | Status | Why |
+|---|---|---|
+| 1 refs past the pin (BLOCKER) | FIXED | On disk `/srv/c3/base/repo` has 1 ref (`c3-work` at the pin), no remote, 1,280 commits against the pin's 1,280, one pack, empty reflogs, nothing unreachable. The 7 later lab commits are absent as objects and as bytes anywhere in `.git`. setup.sh:68-74 prunes and self-checks; record.sh:69 refuses otherwise. |
+| 2 floor ties | FIXED | `verdict2` (mem2d.rs:180-186) is applied to every gap (:731); the `oversize` gate (:505-513) is tested first in `read_line`. |
+| 3 recorder | PARTLY | a-c and e are in (probe record.sh:87-97, copied binaries :58, session.sh:37). d: the resume path is written but was never run (new 4), and a long outage still spends the corpus (new 2). |
+| 4 shared dirs | PARTLY | tmpfs over the three and a preflight check are in. Other shared writable places remain (new 1). |
+| 5 export by blob id | FIXED | I ran the same comparison on `/srv/c3ws`: 3,474 paths match, no symlinks or submodules. |
+| 6 tokenizer | FIXED | `origin/fixtures/qwen35-tokenizer` file hashes to `87a7830d…db72de4`. |
+| 7 notes | FIXED | `/srv/c3/gt` is gone; text corrected. |
+
+## New findings
+
+1. **BLOCKER (leak). `/mnt/project-files` is readable and writable from inside a session.**
+   - It is a FUSE mount, not in `C3_MASK` (session.sh:44); as `rlrun` I could list it and create a file.
+   - It is where this project's threads put reviews and reports (`reviews/async-depth2-R15.txt` and others are there now).
+   - So all 96 sessions share a writable folder, anything posted there after the freeze (the block, a listing, this review) is one `grep -r /` away (p2 ran `find /`), and a confined agent can alter the owner's files.
+   - `/home/user` (12 other repositories) and `/mnt/user-data` are also readable.
+   - Fix: add `/mnt` and `/home/user` to the masks in session.sh:44 and record.sh:73 (the workspace and `/opt/c3tool` lie outside both). In the preflight, assert that nothing outside `/c3`, `/c3s`, `/tmp` and the three tmpfs is writable by `rlrun`.
+   - Same class, smaller: `/var/lib/php/sessions` is world-writable, `/run/sandbox-telemetry/ingest.sock` is world-connectable, and SysV IPC is shared (c3ns has no `-i`, setup.sh:47).
+
+2. **SHOULD. An upstream outage during the recording spends it.**
+   - om-loop retries a model call 6 times (2 s to 60 s), then exits 1. `one` waits 20 s, tries once more, then writes `excluded.txt`, which is never changed (record.sh:104-113).
+   - With three slots, roughly half an hour of outage excludes more than 24 sessions: the corpus is void and a rerun is refused. The probe runs only at the start.
+   - Fix, as a rule stated in the block: after a failed attempt, probe again. If the probe fails, the attempt does not count; the recorder writes `INTERRUPTED.txt` and stops without `DONE`.
+
+3. **SHOULD. The pack script accepts an unfinished recording.**
+   - pack.sh:14 tests `excluded.txt`, which exists from the first second, not `DONE`.
+   - mem2d's tolerant loader would then list unrecorded sessions as `left_out … loader`, up to a quarter.
+   - `INTERRUPTED.txt` is not copied, though the block says the interruption is reported.
+   - Fix: require `DONE` and a `RUN.txt` in every session not excluded; copy `DONE` and `INTERRUPTED.txt`.
+
+4. **SHOULD. `C3_RESUME` was never exercised and does not check that the old run is dead.**
+   - Killing the recorder leaves `xargs` and the session scripts running.
+   - A resume that finds the ports free for a moment would `rm -rf` a live session's record (session.sh:39).
+   - Fix: refuse while `pgrep -f mem_corpus_c3_session.sh` finds a process; rehearse one kill and resume on the rehearsal listing.
+
+5. **NOTE.**
+   - record.sh does not check that the base tree is clean (setup does; it is clean now) or that the c3 scripts equal the freeze commit's. `RUN.txt` records HEAD only, so a dirty tree is invisible.
+   - Seven test files are named by six sessions, not six: `om-drive/tests/sc2_admission.rs` is the seventh.
+   - SBA with a space ranks unaddressed nodes last, not by hops (mem2d.rs:350-358); the block's wording is ambiguous.
+   - `search_direction` FAILS says "chose worse"; the gap shows "no better".
+   - Bare words `LICENSE`, `README.md`, `FRONTIER.md` and `preregistrations.freeze` are root paths and are credited like `Cargo.toml`.
+   - `C3_BASE` is still taken from the environment, though it is checked.
+
+## Checked and sound
+
+- **Sandbox.** Installed `c3ns` and `c3bridge` equal the setup heredoc and the script. The network namespace is private and the bridge socket is 0600 root, so the host proxy on 127.0.0.1:33171 is unreachable. PID 1's environment is unreadable to `rlrun`; the session gets `env -i`. `/root` is 0700, `/tmp` private, `focus.txt` 0600 root. No copy of the generator exists outside the masked paths. `sudo -n` is refused.
+- **Readings.** READINGS, RANKED, BOUNDED, the 15 SHOWN gaps, the three UNDETERMINED gates and their order, the unfit and sweep gates, the budget choice (32,768 only with `--shell-root`), `keep` skipping what does not fit, and the search order, ties and what counts against B all match the code. Nothing is left free after the data.
+- **Recorder.** Freeze, family, 96, pin, environment limits, recorded-once and rehearsal refusal hold. `one` handles a stale failed `RUN.txt` and a cut second attempt correctly under resume. I found no `set -euo pipefail` trap: `focus.txt` ends in a newline, and a limit outcome exits 0, so such a session is kept.
+- **Counts.** 42 dedupe, pool 110 of 115, 54 drawn, 4 multi-body names, 11/10/7/7 by crate, 47 of 59 test files, 8 of 470 files over the budget, 35 pool functions in them, 2 of 59 dedupe files.
+- **Pilots.** Seven diffs pass 4 of 4; line counts, times, token counts and 43 ktrace2 nodes are as stated. The rehearsal recorded three sessions at the first attempt in 1:24 to 2:22.
+- **Licences.** None is wider than its gaps.
+
+FREEZE: no
+
+DISPOSITION OF THE FOURTH READ (engine thread, 2026-12-21, revision 5)
+
+Third-read rows 3 and 4 PARTLY: closed by new 1, 2 and 4 below.
+
+1. Taken (leak). c3ns puts an empty read-only tmpfs over /mnt, /home, /root, /run, /media, /srv, /dev/mqueue and /var/lib/php/sessions, a private tmpfs over /dev/shm and /var/tmp, binds the read-only workspace back at its own path, and unshares IPC (`-i`). The recorder's preflight runs `find / -writable` as the session's user and refuses anything but /dev/shm and /var/tmp outside /c3, /c3s and /tmp; it also checks /srv holds the workspace alone. The pilots and the first rehearsal ran before this: disclosed. The second rehearsal ran in this form.
+2. Taken, as the rule offered. After a failed attempt the recorder probes the upstream; if the probe fails the attempt does not count, its files go to `outage-NAME-TIME`, `STOP` halts every slot, `INTERRUPTED.txt` gets a line, and the recorder exits 3 without `DONE`. The branch was read, not run: said in the block.
+3. Taken. The pack script requires `DONE` and a `RUN.txt` for every session not excluded, packs `outage-*` and copies `DONE` and `INTERRUPTED.txt`.
+4. Taken. A start or resume is refused while a session script or loop runs. Rehearsed: killed after about a minute, resume refused while alive, then (after one more fault found and fixed: the port check read a just-closed port as in use) resumed and recorded all three (`pilot/rehearsal2/`).
+5. Notes. The recorder refuses a base whose tree is not the pin's and, for the corpus, a checkout whose c3 scripts or om-harness-model/om-server sources differ from the freeze commit. Seven test files: corrected. SBA's ranking of unaddressed nodes: stated. "No better": corrected. Bare root words: added to the blind spots. `C3_BASE` stays an environment default; every check reads the base it names.
+
+
+================================================================
+FIFTH READ (independent reader, 2026-12-21, of revision 5), verbatim
+================================================================
+
+R15 fifth read of PR-MEM-2D revision 5. Read-only: nothing edited, created or run from scripts/bench; c3ns was read, not run. `cargo test --release -p om-reuse -- mem2d reads`: 12 pass; `target/release/om-reuse` was not relinked (mtime 19:57, the dev run is untouched). Counts were not re-derived: gen.py (19:58) predates the fourth read, whose counts stand. Nothing from memory was used.
+
+## Fourth read's findings
+
+| # | Status | Why |
+|---|---|---|
+| 1 leak via /mnt, /home, /srv (BLOCKER) | FIXED | Installed c3ns is byte-equal to the heredoc (setup.sh:34-65) and c3bridge to bridge.py. Order is sound: overlay, /tmp, /c3s, masks, stash, tmpfs over the eight paths, workspace put back. The preflight (record.sh:79-96) tests it by behaviour: /srv holds the workspace alone, `find / -writable` as rlrun, host loopback and 1.1.1.1 refused. |
+| 2 outage spends the corpus | FIXED | record.sh:127-132, STOP checked at :122, exit 3 without DONE at :144. Read, not run; every failure of it ends in STOP. |
+| 3 pack accepts unfinished | FIXED | pack.sh:14 requires DONE, :15-18 a RUN.txt or exclusion, :21 packs `outage-*`, :26-27 copy DONE and INTERRUPTED.txt. |
+| 4 resume liveness | PARTLY | record.sh:41 refuses and was rehearsed (record.sh's mtime, 20:43:49, is the instant of the resume that recorded). It matches two names only (new 1). |
+| 5 notes | FIXED | Base-clean :73, script check :44 (but see new 2), block text corrected. |
+
+## New findings
+
+1. **SHOULD. The liveness check misses a live old run between sessions.** record.sh:41 matches `mem_corpus_c3_session.sh` and `om-loop` only. A killed recorder leaves xargs and its `bash -c one …` slots alive; a slot in `sleep 20` (:136) or in `probe` (up to 150 s) matches nothing, nor do a killed session's verify cargo or bridge. A resume in that window lets two `one` record the same session, and session.sh:40 wipes a live record. Fix: `exec 9>"$out/.lock"; flock -n 9 || exit 2` before :46 (every child inherits it; close with `9>&-` on session.sh:68 and :79).
+
+2. **SHOULD. The freeze-commit script check passes vacuously for untracked files.** record.sh:44 uses `git diff --quiet "$frozen" -- paths`. All six scripts are untracked now; I ran the same command against HEAD on two of them: exit 0. If the block commit is made without `git add` (for example `commit -a`), the check never binds and the scripts can change after the freeze unseen. Fix: before :44, `git cat-file -e "$frozen:$f"` for each script.
+
+3. **SHOULD. A local fault is counted as the session's failure.** If c3ns exits 97 or anything stops session.sh before RUN.txt (session.sh:103 `mv` under `set -e`), `one` sees no RUN.txt, the probe answers, and two such tries write `excluded.txt` (record.sh:139). A persistent local fault (disk, memory, a lost /opt/c3tool) excludes every remaining session within minutes: void corpus, no rerun. Fix: after :123, no `RUN.txt` means STOP and an INTERRUPTED line, as the outage branch does.
+
+4. **SHOULD. A resume does not check the binaries are the first run's.** record.sh:64 skips the copy on resume, but a rehearsal or pilot in between reinstalls them. Fix: write both hashes to `$out/BINARIES` at the fresh start; `sha256sum -c` on resume.
+
+5. **NOTE.**
+   - /c3w stays mounted (setup.sh:56, 59): a second path to the workspace, read-only, harmless. `umount /c3w` after the put-back. A shell read spelled `/c3w/…` or `/srv/c3ws/…` is not credited (reads.rs:154 strips `/c3/repo` only); add to the blind spots. rehearsal2 named neither.
+   - The session can read `/c3s/turns.txt` (its own later steps) and its own `record/`; neither is another session's.
+   - "No outage could be made on this machine" overstates: a loopback stub upstream under `C3_REHEARSAL=1` would run :127-138. No session has yet failed under this recorder, so the whole failed-attempt path is unrun.
+   - Nothing ties the installed binaries to the freeze commit's sources (they are current now: no om-harness-model or om-server source is newer than the build).
+   - `rehearsal2/` holds no log of the refusal or the port-check stop.
+   - The recorder does not regenerate the listing to compare; only the header is checked.
+
+## Checked and sound
+
+- **Sandbox.** No file outside the masked paths names the generator, the lab or the block (searched /etc, /var, /opt, /usr/local). All accounts are locked and rlrun is in no sudo rule; block devices are 0600. The slots' exported variables and functions are cleared by `env -i`; PID 1's environment and cwd are unreadable to rlrun. /run (telemetry socket) is covered. No directory descriptor is inherited. `focus.txt` is 0600 root; RUN.txt, which repeats it, does not exist during a session. mem2d reads `record/` (root-owned), not the agent-writable `run/`.
+- **Recorder.** `export -f one probe` with `out url model ws commit here` and the exported key placeholder give the slot shells all `probe` needs. Slots run without `set -e`, and `one` always returns 0. Appends to `excluded.txt` and `INTERRUPTED.txt` are single short writes; probe folders and ports are per slot. Kept, excluded, stale failed RUN.txt, and a cut first or second attempt resolve correctly. A rehearsal refuses a corpus header. The freeze file's third field is a commit, the one the generator's header must carry.
+- **Readings.** `verdict2` (mem2d.rs:182-188) is applied to every gap (:717). `read_line` tests oversize, slack, forced, then unfit (:203-219). The thresholds at :510, :528, :771 and :446 are "more than half" and "more than a quarter". The 7 readings and 15 shown gaps match the block.
+- **Block against files.** Limits, masks, outage, pack and resume text agree with the scripts. No contradiction found.
+
+Take 1 to 4 before the freeze commit (the scripts cannot change after it), then rerun the three-session rehearsal once.
+
+FREEZE: yes
+
+DISPOSITION OF THE FIFTH READ (engine thread, 2026-12-21, revision 6)
+
+1. Taken. The recorder takes a lock on OUT_DIR (`flock` on fd 9) that every slot inherits; the sandboxed loop and checks do not (9>&-). The pgrep check stays as a second guard.
+2. Taken. Each of the six c3 scripts must exist in the freeze commit (`git cat-file -e`) before the diff check; pack.sh is in the diff too. The freeze commit is made with the scripts added by name.
+3. Taken. A session script that ends with no RUN.txt writes a line to INTERRUPTED.txt and STOP; nothing is counted. Run on purpose in rehearsal 3 (a missing turns.txt): FAULT, the two other sessions finished, exit 3, then a resume kept them and recorded the third.
+4. Taken. `BINARIES` (both hashes) is written at the fresh start, checked on resume, copied by the pack script.
+5. Notes. /c3w is unmounted after the workspace is put back. A read spelled by the export's path: added to the blind spots. The outage branch stays read and not run, said so without the excuse; the fault branch and three resumes were run. The binaries are built from the working tree the freeze commit is made from, and the recorder refuses a tree whose om-harness-model or om-server sources differ from that commit. Rehearsal 2's refusals are in this thread's log only. The listing is drawn by the generator from the freeze commit; the header check is the guard.
+
+Rehearsed once more after these changes, as asked (pilot/rehearsal3/): three sessions, all recorded at the first attempt, all pass the four checks.
+
+==================================================================================================
+SIXTH READ: Amendment 1 and the recorder's changes (2026-12-21 23:12 to 23:19Z, before the resume)
+==================================================================================================
+An independent reader, given the uncommitted amendment (first form), the diff of
+mem_corpus_c3_record.sh and mem_corpus_c3_setup.sh, and read access to the recorder's folder. Its
+report, verbatim:
+
+R15 read of Amendment 1 to PR-MEM-2D and the recorder/setup changes (working tree on 930398e8, read-only; no cargo, no om-reuse, nothing written).
+
+Checked and true (A, C-i): outcome lines over /srv/c3/corpus/sessions: 85 `ModelFailed(RateLimited)`, 10 `Finished`, 1 `TurnsDone` (s011). s002: `turns: 58`, 6 faults at turn=58, all 429, diff_files 3, 4 PASS. s013–s096 (84): each `turns: 1 tool_calls: 0 tokens_reported: 0`, 6×429 and 0×200 in record/relay.log, body `daily_allowance_exhausted ... 1000000 tokens ... renews at 00:00 UTC`, diff_files 0. s001–s012 all have a diff and 4 PASS; the 11 kept have `faults: 0`. Times: first start 21:37:00Z, s012 end 22:00:12Z, s002 end 22:01:27Z, DONE 23:04:06Z. The pin author's address is in s012 only (187 files under s012/run; the model ran `git show --stat HEAD`), in none of s001–s011. Guards: preregistrations.freeze names 02a81825…bfef5a; sessions.txt header matches; gen.py/session.sh/bridge.py/pack.sh are in it; `git diff --quiet 02a8… -- pack gen session bridge crates/om-harness-model crates/om-server` rc=0; `sha256sum -c BINARIES` passes; target/release/om-loop and om-server exist; base clone: porcelain empty, 1 ref, 0 remotes, 1280 = 1280 commits, HEAD = pin; `mailmap.file=/opt/c3tool/c3-mailmap` set, 6 lines, `git show` prints `Lab Author <author@lab.invalid>`.
+
+FINDINGS
+
+1. BLOCKER — the rule closes one of several identical holes, and the others are left to be decided after more data. om-loop exits 0 on every `ModelFailed(kind)` (crates/om-harness-model/src/main.rs:362-364 "even a budget stop or a model failure is a recorded result"; kinds at crates/om-ir/src/harness_loop.rs:4197-4221: ServerError, Connection, TimedOut, Auth, …). record.sh:61 `limited()` matches only `ModelFailed(RateLimited)`. A session cut by a 5xx run, a dropped connection, a 401/403 (revoked key, billing) or an allowance the upstream reports with another status ends exit 0 and goes through record.sh:165 as `ok NAME` — kept, no probe. The amendment says "an outage whatever the exit code" but the code and text cover 429 alone. None of the 11 kept has a fault, so this can be decided blind today and not later. Fix (either, written in the amendment before the resume): (a) `limited()` matches `^outcome: ModelFailed(` for RateLimited|ServerError|Connection|TimedOut|Auth, same aside/STOP path; or (b) one sentence stating that every other ModelFailed kind is kept as recorded, and why. Without one of them a second amendment will be written after seeing sessions.
+
+2. SHOULD (A, false statement) — "the allowance makes it about eight days" contradicts the records. Summing `usage.completion_tokens` over record/exchanges: s001–s012 used 107,632 output tokens (9,875,165 prompt; mean ≈ 9.0k output per session, max 21.6k at s012). The rest of the day's 1,000,000 went to the lab's other work the same UTC day: c2 (start lines 16:02–16:21Z; 362,452 output tokens under /srv/memc2), pilots/rehearsals under /srv/c3 (286,711), /srv/memcorpus (60,745). At ~9k a session the 85 need about 0.76M: one day, perhaps two, if the key is used for nothing else. Fix: replace the estimate with these numbers; add "the key is used for nothing else on a recording day" (where the daily cut falls depends on all use of the organisation's allowance, which the text does not say). Note that a jobs=1 batch of 85 is roughly 8–15 h of wall time on a cloud container.
+
+3. SHOULD (B) — the "ended early" clause is an optional stop with nothing bound and no mechanics. (a) It is the owner's choice after outcome lines, diffs and pass counts are visible; the only protections are "no lookup computed" and that the dropped set is a suffix of the shuffled order. (b) It does not restate the block's rule "more than one quarter left out: the corpus is void" (more than 24 unrecorded = void). (c) It puts never-recorded sessions into `excluded.txt` beside twice-failed ones; the recorder's last line and the report would count them as one thing. (d) No code does it: names would be appended by hand and a resume run to get DONE; record.sh:152 then prints "stays excluded" and leaves each such session's 429 leftovers (RUN.txt with `om-loop exit 0`, loop.out, record/) in sessions/NAME, not in outage-*, against "what it left is set aside … applied to all 85 alike"; untested on the stub. Given finding 2 the clause's premise is gone. Fix: delete it (the block's void rule and loss rule already cover a recording that cannot finish), or bind it now: a fixed last date, the void rule restated, a marker line per early-ended name, the hand steps written and rehearsed.
+
+4. SHOULD (C) — "one session at a time" is text only. record.sh:30 `jobs="${6:-3}"`; a resume without the sixth argument runs three slots and the allowance can cut three sessions. Fix: on `C3_RESUME` refuse `jobs != 1` (or default 1), and write jobs into the "resumed" line.
+
+5. SHOULD (B/D) — the block says archive, manifest and excluded.txt "go into one commit before any om-reuse tool runs on c3; excluded.txt is never changed after it". 930398e8 is already such a commit (sessions.tar.xz, MANIFEST, empty excluded.txt, DONE, 192 files in diffs/). The amendment's "the final pack replaces the files of 930398e8 in one commit … as the block says" changes the meaning of "it" without saying so. Fix: say that the commit the block means is the final pack's, that 930398e8's excluded.txt and DONE are superseded, and that `evidence/mem/corpus-c3/diffs/`, MANIFEST and the archive are removed before the final pack (pack.sh only overwrites: a session with no diff.patch in its folder at pack time would keep its stale diffs/NAME.* from 930398e8, and pack.sh:34-38 counts whatever is in diffs/).
+
+6. SHOULD (B) — not stated before data: what is looked at between batches. "Seen before this text" covers day one only. Add: between batches only corpus-record.log, INTERRUPTED.txt and the outcome/turn/token lines are read; the snapshot and the folder are opened by no analysis tool.
+
+7. NOTE (B, s002 and the 11) — applying the rule to s002 and keeping the 11 is defensible and is the less biased choice: the rule reads one line, s002's passing diff was seen and is disclosed, and re-recording the 11 would be a choice made after seeing their diffs. One mechanical bias to disclose: a session running when the allowance ends is kept if its run was short and redrawn if long (s002 was the long one of the first three: 58 turns, 1.35M tokens, 24 min), so the kept record of each boundary session leans short. It touches s002 and one session per batch. Also unbounded: a session cut by RateLimited is redrawn without limit; say so.
+
+8. NOTE (C-ii…vi, trace on the current folder) — no bug found under `set -euo pipefail` or in the exported functions.
+ - ii: record.sh:63-69: excluded.txt exists, DONE exists, nl=85 (the glob also matches `sNNN.rec1.log`, harmless: grep on `file/loop.out` fails quietly), line written, DONE removed.
+ - iii: line 151: s001, s003–s012 have `om-loop exit 0 ` and are not limited → `kept`.
+ - iv: line 154 moves RUN.txt, loop.out, relay.err, record, run, diff.patch, verify.* to outage-NAME-TIME; session.sh:38 then passes and session.sh:40 clears scratch, out, upper, ovwork, tmp. The leftover `upper` (s002's edited tree) is deleted there, not kept; the diff is.
+ - v: line 160 is tested before the exit-0 test and before the failed-attempt path, so a limited attempt cannot print `ok`, cannot become failed-NAME-attempt1 and cannot reach excluded.txt; STOP is read at lines 150 and 157; line 189 exits 3 and DONE is not written. `aside` has a collision suffix; names differ per slot; `to k x` do not clash with `one`'s variables; child shells have no errexit, and every `&&` list is safe.
+ - vi: next day: no DONE; the cut session has no RUN.txt/loop.out → recorded from the start with `first` unchanged (an attempt 2 cut by the allowance is given again as attempt 2); first-day leftovers not yet reached stay in sessions/ and are set aside when reached; DONE can only be written when no slot set STOP.
+ - Remaining ways a cut session is kept: finding 1; and a wall-limit stop whose last calls were 429 (outcome `TimeBudget`, not matched) — at most ~70 s of a session.
+ - Allowance gone at the start-up probe: exit 2 at line 140, nothing recorded; but lines 67-70 have already withdrawn DONE and written "resumed …", so INTERRUPTED.txt gets a resume line for a run that did nothing. Fix: move lines 62-70's writes after the probe, or write "refused at the probe".
+ - Between the last model call and the probe: a genuine non-zero failure followed by a 429 probe is set aside as an outage and redone (lenient, the block's own rule); a session that finished before the allowance ended is `ok` with no probe. Correct.
+ - `sessions/NAME.rec1.log` of the first recording is overwritten by the re-record (line 158); `aside` does not move it. The old ones survive only in 930398e8's archive.
+ - `limited()` matches any line of loop.out; `summary (FinishClaim):` prints model text there. Safer: test the first `^outcome:` line only.
+ - Line 59 requires record.sh/setup.sh to equal HEAD, any HEAD, not the amendment's commit; the "resumed … by the recorder of SHORT" line is the only pin. Adding `git rev-parse HEAD:scripts/bench/mem_corpus_c3_record.sh` to that line would name the blob.
+
+9. NOTE (D) — pack.sh:21 lists `outage-*` beside `failed-*`, prunes `upper`, and packs INTERRUPTED.txt (line 27); outage folders are siblings of sessions/, so the tool's `--sessions DIR` never reads them: consistent with "kept in the archive, in no reading". pack.sh:14-18 accepts any session with a RUN.txt, so it would pack the current folder (it did, 930398e8); only DONE's absence protects, and pack.sh cannot change under the freeze guard. Its header comment does not mention outage folders; the code does.
+
+10. NOTE (E) — the mailmap is correct (`Proper <proper> <commit-email>` form, 6 addresses, no empty one; default `git log/show/blame` show the mapped name and address; commit bodies hold only a noreply trailer address). It changes no tracked file: base `status --porcelain` is empty and the recorder's guards at record.sh:98-103 pass (checked). Two things the text omits: (a) `/opt/c3tool/c3-mailmap` is world-readable inside the sandbox and lists every original address in clear, so `cat` of the path `git config -l` shows reveals all six at once; (b) the hand-applied state differs from a setup.sh run: `.git/config` is now root:644 in an rlrun-owned `.git` (setup.sh chowns after). Git still rewrites it by rename, so sessions are not affected; `chown rlrun:rlrun` restores what setup.sh would make.
+
+11. NOTE (A, wording and evidence) — "wrote DONE with `sessions 96 recorded 96 excluded 0`": DONE holds only the timestamp; the line is the last of /srv/c3/corpus-record.log. "hold no turn": loop.out prints `turns: 1` (the failed first call), 0 tool calls, 0 tokens. 930398e8's subject says "84 cut" (it counts s002 among "12 with work"); the amendment's 85 is the right count for the rule. The stub exercise of the new branches left no file in the tree or under /srv/c3: it cannot be checked; keep its log under evidence/ or drop the sentence. The upstream-drift disclosure could name what will be reported: the `model` field of the responses per day (`system_fingerprint` is absent).
+
+PROCEED: no (finding 1 must be decided in the text, and code if (a), before the resume; findings 2–6 are text or two-line changes that belong in the same commit; after that, yes)
+
+What was done about it, before the amendment's commit and the resume:
+1. Taken, form (a). `limited()` reads the first outcome line and matches ModelFailed of RateLimited, ServerError, Connection, TimedOut or Auth; the five other kinds are named in the text as the session's own and kept. Exercised on the stub (ServerError cut, ContextLength kept).
+2. Taken. The eight-day estimate was mine and wrong (I had not summed the usage); the text carries the reader's counts, which I summed again for s001 to s012 (107,632). The owner had been told the wrong estimate and asked to choose between daily batches and three other ways; the message was corrected and the question withdrawn before any answer.
+3. Taken: the clause is deleted; the block's own rules are all there is.
+4. Taken the other way: with one day's allowance enough, the block's three slots stay and the sentence is gone; the resume line carries the slot count.
+5. Taken: the text says which commit the block means and that 930398e8's files are removed before the final pack.
+6. Taken, as written.
+7. Taken: the lean and the unbounded redraw are disclosed; the TimeBudget case too.
+8. Taken: the resume's writes come after the start-up call; first outcome line only; commit and blob on the resume line. The first recording's `.rec1.log` files are overwritten by a re-record and stay in 930398e8's archive only: accepted.
+9. Note. pack.sh is unchanged (frozen).
+10. Taken: `.git/config` chowned to rlrun; the text says the mailmap is a default and not a wall.
+11. Taken: wording fixed; the stub's log is `evidence/mem/corpus-c3/amendment1-stub.txt`; the `model` field per day will be reported.

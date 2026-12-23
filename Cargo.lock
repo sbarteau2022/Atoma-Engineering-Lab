@@ -3579,6 +3579,7 @@ dependencies = [
  "om-regulator",
  "om-sched",
  "om-torus",
+ "rusqlite",
  "sha2 0.10.9",
 ]
 
@@ -3700,6 +3701,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-pmath"
+version = "0.1.0"
+
+[[package]]
 name = "om-regulator"
 version = "0.1.0"
 dependencies = [
@@ -3746,6 +3751,7 @@ dependencies = [
  "om-discover",
  "om-drive",
  "om-engine-sys",
+ "om-fixed",
  "om-intel",
  "om-ir",
  "om-regulator",
