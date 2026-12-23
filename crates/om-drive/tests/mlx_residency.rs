@@ -268,13 +268,16 @@ fn the_4bit_record_is_the_same_from_leases_and_steps_ahead() {
 }
 
 /// The driver's step at `streams` sequences: the median and the mean time, in
-/// milliseconds, of the steps in which every one of them gives a token.
+/// milliseconds, of the steps in which every one of them gives a token, and
+/// the median of the engine's own part of it (submit to done, from the
+/// receipts). What the driver's step has beyond the engine's is the record:
+/// mostly the wait for the digests of the states.
 fn step_time(
     spec: &EngineSpec,
     identity: &Identity,
     arm: (bool, bool),
     streams: usize,
-) -> (f64, f64, Vec<Vec<u32>>) {
+) -> (f64, f64, f64, Vec<Vec<u32>>) {
     const PROMPT: usize = 112;
     const NEW: u32 = 96;
     let n = streams as u32;
@@ -299,11 +302,42 @@ fn step_time(
         }
     }
     driver.run_until_idle().unwrap();
+    let log = driver.core_log().unwrap();
+    let mut engine: Vec<f64> = log
+        .steps_of(1)
+        .skip(PROMPT.div_ceil(PAGE as usize) + 16)
+        .map(|s| s.measured().wall_ns as f64 / 1e6)
+        .collect();
+    engine.sort_by(f64::total_cmp);
     // The first steps fill the log writer's queue and warm the caches.
     let mut steady = ms.split_off(16);
     let mean = steady.iter().sum::<f64>() / steady.len() as f64;
     steady.sort_by(f64::total_cmp);
-    (steady[steady.len() / 2], mean, tokens)
+    (
+        steady[steady.len() / 2],
+        mean,
+        engine[engine.len() / 2],
+        tokens,
+    )
+}
+
+/// The least time, in milliseconds, SHA-256 takes over `n` states of `bytes`
+/// each, one thread a state, as the log writer digests them. A floor of the
+/// step with the record written, whatever the GPU does.
+fn digest_time(identity: &Identity, bytes: usize, n: usize) -> f64 {
+    let states: Vec<Vec<u8>> = (0..n)
+        .map(|i| (0..bytes).map(|b| (b * 31 + i) as u8).collect())
+        .collect();
+    let once = || {
+        let clock = std::time::Instant::now();
+        std::thread::scope(|s| {
+            for state in &states {
+                s.spawn(|| std::hint::black_box(identity.tag_state(state).digest()));
+            }
+        });
+        clock.elapsed().as_secs_f64() * 1e3
+    };
+    (0..5).map(|_| once()).fold(f64::INFINITY, f64::min)
 }
 
 /// A diagnostic, not a gate and not a result: ms a step on the machine it runs
@@ -319,18 +353,74 @@ fn step_rate() {
             continue;
         };
         let (spec, identity) = attach(&dir);
+        let bytes = open(&spec, &identity, (false, false), 9, 12, 1)
+            .engine_mut()
+            .caps()
+            .snapshot_bytes as usize;
+        for n in [1, 4] {
+            println!(
+                "{variable} sha256 of {n} states of {bytes} bytes, a thread each: {:.2} ms",
+                digest_time(&identity, bytes, n)
+            );
+        }
         for streams in [4, 1] {
             let mut first = None;
             let (off, states, both) = ((false, false), (false, true), (true, true));
             for arm in [off, states, both, both, states, off] {
-                let (median, mean, tokens) = step_time(&spec, &identity, arm, streams);
+                let (median, mean, engine, tokens) = step_time(&spec, &identity, arm, streams);
                 println!(
                     "{variable} streams={streams} overlap={} residency={} \
-                     median_ms={median:.2} mean_ms={mean:.2}",
+                     median_ms={median:.2} mean_ms={mean:.2} engine_ms={engine:.2}",
                     arm.0, arm.1
                 );
                 assert_eq!(first.get_or_insert_with(|| tokens.clone()), &tokens);
             }
+        }
+    }
+}
+
+/// Our side of probe SHARE off Metal (ONE_MIND.md 8.4.28), where the server
+/// does not attach: the driver on the prompts of `OM_STEP_PROMPTS` (a line
+/// each, token ids), the first alone and then all at once, `OM_STEP_NEW` tokens
+/// each. One line a stream, in the form of scripts/bench/inf1_client.py, for scripts/bench/rows_share.py.
+/// The other side is scripts/bench/rows_share_inproc.py.
+#[test]
+#[ignore = "prints times"]
+fn step_stream() {
+    let new: u32 = std::env::var("OM_STEP_NEW").map_or(128, |n| n.parse().unwrap());
+    println!(); // the harness leaves its own line open
+    let path = std::env::var_os("OM_STEP_PROMPTS").expect("OM_STEP_PROMPTS names the prompts");
+    let prompts: Vec<Vec<u32>> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|l| l.split(' ').map(|t| t.parse().unwrap()).collect())
+        .collect();
+    let dir = PathBuf::from(std::env::var_os("OM_STEP_MODEL").expect("OM_STEP_MODEL"));
+    let (spec, identity) = attach(&dir);
+    for streams in [1, prompts.len()] {
+        let n = streams as u32;
+        let longest = prompts.iter().map(Vec::len).max().unwrap() as u32;
+        let pages = n * (longest + new).div_ceil(PAGE);
+        let mut driver = open(&spec, &identity, (true, true), pages, 6 * n, n);
+        for (i, p) in prompts[..streams].iter().enumerate() {
+            driver.submit(request(i, p.clone(), new)).unwrap();
+        }
+        let start = std::time::Instant::now();
+        let mut out = vec![(Vec::new(), Vec::new()); streams];
+        while !driver.core().is_idle() {
+            driver.step().unwrap();
+            let at = start.elapsed().as_nanos();
+            for (id, token) in driver.take_produced() {
+                out[id as usize - 1].0.push(token);
+                out[id as usize - 1].1.push(at);
+            }
+        }
+        driver.run_until_idle().unwrap();
+        for (i, (tokens, at)) in out.iter().enumerate() {
+            println!(
+                "{{\"label\": \"{streams}\", \"stream\": {i}, \"status\": 200, \"done\": true, \
+                 \"text\": \"{tokens:?}\", \"chunk_ns\": {at:?}}}"
+            );
         }
     }
 }
