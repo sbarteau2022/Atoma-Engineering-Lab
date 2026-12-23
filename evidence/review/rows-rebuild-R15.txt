@@ -1,0 +1,300 @@
+R15 adversarial review: commit c0af1b2 "rt_qmv_rows: bound the thread state by a row block, one launch of every row"
+(first b6880a8 on PR 117; reached main through the PR 117 merge 0de9b4c, 2026-12-22)
+
+Reviewer: R15 (independent; wrote none of the change). Date: 2026-12-23. Worktree /home/claude/wt-rows-r15 at origin/main
+a45568b. Cloud x86-64 Linux, no Metal: nothing here ran on a GPU. Every Metal statement below is read from evidence already
+in the repo, or is marked unverified.
+
+Scope. native/rt/rt_qmv_rows.h, native/rt/rt_mlx_model_executor.cpp (linear_rows), native/rt/tests/test_qmv_rows_emulated.cpp,
+native/rt/tests/test_qmv_rows.cpp, native/rt/tests/run_tests.sh, crates/om-engine-sys/tests/qmv_rows_call.rs,
+crates/om-intel/src/{kernels.rs,verify_cost.rs}, and the ONE_MIND.md text under PR-ROWS-1.
+Header on main: `git log c0af1b2..origin/main -- native/rt/rt_qmv_rows.h` lists only b6880a8 (the same change on the PR
+branch) and merge commits. `git rev-parse` gives blob 7498b92 for the header at c0af1b2, b6880a8, a3676bb (the M1 night
+run) and origin/main. The body is byte-identical (`diff` of the METAL raw strings: no difference). So the header reviewed here is
+the header on main. linear_rows on main later gained an `exact_` branch and an off-Metal `library_rows` branch. The Metal
+branch is c0af1b2's.
+
+Reference source. MLX 0.32.5's Metal headers are installed at
+/home/claude/.mlxenv/lib/python3.13/site-packages/mlx/include/mlx/backend/metal/kernels/quantized.h (mlx-0.32.5.dist-info).
+The host dispatch and custom-kernel launcher were fetched at tag v0.32.5 from raw.githubusercontent.com
+(mlx/backend/metal/quantized.cpp, mlx/backend/metal/custom_kernel.cpp). So the port was checked against MLX's own text, not
+against memory.
+
+======================================================================================================================
+COMMANDS RUN AND RESULTS
+======================================================================================================================
+C1  OUT_DIR=$TMPDIR/rt-tests native/rt/tests/run_tests.sh test_qmv_rows_emulated
+    -> 4-bit: rows {1..16, 17, 31, 32}: 0 float outputs differ from qmv_fast alone; the reversed sum changes 1011
+       8-bit: same, 0 differ; reversed sum changes 346. 3 tests, 0 failures. PASS (g++ 13.3, -O0, ASan+UBSan).
+C2  cargo +1.100.1 test --offline -j 4 -p om-engine-sys --test qmv_rows_call   (CARGO_TARGET_DIR=target-r15)
+    -> did not build: "no matching package named `tree-sitter` found" (om-code's optional dependency is not in the
+       offline registry, and the workspace resolves it). So the test file was built on its own:
+       CARGO_MANIFEST_DIR=$PWD/crates/om-engine-sys rustc +1.100.1 --edition 2021 --test crates/om-engine-sys/tests/qmv_rows_call.rs
+       -> 4 passed, 0 failed. The file has no dependencies outside std, so this is the same test.
+C3  OUT_DIR=... native/rt/tests/run_tests.sh test_qmv_rows_check -> PASS.
+C4  Planted faults: 13 plants in a scratch copy of native/rt (tmp-r15/scratch), each run through the same run_tests.sh and
+    through the qmv_rows_call binary built against the scratch tree. Restored by copy after each. Results in the PLANTED
+    FAULTS section below.
+C5  Extended emulation in the scratch copy: Rows = {1, 17..30, 33, 34, 35, 47, 48, 49, 65} and kOut = 24 (three
+    threadgroups) -> 0 float outputs differ at both widths (reversed sum changes 4474 / 1578). PASS.
+C6  python3 -I -B summing evidence/m1/unp/rows-probe-6cd7de00.log the way evidence/m1/unp/pass_sum.py does, extended
+    from 1..4 to 1..16 rows (old kernel, arm served), ms of GPU time a pass:
+      8 bit: 1:19.4 2:26.4 3:32.5 4:43.3 5:48.5 6:56.8 7:221.9 8:248.0 ... 16:481.7  (t8/t4 5.73; 51.2 ms a row past 4)
+      4 bit: 1:14.5 2:24.1 3:35.2 4:48.6 5:166.8 6:188.8 7:220.5 8:249.5 ... 16:484.7 (t8/t4 5.13; 50.2 ms a row past 4)
+C7  Source reads: MLX quantized.h load_vector (4-bit at lines 77-84, 8-bit at 113-117), qdot (4-bit 279-288, 8-bit),
+    qmv_fast_impl 851-961. quantized.cpp v0.32.5: qmv dispatch 470-540, get_qmv_batch_limit 89-147,
+    qmv_fast_k_alignment 149-153, use_qmv_mma 635-700. custom_kernel.cpp v0.32.5 lines 84-93 (thread-limit throw).
+
+======================================================================================================================
+FINDINGS
+======================================================================================================================
+
+1. BLOCKING. The default on Metal is one launch of every row, which removes the 4-row cap without the measurement that the
+   owner's ruling and PR-ROWS-1 require. native/rt/rt_mlx_model_executor.cpp:843-857 at c0af1b2 (:1095-1108 on main).
+   Evidence:
+   - Owner ruling, ONE_MIND.md §6 under PR-SPEC-S1 (2026-12-21 00:24Z): the cap "stays only until a row kernel whose cost
+     scales smoothly with any row count is measured on the M1; then it is removed".
+   - PR-ROWS-1 Step 2: "The cap is removed only when H-ROWS-FLAT holds at both widths; the rows-per-launch choice then reads
+     the measured table, with no constant."
+   - The entry for this change says: "This change reaches main only after the M1 gate: G1 ..., G2 ..., G3 ...".
+   - G1 (bits) passed. evidence/m1/nightly-2026-12-21/pr117/S1e-8-native.log at a3676bb (header blob 7498b92, the same as
+     c0af1b2) and S1e-8-rows.log.
+   - G2 never ran on the new body. evidence/m1/nightly-2026-12-21/pr117/S1e-7.log: "rows_probe: error E_HALF_VARIANT: the
+     body does not declare "thread float x_thread[ROWS][values_per_thread];" exactly once ... exit 8". The probe was written
+     for the old body and cannot read the new one.
+   - G3 was never run. The only timing is the "First look" of 2026-12-22 (untimed, swap 1.7 GB), at 1 and 4 streams only.
+   - The owner's order of 2026-12-23 (ONE_MIND.md, "Not measured on Metal") closes G3 as not measured and says such items
+     "stay opt-in or unclaimed". One launch of all rows is neither opt-in nor unclaimed: it is the served default.
+   - What it exposes: decode passes of 5 to 8 rows (kQmvRowsMax) and verify passes up to 17 rows now run a kernel never
+     timed at more than 4 rows. Before this change, the 5-to-8-row decode cost was bounded by two 4-row launches of a kernel
+     the 12-22 probe shows has no stack_store (finding 7).
+   Fix: either restore the split in linear_rows (up to 4 rows a launch of the new kernel; finding 2 shows the bits do not
+   depend on launch size, so nothing else changes), or put one launch behind an opt-in flag, until H-ROWS-FLAT is measured.
+   Alternatively, record an explicit owner waiver of the ruling and of PR-ROWS-1 Step 2 in ONE_MIND.md. The kernel body
+   itself is not what this finding blocks.
+
+2. NOTE (supported). Row invariance at source level. Every row's float operations are qmv_fast's, in qmv_fast's order.
+   native/rt/rt_qmv_rows.h:82-152.
+   The rows kernel was compared line by line with MLX 0.32.5 quantized.h. Each of the following matches:
+   - load_vector, 4-bit: `sum += U(x[i]) + U(x[i + 1]) + U(x[i + 2]) + U(x[i + 3]);` then x/1, /16, /256, /4096.
+     Header:110-120.
+   - load_vector, 8-bit: `sum += x[i]; x_thread[i] = x[i]`. Header:108-112.
+   - qdot, 4-bit: the 4 masked products in one parenthesised sum, per uint16, i = 0..vpt/4-1. Header:129-132.
+   - qdot, 8-bit: `accum += x_thread[i] * w[i]`. Header:125-127.
+   - qdot's return value: `scale * accum + sum * bias`, added to result[row]. Header:134.
+   - Blocks k in increasing order; scale/bias index out_row*G + lane/(64/vpt) + row*G, then block_size/64 a block.
+   - Weight offset out_row*row_bytes + lane*8.
+   - simd_sum once after the last block. bf16 store by static_cast<T>.
+   Nothing of another row enters a row's values: x_thread, sum and accum are rewritten per row, and result[j][row] is per row.
+   The simdgroup is 32 threads of one (y, z), because the threadgroup's x extent is exactly 32. So
+   thread_index_in_simdgroup == tpos.x, which is qmv_fast's lane-to-column map.
+   MLX routes a one-row product to qmv_fast as the M1 gate assumes: on gen 13, use_qmv_mma needs M >= 3; qmv_quad needs
+   K = 64 or 128; qmv_wide is used only on gen 15 and above or for fp modes. Partial_rows is false because the launcher
+   requires out % 8 == 0, and the aligned tail is empty for cols % 512 == 0.
+   Evidence: C1, C5 (0 float32 outputs differ before the last rounding, at 1-35, 47-49 and 65 rows, with 2 and 3
+   threadgroups) and the M1 G1 log (0 bf16 outputs differ at 1-16 and 32 rows, both widths).
+   Limits: see findings 3 and 4.
+
+3. SHOULD-FIX. Each row count is its own Metal binary, and the GPU gate covers 17 of them at one shape.
+   native/rt/rt_qmv_rows.h:192-198 (ROWS, COLS, OUT, GROUP_BLOCKS are template constants);
+   native/rt/tests/test_qmv_rows.cpp:51 ({1..16, 32}, cols 1536, out 4096).
+   - Row invariance on Metal is shown per compiled instance. The verify path serves up to 17 rows (kMaxDrafts = 16), and
+     17-31 and 33+ rows (a partial block after the loop past 16) were never compiled or compared on a GPU. Neither was any
+     served shape (1024x3584, 3584x1024, 248320x1024 ...): those are separate binaries.
+   - rows.rs covers served shapes at 2, 3, 4, 5, 7 and 9 rows, but on activations where, as test_qmv_rows.cpp's own header
+     says, "eight neighbouring bfloat16 values nearly always add up exactly". It is weak at catching an order change.
+   - FP contraction is the open risk. MLX's qmv_fast comes precompiled in mlx.metallib (Xcode toolchain, -fno-fast-math).
+     The custom kernel is compiled at run time by the OS's Metal compiler (MathMode::Safe; rows-probe log, "compile:"
+     line). These are two front ends and possibly two versions, so contraction of `s*accum + sum*b` and of the 4-term qdot
+     sum can differ between them, and can change after an OS update without any change to this repository.
+   - Per-ROWS instances also mean a JIT compile on first use of every (rows, shape, width). With the cap, rows were 1-4; now
+     they run up to 17. That is up to about 17 pipelines a matrix shape, compiled on the first pass of each width.
+   Fix:
+   - Add 17, 20, 31 and 33 to test_qmv_rows.cpp, plus one served shape (for example 3584x1024 and 1024x3584).
+   - Make ROWS a run-time argument, as FX-1 already does ("M is read at run time, not a template constant, so one instance
+     serves every M"). Then one binary a shape serves every row count, and invariance across row counts holds by
+     construction, not instance by instance.
+   - Rerun the G1 gate on every macOS or MLX update.
+
+4. SHOULD-FIX. No cloud test exercises the launcher's grid. native/rt/rt_qmv_rows.h:189-191;
+   native/rt/tests/test_qmv_rows_emulated.cpp:279-291.
+   The emulation restates the blocks formula and hard-codes kOut/8 threadgroups. It does not use the launcher's grid,
+   threadgroup or GROUP_BLOCKS. Plant P9 (grid y = out/8, so half the output rows are never written; y has no init_value,
+   so they hold garbage) passed every cloud test. qmv_rows_call.rs checks only the text `{"RB", kQmvRowsBlock}`.
+   Fix: move the launch geometry into an MLX-free function in rt_qmv_rows_check.h (grid, threadgroup, GROUP_BLOCKS from
+   rows and out), call it from the launcher, and drive the emulation's tg/z/half loops from it.
+
+5. SHOULD-FIX. The launcher does not check biases or any dtype, although the header says "Every rule of the family is
+   checked on the host before launch". native/rt/rt_qmv_rows.h:176-187; native/rt/rt_qmv_rows_check.h:15-23.
+   - QmvRowsCall has no fields for biases, so a biases array of another shape reads out of bounds on the GPU, with no
+     report.
+   - x, scales and biases are not checked to be bfloat16, and w is not checked to be uint32. MLX's custom kernel types each
+     input by its dtype. So float16 or float32 scales compile and run silently, while MLX's own product would promote to
+     float32 (result_type) and run another instance with a float32 output.
+   Fix: add biases.shape == scales.shape, x/scales/biases dtype == bfloat16 and w dtype == uint32 to the refusal. Mirror the
+   same rules in rt_qmv_rows_takes(), so rows_take_every_matrix() declines rather than throwing.
+
+6. SHOULD-FIX (claim). "about 62 registers a thread at either width" and "kQmvRowsBlock = 4 keeps the count under the about
+   69 registers" are hand counts with no compiler figure, and the repo's own data shows the hand count runs low.
+   native/rt/rt_qmv_rows.h:33-39; commit message.
+   - The 12-22 probe (evidence/m1/unp/rows-probe-6cd7de00.log, disassembly section) gives max_gpr for the OLD body. 4-bit:
+     ROWS 1 = 49, ROWS 4 = 112. 8-bit: ROWS 1 = 43, ROWS 4 = 80. The header's own hand counts for the same kernels are about
+     38 (qmv_fast, ROWS 1) and 98 / 66 at 4 rows. So the hand count is 6 to 14 registers low.
+   - The new body's ~62 therefore probably lands near 70-76, at or above the ~69 the comment cites for 24 simdgroups a core.
+   - A further risk is not counted. The j loop has a data-dependent `break` (header:101-105, `if (m >= ROWS) break;` with
+     m0 = tpos.z*RB), so its trip count is not a constant. If the compiler does not fully unroll it, result[j][row] is
+     indexed dynamically and may be put on the stack. The old body's ROWS-indexed arrays went to the stack this way
+     (finding 7).
+   - None of this is measured for the new body, because G2 failed to run (finding 1).
+   Fix:
+   - Make rows_probe accept the new body: skip the half arm when its anchor is absent, rather than exiting 8. Then record
+     stack_store and max_gpr at ROWS 1-17 and 32.
+   - Alternatively, give the j loop a constant trip count: compute all RB rows with m clamped to ROWS-1 for the loads, and
+     store only m < ROWS. That leaves every row's arithmetic unchanged.
+   - Until one of these is done, reword the comment as DERIVED-and-unverified.
+
+7. NOTE (question 5: the cliff and the thread limit). The higher thread limit of the old 8-row pipeline does not count
+   against H-ROWS-SPILL. Repo evidence dated after this commit shows it is the signature of spilling.
+   evidence/m1/rows-call/README.md (thread limits 576 / 896 at 8-bit and 448 / 1,024 at 4-bit, for 4 / 8 rows);
+   evidence/m1/unp/rows-probe-6cd7de00.log (2026-12-22, applegpu disassembly, header 659464b).
+   - 4-bit served: stack_store first appears at ROWS 5 (gate_up: 27 stack stores, max_gpr falls from 112 at ROWS 4 to 42).
+   - 8-bit served: stack_store first appears at ROWS 7 (23 stores, max_gpr from 103 to 38).
+   - Fewer live registers raise maxTotalThreadsPerThreadgroup. Across the probe, limit x max_gpr x 4 B stays near 200 KB.
+     So the arrays moved to the stack, and the time a row doubles at exactly those counts (4-bit gate_up: 79 to 161 us a
+     row from 4 to 5 rows).
+   - Summed over one pass (C6), the old kernel alone accounts for 51.2 / 50.2 ms a row past 4, against R-042's 55.4 /
+     53.0 ms. That is about 92 to 95 percent of the cliff. It is DERIVED: launches timed alone run slower than inside a step
+     (ONE_MIND.md §8.4.27), so this is an approximate attribution, not a measured decomposition.
+   - Before this commit, H-ROWS-SPILL was unconfirmed (rows-call step 2 "NO ANSWER"). The 12-22 probe now supports it for
+     the old kernel. The prompt's premise ("never confirmed") is outdated as of that probe.
+   - What that implies for c0af1b2: the rebuild removes the specific mechanism (ROWS-indexed thread arrays put on the
+     stack), so it plausibly removes the cliff. Plausible is not shown: finding 6 leaves a smaller form of the same risk
+     open, and no timing of the new kernel at more than 4 rows exists.
+   - Alternative per-row costs in the verify pass are not excluded. Each is linear in M, so none can make a cliff between
+     4 and 8 rows, but each adds to the 4-row base and the per-row slope:
+     - build_verify (rt_mlx_model_executor.cpp:1996-2077 on main) runs paged_sdpa once per row per full-attention layer,
+       with an `upto` concatenate that grows with i (quadratic in M);
+     - one rope call per row;
+     - one full GDN state and conv copy per row per layer (st_rows, unless the replay mode is set);
+     - a float32 logits copy of [M, 248320];
+     - the overlap refill after a pass (H3).
+     R-042's 2-to-4-row slope (4.7 ms a row at 8-bit, 7.7 at 4-bit) bounds these near the measured point. They are
+     unmeasured beyond it.
+
+8. NOTE (question 3: the thread count). With 256 threads at most, no limit can refuse a launch for registers. If one did,
+   the refusal is loud but late.
+   native/rt/rt_qmv_rows.h:57-62, 189-191.
+   - The probe's relation (limit near 208 KB / (4 x max_gpr), rounded down to a multiple of 64) gives at least 384 threads
+     at the 128-register ceiling. Every pipeline in the probe's served and half arms has a limit of 384 or more. This
+     supports the header's DERIVED claim.
+   - MLX v0.32.5 custom_kernel.cpp:84-93 throws std::invalid_argument("Thread group size (...) is greater than the maximum
+     allowed threads per threadgroup") before dispatch. So nothing fails silently.
+   - The throw happens at eval, inside the served step, and nothing clamps GROUP_BLOCKS or falls back. A refusal would fail
+     the step rather than degrade it. The new body's limits are unmeasured (finding 6).
+   Fix: when G2 runs, assert limit >= 256 for every instance. Optionally, choose GROUP_BLOCKS from a measured limit table.
+
+9. NOTE. Indexing checked; no defect found. native/rt/rt_qmv_rows.h:74-152, 189-199; rt_qmv_rows_check.h:30-60.
+   - grid {32, out/4, blocks} with threadgroup {32, 2, blocks} gives out/8 threadgroups along y and one along z.
+   - blocks = min(ceil(rows/4), 4), so every simdgroup pair starts at m0 = z*4 < rows. No thread exits early, and the
+     `break`s are uniform within a simdgroup, so simd_sum always has all 32 lanes.
+   - Rows > 16 loop with step 16 and stop at the partial block. C5 checked 17-30, 33-35, 47-49 and 65 rows: correct, no
+     gaps and no duplicate writes.
+   - Plants P8 and P10 (launcher GROUP_BLOCKS mismatched to z) are benign: the stride still covers every row once.
+   - The 32-bit offsets are refused correctly: out*cols*bits/8 <= INT_MAX, rows*cols <= INT_MAX, rows*out <= INT_MAX, and
+     every offset the body forms is below those bounds.
+   - Refused by name: out not a multiple of 8, cols not a multiple of 512, rows < 1, packed width or group mismatch.
+   Minor issues:
+   - rt_qmv_rows_takes() checks the offsets with kQmvRowsMax = 8 rows, but a launch now takes any count. A launch above the
+     offset bound would throw at run time rather than be declined. Not reachable with today's shapes (head: about 8,600
+     rows).
+   - The comment at header:157 ("MLX takes the kernel ported here when cols is a multiple of 512") holds at 4 bits only.
+     MLX 0.32.5's qmv_fast_k_alignment(8) is 256, and partial_rows sends out % 8 != 0 to qmv_fast as well. Those matrices
+     are declined here, which is safe.
+
+10. SHOULD-FIX. The emulation's "no FMA" premise holds on the cloud only. native/rt/tests/test_qmv_rows_emulated.cpp:17-20;
+    run_tests.sh:107-128.
+    - The file says float arithmetic "rounds as written" because x86-64 has no FMA in its baseline ISA.
+    - The same test runs on the M1 (evidence/m1/unp/64125702/logs/A1.log), where clang on arm64 contracts a*b+c by default
+      (-ffp-contract=on).
+    - Both sides would usually contract alike, but the test then checks a different arithmetic from the one it claims.
+    - libc++ and libstdc++ also draw different normal_distribution streams: the M1 printed 962 reversed-sum changes, the
+      cloud 1011. The inputs are therefore not the same across machines.
+    Fix: add -ffp-contract=off for this test in run_tests.sh. Generate x from an integer hash, not std::normal_distribution,
+    so both machines check the same values.
+
+11. SHOULD-FIX (documentation on main). ONE_MIND.md:5603 (kernel table) still says "launched 4 at a time on the served
+    path since 2026-12-19 (kQmvRowsPerCall ...)", and :5617 says "since 2026-12-19 linear_rows launches it 4 rows at a
+    time". Main has no cap since the PR 117 merge.
+    crates/om-intel/src/kernels.rs (RtQmvRows entry) says "a pass of up to kQmvRowsMax = 8 rows ... in one launch". Verify
+    passes launch up to 17.
+    Fix: correct the three texts. Name the served default and the fact that it is unmeasured.
+
+12. NOTE (claims audit, commit message and ONE_MIND PR-ROWS-1 "Served kernel rebuilt").
+    Supported by evidence:
+    - "Each row's statements and their order are qmv_fast's": MLX source (C7), the emulation (C1, C5, plants P3, P4, P5 and
+      P11 caught), and M1 G1 at rows 1-16 and 32 on one shape.
+    - "only when the loads happen moved": weights hoisted and held per block. Same values and the same per-row
+      arithmetic (finding 2).
+    - "five planted faults refused" (qmv_rows_call.rs at c0af1b2): true; main has six.
+    - "test_qmv_rows widened to rows 1..16 and 32 on three blocks": true. Ran on the M1 2026-12-21, 0 differ.
+    - "256 threads ... cannot be refused for registers": supported (finding 8).
+    Only asserted, or not shown:
+    - "about 62 registers" and "under the about 69" (finding 6).
+    - "a thread's state does not grow with the rows": true of the source arrays. The compiler's allocation is unmeasured.
+    - That the rebuild fixes the 8-row cliff: never claimed in the commit, but implied by "replaces the cap", and untested
+      (findings 1 and 7).
+    - "the lane and simdgroup of each sum are unchanged" is half true, and the false half does not matter. The lane is
+      unchanged. The simdgroup index differs: tpos.y, not simdgroup_index_in_threadgroup, which is y + 2z. Plant P6 (which
+      half of the 8 output rows each simdgroup takes, varied with z) left every bit unchanged, as it should: bits depend on
+      the lanes, not on which simdgroup computes them.
+    Not evidence of speed: the 2026-12-22 "First look" (1 and 4 streams, untimed).
+
+======================================================================================================================
+PLANTED FAULTS (scratch copy tmp-r15/scratch; header restored by copy after each)
+======================================================================================================================
+Columns: emulation = run_tests.sh test_qmv_rows_emulated; text = qmv_rows_call.rs (built with CARGO_MANIFEST_DIR at the
+scratch tree).
+
+P1   partial block, read: `if (m >= ROWS)` -> `if (m > ROWS)` in the accumulation loop.
+     emulation CAUGHT (ASan heap-buffer-overflow); text missed.
+P1b  partial block, store: the same in the store loop.
+     emulation CAUGHT (ASan heap-buffer-overflow); text missed.
+P2   loop past 16: `m0 += RB * GROUP_BLOCKS` -> `+ RB`.
+     emulation CAUGHT (144 differ at each width); text missed (its substring check still matches).
+P3   reassociate a row's accumulation: `(result + s*accum) + sum*b`.
+     emulation CAUGHT (2110 / 2442 differ); text missed.
+P3b  commute `s*accum + sum*b` into `sum*b + s*accum`. NOT a fault: IEEE addition is commutative, so bits are unchanged.
+     emulation PASS (correct); text PASS.
+P4   4-bit x sum reversed in the body.
+     emulation CAUGHT (1011 differ at 4-bit); text missed.
+P5   explicit fma(s, accum, sum*b).
+     emulation CAUGHT (2055 / 2236 differ); text missed. The emulation catches an explicit fma; it cannot see a
+     contraction the Metal compiler makes (finding 3).
+P6   swap which half of the 8 output rows each simdgroup takes, for odd z. Benign: bits do not depend on the simdgroup
+     index. emulation PASS (correct); text PASS.
+P7   row blocks overlap: `m0 = tpos.z * (RB - 1)`.
+     emulation CAUGHT (384 differ); text missed.
+P11  8-bit qdot accumulated in reverse.
+     emulation CAUGHT (2400 differ at 8-bit); text missed.
+P8   launcher: floor in place of ceil for blocks. Benign (the stride still covers every row). Both PASS.
+P9   launcher: grid y = out/8, so half the output rows are never written.
+     emulation MISSED; text MISSED. A real fault invisible to every cloud test (finding 4). Only the M1 test_qmv_rows
+     would see it.
+P10  launcher: GROUP_BLOCKS = kQmvRowsGroupBlocks with z = blocks. Benign (coverage holds). Both PASS.
+
+Summary of plants: every real body fault (P1, P1b, P2, P3, P4, P5, P7, P11) was caught by the emulation, which does run
+the header's own body (awk extraction at run_tests.sh:117 into rt_qmv_rows_body.inc, #included at
+test_qmv_rows_emulated.cpp:136). The text test caught none of them. The one real launcher fault (P9) was caught by
+nothing in the cloud.
+
+======================================================================================================================
+VERDICT
+======================================================================================================================
+The kernel body is faithful to MLX 0.32.5 qmv_fast and row-invariant at source level. This was checked on CPU at 1-35,
+47-49 and 65 rows, and on the M1 for 1-16 and 32 rows at one shape. Anything beyond that which needs Metal is
+MLX-unverified: 17-31 and 33+ rows on the GPU, the served shapes, register allocation, stack use, thread limits and speed.
+The change is rejected for one reason: it makes one uncapped launch the served default on main without the M1 measurement
+(H-ROWS-FLAT, G2, G3) that the owner's ruling and PR-ROWS-1 set as the condition for removing the cap (finding 1).
+Either restore the split or put one launch behind a flag, or record an owner waiver. With that done, the remaining
+findings are SHOULD-FIX or NOTE.
+REJECTED at c0af1b2
