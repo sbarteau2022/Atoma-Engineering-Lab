@@ -61,8 +61,20 @@ pub enum Refuse {
     Sample,
     /// A step count overflowed.
     Count,
-    /// The lock or the sampling gate slipped at this position. With the push
-    /// inside `[0, beta K]` this cannot happen: a fault.
+    /// `|step| + K >= pi`. The sampling gate trips when one advance reaches
+    /// half a turn, and with a push in `[0, beta K]` the advance is within
+    /// `K` of `step`; a step this large could stall the stream on its data.
+    Step,
+    /// The state was started by a `Flux` with other arguments. Its bound is
+    /// that one's, so stepping it with this one would prove nothing.
+    Flux,
+    /// The push left `[0, beta K]`. The exponential never does; a fault in it
+    /// is refused here and not passed on as a legal push.
+    Push,
+    /// The lock or the sampling gate slipped at this position. For the lock,
+    /// a push inside `[0, beta K]` cannot do this (FX-1); for the gate,
+    /// [`Flux::new`] refuses the steps that could ([`Refuse::Step`]). So this
+    /// is a fault, and it is reported, not counted.
     Slip { position: u64 },
     /// The clock refused (its own cause is kept).
     Clock(clock::Refuse),
@@ -94,15 +106,21 @@ impl Flux {
             return Err(Refuse::Scale);
         }
         let k = from_f64(coupling);
-        if k.0 <= 0 {
+        // A K that rounds to 1 in Q32.31 is not inside (0, 1) there.
+        if k.0 <= 0 || k.0 >= Q32_31::ONE.0 {
             return Err(Refuse::Coupling);
+        }
+        if !step.is_finite() || step.abs() + coupling >= std::f64::consts::PI {
+            return Err(Refuse::Step);
         }
         let bound = mul(from_f64(margin), k);
         if bound.0 <= 0 || bound.0 >= k.0 {
             return Err(Refuse::Margin);
         }
+        // `from_f64` saturates: every scale past the range would be one
+        // instrument under many names.
         let scale = from_f64(scale);
-        if scale.0 <= 0 {
+        if scale.0 <= 0 || scale.0 == i64::MAX {
             return Err(Refuse::Scale);
         }
         let clock = Clock::new(step, coupling, 0.0, 0.0).map_err(Refuse::Clock)?;
@@ -137,28 +155,38 @@ impl Flux {
         }
     }
 
-    /// `beta K exp(-max(s, 0) / s0)`. Always in `[0, bound()]`, and equal to
-    /// `bound()` for every `s <= 0`: less than none is none. The exponential
-    /// is the CORDIC's, which can round a few units of `2^-31` past the ends
-    /// of `[0, 1]`; the factor is taken at the end it passed, because the
-    /// function it stands for never leaves that range. A push under one unit
-    /// of `2^-31` is 0, and a zero push is a valid push.
+    /// `beta K exp(-max(s, 0) / s0)`, equal to `bound()` for every `s <= 0`:
+    /// less than none is none. The exponential is the CORDIC's and is not
+    /// clamped here. No argument is known on which it leaves `[0, 1]` (the
+    /// R15 review of this packet tried 4.2 million); if it ever does, the
+    /// step refuses the push by name ([`Refuse::Push`]). `s / s0` saturates
+    /// at the top of Q32.31 for a scale of a few units, where the
+    /// exponential is 0, the right limit. A push under one unit of `2^-31`
+    /// is 0, and a zero push is a valid push.
     pub fn push(&self, retired: Q32_31) -> Q32_31 {
         if retired.0 <= 0 {
             return self.bound;
         }
-        let factor = exp_neg(div(retired, self.scale)).0;
-        mul(self.bound, Q32_31(factor.clamp(0, Q32_31::ONE.0)))
+        mul(self.bound, exp_neg(div(retired, self.scale)))
     }
 
     /// Offset 0, no step taken.
     pub fn start(&self) -> FluxState {
         FluxState {
+            flux: *self,
             state: self.clock.start_q(),
             steps: 0,
             ratio_steps: 0,
         }
     }
+}
+
+/// A push is taken only inside `[0, bound]`.
+fn admit(push: Q32_31, bound: Q32_31) -> Result<Q32_31, Refuse> {
+    if push.0 < 0 || push.0 > bound.0 {
+        return Err(Refuse::Push);
+    }
+    Ok(push)
 }
 
 /// What one counted step did.
@@ -183,6 +211,8 @@ pub struct FluxReceipt {
 /// One stream's clock and its counts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FluxState {
+    /// The arguments it was started with. Its bound is theirs.
+    flux: Flux,
     state: StateQ,
     steps: u64,
     ratio_steps: u64,
@@ -190,10 +220,14 @@ pub struct FluxState {
 
 impl FluxState {
     /// One committed outcome. A ratio advances the clock once by its push; a
-    /// slip of the lock or of the sampling gate is [`Refuse::Slip`]. A receipt
+    /// slip of the lock or of the sampling gate is [`Refuse::Slip`]; a `flux`
+    /// other than the one that started this state is [`Refuse::Flux`]. A receipt
     /// with no probability advances nothing and is counted. On any refusal the
     /// state, its counts included, is the one before the call.
     pub fn step(&mut self, flux: &Flux, surprise: Surprise) -> Result<FluxReceipt, Refuse> {
+        if *flux != self.flux {
+            return Err(Refuse::Flux);
+        }
         let index = self.steps.checked_add(1).ok_or(Refuse::Count)?;
         let Some(retired) = Flux::retired(surprise)? else {
             let Surprise::None(reason) = surprise else {
@@ -208,7 +242,7 @@ impl FluxState {
             });
         };
         let ratio_steps = self.ratio_steps.checked_add(1).ok_or(Refuse::Count)?;
-        let push = flux.push(retired);
+        let push = admit(flux.push(retired), flux.bound)?;
         let mut next = self.state.clone();
         match next
             .advance(flux.clock, push.to_f64())
@@ -381,5 +415,46 @@ mod tests {
         // The offset it stopped at is past a quarter turn: over the edge, where
         // no push inside the bound can take it.
         assert!(state.offset().unwrap().to_f64() > std::f64::consts::FRAC_PI_2);
+    }
+
+    /// The step count cannot wrap: at its last value the next step is refused
+    /// and the state is unchanged (R15 review F8, mutant R-14).
+    #[test]
+    fn flux_step_count_refuses_at_its_end() {
+        let flux = Flux::new(0.1, 0.16, 0.95, 0.5).unwrap();
+        let stall = Surprise::Ratio {
+            before: Q32_31::HALF,
+            after: Q32_31::HALF,
+        };
+        let mut state = flux.start();
+        state.steps = u64::MAX;
+        let before = state.clone();
+        assert_eq!(state.step(&flux, stall), Err(Refuse::Count));
+        assert_eq!(state, before);
+        let mut state = flux.start();
+        state.ratio_steps = u64::MAX;
+        let before = state.clone();
+        assert_eq!(state.step(&flux, stall), Err(Refuse::Count));
+        assert_eq!(state, before);
+    }
+
+    /// The range check on a push, on the values it guards. No argument is
+    /// known that sends a push out of range through [`Flux::push`], so the
+    /// check is tested where it stands (R15 review F6).
+    #[test]
+    fn flux_push_range_is_checked() {
+        let flux = Flux::new(0.1, 0.16, 0.95, 0.5).unwrap();
+        let bound = flux.bound;
+        assert_eq!(admit(Q32_31(0), bound), Ok(Q32_31(0)));
+        assert_eq!(admit(bound, bound), Ok(bound));
+        assert_eq!(admit(Q32_31(-1), bound), Err(Refuse::Push));
+        assert_eq!(admit(Q32_31(bound.0 + 1), bound), Err(Refuse::Push));
+        // Every push the instrument makes is admitted.
+        for raw in [i64::MIN, -1, 0, 1, 1 << 20, 1 << 31, 1 << 40, i64::MAX] {
+            assert_eq!(
+                admit(flux.push(Q32_31(raw)), bound),
+                Ok(flux.push(Q32_31(raw)))
+            );
+        }
     }
 }

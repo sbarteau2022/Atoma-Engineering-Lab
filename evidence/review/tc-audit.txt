@@ -8,7 +8,7 @@ evidence/review/tc-0-R15.txt, owed). 2026-12-23, cloud CPU, Linux x86-64.
   tests T1 to T8; the 8.7 row.
 
   Differences, each with its reason:
-  D-1 scripts/checks/crate_limits.toml: om-torus 8,700 to 9,100. The packet forbids raising
+  D-1 scripts/checks/crate_limits.toml: om-torus 8,700 to 9,100 (now 9,400 to 9,800, after the review fixes below it in the stack). The packet forbids raising
       the limit ("split in place of it") and was written when the crate had 401 lines to
       spare. BLOCK-1 and FLUX-CLK-1 landed first in the same stack and used them; no split
       of this packet fits in the 49 lines left. Said in the file and put to the owner in

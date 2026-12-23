@@ -17,10 +17,14 @@ M3  head_value multiplies the blocks instead of summing them.
     b3_the_sum_ties_what_the_product_separates, running_state_equals_the_direct_sum.
 M4  BlockRunningQ::push assigns self.z before the sums w and wv are checked, so a refusal
     raised by w or wv would leave a half-written state.
-    SURVIVED, and is equivalent: the first feature of every block is sqrt(c_0)^b >= 1,
-    so its accumulator is at least the weight sum at every step under the same leak, and
-    the checked loop over z refuses before w or wv can. The refusal at w or wv cannot be
-    reached while z is computed first. Kept as written (z, s, w, wv assigned together
-    after every check) so the property does not depend on that argument.
+    SURVIVED the tests as first written. This record first called it equivalent: the
+    first feature of every block is sqrt(c_0)^b >= 1, so z overflows before w can.
+    That covers w and says nothing of wv, which is signed. THE CLAIM WAS WRONG for
+    n >= 2 (R15 review, F4): the reviewer built a state in which a push is refused at wv
+    alone, and with M4 applied that push leaves z changed. For n = 1 it is equivalent.
+    The committed order (assign after every check) was right all along; the record was
+    not. The reviewer's case is now a unit test,
+    a_push_refused_at_the_value_sum_alone_leaves_the_state, and it fails under M4.
 
-Three planted faults fail a test; one is shown equivalent with its reason.
+Four planted faults: three failed a test as first written; the fourth survived, was
+wrongly called equivalent, and fails a test added after the review.

@@ -1,0 +1,55 @@
+HELIX-0: the author's answer to the R15 review (evidence/review/helix-0-R15.txt, filed
+unedited beside this, with the reviewer's two experiment sources as
+helix-0-R15-nullworld.rs.txt and helix-0-R15-strat.rs.txt). 2026-12-23. The verdict was
+ACCEPT WITH FINDINGS: the tool may land as a development tool; PR-MEM-2E is not fit to
+freeze; the tool must not be run on c3 as built. This is the author's account and
+certifies nothing.
+
+F1 (blocking for the freeze and for c3; the contrast is not 0 when the phase tells
+  nothing). ACCEPTED. NOT FIXED: the statistic is the draft block's, and replacing it is
+  a decision about what is measured, which wants its own bound and its own read. What
+  was done so the fault cannot decide anything meanwhile:
+  - the tool's last line is never GO or NO-GO. It is `stage_a NO-DECISION
+    contrast_biased_by_read_density draft_rule <...>`, and the head comment of helix0.rs
+    says why with the reviewer's counts;
+  - ONE_MIND 3.5.5 says the contrast and anything decided from it do not stand, and
+    that the tool must not be run on c3 as built; the block's status line says NOT FIT
+    TO FREEZE and names the four findings;
+  - the c2 line `phase_is_real NOT_SHOWN` is therefore not evidence against the phase
+    address either. On c2 positives have fewer offsets set than candidates, so even the
+    sign of the bias there is not known (the reviewer's point).
+  Owed: the corrected contrast (the reviewer's two candidates are recorded in 3.5.5),
+  with a phase-blind corpus in the tests as a case it must not pass. The reviewer's
+  own stratified form still read ABOVE_0 in 3 of 20, over the nominal rate, so that
+  form is not adopted here without more work.
+
+F2 (should fix; no test reaches the loader's track calls or the command). ACCEPTED, NOT
+  FIXED. Owed: cmd_helix0's work after loading as one function from (sessions, tracks,
+  code, skipped, budget) to the text, tested on hand-built sessions that include a dev
+  session, and one fixture folder of three request bodies for the loader. The audit now
+  says that its nine caught faults do not cover this.
+
+F3 (should fix before the freeze; "followed by" is "the next word"). ACCEPTED, NOT
+  FIXED in code: either reading is a rule of the block, and c2 has no shell call to
+  bind the choice. Named in the block's status line as owed to revision 2.
+
+F4 (should fix before the freeze; two readings of "scored sessions"). FIXED in the
+  printing: the contrast line gives both (`n=55 of 55 (69 held sessions scored)`), and
+  a session with scored lookups and no query cell prints `lookups 0 of K scored`.
+  Which of the two the rule uses is owed to revision 2; on c2 both pass.
+
+F5 (should fix before the freeze; NOT_SHOWN closes the address with no power).
+  ACCEPTED. Named in the block's status line. Owed to revision 2: the smallest contrast
+  c3 can read, or CONTAINS_0 as UNDETERMINED.
+
+F6 to F9 (notes). ACCEPTED as stated; nothing changed. F6 matters with F1: the headroom
+  test can hardly fail, so the draft's GO rested on the biased contrast alone.
+
+F10 (documents). a: the audit now has the rerun line. b: the review is filed. c: the
+  head comment names NO-DECISION. d: not corrected (H-B3's 3.7 and 10.1). e: the audit
+  now says the commit touched more of ONE_MIND than the packet allowed.
+
+F11 (tests). a and b: accepted, not changed. c: not changed.
+
+What changed in numbers: 67 tests, as before (two assertions reworded for the new last
+line). One more run on c2; every count equals the first run's.

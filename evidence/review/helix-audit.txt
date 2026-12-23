@@ -83,6 +83,11 @@ evidence/review/helix-0-R15.txt). 2026-12-23, cloud CPU, Linux x86-64.
   output line equals the first line of evidence/mem/mem2d/dev-c2.txt byte for byte, so
   the changed loader gives the same costs, candidates and lookups as on 2026-12-21.
   `om-reuse mem2x` (the budget line alone) was run with the same result.
+  Rerun from the committed tree 13725973 on the same machine: the output was byte for
+  byte the first run's (the reviewer's F10 a noted this line was missing).
+  After the review the last line and three kinds of line changed (section 6) and the
+  command was run once more; evidence/mem/helix/stage-a-c2.txt is that run. Every
+  count in it equals the first run's.
   Not run: c3 (the reading; after the freeze). Not rerun: mem2d or mem2c in full on
   either corpus (about 1.5 hours each on this machine); their code is untouched and
   they share the loader checked above.
@@ -92,3 +97,21 @@ evidence/review/helix-0-R15.txt). 2026-12-23, cloud CPU, Linux x86-64.
   That the act word rule classes real shell scripts well: c2 has none, so no shell
   script of a recorded session has been through `Act::of`. That is first seen on c3.
   That the step is the phase of the work (card R-2, R-3). Anything about stage B.
+
+6. AFTER THE INDEPENDENT REVIEW (evidence/review/helix-0-R15.txt, 2026-12-23)
+
+  Verdict: ACCEPT WITH FINDINGS as a development tool; PR-MEM-2E not fit to freeze; the
+  tool not to be run on c3 as built. The answer to each finding is in
+  evidence/review/helix-0-R15-response.txt. What changed in the code:
+  - the last line is never a decision: `stage_a NO-DECISION
+    contrast_biased_by_read_density draft_rule <what the draft's rule reads>` (F1);
+  - the contrast line prints both denominators, `n=55 of 55 (69 held sessions scored)`,
+    and a session whose only scored lookups have no query cell prints `lookups 0 of K
+    scored` (F4);
+  - the head comment names NO-DECISION (F10 c).
+  What this audit got wrong or left out, by the review: nine faults caught said nothing
+  of the loader's track calls or of cmd_helix0, where 8 of the reviewer's 12 faults pass
+  every test (F2); the assertion at the offset test that "cannot fail" was counted
+  against a fault it does not catch (F11 a); the list D-1 to D-8 does not say that the
+  commit touched ONE_MIND 3.5.5, section 6, 8.7, 8.8, FRONTIER and README where the
+  packet allowed one 8.4 row (F10 e).

@@ -1,0 +1,250 @@
+REVIEW (R15): packet HELIX-0, `om-reuse helix0`, stage A of PR-MEM-2E (draft); commit 13725973
+Reviewer: an agent that wrote none of the change, the card, the packet or the block. Read in
+the worktree /home/claude/review/helix at 137259739fb6 (the one commit after
+submit/block-1-conjunction-order; 13 files, +3,202 -19). Nothing in the worktree was edited.
+Experiments ran in a scratch clone at the same commit. 2026-12-23, cloud CPU, 2 cores.
+
+VERDICT: ACCEPT WITH FINDINGS.
+The code does what the draft block says, the commands that existed cannot change, and no path
+lets later information reach a query. It may land as a development tool. PR-MEM-2E is NOT fit
+to freeze as drafted and the tool must not be run on c3 as built: F1 shows `stage_a GO` on
+corpora in which the phase tells nothing. F1 blocks the freeze, not this commit.
+
+Counts. 11 findings: 1 blocking (for the freeze), 4 should fix, 6 notes. 12 faults of my own
+planted: 4 caught, 8 survived (F2). The packet's three named faults re-planted: 3 caught.
+
+-------------------------------------------------------------------------------------------
+FINDINGS
+
+F1  BLOCKING FOR THE FREEZE, and for any run on c3. The contrast is not 0 when the phase
+    tells nothing.
+    Where: ONE_MIND.md:3101-3102 and 3107 (the rule); helix0.rs:241-244 (U), 278-285
+    (contrast_milli), 391-394 (REAL). The code follows the text. The rule is at fault.
+    What: U(d) divides out how many candidates have a read at offset d. It does not divide
+    out that positives and candidates differ in how often they were read. "Has a read at
+    this cell" saturates where reads are dense and grows with the number of reads where they
+    are sparse. So T(d)/U(d) differs between dense and sparse cells with no phase effect, and
+    the contrast takes its sign from whether the query's own cell is sparser in reads than
+    the rest. The sentence "a file that many sessions read at many phases raises both terms
+    alike" (3102) does not hold.
+    How I know: an experiment through the commit's own functions (build, events, read_cells,
+    lookup, of_session, contrast_milli, stage_a, boot_mean, verdict2). 60 files drawn by
+    popularity alone (weight 1/rank), 60 sessions, 8 requests each, a user message before
+    requests 0, 2, 4 and 6, four reads per request, each its own call. Which file is read
+    never depends on step or act. 20 seeded corpora per world.
+      world 0, every request ends with its one CHECK read (the query's act is the sparse one):
+        phase_is_real REAL in 17 of 20. Mean of the 20 mean contrasts +166.6. Seed 0 printed
+        198.8 [121.8, 272.3] ABOVE_0, headroom OPEN, cells_in_use 3,658: `stage_a GO`.
+      world 1, every request ends on INSPECT reads (the query's act is the dense one):
+        AT_OR_BELOW_0 in 20 of 20, mean -104.8. A true own-phase effect of that size would be
+        hidden, and the block would then close the address (3132).
+      world 2, acts drawn evenly: ABOVE_0 in 1 of 20, AT_OR_BELOW_0 in 1 of 20, mean +5.8.
+    Which side c3 falls on is not known. On c2 positives have fewer offsets set than
+    candidates (sum of T 1,246 against sum of U 1,362.3), so no sign can be assumed there.
+    Smallest fix: take U inside strata of equal popularity (earlier sessions that read the
+    file, which POP already counts). On the same corpora this gave means -5.1, -4.7, -0.0 and
+    ABOVE_0 in 3, 0 and 0 of 20: most of the bias gone, not all (3 of 20 is over the nominal
+    rate). A cleaner form holds the read cell fixed and compares lookups asked from that cell
+    with lookups asked from the others. Either way: correct 3102, and add a phase-blind
+    corpus to the tests as a case the contrast must not pass.
+    Sources of the experiment: /home/claude/staging/helix/work/nullworld.rs and strat.rs.
+
+F2  SHOULD FIX. No test reaches the loader's track calls or the command.
+    Where: reads.rs:435, 452, 467, 522 (load_session_tracked); helix0.rs:509-761 (cmd_helix0).
+    What: Track and the tallies are tested through a hand-driven helper (helix0.rs:776). No
+    test loads a recorded folder and none calls cmd_helix0. Faults there pass all 67 tests:
+    user messages not counted (R-2), a shell call that did not run given its act (R-3),
+    MRU's headroom deciding in POP's place (R-4), dev sessions in the decision and in the
+    pooled lines (R-5, R-8), the two budgets swapped (R-10). The c2 run guards part of this
+    only: c2 has no shell call and no dev session.
+    Smallest fix: put everything cmd_helix0 does after loading into one function from
+    (sessions, tracks, code, skipped, budget) to the text, and test it on hand-built sessions
+    that include a dev session; add one fixture folder of three request bodies for the loader.
+
+F3  SHOULD FIX BEFORE THE FREEZE. "Followed by" is read as "the next word".
+    Where: ONE_MIND.md:3088; reads.rs:154-156.
+    What: the text does not say whether an option may stand between the two words. The code
+    says it may not (its doc comment says so; the block does not). Printed by Act::of:
+    `git --no-pager diff`, `git -C DIR status`, `cargo --locked test`, `cargo -q test`,
+    `cargo +nightly fmt`, `sed -E -n ..`, `sed -e .. -i f`: no act. By the lists as written:
+    `grep -rn patch crates/` and `grep -n rm f` are CHANGE, `cat > f <<EOF` is INSPECT,
+    `echo x >> f` and `git reset --hard` have no act. A call with no act gives its reads no
+    cell and leaves the query's act where it was.
+    Smallest fix: write "the next word" into 3088, or skip words that start with - or +, and
+    add the forms above to the blind spots of 3094. c2 has no shell call, so nothing seen
+    binds the choice yet.
+
+F4  SHOULD FIX BEFORE THE FREEZE. "At least half of the scored sessions" has two readings.
+    Where: ONE_MIND.md:3102, 3107; helix0.rs:630-632, 650, 714.
+    What: M counts held sessions with a scored lookup that has a query cell. A session's
+    first lookup is asked before any call has a result, so it never has one. On c2 the tool
+    prints `n=55 of 55`; mem2d scores 69 sessions on the same corpus (dev-c2.txt, `held
+    n=69`). The 14 sessions whose only scored lookup is that first one are printed as
+    `lookups 0`. On c2 either M passes (55 x 2 >= 69).
+    Smallest fix: define M in 3107 as the code has it and print both (`of 55, 69 scored`), or
+    use 69. Do not print `lookups 0` for a session that has a scored lookup.
+
+F5  SHOULD FIX BEFORE THE FREEZE. NOT_SHOWN closes the address with no statement of power.
+    Where: ONE_MIND.md:3107, 3126, 3128 (1), 3132; card 4.8 H-1.
+    What: the card's falsifier for H-1 is an interval at or below 0. The block's is NOT_SHOWN,
+    which also covers an interval that contains 0. The block then reads it as "the same phase
+    is no more telling than another" and closes the address for this workload. 3126 says no
+    power calculation was made. The c2 interval is 236 wide. The block names no contrast that
+    c3 must be able to read, as it does for the headroom (500 bp). This is arguable both
+    ways after the fact.
+    Smallest fix: state the smallest contrast c3 can read (the procedure 3126 names), or let
+    CONTAINS_0 be UNDETERMINED and only AT_OR_BELOW_0 close the address.
+
+F6  NOTE. `headroom_over_popularity` can hardly fail, so GO rests on the contrast alone.
+    helix0.rs:395-398; ONE_MIND.md:3103, 3107. E_POP near is about the positives POP does not
+    keep that have a read at 5 of 16 offsets. On c2 it is 7,730.8 bp with 3 of the 4 live
+    cells near (card 9.4 says so). On c3 POP keeps about 16% (R-051). `cells_in_use` passes
+    with two cells. With F1 that leaves one biased test deciding. The block should say so.
+
+F7  NOTE. "At least six untied sessions" protects nothing here, and the mean is of ratios.
+    mem2d.rs:182-188 counts a session as untied when its value is not 0.0. All 55 contrasts
+    on c2 are non-zero, so the floor is n >= 6. T(0)/U(0) of one session has no upper bound
+    when its U(0) is small, and a percentile bootstrap of such a mean is unreliable. A
+    pooled ratio with sessions resampled would not divide by one session's U(0).
+
+F8  NOTE. The printed eta is not card 4.6's.
+    helix0.rs:289-315 uses "any read at offset d" (not the count of passes), positives
+    against all candidates (not against the rest), and u(1 - u) of the pooled share as the
+    variance. ONE_MIND.md:1758 quotes its 96.6% as "the table's separation". Printed,
+    deciding nothing; the doc comment states the formula used.
+
+F9  NOTE. Choices the code made where the text is silent or loose.
+    a. The step before the first user message is 0, not -1 (reads.rs:204-205).
+    b. "Latest call with an act" is the latest result read, not the latest call made
+       (reads.rs:233-235). They differ only if results arrive out of call order.
+    c. Chance and lift are pooled over positives, not means over sessions. The seed index
+       runs over every scored lookup, dev and cell-less included (helix0.rs:478, 683-691).
+    d. The over-budget guard counts every held scored positive (955 on c2); the tallies hold
+       822 (helix0.rs:742-746). Revision 1 added the word "held" to that sentence (3107)
+       with no mark. It is PR-MEM-2D's rule, so a clarification, but it is unmarked.
+    e. reads_without_cell, occupancy reads and second windings count every loaded session.
+    f. A second tool message for one call id would move the cell of the reads its first
+       result gave (reads.rs:231-232). Inside one earlier session only; never the asker.
+    g. Options the tool does not know are ignored silently (`--budget-ids` is one).
+
+F10 NOTE. Documents.
+    a. RUN.txt:3-5 says "one run" and also that the command "was run again from the
+       committed tree and the output compared (see helix-audit.txt)". The audit has no such
+       line.
+    b. ONE_MIND.md:5877 and line 2 of the audit name evidence/review/helix-0-R15.txt as if
+       it were there. It is not in the commit. This file is it, once filed.
+    c. helix0.rs:21 says the last line is GO or NO-GO. There is also NO-DECISION.
+    d. ONE_MIND.md:1752 (H-B3): 3.7 and 10.1 are 4^n / C(2n, n). sqrt(pi n) gives 3.5, 10.0.
+    e. The packet allowed ONE_MIND "its own 8.4 row only" and no README line. The commit
+       adds 3.5.5, the block, the 8.7 and 8.8 rows, FRONTIER and README. The audit's list
+       D-1 to D-8 does not name this difference.
+
+F11 NOTE. Tests: what cannot fail, and one stale comment.
+    a. helix0.rs:858 `assert!(d < CELLS && back < CELLS)` cannot fail: each part is a u32
+       shifted right by 30. The packet counted it against "subtracts without reducing".
+    b. helix0.rs:1003-1006: the comment says the asker is session 2 and the latest aligned
+       read is session 1's. The assertion under it is `l2.is_none()`, a fact of the fixture.
+       The case that follows (session 3, Some(2)) is sound.
+    c. The chance test cannot see a biased order (R-6). Of the five separators, `;`, `|` and
+       `(` are not tested: no test fails when words are cut at `&` and `)` alone (R-7).
+
+-------------------------------------------------------------------------------------------
+BY AREA
+
+1. Tool against the text, rule by rule (ONE_MIND.md:3087-3107).
+   Step: as written (F9a). Act: the five lists equal the text word for word (5, 11, 6, 4 and
+   9 words; `sed -i*`, `sed -n*`; `cargo` or `*/cargo`); order check, change, review,
+   inspect; typed tools inspect whatever they returned; shell only when the result starts
+   `exit_code=`; words cut at white space and ; | & ( ). As written but for F3.
+   Cell, angles, offset: as written (read minus query, modulo 4, index step x 4 + act).
+   Query cell: as written (F9b). Pass: split order; both split files are in name order.
+   T, U, alpha, pi: as written, pooled over held sessions. Contrast: as written (F1 is the
+   rule). Exclusive headroom: as written; rank and keep are the functions mem2d calls, with
+   the same arguments; NEAR is the cell and one place either way on one circle. Chance: as
+   written (F9c). Occupancy: as written (F9e). Decision: ABOVE_0 through verdict2,
+   n x 2 >= M (F4), mean >= 500.0 and lower end > 0, cells_in_use >= 2000, the first failure
+   named in the block's order. Guards: the left-out test is mem2d's own expression;
+   over-budget as F9d. Budget 32,768 with --shell-root, 8,192 without; no other is read.
+   Constants in the code equal the text, the staged revision 0 and the packet: 4, 16,
+   500 bp, 2,000, 32 orders, seed 20261221, 10,000 resamples, 6 untied.
+2. Look-ahead. None found. step[i] and last_act[i] are pushed once, at the end of request i,
+   and never written again; query_cell reads only those two. masks skips e.sess >= k, so the
+   asker's own reads set no bit. read_cells and events walk the same loops. F9f is the one
+   edge, and it stays inside an earlier session.
+3. Existing behaviour. Cannot change. The script now parsed without --shell-root is used
+   only by shell_paths, still behind `Some(sh)` (reads.rs:468-473). The parse has no error
+   path. The two new refusals (reads.rs:452, 524) cannot fire: the counts move together.
+   load_split returns the same triple. The first line of stage-a-c2.txt equals dev-c2.txt's;
+   per session the two runs differ by exactly the one cell-less lookup.
+4. Tests. F2, F11 and the lists below.
+5. Statistics. F1, F5, F6, F7. The quoted numbers hold (below).
+6. Documents. Counts hold: 54 tests before, 67 now, 13 new (2 + 11); helix0.rs 1,364 lines,
+   762 before its tests; reads.rs +317, mem2.rs +32, main.rs +4. Provenance line present.
+   No stub and no canned return. The 8.7 and 8.8 rows are there. Disclosure: revision 1
+   differs from the staged revision 0 by marked additions and the one word of F9d. F10.
+
+-------------------------------------------------------------------------------------------
+WHAT I RAN (CARGO_TARGET_DIR=/home/claude/target-review)
+
+  Scratch clone at the commit:
+    cargo test -p om-reuse                                   67 passed, 0 failed
+    cargo clippy -p om-reuse --all-targets -- -D warnings    clean, exit 0
+    cargo fmt --all -- --check                               clean, exit 0
+    review_phase_blind_worlds, review_stratified_null        the figures of F1
+  Worktree, read-only, --locked:
+    om-freeze check wiring, holes, boundary, doc, prov syn   ok, five times
+    gen_index.py --check: exit 0. check_readme.py: README OK. check_crate_limits.py: OK.
+    git status afterwards: clean.
+  Recount of stage-a-c2.txt: 55 sessions with a contrast, 507 lookups, 822 positives, 454
+  aligned; mean contrast 24.03; mean pop_near 7,730.8; 454 / 477.988 = 0.950; alpha 5,523,
+  pi 5,815; one step later 408 against 356.898, one earlier 213 against 324.412; 966.
+  ONE_MIND 3.5.5 and card 9.4 quote these correctly.
+  Against mem2d/dev-c2.txt: 576 scored lookups in both; each of mem2d's 69 scored sessions
+  has exactly one lookup fewer in helix0 (576 - 69 = 507); in no session does helix0's
+  exclusive-near count exceed the positives POP did not keep there.
+  Arithmetic of 3.5.5: 3.7, 9.1 and 14.6 over 16 give 0.23, 0.57, 0.91; 662, 1,619 and
+  2,592 are R-051's printed recalls. The committed packet and card parts 1 to 8 equal the
+  staged files.
+
+MY PLANTED FAULTS (one at a time, the whole `cargo test -p om-reuse`, file restored after)
+
+  R-1  masks keeps the asker's own reads (`>= k` to `> k`)             CAUGHT by
+       a_mask_holds_only_what_earlier_sessions_read, exclusive_headroom_leaves_out_what_the_
+       baseline_kept, the_null_is_weighted_by_each_lookups_positives,
+       a_sessions_lookups_add_up_and_one_without_a_cell_is_counted
+  R-2  loader: a user message no longer advances the step              SURVIVED
+  R-3  loader: a shell call that did not run is given its act          SURVIVED
+  R-4  stage_a is fed MRU's near headroom, not POP's                   SURVIVED
+  R-5  dev sessions enter the contrast and the headroom series         SURVIVED
+  R-6  chance order drawn with below(j): no item keeps its place       SURVIVED
+  R-7  words cut only at `&` and `)`                                   SURVIVED
+  R-8  dev sessions enter the pooled lines and cells_in_use            SURVIVED
+  R-9  the off-cell sum of T takes in offset 0                         CAUGHT by
+       the_null_is_weighted_by_each_lookups_positives
+  R-10 the two budgets swapped                                         SURVIVED
+  R-11 last_aligned keeps the first aligned session, not the latest    CAUGHT by
+       a_mask_holds_only_what_earlier_sessions_read
+  R-12 a call with no act clears the latest act                        CAUGHT by
+       a_track_reads_step_and_latest_act_from_the_prefix,
+       the_cells_follow_the_events_and_a_track_that_does_not_fit_is_refused
+  From the packet, re-planted: PF-1 (4 tests), PF-2 (1 test), PF-3 (2 tests), each caught by
+  the test the packet names. The audit's M-4 to M-9 were not re-planted.
+
+NOT CHECKED
+
+  The tool was not rerun on c2 or on any corpus: it needs the extracted sessions and the
+  tokenizer, which are outside this repository. stage-a-c2.txt is taken as filed. Its sums
+  and its agreement with dev-c2.txt were checked; its bytes were not reproduced. RUN.txt's
+  second run was not checked.
+  mem2c, mem2d and mem2x were not run before and after. "Cannot change" rests on reading the
+  diff and on the c2 lines above.
+  Act::of on the shell scripts of c3: none seen. The block forbids opening c3.
+  Whether c3's occupancy puts the contrast on the positive or the negative side of F1.
+  Stage B's text; the card's parts 1 to 3 and 5 to 8; the derivations of card 4.2 to 4.7
+  beyond the arithmetic above.
+  External sources. Only the arXiv abstract pages of 2602.21611 and 2610.27377, through a
+  summarising fetch. Titles, authors, dates, the +4.7 mean and +6.8, 68.7 against 55.6 and
+  24.9 to 27.6 agree with FRONTIER. The +2.3 ablation, p = 0.22 and the loss on the two
+  strongest models are in the papers' bodies, which I did not open. The summary of the
+  second abstract says the resolution gain held in every replicate; FRONTIER says it was
+  not significant. Not adjudicated. No other source was opened.
