@@ -15,8 +15,9 @@
 //!   body's, its `seq` and `prev` continue the prefix read so far, the first
 //!   is `Open`), mints one `Read` naming the run, the last entry read and
 //!   its digest, then runs the monitor over the whole prefix and sends what
-//!   the grace answers: each message is encoded, stored by digest, sent down
-//!   the bus, and then a `Sent` entry names it. Nothing is sent to an agent
+//!   the grace answers: each message is encoded, stored by digest, named by
+//!   a `Sent` entry (on disk first when journaled), and then sent down the
+//!   bus at its place. Nothing is sent to an agent
 //!   whose chain is closed or that sent `Done`.
 //! - [`Coordinator::take`] takes one up message: it must name this agent and
 //!   its run, be the next of its sequence and go up. It is stored and a
