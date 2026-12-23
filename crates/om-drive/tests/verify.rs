@@ -62,6 +62,55 @@ fn a_fresh_run_verifies_and_says_what_it_checked() {
     assert!(e.contains(FILE_MANIFEST) && e.contains("offset="), "{e}");
 }
 
+/// A run made by the build at 2cf26053, before states were digested by leaves
+/// (`small` over `Fixture::new(true)`, copied file for file). It must verify
+/// for as long as version 1 is read: the replay digests its states as the run
+/// did. The same requests run today give the same steps but for the state
+/// digests, so the two logs are never compared as if they were one version.
+#[test]
+fn a_run_recorded_with_version_1_state_digests_still_verifies() {
+    let f = Fixture::new(true);
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/run-core-log-v1");
+    let mut held = [0u8; 32];
+    let hex = "f61d89cd76f4782e0633f2d9e6db2624ab291ac289ca635f68b4718b37ff19a2";
+    for (i, b) in held.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
+    }
+    let v = verify_run(&dir, Digest32(held), &f.spec).unwrap();
+    let core = |dir: &std::path::Path, head| {
+        let bytes = fs::read(dir.join(FILE_CORE)).unwrap();
+        let log = om_core::CoreLog::decode_verified(&bytes, head).unwrap();
+        assert_eq!(log.encode().unwrap(), bytes);
+        (bytes[11], log)
+    };
+    let (version, old) = core(&dir, v.manifest.heads.core);
+    assert_eq!((version, old.states()), (1, om_core::StateScheme::Whole));
+
+    let run = small(&f, Mode::Shadow, "v-again");
+    let (version, new) = core(&run.record.dir, run.record.manifest.heads.core);
+    assert_eq!((version, new.states()), (2, om_core::StateScheme::Leaves));
+    let states = |log: &om_core::CoreLog| -> Vec<_> {
+        let steps = log.entries().iter().filter_map(|e| match e {
+            om_core::Entry::Step(s) => Some(s.body().state_after.clone()),
+            om_core::Entry::Request(_) => None,
+        });
+        steps.collect()
+    };
+    let (a, b) = (states(&old), states(&new));
+    assert_eq!(a.len(), b.len());
+    assert!(!a.is_empty() && a.iter().zip(&b).all(|(x, y)| x != y));
+    let e = om_core::replay::compare(&old, &new)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("digest their states differently"), "{e}");
+
+    // The version byte alone, changed to the other known version: refused.
+    let mut forged = fs::read(dir.join(FILE_CORE)).unwrap();
+    forged[11] = 2;
+    assert!(om_core::CoreLog::decode_verified(&forged, v.manifest.heads.core).is_err());
+}
+
 fn names_file_and_position(e: &str, file: &str) -> bool {
     e.contains(file)
         && [
@@ -282,7 +331,7 @@ fn relog(
     prompts: &[om_sched::types::Request],
     mut edit: impl FnMut(usize, &mut om_core::StepDraft),
 ) -> om_core::CoreLog {
-    let mut out = om_core::CoreLog::new(logs.core.identity());
+    let mut out = om_core::CoreLog::with_states(logs.core.identity(), logs.core.states());
     let mut n = 0;
     for (at, e) in logs.core.entries().iter().enumerate() {
         match e {

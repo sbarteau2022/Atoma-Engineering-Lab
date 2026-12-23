@@ -866,6 +866,8 @@ fn verify_run_inner(
         spec.draft.clone(),
     )
     .map_err(|e| named(FILE_INPUTS, e))?;
+    pipe.record_states_as(recorded.states())
+        .map_err(|e| named(FILE_CORE, e))?;
     // The scheduler policy's digest hashes the draft rule (packet B1-LANE):
     // a replay without the run's draft lane, or with another length, is
     // another policy, and is named as that before the Open is compared.

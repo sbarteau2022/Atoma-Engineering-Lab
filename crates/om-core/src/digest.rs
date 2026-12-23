@@ -14,7 +14,8 @@
 //! | identity | `om-core-identity-digest-v1` | `weights`, `vocabulary`, `template`, `geometry digest`, canonical geometry bytes, element types, profile, adapter, each as `u64 length` then bytes |
 //! | page content | `om-core-page-content-v1` | `u64 length`, the page bytes |
 //! | page | `om-core-page-v1` | identity digest, page content digest |
-//! | state content | `om-core-state-content-v1` | `u64 length`, the snapshot bytes |
+//! | state content, version 1 | `om-core-state-content-v1` | `u64 length`, the snapshot bytes |
+//! | state content, version 2 | `om-core-state-content-v2` | `u64 length`, then the SHA-256 of every 4096 bytes of the snapshot in order, the last of what is left |
 //! | state | `om-core-state-v1` | identity digest, state content digest |
 //! | logits | `om-core-logits-v1` | `u32 rows`, `u32 vocab`, every logit of every row as its `f32` bits |
 //! | request (opening) | `om-core-request-open-v1` | identity digest, `u64 id`, sampling rule bytes, `u32` token budget, `u32` time budget, `u32` prompt length and ids, restored pages, restored snapshots |
@@ -22,30 +23,58 @@
 //! | step | none | the step's canonical encoding, which starts `om-core-step` |
 //! | request receipt | none | the request's canonical encoding, which starts `om-core-request` |
 //! | log link | `om-core-log-link-v1` | previous link, frame kind, digest, `u32` length and bytes of the measured part |
-//! | log start | `om-core-log-start-v1` | identity digest |
+//! | log start | `om-core-log-start-v1`, `-v2` for a log of version 2 | identity digest |
 //!
 //! The page digest is what the receipts carry. Its preimage contains the
 //! identity digest, so the same bytes under another identity are a different
 //! page (audit finding H2: the source's cache digest proved the numbers were
 //! the same, not that they belonged to the model about to read them).
+//!
+//! # Two state content digests
+//!
+//! Version 1 hashes a snapshot as one message, which no processor can split.
+//! Without SHA instructions that was 206 of the 240 ms of a four-stream decode
+//! step on the Kaggle T4 host (`evidence/kaggle/res-run5`). Version 2 hashes
+//! leaves of 4096 bytes, which can be hashed side by side, and then the leaf
+//! digests; it covers every byte and the length as version 1 does. Leaves
+//! carry no tag of their own: the tree has one level and the root's preimage
+//! starts with its tag and the length, which fixes the number of leaves. A log
+//! says which version its states were digested with ([`StateScheme`]), and a
+//! replay digests with the version of the log it is compared to.
 
+use om_engine_sys::sha256_lanes;
 use om_ir::core::Geometry;
 use om_ir::core::{IdentityRecord, PageRef, RequestDeterministic, SamplingRule, StepDeterministic};
 use om_ir::harness::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 
 pub const GEOMETRY_DIGEST_SCHEME: &str = "om-core-geometry-digest-v1";
 pub const IDENTITY_DIGEST_SCHEME: &str = "om-core-identity-digest-v1";
 pub const PAGE_CONTENT_SCHEME: &str = "om-core-page-content-v1";
 pub const PAGE_SCHEME: &str = "om-core-page-v1";
 pub const STATE_CONTENT_SCHEME: &str = "om-core-state-content-v1";
+pub const STATE_CONTENT_SCHEME_V2: &str = "om-core-state-content-v2";
+/// Bytes of a snapshot under one leaf digest of version 2.
+pub const STATE_LEAF_BYTES: usize = 4096;
 pub const STATE_SCHEME: &str = "om-core-state-v1";
 pub const LOGITS_SCHEME: &str = "om-core-logits-v1";
 pub const REQUEST_OPEN_SCHEME: &str = "om-core-request-open-v1";
 pub const OUTPUTS_SCHEME: &str = "om-core-outputs-v1";
 pub const LOG_LINK_SCHEME: &str = "om-core-log-link-v1";
 pub const LOG_START_SCHEME: &str = "om-core-log-start-v1";
+pub const LOG_START_SCHEME_V2: &str = "om-core-log-start-v2";
+
+/// How a snapshot's bytes are digested. The log's version names it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StateScheme {
+    /// One SHA-256 over the whole snapshot: logs of version 1.
+    Whole,
+    /// SHA-256 over the digests of 4096-byte leaves: logs of version 2.
+    #[default]
+    Leaves,
+}
 
 /// SHA-256 of `bytes`, nothing added.
 pub fn sha256(bytes: &[u8]) -> Digest32 {
@@ -136,14 +165,59 @@ pub fn page_content_digest(bytes: &[u8]) -> Digest32 {
     content_digest(PAGE_CONTENT_SCHEME, &[bytes])
 }
 
-/// The digest of a recurrent-state snapshot's bytes alone.
-pub fn state_content_digest(bytes: &[u8]) -> Digest32 {
-    content_digest(STATE_CONTENT_SCHEME, &[bytes])
+/// The digest of a recurrent-state snapshot's bytes alone. `parts` end to end
+/// are the snapshot; where they are cut does not count.
+pub fn state_content_digest(scheme: StateScheme, parts: &[&[u8]]) -> Digest32 {
+    match scheme {
+        StateScheme::Whole => content_digest(STATE_CONTENT_SCHEME, parts),
+        StateScheme::Leaves => {
+            let mut h = tagged(STATE_CONTENT_SCHEME_V2);
+            h.update(length_of(parts));
+            for leaf in leaf_digests(&leaves(parts), sha256_lanes::lanes()) {
+                h.update(leaf);
+            }
+            finish(h)
+        }
+    }
 }
 
-/// The same digest of a snapshot given as consecutive pieces.
-pub fn state_parts_content_digest(parts: &[&[u8]]) -> Digest32 {
-    content_digest(STATE_CONTENT_SCHEME, parts)
+/// The snapshot cut every [`STATE_LEAF_BYTES`]. A leaf is copied only where it
+/// lies across two parts.
+fn leaves<'a>(parts: &[&'a [u8]]) -> Vec<Cow<'a, [u8]>> {
+    let mut out: Vec<Cow<'a, [u8]>> = Vec::new();
+    for part in parts {
+        let mut rest: &'a [u8] = part;
+        if let Some(open) = out.last_mut().filter(|l| l.len() < STATE_LEAF_BYTES) {
+            let (head, tail) = rest.split_at(rest.len().min(STATE_LEAF_BYTES - open.len()));
+            if !head.is_empty() {
+                open.to_mut().extend_from_slice(head);
+            }
+            rest = tail;
+        }
+        out.extend(rest.chunks(STATE_LEAF_BYTES).map(Cow::Borrowed));
+    }
+    out
+}
+
+/// The SHA-256 of every leaf, `lanes` at a time where the processor hashes
+/// several at once faster than one after the other.
+fn leaf_digests(leaves: &[Cow<'_, [u8]>], lanes: Option<usize>) -> Vec<[u8; 32]> {
+    let mut out = Vec::with_capacity(leaves.len());
+    if let Some(n) = lanes {
+        for group in leaves.chunks_exact(n) {
+            let group: Vec<&[u8]> = group.iter().map(|l| &l[..]).collect();
+            // `None` is the group that ends in a short last leaf.
+            match sha256_lanes::sha256_each(n, &group) {
+                Some(digests) => out.extend(digests),
+                None => break,
+            }
+        }
+    }
+    let done = out.len();
+    out.extend(leaves[done..].iter().map(|leaf| {
+        om_engine_sys::sha256::sha256_parts(&[leaf]).unwrap_or_else(|| Sha256::digest(leaf).into())
+    }));
+    out
 }
 
 pub(crate) fn page_digest(identity: Digest32, content: Digest32) -> Digest32 {
@@ -242,8 +316,11 @@ pub fn request_receipt_digest(request: &RequestDeterministic) -> Digest32 {
 }
 
 /// The first link of a log, from its identity.
-pub(crate) fn log_start(identity: Digest32) -> Digest32 {
-    let mut h = tagged(LOG_START_SCHEME);
+pub(crate) fn log_start(states: StateScheme, identity: Digest32) -> Digest32 {
+    let mut h = tagged(match states {
+        StateScheme::Whole => LOG_START_SCHEME,
+        StateScheme::Leaves => LOG_START_SCHEME_V2,
+    });
     h.update(identity.0);
     finish(h)
 }
@@ -342,10 +419,54 @@ mod tests {
     }
 
     #[test]
-    fn log_start_depends_on_every_bit_of_the_identity() {
+    fn log_start_depends_on_every_bit_of_the_identity_and_on_the_version() {
         let id = ascending(0);
-        let variants: Vec<Digest32> = (0..256).map(|b| log_start(flipped(id, b))).collect();
-        distinct("log start", log_start(id), &variants);
+        let (v1, v2) = (StateScheme::Whole, StateScheme::Leaves);
+        let mut variants: Vec<Digest32> = (0..256).map(|b| log_start(v2, flipped(id, b))).collect();
+        variants.extend((0..256).map(|b| log_start(v1, flipped(id, b))));
+        variants.push(log_start(v1, id));
+        distinct("log start", log_start(v2, id), &variants);
+    }
+
+    /// Whatever the processor hashes side by side, the digests are the same:
+    /// every width it has, one at a time, and every place the parts are cut.
+    #[test]
+    fn leaf_digests_do_not_depend_on_the_lanes_or_the_cuts() {
+        let bytes: Vec<u8> = (0..40 * 4096 + 77u32)
+            .map(|i| ((i * 31) >> 3) as u8)
+            .collect();
+        let sizes = [
+            0,
+            1,
+            4095,
+            4096,
+            4097,
+            8 * 4096,
+            16 * 4096,
+            17 * 4096 + 5,
+            32 * 4096 - 1,
+        ];
+        for n in sizes.into_iter().chain([bytes.len()]) {
+            let whole = &bytes[..n];
+            let plain: Vec<[u8; 32]> = whole
+                .chunks(4096)
+                .map(|l| Sha256::digest(l).into())
+                .collect();
+            let ways = sha256_lanes::widths().into_iter().map(Some).chain([None]);
+            for lanes in ways {
+                assert_eq!(
+                    leaf_digests(&leaves(&[whole]), lanes),
+                    plain,
+                    "{n}, {lanes:?}"
+                );
+                for cut in [0, 1, 4096, 5000, n / 2, n].map(|c| c.min(n)) {
+                    let (a, b) = whole.split_at(cut);
+                    let (c, d) = b.split_at(b.len() / 3);
+                    let cut_up = leaves(&[a, &[], c, d]);
+                    assert_eq!(leaf_digests(&cut_up, lanes), plain, "{n}, {lanes:?}, {cut}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -417,8 +538,12 @@ mod tests {
             "79545b16592d80b8eede203c58ca617df30d906fdd727f9cef429a5f271ebd9c"
         );
         assert_eq!(
-            hex(log_start(ascending(0))),
+            hex(log_start(StateScheme::Whole, ascending(0))),
             "6e8dbef61facd0db404ca1adf3edb3f1bc2a78edc71f8e6d1d4b105855bdcaf0"
+        );
+        assert_eq!(
+            hex(log_start(StateScheme::Leaves, ascending(0))),
+            "e494f1a82026054d8a62ed0c829535adbf36704d7e49e7e7f457aed25d157433"
         );
         assert_eq!(
             hex(log_link(

@@ -59,7 +59,7 @@
 use crate::config::{EngineSpec, Executor};
 use crate::policy::refuse;
 use crate::writer::{LogWriter, State};
-use om_core::{CoreLog, Identity, KernelBinding, RequestClose, StepDraft};
+use om_core::{CoreLog, Identity, KernelBinding, RequestClose, StateScheme, StepDraft};
 use om_engine_sys::engine::{
     AttnRead, Engine, PageId, SnapshotId, StepReport, TestArm, PAGED_DECODE_BUILT,
 };
@@ -346,7 +346,7 @@ impl Recorder {
             None => (None, None),
         };
         Ok(Recorder {
-            log: LogWriter::open(identity.clone(), binding)?,
+            log: LogWriter::open(identity.clone(), binding, StateScheme::default())?,
             rule,
             identity,
             page_tokens,
@@ -358,6 +358,23 @@ impl Recorder {
             verify_reuse: false,
             captured: BTreeMap::new(),
         })
+    }
+
+    /// Digests states by `states` from the first step on, as the log a replay
+    /// is compared with did. Refused once a request has begun.
+    pub fn record_states_as(&mut self, states: StateScheme) -> Result<(), OmError> {
+        let log = self.log.copy()?;
+        if !log.entries().is_empty() || !self.live.is_empty() {
+            return Err(refuse(
+                "drive.record",
+                "the state digest is chosen after the log began",
+                format!("entries={}, live={}", log.entries().len(), self.live.len()),
+            ));
+        }
+        if log.states() != states {
+            self.log = LogWriter::open(self.identity.clone(), log.kernels().cloned(), states)?;
+        }
+        Ok(())
     }
 
     /// A copy of the log so far. Waits for the writer.

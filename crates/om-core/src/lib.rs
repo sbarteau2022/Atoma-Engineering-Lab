@@ -138,7 +138,7 @@ pub mod mlx;
 pub mod receipt;
 pub mod replay;
 
-pub use digest::{request_open_digest, RequestOpen};
+pub use digest::{request_open_digest, RequestOpen, StateScheme};
 pub use identity::{Attach, GeometryExtras, Identity, ModelSource, PageTag, StateTag};
 pub use log::{CoreLog, KernelBinding, RequestClose, StepDraft};
 pub use receipt::{Entry, EntryKind, RequestReceipt, StepReceipt};

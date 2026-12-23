@@ -29,7 +29,7 @@
 
 use crate::digest::{
     geometry_digest, identity_digest, page_content_digest, page_digest, state_content_digest,
-    state_digest, state_parts_content_digest,
+    state_digest, StateScheme,
 };
 use om_ir::core::{
     AdapterDigest, Component, ElementTypes, Fact, Geometry, IdentityParts, IdentityRecord,
@@ -188,6 +188,8 @@ impl PageTag {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StateTag {
     pub identity: Digest32,
+    /// How `content` was computed.
+    pub scheme: StateScheme,
     pub content: Digest32,
 }
 
@@ -371,19 +373,18 @@ impl Identity {
         Ok(tag.digest())
     }
 
-    /// The tag of a recurrent-state snapshot's bytes under this identity.
+    /// The tag of a recurrent-state snapshot's bytes under this identity, by
+    /// the scheme new logs use.
     pub fn tag_state(&self, bytes: &[u8]) -> StateTag {
-        StateTag {
-            identity: self.digest,
-            content: state_content_digest(bytes),
-        }
+        self.tag_state_parts(StateScheme::default(), &[bytes])
     }
 
-    /// The same tag of a snapshot given as consecutive pieces.
-    pub fn tag_state_parts(&self, parts: &[&[u8]]) -> StateTag {
+    /// The tag of a snapshot given as consecutive pieces, by `scheme`.
+    pub fn tag_state_parts(&self, scheme: StateScheme, parts: &[&[u8]]) -> StateTag {
         StateTag {
             identity: self.digest,
-            content: state_parts_content_digest(parts),
+            scheme,
+            content: state_content_digest(scheme, parts),
         }
     }
 
@@ -398,7 +399,7 @@ impl Identity {
                 ),
             ));
         }
-        let content = state_content_digest(bytes);
+        let content = state_content_digest(tag.scheme, &[bytes]);
         if content != tag.content {
             return Err(refuse(
                 "a snapshot's bytes are not the bytes its tag names",

@@ -13,13 +13,15 @@
 //! logits       H(tag("om-core-logits-v1") + u32(rows) + u32(vocab) + u32(bits) per float)
 //! page content H(tag("om-core-page-content-v1") + lp(bytes))
 //! state content H(tag("om-core-state-content-v1") + lp(bytes))
+//!               v2: H(tag("om-core-state-content-v2") + u64(len) + H(leaf)...),
+//!               a leaf every 4096 bytes, the last one of what is left
 //! page         H(tag("om-core-page-v1") + identity + content)
 //! state        H(tag("om-core-state-v1") + identity + content)
 //! request open H(tag("om-core-request-open-v1") + identity + u64(id) + sampling
 //!                + u32(token budget) + u32(time budget)
 //!                + u32(n prompt) + u32 each + u32(n pages) + (u64(id) + digest) each
 //!                + u32(n snapshots) + digest each)
-//! log start    H(tag("om-core-log-start-v1") + identity)
+//! log start    H(tag("om-core-log-start-v1", "-v2" in a log of version 2) + identity)
 //! log link     H(tag("om-core-log-link-v1") + prev + kind + digest + u32(len) + measured)
 //! geometry     H(tag("om-core-geometry-digest-v1") + geometry bytes)
 //! identity     H(tag("om-core-identity-digest-v1") + lp(weights) + lp(vocabulary)
@@ -40,7 +42,7 @@ mod common;
 use common::*;
 use om_core::digest::{
     geometry_digest, identity_digest, logits_digest, outputs_digest, page_content_digest,
-    state_content_digest,
+    state_content_digest, StateScheme,
 };
 use om_core::{request_open_digest, RequestOpen};
 use om_ir::core::{
@@ -230,10 +232,19 @@ const STATE_BYTES: &[u8] = b"snapshot-bytes\x00\xff";
 
 type ContentDigest = (&'static str, fn(&[u8]) -> Digest32);
 
-fn content_digests() -> [ContentDigest; 2] {
+fn state_v1(bytes: &[u8]) -> Digest32 {
+    state_content_digest(StateScheme::Whole, &[bytes])
+}
+
+fn state_v2(bytes: &[u8]) -> Digest32 {
+    state_content_digest(StateScheme::Leaves, &[bytes])
+}
+
+fn content_digests() -> [ContentDigest; 3] {
     [
         ("page content", page_content_digest),
-        ("state content", state_content_digest),
+        ("state content, version 1", state_v1),
+        ("state content, version 2", state_v2),
     ]
 }
 
@@ -278,10 +289,13 @@ fn content_digests_depend_on_the_length_not_only_the_bytes() {
 #[test]
 fn the_page_and_state_digests_are_different_kinds_of_digest() {
     let bytes = page_bytes();
-    assert_ne!(page_content_digest(&bytes), state_content_digest(&bytes));
+    assert_ne!(page_content_digest(&bytes), state_v1(&bytes));
+    assert_ne!(page_content_digest(&bytes), state_v2(&bytes));
+    assert_ne!(state_v1(&bytes), state_v2(&bytes));
     // and neither is the bare hash of the bytes
     assert_ne!(page_content_digest(&bytes), sha256(&bytes).into_digest());
-    assert_ne!(state_content_digest(&bytes), sha256(&bytes).into_digest());
+    assert_ne!(state_v1(&bytes), sha256(&bytes).into_digest());
+    assert_ne!(state_v2(&bytes), sha256(&bytes).into_digest());
 }
 
 trait IntoDigest {
@@ -300,9 +314,50 @@ fn content_digests_match_an_independent_statement_of_the_layout() {
         "bf4e18268eacdce5766f5234cc4a5a2d7b64e303512847ee92d777f472c98569"
     );
     assert_eq!(
-        hex(state_content_digest(STATE_BYTES)),
+        hex(state_v1(STATE_BYTES)),
         "a653c56b36f0828a66be3affe68f67bd5637bc6403a60a162d19976680cecdd1"
     );
+    // Version 2: nothing, less than a leaf, one leaf, and enough leaves for
+    // two groups of the widest lanes, some left over and a short last one.
+    let long: Vec<u8> = (0..35 * 4096 + 9u32).map(|i| (i % 251) as u8).collect();
+    for (bytes, want) in [
+        (
+            &[][..],
+            "1b3991b64aeca6f687bba4b93ee893100f363f3906bf63f7b3c7c3e331c033d2",
+        ),
+        (
+            STATE_BYTES,
+            "76b4e7d22c342fafcfd7b8d7c2006e47ff5049b4a6e414b5500e8a8a469db0f1",
+        ),
+        (
+            &long[..4096],
+            "a4bb5f0b99702aa7d0baa65e2f5cf800e50b197718c4b2fe7afab2e8613e3704",
+        ),
+        (
+            &long[..],
+            "04148dddd398fb9063c4c3856b6bbbc77884089a9081f7075b788e6dbca3df56",
+        ),
+    ] {
+        assert_eq!(hex(state_v2(bytes)), want, "{} bytes", bytes.len());
+    }
+}
+
+/// One flipped bit anywhere in a snapshot of several leaves, two leaves
+/// swapped, and a leaf cut off are all another digest.
+#[test]
+fn every_leaf_of_a_state_counts_and_so_does_its_place() {
+    let bytes: Vec<u8> = (0..18 * 4096 + 9u32).map(|i| (i % 251) as u8).collect();
+    let mut variants: Vec<Digest32> = (0..bytes.len() * 8)
+        .step_by(4099)
+        .map(|bit| state_v2(&flip(&bytes, bit)))
+        .collect();
+    let mut swapped = bytes.clone();
+    let (a, b) = swapped.split_at_mut(4096);
+    a.swap_with_slice(&mut b[..4096]);
+    variants.push(state_v2(&swapped));
+    variants.push(state_v2(&bytes[..18 * 4096]));
+    variants.push(state_v2(&bytes[..17 * 4096]));
+    all_distinct("leaves", state_v2(&bytes), &variants);
 }
 
 // ------------------------------------------------------------- request open

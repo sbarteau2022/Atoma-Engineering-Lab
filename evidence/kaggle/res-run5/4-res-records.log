@@ -1,0 +1,42 @@
+ Downloading crates ...
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded pkg-config v0.3.34
+  Downloaded fallible-iterator v0.3.0
+  Downloaded bitflags v2.13.2
+  Downloaded smallvec v1.16.6
+  Downloaded unicode-general-category v1.1.0
+  Downloaded unicode-normalization-alignments v0.1.12
+  Downloaded rusqlite v0.44.0
+  Downloaded vcpkg v0.2.15
+  Downloaded libsqlite3-sys v0.41.0
+   Compiling smallvec v1.16.6
+   Compiling unicode-general-category v1.1.0
+   Compiling pkg-config v0.3.34
+   Compiling vcpkg v0.2.15
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling om-fixed v0.1.0 (/tmp/k0/lab/crates/om-fixed)
+   Compiling libsqlite3-sys v0.41.0
+   Compiling om-regulator v0.1.0 (/tmp/k0/lab/crates/om-regulator)
+   Compiling fallible-iterator v0.3.0
+   Compiling om-transduce v0.1.0 (/tmp/k0/lab/crates/om-transduce)
+   Compiling om-drive v0.1.0 (/tmp/k0/lab/crates/om-drive)
+   Compiling bitflags v2.13.2
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling om-dag v0.1.0 (/tmp/k0/lab/crates/om-dag)
+   Compiling om-sched v0.1.0 (/tmp/k0/lab/crates/om-sched)
+   Compiling om-intel v0.1.0 (/tmp/k0/lab/crates/om-intel)
+   Compiling om-torus v0.1.0 (/tmp/k0/lab/crates/om-torus)
+   Compiling rusqlite v0.44.0
+    Finished `release` profile [optimized] target(s) in 1m 18s
+     Running tests/mlx_residency.rs (/tmp/k0/target/release/build/om-drive/107a61d8bf12822d/out/mlx_residency-107a61d8bf12822d)
+
+running 4 tests
+test step_rate ... ignored, prints times
+test step_stream ... ignored, prints times
+test the_4bit_record_is_the_same_from_leases_and_steps_ahead ... OM_MLX_MODEL_4BIT: steps=17 rows=11 ahead=8 StateCounts { held: 2, kept: 17, settled: 4, leased: 17 }
+ok
+test the_8bit_record_is_the_same_from_leases_and_steps_ahead ... OM_MLX_MODEL_8BIT: steps=17 rows=11 ahead=8 StateCounts { held: 2, kept: 17, settled: 4, leased: 17 }
+ok
+
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 21.51s
+

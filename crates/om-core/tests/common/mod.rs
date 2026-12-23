@@ -390,7 +390,7 @@ pub fn split(bytes: &[u8]) -> (Vec<u8>, Vec<Frame>) {
 /// independent statement of the documented scheme: what a forger who knows the
 /// scheme can do.
 pub fn reassemble(header: &[u8], identity: Digest32, frames: &[Frame]) -> (Vec<u8>, Digest32) {
-    let mut h = tagged("om-core-log-start-v1");
+    let mut h = tagged("om-core-log-start-v2");
     h.update(identity.0);
     let mut link: [u8; 32] = h.finalize().into();
     let mut out = header.to_vec();

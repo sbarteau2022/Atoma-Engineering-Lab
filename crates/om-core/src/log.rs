@@ -21,10 +21,10 @@
 //!   does not cover it; and it orders frames of different requests, which
 //!   the per-request chains do not.
 //!
-//! # The log file, `om-core-log` version 1
+//! # The log file, `om-core-log` versions 1 and 2
 //!
 //! ```text
-//! log   = "om-core-log" (11 bytes)  version:u16 (=1)
+//! log   = "om-core-log" (11 bytes)  version:u16 (1 | 2)
 //!         identity_len:u32  identity record  frame*
 //! frame = kind:u8 (0x01 step | 0x02 request)
 //!         body_len:u32 (<= 67108864)  body  digest:32
@@ -33,6 +33,12 @@
 //!
 //! `body` is the deterministic canonical encoding and `digest` its SHA-256;
 //! `measured` is the measured part's own encoding.
+//!
+//! The version says how the states named in the steps were digested
+//! ([`StateScheme`]): one hash over the whole snapshot in version 1, a hash
+//! over the digests of its leaves in version 2. Nothing else differs. The
+//! first link is another one in version 2, so the held head binds the version.
+//! This build writes version 2 and reads both.
 //!
 //! # What is verified at read
 //!
@@ -50,7 +56,7 @@
 
 use crate::digest::{
     log_link, log_start, outputs_digest, request_open_digest, request_receipt_digest, sha256,
-    step_digest, RequestOpen,
+    step_digest, RequestOpen, StateScheme,
 };
 use crate::identity::Identity;
 use crate::receipt::{Entry, EntryKind, RequestReceipt, StepReceipt};
@@ -69,8 +75,10 @@ use std::path::Path;
 
 /// First bytes of a log file.
 pub const LOG_MAGIC: &[u8; 11] = b"om-core-log";
-/// The log file version this build writes and reads.
-pub const LOG_VERSION: u16 = 1;
+/// The log file version this build writes.
+pub const LOG_VERSION: u16 = 2;
+/// The version before states were digested by leaves; still read.
+pub const LOG_VERSION_1: u16 = 1;
 /// The longest body or measured part a frame may hold, in bytes.
 pub const MAX_FRAME_BYTES: usize = 1 << 26;
 
@@ -455,20 +463,34 @@ pub struct CoreLog {
     head: Digest32,
     /// The kernels the run bound, if it bound any (K-R3).
     kernels: Option<KernelBinding>,
+    /// How the states named in the steps were digested.
+    states: StateScheme,
 }
 
 impl CoreLog {
     /// An empty log for a session under `identity`.
     pub fn new(identity: &Identity) -> CoreLog {
+        CoreLog::with_states(identity, StateScheme::default())
+    }
+
+    /// An empty log whose states are digested by `states`: the scheme of the
+    /// recorded log when a replay is to be compared with it.
+    pub fn with_states(identity: &Identity, states: StateScheme) -> CoreLog {
         CoreLog {
-            head: log_start(identity.digest()),
+            head: log_start(states, identity.digest()),
             identity: identity.clone(),
             entries: Vec::new(),
             open: BTreeMap::new(),
             closed: BTreeSet::new(),
             last_request: Digest32::ZERO,
             kernels: None,
+            states,
         }
+    }
+
+    /// How the states named in the steps are digested.
+    pub fn states(&self) -> StateScheme {
+        self.states
     }
 
     /// From now on every step names the kernels of its band (K-R3). Refused
@@ -771,7 +793,11 @@ impl CoreLog {
         let identity = self.identity.encode();
         let mut out = Vec::new();
         out.extend_from_slice(LOG_MAGIC);
-        out.extend_from_slice(&LOG_VERSION.to_le_bytes());
+        let version = match self.states {
+            StateScheme::Whole => LOG_VERSION_1,
+            StateScheme::Leaves => LOG_VERSION,
+        };
+        out.extend_from_slice(&version.to_le_bytes());
         out.extend_from_slice(&(identity.len() as u32).to_le_bytes());
         out.extend_from_slice(&identity);
         for entry in &self.entries {
@@ -815,17 +841,24 @@ impl CoreLog {
         }
         let version_at = at.pos;
         let version = at.u16("version")?;
-        if version != LOG_VERSION {
-            return Err(refuse(
-                "unknown log version",
-                format!("offset={version_at}, version={version}, supported={LOG_VERSION}"),
-            ));
-        }
+        let states = match version {
+            LOG_VERSION_1 => StateScheme::Whole,
+            LOG_VERSION => StateScheme::Leaves,
+            _ => {
+                return Err(refuse(
+                    "unknown log version",
+                    format!(
+                        "offset={version_at}, version={version}, \
+                         supported={LOG_VERSION_1} and {LOG_VERSION}"
+                    ),
+                ))
+            }
+        };
         let len = at.u32("identity length")? as usize;
         let identity_at = at.pos;
         let identity_bytes = at.take(len, "identity record", None)?;
         let identity = Identity::decode(identity_bytes, identity_at)?;
-        let mut log = CoreLog::new(&identity);
+        let mut log = CoreLog::with_states(&identity, states);
         let mut frame = 0usize;
         // Whether the steps so far name their kernels: a log never mixes
         // steps that do with steps that do not (`bind_kernels`).

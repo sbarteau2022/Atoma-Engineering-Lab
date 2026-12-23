@@ -129,6 +129,14 @@ pub fn compare(recorded: &CoreLog, recomputed: &CoreLog) -> Result<Report, OmErr
             )),
             other => other,
         })?;
+    if recorded.states() != recomputed.states() {
+        return Err(OmError::Refused(format!(
+            "core.replay: the logs digest their states differently, so they are not compared \
+             (recorded={:?}, recomputed={:?})",
+            recorded.states(),
+            recomputed.states()
+        )));
+    }
     let a = recorded.entries();
     let b = recomputed.entries();
     let mut measured_differing = 0usize;
