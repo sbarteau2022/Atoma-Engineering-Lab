@@ -21,3 +21,13 @@ Results:
   held-b 32, held-c 32, held-d 19; 4bit chat-b02 26, chat-b04 15, p1-64 32, p1-256 32, p1-1024 32, one 1, new-a 32,
   new-b 25, new-c 15, held-a 32, held-b 32, held-c 32, held-d 0. How close fixed point stays to a float32 pass is
   H-FX-3 (FX-6), not judged here.
+
+## Cross-device result (2026-12-23 15:57Z): PASS
+
+The T4 run (Kaggle fixed-run2, commit a51dda3e, MLX 0.32.5 CUDA, FX kernels through `mx::fast::cuda_kernel`;
+files in evidence/kaggle/fixed-t4/) gives the same file as the CPU on both checkpoints: every line is equal except
+the `commit` line. Between 216c3ada and a51dda3e only the CUDA build's collect deadline (engine.rs) and the Kaggle
+script changed; neither touches the math. The T4's A and B runs are also identical. So the 13 cases give the same
+33 tokens, the same K/V page bytes and the same recurrent-state bytes (FNV) on the CPU and on NVIDIA.
+T4 wall time: about 10 to 12 min per checkpoint for 13 cases (fixed-run1 failed only on the 60 s collect bound).
+Not measured: Metal (NO MAC order), so the M1 is recorded as not measured, not owed.
