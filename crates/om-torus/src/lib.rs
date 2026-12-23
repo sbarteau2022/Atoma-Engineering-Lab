@@ -16,6 +16,7 @@
 pub mod block;
 pub mod clock;
 pub mod feed;
+pub mod flux;
 pub mod hold;
 pub mod kernel;
 pub mod ledger;
