@@ -36,4 +36,8 @@ F1 crates/om-server/src/mlx.rs executor_runs (off-Metal arm): no test held "no l
 Minor, not changed: scripts/repro/all.sh lists R-052 under "M1" (rows that need weights), though it was run on the cloud
 CPU build; the label is the script's category for weight-bound rows, not a device claim.
 
+Note added on submit/night-fixes-2026-12-23: PR 196 was merged onto main at 08:29Z as 63927721, at the author's head
+44d76d97, before the fix commit and this file reached it. The F1 test is carried to main on this branch (commit
+595be0b0, the same change as 7cb0fa55); om-server lib mlx:: tests on main 8bcca64b with it: 33 passed, 0 failed.
+
 CERTIFIED: PR 196 at 7cb0fa55abb0b56a93a961cbfb5ffc3c54fbcf5c3cc86694700800ee941720fe MLX-unverified (not measured on Metal)
