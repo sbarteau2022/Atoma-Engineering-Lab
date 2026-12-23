@@ -1,0 +1,19 @@
+Freeze record: PR-COORD-1 (ONE_MIND §6), the active brigade coordinator test
+Frozen 2026-12-22 on the owner's approval (decision card "Freeze it now", 23:03Z),
+by the thread that built COORD (§8.4.29) and wrote the block. Not independent:
+the nightly review reads it afterwards; any fault is a new amendment.
+
+Checked before the freeze:
+- Arms against the build: om-loop arms runs C0-off, C1-off, C1-on, C2-off, C2-on;
+  C0-on is reported "not run" (crates/om-harness-model/src/arms.rs, not_run). The
+  draft said six arms; corrected to five before hashing (commit def07ab5).
+- Task set: evidence/harness/coord1/task-set.txt sha256
+  070c213a7e9617d5ca8e95d9adb8b2260a44d687d4abc761e7923002f60a3cf2; ten tasks; every
+  gate fails at its start state, passes with its fix, and on the seven protected
+  tasks fails when a test file is edited (evidence/harness/coord1/VERIFY.txt).
+- Gate: argument list only, no shell; exact-name expect-output; protect lines
+  (evidence/review/coord-audit.txt, mutants).
+- Shell: every arm runs on one build whose base holds PR 178's tool shell
+  (/bin/bash -o pipefail -c). PR 178 is not merged at the freeze, so no arm runs yet.
+- No run of any arm exists before this commit (the arms runner has only been run
+  against an unreachable endpoint, by design, in its tests).

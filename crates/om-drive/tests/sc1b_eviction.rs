@@ -147,21 +147,6 @@ fn agent_trace() -> Vec<Request> {
     out
 }
 
-/// 24 pages, two running, prefix cache on: the three system prompts hold 12
-/// pages and one round's one-off prompts 12 more before their replies, so
-/// every round evicts.
-fn trace_shape() -> Shape {
-    Shape {
-        pages: 24,
-        max_running: 2,
-        max_seqs_per_step: 2,
-        token_budget: 16,
-        prefill_chunk: 8,
-        max_waiting: 64,
-        prefix_cache: true,
-    }
-}
-
 fn mean(xs: &[Option<i64>]) -> String {
     let finite: Vec<i64> = xs.iter().flatten().copied().collect();
     let inf = xs.len() - finite.len();

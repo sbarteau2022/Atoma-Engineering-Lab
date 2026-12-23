@@ -2,6 +2,9 @@
 //!
 //! Provenance: written in this repository (packets H-4 and K-4, ONE_MIND.md §8.4.5, §8.4.6).
 
+use om_freeze::hex_lower;
+mod common;
+use common::*;
 use om_freeze::intake::{
     check_intake_parity, check_intake_parity_with_doc, Finding as IntakeFinding,
 };
@@ -39,16 +42,6 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
     }
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        s.push(HEX[(b >> 4) as usize] as char);
-        s.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    s
 }
 
 /// Write a file with `bytes` and return `(relative path, sha256-hex)`.
@@ -452,20 +445,5 @@ fn k4_the_live_checker_runs_and_every_finding_names_its_gate() {
     let findings = check_intake_parity(&root).expect("scan");
     for f in &findings {
         assert!(f.to_string().contains("(G-"), "{f}");
-    }
-}
-
-fn workspace_root() -> PathBuf {
-    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    loop {
-        if dir.join("Cargo.toml").exists() {
-            let body = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
-            if body.contains("crates/om-freeze") {
-                return dir;
-            }
-        }
-        if !dir.pop() {
-            panic!("could not find workspace root");
-        }
     }
 }

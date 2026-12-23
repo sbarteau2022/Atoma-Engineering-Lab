@@ -1,0 +1,62 @@
+diff --git a/crates/om-discover/src/digest.rs b/crates/om-discover/src/digest.rs
+index 48d5c67..597166d 100644
+--- a/crates/om-discover/src/digest.rs
++++ b/crates/om-discover/src/digest.rs
+@@ -62,6 +62,15 @@ impl Checkpoint {
+     /// what discovery read. A same-length edit of the header is a different
+     /// file: size and header length alone do not make it the same one.
+     pub fn weights_digest(&self) -> Result<[u8; 32], OmError> {
++        let order = self.ordered_tensors()?;
++        let mut files = self.verified_shard_files()?;
++        self.hash_ordered_tensors(&order, &mut files)
++    }
++
++    /// The tensors of every shard, in byte order of name, with the checks
++    /// that there is at least one shard, at least one tensor, and no name
++    /// shared by two files.
++    fn ordered_tensors(&self) -> Result<Vec<(usize, &Tensor)>, OmError> {
+         if self.shards.is_empty() {
+             return Err(refuse(
+                 "weights_digest",
+@@ -97,7 +106,13 @@ impl Checkpoint {
+                 ),
+             ));
+         }
++        Ok(order)
++    }
+ 
++    /// Open every weight file and check that it is still the file discovery
++    /// read: same size, same header length, and a header that parses to the
++    /// stored one.
++    fn verified_shard_files(&self) -> Result<Vec<(File, String)>, OmError> {
+         let mut files = Vec::with_capacity(self.shards.len());
+         for shard in &self.shards {
+             let path = self.dir.join(&shard.name);
+@@ -145,7 +160,16 @@ impl Checkpoint {
+             }
+             files.push((file, shown));
+         }
++        Ok(files)
++    }
+ 
++    /// Hash the scheme tag, the tensor count, and every tensor's metadata and
++    /// data bytes, in `order`.
++    fn hash_ordered_tensors(
++        &self,
++        order: &[(usize, &Tensor)],
++        files: &mut [(File, String)],
++    ) -> Result<[u8; 32], OmError> {
+         let mut hasher = Sha256::new();
+         hasher.update(WEIGHTS_DIGEST_SCHEME.as_bytes());
+         hasher.update([0u8]);
+@@ -160,8 +184,8 @@ impl Checkpoint {
+             }
+             put(&mut hasher, tensor.bytes);
+ 
+-            let (file, shown) = &mut files[at];
+-            let start = 8 + self.shards[at].header.header_bytes + tensor.offset;
++            let (file, shown) = &mut files[*at];
++            let start = 8 + self.shards[*at].header.header_bytes + tensor.offset;
+             let io = |what: &str, e: std::io::Error| {
+                 refuse(
+                     "weights_digest",

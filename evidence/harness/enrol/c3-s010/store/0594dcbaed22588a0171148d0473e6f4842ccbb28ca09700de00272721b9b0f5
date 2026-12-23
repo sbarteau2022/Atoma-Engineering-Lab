@@ -1,0 +1,39 @@
+crates/om-discover/tests/real_configs.rs:282:    // The source described this model as float32. Its configuration states
+crates/om-discover/tests/refusals.rs:292:        "discover.layer_types: describes a different number of layers than num_hidden_layers \
+crates/om-discover/tests/checkpoint_dir.rs:276:fn a_directory_with_no_weight_file_describes_the_model_and_has_no_weights() {
+---
+checkpoint_dir.rs
+digest.rs
+headers.rs
+real_configs.rs
+real_facts.rs
+real_model.rs
+real_tokenizer.rs
+refusals.rs
+template.rs
+towers.rs
+weights.rs
+---
+crates/om-discover/src/numerics.rs
+crates/om-discover/src/digest.rs
+crates/om-discover/src/towers.rs
+crates/om-discover/src/weights.rs
+crates/om-discover/src/lib.rs
+crates/om-discover/src/cfg.rs
+crates/om-discover/src/family.rs
+crates/om-discover/src/safetensors.rs
+crates/om-discover/src/checkpoint.rs
+crates/om-discover/src/describe.rs
+crates/om-discover/src/template.rs
+crates/om-discover/src/vocabulary.rs
+crates/om-discover/tests/headers.rs
+crates/om-discover/tests/digest.rs
+crates/om-discover/tests/real_configs.rs
+crates/om-discover/tests/towers.rs
+crates/om-discover/tests/weights.rs
+crates/om-discover/tests/real_facts.rs
+crates/om-discover/tests/refusals.rs
+crates/om-discover/tests/real_tokenizer.rs
+crates/om-discover/tests/template.rs
+crates/om-discover/tests/real_model.rs
+crates/om-discover/tests/checkpoint_dir.rs

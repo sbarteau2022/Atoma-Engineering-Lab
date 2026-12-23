@@ -1,0 +1,274 @@
+diff --git a/crates/om-ir/src/code_graph.rs b/crates/om-ir/src/code_graph.rs
+index eb2d37c..b894783 100644
+--- a/crates/om-ir/src/code_graph.rs
++++ b/crates/om-ir/src/code_graph.rs
+@@ -1051,119 +1051,12 @@ impl UnitFacts {
+             t => return Err(r.unknown_tag("status", at, t)),
+         };
+         let expr_macros = r.u32("expression macro count")?;
+-        let n = count(&mut r, "symbols")?;
+-        let mut symbols = Vec::with_capacity(n.min(4096));
+-        for _ in 0..n {
+-            symbols.push(read_symbol(&mut r)?);
+-        }
+-        let n = count(&mut r, "modules")?;
+-        let mut modules = Vec::with_capacity(n.min(4096));
+-        for _ in 0..n {
+-            let symbol = r.u32("module symbol index")?;
+-            let at = r.at();
+-            let inline = match r.u8("module form")? {
+-                0x01 => true,
+-                0x02 => false,
+-                t => return Err(r.unknown_tag("module form", at, t)),
+-            };
+-            let at = r.at();
+-            let path_attr = match r.u8("path attribute")? {
+-                0x01 => PathAttr::None,
+-                0x02 => PathAttr::Path(text(&mut r, "path attribute", 1, MAX_REASON_BYTES)?),
+-                0x03 => PathAttr::Unreadable,
+-                t => return Err(r.unknown_tag("path attribute", at, t)),
+-            };
+-            modules.push(ModDecl {
+-                symbol,
+-                inline,
+-                path_attr,
+-            });
+-        }
+-        let n = count(&mut r, "references")?;
+-        let mut references = Vec::with_capacity(n.min(4096));
+-        for _ in 0..n {
+-            references.push(read_reference(&mut r)?);
+-        }
+-        let n = count(&mut r, "matches")?;
+-        let mut matches = Vec::with_capacity(n.min(4096));
+-        for _ in 0..n {
+-            let enclosing = read_opt(&mut r, "match enclosing symbol")?;
+-            let span = read_span(&mut r)?;
+-            let catch_all = read_bool(&mut r, "catch-all")?;
+-            let a = count(&mut r, "match arms")?;
+-            let mut arms = Vec::with_capacity(a.min(4096));
+-            for _ in 0..a {
+-                arms.push(r.u32("arm reference index")?);
+-            }
+-            matches.push(MatchFact {
+-                enclosing,
+-                span,
+-                arms,
+-                catch_all,
+-            });
+-        }
+-        let n = count(&mut r, "holes")?;
+-        let mut holes = Vec::with_capacity(n.min(4096));
+-        for _ in 0..n {
+-            let enclosing = read_opt(&mut r, "hole enclosing symbol")?;
+-            let span = read_span(&mut r)?;
+-            let at = r.at();
+-            let kind = match r.u8("hole kind")? {
+-                0x01 => HoleKind::MacroCall {
+-                    path: read_path(&mut r)?,
+-                },
+-                HOLE_TAG_FILE_FLOOR => {
+-                    let at = r.at();
+-                    let tag = r.u8("floor reason")?;
+-                    let reason = FloorReason::from_tag(tag)
+-                        .ok_or_else(|| r.unknown_tag("floor reason", at, tag))?;
+-                    let at = read_span(&mut r)?;
+-                    let errors = r.u32("error node count")?;
+-                    let missing = r.u32("missing node count")?;
+-                    HoleKind::FileFloor {
+-                        reason,
+-                        at,
+-                        errors,
+-                        missing,
+-                    }
+-                }
+-                HOLE_TAG_LINKAGE_GUARD => HoleKind::LinkageGuard,
+-                t => return Err(r.unknown_tag("hole kind", at, t)),
+-            };
+-            let c = count(&mut r, "claimed references")?;
+-            let mut claimed = Vec::with_capacity(c.min(4096));
+-            for _ in 0..c {
+-                let path = read_path(&mut r)?;
+-                let span = read_span(&mut r)?;
+-                claimed.push(ClaimedRef { path, span });
+-            }
+-            holes.push(Hole {
+-                enclosing,
+-                span,
+-                kind,
+-                claimed,
+-            });
+-        }
+-        let n = count(&mut r, "ABI names")?;
+-        let mut abi = Vec::with_capacity(n.min(4096));
+-        for _ in 0..n {
+-            let symbol = r.u32("ABI symbol index")?;
+-            let at = r.at();
+-            let tag = r.u8("ABI role")?;
+-            let role = AbiRole::from_tag(tag).ok_or_else(|| r.unknown_tag("ABI role", at, tag))?;
+-            let name = text(&mut r, "ABI name", 1, MAX_ABI_NAME_BYTES)?;
+-            let signature = if role.is_rust() {
+-                None
+-            } else {
+-                Some(r.digest("ABI signature digest")?)
+-            };
+-            abi.push(AbiItem {
+-                symbol,
+-                role,
+-                name,
+-                signature,
+-            });
+-        }
++        let symbols = read_symbols(&mut r)?;
++        let modules = read_modules(&mut r)?;
++        let references = read_references(&mut r)?;
++        let matches = read_matches(&mut r)?;
++        let holes = read_holes(&mut r)?;
++        let abi = read_abi(&mut r)?;
+         r.finish("unit facts")?;
+         let facts = UnitFacts {
+             file_key,
+@@ -1420,6 +1313,143 @@ fn read_reference(r: &mut Reader<'_>) -> Result<Reference, OmError> {
+     })
+ }
+ 
++fn read_symbols(r: &mut Reader<'_>) -> Result<Vec<Symbol>, OmError> {
++    let n = count(r, "symbols")?;
++    let mut symbols = Vec::with_capacity(n.min(4096));
++    for _ in 0..n {
++        symbols.push(read_symbol(r)?);
++    }
++    Ok(symbols)
++}
++
++fn read_modules(r: &mut Reader<'_>) -> Result<Vec<ModDecl>, OmError> {
++    let n = count(r, "modules")?;
++    let mut modules = Vec::with_capacity(n.min(4096));
++    for _ in 0..n {
++        let symbol = r.u32("module symbol index")?;
++        let at = r.at();
++        let inline = match r.u8("module form")? {
++            0x01 => true,
++            0x02 => false,
++            t => return Err(r.unknown_tag("module form", at, t)),
++        };
++        let at = r.at();
++        let path_attr = match r.u8("path attribute")? {
++            0x01 => PathAttr::None,
++            0x02 => PathAttr::Path(text(r, "path attribute", 1, MAX_REASON_BYTES)?),
++            0x03 => PathAttr::Unreadable,
++            t => return Err(r.unknown_tag("path attribute", at, t)),
++        };
++        modules.push(ModDecl {
++            symbol,
++            inline,
++            path_attr,
++        });
++    }
++    Ok(modules)
++}
++
++fn read_references(r: &mut Reader<'_>) -> Result<Vec<Reference>, OmError> {
++    let n = count(r, "references")?;
++    let mut references = Vec::with_capacity(n.min(4096));
++    for _ in 0..n {
++        references.push(read_reference(r)?);
++    }
++    Ok(references)
++}
++
++fn read_matches(r: &mut Reader<'_>) -> Result<Vec<MatchFact>, OmError> {
++    let n = count(r, "matches")?;
++    let mut matches = Vec::with_capacity(n.min(4096));
++    for _ in 0..n {
++        let enclosing = read_opt(r, "match enclosing symbol")?;
++        let span = read_span(r)?;
++        let catch_all = read_bool(r, "catch-all")?;
++        let a = count(r, "match arms")?;
++        let mut arms = Vec::with_capacity(a.min(4096));
++        for _ in 0..a {
++            arms.push(r.u32("arm reference index")?);
++        }
++        matches.push(MatchFact {
++            enclosing,
++            span,
++            arms,
++            catch_all,
++        });
++    }
++    Ok(matches)
++}
++
++fn read_holes(r: &mut Reader<'_>) -> Result<Vec<Hole>, OmError> {
++    let n = count(r, "holes")?;
++    let mut holes = Vec::with_capacity(n.min(4096));
++    for _ in 0..n {
++        let enclosing = read_opt(r, "hole enclosing symbol")?;
++        let span = read_span(r)?;
++        let at = r.at();
++        let kind = match r.u8("hole kind")? {
++            0x01 => HoleKind::MacroCall {
++                path: read_path(r)?,
++            },
++            HOLE_TAG_FILE_FLOOR => {
++                let at = r.at();
++                let tag = r.u8("floor reason")?;
++                let reason = FloorReason::from_tag(tag)
++                    .ok_or_else(|| r.unknown_tag("floor reason", at, tag))?;
++                let at = read_span(r)?;
++                let errors = r.u32("error node count")?;
++                let missing = r.u32("missing node count")?;
++                HoleKind::FileFloor {
++                    reason,
++                    at,
++                    errors,
++                    missing,
++                }
++            }
++            HOLE_TAG_LINKAGE_GUARD => HoleKind::LinkageGuard,
++            t => return Err(r.unknown_tag("hole kind", at, t)),
++        };
++        let c = count(r, "claimed references")?;
++        let mut claimed = Vec::with_capacity(c.min(4096));
++        for _ in 0..c {
++            let path = read_path(r)?;
++            let span = read_span(r)?;
++            claimed.push(ClaimedRef { path, span });
++        }
++        holes.push(Hole {
++            enclosing,
++            span,
++            kind,
++            claimed,
++        });
++    }
++    Ok(holes)
++}
++
++fn read_abi(r: &mut Reader<'_>) -> Result<Vec<AbiItem>, OmError> {
++    let n = count(r, "ABI names")?;
++    let mut abi = Vec::with_capacity(n.min(4096));
++    for _ in 0..n {
++        let symbol = r.u32("ABI symbol index")?;
++        let at = r.at();
++        let tag = r.u8("ABI role")?;
++        let role = AbiRole::from_tag(tag).ok_or_else(|| r.unknown_tag("ABI role", at, tag))?;
++        let name = text(r, "ABI name", 1, MAX_ABI_NAME_BYTES)?;
++        let signature = if role.is_rust() {
++            None
++        } else {
++            Some(r.digest("ABI signature digest")?)
++        };
++        abi.push(AbiItem {
++            symbol,
++            role,
++            name,
++            signature,
++        });
++    }
++    Ok(abi)
++}
++
+ // ------------------------------------------------------------------ the rules
+ 
+ pub(crate) struct Broken {

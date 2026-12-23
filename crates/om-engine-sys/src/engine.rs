@@ -1602,6 +1602,7 @@ pub struct Engine {
     /// Kept alive for the engine's life although the engine copies it.
     _model: RawModel,
     vocab: u32,
+    hidden: u32,
     caps: Caps,
     /// One stamp per page slot, changed every time this binding lets the
     /// engine write the slot: an allocation, a free, [`Engine::write_page`], or a
@@ -1642,7 +1643,7 @@ impl Engine {
         let mut err = blank_error();
         let handle = sys::create(raw.raw(), &pool_desc, &mut err)
             .ok_or_else(|| engine_error("create", err.status, &err))?;
-        Engine::opened(handle, raw, model.vocab_size)
+        Engine::opened(handle, raw, (model.vocab_size, model.hidden_size))
     }
 
     /// Creates an engine that runs `model` with real weights on the MLX
@@ -1727,11 +1728,15 @@ impl Engine {
             &mut err,
         )
         .ok_or_else(|| engine_error("create_mlx", err.status, &err))?;
-        Engine::opened(handle, raw, model.vocab_size)
+        Engine::opened(handle, raw, (model.vocab_size, model.hidden_size))
     }
 
     /// Reads the capabilities of a new engine and wraps it.
-    fn opened(handle: sys::Handle, raw: RawModel, vocab: u32) -> Result<Engine, OmError> {
+    fn opened(
+        handle: sys::Handle,
+        raw: RawModel,
+        (vocab, hidden): (u32, u32),
+    ) -> Result<Engine, OmError> {
         let mut err = blank_error();
         let mut caps = abi::rt_engine_caps {
             abi_version: 0,
@@ -1782,6 +1787,7 @@ impl Engine {
         Ok(Engine {
             handle,
             vocab,
+            hidden,
             _model: raw,
             write_stamps: vec![0; caps.page_count as usize],
             capture: false,
@@ -2344,6 +2350,34 @@ impl Engine {
         self.collect(pending)
     }
 
+    /// [`Engine::run_detailed`] for a plan of one sequence that asks for its
+    /// logits, with that row's hidden state after the final norm beside the
+    /// report (`emit_logits` 2, packet DIST-5): `hidden_size` float32 values,
+    /// from which the logits were read. The step is otherwise the one
+    /// `emit_logits` runs. The reference executor has no hidden state and
+    /// fails the sequence by name.
+    pub fn run_tapped(&mut self, plan: &StepPlan) -> Result<(StepReport, Vec<f32>), RunFailure> {
+        if plan.seqs.len() != 1 || !plan.seqs[0].emit_logits {
+            return Err(RunFailure::Binding(refuse(
+                "run_tapped",
+                "the hidden state is read for one sequence that asks for its logits",
+                format!("plan_id={}, seqs={}", plan.plan_id, plan.seqs.len()),
+            )));
+        }
+        let mut buf = PlanBuf::relayed(plan, &[], &[]).map_err(RunFailure::Binding)?;
+        buf.seqs[0].emit_logits = 2;
+        let floats = self.vocab as usize + self.hidden as usize;
+        let pending = self.submit_buf(plan, &buf, 0, floats)?;
+        let mut report = self.collect(pending)?;
+        // A failed step returns no logits, and so no hidden state.
+        let hidden = if report.logits.is_empty() {
+            Vec::new()
+        } else {
+            report.logits.split_off(self.vocab as usize)
+        };
+        Ok((report, hidden))
+    }
+
     /// Whether step capture is on ([`Engine::set_capture`]).
     pub fn capture(&self) -> bool {
         self.capture
@@ -2375,17 +2409,6 @@ impl Engine {
         relay: &[u64],
     ) -> Result<Pending, RunFailure> {
         let buf = PlanBuf::relayed(plan, drafts, relay).map_err(RunFailure::Binding)?;
-        // The step may write rows at [context_len, context_len + rows), drafts
-        // included, whether or not it succeeds.
-        let pt = u64::from(self.caps.page_tokens.max(1));
-        for s in &plan.seqs {
-            let first = u64::from(s.context_len) / pt;
-            let end = u64::from(s.context_len) + (s.tokens.len() + drafts.len()) as u64;
-            let last = end.div_ceil(pt);
-            for p in s.pages.iter().take(last as usize).skip(first as usize) {
-                self.touch(p.index);
-            }
-        }
         let emitting = plan.seqs.iter().filter(|s| s.emit_logits).count() * (1 + drafts.len());
         let logits_floats = emitting.checked_mul(self.vocab as usize).ok_or_else(|| {
             RunFailure::Binding(refuse(
@@ -2394,9 +2417,32 @@ impl Engine {
                 format!("rows={emitting}"),
             ))
         })?;
+        self.submit_buf(plan, &buf, drafts.len(), logits_floats)
+    }
+
+    /// Hands `buf`, the buffers of `plan` with `drafts` draft tokens, to the
+    /// engine; the answer is to carry `logits_floats` floats.
+    fn submit_buf(
+        &mut self,
+        plan: &StepPlan,
+        buf: &PlanBuf,
+        drafts: usize,
+        logits_floats: usize,
+    ) -> Result<Pending, RunFailure> {
+        // The step may write rows at [context_len, context_len + rows), drafts
+        // included, whether or not it succeeds.
+        let pt = u64::from(self.caps.page_tokens.max(1));
+        for s in &plan.seqs {
+            let first = u64::from(s.context_len) / pt;
+            let end = u64::from(s.context_len) + (s.tokens.len() + drafts) as u64;
+            let last = end.div_ceil(pt);
+            for p in s.pages.iter().take(last as usize).skip(first as usize) {
+                self.touch(p.index);
+            }
+        }
         let mut ticket = 0u64;
         let mut err = blank_error();
-        let status = sys::submit(&mut self.handle, &buf, &mut ticket, &mut err);
+        let status = sys::submit(&mut self.handle, buf, &mut ticket, &mut err);
         if status != abi::RT_OK {
             return Err(RunFailure::Engine(EngineRefusal {
                 site: "submit",
@@ -2409,7 +2455,7 @@ impl Engine {
             .iter()
             .map(|s| {
                 let first = u64::from(s.context_len) / pt;
-                let end = u64::from(s.context_len) + (s.tokens.len() + drafts.len()) as u64;
+                let end = u64::from(s.context_len) + (s.tokens.len() + drafts) as u64;
                 let last = end.div_ceil(pt);
                 let mut pages: Vec<PageId> = Vec::new();
                 for p in s.pages.iter().take(last as usize).skip(first as usize) {
@@ -2425,7 +2471,7 @@ impl Engine {
             plan_id: plan.plan_id,
             seq_ids: plan.seqs.iter().map(|s| s.seq_id).collect(),
             writes,
-            drafts: drafts.len(),
+            drafts,
             logits_floats,
         })
     }
@@ -2441,10 +2487,58 @@ impl Engine {
             pending.seq_ids.len() + pending.drafts,
             pending.logits_floats,
         );
+        self.await_collect_detail(&pending, &mut result, &mut err)?;
+        let logits_floats = pending.logits_floats;
+        let capture = if self.capture {
+            Some(self.take_capture(&pending).map_err(RunFailure::Binding)?)
+        } else {
+            None
+        };
+        let r = &result.result;
+        self.check_result_identity(&pending, &result)?;
+        let failed_step = r.status != abi::RT_OK;
+        // A failed step may return fewer logits than it was asked for; the
+        // count is checked only for a step that succeeded.
+        if !failed_step {
+            self.check_logits_count(&pending, &result, logits_floats)?;
+        }
+        let seqs = self.build_seqs(&pending, &result)?;
+        let logits = if failed_step {
+            Vec::new()
+        } else {
+            result.logits[..logits_floats].to_vec()
+        };
+        Ok(StepReport {
+            plan_id: r.plan_id,
+            status: r.status,
+            failure: message(&result.detail.failure),
+            seqs,
+            logits,
+            receipt_sha256: r.receipt_sha256,
+            encode_ns: r.encode_ns,
+            gpu_ns: r.gpu_ns,
+            timeline: Timeline {
+                submit_ns: result.detail.submit_ns,
+                start_ns: result.detail.start_ns,
+                exec_end_ns: result.detail.exec_end_ns,
+                done_ns: result.detail.done_ns,
+            },
+            capture,
+        })
+    }
+
+    /// Waits for `sys::collect_detail` to report the step finished, polling
+    /// with the collect deadline. Returns `RunFailure::Binding` on timeout and
+    /// `RunFailure::Engine` on any other non-OK status.
+    fn await_collect_detail(
+        &mut self,
+        pending: &Pending,
+        result: &mut ResultBuf,
+        err: &mut abi::rt_error,
+    ) -> Result<(), RunFailure> {
         let started = Instant::now();
         loop {
-            let status =
-                sys::collect_detail(&mut self.handle, pending.ticket, &mut result, &mut err);
+            let status = sys::collect_detail(&mut self.handle, pending.ticket, result, err);
             match status {
                 abi::RT_OK => break,
                 abi::RT_NOT_READY => {
@@ -2466,17 +2560,21 @@ impl Engine {
                     return Err(RunFailure::Engine(EngineRefusal {
                         site: "collect",
                         status: other,
-                        message: message(&err),
+                        message: message(err),
                     }))
                 }
             }
         }
-        let logits_floats = pending.logits_floats;
-        let capture = if self.capture {
-            Some(self.take_capture(&pending).map_err(RunFailure::Binding)?)
-        } else {
-            None
-        };
+        Ok(())
+    }
+
+    /// Checks that the collected result belongs to the submitted plan: same
+    /// plan id and the same number of sequences.
+    fn check_result_identity(
+        &self,
+        pending: &Pending,
+        result: &ResultBuf,
+    ) -> Result<(), RunFailure> {
         let r = &result.result;
         if r.plan_id != pending.plan_id || r.seq_count as usize != pending.seq_ids.len() {
             return Err(RunFailure::Binding(refuse(
@@ -2491,10 +2589,19 @@ impl Engine {
                 ),
             )));
         }
-        let failed_step = r.status != abi::RT_OK;
-        // A failed step may return fewer logits than it was asked for; the
-        // count is checked only for a step that succeeded.
-        if !failed_step && r.logits_count != logits_floats as u64 {
+        Ok(())
+    }
+
+    /// Checks that a successful step returned the number of logits the plan
+    /// asked for.
+    fn check_logits_count(
+        &self,
+        pending: &Pending,
+        result: &ResultBuf,
+        logits_floats: usize,
+    ) -> Result<(), RunFailure> {
+        let r = &result.result;
+        if r.logits_count != logits_floats as u64 {
             return Err(RunFailure::Binding(refuse(
                 "run",
                 "the engine returned another number of logits than the plan asked for",
@@ -2504,6 +2611,17 @@ impl Engine {
                 ),
             )));
         }
+        Ok(())
+    }
+
+    /// Builds the per-sequence reports, slicing each sequence's tokens out of
+    /// the returned token buffer and validating their range.
+    fn build_seqs(
+        &self,
+        pending: &Pending,
+        result: &ResultBuf,
+    ) -> Result<Vec<SeqReport>, RunFailure> {
+        let r = &result.result;
         let mut seqs = Vec::with_capacity(pending.seq_ids.len());
         for (planned, got) in pending.seq_ids.iter().zip(&result.seqs) {
             if got.seq_id != *planned {
@@ -2547,28 +2665,7 @@ impl Engine {
                 snapshot_out: SnapshotId::from_raw(got.snapshot_out),
             });
         }
-        let logits = if failed_step {
-            Vec::new()
-        } else {
-            result.logits[..logits_floats].to_vec()
-        };
-        Ok(StepReport {
-            plan_id: r.plan_id,
-            status: r.status,
-            failure: message(&result.detail.failure),
-            seqs,
-            logits,
-            receipt_sha256: r.receipt_sha256,
-            encode_ns: r.encode_ns,
-            gpu_ns: r.gpu_ns,
-            timeline: Timeline {
-                submit_ns: result.detail.submit_ns,
-                start_ns: result.detail.start_ns,
-                exec_end_ns: result.detail.exec_end_ns,
-                done_ns: result.detail.done_ns,
-            },
-            capture,
-        })
+        Ok(seqs)
     }
 
     /// Reads every page and snapshot `pending` may have written from the

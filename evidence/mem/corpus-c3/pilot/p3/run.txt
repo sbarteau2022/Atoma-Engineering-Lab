@@ -1,0 +1,20 @@
+outcome: Finished
+turns: 31
+tool_calls: 16
+tokens_reported: 513686
+http_exchanges: 31
+log_head: 401f4e487de7a6e1dbadbe178724e83722e3c9072d21edbc120e5b5e62a0d101
+plan_digest: dc5a096c7f1a7e23fa1428a0897a513c64a6e6c83a8863c293adc244d631c5e2
+lane: class=0 agent=none workflow=2557510772968741596
+replay: the same chain
+wall_millis: 2400000
+model_call_limit_millis: min(300000, time left to the wall), never under 1000
+summary_grace_millis: 30000
+summary_call_limit_millis: min(300000, 30000) = 30000
+longest_run_millis: 2400000 + 1000 + 30000 = 2431000 (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)
+code_graph: sha256=9ba131885f5cb8bfd57b8360994f8a141919c79dfe715d13908ae40fb9df6aff files=784 file_level_only=314
+code_c_family: not read (this build has no c-family feature): 130 C-family files are at file level only
+frontier: this run opens no goal
+summary (FinishClaim): Refactored `CoreLog::decode_verified` in crates/om-core/src/log.rs into four private helpers: `decode_header`, `decode_frame`, `check_open_requests`, and `check_head`. `decode_verified` now drives them and keeps its original signature. Behaviour is unchanged: om-core tests (17 + 7 doc-tests), om-drive tests, clippy (`-D warnings`), and fmt all pass. No public API or dependency changes.
+failed_attempts: 0
+faults: 0

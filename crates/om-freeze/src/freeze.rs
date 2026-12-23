@@ -75,6 +75,18 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Hex-lower of arbitrary bytes (lowercase). Shared helper used by intake
+/// and its tests; distinct body from [`hex`] above.
+pub fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    s
+}
+
 /// Walk up from `start` to the workspace that holds `ONE_MIND.md`.
 pub fn find_root(start: &Path) -> Result<PathBuf, String> {
     let mut dir = start.to_path_buf();
@@ -90,6 +102,23 @@ pub fn find_root(start: &Path) -> Result<PathBuf, String> {
         }
     }
     Err(format!("no {DOCUMENT} found from {}", start.display()))
+}
+
+/// Walk up from the crate directory to the workspace root whose `Cargo.toml`
+/// mentions `crates/om-freeze`.
+pub fn workspace_root() -> PathBuf {
+    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    loop {
+        if dir.join("Cargo.toml").exists() {
+            let body = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+            if body.contains("crates/om-freeze") {
+                return dir;
+            }
+        }
+        if !dir.pop() {
+            panic!("could not find workspace root");
+        }
+    }
 }
 
 /// Recompute every entry against the text. Fails on an empty freeze file,

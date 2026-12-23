@@ -1,0 +1,972 @@
+== s001
+om-enrol 1
+run e69c4cc77ea8cb39e9a99f1bb7531c65ae5a6f063edf5240803e57c2e789ab70
+plan 24aaddcee711ad19050c34742c311cd35774d0a23be02712e16caf3af933f334
+accepted_by record 63286049b66e6813ffd1ac79d8cbf48f5a0c6fa2def4d166e7675fe20cd101ce
+calls_run 27 check_calls 5 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 5c41f4191eeb2f27cb95651f524b9d6ec56d22295594dce4edf877726fca9ac8 2615 turns 31
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt ebf9db2479650bab9f57f26481118d0d6102e025ae500f8b9e30f3ca358fda78
+== s002
+om-enrol 1
+run 63242196e6a9ff0a669fa87be6f5a9bf62bc09899c1549ecbc089187c794449c
+plan cc1d4c0e43b9e7c6917375568548df7a213dd331024eeda032d31f173db43161
+accepted_by record 174efd8b019aa928e542be96621c07132de63c4211a53c8b02ef2d2e59aa5778
+calls_run 40 check_calls 5 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result a4b88555bd34a3e79e429fcb2c05a71867caebb0a76e080491c015bba3a46673 2538 turns 56
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 0b9a21cea31771273cd20f8c72266b2e79b77c7102366e9a4fca413380b6f025
+== s003
+om-enrol 1
+run 753a5aefb3311bf2da03c3bcac754d8be2a9db4451f6c6afc2ed4791e8b88bc7
+plan a04b9a019e114cefcb214f2f4096c4bda4d7447efa047fb589afd3c9a7a417cd
+accepted_by record eb4467c66065541a4801ce6c9e2089adc04859311da790d7fd9a266861746bae
+calls_run 21 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 8d620486d02b2a32231d2fe85da0844dc9d839087e38b3d63cf3e8b6cdd766e4 2660 turns 34
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 22bdab1cd17702a7e67b9eca2498960fb2a3c1f96b7af7bcb67b0e7dd5bdd8d9
+== s004
+om-enrol 1
+run 3eec15266d2e31aae9f6e27adaddfcf27426f52926a3cef40418e0e4aa8c04fb
+plan 82a59df968418f3318510f72e9400b2c55092a6fcc330d7aa0311b67333cbc51
+accepted_by record 800e13f3ef51215ca96d7a59fdc470f3d402d05f1bbcb4757dac9e330806ea0c
+calls_run 13 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 942bd25a54423cd3f0e10f022de20cead7055d27e19eb2f51ea73a04c1c4c7fe 2559 turns 23
+atom failure-with-reason ae010247d9fac91cfc0619de0ac913f726b06b769413fa438abf220d487c2031 1336 turns 10,11
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt b469cf1a24c62086170344876b5005c84af025bcc07d26384f34c3d82d152567
+== s005
+om-enrol 1
+run 592643d1956fc5e32cb1268c41f131feee1a075f7b2aec26839e65df0579da73
+plan 1bc1f98382e4ffc3cc3d9ae846611962a7f95931e74375a59ccfc6fa4feaf130
+accepted_by record 1c96bb3ad7a7e5f41af10d3e11b029b9b1297cb15bf1ec3e36568a8b87818534
+calls_run 20 check_calls 4 attempts 0
+left_out scripts_whose_status_is_masked 4 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 93448eb50d3d1cf785e2961ef04e8f2ca8382a0f92c3d3d8a80fbe4251eb50ea 2595 turns 24
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 2862ba3b228cbdf6df79a7221b340f37f9870c3ab31090ad13af71c1850ce6d4
+== s006
+om-enrol 1
+run cf7702d4513c1fe0ff1c108364a335f20640dec5da22c3cca1013230ba605125
+plan c0e475cedfd9739771e826ce7d69f0c9177769fab13229cf2fb73b6ad5de3053
+accepted_by record 7f91127e42906e3f541585a9ecace35e9d672651fe0fb740eaa17e62e161ce5e
+calls_run 15 check_calls 5 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 16c61925807aadb2cb669e3f3367f957c75c8e4f14bb393b824b3b4d7177733c 2598 turns 21
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 0dc36c19ef5d7d68767da42699aa23908b289a0762cdfd3c21acfac319fbfc36
+== s007
+om-enrol 1
+run 1bcb22a9b2ea2b1b8eaebac9a07074cd287287a59d14f709746a2cc7ddedf905
+plan 8cdd81e8c8d11e180f494f6e5d34b51cecae8b3cfc6d43fd4bb21f4fa260ea79
+accepted_by record 8f5bcb9025a93c87f7cf4b70d57fc845c95b3151c493a2375da19a3a133b7ae4
+calls_run 41 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result ee59c7e6732b69edc67981d3cd7e8d2e380296c5857a3c39d034c16788d0ba50 2744 turns 45
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 1bfe41796f2674a711069494a19d20b0b75c3b9f9ef45999395c2e1c0978269a
+== s008
+om-enrol 1
+run 82574011b58456023034f31fbcc00799f82b79b71f69e8d26486591f8268e8bc
+plan fb6d758f4eed5f9961db5076598fe173c14462669daf6642926baf8fcf48a4e2
+accepted_by record f4a81241972e66a2fefed3117323ff0ae5d39908710d1b244ca747b402b4864f
+calls_run 17 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 759992b5b2869019dbaf5597c63543588a3ff1bf19b0cf23d69d14347168babe 2370 turns 27
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 3b854f2987e631fadaf59760d5da4e11a7e83a41731f3917d55151709308e627
+== s009
+om-enrol 1
+run 67a29b9f410176e8e0cdb4dbfdf4b3b0cceb725977c5933ab0084e7a5f11175b
+plan a06f5e9ee5b0e5060e592d6f676b9bf9566c289aee6b1023aa91dca4a0f7e480
+accepted_by record efb9c89ae8c6566d8bc2756d28a649054c02f900bcd2a4fcbea947ec1e5d6c17
+calls_run 27 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 39d9d1cb7499798b71a0af27a726c86ddf51cf730f37a2971c28818ae0f368c6 2553 turns 31
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt e0481333841b59a7e95ac07398338cee796974ffa4f6043883f27422abeb3c0a
+== s010
+om-enrol 1
+run a94b438ac360ae55b582c46ad144d1f9408ab051c648da7c2219d3945976f12c
+plan d971b6d3ae121733d7d6c6988e67fd95f1f3d2ec04e8a41fe37a79e948458e1b
+accepted_by record c14501b53fb998fd68f4722efe0fb38dcf08e91e7519dbd5a9919f04a623123d
+calls_run 33 check_calls 10 attempts 0
+left_out scripts_whose_status_is_masked 8 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result cbd19001edd5d196d90ff3b1a1508f0e319b07f78405b88b25f5f681bf2cdf48 3013 turns 53
+atom failure-with-reason 448e4bc146392446cbe7d9712083088252bb0ec273e001923914e3fbaca47e38 1561 turns 42,43
+atom failure-with-reason 2fd6d39c3a028b21dc6b50251be676af79872866a5868acbbaa5e0169cb605ae 3899 turns 19,36
+count verified-result 1
+count invariant 0
+count failure-with-reason 2
+minted 3
+receipt c1f96def7073c9c186a4c4d23d4eae9a4ae57984f8748fd860bc9417955d236f
+== s011
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s012
+om-enrol 1
+run c3b183fb29e5821fadfe51db4a962b1a0bd19a63c51513693ed2d23aeb4498bc
+plan c2022426980db3d3b883f4fe0f18ff2752b12d4dade87c534b49152ce82c56e1
+accepted_by record 366a58901e4a928b28320ffc72eb9d87deaba3360cd1c56919e9cfa794690b07
+calls_run 68 check_calls 8 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 4fb4582be18fb348eb65d4422003cc4c8931da202ad50415f210d19d6d8fb83f 2754 turns 94
+atom failure-with-reason 4403474222be877906ca12cf25e18b081185f02371670d43940e32bf07efea3a 4515 turns 66,80
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt 41f88c23fa2998754039a93bfc6ab23910efb59b72413a2660043cf3f6e195af
+== s013
+om-enrol 1
+run a1b13981409f37c62af98da1b6b1ed8614d1c01a712186deeb0bf991ceda4eed
+plan 1b87084859289bdc0827973acb640b155835e029389089ea70e7a1f6b83da0ac
+accepted_by record 22e2149b002c052f1be91542d24656ffaea2ac7fedf21725ea5eaf4bb2e8912a
+calls_run 21 check_calls 7 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result af38f91e97887d8a0fd44d20032f25b02173f813ea51be876e2e50cf48d206ca 2578 turns 27
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt e414c9fd417959c92a1cda4ae1f217b3a92c59f6b0bb4f9ba6aec21c51ee55dc
+== s014
+om-enrol 1
+run fb5f20c52899ae95b236fb1249fb2bf7313e72389b4bea61c7e643bd6bd7c2a0
+plan c84e9a2254cb81a7236762ed49fb2511d80d889e422ab1195860b7018ed621bd
+accepted_by record 59a49d62ea20ad96c07451b119bf8c52ac37037395b3b1ac07342588f4eaa17c
+calls_run 30 check_calls 8 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 3ca673d16032f8a5880d5f71a6f28bb0dd6d6029c00d02f87fb2de7e16cc3f81 2688 turns 40
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 199de7b4fee3fad5461c9f310cd272693616d7e0eedac42634bc755170529e25
+== s015
+om-enrol 1
+run f42c14a1312a42c652e526359eafac9dbc0e648a5601022c4f85ce39eec3796f
+plan c0c8f06dee5e64888e817fdd405e4ce30160c03d7488f9d296de11aec2168f47
+accepted_by record bba6aa19562b340989c7503e69d60a999dca9660aa144dc5ebe84781c20ec198
+calls_run 30 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result dae0413f6cec389520cf7f78e426c105691b8ec24b9472d776ed00e18b4dabce 2588 turns 37
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt bac6676782bba40cb9d5b6206dcf99bcad87b6e37fc17d5c0dd080daa9372292
+== s016
+om-enrol 1
+run b7b65fbeacd52615cffdd48f0c97ad384dbedd52d5c77a39ccbdf3485938b780
+plan c9da9ae7e5136f303e08020871c61fc61181092cc82332dc7e75ced792aaf539
+accepted_by record 0cb624a295bece19a9389dc00be858573c6345dd77aa95397f2b68e2955af4ab
+calls_run 41 check_calls 7 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 72d0606fd9c135a6be5b80dfc474c61081b22a80cb142ade9a48e2db75aecd29 2850 turns 45
+atom failure-with-reason 5fef24472c7a4ba1ad5448e758df4b670135a03ba323db3aa58fb183ca4616e7 2414 turns 28,30
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt 0ff35cb10a02383e6e26bf535bb56e6e0c8de9776239d7564b1fd96dfdc4836a
+== s017
+om-enrol 1
+run 47d197ebd3057a2f448ff0413134b090e25ed20f9e69162111ef700403f07678
+plan 3a1f65494b15718d5d1ac130a073e8924c6d4b7c6d676b971f9667650e722ad2
+accepted_by record 95333cb8aa66ccfd94e3f40f02c29b091791648c0662f895cf5bb04afa71cda1
+calls_run 29 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 8f826197804d6c8ef059c07a4b9b87e53a8cc47296ec1bdd88f4757ba033c473 2480 turns 33
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt d9e5de710364a5ac442e17ab69d76fbdf97bc4fac10b5d124a7156abfd95740c
+== s018
+om-enrol 1
+run 13ca9855fae19db14d151366eec414a2859a285fb666636d3b63bcb5ac873c81
+plan 8c91ceadf5ba37bc23bba6d3003438587c34f5602b806a9658951e9118a232f8
+accepted_by record 9de40031d066b304e1993eeadd53d0a0025eab159a232259a314076f85e833bb
+calls_run 25 check_calls 7 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 62df1dfe36c8cc7e0bd6d106ee595bbe52d471e5c871856dcea77a2d1553a748 2735 turns 33
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt ac8ad82abaae579d2581c9f40fba16afae2152ed6c969e675b58be52a9cdf69b
+== s019
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s020
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s021
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s022
+om-enrol 1
+run 3ddb99955debae696405f3e880c31ee8bb93729c61d8e0ad26775360df5f008c
+plan a7997dd688decbde41830c268e29ad14006a4fa97de5357dc9b7bff3003456f2
+accepted_by record 1b5bb5c52dc68ae48edd61f746d4350aa797927166378cb64fe1aa8743e91c77
+calls_run 21 check_calls 7 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 153f6b48f1336235c18c53152bb7341f26768affce53bb441a0d9d7013b78875 2659 turns 36
+atom failure-with-reason e65f4e10364a8b1b4591002896c95946766b887713844e155de8853060416d22 1517 turns 29,30
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt c1672f6f22bfaf452c6c8871740bcd1fe3e208d82fd3469818e709fb804485b6
+== s023
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s024
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s025
+om-enrol 1
+run ea99576a41c82cdd1ef5e7c1bbac983497d48605c923bb7c9aa7e230ebad3b8a
+plan 2205cfc3fbe14198177767e21d08de03b4ec73c5c30b860ede9831848f16f598
+accepted_by record c0dd4806859452280af886669800e20921b2053d1fb1da8a6eb9f9af820aa437
+calls_run 17 check_calls 8 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 1 failures_without_an_answer 0
+atom verified-result cdbe280f4edf7753707fa7a9e3b9189564ea47bdac0b47b93ca5475dc1c39bdc 2555 turns 31
+atom failure-with-reason b2dcbaa76567cc6607ccc3f32ffb292d8bfe551b7c3a42137ac80deb0cdd1917 2031 turns 24,25
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt a57ffa5d7793e58a4b46c9d87b11261ffff839096963c387aba31ac7681c3255
+== s026
+om-enrol 1
+run 9b3fd13312a4ae8d8dd99ca1360c98ea99cffe844e27d86955bebfd49fe5513c
+plan 4af814e496576f1b6bf4458a18f1beebaba1fcdc720f5d7b3922f51050828bb5
+accepted_by record ee7f63a4c7608be9dba08985666be578305d2e0fba9e897b8749dc10b148430e
+calls_run 35 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 6f1fe287126b293db49bae56f9dcdde8ef869cb72eb995106120b9ea5a8cadb2 2846 turns 50
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 364f4af6407203cda0644b37760c2e375293b72850bf2461faaccff81ce79ce3
+== s027
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s028
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s029
+om-enrol 1
+run 29e3489d6e0c6e3e48d2bf7f202f088d23b598cbe3641f75c1324c77fe5e3107
+plan 274d8524b75fa7a3f75a09e24bfd4b29df3e889580c0baddf6b144019e730dfd
+accepted_by record 5d78af3342ae3f85b7e161db81588b7ca4dac118e828e52e39df6c62f3a26357
+calls_run 33 check_calls 5 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 70249caf91d6086395f8f90e12de52febd1fdf1bfe5e6f8232ec9a02e08e1ef2 2548 turns 43
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt fa2c6a91267c04599bd1bd0b76bed8d30019b3c415d36c32ae209900d38ef48d
+== s030
+om-enrol 1
+run 9c921cf9cd2f871335c890b6db7bd6dac650b7def299b3a0adb15c4014a245fe
+plan c26e36867febf44e533e8ea7b276f6ea1a409d5c32755993c5fc902f214f8e29
+accepted_by record 3924aeef34f031d2f31e503d97536b46a864f122aa90b0dfec83b355b7460f2b
+calls_run 40 check_calls 4 attempts 0
+left_out scripts_whose_status_is_masked 4 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 985240c01349bb4d32cd7352e287a962a2b950f810664dff871a82618664cce3 2623 turns 44
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt ae7e70c23133b7647e3c2a7bb46a116491bed904487011cc3738526e7ae0d201
+== s031
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s032
+om-enrol 1
+run 5e538dcc407362aafb11e82fe7159050543b0863f97bff0e7f81f6b7777b5f8f
+plan f367d8b697b76d8b50f21666de02041d53167ef0ebb39e94a401ade4577fad8e
+accepted_by record f9de97cea267a6756c19c19517256a8b383345e0ba4b72d3a98a719e42132eff
+calls_run 25 check_calls 11 attempts 0
+left_out scripts_whose_status_is_masked 10 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result c98795c14cfaf4f2432dfd756b9ada7045aa784902c1fa2ac15abde182974530 2651 turns 34
+atom failure-with-reason de542b60d28b4680e91847d9a51a10a41579cfaeb97fb49abb6d10a61ff4acbd 1627 turns 20,22
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt fc89ecf96f0476627731ee8855ab158e3f33506818b2e5ec0b53d2e9f55782f0
+== s033
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s034
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s035
+om-enrol 1
+run bd8bc626e8556ddc76bf68df93ccaf7c3c1a5ccf375368b7b5279cf89a893392
+plan a79a5ed172fad025586c7eb8ce2dd5a08216f2571d8dea55fae6e23a8fd10398
+accepted_by record b72fc927bffb892c671c9dda221398df133e98379cfde55a2c4bf46b6f4107c7
+calls_run 20 check_calls 7 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 1dc005b5339b5a0597e93c8d28ff66b0500589cf4c683c69dd0f4f40460b7dbc 2538 turns 29
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 7f11514b3f2f437c8ba5623ae067999cd918abbb34219c1575fab616adfc3850
+== s036
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s037
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s038
+om-enrol 1
+run f105529af40fbcf2fb31463a701e35173bb1616c156124af357db8648eab186a
+plan 28dfa9eeef867ebb1970278e9b67b991e4e77786ffb4573dc829bf2c6d7a5936
+accepted_by record 7196ac1a769790e80db3599edba1f828c4f74dbc55c8f48cefea6be442492510
+calls_run 41 check_calls 7 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 000a08d443a84c9c6ebe21242b392f907f9b6f0e098356c69638517cc30be20c 3046 turns 56
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 4bb0ba2d45e49fd31685674b05c9323f6f1abccd16e30a46e1caf0b5b0caba8f
+== s039
+om-enrol 1
+run d1d2ca5b15fd196a9d6aa7fbcc1eb73e92f5e4bc269998bffd45a8a909008f83
+plan 12899a003732f399aea20b171c78c182dee6219865304445ee55fd5c99a7f2ea
+accepted_by record 39a561548b7d49b0798632f2b6cfab357a989a5af988aa36cbf4589a6869a328
+calls_run 61 check_calls 7 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result ca3fa07496a9bd0c79f9f60ac5899bba355a18de430d8548e9a41697192c958c 2541 turns 66
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt b3abc77656416f27c207839c85e6f40efa3bf8d77a8d85dcc493b35605f119f6
+== s040
+om-enrol 1
+run b236212d87142d59ba4e7cde74bd16a67be8bb72e04795ff39125db58d429f33
+plan 4a3dbceecb59df862ed20f5e5a5b2e2a51b8966ab0acc3e6fbfb9b6f1bd8d4ad
+accepted_by record 1ecb1662fb6c02bc9dcf26a1b8013c569af3a55ddb86e41f724bbd59f9388cd5
+calls_run 21 check_calls 7 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 8245b00aacc50692a889ae4826c1dacca0fc333704e9d215fcde605d0bd0ddde 2413 turns 33
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt ba9f9c6b0aca28b2827e53788bd324ded07012157762f31d8888f7183e28e109
+== s041
+om-enrol 1
+run a4467aec07b491d4289f9304497ef0b7e558cc170e3f75c69aaac3e97e7f8836
+plan 46942c104db85fdd61ec9f664852cc937a3081d535f5a701db7d178b40a048ce
+accepted_by record da1cbf8002dc4ee649699d12a61f70e63e6a04959c63db72033fc9cb0421bbaa
+calls_run 18 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result fbffc20b40ceb0e1da832ce217803c60dd200211d43478dc16174246ab4ed13f 2565 turns 27
+atom failure-with-reason 0001a24129c43886e2fe000bde5f4e0f692a2e525cd70a7b19e09c11ada85e04 5032 turns 20,22
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt 49cec87c2f36003c980446ac83d5343842b33be37efa86a7a9f5d5c8978cef1e
+== s042
+om-enrol 1
+run 8bf3bfcbbfa05b6177ae8ca5a1f57e2c6cfeb93be5b26fa3a2ad3d9de5a50c2c
+plan 4887b52a86b001cfba0ccce14b9818f6a2de7587a8ab0030195aeb5cec0de37f
+accepted_by record 3640bd6c183145efcbb1c194ad8725d744af55818f66402d275fa9d1f1b7b219
+calls_run 43 check_calls 5 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 853c150864a69a4825352fae9bd0a1ec95b4d2659c0752834be0b6f757fd156b 2903 turns 47
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 4cfbb7de25d86f7f33e450161e5dc73d20f3cb3016da63cbec4a11a0174b4ac2
+== s043
+om-enrol 1
+run a2765b7ba6e8e6b7f3f45fc2734d485fbb2ce756f02743fc2e87ebfa548bdfb0
+plan a69b1525010fe0fab57128d7eb1c64bfdf791f767846ccaf0603db208a4b7bb9
+accepted_by record 1b321011366dffc6a0e37752db41c237187b4c6c38941757e1647e9beceabcf9
+calls_run 39 check_calls 9 attempts 0
+left_out scripts_whose_status_is_masked 8 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 5cbb0f9e073a5680c9121b62c1c20d4cc75ffa9a7790d5700c1b004591d4542f 2969 turns 46
+atom failure-with-reason 95850b4cfc8bdecc781361182f3bff0e19fcfcf9d67e86908bffdc02bb99291c 1902 turns 33,35
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt fac7ed110548c6a29d527de14164238bf44e851dd96462a1fb17019cc5ab3db6
+== s044
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s045
+om-enrol 1
+run f41de0ad7b94284ec83da0eda40fc16098bcaabbf5e0169ffb424c940133d21b
+plan 3c1232840938fc5f8be33924230f3bd1127202525dfd1c9b2686c74c4b94501b
+accepted_by record 32c0ea7e302a4dd426470798016876340394db877557128a008dacdafaa5eb3a
+calls_run 22 check_calls 8 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 602287685c6610d3bea12bdf1350fc8b82ceea5baf9232ef48307661d187f117 2694 turns 39
+atom failure-with-reason a88afb875fd243a7f3f57b79e791c8217393a37f70c2231afedcd0f517410ca7 2432 turns 31,33
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt 9a5795bce32ce35b36000d3a5f2ad933287661b4b14ce93c2b3ef329e1dc23f5
+== s046
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s047
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s048
+om-enrol 1
+run 85bd38e680d785cb87e91ad815391b59e8a00c25a49e7578b890b36bf561bd1a
+plan 8c8c0cad674b552e7d375c4eceef166a3399168a573c5096e3cd9b1b69e98932
+accepted_by record d586219b8c9225c36627e4f0a271dfd56ec821faa412fb0fbcaba5f91e6b1206
+calls_run 17 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 08448c737cea902ba11e5cfe1a21e2f308c3ea9ef9baa897c51e1c29ae2f2fdb 2641 turns 28
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt c44a3290061890146389622ff12a1259c0cb32e472ade8f0487346fc86342f66
+== s049
+om-enrol 1
+run ac1f7741b6e5203133bce948298b6399db7462be1d168953c3d90e4f1bf66741
+plan e4879dd5826507df4f69a64ba34f0e6581fb0cd81c435be4e6c30c7ddc57bac9
+accepted_by record 9d08c21024703151ba765cb15b911650c567fef37869c177ce7e41f6eac82272
+calls_run 16 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 4 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 4edc0376a1d010da1063c6568c314e1f61bbfc5904537322678e5e9d29833bb0 2603 turns 24
+atom failure-with-reason 6f996b74f189c317efbe191c696e74d754503a58831b67152901f19edc73e7f2 2320 turns 12,13
+atom failure-with-reason 786d5abec226c4f6bd4ff5fa2857c98125c971f4181b0c7e19c999ff5f72ec33 2182 turns 18,19
+count verified-result 1
+count invariant 0
+count failure-with-reason 2
+minted 3
+receipt 0f7d6aa9d819b8024290811605166353901ee6b48221b9379b99a223a6bb7418
+== s050
+om-enrol 1
+run d6c451fbf893396edefcc378c0cc5361394c5c3d286d4149d00c394a8e7571f6
+plan e67c7772c1c768f5f8b22a47202284ed75dd86430c0ce6df60a33b159eaf6ea2
+accepted_by record a1bb9330be9ee93e845341b718a357349137d9907b3ad7ba011f0a5447a60a86
+calls_run 25 check_calls 3 attempts 0
+left_out scripts_whose_status_is_masked 3 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 3b39335d73f4dd76fd4f27231c836184910bb0cfae9f691a3aa6d142f386f9b6 2736 turns 29
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt dc0ffb653fb8813bf08c7569e15cd72c9b7c78a25beb311d1ead055d1351224a
+== s051
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s052
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s053
+om-enrol 1
+run dfe7e9d1de69d9fd1fd16014f26457b72dce62743d313418da489af5c60904ae
+plan a6dd48bc667fac4c6bbb574b5792f947d9771d044bf43275c0eca13be10ea68c
+accepted_by record 676214acecab971f578564b3be580f1f6710233bbaec5b2d1efe56d6711ac865
+calls_run 22 check_calls 7 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result c3eaedf68c066e04630c21e4c8ce8c496d9ac0fa31c23ef7b71c02454aefe0c8 2575 turns 29
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 83c54642db05e584b8ddf98f30cad633e1ff2ddab39d9a13b3a436c18e1443b1
+== s054
+om-enrol 1
+run 819ac720ceaf0a126d6b49928e68797a5637dc312963beb40b51dab9adef695e
+plan 67e2e1e4799ca470438dda3915e00dcf21effd168d2ccd591e40c9008cbf8e4f
+accepted_by record 99aa307b1218f2d1a29e32eb9835d062d1e6120a68c08f4e75850fcb152d1758
+calls_run 19 check_calls 9 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 1 failures_without_an_answer 0
+atom verified-result 4629f5d1a84f78a05dbd1032def7e2946b594e6ea0f3d0356e9f7b7494ebc589 2657 turns 26
+atom failure-with-reason 2c3602e0966ca1b9c65da412fcbc2bed19e301110fb1cd58ca69037815d9ef75 1527 turns 12,13
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt 6437bf79568bdaae9ba5471d38f45fb3898a2213a103af37ff3d4b20f6ae3d31
+== s055
+om-enrol 1
+run e91b6d69bf643fd9748ed038df69afa7703e5175fe4561a6e9907381c387824c
+plan eb8e0ef39a97da9ae5b5e30fc11f1cc03947e3c273ffcc600923d99bbfa0efc0
+accepted_by record dc39b9ce9e0b0b72e4b3fe048bae92439b72ba00f4fbdf8a877b5581b1d0bd45
+calls_run 25 check_calls 5 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 19e3af78eec983f3e1e9b1071033aa99f3ca955eb6ff88d36b35b0778923e30b 2366 turns 38
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 6886f3d138270fb1ce6cdb8d76d012c63428efb4dd67445975d800ed31f886fb
+== s056
+om-enrol 1
+run a757a18d0b488932b550d09932affc5f2e13252368bf2fece9fd798f452a42a2
+plan 92191e4fdf2489e518c231e586568e3f3eff8e44a9c3ae02e5938d000eb2098e
+accepted_by record af85b5a216120c90346462ef4494362be6c69bcb5d32118c43584d82a103f776
+calls_run 29 check_calls 11 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 2 failures_without_an_answer 1
+atom verified-result c45f09f914d563273d4d50fe1535d2f3207075d4903678d472865a57c21054f0 2655 turns 40
+atom failure-with-reason 12121b55dec74f6298ed57a1b5d369c87ecff0a391bd6825f87c883a2b1623c8 2957 turns 21,25
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt 7632d6dbfcff97ece3dcd7057ebf227ce4fc4983cbb377ef2b011cf730c90782
+== s057
+om-enrol 1
+run 9aba729668a73f73537e94a9150192dce0ecf37b78448004eae1e2a8e9873e29
+plan cb1705eba59485cd625d8f7d16e8df5563c8eb9d65a5713849a763509c1559ae
+accepted_by record 316afa4220fa621e4179dfd5b94f78157c31faeb3cb41632683995c16d5ac3aa
+calls_run 44 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 1a0932bacdc0a8d2c550204d3402d75fc08363ee328adb87236aa620c4449190 2825 turns 50
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 0952d128e4d0601fd05d762eb5954353d2cfa5d2e81a642a5026f22e9dcaaf0f
+== s058
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s059
+om-enrol 1
+run f274309c758b792800eb5e953f094dc3068e8e3353f03a2494cb983e7d9951dc
+plan 0493ec03e9ac9ab71cb7fbad9b88b3630cc6736adc499ad24fdc41281d6139eb
+accepted_by record edb510e5d5bd32cf848c91f7c591084e0c0a05177835ade92a4f58b97f98f944
+calls_run 24 check_calls 5 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result bf3ec47f4a228b5295b712a5410e371f6a7fdb337a42b3ef04cf2e99e7deb9ad 2874 turns 28
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt b4826a5909c4b179a616a5db49091089261c918742c6d3560e919aab1dbf3501
+== s060
+om-enrol 1
+run f9086179453ec53fd39866583ddc307451d4c8c7cfb153cf11061dd86608b5de
+plan 68dddda5378c7b26e210e576abbcddba77cfe8858a4f5fbc1a185943ff4cf21a
+accepted_by record 6767f2e9284135f85197e048a4c784e7ace354e7249e1307a5dced5c897d1826
+calls_run 15 check_calls 8 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 13f47d01def5f1028f2c2793e1b24ec9894696913a38e8a9bb8761e56551b484 2625 turns 27
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt e2b5c64a0b67c481dd57b5ee25a169f4bba624bd456efc58668cb970d04809d5
+== s061
+om-enrol 1
+run d647aeedc911149fa5e1a28ff86bec7c5557d6a1dfbb2056a06d6e515d4c94d7
+plan cc72098c163114f235077c6a872cb5c984fa3cafbd0aeb239ad5ad1c469fec97
+accepted_by record 6a23a72b556802d7944eabdc31d6481f45b6c35e50c2aa18bc595985107dc0a6
+calls_run 25 check_calls 7 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 81c11b709a9e2559c480ae5c5174e0b174b6eafdab897261933eb99442aefdca 2535 turns 36
+atom failure-with-reason b0350cfc3940945e7b32f2ebe9734cdb51e69faf4be53838ce8fb63da2807fdf 5334 turns 20,24
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt 45991fec81978c5163db0e1b10b1130392d1b4db164a734493f35a308085b31a
+== s062
+om-loop mind enrol: the acceptance record holds a failure (`FAIL cargo clippy -p om-server --all-targets -- -D warnings`)
+== s063
+om-enrol 1
+run 23cc3b819d6504c1aef5bcd25d479b88ed63690008834b0f4c1db7779eab61fb
+plan b7680b6b890c5416b2e5b9d0ae5fa99084ef7e44449b36b5f99907826cd4a3bb
+accepted_by record 6e52bb66e2208e02fa3b12b617dba7b46f9fd2189ba3379931486c580b5e3363
+calls_run 26 check_calls 8 attempts 0
+left_out scripts_whose_status_is_masked 8 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 75bfc63d4b9a2c2bbf67ca890bca1f5c5cba87e36c18c02528599865f40da3f0 2686 turns 38
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 173a982aad5d4860e3ffed83086b846e2e4b21d82da075623b4e98aeb46ec1f1
+== s064
+om-enrol 1
+run 0ec213e24d596149d65839d531e8e9a4b4e7126ff425070922f6ea97225d35ef
+plan 87ab69d8597c552ad2b8fb9b47f920ef943d9b981ba846a1b8fd16c9065259f8
+accepted_by record 6b3f34fd20f0b52d97297282fb1482f8da0c4b52482360a6d74c31f520f485ec
+calls_run 21 check_calls 5 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 993005cb282e226bf98b759d1fd2fdd804e55e8639fd125f3335edb4f68e4e4b 2655 turns 29
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 64ccc57f5b6ea79a291e14e1d835f1335fb577b8875cb1b0040f3c0f92fb2917
+== s065
+om-enrol 1
+run 9d19ee7658e77aa13c267be01774bf99dc49ab4ffa6470d4a6ba5c3c0b48a8b2
+plan 96b7e34fd25579f00344ddb1ed564458d8486eb9de13d4d2d1da462c2c61d066
+accepted_by record d912ffeaab6ff5ebe5972111e0f29a75ece9c73563fc24856f3964ee61138fbd
+calls_run 22 check_calls 5 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 6ce6f902790ec4d15428e95d52bf86b7b54f89b3cf1d9577940f1120f41ae70e 2577 turns 34
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 49be85686b15201ba04792e90fbfcc7b81f0fe5645f0de15c5ba0ce8d38bd782
+== s066
+om-enrol 1
+run 41549e7891c1db74d3f96d16caa802842d81ed8db59ba5ffedbd323c95108ec0
+plan c00f49477171625af8f4a4bde704b62059f1a11b208222df82072f10b05d94bb
+accepted_by record cd8fec4a5b9226f45e622261a35f7bde9323d9649bb257ac835b4be4efff4f6b
+calls_run 32 check_calls 9 attempts 0
+left_out scripts_whose_status_is_masked 9 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 544940acec3080bf0b7efcd88b2fa45a7f33f386f06b8ecff610b10f0c78a7db 2995 turns 43
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 0e509ea5b6f59c2646a687596a4a7cd62159db9d8769a5e027f2aa9d8344c09c
+== s067
+om-enrol 1
+run 20a63e9fd8d8babaacf97a4916890bf65c14d21de8cc6db4e083cf5c482ae1a6
+plan e9b2cfcc556d34e80ebfe9538a0e1d14187a7c3226fe8b7be2f4ac8a317f0cf5
+accepted_by record b345c3ba1d175081c85f6596585c084d4926886246d7221cd1e1a9eada55569d
+calls_run 26 check_calls 4 attempts 0
+left_out scripts_whose_status_is_masked 4 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 774d8f806bdae20d6df826f9d14a94e706839c365de6fc450dcdfa87b1d00f81 2580 turns 34
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 3e3537525e62b380b4cea72f19abe40a898a51fd7e5cc2412e3a032dff268cbc
+== s068
+om-enrol 1
+run 684a8530444057cb34d01e6c231208e1e2e0830496665e3f7cc22e8c885dda63
+plan 9f790ec59f7312b55541385af5e4cb5ecd408e82bee15e638e9f9a7d33098e4f
+accepted_by record 50ce8c2fb3e567c65a35051f456477f398e92bb06be4e72bda2aad933c395b6f
+calls_run 24 check_calls 4 attempts 0
+left_out scripts_whose_status_is_masked 4 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 2a38a1f5f0f733414ea3f6add1a3b458c2160d54b4f7a7c13bfad07be466b951 2548 turns 34
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 2b34a94b5bb3e22f3673c844ee9154a4847222a87972dd9206030a769a32dc7b
+== s069
+om-enrol 1
+run 95d6ef7177ac605fa2a6d3420d8e236d420e83f7379cd3bc6d563fa612211d3a
+plan c236fd2c5c5beabf428c4f60e308093be3e68abf95a5c110a25b4605588b3ace
+accepted_by record 011dc4cf3fcb8cbb5c497d02454df4e154ced4ece843883ee3fd2fa68510c99c
+calls_run 20 check_calls 7 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 0394380d13f7ba08ed5f5d5b842c3daf5b9080fd0c881b57bfec1dfe051b851d 2734 turns 35
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt a6ce4d1e98b892cdac5359a67979ba5fd2607ed4f92c9bfb538421e0c791a953
+== s070
+om-enrol 1
+run 80336e8d8eeb57ea2fdaa80daa2481db6e662d492976eebda19b23fa0b3f0415
+plan 27cc016d29a20b334b2a129064cb2133716eecba70c4bf4ce1aea1e67c019f3c
+accepted_by record 01d28be8c534064df1ccbd0e7ae458e4b385ef4ee1187bd6ad254ce0f2e576b5
+calls_run 17 check_calls 5 attempts 0
+left_out scripts_whose_status_is_masked 4 scripts_passed_once_or_with_nothing_between 1 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 6641c1e79aac0188d90a497901765a132f0478869b0c9247f1167a46fda5ef85 3085 turns 29
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt eafede77a843eeb9b962620c8ca5df5dd0b5cdd5915476bc85ba640e00a467ad
+== s071
+om-enrol 1
+run 6bf87bc632c104edffd4e84b29d256d56decb292822418b652a952fbf38e5992
+plan b9542ae2f282d05fb284ccf6950b68e4a02a6cd8c2607560bb5acffb1ac67054
+accepted_by record 8a0ba228af506460c4400581e42adef5e2da777dd929fc1a7c9717155bb6a805
+calls_run 24 check_calls 3 attempts 0
+left_out scripts_whose_status_is_masked 3 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 127317a95f4867788f542de877f317fa72b7f5bce25970d74a139345d335ca9c 2696 turns 28
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 66c87aa68ef8865d3aa6ceef41356c2901f86da7bc48fbb7f4aa81dc63e50fa3
+== s072
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s073
+om-enrol 1
+run 3cced1aaf07c597515b6755d29bcd26884c980675ae09ca1198bcae8df4a65dd
+plan c28a55b9ec1438d157d2e4944fba6d031506525fb545bfcdfa378bb532f20a00
+accepted_by record 4d65f4a5d7dd58df4decce09ddcf7761fcc6ad5e15c30f6ffdaff98cac13f568
+calls_run 12 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 1b5f7d5bb56457e8d32f7380fb12b56e3b908e723dc8e662ce46c93b756a073f 2504 turns 25
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 01eccb6a126005f275685812ca96f90bf586f7265ee489188839903c09bd251f
+== s074
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s075
+om-enrol 1
+run 58bd0849a814c74cc63383e281161aa1f1d9f9429fd8286af1f2928e155c9a98
+plan 6e7297e8b7957313279a19d1a740edd8725bcf84b631a1c0e28984c27ba9312d
+accepted_by record 9be07d39c67321421c028444f830c09c6ee0773780d3713f36b9cd80737f5de6
+calls_run 45 check_calls 9 attempts 0
+left_out scripts_whose_status_is_masked 9 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 96291fb8e56dcf5814ca57a885194420b6ed828c33560e5401039e03a95517cc 2614 turns 59
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt eb19344e6a492c0c2cf88b8d7d10377d225d1ce7bc2f7c34330dcf86af73a6b8
+== s076
+om-enrol 1
+run 396594e10c1d6479d3a8748625463194018903e92b649428054200ce9c0435dd
+plan 75bab8a199bab1bec2242e74d9cde06c940d7769c80b2ce756ed142917e3d8c1
+accepted_by record a85dfe8a520f0b80acae90dd834ae52f0083be46cfb4b0af8bb921c10eab55e8
+calls_run 32 check_calls 3 attempts 0
+left_out scripts_whose_status_is_masked 3 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 8d476e1859f4de2ec7f6dc113095ed7c0ea508cc267c101cffcd685ceb0218cd 2850 turns 39
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt c4d4fa8a5e22c383ee76d6e5ea18181d58cd329cb8e1ca6e067a1e751b56ec57
+== s077
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s078
+om-enrol 1
+run 4ed431f49b8259b2b3d2b0412d844e49038fe74714a796866900182eb0c37fa7
+plan 32aac2cc35678e521d9248511adc696bedd558afa64d07dd5dd6ea1b2f3cafa9
+accepted_by record 61d5aff7c29aeff22eb4d9c4f3d62e69e358eb0c9d2dacfaec9b6f30af477805
+calls_run 27 check_calls 8 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result cfd334d83dc5d53caf87559a2ef29761b5d8adc37018a587ef51e3799f3f5c6f 2555 turns 40
+atom failure-with-reason 7069b8086d01792af1a4d923a6b026c76c94e220a36ef0c3fd6dbe77179cab49 5794 turns 28,35
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt 105c5397477dcaa843b119ea48f5588596519ed0b6457668c0beb8d12bf6686c
+== s079
+om-enrol 1
+run fc43865d9b5a009cae14b567eb757a4f195f9f2d9c72843ab6db532ec78c0c02
+plan 5c2dfa3905593ec8220393a0b45b1159704a409b7c659e01ed536551fdbb1250
+accepted_by record cdd1146ed754ddefa2d4cfaf41ef5c9dccf0dbc9304f548ace02d5669e5e35f2
+calls_run 23 check_calls 4 attempts 0
+left_out scripts_whose_status_is_masked 4 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result a6489af1c33e6fe80f058ce8899c267d536203804c686a2749ce2f81c406e120 2649 turns 27
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt ab0bd0dfd386d25969cba14653440eb51a6700f3e9eb97f3d2e5f6eaf0dec68b
+== s080
+om-enrol 1
+run 9b6e5e987faf14b191fe2d3aaa1508fdb8b1172bc2f2db79fd1e4918eb307ee0
+plan c64105a5fbd5098418068dfa1e10bca0951c0e076c0034863c9c512dbab9386e
+accepted_by record 164f5cfd0fbd602b2539745f275eb53b7182cff9150311c4bb196d535c5d2f4c
+calls_run 31 check_calls 9 attempts 0
+left_out scripts_whose_status_is_masked 8 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 8603ff72a1f421a52f285b8aa538440e6f4daacb9c75c1bc05467a890b388c28 2658 turns 39
+atom failure-with-reason 1c433eb9c6cfc48872281bb2a66036465a347276698d939168d17c300bd47b03 3815 turns 11,26
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt 60e5dd6da331bfdd2978786b115e71caafd966bd90b3ceb5b61a781b0739d435
+== s081
+om-enrol 1
+run 288c9400d7c82faf312106c4d28fde9f244e6557a4edc167cf473a001fc18d66
+plan e3421fd3c0befadb126e10c136ff80231d6febc0c4aa4350b169f740ea496b72
+accepted_by record 71d57af165b22732a1a2d1856dffdb67f075abdd7faf5bea03c58b696c92174f
+calls_run 22 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 92bbe50c885689809738ca95a5e77663158117c67b9978fcd5b1e5dacbac34ad 3166 turns 37
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 0ad7c5a5c08bf5a9431c4712022569bc7812dba0d5323e8c3154bad02cd59f3e
+== s082
+om-enrol 1
+run 6aa5178fed963f61f71ff042692ba28934e78a85349ba4c09b6c77b64e99fa00
+plan 7fe9042213a12a2211fb2609c5f5efc84d5b17d892307518cc37dfa9203e15e6
+accepted_by record 4154b9958fa2de66292a3c478a0a0f630a35b993a3423cf8aae6c3ec156a16ba
+calls_run 24 check_calls 7 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 67b68caaf7f1f5df46e39476bcf04c0f03801ba14a005c0d678e0659abd12fa3 2847 turns 34
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 443336060a73927770f82c39028fbc961697e438ce44ac485db3f501f97cfd5f
+== s083
+om-enrol 1
+run 1251bf4a686fb773d55a5b90d59d3a4a4142fc418393625003dd7d2cf08e61d1
+plan 95ee0abc291dbe4de552afff501fcbeab12622d54892a4aa83ea9e10f399b3d3
+accepted_by record 9e41f7c91cdee5fda7353a4871ca1a8e6915ede9f26a03e57ee0410655e2f795
+calls_run 31 check_calls 8 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result c38ffa6bb149193d1f3024ebab206c33ce30e5662a7fe66bd2a2e8fbc1a5f733 2629 turns 47
+atom failure-with-reason 9d2d02fa706a2689384cdb4046062abe771b1446b4c7e26b8401cee0a50efafb 2589 turns 20,32
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt 03c78529c5ade36468d17c22995da4529b81d0df98500ac12352ae7b6580cf05
+== s084
+om-enrol 1
+run 5223654b789ca2c271b5775caed7b328c0b90d5c63abafa2d0796b9715eb6bfe
+plan 36e02f8f4927b32391dbcb1a9ec8c7ef713032c61a7e05ce80acef49e01ff63f
+accepted_by record 79f086e8cff3792bc7db60e804c81512d3f8286b08f4f906b03dafeb18cffd9f
+calls_run 21 check_calls 5 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result dda43b13ce96608d3fc2fa48e0d8a2590a3ec319d194c11a573e30e23248f1b1 2788 turns 30
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt c520259edd774d9c8dd863358a28ca45be1d8a9cc1dea737d942791a14ed8bf1
+== s085
+om-loop mind enrol: the acceptance record holds a failure (`FAIL cargo fmt -p om-harness -- --check`)
+== s086
+om-enrol 1
+run ed2223965b6546cb495de95ec49b829127c9baffe18672a10fdaa53d3b53caba
+plan 4cc090f16ff689392b4ab4b1ba0f7bb6fbfb79d48e85db2dfaac35cd66a8106e
+accepted_by record 075ca4857315af2b65d3968fe83dd706598f8366152b6f45f051ded42169c51b
+calls_run 14 check_calls 5 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 82a8482e0269256e244967a3fee3a1cb7f98fe269488dfc5532026d53d2d7429 2472 turns 26
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 9b1c90b4c75aa1073991d82402701ff975284797316568cea05d8b114201b383
+== s087
+om-enrol 1
+run d67aeb01119c7fbeedc1bb16d835ebe182176a677f8cba6eb5fb9fbc1d69b441
+plan b246d7e27b6cd1ce1cbcf0b90d1db1dc0618415aa01eb02ad0c8b6b3f2049bae
+accepted_by record 1b0ff128eef4683362fe38733df5689989279db198570c635ba48aafa61a9bb9
+calls_run 58 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 6 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result d2c99b8c2ecc1972e550d19adf8dc0ad74e2790638e9cb07f9e580250119488f 2651 turns 64
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt b656ec6f27b529b809a7126de175b613ddde0f90dacb6cd7e3ef979994e7809f
+== s088
+om-enrol 1
+run b86de9cead5c8cb9ce723ba3ac6ca3ac00a58c8ffc5cb69ec1d02fb14ed60164
+plan a0e2c5edc6fd091e8a7d0e330a539cdcf0586812658c9a5a7f4cdc4154dc533b
+accepted_by record e26454640fc9b018334b63a31cbfa736d8cc5174cd0fc5778283da002aa550d7
+calls_run 16 check_calls 7 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 6eb124d4cee4c981da6f5e206c0eecc202ad29151956cf71cb6e1e8e9bf9a696 2717 turns 28
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 91ced445f3428ce5eccf1ba5e63f66c40b4572e7a5346e16dbbc6082c6097fe2
+== s089
+om-enrol 1
+run 58fdef2cc76cb475a7f913ceb913ff5c38f93087a0674e33f4f7deb9c81870de
+plan fd5bdf642b17e92a867bafba09278fd7ceb3e7f7bbb5da39a817feef53f7489a
+accepted_by record 28d0e7fb4085b7c4c749778b7e15a6fd17218a8d6a8cf9206a60d534c2bffeba
+calls_run 24 check_calls 4 attempts 0
+left_out scripts_whose_status_is_masked 4 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result b20aad553bd0dd7cddf7775259cb6a30850a0afe34a9afc4909a404007fd0363 2927 turns 28
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt fc24351e5b6979d13c601a4c66d96f5ee69e3a64367a52599b0470a3fdba2a0b
+== s090
+om-enrol 1
+run 486bcd26725672b9ce4ae0ebe9e333e59457df87ab9c40dfbf2a35af3050ca8f
+plan c11e2918800f3681d4c1efdb252e6443a583909e569e3c76d850b7cff3c2beda
+accepted_by record 53f793c1230e9050c7600f656c723fc69f43444137d0577c4fc44e45c3d18400
+calls_run 15 check_calls 5 attempts 0
+left_out scripts_whose_status_is_masked 4 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result f17174df9278d98d99c88366ff52da72071b7edaa82b086d114655f66a9b98a5 2593 turns 24
+atom failure-with-reason a60f806e061116cd62cf5d0d0d07d3fce3b9603a78c3b2756bef6043523d9aa3 2146 turns 17,19
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt 0342d918f4597033e7a620f29cd486d6d00d2706de7a8b14440ca8b196dd4194
+== s091
+om-enrol 1
+run 0a486f7ee1f193ee5cd201e7723c9ef07e9904f5dcd181f68234399812f14fd4
+plan 9d3fe619e63af287b2367283c7ac565e3311aa962e8e476258c7916c9efd9a99
+accepted_by record 9c6f5f63f3216bed890fc0e0d260e3ead8e4087eabc4a59d9d54297d5622ddde
+calls_run 16 check_calls 5 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result b75efd192769ce2aa92be3747ce9be77ab4eadad12e79fefcd4cf8d819d640be 2580 turns 31
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt b87ac735cd686f5533807d52cb2112c496316c2e4f51e24e8151b09d5340331e
+== s092
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s093
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))
+== s094
+om-enrol 1
+run 7eaf3b718cc8ef5c7438f0bbe0f4d35f15485f207f9bd59188c6c1941123a421
+plan 91fa8655b6e0ba854fdfb4c7c4a237e02714643e0292b69e00dada70096f5aa8
+accepted_by record b827c16e5a65f94b3164b4beeda866e816a27b3e6099273bdfad45c98f94af5c
+calls_run 13 check_calls 6 attempts 0
+left_out scripts_whose_status_is_masked 5 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result bdfd7d1d46fe7bae3ae08a20d2d2c01bf96fc6591a8df0d8f88dd69271b5c6dd 2360 turns 25
+atom failure-with-reason 810107afed737451b16001e25a2bf1a43a6f72e40538a5606745b4bfecf0a642 1798 turns 18,20
+count verified-result 1
+count invariant 0
+count failure-with-reason 1
+minted 2
+receipt c0e04e50dbe8879a3c8004d2f53226157f7ac284dc13cce6c560e6598d713224
+== s095
+om-enrol 1
+run 562fecd6fc3a890c233c84028fa800fcfa94923f71f04de67c1ceba6d1d600d6
+plan 2fa7a7112dbb9cc4a76f758cdf637bd8e310efc0a0d6225c50242d3941d34fe0
+accepted_by record deb329a096f9de82b833030974701f76d156f67a9d4a375945ccfb8d714dbb86
+calls_run 24 check_calls 7 attempts 0
+left_out scripts_whose_status_is_masked 7 scripts_passed_once_or_with_nothing_between 0 failures_followed_by_a_failure 0 failures_without_an_answer 0
+atom verified-result 50863e22c3b28dee45dbdfee9f4b17de04bc968062a52ced8315ca23f27115f0 2766 turns 28
+count verified-result 1
+count invariant 0
+count failure-with-reason 0
+minted 1
+receipt 17a72ac6c2f6583e7cc10b23bd62039b025dd0150dab0b60f70d3c559fb2c3c2
+== s096
+om-loop mind enrol: the run did not end in an accepted finish (outcome=Some(TurnsDone))

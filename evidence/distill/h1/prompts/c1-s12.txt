@@ -1,0 +1,3 @@
+The repository to work on is the workspace: read it with file_read, symbol_read and seam_walk, using paths relative to its root (for example crates/om-dag/src/lib.rs). The shell is not available. After you answer each question, call yield_turn alone with your answer as the reply; the next question follows. Call finish only after the last question.
+
+Read crates/om-memory and explain what is stored for a commit and how recall ranks entries.

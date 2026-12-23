@@ -22,14 +22,6 @@ use om_sched::record::Decision;
 use om_sched::types::{Request, SchedStats};
 use std::collections::BTreeMap;
 
-fn config(f: &Fixture, s: Shape, mode: Mode, policy: SchedPolicy, depth: u32) -> DriveConfig {
-    DriveConfig {
-        sched_policy: policy,
-        pipeline_depth: depth,
-        ..drive_config(f, s, mode)
-    }
-}
-
 /// What one run measured.
 struct Measured {
     steps: u64,
@@ -89,28 +81,6 @@ fn drive(
 }
 
 // ------------------------------------------------------------- H-SC-1
-
-/// P1's shape: 4-token pages, three running, token budget 16, prefill chunk
-/// 8, no prefix cache.
-fn p1_shape(pages: u32) -> Shape {
-    Shape {
-        pages,
-        max_running: 3,
-        max_seqs_per_step: 3,
-        token_budget: 16,
-        prefill_chunk: 8,
-        max_waiting: 64,
-        prefix_cache: false,
-    }
-}
-
-/// P1's requests, long first: one long (prompt 60, 24 new) and five short
-/// (prompt 12, 12 new).
-fn p1_long_first() -> Vec<Request> {
-    std::iter::once(request(1, prompt(1, 60), 24))
-        .chain((2..=6).map(|id| request(id, prompt(id as u32, 12), 12)))
-        .collect()
-}
 
 /// H-SC-1 as hypothesised: under `fcfs-reuse`, P1 at 24 pages with the long
 /// request first ends in at most 56 steps with at most 4 preemptions, no
@@ -214,21 +184,6 @@ fn agent_trace() -> Vec<Request> {
         }
     }
     out
-}
-
-/// The pool H-SC-1b is run at: 24 pages, two running, prefix cache on. A
-/// request here holds at most 7 pages and the cache fills within the first
-/// round, so every later admission evicts.
-fn trace_shape() -> Shape {
-    Shape {
-        pages: 24,
-        max_running: 2,
-        max_seqs_per_step: 2,
-        token_budget: 16,
-        prefill_chunk: 8,
-        max_waiting: 64,
-        prefix_cache: true,
-    }
 }
 
 /// H-SC-1b, the part this packet can test: on the synthetic agent trace at

@@ -1,0 +1,6 @@
+    Checking om-ir v0.1.0 (/c3/repo/crates/om-ir)
+    Checking serde v1.0.230
+    Checking om-engine-sys v0.1.0 (/c3/repo/crates/om-engine-sys)
+    Checking om-core v0.1.0 (/c3/repo/crates/om-core)
+    Checking om-discover v0.1.0 (/c3/repo/crates/om-discover)
+    Finished `dev` profile [unoptimized] target(s) in 3.31s

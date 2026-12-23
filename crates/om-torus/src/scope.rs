@@ -142,130 +142,170 @@ impl Tracker {
     pub fn push(&mut self, b: u8) {
         match self.lex {
             Lex::Normal => self.normal(b),
-            Lex::Slash => match b {
-                b'/' => self.lex = Lex::LineComment,
-                b'*' => {
-                    self.lex = Lex::Block {
-                        depth: 1,
-                        star: false,
-                        slash: false,
-                    }
-                }
-                _ => {
-                    self.lex = Lex::Normal;
-                    self.sig(Prev::Other);
-                    self.normal(b);
-                }
-            },
-            Lex::LineComment => {
-                if b == b'\n' {
-                    self.lex = Lex::Normal;
-                }
-            }
-            Lex::Block { depth, star, slash } => {
-                self.lex = if star && b == b'/' {
-                    if depth == 1 {
-                        Lex::Normal
-                    } else {
-                        Lex::Block {
-                            depth: depth - 1,
-                            star: false,
-                            slash: false,
-                        }
-                    }
-                } else if slash && b == b'*' {
-                    Lex::Block {
-                        depth: depth + 1,
-                        star: false,
-                        slash: false,
-                    }
-                } else {
-                    Lex::Block {
-                        depth,
-                        star: b == b'*',
-                        slash: b == b'/',
-                    }
-                };
-            }
-            Lex::Str { esc } => {
-                self.lex = if esc {
-                    Lex::Str { esc: false }
-                } else if b == b'\\' {
-                    Lex::Str { esc: true }
-                } else if b == b'"' {
-                    self.sig(Prev::Ident);
-                    Lex::Normal
-                } else {
-                    Lex::Str { esc: false }
-                };
-            }
-            Lex::RawOpen(n) => {
-                self.lex = match b {
-                    b'#' => Lex::RawOpen(n + 1),
-                    b'"' => Lex::Raw { n, closing: None },
-                    _ => {
-                        // `r#ident` (a raw identifier) or stray: back to Normal.
-                        self.lex = Lex::Normal;
-                        self.normal(b);
-                        return;
-                    }
-                };
-            }
-            Lex::Raw { n, closing } => {
-                self.lex = match (closing, b) {
-                    (_, b'"') if n == 0 => {
-                        self.sig(Prev::Ident);
-                        Lex::Normal
-                    }
-                    (_, b'"') => Lex::Raw {
-                        n,
-                        closing: Some(0),
-                    },
-                    (Some(k), b'#') if k + 1 == n => {
-                        self.sig(Prev::Ident);
-                        Lex::Normal
-                    }
-                    (Some(k), b'#') => Lex::Raw {
-                        n,
-                        closing: Some(k + 1),
-                    },
-                    _ => Lex::Raw { n, closing: None },
-                };
-            }
-            Lex::Quote => {
-                self.lex = if b == b'\\' {
-                    Lex::CharEsc { esc: true }
-                } else {
-                    self.word.clear();
-                    self.word.push(b);
-                    Lex::QuoteOne
-                };
-            }
-            Lex::QuoteOne => {
-                if b == b'\'' {
-                    self.word.clear();
-                    self.lex = Lex::Normal;
-                    self.sig(Prev::Ident);
-                } else if (b & 0xC0) == 0x80 && !self.word[0].is_ascii() {
-                    // A multi-byte char: keep reading it.
-                    self.word.push(b);
-                } else {
-                    // A lifetime: the word continues as an identifier.
-                    self.lex = Lex::Normal;
-                    self.normal(b);
+            Lex::Slash => self.slash(b),
+            Lex::LineComment => self.line_comment(b),
+            Lex::Block { .. } => self.block(b),
+            Lex::Str { .. } => self.string(b),
+            Lex::RawOpen(_) => self.raw_open(b),
+            Lex::Raw { .. } => self.raw(b),
+            Lex::Quote => self.quote(b),
+            Lex::QuoteOne => self.quote_one(b),
+            Lex::CharEsc { .. } => self.char_esc(b),
+        }
+    }
+
+    fn slash(&mut self, b: u8) {
+        match b {
+            b'/' => self.lex = Lex::LineComment,
+            b'*' => {
+                self.lex = Lex::Block {
+                    depth: 1,
+                    star: false,
+                    slash: false,
                 }
             }
-            Lex::CharEsc { esc } => {
-                self.lex = if esc {
-                    Lex::CharEsc { esc: false }
-                } else if b == b'\'' {
-                    self.sig(Prev::Ident);
-                    Lex::Normal
-                } else {
-                    Lex::CharEsc { esc: b == b'\\' }
-                };
+            _ => {
+                self.lex = Lex::Normal;
+                self.sig(Prev::Other);
+                self.normal(b);
             }
         }
+    }
+
+    fn line_comment(&mut self, b: u8) {
+        if b == b'\n' {
+            self.lex = Lex::Normal;
+        }
+    }
+
+    fn block(&mut self, b: u8) {
+        let (depth, star, slash) = match self.lex {
+            Lex::Block { depth, star, slash } => (depth, star, slash),
+            _ => return,
+        };
+        self.lex = if star && b == b'/' {
+            if depth == 1 {
+                Lex::Normal
+            } else {
+                Lex::Block {
+                    depth: depth - 1,
+                    star: false,
+                    slash: false,
+                }
+            }
+        } else if slash && b == b'*' {
+            Lex::Block {
+                depth: depth + 1,
+                star: false,
+                slash: false,
+            }
+        } else {
+            Lex::Block {
+                depth,
+                star: b == b'*',
+                slash: b == b'/',
+            }
+        };
+    }
+
+    fn string(&mut self, b: u8) {
+        let esc = match self.lex {
+            Lex::Str { esc } => esc,
+            _ => false,
+        };
+        self.lex = if esc {
+            Lex::Str { esc: false }
+        } else if b == b'\\' {
+            Lex::Str { esc: true }
+        } else if b == b'"' {
+            self.sig(Prev::Ident);
+            Lex::Normal
+        } else {
+            Lex::Str { esc: false }
+        };
+    }
+
+    fn raw_open(&mut self, b: u8) {
+        let n = match self.lex {
+            Lex::RawOpen(n) => n,
+            _ => return,
+        };
+        self.lex = match b {
+            b'#' => Lex::RawOpen(n + 1),
+            b'"' => Lex::Raw { n, closing: None },
+            _ => {
+                // `r#ident` (a raw identifier) or stray: back to Normal.
+                self.lex = Lex::Normal;
+                self.normal(b);
+                return;
+            }
+        };
+    }
+
+    fn raw(&mut self, b: u8) {
+        let (n, closing) = match self.lex {
+            Lex::Raw { n, closing } => (n, closing),
+            _ => return,
+        };
+        self.lex = match (closing, b) {
+            (_, b'"') if n == 0 => {
+                self.sig(Prev::Ident);
+                Lex::Normal
+            }
+            (_, b'"') => Lex::Raw {
+                n,
+                closing: Some(0),
+            },
+            (Some(k), b'#') if k + 1 == n => {
+                self.sig(Prev::Ident);
+                Lex::Normal
+            }
+            (Some(k), b'#') => Lex::Raw {
+                n,
+                closing: Some(k + 1),
+            },
+            _ => Lex::Raw { n, closing: None },
+        };
+    }
+
+    fn quote(&mut self, b: u8) {
+        self.lex = if b == b'\\' {
+            Lex::CharEsc { esc: true }
+        } else {
+            self.word.clear();
+            self.word.push(b);
+            Lex::QuoteOne
+        };
+    }
+
+    fn quote_one(&mut self, b: u8) {
+        if b == b'\'' {
+            self.word.clear();
+            self.lex = Lex::Normal;
+            self.sig(Prev::Ident);
+        } else if (b & 0xC0) == 0x80 && !self.word[0].is_ascii() {
+            // A multi-byte char: keep reading it.
+            self.word.push(b);
+        } else {
+            // A lifetime: the word continues as an identifier.
+            self.lex = Lex::Normal;
+            self.normal(b);
+        }
+    }
+
+    fn char_esc(&mut self, b: u8) {
+        let esc = match self.lex {
+            Lex::CharEsc { esc } => esc,
+            _ => false,
+        };
+        self.lex = if esc {
+            Lex::CharEsc { esc: false }
+        } else if b == b'\'' {
+            self.sig(Prev::Ident);
+            Lex::Normal
+        } else {
+            Lex::CharEsc { esc: b == b'\\' }
+        };
     }
 
     fn end_word(&mut self) {

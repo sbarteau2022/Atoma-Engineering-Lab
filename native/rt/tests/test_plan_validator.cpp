@@ -332,8 +332,18 @@ RT_TEST(rejects_flags_and_reserved) {
     REJECTS(f.seqs[1].reserved = 1);
 }
 
-RT_TEST(rejects_emit_logits_not_bool) {
-    REJECTS(f.seqs[0].emit_logits = 2);
+RT_TEST(rejects_emit_logits_past_the_hidden_state_value) {
+    REJECTS(f.seqs[0].emit_logits = 3);
+    // 2 (logits and hidden state) is taken alone, never with drafts.
+    Fixture alone = base_recurrent();
+    alone.seqs[0].emit_logits = 2;
+    validate(alone);
+    Fixture drafted = base_recurrent();
+    drafted.drafts.assign(1, 3);
+    drafted.seqs[0].draft_count = 1;
+    drafted.seqs[0].emit_logits = 1;
+    validate(drafted);
+    REJECTS(f.seqs[0].emit_logits = 2; f.drafts.assign(1, 3); f.seqs[0].draft_count = 1);
     REJECTS(f.seqs[0].emit_logits = 0xFFFFFFFFu);
 }
 

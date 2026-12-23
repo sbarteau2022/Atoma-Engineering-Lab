@@ -40,6 +40,7 @@ pub mod relay;
 pub mod relay_report;
 mod reply;
 mod sse;
+pub mod tap;
 pub mod text;
 mod tools;
 pub mod width_store;

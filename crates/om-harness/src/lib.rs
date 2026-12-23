@@ -98,6 +98,7 @@
 compile_error!("om-harness hands raw byte paths to the operating system and builds only on unix");
 
 pub mod agent;
+pub mod coord;
 pub mod digest;
 pub mod engine;
 pub mod engineering;
@@ -122,7 +123,9 @@ pub use agent::{
     LOOP_LOG_MAGIC, LOOP_LOG_VERSION,
 };
 pub use agent::{file_key, ListFault, Listing, WorkspaceFault, WorkspacePort};
-pub use digest::{empty_output_digest, judge_digest, plan_digest, sha256, JUDGE_DIGEST_SCHEME};
+pub use digest::{
+    argv_digest, empty_output_digest, judge_digest, plan_digest, sha256, JUDGE_DIGEST_SCHEME,
+};
 pub use engine::{Engine, Escalation, NotCarried, PacketReport, RunReport};
 pub use executor::{
     check_label, CallLimits, Execution, Executor, ExecutorKind, ProcessConfig, ProcessExecutor,

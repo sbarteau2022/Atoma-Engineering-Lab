@@ -1,0 +1,58 @@
+diff --git a/crates/om-freeze/tests/common/mod.rs b/crates/om-freeze/tests/common/mod.rs
+new file mode 100644
+index 00000000..07e44ff0
+--- /dev/null
++++ b/crates/om-freeze/tests/common/mod.rs
+@@ -0,0 +1,12 @@
++//! Shared helpers for the `om-freeze` integration tests.
++//!
++//! Provenance: written in this repository (packet P7-04, ONE_MIND.md §8.4.3).
++
++use std::path::PathBuf;
++
++pub fn repo_root() -> PathBuf {
++    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
++        .join("../..")
++        .canonicalize()
++        .unwrap()
++}
+diff --git a/crates/om-freeze/tests/freeze.rs b/crates/om-freeze/tests/freeze.rs
+index 7f2ed610..e7cb9d4a 100644
+--- a/crates/om-freeze/tests/freeze.rs
++++ b/crates/om-freeze/tests/freeze.rs
+@@ -13,12 +13,8 @@ use std::process::Command;
+ use std::sync::atomic::{AtomicU64, Ordering};
+ use std::time::{SystemTime, UNIX_EPOCH};
+ 
+-fn repo_root() -> PathBuf {
+-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+-        .join("../..")
+-        .canonicalize()
+-        .unwrap()
+-}
++mod common;
++use common::repo_root;
+ 
+ fn read_doc() -> String {
+     fs::read_to_string(repo_root().join("ONE_MIND.md")).unwrap()
+diff --git a/crates/om-freeze/tests/holes.rs b/crates/om-freeze/tests/holes.rs
+index 0adaf64e..8d0f195b 100644
+--- a/crates/om-freeze/tests/holes.rs
++++ b/crates/om-freeze/tests/holes.rs
+@@ -5,14 +5,9 @@
+ 
+ use om_freeze::{check_holes, hole_codes};
+ use std::fs;
+-use std::path::PathBuf;
+ 
+-fn repo_root() -> PathBuf {
+-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+-        .join("../..")
+-        .canonicalize()
+-        .unwrap()
+-}
++mod common;
++use common::repo_root;
+ 
+ fn read_doc() -> String {
+     fs::read_to_string(repo_root().join("ONE_MIND.md")).unwrap()

@@ -1,0 +1,335 @@
+diff --git a/crates/om-harness-model/tests/suite/code4_symbols.rs b/crates/om-harness-model/tests/suite/code4_symbols.rs
+index 4c37101..8a157cb 100644
+--- a/crates/om-harness-model/tests/suite/code4_symbols.rs
++++ b/crates/om-harness-model/tests/suite/code4_symbols.rs
+@@ -11,7 +11,6 @@
+ 
+ use super::common::*;
+ use om_harness::{replay_loop, DirStore, LoopLog};
+-use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{CallRefusal, CodeFault, Disposition, EntryKind, LoopPlan};
+ use std::path::{Path, PathBuf};
+ use std::process::{Command, Output};
+@@ -146,15 +145,6 @@ fn graph_digest(printed: &str) -> String {
+     rest[..64].to_string()
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+ /// The line a build states about C-family files: the feature decides it.
+ fn c_family_line() -> &'static str {
+     if cfg!(feature = "c-family") {
+@@ -713,11 +703,11 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
+     assert_eq!(&plan.encode()[12..14], &[11, 0]);
+     assert!(plan.parts().policy.live.is_some());
+     let policy = plan.parts().policy.code.as_ref().unwrap();
+-    assert_eq!(policy.graph, hex(&code));
++    assert_eq!(policy.graph, hex_unchecked(&code));
+     assert_eq!(policy.c_family, cfg!(feature = "c-family"));
+     assert_eq!(policy.max_seams, 8);
+ 
+-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
++    let head = hex_unchecked(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+     let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
+     // Replay asks no code port and no workspace: the store alone.
+     let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+@@ -736,7 +726,7 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
+         Disposition::SymbolRead {
+             graph, start, end, ..
+         } => {
+-            assert_eq!(*graph, hex(&code));
++            assert_eq!(*graph, hex_unchecked(&code));
+             assert_eq!((*start, *end), (0, 31));
+         }
+         other => panic!("{other:?}"),
+@@ -748,7 +738,7 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
+             listed,
+             ..
+         } => {
+-            assert_eq!(*graph, hex(&code));
++            assert_eq!(*graph, hex_unchecked(&code));
+             // Thirteen seams, the plan's bound of eight listed.
+             assert_eq!((*seams, *listed), (13, 8));
+         }
+@@ -758,7 +748,7 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
+         dispositions[2],
+         Disposition::Refused(CallRefusal::CodeRefused {
+             fault: CodeFault::NoSuchSymbol,
+-            graph: hex(&code),
++            graph: hex_unchecked(&code),
+         })
+     );
+ 
+diff --git a/crates/om-harness-model/tests/suite/common/mod.rs b/crates/om-harness-model/tests/suite/common/mod.rs
+index 6ce31e1..e6ac527 100644
+--- a/crates/om-harness-model/tests/suite/common/mod.rs
++++ b/crates/om-harness-model/tests/suite/common/mod.rs
+@@ -44,6 +44,28 @@ pub fn sha(bytes: &[u8]) -> Digest32 {
+     Digest32(Sha256::digest(bytes).into())
+ }
+ 
++/// A digest from 64 hex digits (after trimming), panicking if the length is
++/// not 64.
++pub fn hex(text: &str) -> Digest32 {
++    let text = text.trim();
++    assert_eq!(text.len(), 64, "{text}");
++    let mut out = [0u8; 32];
++    for (i, b) in out.iter_mut().enumerate() {
++        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
++    }
++    Digest32(out)
++}
++
++/// A digest from hex digits (after trimming), without a length check.
++pub fn hex_unchecked(text: &str) -> Digest32 {
++    let text = text.trim();
++    let mut out = [0u8; 32];
++    for (i, b) in out.iter_mut().enumerate() {
++        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
++    }
++    Digest32(out)
++}
++
+ /// Builds one target of `package` (`flag` is `--example` or `--bin`, `kind`
+ /// the word cargo reports for it) with the cargo that runs the tests and
+ /// returns the path cargo itself reports for the built program. Nothing
+diff --git a/crates/om-harness-model/tests/suite/ctx1b_options.rs b/crates/om-harness-model/tests/suite/ctx1b_options.rs
+index 152316e..097b68d 100644
+--- a/crates/om-harness-model/tests/suite/ctx1b_options.rs
++++ b/crates/om-harness-model/tests/suite/ctx1b_options.rs
+@@ -14,7 +14,6 @@
+ 
+ use super::common::*;
+ use om_harness::{replay_loop, DeliverableStore, DirStore, LoopLog};
+-use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+     CallRefusal, Disposition, EntryKind, LoopOutcome, LoopPlan, ResetBody, ResetPolicy, TurnBody,
+ };
+@@ -51,16 +50,6 @@ fn task_file(dir: &TempDir) -> PathBuf {
+     path
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    assert_eq!(text.len(), 64, "{text}");
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+ /// The plan and the verified log; replay from the store alone reaches the
+ /// same head.
+ fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+diff --git a/crates/om-harness-model/tests/suite/ctx2_options.rs b/crates/om-harness-model/tests/suite/ctx2_options.rs
+index 27172c3..43b7d0b 100644
+--- a/crates/om-harness-model/tests/suite/ctx2_options.rs
++++ b/crates/om-harness-model/tests/suite/ctx2_options.rs
+@@ -17,7 +17,6 @@ use om_harness::agent::graph;
+ use om_harness::agent::sitrep::{facts_from_folder, graph_from_folder};
+ use om_harness::{replay_loop, DirStore, LoopLog, WorkspaceFault, WorkspacePort};
+ use om_harness_model::DirWorkspace;
+-use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+     Disposition, EntryKind, Exclusion, GraphPolicy, HandedBody, LoopPlan, TurnBody, WorkspaceRef,
+ };
+@@ -56,16 +55,6 @@ fn task_file(dir: &TempDir) -> PathBuf {
+     path
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    assert_eq!(text.len(), 64, "{text}");
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+ fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+     let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+     let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+diff --git a/crates/om-harness-model/tests/suite/ctx3_slices.rs b/crates/om-harness-model/tests/suite/ctx3_slices.rs
+index d9d1d66..5b4d4a7 100644
+--- a/crates/om-harness-model/tests/suite/ctx3_slices.rs
++++ b/crates/om-harness-model/tests/suite/ctx3_slices.rs
+@@ -15,7 +15,6 @@ use super::common::*;
+ use om_harness::agent::slice::Manifest;
+ use om_harness::{replay_loop, DirStore, LoopLog, WorkspaceFault, WorkspacePort};
+ use om_harness_model::DirWorkspace;
+-use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+     CallRefusal, Disposition, EntryKind, Exclusion, LoopPlan, PathFault, SliceRef,
+ };
+@@ -327,15 +326,6 @@ fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
+     format!("call\t{id}\t{tool}\t{args}")
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+ /// H-SL-5 through the command: a run under `--slice` carries the slice the
+ /// check resolved, reads its boundary, is refused a file outside its slice
+ /// without the folder being asked, and replays; a workspace that is no
+@@ -352,7 +342,7 @@ fn h_sl_5_a_run_under_slice_reads_only_its_slice() {
+     let b_digest = check
+         .lines()
+         .find_map(|l| l.strip_prefix("slice packet-b sha256="))
+-        .map(|rest| hex(&rest[..64]))
++        .map(|rest| hex_unchecked(&rest[..64]))
+         .unwrap();
+     let peer = Peer::start(&[
+         &json_call("c1", "file_read", serde_json::json!({"path": "ledger.md"})),
+@@ -405,7 +395,7 @@ fn h_sl_5_a_run_under_slice_reads_only_its_slice() {
+         slice.boundary,
+         [b"ledger.md".to_vec(), b"tests/suite/main.rs".to_vec()]
+     );
+-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
++    let head = hex_unchecked(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+     let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
+     let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+     assert_eq!(again.log.head(), head);
+diff --git a/crates/om-harness-model/tests/suite/har_args.rs b/crates/om-harness-model/tests/suite/har_args.rs
+index e678743..6938d30 100644
+--- a/crates/om-harness-model/tests/suite/har_args.rs
++++ b/crates/om-harness-model/tests/suite/har_args.rs
+@@ -41,16 +41,6 @@ fn ok(result: &Output) {
+     );
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    assert_eq!(text.len(), 64, "{text}");
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+ fn task(dir: &TempDir) -> PathBuf {
+     let path = dir.path().join("task.txt");
+     std::fs::write(
+diff --git a/crates/om-harness-model/tests/suite/har_live.rs b/crates/om-harness-model/tests/suite/har_live.rs
+index b5f6369..fa6f6e5 100644
+--- a/crates/om-harness-model/tests/suite/har_live.rs
++++ b/crates/om-harness-model/tests/suite/har_live.rs
+@@ -10,7 +10,6 @@
+ 
+ use super::common::*;
+ use om_harness::{replay_loop, DirStore, LoopLog};
+-use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+     CallRefusal, Disposition, EntryKind, LoopPlan, NoticeRole, SkipCause, TurnBody, TurnShape,
+ };
+@@ -39,16 +38,6 @@ fn ok(result: &Output) {
+     );
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    assert_eq!(text.len(), 64, "{text}");
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+ fn task(dir: &TempDir) -> PathBuf {
+     let path = dir.path().join("task.txt");
+     std::fs::write(&path, "Say what the two commands print.").unwrap();
+diff --git a/crates/om-harness-model/tests/suite/hw1_options.rs b/crates/om-harness-model/tests/suite/hw1_options.rs
+index 06343fb..160942a 100644
+--- a/crates/om-harness-model/tests/suite/hw1_options.rs
++++ b/crates/om-harness-model/tests/suite/hw1_options.rs
+@@ -45,16 +45,6 @@ fn task_file(dir: &TempDir, text: &str) -> PathBuf {
+     path
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    assert_eq!(text.len(), 64, "{text}");
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+ /// The plan and the verified log of a run directory, and the replay of the
+ /// one from the other with the store the run left.
+ fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+diff --git a/crates/om-harness-model/tests/suite/loop2_options.rs b/crates/om-harness-model/tests/suite/loop2_options.rs
+index f8c8029..d7eaafb 100644
+--- a/crates/om-harness-model/tests/suite/loop2_options.rs
++++ b/crates/om-harness-model/tests/suite/loop2_options.rs
+@@ -9,7 +9,6 @@
+ 
+ use super::common::*;
+ use om_harness::{replay_loop, DirStore, LoopLog};
+-use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+     CallRefusal, Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, LoopPlan, NoteKind,
+     TurnBody,
+@@ -44,16 +43,6 @@ fn task_file(dir: &TempDir) -> PathBuf {
+     path
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    assert_eq!(text.len(), 64, "{text}");
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+ /// The plan, the verified log, and the head replay reaches from the store
+ /// the run left (nothing else: no endpoint, no executor, no memory).
+ fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+diff --git a/crates/om-harness-model/tests/suite/turn_options.rs b/crates/om-harness-model/tests/suite/turn_options.rs
+index d4b1c5b..512feb9 100644
+--- a/crates/om-harness-model/tests/suite/turn_options.rs
++++ b/crates/om-harness-model/tests/suite/turn_options.rs
+@@ -14,7 +14,6 @@
+ use super::common::*;
+ use om_harness::{replay_loop, DirStore, LoopLog};
+ use om_harness_model::turns_file::write_turns;
+-use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+     Disposition, EntryKind, LoopOutcome, LoopPlan, ToolTarget, TurnFrom, TurnSource, YieldNext,
+ };
+@@ -61,16 +60,6 @@ fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
+     format!("call\t{id}\t{tool}\t{args}")
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    assert_eq!(text.len(), 64, "{text}");
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+ fn files(dir: &TempDir) -> (PathBuf, PathBuf) {
+     let task = dir.path().join("task.txt");
+     std::fs::write(&task, TASK).unwrap();

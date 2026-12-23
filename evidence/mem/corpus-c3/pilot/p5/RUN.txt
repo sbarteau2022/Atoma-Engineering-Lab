@@ -1,0 +1,4 @@
+session s001 model=Beam-1.0-501B-A23B window=131072 workspace_commit=9d1768938deefbb88d00df0332076492084451d4e6ba9162348d4275c0f85cb0
+focus dedupe om-freeze repo_root crates/om-freeze/tests/freeze.rs crates/om-freeze/tests/holes.rs
+commit 1d4fddea
+start 2026-12-21T18:55:32Z end 2026-12-21T18:58:17Z om-loop exit 0 verify exit 0

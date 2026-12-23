@@ -1,0 +1,189 @@
+diff --git a/crates/om-ir/src/core.rs b/crates/om-ir/src/core.rs
+index ed97f9d..fa5c184 100644
+--- a/crates/om-ir/src/core.rs
++++ b/crates/om-ir/src/core.rs
+@@ -1456,6 +1456,14 @@ fn check_complete(p: &IdentityParts) -> Result<(), OmError> {
+     let site = "core.identity";
+     let reference = p.profile.kernel_family == KernelFamily::CpuReference;
+     let g = &p.geometry;
++    check_geometry_basics(g, site)?;
++    check_model_level_fields(g, p.profile.kernel_family, site)?;
++    check_layers(g, reference, site)?;
++    check_elements(p, site)?;
++    Ok(())
++}
++
++fn check_geometry_basics(g: &Geometry, site: &str) -> Result<(), OmError> {
+     if g.layers.is_empty() || g.layers.len() > MAX_LAYERS {
+         return Err(refuse(
+             site,
+@@ -1473,6 +1481,15 @@ fn check_complete(p: &IdentityParts) -> Result<(), OmError> {
+             hole_detail(format_args!("geometry.{field}"), field.supplied_by()),
+         ));
+     }
++    Ok(())
++}
++
++fn check_model_level_fields(
++    g: &Geometry,
++    kernel_family: KernelFamily,
++    site: &str,
++) -> Result<(), OmError> {
++    let reference = kernel_family == KernelFamily::CpuReference;
+     // A model-level field that does not exist is accepted only for the one
+     // kernel family whose numbers are not a transformer's.
+     let model_level: [(&str, bool); 6] = [
+@@ -1488,75 +1505,97 @@ fn check_complete(p: &IdentityParts) -> Result<(), OmError> {
+             return Err(refuse(
+                 site,
+                 "a model-level field is not applicable, which only the CPU reference executor may state",
+-                format!("field=geometry.{name}, kernel_family={}", p.profile.kernel_family.name()),
++                format!("field=geometry.{name}, kernel_family={}", kernel_family.name()),
+             ));
+         }
+     }
++    Ok(())
++}
++
++fn check_layers(g: &Geometry, reference: bool, site: &str) -> Result<(), OmError> {
+     for (i, l) in g.layers.iter().enumerate() {
+-        let attention = l.kind.is_attention();
+-        let per_layer: [(LayerField, bool, bool); 3] = [
+-            (
+-                LayerField::QHeads,
+-                l.q_heads.is_known(),
+-                l.q_heads.is_not_applicable(),
+-            ),
+-            (
+-                LayerField::AttnScale,
+-                l.attn_scale.is_known(),
+-                l.attn_scale.is_not_applicable(),
+-            ),
+-            (
+-                LayerField::Position,
+-                l.position.is_known(),
+-                l.position.is_not_applicable(),
+-            ),
+-        ];
+-        for (field, known, na) in per_layer {
+-            let ok = if attention { known } else { na };
+-            if !ok {
+-                return Err(refuse(
+-                    site,
+-                    if attention {
+-                        "an attention layer must state this field"
+-                    } else {
+-                        "a layer without attention has no value for this field"
+-                    },
+-                    format!(
+-                        "field=geometry.layers[{i}].{}, kind={}",
+-                        field.name(),
+-                        kind_name(l.kind)
+-                    ),
+-                ));
+-            }
+-        }
+-        let moe = l.ffn == FfnKind::Moe;
+-        let experts_ok = if moe {
+-            l.experts.is_known() || (reference && l.experts.is_not_applicable())
+-        } else {
+-            l.experts.is_not_applicable()
+-        };
+-        if !experts_ok {
++        check_layer(i, l, reference, site)?;
++    }
++    Ok(())
++}
++
++fn check_layer(
++    index: usize,
++    layer: &LayerGeometry,
++    reference: bool,
++    site: &str,
++) -> Result<(), OmError> {
++    let attention = layer.kind.is_attention();
++    let per_layer: [(LayerField, bool, bool); 3] = [
++        (
++            LayerField::QHeads,
++            layer.q_heads.is_known(),
++            layer.q_heads.is_not_applicable(),
++        ),
++        (
++            LayerField::AttnScale,
++            layer.attn_scale.is_known(),
++            layer.attn_scale.is_not_applicable(),
++        ),
++        (
++            LayerField::Position,
++            layer.position.is_known(),
++            layer.position.is_not_applicable(),
++        ),
++    ];
++    for (field, known, na) in per_layer {
++        let ok = if attention { known } else { na };
++        if !ok {
+             return Err(refuse(
+                 site,
+-                if moe {
+-                    "a mixture-of-experts layer must state its experts"
++                if attention {
++                    "an attention layer must state this field"
+                 } else {
+-                    "a layer without a mixture of experts has none to state"
++                    "a layer without attention has no value for this field"
+                 },
+-                format!("field=geometry.layers[{i}].experts, ffn={}", l.ffn.name()),
++                format!(
++                    "field=geometry.layers[{index}].{}, kind={}",
++                    field.name(),
++                    kind_name(layer.kind)
++                ),
+             ));
+         }
+-        if let Fact::Known(e) = l.experts {
+-            if e.count == 0 || e.top_k == 0 || e.top_k > e.count {
+-                return Err(refuse(
+-                    site,
+-                    "the experts are not a valid top-k selection",
+-                    format!("layer={i}, count={}, top_k={}", e.count, e.top_k),
+-                ));
+-            }
++    }
++    let moe = layer.ffn == FfnKind::Moe;
++    let experts_ok = if moe {
++        layer.experts.is_known() || (reference && layer.experts.is_not_applicable())
++    } else {
++        layer.experts.is_not_applicable()
++    };
++    if !experts_ok {
++        return Err(refuse(
++            site,
++            if moe {
++                "a mixture-of-experts layer must state its experts"
++            } else {
++                "a layer without a mixture of experts has none to state"
++            },
++            format!(
++                "field=geometry.layers[{index}].experts, ffn={}",
++                layer.ffn.name()
++            ),
++        ));
++    }
++    if let Fact::Known(e) = layer.experts {
++        if e.count == 0 || e.top_k == 0 || e.top_k > e.count {
++            return Err(refuse(
++                site,
++                "the experts are not a valid top-k selection",
++                format!("layer={index}, count={}, top_k={}", e.count, e.top_k),
++            ));
+         }
+     }
++    Ok(())
++}
++
++fn check_elements(p: &IdentityParts, site: &str) -> Result<(), OmError> {
+     let e = &p.elements;
++    let g = &p.geometry;
+     if let Err(field) = e.fields() {
+         return Err(refuse(
+             site,

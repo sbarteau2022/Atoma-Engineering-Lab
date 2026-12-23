@@ -4,12 +4,14 @@
 //! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
 //! recorder").
 
+use om_harness::{replay_loop, DirStore, LoopLog};
 use om_harness_model::{HttpConfig, HttpModelPort};
 use om_ir::harness::Digest32;
+use om_ir::harness_loop::{EntryKind, LoopPlan, TurnBody};
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
@@ -40,8 +42,43 @@ impl Drop for TempDir {
     }
 }
 
+/// Writes the standard pump task text to `task.txt` in `dir` and returns its path.
+pub fn task_file(dir: &TempDir) -> PathBuf {
+    let path = dir.path().join("task.txt");
+    std::fs::write(&path, "Look at the pump and say what is wrong.").unwrap();
+    path
+}
+
 pub fn sha(bytes: &[u8]) -> Digest32 {
     Digest32(Sha256::digest(bytes).into())
+}
+
+/// A digest from 64 hex digits (after trimming), panicking if the length is
+/// not 64.
+pub fn hex(text: &str) -> Digest32 {
+    let text = text.trim();
+    assert_eq!(text.len(), 64, "{text}");
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+    }
+    Digest32(out)
+}
+
+/// A digest from hex digits (after trimming), without a length check.
+pub fn hex_unchecked(text: &str) -> Digest32 {
+    let text = text.trim();
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+    }
+    Digest32(out)
+}
+
+pub fn write(root: &Path, path: &str, text: &str) {
+    let full = root.join(path);
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    std::fs::write(full, text).unwrap();
 }
 
 /// Builds one target of `package` (`flag` is `--example` or `--bin`, `kind`
@@ -125,6 +162,39 @@ pub fn mcp_server_path() -> PathBuf {
 
 pub fn recorder_path() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_om-loop"))
+}
+
+/// Runs `om-loop index` over `out` into `dir/telemetry.db`, once plain and
+/// once with `--verify`, asserting both succeed. Shared by the option suites
+/// that exercise indexing after a recorded run.
+pub fn indexed(dir: &TempDir, out: &Path) {
+    let db = dir.path().join("telemetry.db");
+    for flags in [&[][..], &["--verify"][..]] {
+        let done = Command::new(recorder_path())
+            .arg("index")
+            .args(flags)
+            .arg(&db)
+            .arg(out)
+            .output()
+            .unwrap();
+        assert!(
+            done.status.success(),
+            "status={} stdout={} stderr={}",
+            done.status,
+            String::from_utf8_lossy(&done.stdout),
+            String::from_utf8_lossy(&done.stderr)
+        );
+    }
+}
+
+pub fn record(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+    Command::new(recorder_path())
+        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+        .arg(out)
+        .args(extra)
+        .arg(task)
+        .output()
+        .expect("the recorder did not start")
 }
 
 /// A running protocol peer (see `examples/protocol_peer.rs`): a real server
@@ -211,4 +281,100 @@ pub fn dead_base() -> String {
     let addr = listener.local_addr().unwrap();
     drop(listener);
     format!("http://{addr}")
+}
+
+/// Asserts that `result` exited with `code` and returns its stderr.
+pub fn refused(result: &Output, code: i32) -> String {
+    assert_eq!(
+        result.status.code(),
+        Some(code),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    String::from_utf8(result.stderr.clone()).unwrap()
+}
+
+/// Asserts that `result` succeeded, printing its output on failure.
+pub fn ok(result: &Output) {
+    assert!(
+        result.status.success(),
+        "status={} stdout={} stderr={}",
+        result.status,
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+/// Asserts that `result` succeeded and returns its stdout as a string.
+pub fn ok_stdout(result: &Output) -> String {
+    assert!(
+        result.status.success(),
+        "status={} stdout={} stderr={}",
+        result.status,
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    String::from_utf8(result.stdout.clone()).unwrap()
+}
+
+pub fn messages(body: &[u8]) -> Vec<serde_json::Value> {
+    let v: serde_json::Value = serde_json::from_slice(body).unwrap();
+    v["messages"].as_array().unwrap().clone()
+}
+
+/// Shared copy of the `om_loop` helper used by the option test modules that
+/// drive `om-loop` with a fixed context window and a token ceiling.
+pub fn om_loop_ceiling(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+    Command::new(recorder_path())
+        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+        .arg(out)
+        .args(["--context-window", "8192", "--token-ceiling", "200000"])
+        .args(extra)
+        .arg(task)
+        .output()
+        .expect("om-loop did not start")
+}
+
+/// Shared copy of the `om_loop` helper used by the option test modules that
+/// drive `om-loop` with a fixed context window and unlimited tokens.
+pub fn om_loop_unlimited(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+    Command::new(recorder_path())
+        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+        .arg(out)
+        .args(["--context-window", "8192", "--tokens-unlimited"])
+        .args(extra)
+        .arg(task)
+        .output()
+        .expect("om-loop did not start")
+}
+
+/// Shared copy of the `om_loop` helper used by the modules that pass the
+/// full argument list straight to `om-loop`.
+pub fn om_loop_args(args: &[&str]) -> Output {
+    Command::new(recorder_path())
+        .args(args)
+        .output()
+        .expect("om-loop did not start")
+}
+
+/// The `TurnBody` entries of a verified log, in order.
+pub fn turns(log: &LoopLog) -> Vec<TurnBody> {
+    log.entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Turn(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The plan and the verified log of a run folder, replayed from its store.
+pub fn read_run(out: &std::path::Path) -> (LoopPlan, LoopLog) {
+    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
+    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+    assert_eq!(again.log.head(), head, "replay gave another chain");
+    (plan, log)
 }

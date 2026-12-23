@@ -1,0 +1,428 @@
+diff --git a/crates/om-harness/src/agent/sitrep.rs b/crates/om-harness/src/agent/sitrep.rs
+index 8d254754..42a55fe1 100644
+--- a/crates/om-harness/src/agent/sitrep.rs
++++ b/crates/om-harness/src/agent/sitrep.rs
+@@ -3243,6 +3243,238 @@ fn facts_at<S: DeliverableStore + ?Sized>(
+ /// The readback gate and the report recall of one call (packet CTX-1b),
+ /// checked against the resets so far. `reset_facts` holds, in a deep
+ /// pass, the facts each reset was rendered from.
++#[allow(clippy::too_many_arguments)]
++fn reset_due(resets: &[ResetFact]) -> Option<u32> {
++    resets
++        .last()
++        .filter(|r| r.restated.is_none())
++        .map(|r| r.number)
++}
++
++fn restate_tool_name(policy: &PolicyFact) -> Option<&[u8]> {
++    policy.reset.as_ref().map(|r| r.restate_tool.as_slice())
++}
++
++fn recall_tool_name(policy: &PolicyFact) -> Option<&[u8]> {
++    policy
++        .reset
++        .as_ref()
++        .and_then(|r| r.report_recall_tool.as_deref())
++}
++
++fn is_restate_call(policy: &PolicyFact, native: &NativeCall) -> bool {
++    restate_tool_name(policy) == Some(native.call.name.as_slice())
++}
++
++fn is_recall_call(policy: &PolicyFact, native: &NativeCall) -> bool {
++    recall_tool_name(policy) == Some(native.call.name.as_slice())
++}
++
++fn judged_reset_readback(
++    deep: bool,
++    reset_facts: &[(SitrepFacts, Option<GraphSection>)],
++    native: &NativeCall,
++    reset: u32,
++    at: &At,
++    turn: u32,
++    index: u32,
++) -> Result<Option<Result<(), String>>, OmError> {
++    // The readback the call states, and whether it matches (deep only).
++    if !deep {
++        return Ok(None);
++    }
++    let place = |what: &str| refuse(what, format!("entry={}, turn={turn}, call={index}", at.seq));
++    let (held, _) = reset_facts
++        .get(reset as usize - 1)
++        .ok_or_else(|| place("a readback names a reset whose facts were not rebuilt"))?;
++    let field = |name: &[u8]| text_value(native, name).unwrap_or_default();
++    Ok(Some(
++        parse_restated(
++            field(b"goal"),
++            field(b"gates"),
++            field(b"attempts"),
++            field(b"next_step"),
++        )
++        .and_then(|r| readback(held, &r).map_err(|e| e.to_string())),
++    ))
++}
++
++#[allow(clippy::too_many_arguments)]
++fn check_reset_restated<S: DeliverableStore + ?Sized>(
++    resets: &mut [ResetFact],
++    reset_facts: &[(SitrepFacts, Option<GraphSection>)],
++    deep: bool,
++    native: &NativeCall,
++    store: &S,
++    at: &At,
++    turn: u32,
++    index: u32,
++    reset: u32,
++    next_step: Digest32,
++    is_restate: bool,
++    due: Option<u32>,
++) -> Result<(), OmError> {
++    let place = |what: &str| refuse(what, format!("entry={}, turn={turn}, call={index}", at.seq));
++    if !is_restate || due != Some(reset) {
++        return Err(place(
++            "a readback that is not a restate call of the reset whose readback is due",
++        ));
++    }
++    let stored = load(store, &next_step, "next step", at)?;
++    if text_value(native, b"next_step") != Some(stored.as_slice()) {
++        return Err(place(
++            "a readback's stored next step is not the reply's next_step",
++        ));
++    }
++    if let Some(Err(why)) =
++        judged_reset_readback(deep, reset_facts, native, reset, at, turn, index)?
++    {
++        return Err(place(&format!(
++            "a readback recorded as matching differs from its reset's facts: {why}"
++        )));
++    }
++    resets[reset as usize - 1].restated = Some(*at);
++    Ok(())
++}
++
++#[allow(clippy::too_many_arguments)]
++fn check_reset_readback_wrong(
++    resets: &mut [ResetFact],
++    reset_facts: &[(SitrepFacts, Option<GraphSection>)],
++    deep: bool,
++    native: &NativeCall,
++    at: &At,
++    turn: u32,
++    index: u32,
++    reset: u32,
++    tries: u32,
++    is_restate: bool,
++    due: Option<u32>,
++) -> Result<(), OmError> {
++    let place = |what: &str| refuse(what, format!("entry={}, turn={turn}, call={index}", at.seq));
++    if !is_restate || due != Some(reset) {
++        return Err(place(
++            "a wrong readback that is not a restate call of the reset whose readback is due",
++        ));
++    }
++    let r = &mut resets[reset as usize - 1];
++    if tries != r.wrong + 1 {
++        return Err(place(
++            "a wrong readback's count is not the one before it plus one",
++        ));
++    }
++    if let Some(Ok(())) = judged_reset_readback(deep, reset_facts, native, reset, at, turn, index)?
++    {
++        return Err(place(
++            "a readback recorded as wrong matches its reset's facts",
++        ));
++    }
++    r.wrong = tries;
++    Ok(())
++}
++
++fn check_reset_readback_due_refusal(
++    at: &At,
++    turn: u32,
++    index: u32,
++    reset: u32,
++    is_restate: bool,
++    due: Option<u32>,
++) -> Result<(), OmError> {
++    let place = |what: &str| refuse(what, format!("entry={}, turn={turn}, call={index}", at.seq));
++    if is_restate || due != Some(reset) {
++        return Err(place(
++            "a readback-due refusal of a restate call, or when no readback was due",
++        ));
++    }
++    Ok(())
++}
++
++fn check_reset_readback_not_due(
++    at: &At,
++    turn: u32,
++    index: u32,
++    is_restate: bool,
++    due: Option<u32>,
++) -> Result<(), OmError> {
++    let place = |what: &str| refuse(what, format!("entry={}, turn={turn}, call={index}", at.seq));
++    if !is_restate || due.is_some() {
++        return Err(place(
++            "a readback-not-due refusal of another tool, or while a readback was due",
++        ));
++    }
++    Ok(())
++}
++
++fn check_reset_no_such_cut(at: &At, turn: u32, index: u32, is_recall: bool) -> Result<(), OmError> {
++    let place = |what: &str| refuse(what, format!("entry={}, turn={turn}, call={index}", at.seq));
++    if !is_recall {
++        return Err(place(
++            "a no-such-cut refusal of a call that is not a report recall",
++        ));
++    }
++    Ok(())
++}
++
++#[allow(clippy::too_many_arguments)]
++fn check_reset_report_recalled<S: DeliverableStore + ?Sized>(
++    resets: &mut [ResetFact],
++    reset_facts: &[(SitrepFacts, Option<GraphSection>)],
++    deep: bool,
++    native: &NativeCall,
++    store: &S,
++    at: &At,
++    turn: u32,
++    index: u32,
++    facts: Digest32,
++    text: Digest32,
++    is_recall: bool,
++    due: Option<u32>,
++) -> Result<(), OmError> {
++    let place = |what: &str| refuse(what, format!("entry={}, turn={turn}, call={index}", at.seq));
++    if !is_recall || due.is_some() {
++        return Err(place(
++            "a report recall by another tool, or while a readback was due",
++        ));
++    }
++    let Some(i) = resets.iter().position(|r| r.facts == facts) else {
++        return Err(place(
++            "a report recall names facts no reset of the run stored",
++        ));
++    };
++    let stored = load(store, &text, "recalled section", at)?;
++    if deep {
++        let cut = text_value(native, b"cut")
++            .ok_or_else(|| place("a report recall's reply has no cut argument"))
++            .and_then(|c| parse_cut(c).map_err(|why| place(&why)))?;
++        let (held, section) = reset_facts
++            .get(i)
++            .ok_or_else(|| place("a report recall names a reset whose facts were not rebuilt"))?;
++        let again = recall_section_with(held, section.as_ref(), &cut.section, cut.first, cut.last)?;
++        if cut.facts != facts || again.as_bytes() != stored.as_slice() {
++            return Err(place(
++                "a recalled section is not the section its cut names, rebuilt from the reset's facts",
++            ));
++        }
++    }
++    Ok(())
++}
++
++fn check_reset_no_pending_due(
++    at: &At,
++    turn: u32,
++    index: u32,
++    due: Option<u32>,
++) -> Result<(), OmError> {
++    let place = |what: &str| refuse(what, format!("entry={}, turn={turn}, call={index}", at.seq));
++    if let Some(reset) = due {
++        return Err(place(&format!(
++            "a call went past the loop while the readback of reset {reset} was due"
++        )));
++    }
++    Ok(())
++}
++
+ #[allow(clippy::too_many_arguments)]
+ fn check_reset_call<S: DeliverableStore + ?Sized>(
+     policy: &PolicyFact,
+@@ -3256,124 +3488,65 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
+     index: u32,
+     turn: u32,
+ ) -> Result<(), OmError> {
+-    let place = |what: &str| refuse(what, format!("entry={}, turn={turn}, call={index}", at.seq));
+-    let due = resets
+-        .last()
+-        .filter(|r| r.restated.is_none())
+-        .map(|r| r.number);
+-    let restate_tool = policy.reset.as_ref().map(|r| r.restate_tool.as_slice());
+-    let recall_tool = policy
+-        .reset
+-        .as_ref()
+-        .and_then(|r| r.report_recall_tool.as_deref());
+-    let is_restate = restate_tool == Some(native.call.name.as_slice());
+-    let is_recall = recall_tool == Some(native.call.name.as_slice());
+-    // The readback the call states, and whether it matches (deep only).
+-    let judged = |reset: u32| -> Result<Option<Result<(), String>>, OmError> {
+-        if !deep {
+-            return Ok(None);
+-        }
+-        let (held, _) = reset_facts
+-            .get(reset as usize - 1)
+-            .ok_or_else(|| place("a readback names a reset whose facts were not rebuilt"))?;
+-        let field = |name: &[u8]| text_value(native, name).unwrap_or_default();
+-        Ok(Some(
+-            parse_restated(
+-                field(b"goal"),
+-                field(b"gates"),
+-                field(b"attempts"),
+-                field(b"next_step"),
+-            )
+-            .and_then(|r| readback(held, &r).map_err(|e| e.to_string())),
+-        ))
+-    };
++    let due = reset_due(resets);
++    let is_restate = is_restate_call(policy, native);
++    let is_recall = is_recall_call(policy, native);
+     match &record.disposition {
+         Disposition::Restated { reset, next_step } => {
+-            if !is_restate || due != Some(*reset) {
+-                return Err(place(
+-                    "a readback that is not a restate call of the reset whose readback is due",
+-                ));
+-            }
+-            let stored = load(store, next_step, "next step", at)?;
+-            if text_value(native, b"next_step") != Some(stored.as_slice()) {
+-                return Err(place(
+-                    "a readback's stored next step is not the reply's next_step",
+-                ));
+-            }
+-            if let Some(Err(why)) = judged(*reset)? {
+-                return Err(place(&format!(
+-                    "a readback recorded as matching differs from its reset's facts: {why}"
+-                )));
+-            }
+-            resets[*reset as usize - 1].restated = Some(*at);
++            check_reset_restated(
++                resets,
++                reset_facts,
++                deep,
++                native,
++                store,
++                at,
++                turn,
++                index,
++                *reset,
++                *next_step,
++                is_restate,
++                due,
++            )?;
+         }
+         Disposition::Refused(CallRefusal::ReadbackWrong { reset, tries }) => {
+-            if !is_restate || due != Some(*reset) {
+-                return Err(place(
+-                    "a wrong readback that is not a restate call of the reset whose readback is due",
+-                ));
+-            }
+-            let r = &mut resets[*reset as usize - 1];
+-            if *tries != r.wrong + 1 {
+-                return Err(place(
+-                    "a wrong readback's count is not the one before it plus one",
+-                ));
+-            }
+-            if let Some(Ok(())) = judged(*reset)? {
+-                return Err(place(
+-                    "a readback recorded as wrong matches its reset's facts",
+-                ));
+-            }
+-            r.wrong = *tries;
++            check_reset_readback_wrong(
++                resets,
++                reset_facts,
++                deep,
++                native,
++                at,
++                turn,
++                index,
++                *reset,
++                *tries,
++                is_restate,
++                due,
++            )?;
+         }
+         Disposition::Refused(CallRefusal::ReadbackDue { reset }) => {
+-            if is_restate || due != Some(*reset) {
+-                return Err(place(
+-                    "a readback-due refusal of a restate call, or when no readback was due",
+-                ));
+-            }
++            check_reset_readback_due_refusal(at, turn, index, *reset, is_restate, due)?;
+         }
+         Disposition::Refused(CallRefusal::ReadbackNotDue) => {
+-            if !is_restate || due.is_some() {
+-                return Err(place(
+-                    "a readback-not-due refusal of another tool, or while a readback was due",
+-                ));
+-            }
++            check_reset_readback_not_due(at, turn, index, is_restate, due)?;
+         }
+         Disposition::Refused(CallRefusal::NoSuchCut) => {
+-            if !is_recall {
+-                return Err(place(
+-                    "a no-such-cut refusal of a call that is not a report recall",
+-                ));
+-            }
++            check_reset_no_such_cut(at, turn, index, is_recall)?;
+         }
+         Disposition::ReportRecalled { facts, text } => {
+-            if !is_recall || due.is_some() {
+-                return Err(place(
+-                    "a report recall by another tool, or while a readback was due",
+-                ));
+-            }
+-            let Some(i) = resets.iter().position(|r| r.facts == *facts) else {
+-                return Err(place(
+-                    "a report recall names facts no reset of the run stored",
+-                ));
+-            };
+-            let stored = load(store, text, "recalled section", at)?;
+-            if deep {
+-                let cut = text_value(native, b"cut")
+-                    .ok_or_else(|| place("a report recall's reply has no cut argument"))
+-                    .and_then(|c| parse_cut(c).map_err(|why| place(&why)))?;
+-                let (held, section) = reset_facts.get(i).ok_or_else(|| {
+-                    place("a report recall names a reset whose facts were not rebuilt")
+-                })?;
+-                let again =
+-                    recall_section_with(held, section.as_ref(), &cut.section, cut.first, cut.last)?;
+-                if cut.facts != *facts || again.as_bytes() != stored.as_slice() {
+-                    return Err(place(
+-                        "a recalled section is not the section its cut names, rebuilt from the reset's facts",
+-                    ));
+-                }
+-            }
++            check_reset_report_recalled(
++                resets,
++                reset_facts,
++                deep,
++                native,
++                store,
++                at,
++                turn,
++                index,
++                *facts,
++                *text,
++                is_recall,
++                due,
++            )?;
+         }
+         Disposition::Refused(_) => {}
+         Disposition::Gated { .. }
+@@ -3390,11 +3563,7 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
+         | Disposition::SeamWalked { .. }
+         | Disposition::GraphWalked { .. }
+         | Disposition::Yielded { .. } => {
+-            if let Some(reset) = due {
+-                return Err(place(&format!(
+-                    "a call went past the loop while the readback of reset {reset} was due"
+-                )));
+-            }
++            check_reset_no_pending_due(at, turn, index, due)?;
+         }
+     }
+     Ok(())

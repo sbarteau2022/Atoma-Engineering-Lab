@@ -1,0 +1,298 @@
+diff --git a/crates/om-harness-model/src/wire.rs b/crates/om-harness-model/src/wire.rs
+index f8de1777..c025c4b5 100644
+--- a/crates/om-harness-model/src/wire.rs
++++ b/crates/om-harness-model/src/wire.rs
+@@ -199,126 +199,10 @@ pub fn render_request(
+         if i > 0 {
+             out.push(b',');
+         }
+-        out.push(b'{');
+-        match m {
+-            Message::System(t) => {
+-                put_role(&mut out, "system");
+-                put_key(&mut out, "content");
+-                put_str(
+-                    &mut out,
+-                    utf8(t, "a system message", format!("message={i}"))?,
+-                );
+-            }
+-            Message::User(t) => {
+-                put_role(&mut out, "user");
+-                put_key(&mut out, "content");
+-                put_str(&mut out, utf8(t, "a user message", format!("message={i}"))?);
+-            }
+-            Message::Notice { text, .. } => {
+-                put_role(&mut out, "user");
+-                put_key(&mut out, "content");
+-                put_str(&mut out, utf8(text, "a notice", format!("message={i}"))?);
+-            }
+-            Message::Assistant {
+-                text,
+-                calls,
+-                reasoning,
+-            } => {
+-                put_role(&mut out, "assistant");
+-                put_key(&mut out, "content");
+-                put_str(
+-                    &mut out,
+-                    utf8(text, "an assistant message", format!("message={i}"))?,
+-                );
+-                if let Some(reasoning) = reasoning {
+-                    out.push(b',');
+-                    put_key(&mut out, "reasoning_content");
+-                    put_str(
+-                        &mut out,
+-                        utf8(
+-                            reasoning,
+-                            "an assistant message's reasoning",
+-                            format!("message={i}"),
+-                        )?,
+-                    );
+-                }
+-                if !calls.is_empty() {
+-                    out.push(b',');
+-                    put_key(&mut out, "tool_calls");
+-                    out.push(b'[');
+-                    for (k, c) in calls.iter().enumerate() {
+-                        if k > 0 {
+-                            out.push(b',');
+-                        }
+-                        let at = format!("message={i}, call={k}");
+-                        out.push(b'{');
+-                        put_key(&mut out, "id");
+-                        put_str(&mut out, utf8(&c.id, "a call id", &at)?);
+-                        out.push(b',');
+-                        put_key(&mut out, "type");
+-                        put_str(&mut out, "function");
+-                        out.push(b',');
+-                        put_key(&mut out, "function");
+-                        out.push(b'{');
+-                        put_key(&mut out, "name");
+-                        put_str(&mut out, utf8(&c.name, "a call name", &at)?);
+-                        out.push(b',');
+-                        put_key(&mut out, "arguments");
+-                        put_str(&mut out, utf8(&c.raw_arguments, "call arguments", &at)?);
+-                        out.extend_from_slice(b"}}");
+-                    }
+-                    out.push(b']');
+-                }
+-            }
+-            Message::ToolResult { call_id, text } => {
+-                put_role(&mut out, "tool");
+-                put_key(&mut out, "tool_call_id");
+-                put_str(
+-                    &mut out,
+-                    utf8(call_id, "a tool call id", format!("message={i}"))?,
+-                );
+-                out.push(b',');
+-                put_key(&mut out, "content");
+-                put_str(
+-                    &mut out,
+-                    utf8(text, "a tool result", format!("message={i}"))?,
+-                );
+-            }
+-        }
+-        out.push(b'}');
++        render_message(&mut out, m, i)?;
+     }
+     out.push(b']');
+-    if !request.tools.is_empty() {
+-        out.push(b',');
+-        put_key(&mut out, "tools");
+-        out.push(b'[');
+-        for (i, offer) in request.tools.iter().enumerate() {
+-            if i > 0 {
+-                out.push(b',');
+-            }
+-            out.extend_from_slice(b"{\"type\":\"function\",\"function\":{");
+-            put_key(&mut out, "name");
+-            put_str(
+-                &mut out,
+-                utf8(&offer.name, "a tool name", format!("tool={i}"))?,
+-            );
+-            out.push(b',');
+-            put_key(&mut out, "description");
+-            put_str(
+-                &mut out,
+-                utf8(
+-                    &offer.description,
+-                    "a tool description",
+-                    format!("tool={i}"),
+-                )?,
+-            );
+-            out.push(b',');
+-            put_key(&mut out, "parameters");
+-            put_param_schema(&mut out, offer, i)?;
+-            out.extend_from_slice(b"}}");
+-        }
+-        out.push(b']');
+-    }
++    render_tools(&mut out, &request.tools)?;
+     let s = &request.sampling;
+     out.extend_from_slice(
+         format!(
+@@ -333,19 +217,156 @@ pub fn render_request(
+         out.extend_from_slice(format!(",\"seed\":{seed}").as_bytes());
+     }
+     if let Some(lane) = lane {
+-        out.extend_from_slice(format!(",\"lane\":{{\"class\":{}", lane.class.rank()).as_bytes());
+-        if let Some(agent) = lane.agent {
+-            out.extend_from_slice(format!(",\"agent\":{agent}").as_bytes());
+-        }
+-        if let Some(workflow) = lane.workflow {
+-            out.extend_from_slice(format!(",\"workflow\":{workflow}").as_bytes());
+-        }
+-        out.push(b'}');
++        render_lane(&mut out, lane)?;
+     }
+     out.extend_from_slice(b",\"stream\":false}");
+     Ok(out)
+ }
+ 
++/// Writes one message object (including its surrounding braces) into `out`.
++pub fn render_message(
++    out: &mut Vec<u8>,
++    message: &Message,
++    index: usize,
++) -> Result<(), ModelError> {
++    out.push(b'{');
++    match message {
++        Message::System(t) => {
++            put_role(out, "system");
++            put_key(out, "content");
++            put_str(
++                out,
++                utf8(t, "a system message", format!("message={index}"))?,
++            );
++        }
++        Message::User(t) => {
++            put_role(out, "user");
++            put_key(out, "content");
++            put_str(out, utf8(t, "a user message", format!("message={index}"))?);
++        }
++        Message::Notice { text, .. } => {
++            put_role(out, "user");
++            put_key(out, "content");
++            put_str(out, utf8(text, "a notice", format!("message={index}"))?);
++        }
++        Message::Assistant {
++            text,
++            calls,
++            reasoning,
++        } => {
++            put_role(out, "assistant");
++            put_key(out, "content");
++            put_str(
++                out,
++                utf8(text, "an assistant message", format!("message={index}"))?,
++            );
++            if let Some(reasoning) = reasoning {
++                out.push(b',');
++                put_key(out, "reasoning_content");
++                put_str(
++                    out,
++                    utf8(
++                        reasoning,
++                        "an assistant message's reasoning",
++                        format!("message={index}"),
++                    )?,
++                );
++            }
++            if !calls.is_empty() {
++                out.push(b',');
++                put_key(out, "tool_calls");
++                out.push(b'[');
++                for (k, c) in calls.iter().enumerate() {
++                    if k > 0 {
++                        out.push(b',');
++                    }
++                    let at = format!("message={index}, call={k}");
++                    out.push(b'{');
++                    put_key(out, "id");
++                    put_str(out, utf8(&c.id, "a call id", &at)?);
++                    out.push(b',');
++                    put_key(out, "type");
++                    put_str(out, "function");
++                    out.push(b',');
++                    put_key(out, "function");
++                    out.push(b'{');
++                    put_key(out, "name");
++                    put_str(out, utf8(&c.name, "a call name", &at)?);
++                    out.push(b',');
++                    put_key(out, "arguments");
++                    put_str(out, utf8(&c.raw_arguments, "call arguments", &at)?);
++                    out.extend_from_slice(b"}}");
++                }
++                out.push(b']');
++            }
++        }
++        Message::ToolResult { call_id, text } => {
++            put_role(out, "tool");
++            put_key(out, "tool_call_id");
++            put_str(
++                out,
++                utf8(call_id, "a tool call id", format!("message={index}"))?,
++            );
++            out.push(b',');
++            put_key(out, "content");
++            put_str(
++                out,
++                utf8(text, "a tool result", format!("message={index}"))?,
++            );
++        }
++    }
++    out.push(b'}');
++    Ok(())
++}
++
++/// Writes the `tools` member (with its leading comma) when `tools` is
++/// non-empty; writes nothing otherwise.
++pub fn render_tools(out: &mut Vec<u8>, tools: &[ToolOffer]) -> Result<(), ModelError> {
++    if tools.is_empty() {
++        return Ok(());
++    }
++    out.push(b',');
++    put_key(out, "tools");
++    out.push(b'[');
++    for (i, offer) in tools.iter().enumerate() {
++        if i > 0 {
++            out.push(b',');
++        }
++        out.extend_from_slice(b"{\"type\":\"function\",\"function\":{");
++        put_key(out, "name");
++        put_str(out, utf8(&offer.name, "a tool name", format!("tool={i}"))?);
++        out.push(b',');
++        put_key(out, "description");
++        put_str(
++            out,
++            utf8(
++                &offer.description,
++                "a tool description",
++                format!("tool={i}"),
++            )?,
++        );
++        out.push(b',');
++        put_key(out, "parameters");
++        put_param_schema(out, offer, i)?;
++        out.extend_from_slice(b"}}");
++    }
++    out.push(b']');
++    Ok(())
++}
++
++/// Writes the `lane` member (with its leading comma).
++pub fn render_lane(out: &mut Vec<u8>, lane: &Lane) -> Result<(), ModelError> {
++    out.extend_from_slice(format!(",\"lane\":{{\"class\":{}", lane.class.rank()).as_bytes());
++    if let Some(agent) = lane.agent {
++        out.extend_from_slice(format!(",\"agent\":{agent}").as_bytes());
++    }
++    if let Some(workflow) = lane.workflow {
++        out.extend_from_slice(format!(",\"workflow\":{workflow}").as_bytes());
++    }
++    out.push(b'}');
++    Ok(())
++}
++
+ fn field<'a>(node: &'a Node, key: &str, at: &str) -> Result<&'a Node, ModelError> {
+     node.get(key).map(|m| &m.value).ok_or_else(|| {
+         malformed(

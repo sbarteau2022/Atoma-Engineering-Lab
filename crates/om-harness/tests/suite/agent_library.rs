@@ -12,8 +12,9 @@
 //! test. The hosted library over its REST surface is tested in
 //! `om-harness-model`.
 
+use super::agent_kit::replays;
 use super::agent_kit::*;
-use super::agent_reset::{dispositions, get, kinds_of, rechain, replays};
+use super::agent_reset::{dispositions, get, kinds_of, rechain};
 use om_harness::agent::sitrep::{self, facts};
 use om_harness::agent::{LibraryError, LibraryPort, ShelfLibrary};
 use om_harness::{

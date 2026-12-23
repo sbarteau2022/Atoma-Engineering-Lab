@@ -1,0 +1,4 @@
+FAULT s001
+ok s002 attempt 1
+ok s003 attempt 1
+stopped by an outage or a local fault (INTERRUPTED.txt): run again with C3_RESUME=1 when it is mended

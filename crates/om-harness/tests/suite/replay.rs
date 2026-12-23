@@ -10,7 +10,6 @@ use om_harness::{
     re_execute, replay, DeliverableStore, Difference, DirStore, Engine, Mismatch, ReceiptLog,
 };
 use om_ir::harness::{Action, Digest32, Ended, Outcome, Plan, ReceiptBody, Termination, Verdict};
-use om_ir::OmError;
 use std::fs;
 
 struct Fixture {
@@ -31,13 +30,6 @@ fn fixture(tag: &str) -> Fixture {
         plan,
         store,
         log,
-    }
-}
-
-fn refusal(e: OmError) -> String {
-    match e {
-        OmError::Refused(text) => text,
-        other => panic!("expected a refusal, got {other:?}"),
     }
 }
 

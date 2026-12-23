@@ -92,6 +92,8 @@ use crate::pipeline::ForwardEnv;
 use crate::pipeline::Ran;
 use crate::pipeline::{build_engine, Executed, Logs, Pipeline, ServedDepth};
 use crate::policy::{refuse, RegSide};
+use crate::record::mode_of;
+use crate::record::mode_tag;
 use crate::record::ForwardLog;
 use crate::record::StepKernels;
 #[cfg(feature = "test-seam")]
@@ -175,23 +177,6 @@ pub struct RunManifest {
     /// The digest of the run's activation file (packet INT-5); `None` when
     /// the run recorded none.
     pub activation: Option<Digest32>,
-}
-
-fn mode_tag(m: Mode) -> u8 {
-    match m {
-        Mode::Off => 1,
-        Mode::Shadow => 2,
-        Mode::Acting => 3,
-    }
-}
-
-fn mode_of(tag: u8) -> Option<Mode> {
-    match tag {
-        1 => Some(Mode::Off),
-        2 => Some(Mode::Shadow),
-        3 => Some(Mode::Acting),
-        _ => None,
-    }
 }
 
 fn manifest_digest(body: &[u8]) -> Digest32 {

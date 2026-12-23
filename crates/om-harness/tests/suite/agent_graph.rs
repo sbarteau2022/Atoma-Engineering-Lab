@@ -18,8 +18,8 @@ use super::agent_policy::{
     Notebook, Scripted,
 };
 use super::agent_reset::{
-    big, dispositions, get, kinds_of, rechain, replays, resets_of, restate, shown_in, turns_of,
-    with_reset, GOAL,
+    big, dispositions, get, kinds_of, rechain, resets_of, restate, shown_in, turns_of, with_reset,
+    GOAL,
 };
 use om_harness::agent::graph::{self, LinkKind, Node, WorkGraph};
 use om_harness::agent::sitrep::{facts, graph_from_folder};
@@ -31,7 +31,7 @@ use om_ir::harness::Digest32;
 use om_ir::harness_loop::{
     ArgValue, CallRefusal, Disposition, EntryKind, Exclusion, GraphFault, GraphPolicy, HandedBody,
     LoopOutcome, LoopPlan, LoopPlanParts, Message, NativeCall, NoticeRole, ParamDecl, ParamType,
-    PathFault, ToolDecl, ToolOffer, ToolTarget, WorkspaceRef,
+    PathFault, ToolTarget, WorkspaceRef,
 };
 use std::collections::BTreeSet;
 
@@ -39,17 +39,6 @@ use std::collections::BTreeSet;
 
 /// The declared commit: 20 bytes, as a SHA-1 commit is.
 pub(super) const COMMIT: [u8; 20] = [0xab; 20];
-
-fn decl(name: &str, params: Vec<ParamDecl>, target: ToolTarget) -> ToolDecl {
-    ToolDecl {
-        offer: ToolOffer {
-            name: name.as_bytes().to_vec(),
-            description: format!("the {name} tool").into_bytes(),
-            params,
-        },
-        target,
-    }
-}
 
 fn line_param(name: &str) -> ParamDecl {
     ParamDecl {
@@ -223,6 +212,7 @@ pub(super) fn run_ws(
         memory: memory.map(|m| m as &mut dyn MemoryPort),
         workspace: Some(files as &mut dyn WorkspacePort),
         turns: None,
+        bus: None,
     };
     run_loop_ports(
         plan,
@@ -348,6 +338,7 @@ fn h_gr_1_a_plan_without_the_new_policy_keeps_its_bytes() {
             memory: None,
             workspace: None,
             turns: None,
+            bus: None,
         },
     )
     .unwrap();
@@ -1109,6 +1100,7 @@ fn h_gr_7_path_refusals_are_receipted() {
             memory: None,
             workspace: None,
             turns: None,
+            bus: None,
         },
     ) {
         Ok(_) => panic!("a workspace plan ran without its port"),

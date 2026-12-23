@@ -712,11 +712,19 @@ pub struct Activation {
 impl Activation {
     /// Every resolved value, in a fixed order, each with its rule.
     pub fn values(&self) -> Vec<Value> {
-        let m = &self.memory;
-        use Evidence::{Derived, Designed, Inherited};
-        use ValueKind::{Bytes, Count, Switch};
         let mut out = choice_values(self.class, self.style, &self.kernels, &self.threads);
-        out.extend([
+        out.extend(self.memory_core_values());
+        out.extend(self.memory_pool_values());
+        out.extend(self.memory_step_values());
+        out.extend(self.memory_checkpoint_values());
+        out
+    }
+
+    pub fn memory_core_values(&self) -> Vec<Value> {
+        let m = &self.memory;
+        use Evidence::{Derived, Inherited};
+        use ValueKind::{Bytes, Count};
+        vec![
             v(
                 "page_tokens",
                 Count(m.page_tokens as u64),
@@ -749,6 +757,14 @@ impl Activation {
                 RuleId::Q1,
                 Derived,
             ),
+        ]
+    }
+
+    pub fn memory_pool_values(&self) -> Vec<Value> {
+        let m = &self.memory;
+        use Evidence::{Derived, Designed};
+        use ValueKind::Count;
+        vec![
             v(
                 "page_count",
                 Count(m.page_count as u64),
@@ -773,6 +789,14 @@ impl Activation {
                 RuleId::P4,
                 Designed,
             ),
+        ]
+    }
+
+    pub fn memory_step_values(&self) -> Vec<Value> {
+        let m = &self.memory;
+        use Evidence::{Derived, Inherited};
+        use ValueKind::{Bytes, Count, Switch};
+        vec![
             v(
                 "token_budget",
                 Count(m.token_budget as u64),
@@ -792,6 +816,14 @@ impl Activation {
                 Inherited,
             ),
             v("logits_bytes", Bytes(m.logits_bytes), RuleId::V1, Derived),
+        ]
+    }
+
+    pub fn memory_checkpoint_values(&self) -> Vec<Value> {
+        let m = &self.memory;
+        use Evidence::Derived;
+        use ValueKind::{Bytes, Count};
+        vec![
             v(
                 "checkpoint_stride",
                 Count(m.checkpoint_stride as u64),
@@ -804,8 +836,7 @@ impl Activation {
                 RuleId::P3,
                 Derived,
             ),
-        ]);
-        out
+        ]
     }
 }
 

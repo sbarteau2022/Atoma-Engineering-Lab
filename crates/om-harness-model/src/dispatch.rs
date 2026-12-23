@@ -17,6 +17,8 @@
 //! om-loop dispatch verify OUT
 //! ```
 //!
+//! Both dispatch forms take `--coord FILE` (packet COORD-3, below).
+//!
 //! Exit codes: 0, every slice finished and the merge was written; 3, the
 //! record was written and a slice failed or the merge was refused (retry
 //! with `--retry-failed`); 1, refused before a record was written, or
@@ -195,6 +197,55 @@
 //! holds the path: the base). A manifest digests content and paths, not
 //! modes, so `verify` does not prove the permission bits.
 //!
+//! # A coordinated dispatch (packet COORD-3)
+//!
+//! `--coord FILE` makes the dispatcher the coordinator of its children
+//! (card `evidence/review/coord-r22.txt` sections 3.4 and 5). FILE is the
+//! coordinator policy file of [`crate::coord_run::parse_dispatch_coord`]
+//! (text, `key value` lines in a fixed order, no JSON): the monitor's
+//! thresholds, the rule answerer, the brigade's redesign bound, and each
+//! child's wait, silence rule, redesign bounds and nudges. Before any copy
+//! the children's settings are held to the rules a run holds them to,
+//! against the template's arguments (a child with nudges off needs
+//! `--stall-limit`); a template that gives a `--coord-*` option itself is
+//! refused. Each child that runs here is given, before its task file,
+//!
+//! ```text
+//! --coord-agent NAME --coord-spool spool --coord-wait-ms N
+//! --coord-on-silence own|close --coord-max-redesigns N
+//! --coord-same-approach N [--coord-nudges]
+//! ```
+//!
+//! (NAME its slice's name, `spool` OUT/spool, relative as every child
+//! argument is), and the dispatcher opens `om_harness::coord::Coordinator`
+//! over those slices on the spool's coordinator side, with its store at
+//! OUT/coord/store, and pumps it at every look at the children (every 10
+//! ms): it reads each child's tap, steps the monitor, takes the proposals
+//! and the done messages and answers them. A pump that fails stops every
+//! child and the dispatch, naming the coordinator. After the last child it
+//! pumps once more, closes the coordinator and writes its chain to
+//! OUT/coord/coord.log and its head to OUT/coord/coord.head.
+//!
+//! The record of a coordinated dispatch is version 3: header `om-dispatch
+//! record v3`, entry domain `om-dispatch-entry-v3`, the plan with one line
+//! more (`coord` and the policy file's SHA-256; the file is OUT/plan/coord.txt)
+//! and, between the last slice and the merge, the coordinator's entry:
+//! `kind coordinator`, the file's and the encoded policy's digests, one
+//! `agent` line per child it coordinated, its chain's `head`, `entries`,
+//! `sent`, `took` and the number of its `faults` (their words are in
+//! `dispatch.txt`). A dispatch without `--coord` writes version 2, byte for
+//! byte as before; this build reads both, and refuses a version 2 record
+//! that names a policy and a version 3 one that does not.
+//!
+//! `verify` of a version 3 record also proves the coordinator: the policy
+//! file is the plan's and encodes the recorded policy, the chain verifies
+//! against the recorded head, each agent's tap (OUT/spool/NAME/tap) reads
+//! back as a verified loop chain and, for a slice that succeeded, ends at
+//! the head of the child's own `loop.log`, and `replay_coordinator`
+//! rebuilds every decision from the policy, the coordinator's store and
+//! the taps with the recorded counts. Every failure is named `the
+//! coordinator:` with the file or the agent.
+//!
 //! # Fail forward (R22 card section 12)
 //!
 //! `--retry-failed PREV` verifies PREV, then starts only the slices that
@@ -244,6 +295,7 @@
 //! Provenance: written in this repository (packet DISPATCH, 2026-12-21).
 //! No code from other repositories.
 
+use crate::coord_run::{parse_dispatch_coord, DispatchCoord, DISPATCH_SPOOL};
 use crate::slice_command::{
     canonical_exclusions, check_tree, commit_hex, exclusion_flag, manifest_of, merge_trees,
     submit_tree, tree_graph, TreeSubmission, WORKSPACE_NAME,
@@ -253,6 +305,9 @@ use om_code::port::LinkedCode;
 use om_harness::agent::code::CodePort;
 use om_harness::agent::slice::{Decomposition, Manifest, Merged};
 use om_harness::agent::workspace::READ_LIMIT;
+use om_harness::coord::{
+    read_tap_chain, replay_coordinator, CoordLog, Coordinator, SpoolCoordinator,
+};
 use om_harness::{replay_loop, sha256, DirStore, LoopLog, WorkspacePort};
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{EntryKind, Exclusion, LoopPlan};
@@ -272,6 +327,10 @@ pub const RECORD_HEADER: &str = "om-dispatch record v2";
 const RECORD_HEADER_V1: &str = "om-dispatch record v1";
 /// The domain of an entry's digest.
 const ENTRY_DOMAIN: &[u8] = b"om-dispatch-entry-v2";
+/// The first line of a coordinated dispatch's record (packet COORD-3).
+pub const RECORD_HEADER_COORD: &str = "om-dispatch record v3";
+/// The domain of an entry's digest in a coordinated dispatch's record.
+const ENTRY_DOMAIN_COORD: &[u8] = b"om-dispatch-entry-v3";
 /// The domain of a run content digest.
 const CONTENT_DOMAIN: &[u8] = b"om-dispatch-run-content-v1";
 /// The domain of an approach digest.
@@ -286,6 +345,12 @@ const MAX_CAUSE_BYTES: usize = 512;
 pub const MAX_PARALLEL: usize = 64;
 /// How often running children are looked at.
 const POLL: Duration = Duration::from_millis(10);
+/// A coordinated dispatch's policy file, its coordinator's chain and head,
+/// and its coordinator's store, under OUT (packet COORD-3).
+const COORD_FILE: &str = "plan/coord.txt";
+const COORD_LOG: &str = "coord/coord.log";
+const COORD_HEAD: &str = "coord/coord.head";
+const COORD_STORE: &str = "coord/store";
 
 /// Run options that take a value and that a dispatched run may take.
 pub const VALUE_OPTIONS: &[&str] = &[
@@ -333,6 +398,7 @@ pub const FLAG_OPTIONS: &[&str] = &[
     "--hooks",
     "--legacy-history",
     "--pre-live-plan",
+    "--pre-pipefail-shell",
     "--code",
 ];
 
@@ -358,6 +424,14 @@ const REFUSED_OPTIONS: &[(&str, &str)] = &[
     ("--mcp-tool", "an MCP server is not built for a dispatch"),
     ("--mcp-arg", "an MCP server is not built for a dispatch"),
     ("--mcp-env", "an MCP server is not built for a dispatch"),
+    ("--coord-agent", "the dispatcher gives each child its coordination from --coord"),
+    ("--coord-spool", "the dispatcher gives each child its coordination from --coord"),
+    ("--coord-wait-ms", "the dispatcher gives each child its coordination from --coord"),
+    ("--coord-on-silence", "the dispatcher gives each child its coordination from --coord"),
+    ("--coord-max-redesigns", "the dispatcher gives each child its coordination from --coord"),
+    ("--coord-same-approach", "the dispatcher gives each child its coordination from --coord"),
+    ("--coord-nudges", "the dispatcher gives each child its coordination from --coord"),
+    ("--gate", "a gate is per task: `om-loop arms --task-set` gives each task its own, and a dispatch gives none"),
     ("--ca", "a trust root file is a path on this machine and a child's argument list names none; a dispatched run reaches a library the platform's roots cover, or a loopback one"),
 ];
 
@@ -449,6 +523,17 @@ pub fn check_template_args(args: &[String]) -> Result<(), String> {
 
 /// Reads a run template (the module docs).
 pub fn parse_template(bytes: &[u8]) -> Result<Template, String> {
+    parse_template_of(bytes, true)
+}
+
+/// Reads a run template whose tasks are given elsewhere (packet COORD-4:
+/// `om-loop arms --task-set`): the same grammar with no `task` line; one is
+/// refused.
+pub fn parse_template_settings(bytes: &[u8]) -> Result<Template, String> {
+    parse_template_of(bytes, false)
+}
+
+fn parse_template_of(bytes: &[u8], tasks_here: bool) -> Result<Template, String> {
     if !bytes.starts_with(TEMPLATE_HEADER) {
         return Err(template_fault(
             "the file does not begin with the line \"om-loop dispatch template v1\"",
@@ -466,6 +551,12 @@ pub fn parse_template(bytes: &[u8]) -> Result<Template, String> {
         let line = &bytes[at..at + len];
         let next = at + len + 1;
         if let Some(rest) = line.strip_prefix(b"task ") {
+            if !tasks_here {
+                return Err(template_fault(
+                    "a task line is given, and the task set gives the tasks",
+                    at,
+                ));
+            }
             let mut parts = rest.splitn(2, |b| *b == b' ');
             let (Some(name), Some(n)) = (parts.next(), parts.next()) else {
                 return Err(template_fault("a task line is not `task NAME LEN`", at));
@@ -542,7 +633,7 @@ pub fn parse_template(bytes: &[u8]) -> Result<Template, String> {
     let Some(wall_seconds) = wall else {
         return Err(template_fault("wall-seconds is not given", at));
     };
-    if tasks.is_empty() {
+    if tasks.is_empty() && tasks_here {
         return Err(template_fault("no task is given", at));
     }
     check_template_args(&args)?;
@@ -602,40 +693,63 @@ fn tasks_cover(d: &Decomposition, t: &Template) -> Result<(), String> {
 
 // -------------------------------------------------------------------- record
 
-fn entry_digest(n: u32, prev: Digest32, body: &[u8]) -> Digest32 {
+fn entry_digest_in(domain: &[u8], n: u32, prev: Digest32, body: &[u8]) -> Digest32 {
     let mut b = Vec::with_capacity(body.len() + 96);
-    put_bytes(&mut b, ENTRY_DOMAIN);
+    put_bytes(&mut b, domain);
     b.extend_from_slice(&n.to_le_bytes());
     b.extend_from_slice(&prev.0);
     put_bytes(&mut b, body);
     sha256(&b)
 }
 
-/// The record's text and its head.
+/// The record's text and its head (version 2, a dispatch with no
+/// coordinator).
 pub fn record_text(bodies: &[String]) -> (String, Digest32) {
-    let mut text = format!("{RECORD_HEADER}\n");
+    record_text_of(false, bodies)
+}
+
+/// The record's text and its head: version 3 when `coordinated` (packet
+/// COORD-3), version 2 otherwise.
+pub fn record_text_of(coordinated: bool, bodies: &[String]) -> (String, Digest32) {
+    let (header, domain) = if coordinated {
+        (RECORD_HEADER_COORD, ENTRY_DOMAIN_COORD)
+    } else {
+        (RECORD_HEADER, ENTRY_DOMAIN)
+    };
+    let mut text = format!("{header}\n");
     let mut prev = Digest32([0; 32]);
     for (i, body) in bodies.iter().enumerate() {
         let n = i as u32 + 1;
         text.push_str(&format!("entry {n} {prev} {}\n{body}\n", body.len()));
-        prev = entry_digest(n, prev, body.as_bytes());
+        prev = entry_digest_in(domain, n, prev, body.as_bytes());
     }
     (text, prev)
 }
 
-/// Reads a record and proves its chain: the bodies and the head.
+/// Reads a record of version 2 or 3 and proves its chain: the bodies and
+/// the head.
 pub fn parse_record(text: &[u8]) -> Result<(Vec<String>, Digest32), String> {
+    parse_record_of(text).map(|(_, bodies, head)| (bodies, head))
+}
+
+/// Reads a record and proves its chain: whether it is a coordinated
+/// dispatch's (version 3), the bodies and the head.
+pub fn parse_record_of(text: &[u8]) -> Result<(bool, Vec<String>, Digest32), String> {
     let fault = |what: &str, at: usize| format!("the record: {what} (offset={at})");
-    let header = format!("{RECORD_HEADER}\n");
     if text.starts_with(format!("{RECORD_HEADER_V1}\n").as_bytes()) {
         return Err(fault(
-            "it is a version 1 record, whose head binds its output directory's absolute path; this build reads and writes version 2 and converts nothing",
+            "it is a version 1 record, whose head binds its output directory's absolute path; this build reads versions 2 and 3 and converts nothing",
             0,
         ));
     }
-    if !text.starts_with(header.as_bytes()) {
-        return Err(fault("it does not begin with its header line", 0));
-    }
+    let (coordinated, header, domain) =
+        if text.starts_with(format!("{RECORD_HEADER_COORD}\n").as_bytes()) {
+            (true, format!("{RECORD_HEADER_COORD}\n"), ENTRY_DOMAIN_COORD)
+        } else if text.starts_with(format!("{RECORD_HEADER}\n").as_bytes()) {
+            (false, format!("{RECORD_HEADER}\n"), ENTRY_DOMAIN)
+        } else {
+            return Err(fault("it does not begin with its header line", 0));
+        };
     let mut at = header.len();
     let mut prev = Digest32([0; 32]);
     let mut bodies = Vec::new();
@@ -672,14 +786,14 @@ pub fn parse_record(text: &[u8]) -> Result<(Vec<String>, Digest32), String> {
         }
         let body = std::str::from_utf8(&text[start..end])
             .map_err(|_| fault(&format!("entry {n}'s body is not UTF-8"), start))?;
-        prev = entry_digest(n, prev, body.as_bytes());
+        prev = entry_digest_in(domain, n, prev, body.as_bytes());
         bodies.push(body.to_string());
         at = end + 1;
     }
     if bodies.is_empty() {
         return Err(fault("it holds no entry", at));
     }
-    Ok((bodies, prev))
+    Ok((coordinated, bodies, prev))
 }
 
 /// The `key value` lines of an entry body.
@@ -937,6 +1051,8 @@ struct PlanFacts<'a> {
     program: Digest32,
     code: Option<Digest32>,
     repeat: bool,
+    /// Packet COORD-3: the digest of the coordinator policy file.
+    coord: Option<Digest32>,
 }
 
 fn plan_body(p: &PlanFacts<'_>, slices: &[SliceRun]) -> String {
@@ -970,6 +1086,11 @@ fn plan_body(p: &PlanFacts<'_>, slices: &[SliceRun]) -> String {
         "repeat {}\n",
         if p.repeat { "declared" } else { "no" }
     ));
+    // Packet COORD-3: only a coordinated plan has the line, so a plan of a
+    // dispatch with no coordinator keeps its bytes.
+    if let Some(c) = p.coord {
+        out.push_str(&format!("coord {c}\n"));
+    }
     out
 }
 
@@ -1227,13 +1348,16 @@ struct Running {
 }
 
 /// Runs the slices of `slices` that have no fate yet, at most `parallel`
-/// at once, each in its own copy of OUT/base.
+/// at once, each in its own copy of OUT/base. `pump` (packet COORD-3, the
+/// coordinator) is called at every look at the children; an error from it
+/// stops every running child and is returned.
 fn run_children(
     judge: &Judge<'_>,
     slices: &mut [SliceRun],
     parallel: usize,
     stop_on_failure: bool,
     wall: u64,
+    mut pump: Option<&mut dyn FnMut() -> Result<(), String>>,
 ) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot name this program: {e}"))?;
     let mut pending: VecDeque<usize> = (0..slices.len())
@@ -1294,6 +1418,21 @@ fn run_children(
             break;
         }
         std::thread::sleep(POLL);
+        if let Some(pump) = pump.as_mut() {
+            if let Err(why) = pump() {
+                for mut r in running.drain(..) {
+                    // The coordinator's fault is the one returned; a child
+                    // that cannot be stopped is named beside it.
+                    if let Err(e) = r.child.kill().and_then(|_| r.child.wait().map(|_| ())) {
+                        return Err(format!(
+                            "{why}; and slice {} could not be stopped: {e}",
+                            slices[r.index].name()
+                        ));
+                    }
+                }
+                return Err(why);
+            }
+        }
         let mut k = 0;
         while k < running.len() {
             let r = &mut running[k];
@@ -1379,6 +1518,8 @@ struct Request {
     parallel: usize,
     stop_on_failure: bool,
     repeat: bool,
+    /// `--coord FILE` (packet COORD-3): the file's bytes and what they say.
+    coord: Option<(Vec<u8>, DispatchCoord)>,
 }
 
 /// What a dispatch starts from: a first attempt's inputs, or a verified
@@ -1418,8 +1559,27 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
     let d = Decomposition::parse(&start.decomposition_bytes).map_err(|e| e.to_string())?;
     let template = parse_template(&start.template_bytes)?;
+    // Packet COORD-4: the test command needs a gate per task, which a
+    // dispatch does not give.
+    if template
+        .args
+        .windows(2)
+        .any(|w| w[0] == "--verifier" && w[1] == crate::gate::TEST_COMMAND)
+    {
+        return Err(
+            "the run template gives --verifier test_command: its gate is per task, and a dispatch gives none (om-loop arms --task-set does)"
+                .to_string(),
+        );
+    }
     tasks_cover(&d, &template)?;
     empty_out(&req.out)?;
+    // Packet COORD-3: the children's coordination is held to the rules a
+    // run holds it to, against the template's arguments, before any copy.
+    if let Some((_, dc)) = &req.coord {
+        for s in &d.slices {
+            dc.check_against(&template.args, &String::from_utf8_lossy(&s.name))?;
+        }
+    }
     // The live workspace must be the decomposition's base, and the check
     // must pass, before anything is copied.
     let base = start.scope.manifest(&req.workspace)?;
@@ -1495,6 +1655,11 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
         if d.code.is_some() && !template.args.iter().any(|a| a == "--code") {
             args.push("--code".to_string());
         }
+        // Packet COORD-3: the child is the agent of its slice's name on the
+        // spool under OUT.
+        if let Some((_, dc)) = &req.coord {
+            args.extend(dc.child_args(&n, Path::new(DISPATCH_SPOOL)));
+        }
         args.push(format!("slices/{n}/task.txt"));
         slices.push(SliceRun {
             name: name.clone(),
@@ -1522,6 +1687,9 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
     )?;
     write(&out.join("plan/base.manifest"), base.text().as_bytes())?;
     write(&out.join("plan/template.txt"), &start.template_bytes)?;
+    if let Some((bytes, _)) = &req.coord {
+        write(&out.join(COORD_FILE), bytes)?;
+    }
     if let Some((_, path)) = &start.previous {
         // Packet DISPATCH-ID: relative to the directory that holds OUT, so
         // the attempts can be moved together.
@@ -1548,13 +1716,71 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
         code: code.as_ref(),
         scope: &start.scope,
     };
-    run_children(
-        &judge,
-        &mut slices,
-        req.parallel,
-        req.stop_on_failure,
-        template.wall_seconds,
-    )?;
+    // Packet COORD-3: the coordinator over the slices that run here, on
+    // the spool under OUT, pumped at every look at the children.
+    let agents: Vec<Vec<u8>> = slices
+        .iter()
+        .filter(|s| s.fate.is_none())
+        .map(|s| s.name.clone())
+        .collect();
+    let coord_body = match &req.coord {
+        None => {
+            run_children(
+                &judge,
+                &mut slices,
+                req.parallel,
+                req.stop_on_failure,
+                template.wall_seconds,
+                None,
+            )?;
+            None
+        }
+        Some((bytes, dc)) => {
+            let coord_err = |e: om_ir::OmError| format!("the coordinator: {e}");
+            let mut side =
+                SpoolCoordinator::open(&out.join(DISPATCH_SPOOL), &agents).map_err(coord_err)?;
+            let store = DirStore::open(out.join(COORD_STORE)).map_err(coord_err)?;
+            let mut coordinator =
+                Coordinator::open(dc.coordinator, &agents, store, None).map_err(coord_err)?;
+            {
+                let mut pump = || -> Result<(), String> {
+                    coordinator.pump(&mut side).map(|_| ()).map_err(coord_err)
+                };
+                run_children(
+                    &judge,
+                    &mut slices,
+                    req.parallel,
+                    req.stop_on_failure,
+                    template.wall_seconds,
+                    Some(&mut pump),
+                )?;
+            }
+            // What the last children sealed after the last look.
+            coordinator.pump(&mut side).map_err(coord_err)?;
+            let closed = coordinator.close().map_err(coord_err)?;
+            let head = closed
+                .log
+                .write_new(&out.join(COORD_LOG))
+                .map_err(coord_err)?;
+            write(&out.join(COORD_HEAD), format!("{head}\n").as_bytes())?;
+            let mut body = format!(
+                "kind coordinator\nfile {}\npolicy {}\n",
+                sha256(bytes),
+                sha256(&dc.coordinator.encode().map_err(coord_err)?)
+            );
+            for a in &agents {
+                body.push_str(&format!("agent {}\n", String::from_utf8_lossy(a)));
+            }
+            body.push_str(&format!(
+                "head {head}\nentries {}\nsent {}\ntook {}\nfaults {}\n",
+                closed.log.len(),
+                closed.sent,
+                closed.took,
+                closed.faults.len()
+            ));
+            Some((body, closed.faults))
+        }
+    };
 
     // The merge, only when every slice succeeded.
     let failed: Vec<String> = slices
@@ -1635,11 +1861,15 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
         program,
         code: code.as_ref().map(|c| c.graph_digest()),
         repeat: req.repeat,
+        coord: req.coord.as_ref().map(|(bytes, _)| sha256(bytes)),
     };
     let mut bodies = vec![plan_body(&facts, &slices)];
     bodies.extend(slices.iter().map(SliceRun::body));
+    if let Some((body, _)) = &coord_body {
+        bodies.push(body.clone());
+    }
     bodies.push(merge_body.clone());
-    let (text, head) = record_text(&bodies);
+    let (text, head) = record_text_of(coord_body.is_some(), &bodies);
     write(&out.join("dispatch.record"), text.as_bytes())?;
     write(&out.join("dispatch.head"), format!("{head}\n").as_bytes())?;
     let mut summary = format!(
@@ -1661,6 +1891,18 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             None => "not-started".to_string(),
         };
         summary.push_str(&format!("slice {}: {line}\n", s.name()));
+    }
+    if let Some((body, faults)) = &coord_body {
+        summary.push_str(&format!(
+            "coordinator: {}\n",
+            body.lines()
+                .filter(|l| !l.starts_with("kind ") && !l.starts_with("agent "))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
+        for f in faults {
+            summary.push_str(&format!("coordinator fault: {}\n", cause_line(f)));
+        }
     }
     let merged = merge_body.contains("status merged");
     summary.push_str(&format!(
@@ -1817,6 +2059,9 @@ pub struct Verified {
     pub attempt: u32,
     pub slices: Vec<(String, String)>,
     pub merge: String,
+    /// Packet COORD-3: the coordinator's head and what its replay counted,
+    /// for a coordinated dispatch.
+    pub coordinator: Option<String>,
 }
 
 /// Proves a dispatch directory again (the module docs). Every refusal
@@ -1832,7 +2077,7 @@ pub fn verify(dir: &Path) -> Result<Verified, String> {
 fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
     let text = fs::read(dir.join("dispatch.record"))
         .map_err(|e| format!("cannot read dispatch.record: {e}"))?;
-    let (bodies, head) = parse_record(&text)?;
+    let (coordinated, bodies, head) = parse_record_of(&text)?;
     let head_text = fs::read_to_string(dir.join("dispatch.head"))
         .map_err(|e| format!("cannot read dispatch.head: {e}"))?;
     if digest_from_hex(head_text.trim()) != Some(head) {
@@ -1901,9 +2146,31 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
         }
     };
     let last = bodies.len() - 1;
+    // Packet COORD-3: a version 3 record names its policy file in the plan
+    // and holds the coordinator's entry just before the merge; version 2
+    // has neither.
+    let coord_digest = match (coordinated, plan.all("coord").as_slice()) {
+        (false, []) => None,
+        (true, [c]) => {
+            Some(digest_from_hex(c).ok_or_else(|| "the plan's coord is not a digest".to_string())?)
+        }
+        (false, _) => {
+            return Err("a version 2 record whose plan names a coordinator policy".to_string())
+        }
+        (true, _) => {
+            return Err(
+                "a version 3 record whose plan names no coordinator policy, or two".to_string(),
+            )
+        }
+    };
+    let slices_end = if coordinated { last - 1 } else { last };
+    if slices_end < 1 {
+        return Err("the record holds no slice entry".to_string());
+    }
     let mut report = Vec::new();
     let mut subs: Vec<(Vec<u8>, Manifest, PathBuf)> = Vec::new();
-    for body in &bodies[1..last] {
+    let mut loop_heads: Vec<(String, Digest32)> = Vec::new();
+    for body in &bodies[1..slices_end] {
         let b = Body::parse(body);
         if b.get("kind")? != "slice" {
             return Err("an entry between the plan and the merge is not a slice".to_string());
@@ -1958,6 +2225,7 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
                     return Err(at("the change set is not the recorded one".to_string()));
                 }
                 subs.push((name.as_bytes().to_vec(), m, work));
+                loop_heads.push((name.clone(), head));
                 report.push((name, format!("ok, replayed to {head}")));
             }
             "carried" => {
@@ -1974,13 +2242,22 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
             }
         }
     }
+    let coordinator = match coord_digest {
+        None => None,
+        Some(file) => Some(verify_coordinator(
+            dir,
+            &Body::parse(&bodies[slices_end]),
+            file,
+            &loop_heads,
+        )?),
+    };
     let merge = Body::parse(&bodies[last]);
     if merge.get("kind")? != "merge" {
         return Err("the record's last entry is not the merge".to_string());
     }
     let merge_status = merge.get("status")?.to_string();
     if merge_status == "merged" {
-        if subs.len() + 2 != bodies.len() {
+        if subs.len() + 1 != slices_end {
             return Err("the merge is recorded although a slice did not succeed".to_string());
         }
         let trees: Vec<TreeSubmission> = subs
@@ -2015,7 +2292,94 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
         attempt,
         slices: report,
         merge: merge_status,
+        coordinator,
     })
+}
+
+/// Packet COORD-3: proves a coordinated dispatch's coordinator again. The
+/// policy file is the plan's; the coordinator's chain verifies against the
+/// head its entry names; each agent's tap reads back as a verified chain
+/// and, for a slice that succeeded, is the child's own `loop.log`; and
+/// `replay_coordinator` rebuilds every decision from the policy, the
+/// coordinator's store and the taps, with the counts the entry records.
+fn verify_coordinator(
+    dir: &Path,
+    entry: &Body,
+    file: Digest32,
+    loop_heads: &[(String, Digest32)],
+) -> Result<String, String> {
+    let at = |why: String| format!("the coordinator: {why}");
+    if entry.get("kind")? != "coordinator" {
+        return Err(
+            "the entry before the merge of a version 3 record is not the coordinator".to_string(),
+        );
+    }
+    let bytes =
+        fs::read(dir.join(COORD_FILE)).map_err(|e| at(format!("cannot read {COORD_FILE}: {e}")))?;
+    if sha256(&bytes) != file || entry.digest("file").map_err(at)? != file {
+        return Err(at(format!("{COORD_FILE} is not the plan's policy file")));
+    }
+    let dc = parse_dispatch_coord(&bytes).map_err(at)?;
+    let encoded = dc.coordinator.encode().map_err(|e| at(e.to_string()))?;
+    if sha256(&encoded) != entry.digest("policy").map_err(at)? {
+        return Err(at(
+            "the policy file's policy is not the recorded one".to_string()
+        ));
+    }
+    let head = entry.digest("head").map_err(at)?;
+    let held = fs::read_to_string(dir.join(COORD_HEAD))
+        .map_err(|e| at(format!("cannot read {COORD_HEAD}: {e}")))?;
+    if digest_from_hex(held.trim()) != Some(head) {
+        return Err(at(format!("{COORD_HEAD} is not the recorded head {head}")));
+    }
+    let log = CoordLog::read_verified(&dir.join(COORD_LOG), head)
+        .map_err(|e| at(format!("{COORD_LOG} does not verify: {e}")))?;
+    let store = DirStore::open(dir.join(COORD_STORE))
+        .map_err(|e| at(format!("cannot open {COORD_STORE}: {e}")))?;
+    let spool = dir.join(DISPATCH_SPOOL);
+    let mut taps: Vec<(Vec<u8>, LoopLog)> = Vec::new();
+    for agent in entry.all("agent") {
+        let tapped = read_tap_chain(&spool, agent.as_bytes())
+            .map_err(|e| at(format!("agent {agent}: {e}")))?;
+        let lh = loop_heads.iter().find(|(n, _)| n == agent).map(|(_, h)| *h);
+        match (&tapped, lh) {
+            (Some(t), Some(h)) if t.head() != h => {
+                return Err(at(format!(
+                    "agent {agent}: its tap ends at {}, not at its run's log head {h}",
+                    t.head()
+                )))
+            }
+            (None, Some(_)) => {
+                return Err(at(format!(
+                    "agent {agent}: its run succeeded and its tap holds nothing"
+                )))
+            }
+            _ => {}
+        }
+        if let Some(t) = tapped {
+            taps.push((agent.as_bytes().to_vec(), t));
+        }
+    }
+    let chains: Vec<(&[u8], &LoopLog)> = taps.iter().map(|(a, l)| (a.as_slice(), l)).collect();
+    let replayed = replay_coordinator(&log, &dc.coordinator, &store, &chains)
+        .map_err(|e| at(format!("its chain does not replay: {e}")))?;
+    for (key, value) in [
+        ("entries", replayed.entries as u64),
+        ("sent", u64::from(replayed.sent)),
+        ("took", u64::from(replayed.took)),
+    ] {
+        let recorded = decimal(entry.get(key)?.as_bytes());
+        if recorded != Some(value) {
+            return Err(at(format!(
+                "the replay counts {key} {value}, the record {}",
+                entry.get(key)?
+            )));
+        }
+    }
+    Ok(format!(
+        "replayed to {head}, entries {}, sent {}, took {}",
+        replayed.entries, replayed.sent, replayed.took
+    ))
 }
 
 // ------------------------------------------------------------------ command
@@ -2025,9 +2389,9 @@ fn usage(why: &str) -> ExitCode {
     eprintln!(
         "usage: om-loop dispatch --workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] \
          [--workspace-exclude-name NAME...] [--workspace-no-default-excludes] --decomposition FILE \
-         --template FILE --out OUT [--parallel N] [--stop-on-failure]\n       \
+         --template FILE --out OUT [--parallel N] [--stop-on-failure] [--coord FILE]\n       \
          om-loop dispatch --retry-failed PREV --workspace DIR --out OUT [--template FILE] [--parallel N] \
-         [--stop-on-failure] [--repeat-same-plan]\n       \
+         [--stop-on-failure] [--repeat-same-plan] [--coord FILE]\n       \
          om-loop dispatch verify OUT"
     );
     ExitCode::from(2)
@@ -2059,6 +2423,11 @@ fn earlier(prev: &Path) -> Result<Start, String> {
     let mut fates = Vec::new();
     for body in &bodies[1..bodies.len() - 1] {
         let b = Body::parse(body);
+        // Packet COORD-3: a coordinated attempt's coordinator entry is not a
+        // slice.
+        if b.get("kind")? != "slice" {
+            continue;
+        }
         let name = b.get("name")?.to_string();
         let fate = match b.get("status")? {
             "ok" => Fate::Ok {
@@ -2125,6 +2494,9 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
                     println!("slice {name}: {what}");
                 }
                 println!("merge: {}", v.merge);
+                if let Some(c) = &v.coordinator {
+                    println!("coordinator: {c}");
+                }
                 ExitCode::SUCCESS
             }
             Err(why) => {
@@ -2144,6 +2516,7 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
     let mut stop_on_failure = false;
     let mut retry: Option<PathBuf> = None;
     let mut repeat = false;
+    let mut coord: Option<PathBuf> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
@@ -2180,6 +2553,7 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
                 repeat = true;
                 Ok(())
             }
+            "--coord" => value(a).map(|v| coord = Some(v.into())),
             other => Err(format!("unknown argument {other:?}")),
         };
         if let Err(why) = step {
@@ -2233,12 +2607,27 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // Packet COORD-3: the coordinator policy file, read and checked before
+    // anything is written.
+    let coord = match coord {
+        None => None,
+        Some(path) => match read(&path, "coordinator policy file")
+            .and_then(|b| parse_dispatch_coord(&b).map(|dc| (b, dc)))
+        {
+            Ok(c) => Some(c),
+            Err(why) => {
+                eprintln!("om-loop dispatch: {why}");
+                return ExitCode::from(1);
+            }
+        },
+    };
     let req = Request {
         out,
         workspace,
         parallel,
         stop_on_failure,
         repeat,
+        coord,
     };
     match dispatch(&req, start) {
         Ok((true, summary)) => {
@@ -2447,14 +2836,30 @@ mod tests {
         assert_ne!(other, head);
         let (_, one) = record_text(&bodies[..1]);
         assert_ne!(one, head);
+        // Packet COORD-3: the same bodies as version 3 read back as version
+        // 3, with another head.
+        let (v3, v3_head) = record_text_of(true, &bodies);
+        assert!(v3.starts_with("om-dispatch record v3\n"));
+        assert_eq!(
+            parse_record_of(v3.as_bytes()).unwrap(),
+            (true, bodies.clone(), v3_head)
+        );
+        assert_ne!(v3_head, head);
+        assert!(!parse_record_of(text.as_bytes()).unwrap().0);
         let faults: &[(String, &str)] = &[
             (
                 text.replacen("entry 2", "entry 3", 1),
                 "entry 2 is not numbered 2",
             ),
             (
-                text.replacen("om-dispatch record v2", "om-dispatch record v3", 1),
+                text.replacen("om-dispatch record v2", "om-dispatch record v4", 1),
                 "it does not begin with its header line",
+            ),
+            // Packet COORD-3: a version 2 chain under the version 3 header
+            // does not verify (its entry domain is another text).
+            (
+                text.replacen("om-dispatch record v2", "om-dispatch record v3", 1),
+                "entry 2 does not name the digest",
             ),
             (
                 text.replacen("om-dispatch record v2", "om-dispatch record v1", 1),
@@ -2526,7 +2931,7 @@ mod tests {
         let e = parse_record(v1.as_bytes()).unwrap_err();
         assert_eq!(
             e,
-            "the record: it is a version 1 record, whose head binds its output directory's absolute path; this build reads and writes version 2 and converts nothing (offset=0)"
+            "the record: it is a version 1 record, whose head binds its output directory's absolute path; this build reads versions 2 and 3 and converts nothing (offset=0)"
         );
         let relabelled = v1.replacen("record v1", "record v2", 1);
         let e = parse_record(relabelled.as_bytes()).unwrap_err();

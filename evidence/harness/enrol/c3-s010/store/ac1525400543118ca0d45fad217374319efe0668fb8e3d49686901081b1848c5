@@ -1,0 +1,17 @@
+/// The entry that applies to a configuration, and whether either of its
+/// model types is in the table at all. The text configuration's type is
+/// tried first; the root's is used when the first adds nothing, as in the
+/// source.
+pub(crate) fn description_family(
+    text_type: Option<&str>,
+    root_type: Option<&str>,
+) -> (Option<&'static DescriptionFamily>, bool) {
+    let first = text_type.and_then(listed);
+    let second = root_type.and_then(listed);
+    let is_listed = first.is_some() || second.is_some();
+    let applies = match first {
+        Some(f) if !f.adds_nothing() => Some(f),
+        _ => second.or(first),
+    };
+    (applies, is_listed)
+}

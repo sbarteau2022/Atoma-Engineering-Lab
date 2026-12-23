@@ -26,21 +26,8 @@ use common::*;
 use om_drive::{DriveConfig, Driver, SchedPolicy};
 use om_ir::regulator::Mode;
 use om_sched::record::Decision;
-use om_sched::types::{LaneClass, Request, SchedStats};
+use om_sched::types::{Request, SchedStats};
 use std::collections::BTreeMap;
-
-fn config(f: &Fixture, s: Shape, mode: Mode, policy: SchedPolicy, depth: u32) -> DriveConfig {
-    DriveConfig {
-        sched_policy: policy,
-        pipeline_depth: depth,
-        ..drive_config(f, s, mode)
-    }
-}
-
-fn background(mut r: Request) -> Request {
-    r.lane.class = LaneClass::BACKGROUND;
-    r
-}
 
 /// What one run measured.
 struct Measured {
@@ -161,26 +148,6 @@ fn solo_tokens(f: &Fixture, s: Shape, r: Request) -> Vec<u32> {
 }
 
 // ------------------------------------------------------------- H-SC-1
-
-/// P1's shape: 4-token pages, three running, token budget 16, prefill chunk
-/// 8, no prefix cache.
-fn p1_shape(pages: u32) -> Shape {
-    Shape {
-        pages,
-        max_running: 3,
-        max_seqs_per_step: 3,
-        token_budget: 16,
-        prefill_chunk: 8,
-        max_waiting: 64,
-        prefix_cache: false,
-    }
-}
-
-fn p1_long_first() -> Vec<Request> {
-    std::iter::once(request(1, prompt(1, 60), 24))
-        .chain((2..=6).map(|id| request(id, prompt(id as u32, 12), 12)))
-        .collect()
-}
 
 /// H-SC-1 re-measured under `fcfs-lane` (pass: at most 56 steps, at most 4
 /// preemptions, no request preempted more than twice; kill: more than 64
@@ -411,34 +378,6 @@ fn h_sc_2_fill_and_squeeze_shorts_skip_the_held_large_request() {
 const PIN_FS: ([u64; 4], [u64; 4], u64, u64) = ([1, 2, 3, 4], [4, 4, 5, 5], 8, 8);
 
 // ------------------------------------------------------------ mixed lanes
-
-/// 32 pages of 4 tokens, six running, budget 16, chunk 8, no prefix cache.
-fn mixed_shape() -> Shape {
-    Shape {
-        pages: 32,
-        max_running: 6,
-        max_seqs_per_step: 6,
-        token_budget: 16,
-        prefill_chunk: 8,
-        max_waiting: 64,
-        prefix_cache: false,
-    }
-}
-
-/// Background load: eight background requests (prompt 24, 8 new: 8 pages
-/// each at their end) at step 0, more than the pool holds at once. At step
-/// 6 one interactive request (prompt 8, 4 new: 3 pages) arrives behind
-/// them. With `load` false the background is absent.
-fn mixed(load: bool) -> Vec<(u64, Request)> {
-    let mut out = Vec::new();
-    if load {
-        for id in 1..=8u64 {
-            out.push((0, background(request(id, prompt(id as u32, 24), 8))));
-        }
-    }
-    out.push((6, request(20, prompt(20, 8), 4)));
-    out
-}
 
 /// The stated bound (packet SC-2b): an interactive request arriving behind
 /// background load gets its first token within 1 + 2 = 3 steps of its

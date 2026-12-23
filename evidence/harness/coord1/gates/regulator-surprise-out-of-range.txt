@@ -1,0 +1,17 @@
+om-loop gate v1
+program cargo
+arg test
+arg --offline
+arg -p
+arg om-regulator
+arg --test
+arg retired
+arg --
+arg --exact
+arg a_surprising_outcome_lifts_and_a_predicted_one_reads_flat
+arg the_two_no_value_cases_emit_none_and_do_not_step
+wall-seconds 1800
+inherit PATH
+expect-output test a_surprising_outcome_lifts_and_a_predicted_one_reads_flat ... ok
+expect-output test the_two_no_value_cases_emit_none_and_do_not_step ... ok
+protect crates/om-regulator/tests/retired.rs 9cdbe833335f96004c0cb637e6ccdd28ebec4c8d08409ddf9e6d60f388484c27

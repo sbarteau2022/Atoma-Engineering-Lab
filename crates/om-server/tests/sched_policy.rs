@@ -26,15 +26,6 @@ fn body(prompt: &[u32], max_new: u32, class: u8) -> String {
     .to_string()
 }
 
-fn tokens_of(j: &serde_json::Value) -> Vec<u32> {
-    j["tokens"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t.as_u64().unwrap() as u32)
-        .collect()
-}
-
 /// The policy's digest as the record names it under the server's regulator
 /// (shadow: the plain policy's digest).
 fn digest_of(p: SchedPolicy) -> om_ir::harness::Digest32 {

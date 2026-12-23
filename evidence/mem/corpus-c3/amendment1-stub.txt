@@ -1,0 +1,21 @@
+stub exercise of the recorder's functions limited, aside, one (record.sh blob 3b0b8cb2774e), 2026-12-21T23:19:16Z
+state: s001 finished; s002 (with a diff), s003, s004, s005, s006 left ModelFailed(RateLimited) with exit 0; day 1: s003 ends ModelFailed(ContextLength) (the session's own, kept), s004 is cut again (ServerError); day 2: s004 finishes, s005 fails twice (exit 1), s006 finishes
+== day 1
+kept s001
+ok s002 attempt 1
+ok s003 attempt 1
+OUTAGE s004
+ran: s002 s003 s004 
+folder: INTERRUPTED.txt STOP excluded.txt mode.s003 mode.s004 outage-s002 outage-s003 outage-s004 outage-s004-2 ran sessions 
+outage (upstream) at s004 attempt 1
+s005 untouched: RUN.txt loop.out  s004 after the cut: [] outage-s002 holds: RUN.txt diff.patch loop.out 
+== day 2
+kept s001
+kept s002
+kept s003
+ok s004 attempt 1
+EXCLUDED s005
+ok s006 attempt 1
+ran: s004 s005 s005 s006 
+excluded: s005
+folder: INTERRUPTED.txt STOP.day1 excluded.txt failed-s005-attempt1 mode.s003 mode.s004.day1 mode.s005 outage-s002 outage-s003 outage-s004 outage-s004-2 outage-s005 outage-s006 ran ran.day1 sessions 

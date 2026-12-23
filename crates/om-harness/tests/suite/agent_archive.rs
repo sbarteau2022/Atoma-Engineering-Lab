@@ -8,6 +8,7 @@
 //! Provenance: written in this repository (packet PH-1, 2026-12-15).
 
 use super::agent_kit::*;
+use super::agent_reset::dispositions;
 use om_harness::{replay_loop, sha256, DeliverableStore, LoopLog, LoopRun};
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{
@@ -86,18 +87,6 @@ fn archives(run: &LoopRun) -> Vec<(u32, u32, Digest32, u32, Digest32)> {
             } => Some((*turn, *index, *span, *messages, *pinned)),
             _ => None,
         })
-        .collect()
-}
-
-fn dispositions(run: &LoopRun) -> Vec<Disposition> {
-    run.log
-        .entries()
-        .iter()
-        .filter_map(|e| match &e.body().kind {
-            EntryKind::Turn(t) => Some(t.calls.iter().map(|c| c.disposition.clone())),
-            _ => None,
-        })
-        .flatten()
         .collect()
 }
 

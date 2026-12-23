@@ -1,0 +1,180 @@
+diff --git a/crates/om-harness-model/src/main.rs b/crates/om-harness-model/src/main.rs
+index 9bb164e..ec2fec0 100644
+--- a/crates/om-harness-model/src/main.rs
++++ b/crates/om-harness-model/src/main.rs
+@@ -988,16 +988,7 @@ fn str_param(name: &[u8], max_bytes: u32, description: &[u8]) -> ParamDecl {
+     }
+ }
+ 
+-fn plan_for(
+-    args: &Args,
+-    task: Vec<u8>,
+-    turns: Option<Vec<Vec<u8>>>,
+-    max_output_tokens: u32,
+-    mcp: McpTools,
+-    slice: Option<SliceRef>,
+-    code: Option<CodePolicy>,
+-) -> Result<LoopPlan, String> {
+-    let wall = args.wall_seconds * 1000;
++fn finish_tool(args: &Args) -> ToolDecl {
+     // With a checker the finish wording says what the summary is and that it
+     // is checked; without one the bytes are the ones the plan always had.
+     let (finish_description, summary_description): (&[u8], &[u8]) = match &args.verifier {
+@@ -1035,15 +1026,18 @@ fn plan_for(
+             ],
+         ),
+     };
+-    let finish = ToolDecl {
++    ToolDecl {
+         offer: ToolOffer {
+             name: b"finish".to_vec(),
+             description: finish_description,
+             params: finish_params,
+         },
+         target: ToolTarget::Finish,
+-    };
+-    let shell = ToolDecl {
++    }
++}
++
++fn shell_tool(args: &Args, wall: u64) -> ToolDecl {
++    ToolDecl {
+         offer: ToolOffer {
+             name: b"shell".to_vec(),
+             description: b"Run a shell script with /bin/sh -c in a scratch directory. The result starts with exit_code=N, then the script's standard output.".to_vec(),
+@@ -1062,9 +1056,11 @@ fn plan_for(
+             wall_millis: 30_000.min(wall),
+             max_output_bytes: 1 << 20,
+         }),
+-    };
+-    let mut tools = vec![finish, shell];
+-    let archive = args.archive.map(|(trigger_permille, keep_recent_turns)| {
++    }
++}
++
++fn archive_tool_and_policy(args: &Args, tools: &mut Vec<ToolDecl>) -> Option<ArchivePolicy> {
++    args.archive.map(|(trigger_permille, keep_recent_turns)| {
+         tools.push(ToolDecl {
+             offer: ToolOffer {
+                 name: b"recall".to_vec(),
+@@ -1091,9 +1087,11 @@ fn plan_for(
+             keep_recent_turns,
+             pointer_text: b"Earlier messages of this task were archived unchanged to keep the context small. Use recall to read one back.".to_vec(),
+         }
+-    });
+-    tools.extend(mcp.decls);
+-    let phases = if args.build_tools.is_empty() {
++    })
++}
++
++fn phases_tool_and_policy(args: &Args, tools: &mut Vec<ToolDecl>) -> Option<PhasePolicy> {
++    if args.build_tools.is_empty() {
+         None
+     } else {
+         tools.push(ToolDecl {
+@@ -1127,8 +1125,11 @@ fn plan_for(
+                 .map(|n| n.as_bytes().to_vec())
+                 .collect(),
+         })
+-    };
+-    let memory = args.memory.as_ref().map(|(_, recall_limit)| {
++    }
++}
++
++fn memory_tool_and_ref(args: &Args, tools: &mut Vec<ToolDecl>) -> Option<MemoryRef> {
++    args.memory.as_ref().map(|(_, recall_limit)| {
+         tools.push(ToolDecl {
+             offer: ToolOffer {
+                 name: b"memory_commit".to_vec(),
+@@ -1149,7 +1150,10 @@ fn plan_for(
+             name: MEMORY_NAME.to_vec(),
+             recall_limit: *recall_limit,
+         }
+-    });
++    })
++}
++
++fn reset_tools(args: &Args, tools: &mut Vec<ToolDecl>) {
+     if args.reset.is_some() {
+         tools.push(ToolDecl {
+             offer: ToolOffer {
+@@ -1173,7 +1177,10 @@ fn plan_for(
+             target: ToolTarget::ReportRecall,
+         });
+     }
+-    let workspace = args.workspace.as_ref().map(|(_, commit, exclusions)| {
++}
++
++fn workspace_tool_and_ref(args: &Args, tools: &mut Vec<ToolDecl>) -> Option<WorkspaceRef> {
++    args.workspace.as_ref().map(|(_, commit, exclusions)| {
+         tools.push(ToolDecl {
+             offer: ToolOffer {
+                 name: b"file_read".to_vec(),
+@@ -1201,7 +1208,10 @@ fn plan_for(
+             commit: commit.clone(),
+             exclusions: exclusions.clone(),
+         }
+-    });
++    })
++}
++
++fn graph_tool(args: &Args, tools: &mut Vec<ToolDecl>) {
+     if args.graph.is_some() {
+         tools.push(ToolDecl {
+             offer: ToolOffer {
+@@ -1215,6 +1225,9 @@ fn plan_for(
+             target: ToolTarget::GraphWalk,
+         });
+     }
++}
++
++fn code_tools(code: &Option<CodePolicy>, tools: &mut Vec<ToolDecl>) {
+     if code.is_some() {
+         let symbol_params = || {
+             vec![
+@@ -1239,7 +1252,13 @@ fn plan_for(
+             target: ToolTarget::SeamWalk,
+         });
+     }
+-    let turns = turns.map(|list| {
++}
++
++fn turns_tool_and_policy(
++    turns: Option<Vec<Vec<u8>>>,
++    tools: &mut Vec<ToolDecl>,
++) -> Option<TurnPolicy> {
++    turns.map(|list| {
+         tools.push(ToolDecl {
+             offer: ToolOffer {
+                 name: b"yield_turn".to_vec(),
+@@ -1256,7 +1275,29 @@ fn plan_for(
+         TurnPolicy {
+             source: TurnSource::Listed(list),
+         }
+-    });
++    })
++}
++
++fn plan_for(
++    args: &Args,
++    task: Vec<u8>,
++    turns: Option<Vec<Vec<u8>>>,
++    max_output_tokens: u32,
++    mcp: McpTools,
++    slice: Option<SliceRef>,
++    code: Option<CodePolicy>,
++) -> Result<LoopPlan, String> {
++    let wall = args.wall_seconds * 1000;
++    let mut tools = vec![finish_tool(args), shell_tool(args, wall)];
++    let archive = archive_tool_and_policy(args, &mut tools);
++    tools.extend(mcp.decls);
++    let phases = phases_tool_and_policy(args, &mut tools);
++    let memory = memory_tool_and_ref(args, &mut tools);
++    reset_tools(args, &mut tools);
++    let workspace = workspace_tool_and_ref(args, &mut tools);
++    graph_tool(args, &mut tools);
++    code_tools(&code, &mut tools);
++    let turns = turns_tool_and_policy(turns, &mut tools);
+     let policy = RunPolicy {
+         hooks: args.hooks,
+         phases,

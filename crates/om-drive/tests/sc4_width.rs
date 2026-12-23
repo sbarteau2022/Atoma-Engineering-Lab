@@ -22,7 +22,7 @@ use common::*;
 use om_drive::{DriveConfig, Driver, SchedPolicy, StepCost};
 use om_ir::regulator::Mode;
 use om_sched::record::Decision;
-use om_sched::types::{LaneClass, Request, SchedStats};
+use om_sched::types::{Request, SchedStats};
 use std::collections::BTreeMap;
 
 /// R-035's aggregate decode rates at 1, 2 and 4 streams (23.70, 24.21,
@@ -45,11 +45,6 @@ fn config(
         step_cost: cost,
         ..drive_config(f, s, mode)
     }
-}
-
-fn background(mut r: Request) -> Request {
-    r.lane.class = LaneClass::BACKGROUND;
-    r
 }
 
 struct Measured {
@@ -191,47 +186,6 @@ fn steady() -> Vec<Request> {
     (1..=8u64)
         .map(|id| request(id, prompt(id as u32, 8), 12))
         .collect()
-}
-
-fn p1_shape(pages: u32) -> Shape {
-    Shape {
-        pages,
-        max_running: 3,
-        max_seqs_per_step: 3,
-        token_budget: 16,
-        prefill_chunk: 8,
-        max_waiting: 64,
-        prefix_cache: false,
-    }
-}
-
-fn p1_long_first() -> Vec<Request> {
-    std::iter::once(request(1, prompt(1, 60), 24))
-        .chain((2..=6).map(|id| request(id, prompt(id as u32, 12), 12)))
-        .collect()
-}
-
-fn mixed_shape() -> Shape {
-    Shape {
-        pages: 32,
-        max_running: 6,
-        max_seqs_per_step: 6,
-        token_budget: 16,
-        prefill_chunk: 8,
-        max_waiting: 64,
-        prefix_cache: false,
-    }
-}
-
-fn mixed(load: bool) -> Vec<(u64, Request)> {
-    let mut out = Vec::new();
-    if load {
-        for id in 1..=8u64 {
-            out.push((0, background(request(id, prompt(id as u32, 24), 8))));
-        }
-    }
-    out.push((6, request(20, prompt(20, 8), 4)));
-    out
 }
 
 fn table() -> StepCost {

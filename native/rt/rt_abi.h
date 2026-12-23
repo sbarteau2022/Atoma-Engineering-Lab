@@ -38,7 +38,8 @@
  *    sequence's status in plan order; per-sequence statuses in out->seqs).
  *  - A capacity error (RT_INVALID_ARGUMENT) does not consume the ticket.
  *  - logits_capacity and logits_count are counted in floats; each sequence
- *    with emit_logits contributes exactly vocab_size floats, in plan order;
+ *    with emit_logits contributes exactly vocab_size floats (vocab_size +
+ *    hidden_size when it is 2), in plan order;
  *    with drafts, (1 + draft_count) * vocab_size, one row a position, the
  *    rows after the first rejected draft included.
  *  - in_flight counts a ticket from submit until it is collected.
@@ -310,7 +311,10 @@ typedef struct rt_seq_plan {
     rt_sample_spec sample;
     uint32_t draft_offset; /* into plan.draft_tokens */
     uint32_t draft_count;
-    uint32_t emit_logits;  /* 0 or 1: copy final-row logits (with drafts, every row's) into the result */
+    uint32_t emit_logits;  /* 0, 1 or 2. 1: copy final-row logits (with drafts, every row's) into the result.
+                              2 (One Mind addition): the final-row logits followed by that row's hidden state
+                              after the final norm, widened to float32: vocab_size + hidden_size floats. Refused
+                              with drafts and with RT_SEQ_RELAY. */
     uint32_t reserved;     /* must be 0 */
     uint32_t embed_offset; /* into plan.embed_spans (ABI v3) */
     uint32_t embed_count;

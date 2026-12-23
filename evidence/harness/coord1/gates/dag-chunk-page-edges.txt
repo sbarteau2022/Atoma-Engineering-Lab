@@ -1,0 +1,13 @@
+om-loop gate v1
+program cargo
+arg test
+arg --offline
+arg -p
+arg om-dag
+arg --lib
+arg --
+arg --exact
+arg chunk::tests::cuts_fall_at_every_chunk_edge_and_every_span_end
+wall-seconds 1800
+inherit PATH
+expect-output test chunk::tests::cuts_fall_at_every_chunk_edge_and_every_span_end ... ok

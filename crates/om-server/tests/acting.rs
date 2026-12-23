@@ -21,18 +21,9 @@ use om_drive::{regulator_policy, unit_weights, DriveConfig, Driver, Outcome};
 use om_ir::regulator::Mode;
 use om_sched::types::{Request, RequestSampling};
 use om_server::mlx::{attach_checkpoint, plan_sourced, MlxConfig};
-use std::path::{Path, PathBuf};
-
-/// `n` tokens of a committed PR-MLX-3 text.
-fn passage(at: usize, n: usize) -> Vec<u32> {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/m1/mlx3/held-out/held-c.u32");
-    let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    raw.as_chunks::<4>().0[at..at + n]
-        .iter()
-        .map(|b| u32::from_le_bytes(*b))
-        .collect()
-}
+mod common;
+use common::passage;
+use std::path::PathBuf;
 
 fn request(id: u64, prompt: Vec<u32>) -> Request {
     Request {

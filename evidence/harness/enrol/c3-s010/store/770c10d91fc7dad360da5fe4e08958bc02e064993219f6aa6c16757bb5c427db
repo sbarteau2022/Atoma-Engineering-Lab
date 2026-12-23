@@ -1,0 +1,1 @@
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.

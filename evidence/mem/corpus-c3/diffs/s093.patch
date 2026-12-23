@@ -1,0 +1,192 @@
+diff --git a/crates/om-ir/src/core.rs b/crates/om-ir/src/core.rs
+index ed97f9d..c6147ed 100644
+--- a/crates/om-ir/src/core.rs
++++ b/crates/om-ir/src/core.rs
+@@ -2238,11 +2238,55 @@ impl StepDeterministic {
+             refusal,
+             prev,
+         } = self;
++        vec![
++            (StepField::Identity, identity.0.to_vec()),
++            (StepField::RequestId, request_id.to_le_bytes().to_vec()),
++            (StepField::StepIndex, step_index.to_le_bytes().to_vec()),
++            (StepField::Phase, vec![phase_tag(*phase)]),
++            (
++                StepField::PositionStart,
++                position_start.to_le_bytes().to_vec(),
++            ),
++            (
++                StepField::InputTokens,
++                Self::input_tokens_bytes(input_tokens),
++            ),
++            (StepField::Outputs, Self::outputs_bytes(outputs)),
++            (StepField::Sampling, Self::sampling_bytes(sampling)),
++            (StepField::PlanId, plan_id.to_le_bytes().to_vec()),
++            (StepField::EngineReceipt, engine_receipt.0.to_vec()),
++            (StepField::Band, Self::band_bytes(band)),
++            (
++                StepField::Kernels,
++                Self::kernels_bytes(kernels, self.is_version_1()),
++            ),
++            (StepField::Launches, Self::launches_bytes(launches)),
++            (
++                StepField::WeightBytesRead,
++                Self::weight_bytes_read_bytes(weight_bytes_read),
++            ),
++            (StepField::PagesRead, Self::pages_bytes(pages_read)),
++            (StepField::PagesAppended, Self::pages_bytes(pages_appended)),
++            (StepField::StateAfter, Self::state_after_bytes(state_after)),
++            (StepField::Logits, Self::logits_bytes(logits)),
++            (StepField::StoreCalls, Self::counter_bytes(store_calls)),
++            (StepField::Compiles, Self::counter_bytes(compiles)),
++            (StepField::GraphBuilds, Self::counter_bytes(graph_builds)),
++            (StepField::Refusal, Self::refusal_bytes(refusal)),
++            (StepField::Prev, prev.0.to_vec()),
++        ]
++    }
++
++    fn input_tokens_bytes(input_tokens: &[u32]) -> Vec<u8> {
+         let mut input = Vec::new();
+         input.extend_from_slice(&(input_tokens.len() as u16).to_le_bytes());
+         for t in input_tokens {
+             input.extend_from_slice(&t.to_le_bytes());
+         }
++        input
++    }
++
++    fn outputs_bytes(outputs: &[RowOutput]) -> Vec<u8> {
+         let mut out_bytes = Vec::new();
+         for o in outputs {
+             match o {
+@@ -2253,15 +2297,27 @@ impl StepDeterministic {
+                 }
+             }
+         }
++        out_bytes
++    }
++
++    fn sampling_bytes(sampling: &SamplingRule) -> Vec<u8> {
+         let mut sampling_bytes = Vec::new();
+         sampling.put(&mut sampling_bytes);
++        sampling_bytes
++    }
++
++    fn band_bytes(band: &Reported<BandId>) -> Vec<u8> {
+         let mut band_bytes = Vec::new();
+         put_reported(&mut band_bytes, band, |o, b| {
+             o.extend_from_slice(&b.0.to_le_bytes())
+         });
+-        // Empty for a version 1 step: the field is not in its encoding.
++        band_bytes
++    }
++
++    fn kernels_bytes(kernels: &Reported<Vec<KernelChoice>>, is_version_1: bool) -> Vec<u8> {
+         let mut kernel_bytes = Vec::new();
+-        if !self.is_version_1() {
++        // Empty for a version 1 step: the field is not in its encoding.
++        if !is_version_1 {
+             put_reported(&mut kernel_bytes, kernels, |o, list| {
+                 o.extend_from_slice(&(list.len() as u32).to_le_bytes());
+                 for k in list {
+@@ -2273,6 +2329,10 @@ impl StepDeterministic {
+                 }
+             });
+         }
++        kernel_bytes
++    }
++
++    fn launches_bytes(launches: &Reported<Vec<Launch>>) -> Vec<u8> {
+         let mut launch_bytes = Vec::new();
+         put_reported(&mut launch_bytes, launches, |o, list| {
+             o.extend_from_slice(&(list.len() as u32).to_le_bytes());
+@@ -2285,14 +2345,24 @@ impl StepDeterministic {
+                 o.extend_from_slice(&l.bytes_written.to_le_bytes());
+             }
+         });
++        launch_bytes
++    }
++
++    fn weight_bytes_read_bytes(weight_bytes_read: &Reported<u64>) -> Vec<u8> {
+         let mut weight_bytes = Vec::new();
+         put_reported(&mut weight_bytes, weight_bytes_read, |o, v| {
+             o.extend_from_slice(&v.to_le_bytes())
+         });
+-        let mut read_bytes = Vec::new();
+-        put_pages(&mut read_bytes, pages_read);
+-        let mut appended_bytes = Vec::new();
+-        put_pages(&mut appended_bytes, pages_appended);
++        weight_bytes
++    }
++
++    fn pages_bytes(pages: &[PageRef]) -> Vec<u8> {
++        let mut bytes = Vec::new();
++        put_pages(&mut bytes, pages);
++        bytes
++    }
++
++    fn state_after_bytes(state_after: &Reported<Option<Digest32>>) -> Vec<u8> {
+         let mut state_bytes = Vec::new();
+         put_reported(&mut state_bytes, state_after, |o, s| match s {
+             None => o.push(0x01),
+@@ -2301,46 +2371,28 @@ impl StepDeterministic {
+                 o.extend_from_slice(&d.0);
+             }
+         });
++        state_bytes
++    }
++
++    fn logits_bytes(logits: &Reported<Digest32>) -> Vec<u8> {
+         let mut logits_bytes = Vec::new();
+         put_reported(&mut logits_bytes, logits, |o, d| o.extend_from_slice(&d.0));
+-        let counter = |r: &Reported<u32>| {
+-            let mut b = Vec::new();
+-            put_reported(&mut b, r, |o, v| o.extend_from_slice(&v.to_le_bytes()));
+-            b
+-        };
++        logits_bytes
++    }
++
++    fn counter_bytes(r: &Reported<u32>) -> Vec<u8> {
++        let mut b = Vec::new();
++        put_reported(&mut b, r, |o, v| o.extend_from_slice(&v.to_le_bytes()));
++        b
++    }
++
++    fn refusal_bytes(refusal: &Option<StepRefusal>) -> Vec<u8> {
+         let mut refusal_bytes = Vec::new();
+         match refusal {
+             None => refusal_bytes.push(0x01),
+             Some(r) => put_refusal(&mut refusal_bytes, r),
+         }
+-        vec![
+-            (StepField::Identity, identity.0.to_vec()),
+-            (StepField::RequestId, request_id.to_le_bytes().to_vec()),
+-            (StepField::StepIndex, step_index.to_le_bytes().to_vec()),
+-            (StepField::Phase, vec![phase_tag(*phase)]),
+-            (
+-                StepField::PositionStart,
+-                position_start.to_le_bytes().to_vec(),
+-            ),
+-            (StepField::InputTokens, input),
+-            (StepField::Outputs, out_bytes),
+-            (StepField::Sampling, sampling_bytes),
+-            (StepField::PlanId, plan_id.to_le_bytes().to_vec()),
+-            (StepField::EngineReceipt, engine_receipt.0.to_vec()),
+-            (StepField::Band, band_bytes),
+-            (StepField::Kernels, kernel_bytes),
+-            (StepField::Launches, launch_bytes),
+-            (StepField::WeightBytesRead, weight_bytes),
+-            (StepField::PagesRead, read_bytes),
+-            (StepField::PagesAppended, appended_bytes),
+-            (StepField::StateAfter, state_bytes),
+-            (StepField::Logits, logits_bytes),
+-            (StepField::StoreCalls, counter(store_calls)),
+-            (StepField::Compiles, counter(compiles)),
+-            (StepField::GraphBuilds, counter(graph_builds)),
+-            (StepField::Refusal, refusal_bytes),
+-            (StepField::Prev, prev.0.to_vec()),
+-        ]
++        refusal_bytes
+     }
+ 
+     /// Whether the step is written as version 1: its kernels are not

@@ -28,6 +28,7 @@ use om_ir::model::{
     Dtype, ExpertGeometry, F32Bits, FfnKind, LayerFacts, LogitSoftcap, ModelFacts, ModelNumerics,
     PositionFacts, RopeFacts, RopeKind, RopeLayout, RopeScaling, RotaryPairs,
 };
+use om_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
 
 /// An `f32` by its bit pattern.
 pub const fn f(bits: u32) -> F32Bits {
@@ -39,7 +40,7 @@ const EPS_1E6: u32 = 0x3586_37bd; // 1e-6
 const EPS_1E5: u32 = 0x3727_c5ac; // 1e-5
 const SCALE_HEAD_128: u32 = 0x3db5_04f3; // 1 / sqrt(128)
 
-fn half_split(dims: u32, freq_dims: u32, partner_offset: u32) -> RotaryPairs {
+pub fn half_split(dims: u32, freq_dims: u32, partner_offset: u32) -> RotaryPairs {
     RotaryPairs {
         dims,
         freq_dims,
@@ -282,5 +283,33 @@ pub fn qwq_32b() -> ModelFacts {
         // The real QwQ-32B file is believed to state 1e-5; this extract does
         // not, so what is asserted is the rule, not the checkpoint.
         numerics: numerics(EPS_1E6, LogitSoftcap::Absent, false),
+    }
+}
+
+/// The owner's M1 of §9 R-003, as the probe printed it on 2026-12-12.
+pub fn m1() -> Substrate {
+    Substrate {
+        os: Os::Macos,
+        arch: Arch::Arm64,
+        logical_cores: 8,
+        perf_cores: Some(4),
+        memory_bytes: 8_589_934_592,
+        page_bytes: 16_384,
+        backends: Backends::of(&[Backend::Reference]),
+        cpu_name: Some("Apple M1".into()),
+    }
+}
+
+/// The cloud sandbox of §9 R-001, as the probe printed it on 2026-12-12.
+pub fn cloud_x86() -> Substrate {
+    Substrate {
+        os: Os::Linux,
+        arch: Arch::X86_64,
+        logical_cores: 4,
+        perf_cores: None,
+        memory_bytes: 16_868_585_472,
+        page_bytes: 4_096,
+        backends: Backends::of(&[Backend::Reference]),
+        cpu_name: Some("Intel(R) Xeon(R) Processor @ 2.30GHz".into()),
     }
 }

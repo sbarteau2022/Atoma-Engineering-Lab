@@ -1,0 +1,33 @@
+Reading of 2026-12-22, corpus c3 (96 sessions, PR 163), every call that holds one of its session's accepted checks. One line per call was printed from scan() in
+crates/om-harness-model/src/enrol.rs by this throwaway line at the head of derive()'s script loop (not in the build), then sorted and counted:
+  for c in &s.calls { if let Some((sc, _)) = &c.check { eprintln!("CHECK exit={:?} failed={} now={} then={}", c.exit, c.failed, status_speaks(sc, false), status_speaks(sc, true)); } }
+exit: what the model was told. failed: nonzero exit, or the output holds cargo's own failure line. now/then: whether the script's status can be believed under /bin/sh -c and under bash with pipefail.
+
+      1 CHECK exit=None failed=false now=false then=false
+     15 CHECK exit=Some(0) failed=false now=false then=false
+    395 CHECK exit=Some(0) failed=false now=false then=true
+      1 CHECK exit=Some(0) failed=false now=true then=true
+      1 CHECK exit=Some(0) failed=true now=false then=false
+     24 CHECK exit=Some(0) failed=true now=false then=true
+      1 CHECK exit=Some(101) failed=true now=true then=true
+
+Per session (calls with exit 0 whose output says failed):
+s004:1
+s010:2
+s012:1
+s016:1
+s022:1
+s025:2
+s032:1
+s041:1
+s043:1
+s045:1
+s049:2
+s054:1
+s056:4
+s061:1
+s078:1
+s080:1
+s083:1
+s090:1
+s094:1

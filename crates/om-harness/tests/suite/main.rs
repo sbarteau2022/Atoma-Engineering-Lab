@@ -13,6 +13,7 @@ mod common;
 
 mod agent_archive;
 mod agent_code;
+mod agent_coord;
 mod agent_finish;
 mod agent_graph;
 mod agent_held;
@@ -33,6 +34,7 @@ mod agent_turns;
 mod agent_wall_end;
 mod campaign_judges;
 mod code_kit;
+mod coord;
 mod digests;
 mod encoding;
 mod executor;

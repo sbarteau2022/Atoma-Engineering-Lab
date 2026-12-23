@@ -10,7 +10,7 @@
 //! found by RELAY-1 result 3).
 
 use super::agent_held::{
-    expected_held, pairs_hold, replays, result_text, same_decisions, stable_parts, turns,
+    expected_held, pairs_hold, result_text, same_decisions, stable_parts, turns,
 };
 use super::agent_kit::*;
 use super::agent_turns::{with_listed, yielding};

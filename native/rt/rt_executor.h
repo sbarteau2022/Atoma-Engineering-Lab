@@ -22,7 +22,7 @@ struct SeqOutput {
     uint32_t accepted_drafts = 0;
     int32_t status = RT_OK;
     rt_snapshot_ref snapshot_out{};
-    std::vector<float> logits;     // vocab_size floats a row when emit_logits, 1 + drafts rows; else empty
+    std::vector<float> logits;     // vocab_size floats a row when emit_logits, 1 + drafts rows; 2 adds hidden_size; else empty
     std::string error;             // why status != RT_OK, in rt::Diag form; empty when RT_OK
 };
 

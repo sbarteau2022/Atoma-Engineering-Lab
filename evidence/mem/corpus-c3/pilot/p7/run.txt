@@ -1,0 +1,20 @@
+outcome: Finished
+turns: 31
+tool_calls: 17
+tokens_reported: 550947
+http_exchanges: 31
+log_head: 4d21236a74bcd97dbc751fe96d06a8c21e7e344b2fbe5008f39bea93e5b018d5
+plan_digest: f4b5611cd67cc8bc3c2f2191b697331595eaafd00031a0e0cb1f3bb21e8fa612
+lane: class=0 agent=none workflow=13603259933513594356
+replay: the same chain
+wall_millis: 2400000
+model_call_limit_millis: min(300000, time left to the wall), never under 1000
+summary_grace_millis: 30000
+summary_call_limit_millis: min(300000, 30000) = 30000
+longest_run_millis: 2400000 + 1000 + 30000 = 2431000 (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)
+code_graph: sha256=9ba131885f5cb8bfd57b8360994f8a141919c79dfe715d13908ae40fb9df6aff files=784 file_level_only=314
+code_c_family: not read (this build has no c-family feature): 130 C-family files are at file level only
+frontier: this run opens no goal
+summary (FinishClaim): Refactored `render_request` in `crates/om-harness-model/src/wire.rs` by extracting three named helpers: `render_message`, `render_tools`, and `render_lane`. `render_request` now orchestrates them; its signature and all existing public items are unchanged. Behaviour is unchanged: 106 tests pass, clippy is clean, and cargo fmt applied. The only caller (`port.rs`) and all tests still use `render_request` unchanged.
+failed_attempts: 0
+faults: 0

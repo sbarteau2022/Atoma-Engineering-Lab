@@ -1,0 +1,40 @@
+diff --git a/crates/om-drive/src/record.rs b/crates/om-drive/src/record.rs
+index 21003fb..1c0c890 100644
+--- a/crates/om-drive/src/record.rs
++++ b/crates/om-drive/src/record.rs
+@@ -1001,7 +1001,7 @@ fn sha256(bytes: &[u8]) -> Digest32 {
+     Digest32(h.finalize().into())
+ }
+ 
+-fn mode_tag(m: Mode) -> u8 {
++pub(crate) fn mode_tag(m: Mode) -> u8 {
+     match m {
+         Mode::Off => 1,
+         Mode::Shadow => 2,
+diff --git a/crates/om-drive/src/run.rs b/crates/om-drive/src/run.rs
+index 5c37b00..0eeedba 100644
+--- a/crates/om-drive/src/run.rs
++++ b/crates/om-drive/src/run.rs
+@@ -79,6 +79,7 @@ use crate::pipeline::ForwardEnv;
+ use crate::pipeline::Ran;
+ use crate::pipeline::{build_engine, Executed, Logs, Pipeline, ServedDepth};
+ use crate::policy::{refuse, RegSide};
++use crate::record::mode_tag;
+ use crate::record::ForwardLog;
+ use crate::record::StepKernels;
+ #[cfg(feature = "test-seam")]
+@@ -153,14 +154,6 @@ pub struct RunManifest {
+     pub counts: RunCounts,
+ }
+ 
+-fn mode_tag(m: Mode) -> u8 {
+-    match m {
+-        Mode::Off => 1,
+-        Mode::Shadow => 2,
+-        Mode::Acting => 3,
+-    }
+-}
+-
+ fn mode_of(tag: u8) -> Option<Mode> {
+     match tag {
+         1 => Some(Mode::Off),

@@ -40,15 +40,6 @@ fn expected(
     oracle(&srv.spec, &srv.identity, cfg, prompt, max_new, stop).0
 }
 
-fn tokens_of(j: &serde_json::Value) -> Vec<u32> {
-    j["tokens"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t.as_u64().unwrap() as u32)
-        .collect()
-}
-
 /// The logs of a written run, each read against the head the manifest binds.
 fn read_logs(rec: &om_drive::RunRecord) -> (InputLog, CoreLog) {
     let rd = |f: &str| std::fs::read(rec.dir.join(f)).unwrap();

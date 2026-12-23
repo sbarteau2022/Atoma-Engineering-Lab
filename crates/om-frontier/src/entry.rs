@@ -42,6 +42,9 @@ pub fn entry_reason(log: &LoopLog) -> Option<EntryReason> {
         // source failed (a fault of the source, like a model failure). Neither
         // opens a goal.
         LoopOutcome::TurnsDone | LoopOutcome::TurnSourceFailed => return None,
+        // Packet COORD-1: the coordinator answered a redesign with stop, a
+        // decision about the run like a cancel, so it opens no goal.
+        LoopOutcome::Halted => return None,
     }
     let mut refused = false;
     let mut repeat = false;

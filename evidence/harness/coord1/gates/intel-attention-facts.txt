@@ -1,0 +1,19 @@
+om-loop gate v1
+program cargo
+arg test
+arg --offline
+arg -p
+arg om-intel
+arg --test
+arg facts
+arg --
+arg --exact
+arg a_fact_marked_not_applicable_on_an_attention_layer_is_not_a_stated_fact
+arg an_attention_layer_that_leaves_one_of_the_three_open_is_refused_naming_layer_and_fact
+arg the_first_open_layer_is_the_one_named_and_a_layer_without_attention_is_never_asked
+wall-seconds 1800
+inherit PATH
+expect-output test a_fact_marked_not_applicable_on_an_attention_layer_is_not_a_stated_fact ... ok
+expect-output test an_attention_layer_that_leaves_one_of_the_three_open_is_refused_naming_layer_and_fact ... ok
+expect-output test the_first_open_layer_is_the_one_named_and_a_layer_without_attention_is_never_asked ... ok
+protect crates/om-intel/tests/facts.rs 78b6611b792442f85939b9f810fcaab5c721001017f8e5e34cb73e4fc0acd446

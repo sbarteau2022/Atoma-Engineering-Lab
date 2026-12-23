@@ -1,0 +1,187 @@
+--- a/crates/om-regulator/src/hold.rs
++++ b/crates/om-regulator/src/hold.rs
+@@ -154,7 +154,7 @@
+     Forward(ForwardRefusal),
+     /// A round held more options than `M'` or a longer run than `H'`, or an
+     /// empty option.
+-    RoundOutOfPlan { width: usize, length: usize },
++    RoundOutOfPlan { width: u8, length: u8 },
+     /// A round repeated the previous round's held set byte for byte.
+     RepeatedRound { round: u8 },
+     /// No option at or below the line after K rounds (SP phase 4).
+@@ -695,8 +695,13 @@
+                 .any(|h| h.tokens.is_empty() || h.tokens.len() > usize::from(l))
+         {
+             return self.fail(Refusal::RoundOutOfPlan {
+-                width: held.len(),
+-                length: held.iter().map(|h| h.tokens.len()).max().unwrap_or(0),
++                width: held.len().min(255) as u8,
++                length: held
++                    .iter()
++                    .map(|h| h.tokens.len())
++                    .max()
++                    .unwrap_or(0)
++                    .min(255) as u8,
+             });
+         }
+         let round = self.round() + 1;
+@@ -713,16 +718,10 @@
+                 .all(|(_, h)| h.f.saturating_sub(held[i].f) >= self.params.margin.0)
+         });
+         match pick {
+-            Some(i) if clear || round >= self.params.rounds => {
+-                // `i < held.len() <= width <= u8::MAX`, checked above; the
+-                // conversion still refuses rather than wrap.
+-                let Ok(chosen) = u8::try_from(i) else {
+-                    let length = held.iter().map(|h| h.tokens.len()).max().unwrap_or(0);
+-                    let width = held.len();
+-                    return self.fail(Refusal::RoundOutOfPlan { width, length });
+-                };
+-                RoundOutcome::Ready(Ready { chosen, hold: self })
+-            }
++            Some(i) if clear || round >= self.params.rounds => RoundOutcome::Ready(Ready {
++                chosen: i as u8,
++                hold: self,
++            }),
+             None if round >= self.params.rounds => {
+                 self.fail(Refusal::NoAdmissibleAfterK { rounds: round })
+             }
+--- a/crates/om-regulator/src/operator.rs
++++ b/crates/om-regulator/src/operator.rs
+@@ -271,13 +271,6 @@
+     }
+ 
+     /// One completed verify step, state created lazily as in the source.
+-    ///
+-    /// Invariant (audit 2026-12-21, finding 7): an absent state is read as
+-    /// [`SpecState::FRESH`]. That is the source's lazy creation, and it is
+-    /// indistinguishable here from an admitted entry that is still fresh.
+-    /// [`crate::Regulator`] never relies on it: `admit` reserves the entry
+-    /// and every regulator event refuses a stream it has not admitted, so
+-    /// only this operator's own law tests reach the lazy path.
+     /// Skips (no drafts, invalid counts) leave state unchanged and name the
+     /// reason. A state the type refuses is an error, not a skip.
+     pub fn observe(
+--- a/crates/om-regulator/src/regulator.rs
++++ b/crates/om-regulator/src/regulator.rs
+@@ -588,7 +588,7 @@
+                 .op
+                 .state_of(seq, key)
+                 .ok_or_else(|| not_admitted("regulator.decide", seq, key))?;
+-            throttle = Some(self.throttle_record(state)?);
++            throttle = Some(self.throttle_record(state));
+         }
+ 
+         let filler = OptionTerms {
+@@ -699,10 +699,7 @@
+             .ok_or_else(|| BenefitRefusal::Refused(not_admitted("regulator.benefit", seq, key)))?;
+         let mu = state.mu().ok_or(BenefitRefusal::NoAcceptanceEstimate)?;
+         let acceptance = crate::cordic::from_f64(mu);
+-        let caps = self
+-            .throttle_record(state)
+-            .map_err(BenefitRefusal::Refused)?
+-            .caps_used;
++        let caps = self.throttle_record(state).caps_used;
+         let options = decision.options();
+         let filler = Scored {
+             action: PlanAction::Speculate {
+@@ -737,10 +734,8 @@
+ 
+     /// What kappa does to the caps of one stream. Kappa only subtracts
+     /// ([`Throttle`]); the widening is zero while no drift estimator exists
+-    /// (`H-REGULATOR-01`, [`DriftEstimator`]). Any answer of the estimator
+-    /// other than that hole is a refusal naming the answer, never a panic and
+-    /// never read as "no widening".
+-    fn throttle_record(&self, state: SpecState) -> Result<ThrottleRecord, OmError> {
++    /// (`H-REGULATOR-01`, [`DriftEstimator`]).
++    fn throttle_record(&self, state: SpecState) -> ThrottleRecord {
+         let bases = self.policy.bases();
+         let reading = reading_of(bases, &state);
+         let base = Caps {
+@@ -748,21 +743,9 @@
+             lanes: bases.lanes_base(),
+         };
+         let (pl, pn) = caps_for(bases, reading.kappa_q);
+-        // `caps_for` never exceeds its base (the fraction is at most one
+-        // half over one half), and the bases are `u8`; the conversion still
+-        // refuses rather than wrap.
+-        let narrow = |v: u32, field: &str| {
+-            u8::try_from(v).map_err(|_| {
+-                refuse(
+-                    "regulator.throttle_record",
+-                    "a proportional cap exceeds its u8 base",
+-                    format!("field={field}, cap={v}"),
+-                )
+-            })
+-        };
+         let proportional = Caps {
+-            draft: narrow(pl, "draft")?,
+-            lanes: narrow(pn, "lanes")?,
++            draft: pl as u8,
++            lanes: pn as u8,
+         };
+         let band = if reading.status == Status::Strained {
+             proportional
+@@ -778,20 +761,18 @@
+         // widening stays zero (H-REGULATOR-01, packet J-10c).
+         // Only the named hole maps to zero: any other answer is a defect in
+         // this call and must not be read as "no widening".
+-        let widening =
+-            match DriftEstimator.estimate(None, None) {
+-                Err(OmError::Hole {
+-                    id: HoleId::Regulator01,
+-                    ..
+-                }) => Widening::NONE,
+-                other => return Err(refuse(
+-                    "regulator.throttle_record",
+-                    "the drift estimator answered something other than H-REGULATOR-01 without θ",
+-                    format!("answer={other:?}"),
+-                )),
+-            };
++        let widening = match DriftEstimator.estimate(None, None) {
++            Err(OmError::Hole {
++                id: HoleId::Regulator01,
++                ..
++            }) => Widening::NONE,
++            other => panic!(
++                "regulator.throttle_record: the drift estimator answered {other:?} without θ; \
++                 only H-REGULATOR-01 is expected until θ is measured"
++            ),
++        };
+         let used = compose(base, Throttle::from_caps(base, in_force), widening);
+-        Ok(ThrottleRecord {
++        ThrottleRecord {
+             state,
+             reading,
+             rule,
+@@ -799,7 +780,7 @@
+             caps_proportional: proportional,
+             caps_used: used,
+             widening: widening.caps(),
+-        })
++        }
+     }
+ 
+     /// Runs a recorded event again. [`replay`] uses it.
+--- a/crates/om-regulator/src/retired.rs
++++ b/crates/om-regulator/src/retired.rs
+@@ -97,18 +97,7 @@
+     for k in 0..=drafted {
+         let q = div(from_f64(f64::from(k)), width);
+         let diff = q.0.abs_diff(mu.0);
+-        let diff = i64::try_from(diff).map_err(|_| {
+-            Why::Bad(refuse(
+-                "the distance between k/D and the level does not fit in Q32.31",
+-                format!(
+-                    "mu_bits={:#018x}, drafted={drafted}, k={k}, q_raw={}, mu_raw={}",
+-                    level.mu.to_bits(),
+-                    q.0,
+-                    mu.0
+-                ),
+-            ))
+-        })?;
+-        let exponent = div(Q32_31(diff), scale);
++        let exponent = div(Q32_31(i64::try_from(diff).unwrap_or(i64::MAX)), scale);
+         if !exp_neg_defined(exponent) {
+             return Err(Why::Range(refuse(
+                 "the exponent is outside exp_neg's range",

@@ -9,10 +9,9 @@
 //! answers are typed values written here. Every run below is a real run of
 //! the loop and every replay a real replay.
 
+use super::agent_kit::replays;
 use super::agent_kit::*;
-use super::agent_reset::{
-    big, get, kinds_of, rechain, replays, restate, turns_of, with_reset, GOAL,
-};
+use super::agent_reset::{big, get, kinds_of, rechain, restate, turns_of, with_reset, GOAL};
 use super::agent_turns::with_listed;
 use om_harness::agent::sitrep::{self, facts};
 use om_harness::agent::{TurnAnswer, TurnPort};
