@@ -725,6 +725,9 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 struct Args {
+    /// `--kit KIT` (packet KIT-1): the agent's own skills and tools, checked
+    /// against the kit's ledger; the run offers them and a draft of them.
+    kit: Option<om_harness_model::kit::RunKit>,
     endpoint: String,
     model: String,
     out: PathBuf,
@@ -959,7 +962,7 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
-         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] [--unjailed-shell | --shell-read PATH --shell-write PATH] [--unsupervised-shell] \
+         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] [--unjailed-shell | --shell-read PATH --shell-write PATH] [--unsupervised-shell] [--kit KIT] \
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] \
          [--coord-agent NAME --coord-spool DIR --coord-wait-ms N [--coord-on-silence own|close] \
@@ -979,6 +982,7 @@ fn usage(why: &str) -> ExitCode {
          --unsupervised-shell       a shell call ends only the shell's own process, as before 2026-12-23: what the script started may outlive the call\n  \
          --shell-read PATH          the jailed shell may also read, list and execute under PATH (absolute; repeatable)\n  \
          --shell-write PATH         the jailed shell may also change files under PATH (absolute; repeatable)\n  \
+         --kit KIT                  offer the agent's own skills and tools (om-loop kit), run in the jail, and a draft of them it may change for review (refused beside --unjailed-shell)\n  \
          --text-yields              a reply with no tool call hands the turn back (plan version 12; needs --turns or --turns-tool)\n  \
          --no-builtin-tools         the plan offers neither finish nor shell, only the tools other options name; the run ends when the turn source does, and the run control is read before a model failure closes it, so the wall reached on the last model attempt closes the run at the wall with its summary (plan version 18; needs --text-yields and an --mcp-tool)\n  \
          --pre-wall-read-plan       the --no-builtin-tools plan of before that reading (version 17), byte for byte: a failed last model attempt closes the run model_failed whatever the wall (needs --no-builtin-tools)\n  \
@@ -1044,6 +1048,7 @@ fn parse_args() -> Result<Args, String> {
     let mut shell_write: Vec<PathBuf> = Vec::new();
     let mut summary_grace_seconds: Option<u64> = None;
     let mut build_tools: Vec<String> = Vec::new();
+    let mut kit: Option<PathBuf> = None;
     let mut stall_limit = None;
     let mut memory_dir: Option<PathBuf> = None;
     let mut recall_k: Option<u32> = None;
@@ -1201,6 +1206,7 @@ fn parse_args() -> Result<Args, String> {
                     value("--summary-grace-seconds")?,
                 )?)
             }
+            "--kit" => kit = Some(PathBuf::from(value("--kit")?)),
             "--build-tool" => {
                 let name = value("--build-tool")?;
                 if build_tools.contains(&name) {
@@ -1634,7 +1640,25 @@ fn parse_args() -> Result<Args, String> {
         }
         om_harness::check_label(label.as_bytes()).map_err(|e| format!("--executor-label: {e}"))?;
     }
+    // Packet KIT-1: a tool the agent wrote runs in the jail, or not at all.
+    let kit = match kit {
+        None => None,
+        Some(_) if unjailed_shell => {
+            return Err(
+                "--kit and --unjailed-shell: the kit's tools were written by an agent and run only in the jail"
+                    .to_string(),
+            )
+        }
+        Some(_) if no_builtin_tools => {
+            return Err(
+                "--kit and --no-builtin-tools: the kit's tools run under the shell's executor, which that plan does not make"
+                    .to_string(),
+            )
+        }
+        Some(path) => Some(om_harness_model::kit::RunKit::open(&path)?),
+    };
     Ok(Args {
+        kit,
         endpoint: endpoint.ok_or("--endpoint is required")?,
         model: model.ok_or("--model is required")?,
         out: out.ok_or("--out is required")?,
@@ -2310,6 +2334,20 @@ fn plan_for(
     if args.coord.is_some() {
         tools.push(coord_run::propose_tool());
     }
+    // Packet KIT-1: the kit's `skill` tool and its tools, last, so a plan
+    // without `--kit` keeps its bytes. A kit tool may not take a name the
+    // plan already declares.
+    if let Some(kit) = &args.kit {
+        for decl in kit.decls(args.max_tool_calls, (args.shell_seconds * 1000).min(wall))? {
+            if tools.iter().any(|t| t.offer.name == decl.offer.name) {
+                return Err(format!(
+                    "--kit: the kit's tool {} has the name of a tool this run already offers",
+                    String::from_utf8_lossy(&decl.offer.name)
+                ));
+            }
+            tools.push(decl);
+        }
+    }
     let policy = RunPolicy {
         library,
         hooks: args.hooks,
@@ -2902,6 +2940,12 @@ fn run(args: Args) -> Result<(), String> {
     for dir in [&work, &transcript] {
         fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
+    // Packet KIT-1: the kit beside `work`, read-only to the jail, and the
+    // draft the jail may write.
+    let kit_dirs = match &args.kit {
+        Some(kit) => Some(kit.lay_out(&out, &args.model)?),
+        None => None,
+    };
     let bearer = match &args.api_key_env {
         Some(var) => Some(std::env::var(var).map_err(|_| format!("{var} is not set"))?),
         None => None,
@@ -3010,8 +3054,12 @@ fn run(args: Args) -> Result<(), String> {
             let shell_tmp = out.join("shell-tmp");
             fs::create_dir_all(&shell_tmp)
                 .map_err(|e| format!("cannot create {}: {e}", shell_tmp.display()))?;
-            let jail = om_harness::Jail::new(args.shell_read.clone(), args.shell_write.clone())?
-                .with_tmp(shell_tmp)?;
+            let (mut read, mut write) = (args.shell_read.clone(), args.shell_write.clone());
+            if let Some((kit, draft)) = &kit_dirs {
+                read.push(kit.clone());
+                write.push(draft.clone());
+            }
+            let jail = om_harness::Jail::new(read, write)?.with_tmp(shell_tmp)?;
             println!(
                 "shell jail: landlock abi={} handled={:#x} read={} write={} tmp=shell-tmp",
                 jail.abi(),
@@ -3123,6 +3171,7 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&mcp_lines(&args, turn_port.as_ref()));
             text.push_str(&library_lines(&plan, library.as_ref()));
             text.push_str(&executor_lines(&args));
+            text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
             text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
             text.push_str(&coord_lines(&args));
             text.push_str(&builtin_lines(&args, &plan, &engine));
@@ -3188,6 +3237,7 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&mcp_lines(&args, turn_port.as_ref()));
     text.push_str(&library_lines(&plan, library.as_ref()));
     text.push_str(&executor_lines(&args));
+    text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
     text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
     text.push_str(&coord_lines(&args));
     text.push_str(&builtin_lines(&args, &plan, &engine));
@@ -3320,6 +3370,11 @@ fn main() -> ExitCode {
         Some("govern") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return om_harness_model::govern::govern_command(&rest);
+        }
+        // Packet KIT-1: the agent's own skills and tools.
+        Some("kit") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_harness_model::kit::kit_command(&rest);
         }
         // Packet DISPATCH: the dispatcher of a decomposition's slices.
         Some("dispatch") => {
