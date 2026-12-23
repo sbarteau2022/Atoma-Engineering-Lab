@@ -383,7 +383,6 @@ fn a_service_that_faults_says_why_and_leaves_a_record_that_verifies() {
                 stopped += 1;
             }
             om_drive::Outcome::Completed(_) => {}
-            other => panic!("neither finished nor stopped by the fault: {other:?}"),
         }
     }
     assert!(stopped > 0, "no request met the fault");
