@@ -982,6 +982,23 @@ struct SliceRun {
     args: Vec<String>,
     copy: Option<Digest32>,
     fate: Option<Fate>,
+    /// Processes besides the child that were still alive when its tree was
+    /// ended (finding H-04); reported in the summary, not in the record.
+    strays: u32,
+}
+
+/// The fate of a slice whose process tree could not be ended: a failure, so
+/// no slice is judged or merged while something of it may still write.
+fn tree_failed(exit: Option<i32>, why: &str) -> Fate {
+    Fate::Failed {
+        status: "failed",
+        site: "process-tree",
+        cause: cause_line(why),
+        exit,
+        outcome: None,
+        log_head: None,
+        content: None,
+    }
 }
 
 impl SliceRun {
@@ -1349,7 +1366,18 @@ impl Judge<'_> {
 struct Running {
     index: usize,
     child: Child,
+    /// Finding H-04: the child leads its own process group; everything it
+    /// starts is recorded here and ended with it.
+    tree: om_harness::jail::tree::Tree,
     deadline: Instant,
+}
+
+impl Running {
+    /// Ends the child's whole tree and checks it gone (`om_harness::jail::tree`).
+    fn end(&mut self) -> Result<om_harness::jail::tree::Ended, String> {
+        self.tree
+            .end(&mut self.child, om_harness::jail::tree::END_BOUND)
+    }
 }
 
 /// Runs the slices of `slices` that have no fate yet, at most `parallel`
@@ -1365,6 +1393,10 @@ fn run_children(
     mut pump: Option<&mut dyn FnMut() -> Result<(), String>>,
 ) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot name this program: {e}"))?;
+    // Finding H-04: orphans a child leaves become this process's children,
+    // so the sweep below finds what left a child's group unobserved.
+    // Off Linux there is no subreaper; the groups are still ended.
+    let subreaper = om_harness::jail::tree::become_subreaper().is_ok();
     let mut pending: VecDeque<usize> = (0..slices.len())
         .filter(|i| slices[*i].fate.is_none())
         .collect();
@@ -1388,18 +1420,22 @@ fn run_children(
                     .map_err(|e| format!("cannot create the child's stdout file: {e}"))?;
                 let stderr = fs::File::create(dir.join("child.stderr"))
                     .map_err(|e| format!("cannot create the child's stderr file: {e}"))?;
-                Command::new(&exe)
+                let mut command = Command::new(&exe);
+                command
                     .args(&s.args)
                     .current_dir(judge.out)
                     .stdin(Stdio::null())
                     .stdout(stdout)
-                    .stderr(stderr)
+                    .stderr(stderr);
+                om_harness::jail::tree::prepare(&mut command);
+                command
                     .spawn()
                     .map_err(|e| format!("cannot start the child: {e}"))
             })();
             match started {
                 Ok(child) => running.push(Running {
                     index: i,
+                    tree: om_harness::jail::tree::Tree::of(&child),
                     child,
                     deadline: Instant::now() + Duration::from_secs(wall),
                 }),
@@ -1427,8 +1463,8 @@ fn run_children(
             if let Err(why) = pump() {
                 for mut r in running.drain(..) {
                     // The coordinator's fault is the one returned; a child
-                    // that cannot be stopped is named beside it.
-                    if let Err(e) = r.child.kill().and_then(|_| r.child.wait().map(|_| ())) {
+                    // whose tree cannot be ended is named beside it.
+                    if let Err(e) = r.end() {
                         return Err(format!(
                             "{why}; and slice {} could not be stopped: {e}",
                             slices[r.index].name()
@@ -1441,29 +1477,37 @@ fn run_children(
         let mut k = 0;
         while k < running.len() {
             let r = &mut running[k];
+            r.tree.observe();
             let ended = r
                 .child
                 .try_wait()
                 .map_err(|e| format!("cannot wait for a child: {e}"))?;
             let fate = match ended {
-                Some(status) => Some(judge.judge(&slices[r.index].name, status.code())),
-                None if Instant::now() >= r.deadline => {
-                    r.child
-                        .kill()
-                        .map_err(|e| format!("cannot stop a child at its wall: {e}"))?;
-                    r.child
-                        .wait()
-                        .map_err(|e| format!("cannot reap a child: {e}"))?;
-                    Some(Fate::Failed {
-                        status: "failed",
-                        site: "child-wall",
-                        cause: format!("stopped at the template's wall of {wall} s"),
-                        exit: None,
-                        outcome: None,
-                        log_head: None,
-                        content: None,
-                    })
-                }
+                // Finding H-04: what the child left running is ended and
+                // checked gone before the slice is judged, so nothing writes
+                // into its copy after the judge read it.
+                Some(status) => Some(match r.end() {
+                    Ok(e) => {
+                        slices[r.index].strays = e.strays;
+                        judge.judge(&slices[r.index].name, status.code())
+                    }
+                    Err(why) => tree_failed(status.code(), &why),
+                }),
+                None if Instant::now() >= r.deadline => Some(match r.end() {
+                    Ok(e) => {
+                        slices[r.index].strays = e.strays;
+                        Fate::Failed {
+                            status: "failed",
+                            site: "child-wall",
+                            cause: format!("stopped at the template's wall of {wall} s"),
+                            exit: None,
+                            outcome: None,
+                            log_head: None,
+                            content: None,
+                        }
+                    }
+                    Err(why) => tree_failed(None, &why),
+                }),
                 None => None,
             };
             match fate {
@@ -1480,12 +1524,10 @@ fn run_children(
         }
         if let Some(who) = &stop {
             for mut r in running.drain(..) {
-                r.child
-                    .kill()
-                    .map_err(|e| format!("cannot stop a child: {e}"))?;
-                r.child
-                    .wait()
-                    .map_err(|e| format!("cannot reap a child: {e}"))?;
+                let e = r
+                    .end()
+                    .map_err(|why| format!("cannot stop a child: {why}"))?;
+                slices[r.index].strays = e.strays;
                 slices[r.index].fate = Some(Fate::Failed {
                     status: "stopped",
                     site: "stopped",
@@ -1510,6 +1552,12 @@ fn run_children(
                 content: None,
             });
         }
+    }
+    if subreaper {
+        // Every child is reaped here: any child of this process left is an
+        // orphan of a slice. None may outlive the dispatch's judgement.
+        om_harness::jail::tree::sweep_orphans(&[], om_harness::jail::tree::END_BOUND)
+            .map_err(|why| format!("the slices left processes that cannot be ended: {why}"))?;
     }
     Ok(())
 }
@@ -1674,6 +1722,7 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             args,
             copy: None,
             fate,
+            strays: 0,
         });
     }
     if slices.iter().all(|s| s.fate.is_some()) {
@@ -1895,7 +1944,12 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             }) => format!("{status} at={site} cause={cause}"),
             None => "not-started".to_string(),
         };
-        summary.push_str(&format!("slice {}: {line}\n", s.name()));
+        let strays = if s.strays > 0 {
+            format!(" strays-ended={}", s.strays)
+        } else {
+            String::new()
+        };
+        summary.push_str(&format!("slice {}: {line}{strays}\n", s.name()));
     }
     if let Some((body, faults)) = &coord_body {
         summary.push_str(&format!(
