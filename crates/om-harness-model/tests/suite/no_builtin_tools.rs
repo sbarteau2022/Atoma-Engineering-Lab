@@ -777,6 +777,7 @@ fn a_command_line_without_the_option_writes_the_plan_of_the_build_before() {
         let out = dir.path().join(name);
         let mut old = flags.to_vec();
         old.push("--pre-pipefail-shell");
+        old.push("--unjailed-shell");
         ok(&om_loop(&peer, &out, &task, &old));
         let bytes = std::fs::read(out.join("plan.bin")).unwrap();
         assert_eq!(

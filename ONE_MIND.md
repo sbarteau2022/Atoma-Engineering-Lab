@@ -425,6 +425,7 @@ Atoma-Engineering-Lab/
     om-torus             D-2 state: toroidal kernel, 2:1 clock, stored amplitude and restoration, leak (§3.7, batch D-A)
     om-predict           (planned) prediction operator
     om-harness           agent loop, tools, MCP client, lanes, missions, replay, self-improvement
+    om-jail              the jail of the harness's shell: Landlock confines a command to its working directory and named paths (finding F-C1, 2026-12-23); unsafe only in its system calls
     om-code              Rust unit facts of the code graph: one file's symbols, references, matches and macro holes, parsed by `syn`, in a canonical binary encoding defined in `om-ir::code_graph` (CODE-1); the link step over a workspace's facts into one graph of proven and claimed links, and the seams of a changed symbol or an enum that gains a variant, the graph encoded by `om-ir::code_link` (CODE-2); behind the cargo feature `c-family` (off by default), C-family unit facts by tree-sitter and its C++ grammar, and the by-name ABI link between Rust `extern "C"` items and C-family declarations (CODE-3); `om-code::port::LinkedCode`, the graph as typed answers for the harness, built by `om-loop` (CODE-4); the binary `om-code` is still a tool run by hand
     om-telemetry         SQLite projection of run folders' receipt chains: versioned schema, `index`, `verify`, typed cross-run queries, `om-loop index` (OBS-1); the environment recorder (P0-09) and the audit export (E-3) are still planned in it
     om-server            process edge
