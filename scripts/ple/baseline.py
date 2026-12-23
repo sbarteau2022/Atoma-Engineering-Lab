@@ -16,6 +16,9 @@ same model, reasoning effort, output limit, time limit and container, and is
 then scored by the task's own grader (tests/test.sh) with no network. Only
 tasks graded by code ("grading: checks") can be run: no judge is called.
 
+`--task pump-station-package` is a task made up in this repository
+(scripts/ple/tasks), for a model API that may not see the dataset.
+
 What it is not: a leaderboard number. Google's runs give a task 6 hours and go
 through Harbor and an egress proxy; this gives --minutes, and calls the model
 from this machine. One run of one task orders nothing.
@@ -52,7 +55,10 @@ def sh(*argv, **kw):
 
 
 def fetch(task, cache):
-    """The task's folder of the gated dataset."""
+    """The task's folder: one made up here, or one of the gated dataset."""
+    own = LAB / "scripts" / "ple" / "tasks" / task
+    if (own / "task.toml").is_file():
+        return own
     folder = cache / "tasks" / task
     if not (folder / "task.toml").is_file():
         env = {**os.environ, "HF_HUB_DISABLE_XET": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
