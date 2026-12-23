@@ -38,8 +38,10 @@ dependents = ["om-drive", "om-intel", "om-server"]
 src_lines = 3600
 dependents = ["om-harness-model", "om-hosted", "om-reuse"]
 
+# 8300 since packet BLOCK-1 (2026-12-23): block.rs adds 1,060 lines, 640 of them its unit tests, kept beside the
+# code as kernel.rs keeps its own. No dependent was added.
 [om-torus]
-src_lines = 7600
+src_lines = 8300
 dependents = ["om-drive", "om-regulator", "om-server"]
 
 [om-transduce]
