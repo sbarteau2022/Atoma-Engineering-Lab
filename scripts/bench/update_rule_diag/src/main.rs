@@ -673,6 +673,32 @@ fn main() -> ExitCode {
                 let (p, lo, hi) = change(a, bb);
                 println!("  VOI {label} {:+.2}% [{:+.2}%, {:+.2}%]  replay {}", p * 100.0, lo * 100.0, hi * 100.0, hv.replays && wv.replays && h0v.replays);
             }
+            // PR-REG-VOI-1 (ONE_MIND.md section 6): the lines its reader takes. V is H0k, V0 is
+            // H0v. Printed only when asked for, so the diagnosis output keeps its bytes.
+            if std::env::var_os("OM_VOI_PREREG").is_some() {
+                println!(
+                    "  J12 steps/token W {:.4} H0 {:.4} Wv {:.4} V0 {:.4} V {:.4} Hv {:.4} C {:.4}",
+                    per_token(&w.costs, test), per_token(&h0.costs, test), per_token(&wv.costs, test),
+                    per_token(&h0v.costs, test), per_token(&h0k.costs, test), per_token(&hv.costs, test),
+                    per_token(&c, test)
+                );
+                for (label, a, bb) in [
+                    ("V vs Wv ", &h0k.costs, &wv.costs),
+                    ("V vs W  ", &h0k.costs, &w.costs),
+                    ("V vs H0 ", &h0k.costs, &h0.costs),
+                    ("V vs C  ", &h0k.costs, &c),
+                    ("V vs V0 ", &h0k.costs, &h0v.costs),
+                    ("Wv vs W ", &wv.costs, &w.costs),
+                    ("Hv vs V0", &hv.costs, &h0v.costs),
+                ] {
+                    let (p, lo, hi) = change(a, bb);
+                    println!("  J12 {label} {:+.2}% [{:+.2}%, {:+.2}%]", p * 100.0, lo * 100.0, hi * 100.0);
+                }
+                println!(
+                    "  J12 replay W {} H0 {} Wv {} V0 {} V {} Hv {}",
+                    w.replays, h0.replays, wv.replays, h0v.replays, h0k.replays, hv.replays
+                );
+            }
             println!(
                 "  fixed lengths (not arms): {}",
                 fixed.iter().map(|(l, v)| format!("L={l}: {v:.4}")).collect::<Vec<_>>().join("  ")
