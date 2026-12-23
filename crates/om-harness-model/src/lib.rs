@@ -52,16 +52,20 @@
 //!   know is ignored, and everything it needs and cannot read is a typed
 //!   `Malformed`.
 
+pub mod arms;
 pub mod campaign;
 pub mod clock;
 pub mod code_command;
+pub mod coord_run;
 pub mod dispatch;
 pub mod enrol;
+pub mod gate;
 pub mod http;
 pub mod memory;
 pub mod port;
 pub mod shell;
 pub mod slice_command;
+pub mod task_set;
 pub mod turns_file;
 pub mod wire;
 pub mod workspace;

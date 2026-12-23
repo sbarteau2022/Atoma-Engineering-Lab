@@ -34,6 +34,9 @@
 //!                [--library URL --library-collection NAME [--key-env NAME]
 //!                 [--ca FILE] [--library-hits N] [--library-bytes N]
 //!                 [--library-timeout-ms N]]
+//!                [--coord-agent NAME --coord-spool DIR --coord-wait-ms N
+//!                 [--coord-on-silence own|close] [--coord-max-redesigns N]
+//!                 [--coord-same-approach N] [--coord-nudges]]
 //!                TASKFILE
 //! ```
 //!
@@ -578,6 +581,44 @@
 //! endpoint; `library query --memory DIR` commits what it reads into the
 //! shard that `om-loop --memory DIR` recalls from.
 //!
+//! # A coordinated run (packet COORD-3)
+//!
+//! Opt-in as well: without `--coord-agent` the plan is byte for byte the
+//! one the options above make, and `run.txt` holds no line about it.
+//!
+//! - `--coord-agent NAME --coord-spool DIR` (each needs the other) and
+//!   `--coord-wait-ms N` (required with them, 0 ..= 86400000): the plan is
+//!   version 19 (`om_ir::harness_loop::CoordPolicy`) and declares the tool
+//!   `propose` (`approach`, `why`, optional `ask_kind` and `ask_text`). The
+//!   run's bus is the spool endpoint of NAME under DIR
+//!   (`om_harness::coord::SpoolEndpoint`: `DIR/NAME/up`, `down` and `tap`,
+//!   each file named by its place and the SHA-256 of its bytes), which must
+//!   hold no file when the run starts. The loop writes every chain entry to
+//!   `tap/` as it is minted, sends its proposals and its done message to
+//!   `up/`, and reads the coordinator's nudges, orders, answers and cancels
+//!   from `down/`. A hard trigger (the stall limit, same-approach refusals
+//!   at `--coord-same-approach N`, default 2, or an order) pauses the run in
+//!   a redesign: build tools are refused until a `propose` call is taken,
+//!   and the pause waits up to N milliseconds for the answer. The record
+//!   holds what the run took in (`Inbox` entries), so the replay check
+//!   answers from it and reads no spool.
+//! - `--coord-on-silence own|close` (default `own`): a pause that hears
+//!   nothing proceeds with the run's own proposal, or closes the run
+//!   `Stalled`. `--coord-max-redesigns N` (1 ..= 8, default 2): a trigger
+//!   past them closes the run `Stalled`. `--coord-nudges`: the
+//!   coordinator's messages are taken in at each turn start (and after each
+//!   tool under `--hooks`); without it only during a pause.
+//! - Refused, naming the options, before anything is written: a
+//!   `--coord-*` setting without `--coord-agent`, no trigger at all
+//!   (neither `--stall-limit` nor `--coord-nudges`), `--legacy-history`,
+//!   `--pre-live-plan`, `--build-tool propose`, and a spool that already
+//!   holds files for NAME. `run.txt` names the settings on a `coord:` line.
+//!   [`om_harness_model::coord_run`] states the rules.
+//!
+//! `om-loop dispatch --coord FILE` is the coordinator of such runs, one per
+//! slice; `om-loop arms` runs a task set under the arms of PR-COORD-1
+//! ([`om_harness_model::arms`]).
+//!
 //! # The dispatcher (packet DISPATCH)
 //!
 //! `om-loop dispatch` starts one `om-loop` run per slice of a decomposition
@@ -639,11 +680,12 @@
 
 use om_frontier::{entry_reason, EntryReason};
 use om_harness::agent::code::CodePort;
+use om_harness::agent::ports::BusPort;
 use om_harness::agent::{LibraryPort, TurnPort};
 use om_harness::{
     replay_loop, run_loop, run_loop_ports, run_loop_verified, sha256, CallLimits, DirStore, Engine,
     EnginePort, Executor, LoopFault, LoopLog, LoopPorts, ModelPort, ProcessConfig, ProcessExecutor,
-    ToolExecutor,
+    ToolExecutor, VerifierPort,
 };
 use om_harness_mcp::{
     file_sha256, split as mcp_split, tool_offer, EngineeringVerifier, McpConfig, McpShared,
@@ -651,6 +693,10 @@ use om_harness_mcp::{
 };
 use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
 use om_harness_model::code_command::{code_command, graph_lines, linked_workspace};
+use om_harness_model::coord_run::{self, CoordFlags, CoordRun};
+use om_harness_model::gate::{
+    gate_line, parse_gate, ready, Gate, ReadyGate, TestCommandVerifier, TEST_COMMAND,
+};
 use om_harness_model::http::Url;
 use om_harness_model::slice_command::{
     canonical_exclusions, commit_hex, exclusion_flag, manifest_command, run_slice, slice_command,
@@ -700,6 +746,9 @@ struct Args {
     no_lane: bool,
     archive: Option<(u16, u32)>,
     verifier: Option<Vec<u8>>,
+    /// `--gate FILE` (packet COORD-4): the test command of the verifier
+    /// `test_command`, read and checked.
+    gate: Option<Gate>,
     mcp: Option<McpArgs>,
     judges: Vec<Judge>,
     campaign: Option<String>,
@@ -737,6 +786,9 @@ struct Args {
     live_grace_millis: Option<u64>,
     /// `--library URL` and its options (packet LIB-PORT).
     library: Option<LibraryArgs>,
+    /// `--coord-agent NAME --coord-spool DIR` and the other `--coord-*`
+    /// options (packet COORD-3).
+    coord: Option<CoordRun>,
 }
 
 /// `--library URL --library-collection NAME` and the options of the hosted
@@ -861,8 +913,9 @@ fn turn_port_name_ok(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-/// The one checker built (packet PH-2).
-const VERIFIERS: [&str; 1] = ["engineering_verify"];
+/// The checkers built: packet PH-2's, and the test command of packet
+/// COORD-4.
+const VERIFIERS: [&str; 2] = ["engineering_verify", TEST_COMMAND];
 
 fn digest_hex(name: &str, text: &str) -> Result<Digest32, String> {
     let bytes = text.as_bytes();
@@ -886,7 +939,7 @@ fn usage(why: &str) -> ExitCode {
          [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] \
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
-         [--verifier engineering_verify] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
+         [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
          [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
@@ -896,7 +949,9 @@ fn usage(why: &str) -> ExitCode {
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
          [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] \
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
-         [--library-bytes N] [--library-timeout-ms N]] TASKFILE\n\
+         [--library-bytes N] [--library-timeout-ms N]] \
+         [--coord-agent NAME --coord-spool DIR --coord-wait-ms N [--coord-on-silence own|close] \
+         [--coord-max-redesigns N] [--coord-same-approach N] [--coord-nudges]] TASKFILE\n\
          \n\
          The plan is version 11 (the live policy) unless --legacy-history or --pre-live-plan is given. It is the \
          default because a provider that returns reasoning_content refuses every later request that leaves it out, \
@@ -917,7 +972,9 @@ fn usage(why: &str) -> ExitCode {
          --mcp-tool-from-turn NAME=N  the MCP server's tool NAME, offered from user turn N (from 2) on (plan version 14; needs --turns or --turns-tool)\n  \
          --symbol-pins              a reset pins the symbols the run read of each file it hands in, not the whole file (plan version 15; needs --code and --graph-depth)\n  \
          --library URL              the tool library_query asks the hosted research library at URL, read-only (plan version 16; https, or http to loopback; needs --library-collection)\n  \
-         --key-env NAME             the variable holding the library's key; its value is never printed or recorded (needs --library)\n\
+         --key-env NAME             the variable holding the library's key; its value is never printed or recorded (needs --library)\n  \
+         --verifier test_command    the finish check runs the command of --gate FILE (om-loop gate v1: program, arg, wall-seconds, env, inherit, expect-output lines) in the workspace, by its argument list, never a shell; a pass is status 0 within its wall (needs --workspace)\n  \
+         --coord-agent NAME         a coordinated run (plan version 19, the tool propose) on the spool bus of NAME under --coord-spool DIR; needs --coord-wait-ms and --stall-limit or --coord-nudges\n\
          \n\
          om-loop mind open|mint|withdraw|write-behind|show --dir DIR ...  the persistent embedded mind \
          (MIND-1; the engine needs the feature `mind`; `om-loop mind` alone prints its usage)"
@@ -947,6 +1004,7 @@ fn parse_args() -> Result<Args, String> {
     let mut archive_trigger: Option<u16> = None;
     let mut archive_keep: Option<u32> = None;
     let mut verifier = None;
+    let mut gate_file: Option<PathBuf> = None;
     let mut mcp_server: Option<PathBuf> = None;
     let mut mcp_sha256 = None;
     let mut mcp_tools: Vec<String> = Vec::new();
@@ -990,6 +1048,7 @@ fn parse_args() -> Result<Args, String> {
     let mut library_hits: Option<u32> = None;
     let mut library_bytes: Option<u32> = None;
     let mut library_timeout: Option<u64> = None;
+    let mut coord_flags = CoordFlags::default();
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -1042,11 +1101,12 @@ fn parse_args() -> Result<Args, String> {
                 let name = value("--verifier")?;
                 if !VERIFIERS.contains(&name.as_str()) {
                     return Err(format!(
-                        "no finish checker is called {name:?}; the one built is engineering_verify"
+                        "no finish checker is called {name:?}; the ones built are engineering_verify and test_command"
                     ));
                 }
                 verifier = Some(name.into_bytes());
             }
+            "--gate" => gate_file = Some(PathBuf::from(value("--gate")?)),
             "--mcp-server" => mcp_server = Some(PathBuf::from(value("--mcp-server")?)),
             "--mcp-server-sha256" => {
                 mcp_sha256 = Some(digest_hex(
@@ -1180,6 +1240,13 @@ fn parse_args() -> Result<Args, String> {
             "--library-timeout-ms" => {
                 library_timeout = Some(num("--library-timeout-ms", value("--library-timeout-ms")?)?)
             }
+            o if coord_run::VALUE_OPTIONS.contains(&o) => {
+                let v = value(o)?;
+                coord_flags.take(o, Some(v))?;
+            }
+            o if coord_run::FLAG_OPTIONS.contains(&o) => {
+                coord_flags.take(o, None)?;
+            }
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => {
                 if task.replace(PathBuf::from(other)).is_some() {
@@ -1263,6 +1330,34 @@ fn parse_args() -> Result<Args, String> {
             )
         }
         (None, _) => return Err("--mcp-server-sha256 and --mcp-tool need --mcp-server".to_string()),
+    };
+    // Packet COORD-4: the test command needs its gate file and the
+    // workspace it runs in; a gate file needs that verifier.
+    let test_command = verifier.as_deref() == Some(TEST_COMMAND.as_bytes());
+    let gate = match (gate_file, test_command) {
+        (None, false) => None,
+        (Some(_), false) => {
+            return Err(
+                "--gate needs --verifier test_command: the gate is that verifier's command"
+                    .to_string(),
+            )
+        }
+        (None, true) => {
+            return Err(
+                "--verifier test_command needs --gate FILE, the command it runs".to_string(),
+            )
+        }
+        (Some(file), true) => {
+            if workspace_dir.is_none() {
+                return Err(
+                    "--verifier test_command needs --workspace: the gate runs in the run's workspace"
+                        .to_string(),
+                );
+            }
+            let bytes = fs::read(&file)
+                .map_err(|e| format!("cannot read the gate file {}: {e}", file.display()))?;
+            Some(parse_gate(&bytes)?)
+        }
     };
     if stall_limit.is_some() && verifier.is_none() {
         return Err(
@@ -1466,6 +1561,17 @@ fn parse_args() -> Result<Args, String> {
         legacy_history,
         pre_live_plan,
     )?;
+    // Packet COORD-3: the coordination options are held to their rules
+    // here, before anything is written.
+    let coord = coord_run::resolve(
+        coord_flags,
+        coord_run::RunFacts {
+            stall_limit: stall_limit.is_some(),
+            legacy_history,
+            pre_live_plan,
+            build_tools: &build_tools,
+        },
+    )?;
     // Packet DISPATCH-ID: the label is held to the executor's rule here,
     // before anything is written.
     if let Some(label) = &executor_label {
@@ -1500,6 +1606,7 @@ fn parse_args() -> Result<Args, String> {
         no_lane,
         archive,
         verifier,
+        gate,
         mcp,
         judges,
         campaign,
@@ -1520,6 +1627,7 @@ fn parse_args() -> Result<Args, String> {
         code,
         live_grace_millis,
         library,
+        coord,
     })
 }
 
@@ -1801,6 +1909,12 @@ fn plan_for(
         None => (
             b"End the task. Call it alone, after you have seen the results you need. Its summary is your claim about what you did; it is not checked here.",
             b"What you did and what you found.",
+        ),
+        // Packet COORD-4: the test command checks the workspace, not the
+        // summary.
+        Some(name) if name.as_slice() == TEST_COMMAND.as_bytes() => (
+            b"End the task. Call it alone, after you have changed the workspace as the task asks. Before the run ends the task's test command is run in the workspace; if it fails you are shown its exit status and the end of its output, and the task goes on.",
+            b"What you changed and why the test command should now pass. It is not what is checked: the test command is.",
         ),
         Some(_) => (
             b"End the task. Call it alone, after you have seen the results you need. Its summary is checked before the run ends; if the check finds faults you are shown them and the task goes on.",
@@ -2121,6 +2235,10 @@ fn plan_for(
             target: ToolTarget::LibraryQuery,
         });
     }
+    // Packet COORD-3: a coordinated plan declares exactly one propose tool.
+    if args.coord.is_some() {
+        tools.push(coord_run::propose_tool());
+    }
     let policy = RunPolicy {
         library,
         hooks: args.hooks,
@@ -2142,6 +2260,9 @@ fn plan_for(
                 summary_grace_millis,
                 read_before_end: args.read_before_end,
             }),
+        // Packet COORD-3: `--coord-agent` gives the run a spool bus and a
+        // coordinated plan; without it the plan is the one of before.
+        coord: args.coord.as_ref().map(|c| c.policy.clone()),
     };
     // Packet HAR-SUITE-TOOLS: with neither `finish` nor `shell` the system
     // message names neither a scratch directory nor a call that ends the
@@ -2383,6 +2504,11 @@ fn executor_lines(args: &Args) -> String {
 /// run used holds a process executor (read from the engine), and every tool
 /// the plan declares, in the plan's order. Empty without the flag, so such a run's
 /// `run.txt` is the build before's.
+/// Packet COORD-3: a coordinated run's settings; nothing otherwise.
+fn coord_lines(args: &Args) -> String {
+    args.coord.as_ref().map(CoordRun::line).unwrap_or_default()
+}
+
 fn builtin_lines(args: &Args, plan: &LoopPlan, engine: &Engine) -> String {
     if !args.no_builtin_tools {
         return String::new();
@@ -2539,6 +2665,19 @@ fn run(args: Args) -> Result<(), String> {
     let mut workspace = match &args.workspace {
         None => None,
         Some((dir, _, _)) => Some(DirWorkspace::open(dir).map_err(|e| e.to_string())?),
+    };
+    // Packet COORD-4: the gate's program found and its environment read
+    // before anything is written; it runs in the workspace.
+    let gate: Option<ReadyGate> = match (&args.gate, &args.workspace) {
+        (None, _) => None,
+        (Some(g), Some((dir, _, _))) => Some(ready(g.clone(), dir, &|k| std::env::var_os(k))?),
+        (Some(_), None) => return Err("--verifier test_command needs --workspace".to_string()),
+    };
+    // Packet COORD-3: the spool endpoint, whose queues must be empty, before
+    // the run's own files are written.
+    let mut bus = match &args.coord {
+        None => None,
+        Some(c) => Some(c.endpoint()?),
     };
     // Packet LIB-PORT: the library's endpoint is held to its rules (TLS for
     // every host that is not loopback, the key's variable set, the trust
@@ -2755,12 +2894,21 @@ fn run(args: Args) -> Result<(), String> {
     let mut tools = EnginePort::new(&engine);
 
     let started = SystemTime::now();
-    let ran = if memory.is_some() || workspace.is_some() || turn_port.is_some() || library.is_some()
+    // The checker the plan names: the test command when a gate is given,
+    // otherwise the one of packet PH-2.
+    let mut checker: Box<dyn VerifierPort> = match &gate {
+        Some(g) => Box::new(TestCommandVerifier { gate: g.clone() }),
+        None => Box::new(EngineeringVerifier),
+    };
+    let ran = if memory.is_some()
+        || workspace.is_some()
+        || turn_port.is_some()
+        || library.is_some()
+        || bus.is_some()
     {
-        let mut checker = EngineeringVerifier;
         let ports = LoopPorts {
             verifier: if plan.parts().verifier.is_some() {
-                Some(&mut checker)
+                Some(checker.as_mut())
             } else {
                 None
             },
@@ -2769,18 +2917,19 @@ fn run(args: Args) -> Result<(), String> {
             code: linked.as_ref().map(|c| c as &dyn CodePort),
             turns: turn_port.as_mut().map(|p| p as &mut dyn TurnPort),
             library: library.as_mut().map(|l| l as &mut dyn LibraryPort),
+            bus: bus.as_mut().map(|b| b as &mut dyn BusPort),
         };
         run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
     } else if plan.parts().verifier.is_some() {
-        // The one checker `--verifier` accepts.
-        let mut checker = EngineeringVerifier;
+        // A run with no workspace: the checker of packet PH-2 (the test
+        // command needs a workspace, which the argument check holds).
         run_loop_verified(
             &plan,
             &mut port,
             &mut tools,
             &mut clock,
             &mut store,
-            &mut checker,
+            checker.as_mut(),
         )
     } else {
         run_loop(&plan, &mut port, &mut tools, &mut clock, &mut store)
@@ -2830,6 +2979,8 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&mcp_lines(&args, turn_port.as_ref()));
             text.push_str(&library_lines(&plan, library.as_ref()));
             text.push_str(&executor_lines(&args));
+            text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
+            text.push_str(&coord_lines(&args));
             text.push_str(&builtin_lines(&args, &plan, &engine));
             text.push_str(&model_end_lines(&plan));
             text.push_str(&later_lines(&plan, &abort.log));
@@ -2893,6 +3044,8 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&mcp_lines(&args, turn_port.as_ref()));
     text.push_str(&library_lines(&plan, library.as_ref()));
     text.push_str(&executor_lines(&args));
+    text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
+    text.push_str(&coord_lines(&args));
     text.push_str(&builtin_lines(&args, &plan, &engine));
     text.push_str(&model_end_lines(&plan));
     text.push_str(&later_lines(&plan, &run.log));
@@ -3007,6 +3160,16 @@ fn main() -> ExitCode {
                 return om_harness_model::enrol::enrol_command(&rest[1..]);
             }
             return om_mind::command::mind(&rest);
+        }
+        // Packet COORD-3: the arms runner of PR-COORD-1.
+        Some("arms") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_harness_model::arms::arms_command(&rest);
+        }
+        // Packet COORD-4: one run of a gate file, as the verifier runs it.
+        Some("gate") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_harness_model::gate::gate_command(&rest);
         }
         // Packet DISPATCH: the dispatcher of a decomposition's slices.
         Some("dispatch") => {

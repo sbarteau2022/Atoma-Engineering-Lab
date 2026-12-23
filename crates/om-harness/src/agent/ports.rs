@@ -17,6 +17,7 @@
 //! - [`RunControl`]: the clock and the cancel flag as inputs. Every reading
 //!   the loop acts on is recorded in the chain.
 
+use super::log::LoopReceipt;
 use super::workspace::WorkspacePort;
 use crate::engine::Engine;
 use crate::executor::{CallLimits, Execution};
@@ -266,6 +267,36 @@ pub trait TurnPort {
     fn next_turn(&mut self, index: u32, reply: &[u8]) -> Result<TurnAnswer, OmError>;
 }
 
+/// The subagent's end of the two-way bus between a brigade's coordinator
+/// and its subagents (packet COORD-1, `evidence/review/coord-r22.txt` §3.4).
+/// Messages are the canonical bytes of `om_ir::harness_loop::bus::BusMessage`;
+/// the port moves bytes and judges nothing. The loop reads it only at its
+/// recorded read points, stores every message it takes in by digest and names
+/// it in an `Inbox` entry, so replay feeds the same bytes from the store and
+/// never asks a bus.
+pub trait BusPort {
+    /// A stable identity of the bus endpoint. Not all zero.
+    fn identity(&self) -> Digest32;
+    /// Sends one up message (a proposal, or the run's done message). An
+    /// `Err` is a bus that could not take it; its words are kept in the
+    /// run's faults.
+    fn send(&mut self, message: &[u8]) -> Result<(), OmError>;
+    /// Every down message for this run that has arrived and was not taken
+    /// before, in arrival order, without waiting. Empty when none.
+    fn poll(&mut self) -> Result<Vec<Vec<u8>>, OmError>;
+    /// Waits up to `millis` for a down message, then answers as `poll`.
+    /// Empty when the wait passed with none.
+    fn wait(&mut self, millis: u64) -> Result<Vec<Vec<u8>>, OmError>;
+    /// The tap (packet COORD-3, card section 3.4): one sealed entry of the
+    /// run's chain, handed over as it is minted, each entry once and in
+    /// chain order (the `Open` entry, and the `UserTurn` minted with it,
+    /// at the first mint after the run opened). It is what the coordinator
+    /// monitors. An `Err` is a tap that could not take it: the run's next
+    /// read of the bus stops the run, naming it, since a coordinator that
+    /// misses an entry refuses every later one.
+    fn sealed(&mut self, entry: &LoopReceipt) -> Result<(), OmError>;
+}
+
 /// The ports a run is handed beside the model, the tools and the run
 /// control. Each is asked only when the plan names what it serves.
 #[derive(Default)]
@@ -285,6 +316,9 @@ pub struct LoopPorts<'a> {
     /// The research library, for a plan whose policy names one (packet
     /// LIB-PORT). Its identity must be the plan's.
     pub library: Option<&'a mut dyn LibraryPort>,
+    /// The coordinator's bus, for a plan with a coordination policy (packet
+    /// COORD-1). Asked at the recorded read points only.
+    pub bus: Option<&'a mut dyn BusPort>,
 }
 
 /// The tools of an [`Engine`]: its process executor and its tool executors.

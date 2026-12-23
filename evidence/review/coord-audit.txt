@@ -1,0 +1,72 @@
+COORD-1 and COORD-2: orchestrator audit (2026-12-22, thread "Build the active
+brigade coordinator"). Not the independent R15; that runs at night.
+
+COORD-2 (submit/coord-2 73995b81, coordinator side, om-harness src/coord/):
+  mutants, each must fail a test of `cargo test -p om-harness --lib coord`:
+    monitor repeat count >= -> >            killed (7 tests fail)
+    monitor failing streak >= -> >          killed
+    monitor spend > envelope -> >=          killed
+    monitor grace <= -> <                   killed
+    coordinator stop bound > -> >=          killed
+  result: 5/5 killed.
+
+COORD-1 (submit/coord-1 03949589, loop side, plan v19):
+  mutants, each must fail `cargo test -p om-harness --test suite agent_coord`:
+    redesign limit >= -> >                  killed
+    same-approach limit >= -> >             SURVIVED -> test added
+        same_approach_refusals_trigger_a_redesign_at_the_limit_and_not_before
+        (f29c71cb); the mutant now fails it.
+    silence Close proceeds instead          killed
+    approve keeps the old stall base        killed
+    memory commit open during a redesign    killed
+    SameProposal check removed              killed
+  result: 5/6 killed, 1 survivor closed with a test.
+
+Merged state (claude/project-thread-psstyb after both merges):
+  cargo test -p om-ir --lib harness_loop     96 passed
+  cargo test -p om-harness                   lib 59, suite 421, trace 22, doc 9
+  cargo clippy -p om-ir -p om-harness --all-targets -D warnings   clean
+
+Open from the builders' reports, carried to COORD-3 or the R15:
+  - a text yield (reply with no call) is not refused while a redesign is due;
+  - the sitrep walk accepts Stalled at redesigns == max without proving a
+    trigger fired past the limit;
+  - the monitor's real Inbox view is not wired yet (COORD-3);
+  - coordinator: a failed send_down loses the decision until new frames;
+  - monitor re-reads the whole prefix each step (O(n^2) per run).
+
+COORD-3 (submit/coord-3 ab324f0c, spool bus, tap, om-loop flags, dispatcher
+as coordinator, arms runner):
+  mutants:
+    spool reader digest check disabled       killed (lib coord)
+    dispatch verify: tap head vs loop.head   killed (suite coord_runs)
+  result: 2/2 killed.
+  Merged state: om-harness lib 65, suite 423, trace 22, doc 9;
+  om-harness-model lib 27, suite 156 (2 ignored: real endpoints);
+  om-ir harness_loop 96; clippy clean on om-ir, om-harness,
+  om-harness-model, om-telemetry, om-frontier; om-freeze check wiring ok.
+  Carried open (builder's report): C0 with nudges on is not runnable (a v19
+  plan turns orders into redesigns), reported as "not run" in the table;
+  the coordinator log head depends on pump timing (replay still exact);
+  a batch of turns read in one pump judges only its end; the nudge
+  end-to-end test leans on a 1.5 s reply; arms cannot take --workspace.
+  om-freeze check doc fails on R-037's commits in this shallow clone
+  (pre-existing; they live on another branch).
+
+COORD-4 (gated task set), orchestrator audit 2026-12-22
+- Builder's open edge: nothing kept a model from editing the task's tests.
+  Closed: gate line `protect PATH HEX`; GateRun.changed; passed() needs it
+  empty; report names the file. Unit test
+  a_changed_or_missing_protected_file_fails_the_gate_even_at_status_zero.
+- Mutants on the protect logic (cargo test -p om-harness-model --lib gate):
+  M1 passed() ignores changed            killed
+  M2 digest comparison dropped           killed
+  M3 absolute-path refusal removed       survives, equivalent: "/x" splits
+     to an empty first component, which the empty-component check refuses.
+- Seven of ten gates protect their tests/ files; three tasks test inline in
+  the file the fix edits and cannot be protected (stated in VERIFY.txt and
+  the PR-COORD-1 draft).
+- All ten tasks re-verified with the new gates: before exit 1, after exit 0,
+  tamper exit 1 on the seven (evidence/harness/coord1/VERIFY.txt).
+- Set re-pinned: task-set.txt sha256=070c213a7e9617d5ca8e95d9adb8b2260a44d687d4abc761e7923002f60a3cf2
+- om-harness-model: lib 41, suite 160 (2 ignored); clippy -D warnings and fmt clean.

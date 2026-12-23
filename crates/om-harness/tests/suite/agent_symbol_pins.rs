@@ -125,6 +125,7 @@ fn run(
         memory: None,
         workspace: Some(files as &mut dyn WorkspacePort),
         turns: None,
+        bus: None,
     };
     let run = run_loop_ports(
         plan,
