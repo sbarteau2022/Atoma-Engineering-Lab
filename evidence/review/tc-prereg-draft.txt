@@ -4,6 +4,12 @@ DRAFT PREREGISTRATION PR-FFREAD-1  (R22 cycle "tc", packet line TC)
 Status       DRAFT. Not frozen. Not in ONE_MIND.md. Written 2026-12-23 at main c826747 by the
              research subagent "tc". Its author does not freeze it (R15). Nothing here was
              run; no number below is MEASURED.
+Fit to       NO (R15 review of TC-0, evidence/review/tc-0-R15.txt, F9 and F10): the question,
+freeze?      the hypothesis and the falsifier are about different things, and C1, C2, C3, C4
+             and C6 do not do what they say. Revision 1 is owed: H-TC-1 as "GAIN under A1 at
+             some k <= n/2 in at least <owner> of 24 blocks", its negation as the falsifier,
+             C1 against the tapped output within a tolerance, C3 at A1's bytes. The word
+             KILLS below holds for a dense scan of a 32 x table (ONE_MIND 3.7.13).
 Which        The R14 bound of the card (card.txt part 4) KILLS the question as first asked:
 question     "does a transcoder of published width, read by a dense soft top-k, read fewer
              bytes than the block at equal fidelity?" It does not, by arithmetic, for every

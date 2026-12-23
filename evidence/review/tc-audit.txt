@@ -70,3 +70,14 @@ evidence/review/tc-0-R15.txt, owed). 2026-12-23, cloud CPU, Linux x86-64.
   checkpoint was opened. The pins are arithmetic on shapes ONE_MIND states, not a
   measurement of bytes a served step read. Bit equality across machines: no 60-digit
   vectors are pinned for this module (owed before any sitting compares machines).
+
+5. AFTER THE INDEPENDENT REVIEW (evidence/review/tc-0-R15.txt, 2026-12-23)
+
+  Verdict: REJECT as submitted, on the record and not on the code. The answer to each
+  finding is evidence/review/tc-0-R15-response.txt. Differences this audit left out:
+  D-7 Rule 4 of the packet (every row through the meter) is not kept by the entry checks,
+      which read every row once to refuse a scalar that is not finite. The doc now says so.
+  D-8 The commit also touched ONE_MIND 3.7.13, 8.8 and the crate map, and the README, where
+      the packet allowed one 8.7 row and its 8.4 row.
+  D-9 The packet's test T1 asks for 1e-12 relative; the test is absolute under 1.
+  D-10 865 lines of code and tests against the packet's cap of 600 (more after the review).

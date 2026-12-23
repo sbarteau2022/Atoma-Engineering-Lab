@@ -1,0 +1,30 @@
+TC-0: the author's answer to the R15 review (evidence/review/tc-0-R15.txt, filed unedited
+beside this). 2026-12-23. The verdict was REJECT as submitted. This is the author's account
+and certifies nothing; the changes below have not had a second independent read.
+
+F1 (BLOCKING; "closed by arithmetic"). ACCEPTED. The sentence was false, and the packet's own
+  pins said so. ONE_MIND 3.7.13 is rewritten: its title, the table of widths by block and
+  atom precision, which published widths are under the line, and the premises the line rests
+  on, with the dense scan named as the one that carries it. README, the log row, 8.4.40 and
+  the test comment are corrected, the card has a dated correction (9.4), and the cases the
+  review names are pinned: 5-bit atoms at 8 x, 4-bit atoms at 16 x against the 8-bit block,
+  1-bit and 2-bit atoms at 32 x, and the shares 77.0%, 81.2% and 3.06.
+F2 (should fix; the entry checks are not metered). FIXED in words, the review's smaller fix:
+  the doc says validation reads every row once and is not counted. Not built: a type that
+  validates once and gives its rows only through the meter.
+F3 (should fix; ten promises no test could fail). FIXED: the reviewer's ten asserts, in two
+  tests, credited.
+F4 (should fix; the pins were not tied to the meter). FIXED: one test runs read, count and
+  cost against the line, both reads; the line's own arithmetic goes through Touched::bytes.
+F5 (should fix; TC-4). FIXED: limited to the block's own output columns; "has to be linear"
+  is now a design choice.
+F6 (should fix; what survives). FIXED: n + 2k rows of 3n, one third at k = n/2; one list
+  with its reasons; the fidelity named as 7B models by threshold.
+F7 (should fix; the share). FIXED: of matrix bytes, with the measured share beside it; 35.1%
+  and 1.54 are now pinned.
+F8 (should fix; assumptions). FIXED: a line of their own.
+F9, F10 (should fix; the draft). NOT FIXED. The draft says at its head that it is not fit to
+  freeze, why, and what revision 1 owes.
+F11 (should fix; the audit). FIXED: D-7 to D-10.
+F12, F13 (notes). FIXED, except the gate copy at another precision, which Touched cannot
+  cost (a design limit, now said here).

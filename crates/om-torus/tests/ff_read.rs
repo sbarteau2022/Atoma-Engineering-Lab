@@ -318,15 +318,44 @@ fn the_cost_pins_are_the_checkpoints() {
     assert_eq!(width(block4, sixteen), Some(2_956));
     assert_eq!(width(block8, eight), Some(10_666));
     assert_eq!(width(block8, four), Some(20_171));
-    // Published widths for this hidden size against the line: 8 times the
-    // width fits at the block's own cost and at no other; 32 times never.
+    // Published widths for this hidden size against the line, dense scan. 8
+    // times the width is under the 4-bit block at up to 5 bits an atom and 16
+    // times is under the 8-bit block at 4 bits (R15 review of this packet,
+    // F1: the first text here said neither). 32 times is over the 4-bit block
+    // even at one bit an atom, and under the 8-bit one at two bits.
+    let of_bits = |bits| RowCost {
+        bits,
+        group: 64,
+        side: 4,
+    };
     let published = |times: u64| times * 1024;
-    assert!(Some(published(8)) < width(block4, four));
+    assert_eq!(width(block4, of_bits(5)), Some(8_705));
+    assert!(Some(published(8)) < width(block4, of_bits(5)));
     assert!(Some(published(8)) > width(block4, eight));
+    assert!(Some(published(16)) < width(block8, four));
+    assert!(Some(published(16)) > width(block4, of_bits(3)));
     assert!(Some(published(32)) > width(block8, four));
-    // At the line the table is under the block, one feature wider it is not.
-    let at = |m: u64| m * (576 + 2) + 64 * 576 + 1024 * 2;
-    assert!(at(10_647) < block4 && at(10_648) >= block4);
+    assert!(Some(published(32)) > width(block4, of_bits(1)));
+    assert!(Some(published(32)) < width(block8, of_bits(2)));
+    // At the line the table is under the block, one feature wider it is not,
+    // through the meter's own costing; and the shares the text quotes.
+    let table = |m: u64, atoms| {
+        let touched = Touched {
+            key_rows: m,
+            value_rows: 64,
+            scalars: m + 1024,
+        };
+        touched.bytes(1024, atoms, atoms, 2).unwrap()
+    };
+    assert!(table(10_647, four) < block4 && table(10_648, four) >= block4);
+    let share = |read: u64, block: u64| read * 1000 / block;
+    assert_eq!(share(table(published(8), four), block4), 770);
+    assert_eq!(share(table(published(16), four), block8), 812);
+    assert_eq!(share(table(published(32), four), block4), 3064);
+    // The ceiling: all blocks over the matrix bytes of a decode row.
+    let matrices = 422_940_672u64;
+    assert_eq!(24 * block4 * 1000 / matrices, 351);
+    assert_eq!(matrices * 100 / (matrices - 24 * block4), 154);
     // A block too small for the kept rows alone has no width.
     assert_eq!(break_even_width(1024, 64, 38_912, four, four, 2), Ok(None));
     assert_eq!(break_even_width(1024, 64, 0, four, four, 2), Ok(None));
@@ -497,4 +526,148 @@ fn each_refusal_names_its_cause() {
         break_even_width(8, 1, 100, cost(0, 1), four, 2),
         Err(Refuse::Cost)
     );
+}
+
+const K: RowCost = RowCost {
+    bits: 4,
+    group: 64,
+    side: 4,
+};
+const V: RowCost = RowCost {
+    bits: 8,
+    group: 64,
+    side: 4,
+};
+
+fn col(v: &[f64]) -> Vec<Vec<f64>> {
+    v.iter().map(|x| vec![*x]).collect()
+}
+
+/// The reviewer's asserts for the costing (R15 review F3): the scalars, the
+/// two costs and the direction of the output projection each count.
+#[test]
+fn every_term_of_the_costing_counts() {
+    let touched = |key_rows, value_rows, scalars| Touched {
+        key_rows,
+        value_rows,
+        scalars,
+    };
+    assert_eq!(touched(0, 0, 7).bytes(64, K, V, 2), Ok(14));
+    assert_eq!(touched(1, 0, 0).bytes(64, K, V, 0), Ok(36));
+    assert_eq!(touched(0, 1, 0).bytes(64, K, V, 0), Ok(68));
+    // A key of 36 and 2 a feature, one value row of 68, 64 biases of 2.
+    let block = 68 + 128 + 380 + 1;
+    assert_eq!(break_even_width(64, 1, block, K, V, 2), Ok(Some(10)));
+    // 2 x 70 rows of 100 (50 + 8) and 100 rows of 70 (35 + 8).
+    let layout = block_bytes(100, 70, true, K);
+    assert_eq!(layout, Ok(140 * 58 + 100 * 43));
+    // Off a group's edge the two costings part, as `block_bytes` says.
+    assert_ne!(touched(140, 70, 0).bytes(100, K, K, 0), layout);
+}
+
+/// The reviewer's asserts for the reads (R15 review F3).
+#[test]
+fn a_read_keeps_scores_sums_and_checks_as_it_says() {
+    // By the activation: the gate -5 is larger in magnitude and silu(-5) is
+    // near 0, so the unit with gate 0.5 is kept.
+    let (g, u, v) = (col(&[-5.0, 0.5]), col(&[1.0, 1.0]), col(&[1.0, 100.0]));
+    let ff = Gated {
+        gate: &g,
+        up: &u,
+        value: &v,
+    };
+    assert!(read_gated(&[1.0], &ff, Select::GateTopK(1)).unwrap().0[0] > 1.0);
+    // A keyed table keeps the largest score, not the largest magnitude.
+    let (k, v) = (col(&[-9.0, 1.0]), col(&[1.0, 10.0]));
+    let ff = Keyed {
+        key: &k,
+        key_bias: &[0.0, 0.0],
+        value: &v,
+        out_bias: &[0.0],
+    };
+    assert_eq!(read_keyed(&[1.0], &ff, 1).unwrap().0, [10.0]);
+    // Every output bias is a scalar read: 2 of the keys and 3 of the output.
+    let r = vec![vec![1.0, 0.0, 0.0]; 2];
+    let ff = Keyed {
+        key: &r,
+        key_bias: &[0.0, 0.0],
+        value: &r,
+        out_bias: &[0.0; 3],
+    };
+    assert_eq!(read_keyed(&[1.0, 0.0, 0.0], &ff, 1).unwrap().1.scalars, 5);
+    // A value table of another length is refused, also when nothing fires.
+    let (k, v) = (col(&[1.0, 2.0]), col(&[1.0]));
+    let ff = Keyed {
+        key: &k,
+        key_bias: &[0.0, 0.0],
+        value: &v,
+        out_bias: &[0.0],
+    };
+    assert_eq!(
+        read_keyed(&[-1.0], &ff, 1).unwrap_err(),
+        Refuse::DimMismatch
+    );
+    // Sums run in index order: 1e16 swallows a 1 that comes before it is
+    // taken away again, and not one that comes after.
+    let one = vec![vec![1.0, 0.0, 0.0]];
+    let sum = |up: [f64; 3]| {
+        let up = vec![up.to_vec()];
+        let ff = Gated {
+            gate: &one,
+            up: &up,
+            value: &one,
+        };
+        read_gated(&[1.0; 3], &ff, Select::All).unwrap().0[0]
+    };
+    assert_eq!(sum([1.0, 1e16, -1e16]), 0.0);
+    assert!(sum([-1e16, 1e16, 1.0]) > 0.5);
+    // A scalar that is not finite is refused in a row the read does not need.
+    let (g, u, v) = (col(&[5.0, 0.1]), col(&[1.0, f64::NAN]), col(&[1.0, 1.0]));
+    let ff = Gated {
+        gate: &g,
+        up: &u,
+        value: &v,
+    };
+    let kept_one = read_gated(&[1.0], &ff, Select::GateTopK(1));
+    assert_eq!(kept_one.unwrap_err(), Refuse::Input);
+}
+
+/// The chain the pins stand for (R15 review F4): what a read touched, costed,
+/// is the block's own cost, and a keyed table's is on the side of the line
+/// that `break_even_width` puts it.
+#[test]
+fn a_real_reads_count_is_costed_against_the_line() {
+    let (n, d) = (128usize, 64usize);
+    let h: Vec<f64> = (0..d).map(|i| ((i * 7) % 5) as f64 - 2.0).collect();
+    let row = |j: i64, i: i64| ((j * 3 + i * 5) % 7 - 3) as f64 / 8.0;
+    let (gate, up, value) = (
+        rows(n, d, row),
+        rows(n, d, |j, i| row(i, j)),
+        rows(n, d, row),
+    );
+    let ff = Gated {
+        gate: &gate,
+        up: &up,
+        value: &value,
+    };
+    let block = block_bytes(d, n, true, K).unwrap();
+    let cost = |t: Touched| t.bytes(d, K, K, 0).unwrap();
+    assert_eq!(cost(read_gated(&h, &ff, Select::All).unwrap().1), block);
+    // Half the units by the gate: 2n rows of the block's 3n.
+    let half = read_gated(&h, &ff, Select::GateTopK(n / 2)).unwrap().1;
+    assert_eq!(cost(half) * 3, block * 2);
+
+    let m = 40;
+    let (bias, out) = (vec![100.0; m], vec![0.5; d]);
+    let (key, value) = (rows(m, d, row), rows(m, d, row));
+    let ff = Keyed {
+        key: &key,
+        key_bias: &bias,
+        value: &value,
+        out_bias: &out,
+    };
+    let read = read_keyed(&h, &ff, 5).unwrap().1.bytes(d, K, K, 2).unwrap();
+    let widest = |block| break_even_width(d, 5, block, K, K, 2).unwrap();
+    assert_eq!(widest(read), Some(39));
+    assert_eq!(widest(read + 1), Some(40));
 }

@@ -559,3 +559,11 @@ SOURCES (opened 2026-12-23)
     20,171. They are this card's figures. Nothing about any model is measured by it.
 
 9.3 What the build did differently from the packet: evidence/review/tc-audit.txt.
+
+9.4 CORRECTION after the R15 review (evidence/review/tc-0-R15.txt, F1, F6, F9, F13). Parts
+    4.11 and 4.12 say KILLED of "every 16 x, 32 x and wider table". That contradicts this
+    card's own 4.4 (20,171 for 4-bit atoms against the 8-bit block, so 16 x is under it at
+    81%) and holds only for a dense scan. What is forbidden is the dense scan of the 32 x
+    table; the premise that carries it, and the ways round it, are in ONE_MIND 3.7.13. In
+    4.4 the lines "< 5,692", "< 6,024" and "< 20,309" should read "<=". H-TC-1 is stated
+    three ways in this card, the draft and 3.7.13; the draft's is to be made the one.
