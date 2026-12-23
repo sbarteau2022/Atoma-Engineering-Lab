@@ -1,0 +1,89 @@
+BLOCK-1: the author's answer to the R15 review (evidence/review/block-1-R15.txt, filed
+unedited beside this). 2026-12-23. The review's verdict was REJECT as submitted, on F1
+and F2. This file says what was done for each finding. It is the author's account and
+certifies nothing: the fix has not had a second independent read.
+
+F1 (blocking; the readout could leave the hull silently). ACCEPTED AND FIXED.
+  The reviewer measured where the readout fails and asked for refusals by name. While
+  fixing it the author found the reviewer's proposed rule (a cap on n*b) too coarse in
+  one direction and the author's own first two rules wrong, and says so:
+  - First attempt: floors of 2^12 * 2^-53 * 2^(nb) (f64) and 2^10 * 2b * 2^(nb) units
+    (Q32.31), tested on four keys with random values. It passed with zero excess, and
+    that was the test's fault: the hull of four random values is wide. On one key, where
+    the hull is a point, the same floors read 4.6e-4 (f64) and 1.61 (Q32.31) off.
+  - What the single-key runs showed. f64's error is relative and grows with the number
+    of blocks. Q32.31's error is absolute, whatever the stored weight, so no rule on the
+    floor alone can hold: a key of small weight at reversal is unreadable at any floor.
+    kernel.rs already says this of the pair kernel ("the bound that does [hold] is
+    conditioned on Z"). The condition belongs on the normaliser.
+  - As fixed. f64: new() refuses eps < 2^14 * 2^-53 * (P/b) * 2^(nb). Q32.31:
+    readout_q() refuses a normaliser under 2^10 * (P/b)(2n+1)^b 2^ceil(nb/2) units of
+    2^-31, and start_q() (now a Result) refuses a floor that could not carry one unit of
+    weight over that line, a floor below the Q32.31 step included (review F1 e).
+  - Measured under the rule, at the smallest floor each path accepts and at 1e-3, one
+    key and four, 200 states a setting at and near reversal: f64 worst 5.3e-5 of the
+    largest magnitude over 17 settings (asserted bound 2^-12); Q32.31 worst 4.6e-4 of
+    the largest magnitude or of 1 over 15 settings (asserted bound 2^-9), with 626 light
+    states refused by name and no state of unit weight refused. With the rule bypassed:
+    200 of 200 bad at (24, 2) in f64, 177 of 200 at (16, 2) in Q32.31.
+  - The rule is measured, not proved. The Q32.31 line is conservative at high degree
+    (at (12, 2) the unguarded path was wrong in 20 of 200 states and the line refuses
+    all 200).
+  - Also done under F1: a checked quotient in place of the saturating divide (d), with
+    the same word where it fits (the vector pin did not move); Sign for a normaliser
+    that is not positive in a state that holds weight, in both paths; Overflow for f64
+    sums that are not finite (g); the Width comment says what is tested (f); a positive
+    weight or leak below one unit of 2^-31 is refused in Q32.31 (F9).
+  - Not done: kernel.rs has the same loss at high degree (the reviewer's last lines of
+    F1). It is certified code with pinned vectors and was not changed. ONE_MIND 8.4.36
+    records it as owed.
+
+F2 (blocking; duplicate id LIT-A-ATTN-37). FIXED before the review arrived, in commit
+  fb5937f6: the new entry is LIT-A-ATTN-38. Not done: the entry's `claims` still does not
+  say which figures rest on abstract pages and which on search excerpts, and `conflicts`
+  does not name the arXiv listing. Owed.
+
+F3 (should fix; six of seven reviewer mutants survived). FIXED for all six. The
+  reviewer's own kill tests were adopted, credited in their doc comments: R2 and R7
+  (a_value_product_that_overflows_is_refused,
+  a_push_refused_at_the_value_sum_alone_leaves_the_state), R3
+  (a_refused_f64_push_leaves_the_state), R4 (a_state_knows_its_kernel_by_every_argument),
+  R5 (a_readout_that_cannot_be_trusted_is_refused_by_name), R6 (MAX_PAIRS accepted, in
+  what_a_path_cannot_resolve_is_refused). The assertion that could not fail in the
+  causality test is removed. Not done: a_one_word_change_is_refused still tests the diff
+  helper; the vector file is still written by the code it pins; the script has no
+  Q32.31 model.
+
+F4 (should fix; mutant M4 is not equivalent). ACCEPTED. The audit record and 8.4.36 are
+  corrected, and the reviewer's case is a unit test.
+
+F5 (should fix, blocks the freeze; PR-BLOCK-1 not sound). The draft is REVISED
+  (revision 2 in ONE_MIND section 6), not re-read:
+  a. the decision measure is the Spearman correlation; M is reported only; a
+     constructed additive head (NULL-ADD) must be won by A1 or the reader is void;
+  b. every arm reads the first 126 pairs, so orders 1, 2 and 3 divide it;
+  c. "features per head", with the state twice that plus 2;
+  d. the softmax arm is a reference, not a ceiling, and its beta is chosen on the
+     decision measure;
+  e. SHUF is described as an alignment control; arms b = 1, n = 1 and b = 1, n = 3 added;
+  f. one fitted scalar named; rule and falsifier are on the same arms with UNDETERMINED
+     between them; all layers and heads are compared; the pair layout is an owner field.
+  The three thresholds are still the owner's.
+
+F6 (should fix, wording). FIXED in 3.7.11 (B3: even P, and the dependence on block
+  membership; B5: per block, no ceiling on weights; B7: diagonal half-width, proved on
+  the diagonal only) and in the card 3.2 and 3.3.
+
+F7 (note; the script's B2 check is on the direct sum). ACCEPTED as stated: 3.7.11 now
+  marks B2 "CHECKED on the direct sum" and says the feature path is checked by the
+  crate's reversal tests. The script is unchanged.
+
+F8 (note; counts). FIXED: the crate limit comment gives the measured test lines; the
+  README row says b = 1, P = 1; the 8.8 row marks B6 as checked by the state's length;
+  the review file exists.
+
+F9 (note; refusal names). FIXED in part: a state read with another kernel is `Kernel`,
+  a non-positive normaliser is `Sign`, vanishing weights and leaks are `Resolution`.
+
+What changed in numbers: block.rs 1,060 to 1,635 lines; 17 to 26 unit tests; om-torus
+167 to 176 tests; the pinned vector file is byte for byte the same.

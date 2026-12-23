@@ -18,7 +18,17 @@
 //! contrast); and how many positives sit at the query's own cell that a
 //! baseline does not already keep (the exclusive headroom, the ceiling of what
 //! a phase key can add to that baseline). It runs no phase arm and ranks
-//! nothing by phase. Its last line is `stage_a GO` or `stage_a NO-GO`.
+//! nothing by phase.
+//!
+//! **It takes no decision (R15 review of this packet, F1).** The contrast the
+//! draft block decides on is not 0 when the phase tells nothing: "has a read
+//! at this cell" saturates where reads are dense, so the contrast takes its
+//! sign from whether the query's own cell is sparser in reads than the rest.
+//! On phase-blind corpora run through these functions the draft's rule read
+//! REAL in 17 of 20 where the query's act was the sparse one, and at or below
+//! 0 in 20 of 20 where it was the dense one. Until PR-MEM-2E's statistic is
+//! replaced, the last line is `stage_a NO-DECISION` with what the draft's rule
+//! would have read beside it. The counts and the table above it stand.
 
 use crate::corpus::{bad, Split};
 use crate::mem2::{load_split_tracked, BOOT_SEED, RESAMPLES};
@@ -415,17 +425,21 @@ pub fn stage_a(
     }
 }
 
-/// The last line. No decision is taken where more than half of the held
-/// positives cost more than the budget (PR-MEM-2D's guard): no arm could keep
-/// them, so the headroom there says nothing.
+/// The last line. It is never a decision: the draft's contrast is biased by
+/// read density (the head comment), so what its rule would read is printed
+/// after `NO-DECISION contrast_biased_by_read_density` as `draft_rule GO` or
+/// `draft_rule NO-GO <first failed condition>`. Where more than half of the
+/// held positives cost more than the budget (PR-MEM-2D's guard) no arm could
+/// keep them, the headroom says nothing, and the line says that instead.
 pub fn stage_line(a: &StageA, held_positives: u64, over_budget: u64) -> String {
     if over_budget * 2 > held_positives {
         return "stage_a NO-DECISION most_positives_cost_over_budget".to_string();
     }
-    match a.failed {
-        None => "stage_a GO".to_string(),
-        Some(why) => format!("stage_a NO-GO {why}"),
-    }
+    let draft = match a.failed {
+        None => "GO".to_string(),
+        Some(why) => format!("NO-GO {why}"),
+    };
+    format!("stage_a NO-DECISION contrast_biased_by_read_density draft_rule {draft}")
 }
 
 /// What one session's scored lookups add up to.
@@ -623,12 +637,21 @@ pub fn cmd_helix0(args: &[String]) -> Result<(), OmError> {
     let _ = writeln!(out, "occupancy lookups {}", counts_line(&lookups_by_cell));
     let _ = writeln!(out, "cells_in_use {}", cells_in_use_milli(&lookups_by_cell));
 
-    let (mut contrasts, mut scored_held) = (Vec::new(), 0usize);
+    let (mut contrasts, mut scored_held, mut scored_without_cell) = (Vec::new(), 0usize, 0usize);
     let mut exclusive: [[Vec<f64>; 2]; 3] = Default::default();
     for (k, s) in sessions.iter().enumerate() {
         let t = per.get(&k).map(|p| &p.tally);
         let Some(t) = t.filter(|t| t.lookups > 0) else {
-            let _ = writeln!(out, "session {} {} lookups 0", s.name, s.split.name());
+            let scored = all.iter().filter(|l| l.0 == k).count();
+            let _ = writeln!(
+                out,
+                "session {} {} lookups 0 of {scored} scored",
+                s.name,
+                s.split.name()
+            );
+            if s.split == Split::Held && scored > 0 {
+                scored_without_cell += 1;
+            }
             continue;
         };
         let c = contrast_milli(t);
@@ -706,13 +729,19 @@ pub fn cmd_helix0(args: &[String]) -> Result<(), OmError> {
         }
     }
     if contrasts.is_empty() {
-        let _ = writeln!(out, "contrast held n=0 of {scored_held} -");
+        let _ = writeln!(
+            out,
+            "contrast held n=0 of {scored_held} ({} held sessions scored) -",
+            scored_held + scored_without_cell
+        );
     } else {
         let (m, lo, hi) = boot_mean(&contrasts, RESAMPLES, BOOT_SEED);
         let _ = writeln!(
             out,
-            "contrast held n={} of {scored_held} mean {m:.1} ci95 [{lo:.1}, {hi:.1}] {}",
+            "contrast held n={} of {scored_held} ({} held sessions scored) mean {m:.1} ci95 \
+             [{lo:.1}, {hi:.1}] {}",
             contrasts.len(),
+            scored_held + scored_without_cell,
             verdict2(&contrasts, lo, hi)
         );
     }
@@ -1291,14 +1320,18 @@ mod tests {
         assert_eq!(a.failed, Some("headroom_over_popularity"));
 
         // The last line, and the guard that withholds it.
-        assert_eq!(stage_line(&go, 100, 50), "stage_a GO");
+        assert_eq!(
+            stage_line(&go, 100, 50),
+            "stage_a NO-DECISION contrast_biased_by_read_density draft_rule GO"
+        );
         assert_eq!(
             stage_line(&go, 100, 51),
             "stage_a NO-DECISION most_positives_cost_over_budget"
         );
         assert_eq!(
             stage_line(&a, 100, 0),
-            "stage_a NO-GO headroom_over_popularity"
+            "stage_a NO-DECISION contrast_biased_by_read_density draft_rule NO-GO \
+             headroom_over_popularity"
         );
     }
 

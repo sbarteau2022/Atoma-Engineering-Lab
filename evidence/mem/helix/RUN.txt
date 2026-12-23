@@ -1,8 +1,12 @@
 Stage A of PR-MEM-2E on corpus c2, the development corpus. By the block it decides nothing.
 
-Run 2026-12-23, cloud CPU (Linux x86-64, 2 cores), debug build, one run, 3 min 32 s.
-Built from the tree of packet HELIX-0 before its commit; the same command was run again
-from the committed tree and the output compared (see evidence/review/helix-audit.txt).
+Run 2026-12-23, cloud CPU (Linux x86-64, 2 cores), debug build. Three runs of the one
+command: before the packet's commit (3 min 32 s), from the committed tree 13725973 (byte
+for byte the same), and after the independent review changed what four kinds of line
+print (1 min 48 s). stage-a-c2.txt is the third. Every count equals the first run's; the
+lines that differ are the 41 `lookups 0` lines (now `lookups 0 of K scored`), the
+contrast line (both denominators) and the last line (never a decision; see
+evidence/review/helix-audit.txt section 6).
 
   om-reuse helix0 --sessions C2/sessions --tokenizer TOK --code-repo . \
       --code-commit 661ec0e5 --split evidence/mem/corpus-c2/split.txt \
