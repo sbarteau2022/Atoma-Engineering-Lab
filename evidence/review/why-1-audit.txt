@@ -1,0 +1,61 @@
+WHY-1: the building thread's own audit (not the independent review; that is owed).
+2026-12-23, cloud CPU, Linux x86-64.
+
+1. WHAT IS BUILT
+  om-harness::coord::contract   Contract, Place, Handback, Answer, Taken, Bound, Redesign, End;
+                                judge_bound, judge_handback. No clock, no IO, no float.
+  om-code::contract             Ask, issue, members, moved, LeftOut
+  om-code::port                 the narrowing of by-name places (reach), dependencies, paths
+  om-code contract issue | check | bound,  om-code edges
+  om-loop context RUN
+  om-reuse helix0 --rows FILE
+
+2. PLANTED FAULTS (20, in the forms, the judges and the issuing)
+  Nineteen caught by the first test list. W19 (a text need not be canonical) survived: the
+  parser refused what the renderer would not write, and no test said so. A test was added
+  and W19 is caught by it. None was planted in om-loop context.
+    W1 quote anywhere in the file counts | caught by a_handback_is_taken_only_with_every_place_a
+    W2 moved symbols not checked | caught by a_change_outside_the_contract_is_found_by_the_graph
+    W3 place count not checked | caught by a_handback_is_taken_only_with_every_place_answered_fr
+    W4 context count not checked | caught by a_handback_is_taken_only_with_every_place_answered_
+    W5 changed taken on its word | caught by a_handback_is_taken_only_with_every_place_answered_
+    W6 unread not counted | caught by a_handback_is_taken_only_with_every_place_answered_from_it
+    W7 bounds not judged | caught by blocked_is_not_an_end_state
+    W8 found-on may be judged-on | caught by a_bound_that_turns_away_is_refused_by_name
+    W9 false alarms tolerated | caught by a_bound_that_turns_away_is_refused_by_name
+    W10 law with open premises | caught by a_bound_that_turns_away_is_refused_by_name
+    W11 law from one cause twice | caught by a_bound_that_turns_away_is_refused_by_name
+    W12 evidence digest not checked | caught by a_bound_that_turns_away_is_refused_by_name
+    W13 dependencies left out | caught by a_change_outside_the_contract_is_found_by_the_graph, a
+    W14 the floor dropped whole | caught by a_change_outside_the_contract_is_found_by_the_graph,
+    W15 the floor not narrowed | caught by a_change_outside_the_contract_is_found_by_the_graph,
+    W16 chain of one link only | caught by a_change_outside_the_contract_is_found_by_the_graph,
+    W17 outermost symbol named | caught by a_change_outside_the_contract_is_found_by_the_graph,
+    W18 removed symbols missed | caught by a_change_outside_the_contract_is_found_by_the_graph
+    W19 text need not be canonical | SURVIVED
+    W20 contract digest not checked | caught by a_handback_is_taken_only_with_every_place_answer
+    W19 text need not be canonical | caught by a_handback_is_taken_only_with_every_place_answere
+
+3. THE NARROWING, ON A TREE IT WAS NOT WRITTEN ON
+  evidence/why/neighbourhood/reach.txt: 1,041 types, 58 file places left out by the rule, all
+  read by the author, none a use of the type. The graph under it misses 2 files that use a
+  type, for a cause the rule does not touch (a file shared by several test binaries).
+
+4. WHAT I FOUND WRONG IN MY OWN WORK WHILE BUILDING IT
+  - The first contract issued held 377 places. Nobody answers 377 places honestly, so the
+    contract would have taught agents to write filler. The narrowing came from that.
+  - The second flood was enum variants: every match arm of a touched enum was a place.
+  - Uses through a type's own functions (T::new()) were missed until SEC-1's contract was read
+    beside a text search.
+  - The helix result was first written as a finding of the phase. It is a finding of the
+    questions: c2's sessions were scripted to ask for callers and then for dependencies. The
+    record says so where it gives the numbers.
+
+5. LIMITS
+  - The quote proves the line was fetched. It does not prove it was understood.
+  - Rust only. Documents, scripts, manifests, C-family files, and names inside a macro nobody
+    looked into are not places.
+  - Nothing on the bus reads a contract yet (WHY-2). The check is run by the orchestrator.
+  - A context line is checked to be answered, not to be true of the graph it names (WHY-3).
+  - No measurement says that work under a contract is better. The two packets given out under
+    one are two cases and no comparison.

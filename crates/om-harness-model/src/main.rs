@@ -992,6 +992,7 @@ fn usage(why: &str) -> ExitCode {
          --verifier test_command    the finish check runs the command of --gate FILE (om-loop gate v1: program, arg, wall-seconds, env, inherit, expect-output lines) in the workspace, by its argument list, never a shell; a pass is status 0 within its wall (needs --workspace)\n  \
          --coord-agent NAME         a coordinated run (plan version 19, the tool propose) on the spool bus of NAME under --coord-spool DIR; needs --coord-wait-ms and --stall-limit or --coord-nudges\n\
          \n\
+         om-loop context RUN [--depth N]   what a finished run hands the contract of the work that goes on from it\n\
          om-loop mind open|mint|withdraw|write-behind|show --dir DIR ...  the persistent embedded mind \
          (MIND-1; the engine needs the feature `mind`; `om-loop mind` alone prints its usage)"
     );
@@ -3304,6 +3305,11 @@ fn main() -> ExitCode {
                 return om_harness_model::enrol::enrol_command(&rest[1..]);
             }
             return om_mind::command::mind(&rest);
+        }
+        // Packet WHY-1: what a finished run hands the contract of the next.
+        Some("context") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_harness_model::context_command::context_command(&rest);
         }
         // Packet COORD-3: the arms runner of PR-COORD-1.
         Some("arms") => {

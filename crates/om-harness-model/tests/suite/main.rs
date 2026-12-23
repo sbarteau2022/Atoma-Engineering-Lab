@@ -12,6 +12,7 @@
 //! recorder").
 
 mod common;
+mod context;
 
 mod code4_symbols;
 mod coord_runs;

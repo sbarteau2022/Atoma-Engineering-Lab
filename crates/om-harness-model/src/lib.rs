@@ -56,6 +56,7 @@ pub mod arms;
 pub mod campaign;
 pub mod clock;
 pub mod code_command;
+pub mod context_command;
 pub mod coord_run;
 pub mod dispatch;
 pub mod enrol;

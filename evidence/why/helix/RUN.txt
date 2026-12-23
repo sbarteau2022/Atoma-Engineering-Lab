@@ -1,0 +1,34 @@
+Why the step phase of PR-MEM-2E read nothing on corpus c2 (packet WHY-1).
+2026-12-23, cloud CPU (Linux x86-64, 2 cores). c2 is the development corpus: nothing here
+decides anything, and c3 was not read.
+
+1. The rows: every scored lookup and every candidate of it.
+     om-reuse helix0 <the arguments of evidence/mem/helix/RUN.txt> --rows rows.tsv
+   62,729 lines, SHA-256 a3b19b7b1610db8682c80b60d45fd2984db4a6a39b45759fc152590a47de069e
+2. The code graph those sessions read: the tree of commit 661ec0e5, Rust files.
+     om-code link TREE --list PATHS --out c2.graph --commit 661ec0e5 --rust-only
+     om-code edges c2.graph > edges.tsv
+   5,929 lines, SHA-256 fdca76f276c211382590fd1ea8a53a8691ebb9112e50fa293c2c56b9abe6020c
+3. The reading: python3 -I why.py rows.tsv edges.tsv > why-c2.txt   (24 s; run twice, same
+   bytes). The statistic on worlds of known truth: python3 -I worlds.py > worlds.txt
+The two tables are not committed; the commands give them again. The scripts are kept as
+why.py.txt and worlds.py.txt (evidence, not a module: nothing in the runtime calls them).
+
+What it says, and what it does not.
+- The first instrument read REAL in 17 of 20 worlds with no phase in them (the reviewer's,
+  evidence/review/helix-0-R15.txt F1). This one reads TELLS in 6 of 200 such worlds.
+- Its target was any later read of the session. In worlds with a phase planted in half of the
+  reads, that target reads TELLS in 0 of 60 and the reads of the same step in 43 of 60.
+- On c2, popularity and read density held equal, the phase of the step reads 1.01 [0.72,
+  1.43] for any later read and 7.04 [3.74, 15.77] for a read in the same step.
+- The act axis of the key was dead: every read of c2 is an inspect. Half the key said nothing.
+- What the step tells is the relation to walk. Of the reads in step 1, 89.9% are callers of
+  the session's first file and 21.6% its dependencies; in step 2, 7.8% and 84.5%.
+- The relation is the address: 11.0% of a step's reads are in the first 5 files by popularity,
+  17.4% with the phase, 51.6% with the relation, 56.4% with the relation chosen by step. The
+  last gain is 4.8 points [1.3, 9.4].
+- c2's sessions ask four scripted questions, and the second and third ask for callers and
+  for dependencies. So on c2 the step IS the question. That the finding is found there says
+  what to test and does not show it holds in work nobody scripted.
+- Section 5 of the output: given the relation, the phase alone adds 1.33 [0.95, 2.08], which
+  is not told apart from 1. The gain above is of the two together.

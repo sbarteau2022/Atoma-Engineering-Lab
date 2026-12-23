@@ -1,0 +1,23 @@
+bound graph-without-types
+kind derived
+goal hand a subagent every place its change is tied to, and few enough to read
+claim a graph with no types cannot rule out any file that calls a method of the same name, so a method called push has 366 callers
+assume held a method call is linked by name alone
+assume broken a file that writes the name could be meant: it needs a value of the type, or the type's name, and both come only along links
+assume held a name inside a macro the graph did not look into makes no link
+cause assumption
+why the floor asks who writes the name, and the question is who can reach the thing named; reach is in the links the graph already has
+evidence 6c9a91fd879b286cf2d90ea32ffe8487d762a75bc74f106e5b2358ed228dd515 evidence/why/neighbourhood/reach.txt
+applies om_code::port seams under a loop's seam walk
+there the same floor fills an agent's window with files that cannot be meant, and the reach rule can narrow it
+applies om-telemetry symbol slices
+there a slice's seams are counted from the floor as well
+redesign assumption
+approach keep a by-name place only where a chain of links leads from its file to the changed file, and from its crate for a name that is not a method's; count what is left out
+predicts a contract of tens of places where the floor gave hundreds, and no file that uses the type left out
+fails-if any file left out by the rule uses the type
+found-on the two contracts BLOCK-1c and SEC-1
+judged-on every type of the repository with a name of its own, 1,041 of them
+state kept evidence/why/neighbourhood/reach.txt
+ends iterate 1
+end

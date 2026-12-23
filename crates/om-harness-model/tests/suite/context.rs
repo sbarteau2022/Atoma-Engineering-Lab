@@ -1,0 +1,68 @@
+//! Packet WHY-1: `om-loop context`, on runs kept in `evidence/`.
+//!
+//! Provenance: written in this repository (packet WHY-1, 2026-12-23).
+
+use super::common::*;
+use om_harness_model::context_command::context;
+use std::fs;
+use std::path::Path;
+
+/// A copy of a recorded run's folder: opening a store may write to it.
+fn copy(run: &str) -> TempDir {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../evidence")
+        .join(run);
+    let to = TempDir::new(&run.replace('/', "-"));
+    for name in ["plan.bin", "loop.head", "loop.log"] {
+        fs::copy(from.join(name), to.path().join(name)).unwrap();
+    }
+    fs::create_dir(to.path().join("store")).unwrap();
+    for f in fs::read_dir(from.join("store")).unwrap() {
+        let f = f.unwrap();
+        fs::copy(f.path(), to.path().join("store").join(f.file_name())).unwrap();
+    }
+    to
+}
+
+#[test]
+fn a_finished_run_names_what_the_next_contract_must_answer() {
+    let run = copy("harness/enrol/c3-s010");
+    let head = fs::read_to_string(run.path().join("loop.head")).unwrap();
+    let text = context(run.path(), 4).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    // A session of four user turns, each asked about by the calls after it.
+    let node = |n: &str| format!("context {}:{n}", head.trim());
+    assert_eq!(
+        lines[2..],
+        ["goal", "user:1", "user:2", "user:3", "user:4"].map(node)
+    );
+    assert!(lines[0].ends_with("nodes 61 links 61"), "{}", lines[0]);
+    assert!(
+        lines[1].ends_with("reached 60: 53 calls and 2 file versions counted, the rest listed"),
+        "{}",
+        lines[1]
+    );
+    // The turns are reached by links and not by being there.
+    let near = context(run.path(), 0).unwrap();
+    assert_eq!(near.lines().skip(2).collect::<Vec<_>>(), [node("goal")]);
+    assert_eq!(context(run.path(), 4).unwrap(), text, "one run, one text");
+    // Each line is one that `om-code contract issue --context` can carry.
+    for l in &lines[2..] {
+        assert!(l.is_ascii() && !l.contains("  "), "{l:?}");
+    }
+}
+
+#[test]
+fn a_run_whose_chain_does_not_hold_names_nothing() {
+    let run = copy("m1/harness/three-step");
+    assert!(context(run.path(), 4).is_ok());
+    let log = run.path().join("loop.log");
+    let mut bytes = fs::read(&log).unwrap();
+    let mid = bytes.len() / 2;
+    bytes[mid] ^= 1;
+    fs::write(&log, &bytes).unwrap();
+    assert!(context(run.path(), 4).is_err());
+    let bare = copy("m1/harness/three-step");
+    fs::remove_dir_all(bare.path().join("store")).unwrap();
+    assert!(context(bare.path(), 4).unwrap_err().contains("no store"));
+}

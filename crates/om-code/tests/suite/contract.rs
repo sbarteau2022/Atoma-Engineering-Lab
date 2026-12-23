@@ -538,3 +538,24 @@ fn blocked_is_not_an_end_state() {
     assert_eq!(Handback::parse(&h.render()), Ok(h.clone()));
     refused(&check(&c, &h, &sent()), "goes on with redesign 3");
 }
+
+/// The bound reports on file are held to the rule they were written for.
+#[test]
+fn every_bound_on_file_stands() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut names = BTreeSet::new();
+    for f in std::fs::read_dir(root.join("evidence/bounds")).unwrap() {
+        let path = f.unwrap().path();
+        assert_eq!(path.extension().unwrap(), "bound", "{path:?}");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let b = Bound::parse(&text).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        assert_eq!(b.name, stem);
+        assert_eq!(
+            judge_bound(&b, &|p| std::fs::read(root.join(p)).ok()),
+            [""; 0]
+        );
+        names.insert(stem);
+    }
+    assert!(names.contains("helix-step-phase"), "{names:?}");
+}
