@@ -60,7 +60,7 @@ pub fn main(args: &[String]) -> ! {
             .unwrap_or_else(|_| stop(&format!("not a count ({s})")))
     };
     let (prompt, new) = (number(&args[3]), number(&args[4]));
-    if prompt == 0 || new == 0 || raw.len() < 4 * prompt || raw.len() % 4 != 0 {
+    if prompt == 0 || new == 0 || raw.len() < 4 * prompt || !raw.len().is_multiple_of(4) {
         stop(&format!(
             "the ids file does not hold the prompt (bytes={}, prompt={prompt})",
             raw.len()
@@ -103,6 +103,7 @@ pub fn main(args: &[String]) -> ! {
         moe_path: MoePath::DecodeFast,
         profile: false,
         test_arm,
+        math: om_engine_sys::engine::Math::Library,
         ignored_prefixes: args[7..].to_vec(),
     };
     let pool = PoolConfig {

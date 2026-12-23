@@ -16,7 +16,7 @@
 //!
 //! | `om_sched::abi::StepPlan` | `om_engine_sys::engine::StepPlan` |
 //! |---|---|
-//! | `abi_version` | must be 3, else refused (the binding has no field) |
+//! | `abi_version` | must be 4, else refused (the binding has no field) |
 //! | `mode` | must be `RT_MODE_DETERMINISTIC`, else refused (the binding has no field; the engine runs deterministic) |
 //! | `reserved_v3`, `embed_spans` | must be 0 / empty, else refused |
 //! | `draft_tokens` | empty, else refused; except through [`engine_plan_with_drafts`] for the drafts a draft lane's admitted proposal made (packet B1-LANE), which go to `Engine::run_drafted` |

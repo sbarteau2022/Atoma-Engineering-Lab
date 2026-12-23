@@ -388,6 +388,10 @@ pub const VALUE_OPTIONS: &[&str] = &[
     "--library-bytes",
     "--library-timeout-ms",
     "--key-env",
+    // Finding F-C1: paths a child's jailed shell may also read or change
+    // (a toolchain); every child gets the same.
+    "--shell-read",
+    "--shell-write",
 ];
 
 /// Run options with no value that a dispatched run may take.
@@ -399,6 +403,7 @@ pub const FLAG_OPTIONS: &[&str] = &[
     "--legacy-history",
     "--pre-live-plan",
     "--pre-pipefail-shell",
+    "--unjailed-shell",
     "--code",
 ];
 

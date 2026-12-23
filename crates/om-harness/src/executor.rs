@@ -43,6 +43,21 @@
 //! identity equals an unlabelled one, and every caller of
 //! [`ProcessExecutor::new`] keeps the identity it always had.
 //!
+//! # Identity, scheme `om-harness-process-executor-jail-v1` (a jailed executor)
+//!
+//! [`ProcessExecutor::jailed`] confines every command to the working
+//! directory and the paths of a [`Jail`] (see [`crate::jail`]). Its identity
+//! is SHA-256 over this scheme's text, one 0x00 byte, the identity the
+//! executor had before (either scheme above), the Landlock rights the jail
+//! handles as `u64` little-endian, then the read paths and the write paths,
+//! each list as a `u32` count and each path as `u32 length + bytes`, then
+//! the temporary directory (given to every command as `TMPDIR`) as a `u32`
+//! count of 0 or 1 and the path. A path
+//! under the working directory's parent is bound relative to that parent
+//! (`../shell-tmp`), so a labelled executor's identity stays free of the
+//! run's absolute path. A jailed executor's identity never equals an
+//! unjailed one's.
+//!
 //! # What the wall budget does and does not bound
 //!
 //! The call returns when the process has exited and closed its stdout, or when
@@ -55,11 +70,12 @@
 use crate::sealed::Sealed;
 use om_ir::harness::{Budget, Command, Digest32, Ended, ToolCall, ToolId, MAX_WALL_MILLIS};
 use om_ir::OmError;
+use om_jail::{Jail, Ruleset};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
@@ -72,6 +88,10 @@ pub const PROCESS_EXECUTOR_SCHEME: &str = "om-harness-process-executor-v1";
 /// [`ProcessExecutor::labelled`]: the scheme that binds a caller's stable
 /// label in place of the working directory's absolute path.
 pub const PROCESS_EXECUTOR_LABEL_SCHEME: &str = "om-harness-process-executor-v2";
+
+/// Hashed first in the identity of a process executor made with
+/// [`ProcessExecutor::jailed`].
+pub const PROCESS_EXECUTOR_JAIL_SCHEME: &str = "om-harness-process-executor-jail-v1";
 
 /// The most output bytes a process executor may be configured to keep.
 pub const MAX_OUTPUT_LIMIT: u64 = 1 << 30;
@@ -166,6 +186,7 @@ pub struct ProcessConfig {
 pub struct ProcessExecutor {
     config: ProcessConfig,
     identity: Digest32,
+    jail: Option<Jail>,
 }
 
 impl ProcessExecutor {
@@ -214,7 +235,11 @@ impl ProcessExecutor {
             }
         }
         let identity = identity_of(&config);
-        Ok(ProcessExecutor { config, identity })
+        Ok(ProcessExecutor {
+            config,
+            identity,
+            jail: None,
+        })
     }
 
     /// [`ProcessExecutor::new`] under the label scheme
@@ -229,6 +254,64 @@ impl ProcessExecutor {
         executor.identity = labelled_identity_of(&executor.config, label);
         Ok(executor)
     }
+
+    /// This executor with every command confined by `jail`
+    /// ([`PROCESS_EXECUTOR_JAIL_SCHEME`]). Builds the ruleset once here, so
+    /// a path it cannot hold is refused now rather than at the first call.
+    /// Refuses an executor that is already jailed.
+    pub fn jailed(mut self, jail: Jail) -> Result<ProcessExecutor, OmError> {
+        if self.jail.is_some() {
+            return Err(refuse("the executor is already jailed", "jailed twice"));
+        }
+        if jail.tmp().is_some() && self.config.env.iter().any(|(k, _)| k == b"TMPDIR") {
+            return Err(refuse(
+                "the jail gives TMPDIR and the environment already holds it",
+                "TMPDIR",
+            ));
+        }
+        ruleset_of(&jail, &self.config.working_dir)?;
+        self.identity = jailed_identity_of(self.identity, &jail, &self.config.working_dir);
+        self.jail = Some(jail);
+        Ok(self)
+    }
+
+    /// The jail every command runs under, if any.
+    pub fn jail(&self) -> Option<&Jail> {
+        self.jail.as_ref()
+    }
+}
+
+fn ruleset_of(jail: &Jail, working_dir: &Path) -> Result<Ruleset, OmError> {
+    jail.ruleset(working_dir).map_err(OmError::Refused)
+}
+
+/// A path as the jail identity binds it: relative to the working directory's
+/// parent when it lies under it, else absolute.
+fn bound_path(path: &Path, working_dir: &Path) -> Vec<u8> {
+    if let Some(parent) = working_dir.parent() {
+        if let Ok(rest) = path.strip_prefix(parent) {
+            let mut bound = b"../".to_vec();
+            bound.extend_from_slice(rest.as_os_str().as_bytes());
+            return bound;
+        }
+    }
+    path.as_os_str().as_bytes().to_vec()
+}
+
+fn jailed_identity_of(base: Digest32, jail: &Jail, working_dir: &Path) -> Digest32 {
+    let mut hasher = Sha256::new();
+    hasher.update(PROCESS_EXECUTOR_JAIL_SCHEME.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(base.0);
+    hasher.update(jail.handled().to_le_bytes());
+    let tmp: Vec<PathBuf> = jail.tmp().map(Path::to_path_buf).into_iter().collect();
+    for paths in [jail.read(), jail.write(), &tmp[..]] {
+        hasher.update((paths.len() as u32).to_le_bytes());
+        for path in paths {
+            put_field(&mut hasher, &bound_path(path, working_dir));
+        }
+    }
+    Digest32(hasher.finalize().into())
 }
 
 /// Holds a label of the label scheme to its rule: not empty, not absolute,
@@ -334,7 +417,18 @@ impl Executor for ProcessExecutor {
                 ),
             ));
         }
-        let mut child = std::process::Command::new(OsStr::from_bytes(program))
+        let mut spawn = std::process::Command::new(OsStr::from_bytes(program));
+        // The ruleset lives until the child has spawned; the child restricts
+        // itself just before exec. Its descriptor is close-on-exec.
+        let _ruleset = match &self.jail {
+            None => None,
+            Some(jail) => {
+                let ruleset = ruleset_of(jail, &self.config.working_dir)?;
+                om_jail::confine(&mut spawn, &ruleset);
+                Some(ruleset)
+            }
+        };
+        let mut child = spawn
             .args(command.args.iter().map(|a| OsStr::from_bytes(a)))
             .current_dir(&self.config.working_dir)
             .env_clear()
@@ -343,6 +437,13 @@ impl Executor for ProcessExecutor {
                     .env
                     .iter()
                     .map(|(k, v)| (OsStr::from_bytes(k), OsStr::from_bytes(v))),
+            )
+            // A jail's temporary directory, after the configured entries.
+            .envs(
+                self.jail
+                    .as_ref()
+                    .and_then(Jail::tmp)
+                    .map(|tmp| (OsStr::new("TMPDIR"), tmp.as_os_str())),
             )
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
