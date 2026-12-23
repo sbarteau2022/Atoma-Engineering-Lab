@@ -3,10 +3,13 @@
 //! Provenance: written in this repository (AtomaIntelligence, 2026-12-12,
 //! ONE_MIND.md §3.4.4). No source file is carried.
 
-use crate::registry::{KernelClass, KernelSetId, SubstrateClass, REGISTRY};
+use crate::kernels::{bands_within, bind_bands, needs, Machine, Registry};
+use crate::registry::{certify_bound, KernelClass, KernelSetId, SubstrateClass, REGISTRY};
 use crate::rule::{Evidence, RuleId};
+use om_ir::core::Phase;
+use om_ir::kernel::{Band, ContextSpan, RowSpan};
 use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts};
-use om_ir::substrate::Substrate;
+use om_ir::substrate::{AcceleratorArch, Substrate};
 use om_ir::{HoleId, OmError};
 use std::fmt;
 
@@ -120,62 +123,133 @@ impl fmt::Display for Style {
     }
 }
 
+/// The bands a served step can fall in (K-R3): a prefill chunk of 1 to
+/// `prefill_rows` rows at any context, and a decode pass of any number of
+/// one-token rows once a prompt is held (a context of two or more after the
+/// step). The server binds these at attach with its page as the chunk;
+/// [`select_kernels`] binds them with [`PREFILL_CHUNK`].
+pub fn served_bands(prefill_rows: u32) -> Vec<Band> {
+    let mut bands = bands_within(
+        Phase::PrefillChunk,
+        RowSpan {
+            min: 1,
+            max: prefill_rows,
+        },
+        ContextSpan {
+            min: 1,
+            max: u32::MAX,
+        },
+    );
+    bands.extend(bands_within(
+        Phase::Decode,
+        RowSpan::ANY,
+        ContextSpan {
+            min: 2,
+            max: u32::MAX,
+        },
+    ));
+    bands
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KernelPlan {
     pub set: KernelSetId,
     pub class: KernelClass,
+    /// The widest element type the kernels store rows, pages or state in.
     pub storage: Dtype,
-    /// The §9 ledger row that certifies the set on this substrate class.
-    pub receipt: &'static str,
+    /// The §9 ledger rows that certify the kernels on this machine.
+    pub receipts: Vec<&'static str>,
     /// One binding per layer kind the model uses, in `LayerKind::ALL` order.
     pub bindings: Vec<(LayerKind, KernelSetId)>,
 }
 
-/// Rules AI-K1 to AI-K3.
+fn bindings(model: &ModelFacts, set: KernelSetId) -> Vec<(LayerKind, KernelSetId)> {
+    LayerKind::ALL
+        .iter()
+        .filter(|k| model.count(**k) > 0)
+        .map(|k| (*k, set))
+        .collect()
+}
+
+/// Rules AI-K1 to AI-K3 and AI-S2. Verifying takes a set of the coarse
+/// registry, keyed by substrate class; `arch` is not read. Serving binds the
+/// kernel network, the same one the server binds, keyed by the arch id.
 pub fn select_kernels(
-    substrate: &Substrate,
+    machine: &Machine<'_>,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
     model: &ModelFacts,
     purpose: Purpose,
 ) -> Result<KernelPlan, OmError> {
-    let wanted = match purpose {
-        Purpose::Verify => KernelClass::Oracle,
-        Purpose::Serve => KernelClass::Throughput,
-    };
+    match purpose {
+        Purpose::Verify => oracle(machine.substrate, model),
+        Purpose::Serve => served(machine, arch, model),
+    }
+}
+
+fn oracle(substrate: &Substrate, model: &ModelFacts) -> Result<KernelPlan, OmError> {
     let mut reasons = Vec::new();
-    for set in REGISTRY.iter().filter(|s| s.class == wanted) {
+    for set in REGISTRY.iter().filter(|s| s.class == KernelClass::Oracle) {
         match set.eligible(substrate, model) {
             Ok(receipt) => {
-                let bindings = LayerKind::ALL
-                    .iter()
-                    .filter(|k| model.count(**k) > 0)
-                    .map(|k| (*k, set.id))
-                    .collect();
                 return Ok(KernelPlan {
                     set: set.id,
                     class: set.class,
                     storage: set.storage,
-                    receipt,
-                    bindings,
+                    receipts: vec![receipt],
+                    bindings: bindings(model, set.id),
                 });
             }
             Err(why) => reasons.push(format!("{}: {why}", set.id.name())),
         }
     }
-    if reasons.is_empty() {
-        // No set of the wanted class is registered at all. For serving that is
-        // the state of this repository today, not a property of the request.
-        return match purpose {
-            Purpose::Serve => Err(OmError::hole(HoleId::Kernel01)),
-            Purpose::Verify => Err(OmError::Refused(
-                "intel.kernels: no oracle is registered in this build".into(),
-            )),
-        };
-    }
     Err(OmError::Refused(format!(
-        "intel.kernels: no {} kernel set is eligible ({})",
-        wanted.name(),
+        "intel.kernels: no oracle kernel set is eligible ({})",
         reasons.join("; ")
     )))
+}
+
+fn served(
+    machine: &Machine<'_>,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
+    model: &ModelFacts,
+) -> Result<KernelPlan, OmError> {
+    let refused = |hole: HoleId, why: &dyn fmt::Display| {
+        OmError::Refused(format!("intel.kernels: {}: {why}", hole.code()))
+    };
+    let model_needs = needs(model).map_err(|e| match e.hole() {
+        Some(hole) => refused(hole, &e),
+        None => OmError::Refused(format!("intel.kernels: {e}")),
+    })?;
+    let bound = bind_bands(
+        &Registry::shipped()?,
+        machine,
+        &model_needs,
+        Purpose::Serve,
+        &served_bands(PREFILL_CHUNK),
+    )
+    // With no device there is nothing to say about one operation: the answer
+    // is the bare hole.
+    .map_err(|e| match machine.accelerator {
+        None => OmError::hole(e.hole()),
+        Some(_) => refused(e.hole(), &e),
+    })?;
+    let receipts = certify_bound(machine.substrate, arch, &bound)?.receipts;
+    let storage = bound
+        .iter()
+        .flat_map(|(_, chosen)| chosen)
+        .flat_map(|(_, entry)| entry.elements)
+        .copied()
+        .max_by_key(|d| d.bytes())
+        .ok_or_else(|| {
+            OmError::Refused("intel.kernels: the bound entries state no element type".into())
+        })?;
+    Ok(KernelPlan {
+        set: KernelSetId::MlxNetwork,
+        class: KernelClass::Throughput,
+        storage,
+        receipts,
+        bindings: bindings(model, KernelSetId::MlxNetwork),
+    })
 }
 
 /// Which engine thread calls the completion callback (`rt_abi.h`,
@@ -303,6 +377,36 @@ pub fn reuse_checkpoints(context_tokens: u32, stride_pages: u32, page_tokens: u3
 
 fn refuse(text: String) -> OmError {
     OmError::Refused(text)
+}
+
+/// The bytes a device kernel set's plan divides, and where they came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceBudget {
+    pub bytes: u64,
+    /// `Probed`: the device's working set. `Declared`: the operator's number.
+    pub evidence: Evidence,
+}
+
+/// Rule AI-M0: the working set the device reports, lowered by the operator's
+/// number. Nothing is taken off it for a margin (open question Q10). A number
+/// above the working set is refused with both; with neither figure the answer
+/// is the hole.
+pub fn device_budget(
+    working_set: Option<u64>,
+    stated: Option<u64>,
+) -> Result<DeviceBudget, OmError> {
+    let (bytes, evidence) = match (working_set, stated) {
+        (Some(set), Some(n)) if n > set => {
+            return Err(refuse(format!(
+                "intel.budget: the stated device budget is above the working set the device \
+                 reports (stated={n}, working_set_bytes={set})"
+            )))
+        }
+        (_, Some(n)) => (n, Evidence::Declared),
+        (Some(set), None) => (set, Evidence::Probed),
+        (None, None) => return Err(OmError::hole(HoleId::Accel01)),
+    };
+    Ok(DeviceBudget { bytes, evidence })
 }
 
 /// Rules AI-M1 to AI-M4, AI-P1 to AI-P5, AI-Q1 to AI-Q3 and AI-V1.
@@ -479,6 +583,11 @@ pub enum Note {
     /// A recurrent model with only the two snapshots a step needs: a cached
     /// prefix can be resumed only by the sequence that holds its state.
     NoRestorePoints,
+    /// AI-M0 takes the whole device budget: open question Q10 has no ruling.
+    NoBudgetMargin,
+    /// The device reports no largest buffer, so AI-M0's buffer clause was not
+    /// checked.
+    BufferLimitUnreported,
 }
 
 impl fmt::Display for Note {
@@ -511,6 +620,14 @@ impl fmt::Display for Note {
             Note::NoRestorePoints => f.write_str(
                 "no restore points: snapshots cover running sequences only, so a cached prefix \
                  of this recurrent model can be resumed only by the sequence that holds its state",
+            ),
+            Note::NoBudgetMargin => f.write_str(
+                "no margin below the device budget and no free-memory bound are applied (open \
+                 question Q10)",
+            ),
+            Note::BufferLimitUnreported => f.write_str(
+                "the device reports no largest buffer: the page pool and the snapshot store, one \
+                 array each, are not checked against one",
             ),
         }
     }
@@ -595,10 +712,7 @@ pub struct Activation {
 impl Activation {
     /// Every resolved value, in a fixed order, each with its rule.
     pub fn values(&self) -> Vec<Value> {
-        let mut out = Vec::new();
-        out.extend(self.substrate_values());
-        out.extend(self.kernel_values());
-        out.extend(self.thread_values());
+        let mut out = choice_values(self.class, self.style, &self.kernels, &self.threads);
         out.extend(self.memory_core_values());
         out.extend(self.memory_pool_values());
         out.extend(self.memory_step_values());
@@ -606,87 +720,8 @@ impl Activation {
         out
     }
 
-    pub fn substrate_values(&self) -> Vec<Value> {
-        let v = |name, value, rule, evidence| Value {
-            name,
-            value,
-            rule,
-            evidence,
-        };
-        use Evidence::{Derived, Probed};
-        use ValueKind::Text;
-        vec![
-            v(
-                "substrate_class",
-                Text(self.class.to_string()),
-                RuleId::S1,
-                Probed,
-            ),
-            v(
-                "attention_style",
-                Text(self.style.to_string()),
-                RuleId::A1,
-                Derived,
-            ),
-        ]
-    }
-
-    pub fn kernel_values(&self) -> Vec<Value> {
-        let v = |name, value, rule, evidence| Value {
-            name,
-            value,
-            rule,
-            evidence,
-        };
-        use Evidence::Derived;
-        use ValueKind::Name;
-        vec![
-            v(
-                "kernel_set",
-                Name(self.kernels.set.name()),
-                RuleId::K1,
-                Derived,
-            ),
-            v(
-                "kernel_class",
-                Name(self.kernels.class.name()),
-                RuleId::K2,
-                Derived,
-            ),
-            v(
-                "kv_storage",
-                Name(self.kernels.storage.name()),
-                RuleId::K3,
-                Derived,
-            ),
-        ]
-    }
-
-    pub fn thread_values(&self) -> Vec<Value> {
-        let v = |name, value, rule, evidence| Value {
-            name,
-            value,
-            rule,
-            evidence,
-        };
-        use Evidence::Designed;
-        use ValueKind::Count;
-        vec![v(
-            "edge_threads",
-            Count(self.threads.edge_threads as u64),
-            RuleId::T1,
-            Designed,
-        )]
-    }
-
     pub fn memory_core_values(&self) -> Vec<Value> {
         let m = &self.memory;
-        let v = |name, value, rule, evidence| Value {
-            name,
-            value,
-            rule,
-            evidence,
-        };
         use Evidence::{Derived, Inherited};
         use ValueKind::{Bytes, Count};
         vec![
@@ -727,12 +762,6 @@ impl Activation {
 
     pub fn memory_pool_values(&self) -> Vec<Value> {
         let m = &self.memory;
-        let v = |name, value, rule, evidence| Value {
-            name,
-            value,
-            rule,
-            evidence,
-        };
         use Evidence::{Derived, Designed};
         use ValueKind::Count;
         vec![
@@ -765,12 +794,6 @@ impl Activation {
 
     pub fn memory_step_values(&self) -> Vec<Value> {
         let m = &self.memory;
-        let v = |name, value, rule, evidence| Value {
-            name,
-            value,
-            rule,
-            evidence,
-        };
         use Evidence::{Derived, Inherited};
         use ValueKind::{Bytes, Count, Switch};
         vec![
@@ -798,12 +821,6 @@ impl Activation {
 
     pub fn memory_checkpoint_values(&self) -> Vec<Value> {
         let m = &self.memory;
-        let v = |name, value, rule, evidence| Value {
-            name,
-            value,
-            rule,
-            evidence,
-        };
         use Evidence::Derived;
         use ValueKind::{Bytes, Count};
         vec![
@@ -823,14 +840,76 @@ impl Activation {
     }
 }
 
-/// Resolve one activation. Fails on the first rule that cannot be met.
+fn v(name: &'static str, value: ValueKind, rule: RuleId, evidence: Evidence) -> Value {
+    Value {
+        name,
+        value,
+        rule,
+        evidence,
+    }
+}
+
+/// The first values of [`Activation::values`], the ones no memory figure
+/// enters. The server's report takes its memory values from the plan it
+/// serves instead.
+pub fn choice_values(
+    class: SubstrateClass,
+    style: Style,
+    kernels: &KernelPlan,
+    threads: &ThreadPlan,
+) -> Vec<Value> {
+    use Evidence::{Derived, Designed, Probed};
+    use ValueKind::{Count, Name, Text};
+    vec![
+        v(
+            "substrate_class",
+            Text(class.to_string()),
+            RuleId::S1,
+            Probed,
+        ),
+        v(
+            "attention_style",
+            Text(style.to_string()),
+            RuleId::A1,
+            Derived,
+        ),
+        v("kernel_set", Name(kernels.set.name()), RuleId::K1, Derived),
+        v(
+            "kernel_class",
+            Name(kernels.class.name()),
+            RuleId::K2,
+            Derived,
+        ),
+        v(
+            "kv_storage",
+            Name(kernels.storage.name()),
+            RuleId::K3,
+            Derived,
+        ),
+        v(
+            "edge_threads",
+            Count(threads.edge_threads as u64),
+            RuleId::T1,
+            Designed,
+        ),
+    ]
+}
+
+/// Resolve one verify plan: the oracle's kernels and the pools they are
+/// checked in. A serving plan is the server's own, from [`select_kernels`]
+/// and [`size_memory`], and a serving statement is refused here.
 pub fn resolve(
     substrate: &Substrate,
     model: &ModelFacts,
     op: &Operator,
 ) -> Result<Activation, OmError> {
+    if op.purpose != Purpose::Verify {
+        return Err(refuse(
+            "intel.resolve: resolves verify plans only; a serving plan is the server's".into(),
+        ));
+    }
     model.validate()?;
-    let kernels = select_kernels(substrate, model, op.purpose)?;
+    let kernels = oracle(substrate, model)?;
     let memory = size_memory(model, kernels.storage, op)?;
     Ok(Activation {
         class: SubstrateClass::of(substrate),

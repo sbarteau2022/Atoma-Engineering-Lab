@@ -193,10 +193,10 @@ fn depth_two_gives_the_depth_one_run() {
         report.first_difference, None,
         "the depth-2 core log is not the depth-1 one"
     );
-    let v = verify_run(&two.run.record.dir, two.run.record.digest, &f.spec).unwrap();
+    let v = verify_run(&two.run.record.dir, two.run.record.digest, &f.spec, None).unwrap();
     assert_eq!(v.plans_rerun as u64, two.run.steps);
     assert_eq!(v.served, two.served);
-    let v1 = verify_run(&one.run.record.dir, one.run.record.digest, &f.spec).unwrap();
+    let v1 = verify_run(&one.run.record.dir, one.run.record.digest, &f.spec, None).unwrap();
     assert_eq!(v1.plans_rerun as u64, one.run.steps);
     assert_eq!(v1.served, one.served);
 }
@@ -221,7 +221,7 @@ fn a_stop_token_is_seen_one_step_late() {
     assert_eq!(two.ended[&1].1, FinishReason::Stop);
     assert_eq!(two.ended[&2].1, FinishReason::Stop);
     assert!(two.run.stats.late_finishes >= 1, "{:?}", two.run.stats);
-    let v = verify_run(&two.run.record.dir, two.run.record.digest, &f.spec).unwrap();
+    let v = verify_run(&two.run.record.dir, two.run.record.digest, &f.spec, None).unwrap();
     assert_eq!(v.plans_rerun as u64, two.run.steps);
 }
 
@@ -268,7 +268,7 @@ fn a_cancel_between_steps_with_two_in_flight() {
         }
     }
     assert_eq!(cancelled, 1);
-    let v = verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
+    let v = verify_run(&run.record.dir, run.record.digest, &f.spec, None).unwrap();
     assert_eq!(v.plans_rerun as u64, run.drive.steps);
 }
 
@@ -306,7 +306,7 @@ fn a_cancel_shutdown_leaves_a_finishing_request_to_its_end() {
         }
         let dir = Dir::new(name);
         let rec = d.finish(&dir.file("run")).unwrap();
-        verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+        verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     };
     // A cancel with its step in flight.
     let mut d = open(reqs());
@@ -346,7 +346,7 @@ fn waiting_requests_fall_back_to_depth_one_steps() {
     )
     .unwrap();
     assert_eq!(report.first_difference, None);
-    verify_run(&two.run.record.dir, two.run.record.digest, &f.spec).unwrap();
+    verify_run(&two.run.record.dir, two.run.record.digest, &f.spec, None).unwrap();
 }
 
 // Packet F3-CAPTURE. A configuration the scheduler can never plan a step
@@ -418,7 +418,7 @@ fn served_one_step(recurrent: bool, config: Config, why: NoAhead, name: &str) {
     assert_eq!(one.run.decisions, two.run.decisions, "{name}: decision log");
     let report = compare(&a.core, &b.core).unwrap();
     assert_eq!(report.first_difference, None, "{name}");
-    let v = verify_run(&two.run.record.dir, two.run.record.digest, &spec).unwrap();
+    let v = verify_run(&two.run.record.dir, two.run.record.digest, &spec, None).unwrap();
     assert_eq!(
         v.served,
         ServedDepth {

@@ -39,14 +39,16 @@ const USAGE: &str =
                   [--restore-points DIR]
                   [--draft lookup|recall [--draft-len N] [--efe-beta B]
                    [--recall-store FILE] [--recall-rule recent|freq|torus|flat|scope]]
-                  [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
+                  [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]
+                  [--width-costs FILE]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
-                  [--working-reserve BYTES] [--overlap on|off]
+                  [--device-budget BYTES] [--working-reserve BYTES] [--overlap on|off]
                   [--step-program off|compiled|fused] [--math library|pinned|exact|fixed]
                   [--step-profile] [--state-residency on|off]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
-                  [--restore-points DIR] [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]]
+                  [--restore-points DIR] [--pipeline-depth 1|2] [--sched-policy P]
+                  [--step-cost reported] [--width-costs FILE]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx] [--draft lookup|recall [--draft-len N] [--efe-beta B]
                   [--recall-store FILE] [--recall-rule R]]
@@ -96,6 +98,9 @@ const USAGE: &str =
                   once (default: what the device's working set holds, at most
                   4; at least 2), requests that may wait (default 128) and
                   bytes kept free for activations (default 1GiB, not measured)
+  --device-budget with --engine mlx: plan in BYTES instead of the device's
+                  whole working set (rule AI-M0); a number above the working
+                  set is refused. `intel --model` takes it for a serving plan.
   --overlap       with --engine mlx: on (default) or off. On, when every
                   running sequence is decoding and there are at most 8, the
                   next step of each is enqueued before the tokens of this one
@@ -169,6 +174,11 @@ const USAGE: &str =
                   chosen by SV-8's controller from the logged step costs).
                   The run record names it by digest; verify-run finds it
                   there. Any other value is refused.
+  --width-costs FILE  with --sched-policy fcfs-lane+width: widths measured by
+                  earlier runs seed this run's controller, and the run's own
+                  measurements are merged into FILE once its record is
+                  written. An absent FILE starts empty; a file of another
+                  machine, engine build, model or registry is refused.
   --step-cost     with --engine: reported, the only value served: each
                   step's cost is the executor's own encode_ns, the input
                   fcfs-lane+width reads. A stated table is refused.
@@ -281,14 +291,19 @@ const USAGE: &str =
   verify-run      check a run directory with om_drive::verify_run: the manifest
                   against HEX, each log against its head, and a replay of the
                   inputs on a fresh engine built from the --model folder: the
-                  reference one unless --engine mlx is given
+                  reference one unless --engine mlx is given. The run must
+                  have been made on this machine with this engine build: what
+                  it was attached as is computed again and must be equal
   intel           identify this machine, print what AtomaIntelligence resolves
                   for it and the hole behind everything it cannot resolve yet
   intel --model   read the checkpoint in DIR (config.json and the safetensors
                   headers; no weights are loaded) and print the model as read
                   and the activation resolved for it on this machine. Nothing
                   is assumed: without --purpose and --context the activation
-                  is not resolved, and serving needs the two byte figures.
+                  is not resolved, and verifying needs the two byte figures. A
+                  serving plan takes the server's own values for the flags
+                  not given. Also prints the measured verify cost, where this
+                  machine and model have one
                   BYTES is a whole number, or one followed by MiB or GiB";
 
 /// What `om-server relay` was asked for, before anything is opened.
@@ -763,6 +778,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 mlx_config.max_waiting = parse_count("--max-waiting", &v)?;
                 engine_flags.push(("--max-waiting", Some(EngineName::Mlx)));
             }
+            "--device-budget" => {
+                let v = args.next().ok_or("--device-budget needs a byte count")?;
+                mlx_config.device_budget_bytes = Some(parse_bytes("--device-budget", &v)?);
+                engine_flags.push(("--device-budget", Some(EngineName::Mlx)));
+            }
             "--working-reserve" => {
                 let v = args.next().ok_or("--working-reserve needs a byte count")?;
                 mlx_config.working_reserve_bytes = parse_bytes("--working-reserve", &v)?;
@@ -827,6 +847,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 config.sched_policy = p;
                 mlx_config.sched_policy = p;
                 engine_flags.push(("--sched-policy", None));
+            }
+            "--width-costs" => {
+                let v = PathBuf::from(args.next().ok_or("--width-costs needs a file")?);
+                config.width_costs = Some(v.clone());
+                mlx_config.width_costs = Some(v);
+                engine_flags.push(("--width-costs", None));
             }
             "--step-cost" => {
                 let v = args.next().ok_or("--step-cost needs reported")?;
@@ -917,6 +943,13 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 return Err(format!(
                     "{flag} belongs to --engine {}, not to --engine {named}",
                     owner.name()
+                ));
+            }
+            let widths = om_drive::SchedPolicy::FcfsLaneWidth;
+            if config.width_costs.is_some() && config.sched_policy != widths {
+                return Err(format!(
+                    "--width-costs belongs to --sched-policy {}",
+                    widths.name()
                 ));
             }
             let model = model.ok_or(format!("--engine {named} needs --model DIR"))?;
@@ -2103,20 +2136,26 @@ fn verify(
     step_program: StepProgram,
     math: Math,
 ) -> ExitCode {
-    let spec = match engine {
-        EngineName::Reference => {
-            reference::engine_spec(model).map(|spec| om_drive::EngineSpec { draft, ..spec })
-        }
-        EngineName::Mlx => mlx::attach_checkpoint(model).map(|a| {
+    // With the spec, what the engine is attached as now: the run's activation
+    // must say the same.
+    let attached = match engine {
+        EngineName::Reference => reference::engine_spec(model).and_then(|spec| {
+            Ok((
+                om_drive::EngineSpec { draft, ..spec },
+                reference::attached_entries()?,
+            ))
+        }),
+        EngineName::Mlx => mlx::attach_checkpoint(model).and_then(|a| {
+            let entries = mlx::attached_entries(&a)?;
             let mut spec = a.spec;
             if let om_drive::Executor::Mlx(source) = &mut spec.executor {
                 source.step_program = step_program;
                 source.math = math;
             }
-            spec
+            Ok((spec, entries))
         }),
     };
-    let spec = match spec {
+    let (spec, attached) = match attached {
         Ok(s) => s,
         Err(e) => {
             eprintln!(
@@ -2126,7 +2165,7 @@ fn verify(
             return ExitCode::FAILURE;
         }
     };
-    match om_drive::verify_run(run_dir, Digest32(digest), &spec) {
+    match om_drive::verify_run(run_dir, Digest32(digest), &spec, Some(&attached)) {
         Ok(v) => {
             println!(
                 "om-server: run verified (dir={}, manifest={})",
@@ -2146,6 +2185,9 @@ fn verify(
                 "  regulator_mode={:?} identity={}",
                 v.manifest.regulator_mode, v.manifest.identity
             );
+            if let Some(a) = v.manifest.activation {
+                println!("  activation={a}");
+            }
             println!(
                 "  pipeline_depth={} no_step_ahead={}",
                 v.served.depth,
@@ -2170,7 +2212,7 @@ fn verify(
 /// Starts the backend of an attached engine. The words say what it is.
 fn start(
     attached: AttachedEngine,
-    device_budget_bytes: Option<u64>,
+    device: Option<&om_ir::substrate::Accelerator>,
     run_dir: &std::path::Path,
 ) -> (String, Result<(Backend, EngineHandle), om_ir::OmError>) {
     match attached {
@@ -2200,7 +2242,7 @@ fn start(
                 "MLX executor, {} (weights_digest={}, proven by {})",
                 attached.proof.name, attached.proof.weights_digest, attached.device_proof.row
             ),
-            mlx::start(*attached, device_budget_bytes, &config, run_dir),
+            mlx::start(*attached, device, &config, run_dir),
         ),
     }
 }
@@ -2213,7 +2255,7 @@ fn start_lines(bound: SocketAddr, label: &str, i: &om_server::BackendInfo) -> Ve
     let mut lines = vec![format!(
         "om-server: listening on {bound} (HTTP/1.1 and h2c); engine: {label}; \
          driven through om-drive (regulator={}, pages={}, page_tokens={}, max_running={}, \
-         token_budget={}, max_waiting={}, ingress={}, pipeline_depth={}); run record -> {} at shutdown",
+         token_budget={}, max_waiting={}, ingress={}, pipeline_depth={}); run record -> {} at shutdown; activation={}",
         i.regulator,
         i.pages,
         i.page_tokens,
@@ -2222,7 +2264,8 @@ fn start_lines(bound: SocketAddr, label: &str, i: &om_server::BackendInfo) -> Ve
         i.max_waiting,
         i.ingress,
         i.pipeline_depth,
-        i.run_dir
+        i.run_dir,
+        i.activation
     )];
     if let Some(why) = i.no_step_ahead {
         if i.pipeline_depth_asked != i.pipeline_depth {
@@ -2301,11 +2344,11 @@ async fn run(
             (EngineHandle::unlinked(), String::new(), None)
         }
         Some((run_dir, attached)) => {
-            let budget = match &accelerator {
-                intel::AcceleratorAnswer::Device(a) => a.working_set_bytes,
+            let device = match &accelerator {
+                intel::AcceleratorAnswer::Device(a) => Some(a),
                 _ => None,
             };
-            let (label, started) = match start(attached, budget, &run_dir) {
+            let (label, started) = match start(attached, device, &run_dir) {
                 (label, Ok(x)) => (label, x),
                 (label, Err(e)) => {
                     eprintln!("om-server: cannot start the engine ({label}): {e}");
@@ -2375,6 +2418,7 @@ async fn run(
     // The record is written whether or not the drain timed out: what ran is
     // what the record says.
     if let Some(backend) = backend {
+        let width_file = backend.width_file();
         match backend.shutdown().await {
             Ok(end) => {
                 if let Some(rec) = end.record {
@@ -2409,6 +2453,18 @@ async fn run(
                         "om-server: several sequences in one pass: passes={} rows={}",
                         end.rows.0, end.rows.1
                     );
+                    if let Some(f) = width_file {
+                        match f.merge_run(&rec) {
+                            Ok(n) => eprintln!(
+                                "om-server: width costs: {n} widths measured, file {}",
+                                f.path().display()
+                            ),
+                            Err(e) => {
+                                eprintln!("om-server: {e}");
+                                code = ExitCode::FAILURE;
+                            }
+                        }
+                    }
                     let p = end.step_program;
                     eprintln!(
                         "om-server: step program: mode={} programs={} steps={} traces={} stacked={}",
@@ -2820,6 +2876,7 @@ mod tests {
             kind: om_server::EngineKind::Reference,
             regulator: "shadow",
             identity: String::new(),
+            activation: "a1".to_string(),
             run_dir: "/r".to_string(),
             pages: 256,
             page_tokens: 16,
@@ -2841,7 +2898,8 @@ mod tests {
         assert!(
             lines[0]
                 .starts_with("om-server: listening on 127.0.0.1:9 (HTTP/1.1 and h2c); engine: L;")
-                && lines[0].contains("pipeline_depth=1)"),
+                && lines[0].contains("pipeline_depth=1)")
+                && lines[0].ends_with("; activation=a1"),
             "{}",
             lines[0]
         );
@@ -3040,6 +3098,7 @@ mod tests {
                 draft: None,
                 pipeline_depth: 2,
                 sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+                width_costs: None,
                 restore_points: None,
             })
         );
@@ -3056,6 +3115,19 @@ mod tests {
                 "acting"
             ]),
             Err("--regulator acting: the server does not offer acting; need shadow or off".into())
+        );
+        assert_eq!(
+            parse(&[
+                "--engine",
+                "reference",
+                "--model",
+                "/m",
+                "--run-dir",
+                "/r",
+                "--device-budget",
+                "4GiB"
+            ]),
+            Err("--device-budget belongs to --engine mlx, not to --engine reference".into())
         );
         assert_eq!(
             parse(&["--regulator", "off"]),
@@ -3085,6 +3157,8 @@ mod tests {
             "9",
             "--working-reserve",
             "2GiB",
+            "--device-budget",
+            "4GiB",
             "--regulator",
             "off",
             "--overlap",
@@ -3103,6 +3177,7 @@ mod tests {
             EngineConfig::Mlx(MlxConfig {
                 context_tokens: 2048,
                 working_reserve_bytes: 2 << 30,
+                device_budget_bytes: Some(4 << 30),
                 max_running: Some(8),
                 max_waiting: 9,
                 regulator: RegulatorChoice::Off,
